@@ -87,6 +87,11 @@ Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block);
 Bytes rsa_sign_sha256(const RsaPrivateKey& key, ByteSpan digest32);
 bool rsa_verify_sha256(const RsaPublicKey& key, ByteSpan digest32, ByteSpan signature);
 
+// base^exponent mod modulus. All three are big-endian numbers of any length; the
+// result is as long as the modulus. Throws std::invalid_argument for a modulus that
+// is zero or even.
+Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus);
+
 // zlib streams. Inflate stops at the end of the stream and ignores bytes after it;
 // a stream that is corrupt, ends early, or expands past max_output throws FormatError.
 // The default limit is far above any firmware segment and stops a crafted stream from

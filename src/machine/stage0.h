@@ -18,6 +18,7 @@ struct MachineKeys {
     std::vector<Bytes> rom_slots;  // slots 0x300, 0x301, ...: as many as are known
     Bytes slot_605;
     Bytes smi_modulus;             // SCE's, 256 bytes, big-endian
+    SysconKeyset syscon_b, syscon_f;  // the syscon model's handshake keys (keysets 0xB and 0xF)
 };
 MachineKeys machine_keys_from(const KeysPage& page);
 

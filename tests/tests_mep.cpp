@@ -1347,6 +1347,104 @@ void mep_sleep_wake() {
     }
 }
 
+// A compare value the counter is already at or past ends the wait at the next count
+// (the loader's delay routine starts the counter at 1).
+void timer_compare_not_above_count() {
+    for (std::uint32_t compare : {0u, 1u}) {
+        Rig rig;
+        spin(rig);
+        MepCpu& c = rig.cpu;
+        c.control_bus_write(0x405, 0);
+        c.control_bus_write(0x401, compare);
+        c.control_bus_write(0x400, 1);
+        c.control_bus_write(0x404, 0);
+        c.control_bus_write(0x402, 1);
+        c.run(2);
+        CHECK((c.control_bus_read(0x404) & 1) == 1 && (c.control_bus_read(0x402) & 1) == 0);
+    }
+}
+
+// "Read a device, wait on the timer, read again" is still a wait: most of the loaders'
+// waits have that shape.
+void stuck_wait_sees_poll_with_delay() {
+    const auto loop = [](Asm& a, bool acknowledge) {
+        a.movh(r2, 0xE000);
+        a.movi8(r1, 0); a.movi16(r6, 200); a.movi8(r3, 1);
+        a.label("again");
+        a.lw(r7, r2);                    // the poll
+        if (acknowledge)
+            a.sw16(r3, 8, r2);           // and something done to a device: progress
+        a.stcb(r1, 0x403); a.stcb(r1, 0x405); a.stcb(r6, 0x401); a.stcb(r3, 0x400);
+        a.stcb(r1, 0x404); a.stcb(r3, 0x402);
+        a.label("p");
+        a.ldcb(r4, 0x404); a.and3(r4, r4, 1); a.beqz(r4, "p");
+        a.stcb(r1, 0x404); a.stcb(r1, 0x402);
+        a.addi(r5, 1);
+        a.bra("again");
+    };
+    {
+        Rig rig;
+        rig.diag.set_stuck_window(20000);
+        Asm a(kMain);
+        loop(a, false);
+        rig.load(a, kMain);
+        const RunResult r = rig.cpu.run(2'000'000);
+        CHECK(r.reason == StopReason::Fault && rig.diag.report().kind == "stuck wait");
+        CHECK(rig.diag.report().detail.find("e0000000") != std::string::npos);
+        CHECK(rig.cpu.gpr[5] > 10);  // it did go round, delay after delay
+    }
+    {
+        // The same loop writing to a device each time round is doing something.
+        Rig rig;
+        rig.diag.set_stuck_window(20000);
+        Asm a(kMain);
+        loop(a, true);
+        rig.load(a, kMain);
+        CHECK(rig.cpu.run(300'000).reason == StopReason::Budget && !rig.diag.stopped());
+    }
+}
+
+// A polled register whose value keeps changing is not a stuck wait.
+void stuck_wait_ignores_changing_value() {
+    Diagnostics d;
+    d.set_stuck_window(1000);
+    for (std::uint32_t i = 0; i < 400 && !d.stopped(); i++) {
+        d.on_access(0x800200, 0xE0050024, 4, false, i);
+        d.note_instructions(10);
+    }
+    CHECK(!d.stopped());
+    Diagnostics same;
+    same.set_stuck_window(1000);
+    for (std::uint32_t i = 0; i < 400 && !same.stopped(); i++) {
+        same.on_access(0x800200, 0xE0050024, 4, false, 7);
+        same.note_instructions(10);
+    }
+    CHECK(same.stopped());
+}
+
+// One look at a device and then a long timer delay is a delay, not a wait on the device.
+void stuck_wait_allows_long_delay() {
+    Diagnostics d;
+    d.set_stuck_window(1000);
+    d.on_access(0x800200, 0xE0050024, 4, false, 7);
+    for (std::uint32_t i = 0; i < 2000 && !d.stopped(); i++) {
+        d.on_control_bus(0x800210, 0x404, false, 0, true);  // the delay loop reads the status of a counting timer
+        d.note_instructions(10);
+    }
+    CHECK(!d.stopped());
+    // Polling the device again and again between delays is still caught.
+    Diagnostics poll;
+    poll.set_stuck_window(1000);
+    for (std::uint32_t i = 0; i < 400 && !poll.stopped(); i++) {
+        poll.on_access(0x800200, 0xE0050024, 4, false, 7);
+        for (int k = 0; k < 3; k++) {
+            poll.on_control_bus(0x800210, 0x404, false, 0, true);
+            poll.note_instructions(5);
+        }
+    }
+    CHECK(poll.stopped() && poll.report().kind == "stuck wait");
+}
+
 void mep_timer() {
     for (std::uint64_t hz : {std::uint64_t{56'000'000}, std::uint64_t{111'000'000}}) {
         Rig rig;
@@ -1475,5 +1573,9 @@ void register_mep_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mep_repeat_context_switch"] = mep_repeat_context_switch;
     tests["mep_sleep_wake"] = mep_sleep_wake;
     tests["mep_timer"] = mep_timer;
+    tests["timer_compare_not_above_count"] = timer_compare_not_above_count;
+    tests["stuck_wait_sees_poll_with_delay"] = stuck_wait_sees_poll_with_delay;
+    tests["stuck_wait_ignores_changing_value"] = stuck_wait_ignores_changing_value;
+    tests["stuck_wait_allows_long_delay"] = stuck_wait_allows_long_delay;
     tests["mep_cfg_vector_base"] = mep_cfg_vector_base;
 }

@@ -87,22 +87,48 @@ and 0x700-0x77F.
 ## What runs today
 
 `vitaemu run` executes the 3.65 `second_loader` (with the one replacement stage 0
-makes) from stage 0 (`docs/boot/stage0.md`)
-for 996 instructions, until its first write to the eMMC's host controller. In order,
-the loader:
+makes) from stage 0 (`docs/boot/stage0.md`) to its success exit: about 25.2 million
+instructions on a cold boot. Nothing in the loader is skipped or patched around; each
+device it uses is a model listed in `docs/hardware/`.
 
-1. reads a random word from Bigmac, moves the exception vectors (`$cfg`), and has
-   Bigmac clear its `.bss`;
-2. clocks GPIO and releases it from reset, reads each port's state, and drives port 0
-   pin 7 high;
-3. commits zeros to keyring slot 0x516;
-4. sets the SDIF voltage bit, pulses the Bigmac reset, clocks SDIF 0 and releases it;
-5. removes more permissions from the eMMC key slots 0x20E and 0x20F (mask `0x1FEF`),
-   tells the eMMC engine which slots to use and restarts it;
-6. reads the pervasive revision and writes 6 to the engine's `+0x14`;
-7. writes the host controller's software reset register at `0xE0B0002F`.
+Progress codes on the GPIO port, in the order seen, with what the loader has done by
+then. A code is shown when its step is finished, so a failure is reported with the
+code before it:
 
-Step 7 is where the emulator stops: the controller is not built yet.
+| Code | Reached after |
+|---|---|
+| `A` `C` `D` `E` | the eMMC is initialised (SD host controller 0); the syscon answers version, hardware info, build date and wake-up reason over SPI 0; the boot parameters in slot 0x501 are accepted |
+| `T` | DRAM is initialised through the DDR controller and the KBL parameter block cleared |
+| `U` | the SMI leaf of idstorage is decrypted, its RSA signature checked on the big-number unit, and the minimum firmware version written to slot 0x50F |
+| `_` | the syscon handshake with keyset 0xB, with the console's PsCode and OpenPSID read from idstorage and checked along the way. One warning follows on the UART (`1 5f: 800f0016`): the voltage calibration words are empty, so the loader sets no rail voltages |
+| `V` `M` | clocks are set up and NVS words read from the syscon |
+| `Q` | the handshake with keyset 0xF opens a session; the sealed management sector is read through it, opened and checked (a failure here is reported with code `M`, the last one shown) |
+| `W` `X` | the DIP switches and the QA flags are read |
+| `F` `G` `I` | steps that do nothing on a cold boot |
+| `Y` `N` | `kernel_boot_loader.self` is read from the SLB2 partition, its header signature checked, its three segments decrypted to `0x40020000`, `0x40057400` and `0x50000000` |
+| `^` `Z` `` ` `` | version checks against slot 0x50F; the KBL parameter block is written |
+| `L` | the pervasive registers for the ARM are set, and the ARM reset register written `0x1000F` |
+| `P` `@` | keyring slots 0x502-0x57F are locked; the mailbox word gains `0x604`; `@` is the last code |
+
+After `@` the loader writes 0 to the ARM reset register (the ARM cores would start
+here), writes `0x700` to the mailbox and sleeps with nothing able to wake it.
+
+Left in memory for the next stage: the kernel boot loader's segments, byte for byte
+what its SELF decrypts to; the console's own `secure_kernel.enp`, still encrypted, at
+`0x1F850000`; `kprx_auth_sm.self` and `prog_rvk.srvk` from `0x40000500`, each on a
+512-byte boundary (3.65 has no `context_auth_sm.self`).
+
+On the way the loader issues 72 eMMC commands, 45 syscon exchanges and two RSA
+operations. The test `second_loader_reaches_success` pins all of the above.
+
+A console the storage was not prepared for fails where a real one would. Installed for
+another console, the loader does not pass stage 0 (header signature). With one bit of
+the sealed management sector changed, the loader stops at `M` with `800f0027`, prints
+its banner, ORs `0x608` into the mailbox word and sleeps; the ARM stays in reset and
+`vitaemu run` exits 1.
+
+`vitaemu run` exits 0 only when the run ended asleep and the loader wrote the success
+word (`0x604`) and never the failure word (`0x608`) to the mailbox.
 
 ## What the emulator has to supply for this stage
 

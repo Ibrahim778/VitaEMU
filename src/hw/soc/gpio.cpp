@@ -13,6 +13,7 @@ Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(eve
 
 void Gpio::reset() {
     direction_ = outputs_ = 0;
+    inputs_ = 0;  // whoever drives a line drives it again after a reset
     int_mode_.fill(0);
     int_mask_.fill(0);
     status_.fill(0);
@@ -63,7 +64,13 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4 || (offset & 3))
         throw UnmappedOffset(name(), offset);
     if (offset == 0x00) {
+        // A pin whose latch is already high starts driving when it becomes an output.
+        const std::uint32_t rising = value & ~direction_ & outputs_;
         direction_ = value;
+        if (on_output)
+            for (unsigned pin = 0; pin < 32; pin++)
+                if ((rising >> pin) & 1)
+                    on_output(pin, true);
     } else if (offset == 0x08) {
         drive(outputs_ | value);
         if (port_ == 0 && (value & kProgressMask) && events_) {

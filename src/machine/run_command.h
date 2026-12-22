@@ -28,6 +28,9 @@ std::vector<Channel> parse_trace_channels(const std::string& list);
 
 // Returns the process exit status: 0 when the run ended where the emulator, as far
 // as it is built, expects it to; 1 otherwise. Throws what stage 0 throws.
+// What the syscon model needs from a console: its stores and the handshake keys.
+SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys);
+
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request);
 
 }  // namespace vitaemu

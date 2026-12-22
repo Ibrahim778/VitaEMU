@@ -42,6 +42,15 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
     return out;
 }
 
+SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) {
+    SysconInputs in;
+    in.nvs = console.nvs();
+    in.scratchpad = console.scratchpad();
+    in.keyset_b = keys.syscon_b;
+    in.keyset_f = keys.syscon_f;
+    return in;
+}
+
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
     const auto say = [&](const std::string& line) {
         if (request.out)
@@ -50,6 +59,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     const LoadedLoader loader = run_stage0(storage, console, keys.loader);
     CmepMachine machine(request.machine);
     machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
+    machine.attach_emmc(storage);
+    machine.attach_syscon(syscon_inputs_for(console, keys));
     say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
         " bytes at 00040000");
 
@@ -78,10 +89,18 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         const std::uint32_t word = machine.mailbox().to_arm();
         say("idle after " + count + ": the processor sleeps and nothing can wake it (pc " + hex32(machine.cpu.pc()) +
             ", mailbox word " + hex32(word) + ")");
-        if ((word & 0x608) == 0x608) {
+        // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the
+        // word to release the ARM, or 0x608 to hold it. Failure anywhere wins.
+        const bool released = machine.mailbox().wrote_release(), held = machine.mailbox().wrote_hold();
+        if (held) {
             say("the loader reported failure");
             return 1;
         }
+        if (!released) {
+            say("the loader went to sleep without reporting success or failure");
+            return 1;
+        }
+        say("second_loader reported success: the ARM is released to run the kernel boot loader");
         return 0;
     }
     case CmepMachine::End::Stopped:
@@ -93,12 +112,6 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say("last device accesses:");
         for (const MmioRecord& record : report.recent)
             say("  " + Diagnostics::format(record));
-    }
-    // The first thing the emulator does not have yet: the SD host controller of the eMMC.
-    const std::string where = " at " + hex32(cmepmap::sdif0).substr(0, 5);
-    if (report.kind == "unmapped access" && report.detail.find(where) != std::string::npos) {
-        say("this is as far as the emulator goes today: the eMMC's host controller (SDIF 0) is not built yet");
-        return 0;
     }
     return 1;
 }

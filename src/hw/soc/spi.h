@@ -1,0 +1,38 @@
+// SPI port 0, the syscon's link, as second_loader drives it: two FIFOs of 16-bit
+// words and their counts. A transfer happens when the request line (GPIO 0 pin 3)
+// rises with the port enabled. docs/hardware/syscon-model.md.
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+
+#include "common/bytes.h"
+#include "core/device.h"
+
+namespace vitaemu {
+
+class Spi : public Device {  // 0xE0A00000, size 0x100
+public:
+    const char* name() const override { return "spi0"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+    // The other end: given the bytes sent, returns the bytes to receive.
+    std::function<Bytes(ByteSpan)> on_transfer;
+    // Raised when the reply is in the receive FIFO, lowered when the request line drops.
+    std::function<void(bool)> on_ready;
+    // The request line. Rising with the port enabled runs the transfer.
+    void request(bool level);
+
+    std::uint64_t transfers() const { return transfers_; }
+
+private:
+    std::deque<std::uint8_t> tx_, rx_;
+    std::uint32_t enable_ = 0, control_ = 0, mode_ = 0;
+    bool request_ = false, ready_ = false;
+    std::uint64_t transfers_ = 0;
+};
+
+}  // namespace vitaemu

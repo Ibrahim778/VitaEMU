@@ -88,8 +88,14 @@ add_library(vitaemu_hw STATIC
     src/hw/cmep/cmep_io.cpp
     src/hw/soc/pervasive.cpp
     src/hw/soc/gpio.cpp
-    src/hw/soc/uart.cpp)
-target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto)
+    src/hw/soc/uart.cpp
+    src/hw/soc/sdif.cpp
+    src/hw/soc/spi.cpp
+    src/hw/cmep/bignum.cpp
+    src/hw/soc/ddrc.cpp
+    src/hw/emmc/card.cpp
+    src/hw/syscon/syscon_model.cpp)
+target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
@@ -105,7 +111,7 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
-    tests/tests_hw.cpp tests/tests_machine.cpp)
+    tests/tests_hw.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine)
 
 foreach(t
@@ -133,13 +139,24 @@ foreach(t
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_mask_straddle
         install_refuses_unknown_loader
         keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets
-        bigmac_memset_copy bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes
+        bigmac_memset_copy bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes bigmac_aes_ctr gpio_output_edge_on_direction
+        emmc_card_identification emmc_card_ext_csd emmc_card_switch_and_status emmc_card_reads emmc_card_unknown_stops
+        sdif_reset_and_clock sdif_command_status_bits sdif_pio_read sdif_adma_read sdif_adma_bad_table sdif_unknown_register_stops
+        syscon_packet_format syscon_version_and_info syscon_two_phase syscon_nvs_and_scratchpad_reads syscon_bad_requests
+        syscon_unknown_command syscon_power_off_ends_run syscon_traces_lengths_only spi_fifo_registers spi_transfer_on_request_line
+        crypto_mod_exp bignum_modexp_sequence bignum_bad_use
+        syscon_handshake_0b syscon_handshake_0f_and_snvs syscon_handshake_traces
+        machine_syscon_over_spi ddrc_table_readback ddrc_channel_states ddrc_mode_registers ddrc_unknown_register_stops
+        pervasive_bus_idle_handshake emmc_engine_status_reads_zero
+        stage0_boot_parameters_normal_boot timer_compare_not_above_count stuck_wait_sees_poll_with_delay stuck_wait_ignores_changing_value stuck_wait_allows_long_delay
         pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
-        machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_sdif run_command_synthetic
+        machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status
+        second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
+    set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()

@@ -523,6 +523,19 @@ void smi_roundtrip() {
     const SmiKeys keys = fake_smi_keys();
     const Bytes slot213 = ramp(32, 0x21), other213 = ramp(32, 0x22);
     const Bytes leaf = build_smi_leaf(0x03650000, slot213, keys, test_rsa());
+    {
+        // The layer keys are the seeds ENCRYPTED with slot 0x213: second_loader starts
+        // Bigmac with direction 1 (encrypt), CBC, a 256-bit slot key (sl/bigmac.c,
+        // the call at sl/slb2.c:329). Opening the leaf by hand that way must work.
+        const Bytes outer_key = aes_cbc_encrypt(slot213, keys.outer_key_iv, keys.outer_seed);
+        const Bytes opened = aes_cbc_decrypt(outer_key, keys.outer_iv, ByteSpan(leaf).subspan(0x80, 0x180));
+        Bytes signed_part(leaf.begin(), leaf.begin() + 0x80);
+        signed_part.insert(signed_part.end(), opened.begin(), opened.begin() + 0x80);
+        CHECK(rsa_verify_sha256(test_rsa().pub, sha256(signed_part), ByteSpan(opened).subspan(0x80, 0x100)));
+        const Bytes inner_key = aes_cbc_encrypt(slot213, keys.inner_key_iv, keys.inner_seed);
+        const Bytes payload = aes_cbc_decrypt(inner_key, keys.inner_iv, ByteSpan(opened).first(0x80));
+        CHECK(rd32(payload, 0) == 0x03650000);
+    }
     CHECK(leaf.size() == 512);
     CHECK(leaf[0] == 'S' && leaf[1] == 'M' && leaf[2] == 'I' && leaf[3] == 0);
     CHECK(rd16(leaf, 4) == 1 && rd16(leaf, 6) == 0 && rd32(leaf, 8) == 0x03650000);
@@ -533,16 +546,6 @@ void smi_roundtrip() {
 
     const SmiContents opened = open_smi_leaf(leaf, slot213, keys, test_rsa().pub);
     CHECK(opened.min_fw == 0x03650000 && opened.signature_ok);
-
-    // The layers are the ones second_loader removes: the outer key is the seed
-    // decrypted with slot 0x213, and the signature sits under the outer layer only.
-    const Bytes outer_key = aes_cbc_decrypt(slot213, keys.outer_key_iv, keys.outer_seed);
-    const Bytes outer = aes_cbc_decrypt(outer_key, keys.outer_iv, ByteSpan(leaf).subspan(0x80, 0x180));
-    Bytes signed_part(leaf.begin(), leaf.begin() + 0x80);
-    signed_part.insert(signed_part.end(), outer.begin(), outer.begin() + 0x80);
-    CHECK(rsa_verify_sha256(test_rsa().pub, sha256(signed_part), ByteSpan(outer).subspan(0x80)));
-    const Bytes inner_key = aes_cbc_decrypt(slot213, keys.inner_key_iv, keys.inner_seed);
-    CHECK(rd32(aes_cbc_decrypt(inner_key, keys.inner_iv, ByteSpan(outer).first(0x80)), 0) == 0x03650000);
 
     CHECK(!open_smi_leaf(leaf, other213, keys, test_rsa().pub).signature_ok);
     RsaPublicKey other = test_rsa().pub;

@@ -65,11 +65,13 @@ Leaves 0x000-0x07F are written together in the factory.
 0x080-0x0FF is the payload area, encrypted twice; 0x100-0x1FF is encrypted once.
 All of it uses AES-256-CBC with keys derived from Cmep slot 0x213:
 
-1. Outer key = the outer seed decrypted (AES-256-CBC) with slot 0x213 and the outer derivation IV.
+1. Outer key = the outer seed **encrypted** (AES-256-CBC) with slot 0x213 and the outer derivation IV.
+   (psp2 names the call "decrypt", but it starts Bigmac with direction 1, encrypt:
+   `second_loader/bigmac.c`, called from `slb2.c:329`. Running the real loader confirmed it.)
 2. Decrypt payload and signature areas with the outer key and the outer IV.
 3. Optionally verify: SHA-256 over the plaintext area and the still inner-encrypted
    payload area, against the signature (SCE's RSA key).
-4. Inner key = the inner seed decrypted (AES-256-CBC) with slot 0x213 and the inner derivation IV.
+4. Inner key = the inner seed encrypted the same way, with the inner derivation IV.
 5. Decrypt the payload area with the inner key and the inner IV.
 
 The seeds, IVs and public key are built into second_loader.

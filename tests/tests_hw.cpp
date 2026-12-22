@@ -8,6 +8,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "crypto/crypto.h"
+#include "hw/soc/ddrc.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
 #include "hw/soc/gpio.h"
@@ -497,6 +498,66 @@ void bigmac_unknown_stops() {
     }
 }
 
+// AES-CTR, which decrypts SELF segments. NIST SP 800-38A F.5.1. The device takes the
+// counter least significant byte first and leaves the advanced counter behind.
+void bigmac_aes_ctr() {
+    const Bytes key = hex("2b7e151628aed2a6abf7158809cf4f3c");
+    const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+    const Bytes plain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                            "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+    const Bytes cipher = hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"
+                             "5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee");
+    const auto reversed = [](Bytes b) {
+        std::reverse(b.begin(), b.end());
+        return b;
+    };
+    const Addr iv = kRam + 0x400, out = kRam + 0x800;
+    {
+        BigmacRig rig;
+        rig.external_key(key);
+        rig.put(kRam, plain);
+        rig.put(iv, reversed(counter));
+        CHECK(rig.op(0x21A1, kRam, out, 64, 0, iv) == 0);
+        CHECK(rig.get(out, 64) == cipher);
+        CHECK(rig.get(iv, 16) == reversed(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdff03")));
+        // Decrypting is the same operation.
+        rig.put(iv, reversed(counter));
+        CHECK(rig.op(0x21A2, out, out, 64, 0, iv) == 0);
+        CHECK(rig.get(out, 64) == plain);
+    }
+    {
+        // In two pieces, carrying the counter the device left.
+        BigmacRig rig;
+        rig.external_key(key);
+        rig.put(kRam, plain);
+        rig.put(iv, reversed(counter));
+        CHECK(rig.op(0x21A1, kRam, out, 32, 0, iv) == 0);
+        CHECK(rig.get(iv, 16) == reversed(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdff01")));
+        CHECK(rig.op(0x21A1, kRam + 32, out + 32, 32, 0, iv) == 0);
+        CHECK(rig.get(out, 64) == cipher);
+    }
+    {
+        // The counter carries across all sixteen bytes.
+        BigmacRig rig;
+        rig.external_key(key);
+        rig.put(kRam, Bytes(32, 0));
+        rig.put(iv, Bytes(16, 0xFF));
+        CHECK(rig.op(0x21A1, kRam, out, 32, 0, iv) == 0);
+        Bytes next(16, 0);
+        next[0] = 1;
+        CHECK(rig.get(iv, 16) == next);
+    }
+    {
+        // Whole blocks only; a slot as the destination is not modelled.
+        BigmacRig rig;
+        rig.external_key(key);
+        rig.put(iv, reversed(counter));
+        CHECK(rig.op(0x21A1, kRam, out, 20, 0, iv) == 2 && !rig.diag.stopped());
+        (void)rig.op(0x100021A1, kRam, 0x30, 16, 0, iv);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
+    }
+}
+
 // What the stage's review found.
 void bigmac_review_fixes() {
     const Bytes k206 = ramp(32, 0x33), k344 = ramp(32, 0x44), k20 = ramp(32, 0x55), k216 = ramp(32, 0x66);
@@ -655,8 +716,8 @@ void pervasive_readback() {
         CHECK(p.read(o, 4) == 1);
     }
     // Nothing else is there: a register nobody listed stops the run.
-    for (Addr o : {Addr{0x4}, Addr{0x200}, Addr{0x1004}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4000},
-                   Addr{0xC0}, Addr{0x5020}, Addr{0x10C04}}) {
+    for (Addr o : {Addr{0x4}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4018},
+                   Addr{0xC4}, Addr{0x5020}, Addr{0x10C04}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
         CHECK(!p.poke(o, 1));
@@ -692,6 +753,26 @@ void pervasive_live() {
     // A setting nobody has seen stops the run rather than guess a frequency.
     p.write(0x3040, 4, 0x10005);
     CHECK(diag.stopped() && diag.report().kind == "unknown clock setting" && clocks.size() == 2);
+}
+
+// A pin whose output latch is already high starts driving the moment it becomes an
+// output. The syscon's request line is used that way.
+void gpio_output_edge_on_direction() {
+    Events ev;
+    Gpio g(0, ev.sink());
+    std::vector<std::pair<unsigned, bool>> out;
+    g.on_output = [&](unsigned pin, bool level) { out.emplace_back(pin, level); };
+    g.write(0x08, 4, 0x08);  // latch pin 3 high while it is an input
+    CHECK(out.empty() && !g.level(3));
+    g.write(0x00, 4, 0x08);
+    CHECK(out == (std::vector<std::pair<unsigned, bool>>{{3, true}}) && g.level(3));
+    g.write(0x00, 4, 0x08);  // no change
+    CHECK(out.size() == 1);
+    g.write(0x00, 4, 0x00);  // released: nothing drives it, nothing is reported
+    CHECK(out.size() == 1);
+    // A pin latched low becoming an output is not an edge.
+    g.write(0x00, 4, 0x80);
+    CHECK(out.size() == 1);
 }
 
 void gpio_pins() {
@@ -826,9 +907,147 @@ void cmep_io_words() {
     e.write(0x14, 4, 6);
     CHECK(e.read(0x08, 4) == 0x020E020F && e.read(0x00, 4) == 1 && e.read(0x14, 4) == 6);
     CHECK(e.key_slots() == 0x020E020F && e.control() == 1 && e.mode() == 6);
-    CHECK(throws<UnmappedOffset>([&] { (void)e.read(0x04, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)e.read(0x0C, 4); }));
     CHECK(throws<UnmappedOffset>([&] { e.write(0x10, 4, 0); }));
 }
+
+// ---------------------------------------------------------------- DDR controller
+
+void ddrc_table_readback() {
+    Ddrc d;
+    // Every register second_loader's tables write (sl/ddrc.c) holds what was written.
+    std::vector<Addr> regs = {0x0000, 0x8030, 0x8038, 0x8040, 0x8048, 0x8050, 0x8058, 0x8060, 0x8068, 0x8070, 0x8088,
+                              0x8090, 0x8098, 0x80B0, 0x80C8, 0x80E0, 0x80E8, 0x80F0, 0x8140, 0x8150, 0x8158, 0x8160,
+                              0x8168, 0x8178, 0x8180, 0x81A0, 0x81A8, 0x81B0, 0x81B8, 0x8200, 0x8208, 0x8210, 0x8218,
+                              0x8220, 0x8228, 0x8230, 0x8238, 0x8260, 0x83B0, 0x83B4};
+    for (Addr o = 0x20; o <= 0x90; o += 0x10) {
+        regs.push_back(o);
+        regs.push_back(o + 4);
+    }
+    CHECK(regs.size() == 56);
+    for (Addr o : regs) {
+        CHECK(d.read(o, 4) == 0);
+        d.write(o, 4, 0x5A000000 | o);
+        CHECK(d.read(o, 4) == (0x5A000000 | o));
+    }
+    d.reset();
+    for (Addr o : regs)
+        CHECK(d.read(o, 4) == 0);
+}
+
+void ddrc_channel_states() {
+    Ddrc d;
+    CHECK(d.read(0x8020, 4) == 0);
+    // Cold boot: command 2 on every channel, and every status nibble reads 2.
+    for (unsigned ch = 0; ch < 4; ch++)
+        d.write(0x8000 + 8 * ch, 1, 2);
+    CHECK(d.read(0x8020, 4) == 0x2222);
+    // One channel at a time.
+    d.write(0x8008, 1, 1);
+    CHECK(d.read(0x8020, 4) == 0x2212 && d.channel_state(1) == 1 && d.channel_state(0) == 2);
+    for (unsigned ch = 0; ch < 4; ch++)
+        d.write(0x8000 + 8 * ch, 1, 1);
+    CHECK(d.read(0x8020, 4) == 0x1111);
+    // Resume: command 5 leads to state 4.
+    d.write(0x8018, 1, 5);
+    CHECK(d.read(0x8020, 4) == 0x4111);
+    // A command the loader never gives is not modelled, and the state is unchanged.
+    for (std::uint32_t command : {0u, 3u, 4u, 6u, 7u, 8u})
+        CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 1, command); }));
+    CHECK(d.read(0x8020, 4) == 0x4111);
+    // The command registers are a byte wide and write-only; the status is a word.
+    CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 4, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8000, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8020, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { d.write(0x8020, 4, 0); }));
+    d.reset();
+    CHECK(d.read(0x8020, 4) == 0);
+}
+
+void ddrc_mode_registers() {
+    Ddrc d;
+    // Reading: write the register number, read it back with the value in bits 15:8.
+    d.write(0x8120, 4, 5);
+    CHECK(d.read(0x8120, 4) == 0x0105);  // vendor 1
+    d.write(0x8120, 4, 8);
+    CHECK(d.read(0x8120, 4) == 0x1008);  // S4 SDRAM, density code 4
+    // With four channels that is the loader's configuration 0 and 512 MiB (sl/ddrc.c:273-340).
+    const std::uint32_t mr8 = d.read(0x8120, 4) >> 8;
+    CHECK((mr8 & 3) == 0 && ((mr8 & 0x3C) >> 2) == 4 && 4u * (0x800000u << ((mr8 & 0x3C) >> 2)) == 512u * 1024 * 1024);
+    // Every channel answers the same.
+    for (unsigned ch = 0; ch < 4; ch++) {
+        d.write(0x8120 + 8 * ch, 4, 5);
+        CHECK((d.read(0x8120 + 8 * ch, 4) >> 8) == 1);
+    }
+    // A mode register nobody is known to read is not made up.
+    d.write(0x8120, 4, 4);
+    CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8120, 4); }));
+    // Writing: value in bits 15:8, register number in the low byte; kept per channel.
+    CHECK(d.mode_register(0, 2) == -1);
+    d.write(0x8100, 4, (3u << 8) | 2);
+    d.write(0x8118, 4, (4u << 8) | 3);
+    CHECK(d.mode_register(0, 2) == 3 && d.mode_register(3, 3) == 4 && d.mode_register(1, 2) == -1);
+    CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8100, 4); }));
+    // Another part.
+    Ddrc other(0x03, 0x18);
+    other.write(0x8120, 4, 5);
+    CHECK(other.read(0x8120, 4) == 0x0305);
+    other.write(0x8120, 4, 8);
+    CHECK(other.read(0x8120, 4) == 0x1808);
+    d.reset();
+    CHECK(d.mode_register(0, 2) == -1);
+}
+
+void ddrc_unknown_register_stops() {
+    Ddrc d;
+    for (Addr o : {Addr{0x0004}, Addr{0x0028}, Addr{0x00A0}, Addr{0x8028}, Addr{0x8080}, Addr{0x8148}, Addr{0x8300},
+                   Addr{0x83B8}, Addr{0x9000}, Addr{0x8031}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)d.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { d.write(o, 4, 1); }));
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8030, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { d.write(0x8030, 1, 0); }));
+}
+
+void pervasive_bus_idle_handshake() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    // 0xC0 reads 1 until 1 is written to it, then 0 (sl/pervasive_clk.c, the ARM clock sequence).
+    CHECK(p.read(0xC0, 4) == 1 && p.read(0xC0, 4) == 1);
+    p.write(0xC0, 4, 0);
+    CHECK(p.read(0xC0, 4) == 1);
+    p.write(0xC0, 4, 1);
+    CHECK(p.read(0xC0, 4) == 0 && p.read(0xC0, 4) == 0);
+    p.reset();
+    CHECK(p.read(0xC0, 4) == 1);
+    // The DSP's reset and gate, beside the ARM's.
+    for (Addr o : {Addr{0x1004}, Addr{0x2004}}) {
+        p.write(o, 4, 1);
+        CHECK(p.read(o, 4) == 1);
+    }
+    // Voltage calibration words: read-only, zero ("not calibrated": the loader then
+    // leaves the rails alone).
+    for (Addr o = 0x4000; o <= 0x4014; o += 4)
+        CHECK(p.read(o, 4) == 0);
+    for (Addr o = 0x40A4; o <= 0x40AC; o += 4)
+        CHECK(p.read(o, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x4008, 4, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)p.read(0x4018, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)p.read(0x40A0, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)p.read(0x40B0, 4); }));
+    CHECK(ev.list.empty() && !diag.stopped());
+}
+
+void emmc_engine_status_reads_zero() {
+    EmmcEngine e;
+    // +4 bit 0 must read 0 for the loader to go on (sl/boot.c:216); it is read-only.
+    CHECK(e.read(0x04, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { e.write(0x04, 4, 1); }));
+    e.write(0x00, 4, 1);
+    CHECK(e.read(0x04, 4) == 0);
+}
+
 
 }  // namespace
 
@@ -840,6 +1059,12 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["keyring_resets"] = keyring_resets;
     tests["pervasive_readback"] = pervasive_readback;
     tests["pervasive_live"] = pervasive_live;
+    tests["ddrc_table_readback"] = ddrc_table_readback;
+    tests["ddrc_channel_states"] = ddrc_channel_states;
+    tests["ddrc_mode_registers"] = ddrc_mode_registers;
+    tests["ddrc_unknown_register_stops"] = ddrc_unknown_register_stops;
+    tests["pervasive_bus_idle_handshake"] = pervasive_bus_idle_handshake;
+    tests["emmc_engine_status_reads_zero"] = emmc_engine_status_reads_zero;
     tests["gpio_pins"] = gpio_pins;
     tests["uart_text"] = uart_text;
     tests["cmep_io_words"] = cmep_io_words;
@@ -851,4 +1076,6 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["bigmac_unknown_stops"] = bigmac_unknown_stops;
     tests["bigmac_rng_masked"] = bigmac_rng_masked;
     tests["bigmac_review_fixes"] = bigmac_review_fixes;
+    tests["bigmac_aes_ctr"] = bigmac_aes_ctr;
+    tests["gpio_output_edge_on_direction"] = gpio_output_edge_on_direction;
 }

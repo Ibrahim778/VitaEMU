@@ -1,5 +1,14 @@
 // VitaEMU tests. `vitaemu_tests <name>` runs one test; exit code 0 passes, 77 skips.
 // Tests that need Sony firmware read VITAEMU_FW_365 / VITAEMU_FW_400 and skip when unset.
+#ifdef _MSC_VER
+#ifdef _MSC_VER
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+#include <crtdbg.h>
+#include <cstdlib>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -673,12 +682,25 @@ Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { retu
 KeyStore tu_keys() { return store_with_spkg_key(kFakeKey32); }
 
 int main(int argc, char** argv) {
+#ifdef _MSC_VER
+    // A failing run must end with an exit status, never a dialog box waiting for a click.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_error_mode(_OUT_TO_STDERR);
+    for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+#endif
     std::map<std::string, std::function<void()>> all = kTests;
     register_m2_tests(all);
     register_m3_tests(all);
     register_mep_tests(all);
     register_hw_tests(all);
     register_machine_tests(all);
+    register_storage_hw_tests(all);
+    register_syscon_tests(all);
+    register_secure_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)

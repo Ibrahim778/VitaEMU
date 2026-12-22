@@ -25,7 +25,7 @@ untouched. That includes a loader that was checked for a different console. Then
 | Clocks | Cmep clock 56 MHz, bus clock on, SDIF 0 clocked and out of reset, SDIF voltage bit, ARM held in reset | first_loader |
 | Loader keys | slots 8, 0x20 and 0xA-0xF as the checks derived them | first_loader |
 | Locks | first_loader's own protect commands, then the image's key policy, then the lock on slot 0xA | first_loader |
-| Boot parameters | slot 0x501: word 0 = 1 (boot from eMMC), word 7 = key revision << 28; then "write by Cmep" removed from it | first_loader |
+| Boot parameters | slot 0x501: word 0 = 0 (an ordinary start from the eMMC: first_loader writes 1 there only when its external-boot probe fails, and second_loader refuses any of bits 0-2), word 7 = key revision << 28; then "write by Cmep" removed from it | first_loader |
 | Memory | the loader's code at `0x40000`, zeros up to `0x5C000` | first_loader |
 | Hand-over | mailbox word 1, boot status 5, pc `0x40000` | first_loader |
 

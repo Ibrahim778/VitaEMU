@@ -19,6 +19,7 @@ be mistaken for one that reads zero.
 | `0x1000` | reset: ARM | `0x0001000F` holds the cores in reset. A write is shown as the event `arm reset` |
 | `0x10A0` | reset: SDIF 0 | 0 to release |
 | `0x1100` | reset: GPIO | 0 to release |
+| `0x1104` | reset: SPI 0 | 0 to release |
 | `0x1120`-`0x113C` | reset: UART 0-7 | |
 | `0x1160` | reset: DDR | |
 | `0x1184` | unnamed | ARM clock sequence |
@@ -26,6 +27,7 @@ be mistaken for one that reads zero.
 | `0x2000` | gate: ARM | |
 | `0x20A0` | gate: SDIF 0 | 1 to clock |
 | `0x2100` | gate: GPIO | 1 to clock |
+| `0x2104` | gate: SPI 0 | 1 to clock |
 | `0x2120`-`0x213C` | gate: UART 0-7 | |
 | `0x2160` | gate: DDR | |
 | `0x2180` | unnamed | ARM clock sequence |
@@ -43,3 +45,11 @@ handshake at `0x00C0` and the voltage read-backs at `0x4000`-`0x4014` and
 The loader waits for most writes by reading the register back until it shows the
 value written; there is no timeout, so storage is the least that lets it continue and
 is what a working console shows.
+
+## Registers with behaviour of their own (added for second_loader)
+
+| Offset | Behaviour |
+|---|---|
+| `0x00C0` | reads 1 until 1 is written to it, then 0: a handshake in the ARM clock sequence |
+| `0x1004`, `0x2004` | DSP reset and gate: storage |
+| `0x4000`-`0x4014`, `0x40A4`-`0x40AC` | voltage calibration words, read-only. They read 0 here ("not calibrated") |

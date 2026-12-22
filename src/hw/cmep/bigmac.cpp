@@ -1,5 +1,7 @@
 #include "hw/cmep/bigmac.h"
 
+#include <algorithm>
+
 #include <cstdio>
 
 namespace vitaemu {
@@ -241,8 +243,13 @@ void Bigmac::run(Chan& ch) {
         const unsigned size_index = (f & kKeySize) >> 8;
         // Size field 0 is only seen in the slot derivation, 0x10000001 (STANDINS 16).
         const bool derive = size_index == 0;
-        if ((mode != 0 && mode != 0x08) || chunk || (f & kDmaBits) || (derive && (f != 0x10000001))) {
+        const bool ctr = mode == 0x20;
+        if ((mode != 0 && mode != 0x08 && !ctr) || chunk || (f & kDmaBits) || (derive && (f != 0x10000001))) {
             unknown(ch);
+            return;
+        }
+        if (ctr && ((f & kToSlot) || size_index != 1)) {
+            unknown(ch, "AES-CTR is modelled with a 128-bit key and a memory destination only");
             return;
         }
         if (ch.length == 0 || ch.length % 16) {
@@ -264,6 +271,23 @@ void Bigmac::run(Chan& ch) {
             out = bigmac_derive_slot(keyring_.value(ch.keyslot), data);
         } else if (mode == 0) {
             out = fn == 1 ? aes_ecb_encrypt(key, data) : aes_ecb_decrypt(key, data);
+        } else if (ctr) {
+            // The counter is kept least significant byte first (the loader reverses its
+            // big-endian counter before the call and again after it), and the device
+            // leaves it advanced by the blocks done.
+            Bytes counter;
+            if (!fetch(ch, ch.iv, 16, counter))
+                return;
+            std::reverse(counter.begin(), counter.end());
+            out = aes128_ctr(key, counter, data);
+            std::uint64_t carry = ch.length / 16;
+            for (std::size_t i = 16; i-- > 0 && carry;) {
+                carry += counter[i];
+                counter[i] = static_cast<std::uint8_t>(carry);
+                carry >>= 8;
+            }
+            std::reverse(counter.begin(), counter.end());
+            next_iv = counter;
         } else {
             Bytes iv;
             if (!fetch(ch, ch.iv, 16, iv))

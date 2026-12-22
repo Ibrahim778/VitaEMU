@@ -2,6 +2,7 @@
 // status block and the eMMC engine's registers. docs/hardware/cmep-io.md.
 #pragma once
 
+#include <vector>
 #include <array>
 #include <cstdint>
 
@@ -16,12 +17,23 @@ public:
     const char* name() const override { return "mailbox"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
-    void reset() override { to_arm_ = 0; }
+    void reset() override {
+        to_arm_ = 0;
+        writes_.clear();
+        wrote_release_ = wrote_hold_ = false;
+    }
     std::uint32_t to_arm() const { return to_arm_; }
+    // What the program wrote, in order (the first 64 writes since reset).
+    const std::vector<std::uint32_t>& writes() const { return writes_; }
+    // Over every write since reset, kept or not: did one carry all of these bits?
+    bool wrote_release() const { return wrote_release_; }  // 0x604: second_loader releases the ARM
+    bool wrote_hold() const { return wrote_hold_; }        // 0x608: it holds the ARM in reset
     void set_to_arm(std::uint32_t value) { to_arm_ = value; }
 
 private:
     std::uint32_t to_arm_ = 0;
+    std::vector<std::uint32_t> writes_;
+    bool wrote_release_ = false, wrote_hold_ = false;
 };
 
 // 0xE0010000, size 0x10. One read-only word at +4 that first_loader's ROM leaves.

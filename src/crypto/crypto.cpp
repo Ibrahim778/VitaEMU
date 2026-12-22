@@ -7,6 +7,7 @@
 #include <string>
 
 #include <mbedtls/aes.h>
+#include <mbedtls/bignum.h>
 #include <mbedtls/cipher.h>
 #include <mbedtls/cmac.h>
 #include <mbedtls/entropy.h>
@@ -336,6 +337,31 @@ Bytes rsa_public(const RsaPublicKey& key, ByteSpan block) {
     Bytes out(kRsaBytes);
     if (mbedtls_rsa_public(&ctx.rsa, block.data(), out.data()) != 0)
         throw std::invalid_argument("RSA block is not below the modulus");
+    return out;
+}
+
+Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
+    struct Mpi {
+        mbedtls_mpi v;
+        Mpi() { mbedtls_mpi_init(&v); }
+        ~Mpi() { mbedtls_mpi_free(&v); }
+        Mpi(const Mpi&) = delete;
+        Mpi& operator=(const Mpi&) = delete;
+    };
+    Mpi a, e, n, x;
+    if (modulus.empty() || (modulus.back() & 1) == 0)
+        throw std::invalid_argument("mod_exp needs an odd modulus");
+    if (mbedtls_mpi_read_binary(&a.v, base.data(), base.size()) != 0 ||
+        mbedtls_mpi_read_binary(&e.v, exponent.data(), exponent.size()) != 0 ||
+        mbedtls_mpi_read_binary(&n.v, modulus.data(), modulus.size()) != 0)
+        throw std::invalid_argument("mod_exp could not read its operands");
+    if (mbedtls_mpi_cmp_int(&n.v, 0) <= 0)
+        throw std::invalid_argument("mod_exp needs an odd modulus");
+    Bytes out(modulus.size());
+    if (mbedtls_mpi_cmp_int(&n.v, 1) == 0)
+        return out;  // everything is 0 modulo 1
+    if (mbedtls_mpi_exp_mod(&x.v, &a.v, &e.v, &n.v, nullptr) != 0 || mbedtls_mpi_write_binary(&x.v, out.data(), out.size()) != 0)
+        throw std::invalid_argument("mod_exp failed");
     return out;
 }
 

@@ -3,7 +3,8 @@
 Source: the henkaku wiki page "Secure Kernel", supplied by the user on 2026-12-21,
 condensed. Much of the page describes firmware 1.69 from a partly corrupt dump;
 addresses and details can differ on 3.65, where psp2's secure_kernel source is the
-check.
+check. Eight statements of the page that the 3.65 source contradicts were corrected
+from it on 2026-12-22; each is marked "(3.65 source)".
 
 secure_kernel is the second loader image the Cmep runs. It stays resident, loads
 secure modules for the ARM side and serves them system calls.
@@ -12,13 +13,15 @@ secure modules for the ARM side and serves them system calls.
 
 Cmep RAM is `0x00800000`-`0x0081FFFF`: kernel `0x00800000`-`0x00809FFF`, module region
 `0x0080A000` for 0x16000 bytes. Secure modules start at `0x0080B000`. The ARM
-TrustZone range it accepts is `0x40000000`-`0x402FFFFF`; the non-secure limit is read
+TrustZone range it accepts is `0x40000000`-`0x401FFFFF` (3.65 source; the page says
+`0x402FFFFF`); the non-secure limit is read
 from slot 0x513 (`0xE0062260`).
 
 ## Start
 
 Entry is at offset 0x100. It disables interrupts, clears .bss, sets the stack
-(`0x808FF0` on 1.69) and reads the trace-enable flag from `0xE005003C`. It clears CFG
+(`0x808FF0`) and seeds its stack-protector guard with a random word from `0xE005003C`
+(3.65 source; the page calls this a trace-enable flag). It clears CFG
 bit 4 (exception vectors move to `0x00800000`) and sets bit 3 (interrupt table at
 `0x00800030`), writes a jump at the reset vector, sets up the instruction cache from
 uncached code at `0x400B0`, and ORs `0x400` into CFG. Then `main`.
@@ -33,8 +36,8 @@ memory from `0x00800100` up.
    message 0x101, go to state 2, wait for the ARM side to post the shared buffer
    address, write `0xFFFFFFFF` to the mailbox. On failure send 0x802F and stop.
 3. Check: `0xE0020004` with bit 4 masked must be 0; `0xE0010004` must be
-   `0x80000005`; slot 0x501's first word (`0xE0062020`) must have no bits outside
-   `0xB`; and the firmware version must equal the kernel's own (a downgrade check).
+   `0x80000005`; slot 0x501's first word (`0xE0062020`), with bits `0xB` masked off,
+   must equal 4 (3.65 source; the page says no bits outside `0xB`); and the firmware version must equal the kernel's own (a downgrade check).
 4. Set up the MeP interrupt controller, go to state 3, send message 0x102, save the
    kernel context, enable interrupts and sleep.
 5. When the state becomes 9, send message 0x106 and stop.
@@ -57,8 +60,8 @@ zeroes then protects 0x400-0x47F, 0x500-0x57F, 0x600-0x607 and 0x700-0x7FF.
 | Call | Name | Behaviour |
 |---|---|---|
 | 1 | unload | state 8, pass r1 back, send message 1, clear the module region, restart the kernel |
-| 2 | ready to suspend | sets a flag; `0x800F0329` if already set |
-| 3 | suspend if requested | suspends when the ARM side has asked |
+| 2 | enter critical section | nests (3.65 source; the page calls 2 and 3 suspend flags) |
+| 3 | leave critical section | on the outermost leave, a stop or suspend that was requested meanwhile runs |
 | 4 | register IRQ handler | r1 number (allowed mask `0xE7E` on number × 2), r2 handler or 0, r3 where to store the old one |
 | 5 | trace printf | |
 | 6 | is loadable | checks a SELF's authority ID, platform, media type, attributes, shared secret, activation and version (against slot 0x50E) with the revocation list |
@@ -75,9 +78,9 @@ Handled in any state, then `0xFFFFFFFF` is written to `0xE0000010`:
 | Command | Behaviour |
 |---|---|
 | 0xB01 | reset through pervasive reset register +0x190 so the keyring mask can be rewritten; set mask `0x10` on slots 0x20E and 0x20F (`0xE0070008`); write 0 then 1 to `0xE0070000` |
-| 0xC01 | if the low 4 bits of slot 0x50C are non-zero: the same, but writing only 0 to `0xE0070000` |
-| 0xD01 | if the low 4 bits of slot 0x50C are non-zero: as 0xB01 |
-| 0xE01 | as 0xB01; then three reads of `0xE3100000`, and unless they are 0x20, 0x30 and 0x31, write 6 to `0xE0070014` |
+| 0xC01 | if bit 2 of slot 0x50C is set (3.65 source; the page says the low 4 bits): the same, but writing only 0 to `0xE0070000` |
+| 0xD01 | if bit 2 of slot 0x50C is set: as 0xB01 |
+| 0xE01 | as 0xB01; then the low 24 bits of `0xE3100000` are read, and unless they are 0x20, 0x30 or 0x32 (3.65 source; the page says 0x31), 6 is written to `0xE0070014` |
 | 0xF01 | build the SKSO and copy it to `0x4001FF00` (below) |
 
 Allowed only in some states (else `0x8029`; unknown ID `0x802A`). The allowed-command
@@ -94,10 +97,11 @@ mask per state: 2: `0x2`; 3: `0x78E`; 4: `0x2`; 5: `0x72`; 6: `0x42`; 7: `0x2`;
 | 0x601 | restart | stop the DMAC, clear the module region, jump to the entry point |
 | 0x80901 | set trace buffer | address and size, checked to be TrustZone memory |
 | 0x80A01 | set revocation list | reads 8 bytes; 1 on success |
-| 0x1001 | set coredump key | derives the kernel coredump key from slot 0x51A into DMAC5 slot 0x1B |
+| 0x1001 | set coredump key | copies the eight words of slot 0x51A to `0xE04E0360`, DMAC5 key slot 0x1B (3.65 source; the page says it derives a key) |
 
 Messages to the ARM side: 1 module unloaded, 0x101 kernel up, 0x102 ready to load,
-0x103 module restored, 0x106 stopping, 0x107 module suspending, 0x108 suspend ready.
+0x103 module restored, 0x104 module cleaned up, sent with state 7 (3.65 source; not on
+the page), 0x106 stopping, 0x107 module suspending, 0x108 suspend ready.
 
 ## SKSO (command 0xF01)
 

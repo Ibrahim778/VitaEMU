@@ -33,6 +33,7 @@ private:
     static bool is_storage(Addr offset);
     Diagnostics& diag_;
     EventSink events_;
+    bool bus_idle_ = true;
     std::uint32_t revision_;
     std::map<Addr, std::uint32_t> regs_;
 };

@@ -70,6 +70,7 @@ public:
 
 private:
     void record(const MmioRecord& record);
+    void note(const MmioRecord& record);  // into the recent list and the trace, nothing more
     void restart_window();
 
     bool enabled_[6] = {};
@@ -83,6 +84,8 @@ private:
     std::uint64_t window_instructions_ = 0;
     unsigned window_addresses_ = 0;  // 0, 1, 2, or 3 meaning "more than two"
     std::uint64_t window_key_[2] = {};  // address, with bit 32 set for a control-bus register
+    std::uint32_t window_value_[2] = {};  // what each last read as
+    bool window_has_device() const;
     std::uint32_t window_pc_ = 0;
     std::uint32_t pc_ = 0;
     std::uint64_t since_read_ = 0;  // instructions since the last read in the window

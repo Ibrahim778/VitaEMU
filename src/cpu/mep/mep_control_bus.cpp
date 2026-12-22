@@ -92,7 +92,9 @@ void MepControlBus::tick() {
     if (++timer_prescale_ < (1u << timer_divider_))
         return;
     timer_prescale_ = 0;
-    if (++timer_count_ == timer_compare_) {
+    // At or past the compare value: a compare the counter has already passed ends the
+    // wait at once instead of after a full turn of the counter.
+    if (++timer_count_ >= timer_compare_) {
         timer_status_ |= 1;
         timer_enable_ = 0;
     }

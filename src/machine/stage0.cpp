@@ -30,6 +30,8 @@ MachineKeys machine_keys_from(const KeysPage& page) {
         keys.rom_slots.push_back(page.rom_slot(static_cast<std::uint32_t>(0x300 + i)));
     keys.slot_605 = page.slot_605();
     keys.smi_modulus = modulus_big_endian(page.smi_modulus());
+    keys.syscon_b = page.keyset(0xB);
+    keys.syscon_f = page.keyset(0xF);
     return keys;
 }
 
@@ -143,9 +145,10 @@ void machine_stage0(CmepMachine& machine, const Stage0Inputs& in) {
         ring.command(word);
     for (std::uint32_t word : loader.protect_after_policy)
         ring.command(word);
-    // the boot parameters are left in slot 0x501 (a cold boot from the eMMC),
+    // the boot parameters are left in slot 0x501: word 0 is 0 for an ordinary start from
+    // the eMMC (1 would mean the external-boot probe failed, and second_loader refuses
+    // that), word 7 carries the key revision,
     Bytes params(Keyring::kSlotSize, 0);
-    wr32(params, 0, 1);
     wr32(params, 28, static_cast<std::uint32_t>(loader.key_revision) << 28);
     ring.store(0x501, params, keyflag::cmep_write);
     ring.command(0x08000501);

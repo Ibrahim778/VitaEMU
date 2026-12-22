@@ -31,6 +31,23 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     pervasive_->on_cmep_clock = [this](unsigned mhz) { cpu.set_clock_hz(std::uint64_t{mhz} * 1'000'000); };
     gpios_[0] = std::make_shared<Gpio>(0, sink);
     gpios_[1] = std::make_shared<Gpio>(1, sink);
+    sdif_ = std::make_shared<Sdif>(bus, diag);
+    spi_ = std::make_shared<Spi>();
+    ddrc_ = std::make_shared<Ddrc>();
+    bignum_ = std::make_shared<Bignum>(diag);
+    bignum_->on_done = [this] { status_block_->set_bignum_done(1); };
+    spi_->on_transfer = [this](ByteSpan sent) -> Bytes {
+        if (!syscon_) {
+            diag.stop("syscon", "a transfer on SPI 0 with no syscon attached");
+            return {};
+        }
+        return syscon_->exchange(sent);
+    };
+    spi_->on_ready = [this](bool level) { gpios_[0]->set_input(4, level); };
+    gpios_[0]->on_output = [this](unsigned pin, bool level) {
+        if (pin == 3)
+            spi_->request(level);
+    };
 
     bus.map_device(cmepmap::mailbox, 0x20, mailbox_);
     bus.map_device(cmepmap::boot_status, 0x10, boot_status_);
@@ -40,6 +57,14 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     bus.map_device(cmepmap::keyring_readout, 0x8000, keyring.readout());
     bus.map_device(cmepmap::emmc_engine, 0x20, emmc_engine_);
     bus.map_device(cmepmap::gpio1, 0x100, gpios_[1]);
+    bus.map_device(cmepmap::sdif0, 0x100, sdif_);
+    bus.map_device(cmepmap::spi0, 0x100, spi_);
+    bus.map_device(cmepmap::ddrc, 0x10000, ddrc_);
+    bus.map_device(cmepmap::bignum, 0x1000, bignum_);
+    diag.mask_range(cmepmap::bignum, 0x800);  // operands and results
+    diag.mask_range(cmepmap::bignum + 0x808, 4);  // exponent words: a private key, in a signing operation
+    diag.mask_range(cmepmap::spi0, 8);  // the FIFOs carry syscon payloads
+    diag.mask_range(cmepmap::sdif0 + 0x20, 4);  // the data register carries eMMC sectors
     bus.map_device(cmepmap::gpio0, 0x100, gpios_[0]);
     bus.map_device(cmepmap::pervasive, 0x11000, pervasive_);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++) {
@@ -59,8 +84,35 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     cpu.reset();
 }
 
+void CmepMachine::attach_emmc(BlockDevice& storage) {
+    card_ = std::make_unique<EmmcCard>(storage, diag);
+    sdif_->attach(card_.get());
+}
+
+void CmepMachine::attach_syscon(SysconInputs inputs) {
+    syscon_inputs_ = std::move(inputs);
+    build_syscon();
+}
+
+void CmepMachine::build_syscon() {
+    voltages_.clear();
+    syscon_.reset();
+    if (!syscon_inputs_)
+        return;
+    syscon_ = std::make_unique<SysconModel>(*syscon_inputs_, random_, diag,
+                                            [this](const std::string& kind, const std::string& text) { event(kind, text); });
+    syscon_->on_voltage = [this](unsigned rail, unsigned code) { voltages_.emplace_back(rail, code); };
+}
+
 void CmepMachine::power_on() {
     keyring.power_on();
+    spi_->reset();
+    ddrc_->reset();
+    bignum_->reset();
+    build_syscon();
+    sdif_->reset();
+    if (card_)
+        card_->power_on();
     mailbox_->reset();
     boot_status_->set(0);
     status_block_->reset();

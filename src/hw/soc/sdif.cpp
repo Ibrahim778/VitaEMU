@@ -1,0 +1,260 @@
+#include "hw/soc/sdif.h"
+
+#include <cstdio>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace vitaemu {
+
+namespace {
+
+// Normal status bits.
+constexpr std::uint16_t kCommandComplete = 0x0001, kTransferComplete = 0x0002, kBufferReadReady = 0x0020;
+constexpr std::uint16_t kErrorSummary = 0x8000;
+// Error status bits.
+constexpr std::uint16_t kCommandTimeout = 0x0001;
+
+std::string hex32(std::uint32_t v) {
+    char buf[12];
+    std::snprintf(buf, sizeof buf, "%08x", v);
+    return buf;
+}
+
+}  // namespace
+
+Sdif::Sdif(Bus& bus, Diagnostics& diag) : bus_(bus), diag_(diag) {}
+
+void Sdif::reset() {
+    block_size_ = block_count_ = transfer_mode_ = 0;
+    argument_ = adma_address_ = 0;
+    response_.fill(0);
+    host_control_ = power_ = timeout_ = 0;
+    clock_ = 0;
+    normal_status_ = error_status_ = 0;
+    enables_.fill(0);
+    fifo_.clear();
+    fifo_block_left_ = 0;
+}
+
+std::uint32_t Sdif::read(Addr offset, unsigned size) {
+    const auto need = [&](unsigned want) {
+        if (size != want)
+            throw UnmappedOffset(name(), offset);
+    };
+    switch (offset) {
+    case 0x04: need(2); return block_size_;
+    case 0x06: need(2); return block_count_;
+    case 0x08: need(4); return argument_;
+    case 0x0C: need(2); return transfer_mode_;
+    case 0x10: case 0x14: case 0x18: case 0x1C:
+        need(4);
+        return response_[(offset - 0x10) / 4];
+    case 0x20: {
+        // The data port: as many bytes as the access is wide.
+        if (fifo_.size() < size)
+            throw UnmappedOffset(name(), offset);  // nothing to read: a guest error
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < size; i++) {
+            value |= static_cast<std::uint32_t>(fifo_.front()) << (8 * i);
+            fifo_.pop_front();
+        }
+        fifo_block_left_ -= size < fifo_block_left_ ? size : fifo_block_left_;
+        if (fifo_block_left_ == 0) {
+            if (fifo_.empty()) {
+                normal_status_ |= kTransferComplete;
+            } else {
+                const std::size_t block = block_size_ & 0xFFF;
+                fifo_block_left_ = fifo_.size() < block ? fifo_.size() : block;
+                normal_status_ |= kBufferReadReady;
+            }
+        }
+        return 0 == size ? 0 : value;
+    }
+    case 0x24: {
+        need(4);
+        // Card state stable; card present; buffer read enable while PIO data waits.
+        std::uint32_t state = 0x00020000;
+        if (card_)
+            state |= 0x00050000;
+        if (!fifo_.empty())
+            state |= 0x00000800;
+        return state;
+    }
+    case 0x28: need(1); return host_control_;
+    case 0x29: need(1); return power_;
+    case 0x2C: need(2); return clock_;
+    case 0x2E: need(1); return timeout_;
+    case 0x2F: need(1); return 0;  // a reset is over as soon as it is asked for
+    case 0x30: need(2); return normal_status_ | (error_status_ ? kErrorSummary : 0);
+    case 0x32: need(2); return error_status_;
+    case 0x34: case 0x36: case 0x38: case 0x3A:
+        need(2);
+        return enables_[(offset - 0x34) / 2];
+    case 0x58: need(4); return adma_address_;
+    default:
+        throw UnmappedOffset(name(), offset);
+    }
+}
+
+void Sdif::write(Addr offset, unsigned size, std::uint32_t value) {
+    const auto need = [&](unsigned want) {
+        if (size != want)
+            throw UnmappedOffset(name(), offset);
+    };
+    switch (offset) {
+    case 0x04: need(2); block_size_ = static_cast<std::uint16_t>(value); break;
+    case 0x06: need(2); block_count_ = static_cast<std::uint16_t>(value); break;
+    case 0x08: need(4); argument_ = value; break;
+    case 0x0C: need(2); transfer_mode_ = static_cast<std::uint16_t>(value); break;
+    case 0x0E: need(2); run_command(static_cast<std::uint16_t>(value)); break;
+    case 0x28: need(1); host_control_ = static_cast<std::uint8_t>(value); break;
+    case 0x29: need(1); power_ = static_cast<std::uint8_t>(value); break;
+    case 0x2C:
+        need(2);
+        // The internal clock is stable (bit 1) as soon as it is enabled (bit 0).
+        clock_ = static_cast<std::uint16_t>((value & ~2u) | ((value & 1) ? 2 : 0));
+        break;
+    case 0x2E: need(1); timeout_ = static_cast<std::uint8_t>(value); break;
+    case 0x2F:
+        need(1);
+        if (value & 1) {
+            reset();  // the whole controller; the card is not touched
+        } else if (value & 6) {
+            fifo_.clear();  // the command or data line
+            fifo_block_left_ = 0;
+        }
+        break;
+    case 0x30: need(2); normal_status_ &= static_cast<std::uint16_t>(~value); break;
+    case 0x32: need(2); error_status_ &= static_cast<std::uint16_t>(~value); break;
+    case 0x34: case 0x36: case 0x38: case 0x3A:
+        need(2);
+        enables_[(offset - 0x34) / 2] = static_cast<std::uint16_t>(value);
+        break;
+    case 0x58: need(4); adma_address_ = value; break;
+    default:
+        throw UnmappedOffset(name(), offset);
+    }
+}
+
+void Sdif::fail(std::uint16_t error_bits) {
+    error_status_ |= error_bits;
+}
+
+void Sdif::run_command(std::uint16_t command) {
+    commands_++;
+    const unsigned index = command >> 8;
+    const unsigned response_type = command & 3;  // 0 none, 1 long, 2 short, 3 short with busy
+    const bool data_present = (command & 0x20) != 0;
+    fifo_.clear();
+    fifo_block_left_ = 0;
+
+    EmmcCard::Reply reply;
+    if (!card_ || !card_->command(index, argument_, reply)) {
+        fail(kCommandTimeout);  // nobody answered
+        return;
+    }
+
+    // The response registers. A long response arrives without its checksum byte, so it
+    // sits eight bits down from where the card's register has it.
+    if (reply.kind == EmmcCard::Kind::R2) {
+        for (unsigned i = 0; i < 4; i++) {
+            std::uint32_t word = 0;
+            for (unsigned k = 0; k < 4; k++) {
+                const unsigned byte = 4 * i + k + 1;
+                if (byte < 16)
+                    word |= static_cast<std::uint32_t>(reply.wide[byte]) << (8 * k);
+            }
+            response_[i] = word;
+        }
+    } else if (reply.kind != EmmcCard::Kind::None) {
+        response_[0] = reply.word;
+    }
+    std::uint16_t raised = kCommandComplete;
+    if (response_type == 3)
+        raised |= kTransferComplete;  // the busy signal has ended
+
+    if (data_present != !reply.data.empty()) {
+        diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about whether data follows");
+        return;
+    }
+    if (data_present) {
+        if (!(transfer_mode_ & 0x10)) {
+            diag_.stop("sdif", "CMD" + std::to_string(index) + ": data towards the card is not modelled");
+            return;
+        }
+        const std::size_t block = block_size_ & 0xFFF;
+        const std::size_t blocks = (transfer_mode_ & 0x02) ? block_count_ : 1;
+        if (block * blocks != reply.data.size()) {
+            diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host expects " + std::to_string(block * blocks) +
+                                   " bytes, a different size from the card's " + std::to_string(reply.data.size()));
+            return;
+        }
+        if (transfer_mode_ & 0x01) {
+            if ((host_control_ & 0x18) != 0x10) {
+                diag_.stop("sdif", "CMD" + std::to_string(index) + ": DMA other than 32-bit ADMA2 is not modelled");
+                return;
+            }
+            if (!adma_deliver(reply.data))
+                return;
+            raised |= kTransferComplete;
+        } else {
+            fifo_.assign(reply.data.begin(), reply.data.end());
+            fifo_block_left_ = block;
+            raised |= kBufferReadReady;
+        }
+    }
+    normal_status_ |= raised;
+}
+
+// Walks the ADMA2 descriptor table and puts the data where it says. Everything is
+// checked before the first byte is written.
+bool Sdif::adma_deliver(const Bytes& data) {
+    std::vector<std::pair<Addr, std::size_t>> parts;
+    std::size_t covered = 0;
+    Addr at = adma_address_;
+    while (covered < data.size()) {
+        std::uint8_t d[8];
+        if (!bus_.read_block(at, d)) {
+            diag_.stop("sdif", "the ADMA2 table at " + hex32(at) + " is not in memory");
+            return false;
+        }
+        const std::uint8_t attr = d[0];
+        // Valid, and a transfer (act = 2). Links and reserved kinds are not modelled.
+        if (!(attr & 0x01) || (attr & 0x30) != 0x20) {
+            diag_.stop("sdif", "ADMA2 descriptor at " + hex32(at) + " is not a valid transfer descriptor");
+            return false;
+        }
+        std::size_t length = d[2] | d[3] << 8;
+        if (length == 0)
+            length = 0x10000;
+        const Addr target = d[4] | d[5] << 8 | d[6] << 16 | static_cast<Addr>(d[7]) << 24;
+        const std::size_t take = length < data.size() - covered ? length : data.size() - covered;
+        std::uint8_t probe[1];
+        const std::uint64_t last = std::uint64_t{target} + take - 1;
+        if (last > 0xFFFFFFFFu || !bus_.read_block(target, probe) || !bus_.read_block(static_cast<Addr>(last), probe)) {
+            diag_.stop("sdif", "an ADMA2 descriptor's target, " + std::to_string(take) + " bytes at " + hex32(target) +
+                                   ", is not memory");
+            return false;
+        }
+        parts.emplace_back(target, take);
+        covered += take;
+        if ((attr & 0x02) && covered < data.size()) {
+            diag_.stop("sdif", "the ADMA2 table is shorter than the transfer: it ends after " + std::to_string(covered) +
+                                   " of " + std::to_string(data.size()) + " bytes");
+            return false;
+        }
+        at += 8;
+    }
+    std::size_t offset = 0;
+    for (const auto& [target, take] : parts) {
+        if (!bus_.write_block(target, ByteSpan(data.data() + offset, take))) {
+            diag_.stop("sdif", "an ADMA2 target at " + hex32(target) + " crosses out of its memory");
+            return false;
+        }
+        offset += take;
+    }
+    return true;
+}
+
+}  // namespace vitaemu

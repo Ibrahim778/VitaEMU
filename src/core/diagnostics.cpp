@@ -67,17 +67,38 @@ void Diagnostics::on_control_bus(std::uint32_t pc, std::uint32_t reg, bool write
     r.write = write;
     r.value = value;
     r.control_bus = true;
+    // A timer delay between two polls of a device is part of the wait on that device:
+    // while one is being polled, the timer's registers neither count as progress nor
+    // as something else being read. They do not keep the wait alive either: when the
+    // device itself is no longer read, the window restarts (note_instructions), so one
+    // look at a device followed by a long delay is not a stuck wait.
+    const bool timer = reg >= 0x400 && reg <= 0x405;
+    if (timer && window_has_device()) {
+        note(r);
+        return;
+    }
     record(r);
     if (pending)
         restart_window();
 }
 
-void Diagnostics::record(const MmioRecord& r) {
+bool Diagnostics::window_has_device() const {
+    for (unsigned i = 0; i < window_addresses_ && i < 2; i++)
+        if (!(window_key_[i] >> 32))
+            return true;
+    return false;
+}
+
+void Diagnostics::note(const MmioRecord& r) {
     if (recent_.size() == kRecent)
         recent_.pop_front();
     recent_.push_back(r);
     if (sink_ && enabled_[static_cast<int>(Channel::Mmio)])
         sink_(format(r));
+}
+
+void Diagnostics::record(const MmioRecord& r) {
+    note(r);
 
     // Stuck-wait bookkeeping: a write, or a third address, is progress.
     if (r.write) {
@@ -87,14 +108,25 @@ void Diagnostics::record(const MmioRecord& r) {
     const std::uint64_t key = r.addr | (r.control_bus ? std::uint64_t{1} << 32 : 0);
     since_read_ = 0;
     for (unsigned i = 0; i < window_addresses_ && i < 2; i++)
-        if (window_key_[i] == key)
+        if (window_key_[i] == key) {
+            // A device register that reads differently each time is being used, not
+            // waited on. (The timer's own status is expected to change.)
+            if (!r.control_bus && window_value_[i] != r.value) {
+                restart_window();
+                window_pc_ = r.pc;
+                window_key_[0] = key;
+                window_value_[0] = r.value;
+                window_addresses_ = 1;
+            }
             return;
+        }
     if (window_addresses_ >= 2) {
         restart_window();
         return;
     }
     if (window_addresses_ == 0)
         window_pc_ = r.pc;
+    window_value_[window_addresses_] = r.value;
     window_key_[window_addresses_++] = key;
 }
 

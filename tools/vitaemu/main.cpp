@@ -1,5 +1,14 @@
 // vitaemu: runs the emulated console. So far: the security processor, from the first
 // loader's hand-over into second_loader.
+#ifdef _MSC_VER
+#ifdef _MSC_VER
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+#include <crtdbg.h>
+#include <cstdlib>
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -29,8 +38,8 @@ void usage() {
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, and runs until the program stops, sleeps for good, or reaches\n"
-        "       hardware the emulator does not have yet. Exit status 0 means it got as far\n"
-        "       as the emulator currently goes.\n"
+        "       hardware the emulator does not have yet. Exit status 0 means second_loader\n"
+        "       reported success (the ARM released to run the kernel boot loader).\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -108,6 +117,16 @@ int run(const Options& options) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _MSC_VER
+    // A failure ends with a message and an exit status, never a dialog box.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    _set_error_mode(_OUT_TO_STDERR);
+    for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+#endif
     std::vector<std::string> positional;
     Options options;
     for (int i = 1; i < argc; i++) {

@@ -25,22 +25,29 @@ and the report names the address.
 | `0xE0010000` | boot status |
 | `0xE0020000` | status block |
 | `0xE0030000` | keyring control |
+| `0xE0040000` | big-number unit (`docs/hardware/bignum.md`) |
 | `0xE0050000` | Bigmac |
 | `0xE0060000` | keyring read-out window |
 | `0xE0070000` | eMMC crypto engine |
 | `0xE0100000` | GPIO port 1 |
+| `0xE0A00000` | SPI port 0, to the syscon (`docs/hardware/syscon-model.md`) |
+| `0xE0B00000` | SD host controller 0, to the eMMC (`docs/hardware/sdif-emmc.md`) |
 | `0xE2030000` + `0x10000` x port | UART 0-6 |
 | `0xE20A0000` | GPIO port 0 |
 | `0xE3100000` | pervasive |
+| `0xE6000000` | DDR controller (`docs/hardware/ddrc.md`) |
 
-Not built yet: the SD host controllers (`0xE0B00000`), SPI, the DDR controller, the
-bignum unit, the DMAC, and everything on the ARM side.
+Not built yet: the DMAC, SD host controllers and SPI ports other than the two above,
+and everything on the ARM side.
 
 ### Mailbox
 
 `+0x00` is the word the Cmep leaves for the ARM: first_loader writes 1, second_loader
-ORs in `0x604` on success and `0x608` on failure. It is storage. The words the ARM
-writes and the interrupt belong to a later stage.
+ORs in `0x604` on success ("release the ARM") and `0x608` on failure ("hold it"), and
+on success its exit code then writes `0x700` just before it sleeps. On 3.65 the writes
+seen are `0x605` then `0x700`, or `0x609` alone. It is storage; the model also keeps
+the first 64 values written since reset, which is what `vitaemu run` judges the boot
+by. The words the ARM writes and the interrupt belong to a later stage.
 
 ### Boot status (`0xE0010004`)
 
@@ -51,7 +58,7 @@ Read-only. second_loader requires `(value & 5) == 5` with bit 3 clear; stage 0 s
 | Offset | Behaviour |
 |---|---|
 | `+0x000`, `+0x004` | storage. The loader writes `0x00030003` and 0 before it finishes |
-| `+0x020` | "bignum done": set by the bignum unit (not built), cleared by writing ones |
+| `+0x020` | "bignum done": set by the big-number unit when an operation finishes, cleared by writing ones |
 | `+0x100`-`+0x13C` | sixteen key words: write-only, read as zero, never traced |
 
 ### eMMC crypto engine (`0xE0070000`)

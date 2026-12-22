@@ -118,7 +118,9 @@ The function word is decoded by field:
 | 28 | the result goes into a keyring slot |
 
 Bits 12, 13 and 24-27 are ignored where real code sets them (bits 24 and 25 stop the
-run with AES). DES (bit 6), CTR, SHA-1, SHA-224, CMAC in pieces or with a 192-bit key,
+run with AES). AES-CTR (mode 4) is modelled for 128-bit keys and memory destinations:
+the counter sits in the IV buffer least significant byte first and is left advanced by
+the blocks done. DES (bit 6), SHA-1, SHA-224, CMAC in pieces or with a 192-bit key,
 a descriptor chain or any other bit stops the run with "unknown bigmac function" and the function word.
 
 Rules:

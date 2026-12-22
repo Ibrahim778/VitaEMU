@@ -3,15 +3,20 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 3, stage 2 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
+Status: milestone 3, stage 3 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
 boot ROM does. `vitaemu run` then starts the emulated security processor (a Toshiba MeP
 core, [docs/hardware/mep.md](docs/hardware/mep.md), with its keyring, crypto engine and
-the first few system devices) and runs Sony's `second_loader`. (One value inside it is
-replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) Today that
-goes as far as the loader's first use of the eMMC's host controller, about a thousand
-instructions in: the controller is stage 3. Nothing runs on the ARM cores yet.
+the system devices that program uses: eMMC, syscon, memory controller, big-number
+unit) and runs Sony's `second_loader` from start to finish. (One value inside it is
+replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) The loader checks the
+console's identity and sealed storage, authenticates and decrypts the kernel boot
+loader into memory, and releases the ARM cores from reset:
+[docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". Nothing
+runs on the ARM cores yet, so that is where a run ends. A console installed with an
+earlier version of this tool must be installed again (the idstorage SMI leaf was
+sealed wrongly before stage 3).
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
 and a directory of key files (below). An emulated console is generated, not a copy of a
@@ -63,11 +68,12 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
 checked, decrypted and in memory; the keyring filled and locked) and runs until the
 program stops, sleeps for good, or touches hardware the emulator does not have. It
-prints UART text and progress codes as they happen, then why the run ended and the last
-device accesses before that. Exit status 0 means the run got as far as the emulator
-currently goes. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
-`event`, separated by commas; values read from or written to key registers are shown
-as `<masked>`.
+prints UART text and progress codes as they happen, then why the run ended and, after
+a stop, the last device accesses before it. Exit status 0 means `second_loader`
+reported success; anything else (a failure report, a stop, the instruction limit) is 1. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
+`event`, separated by commas; values read from or written to key registers, and the
+data registers of the syscon port, the eMMC and the big-number unit, are shown as
+`<masked>`.
 
 ### An emulated console
 

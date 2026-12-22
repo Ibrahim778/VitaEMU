@@ -21,6 +21,10 @@ void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset != 0)
         throw UnmappedOffset(name(), offset);
     to_arm_ = value;
+    wrote_release_ = wrote_release_ || (value & 0x604) == 0x604;
+    wrote_hold_ = wrote_hold_ || (value & 0x608) == 0x608;
+    if (writes_.size() < 64)
+        writes_.push_back(value);
 }
 
 std::uint32_t BootStatus::read(Addr offset, unsigned size) {
@@ -68,6 +72,7 @@ std::uint32_t EmmcEngine::read(Addr offset, unsigned size) {
     need_word(name(), offset, size);
     switch (offset) {
     case 0x00: return control_;
+    case 0x04: return 0;  // status: bit 0 clear is what second_loader requires (sl/boot.c:216)
     case 0x08: return key_slots_;
     case 0x14: return mode_;
     default: throw UnmappedOffset(name(), offset);

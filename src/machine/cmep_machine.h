@@ -2,6 +2,7 @@
 // docs/hardware/cmep-io.md has the memory map.
 #pragma once
 
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -16,7 +17,13 @@
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
 #include "hw/cmep/keyring.h"
+#include "hw/emmc/card.h"
 #include "hw/soc/gpio.h"
+#include "hw/cmep/bignum.h"
+#include "hw/soc/ddrc.h"
+#include "hw/soc/sdif.h"
+#include "hw/soc/spi.h"
+#include "hw/syscon/syscon_model.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
 
@@ -33,6 +40,10 @@ inline constexpr Addr keyring = 0xE0030000, bigmac = 0xE0050000, keyring_readout
 inline constexpr Addr emmc_engine = 0xE0070000, gpio1 = 0xE0100000, sdif0 = 0xE0B00000;
 inline constexpr Addr uart0 = 0xE2030000, gpio0 = 0xE20A0000, pervasive = 0xE3100000;
 inline constexpr unsigned uart_ports = 7;
+
+inline constexpr Addr spi0 = 0xE0A00000;
+inline constexpr Addr ddrc = 0xE6000000;
+inline constexpr Addr bignum = 0xE0040000;
 }  // namespace cmepmap
 
 struct MachineOptions {
@@ -64,6 +75,22 @@ public:
     BootStatus& boot_status() { return *boot_status_; }
     StatusBlock& status_block() { return *status_block_; }
     EmmcEngine& emmc_engine() { return *emmc_engine_; }
+    Sdif& sdif() { return *sdif_; }
+
+    // Puts an eMMC card over this storage behind SDIF 0. The storage must outlive the
+    // machine. Without one the controller reports an empty socket.
+    void attach_emmc(BlockDevice& storage);
+    EmmcCard* emmc_card() { return card_.get(); }
+
+    Spi& spi() { return *spi_; }
+    Ddrc& ddrc() { return *ddrc_; }
+    Bignum& bignum() { return *bignum_; }
+    // Puts a syscon behind SPI 0 (request on GPIO 0 pin 3, "answer ready" on pin 4).
+    // Without one a transfer finds nobody there, which stops the run.
+    void attach_syscon(SysconInputs inputs);
+    SysconModel* syscon() { return syscon_.get(); }
+    // Rail voltages the program asked the syscon for, in order: rail, code.
+    const std::vector<std::pair<unsigned, unsigned>>& voltages() const { return voltages_; }
 
     // "uart", "progress", "arm reset": in the order they happened.
     const std::vector<MachineEvent>& events() const { return events_; }
@@ -89,6 +116,15 @@ private:
     std::shared_ptr<BootStatus> boot_status_;
     std::shared_ptr<StatusBlock> status_block_;
     std::shared_ptr<EmmcEngine> emmc_engine_;
+    std::shared_ptr<Sdif> sdif_;
+    std::unique_ptr<EmmcCard> card_;
+    std::shared_ptr<Spi> spi_;
+    std::shared_ptr<Ddrc> ddrc_;
+    std::shared_ptr<Bignum> bignum_;
+    std::optional<SysconInputs> syscon_inputs_;
+    std::unique_ptr<SysconModel> syscon_;
+    std::vector<std::pair<unsigned, unsigned>> voltages_;
+    void build_syscon();
     std::shared_ptr<Bigmac> bigmac_;
     std::shared_ptr<Pervasive> pervasive_;
     std::array<std::shared_ptr<Gpio>, 2> gpios_;

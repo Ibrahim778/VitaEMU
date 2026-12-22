@@ -18,7 +18,9 @@ void check_smi_keys(ByteSpan slot213, const SmiKeys& k) {
 }
 
 // second_loader derives each key by decrypting a seed with slot 0x213.
-Bytes derive(ByteSpan slot213, const Bytes& seed, const Bytes& iv) { return aes_cbc_decrypt(slot213, iv, seed); }
+// A layer key: the seed encrypted with slot 0x213. second_loader starts Bigmac with
+// direction 1 (encrypt), whatever the reference source's function name says.
+Bytes derive(ByteSpan slot213, const Bytes& seed, const Bytes& iv) { return aes_cbc_encrypt(slot213, iv, seed); }
 
 }  // namespace
 

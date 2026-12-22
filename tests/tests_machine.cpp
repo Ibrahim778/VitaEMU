@@ -1,4 +1,5 @@
 // Tests of the Cmep machine and of stage 0 in its machine form.
+#include <map>
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -7,6 +8,9 @@
 
 #include <filesystem>
 
+#include "storage/emmc_layout.h"
+#include "firmware/sce.h"
+#include "firmware/slb2.h"
 #include "boot/install.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
@@ -193,7 +197,7 @@ void machine_memory_map() {
             CHECK(mem(m, a, 16) == ramp(16, 7));
         }
         for (Addr a : {Addr{0}, Addr{0x100000}, cmepmap::sram + 0x20000, cmepmap::secure_ram0 + 0x8000,
-                       cmepmap::dram + 0x100000, cmepmap::sdif0}) {
+                       cmepmap::dram + 0x100000, Addr{0xE0FF0000}, Addr{0xE0080000}}) {
             std::uint32_t v = 0;
             CHECK(!m.bus.read(a, 4, v));
         }
@@ -205,6 +209,7 @@ void machine_memory_map() {
         CHECK(m.bus.read(cmepmap::mailbox, 4, v) && m.bus.read(cmepmap::boot_status + 4, 4, v));
         CHECK(m.bus.read(cmepmap::status_block, 4, v) && m.bus.read(cmepmap::emmc_engine, 4, v));
         CHECK(m.bus.read(cmepmap::gpio0, 4, v) && m.bus.read(cmepmap::gpio1, 4, v));
+        CHECK(m.bus.read(cmepmap::sdif0 + 0x24, 4, v) && v == 0x00020000);  // no card in an unattached machine
         CHECK(m.bus.read(cmepmap::uart0 + 0x28, 4, v) && m.bus.read(cmepmap::uart0 + 0x60000 + 0x28, 4, v));
         CHECK(m.bus.read(cmepmap::keyring_readout + (0x500 - 0x400) * 0x20, 4, v));
     }
@@ -220,8 +225,8 @@ void machine_memory_map() {
         return lower(m.diag.report().detail);
     };
     CHECK(run_load(0x00100000).find("00100000") != std::string::npos);  // the boot ROM is not there
-    CHECK(run_load(cmepmap::sdif0 + 0x2C).find("e0b0002c") != std::string::npos);
-    CHECK(run_load(cmepmap::pervasive + 0x4000).find("e3104000") != std::string::npos);  // a register nobody modelled
+    CHECK(run_load(0xE0FF002C).find("e0ff002c") != std::string::npos);
+    CHECK(run_load(cmepmap::pervasive + 0x4018).find("e3104018") != std::string::npos);  // a register nobody modelled
     {
         // Asleep with nothing that could wake it.
         CmepMachine m(small());
@@ -412,6 +417,99 @@ MachineKeys fake_machine_keys() {
                        mixed(256, 77)};
 }
 
+// first_loader's boot parameters for an ordinary start from the eMMC: word 0 is 0 (a
+// failed external-boot probe would leave 1, which second_loader refuses), word 7 holds
+// the key revision. The loader reads them through the read-out window.
+void stage0_boot_parameters_normal_boot() {
+    const MachineKeys keys = fake_machine_keys();
+    const Installed in;
+    const LoadedLoader sk = run_stage0(*in.dev, in.console, keys.loader, LoaderName::SecureKernel);
+    CmepMachine m(small());
+    machine_stage0(m, Stage0Inputs{in.console, keys, sk, false});
+    const Addr window = cmepmap::keyring_readout + (0x501 - 0x400) * 0x20;
+    std::uint32_t word0 = 0xFFFFFFFF, word7 = 0;
+    CHECK(m.bus.read(window, 4, word0) && m.bus.read(window + 28, 4, word7));
+    CHECK((word0 & 7) == 0 && word0 == 0);
+    CHECK(word7 == static_cast<std::uint32_t>(sk.key_revision) << 28 && sk.key_revision == 2);
+    for (Addr o = 4; o < 28; o += 4) {
+        std::uint32_t w = 1;
+        CHECK(m.bus.read(window + o, 4, w) && w == 0);
+    }
+}
+
+// The syscon's link as the machine wires it: SPI 0, the request line on GPIO 0 pin 3,
+// "answer ready" on pin 4.
+void machine_syscon_over_spi() {
+    const auto inputs = [] {
+        SysconInputs in;
+        in.nvs = Bytes(0xB60, 0x5A);
+        in.scratchpad = Bytes(0x100, 0xA5);
+        return in;
+    };
+    const auto w = [](CmepMachine& m, Addr a, std::uint32_t v) { return m.bus.write(a, 4, v); };
+    const auto r = [](CmepMachine& m, Addr a) {
+        std::uint32_t v = 0xDEAD;
+        CHECK(m.bus.read(a, 4, v));
+        return v;
+    };
+    // One packet the way second_loader sends it: version query.
+    const auto send_version = [&](CmepMachine& m) {
+        CHECK(w(m, cmepmap::gpio0 + 0x0C, 1u << 3) && w(m, cmepmap::gpio0 + 0x00, 1u << 3));
+        CHECK(w(m, cmepmap::gpio0 + 0x14, 3u << 8));
+        CHECK(w(m, cmepmap::pervasive + 0x2104, 1) && r(m, cmepmap::pervasive + 0x2104) == 1);
+        CHECK(w(m, cmepmap::pervasive + 0x1104, 0) && r(m, cmepmap::pervasive + 0x1104) == 0);
+        CHECK(w(m, cmepmap::spi0 + 0x20, 0) && w(m, cmepmap::spi0 + 0x24, 0x600));
+        CHECK(w(m, cmepmap::spi0 + 0x04, 0x0001) && w(m, cmepmap::spi0 + 0x04, 0xFD01));
+        CHECK(w(m, cmepmap::spi0 + 0x08, 0) && w(m, cmepmap::spi0 + 0x10, 1));
+        return w(m, cmepmap::gpio0 + 0x08, 1u << 3);
+    };
+    {
+        CmepMachine m;
+        m.power_on();
+        m.attach_syscon(inputs());
+        std::vector<std::string> lines;
+        m.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
+        m.diag.enable(Channel::Mmio, true);
+        CHECK(send_version(m));
+        CHECK(!m.diag.stopped() && m.spi().transfers() == 1);
+        CHECK(r(m, cmepmap::gpio0 + 0x38) & 0x10);
+        CHECK(r(m, cmepmap::spi0 + 0x28) == 5 && r(m, cmepmap::spi0 + 0x2C) == 0);
+        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0000);
+        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0006);  // length 6, result 0
+        CHECK(r(m, cmepmap::spi0 + 0x00) == 0x0306 && r(m, cmepmap::spi0 + 0x00) == 0x0100);
+        // What crossed the FIFOs is never shown: not in the trace, not in a stop report.
+        for (const std::string& line : lines) {
+            const bool fifo = line.find("e0a00000") != std::string::npos || line.find("e0a00004") != std::string::npos;
+            if (fifo)
+                CHECK(line.find("fd01") == std::string::npos && line.find("0306") == std::string::npos);
+        }
+        CHECK(m.diag.masked(cmepmap::spi0) && m.diag.masked(cmepmap::spi0 + 4) && !m.diag.masked(cmepmap::spi0 + 0x28));
+        // Power-on again: the port is empty and the syscon has forgotten the conversation.
+        m.power_on();
+        CHECK(r(m, cmepmap::spi0 + 0x28) == 0 && r(m, cmepmap::spi0 + 0x10) == 0 && m.syscon() != nullptr);
+        CHECK(send_version(m) && m.spi().transfers() == 2 && !m.diag.stopped());
+        CHECK(r(m, cmepmap::gpio0 + 0x38) & 0x10);  // the ready line rose again: it did not stay high across power-on
+    }
+    {
+        // Nobody on the other end: the run stops rather than reading silence.
+        CmepMachine m;
+        m.power_on();
+        send_version(m);
+        CHECK(m.diag.stopped() && m.diag.report().kind == "syscon");
+    }
+    {
+        // Rail voltages asked of the syscon are kept for whoever checks the boot.
+        CmepMachine m;
+        m.power_on();
+        m.attach_syscon(inputs());
+        const Bytes request = SysconModel::packet(0x088E, Bytes{0x01, 0x22});
+        CHECK(!m.syscon()->exchange(request).empty());
+        CHECK(m.voltages() == (std::vector<std::pair<unsigned, unsigned>>{{1, 0x22}}));
+        m.power_on();
+        CHECK(m.voltages().empty());
+    }
+}
+
 void machine_stage0_synthetic() {
     const MachineKeys keys = fake_machine_keys();
     const Installed in;
@@ -479,9 +577,7 @@ void machine_stage0_synthetic() {
         CHECK(m.keyring.flags(slot) == expect.flags(slot));
     // the boot parameters:
     CHECK(m.keyring.flags(0x501) == 0x10000003);
-    Bytes params(32, 0);
-    params[0] = 1;
-    CHECK(own(m.keyring.value(0x501)) == params);
+    CHECK(own(m.keyring.value(0x501)) == Bytes(32, 0));  // key revision 0 here; see stage0_boot_parameters_normal_boot
 
     // The devices.
     CHECK(m.mailbox().to_arm() == 1 && m.boot_status().read(4, 4) == 5);
@@ -497,7 +593,7 @@ void machine_stage0_synthetic() {
         machine_stage0(k, Stage0Inputs{in.console, keys, sk, false});
         CHECK(mem(k, cmepmap::sram, sk.body.size()) == sk.body);
         CHECK(own(k.keyring.value(0x208)) == keys.loader.slot_208[1][0]);
-        CHECK(rd32(k.keyring.value(0x501), 28) == 0x20000000 && rd32(k.keyring.value(0x501), 0) == 1);
+        CHECK(rd32(k.keyring.value(0x501), 28) == 0x20000000 && rd32(k.keyring.value(0x501), 0) == 0);
     }
     // Another console does not get as far as a machine.
     CHECK(throws<Stage0Error>([&] { run_stage0(*in.dev, testfw::console_b(), keys.loader); }));
@@ -565,34 +661,50 @@ void print_stop(CmepMachine& m) {
         std::printf("  event @%llu: %s %s\n", static_cast<unsigned long long>(e.instruction), e.kind.c_str(), e.text.c_str());
 }
 
-// The 3.65 second_loader, unmodified, from stage 0 to its first touch of the SD host
-// controller, which is not built yet.
-void second_loader_reaches_sdif() {
+// What both real-firmware tests start from: the 3.65 update installed for console A.
+struct RealFirmware {
+    KeysPage page;
+    MachineKeys keys;
+    PupImages pup;
+    Console console;
+    MemoryBlockDevice dev;
+    RealFirmware(const fs_path& fw, const fs_path& key_dir)
+        : page(KeysPage::load(key_dir / "keys_page.txt")),
+          keys(machine_keys_from(page)),
+          pup(unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(key_dir))),
+          console(testfw::console_a()),
+          dev(required_sectors(pup)) {
+        CHECK(pup.report.failures.empty() && pup.version == 0x03650000);
+        adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, keys.loader));
+        write_firmware(pup, console, keys.loader, dev);
+    }
+};
+
+std::vector<std::string> event_texts(CmepMachine& m) {
+    std::vector<std::string> texts;
+    for (const MachineEvent& e : m.events())
+        texts.push_back(e.kind + " " + e.text);
+    return texts;
+}
+
+// The 3.65 second_loader, unmodified, from stage 0 to its success exit: the kernel
+// boot loader authenticated, decrypted and in memory, the ARM released from reset.
+void second_loader_reaches_success() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
-    const KeysPage page = KeysPage::load(key_dir / "keys_page.txt");
-    const MachineKeys keys = machine_keys_from(page);
-    const PupImages pup = unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(key_dir));
-    CHECK(pup.report.failures.empty() && pup.version == 0x03650000);
-    Console console = testfw::console_a();
-    adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, keys.loader));
-    MemoryBlockDevice dev(required_sectors(pup));
-    write_firmware(pup, console, keys.loader, dev);
-    const LoadedLoader sl = run_stage0(dev, console, keys.loader);
-
+    RealFirmware real(fw, key_dir);
+    const MachineKeys& keys = real.keys;
+    Console& console = real.console;
+    const LoadedLoader sl = run_stage0(real.dev, console, keys.loader);
     {
         Bytes copy = sl.body;
         const bool little = swap_smi_modulus(copy, keys.smi_modulus, console.smi_key().pub.modulus);
         std::printf("  the image holds SCE's SMI modulus once, %s-endian\n", little ? "little" : "big");
     }
-    {
-        RunRequest request;
-        std::string last;
-        request.out = [&](const std::string& line) { last = line; };
-        CHECK(run_second_loader(dev, console, keys, request) == 0 && last.find("SDIF 0") != std::string::npos);
-    }
     CmepMachine m;
     machine_stage0(m, Stage0Inputs{console, keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(console, keys));
     // The image's key policy, as decoded, leaves the loader the slots it uses later
     // (docs/boot/second-loader.md): a wrong decoding would show here, not as a puzzling
     // refusal further into the boot.
@@ -601,37 +713,317 @@ void second_loader_reaches_sdif() {
     CHECK((m.keyring.flags(0x508) & keyflag::cmep_write) && (m.keyring.flags(0x51B) & keyflag::cmep_write));
     CHECK((m.keyring.flags(0x601) & keyflag::cmep_read) && (m.keyring.flags(0x602) & keyflag::cmep_read));
     CHECK(m.keyring.flags(0x20E) == 0x00100003 && m.keyring.flags(0x20F) == 0x00100003);
-    std::size_t rom_loaded = 0;
-    for (std::uint32_t slot = 0x300; slot < 0x400; slot++)
-        rom_loaded += (m.keyring.flags(slot) & keyflag::has_value) != 0;
-    std::printf("  ROM slots in the key file: %zu of 256\n", rom_loaded);
+
+    // The syscon trace carries command numbers, lengths and results only.
+    std::map<std::string, int> answered;
+    m.diag.set_sink([&](const std::string& line) {
+        const std::size_t at = line.find("command ");
+        if (at == std::string::npos)
+            return;
+        if (line.find("result 00") != std::string::npos)
+            answered[line.substr(at + 8, 4)]++;
+        else if (line.find("result 80") == std::string::npos)  // 0x80: first phase accepted
+            answered["refused " + line.substr(at + 8, 4)]++;
+    });
+    m.diag.enable(Channel::Syscon, true);
     const CmepMachine::End end = m.run(200'000'000);
     std::printf("  ended %d after %llu instructions\n", static_cast<int>(end),
                 static_cast<unsigned long long>(m.cpu.instructions()));
     print_stop(m);
-    CHECK(end == CmepMachine::End::Stopped);
-    const StopReport& r = m.diag.report();
-    CHECK(r.kind == "unmapped access");
-    const std::string detail = lower(r.detail);
-    CHECK(detail.find(" at e0b000") != std::string::npos);  // inside SDIF 0's registers
+    for (const auto& [command, count] : answered)
+        std::printf("  syscon command %s answered %d times\n", command.c_str(), count);
+    std::printf("  eMMC commands %llu, syscon transfers %llu, bignum operations %llu\n",
+                static_cast<unsigned long long>(m.sdif().commands_run()), static_cast<unsigned long long>(m.spi().transfers()),
+                static_cast<unsigned long long>(m.bignum().operations()));
+    for (std::uint32_t w : m.mailbox().writes())
+        std::printf("  mailbox write %08x\n", w);
+    // It ends asleep with nothing able to wake it, and nothing stopped the run.
+    CHECK(end == CmepMachine::End::Idle && !m.diag.stopped() && m.cpu.sleeping());
 
-    // What the loader did on the way.
-    CHECK(m.gpio(0).is_output(7) && m.gpio(0).level(7));
-    CHECK((m.keyring.flags(0x516) & keyflag::has_value) && own(m.keyring.value(0x516)) == Bytes(32, 0));
-    CHECK((m.cpu.ctrl[mepreg::cfg] & 0x18) == 0x08);
-    CHECK(m.pervasive().peek(0x2100) == 1 && m.pervasive().peek(0x1100) == 0);  // GPIO clocked, out of reset
-    CHECK((m.pervasive().peek(0x124) & 1) && m.pervasive().peek(0x20A0) == 1);
-    CHECK(m.pervasive().peek(0x10A0) == 0 && m.pervasive().peek(0x1190) == 0);
-    CHECK(m.emmc_engine().key_slots() == 0x020E020F && m.emmc_engine().control() == 1);
-    CHECK((m.keyring.flags(0x20E) & 0x1FEF0000) == 0 && (m.keyring.flags(0x20F) & 0x1FEF0000) == 0);
-    CHECK(m.mailbox().to_arm() == 1);  // neither success nor failure reported yet
-    CHECK(m.events().empty());  // no UART text, and no Bigmac operation refused
+    // Progress on the POST port, in order, ending '@'. The one UART line is the
+    // loader's own warning that the voltage calibration words are empty (step '_').
+    const std::vector<std::string> expected = {
+        "progress 0x41", "progress 0x43", "progress 0x44", "progress 0x45", "progress 0x54", "progress 0x55", "progress 0x5f",
+        "uart 1 5f: 800f0016", "progress 0x56", "progress 0x4d", "progress 0x51", "progress 0x57", "progress 0x58", "progress 0x46",
+        "progress 0x47", "progress 0x49", "progress 0x59", "progress 0x4e", "progress 0x5e", "progress 0x5a", "progress 0x60",
+        "progress 0x4c", "arm reset 0x0001000f", "progress 0x50", "progress 0x40", "arm reset 0x00000000"};
+    CHECK(event_texts(m) == expected);
+    // The mailbox: the success word, with nothing after it.
+    const std::vector<std::uint32_t>& box = m.mailbox().writes();
+    CHECK(!box.empty() && box.back() == 0x700 && m.mailbox().to_arm() == 0x700);
+    for (std::uint32_t w : box)
+        CHECK((w & 0x608) != 0x608);  // never the failure pattern
+    CHECK(m.pervasive().peek(0x1000) == 0);  // the ARM is out of reset
+
+    // The kernel boot loader is in memory, decrypted, where its program headers say.
+    const Bytes& slb2 = real.pup.images.at("boot_slb2");
+    const Bytes self = slb2_read(slb2, "kernel_boot_loader.self");
+    const std::vector<SceSegment> segments = sce_decrypt(self, KeyStore::load_sceutils_dir(key_dir));
+    const std::size_t elf_at = static_cast<std::size_t>(rd64(self, 0x40)), phdr_at = static_cast<std::size_t>(rd64(self, 0x48));
+    const unsigned phnum = rd16(self, elf_at + 0x2C);
+    std::size_t loaded = 0;
+    for (unsigned i = 0; i < phnum; i++) {
+        const std::size_t ph = phdr_at + 32 * i;
+        const std::uint32_t type = rd32(self, ph), paddr = rd32(self, ph + 12), filesz = rd32(self, ph + 16);
+        if (type != 1 || paddr == 0)
+            continue;  // not loaded, or the 192-byte header segment that has no address
+        const SceSegment* seg = nullptr;
+        for (const SceSegment& s : segments)
+            if (s.data.size() == filesz)
+                seg = &s;
+        std::printf("  KBL: %u bytes at %08x%s\n", filesz, paddr, seg ? "" : " (no such segment in the SELF)");
+        CHECK(seg != nullptr);
+        CHECK(mem(m, paddr, filesz) == seg->data);
+        loaded += filesz;
+    }
+    CHECK(loaded == 226304 + 224 + 97804);  // all three loaded segments were compared
+    // secure_kernel waits, still encrypted, where the second load will find it: the
+    // copy on the eMMC, which the installer personalised for this console (so it is
+    // not the update file's .enp, whose body is under another key).
+    const MasterBlock mb = MasterBlock::parse(real.dev.read_bytes(0, 512));
+    const Partition boot = *mb.find(PartCode::Slb2, true);
+    const Bytes on_disk = real.dev.read_bytes(std::uint64_t{boot.offset} * 512, std::uint64_t{boot.size} * 512);
+    const Bytes sk = slb2_read(on_disk, "secure_kernel.enp");
+    CHECK(sk.size() == 33792 && sk != slb2_read(slb2, "secure_kernel.enp"));
+    CHECK(mem(m, 0x1F850000, sk.size()) == sk);
+    // The other boot modules follow in DRAM from 0x40000500, each on a 512-byte
+    // boundary; 3.65 has no context_auth_sm, so kprx_auth_sm is first.
+    const Bytes kprx = slb2_read(on_disk, "kprx_auth_sm.self"), rvk = slb2_read(on_disk, "prog_rvk.srvk");
+    CHECK(mem(m, 0x40000500, kprx.size()) == kprx);
+    CHECK(mem(m, 0x40000500 + ((static_cast<std::uint32_t>(kprx.size()) + 0x1FF) & ~0x1FFu), rvk.size()) == rvk);
+
+    // What the loader used on the way.
+    // Two RSA checks (the SMI leaf and the boot loader's header), both handshakes and the sealed reads.
+    CHECK(m.sdif().commands_run() == 72 && m.bignum().operations() == 2 && m.spi().transfers() == 45);
+    for (unsigned ch = 0; ch < 4; ch++)
+        CHECK(m.ddrc().channel_state(ch) == 1 && m.ddrc().mode_register(ch, 2) == 3);
+    CHECK(m.voltages().empty());  // uncalibrated: the loader leaves the rails alone
+    // Both handshakes ran to the end (two answers for keyset 0xB, three for 0xF), and
+    // sealed storage was read through the session, not around it. Nothing was refused.
+    CHECK(answered["00a0"] == 2 && answered["00d0"] == 3 && answered["00d2"] == 2);
+    // The one refusal is the model's answer to command 6 (no second hardware info on this board).
+    std::size_t refused = 0;
+    for (const auto& [command, count] : answered)
+        refused += command.find("refused") == 0 ? count : 0;
+    CHECK(refused == 1 && answered["refused 0006"] == 1);
+    // The session keys and boot secrets are locked away from whatever runs next.
+    std::size_t open_slots = 0;
+    for (std::uint32_t slot = 0x502; slot <= 0x57F; slot++)
+        open_slots += (m.keyring.flags(slot) & (keyflag::cmep_read | keyflag::cmep_write)) != 0;
+    std::printf("  slots 0x502-0x57F still readable or writable: %zu\n", open_slots);
+    CHECK(open_slots == 0);
+
+    // The command a person runs agrees.
+    RunRequest request;
+    std::vector<std::string> lines;
+    request.out = [&](const std::string& line) { lines.push_back(line); };
+    CHECK(run_second_loader(real.dev, console, keys, request) == 0);
+    CHECK(!lines.empty() && lines.back().find("second_loader reported success") == 0);
 }
 
 
+// The update installed for console A does not start on console B: the loader on the
+// eMMC is under A's keys, and stage 0 says which check failed.
+void second_loader_fails_on_other_console() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    const Console& other = testfw::console_b();
+    Stage0Step step{};
+    bool refused = false;
+    try {
+        (void)run_stage0(real.dev, other, real.keys.loader);
+    } catch (const Stage0Error& e) {
+        refused = true;
+        step = e.step;
+        std::printf("  stage 0 refused at step %s\n", step_name(e.step));
+    }
+    CHECK(refused && step == Stage0Step::Signature);
+    RunRequest request;
+    std::vector<std::string> lines;
+    request.out = [&](const std::string& line) { lines.push_back(line); };
+    CHECK(throws<Stage0Error>([&] { run_second_loader(real.dev, other, real.keys, request); }));
+    CHECK(lines.empty());  // nothing ran
+}
+
+// A console whose sealed storage was not written for it: the loader's own failure
+// path runs. It holds the ARM in reset, says so on the UART, and the command exits 1.
+void second_loader_rejects_unsealed_console() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    real.console.nvs()[0x20 * 0 + 9] ^= 0x01;  // one bit of the management sector
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    CmepMachine m;
+    machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+    const CmepMachine::End end = m.run(200'000'000);
+    std::printf("  ended %d after %llu instructions; syscon powered off: %d\n", static_cast<int>(end),
+                static_cast<unsigned long long>(m.cpu.instructions()), m.syscon()->powered_off() ? 1 : 0);
+    print_stop(m);
+    for (std::uint32_t w : m.mailbox().writes())
+        std::printf("  mailbox write %08x\n", w);
+    const std::vector<std::uint32_t>& box = m.mailbox().writes();
+    CHECK(!box.empty() && (box.back() & 0x60C) == 0x608);
+    for (std::uint32_t w : box)
+        CHECK((w & 0x604) != 0x604);  // the ARM is never released
+    const std::vector<std::string> texts = event_texts(m);
+    CHECK(std::find(texts.begin(), texts.end(), "progress 0x40") == texts.end());
+    CHECK(std::find(texts.begin(), texts.end(), "arm reset 0x00000000") == texts.end());
+    // The kernel boot loader is not in memory.
+    CHECK(mem(m, 0x40020000, 64) == Bytes(64, 0));
+
+    RunRequest request;
+    std::vector<std::string> lines;
+    request.out = [&](const std::string& line) { lines.push_back(line); };
+    CHECK(run_second_loader(real.dev, real.console, real.keys, request) == 1);
+    bool said = false;
+    for (const std::string& line : lines)
+        said = said || line == "the loader reported failure";
+    CHECK(said);
+}
+
+// The Keys page's syscon keysets are the ones this loader build holds, laid out in the
+// order the syscon model assumes (key A, key B, master, closing data). Equality only.
+void syscon_keyset_matches_image() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    const auto found = [&](const Bytes& what) {
+        return !what.empty() && std::search(sl.body.begin(), sl.body.end(), what.begin(), what.end()) != sl.body.end();
+    };
+    const auto joined = [](std::initializer_list<const Bytes*> parts) {
+        Bytes all;
+        for (const Bytes* p : parts)
+            all.insert(all.end(), p->begin(), p->end());
+        return all;
+    };
+    const SysconKeyset& b = real.keys.syscon_b;
+    const SysconKeyset& f = real.keys.syscon_f;
+    CHECK(b.key_a.size() == 16 && b.key_b.size() == 16 && b.data.size() == 16);
+    CHECK(f.key_a.size() == 16 && f.key_b.size() == 16 && f.master.size() == 16 && f.data.size() == 16);
+    const bool b_pair = found(joined({&b.key_a, &b.key_b})), b_data = found(b.data);
+    const bool f_all = found(joined({&f.key_a, &f.key_b, &f.master, &f.data}));
+    std::printf("  keyset 0xB: key A then key B in the image: %d; closing data in the image: %d\n", b_pair, b_data);
+    std::printf("  keyset 0xF: key A, key B, master, data as one table entry: %d\n", f_all);
+    CHECK(b_pair && b_data && f_all);
+    // The order matters: the same four values in another order are not in the image.
+    CHECK(!found(joined({&f.key_b, &f.key_a, &f.master, &f.data})) && !found(joined({&f.key_a, &f.key_b, &f.data, &f.master})));
+    CHECK(!found(joined({&b.key_b, &b.key_a})) && !found(Bytes(32, 0x5C)));
+}
+
+// With every trace channel on, what the syscon, the eMMC and the bignum unit carry
+// is never printed: lengths and register names only.
+void stage3_traces_masked() {
+    CmepMachine m;
+    m.power_on();
+    MemoryBlockDevice dev(64);
+    Bytes marked(512);
+    for (std::size_t i = 0; i < 512; i += 4) {
+        marked[i] = 0xF0; marked[i + 1] = 0xE1; marked[i + 2] = 0xD2; marked[i + 3] = 0xC3;  // reads as c3d2e1f0
+    }
+    dev.write(5, 1, marked);
+    m.attach_emmc(dev);
+    SysconInputs in;
+    in.nvs = Bytes(0xB60, 0x5A);
+    in.scratchpad = Bytes(0x100, 0x5A);
+    m.attach_syscon(std::move(in));
+    std::vector<std::string> lines;
+    m.diag.set_sink([&](const std::string& line) { lines.push_back(lower(line)); });
+    for (Channel c : {Channel::Mmio, Channel::Uart, Channel::Mailbox, Channel::Emmc, Channel::Syscon, Channel::Event})
+        m.diag.enable(c, true);
+    const auto w = [&](Addr a, unsigned size, std::uint32_t v) { CHECK(m.bus.write(a, size, v)); };
+    const auto r = [&](Addr a, unsigned size) {
+        std::uint32_t v = 0;
+        CHECK(m.bus.read(a, size, v));
+        return v;
+    };
+
+    // eMMC: bring the card up, then read the marked sector through the data register.
+    const Addr sd = cmepmap::sdif0;
+    const auto cmd = [&](unsigned index, std::uint32_t arg, unsigned flags) {
+        w(sd + 0x08, 4, arg);
+        w(sd + 0x0C, 2, 0);
+        w(sd + 0x0E, 2, index << 8 | flags);
+        w(sd + 0x30, 2, r(sd + 0x30, 2));
+        w(sd + 0x32, 2, r(sd + 0x32, 2));
+    };
+    cmd(0, 0, 0x00); cmd(1, 0x40000080, 0x02); cmd(2, 0, 0x09); cmd(3, 0x10000, 0x1A); cmd(9, 0x10000, 0x09); cmd(7, 0x10000, 0x1A);
+    w(sd + 0x04, 2, 0x7200);
+    w(sd + 0x06, 2, 0);
+    w(sd + 0x08, 4, 5);
+    w(sd + 0x0C, 2, 0x10);
+    w(sd + 0x0E, 2, 17 << 8 | 0x3A);
+    std::uint32_t seen = 0;
+    for (int i = 0; i < 128; i++)
+        seen = r(sd + 0x20, 4);
+    CHECK(seen == 0xC3D2E1F0);  // the guest side did get the data
+
+    // Syscon: a read of stored bytes, in its two phases.
+    const auto exchange = [&](std::uint16_t command, const Bytes& payload) {
+        const Bytes packet = SysconModel::packet(command, payload);
+        w(cmepmap::gpio0 + 0x0C, 4, 1u << 3);
+        w(cmepmap::gpio0 + 0x00, 4, 1u << 3);
+        w(cmepmap::spi0 + 0x24, 4, 0x600);
+        for (std::size_t i = 0; i < packet.size(); i += 2)
+            w(cmepmap::spi0 + 0x04, 4, packet[i] | (i + 1 < packet.size() ? packet[i + 1] << 8 : 0));
+        w(cmepmap::spi0 + 0x08, 4, 0);
+        w(cmepmap::spi0 + 0x10, 4, 1);
+        w(cmepmap::gpio0 + 0x08, 4, 1u << 3);
+        std::vector<std::uint32_t> words;
+        while (r(cmepmap::spi0 + 0x28, 4) != 0)
+            words.push_back(r(cmepmap::spi0 + 0x00, 4));
+        w(cmepmap::spi0 + 0x10, 4, 0);
+        return words;
+    };
+    w(cmepmap::gpio0 + 0x14, 4, 3u << 8);
+    w(cmepmap::pervasive + 0x2104, 4, 1);
+    w(cmepmap::pervasive + 0x1104, 4, 0);
+    w(cmepmap::spi0 + 0x20, 4, 0);
+    exchange(0x0090, Bytes{0x00, 0x00, 0x08});
+    exchange(0x0000, {});
+    const std::vector<std::uint32_t> stored = exchange(0x0090, Bytes{0x00, 0x00, 0x08});
+    bool got_store = false;
+    for (std::uint32_t word : stored)
+        got_store = got_store || word == 0x5A5A;
+    CHECK(got_store && !m.diag.stopped());
+
+    // Bignum: marked operands in, a result out.
+    const Addr bn = cmepmap::bignum;
+    for (unsigned i = 0; i < 64; i++) {
+        w(bn + 0x108 + 4 * i, 4, i == 0 ? 0xB1A5ED01 : 0xB1A5ED00);
+        w(bn + 0x400 + 4 * i, 4, 0xB1A5ED01);
+    }
+    w(bn + 0x800, 4, 0x90000000 | 64u << 18 | 1u << 9);
+    CHECK(r(bn + 0x804, 4) & (1u << 26));
+    w(bn + 0x808, 4, 0xE4907E17);  // an exponent can be a private key
+    CHECK((r(bn + 0x804, 4) & 0x82000000) == 0);
+    std::uint32_t any = 0;
+    for (unsigned i = 0; i < 64; i++)
+        any |= r(bn + 0x508 + 4 * i, 4);
+    CHECK(any != 0 && m.bignum().operations() == 1 && !m.diag.stopped());
+
+    std::size_t masked = 0;
+    for (const std::string& line : lines) {
+        for (const char* secret : {"c3d2e1f0", "f0e1d2c3", "5a5a", "b1a5ed0", "e4907e17"})
+            CHECK(line.find(secret) == std::string::npos);
+        masked += line.find("<masked>") != std::string::npos;
+    }
+    // 128 data-register reads, the syscon words in and out, 128 operand words, 64 result words.
+    CHECK(masked >= 128 + 128 + 64 + 10 && lines.size() > masked);
+    bool emmc_length = false, bignum_length = false;
+    for (const std::string& line : lines) {
+        emmc_length = emmc_length || line.find("emmc data") != std::string::npos;
+        bignum_length = bignum_length || line.find("bignum modular exponentiation") != std::string::npos;
+    }
+    CHECK(emmc_length && bignum_length);
+}
+
 // ---------------------------------------------------------------- the run command
 
-void run_command_synthetic() {
+void run_command_tests(bool exit_status_only) {
     const MachineKeys keys = fake_machine_keys();
     struct Result {
         int status;
@@ -656,6 +1048,73 @@ void run_command_synthetic() {
         result.status = run_second_loader(*in.dev, in.console, keys, request);
         return result;
     };
+    // The exit status says one thing: did second_loader report success.
+    const auto mailbox_then_sleep = [](std::initializer_list<std::uint32_t> words) {
+        Asm a(cmepmap::sram);
+        a.li(r1, cmepmap::mailbox);
+        for (std::uint32_t w : words) {
+            a.li(r2, w);
+            a.sw(r2, r1);
+        }
+        a.sleep();
+        return a;
+    };
+    {
+        // As the real loader ends: "release the ARM" (0x604 over the word it found), then 0x700.
+        const Result ok = run(mailbox_then_sleep({0x605, 0x700}));
+        CHECK(ok.status == 0 && ok.lines.back() == "second_loader reported success: the ARM is released to run the kernel boot loader");
+        CHECK(ok.has("mailbox word 00000700"));
+        // The success word alone is enough; what follows it is not judged.
+        CHECK(run(mailbox_then_sleep({0x604})).status == 0);
+        // Failure, in any order with anything else, is failure.
+        for (const auto& words : std::vector<std::vector<std::uint32_t>>{{0x609}, {0x609, 0x700}, {0x605, 0x609}, {0x60D}}) {
+            Asm a(cmepmap::sram);
+            a.li(r1, cmepmap::mailbox);
+            for (std::uint32_t w : words) {
+                a.li(r2, w);
+                a.sw(r2, r1);
+            }
+            a.sleep();
+            const Result bad = run(a);
+            CHECK(bad.status == 1 && bad.lines.back() == "the loader reported failure");
+        }
+        // However many words follow the success word, a failure word among them counts.
+        {
+            Asm a(cmepmap::sram);
+            a.li(r1, cmepmap::mailbox);
+            a.li(r2, 0x605);
+            a.sw(r2, r1);
+            a.li(r2, 0x700);
+            for (int i = 0; i < 70; i++)
+                a.sw(r2, r1);
+            a.li(r2, 0x609);
+            a.sw(r2, r1);
+            a.sleep();
+            const Result late = run(a);
+            CHECK(late.status == 1 && late.lines.back() == "the loader reported failure");
+        }
+        // Neither word: not success. Nor is 0x700 alone, or half of the success word.
+        CHECK(run(mailbox_then_sleep({})).status == 1 && run(mailbox_then_sleep({0x700})).status == 1);
+        CHECK(run(mailbox_then_sleep({0x600})).status == 1 && run(mailbox_then_sleep({0x004})).status == 1);
+        // Success reported and then a stop, or still running: not success.
+        Asm s2(cmepmap::sram);
+        s2.li(r1, cmepmap::mailbox);
+        s2.li(r2, 0x605);
+        s2.sw(r2, r1);
+        s2.li(r1, cmepmap::pervasive + 0x4018);
+        s2.lw(r2, r1);
+        s2.sleep();
+        CHECK(run(s2).status == 1);
+        Asm s3(cmepmap::sram);
+        s3.li(r1, cmepmap::mailbox);
+        s3.li(r2, 0x605);
+        s3.sw(r2, r1);
+        s3.label("spin");
+        s3.bra("spin");
+        CHECK(run(s3, 5000).status == 1);
+    }
+    if (exit_status_only)
+        return;
     const auto hello = [] {
         Asm a(cmepmap::sram);
         a.li(r1, cmepmap::uart0);
@@ -669,12 +1128,14 @@ void run_command_synthetic() {
         Asm a = hello();
         a.sleep();
         const Result r = run(a);
-        CHECK(r.status == 0 && r.lines.size() == 3);
+        // Asleep without a word about success is not success.
+        CHECK(r.status == 1 && r.lines.size() == 4);
         CHECK(r.lines[0].find("stage 0") == 0 && r.lines[1] == "uart: hi");
         CHECK(r.lines[2].find("idle after 9 instructions") == 0 && r.has("mailbox word 00000001"));
+        CHECK(r.lines[3] == "the loader went to sleep without reporting success or failure");
         // With the channel traced the text comes once, through the trace.
         const Result traced = run(a, 100000, "uart,mmio");
-        CHECK(traced.status == 0 && traced.has("  uart: hi") && !traced.has("\nuart: hi"));
+        CHECK(traced.status == 1 && traced.has("  uart: hi") && !traced.has("\nuart: hi"));
         std::size_t shown = 0;
         for (const std::string& line : traced.lines)
             shown += line.find("uart: hi") != std::string::npos;
@@ -702,23 +1163,11 @@ void run_command_synthetic() {
     {
         // A stop that is not the expected one is a failure, and says where.
         Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::pervasive + 0x4000);
+        a.li(r1, cmepmap::pervasive + 0x4018);
         a.lw(r2, r1);
         a.sleep();
         const Result r = run(a);
-        CHECK(r.status == 1 && r.has("unmapped access at pc 00040008") && r.has("e3104000"));
-        CHECK(!r.has("as far as the emulator goes"));
-    }
-    {
-        // The SD host controller is where the emulator ends today.
-        Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::gpio0);
-        a.lw(r2, r1);
-        a.li(r1, cmepmap::sdif0 + 0x2C);
-        a.sb16(r2, 3, r1);
-        a.sleep();
-        const Result r = run(a);
-        CHECK(r.status == 0 && r.has("at e0b0002f") && r.has("SDIF 0") && r.has("R32 e20a0000 00000000"));
+        CHECK(r.status == 1 && r.has("unmapped access at pc 00040008") && r.has("e3104018"));
     }
     CHECK(parse_trace_channels("").empty() && parse_trace_channels("event,,mmio").size() == 2);
     CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
@@ -743,8 +1192,15 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["machine_memory_map"] = machine_memory_map;
     tests["machine_guest_sequence"] = machine_guest_sequence;
     tests["machine_trace_masked"] = machine_trace_masked;
+    tests["machine_syscon_over_spi"] = machine_syscon_over_spi;
     tests["machine_stage0_synthetic"] = machine_stage0_synthetic;
+    tests["stage0_boot_parameters_normal_boot"] = stage0_boot_parameters_normal_boot;
     tests["machine_stage0_smi_swap"] = machine_stage0_smi_swap;
-    tests["second_loader_reaches_sdif"] = second_loader_reaches_sdif;
-    tests["run_command_synthetic"] = run_command_synthetic;
+    tests["second_loader_reaches_success"] = second_loader_reaches_success;
+    tests["second_loader_fails_on_other_console"] = second_loader_fails_on_other_console;
+    tests["second_loader_rejects_unsealed_console"] = second_loader_rejects_unsealed_console;
+    tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
+    tests["stage3_traces_masked"] = stage3_traces_masked;
+    tests["run_command_synthetic"] = [] { run_command_tests(false); };
+    tests["run_command_exit_status"] = [] { run_command_tests(true); };
 }

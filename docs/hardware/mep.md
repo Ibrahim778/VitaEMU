@@ -129,14 +129,18 @@ let it be taken.
 
 **Timer.** `0x400` count, `0x401` compare, `0x402` enable, `0x403` control (only 0
 accepted), `0x404` status (bit 0 set on a match, cleared by writing 0), `0x405` clock
-divider. While enabled the count goes up one per `2^divider` instructions; on reaching
-the compare value the status bit is set and the timer stops. So second_loader's delay,
+divider. While enabled the count goes up one per `2^divider` instructions; when the
+count is at or past the compare value the status bit is set and the timer stops. So second_loader's delay,
 which starts the count at 1, ends `compare - 1` instructions after the enable.
 
 Any other register stops the run with the register number (stand-in 22). Every
 accepted access goes to the diagnostics, so a wait on the control bus that never ends
 is reported like one on a device. Reads of the timer's registers while it is counting
-are marked as pending and never count as stuck, however long the delay.
+are marked as pending and never count as stuck, however long the delay. The one
+exception is a delay between polls of a device register that keeps reading the same:
+the whole loop is then a wait on that device, reported once it has gone on for the
+stuck-wait window. A single look at a device followed by a long delay is not: when the
+device has not been read for a quarter of the window, the wait is forgotten.
 
 ## Not modelled, or guessed
 
