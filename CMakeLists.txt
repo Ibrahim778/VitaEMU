@@ -26,7 +26,31 @@ FetchContent_Declare(miniz
     GIT_TAG 3.0.2
     GIT_SHALLOW TRUE)
 
-FetchContent_MakeAvailable(mbedtls miniz)
+# Unicorn (QEMU 5.0.1's translator): the ARM cores. ARM only, static, at a pinned commit,
+# with the patches in third_party/unicorn applied. It is declared here, before /W4, so
+# its sources build with its own warning settings. Linking it makes the programs GPL-2.0.
+set(UNICORN_ARCH "arm" CACHE STRING "" FORCE)
+set(UNICORN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(UNICORN_INSTALL OFF CACHE BOOL "" FORCE)
+set(UNICORN_LEGACY_STATIC_ARCHIVE OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+# The patch step runs again only when its command changes, so the command carries a
+# hash of the patch files: editing or adding a patch re-applies them all.
+file(GLOB unicorn_patches CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/unicorn/*.patch)
+list(SORT unicorn_patches)
+set(unicorn_patches_hash "")
+foreach(patch IN LISTS unicorn_patches)
+    file(SHA256 ${patch} patch_hash)
+    string(SHA256 unicorn_patches_hash "${unicorn_patches_hash}${patch_hash}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${patch})
+endforeach()
+FetchContent_Declare(unicorn
+    GIT_REPOSITORY https://github.com/unicorn-engine/unicorn.git
+    GIT_TAG 7c5db94
+    PATCH_COMMAND ${CMAKE_COMMAND} -DPATCHES=${unicorn_patches_hash}
+                  -P ${CMAKE_SOURCE_DIR}/third_party/unicorn/apply.cmake)
+
+FetchContent_MakeAvailable(mbedtls miniz unicorn)
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8)
@@ -82,6 +106,11 @@ add_library(vitaemu_mep STATIC
     src/cpu/mep/mep_control_bus.cpp)
 target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
 
+# The only code that includes <unicorn/unicorn.h>.
+add_library(vitaemu_arm STATIC
+    src/cpu/arm/arm_core.cpp)
+target_link_libraries(vitaemu_arm PUBLIC vitaemu_core PRIVATE unicorn)
+
 add_library(vitaemu_hw STATIC
     src/hw/cmep/keyring.cpp
     src/hw/cmep/bigmac.cpp
@@ -112,8 +141,9 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
-    tests/tests_hw.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine)
+    tests/tests_hw.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
+    tests/tests_arm.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -159,7 +189,8 @@ foreach(t
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
-        mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base)
+        mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
+        arm_runs_counted arm_thumb_it_block_counts arm_shares_ram arm_bus_device_access arm_unmapped_stops)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

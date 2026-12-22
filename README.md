@@ -48,7 +48,9 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-The first configure downloads mbedTLS and miniz.
+The first configure downloads mbedTLS, miniz and Unicorn, and patches Unicorn
+([third_party/unicorn](third_party/unicorn)); it needs `git`. The first build compiles
+Unicorn, which takes a few minutes.
 
 ## vitaemu-fw
 
@@ -151,3 +153,12 @@ skipped otherwise:
 - `VITAEMU_KEYS`: the key directory above
 - `VITAEMU_FW_365`: a folder holding `PSP2UPDAT.PUP` and its sceutils output (`PUP`, `PUP_dec`, `SLB2`, `SLB2_dec`, `tools_py3`)
 - `VITAEMU_FW_400`: a folder holding a raw `slb2` image with `extracted\slb2`, `decrypted\slb2` and `tools_py3`
+
+## Licence
+
+VitaEMU is licensed under the GNU General Public License, version 2 only: see
+[LICENSE](LICENSE). The reason is the ARM cores: they are run by
+[Unicorn](https://github.com/unicorn-engine/unicorn) (QEMU's translator), which is
+GPL-2.0 and is linked into the programs. Code ported from other projects and what is
+fetched at build time are listed, with their licences, in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

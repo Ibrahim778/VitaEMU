@@ -1,0 +1,152 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index c3132dc..f4a9d3b 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -279,6 +279,10 @@ struct uc_struct {
+     reg_read_t reg_read;
+     reg_write_t reg_write;
+     reg_reset_t reg_reset;
++    /* VitaEMU system mode: guest exceptions go to the guest's vectors. */
++    bool vita_system;
++    void (*vita_enter_system)(struct uc_struct *uc);
++    void (*vita_set_line)(struct uc_struct *uc, int line, int level);
+ 
+     uc_write_mem_t write_mem;
+     uc_read_mem_t read_mem;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index b4ffc6b..4e29139 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1059,6 +1059,34 @@ uc_err uc_emu_start(uc_engine *uc, uint64_t begin, uint64_t until,
+ UNICORN_EXPORT
+ uc_err uc_emu_stop(uc_engine *uc);
+ 
++/*
++ VitaEMU: put an ARM instance in system mode. Guest exceptions (undefined
++ instruction, SVC, SMC, aborts, interrupts) are delivered to the guest's own
++ vectors as on hardware instead of ending the run or reaching host hooks, and
++ the CPU is in the secure world. Call once, after choosing the CPU model and
++ before the first run.
++
++ @uc: handle returned by uc_open()
++
++ @return UC_ERR_OK on success, UC_ERR_ARCH for an architecture other than ARM.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_system(uc_engine *uc);
++
++/*
++ VitaEMU: raise or lower an interrupt input of an ARM instance in system mode.
++ The lines are level-sensitive: a line held high is taken again when the guest
++ unmasks it.
++
++ @uc: handle returned by uc_open()
++ @line: 0 for IRQ, 1 for FIQ
++ @level: 1 to raise, 0 to lower
++
++ @return UC_ERR_OK on success, UC_ERR_ARCH for an architecture other than ARM.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
++
+ /*
+  Register callback for a hook event.
+  The callback will be run when the hook event is hit.
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index 77168f3..b691eec 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -341,6 +341,22 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+ 
+     // printf(">> exception index = %u\n", cpu->exception_index); qq
+ 
++    if (uc->vita_system) {
++        /* VitaEMU system mode: upstream QEMU's behaviour */
++        if (cpu->exception_index < 0) {
++            return false;
++        }
++        if (cpu->exception_index >= EXCP_INTERRUPT) {
++            *ret = cpu->exception_index;
++            cpu->exception_index = -1;
++            return true;
++        }
++        CPUClass *cc = CPU_GET_CLASS(cpu);
++        cc->do_interrupt(cpu);
++        cpu->exception_index = -1;
++        return false;
++    }
++
+     if (cpu->uc->stop_interrupt && cpu->uc->stop_interrupt(cpu->uc, cpu->exception_index)) {
+         // Unicorn: call registered invalid instruction callbacks
+         catched = false;
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index 31d9447..b53b5a4 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -770,9 +770,32 @@ static uc_err uc_arm_context_restore(struct uc_struct *uc, uc_context *context)
+     return UC_ERR_OK;
+ }
+ 
++/* VitaEMU: exceptions are the guest's, and the CPU starts in the secure world. */
++static void arm_vita_enter_system(struct uc_struct *uc)
++{
++    ARMCPU *cpu = ARM_CPU(uc->cpu);
++    uc->vita_system = true;
++    cpu->env.cp15.scr_el3 &= ~SCR_NS;
++    arm_rebuild_hflags(&cpu->env);
++}
++
++/* VitaEMU: line 0 is IRQ, anything else FIQ; level-sensitive. */
++static void arm_vita_set_line(struct uc_struct *uc, int line, int level)
++{
++    CPUState *cs = uc->cpu;
++    int mask = line ? CPU_INTERRUPT_FIQ : CPU_INTERRUPT_HARD;
++    if (level) {
++        cpu_interrupt(cs, mask);
++    } else {
++        cpu_reset_interrupt(cs, mask);
++    }
++}
++
+ DEFAULT_VISIBILITY
+ void uc_init(struct uc_struct *uc)
+ {
++    uc->vita_enter_system = arm_vita_enter_system;
++    uc->vita_set_line = arm_vita_set_line;
+     uc->reg_read = reg_read;
+     uc->reg_write = reg_write;
+     uc->reg_reset = reg_reset;
+diff --git a/uc.c b/uc.c
+index 75b89a0..df5c026 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3068,3 +3068,29 @@ void trace_end(uc_tracer *tracer, trace_loc loc, const char *fmt, ...)
+             (double)(end - tracer->starts[loc]) / (double)(1000));
+ }
+ #endif
++
++UNICORN_EXPORT
++uc_err uc_vita_system(uc_engine *uc)
++{
++    UC_INIT(uc);
++    if (!uc->vita_enter_system) {
++        restore_jit_state(uc);
++        return UC_ERR_ARCH;
++    }
++    uc->vita_enter_system(uc);
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_set_line(uc_engine *uc, int line, int level)
++{
++    UC_INIT(uc);
++    if (!uc->vita_set_line) {
++        restore_jit_state(uc);
++        return UC_ERR_ARCH;
++    }
++    uc->vita_set_line(uc, line, level);
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}

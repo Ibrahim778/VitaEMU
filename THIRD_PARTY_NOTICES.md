@@ -63,3 +63,10 @@ SOFTWARE.
 
 - Mbed TLS (https://github.com/Mbed-TLS/mbedtls), Apache-2.0 or GPL-2.0-or-later.
 - miniz (https://github.com/richgel999/miniz), MIT.
+- Unicorn (https://github.com/unicorn-engine/unicorn), GPL-2.0 (it is QEMU 5.0.1's
+  translator; some of its files are LGPL-2.1 or BSD/MIT, as its own notices say).
+  Commit `7c5db94191defc1e04a4f66f4eb1220903cba837`. It is **patched** before it is built:
+  the patches are the `*.patch` files in [third_party/unicorn](third_party/unicorn),
+  described in its README, and `apply.cmake` there applies them. The ARM cores
+  (`src/cpu/arm`) are the only code that uses it. Linking it is why VitaEMU as a whole
+  is GPL-2.0-only ([LICENSE](LICENSE)).

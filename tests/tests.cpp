@@ -701,6 +701,7 @@ int main(int argc, char** argv) {
     register_storage_hw_tests(all);
     register_syscon_tests(all);
     register_secure_tests(all);
+    register_arm_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)

@@ -1,0 +1,2 @@
+# git apply needs these exactly as written, whatever core.autocrlf says.
+*.patch text eol=lf
