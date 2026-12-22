@@ -274,9 +274,10 @@ struct ArmCore::Impl {
         running = true;
         const uc_err err = uc_emu_start(uc, read_reg(UC_ARM_REG_PC) | thumb, 0, 0, 0);
         running = false;
+        int halted = 0;
+        must(uc_vita_halted(uc, &halted), "halted");
 
         std::uint64_t done = started;
-        bool stopped_at_count = false;
         if (cut_short || bad_fetch) {
             // An instruction stopped in a device access is not counted. Either way the
             // program counter is left on the instruction that could not be done.
@@ -285,9 +286,10 @@ struct ArmCore::Impl {
             const std::uint32_t at = cut_short ? insn_pc : fetch_pc;
             write_reg(UC_ARM_REG_PC, at | ((read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u));
         } else if (over_budget && read_reg(UC_ARM_REG_PC) == insn_pc) {
-            // The stop held: the last instruction announced did not run.
+            // The stop held where it was asked for: that instruction did not run. (Asked
+            // for inside an IT block it is cancelled, and asked for again at the next
+            // instruction, so it never holds anywhere else.)
             --done;
-            stopped_at_count = true;
         }
         instructions += done;
         if (done > reported)
@@ -300,13 +302,18 @@ struct ArmCore::Impl {
 
         if (diag.stopped())
             return RunResult{done, StopReason::Fault};
-        if (stopped_at_count)
+        if (halted) {
+            // The core ran wfi (perhaps as the last instruction of the count). Unicorn
+            // forgets the halt when it is started again, so it is remembered here.
+            asleep = true;
+            return RunResult{done, StopReason::Sleep};
+        }
+        if (over_budget)
             return RunResult{done, StopReason::Budget};
-        // Unicorn returned by itself, which it does for one thing only: the core ran wfi
-        // (even as the last instruction of the count). Unicorn forgets that when it is
-        // started again, so it is remembered here.
-        asleep = true;
-        return RunResult{done, StopReason::Sleep};
+        // Unicorn has no other reason to return. If it finds one, that is not a sleep.
+        diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
+                  "core " + std::to_string(index) + ": the translator stopped with nothing asking it to");
+        return RunResult{done, StopReason::Fault};
     }
 };
 

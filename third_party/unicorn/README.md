@@ -37,6 +37,27 @@ Files changed:
 - `qemu/accel/tcg/cpu-exec.c`: in system mode `cpu_handle_exception` does what upstream
   QEMU's does (the CPU's `do_interrupt`), before Unicorn's own handling.
 
+### 0002-arm-state-exit-checks.patch
+
+A fix. Unicorn runs a Thumb `it` and its block as one piece: while it translates
+them it sets `uc->no_exit_request`, which leaves out the checks that let a stop request
+take effect after a code hook or a memory access. Only the Thumb translator ever
+assigns that flag. After a Thumb block that ends inside an IT block (`it eq; bxeq lr`
+back to an ARM-state caller, or an ARM-state vector translated next) it stayed set, and
+the ARM code was translated, and cached, with no exit checks: a stop took effect only at
+the end of a translation block, so an instruction count overran and a stop made inside a
+device access did not hold.
+
+- `qemu/target/arm/translate.c`: `disas_arm_insn` clears the flag (ARM state has no IT blocks).
+
+### 0003-halted.patch
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_halted(uc_engine*, int *halted)` | Whether the CPU is halted by `wfi`. Meaningful right after `uc_emu_start` returns: a halt ends the run, and the next `uc_emu_start` clears it. |
+
+- `include/unicorn/unicorn.h`: the declaration. `uc.c`: the function (it reads `CPUState.halted`).
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

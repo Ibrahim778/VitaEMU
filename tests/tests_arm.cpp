@@ -236,6 +236,49 @@ void arm_thumb_it_block_counts() {
           whole.core.reg(2) == rig.core.reg(2) && whole.core.reg(2) > 5);
 }
 
+// A Thumb block that ends inside an IT block (a conditional return) and goes on in ARM
+// state: the ARM code that follows is counted and stopped as exactly as any other.
+void arm_it_block_return_to_arm() {
+    Rig rig;
+    rig.load(0x100, {
+                        thumb(0x4280,    // 100: cmp r0, r0
+                              0xBF08),   // 102: it eq
+                        thumb(0x4708,    // 104: bxeq r1
+                              0xBF00),   // 106: nop   (never reached)
+                    });
+    rig.load(0x200, {
+                        add_imm(0, 0, 1),   // 200: add r0, r0, #1
+                        b(0x204, 0x200),    // 204: b 0x200
+                    });
+    rig.core.set_reg(1, 0x200);   // an ARM-state address
+    rig.core.set_reg(15, 0x101);  // bit 0: Thumb
+    RunResult r = rig.core.run(4);
+    CHECK(r.cycles == 4 && r.reason == StopReason::Budget);
+    CHECK(rig.core.pc() == 0x204 && rig.core.reg(0) == 1 && (rig.core.cpsr() & 0x20) == 0);
+    for (std::uint32_t step = 0; step < 10; step++) {
+        r = rig.core.run(1);
+        CHECK(r.cycles == 1 && r.reason == StopReason::Budget);
+        CHECK(rig.core.pc() == (step % 2 ? 0x204u : 0x200u) && rig.core.reg(0) == 1 + (step + 1) / 2);
+    }
+    CHECK(rig.core.instructions() == 14 && !rig.diag.stopped());
+
+    // A branch to itself is the same instruction each time, and each one counts.
+    Rig spin;
+    spin.load(0x100, {
+                         thumb(0x4280,    // 100: cmp r0, r0
+                               0xBF08),   // 102: it eq
+                         thumb(0x4708,    // 104: bxeq r1
+                               0xBF00),   // 106: nop   (never reached)
+                     });
+    spin.load(0x200, {b(0x200, 0x200)});  // 200: b .
+    spin.core.set_reg(1, 0x200);
+    spin.core.set_reg(15, 0x101);
+    r = spin.core.run(5);
+    CHECK(r.cycles == 5 && r.reason == StopReason::Budget && spin.core.pc() == 0x200);
+    r = spin.core.run(3);
+    CHECK(r.cycles == 3 && r.reason == StopReason::Budget && spin.core.instructions() == 8);
+}
+
 void arm_shares_ram() {
     Rig rig;
     rig.load(0, {
@@ -432,6 +475,7 @@ void arm_unmapped_stops() {
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
+    tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
     tests["arm_shares_ram"] = arm_shares_ram;
     tests["arm_bus_device_access"] = arm_bus_device_access;
     tests["arm_unmapped_stops"] = arm_unmapped_stops;

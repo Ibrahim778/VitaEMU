@@ -1,0 +1,19 @@
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 744d8ff..4b2b40c 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -10943,6 +10943,14 @@ static void disas_arm_insn(DisasContext *s, unsigned int insn)
+         return;
+     }
+ 
++    /*
++     * VitaEMU: there are no IT blocks in ARM state. The flag is only ever
++     * assigned by the Thumb translator, so after a Thumb block that ended
++     * inside an IT block (a conditional return to ARM code) it would stay
++     * set, and ARM code would be translated with no exit checks at all.
++     */
++    s->uc->no_exit_request = false;
++
+     // Unicorn: trace this instruction on request
+     if (HOOK_EXISTS_BOUNDED(s->uc, UC_HOOK_CODE, s->pc_curr)) {
+ 

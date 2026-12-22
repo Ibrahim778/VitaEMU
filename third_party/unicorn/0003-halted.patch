@@ -1,0 +1,45 @@
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 4e29139..09ea957 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1087,6 +1087,19 @@ uc_err uc_vita_system(uc_engine *uc);
+ UNICORN_EXPORT
+ uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
+ 
++/*
++ VitaEMU: whether the CPU is halted, waiting for an interrupt (it executed
++ wfi). Meaningful right after uc_emu_start() returns: a halt ends the run, and
++ the next uc_emu_start() clears it.
++
++ @uc: handle returned by uc_open()
++ @halted: set to 1 if the CPU is halted, 0 if not
++
++ @return UC_ERR_OK on success, UC_ERR_ARG if halted is NULL.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_halted(uc_engine *uc, int *halted);
++
+ /*
+  Register callback for a hook event.
+  The callback will be run when the hook event is hit.
+diff --git a/uc.c b/uc.c
+index df5c026..b8baa9d 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3094,3 +3094,16 @@ uc_err uc_vita_set_line(uc_engine *uc, int line, int level)
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }
++
++UNICORN_EXPORT
++uc_err uc_vita_halted(uc_engine *uc, int *halted)
++{
++    UC_INIT(uc);
++    if (!halted) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    *halted = uc->cpu->halted ? 1 : 0;
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
