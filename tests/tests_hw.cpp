@@ -9,6 +9,8 @@
 #include "core/diagnostics.h"
 #include "crypto/crypto.h"
 #include "hw/soc/ddrc.h"
+#include "hw/arm/pl310.h"
+#include "hw/arm/scu.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
 #include "hw/soc/gpio.h"
@@ -716,7 +718,7 @@ void pervasive_readback() {
         CHECK(p.read(o, 4) == 1);
     }
     // Nothing else is there: a register nobody listed stops the run.
-    for (Addr o : {Addr{0x4}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4018},
+    for (Addr o : {Addr{0x8}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4018},
                    Addr{0xC4}, Addr{0x5020}, Addr{0x10C04}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
@@ -825,7 +827,7 @@ void gpio_pins() {
     Gpio g1(1, ev.sink());
     g1.write(0x08, 4, 0x2B << 16);
     CHECK(ev.list.size() == 1);
-    for (Addr o : {Addr{0x10}, Addr{0x30}, Addr{0x4C}, Addr{0x08}, Addr{0x0C}})
+    for (Addr o : {Addr{0x30}, Addr{0x4C}, Addr{0x08}, Addr{0x0C}})
         CHECK(throws<UnmappedOffset>([&] { (void)g.read(o, 4); }));
     CHECK(throws<UnmappedOffset>([&] { g.write(0x04, 4, 1); }));
     CHECK(throws<UnmappedOffset>([&] { g.write(0x34, 4, 1); }));
@@ -1092,6 +1094,161 @@ void emmc_engine_status_reads_zero() {
 }
 
 
+// The snoop control unit: the five words SKBL's reset code touches, and nothing else.
+void scu_registers() {
+    Scu scu;
+    CHECK(std::string(scu.name()) == "scu");
+    for (Addr o : {Addr{0x00}, Addr{0x0C}, Addr{0x30}, Addr{0x50}, Addr{0x54}}) {
+        CHECK(scu.read(o, 4) == 0);
+        scu.write(o, 4, 0xA5A50000 | o);
+        CHECK(scu.read(o, 4) == (0xA5A50000 | o));
+    }
+    // The reset code's sequence: off, invalidate, access for every core, erratum bit, on.
+    scu.reset();
+    scu.write(0x00, 4, 0);
+    scu.write(0x0C, 4, 0xFFFFFFFF);
+    scu.write(0x50, 4, scu.read(0x50, 4) | 0xF);
+    scu.write(0x54, 4, scu.read(0x54, 4) | 0xFFF);
+    scu.write(0x30, 4, scu.read(0x30, 4) | 1);
+    scu.write(0x00, 4, scu.read(0x00, 4) | 0x61);
+    CHECK(scu.read(0x00, 4) == 0x61 && scu.read(0x50, 4) == 0xF && scu.read(0x54, 4) == 0xFFF && scu.read(0x30, 4) == 1);
+    for (Addr o : {Addr{0x04}, Addr{0x08}, Addr{0x10}, Addr{0x2C}, Addr{0x34}, Addr{0x40}, Addr{0x44}, Addr{0x58}, Addr{0xFC}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)scu.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { scu.write(o, 4, 1); }));
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)scu.read(0x00, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { scu.write(0x00, 1, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)scu.read(0x01, 4); }));
+    scu.reset();
+    CHECK(scu.read(0x00, 4) == 0 && scu.read(0x54, 4) == 0);
+}
+
+// The level 2 cache controller before 0x83: every core turns it off, nothing more.
+void pl310_control_only() {
+    Pl310 l2;
+    CHECK(std::string(l2.name()) == "pl310");
+    l2.write(0x100, 4, 0);
+    CHECK(l2.read(0x100, 4) == 0);
+    // The rest of the controller is stage 2's.
+    for (Addr o : {Addr{0x000}, Addr{0x004}, Addr{0x0FC}, Addr{0x104}, Addr{0x108}, Addr{0x10C}, Addr{0x730}, Addr{0x77C},
+                   Addr{0xF60}, Addr{0xF80}, Addr{0xFFC}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)l2.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { l2.write(o, 4, 0); }));
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)l2.read(0x100, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { l2.write(0x100, 1, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)l2.read(0x101, 4); }));
+    l2.reset();
+    CHECK(l2.read(0x100, 4) == 0);
+}
+
+// Port 0 the way the ARM boot loader drives the progress display.
+void gpio_arm_side() {
+    Events ev;
+    Gpio g(0, ev.sink());
+    // Bits 16-23 become outputs and are enabled.
+    g.write(0x00, 4, g.read(0x00, 4) | 0xFF0000);
+    CHECK(g.read(0x00, 4) == 0xFF0000);
+    CHECK(g.read(0x10, 4) == 0);
+    g.write(0x10, 4, 0xFF0000);
+    CHECK(g.read(0x10, 4) == 0xFF0000);
+    CHECK(ev.list.empty());
+    // A code: the bits that are not in it cleared, then the bits that are in it set.
+    const auto show = [&](std::uint32_t code) {
+        const std::uint32_t bits = code << 16;
+        g.write(0x0C, 4, ~bits & 0xFF0000);
+        g.write(0x08, 4, bits & 0xFF0000);
+    };
+    show(0x81);
+    CHECK(ev.list.size() == 1 && ev.list[0].first == "progress" && ev.list[0].second == "0x81");
+    CHECK(g.read(0x04, 4) == 0x810000);
+    show(0x82);
+    CHECK(ev.list.size() == 2 && ev.list[1].first == "progress" && ev.list[1].second == "0x82");
+    CHECK(g.read(0x04, 4) == 0x820000 && g.read(0x34, 4) == 0x820000);
+    // The direction word keeps what else was in it.
+    g.reset();
+    g.write(0x00, 4, 0x80);
+    g.write(0x00, 4, g.read(0x00, 4) | 0xFF0000);
+    CHECK(g.read(0x00, 4) == 0xFF0080 && g.read(0x10, 4) == 0);
+    // Only port 0's enable word is known to be used.
+    Gpio g1(1, ev.sink());
+    CHECK(throws<UnmappedOffset>([&] { (void)g1.read(0x10, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { g1.write(0x10, 4, 0xFF0000); }));
+    CHECK(throws<UnmappedOffset>([&] { g.write(0x10, 2, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)g.read(0x30, 4); }));
+}
+
+// The transmitter is ready and idle whenever it is asked: a byte is gone as it is written.
+void uart_idle_status() {
+    Events ev;
+    Uart u(1, ev.sink());
+    CHECK(u.read(0x28, 4) == 0x300);
+    // The ARM boot loader's set-up, in its order.
+    const std::pair<Addr, std::uint32_t> init[] = {{0x04, 0}, {0x20, 3}, {0x10, 1}, {0x30, 0}, {0x60, 0x300},
+                                                   {0x40, 0},  {0x50, 0x77E}, {0x04, 1}};
+    for (const auto& [o, v] : init) {
+        u.write(o, 4, v);
+        CHECK(u.read(o, 4) == v);
+    }
+    // The FIFO control word takes the write; it reads 0, which is what the Cmep's loader waits for.
+    u.write(0x64, 4, 0x10001);
+    CHECK(u.read(0x64, 4) == 0);
+    CHECK(u.read(0x28, 4) == 0x300);  // the wait for idle after set-up
+    for (char c : std::string("Hi\r\n")) {
+        CHECK(u.read(0x28, 4) & 0x100);
+        u.write(0x70, 4, static_cast<std::uint8_t>(c));
+        CHECK(u.read(0x28, 4) & 0x200);
+    }
+    CHECK(u.text() == "Hi\r\n" && u.read(0x28, 4) == 0x300);
+    CHECK(ev.list.size() == 1 && ev.list[0].first == "uart" && ev.list[0].second == "Hi");
+    for (Addr o : {Addr{0x00}, Addr{0x08}, Addr{0x0C}, Addr{0x14}, Addr{0x24}, Addr{0x2C}, Addr{0x44}, Addr{0x54}, Addr{0x58},
+                   Addr{0x5C}, Addr{0x68}, Addr{0x6C}, Addr{0x74}, Addr{0x78}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)u.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { u.write(o, 4, 0); }));
+    }
+    CHECK(throws<UnmappedOffset>([&] { u.write(0x28, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)u.read(0x28, 2); }));
+}
+
+// What the ARM boot loader asks of pervasive before 0x83.
+void pervasive_arm_side() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    // The second misc word: bit 1 would say the level 2 cache is defective. Read-only.
+    CHECK(p.read(0x0000, 4) == 0x42);
+    CHECK(p.read(0x0004, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x0004, 4, 2); }));
+    CHECK(!p.poke(0x0004, 2));
+    CHECK(throws<UnmappedOffset>([&] { (void)p.read(0x0004, 2); }));
+    CHECK(p.read(0x0004, 4) == 0);
+    Pervasive defective(diag, ev.sink(), 0x42, 2);
+    CHECK(defective.read(0x0004, 4) == 2);
+    defective.reset();
+    CHECK(defective.read(0x0004, 4) == 2);
+    // The GPIO gate: read, set bit 0, read back.
+    p.write(0x2100, 4, p.read(0x2100, 4) | 1);
+    CHECK(p.read(0x2100, 4) == 1);
+    // Each UART: into reset, clocked, out of reset, each read back; then its clock generator.
+    for (Addr n = 0; n < 7; n++) {
+        const Addr reset = 0x1120 + 4 * n, gate = 0x2120 + 4 * n, clock = 0x5000 + 4 * n;
+        p.write(reset, 4, p.read(reset, 4) | 1);
+        CHECK(p.read(reset, 4) == 1);
+        p.write(gate, 4, p.read(gate, 4) | 1);
+        CHECK(p.read(gate, 4) == 1);
+        p.write(reset, 4, p.read(reset, 4) & ~1u);
+        CHECK(p.read(reset, 4) == 0);
+        p.write(clock, 4, 0x1001A);
+        CHECK(p.read(clock, 4) == 0x1001A);
+    }
+    // An offset nobody listed still stops.
+    for (Addr o : {Addr{0x0008}, Addr{0x000C}, Addr{0x1140}, Addr{0x2140}, Addr{0x5020}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
+    }
+    CHECK(ev.list.empty() && !diag.stopped());
+}
+
 }  // namespace
 
 void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -1122,4 +1279,9 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["bigmac_review_fixes"] = bigmac_review_fixes;
     tests["bigmac_aes_ctr"] = bigmac_aes_ctr;
     tests["gpio_output_edge_on_direction"] = gpio_output_edge_on_direction;
+    tests["scu_registers"] = scu_registers;
+    tests["pl310_control_only"] = pl310_control_only;
+    tests["gpio_arm_side"] = gpio_arm_side;
+    tests["uart_idle_status"] = uart_idle_status;
+    tests["pervasive_arm_side"] = pervasive_arm_side;
 }

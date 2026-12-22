@@ -23,7 +23,7 @@ std::uint32_t Uart::read(Addr offset, unsigned size) {
         return it == regs_.end() ? 0 : it->second;
     }
     if (offset == 0x28)
-        return 0x100;  // the transmitter always has room
+        return 0x300;  // 0x100: room to send; 0x200: nothing in flight. A byte is gone as it is written
     if (offset == 0x64)
         return 0;  // a reset is over as soon as it is asked for
     throw UnmappedOffset(name(), offset);

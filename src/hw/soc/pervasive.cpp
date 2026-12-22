@@ -12,8 +12,8 @@ std::string hex32(std::uint32_t v) {
 }
 }  // namespace
 
-Pervasive::Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision)
-    : diag_(diag), events_(std::move(events)), revision_(revision) {}
+Pervasive::Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status)
+    : diag_(diag), events_(std::move(events)), revision_(revision), cache_status_(cache_status) {}
 
 void Pervasive::reset() {
     regs_.clear();
@@ -63,6 +63,8 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
         throw UnmappedOffset(name(), offset);
     if (offset == kRevision)
         return revision_;
+    if (offset == kCacheStatus)
+        return cache_status_;  // read-only, like the revision
     if (offset == kBusIdle)
         return bus_idle_ ? 1 : 0;
     if (is_calibration(offset))

@@ -123,7 +123,9 @@ add_library(vitaemu_hw STATIC
     src/hw/cmep/bignum.cpp
     src/hw/soc/ddrc.cpp
     src/hw/emmc/card.cpp
-    src/hw/syscon/syscon_model.cpp)
+    src/hw/syscon/syscon_model.cpp
+    src/hw/arm/scu.cpp
+    src/hw/arm/pl310.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
 add_library(vitaemu_machine STATIC
@@ -193,7 +195,8 @@ foreach(t
         arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
-        arm_unmodelled_sysreg_stops)
+        arm_unmodelled_sysreg_stops
+        scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

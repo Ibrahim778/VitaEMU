@@ -35,6 +35,7 @@ private:
     unsigned port_;
     EventSink events_;
     std::uint32_t direction_ = 0, outputs_ = 0, inputs_ = 0;
+    std::uint32_t enable_ = 0;  // +0x10, port 0 only: storage
     std::array<std::uint32_t, 2> int_mode_{};
     std::array<std::uint32_t, 5> int_mask_{}, status_{};
 };

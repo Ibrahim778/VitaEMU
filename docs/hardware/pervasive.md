@@ -12,6 +12,7 @@ be mistaken for one that reads zero.
 | Offset | Name | Use by the boot code |
 |---|---|---|
 | `0x0000` | revision | Read-only. Must be at least `0x42` in its low 24 bits; bit 31 selects how bits 29:28 give the DDR channel count; `0x30` and `0x32` skip a write to the eMMC engine. The emulator returns `0x00000042` |
+| `0x0004` | cache status | Read-only. Bit 1 says the level 2 cache is defective; the ARM boot loader reads the word beside the revision and only prints a line if the bit is set. The emulator returns 0 unless the device is built with another value (`docs/STANDINS.md`, 54) |
 | `0x0030`, `0x0050`, `0x0180` | unnamed | written during ARM start and early boot |
 | `0x0044` | DDR isolation | DDR bring-up |
 | `0x0124` | SDIF voltage | bit 0 set before the eMMC is used |
@@ -41,6 +42,13 @@ be mistaken for one that reads zero.
 Not modelled yet, because the loader reaches them only after the eMMC: the bus idle
 handshake at `0x00C0` and the voltage read-backs at `0x4000`-`0x4014` and
 `0x40A4`-`0x40AC`.
+
+The ARM boot loader, before progress code `0x83`, uses only registers already in the
+table, plus `0x0004`: the GPIO gate (`0x2100`: read, OR in 1, read back) and, for
+each UART it starts, the reset word (`0x1120 + 4n`: set, later cleared and read
+back), the gate (`0x2120 + 4n`: set, read back) and the clock generator
+(`0x5000 + 4n` = `0x1001A`). Its source has seven UARTs (n = 0 to 6); the eighth word of
+each kind in the table was there before and is kept. Tested by `pervasive_arm_side`.
 
 The loader waits for most writes by reading the register back until it shows the
 value written; there is no timeout, so storage is the least that lets it continue and

@@ -13,9 +13,10 @@ namespace vitaemu {
 
 class Pervasive : public Device {  // 0xE3100000, size 0x11000
 public:
-    static constexpr Addr kRevision = 0x0000, kArmReset = 0x1000, kCmepClock = 0x3040;
+    static constexpr Addr kRevision = 0x0000, kCacheStatus = 0x0004, kArmReset = 0x1000, kCmepClock = 0x3040;
 
-    Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision);
+    // cache_status is what +0x0004 reads: bit 1 says the level 2 cache is defective.
+    Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status = 0);
 
     const char* name() const override { return "pervasive"; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -34,7 +35,7 @@ private:
     Diagnostics& diag_;
     EventSink events_;
     bool bus_idle_ = true;
-    std::uint32_t revision_;
+    std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
 };
 

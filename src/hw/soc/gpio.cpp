@@ -13,6 +13,7 @@ Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(eve
 
 void Gpio::reset() {
     direction_ = outputs_ = 0;
+    enable_ = 0;
     inputs_ = 0;  // whoever drives a line drives it again after a reset
     int_mode_.fill(0);
     int_mask_.fill(0);
@@ -51,6 +52,8 @@ std::uint32_t Gpio::read(Addr offset, unsigned size) {
         return direction_;
     if (offset == 0x04 || offset == 0x34)
         return levels();
+    if (offset == 0x10 && port_ == 0)
+        return enable_;
     if (offset == 0x14 || offset == 0x18)
         return int_mode_[(offset - 0x14) / 4];
     if (offset >= 0x1C && offset <= 0x2C)
@@ -80,6 +83,10 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
         }
     } else if (offset == 0x0C) {
         drive(outputs_ & ~value);
+    } else if (offset == 0x10 && port_ == 0) {
+        // The ARM boot loader enables the progress pins here. What the word gates is not
+        // known: pins are driven whatever it holds (STANDINS).
+        enable_ = value;
     } else if (offset == 0x14 || offset == 0x18) {
         int_mode_[(offset - 0x14) / 4] = value;
     } else if (offset >= 0x1C && offset <= 0x2C) {

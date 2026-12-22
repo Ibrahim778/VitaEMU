@@ -96,6 +96,7 @@ storage. What the engine does to data is not established.
 | `+0x00` | direction, 1 = output |
 | `+0x04`, `+0x34` | pin levels: outputs as driven, inputs as supplied |
 | `+0x08`, `+0x0C` | set, clear (write-only) |
+| `+0x10` | enable. Port 0 only: storage, with no effect on the pins. Not modelled on port 1 |
 | `+0x14`, `+0x18` | interrupt mode, two bits a pin |
 | `+0x1C`-`+0x2C` | five interrupt masks: storage |
 | `+0x38`-`+0x48` | five latched status words: write ones to clear |
@@ -104,9 +105,28 @@ Port 0 pin 7 is driven high by second_loader at its start. Bits 16-23 of port 0 
 progress display on development hardware; a write there is shown as the event
 `progress`.
 
+The ARM boot loader uses port 0 for that display only. It ORs `0xFF0000` into the
+direction word, writes `0xFF0000` to `+0x10`, and shows a code by writing the bits
+that are not in it to `+0x0C` and then the bits that are in it to `+0x08`. The event
+comes from the set write, so each code is one event (`gpio_arm_side`). What `+0x10`
+gates on hardware is not known (`docs/STANDINS.md`, 57).
+
 ### UART
 
 Transmit only. `+0x04`, `+0x10`, `+0x20`, `+0x30`, `+0x40`, `+0x50` and `+0x60` are
-storage; `+0x64` (reset) reads 0; `+0x28` reads `0x100` (ready to send); a write to
-`+0x70` sends the low byte. Complete lines are shown as `uart` events, with anything
-that is not printable text escaped.
+storage; `+0x64` takes any write and reads 0; `+0x28` (status) reads `0x300`; a write
+to `+0x70` sends the low byte. Complete lines are shown as `uart` events, with
+anything that is not printable text escaped.
+
+Status `0x100` is "room to send" and `0x200` is "nothing in flight". second_loader
+looks at `0x100` only. The ARM boot loader waits for `0x100` before each byte and for
+`0x200` after it, and for `0x200` once after setting a port up. A byte is gone the
+moment it is written, so both bits are always set (`docs/STANDINS.md`, 55).
+
+`+0x64` is two things to its two users: second_loader writes `0x101` and waits for 0
+(a reset that finishes), the ARM boot loader writes `0x10001` as the last set-up word
+but one and never reads it. Reading 0 serves both.
+
+The ARM boot loader's set-up of a port, in order: `+0x04` = 0, the port's clock
+generator in pervasive, `+0x20`, `+0x10`, `+0x30`, `+0x60`, `+0x40`, `+0x50`, `+0x64`,
+`+0x04` = 1 (`uart_idle_status`).
