@@ -190,7 +190,9 @@ foreach(t
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
-        arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_unmapped_stops)
+        arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_unmapped_stops
+        arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
+        arm_mmu_short_descriptors arm_ldrex_strex arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

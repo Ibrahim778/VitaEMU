@@ -1,0 +1,166 @@
+# The ARM cores: Cortex-A9
+
+What `src/cpu/arm` (`ArmCore`) gives a guest, where each fact came from, and what is
+still a guess. The console has four of these cores; stage 1 of milestone 4 runs core 0.
+
+## Sources
+
+- **Unicorn** at the commit `third_party/unicorn/README.md` names: the translator and
+  ARM model of QEMU 5.0.1 (`qemu/target/arm`). The processor is its `cortex-a9` model,
+  changed only by the patches in `third_party/unicorn/`.
+- **The ARM architecture reference manual (ARMv7-A)** and **the Cortex-A9 technical
+  reference manual**, for what the registers below are on hardware.
+- `tests/tests_arm.cpp`: every statement here that says "tested" is a test there, run
+  on hand-assembled code.
+
+No Vita has been asked for any of the values on this page. Where the model and a real
+console may differ, the difference is a row in `docs/STANDINS.md`.
+
+## The model
+
+ARMv7-A with the Security Extensions (TrustZone), the Multiprocessing Extensions,
+Thumb-2, ThumbEE, VFPv3 with 32 double registers, half-precision, and NEON. No
+Virtualization Extensions, no LPAE (short page-table descriptors only).
+
+State after a cold reset (`ArmCore::reset`, and after construction), tested by
+`arm_reset_state`:
+
+| | |
+|---|---|
+| pc | 0 |
+| CPSR | Supervisor mode, ARM state, I and F set |
+| World | secure (SCR = 0) |
+| SCTLR (secure) | `0x00C50078`: MMU, caches, branch prediction, high vectors, access flag all off; the set bits are ones the A9 always reads as 1 |
+| VBAR, MVBAR, TTBR0/1, TTBCR, DACR | 0 |
+| CPACR, FPEXC | 0: VFP and NEON instructions are undefined until the guest enables them |
+
+`reset` makes the Unicorn instance again, because Unicorn has no CPU reset of its own.
+RAM mappings, the interrupt lines' levels and the instruction count survive it.
+
+## What is proven to work
+
+Each on this Unicorn in system mode, by the test named:
+
+| Feature | Test |
+|---|---|
+| Undefined instruction and `svc` enter the guest's vectors at VBAR, in the right mode, with the right return address | `arm_exceptions_to_guest` |
+| A load the bus does not answer is a stop, not a data abort | `arm_exceptions_to_guest`, `arm_unmapped_stops` |
+| `smc` enters Monitor mode at MVBAR + 8; the monitor sets SCR.NS and returns to the non-secure world; SCR is then undefined; TTBR0 is banked per world | `arm_trustzone` |
+| IRQ and FIQ as levels, masked by I and F, taken before the next instruction, taken again while held; FIQ to Monitor mode with SCR.FIQ | `arm_lines_and_sleep` |
+| A line raised by a device during the core's own run is taken before the instruction after the write | `arm_lines_and_sleep` |
+| `wfi` sleeps and a line wakes it, with exact instruction counts on both sides | `arm_lines_and_sleep`, `arm_runs_counted` |
+| Thumb-2 reached by `blx`: `movw`/`movt`, `ldrd`/`strd`, IT blocks, `cbz` | `arm_thumb2_vfp_neon` |
+| VFP and NEON after CPACR and FPEXC.EN; undefined before | `arm_thumb2_vfp_neon` |
+| The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
+| `ldrex`/`strex`/`clrex` | `arm_ldrex_strex` |
+| A guest with no usable exception handler ends by its instruction count or by a fetch fault, never a hang | `arm_exception_storm_ends` |
+
+What failed before the patch `0004-sysregs-and-trace.patch`, and so is the patch's
+content: ACTLR and JOSCR did not keep what was written, PLEUAR was undefined, the
+level 1 caches were 16 KiB, a system register could not be read from outside without
+risking an assertion, and nothing told the host that an exception had been taken.
+Everything else in the table worked as Unicorn stood after patches 0001 to 0003.
+
+## ID values
+
+| Register | Value | From |
+|---|---|---|
+| MIDR (`c0, 0, c0, 0`) | `0x410FC090`: ARM, Cortex-A9, r0p0 | QEMU's model. A console's revision is not known (stand-in 50) |
+| CCSIDR, level 1 data (CSSELR = 0) | `0xE01FE019`: 4 ways, 256 sets, 32-byte lines = 32 KiB | Set by the patch; the milestone plan's value. QEMU's model has 16 KiB (stand-in 50) |
+| CCSIDR, level 1 instruction (CSSELR = 1) | `0x201FE019`: the same geometry | Assumed equal to the data cache (stand-in 50) |
+| CLIDR | `0x09000003`: level 1 only, separate caches | QEMU's model. The level 2 cache is a separate device (PL310), not seen here |
+| CTR | `0x80038003` | QEMU's model |
+| PMCR (`c9, 0, c12, 0`) read-only part | `0x41002000`: implementer ARM, 4 event counters, ID code 0 | QEMU's model. A real A9 reports `0x41093000` (six counters) (stand-in 51) |
+| Other ID registers (ID_PFR, ID_MMFR, ID_ISAR, MVFR, FPSID) | as in Unicorn's `cortex_a9_initfn` | QEMU's model |
+
+MPIDR and the SCU base (CBAR) are per core and belong to the task that brings up the
+other cores.
+
+## Implementation-defined and auxiliary registers
+
+Those a boot loader for this processor writes. "Storage" means the value written is
+the value read back and nothing else happens. Tested by `arm_impdef_registers`.
+
+| Register | Coordinates (`cp, opc1, crn, crm, opc2`) | Model | Banked |
+|---|---|---|---|
+| ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
+| Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
+| Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
+| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). There is no preload engine: its other registers and operations at `c11` are undefined, and NSACR.PLE is not consulted | no |
+| TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
+| TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
+| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JIDR and JMCR stay constants 0: Jazelle is not implemented | no |
+| PMCR | `p15, 0, c9, c12, 0` | QEMU's: E, D, X, DP and LC kept; P and C are actions; the rest is the read-only part above | no |
+| NSACR | `p15, 0, c1, c1, 2` | Storage (QEMU); its cp10/cp11 bits gate the non-secure CPACR | no |
+| CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
+
+Cache, branch-predictor and TLB maintenance (`arm_cache_ops_accepted`): ICIALLU,
+BPIALL, DCISW, DCCSW, DCCISW and the other `c7` operations are accepted and do
+nothing, because the model has no caches. TLBIALL and the other `c8` operations flush
+the translator's own address-translation cache. None of them drops translated code:
+that is the cache-maintenance hook of stage 2.
+
+### Coordinates the model accepts more broadly than an A9 does
+
+The project rule is that nothing is silently accepted. These are inherited from QEMU
+and are not changed by the patches; they are listed so that a guest relying on one is
+not a surprise:
+
+- `p15, 0, c7, <any crm>, <any opc2>` is a write-only no-op unless a specific register
+  is defined there (the address translation operations at `c7, c8` and PAR at `c7, c4`
+  are).
+- `p15, <any>, c3, <any>, <any>` is DACR.
+- `p15, <any>, c10, c0|c1|c4|c8, <any>` (TLB lockdown) ignores a write, and a read
+  leaves the destination register as it was. The A9's own TLB lockdown registers at
+  `p15, 5, c15, c4..c7` ignore writes and read as zero.
+- `p15, 0, c0, c0, <opc2 with no register>` reads as MIDR, and `p15, 0, c0, c3..c7, *`
+  reads as zero.
+
+A coordinate outside these and outside the defined registers is an undefined
+instruction for the guest, as on hardware.
+
+## Reading registers from outside
+
+`ArmCore::sysreg(cp, opc1, crn, crm, opc2, secure_bank)` reads any 32-bit system
+register without the guest's access checks, for tests and the debugger. For a banked
+register `secure_bank` picks the world's copy. Coordinates with no register, a
+write-only operation, or a register the model ignores give `std::logic_error`, never
+a zero. `ArmCore::secure()` is "SCR.NS clear, or Monitor mode".
+
+## Sleep
+
+`wfi` ends the run with `StopReason::Sleep`; the `wfi` is counted. `ArmCore::halted()`
+is then true, and every later `run` returns `{0, Sleep}` until one finds IRQ or FIQ
+high, masked or not (the architecture's wake rule). That run takes the interrupt first
+if it is unmasked, or goes on after the `wfi` if it is masked.
+
+The lines are levels looked at when the core is run. A line raised and lowered again
+between two runs is never seen and wakes nothing; `halted()` stays true until a run
+has actually found a line high. Both are pinned by `arm_lines_and_sleep`.
+
+## Trace
+
+`ArmCore::on_trace` is told, as text beginning `core N:`, when the core takes an
+exception (`exception: undefined instruction at <pc>`, `svc`, `smc`, `prefetch abort`
+and `data abort` with the address, `IRQ`, `FIQ`), changes world (`non-secure world,
+from <pc>`), falls asleep (`sleep: wfi at <pc>`) and wakes. An exception thrown by the
+receiver comes out of `run`.
+
+## Not modelled yet
+
+- **`wfe` and `sev`.** `wfe` does not sleep: it is executed as a no-op, which the
+  architecture permits (a `wfe` may wake at any time). There is no event register and
+  no way to send an event from another core. Stage 2.
+- **Cache-maintenance effects on translated code**, and the hook that reports them
+  (stage 2). Code that the core itself overwrites is retranslated by Unicorn; code
+  changed from outside the core (another core, a device, the host) is not noticed.
+- **The private timers, the watchdog, the global timer, the SCU and the interrupt
+  controller.** They are devices in the private memory region, not part of the core.
+- **The performance counters' counts.** PMCR is there; nothing has looked at what the
+  cycle and event counters return.
+- **NSACR.PLE, ACTLR's bits, the diagnostic register's bits**: stored, no effect.
+- **A prefetch abort from the guest's own page tables** is delivered to the guest by
+  the same path as a data abort, but no test covers it; nor is it known whether a
+  fetch that reaches a device or unmapped memory through the MMU is reported with the
+  virtual or the physical address.
+- **Imprecise aborts and SCR.EA.** A bus fault always stops the run.

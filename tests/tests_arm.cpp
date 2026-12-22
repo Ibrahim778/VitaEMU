@@ -1,6 +1,8 @@
 // ARM core tests: hand-assembled instruction words run on ArmCore. Registered from
 // tests.cpp through register_arm_tests.
 #include <cstdint>
+#include <cstdio>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <stdexcept>
@@ -41,6 +43,33 @@ constexpr std::uint32_t kWfi = 0xE320F003u;
 // Two 16-bit Thumb instructions as the word that holds them, first one at the lower address.
 constexpr std::uint32_t thumb(std::uint32_t first, std::uint32_t second) { return first | (second << 16); }
 
+// More ARM-state encodings (condition: always), for the system-mode tests.
+constexpr std::uint32_t mov_imm(unsigned rd, std::uint32_t imm12) { return 0xE3A00000u | (rd << 12) | imm12; }
+constexpr std::uint32_t orr_imm(unsigned rd, unsigned rn, std::uint32_t imm12) {
+    return 0xE3800000u | (rn << 16) | (rd << 12) | imm12;
+}
+// mrc/mcr pN, opc1, rt, crn, crm, opc2
+constexpr std::uint32_t mrc(unsigned cp, unsigned opc1, unsigned rt, unsigned crn, unsigned crm, unsigned opc2) {
+    return 0xEE100010u | (opc1 << 21) | (crn << 16) | (rt << 12) | (cp << 8) | (opc2 << 5) | crm;
+}
+constexpr std::uint32_t mcr(unsigned cp, unsigned opc1, unsigned rt, unsigned crn, unsigned crm, unsigned opc2) {
+    return 0xEE000010u | (opc1 << 21) | (crn << 16) | (rt << 12) | (cp << 8) | (opc2 << 5) | crm;
+}
+constexpr std::uint32_t kUdf = 0xE7F000F0u;        // udf #0: permanently undefined
+constexpr std::uint32_t kSvc = 0xEF000000u;        // svc #0
+constexpr std::uint32_t kSmc = 0xE1600070u;        // smc #0
+constexpr std::uint32_t kMovsPcLr = 0xE1B0F00Eu;   // movs pc, lr: return from und, svc, smc
+constexpr std::uint32_t kSubsPcLr4 = 0xE25EF004u;  // subs pc, lr, #4: return from irq, fiq; from a data abort, skipping the instruction
+constexpr std::uint32_t kCpsieI = 0xF1080080u;     // cpsie i
+constexpr std::uint32_t kCpsieF = 0xF1080040u;     // cpsie f
+constexpr std::uint32_t kModeMask = 0x1F, kFiq = 0x11, kIrq = 0x12, kSvcMode = 0x13, kMon = 0x16, kAbt = 0x17, kUnd = 0x1B;
+// Thumb-2 movw/movt (encodings T3/T1) as the word holding both halves.
+constexpr std::uint32_t t2_mov16(std::uint32_t first, unsigned rd, std::uint32_t imm16) {
+    return thumb(first | (((imm16 >> 11) & 1) << 10) | (imm16 >> 12), (((imm16 >> 8) & 7) << 12) | (rd << 8) | (imm16 & 0xFF));
+}
+constexpr std::uint32_t t2_movw(unsigned rd, std::uint32_t imm16) { return t2_mov16(0xF240, rd, imm16); }
+constexpr std::uint32_t t2_movt(unsigned rd, std::uint32_t imm16) { return t2_mov16(0xF2C0, rd, imm16); }
+
 constexpr std::uint32_t kRamSize = 0x10000, kDevice = 0xE0000000;
 
 struct Access {
@@ -59,6 +88,7 @@ struct Access {
 struct TestDevice : Device {
     Diagnostics* diag = nullptr;
     std::vector<Access> calls;  // pc unused
+    std::function<void()> on_write;  // called for each write to 0x10, if set
     const char* name() const override { return "test device"; }
     std::uint32_t read(Addr offset, unsigned size) override {
         if (offset != 0x21)
@@ -76,6 +106,8 @@ struct TestDevice : Device {
         if (offset != 0x10)
             throw UnmappedOffset("test device", offset);
         calls.push_back({0, offset, size, true, value});
+        if (on_write)
+            on_write();
     }
 };
 
@@ -104,8 +136,22 @@ struct Rig {
         bus.map_device(kDevice, 0x100, dev);
         bus.set_observer(&recorder);
         core.map_ram(0, ram->bytes().data(), kRamSize);
+        core.on_trace = [this](const std::string& what) { trace.push_back(what); };
     }
     Rig(const Rig&) = delete;
+
+    std::vector<std::string> trace;  // what the core said through on_trace
+    bool traced(const char* text) const {
+        for (const std::string& line : trace)
+            if (line.find(text) != std::string::npos)
+                return true;
+        return false;
+    }
+    std::uint32_t mode() const { return core.cpsr() & kModeMask; }
+    // A system register of coprocessor 15, as the secure or the non-secure world has it.
+    std::uint32_t cp15(unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank = true) const {
+        return core.sysreg(15, opc1, crn, crm, opc2, secure_bank);
+    }
 
     void load(std::uint32_t at, std::initializer_list<std::uint32_t> words) {
         for (std::uint32_t word : words) {
@@ -470,6 +516,734 @@ void arm_unmapped_stops() {
     }
 }
 
+// What a cold reset leaves, whatever the core was doing before.
+void arm_reset_state() {
+    Rig rig;
+    rig.load(0, {
+                    movw(0, 0x4000),            // 00: movw r0, #0x4000
+                    mcr(15, 0, 0, 2, 0, 0),     // 04: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                    mcr(15, 0, 0, 12, 0, 0),    // 08: mcr p15, 0, r0, c12, c0, 0  (VBAR)
+                    kCpsieI,                    // 0C: cpsie i
+                    movw(1, 0x101),             // 10: movw r1, #0x101
+                    bx(1),                      // 14: bx r1   (to Thumb)
+                });
+    rig.load(0x100, {thumb(0xE7FE, 0xBF00)});   // 100: b . ; 102: nop
+    RunResult r = rig.core.run(8);
+    CHECK(r.cycles == 8 && r.reason == StopReason::Budget);
+    CHECK(rig.core.pc() == 0x100 && (rig.core.cpsr() & 0xA0) == 0x20);  // Thumb, I clear
+    CHECK(rig.cp15(0, 2, 0, 0) == 0x4000 && rig.cp15(0, 12, 0, 0) == 0x4000);
+
+    rig.core.reset();
+    CHECK(rig.core.pc() == 0);
+    CHECK(rig.mode() == kSvcMode && (rig.core.cpsr() & 0xC0) == 0xC0 && (rig.core.cpsr() & 0x20) == 0);
+    CHECK(rig.core.secure() && !rig.core.halted());
+    // SCTLR in the secure bank is the Cortex-A9's reset value: the MMU, the caches,
+    // branch prediction, high vectors and the access flag are off. The bits that are
+    // set are ones the A9 always reads as 1.
+    const std::uint32_t sctlr = rig.cp15(0, 1, 0, 0);
+    CHECK((sctlr & 0x3000'3805) == 0);  // AFE, TRE, V, I, Z, C, M
+    CHECK(sctlr == 0x00C5'0078);
+    CHECK((rig.cp15(0, 1, 1, 0) & 1) == 0);  // SCR.NS
+    CHECK(rig.cp15(0, 2, 0, 0) == 0 && rig.cp15(0, 12, 0, 0) == 0);
+    CHECK(rig.cp15(0, 12, 0, 1) == 0 && rig.cp15(0, 2, 0, 1) == 0 && rig.cp15(0, 2, 0, 2) == 0);  // MVBAR, TTBR1, TTBCR
+    CHECK(rig.cp15(0, 3, 0, 0) == 0 && rig.cp15(0, 1, 0, 2) == 0);                                // DACR, CPACR
+    // The core still reports what it does after a reset.
+    rig.core.set_irq(0, true);
+    rig.core.run(5);  // up to cpsie i, then the instruction at the IRQ vector (a zero word: andeq r0, r0, r0)
+    CHECK(rig.core.pc() == 0x401C && rig.mode() == kIrq && rig.traced("IRQ"));
+
+    // A core as constructed is in the same state.
+    Rig fresh;
+    CHECK(fresh.core.pc() == 0 && fresh.mode() == kSvcMode && (fresh.core.cpsr() & 0xE0) == 0xC0);
+    CHECK(fresh.core.secure() && !fresh.core.halted() && fresh.cp15(0, 1, 0, 0) == sctlr);
+    // Coordinates the model has no register at, or nothing to read at, are the
+    // caller's mistake: never a zero.
+    CHECK(throws<std::logic_error>([&] { fresh.core.sysreg(15, 0, 15, 15, 7, true); }));
+    CHECK(throws<std::logic_error>([&] { fresh.core.sysreg(15, 0, 7, 5, 0, true); }));  // ICIALLU: an operation
+    CHECK(throws<std::logic_error>([&] { fresh.core.sysreg(16, 0, 1, 0, 0, true); }));
+}
+
+// Exceptions the guest causes go to the guest's own vectors.
+void arm_exceptions_to_guest() {
+    Rig rig;
+    rig.load(0, {
+                    movw(0, 0x1000),            // 00: movw r0, #0x1000
+                    mcr(15, 0, 0, 12, 0, 0),    // 04: mcr p15, 0, r0, c12, c0, 0  (VBAR = 0x1000)
+                    mov_imm(1, 1),              // 08: mov r1, #1
+                    kUdf,                       // 0C: udf
+                    kSvc,                       // 10: svc #0
+                    movw(2, 0x0000),            // 14: movw r2, #0
+                    movt(2, 0x4000),            // 18: movt r2, #0x4000
+                    ldr(3, 2, 0),               // 1C: ldr r3, [r2]   (nothing is mapped there)
+                    b(0x20, 0x20),              // 20: b .
+                });
+    rig.load(0x1000, {
+                         b(0x1000, 0x1000),     // 1000: b .           (reset: not used)
+                         b(0x1004, 0x1100),     // 1004: b 0x1100      (undefined instruction)
+                         b(0x1008, 0x1200),     // 1008: b 0x1200      (svc)
+                         b(0x100C, 0x100C),     // 100C: b .           (prefetch abort)
+                         mov_imm(9, 0x99),      // 1010: mov r9, #0x99 (data abort: must not run)
+                         b(0x1014, 0x1014),     // 1014: b .
+                     });
+    rig.load(0x1100, {
+                         mov_imm(7, 0x77),      // 1100: mov r7, #0x77
+                         kMovsPcLr,             // 1104: movs pc, lr
+                     });
+    rig.load(0x1200, {
+                         mov_imm(8, 0x88),      // 1200: mov r8, #0x88
+                         kMovsPcLr,             // 1204: movs pc, lr
+                     });
+    RunResult r = rig.core.run(4);  // up to and including the udf
+    CHECK(r.cycles == 4 && r.reason == StopReason::Budget);
+    CHECK(rig.core.pc() == 0x1004 && rig.mode() == kUnd && rig.core.reg(14) == 0x10);
+    CHECK((rig.core.cpsr() & 0xA0) == 0x80);  // I set, ARM state
+    CHECK(rig.traced("undefined instruction at 0000000c"));
+    r = rig.core.run(3);  // vector, handler, return
+    CHECK(r.cycles == 3 && rig.core.pc() == 0x10 && rig.mode() == kSvcMode && rig.core.reg(7) == 0x77);
+    r = rig.core.run(1);  // the svc
+    CHECK(r.cycles == 1 && rig.core.pc() == 0x1008 && rig.mode() == kSvcMode && rig.core.reg(14) == 0x14);
+    CHECK(rig.traced("svc at 00000010"));
+    r = rig.core.run(3);
+    CHECK(r.cycles == 3 && rig.core.pc() == 0x14 && rig.core.reg(8) == 0x88);
+    CHECK(!rig.diag.stopped() && rig.core.instructions() == 11);
+
+    // A load the bus does not answer is not an abort for the guest: it stops the run.
+    r = rig.core.run(100);
+    CHECK(r.reason == StopReason::Fault && r.cycles == 2);
+    CHECK(rig.diag.report().kind == "bus fault" && rig.diag.report().pc == 0x1C && rig.said("40000000"));
+    CHECK(rig.core.pc() == 0x1C && rig.mode() == kSvcMode && rig.core.reg(9) == 0);
+    CHECK(!rig.traced("abort"));
+}
+
+// The secure world, the monitor, and the way down to the non-secure world.
+void arm_trustzone() {
+    Rig rig;
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 0x200),                // 004: b 0x200   (undefined instruction; the non-secure VBAR is 0 too)
+                });
+    rig.load(0x100, {
+                        mrc(15, 0, 0, 1, 1, 0),     // 100: mrc p15, 0, r0, c1, c1, 0   (SCR: allowed here)
+                        movw(1, 0x1000),            // 104: movw r1, #0x1000
+                        mcr(15, 0, 1, 12, 0, 1),    // 108: mcr p15, 0, r1, c12, c0, 1  (MVBAR = 0x1000)
+                        movw(3, 0x4000),            // 10C: movw r3, #0x4000
+                        mcr(15, 0, 3, 2, 0, 0),     // 110: mcr p15, 0, r3, c2, c0, 0   (TTBR0, secure)
+                        mov_imm(8, 0x11),           // 114: mov r8, #0x11
+                        kSmc,                       // 118: smc #0
+                        mov_imm(5, 0x55),           // 11C: mov r5, #0x55   (back here, non-secure)
+                        movw(3, 0x8000),            // 120: movw r3, #0x8000
+                        mcr(15, 0, 3, 2, 0, 0),     // 124: mcr p15, 0, r3, c2, c0, 0   (TTBR0, non-secure)
+                        mrc(15, 0, 6, 1, 1, 0),     // 128: mrc p15, 0, r6, c1, c1, 0   (SCR: undefined now)
+                        mov_imm(9, 0x99),           // 12C: mov r9, #0x99   (must not run)
+                        b(0x130, 0x130),            // 130: b .
+                    });
+    rig.load(0x200, {
+                        mov_imm(7, 0x77),           // 200: mov r7, #0x77
+                        b(0x204, 0x204),            // 204: b .
+                    });
+    rig.load(0x1008, {b(0x1008, 0x1100)});          // 1008: b 0x1100   (the monitor's smc vector)
+    rig.load(0x1100, {
+                         mrc(15, 0, 2, 1, 1, 0),    // 1100: mrc p15, 0, r2, c1, c1, 0
+                         orr_imm(2, 2, 1),          // 1104: orr r2, r2, #1
+                         mcr(15, 0, 2, 1, 1, 0),    // 1108: mcr p15, 0, r2, c1, c1, 0  (SCR.NS = 1)
+                         mov_imm(4, 0x44),          // 110C: mov r4, #0x44
+                         kMovsPcLr,                 // 1110: movs pc, lr
+                     });
+    CHECK(rig.core.secure());
+    RunResult r = rig.core.run(8);  // up to and including the smc
+    CHECK(r.cycles == 8 && r.reason == StopReason::Budget);
+    CHECK(rig.core.pc() == 0x1008 && rig.mode() == kMon && rig.core.reg(14) == 0x11C);
+    CHECK(rig.core.reg(8) == 0x11 && rig.core.secure() && rig.traced("smc at 00000118"));
+    r = rig.core.run(4);  // the monitor, up to SCR.NS = 1: Monitor mode is secure whatever NS says
+    CHECK(r.cycles == 4 && rig.core.pc() == 0x110C && (rig.cp15(0, 1, 1, 0) & 1) == 1 && rig.core.secure());
+    CHECK(!rig.traced("non-secure"));
+    r = rig.core.run(2);  // ... and back to the caller
+    CHECK(r.cycles == 2 && rig.core.pc() == 0x11C && rig.mode() == kSvcMode && rig.core.reg(4) == 0x44);
+    CHECK(!rig.core.secure() && rig.traced("non-secure world"));
+    r = rig.core.run(4);  // up to and including the read of SCR
+    CHECK(r.cycles == 4 && rig.core.pc() == 4 && rig.mode() == kUnd && rig.core.reg(14) == 0x12C);
+    r = rig.core.run(10);
+    CHECK(r.cycles == 10 && rig.core.reg(5) == 0x55 && rig.core.reg(7) == 0x77 && rig.core.reg(9) == 0);
+    CHECK(!rig.core.secure() && !rig.diag.stopped());
+    // TTBR0 is one register per world.
+    CHECK(rig.cp15(0, 2, 0, 0, true) == 0x4000 && rig.cp15(0, 2, 0, 0, false) == 0x8000);
+    // SCR itself is the same register whichever world is asked for.
+    CHECK(rig.cp15(0, 1, 1, 0, true) == rig.cp15(0, 1, 1, 0, false));
+}
+
+// The two interrupt inputs, and sleeping in wfi.
+void arm_lines_and_sleep() {
+    const std::initializer_list<std::uint32_t> vectors = {
+        b(0, 0x100),        // 00: b 0x100
+        b(4, 4),            // 04: b .
+        b(8, 8),            // 08: b .
+        b(0xC, 0xC),        // 0C: b .
+        b(0x10, 0x10),      // 10: b .
+        b(0x14, 0x14),      // 14: b .
+        b(0x18, 0x500),     // 18: b 0x500   (IRQ)
+        b(0x1C, 0x600),     // 1C: b 0x600   (FIQ)
+    };
+    const std::initializer_list<std::uint32_t> irq_handler = {
+        add_imm(10, 10, 1), // 500: add r10, r10, #1
+        kSubsPcLr4,         // 504: subs pc, lr, #4
+    };
+    const std::initializer_list<std::uint32_t> fiq_handler = {
+        add_imm(12, 12, 1), // 600: add r12, r12, #1   (FIQ mode has its own r12)
+        kSubsPcLr4,         // 604: subs pc, lr, #4
+    };
+    {
+        Rig rig;
+        rig.load(0, vectors);
+        rig.load(0x100, {
+                            kCpsieI,            // 100: cpsie i
+                            add_imm(0, 0, 1),   // 104: add r0, r0, #1
+                            b(0x108, 0x104),    // 108: b 0x104
+                        });
+        rig.load(0x200, {
+                            kCpsieF,            // 200: cpsie f
+                            add_imm(1, 1, 1),   // 204: add r1, r1, #1
+                            b(0x208, 0x204),    // 208: b 0x204
+                        });
+        rig.load(0x500, irq_handler);
+        rig.load(0x600, fiq_handler);
+        // A line that is high while its mask bit is set waits.
+        rig.core.set_irq(0, true);
+        RunResult r = rig.core.run(1);
+        CHECK(r.cycles == 1 && rig.core.pc() == 0x100 && rig.mode() == kSvcMode);
+        // Unmasked, it is taken before the next instruction: the next one to run is the vector's.
+        r = rig.core.run(1);  // cpsie i
+        CHECK(r.cycles == 1 && r.reason == StopReason::Budget);
+        r = rig.core.run(1);  // 18: b 0x500
+        CHECK(r.cycles == 1 && rig.core.pc() == 0x500 && rig.mode() == kIrq && rig.core.reg(14) == 0x108);
+        CHECK((rig.core.cpsr() & 0x80) == 0x80);  // I set on entry
+        CHECK(rig.core.reg(0) == 0 && rig.core.instructions() == 3 && rig.traced("IRQ at 00000104"));
+        // Still high when the handler returns: taken again, and the program gets nowhere.
+        r = rig.core.run(3);  // add, subs, and the vector again
+        CHECK(r.cycles == 3 && rig.core.pc() == 0x500 && rig.mode() == kIrq && rig.core.reg(14) == 0x108);
+        r = rig.core.run(1);
+        CHECK(rig.core.reg(10) == 2 && rig.core.reg(0) == 0);
+        // Lowered: the handler returns and the program goes on.
+        rig.core.set_irq(0, false);
+        r = rig.core.run(5);  // subs; add, b, add, b
+        CHECK(r.cycles == 5 && rig.core.pc() == 0x104 && rig.mode() == kSvcMode);
+        CHECK(rig.core.reg(0) == 2 && rig.core.reg(10) == 2);
+
+        // FIQ is the same with the F bit. It is still masked here.
+        rig.core.set_irq(1, true);
+        r = rig.core.run(2);
+        CHECK(r.cycles == 2 && rig.core.reg(0) == 3 && rig.mode() == kSvcMode && !rig.traced("FIQ"));
+        rig.core.set_reg(15, 0x200);
+        r = rig.core.run(1);  // cpsie f
+        r = rig.core.run(1);  // 1C: b 0x600
+        CHECK(r.cycles == 1 && rig.core.pc() == 0x600 && rig.mode() == kFiq && rig.core.reg(14) == 0x208);
+        CHECK((rig.core.cpsr() & 0xC0) == 0xC0 && rig.traced("FIQ at 00000204"));
+        r = rig.core.run(3);  // add, subs, the vector again
+        CHECK(r.cycles == 3 && rig.core.pc() == 0x600 && rig.mode() == kFiq && rig.core.reg(12) == 1);
+        rig.core.set_irq(1, false);
+        r = rig.core.run(6);  // add, subs; add, b, add, b
+        CHECK(r.cycles == 6 && rig.core.pc() == 0x204 && rig.mode() == kSvcMode && rig.core.reg(1) == 2);
+        CHECK(rig.core.reg(12) == 0 && rig.core.reg(10) == 2);  // back to the r12 of the other modes
+        CHECK(!rig.diag.stopped());
+    }
+    {
+        // With SCR.FIQ set an FIQ goes to the monitor's vectors.
+        Rig rig;
+        rig.load(0, vectors);
+        rig.load(0x100, {
+                            movw(1, 0x1000),            // 100: movw r1, #0x1000
+                            mcr(15, 0, 1, 12, 0, 1),    // 104: mcr p15, 0, r1, c12, c0, 1  (MVBAR = 0x1000)
+                            mrc(15, 0, 2, 1, 1, 0),     // 108: mrc p15, 0, r2, c1, c1, 0
+                            orr_imm(2, 2, 4),           // 10C: orr r2, r2, #4
+                            mcr(15, 0, 2, 1, 1, 0),     // 110: mcr p15, 0, r2, c1, c1, 0   (SCR.FIQ = 1)
+                            kCpsieF,                    // 114: cpsie f
+                            add_imm(0, 0, 1),           // 118: add r0, r0, #1
+                            b(0x11C, 0x118),            // 11C: b 0x118
+                        });
+        rig.load(0x600, {b(0x600, 0x600)});             // 600: b .   (where the FIQ-mode vector leads: not used)
+        rig.load(0x101C, {b(0x101C, 0x1200)});          // 101C: b 0x1200
+        rig.load(0x1200, {
+                             mov_imm(11, 0x77),         // 1200: mov r11, #0x77
+                             b(0x1204, 0x1204),         // 1204: b .
+                         });
+        RunResult r = rig.core.run(9);
+        CHECK(r.cycles == 9 && rig.core.pc() == 0x118 && rig.core.reg(0) == 1);
+        rig.core.set_irq(1, true);
+        r = rig.core.run(2);
+        CHECK(r.cycles == 2 && rig.core.pc() == 0x1204 && rig.mode() == kMon && rig.core.reg(14) == 0x11C);
+        CHECK(rig.core.reg(11) == 0x77 && rig.core.secure() && !rig.diag.stopped());
+    }
+    {
+        // wfi: the run ends, the core is asleep, and an interrupt line wakes it.
+        Rig rig;
+        rig.load(0, vectors);
+        rig.load(0x100, {
+                            kCpsieI,            // 100: cpsie i
+                            add_imm(0, 0, 1),   // 104: add r0, r0, #1
+                            kWfi,               // 108: wfi
+                            mov_imm(11, 0xBB),  // 10C: mov r11, #0xBB
+                            b(0x110, 0x110),    // 110: b .
+                        });
+        rig.load(0x500, irq_handler);
+        CHECK(!rig.core.halted());
+        RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 4 && r.reason == StopReason::Sleep && rig.core.halted());
+        CHECK(rig.core.pc() == 0x10C && rig.core.instructions() == 4);
+        CHECK(rig.traced("sleep: wfi at 00000108") && !rig.traced("wake"));
+        r = rig.core.run(100);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && rig.core.halted());
+        // The lines are levels, looked at when the core is run: one that went up and
+        // came down again in between was never seen, and the core sleeps on.
+        rig.core.set_irq(0, true);
+        rig.core.set_irq(0, false);
+        r = rig.core.run(100);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && rig.core.halted() && rig.core.instructions() == 4);
+        // A line that is high when the core is run wakes it, and the interrupt is taken first.
+        rig.core.set_irq(0, true);
+        CHECK(rig.core.halted());  // not run yet
+        r = rig.core.run(1);       // 18: b 0x500
+        CHECK(r.cycles == 1 && r.reason == StopReason::Budget && !rig.core.halted());
+        CHECK(rig.core.pc() == 0x500 && rig.mode() == kIrq && rig.core.reg(14) == 0x110 && rig.core.reg(11) == 0);
+        CHECK(rig.traced("wake") && rig.traced("IRQ at 0000010c"));
+        rig.core.set_irq(0, false);
+        r = rig.core.run(3);  // add, subs; mov r11
+        CHECK(r.cycles == 3 && rig.core.pc() == 0x110 && rig.core.reg(11) == 0xBB && rig.core.reg(10) == 1);
+        CHECK(rig.core.instructions() == 8 && !rig.diag.stopped());
+    }
+    {
+        // A device that raises the line while the core is running (an interrupt
+        // controller answering a write): the interrupt is taken before the instruction
+        // after the write, and the write happens once.
+        Rig rig;
+        rig.load(0, vectors);
+        rig.load(0x100, {
+                            kCpsieI,            // 100: cpsie i
+                            movw(2, 0x0000),    // 104: movw r2, #0
+                            movt(2, 0xE000),    // 108: movt r2, #0xE000
+                            str(0, 2, 0x10),    // 10C: str r0, [r2, #0x10]   (the device raises IRQ)
+                            add_imm(0, 0, 1),   // 110: add r0, r0, #1
+                            add_imm(0, 0, 1),   // 114: add r0, r0, #1
+                            b(0x118, 0x114),    // 118: b 0x114
+                        });
+        rig.load(0x500, {
+                            add_imm(10, 10, 1), // 500: add r10, r10, #1
+                            b(0x504, 0x504),    // 504: b .
+                        });
+        rig.dev->on_write = [&] { rig.core.set_irq(0, true); };
+        RunResult r = rig.core.run(40);
+        CHECK(r.cycles == 40 && r.reason == StopReason::Budget && rig.core.pc() == 0x504 && rig.mode() == kIrq);
+        CHECK(rig.core.reg(14) == 0x114 && rig.core.reg(0) == 0 && rig.core.reg(10) == 1);
+        CHECK(rig.dev->calls.size() == 1 && rig.core.instructions() == 40 && rig.traced("IRQ at 00000110"));
+        // The same when the count ends on the write: the interrupt is the next run's first event.
+        Rig cut;
+        cut.load(0, vectors);
+        cut.load(0x100, {
+                            kCpsieI,            // 100: cpsie i
+                            movw(2, 0x0000),    // 104: movw r2, #0
+                            movt(2, 0xE000),    // 108: movt r2, #0xE000
+                            str(0, 2, 0x10),    // 10C: str r0, [r2, #0x10]
+                            add_imm(0, 0, 1),   // 110: add r0, r0, #1
+                        });
+        cut.dev->on_write = [&] { cut.core.set_irq(0, true); };
+        r = cut.core.run(5);
+        CHECK(r.cycles == 5 && r.reason == StopReason::Budget && cut.dev->calls.size() == 1 && cut.core.reg(0) == 0);
+        r = cut.core.run(1);  // 18: b 0x500
+        CHECK(r.cycles == 1 && cut.core.pc() == 0x500 && cut.mode() == kIrq && cut.core.reg(14) == 0x114 && cut.core.reg(0) == 0);
+        CHECK(cut.dev->calls.size() == 1 && cut.core.instructions() == 6);
+    }
+    {
+        // wfe does not put the core to sleep (events between cores are not modelled
+        // yet): it goes on, which the architecture allows a wfe to do at any time.
+        Rig rig;
+        rig.load(0, {
+                        0xE320F002u,        // 00: wfe
+                        add_imm(0, 0, 1),   // 04: add r0, r0, #1
+                        b(8, 8),            // 08: b .
+                    });
+        const RunResult r = rig.core.run(3);
+        CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.core.reg(0) == 1 && !rig.core.halted());
+    }
+}
+
+// Thumb-2, VFP and NEON, as compiled code uses them.
+void arm_thumb2_vfp_neon() {
+    {
+        Rig rig;
+        rig.load(0, {
+                        0xFA00003Eu,                // 000: blx 0x100   (to Thumb)
+                        b(4, 4),                    // 004: b .
+                    });
+        rig.load(0x100, {
+                            t2_movw(1, 0x5678),             // 100: movw r1, #0x5678
+                            t2_movt(1, 0x1234),             // 104: movt r1, #0x1234
+                            t2_movw(2, 0x9000),             // 108: movw r2, #0x9000
+                            t2_movw(3, 0xCAFE),             // 10C: movw r3, #0xCAFE
+                            thumb(0xE9C2, 0x1300),          // 110: strd r1, r3, [r2]
+                            thumb(0xE9D2, 0x4500),          // 114: ldrd r4, r5, [r2]
+                            thumb(0x428C,                   // 118: cmp r4, r1
+                                  0xBF0C),                  // 11A: ite eq
+                            thumb(0x2021,                   // 11C: moveq r0, #0x21
+                                  0x2099),                  // 11E: movne r0, #0x99
+                            thumb(0xB10E,                   // 120: cbz r6, 0x126
+                                  0x3040),                  // 122: adds r0, #0x40   (skipped)
+                            thumb(0xBF00,                   // 124: nop              (skipped)
+                                  0x4428),                  // 126: add r0, r5
+                            thumb(0x4770,                   // 128: bx lr
+                                  0xBF00),                  // 12A: nop
+                        });
+        RunResult r = rig.core.run(1);
+        CHECK(r.cycles == 1 && rig.core.pc() == 0x100 && (rig.core.cpsr() & 0x20) && rig.core.reg(14) == 4);
+        r = rig.core.run(100);
+        CHECK(r.reason == StopReason::Budget && !rig.diag.stopped());
+        CHECK(rig.core.pc() == 4 && (rig.core.cpsr() & 0x20) == 0 && rig.mode() == kSvcMode);
+        CHECK(rig.core.reg(1) == 0x12345678 && rig.core.reg(4) == 0x12345678 && rig.core.reg(5) == 0xCAFE);
+        CHECK(rig.mem32(0x9000) == 0x12345678 && rig.mem32(0x9004) == 0xCAFE);
+        CHECK(rig.core.reg(0) == 0x21 + 0xCAFE);
+    }
+    const std::uint32_t kVaddD2D0D1 = 0xEE302B01u;  // vadd.f64 d2, d0, d1
+    {
+        // Until the guest enables the coprocessors, a VFP instruction is undefined.
+        Rig rig;
+        rig.load(0, {
+                        b(0, 0x200),                // 000: b 0x200
+                        b(4, 4),                    // 004: b .
+                    });
+        rig.load(0x200, {kVaddD2D0D1});             // 200: vadd.f64 d2, d0, d1
+        RunResult r = rig.core.run(2);
+        CHECK(r.cycles == 2 && rig.core.pc() == 4 && rig.mode() == kUnd && rig.core.reg(14) == 0x204);
+        // CPACR alone is not enough: FPEXC.EN is still clear.
+        Rig half;
+        half.load(0, {
+                         mov_imm(0, 0x60F),         // 000: mov r0, #0x00F00000
+                         mcr(15, 0, 0, 1, 0, 2),    // 004: mcr p15, 0, r0, c1, c0, 2   (CPACR: cp10 and cp11, full access)
+                         kVaddD2D0D1,               // 008: vadd.f64 d2, d0, d1
+                     });
+        r = half.core.run(2);
+        CHECK(r.cycles == 2 && half.cp15(0, 1, 0, 2) == 0x00F00000);
+        r = half.core.run(1);
+        CHECK(r.cycles == 1 && half.core.pc() == 4 && half.mode() == kUnd && half.core.reg(14) == 0xC);
+    }
+    {
+        Rig rig;
+        rig.load(0, {
+                        b(0, 0x200),                // 000: b 0x200
+                        b(4, 4),                    // 004: b .
+                    });
+        rig.load(0x200, {
+                            mov_imm(0, 0x60F),          // 200: mov r0, #0x00F00000
+                            mcr(15, 0, 0, 1, 0, 2),     // 204: mcr p15, 0, r0, c1, c0, 2   (CPACR)
+                            mov_imm(0, 0x101),          // 208: mov r0, #0x40000000
+                            0xEEE80A10u,                // 20C: vmsr fpexc, r0              (FPEXC.EN)
+                            mov_imm(0, 0x403),          // 210: mov r0, #0x03000000
+                            0xEEE10A10u,                // 214: vmsr fpscr, r0              (default NaN, flush to zero)
+                            0xEEF16A10u,                // 218: vmrs r6, fpscr
+                            movw(1, 0x9000),            // 21C: movw r1, #0x9000
+                            0xED910B00u,                // 220: vldr d0, [r1]
+                            0xED911B02u,                // 224: vldr d1, [r1, #8]
+                            kVaddD2D0D1,                // 228: vadd.f64 d2, d0, d1
+                            0xED812B04u,                // 22C: vstr d2, [r1, #16]
+                            movw(2, 0x000F),            // 230: movw r2, #0x000F
+                            movt(2, 0x00F0),            // 234: movt r2, #0x00F0
+                            mov_imm(3, 0x11),           // 238: mov r3, #0x11
+                            0xEEA02B90u,                // 23C: vdup.32 q8, r2
+                            0xEEE23B90u,                // 240: vdup.8 q9, r3
+                            0xF26041F2u,                // 244: vorr q10, q8, q9
+                            0xEDC14B06u,                // 248: vstr d20, [r1, #24]
+                            0xEDC15B08u,                // 24C: vstr d21, [r1, #32]
+                            b(0x250, 0x250),            // 250: b .
+                        });
+        rig.load(0x9000, {0x00000000, 0x3FF80000,       // 1.5
+                          0x00000000, 0x40020000});     // 2.25
+        const RunResult r = rig.core.run(22);
+        CHECK(r.cycles == 22 && r.reason == StopReason::Budget && rig.core.pc() == 0x250 && rig.mode() == kSvcMode);
+        CHECK(rig.core.reg(6) == 0x03000000);
+        CHECK(rig.mem32(0x9010) == 0 && rig.mem32(0x9014) == 0x400E0000);  // 3.75
+        for (std::uint32_t at = 0x9018; at < 0x9028; at += 4)
+            CHECK(rig.mem32(at) == 0x11F1111F);
+        CHECK(!rig.diag.stopped());
+    }
+}
+
+// The MMU with short descriptors: the address space split between TTBR0 and TTBR1,
+// the simplified access model (AFE), domains as clients.
+void arm_mmu_short_descriptors() {
+    Rig rig;
+    // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).
+    rig.load(0x4000, {0x00000402,       // 0x000xxxxx -> 0x000xxxxx: section, domain 0, PL1 read/write, accessed
+                      0x00005021});     // 0x001xxxxx: page table at 0x5000, domain 1
+    rig.load(0x500C, {0x00006012});     // 0x00103xxx -> 0x00006xxx: small page, PL1 read/write, accessed
+    // TTBR1's table at 0x8000 (16 KiB): everything from 0x40000000 up.
+    rig.load(0xA000, {0x00000422});     // 0x800xxxxx -> 0x000xxxxx: section, domain 1
+    rig.load(0xA400, {0xE0000402});     // 0x900xxxxx -> 0xE00xxxxx: section, domain 0 (the test device)
+    rig.load(0x6004, {0x600D600D});
+    rig.load(0xC000, {0xC0DEC0DE});
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 4),                    // 004: b .
+                    b(8, 8),                    // 008: b .
+                    b(0xC, 0xC),                // 00C: b .
+                    b(0x10, 0x300),             // 010: b 0x300   (data abort)
+                });
+    rig.load(0x100, {
+                        movw(0, 0x4000),            // 100: movw r0, #0x4000
+                        mcr(15, 0, 0, 2, 0, 0),     // 104: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                        movw(0, 0x8000),            // 108: movw r0, #0x8000
+                        mcr(15, 0, 0, 2, 0, 1),     // 10C: mcr p15, 0, r0, c2, c0, 1   (TTBR1)
+                        mov_imm(0, 2),              // 110: mov r0, #2
+                        mcr(15, 0, 0, 2, 0, 2),     // 114: mcr p15, 0, r0, c2, c0, 2   (TTBCR.N = 2)
+                        mov_imm(0, 5),              // 118: mov r0, #5
+                        mcr(15, 0, 0, 3, 0, 0),     // 11C: mcr p15, 0, r0, c3, c0, 0   (DACR: domains 0 and 1 are clients)
+                        mrc(15, 0, 0, 1, 0, 0),     // 120: mrc p15, 0, r0, c1, c0, 0
+                        orr_imm(0, 0, 1),           // 124: orr r0, r0, #1              (M)
+                        orr_imm(0, 0, 0x202),       // 128: orr r0, r0, #0x20000000     (AFE)
+                        mcr(15, 0, 0, 1, 0, 0),     // 12C: mcr p15, 0, r0, c1, c0, 0   (SCTLR)
+                        movw(1, 0xC000),            // 130: movw r1, #0xC000
+                        movt(1, 0x8000),            // 134: movt r1, #0x8000
+                        ldr(2, 1, 0),               // 138: ldr r2, [r1]        (0x8000C000: section through TTBR1)
+                        movw(1, 0x3004),            // 13C: movw r1, #0x3004
+                        movt(1, 0x0010),            // 140: movt r1, #0x0010
+                        ldr(3, 1, 0),               // 144: ldr r3, [r1]        (0x00103004: small page through TTBR0)
+                        mcr(15, 0, 1, 7, 8, 0),     // 148: mcr p15, 0, r1, c7, c8, 0   (ATS1CPR)
+                        mrc(15, 0, 8, 7, 4, 0),     // 14C: mrc p15, 0, r8, c7, c4, 0   (PAR)
+                        movw(1, 0x0000),            // 150: movw r1, #0
+                        movt(1, 0x9000),            // 154: movt r1, #0x9000
+                        ldrb(4, 1, 0x21),           // 158: ldrb r4, [r1, #0x21]   (the device, at a virtual address)
+                        movw(1, 0x0010),            // 15C: movw r1, #0x0010
+                        movt(1, 0x0020),            // 160: movt r1, #0x0020
+                        ldr(9, 1, 0),               // 164: ldr r9, [r1]        (0x00200010: not mapped)
+                        mov_imm(10, 0xAA),          // 168: mov r10, #0xAA
+                        b(0x16C, 0x16C),            // 16C: b .
+                    });
+    rig.load(0x300, {
+                        mrc(15, 0, 5, 5, 0, 0),     // 300: mrc p15, 0, r5, c5, c0, 0   (DFSR)
+                        mrc(15, 0, 6, 6, 0, 0),     // 304: mrc p15, 0, r6, c6, c0, 0   (DFAR)
+                        mov_imm(7, 0x77),           // 308: mov r7, #0x77
+                        kSubsPcLr4,                 // 30C: subs pc, lr, #4   (to the instruction after the load)
+                    });
+    RunResult r = rig.core.run(13);  // the MMU is on, and the code still runs where it was
+    CHECK(r.cycles == 13 && r.reason == StopReason::Budget && rig.core.pc() == 0x130);
+    CHECK((rig.cp15(0, 1, 0, 0) & 0x20000001) == 0x20000001 && rig.cp15(0, 2, 0, 2) == 2);
+    r = rig.core.run(13);
+    CHECK(r.cycles == 13 && rig.core.pc() == 0x164 && !rig.diag.stopped());
+    CHECK(rig.core.reg(2) == 0xC0DEC0DE);
+    CHECK(rig.core.reg(3) == 0x600D600D);
+    CHECK((rig.core.reg(8) & 0xFFFFF001) == 0x00006000);  // PAR: the page's physical address, no fault
+    // The device sees its own offset, and the bus the physical address.
+    CHECK(rig.core.reg(4) == 0x5A && rig.recorder.seen.size() == 1);
+    CHECK((rig.recorder.seen[0] == Access{0x158, kDevice + 0x21, 1, false, 0x5A}));
+    // A translation fault is the guest's: a data abort, with the fault status and address.
+    r = rig.core.run(1);
+    CHECK(r.cycles == 1 && rig.core.pc() == 0x10 && rig.mode() == kAbt && rig.core.reg(14) == 0x16C);
+    CHECK(rig.traced("data abort at 00000164, address 00200010"));
+    r = rig.core.run(7);
+    CHECK(r.cycles == 7 && rig.core.pc() == 0x16C && rig.mode() == kSvcMode && !rig.diag.stopped());
+    CHECK((rig.core.reg(5) & 0x40F) == 0x005);  // translation fault, first level
+    CHECK(rig.core.reg(6) == 0x00200010 && rig.core.reg(7) == 0x77 && rig.core.reg(9) == 0 && rig.core.reg(10) == 0xAA);
+}
+
+void arm_ldrex_strex() {
+    Rig rig;
+    rig.load(0x9000, {0x1234});
+    rig.load(0, {
+                    movw(1, 0x9000),    // 00: movw r1, #0x9000
+                    mov_imm(0, 0x5A),   // 04: mov r0, #0x5A
+                    0xE1912F9Fu,        // 08: ldrex r2, [r1]
+                    0xE1813F90u,        // 0C: strex r3, r0, [r1]   (succeeds: r3 = 0)
+                    0xE1914F9Fu,        // 10: ldrex r4, [r1]
+                    0xF57FF01Fu,        // 14: clrex
+                    mov_imm(0, 0xA5),   // 18: mov r0, #0xA5
+                    0xE1815F90u,        // 1C: strex r5, r0, [r1]   (fails: r5 = 1, nothing stored)
+                    b(0x20, 0x20),      // 20: b .
+                });
+    rig.core.set_reg(3, 7);
+    rig.core.set_reg(5, 7);
+    RunResult r = rig.core.run(4);
+    CHECK(r.cycles == 4 && rig.core.reg(2) == 0x1234 && rig.core.reg(3) == 0 && rig.mem32(0x9000) == 0x5A);
+    r = rig.core.run(5);
+    CHECK(r.cycles == 5 && r.reason == StopReason::Budget && rig.core.pc() == 0x20);
+    CHECK(rig.core.reg(4) == 0x5A && rig.core.reg(5) == 1 && rig.mem32(0x9000) == 0x5A);
+    CHECK(rig.mode() == kSvcMode && !rig.diag.stopped());
+}
+
+// The registers a boot loader writes that the architecture leaves to the processor,
+// and the ID registers it reads. Each is written and read back in secure supervisor mode.
+void arm_impdef_registers() {
+    struct Reg {
+        const char* name;
+        unsigned cp, opc1, crn, crm, opc2;
+        std::uint32_t write, expect;
+    };
+    const Reg regs[] = {
+        {"ACTLR", 15, 0, 1, 0, 1, 0x149, 0x149},
+        {"diagnostic", 15, 0, 15, 0, 1, 0x00400140, 0x00400140},
+        {"power control", 15, 0, 15, 0, 0, 0x300, 0x300},
+        {"PLEUAR", 15, 0, 11, 1, 0, 1, 1},
+        {"TEECR", 14, 6, 0, 0, 0, 1, 1},
+        {"TEEHBR", 14, 6, 1, 0, 0, 0x9000, 0x9000},
+        {"JOSCR", 14, 7, 1, 0, 0, 3, 3},
+        {"PMCR", 15, 0, 9, 12, 0, 1, 0x41002001},  // E; the rest is the model's read-only part (stand-in 51)
+        {"NSACR", 15, 0, 1, 1, 2, 0x10C00, 0x10C00},
+        {"CSSELR", 15, 2, 0, 0, 0, 1, 1},
+    };
+    char hex[16];
+    std::string failed;
+    for (const Reg& reg : regs) {
+        Rig rig;
+        rig.load(0, {
+                        b(0, 0x100),                // 000: b 0x100
+                        b(4, 4),                    // 004: b .   (undefined instruction)
+                    });
+        rig.load(0x100, {
+                            movw(0, reg.write & 0xFFFF),                                // 100: movw r0, #low
+                            movt(0, reg.write >> 16),                                   // 104: movt r0, #high
+                            mcr(reg.cp, reg.opc1, 0, reg.crn, reg.crm, reg.opc2),       // 108: mcr ..., r0, ...
+                            mrc(reg.cp, reg.opc1, 1, reg.crn, reg.crm, reg.opc2),       // 10C: mrc ..., r1, ...
+                            b(0x110, 0x110),                                            // 110: b .
+                        });
+        const RunResult r = rig.core.run(5);
+        std::string why;
+        std::uint32_t seen = 0;
+        if (r.cycles != 5 || r.reason != StopReason::Budget || rig.diag.stopped())
+            why = "the run stopped";
+        else if (rig.mode() != kSvcMode || rig.core.pc() != 0x110)
+            why = "undefined instruction";
+        else if ((seen = rig.core.reg(1)) != reg.expect)
+            why = "reads back ";
+        else if (throws<std::logic_error>([&] { rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true); }))
+            why = "sysreg does not know it";
+        else if ((seen = rig.core.sysreg(reg.cp, reg.opc1, reg.crn, reg.crm, reg.opc2, true)) != reg.expect)
+            why = "sysreg gives ";
+        if (why.empty())
+            continue;
+        if (why.back() == ' ') {
+            std::snprintf(hex, sizeof hex, "%08x", seen);
+            why += hex;
+        }
+        failed += std::string(failed.empty() ? "" : "; ") + reg.name + ": " + why;
+    }
+    if (!failed.empty())
+        throw TestFailure("registers: " + failed);
+
+    // The ID registers: the main ID, and the cache geometry behind CSSELR.
+    Rig rig;
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 4),                    // 004: b .
+                });
+    rig.load(0x100, {
+                        mrc(15, 0, 2, 0, 0, 0),     // 100: mrc p15, 0, r2, c0, c0, 0   (MIDR)
+                        mov_imm(0, 0),              // 104: mov r0, #0
+                        mcr(15, 2, 0, 0, 0, 0),     // 108: mcr p15, 2, r0, c0, c0, 0   (CSSELR: level 1 data)
+                        mrc(15, 1, 3, 0, 0, 0),     // 10C: mrc p15, 1, r3, c0, c0, 0   (CCSIDR)
+                        mov_imm(0, 1),              // 110: mov r0, #1
+                        mcr(15, 2, 0, 0, 0, 0),     // 114: mcr p15, 2, r0, c0, c0, 0   (CSSELR: level 1 instruction)
+                        mrc(15, 1, 4, 0, 0, 0),     // 118: mrc p15, 1, r4, c0, c0, 0   (CCSIDR)
+                        mrc(15, 1, 5, 0, 0, 1),     // 11C: mrc p15, 1, r5, c0, c0, 1   (CLIDR)
+                        b(0x120, 0x120),            // 120: b .
+                    });
+    const RunResult r = rig.core.run(10);
+    CHECK(r.cycles == 10 && rig.core.pc() == 0x120 && rig.mode() == kSvcMode);
+    CHECK(rig.core.reg(2) == 0x410FC090 && rig.cp15(0, 0, 0, 0) == 0x410FC090);  // stand-in 50
+    const auto ways = [](std::uint32_t ccsidr) { return ((ccsidr >> 3) & 0x3FF) + 1; };
+    const auto sets = [](std::uint32_t ccsidr) { return ((ccsidr >> 13) & 0x7FFF) + 1; };
+    const auto line_bytes = [](std::uint32_t ccsidr) { return 16u << (ccsidr & 7); };
+    CHECK(ways(rig.core.reg(3)) == 4 && sets(rig.core.reg(3)) == 256 && line_bytes(rig.core.reg(3)) == 32);
+    CHECK(ways(rig.core.reg(4)) == 4 && sets(rig.core.reg(4)) == 256 && line_bytes(rig.core.reg(4)) == 32);
+    CHECK((rig.core.reg(5) & 7) == 3);  // level 1 has separate instruction and data caches
+}
+
+// Cache, branch predictor and TLB maintenance, as start-up code does it: every set of
+// every way of the level 1 data cache.
+void arm_cache_ops_accepted() {
+    Rig rig;
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 4),                    // 004: b .   (undefined instruction)
+                });
+    rig.load(0x100, {
+                        mcr(15, 0, 0, 7, 5, 0),     // 100: mcr p15, 0, r0, c7, c5, 0   (ICIALLU)
+                        mcr(15, 0, 0, 7, 5, 6),     // 104: mcr p15, 0, r0, c7, c5, 6   (BPIALL)
+                        mcr(15, 0, 0, 8, 7, 0),     // 108: mcr p15, 0, r0, c8, c7, 0   (TLBIALL)
+                        mov_imm(2, 0),              // 10C: mov r2, #0                  (way)
+                        mov_imm(3, 0),              // 110: mov r3, #0                  (set)
+                        0xE1A00F02u,                // 114: mov r0, r2, lsl #30
+                        0xE1800283u,                // 118: orr r0, r0, r3, lsl #5
+                        mcr(15, 0, 0, 7, 6, 2),     // 11C: mcr p15, 0, r0, c7, c6, 2   (DCISW)
+                        mcr(15, 0, 0, 7, 10, 2),    // 120: mcr p15, 0, r0, c7, c10, 2  (DCCSW)
+                        mcr(15, 0, 0, 7, 14, 2),    // 124: mcr p15, 0, r0, c7, c14, 2  (DCCISW)
+                        add_imm(3, 3, 1),           // 128: add r3, r3, #1
+                        0xE3530C01u,                // 12C: cmp r3, #0x100
+                        0x1AFFFFF7u,                // 130: bne 0x114
+                        add_imm(2, 2, 1),           // 134: add r2, r2, #1
+                        0xE3520004u,                // 138: cmp r2, #4
+                        0x1AFFFFF3u,                // 13C: bne 0x110
+                        mov_imm(9, 0x99),           // 140: mov r9, #0x99
+                        b(0x144, 0x144),            // 144: b .
+                    });
+    // b; three operations and a mov; 4 x (mov + 256 x 8 + 3); mov
+    const std::uint64_t count = 1 + 3 + 1 + 4 * (1 + 256 * 8 + 3) + 1;
+    const RunResult r = rig.core.run(count);
+    CHECK(r.cycles == count && r.reason == StopReason::Budget && !rig.diag.stopped());
+    CHECK(rig.core.pc() == 0x144 && rig.mode() == kSvcMode && rig.core.reg(9) == 0x99);
+    CHECK(rig.core.reg(2) == 4 && rig.core.reg(3) == 0x100 && rig.core.reg(0) == 0xC0001FE0);
+}
+
+// A guest with no usable handler cannot hang the host or bring it down.
+void arm_exception_storm_ends() {
+    {
+        // The undefined-instruction vector holds an undefined instruction.
+        Rig rig;
+        rig.load(0, {
+                        kUdf,       // 00: udf
+                        kUdf,       // 04: udf   (and its own vector)
+                    });
+        rig.core.on_trace = nullptr;  // not a hundred thousand lines
+        RunResult r = rig.core.run(100000);
+        CHECK(r.cycles == 100000 && r.reason == StopReason::Budget && !rig.diag.stopped());
+        CHECK(rig.core.pc() == 4 && rig.mode() == kUnd && rig.core.instructions() == 100000);
+        r = rig.core.run(7);
+        CHECK(r.cycles == 7 && r.reason == StopReason::Budget && rig.core.pc() == 4);
+    }
+    {
+        // Memory that is all zero runs (zero is andeq r0, r0, r0) until it ends: then
+        // the fetch stops the run. It is not an abort for the guest.
+        Rig rig;
+        const RunResult r = rig.core.run(100000);
+        CHECK(r.cycles == kRamSize / 4 && r.reason == StopReason::Fault);
+        CHECK(rig.diag.report().kind == "bus fault" && rig.diag.report().pc == kRamSize && rig.said("fetch"));
+        CHECK(rig.trace.empty());
+    }
+    {
+        // The vectors are where nothing is mapped.
+        Rig rig;
+        rig.load(0, {
+                        movw(0, 0x0000),            // 00: movw r0, #0
+                        movt(0, 0x4000),            // 04: movt r0, #0x4000
+                        mcr(15, 0, 0, 12, 0, 0),    // 08: mcr p15, 0, r0, c12, c0, 0  (VBAR = 0x40000000)
+                        kUdf,                       // 0C: udf
+                        b(0x10, 0x10),              // 10: b .
+                    });
+        RunResult r = rig.core.run(100000);
+        CHECK(r.cycles == 4 && r.reason == StopReason::Fault && rig.diag.stopped());
+        CHECK(rig.diag.report().kind == "bus fault" && rig.diag.report().pc == 0x40000004);
+        CHECK(rig.said("40000004") && rig.said("fetch") && rig.said("core 0"));
+        CHECK(rig.core.pc() == 0x40000004 && rig.mode() == kUnd);
+        r = rig.core.run(100);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
+    }
+    {
+        // A trace receiver that throws: the exception comes out of run(), and the
+        // core is left where it was told about.
+        Rig rig;
+        rig.load(0, {
+                        kUdf,       // 00: udf
+                        b(4, 4),    // 04: b .
+                    });
+        rig.core.on_trace = [](const std::string&) { throw std::runtime_error("trace receiver bug"); };
+        CHECK(throws<std::runtime_error>([&] { rig.core.run(100); }));
+        CHECK(rig.core.instructions() <= 2);
+    }
+}
+
 }  // namespace
 
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -479,4 +1253,14 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_shares_ram"] = arm_shares_ram;
     tests["arm_bus_device_access"] = arm_bus_device_access;
     tests["arm_unmapped_stops"] = arm_unmapped_stops;
+    tests["arm_reset_state"] = arm_reset_state;
+    tests["arm_exceptions_to_guest"] = arm_exceptions_to_guest;
+    tests["arm_trustzone"] = arm_trustzone;
+    tests["arm_lines_and_sleep"] = arm_lines_and_sleep;
+    tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
+    tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
+    tests["arm_ldrex_strex"] = arm_ldrex_strex;
+    tests["arm_impdef_registers"] = arm_impdef_registers;
+    tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
+    tests["arm_exception_storm_ends"] = arm_exception_storm_ends;
 }

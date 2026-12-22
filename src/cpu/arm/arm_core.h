@@ -5,7 +5,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 
 #include "core/bus.h"
 #include "core/cpu.h"
@@ -34,10 +36,22 @@ public:
     // fault"). Code is only ever fetched from RAM given to map_ram. When a run stops
     // during a device access (a bus fault, or the device stopping the run), that
     // instruction is not counted and pc stays on it; what it had already done is not
-    // undone. After wfi the result is Sleep, and stays Sleep until an interrupt line
-    // is high.
+    // undone.
+    //
+    // Exceptions the guest causes (undefined instruction, svc, smc, an abort from its
+    // own page tables, an interrupt) go to the guest's vectors and are not stops. An
+    // instruction that takes one counts as one instruction; taking an interrupt counts
+    // as none.
+    //
+    // After wfi the result is Sleep (the wfi is counted), and stays Sleep, with nothing
+    // run, until a run finds an interrupt line high, masked or not. The lines are
+    // looked at when the core is run, not when they change: one raised and lowered
+    // again between two runs wakes nothing. wfe does not sleep.
     RunResult run(std::uint64_t max_instructions) override;
-    void set_irq(unsigned line, bool level) override;  // 0 = IRQ, 1 = FIQ; level-sensitive
+    // 0 = IRQ, 1 = FIQ. Level-sensitive: a line held high is taken whenever the guest
+    // has it unmasked, before the next instruction, also when it is raised from inside
+    // this core's run (by a device the core is writing to).
+    void set_irq(unsigned line, bool level) override;
     void reset() override;                             // secure SVC, ARM state, pc 0
     std::uint32_t pc() const override;
     std::uint32_t reg(unsigned n) const;  // r0-r15, as the current mode sees them
@@ -46,6 +60,17 @@ public:
     std::uint32_t cpsr() const;
     std::uint64_t instructions() const;  // since construction
     unsigned index() const;
+
+    bool halted() const;  // asleep at a wfi, until a run finds a line high: see run
+    bool secure() const;  // in the secure world: SCR.NS clear, or Monitor mode
+    // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,
+    // OPC2). `secure_bank` picks the world's copy of a banked register; for one that is
+    // not banked both give the same. std::logic_error for coordinates the model has no
+    // register at, or a register with nothing to read (a write-only operation).
+    std::uint32_t sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const;
+    // Told, in words, when the core takes an exception, changes world, falls asleep or
+    // wakes. Called from inside run; it must not call back into this core's run or reset.
+    std::function<void(const std::string& what)> on_trace;
 
 private:
     struct Impl;

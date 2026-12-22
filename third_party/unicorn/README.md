@@ -58,6 +58,43 @@ device access did not hold.
 
 - `include/unicorn/unicorn.h`: the declaration. `uc.c`: the function (it reads `CPUState.halted`).
 
+### 0004-sysregs-and-trace.patch
+
+What the secure boot loader's processor set-up needs beyond stock Unicorn, each found by
+a test in `tests/tests_arm.cpp` failing first. `docs/hardware/cortex-a9.md` lists the
+registers.
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_sysreg_read(uc_engine*, int cp, int opc1, int crn, int crm, int opc2, int secure, uint32_t *value)` | Reads a 32-bit system register by its coprocessor coordinates, the secure or the non-secure copy. `UC_ERR_ARG` where there is nothing to read (no register there, a write-only operation, a register the model ignores). Stock `UC_ARM_REG_CP_REG` answers a missing register with a warning and success, and asserts on a write-only one. |
+| `uc_err uc_vita_set_trace(uc_engine*, uc_vita_trace_t callback, void *user)` | Sets the function called when the CPU is about to take an exception to the guest's vectors (which one, the program counter, the faulting address) and when it has changed world. |
+
+In system mode the instance also gets, from `uc_vita_system`:
+
+- ACTLR (`p15, 0, c1, c0, 1`) and JOSCR (`p14, 7, c1, c0, 0`) as storage: the model has
+  both as constants 0, so a write was lost.
+- PLEUAR (`p15, 0, c11, c1, 0`) as storage: the model does not have it, so an access was
+  an undefined instruction.
+- Level 1 caches of 32 KiB (4 ways, 256 sets) in CCSIDR, where the model has 16 KiB.
+
+Files changed:
+
+- `include/unicorn/unicorn.h`: the two declarations, the callback type and its kinds.
+- `include/uc_priv.h`: the entry point for the register read, the callback, and the
+  world last reported.
+- `uc.c`: the two public functions.
+- `qemu/target/arm/unicorn_arm.c`: the register read; the three registers
+  (`vita_a9_cp_reginfo`, defined with `ARM_CP_OVERRIDE` so that they replace the
+  model's); the cache geometry.
+- `qemu/target/arm/cpu.h`: storage for the three registers in `CPUARMState`. It is
+  placed after the vector registers on purpose. Generated code loads those with
+  instructions that need 16-byte alignment, `QEMU_ALIGNED` is empty when Unicorn is
+  built with MSVC, and so their alignment is whatever the offsets before them give:
+  twelve bytes added further up made every NEON operation fault.
+- `qemu/target/arm/helper.c`: the callback is called from `arm_cpu_do_interrupt`
+  (every exception and interrupt goes through it), and a world change is looked for
+  after an exception entry, after a write of the CPSR mode bits and after a write of SCR.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

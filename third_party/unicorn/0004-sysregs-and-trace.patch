@@ -1,0 +1,307 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index f4a9d3ba..d3434805 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -283,6 +283,12 @@ struct uc_struct {
+     bool vita_system;
+     void (*vita_enter_system)(struct uc_struct *uc);
+     void (*vita_set_line)(struct uc_struct *uc, int line, int level);
++    uc_err (*vita_sysreg_read)(struct uc_struct *uc, int cp, int opc1, int crn,
++                               int crm, int opc2, int secure,
++                               uint32_t *value);
++    uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
++    void *vita_trace_user;
++    bool vita_secure; /* the world last reported through vita_trace */
+ 
+     uc_write_mem_t write_mem;
+     uc_read_mem_t read_mem;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 09ea957b..a19e4e32 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1100,6 +1100,56 @@ uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
+ UNICORN_EXPORT
+ uc_err uc_vita_halted(uc_engine *uc, int *halted);
+ 
++/*
++ VitaEMU: read a 32-bit system register of an ARM instance by its coprocessor
++ coordinates (mrc p<cp>, <opc1>, rt, c<crn>, c<crm>, <opc2>), without the
++ access checks a guest instruction gets. Unlike UC_ARM_REG_CP_REG this fails
++ cleanly where there is nothing to read.
++
++ @uc: handle returned by uc_open()
++ @secure: 1 for the secure world's copy of a banked register, 0 for the
++   non-secure one; a register that is not banked is the same in both
++ @value: receives the register's value
++
++ @return UC_ERR_OK on success, UC_ERR_ARG if the model has no register at
++   these coordinates, the register cannot be read (a write-only operation such
++   as a cache or TLB invalidate, or a register the model accepts and ignores),
++   or value is NULL; UC_ERR_ARCH for an architecture other than ARM.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
++                           int opc2, int secure, uint32_t *value);
++
++/* What a uc_vita_trace_t callback is told about. */
++typedef enum uc_vita_trace_kind {
++    /* The CPU is about to take an exception to the guest's vectors.
++       a: which one, in QEMU's numbering for ARM: 1 undefined instruction,
++          2 svc, 3 prefetch abort, 4 data abort, 5 IRQ, 6 FIQ, 7 bkpt, 13 smc.
++       b: the program counter: the instruction itself for 1, 3, 4 and 7, the
++          one after it for 2 and 13, the next to run for 5 and 6.
++       c: the faulting address for 3 and 4. */
++    UC_VITA_TRACE_EXCEPTION = 0,
++    /* The CPU has changed world. a: 1 now secure, 0 now non-secure. */
++    UC_VITA_TRACE_WORLD = 1,
++} uc_vita_trace_kind;
++
++typedef void (*uc_vita_trace_t)(uc_engine *uc, uc_vita_trace_kind kind,
++                                uint32_t a, uint32_t b, uint32_t c,
++                                void *user_data);
++
++/*
++ VitaEMU: set (or, with NULL, remove) the function an ARM instance in system
++ mode calls when it takes an exception or changes world. It is called from
++ inside uc_emu_start(); it may read registers and call uc_emu_stop().
++
++ @uc: handle returned by uc_open()
++
++ @return UC_ERR_OK on success.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_trace(uc_engine *uc, uc_vita_trace_t callback,
++                         void *user_data);
++
+ /*
+  Register callback for a hook event.
+  The callback will be run when the hook event is hit.
+diff --git a/qemu/target/arm/cpu.h b/qemu/target/arm/cpu.h
+index f857850c..e36d4ce6 100644
+--- a/qemu/target/arm/cpu.h
++++ b/qemu/target/arm/cpu.h
+@@ -617,6 +617,19 @@ typedef struct CPUARMState {
+         uint32_t cregs[16];
+     } iwmmxt;
+ 
++    /*
++     * VitaEMU: Cortex-A9 registers kept as storage (unicorn_arm.c). They are
++     * here, after the vector registers, on purpose: generated code loads
++     * those with instructions that need 16-byte alignment, QEMU_ALIGNED is
++     * empty when built with MSVC, and so their alignment is only that of
++     * the offsets before them. Nothing may be added further up.
++     */
++    struct {
++        uint32_t actlr; /* Auxiliary Control Register */
++        uint32_t pleuar; /* Preload Engine User Accessibility Register */
++        uint32_t joscr; /* Jazelle OS Control Register */
++    } vita;
++
+ #ifdef TARGET_AARCH64
+     struct {
+         ARMPACKey apia;
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index 60c9db9e..d443ab1a 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -1616,6 +1616,29 @@ static void vbar_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     raw_write(env, ri, value & ~0x1FULL);
+ }
+ 
++/*
++ * VitaEMU: tell the host when the CPU has changed world. Called after
++ * everything that can change it: an exception entry, a write of the mode
++ * bits, a write of SCR.
++ */
++static void vita_note_world(CPUARMState *env)
++{
++    struct uc_struct *uc = env->uc;
++    bool secure;
++
++    if (!uc->vita_system) {
++        return;
++    }
++    secure = arm_is_secure(env);
++    if (secure != uc->vita_secure) {
++        uc->vita_secure = secure;
++        if (uc->vita_trace) {
++            uc->vita_trace(uc, UC_VITA_TRACE_WORLD, secure, 0, 0,
++                           uc->vita_trace_user);
++        }
++    }
++}
++
+ static void scr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ {
+     /* Begin with base v8.0 state.  */
+@@ -1653,6 +1676,7 @@ static void scr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+     /* Clear all-context RES0 bits.  */
+     value &= valid_mask;
+     raw_write(env, ri, value);
++    vita_note_world(env);
+ }
+ 
+ static CPAccessResult access_aa64_tid2(CPUARMState *env,
+@@ -8022,6 +8046,7 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
+     }
+     mask &= ~CACHED_CPSR_BITS;
+     env->uncached_cpsr = (env->uncached_cpsr & ~mask) | (val & mask);
++    vita_note_world(env);
+ }
+ 
+ /* Sign/zero extend */
+@@ -8897,11 +8922,17 @@ void arm_cpu_do_interrupt(CPUState *cs)
+     arm_call_pre_el_change_hook(cpu);
+ 
+     assert(!excp_is_internal(cs->exception_index));
++    if (cs->uc->vita_system && cs->uc->vita_trace) {
++        cs->uc->vita_trace(cs->uc, UC_VITA_TRACE_EXCEPTION,
++                           cs->exception_index, env->regs[15],
++                           env->exception.vaddress, cs->uc->vita_trace_user);
++    }
+     if (arm_el_is_aa64(env, new_el)) {
+         arm_cpu_do_interrupt_aarch64_qemu(cs);
+     } else {
+         arm_cpu_do_interrupt_aarch32_qemu(cs);
+     }
++    vita_note_world(env);
+ 
+     arm_call_el_change_hook(cpu);
+ 
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index b53b5a4e..eab28a8b 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -770,15 +770,89 @@ static uc_err uc_arm_context_restore(struct uc_struct *uc, uc_context *context)
+     return UC_ERR_OK;
+ }
+ 
++/*
++ * VitaEMU: registers of the Cortex-A9 that the model has as constants, or not
++ * at all, and that boot code writes and reads back. Each is plain storage, at
++ * its exact coordinates, with no effect on the model. ARM_CP_OVERRIDE lets an
++ * entry take the place of the model's own definition.
++ */
++static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
++    /* Auxiliary Control Register: the model has it as a constant 0 */
++    { .name = "VITA_ACTLR", .cp = 15, .crn = 1, .crm = 0, .opc1 = 0, .opc2 = 1,
++      .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.actlr) },
++    /* Preload Engine User Accessibility Register: not in the model */
++    { .name = "VITA_PLEUAR", .cp = 15, .crn = 11, .crm = 1, .opc1 = 0,
++      .opc2 = 0, .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.pleuar) },
++    /* Jazelle OS Control Register: the model has it as a constant 0 */
++    { .name = "VITA_JOSCR", .cp = 14, .crn = 1, .crm = 0, .opc1 = 7, .opc2 = 0,
++      .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.joscr) },
++    REGINFO_SENTINEL
++};
++
+ /* VitaEMU: exceptions are the guest's, and the CPU starts in the secure world. */
+ static void arm_vita_enter_system(struct uc_struct *uc)
+ {
+     ARMCPU *cpu = ARM_CPU(uc->cpu);
++    if (uc->vita_system) {
++        return;
++    }
+     uc->vita_system = true;
++    uc->vita_secure = true;
+     cpu->env.cp15.scr_el3 &= ~SCR_NS;
++    /*
++     * The level 1 caches: 32 KiB, 4 ways, 256 sets of 32-byte lines (the
++     * model's Cortex-A9 has 16 KiB ones). Read through CCSIDR.
++     */
++    cpu->ccsidr[0] = 0xe01fe019; /* data */
++    cpu->ccsidr[1] = 0x201fe019; /* instruction */
++    define_arm_cp_regs(cpu, vita_a9_cp_reginfo);
+     arm_rebuild_hflags(&cpu->env);
+ }
+ 
++/*
++ * VitaEMU: a 32-bit system register's value, or UC_ERR_ARG where there is none
++ * to give: nothing at these coordinates, a write-only operation, or a register
++ * the model accepts and ignores (ARM_CP_NOP).
++ */
++static uc_err arm_vita_sysreg_read(struct uc_struct *uc, int cp, int opc1,
++                                   int crn, int crm, int opc2, int secure,
++                                   uint32_t *value)
++{
++    ARMCPU *cpu = ARM_CPU(uc->cpu);
++    CPUARMState *env = &cpu->env;
++    const ARMCPRegInfo *ri;
++    uint64_t v;
++
++    if (!value || cp < 0 || cp > 15 || opc1 < 0 || opc1 > 7 || crn < 0 ||
++        crn > 15 || crm < 0 || crm > 15 || opc2 < 0 || opc2 > 7) {
++        return UC_ERR_ARG;
++    }
++    ri = get_arm_cp_reginfo(
++        cpu->cp_regs, ENCODE_CP_REG(cp, 0, secure ? 0 : 1, crn, crm, opc1, opc2));
++    if (!ri || !(ri->access & PL3_R)) {
++        return UC_ERR_ARG;
++    }
++    if (ri->type & ARM_CP_CONST) {
++        v = ri->resetvalue;
++    } else if (ri->type & ARM_CP_SPECIAL) {
++        return UC_ERR_ARG;
++    } else if (ri->raw_readfn) {
++        v = ri->raw_readfn(env, ri);
++    } else if (ri->readfn) {
++        v = ri->readfn(env, ri);
++    } else if (ri->fieldoffset) {
++        v = cpreg_field_is_64bit(ri) ? CPREG_FIELD64(env, ri)
++                                     : CPREG_FIELD32(env, ri);
++    } else {
++        return UC_ERR_ARG;
++    }
++    *value = (uint32_t)v;
++    return UC_ERR_OK;
++}
++
+ /* VitaEMU: line 0 is IRQ, anything else FIQ; level-sensitive. */
+ static void arm_vita_set_line(struct uc_struct *uc, int line, int level)
+ {
+@@ -796,6 +870,7 @@ void uc_init(struct uc_struct *uc)
+ {
+     uc->vita_enter_system = arm_vita_enter_system;
+     uc->vita_set_line = arm_vita_set_line;
++    uc->vita_sysreg_read = arm_vita_sysreg_read;
+     uc->reg_read = reg_read;
+     uc->reg_write = reg_write;
+     uc->reg_reset = reg_reset;
+diff --git a/uc.c b/uc.c
+index b8baa9db..88ac162e 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3107,3 +3107,30 @@ uc_err uc_vita_halted(uc_engine *uc, int *halted)
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }
++
++UNICORN_EXPORT
++uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
++                           int opc2, int secure, uint32_t *value)
++{
++    uc_err err;
++
++    UC_INIT(uc);
++    if (!uc->vita_sysreg_read) {
++        restore_jit_state(uc);
++        return UC_ERR_ARCH;
++    }
++    err = uc->vita_sysreg_read(uc, cp, opc1, crn, crm, opc2, secure, value);
++    restore_jit_state(uc);
++    return err;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_set_trace(uc_engine *uc, uc_vita_trace_t callback,
++                         void *user_data)
++{
++    UC_INIT(uc);
++    uc->vita_trace = callback;
++    uc->vita_trace_user = user_data;
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
