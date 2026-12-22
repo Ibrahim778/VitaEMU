@@ -91,11 +91,14 @@ bool Diagnostics::window_has_device() const {
     return false;
 }
 
-// Some other processor is running and is not itself in a wait.
+// Some other processor is running and is not itself in a wait: it has nothing in its
+// window, or what is there is a read it has since left behind.
 bool Diagnostics::another_is_busy() const {
-    for (unsigned i = 0; i < kProcessors; i++)
-        if (i != selected_ && windows_[i].running && windows_[i].addresses == 0)
+    for (unsigned i = 0; i < kProcessors; i++) {
+        const Window& other = windows_[i];
+        if (i != selected_ && other.running && (other.addresses == 0 || other.since_read > kPollGap))
             return true;
+    }
     return false;
 }
 

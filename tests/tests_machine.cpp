@@ -2592,6 +2592,23 @@ void vita_machine_arm_stuck_wait() {
         CHECK(m.core(0).instructions() > 20 * window && m.core(0).pc() >= 8 && m.core(0).pc() <= 0x10);
     }
     {
+        // The Cmep looks at one register once and then computes, as it does after taking
+        // a request: its last device access was a read, and it is busy all the same.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        load_arm(m, arm_poll());
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        a.li(r5, cmepmap::gpio0);
+        a.lw16(r3, 0x00, r5);
+        a.label("compute");
+        a.addi(r6, 1);
+        a.bra("compute");
+        start(m.cmep, a);
+        CHECK(m.run(1'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
+        CHECK(m.core(0).instructions() > 20 * window && m.cmep.cpu.instructions() > window);
+    }
+    {
         // The other way round: the Cmep polls while the ARM is busy.
         VitaMachine m(small());
         m.cmep.diag.set_stuck_window(window);

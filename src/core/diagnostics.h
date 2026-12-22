@@ -77,6 +77,7 @@ public:
     // machine with only one, and the one selected to begin with. std::out_of_range for
     // an index of kProcessors or more.
     static constexpr unsigned kProcessors = 5;  // the Cmep and four ARM cores
+    static constexpr std::uint64_t kPollGap = 256;
     void select_processor(unsigned index) {
         if (index >= kProcessors)
             throw std::out_of_range("Diagnostics::select_processor");
@@ -86,8 +87,13 @@ public:
     void name_processor(unsigned index, std::string name) { windows_.at(index).name = std::move(name); }
     // Whether a processor is running: out of reset and not asleep. None is to begin
     // with, which is right for a machine with one processor. A wait is only called
-    // stuck while no other running processor is doing anything but wait itself: one
-    // that computes or works with devices may be about to end it.
+    // stuck while no other running processor is busy: one that computes or works with
+    // devices may be about to end it. A running processor is busy unless it is in a
+    // wait of its own, and it is in one only while it keeps reading: kPollGap of its
+    // instructions after its last device read it counts as computing, whatever it
+    // read before. (A poll loop reads every few instructions. One that idles longer
+    // than that between two reads looks busy to the others, which costs the report of
+    // a wait that involves both; its own wait is still found by the rules above.)
     void set_processor_running(unsigned index, bool running) { windows_.at(index).running = running; }
 
     static std::string format(const MmioRecord& record);
