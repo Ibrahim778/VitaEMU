@@ -20,6 +20,10 @@ namespace {
 
 constexpr std::uint64_t kPage = 0x1000, kSpaceEnd = 0x1'0000'0000ull;
 constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrMode = 0x1F, kModeMonitor = 0x16;
+// Exceptions taken one after another with no instruction run between them. A few can
+// be real (an abort, then an interrupt at its vector); a guest whose vector cannot be
+// fetched through its own page tables takes them for ever.
+constexpr unsigned kExceptionLoop = 16;
 
 std::string hex8(std::uint32_t value) {
     char buf[16];
@@ -76,6 +80,7 @@ struct ArmCore::Impl {
     bool recheck = false;        // a line was raised from inside the run: stop, and start again
     bool interrupted = false;    // an interrupt was taken since the last instruction was announced,
     std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
+    unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
     bool dead = false;           // the run cannot go on: nothing more counts or reaches the bus
     bool cut_short = false;      // ... because of a device access by the instruction at insn_pc
     bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
@@ -187,18 +192,33 @@ struct ArmCore::Impl {
             s.say(std::string(a ? "secure" : "non-secure") + " world, from " + hex8(s.insn_pc));
             return;
         }
+        if (s.dead)
+            return;
         // The instruction that caused it is the one last announced; an interrupt and a
         // failed fetch belong to no instruction that ran, and Unicorn's pc says where.
+        std::string what;
         switch (a) {
-        case 1: s.say("exception: undefined instruction at " + hex8(s.insn_pc)); break;
-        case 2: s.say("exception: svc at " + hex8(s.insn_pc)); break;
-        case 3: s.say("exception: prefetch abort at " + hex8(b) + ", address " + hex8(c)); break;
-        case 4: s.say("exception: data abort at " + hex8(s.insn_pc) + ", address " + hex8(c)); break;
-        case 5: s.say("exception: IRQ at " + hex8(b)); break;
-        case 6: s.say("exception: FIQ at " + hex8(b)); break;
-        case 7: s.say("exception: bkpt at " + hex8(s.insn_pc)); break;
-        case 13: s.say("exception: smc at " + hex8(s.insn_pc)); break;
-        default: s.say("exception: number " + std::to_string(a) + " at " + hex8(b)); break;
+        case 1: what = "undefined instruction at " + hex8(s.insn_pc); break;
+        case 2: what = "svc at " + hex8(s.insn_pc); break;
+        case 3: what = "prefetch abort at " + hex8(b) + ", address " + hex8(c); break;
+        case 4: what = "data abort at " + hex8(s.insn_pc) + ", address " + hex8(c); break;
+        case 5: what = "IRQ at " + hex8(b); break;
+        case 6: what = "FIQ at " + hex8(b); break;
+        case 7: what = "bkpt at " + hex8(s.insn_pc); break;
+        case 13: what = "smc at " + hex8(s.insn_pc); break;
+        default: what = "number " + std::to_string(a) + " at " + hex8(b); break;
+        }
+        s.say("exception: " + what);
+        if (++s.exceptions >= kExceptionLoop && !s.dead) {
+            // Nothing is counted while this goes on, so the instruction limit cannot end it.
+            try {
+                s.diag.stop("exception loop", b,
+                            "core " + std::to_string(s.index) + ": " + std::to_string(s.exceptions) +
+                                " exceptions with no instruction run between them; the last was a " + what);
+            } catch (...) {
+                s.thrown = std::current_exception();
+            }
+            s.die();
         }
     }
 
@@ -236,6 +256,7 @@ struct ArmCore::Impl {
         ++s.started;
         s.insn_pc = static_cast<std::uint32_t>(address);
         s.interrupted = false;
+        s.exceptions = 0;
     }
 
     void fault(const BusFault& f, std::uint32_t at) {
@@ -336,6 +357,7 @@ struct ArmCore::Impl {
         budget = max_instructions;
         started = reported = 0;
         over_budget = dead = cut_short = bad_fetch = interrupted = false;
+        exceptions = 0;
         thrown = nullptr;
 
         uc_err err = UC_ERR_OK;

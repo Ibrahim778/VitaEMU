@@ -53,7 +53,8 @@ Each on this Unicorn in system mode, by the test named:
 | VFP and NEON after CPACR and FPEXC.EN; undefined before | `arm_thumb2_vfp_neon` |
 | The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
 | `ldrex`/`strex`/`clrex` | `arm_ldrex_strex` |
-| A guest with no usable exception handler ends by its instruction count or by a fetch fault, never a hang | `arm_exception_storm_ends` |
+| A prefetch abort from the guest's own page tables goes to the guest, with IFSR and IFAR | `arm_exception_storm_ends` |
+| A guest with no usable exception handler ends by its instruction count, by a fetch fault, or by the exception-loop stop below, never a hang | `arm_exception_storm_ends` |
 
 What failed before the patch `0004-sysregs-and-trace.patch`, and so is the patch's
 content: ACTLR and JOSCR did not keep what was written, PLEUAR was undefined, the
@@ -138,6 +139,16 @@ The lines are levels looked at when the core is run. A line raised and lowered a
 between two runs is never seen and wakes nothing; `halted()` stays true until a run
 has actually found a line high. Both are pinned by `arm_lines_and_sleep`.
 
+## Exception loops
+
+If the guest turns the MMU on with its vectors unmapped, the fetch of the abort vector
+aborts again, for ever, and no instruction runs in between: the instruction limit of a
+run never comes. `ArmCore` counts exceptions taken since the last instruction began,
+and the sixteenth stops the run through `Diagnostics` with kind `exception loop`, the
+core number and the last exception. Hardware would spin in the same place. A loop
+that does run an instruction each time round (an undefined instruction at its own
+vector) is ordinary execution and ends by the instruction limit.
+
 ## Trace
 
 `ArmCore::on_trace` is told, as text beginning `core N:`, when the core takes an
@@ -159,8 +170,7 @@ receiver comes out of `run`.
 - **The performance counters' counts.** PMCR is there; nothing has looked at what the
   cycle and event counters return.
 - **NSACR.PLE, ACTLR's bits, the diagnostic register's bits**: stored, no effect.
-- **A prefetch abort from the guest's own page tables** is delivered to the guest by
-  the same path as a data abort, but no test covers it; nor is it known whether a
-  fetch that reaches a device or unmapped memory through the MMU is reported with the
-  virtual or the physical address.
+- **A fetch that reaches a device or unmapped memory through the MMU**: it stops the
+  run as any fetch outside RAM does, but whether the report names the virtual or the
+  physical address has not been looked at.
 - **Imprecise aborts and SCR.EA.** A bus fault always stops the run.

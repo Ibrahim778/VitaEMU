@@ -41,7 +41,9 @@ public:
     // Exceptions the guest causes (undefined instruction, svc, smc, an abort from its
     // own page tables, an interrupt) go to the guest's vectors and are not stops. An
     // instruction that takes one counts as one instruction; taking an interrupt counts
-    // as none.
+    // as none. Sixteen exceptions in a row with no instruction run between them (a
+    // vector that cannot be fetched through the guest's own page tables) stop the run
+    // through Diagnostics ("exception loop").
     //
     // After wfi the result is Sleep (the wfi is counted), and stays Sleep, with nothing
     // run, until a run finds an interrupt line high, masked or not. The lines are

@@ -1231,6 +1231,62 @@ void arm_exception_storm_ends() {
         CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
     }
     {
+        // The MMU is turned on with nothing mapped: the next fetch aborts, and so does
+        // the fetch of the abort vector, for ever, with no instruction run in between.
+        // That is a stop naming the exception, not a run that never returns.
+        Rig rig;
+        rig.load(0, {
+                        movw(0, 0x4000),            // 00: movw r0, #0x4000
+                        mcr(15, 0, 0, 2, 0, 0),     // 04: mcr p15, 0, r0, c2, c0, 0   (TTBR0: a table of zeroes)
+                        mov_imm(0, 1),              // 08: mov r0, #1
+                        mcr(15, 0, 0, 3, 0, 0),     // 0C: mcr p15, 0, r0, c3, c0, 0   (DACR)
+                        mrc(15, 0, 0, 1, 0, 0),     // 10: mrc p15, 0, r0, c1, c0, 0
+                        orr_imm(0, 0, 1),           // 14: orr r0, r0, #1
+                        mcr(15, 0, 0, 1, 0, 0),     // 18: mcr p15, 0, r0, c1, c0, 0   (SCTLR.M)
+                        b(0x1C, 0x1C),              // 1C: b .   (never fetched)
+                    });
+        RunResult r = rig.core.run(100000);
+        CHECK(r.cycles == 7 && r.reason == StopReason::Fault && rig.diag.stopped());
+        CHECK(rig.diag.report().kind == "exception loop" && rig.diag.report().pc == 0xC);
+        CHECK(rig.said("core 0") && rig.said("prefetch abort") && rig.said("0000000c"));
+        CHECK(rig.mode() == kAbt && rig.core.instructions() == 7);
+        r = rig.core.run(100);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
+    }
+    {
+        // One prefetch abort with a handler that can be fetched is the guest's business.
+        Rig rig;
+        rig.load(0x4000, {0x00000402});     // 0x000xxxxx -> 0x000xxxxx: section; nothing else is mapped
+        rig.load(0, {
+                        b(0, 0x100),                // 000: b 0x100
+                        b(4, 4),                    // 004: b .
+                        b(8, 8),                    // 008: b .
+                        b(0xC, 0x300),              // 00C: b 0x300   (prefetch abort)
+                    });
+        rig.load(0x100, {
+                            movw(0, 0x4000),            // 100: movw r0, #0x4000
+                            mcr(15, 0, 0, 2, 0, 0),     // 104: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                            mov_imm(0, 1),              // 108: mov r0, #1
+                            mcr(15, 0, 0, 3, 0, 0),     // 10C: mcr p15, 0, r0, c3, c0, 0   (DACR)
+                            mrc(15, 0, 0, 1, 0, 0),     // 110: mrc p15, 0, r0, c1, c0, 0
+                            orr_imm(0, 0, 1),           // 114: orr r0, r0, #1
+                            mcr(15, 0, 0, 1, 0, 0),     // 118: mcr p15, 0, r0, c1, c0, 0   (SCTLR.M)
+                            movw(1, 0x0000),            // 11C: movw r1, #0
+                            movt(1, 0x0020),            // 120: movt r1, #0x0020
+                            bx(1),                      // 124: bx r1   (0x00200000 is not mapped)
+                        });
+        rig.load(0x300, {
+                            mrc(15, 0, 5, 5, 0, 1),     // 300: mrc p15, 0, r5, c5, c0, 1   (IFSR)
+                            mrc(15, 0, 6, 6, 0, 2),     // 304: mrc p15, 0, r6, c6, c0, 2   (IFAR)
+                            b(0x308, 0x308),            // 308: b .
+                        });
+        const RunResult r = rig.core.run(15);
+        CHECK(r.cycles == 15 && r.reason == StopReason::Budget && !rig.diag.stopped());
+        CHECK(rig.core.pc() == 0x308 && rig.mode() == kAbt && rig.core.reg(14) == 0x00200004);
+        CHECK((rig.core.reg(5) & 0x40F) == 0x005 && rig.core.reg(6) == 0x00200000);
+        CHECK(rig.traced("prefetch abort at 00200000, address 00200000"));
+    }
+    {
         // A trace receiver that throws: the exception comes out of run(), and the
         // core is left where it was told about.
         Rig rig;
