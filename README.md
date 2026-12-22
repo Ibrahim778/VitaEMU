@@ -3,12 +3,15 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 3, stage 1 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
+Status: milestone 3, stage 2 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
-boot ROM does. The machine framework (bus, scheduler, diagnostics) and the Toshiba MeP
-core ([docs/hardware/mep.md](docs/hardware/mep.md)) exist and pass their own tests on
-hand-assembled programs; no Sony code runs on them yet. That is stage 2.
+boot ROM does. `vitaemu run` then starts the emulated security processor (a Toshiba MeP
+core, [docs/hardware/mep.md](docs/hardware/mep.md), with its keyring, crypto engine and
+the first few system devices) and runs Sony's `second_loader`. (One value inside it is
+replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) Today that
+goes as far as the loader's first use of the eMMC's host controller, about a thousand
+instructions in: the controller is stage 3. Nothing runs on the ARM cores yet.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
 and a directory of key files (below). An emulated console is generated, not a copy of a
@@ -49,6 +52,22 @@ vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
+
+## vitaemu
+
+```
+vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
+            [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
+```
+
+`run` puts the security processor in the state its boot ROM leaves it in (the loader
+checked, decrypted and in memory; the keyring filled and locked) and runs until the
+program stops, sleeps for good, or touches hardware the emulator does not have. It
+prints UART text and progress codes as they happen, then why the run ended and the last
+device accesses before that. Exit status 0 means the run got as far as the emulator
+currently goes. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
+`event`, separated by commas; values read from or written to key registers are shown
+as `<masked>`.
 
 ### An emulated console
 

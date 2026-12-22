@@ -17,6 +17,7 @@
 #include "firmware/slsk.h"
 #include "storage/block_device.h"
 #include "storage/emmc_layout.h"
+#include "test_firmware.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -956,10 +957,11 @@ struct SyntheticFirmware {
 };
 
 // What unpack_pup_to_memory would give for a small made-up update.
-SyntheticFirmware synthetic_firmware(std::uint32_t version = 0x03650000, std::uint8_t tag = 0) {
+SyntheticFirmware synthetic_firmware(std::uint32_t version = 0x03650000, std::uint8_t tag = 0,
+                                     const Bytes* second_loader = nullptr) {
     const LoaderKeys k = fake_loader_keys();
     SyntheticFirmware fw;
-    fw.second_loader = loader_body(0x1200, static_cast<std::uint8_t>(0x10 + tag));
+    fw.second_loader = second_loader ? *second_loader : loader_body(0x1200, static_cast<std::uint8_t>(0x10 + tag));
     fw.secure_kernel = loader_body(0x900, static_cast<std::uint8_t>(0x20 + tag));
     const Bytes sl = build_signed_loader(fw.second_loader, k), sk = build_signed_loader(fw.secure_kernel, k, {1, 2, 1, 0});
     fw.slb2 = build_slb2({{"second_loader.enp", Bytes(sl.size(), 0xEE)},  // someone else's layer: must be replaced
@@ -1365,6 +1367,18 @@ void stage0_365() {
 }
 
 }  // namespace
+
+namespace testfw {
+Firmware firmware(const Bytes* second_loader) {
+    SyntheticFirmware fw = synthetic_firmware(0x03650000, 0, second_loader);
+    return Firmware{fw.second_loader, fw.secure_kernel, fw.pup};
+}
+LoaderKeys loader_keys() { return fake_loader_keys(); }
+SmiKeys smi_keys() { return fake_smi_keys(); }
+ConsoleSeeds console_seeds() { return fake_console_seeds(); }
+const Console& console_a() { return ::console_a(); }
+const Console& console_b() { return ::console_b(); }
+}  // namespace testfw
 
 void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["aes_ecb"] = aes_ecb;

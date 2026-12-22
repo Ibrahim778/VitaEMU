@@ -84,6 +84,26 @@ and 0x700-0x77F.
   boot type indicator `0x1`, `0x20` to `0x10000`, `0x100` to `0x20000`; `0x8` has no
   counterpart and enables extra debug output on some firmwares.
 
+## What runs today
+
+`vitaemu run` executes the 3.65 `second_loader` (with the one replacement stage 0
+makes) from stage 0 (`docs/boot/stage0.md`)
+for 996 instructions, until its first write to the eMMC's host controller. In order,
+the loader:
+
+1. reads a random word from Bigmac, moves the exception vectors (`$cfg`), and has
+   Bigmac clear its `.bss`;
+2. clocks GPIO and releases it from reset, reads each port's state, and drives port 0
+   pin 7 high;
+3. commits zeros to keyring slot 0x516;
+4. sets the SDIF voltage bit, pulses the Bigmac reset, clocks SDIF 0 and releases it;
+5. removes more permissions from the eMMC key slots 0x20E and 0x20F (mask `0x1FEF`),
+   tells the eMMC engine which slots to use and restarts it;
+6. reads the pervasive revision and writes 6 to the engine's `+0x14`;
+7. writes the host controller's software reset register at `0xE0B0002F`.
+
+Step 7 is where the emulator stops: the controller is not built yet.
+
 ## What the emulator has to supply for this stage
 
 From the sequence above, second_loader needs, before it finishes:

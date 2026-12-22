@@ -1,0 +1,40 @@
+// Pervasive: the SoC's clock, reset and gate registers. docs/hardware/pervasive.md.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+
+#include "core/device.h"
+#include "core/diagnostics.h"
+#include "hw/event_sink.h"
+
+namespace vitaemu {
+
+class Pervasive : public Device {  // 0xE3100000, size 0x11000
+public:
+    static constexpr Addr kRevision = 0x0000, kArmReset = 0x1000, kCmepClock = 0x3040;
+
+    Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision);
+
+    const char* name() const override { return "pervasive"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+    // Called with the Cmep's clock in MHz when the guest changes it.
+    std::function<void(unsigned mhz)> on_cmep_clock;
+
+    // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
+    bool poke(Addr offset, std::uint32_t value);
+    std::uint32_t peek(Addr offset) const;
+
+private:
+    static bool is_storage(Addr offset);
+    Diagnostics& diag_;
+    EventSink events_;
+    std::uint32_t revision_;
+    std::map<Addr, std::uint32_t> regs_;
+};
+
+}  // namespace vitaemu

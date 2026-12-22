@@ -1,0 +1,98 @@
+// The security processor's machine: the MeP core, its memory and its devices.
+// docs/hardware/cmep-io.md has the memory map.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/diagnostics.h"
+#include "cpu/mep/mep.h"
+#include "crypto/crypto.h"
+#include "hw/cmep/bigmac.h"
+#include "hw/cmep/cmep_io.h"
+#include "hw/cmep/keyring.h"
+#include "hw/soc/gpio.h"
+#include "hw/soc/pervasive.h"
+#include "hw/soc/uart.h"
+
+namespace vitaemu {
+
+namespace cmepmap {
+inline constexpr Addr sram = 0x00040000, sram_cached = 0x00800000, sram_size = 0x20000;
+inline constexpr Addr cache_tags = 0x00310000, cache_tags_size = 0x10000;
+inline constexpr Addr secure_ram0 = 0x1F000000, secure_ram0_size = 0x8000;
+inline constexpr Addr secure_ram1 = 0x1F840000, secure_ram1_size = 0x20000;
+inline constexpr Addr dram = 0x40000000;
+inline constexpr Addr mailbox = 0xE0000000, boot_status = 0xE0010000, status_block = 0xE0020000;
+inline constexpr Addr keyring = 0xE0030000, bigmac = 0xE0050000, keyring_readout = 0xE0060000;
+inline constexpr Addr emmc_engine = 0xE0070000, gpio1 = 0xE0100000, sdif0 = 0xE0B00000;
+inline constexpr Addr uart0 = 0xE2030000, gpio0 = 0xE20A0000, pervasive = 0xE3100000;
+inline constexpr unsigned uart_ports = 7;
+}  // namespace cmepmap
+
+struct MachineOptions {
+    std::uint64_t seed = 0;                    // of the hardware random number generator
+    std::size_t dram_bytes = 0x20000000;       // 512 MiB
+    std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
+};
+
+struct MachineEvent {
+    std::string kind, text;
+    std::uint64_t instruction = 0;  // how many the processor had run
+};
+
+class CmepMachine {
+public:
+    explicit CmepMachine(const MachineOptions& options = {});
+    CmepMachine(const CmepMachine&) = delete;
+    CmepMachine& operator=(const CmepMachine&) = delete;
+
+    Bus bus;
+    Diagnostics diag;
+    MepCpu cpu;
+    Keyring keyring;
+
+    Uart& uart(unsigned port) { return *uarts_.at(port); }
+    Gpio& gpio(unsigned port) { return *gpios_.at(port); }
+    Pervasive& pervasive() { return *pervasive_; }
+    Mailbox& mailbox() { return *mailbox_; }
+    BootStatus& boot_status() { return *boot_status_; }
+    StatusBlock& status_block() { return *status_block_; }
+    EmmcEngine& emmc_engine() { return *emmc_engine_; }
+
+    // "uart", "progress", "arm reset": in the order they happened.
+    const std::vector<MachineEvent>& events() const { return events_; }
+    std::function<void(const MachineEvent&)> on_event;  // called as each one happens
+
+    enum class End {
+        Budget,   // ran the instructions it was given
+        Idle,     // asleep, and nothing in the machine can wake it
+        Stopped,  // diagnostics stopped the run: diag.report() says why
+    };
+    End run(std::uint64_t max_instructions);
+
+    // Power-on: every device and the processor reset, the keyring empty, no events.
+    // Memory keeps what it has.
+    void power_on();
+
+private:
+    void event(const std::string& kind, const std::string& text);
+
+    Random random_;
+    std::vector<MachineEvent> events_;
+    std::shared_ptr<Mailbox> mailbox_;
+    std::shared_ptr<BootStatus> boot_status_;
+    std::shared_ptr<StatusBlock> status_block_;
+    std::shared_ptr<EmmcEngine> emmc_engine_;
+    std::shared_ptr<Bigmac> bigmac_;
+    std::shared_ptr<Pervasive> pervasive_;
+    std::array<std::shared_ptr<Gpio>, 2> gpios_;
+    std::array<std::shared_ptr<Uart>, cmepmap::uart_ports> uarts_;
+};
+
+}  // namespace vitaemu

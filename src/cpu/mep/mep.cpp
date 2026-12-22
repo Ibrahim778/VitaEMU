@@ -226,6 +226,7 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
             take_pending_interrupt();
 
         bus_.set_pc(pc_);
+        diag_.set_pc(pc_);
         BusFault f;
         std::uint32_t op = 0, ext = 0;
         if (!bus_.read(pc_, 2, op, &f)) {

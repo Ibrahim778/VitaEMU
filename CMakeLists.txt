@@ -82,12 +82,31 @@ add_library(vitaemu_mep STATIC
     src/cpu/mep/mep_control_bus.cpp)
 target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
 
+add_library(vitaemu_hw STATIC
+    src/hw/cmep/keyring.cpp
+    src/hw/cmep/bigmac.cpp
+    src/hw/cmep/cmep_io.cpp
+    src/hw/soc/pervasive.cpp
+    src/hw/soc/gpio.cpp
+    src/hw/soc/uart.cpp)
+target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto)
+
+add_library(vitaemu_machine STATIC
+    src/machine/cmep_machine.cpp
+    src/machine/stage0.cpp
+    src/machine/run_command.cpp)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_boot)
+
+add_executable(vitaemu tools/vitaemu/main.cpp)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine)
+
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
 enable_testing()
-add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep)
+add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
+    tests/tests_hw.cpp tests/tests_machine.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -113,6 +132,11 @@ foreach(t
         bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_mask_straddle
         install_refuses_unknown_loader
+        keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets
+        bigmac_memset_copy bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes
+        pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
+        key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
+        machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_sdif run_command_synthetic
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base)

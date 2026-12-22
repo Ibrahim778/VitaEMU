@@ -54,6 +54,10 @@ public:
 
     // The first stop is kept; later ones are ignored.
     void stop(std::string kind, std::uint32_t pc, std::string detail);
+    // For devices, which do not know where the processor is: the processor says so
+    // with set_pc before each instruction, and this form uses that.
+    void set_pc(std::uint32_t pc) { pc_ = pc; }
+    void stop(std::string kind, std::string detail) { stop(std::move(kind), pc_, std::move(detail)); }
     bool stopped() const { return stopped_; }
     const StopReport& report() const { return report_; }
 
@@ -80,6 +84,7 @@ private:
     unsigned window_addresses_ = 0;  // 0, 1, 2, or 3 meaning "more than two"
     std::uint64_t window_key_[2] = {};  // address, with bit 32 set for a control-bus register
     std::uint32_t window_pc_ = 0;
+    std::uint32_t pc_ = 0;
     std::uint64_t since_read_ = 0;  // instructions since the last read in the window
 };
 

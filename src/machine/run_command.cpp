@@ -1,0 +1,106 @@
+#include "machine/run_command.h"
+
+#include <cstdio>
+#include <stdexcept>
+
+#include "boot/install.h"
+#include "machine/cmep_machine.h"
+
+namespace vitaemu {
+
+namespace {
+std::string hex32(std::uint32_t v) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%08x", v);
+    return text;
+}
+}  // namespace
+
+std::vector<Channel> parse_trace_channels(const std::string& list) {
+    static const std::pair<const char*, Channel> names[] = {
+        {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
+        {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
+    };
+    std::vector<Channel> out;
+    std::size_t start = 0;
+    while (start <= list.size()) {
+        const std::size_t comma = std::min(list.find(',', start), list.size());
+        const std::string name = list.substr(start, comma - start);
+        start = comma + 1;
+        if (name.empty())
+            continue;
+        bool found = false;
+        for (const auto& [text, channel] : names)
+            if (name == text) {
+                out.push_back(channel);
+                found = true;
+            }
+        if (!found)
+            throw std::invalid_argument("unknown trace channel \"" + name +
+                                        "\": use mmio, uart, mailbox, emmc, syscon or event");
+    }
+    return out;
+}
+
+int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
+    const auto say = [&](const std::string& line) {
+        if (request.out)
+            request.out(line);
+    };
+    const LoadedLoader loader = run_stage0(storage, console, keys.loader);
+    CmepMachine machine(request.machine);
+    machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
+    say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
+        " bytes at 00040000");
+
+    machine.diag.set_sink([&](const std::string& line) { say("  " + line); });
+    for (Channel channel : request.trace)
+        machine.diag.enable(channel, true);
+    // Events are always shown; with their trace channel on they arrive through the sink.
+    const auto traced = [&](Channel c) {
+        for (Channel t : request.trace)
+            if (t == c)
+                return true;
+        return false;
+    };
+    machine.on_event = [&](const MachineEvent& e) {
+        if (!traced(e.kind == "uart" ? Channel::Uart : Channel::Event))
+            say(e.kind + ": " + e.text);
+    };
+
+    const CmepMachine::End end = machine.run(request.max_instructions);
+    const std::string count = std::to_string(machine.cpu.instructions()) + " instructions";
+    switch (end) {
+    case CmepMachine::End::Budget:
+        say("still running after " + count + " (pc " + hex32(machine.cpu.pc()) + "); raise --max-instructions to go on");
+        return 1;
+    case CmepMachine::End::Idle: {
+        const std::uint32_t word = machine.mailbox().to_arm();
+        say("idle after " + count + ": the processor sleeps and nothing can wake it (pc " + hex32(machine.cpu.pc()) +
+            ", mailbox word " + hex32(word) + ")");
+        if ((word & 0x608) == 0x608) {
+            say("the loader reported failure");
+            return 1;
+        }
+        return 0;
+    }
+    case CmepMachine::End::Stopped:
+        break;
+    }
+    const StopReport& report = machine.diag.report();
+    say("stopped after " + count + ": " + report.kind + " at pc " + hex32(report.pc) + ": " + report.detail);
+    if (!report.recent.empty()) {
+        say("last device accesses:");
+        for (const MmioRecord& record : report.recent)
+            say("  " + Diagnostics::format(record));
+    }
+    // The first thing the emulator does not have yet: the SD host controller of the eMMC.
+    const std::string where = " at " + hex32(cmepmap::sdif0).substr(0, 5);
+    if (report.kind == "unmapped access" && report.detail.find(where) != std::string::npos) {
+        say("this is as far as the emulator goes today: the eMMC's host controller (SDIF 0) is not built yet");
+        return 0;
+    }
+    return 1;
+}
+
+}  // namespace vitaemu

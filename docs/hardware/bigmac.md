@@ -78,3 +78,71 @@ how it sets bit 28 for slot destinations has to be read there. One point to chec
 the stored HMAC is decrypted with slot 0xA in a 256-bit mode while the body uses the
 same slot in a 128-bit mode, so slot 0xA holds 32 bytes and the body key is its first
 half.
+
+## Model
+
+How `src/hw/cmep/bigmac.cpp` behaves; choices beyond the documented behaviour are in
+`docs/STANDINS.md`.
+
+Two channels, at `+0x00` and `+0x80`:
+
+| Offset | Register |
+|---|---|
+| `+0x00` | source address |
+| `+0x04` | destination address, or slot number when bit 28 of the function is set |
+| `+0x08` | length |
+| `+0x0C` | function |
+| `+0x10` | key slot |
+| `+0x14` | address of the IV |
+| `+0x18` | next descriptor: must be 0 |
+| `+0x1C` | trigger: writing bit 0 runs the operation |
+| `+0x20` | error status: reads 0 |
+| `+0x24` | status: 0 after success, 2 after a refusal; never seen busy |
+| `+0x28` | bus configuration: stored |
+| `+0x2C` | reads 0 |
+| `+0x34` | fill value (low byte) |
+| `+0x3C` | a random word on every read |
+
+`+0x200` and `+0x280` hold each channel's external key (0x40 bytes, write-only).
+`+0x104`, `+0x108`, `+0x118` and `+0x11C` read 0. Any other offset stops the run.
+
+The function word is decoded by field:
+
+| Bits | Meaning |
+|---|---|
+| 2:0 | 0 copy, 1 AES encrypt, 2 AES decrypt, 3 hash or MAC, 4 fill |
+| 5:3 | AES: 0 ECB, `0x08` CBC. Hash: `0x10` SHA-256, `0x30` HMAC-SHA256, `0x38` AES-CMAC. Fill: `0x08` with the fill value, 0 with random bytes |
+| 7 | the key is the channel's external key, not a slot |
+| 9:8 | key size: 1 = 128, 2 = 192, 3 = 256 bits. 0 only in `0x10000001`, the slot derivation, which uses AES-128 |
+| 11:10 | a hash in pieces: `0x400` first, `0xC00` middle, `0x800` last, 0 whole |
+| 28 | the result goes into a keyring slot |
+
+Bits 12, 13 and 24-27 are ignored where real code sets them (bits 24 and 25 stop the
+run with AES). DES (bit 6), CTR, SHA-1, SHA-224, CMAC in pieces or with a 192-bit key,
+a descriptor chain or any other bit stops the run with "unknown bigmac function" and the function word.
+
+Rules:
+
+- A key slot must exist, hold a value and have the flag for the operation (encrypt,
+  decrypt, HMAC, CMAC). An HMAC key from a slot is its 32 bytes; from the external key
+  register, 64 bytes.
+- A master slot's output goes only into a slot of its group that Bigmac may write
+  and that is not itself a master, never to memory unless the master has bit 20.
+- A slot that belongs to a group takes values only from that group's master. Any other
+  key, or an operation with no key, may write memory or a slot that is in no group
+  and that Bigmac may write.
+- A hash in pieces keeps the key it began with: the pieces must name the same key, and
+  where the result may go is decided by that key.
+- SHA-256 over zero bytes gives 32 zero bytes, as listed above. The rounding of sizes
+  for slot destinations listed above is not modelled: lengths must be whole blocks.
+- A slot result is at most 32 bytes and is zero-padded.
+- AES lengths are whole blocks. After CBC to memory the IV buffer holds the last
+  ciphertext block, so a second call continues the chain; after CBC into a slot the
+  buffer is left alone, since that block is what the slot now holds. (The loaders copy most constant IVs
+  into a scratch buffer before a call, which is why this is believed; a few calls in
+  the Ernie handshake and SNVS code pass a constant IV directly, and stage 3, which
+  runs them, will show whether that holds.)
+- A source, destination or IV range that is not all RAM stops the run ("bigmac bus
+  error"), before anything is computed.
+- A refusal sets the status and is shown to the user (`vitaemu run` prints
+  `bigmac refused: ...`) without any key or data value.

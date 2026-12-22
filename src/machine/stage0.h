@@ -1,0 +1,46 @@
+// Stage 0, machine form: leaves the Cmep machine as the first loader (a ROM this
+// project does not have) leaves it when it jumps into a loader. docs/boot/stage0.md.
+#pragma once
+
+#include <vector>
+
+#include "boot/loader_image.h"
+#include "common/bytes.h"
+#include "console/console.h"
+#include "firmware/keys_page.h"
+#include "machine/cmep_machine.h"
+
+namespace vitaemu {
+
+// The key material that is the same in every console.
+struct MachineKeys {
+    LoaderKeys loader;             // slots 0x208-0x20D and the RSA moduli (slots 0x700 on)
+    std::vector<Bytes> rom_slots;  // slots 0x300, 0x301, ...: as many as are known
+    Bytes slot_605;
+    Bytes smi_modulus;             // SCE's, 256 bytes, big-endian
+};
+MachineKeys machine_keys_from(const KeysPage& page);
+
+// A 2048-bit RSA modulus with its most significant byte first, whichever way round it
+// was given: a modulus is odd and has its top bit set. Throws FormatError when both
+// ends fit both descriptions, or neither does.
+Bytes modulus_big_endian(ByteSpan modulus);
+
+struct Stage0Inputs {
+    const Console& console;
+    const MachineKeys& keys;
+    const LoadedLoader& loader;  // from run_stage0, which made first_loader's checks
+    // second_loader only: put the console's SMI modulus where SCE's is (STANDINS 6).
+    bool swap_smi_modulus = false;
+};
+
+// Throws FormatError when the loader does not fit, a key has the wrong size, or the
+// SMI modulus is not found exactly once. The machine is not changed in that case.
+void machine_stage0(CmepMachine& machine, const Stage0Inputs& in);
+
+// Replaces `from` (256 bytes) in `image` with `to`, or the byte-reversed `from` with
+// the byte-reversed `to`. There must be exactly one match in all, or FormatError;
+// the message holds no bytes of either. Returns true when it was the reversed form.
+bool swap_smi_modulus(Bytes& image, ByteSpan from, ByteSpan to);
+
+}  // namespace vitaemu

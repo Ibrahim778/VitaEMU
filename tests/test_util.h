@@ -68,3 +68,5 @@ inline std::string env_or_skip(const char* name) {
 void register_m2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m3_tests(std::map<std::string, std::function<void()>>& tests);
 void register_mep_tests(std::map<std::string, std::function<void()>>& tests);
+void register_hw_tests(std::map<std::string, std::function<void()>>& tests);
+void register_machine_tests(std::map<std::string, std::function<void()>>& tests);

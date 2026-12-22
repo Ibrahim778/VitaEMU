@@ -51,7 +51,7 @@ DerivedConsoleKeys derive_console_keys(const Console& console, const ConsoleSeed
     // Stand-in: Bigmac function 0x10000001 carries a key-size field of 0 whose meaning
     // is not documented. AES-128 with the first half of slot 0x204 is assumed, here
     // and in the Bigmac model, so a generated console agrees with itself.
-    keys.leaf_mac_key = aes_ecb_encrypt(console.slot(0x204).first(16), seeds.slot204_seed);
+    keys.leaf_mac_key = bigmac_derive_slot(console.slot(0x204), seeds.slot204_seed);
     const Bytes all = aes_cbc_encrypt(console.slot(0x216), seeds.snvs_iv, seeds.snvs_seeds);
     keys.snvs_data.assign(all.begin(), all.begin() + 32);
     keys.snvs_tweak.assign(all.begin() + 32, all.begin() + 64);

@@ -1,0 +1,854 @@
+// Tests of the Cmep's devices on their own, through their registers. None needs firmware.
+#include <algorithm>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/diagnostics.h"
+#include "crypto/crypto.h"
+#include "hw/cmep/bigmac.h"
+#include "hw/cmep/cmep_io.h"
+#include "hw/soc/gpio.h"
+#include "hw/soc/pervasive.h"
+#include "hw/soc/uart.h"
+#include "hw/cmep/keyring.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+
+namespace {
+
+Bytes ramp(std::size_t n, std::uint8_t first) {
+    Bytes b(n);
+    for (std::size_t i = 0; i < n; i++)
+        b[i] = static_cast<std::uint8_t>(first + i);
+    return b;
+}
+Bytes span_copy(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+
+// ---------------------------------------------------------------- keyring
+
+void commit(Keyring& k, std::uint32_t slot, const std::uint32_t words[8]) {
+    auto c = k.control();
+    for (unsigned i = 0; i < 8; i++)
+        c->write(4 * i, 4, words[i]);
+    c->write(0x20, 4, slot);
+}
+
+void keyring_initial_flags() {
+    const struct {
+        std::uint32_t slot, flags;
+    } rows[] = {
+        {0x000, 0x04420001}, {0x008, 0x049F0001}, {0x010, 0x05020001}, {0x020, 0x061F0001}, {0x030, 0x041F0001},
+        {0x080, 0},          {0x100, 0x041F0001}, {0x101, 0x00000001}, {0x140, 0x041F0001}, {0x180, 0},
+        {0x200, 0x00020003}, {0x204, 0x006F0003}, {0x206, 0x00AF0003}, {0x20E, 0x001F0003}, {0x212, 0x001F0003},
+        {0x218, 0},          {0x300, 0x00020003}, {0x340, 0x012F0003}, {0x344, 0x022F0003}, {0x354, 0x001F0003},
+        {0x400, 0x18000001}, {0x480, 0},          {0x500, 0x18000001}, {0x57F, 0x18000001}, {0x580, 0},
+        {0x600, 0x10000003}, {0x605, 0x10000003}, {0x608, 0},          {0x700, 0x10000003}, {0x77F, 0x10000003},
+        {0x780, 0},          {0x007, 0x04420001}, {0x00F, 0x049F0001}, {0x02F, 0x061F0001}, {0x07F, 0x041F0001},
+        {0x13F, 0x00000001}, {0x17F, 0x041F0001}, {0x203, 0x00020003}, {0x20D, 0x00AF0003}, {0x217, 0x001F0003},
+        {0x33F, 0x00020003}, {0x343, 0x012F0003}, {0x353, 0x022F0003}, {0x3FF, 0x001F0003}, {0x47F, 0x18000001},
+        {0x607, 0x10000003},
+    };
+    Keyring k;
+    for (const auto& r : rows) {
+        CHECK(Keyring::initial_flags(r.slot) == r.flags);
+        // Until the host has put a fuse or ROM value in, a slot does not claim to hold one.
+        CHECK(k.flags(r.slot) == (r.flags & ~keyflag::has_value));
+        if (r.flags & keyflag::has_value) {
+            k.load(r.slot, Bytes(32, 1));
+            CHECK(k.flags(r.slot) == r.flags);
+        }
+    }
+    CHECK(Keyring::initial_flags(0x800) == 0 && Keyring::initial_flags(0xFFFFFFFF) == 0);
+}
+
+void keyring_commit() {
+    Keyring k;
+    auto c = k.control();
+    const std::uint32_t words[8] = {0x03020100, 0x07060504, 0x0B0A0908, 0x0F0E0D0C,
+                                    0x13121110, 0x17161514, 0x1B1A1918, 0x1F1E1D1C};
+    commit(k, 0x516, words);
+    CHECK(span_copy(k.value(0x516)) == ramp(32, 0));  // little-endian words
+    CHECK(k.flags(0x516) == 0x18000003);              // it now holds a value
+    for (unsigned off = 0; off <= 0x28; off += 4)
+        CHECK(c->read(off, 4) == 0);                  // write-only
+    // No "write by Cmep", and a slot that does not exist: nothing happens.
+    const Bytes fuse = ramp(32, 0x40);
+    k.load(0x204, fuse);
+    commit(k, 0x204, words);
+    CHECK(span_copy(k.value(0x204)) == fuse);
+    commit(k, 0x80, words);
+    CHECK(k.flags(0x80) == 0 && span_copy(k.value(0x80)) == Bytes(32, 0));
+    // The port keeps its eight words: a commit after writing only word 0 stores the
+    // other seven as they were (the loader does this for slot 0x512).
+    c->write(0, 4, 0xAABBCCDD);
+    c->write(0x20, 4, 0x512);
+    Bytes expect = ramp(32, 0);
+    expect[0] = 0xDD; expect[1] = 0xCC; expect[2] = 0xBB; expect[3] = 0xAA;
+    CHECK(span_copy(k.value(0x512)) == expect);
+    // Only the slot number's low 16 bits select.
+    CHECK(throws<UnmappedOffset>([&] { c->write(0x30, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { c->write(0, 2, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)c->read(2, 1); }));
+}
+
+void keyring_command() {
+    Keyring k;
+    auto c = k.control();
+    c->write(0x24, 4, 0x1C1F0502);
+    CHECK(k.flags(0x502) == 0x00000001);
+    // Flags only ever clear.
+    c->write(0x24, 4, 0x00000502);
+    k.command(0x1C1F0502);
+    CHECK(k.flags(0x502) == 0x00000001);
+    // The group and master bits cannot be cleared.
+    k.load(0x206, Bytes(32, 1));
+    c->write(0x24, 4, 0x1FFF0206);
+    CHECK(k.flags(0x206) == 0x00A00003);
+    c->write(0x24, 4, 0x1C1E0008);
+    CHECK(k.flags(0x008) == 0x00810001);
+    c->write(0x24, 4, 0x08000501);
+    CHECK(k.flags(0x501) == 0x10000001);
+    // A command for a slot that does not exist is ignored.
+    c->write(0x24, 4, 0x1C1F0080);
+    CHECK(k.flags(0x80) == 0);
+    // The query answers for the slot selected.
+    c->write(0x28, 4, 0x206);
+    c->write(0x24, 4, 0x1C1F0503);
+    CHECK(c->read(0x2C, 4) == 0x00A00003);
+    c->write(0x28, 4, 0x503);
+    CHECK(c->read(0x2C, 4) == 0x00000001);
+    c->write(0x28, 4, 0x80);
+    CHECK(c->read(0x2C, 4) == 0);
+}
+
+void keyring_readout() {
+    Keyring k;
+    auto r = k.readout();
+    const std::uint32_t words[8] = {0x03020100, 0x07060504, 0x0B0A0908, 0x0F0E0D0C,
+                                    0x13121110, 0x17161514, 0x1B1A1918, 0x1F1E1D1C};
+    commit(k, 0x516, words);
+    const Addr base = (0x516 - 0x400) * 0x20;
+    CHECK(r->read(base, 4) == 0x03020100 && r->read(base + 0x1C, 4) == 0x1F1E1D1C);
+    CHECK(r->read(base + 5, 1) == 0x05 && r->read(base + 6, 2) == 0x0706);
+    // A read-only slot filled by the host.
+    k.load(0x601, ramp(32, 0x80));
+    CHECK(r->read((0x601 - 0x400) * 0x20 + 4, 4) == 0x87868584);
+    // Without "read by Cmep" the window shows zeros, whatever the slot holds.
+    k.command(0x10000516);
+    CHECK(r->read(base, 4) == 0 && r->read(base + 5, 1) == 0);
+    CHECK(span_copy(k.value(0x516)) == ramp(32, 0));
+    // The window is read-only, and has nothing where no slot exists.
+    CHECK(throws<UnmappedOffset>([&] { r->write(base, 4, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)r->read((0x480 - 0x400) * 0x20, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)r->read(base + 0x1E, 4); }));  // would run into the next slot
+}
+
+void keyring_resets() {
+    Keyring k;
+    const std::uint32_t words[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    k.load(0x206, ramp(32, 1));
+    commit(k, 0x502, words);
+    CHECK(k.store(0x000, ramp(16, 9), keyflag::bigmac_write));
+    CHECK(k.flags(0x000) == 0x04420003);
+    Bytes padded = ramp(16, 9);
+    padded.resize(32, 0);
+    CHECK(span_copy(k.value(0x000)) == padded);
+    CHECK(!k.store(0x502, ramp(32, 0), keyflag::bigmac_write));  // lacks that flag
+    CHECK(!k.store(0x080, ramp(32, 0), keyflag::bigmac_write));
+    CHECK(throws<std::invalid_argument>([&] { k.store(0x000, ramp(33, 0), keyflag::bigmac_write); }));
+    k.command(0x1C1F0502);
+    k.command(0x1C1F0206);
+    k.command(0x08000501);
+    CHECK((k.flags(0x501) & keyflag::unknown2) == 0);
+
+    k.cmep_reset();
+    for (std::uint32_t slot = 0; slot < Keyring::kSlots; slot++) {
+        const bool holds = slot == 0x206 || slot == 0x502 || slot == 0x000;
+        std::uint32_t expect = (Keyring::initial_flags(slot) & ~keyflag::has_value) | (holds ? keyflag::has_value : 0);
+        if (slot == 0x501)
+            expect |= keyflag::unknown2;
+        CHECK(k.flags(slot) == expect);
+    }
+    CHECK(span_copy(k.value(0x206)) == ramp(32, 1) && k.value(0x502)[0] == 1 && k.value(0x000)[0] == 9);
+
+    k.power_on();
+    for (std::uint32_t slot = 0; slot < Keyring::kSlots; slot++) {
+        CHECK(k.flags(slot) == (Keyring::initial_flags(slot) & ~keyflag::has_value));
+        CHECK(span_copy(k.value(slot)) == Bytes(32, 0));
+    }
+}
+
+
+// ---------------------------------------------------------------- bigmac
+
+constexpr Addr kRam = 0x40000000, kBigmac = 0xE0050000;
+
+struct BigmacRig {
+    Bus bus;
+    Diagnostics diag;
+    Keyring keyring;
+    Random random = Random::from_seed(hex("00112233"));
+    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x10000);
+    std::vector<std::string> refusals;
+    std::shared_ptr<Bigmac> bigmac;
+
+    explicit BigmacRig(bool with_sink = false) {
+        if (with_sink)
+            bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random, [this](const std::string& kind, const std::string& text) {
+                refusals.push_back(kind + ": " + text);
+            });
+        else
+            bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random);
+        bus.map_ram(kRam, ram, 0, 0x10000, "ram");
+        bus.map_device(kBigmac, 0x300, bigmac);
+        bus.set_observer(&diag);
+    }
+    void w(Addr offset, std::uint32_t value) { CHECK(bus.write(kBigmac + offset, 4, value)); }
+    std::uint32_t r(Addr offset) {
+        std::uint32_t value = 0;
+        CHECK(bus.read(kBigmac + offset, 4, value));
+        return value;
+    }
+    void put(Addr addr, ByteSpan data) { CHECK(bus.write_block(addr, data)); }
+    Bytes get(Addr addr, std::size_t n) {
+        Bytes out(n);
+        CHECK(bus.read_block(addr, out));
+        return out;
+    }
+    void external_key(ByteSpan key, unsigned ch = 0) {
+        Bytes padded(key.begin(), key.end());
+        padded.resize((padded.size() + 3) & ~std::size_t{3}, 0);
+        for (std::size_t i = 0; i < padded.size(); i += 4)
+            w(0x200 + 0x80 * ch + static_cast<Addr>(i), rd32(padded, i));
+    }
+    // Sets up a channel as the loaders do, triggers, and returns the status.
+    std::uint32_t op(std::uint32_t func, Addr src, Addr dst, std::uint32_t len, std::uint32_t keyslot = 0, Addr iv = 0,
+                     unsigned ch = 0) {
+        const Addr c = 0x80 * ch;
+        w(c + 0x00, src);
+        w(c + 0x04, dst);
+        w(c + 0x08, len);
+        w(c + 0x0C, func);
+        w(c + 0x10, keyslot);
+        w(c + 0x14, iv);
+        w(c + 0x1C, 1);
+        return r(c + 0x24);
+    }
+};
+
+void bigmac_memset_copy() {
+    BigmacRig rig;
+    rig.put(kRam, ramp(0x100, 1));
+    rig.w(0x34, 0x12345678);  // only the low byte fills
+    CHECK(rig.op(0x0C, 0, kRam + 0x10, 0x20) == 0);
+    Bytes expect = ramp(0x100, 1);
+    std::fill(expect.begin() + 0x10, expect.begin() + 0x30, std::uint8_t{0x78});
+    CHECK(rig.get(kRam, 0x100) == expect);
+    rig.w(0x34, 0);
+    CHECK(rig.op(0x208C, 0, kRam + 0x11, 3) == 0);  // unaligned, short
+    CHECK(rig.get(kRam + 0x10, 5) == hex("7800000078"));
+    CHECK(rig.op(0x2080, kRam + 0x80, kRam + 0x1000, 0x40) == 0);
+    CHECK(rig.get(kRam + 0x1000, 0x40) == ramp(0x40, 0x81));
+    // The second channel has its own registers.
+    rig.w(0x80 + 0x34, 0xAA);
+    CHECK(rig.op(0x208C, 0, kRam + 0x2000, 8, 0, 0, 1) == 0);
+    CHECK(rig.get(kRam + 0x2000, 8) == Bytes(8, 0xAA));
+    CHECK(rig.r(0x04) == kRam + 0x1000 && rig.r(0x84) == kRam + 0x2000 && rig.r(0x08) == 0x40);
+    CHECK(rig.r(0x104) == 0);  // nothing is ever seen busy
+    CHECK(!rig.diag.stopped());
+}
+
+void bigmac_aes_vectors() {
+    const Bytes pt = hex("00112233445566778899aabbccddeeff");
+    const struct {
+        const char* key;
+        const char* ct;
+        std::uint32_t enc, dec;
+    } ecb[] = {
+        {"000102030405060708090a0b0c0d0e0f", "69c4e0d86a7b0430d8cdb78070b4c55a", 0x2181, 0x2182},  // FIPS-197 C.1
+        {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "8ea2b7ca516745bfeafc49904b496089",
+         0x2381, 0x2382},  // C.3
+    };
+    for (const auto& v : ecb) {
+        BigmacRig rig;
+        rig.external_key(hex(v.key));
+        rig.put(kRam, pt);
+        CHECK(rig.op(v.enc, kRam, kRam + 0x100, 16) == 0);
+        CHECK(rig.get(kRam + 0x100, 16) == hex(v.ct));
+        CHECK(rig.op(v.dec, kRam + 0x100, kRam + 0x200, 16) == 0);
+        CHECK(rig.get(kRam + 0x200, 16) == pt);
+    }
+    // SP 800-38A F.2.1 / F.2.2 and F.2.5 / F.2.6: two blocks, CBC.
+    const Bytes cbc_pt = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+    const Bytes iv = hex("000102030405060708090a0b0c0d0e0f");
+    const struct {
+        const char* key;
+        const char* ct;
+        std::uint32_t enc, dec;
+    } cbc[] = {
+        {"2b7e151628aed2a6abf7158809cf4f3c", "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2", 0x2189,
+         0x218A},
+        {"603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+         "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d", 0x2389, 0x238A},
+    };
+    for (const auto& v : cbc) {
+        BigmacRig rig;
+        const Bytes ct = hex(v.ct);
+        rig.external_key(hex(v.key));
+        rig.put(kRam, cbc_pt);
+        rig.put(kRam + 0x400, iv);
+        CHECK(rig.op(v.enc, kRam, kRam + 0x100, 32, 0, kRam + 0x400) == 0);
+        CHECK(rig.get(kRam + 0x100, 32) == ct);
+        // The IV buffer now holds the value the next block would chain from.
+        CHECK(rig.get(kRam + 0x400, 16) == Bytes(ct.begin() + 16, ct.end()));
+        rig.put(kRam + 0x400, iv);
+        CHECK(rig.op(v.dec, kRam + 0x100, kRam + 0x100, 32, 0, kRam + 0x400) == 0);  // in place
+        CHECK(rig.get(kRam + 0x100, 32) == cbc_pt);
+        CHECK(rig.get(kRam + 0x400, 16) == Bytes(ct.begin() + 16, ct.end()));
+        // Chained: one block, then the next with the IV the device left.
+        rig.put(kRam + 0x400, iv);
+        CHECK(rig.op(v.enc, kRam, kRam + 0x200, 16, 0, kRam + 0x400) == 0);
+        CHECK(rig.op(v.enc, kRam + 16, kRam + 0x210, 16, 0, kRam + 0x400) == 0);
+        CHECK(rig.get(kRam + 0x200, 32) == ct);
+        // A length that is not whole blocks is refused.
+        CHECK(rig.op(v.enc, kRam, kRam + 0x300, 20, 0, kRam + 0x400) != 0);
+        CHECK(rig.get(kRam + 0x300, 20) == Bytes(20, 0));
+        CHECK(!rig.diag.stopped());
+    }
+}
+
+void bigmac_cmac_vectors() {
+    const Bytes m = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+    BigmacRig rig;
+    rig.put(kRam, m);
+    rig.external_key(hex("2b7e151628aed2a6abf7158809cf4f3c"));
+    CHECK(rig.op(0x21BB, kRam, kRam + 0x100, 16) == 0);  // RFC 4493 example 2
+    CHECK(rig.get(kRam + 0x100, 16) == hex("070a16b46b4d4144f79bdd9dd04a287c"));
+    CHECK(rig.op(0x21BB, kRam, kRam + 0x100, 40) == 0);  // example 3
+    CHECK(rig.get(kRam + 0x100, 16) == hex("dfa66747de9ae63030ca32611497c827"));
+    CHECK(rig.op(0x21BB, kRam, kRam + 0x100, 64) == 0);  // example 4
+    CHECK(rig.get(kRam + 0x100, 16) == hex("51f0bebf7e3b9d92fc49741779363cfe"));
+    // SP 800-38B, AES-256, one block.
+    const Bytes k256 = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+    rig.external_key(k256);
+    CHECK(rig.op(0x23BB, kRam, kRam + 0x100, 16) == 0);
+    CHECK(rig.get(kRam + 0x100, 16) == hex("28a7023f452e8f82bd4bf28d8c37c35c"));
+    // The same with the key in a slot, as the loader checks an idstorage leaf.
+    rig.keyring.load(0x212, k256);
+    rig.external_key(Bytes(32, 0));
+    CHECK(rig.op(0x33B, kRam, kRam + 0x200, 16, 0x212) == 0);
+    CHECK(rig.get(kRam + 0x200, 16) == hex("28a7023f452e8f82bd4bf28d8c37c35c"));
+    CHECK(rig.get(kRam + 0x210, 16) == Bytes(16, 0));  // sixteen bytes, no more
+    CHECK(!rig.diag.stopped());
+}
+
+void bigmac_sha_hmac_vectors() {
+    BigmacRig rig;
+    const std::string abc = "abc", two = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    const auto text = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
+    rig.put(kRam, text(abc));
+    CHECK(rig.op(0x2093, kRam, kRam + 0x100, 3) == 0);  // FIPS 180-2 B.1
+    CHECK(rig.get(kRam + 0x100, 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    rig.put(kRam, text(two));
+    CHECK(rig.op(0x2093, kRam, kRam + 0x100, 56) == 0);  // B.2
+    CHECK(rig.get(kRam + 0x100, 32) == hex("248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+
+    // RFC 4231 cases 1 and 2; the loader writes a 64-byte key, zero-padded.
+    Bytes key(64, 0);
+    std::fill(key.begin(), key.begin() + 20, std::uint8_t{0x0b});
+    rig.external_key(key);
+    rig.put(kRam, text("Hi There"));
+    CHECK(rig.op(0x20B3, kRam, kRam + 0x100, 8) == 0);
+    CHECK(rig.get(kRam + 0x100, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+    key.assign(64, 0);
+    key[0] = 'J'; key[1] = 'e'; key[2] = 'f'; key[3] = 'e';
+    rig.external_key(key);
+    rig.put(kRam, text("what do ya want for nothing?"));
+    CHECK(rig.op(0x20B3, kRam, kRam + 0x100, 28) == 0);
+    CHECK(rig.get(kRam + 0x100, 32) == hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+
+    // In chunks: first, middle, last. The result is that of the whole message.
+    const Bytes message = ramp(150, 7);
+    rig.put(kRam + 0x1000, message);
+    const Bytes whole = hmac_sha256(key, message);
+    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x100, 64) == 0);
+    CHECK(rig.op(0x28B3, kRam + 0x1040, kRam + 0x100, 86) == 0);
+    CHECK(rig.get(kRam + 0x100, 32) == whole);
+    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x200, 64) == 0);
+    CHECK(rig.op(0x2CB3, kRam + 0x1040, kRam + 0x200, 64) == 0);
+    CHECK(rig.op(0x28B3, kRam + 0x1080, kRam + 0x200, 22) == 0);
+    CHECK(rig.get(kRam + 0x200, 32) == whole);
+    // A plain hash in chunks too.
+    CHECK(rig.op(0x2493, kRam + 0x1000, kRam + 0x300, 128) == 0);
+    CHECK(rig.op(0x2893, kRam + 0x1080, kRam + 0x300, 22) == 0);
+    CHECK(rig.get(kRam + 0x300, 32) == sha256(message));
+    // A continuation with nothing begun is refused.
+    CHECK(rig.op(0x28B3, kRam + 0x1000, kRam + 0x400, 22) != 0);
+    // HMAC keyed from a slot uses all 32 bytes of it.
+    rig.keyring.load(0x20, ramp(32, 0x50));
+    CHECK(rig.op(0x33, kRam + 0x1000, kRam + 0x500, 150, 0x20) == 0);
+    CHECK(rig.get(kRam + 0x500, 32) == hmac_sha256(ramp(32, 0x50), message));
+    CHECK(!rig.diag.stopped());
+}
+
+void bigmac_slot_rules() {
+    BigmacRig rig;
+    const Bytes k204 = ramp(32, 0x11), k206 = ramp(32, 0x33), k216 = ramp(32, 0x55), seed = ramp(16, 0xA0);
+    rig.keyring.load(0x204, k204);
+    rig.keyring.load(0x206, k206);
+    rig.keyring.load(0x216, k216);
+    rig.put(kRam, seed);
+
+    // The derivation the loader uses for the idstorage MAC key: master 0x204 into slot 0.
+    CHECK(rig.op(0x10000001, kRam, 0, 16, 0x204) == 0);
+    Bytes derived = bigmac_derive_slot(k204, seed);
+    CHECK(derived.size() == 16);
+    Bytes stored = derived;
+    stored.resize(32, 0);
+    CHECK(span_copy(rig.keyring.value(0)) == stored && (rig.keyring.flags(0) & keyflag::has_value));
+    // Slot 0 then decrypts to memory.
+    const Bytes secret = ramp(16, 0xC0);
+    rig.put(kRam + 0x100, aes_ecb_encrypt(derived, secret));
+    CHECK(rig.op(0x102, kRam + 0x100, kRam + 0x200, 16, 0) == 0);
+    CHECK(rig.get(kRam + 0x200, 16) == secret);
+
+    // A master writes only into its own group, and never to memory.
+    CHECK(rig.op(0x10000001, kRam, 8, 16, 0x204) != 0);
+    CHECK(span_copy(rig.keyring.value(8)) == Bytes(32, 0) && !(rig.keyring.flags(8) & keyflag::has_value));
+    CHECK(rig.op(0x301, kRam, kRam + 0x300, 16, 0x206) != 0);
+    CHECK(rig.get(kRam + 0x300, 16) == Bytes(16, 0));
+    // first_loader's own derivation: 32 bytes of seed under master 0x206 into slot 8.
+    rig.put(kRam + 0x40, ramp(32, 0x70));
+    CHECK(rig.op(0x10000301, kRam + 0x40, 8, 32, 0x206) == 0);
+    CHECK(span_copy(rig.keyring.value(8)) == aes_ecb_encrypt(k206, ramp(32, 0x70)));
+    // A master cannot be the destination, nor a slot Bigmac may not write, nor a missing one.
+    CHECK(rig.op(0x10000301, kRam + 0x40, 0x207, 32, 0x206) != 0);
+    CHECK(rig.op(0x10002181 & ~0x80u, kRam, 0x502, 16, 0x216) != 0);
+    CHECK(rig.op(0x10000101, kRam, 0x80, 16, 0x216) != 0);
+    CHECK(span_copy(rig.keyring.value(0x502)) == Bytes(32, 0));
+
+    // An ordinary slot key to memory: the loader's SNVS key derivation.
+    const Bytes iv = ramp(16, 0xE0), table = ramp(0x60, 3);
+    rig.put(kRam + 0x400, iv);
+    rig.put(kRam + 0x500, table);
+    CHECK(rig.op(0x2309, kRam + 0x500, kRam + 0x600, 0x60, 0x216, kRam + 0x400) == 0);
+    CHECK(rig.get(kRam + 0x600, 0x60) == aes_cbc_encrypt(k216, iv, table));
+
+    // The flag for the operation is needed.
+    rig.keyring.command(0x00020216);  // decrypt
+    rig.put(kRam + 0x400, iv);
+    CHECK(rig.op(0x30A, kRam + 0x600, kRam + 0x700, 0x60, 0x216, kRam + 0x400) != 0);
+    CHECK(rig.get(kRam + 0x700, 0x60) == Bytes(0x60, 0));
+    CHECK(rig.op(0x2309, kRam + 0x500, kRam + 0x700, 0x10, 0x216, kRam + 0x400) == 0);  // encrypt still allowed
+    rig.keyring.command(0x00080212);
+    rig.keyring.load(0x212, k216);
+    CHECK(rig.op(0x33B, kRam, kRam + 0x800, 16, 0x212) != 0);
+    // An empty slot is not a key, and neither is one that does not exist.
+    CHECK(rig.op(0x101, kRam, kRam + 0x800, 16, 0x30) != 0);
+    CHECK(rig.op(0x101, kRam, kRam + 0x800, 16, 0x80) != 0);
+    CHECK(rig.get(kRam + 0x800, 16) == Bytes(16, 0));
+    // Refusals are ordinary failures the guest sees, not stops.
+    CHECK(!rig.diag.stopped());
+}
+
+void bigmac_unknown_stops() {
+    for (std::uint32_t func : {0x2141u, 0x2191u, 0x2003u, 0x200Bu, 0x01002181u, 0x80002181u, 0x00042181u, 0x2085u,
+                               0x2090u, 0x25BBu, 0x2014u}) {
+        BigmacRig rig;
+        rig.diag.set_pc(0x800123);
+        rig.external_key(ramp(32, 1));
+        rig.put(kRam, ramp(32, 9));
+        (void)rig.op(func, kRam, kRam + 0x100, 16);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
+        CHECK(rig.diag.report().pc == 0x800123);
+        char word[16];
+        std::snprintf(word, sizeof word, "%08x", func);
+        CHECK(rig.diag.report().detail.find(word) != std::string::npos);
+        CHECK(rig.get(kRam + 0x100, 32) == Bytes(32, 0));
+    }
+    {
+        // Memory that is not there.
+        BigmacRig rig;
+        (void)rig.op(0x2080, kRam, 0x50000000, 16);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "bigmac bus error");
+        CHECK(rig.diag.report().detail.find("50000000") != std::string::npos);
+    }
+    {
+        BigmacRig rig;
+        (void)rig.op(0x2093, 0x20000000, kRam, 16);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "bigmac bus error");
+    }
+    {
+        // A descriptor chain is not modelled.
+        BigmacRig rig;
+        rig.w(0x18, kRam);
+        (void)rig.op(0x2080, kRam, kRam + 0x100, 16);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
+    }
+    {
+        BigmacRig rig;
+        CHECK(!rig.bus.read(kBigmac + 0x40, 4, *std::make_unique<std::uint32_t>()));  // no such register
+        CHECK(!rig.bus.write(kBigmac + 0x02, 2, 0));
+    }
+}
+
+// What the stage's review found.
+void bigmac_review_fixes() {
+    const Bytes k206 = ramp(32, 0x33), k344 = ramp(32, 0x44), k20 = ramp(32, 0x55), k216 = ramp(32, 0x66);
+    const Bytes message = ramp(150, 7);
+    {
+        // CBC into a slot leaves the IV buffer alone: the chaining value is the slot's new content.
+        BigmacRig rig;
+        rig.keyring.load(0x206, k206);
+        rig.put(kRam, ramp(16, 0xA0));
+        CHECK(rig.op(0x10000309, kRam, 8, 16, 0x206, kRam + 0x400) == 0);
+        CHECK(rig.keyring.flags(8) & keyflag::has_value);
+        CHECK(rig.get(kRam + 0x400, 16) == Bytes(16, 0));
+    }
+    {
+        // A hash in pieces is judged by the key it began with, and cannot change key on the way.
+        BigmacRig rig(true);
+        rig.keyring.load(0x344, k344);
+        rig.keyring.load(0x20, k20);
+        rig.put(kRam + 0x1000, message);
+        rig.external_key(Bytes(64, 0));
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
+        CHECK(rig.op(0x8B3, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // now "external key"
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x20) == 2);   // another slot
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // a master's output, to memory
+        CHECK(rig.get(kRam + 0x100, 32) == Bytes(32, 0));
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // and the hash is gone
+        // An ordinary slot key in pieces still works.
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x200, 64, 0x20) == 0);
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x200, 86, 0x20) == 0);
+        CHECK(rig.get(kRam + 0x200, 32) == hmac_sha256(k20, message));
+        // Even where the first key's rules would allow the result, the key cannot change.
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x300, 64, 0x20) == 0);
+        CHECK(rig.op(0x8B3, kRam + 0x1040, kRam + 0x300, 86, 0x20) == 2);
+        CHECK(rig.get(kRam + 0x300, 32) == Bytes(32, 0));
+        // Refusals reach whoever is listening, with no values in them.
+        CHECK(rig.refusals.size() == 5 && rig.refusals[0].find("bigmac refused: ") == 0);
+        CHECK(!rig.diag.stopped());
+    }
+    {
+        // A fuse or ROM slot nobody filled is not a key.
+        BigmacRig rig;
+        rig.put(kRam, ramp(16, 1));
+        CHECK(rig.op(0x102, kRam, kRam + 0x100, 16, 0x300) == 2);
+        CHECK(rig.op(0x33B, kRam, kRam + 0x100, 16, 0x212) == 2);
+        CHECK(rig.get(kRam + 0x100, 16) == Bytes(16, 0));
+    }
+    {
+        // A slave slot takes values only from its group's master.
+        BigmacRig rig;
+        rig.keyring.load(0x216, k216);
+        rig.external_key(ramp(32, 1));
+        rig.put(kRam, ramp(32, 9));
+        CHECK(rig.op(0x10002181, kRam, 8, 16) == 2);            // external key
+        CHECK(rig.op(0x10002093, kRam, 0x20, 32) == 2);         // no key at all
+        CHECK(rig.op(0x10000101, kRam, 0, 16, 0x216) == 2);     // an ordinary slot key
+        for (std::uint32_t slot : {0u, 8u, 0x20u})
+            CHECK(span_copy(rig.keyring.value(slot)) == Bytes(32, 0) && !(rig.keyring.flags(slot) & keyflag::has_value));
+        // A slot in no group takes them.
+        CHECK(rig.op(0x10002181, kRam, 0x30, 16) == 0);
+        CHECK(rig.op(0x10000101, kRam, 0x31, 16, 0x216) == 0);
+        CHECK(rig.op(0x10002093, kRam, 0x32, 32) == 0);
+        CHECK(span_copy(rig.keyring.value(0x32)) == sha256(ramp(32, 9)));
+    }
+    {
+        // SHA-256 over nothing gives zeros (docs/hardware/bigmac.md).
+        BigmacRig rig;
+        rig.put(kRam + 0x100, Bytes(32, 0xEE));
+        CHECK(rig.op(0x2093, kRam, kRam + 0x100, 0) == 0);
+        CHECK(rig.get(kRam + 0x100, 32) == Bytes(32, 0));
+    }
+    // What is not modelled or not there stops the run, before any work is done.
+    const auto stops = [](const char* kind, std::uint32_t func, Addr src, Addr dst, std::uint32_t len) {
+        BigmacRig rig;
+        rig.external_key(ramp(32, 1));
+        rig.w(0x34, 0x77);
+        (void)rig.op(func, src, dst, len);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == kind);
+        CHECK(rig.get(kRam, 0x100) == Bytes(0x100, 0) && rig.get(kRam + 0xFF00, 0x100) == Bytes(0x100, 0));
+    };
+    stops("unknown bigmac function", 0x22BB, kRam, kRam + 0x100, 16);  // CMAC with a 192-bit key
+    stops("bigmac bus error", 0x0C, 0, 0x50000000, 0x20000000);
+    stops("bigmac bus error", 0x0C, 0, kRam, 0xFFFFFFFF);
+    stops("bigmac bus error", 0x04, 0, kRam + 0x8000, 0x1000000);      // random fill running off the end
+    stops("bigmac bus error", 0x2080, kRam, kRam + 0xFF00, 0x200);
+    stops("bigmac bus error", 0x2080, kRam + 0xFFF0, kRam, 0x20);
+    stops("bigmac bus error", 0x2181, kRam + 0xFFF0, kRam, 0x20);
+    stops("bigmac bus error", 0x2093, kRam + 0xFFF0, kRam, 0x20);
+}
+
+void bigmac_rng_masked() {
+    const auto draw = [](const char* seed) {
+        BigmacRig rig;
+        rig.random = Random::from_seed(hex(seed));
+        return std::vector<std::uint32_t>{rig.r(0x3C), rig.r(0x3C), rig.r(0xBC)};
+    };
+    const auto a = draw("0a0b0c0d"), b = draw("0a0b0c0d"), c = draw("0a0b0c0e");
+    CHECK(a == b && a != c && a[0] != a[1] && a[1] != a[2]);
+
+    BigmacRig rig;
+    std::vector<std::string> lines;
+    rig.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
+    rig.diag.enable(Channel::Mmio, true);
+    rig.diag.mask_range(kBigmac + 0x200, 0x100);
+    rig.diag.mask_range(kBigmac + 0x3C, 4);
+    rig.diag.mask_range(kBigmac + 0xBC, 4);
+    const std::uint32_t word = rig.r(0x3C);
+    rig.external_key(hex("deadbeefcafef00d0123456789abcdef"));
+    rig.put(kRam, ramp(16, 0));
+    CHECK(rig.op(0x2181, kRam, kRam + 0x100, 16) == 0);
+    char text[16];
+    std::snprintf(text, sizeof text, "%08x", word);
+    CHECK(lines.size() >= 5);
+    for (const std::string& line : lines) {
+        CHECK(line.find(text) == std::string::npos);
+        CHECK(line.find("efbeadde") == std::string::npos && line.find("0df0feca") == std::string::npos);
+        CHECK(line.find("67452301") == std::string::npos && line.find("efcdab89") == std::string::npos);
+    }
+    CHECK(lines[0].find("<masked>") != std::string::npos && lines[1].find("<masked>") != std::string::npos);
+    CHECK(rig.r(0x200) == 0);  // the key registers cannot be read back
+    // A refusal says why without saying what was in any slot or key.
+    rig.diag.enable(Channel::Event, true);
+    lines.clear();
+    CHECK(rig.op(0x101, kRam, kRam + 0x100, 16, 0x30) != 0);
+    bool said = false;
+    for (const std::string& line : lines)
+        said = said || line.find("bigmac refused") != std::string::npos;
+    CHECK(said);
+}
+
+
+// ---------------------------------------------------------------- small devices
+
+struct Events {
+    std::vector<std::pair<std::string, std::string>> list;
+    EventSink sink() {
+        return [this](const std::string& kind, const std::string& text) { list.emplace_back(kind, text); };
+    }
+};
+
+void pervasive_readback() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    std::vector<Addr> storage = {0x30, 0x44, 0x50, 0x124, 0x180, 0x194, 0x10A0, 0x1100, 0x1160, 0x1184, 0x1190,
+                                 0x2000, 0x20A0, 0x2100, 0x2160, 0x2180, 0x3000, 0x3050, 0x3090, 0x10C00};
+    for (Addr o = 0x1120; o <= 0x113C; o += 4) storage.push_back(o);
+    for (Addr o = 0x2120; o <= 0x213C; o += 4) storage.push_back(o);
+    for (Addr o = 0x5000; o <= 0x501C; o += 4) storage.push_back(o);
+    for (Addr o : storage) {
+        CHECK(p.read(o, 4) == 0);
+        p.write(o, 4, 0xA5A50000 | o);
+        CHECK(p.read(o, 4) == (0xA5A50000 | o));
+        p.write(o, 4, 1);
+        CHECK(p.read(o, 4) == 1);
+    }
+    // Nothing else is there: a register nobody listed stops the run.
+    for (Addr o : {Addr{0x4}, Addr{0x200}, Addr{0x1004}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4000},
+                   Addr{0xC0}, Addr{0x5020}, Addr{0x10C04}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
+        CHECK(!p.poke(o, 1));
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)p.read(0x30, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x31, 1, 0); }));
+    CHECK(ev.list.empty() && !diag.stopped());
+    p.reset();
+    CHECK(p.read(0x124, 4) == 0);
+}
+
+void pervasive_live() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x00000042);
+    std::vector<unsigned> clocks;
+    p.on_cmep_clock = [&](unsigned mhz) { clocks.push_back(mhz); };
+    // The revision is read-only.
+    CHECK(p.read(0, 4) == 0x42);
+    CHECK(throws<UnmappedOffset>([&] { p.write(0, 4, 7); }));
+    // The ARM reset word is storage, and a write is an event.
+    CHECK(p.poke(0x1000, 0x0001000F));
+    CHECK(ev.list.empty() && p.read(0x1000, 4) == 0x0001000F && p.peek(0x1000) == 0x0001000F);
+    p.write(0x1000, 4, 0x00010000);
+    CHECK(ev.list.size() == 1 && ev.list[0].first == "arm reset" && ev.list[0].second == "0x00010000");
+    CHECK(p.read(0x1000, 4) == 0x00010000);
+    // The Cmep clock: the low nibble picks the frequency the timer runs at.
+    CHECK(p.poke(0x3040, 0x10004) && clocks.empty());
+    p.write(0x3040, 4, 0x10006);
+    p.write(0x3040, 4, 0x10004);
+    CHECK(clocks == (std::vector<unsigned>{111, 56}) && p.read(0x3040, 4) == 0x10004);
+    CHECK(!diag.stopped());
+    // A setting nobody has seen stops the run rather than guess a frequency.
+    p.write(0x3040, 4, 0x10005);
+    CHECK(diag.stopped() && diag.report().kind == "unknown clock setting" && clocks.size() == 2);
+}
+
+void gpio_pins() {
+    Events ev;
+    Gpio g(0, ev.sink());
+    std::vector<std::pair<unsigned, bool>> out;
+    g.on_output = [&](unsigned pin, bool level) { out.emplace_back(pin, level); };
+    // The loader's init: read direction, acknowledge the five status words, read the modes and masks.
+    CHECK(g.read(0x00, 4) == 0);
+    for (Addr o = 0x38; o <= 0x48; o += 4)
+        g.write(o, 4, g.read(o, 4));
+    for (Addr o = 0x14; o <= 0x2C; o += 4)
+        CHECK(g.read(o, 4) == 0);
+    // Pin 7: output, set, read back.
+    g.write(0x00, 4, g.read(0x00, 4) | 0x80);
+    g.write(0x08, 4, 0x80);
+    CHECK(g.read(0x34, 4) == 0x80 && g.read(0x04, 4) == 0x80 && g.is_output(7) && g.level(7));
+    // Pin 3 up and down; setting a pin that is already set is not a change.
+    g.write(0x00, 4, 0x88);
+    g.write(0x08, 4, 0x08);
+    g.write(0x08, 4, 0x08);
+    g.write(0x0C, 4, 0x08);
+    CHECK(out == (std::vector<std::pair<unsigned, bool>>{{7, true}, {3, true}, {3, false}}));
+    CHECK(g.read(0x34, 4) == 0x80);
+    // A set bit on an input pin drives nothing.
+    g.write(0x08, 4, 0x10);
+    CHECK(!g.level(4) && out.size() == 3);
+    // Input pin 4: a change latches status only once the pin has an interrupt mode.
+    g.set_input(4, true);
+    CHECK(g.read(0x04, 4) == 0x90 && g.read(0x38, 4) == 0);
+    g.set_input(4, false);
+    g.write(0x14, 4, 3u << 8);  // two bits a pin: pin 4, mode 3
+    CHECK(g.read(0x14, 4) == 0x300);
+    g.set_input(4, true);
+    for (Addr o = 0x38; o <= 0x48; o += 4)
+        CHECK(g.read(o, 4) == 0x10);
+    g.set_input(4, true);  // no change, nothing new
+    g.write(0x38, 4, 0x10);
+    CHECK(g.read(0x38, 4) == 0 && g.read(0x3C, 4) == 0x10);  // write one to clear, per word
+    g.write(0x3C, 4, 0xFFFFFFEF);
+    CHECK(g.read(0x3C, 4) == 0x10);
+    // Masks are storage.
+    g.write(0x1C, 4, 0x10);
+    CHECK(g.read(0x1C, 4) == 0x10);
+    // Progress codes: only on port 0, in bits 16-23.
+    CHECK(ev.list.empty());
+    g.write(0x0C, 4, 0x00FF0000);
+    g.write(0x08, 4, 0x2A << 16);
+    CHECK(ev.list.size() == 1 && ev.list[0].first == "progress" && ev.list[0].second == "0x2a");
+    Gpio g1(1, ev.sink());
+    g1.write(0x08, 4, 0x2B << 16);
+    CHECK(ev.list.size() == 1);
+    for (Addr o : {Addr{0x10}, Addr{0x30}, Addr{0x4C}, Addr{0x08}, Addr{0x0C}})
+        CHECK(throws<UnmappedOffset>([&] { (void)g.read(o, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { g.write(0x04, 4, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { g.write(0x34, 4, 1); }));
+    CHECK(throws<UnmappedOffset>([&] { g.write(0x00, 1, 1); }));
+    CHECK(throws<std::out_of_range>([&] { g.set_input(32, true); }));
+}
+
+void uart_text() {
+    Events ev;
+    Uart u(1, ev.sink());
+    // The loader's init.
+    u.write(0x64, 4, 0x101);
+    CHECK(u.read(0x64, 4) == 0);
+    const std::pair<Addr, std::uint32_t> init[] = {{0x10, 1}, {0x20, 3}, {0x40, 0}, {0x50, 0x77F}, {0x30, 0}, {0x60, 0}, {0x04, 1}};
+    for (const auto& [o, v] : init) {
+        u.write(o, 4, v);
+        CHECK(u.read(o, 4) == v);
+    }
+    for (char c : std::string("abc\r\nd")) {
+        CHECK(u.read(0x28, 4) & 0x100);  // ready to send
+        u.write(0x70, 4, static_cast<std::uint8_t>(c));
+    }
+    CHECK(u.text() == "abc\r\nd");
+    CHECK(ev.list.size() == 1 && ev.list[0].first == "uart" && ev.list[0].second == "abc");
+    u.write(0x70, 4, '\n');
+    u.write(0x70, 4, '\n');  // an empty line is not an event
+    CHECK(ev.list.size() == 2 && ev.list[1].second == "d");
+    // Bytes that are not text are shown escaped, so a line cannot forge another.
+    u.write(0x70, 4, 0x1B);
+    u.write(0x70, 4, 0x141);  // only the low byte is sent
+    u.write(0x70, 4, '\n');
+    CHECK(ev.list.size() == 3 && ev.list[2].second == "\\x1bA");
+    CHECK(throws<UnmappedOffset>([&] { (void)u.read(0x70, 4); }));  // no receive side
+    CHECK(throws<UnmappedOffset>([&] { (void)u.read(0x00, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { u.write(0x28, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { u.write(0x70, 1, 'x'); }));
+}
+
+void cmep_io_words() {
+    Mailbox m;
+    CHECK(m.read(0, 4) == 0);
+    m.write(0, 4, 1);
+    m.write(0, 4, m.read(0, 4) | 0x604);
+    CHECK(m.read(0, 4) == 0x605 && m.to_arm() == 0x605);
+    for (Addr o = 4; o < 0x20; o += 4) {
+        CHECK(throws<UnmappedOffset>([&] { (void)m.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { m.write(o, 4, 0); }));
+    }
+
+    BootStatus b;
+    b.set(5);
+    CHECK(b.read(4, 4) == 5);
+    CHECK(throws<UnmappedOffset>([&] { b.write(4, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)b.read(0, 4); }));
+
+    StatusBlock s;
+    s.write(0x00, 4, 0x00030003);
+    s.write(0x04, 4, 0);
+    CHECK(s.read(0x00, 4) == 0x00030003 && s.read(0x04, 4) == 0);
+    CHECK(s.read(0x20, 4) == 0);
+    s.set_bignum_done(1);
+    CHECK(s.read(0x20, 4) == 1);
+    s.write(0x20, 4, 0);
+    CHECK(s.read(0x20, 4) == 1);
+    s.write(0x20, 4, 1);
+    CHECK(s.read(0x20, 4) == 0);
+    for (unsigned i = 0; i < 16; i++) {
+        s.write(0x100 + 4 * i, 4, 0xC0DE0000 + i);
+        CHECK(s.read(0x100 + 4 * i, 4) == 0);  // write-only
+        CHECK(s.key_words()[i] == 0xC0DE0000 + i);
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)s.read(0x08, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { s.write(0x140, 4, 0); }));
+
+    EmmcEngine e;
+    e.write(0x08, 4, 0x020E020F);
+    e.write(0x00, 4, 0);
+    e.write(0x00, 4, 1);
+    e.write(0x14, 4, 6);
+    CHECK(e.read(0x08, 4) == 0x020E020F && e.read(0x00, 4) == 1 && e.read(0x14, 4) == 6);
+    CHECK(e.key_slots() == 0x020E020F && e.control() == 1 && e.mode() == 6);
+    CHECK(throws<UnmappedOffset>([&] { (void)e.read(0x04, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { e.write(0x10, 4, 0); }));
+}
+
+}  // namespace
+
+void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["keyring_initial_flags"] = keyring_initial_flags;
+    tests["keyring_commit"] = keyring_commit;
+    tests["keyring_command"] = keyring_command;
+    tests["keyring_readout"] = keyring_readout;
+    tests["keyring_resets"] = keyring_resets;
+    tests["pervasive_readback"] = pervasive_readback;
+    tests["pervasive_live"] = pervasive_live;
+    tests["gpio_pins"] = gpio_pins;
+    tests["uart_text"] = uart_text;
+    tests["cmep_io_words"] = cmep_io_words;
+    tests["bigmac_memset_copy"] = bigmac_memset_copy;
+    tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
+    tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;
+    tests["bigmac_sha_hmac_vectors"] = bigmac_sha_hmac_vectors;
+    tests["bigmac_slot_rules"] = bigmac_slot_rules;
+    tests["bigmac_unknown_stops"] = bigmac_unknown_stops;
+    tests["bigmac_rng_masked"] = bigmac_rng_masked;
+    tests["bigmac_review_fixes"] = bigmac_review_fixes;
+}

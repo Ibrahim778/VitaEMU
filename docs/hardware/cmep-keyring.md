@@ -200,3 +200,28 @@ Values are the mask written to the clear-flags register (high half).
 This list is incomplete. psp2's first_loader also clears slot 8 with `0x1C1E`, and
 slots 9, 0x206 and 0x344 with `0x1C1F`, which is what the SLSK page says and what the
 "after boot" flags of 0x206 (`0x00A00003`) show.
+
+## Model
+
+How `src/hw/cmep/keyring.cpp` behaves. Where this goes beyond what is documented
+above, it is this project's choice and is listed in `docs/STANDINS.md`.
+
+- A slot whose initial flags are zero does not exist: a command for it is ignored, a
+  commit to it does nothing, and reading it through the window at `0xE0060000` is an
+  unmapped access, which stops the run.
+- The data port keeps its eight words. A commit (`+0x20`) stores them, little-endian,
+  into a slot that has "write by Cmep"; otherwise nothing happens. The port, the
+  command register and the commit register read as zero.
+- A command (`+0x24`) clears flag bits and can never set one. Only bits 16-20 and
+  26-28 can be cleared (`0x1C1F0000`); the group and master bits stay.
+- The window shows a slot's bytes when it has "read by Cmep" and zeros when it does
+  not. It is read-only.
+- Flag bit 1 is treated as "holds a value": set by every store, whoever makes it.
+  Bigmac refuses a key slot without it. The tables above show it set on fuse and ROM
+  slots from reset; here such a slot gains it when stage 0 loads its value, so a value
+  missing from the key file leaves an empty slot, not a key of zeros.
+- Power-on empties every slot and gives it its initial flags. A Cmep reset gives every
+  slot its initial flags again and keeps the contents, so software locks them again
+  on each boot. Slot 0x501 reports flag bit 2 once such a reset has happened.
+- Slots 0x20E and 0x20F start at `0x001F0003`.
+- Values at the data port and in the window never appear in a trace or stop report.

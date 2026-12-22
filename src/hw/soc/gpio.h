@@ -1,0 +1,42 @@
+// A GPIO port. docs/hardware/cmep-io.md.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+
+#include "core/device.h"
+#include "hw/event_sink.h"
+
+namespace vitaemu {
+
+class Gpio : public Device {  // 0xE20A0000 (port 0), 0xE0100000 (port 1); size 0x100
+public:
+    Gpio(unsigned port, EventSink events);
+
+    const char* name() const override { return port_ == 0 ? "gpio0" : "gpio1"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+    // A line driven from outside. A change latches the pin's status bits when the pin
+    // has a non-zero interrupt mode.
+    void set_input(unsigned pin, bool level);
+    // Called when an output pin changes.
+    std::function<void(unsigned pin, bool level)> on_output;
+
+    bool is_output(unsigned pin) const { return (direction_ >> pin) & 1; }
+    bool level(unsigned pin) const { return (levels() >> pin) & 1; }
+
+private:
+    std::uint32_t levels() const { return (outputs_ & direction_) | (inputs_ & ~direction_); }
+    void drive(std::uint32_t new_outputs);
+
+    unsigned port_;
+    EventSink events_;
+    std::uint32_t direction_ = 0, outputs_ = 0, inputs_ = 0;
+    std::array<std::uint32_t, 2> int_mode_{};
+    std::array<std::uint32_t, 5> int_mask_{}, status_{};
+};
+
+}  // namespace vitaemu

@@ -31,6 +31,27 @@ Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16
 Bytes sha256(ByteSpan data);
 Bytes hmac_sha256(ByteSpan key, ByteSpan data);
 
+// SHA-256 fed in pieces.
+class Sha256Stream {
+public:
+    Sha256Stream();
+    ~Sha256Stream();
+    Sha256Stream(Sha256Stream&&) noexcept;
+    Sha256Stream& operator=(Sha256Stream&&) noexcept;
+    void update(ByteSpan data);
+    Bytes finish();  // 32 bytes; the stream cannot be used afterwards
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// What Bigmac's function 0x10000001 stores in a slave slot: the seed encrypted with
+// AES-128-ECB under the first 16 bytes of the master slot. The key size is this
+// project's reading (docs/STANDINS.md, 16); the device and the code that builds a
+// console's data both call this, so they cannot disagree with each other.
+Bytes bigmac_derive_slot(ByteSpan master_value, ByteSpan seed);
+
 // A deterministic random bit generator (HMAC-DRBG over SHA-256).
 class Random {
 public:

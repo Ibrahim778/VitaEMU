@@ -1,0 +1,87 @@
+#include "hw/soc/gpio.h"
+
+#include <cstdio>
+#include <stdexcept>
+
+namespace vitaemu {
+
+namespace {
+constexpr std::uint32_t kProgressMask = 0x00FF0000;  // port 0, bits 16-23: the progress display
+}
+
+Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(events)) {}
+
+void Gpio::reset() {
+    direction_ = outputs_ = 0;
+    int_mode_.fill(0);
+    int_mask_.fill(0);
+    status_.fill(0);
+}
+
+void Gpio::drive(std::uint32_t new_outputs) {
+    const std::uint32_t changed = (outputs_ ^ new_outputs) & direction_;
+    outputs_ = new_outputs;
+    if (!on_output)
+        return;
+    for (unsigned pin = 0; pin < 32; pin++)
+        if ((changed >> pin) & 1)
+            on_output(pin, (outputs_ >> pin) & 1);
+}
+
+void Gpio::set_input(unsigned pin, bool level) {
+    if (pin >= 32)
+        throw std::out_of_range("gpio: a port has 32 pins");
+    const std::uint32_t bit = 1u << pin;
+    if (((inputs_ & bit) != 0) == level)
+        return;
+    inputs_ = level ? (inputs_ | bit) : (inputs_ & ~bit);
+    // Two mode bits a pin. What each non-zero mode selects is not known; any change
+    // latches (STANDINS).
+    const std::uint32_t mode = (int_mode_[pin / 16] >> (2 * (pin % 16))) & 3;
+    if (mode != 0)
+        for (std::uint32_t& status : status_)
+            status |= bit;
+}
+
+std::uint32_t Gpio::read(Addr offset, unsigned size) {
+    if (size != 4 || (offset & 3))
+        throw UnmappedOffset(name(), offset);
+    if (offset == 0x00)
+        return direction_;
+    if (offset == 0x04 || offset == 0x34)
+        return levels();
+    if (offset == 0x14 || offset == 0x18)
+        return int_mode_[(offset - 0x14) / 4];
+    if (offset >= 0x1C && offset <= 0x2C)
+        return int_mask_[(offset - 0x1C) / 4];
+    if (offset >= 0x38 && offset <= 0x48)
+        return status_[(offset - 0x38) / 4];
+    throw UnmappedOffset(name(), offset);
+}
+
+void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
+    if (size != 4 || (offset & 3))
+        throw UnmappedOffset(name(), offset);
+    if (offset == 0x00) {
+        direction_ = value;
+    } else if (offset == 0x08) {
+        drive(outputs_ | value);
+        if (port_ == 0 && (value & kProgressMask) && events_) {
+            char text[8];
+            std::snprintf(text, sizeof text, "0x%02x", (value & kProgressMask) >> 16);
+            events_("progress", text);
+        }
+    } else if (offset == 0x0C) {
+        drive(outputs_ & ~value);
+    } else if (offset == 0x14 || offset == 0x18) {
+        int_mode_[(offset - 0x14) / 4] = value;
+    } else if (offset >= 0x1C && offset <= 0x2C) {
+        int_mask_[(offset - 0x1C) / 4] = value;
+    } else if (offset >= 0x38 && offset <= 0x48) {
+        status_[(offset - 0x38) / 4] &= ~value;
+    } else {
+        throw UnmappedOffset(name(), offset);
+    }
+}
+
+}  // namespace vitaemu

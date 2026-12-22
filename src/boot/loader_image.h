@@ -74,6 +74,16 @@ struct LoadedLoader {
 // given, and returns the loader. Throws Stage0Error naming the check that failed.
 LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys& keys);
 
+// The words first_loader writes to the keyring's control register for an image's key
+// policy (LoadedLoader::key_policy), in its order. The block is two 32-bit bitmaps
+// (slots 0x200-0x217, 0x600-0x607), 8 unused bytes, then byte bitmaps for slots
+// 0x000-0x07F, 0x100-0x17F, 0x300-0x3FF, 0x400-0x47F, 0x500-0x57F and 0x700-0x7FF:
+// a set bit locks the slot completely. After the 0x90-byte block come 3-byte records,
+// a slot and the permissions it keeps, ended by slot 0xFFFF. Slot 0xA is never
+// touched: it is locked after the body has been decrypted. Throws FormatError for a
+// block shorter than 0x90 bytes.
+std::vector<std::uint32_t> key_policy_commands(ByteSpan key_policy);
+
 // The 18 bytes before the digest in a loader signature: a DigestInfo naming HMAC-SHA256.
 ByteSpan loader_signature_prefix();
 

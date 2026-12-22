@@ -153,6 +153,45 @@ Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
     return out;
 }
 
+struct Sha256Stream::Impl {
+    mbedtls_sha256_context ctx;
+    bool open = true;
+    Impl() {
+        mbedtls_sha256_init(&ctx);
+        if (mbedtls_sha256_starts(&ctx, 0) != 0)
+            throw std::runtime_error("SHA-256 failed");
+    }
+    ~Impl() { mbedtls_sha256_free(&ctx); }
+};
+
+Sha256Stream::Sha256Stream() : impl_(std::make_unique<Impl>()) {}
+Sha256Stream::~Sha256Stream() = default;
+Sha256Stream::Sha256Stream(Sha256Stream&&) noexcept = default;
+Sha256Stream& Sha256Stream::operator=(Sha256Stream&&) noexcept = default;
+
+void Sha256Stream::update(ByteSpan data) {
+    if (!impl_ || !impl_->open)
+        throw std::logic_error("SHA-256 stream used after finish");
+    if (mbedtls_sha256_update(&impl_->ctx, data.data(), data.size()) != 0)
+        throw std::runtime_error("SHA-256 failed");
+}
+
+Bytes Sha256Stream::finish() {
+    if (!impl_ || !impl_->open)
+        throw std::logic_error("SHA-256 stream used after finish");
+    Bytes digest(32);
+    if (mbedtls_sha256_finish(&impl_->ctx, digest.data()) != 0)
+        throw std::runtime_error("SHA-256 failed");
+    impl_->open = false;
+    return digest;
+}
+
+Bytes bigmac_derive_slot(ByteSpan master_value, ByteSpan seed) {
+    if (master_value.size() < 16 || seed.size() != 16)
+        throw std::invalid_argument("slot derivation takes a master slot and a 16-byte seed");
+    return aes_ecb_encrypt(master_value.first(16), seed);
+}
+
 // ---------------------------------------------------------------- random
 
 struct Random::Impl {

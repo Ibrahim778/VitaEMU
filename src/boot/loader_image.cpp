@@ -257,4 +257,53 @@ LoadedLoader load_loader(ByteSpan enp_image, ByteSpan slot206, const LoaderKeys&
     return out;
 }
 
+std::vector<std::uint32_t> key_policy_commands(ByteSpan key_policy) {
+    // psp2 security/first_loader/boot.c, applyKeyPolicy.
+    if (key_policy.size() < kPolicySize)
+        throw FormatError("key policy block is shorter than 0x90 bytes");
+    std::vector<std::uint32_t> out;
+    const auto lock = [&](std::uint32_t bank, std::uint32_t i) { out.push_back(0x1C1F0000u | bank << 8 | i); };
+    const auto bit = [&](std::size_t bitmap, std::uint32_t i) { return (key_policy[bitmap + i / 8] >> (i % 8)) & 1; };
+    const std::uint32_t bank2 = rd32(key_policy, 0), bank6 = rd32(key_policy, 4);
+    for (std::uint32_t i = 0; i < 24; i++)
+        if ((bank2 >> i) & 1)
+            lock(2, i);
+    for (std::uint32_t i = 0; i < 8; i++)
+        if ((bank6 >> i) & 1)
+            lock(6, i);
+    // Bitmaps: bank 0 at 0x10, 1 at 0x20, 3 at 0x30, 4 at 0x50, 5 at 0x60, 7 at 0x70.
+    for (std::uint32_t i = 0; i < 128; i++) {
+        if (bit(0x10, i) && i != 10)
+            lock(0, i);
+        if (bit(0x20, i))
+            lock(1, i);
+        if (bit(0x50, i))
+            lock(4, i);
+        if (bit(0x60, i))
+            lock(5, i);
+    }
+    for (std::uint32_t i = 0; i < 256; i++) {
+        if (bit(0x30, i))
+            lock(3, i);
+        if (bit(0x70, i))
+            lock(7, i);
+    }
+    // Records: the permissions a slot keeps. Flag bit n names permission bit kept[n].
+    static constexpr unsigned kept[8] = {28, 27, 26, 20, 19, 18, 17, 16};
+    const ByteSpan records = key_policy.subspan(kPolicySize);
+    for (std::size_t offset = 0; offset + 2 < records.size(); offset += 3) {
+        const std::uint32_t slot = rd16(records, offset);
+        if (slot == 0xFFFF)
+            break;
+        if (slot == 10)
+            continue;
+        std::uint32_t permissions = 0;
+        for (unsigned i = 0; i < 8; i++)
+            if ((records[offset + 2] >> i) & 1)
+                permissions |= 1u << kept[i];
+        out.push_back((~permissions & 0x1C1F0000u) | slot);
+    }
+    return out;
+}
+
 }  // namespace vitaemu
