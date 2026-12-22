@@ -16,9 +16,9 @@ CMakeUserPresets.json
 *.img
 keys_*.py
 keys.py
-keys/
-firmware/
-dumps/
+/keys/
+/firmware/
+/dumps/
 
 # console identity and key files
 keys_page.txt
