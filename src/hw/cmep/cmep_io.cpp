@@ -11,13 +11,26 @@ void need_word(const char* name, Addr offset, unsigned size) {
 
 std::uint32_t Mailbox::read(Addr offset, unsigned size) {
     need_word(name(), offset, size);
-    if (offset != 0)
-        throw UnmappedOffset(name(), offset);
-    return to_arm_;
+    if (offset == 0x00)
+        return to_arm_;
+    if (offset == 0x10)
+        return from_arm_;
+    throw UnmappedOffset(name(), offset);
 }
 
 void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
     need_word(name(), offset, size);
+    if (offset == 0x10) {
+        set_from_arm(from_arm_ & ~value);  // write ones to clear
+        return;
+    }
+    if (offset == 0x40) {
+        // secure_kernel writes all ones here once at boot. What the register is, is not
+        // known (STANDINS); any other value is something this model has not seen.
+        if (value != 0xFFFFFFFF)
+            throw UnmappedOffset(name(), offset);
+        return;
+    }
     if (offset != 0)
         throw UnmappedOffset(name(), offset);
     to_arm_ = value;
@@ -25,6 +38,26 @@ void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
     wrote_hold_ = wrote_hold_ || (value & 0x608) == 0x608;
     if (writes_.size() < 64)
         writes_.push_back(value);
+}
+
+void Mailbox::set_from_arm(std::uint32_t value) {
+    const bool before = (from_arm_ & 1) != 0, after = (value & 1) != 0;
+    from_arm_ = value;
+    if (before != after && on_request_line)
+        on_request_line(after);
+}
+
+void Mailbox::arm_post(std::uint32_t value) { set_from_arm(value); }
+
+void Mailbox::cmep_reset() {
+    to_arm_ = 0;
+    writes_.clear();
+    wrote_release_ = wrote_hold_ = false;
+}
+
+void Mailbox::reset() {
+    cmep_reset();
+    set_from_arm(0);
 }
 
 std::uint32_t BootStatus::read(Addr offset, unsigned size) {

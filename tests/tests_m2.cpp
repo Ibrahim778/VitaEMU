@@ -1376,6 +1376,7 @@ Firmware firmware(const Bytes* second_loader) {
     SyntheticFirmware fw = synthetic_firmware(0x03650000, 0, second_loader);
     return Firmware{fw.second_loader, fw.secure_kernel, fw.pup};
 }
+Bytes signed_loader(const Bytes& body) { return build_signed_loader(body, fake_loader_keys()); }
 LoaderKeys loader_keys() { return fake_loader_keys(); }
 SmiKeys smi_keys() { return fake_smi_keys(); }
 ConsoleSeeds console_seeds() { return fake_console_seeds(); }

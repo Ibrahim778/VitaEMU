@@ -39,6 +39,15 @@ struct Stage0Inputs {
 // SMI modulus is not found exactly once. The machine is not changed in that case.
 void machine_stage0(CmepMachine& machine, const Stage0Inputs& in);
 
+// first_loader's second load, after the ARM side has reset the Cmep (psp2
+// security/first_loader/boot.c, the `bootMode & 1` branch): the image is taken from
+// memory at the address in the ARM's mailbox word, checked as on the first start, and
+// left at 0x40000 with its keys; the boot parameters in slot 0x501 are kept and marked.
+// Needs the machine as machine_stage0 and a Cmep reset left it: fuses and ROM in the
+// keyring. Throws FormatError or Stage0Error and leaves the machine untouched if there
+// is no posted address, no image there, or the image fails a check.
+void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys);
+
 // Replaces `from` (256 bytes) in `image` with `to`, or the byte-reversed `from` with
 // the byte-reversed `to`. There must be exactly one match in all, or FormatError;
 // the message holds no bytes of either. Returns true when it was the reversed form.

@@ -16,6 +16,9 @@ struct Firmware {
 };
 // With `second_loader` given, that is the second loader's code.
 Firmware firmware(const vitaemu::Bytes* second_loader = nullptr);
+// A complete .enc image of this code that passes first_loader's checks, made for the
+// same common keys as the made-up second loader.
+vitaemu::Bytes signed_loader(const vitaemu::Bytes& body);
 vitaemu::LoaderKeys loader_keys();
 vitaemu::SmiKeys smi_keys();
 vitaemu::ConsoleSeeds console_seeds();

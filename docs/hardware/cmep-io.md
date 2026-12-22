@@ -46,12 +46,35 @@ and everything on the ARM side.
 ORs in `0x604` on success ("release the ARM") and `0x608` on failure ("hold it"), and
 on success its exit code then writes `0x700` just before it sleeps. On 3.65 the writes
 seen are `0x605` then `0x700`, or `0x609` alone. It is storage; the model also keeps
-the first 64 values written since reset, which is what `vitaemu run` judges the boot
-by. The words the ARM writes and the interrupt belong to a later stage.
+the first 64 values written since reset, which is what `vitaemu run` judges
+second_loader by. secure_kernel uses the low 16 bits for a message code (`0x101`,
+`0x102`, an answer of 1 or `0x80xx`) and the high 16 bits for flags (`0x00010000` a
+module exited, `0x00020000` panic, `0x00040000` a log line is ready); after writing
+either half it waits until that half reads 0, so the ARM acknowledges by clearing it.
+The model's `arm_clear` is the ARM's side of that.
+
+`+0x10` is the word the ARM leaves for the Cmep: one register. first_loader, on its
+second run, waits for bit 0 and takes the word, bits 1:0 cleared, as the address of the image to load.
+secure_kernel reads a request word there (bit 0 valid, bits 15:8 the request, bits
+23:16 the size of its arguments) and clears it by writing `0xFFFFFFFF`: bits written
+as 1 are cleared. The Cmep's interrupt channel 8 is high while bit 0 is set. A word
+posted before the last one was taken replaces it; the ARM stand-in never does that (it
+stops instead if the kernel sleeps with part of the word still there).
+
+`+0x40` takes secure_kernel's write of `0xFFFFFFFF` at start and does nothing with it;
+what the register is, is not known, so any other value written there, and any read,
+stops the run. Offsets other than these three are not modelled (the ARM's second
+request word and interrupt channel 9 among them, which nothing run so far uses).
+
+A Cmep reset clears `+0x00` and its history and leaves `+0x10` alone: the ARM posts
+the image address before first_loader runs.
 
 ### Boot status (`0xE0010004`)
 
 Read-only. second_loader requires `(value & 5) == 5` with bit 3 clear; stage 0 sets 5.
+secure_kernel requires exactly `0x80000005`, which stage 0 sets on the second load
+(after a Cmep reset); the meaning of bit 31 as "second start" is this project's
+reading of those two checks (`docs/STANDINS.md`, 46). A Cmep reset clears the word.
 
 ### Status block (`0xE0020000`)
 

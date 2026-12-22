@@ -21,6 +21,7 @@ public:
     // level is above the current mask level. Highest level first, then lowest number.
     // -1 if none.
     int request() const { return request_; }
+    std::uint32_t enabled() const { return enable_; }  // register 2: one bit a channel
     // The processor took the interrupt: register 0 now names the channel and its level.
     void accept(unsigned channel);
 

@@ -2,6 +2,7 @@
 // status block and the eMMC engine's registers. docs/hardware/cmep-io.md.
 #pragma once
 
+#include <functional>
 #include <vector>
 #include <array>
 #include <cstdint>
@@ -10,28 +11,38 @@
 
 namespace vitaemu {
 
-// 0xE0000000, size 0x20. Only the Cmep-to-ARM word exists so far; the ARM-to-Cmep
-// words and the interrupt are milestone 3 stage 4.
+// 0xE0000000. The Cmep-to-ARM word (+0x00), the ARM-to-Cmep word (+0x10), which
+// drives the Cmep's interrupt 8, and a write-only register at +0x40.
 class Mailbox : public Device {
 public:
     const char* name() const override { return "mailbox"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
-    void reset() override {
-        to_arm_ = 0;
-        writes_.clear();
-        wrote_release_ = wrote_hold_ = false;
-    }
+    void reset() override;
+
+    // +0x00, Cmep to ARM. The Cmep writes and reads it; the ARM side clears what it
+    // has taken.
     std::uint32_t to_arm() const { return to_arm_; }
+    void set_to_arm(std::uint32_t value) { to_arm_ = value; }  // the boot ROM's word (stage 0)
+    void arm_clear(std::uint32_t bits) { to_arm_ &= ~bits; }
     // What the program wrote, in order (the first 64 writes since reset).
     const std::vector<std::uint32_t>& writes() const { return writes_; }
     // Over every write since reset, kept or not: did one carry all of these bits?
     bool wrote_release() const { return wrote_release_; }  // 0x604: second_loader releases the ARM
     bool wrote_hold() const { return wrote_hold_; }        // 0x608: it holds the ARM in reset
-    void set_to_arm(std::uint32_t value) { to_arm_ = value; }
+    // A Cmep reset: the Cmep's own word and its history go, the ARM's word stays.
+    void cmep_reset();
+
+    // +0x10, ARM to Cmep: one register. The Cmep clears bits by writing them as ones.
+    // Bit 0 says the word is a request; the request line (interrupt 8) follows it.
+    void arm_post(std::uint32_t value);
+    std::uint32_t from_arm() const { return from_arm_; }
+    std::function<void(bool)> on_request_line;
 
 private:
-    std::uint32_t to_arm_ = 0;
+    void set_from_arm(std::uint32_t value);
+
+    std::uint32_t to_arm_ = 0, from_arm_ = 0;
     std::vector<std::uint32_t> writes_;
     bool wrote_release_ = false, wrote_hold_ = false;
 };

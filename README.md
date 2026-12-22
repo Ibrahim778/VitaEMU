@@ -3,7 +3,7 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 3, stage 3 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
+Status: milestone 3 complete, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
 boot ROM does. `vitaemu run` then starts the emulated security processor (a Toshiba MeP
@@ -14,7 +14,11 @@ replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) The loader checks the
 console's identity and sealed storage, authenticates and decrypts the kernel boot
 loader into memory, and releases the ARM cores from reset:
 [docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". Nothing
-runs on the ARM cores yet, so that is where a run ends. A console installed with an
+runs on the ARM cores yet. With `--arm-script` a small host-side stand-in does the
+ARM's next steps instead: it resets the security processor, which then loads Sony's
+`secure_kernel`; the kernel starts, reports ready, sleeps, and answers one request
+sent by interrupt ([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What
+runs today"). A console installed with an
 earlier version of this tool must be installed again (the idstorage SMI leaf was
 sealed wrongly before stage 3).
 
@@ -62,7 +66,7 @@ vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file
 
 ```
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
-            [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
+            [--keys <dir>] [--trace <channels>] [--max-instructions <n>] [--arm-script]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -70,7 +74,10 @@ checked, decrypted and in memory; the keyring filled and locked) and runs until 
 program stops, sleeps for good, or touches hardware the emulator does not have. It
 prints UART text and progress codes as they happen, then why the run ended and, after
 a stop, the last device accesses before it. Exit status 0 means `second_loader`
-reported success; anything else (a failure report, a stop, the instruction limit) is 1. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
+reported success; anything else (a failure report, a stop, the instruction limit) is 1.
+With `--arm-script` the run goes on past that point with the ARM stand-in, and exit
+status 0 means `secure_kernel` also started, answered the stand-in's request with
+success and went back to sleep. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
 `event`, separated by commas; values read from or written to key registers, and the
 data registers of the syscon port, the eMMC and the big-number unit, are shown as
 `<masked>`.

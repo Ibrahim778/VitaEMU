@@ -864,16 +864,59 @@ void uart_text() {
     CHECK(throws<UnmappedOffset>([&] { u.write(0x70, 1, 'x'); }));
 }
 
+// The words the ARM side and the Cmep leave for each other.
+void mailbox_arm_words() {
+    Mailbox m;
+    std::vector<bool> line;
+    m.on_request_line = [&](bool level) { line.push_back(level); };
+    // Cmep to ARM: the Cmep writes, the ARM is told, and the ARM clears what it has taken.
+    m.write(0x00, 4, 0x00040101);
+    CHECK(m.writes() == std::vector<std::uint32_t>{0x00040101} && m.read(0x00, 4) == 0x00040101);
+    m.arm_clear(0x0000FFFF);
+    CHECK(m.read(0x00, 4) == 0x00040000 && m.to_arm() == 0x00040000);
+    m.arm_clear(0xFFFF0000);
+    CHECK(m.read(0x00, 4) == 0 && m.writes().size() == 1);  // clearing is not a Cmep write
+    // ARM to Cmep: the word stays until the Cmep clears it by writing ones, and the
+    // request line follows the word's valid bit (bit 0).
+    CHECK(m.read(0x10, 4) == 0 && line.empty());
+    m.arm_post(0x00080901);
+    CHECK(m.read(0x10, 4) == 0x00080901 && m.from_arm() == 0x00080901 && line == std::vector<bool>{true});
+    m.write(0x10, 4, 0x00000900);  // some of the bits
+    CHECK(m.read(0x10, 4) == 0x00080001 && line.size() == 1);
+    m.write(0x10, 4, 0xFFFFFFFF);
+    CHECK(m.read(0x10, 4) == 0 && line == (std::vector<bool>{true, false}));
+    m.write(0x10, 4, 0xFFFFFFFF);  // nothing there: nothing changes
+    CHECK(line.size() == 2);
+    // A word without the valid bit is held but asks for nothing.
+    m.arm_post(0x1F850000);
+    CHECK(m.read(0x10, 4) == 0x1F850000 && line.size() == 2);
+    // A second post before the first is taken replaces it: there is one register.
+    m.arm_post(0x00000101);
+    m.arm_post(0x00000501);
+    CHECK(m.read(0x10, 4) == 0x00000501 && line == (std::vector<bool>{true, false, true}));
+    // +0x40: the kernel writes ones there at boot. Nothing else is known of it.
+    m.write(0x40, 4, 0xFFFFFFFF);
+    CHECK(throws<UnmappedOffset>([&] { m.write(0x40, 4, 0x1); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)m.read(0x40, 4); }));
+    // Reset: both words empty, the line low.
+    m.reset();
+    CHECK(m.read(0x00, 4) == 0 && m.read(0x10, 4) == 0 && line.back() == false);
+}
+
 void cmep_io_words() {
     Mailbox m;
     CHECK(m.read(0, 4) == 0);
     m.write(0, 4, 1);
     m.write(0, 4, m.read(0, 4) | 0x604);
     CHECK(m.read(0, 4) == 0x605 && m.to_arm() == 0x605);
-    for (Addr o = 4; o < 0x20; o += 4) {
+    for (Addr o = 4; o < 0x50; o += 4) {
+        if (o == 0x10 || o == 0x40)
+            continue;
         CHECK(throws<UnmappedOffset>([&] { (void)m.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { m.write(o, 4, 0); }));
     }
+    CHECK(throws<UnmappedOffset>([&] { (void)m.read(0x10, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { m.write(0x12, 4, 0); }));
 
     BootStatus b;
     b.set(5);
@@ -1068,6 +1111,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpio_pins"] = gpio_pins;
     tests["uart_text"] = uart_text;
     tests["cmep_io_words"] = cmep_io_words;
+    tests["mailbox_arm_words"] = mailbox_arm_words;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;

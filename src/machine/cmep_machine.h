@@ -99,6 +99,7 @@ public:
     enum class End {
         Budget,   // ran the instructions it was given
         Idle,     // asleep, and nothing in the machine can wake it
+        Waiting,  // asleep with an interrupt channel enabled: a device can wake it
         Stopped,  // diagnostics stopped the run: diag.report() says why
     };
     End run(std::uint64_t max_instructions);
@@ -106,6 +107,11 @@ public:
     // Power-on: every device and the processor reset, the keyring empty, no events.
     // Memory keeps what it has.
     void power_on();
+    // The ARM side resets the Cmep: the processor and the Cmep's own blocks start again
+    // (keyring flags, Bigmac, the big-number unit, the status block, the boot status and
+    // the Cmep's mailbox word). Memory, keyring contents, the ARM's mailbox word and
+    // every other part of the system keep their state.
+    void cmep_reset();
 
 private:
     void event(const std::string& kind, const std::string& text);

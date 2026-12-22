@@ -100,6 +100,7 @@ target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_stor
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/stage0.cpp
+    src/machine/arm_standin.cpp
     src/machine/run_command.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_boot)
 
@@ -152,6 +153,9 @@ foreach(t
         pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status
+        mailbox_arm_words machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
+        machine_stage0_reload_refusals secure_kernel_handover_state arm_standin_synthetic arm_standin_absent_stops
+        run_command_arm_script secure_kernel_boots_and_answers secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number

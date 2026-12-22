@@ -33,6 +33,38 @@ The processor's general registers are zero and its control registers have their 
 values; what the ROM really leaves there is not known, and second_loader sets up what
 it needs itself.
 
+## The second load
+
+After second_loader has released the ARM, the ARM resets the Cmep and has it load
+`secure_kernel`. first_loader runs again and takes a different path
+(`machine_stage0_reload`, the `bootMode & 1` branch of the first loader's source):
+
+| Step | What |
+|---|---|
+| Which start | slot 0x501 holds a value and can be written again (a Cmep reset gave that back), so this is not the first start since power-on. Bit 0 of its word 0 clear means the first start was the ordinary one from the eMMC; set would select keyring slot 9 for the image's layer, a path that is not modelled and is refused |
+| Where from | the ARM's mailbox word (`0xE0000010`): bit 0 must be set; the word with bits 1:0 cleared is the image's address. The real ROM waits for that bit for ever; here its absence is a refusal |
+| The image | 0x40 bytes of header are read from guest memory, then as much as the header says (under `0x1BC00` in all). It is checked exactly as on the first start: header limits, the console's layer (slot 8, from the keyring's own slot 0x206), signature, HMAC, body |
+| Common keys | the checks run on the host with whichever published set of slots 0x208-0x20D fits the image; the Cmep has only the set in its keyring, so an image made for another set is refused |
+| Keys and locks | the eMMC key commands and engine start, the loader's keys, first_loader's protect commands, the image's key policy, the lock on slot 0xA: as on the first start |
+| Boot parameters | slot 0x501 keeps its eight words; bit 2 of word 0 is set and the top four bits of word 7 become this image's key revision; then the slot is locked against writing |
+| Memory | the kernel's code at `0x40000`, zeros up to `0x5C000`. The posted image is only read |
+| Hand-over | mailbox word 1, boot status `0x80000005`, pc `0x40000` |
+
+A refusal (no posted address, an address that is not memory, something there that is
+not a loader image, an image for another console) leaves the machine as the reset left
+it and names the reason.
+
+### What a Cmep reset is here
+
+`CmepMachine::cmep_reset` is the ARM pulling the Cmep's reset. The processor and its
+interrupt controller start again; the keyring's flags return to their power-on values
+while its contents stay (and slot 0x501 then reports the "reset since power-on" bit
+secure_kernel requires); Bigmac, the big-number unit, the status block, the boot status
+word and the Cmep's mailbox word are cleared. Memory, the ARM's mailbox word, the eMMC
+key engine and every device outside the Cmep keep their state. Which blocks the real
+reset line reaches is not documented; this split is the one both loaders' checks pass
+with (`docs/STANDINS.md`, 46).
+
 ## The key policy
 
 A loader image carries a block saying which keyring slots the loader may still use.

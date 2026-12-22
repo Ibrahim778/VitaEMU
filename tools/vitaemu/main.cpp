@@ -34,12 +34,15 @@ void usage() {
         stderr,
         "usage:\n"
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
-        "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
+        "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>] [--arm-script]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, and runs until the program stops, sleeps for good, or reaches\n"
         "       hardware the emulator does not have yet. Exit status 0 means second_loader\n"
         "       reported success (the ARM released to run the kernel boot loader).\n"
+        "--arm-script goes on from there with a stand-in for the ARM: it resets the security\n"
+        "       processor, has secure_kernel loaded, and sends it one request. Exit status 0\n"
+        "       then means secure_kernel started, answered with success and waits for more.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -81,6 +84,7 @@ int run(const Options& options) {
         if (it->second.empty() || *end != 0 || request.max_instructions == 0)
             throw std::runtime_error("--max-instructions takes a number greater than 0");
     }
+    request.arm_script = options.count("arm-script") != 0;
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);
@@ -130,7 +134,9 @@ int main(int argc, char** argv) {
     std::vector<std::string> positional;
     Options options;
     for (int i = 1; i < argc; i++) {
-        if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+        if (std::strcmp(argv[i], "--arm-script") == 0) {
+            options["arm-script"] = "";  // takes no value
+        } else if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;

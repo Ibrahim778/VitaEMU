@@ -136,6 +136,8 @@ void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
     diag_.on_control_bus(pc_, reg, true, value);
 }
 
+bool MepCpu::can_wake() const { return cbus_.enabled() != 0; }
+
 std::uint32_t MepCpu::vector_base() const { return (ctrl[mepreg::cfg] & 0x10) ? 0x00040000u : 0x00800000u; }
 
 void MepCpu::enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::uint32_t vector_offset) {

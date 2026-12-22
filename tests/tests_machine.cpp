@@ -89,6 +89,166 @@ void start(CmepMachine& m, const Asm& code) {
     m.cpu.set_pc(cmepmap::sram);
 }
 
+// ---------------------------------------------------------------- mailbox and interrupt 8
+
+// A guest with interrupt vectors at 0x800000 and a handler for channel 8 that takes
+// the ARM's word (into r5), clears it and counts (r9). Its main program sleeps in a loop.
+void load_int8_guest(CmepMachine& m, bool enable) {
+    Asm v(0x800000);
+    for (std::uint32_t offset = 0; offset < 0xB0; offset += 4) {
+        if (offset == 0x50) {
+            v.jmp24(0x800300);
+        } else {
+            v.reti();
+            v.nop();
+        }
+    }
+    CHECK(m.bus.write_block(0x800000, v.bytes()));
+    Asm h(0x800300);
+    h.li(r11, cmepmap::mailbox);
+    h.lw16(r5, 0x10, r11);
+    h.movi8(r8, -1);
+    h.sw16(r8, 0x10, r11);
+    h.addi(r9, 1);
+    h.reti();
+    CHECK(m.bus.write_block(0x800300, h.bytes()));
+    Asm a(0x801000);
+    a.label("again");
+    a.sleep();
+    a.addi(r1, 1);
+    a.bra("again");
+    CHECK(m.bus.write_block(0x801000, a.bytes()));
+    m.cpu.reset();
+    for (std::uint32_t reg : {3u, 6u, 7u})
+        m.cpu.control_bus_write(reg, 0);
+    m.cpu.control_bus_write(4, 0x07777777);
+    m.cpu.control_bus_write(5, 0x777F);
+    m.cpu.control_bus_write(0, 0x600);
+    m.cpu.control_bus_write(2, enable ? 0x100 : 0);
+    m.cpu.ctrl[mepreg::cfg] = 0x08;  // one vector per interrupt channel
+    m.cpu.ctrl[mepreg::psw] = meppsw::iec | meppsw::hie;
+    m.cpu.set_pc(0x801000);
+}
+
+void machine_int8_wakes_sleeper() {
+    CmepMachine m(small());
+    m.power_on();
+    load_int8_guest(m, true);
+    // Asleep, but the ARM can wake it.
+    CHECK(m.run(1000) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 0 && m.cpu.gpr[1] == 0);
+    CHECK(m.run(1000) == CmepMachine::End::Waiting && m.cpu.instructions() == 1);  // it stays asleep
+    m.mailbox().arm_post(0x00080901);
+    CHECK(m.run(1000) == CmepMachine::End::Waiting);
+    CHECK(m.cpu.gpr[9] == 1 && m.cpu.gpr[5] == 0x00080901 && m.cpu.gpr[1] == 1);  // delivered once; the program went on
+    CHECK(m.mailbox().from_arm() == 0);
+    // A second request is a second delivery.
+    m.mailbox().arm_post(0x00000101);
+    CHECK(m.run(1000) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 2 && m.cpu.gpr[5] == 0x101);
+    // A word without the valid bit wakes nobody.
+    m.mailbox().arm_post(0x40100000);
+    CHECK(m.run(1000) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 2 && m.mailbox().from_arm() == 0x40100000);
+    CHECK(!m.diag.stopped());
+    // A request posted while the guest is in its handler's shadow (interrupts off) waits.
+    CmepMachine off(small());
+    off.power_on();
+    load_int8_guest(off, true);
+    off.cpu.ctrl[mepreg::psw] = meppsw::hie;  // not enabled yet
+    off.mailbox().arm_post(0x00000501);
+    Asm spin(0x801000);
+    spin.label("s");
+    spin.addi(r1, 1);
+    spin.bra("s");
+    CHECK(off.bus.write_block(0x801000, spin.bytes()));
+    CHECK(off.run(50) == CmepMachine::End::Budget && off.cpu.gpr[9] == 0 && off.mailbox().from_arm() == 0x501);
+    off.cpu.ctrl[mepreg::psw] = meppsw::iec | meppsw::hie;
+    CHECK(off.run(50) == CmepMachine::End::Budget && off.cpu.gpr[9] == 1 && off.cpu.gpr[5] == 0x501);
+    // Power-on forgets a pending request.
+    off.mailbox().arm_post(0x00000501);
+    off.power_on();
+    load_int8_guest(off, true);
+    CHECK(off.run(1000) == CmepMachine::End::Waiting && off.cpu.gpr[9] == 0);
+}
+
+// Asleep with no interrupt channel enabled is the end; with one enabled it is a wait.
+void machine_idle_vs_waiting() {
+    CmepMachine m(small());
+    m.power_on();
+    load_int8_guest(m, false);
+    CHECK(m.run(1000) == CmepMachine::End::Idle);
+    m.mailbox().arm_post(0x00000101);  // nobody is listening
+    CHECK(m.run(1000) == CmepMachine::End::Idle && m.cpu.gpr[9] == 0);
+    // Enabled in the controller but interrupts off in the processor: nothing can wake it.
+    CmepMachine deaf(small());
+    deaf.power_on();
+    load_int8_guest(deaf, true);
+    deaf.cpu.ctrl[mepreg::psw] = meppsw::hie;
+    // A request still ends its sleep (docs/hardware/mep.md), though no handler runs:
+    // so it is waiting, not idle.
+    CHECK(deaf.run(1000) == CmepMachine::End::Waiting && deaf.cpu.instructions() == 1);
+    deaf.mailbox().arm_post(0x101);
+    CHECK(deaf.run(50) == CmepMachine::End::Budget && deaf.cpu.gpr[1] > 0 && deaf.cpu.gpr[9] == 0);
+}
+
+// A Cmep reset is not a power-on: the processor and the Cmep's own blocks start again,
+// memory, key contents and the rest of the system stay.
+void machine_cmep_reset() {
+    CmepMachine m(small());
+    m.power_on();
+    // A machine that has been running.
+    CHECK(m.bus.write_block(cmepmap::sram + 0x100, ramp(32, 3)));
+    CHECK(m.bus.write_block(cmepmap::dram + 0x500, ramp(32, 5)));
+    CHECK(m.bus.write_block(cmepmap::secure_ram0 + 0x100, ramp(32, 7)));
+    m.keyring.load(0x206, ramp(32, 9));
+    m.keyring.load(0x501, ramp(32, 11));
+    m.keyring.command(0x1C1F0206);
+    m.keyring.command(0x08000501);
+    CHECK(m.keyring.flags(0x206) != (Keyring::initial_flags(0x206) | keyflag::has_value));
+    m.bus.write(cmepmap::mailbox, 4, 0x605);
+    m.mailbox().arm_post(0x1F850000);
+    m.boot_status().set(5);
+    m.status_block().write(0x00, 4, 0x0002000F);
+    m.emmc_engine().write(0x08, 4, 0x020E020F);
+    m.emmc_engine().write(0x00, 4, 1);
+    m.emmc_engine().write(0x14, 4, 3);
+    m.pervasive().poke(0x3040, 0x10004);
+    m.bus.write(cmepmap::uart0 + 0x70, 4, 'x');  // an event from before the reset
+    m.bus.write(cmepmap::uart0 + 0x70, 4, '\n');
+    load_int8_guest(m, true);
+    m.cpu.gpr[3] = 0x1234;
+    CHECK(m.run(10) == CmepMachine::End::Waiting);
+    const std::size_t events_before = m.events().size();
+
+    m.cmep_reset();
+
+    // The processor starts again: awake, registers zero, its interrupt controller off.
+    CHECK(!m.cpu.sleeping() && m.cpu.gpr[3] == 0 && !m.cpu.can_wake());
+    CHECK(m.cpu.control_bus_read(2) == 0);
+    // The keyring: flags as at power-on, contents kept, and slot 0x501 shows there was a reset.
+    CHECK(m.keyring.flags(0x206) == (Keyring::initial_flags(0x206) | keyflag::has_value));
+    CHECK(Bytes(m.keyring.value(0x206).begin(), m.keyring.value(0x206).end()) == ramp(32, 9));
+    CHECK(Bytes(m.keyring.value(0x501).begin(), m.keyring.value(0x501).end()) == ramp(32, 11));
+    CHECK((m.keyring.flags(0x501) & 4) != 0);
+    // The Cmep's words: its own side of the mailbox empty with no history, the ARM's kept.
+    CHECK(m.mailbox().to_arm() == 0 && m.mailbox().writes().empty() && !m.mailbox().wrote_release());
+    CHECK(m.mailbox().from_arm() == 0x1F850000);
+    CHECK(m.boot_status().read(4, 4) == 0);
+    CHECK(m.status_block().read(0x00, 4) == 0);
+    // Memory and the rest of the system: untouched.
+    CHECK(mem(m, cmepmap::sram + 0x100, 32) == ramp(32, 3));
+    CHECK(mem(m, cmepmap::dram + 0x500, 32) == ramp(32, 5));
+    CHECK(mem(m, cmepmap::secure_ram0 + 0x100, 32) == ramp(32, 7));
+    CHECK(m.pervasive().peek(0x3040) == 0x10004);
+    CHECK(m.emmc_engine().control() == 1 && m.emmc_engine().key_slots() == 0x020E020F && m.emmc_engine().mode() == 3);
+    // It is recorded, after what came before.
+    CHECK(m.events().size() == events_before + 1 && m.events().back().kind == "cmep reset");
+    CHECK(!m.diag.stopped());
+    // A pending request from the ARM is still pending for whoever runs next.
+    m.mailbox().arm_post(0x101);
+    m.cmep_reset();
+    load_int8_guest(m, true);
+    CHECK(m.run(100) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 1 && m.cpu.gpr[5] == 0x101);
+}
+
 // ---------------------------------------------------------------- key policy
 
 void key_policy_commands_order() {
@@ -437,6 +597,206 @@ void stage0_boot_parameters_normal_boot() {
     }
 }
 
+// The personalised secure_kernel.enp as it lies in the eMMC's active boot partition.
+Bytes kernel_on_disk(BlockDevice& dev) {
+    const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, 512));
+    const Partition boot = *mb.find(PartCode::Slb2, true);
+    return slb2_read(dev.read_bytes(std::uint64_t{boot.offset} * 512, std::uint64_t{boot.size} * 512), "secure_kernel.enp");
+}
+
+// A slot's status as a program reads it: the query register, then the status register.
+std::uint32_t slot_status(CmepMachine& m, std::uint32_t slot) {
+    std::uint32_t status = 0;
+    CHECK(m.bus.write(cmepmap::keyring + 0x28, 4, slot) && m.bus.read(cmepmap::keyring + 0x2C, 4, status));
+    return status;
+}
+
+// first_loader's second load: after a Cmep reset, the image the ARM posted is checked
+// and placed, and the boot parameters say it is a second start.
+void machine_stage0_reload_synthetic() {
+    const MachineKeys keys = fake_machine_keys();
+    const Installed in;
+    const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
+    const LoadedLoader sk = run_stage0(*in.dev, in.console, keys.loader, LoaderName::SecureKernel);
+    const Bytes enp = kernel_on_disk(*in.dev);
+    const Addr at = cmepmap::dram + 0x1000;
+
+    // The made-up firmware's two loaders are made for different sets of common keys,
+    // which no real console's are: the first start here is of the kernel image too,
+    // so the keyring holds the set the second load needs. (The refusals test has the
+    // other case.)
+    CHECK(sl.slot208_set != sk.slot208_set);
+    CmepMachine m(small());
+    machine_stage0(m, Stage0Inputs{in.console, keys, sk, false});
+    CHECK(m.bus.write_block(cmepmap::sram, Bytes(0x1C000, 0xDD)));  // whatever ran first
+    CHECK(m.bus.write_block(at, enp));
+    CHECK(m.bus.write_block(0x5C000, Bytes(0x100, 0xEE)));
+    m.cpu.gpr[4] = 77;
+    // Boot parameters with something in every word, as if the first start had left them:
+    // the second load keeps them all but bit 2 of word 0 and the top four bits of word 7.
+    Bytes first(32, 0);
+    for (std::size_t o = 4; o < 28; o += 4)
+        wr32(first, o, 0x11110000 + static_cast<std::uint32_t>(o));
+    wr32(first, 0, 0x8);
+    wr32(first, 28, 0x5ABCDEF0);
+    m.keyring.load(0x501, first);
+    m.cmep_reset();
+    m.mailbox().arm_post(at | 1);
+    machine_stage0_reload(m, keys);
+
+    // The kernel is where a loader goes, the rest of its space cleared, nothing beyond touched.
+    const std::size_t n = sk.body.size();
+    CHECK(sk.body == in.fw.secure_kernel && mem(m, cmepmap::sram, n) == sk.body);
+    CHECK(mem(m, cmepmap::sram + static_cast<Addr>(n), 0x1C000 - n) == Bytes(0x1C000 - n, 0));
+    CHECK(mem(m, 0x5C000, 0x100) == Bytes(0x100, 0xEE));
+    CHECK(mem(m, at, enp.size()) == enp);  // the posted image is only read
+    CHECK(m.cpu.pc() == 0x40000 && !m.cpu.sleeping() && m.cpu.gpr[4] == 0);
+    // first_loader's word, the status of a second start, and the ARM's word still there
+    // for the kernel to take.
+    CHECK(m.mailbox().to_arm() == 1 && m.boot_status().read(4, 4) == 0x80000005);
+    CHECK(m.mailbox().from_arm() == (at | 1));
+    // The boot parameters: kept, bit 2 of word 0 set, the key revision in word 7.
+    CHECK(rd32(m.keyring.value(0x501), 0) == 0xC && rd32(m.keyring.value(0x501), 28) == 0x2ABCDEF0);
+    for (std::size_t o = 4; o < 28; o += 4)
+        CHECK(rd32(m.keyring.value(0x501), o) == 0x11110000 + o);
+    CHECK(slot_status(m, 0x501) == 0x10000007);
+    // Every other slot is as a first start with this image would leave it.
+    CmepMachine direct(small());
+    machine_stage0(direct, Stage0Inputs{in.console, keys, sk, false});
+    for (std::uint32_t slot = 0; slot < Keyring::kSlots; slot++) {
+        if (slot == 0x501)
+            continue;
+        CHECK(m.keyring.flags(slot) == direct.keyring.flags(slot));
+        if (Keyring::initial_flags(slot))
+            CHECK(own(m.keyring.value(slot)) == own(direct.keyring.value(slot)));
+    }
+    CHECK((slot_status(direct, 0x501) & 4) == 0);  // only a reset sets that bit
+    CHECK(m.emmc_engine().key_slots() == 0x020E020F && m.emmc_engine().control() == 1);
+    CHECK(!m.diag.stopped());
+    // Bits 1:0 of the posted word are not part of the address.
+    m.cmep_reset();
+    m.mailbox().arm_post(at | 3);
+    machine_stage0_reload(m, keys);
+    CHECK(mem(m, cmepmap::sram, n) == sk.body);
+}
+
+void machine_stage0_reload_refusals() {
+    const MachineKeys keys = fake_machine_keys();
+    const Installed in;
+    const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
+    const LoadedLoader sk = run_stage0(*in.dev, in.console, keys.loader, LoaderName::SecureKernel);
+    const Bytes enp = kernel_on_disk(*in.dev);
+    const Addr at = cmepmap::dram + 0x1000;
+    // Before any first start there are no boot parameters: first_loader would go to the eMMC.
+    {
+        CmepMachine m(small());
+        m.power_on();
+        CHECK(m.bus.write_block(at, enp));
+        m.mailbox().arm_post(at | 1);
+        CHECK(throws<FormatError>([&] { machine_stage0_reload(m, keys); }));
+    }
+    const Bytes slot8 = derive_slot8(in.console.slot(0x206), keys.loader);
+    const Bytes other = personalise(depersonalise(enp, slot8), derive_slot8(testfw::console_b().slot(0x206), keys.loader));
+    Bytes damaged = enp;
+    damaged[damaged.size() - 40] ^= 1;
+    struct Case {
+        const char* what;
+        Bytes image;
+        std::uint32_t posted;
+        int step;  // the Stage0Step that refuses, or 0 for a FormatError
+        bool first_start_other_keys = false;
+    };
+    const Case cases[] = {
+        {"no posted address", enp, 0, 0},
+        {"a word without the valid bit", enp, at, 0},
+        {"an address that is not memory", enp, 0x30000001, 0},
+        {"nothing there", Bytes(0x9000, 0), at | 1, 2},
+        {"noise there", mixed(0x9000, 5), at | 1, 2},
+        {"a damaged image", damaged, at | 1, 6},
+        {"an image for another console", other, at | 1, 4},
+        {"an image that runs off the end of memory", enp, (cmepmap::dram + 0x100000 - 0x40) | 1, 0},
+        {"an image made for common keys this console does not hold", enp, at | 1, 5, true},
+    };
+    for (const Case& c : cases) {
+        CmepMachine m(small());
+        machine_stage0(m, Stage0Inputs{in.console, keys, c.first_start_other_keys ? sl : sk, false});
+        CHECK(m.bus.write_block(at, c.image));
+        CHECK(m.bus.write_block(cmepmap::dram + 0x100000 - 0x40, ByteSpan(enp).first(0x40)));
+        m.cmep_reset();
+        if (c.posted)
+            m.mailbox().arm_post(c.posted);
+        const Bytes before = mem(m, cmepmap::sram, 0x400);
+        int step = -1;
+        try {
+            machine_stage0_reload(m, keys);
+        } catch (const Stage0Error& e) {
+            step = static_cast<int>(e.step);
+        } catch (const FormatError&) {
+            step = 0;
+        }
+        if (step != c.step)
+            std::printf("  case: %s: step %d\n", c.what, step);
+        CHECK(step == c.step);
+        // first_loader's first act, locking the eMMC keys, did not happen either.
+        CHECK(m.keyring.flags(0x20E) == (Keyring::initial_flags(0x20E) | keyflag::has_value));
+        // Nothing was done: the old program still in place, no word for the ARM, no
+        // status, the keyring as the reset left it.
+        CHECK(mem(m, cmepmap::sram, 0x400) == before && m.cpu.pc() != 0x40000);
+        CHECK(m.mailbox().to_arm() == 0 && m.boot_status().read(4, 4) == 0);
+        CHECK(m.keyring.flags(8) == (Keyring::initial_flags(8) | keyflag::has_value));
+        CHECK(rd32(m.keyring.value(0x501), 0) == 0 && !m.diag.stopped());
+    }
+    // Without a Cmep reset there is no second load: the keyring is still locked as the
+    // first start left it.
+    {
+        CmepMachine m(small());
+        machine_stage0(m, Stage0Inputs{in.console, keys, sk, false});
+        CHECK(m.bus.write_block(at, enp));
+        CHECK(m.bus.write_block(cmepmap::sram, Bytes(0x100, 0xDD)));
+        m.mailbox().arm_post(at | 1);
+        m.mailbox().set_to_arm(0);
+        CHECK(throws<FormatError>([&] { machine_stage0_reload(m, keys); }));
+        CHECK(mem(m, cmepmap::sram, 0x100) == Bytes(0x100, 0xDD) && m.mailbox().to_arm() == 0);
+        CHECK(m.boot_status().read(4, 4) == 5 && rd32(m.keyring.value(0x501), 0) == 0);
+    }
+    // Boot parameters that say the first start was not from the eMMC loader: the slot 9
+    // path, which is not modelled.
+    {
+        CmepMachine m(small());
+        machine_stage0(m, Stage0Inputs{in.console, keys, sk, false});
+        CHECK(m.bus.write_block(at, enp));
+        Bytes params(32, 0);
+        params[0] = 1;
+        m.keyring.load(0x501, params);
+        m.cmep_reset();
+        m.mailbox().arm_post(at | 1);
+        CHECK(throws<FormatError>([&] { machine_stage0_reload(m, keys); }));
+        CHECK(m.mailbox().to_arm() == 0);
+    }
+    // A keyring without the console's key, or without the common keys: the slot is
+    // named, not left to fail a check as if the image were at fault.
+    for (bool with_206 : {false, true}) {
+        CmepMachine m(small());
+        m.power_on();
+        CHECK(m.bus.write_block(at, enp));
+        m.keyring.load(0x501, Bytes(32, 0));
+        if (with_206)
+            m.keyring.load(0x206, in.console.slot(0x206));
+        m.cmep_reset();
+        m.mailbox().arm_post(at | 1);
+        std::string said;
+        try {
+            machine_stage0_reload(m, keys);
+        } catch (const FormatError& e) {
+            said = e.what();
+        } catch (const Stage0Error&) {
+            said = "a loader check";
+        }
+        CHECK(said.find(with_206 ? "keyring slot 0x208 holds no value" : "keyring slot 0x206 holds no value") == 0);
+        CHECK(m.mailbox().to_arm() == 0 && m.cpu.pc() != 0x40000);
+    }
+}
+
 // The syscon's link as the machine wires it: SPI 0, the request line on GPIO 0 pin 3,
 // "answer ready" on pin 4.
 void machine_syscon_over_spi() {
@@ -685,6 +1045,561 @@ std::vector<std::string> event_texts(CmepMachine& m) {
     for (const MachineEvent& e : m.events())
         texts.push_back(e.kind + " " + e.text);
     return texts;
+}
+
+// The state secure_kernel checks before it will run, after the real second_loader, a
+// Cmep reset and the second load (psp2 security/secure_kernel: mem_region.c,
+// setupKeyringAccessPermissions; dmac_rng.c, checkHardwareBootStateAndSocVersion).
+void secure_kernel_handover_state() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    CmepMachine m;
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+    CHECK(m.run(60'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
+    // second_loader tells the ARM where the kernel image is through the KBL parameters.
+    std::uint32_t address = 0, size = 0;
+    CHECK(m.bus.read(0x1F000180, 4, address) && m.bus.read(0x1F000184, 4, size));
+    CHECK(address == 0x1F850000 && size == 33792);
+
+    m.cmep_reset();
+    m.mailbox().arm_post(address | 1);
+    machine_stage0_reload(m, real.keys);
+
+    CHECK(slot_status(m, 0x501) == 0x10000007);
+    for (std::uint32_t slot = 0x502; slot <= 0x515; slot++) {
+        if (slot == 0x505 || slot == 0x511 || slot == 0x512)
+            continue;
+        if (slot_status(m, slot) != 0x18000003)
+            std::printf("  slot 0x%X reads status 0x%08X\n", static_cast<unsigned>(slot), static_cast<unsigned>(slot_status(m, slot)));
+        CHECK(slot_status(m, slot) == 0x18000003);
+    }
+    const Addr window = cmepmap::keyring_readout;
+    std::uint32_t word = 0;
+    CHECK(m.bus.read(window + (0x501 - 0x400) * 0x20, 4, word) && (word & ~0xBu) == 4);
+    CHECK(m.bus.read(window + (0x50E - 0x400) * 0x20, 4, word) && word == 0x03650000);
+    CHECK(m.bus.read(cmepmap::boot_status + 4, 4, word) && word == 0x80000005);
+    CHECK(m.bus.read(cmepmap::status_block + 4, 4, word) && (word & ~0x10u) == 0);
+    // Slot 0x50E can still be written and is not yet marked by a reset-side lock: the
+    // kernel locks it itself (lockKeyringSlot50eIfReady).
+    CHECK((slot_status(m, 0x50E) & 2) && !(slot_status(m, 0x50E) & 4));
+    CHECK(m.cpu.pc() == 0x40000 && !m.diag.stopped());
+}
+
+// ---------------------------------------------------------------- ARM stand-in
+
+// A made-up secure_kernel that follows the real one's protocol (docs/boot/secure-kernel.md):
+// vectors at 0x800000, start at 0x800100, the request handler on interrupt channel 8.
+enum class FakeKernel {
+    Good,
+    FailsToStart,     // reports 0x802F instead of 0x101
+    SleepsEarly,      // sleeps before it reports ready
+    NeverAnswers,     // takes the request and returns without a reply
+    Panics,           // raises the panic flag instead of answering
+    LogsAfterAnswer,  // answers, then raises "log line ready"
+    SleepsForGood,    // reports ready, then sleeps with interrupts off
+    KeepsArmWord,     // reports 0x101 without taking the image address out of the ARM's word
+    Chatters,         // sends a word nobody asked for after it reports ready
+    DoesNotWait,      // reports ready and sleeps without waiting for the acknowledgement
+    LeavesBufferBits, // clears only the valid bit of the shared buffer's word
+};
+
+Bytes fake_kernel(FakeKernel kind) {
+    Asm k(0x800000);
+    const auto send = [&](std::uint32_t code, const std::string& label, std::uint32_t mask = 0xFFFF) {
+        k.li(r1, code);
+        k.sw(r1, r11);
+        k.label(label);
+        k.lw(r1, r11);
+        if (mask == 0xFFFF) {
+            k.and3(r1, r1, 0xFFFF);
+        } else {
+            k.srli(r1, 16);
+        }
+        k.bnez(r1, label);
+    };
+    k.jmp24(0x800100);
+    for (std::uint32_t offset = 4; offset < 0xB0; offset += 4) {
+        if (offset == 0x50) {
+            k.jmp24(0x800300);
+        } else {
+            k.reti();
+            k.nop();
+        }
+    }
+    k.org(0x800100);
+    k.li(r11, cmepmap::mailbox);
+    k.movi8(r8, -1);
+    if (kind != FakeKernel::KeepsArmWord)
+        k.sw16(r8, 0x10, r11);  // the image address has been used
+    k.label("first");
+    k.lw(r1, r11);          // until the ARM has taken first_loader's word
+    k.bnez(r1, "first");
+    if (kind == FakeKernel::FailsToStart) {
+        send(0x802F, "sent_fail");
+        k.label("dead");
+        k.sleep();
+        k.bra("dead");
+    }
+    send(0x101, "sent_101");
+    k.label("buffer");
+    k.lw16(r6, 0x10, r11);  // until the ARM posts the shared buffer
+    k.and3(r2, r6, 1);
+    k.beqz(r2, "buffer");
+    if (kind == FakeKernel::LeavesBufferBits) {
+        k.movi8(r1, 1);
+        k.sw16(r1, 0x10, r11);
+    } else {
+        k.sw16(r8, 0x10, r11);
+    }
+    k.srli(r6, 2);
+    k.slli(r6, 2);
+    k.movi8(r1, 0);
+    k.stcb(r1, 3);
+    k.stcb(r1, 6);
+    k.stcb(r1, 7);
+    k.li(r1, 0x07777777);
+    k.stcb(r1, 4);
+    k.li(r1, 0x777F);
+    k.stcb(r1, 5);
+    k.li(r1, 0x600);
+    k.stcb(r1, 0);
+    k.li(r1, 0x100);
+    k.stcb(r1, 2);
+    k.ldc(r1, c_cfg);
+    k.or3(r1, r1, 8);
+    k.stc(r1, c_cfg);
+    k.ldc(r1, c_psw);
+    k.or3(r1, r1, 0x100);
+    k.stc(r1, c_psw);
+    if (kind == FakeKernel::DoesNotWait) {
+        k.li(r1, 0x102);
+        k.sw(r1, r11);
+    } else if (kind != FakeKernel::SleepsEarly) {
+        send(0x102, "sent_102");
+    }
+    if (kind == FakeKernel::Chatters)
+        send(0x103, "sent_103");
+    if (kind != FakeKernel::SleepsForGood)
+        k.ei();
+    k.label("idle");
+    k.sleep();
+    k.bra("idle");
+
+    k.org(0x800300);
+    k.lw16(r5, 0x10, r11);
+    k.sw16(r8, 0x10, r11);
+    if (kind == FakeKernel::NeverAnswers) {
+        k.reti();
+    } else if (kind == FakeKernel::Panics) {
+        send(0x00020000, "panicked", 0xFFFF0000);
+        k.reti();
+    }
+    k.li(r4, 0x00080901);
+    k.bne(r5, r4, "bad");
+    k.lw(r2, r6);           // the buffer's address must be word-aligned
+    k.and3(r3, r2, 3);
+    k.bnez(r3, "bad");
+    k.lw16(r7, 4, r6);      // and its size is kept
+    k.li(r1, 1);
+    k.bra("reply");
+    k.label("bad");
+    k.li(r1, 0x8016);
+    k.label("reply");
+    k.sw(r1, r11);
+    k.label("replied");
+    k.lw(r2, r11);
+    k.and3(r2, r2, 0xFFFF);
+    k.bnez(r2, "replied");
+    if (kind == FakeKernel::LogsAfterAnswer) {
+        k.lw(r2, r6);
+        k.li(r3, 0x6B6F);   // "ok"
+        k.sw(r3, r2);
+        send(0x00040000, "logged", 0xFFFF0000);
+    }
+    k.addi(r9, 1);
+    k.reti();
+    Bytes body = k.bytes();
+    body.resize((body.size() + 15) / 16 * 16, 0);
+    return body;
+}
+
+constexpr Addr kFakeImageAt = 0x40400;  // where the made-up second loader carries the kernel image
+
+// A made-up second loader that does what the real one does for the ARM: leaves the
+// kernel image's address and size in the KBL parameters and releases the ARM. The
+// image (for console A) rides inside the loader itself.
+Bytes loader_with_kernel(const Bytes& kernel, const MachineKeys& keys, std::uint32_t report = 0x605,
+                         const Console& made_for = testfw::console_a()) {
+    const Bytes enp = personalise(testfw::signed_loader(kernel), derive_slot8(made_for.slot(0x206), keys.loader));
+    Asm a(cmepmap::sram);
+    a.li(r1, 0x1F000180);
+    a.li(r2, kFakeImageAt);
+    a.sw(r2, r1);
+    a.li(r2, static_cast<std::uint32_t>(enp.size()));
+    a.sw16(r2, 4, r1);
+    a.li(r1, cmepmap::mailbox);
+    a.li(r2, report);
+    a.sw(r2, r1);
+    a.sleep();
+    Bytes body = a.bytes();
+    body.resize(kFakeImageAt - cmepmap::sram, 0);
+    body.insert(body.end(), enp.begin(), enp.end());
+    return whole_blocks(body);
+}
+
+ArmScript small_script() {
+    ArmScript s;
+    s.shared_buffer = cmepmap::dram + 0x80000;
+    s.log_buffer = cmepmap::dram + 0x90000;
+    return s;
+}
+
+// A machine as the made-up second loader leaves it.
+struct AfterLoader {
+    MachineKeys keys = fake_machine_keys();
+    Bytes body;
+    Installed in;
+    CmepMachine m{small()};
+    explicit AfterLoader(FakeKernel kind) : body(loader_with_kernel(fake_kernel(kind), keys)), in(&body) {
+        const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
+        machine_stage0(m, Stage0Inputs{in.console, keys, sl, false});
+        CHECK(m.run(1000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
+    }
+};
+
+void arm_standin_synthetic() {
+    {
+        AfterLoader a(FakeKernel::Good);
+        ArmStandIn arm(a.m, a.keys, small_script());
+        std::vector<std::string> steps;
+        arm.on_step = [&](const std::string& line) { steps.push_back(line); };
+        const ArmStandIn::Result r = arm.run(1'000'000);
+        CHECK(r.failure.empty() && r.ok());
+        CHECK(r.loaded && r.kernel_up && r.ready && r.request_sent && r.request_answered && r.reply == 1);
+        CHECK(r.messages == (std::vector<std::uint32_t>{1, 0x101, 0x102, 1}) && r.log.empty());
+        CHECK(r.end == CmepMachine::End::Waiting && a.m.cpu.sleeping());
+        // The request reached the kernel once, by interrupt, with its arguments.
+        CHECK(a.m.cpu.gpr[9] == 1 && a.m.cpu.gpr[5] == 0x00080901);
+        CHECK(a.m.cpu.gpr[6] == cmepmap::dram + 0x80000 && a.m.cpu.gpr[7] == 0x1000);
+        CHECK(a.m.cpu.control_bus_read(2) == 0x100);
+        // Both mailbox words are empty, and the ARM's part is on record.
+        CHECK(a.m.mailbox().to_arm() == 0 && a.m.mailbox().from_arm() == 0);
+        CHECK(steps.size() == 7 && steps.front().find("0x00040400") != std::string::npos);
+        CHECK(a.m.events().back().kind == "cmep reset" && !a.m.diag.stopped());
+        // The ARM does not answer at once: the kernel waited in each of its loops.
+        CHECK(a.m.cpu.instructions() > 3 * 2000);
+    }
+    {
+        // An argument the kernel refuses: the script ends, the request was not a success.
+        AfterLoader a(FakeKernel::Good);
+        ArmScript script = small_script();
+        script.log_buffer += 2;
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, script).run(1'000'000);
+        CHECK(r.failure.empty() && r.request_answered && r.reply == 0x8016 && !r.ok());
+        CHECK(r.end == CmepMachine::End::Waiting);
+    }
+    {
+        // A log line after the answer is taken and acknowledged before the script ends.
+        AfterLoader a(FakeKernel::LogsAfterAnswer);
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, small_script()).run(1'000'000);
+        CHECK(r.ok() && r.messages == (std::vector<std::uint32_t>{1, 0x101, 0x102, 1, 0x00040000}));
+        CHECK(r.log == std::vector<std::string>{"ok"} && a.m.mailbox().to_arm() == 0 && a.m.cpu.gpr[9] == 1);
+    }
+    {
+        // What the kernel said just before it slept is taken before its sleep is judged.
+        AfterLoader a(FakeKernel::DoesNotWait);
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, small_script()).run(1'000'000);
+        CHECK(r.ok() && r.messages == (std::vector<std::uint32_t>{1, 0x101, 0x102, 1}));
+    }
+    const auto failure_of = [](FakeKernel kind, std::uint64_t budget = 1'000'000) {
+        AfterLoader a(kind);
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, small_script()).run(budget);
+        CHECK(!r.ok() && !r.failure.empty());
+        return r;
+    };
+    {
+        const ArmStandIn::Result r = failure_of(FakeKernel::FailsToStart);
+        CHECK(r.failure == "secure_kernel reported 0x802F while starting" && r.loaded && !r.kernel_up);
+        CHECK(r.messages == (std::vector<std::uint32_t>{1, 0x802F}));
+    }
+    CHECK(failure_of(FakeKernel::SleepsEarly).failure == "secure_kernel went to sleep before it reported ready");
+    {
+        const ArmStandIn::Result r = failure_of(FakeKernel::NeverAnswers);
+        CHECK(r.failure == "secure_kernel went back to sleep without answering the request" && r.request_sent);
+    }
+    CHECK(failure_of(FakeKernel::Panics).failure == "secure_kernel panicked (mailbox word 0x00020000)");
+    {
+        // Interrupts off in the processor: the request ends its sleep but is never taken.
+        const ArmStandIn::Result r = failure_of(FakeKernel::SleepsForGood, 100'000);
+        CHECK(r.request_sent && !r.request_answered && r.failure.find("still running after") == 0);
+    }
+    CHECK(failure_of(FakeKernel::KeepsArmWord).failure.find("secure_kernel sent 0x0101 without taking the ARM's word") == 0);
+    CHECK(failure_of(FakeKernel::Chatters).failure == "secure_kernel sent 0x0103 with no request outstanding");
+    {
+        const ArmStandIn::Result r = failure_of(FakeKernel::Good, 3000);
+        CHECK(r.end == CmepMachine::End::Budget && r.failure.find("still running after") == 0);
+        CHECK(r.failure.find(" instructions (pc 0x008") != std::string::npos);  // where it was
+    }
+    {
+        // Part of the ARM's word is still there when the kernel sleeps: a request would
+        // replace it, so none is posted.
+        const ArmStandIn::Result r = failure_of(FakeKernel::LeavesBufferBits);
+        CHECK(r.failure.find("the ARM's word still holds 0x") == 0 && r.ready && !r.request_sent);
+    }
+    {
+        // A script that would never let the Cmep run is refused before anything is done.
+        AfterLoader a(FakeKernel::Good);
+        const std::size_t events = a.m.events().size();
+        ArmScript script = small_script();
+        script.slice = 0;
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, script).run(1'000'000);
+        CHECK(r.failure == "the ARM script's slice is 0 instructions: the Cmep would never run" && !r.ok());
+        CHECK(a.m.events().size() == events);
+    }
+    {
+        // second_loader held the ARM in reset: there is no ARM to do any of this.
+        const MachineKeys keys = fake_machine_keys();
+        const Bytes body = loader_with_kernel(fake_kernel(FakeKernel::Good), keys, 0x609);
+        const Installed in(&body);
+        CmepMachine m(small());
+        machine_stage0(m, Stage0Inputs{in.console, keys, run_stage0(*in.dev, in.console, keys.loader), false});
+        CHECK(m.run(1000) == CmepMachine::End::Idle && m.mailbox().wrote_hold());
+        const std::size_t events = m.events().size();
+        const ArmStandIn::Result r = ArmStandIn(m, keys, small_script()).run(1'000'000);
+        CHECK(r.failure == "second_loader has not released the ARM" && !r.ok());
+        CHECK(m.events().size() == events);
+    }
+    // No kernel image in the KBL parameters, and an image for another console.
+    {
+        AfterLoader a(FakeKernel::Good);
+        CHECK(a.m.bus.write(0x1F000180, 4, 0));
+        const std::size_t events = a.m.events().size();
+        const ArmStandIn::Result r = ArmStandIn(a.m, a.keys, small_script()).run(1'000'000);
+        CHECK(r.failure == "second_loader left no secure_kernel image in the KBL parameters");
+        CHECK(a.m.events().size() == events);  // the Cmep was not reset
+    }
+    {
+        const MachineKeys keys = fake_machine_keys();
+        const Bytes body = loader_with_kernel(fake_kernel(FakeKernel::Good), keys, 0x605, testfw::console_b());
+        const Installed in(&body);
+        CmepMachine m(small());
+        machine_stage0(m, Stage0Inputs{in.console, keys, run_stage0(*in.dev, in.console, keys.loader), false});
+        CHECK(m.run(1000) == CmepMachine::End::Idle);
+        const ArmStandIn::Result r = ArmStandIn(m, keys, small_script()).run(1'000'000);
+        CHECK(r.failure.find("first_loader would not load the kernel image: ") == 0 && !r.loaded);
+        CHECK(m.cpu.instructions() == 0 || m.cpu.pc() != 0x40000);
+    }
+}
+
+// With nobody on the ARM side, a kernel waiting on the mailbox is a stuck wait that
+// names the mailbox word's address, not a hang.
+void arm_standin_absent_stops() {
+    AfterLoader a(FakeKernel::Good);
+    std::uint32_t image = 0;
+    CHECK(a.m.bus.read(0x1F000180, 4, image));
+    a.m.cmep_reset();
+    a.m.mailbox().arm_post(image | 1);
+    machine_stage0_reload(a.m, a.keys);
+    a.m.diag.set_stuck_window(20000);
+    CHECK(a.m.run(1'000'000) == CmepMachine::End::Stopped);
+    CHECK(a.m.diag.report().kind == "stuck wait" && a.m.diag.report().detail.find("reading e0000000 for") != std::string::npos);
+    CHECK(a.m.cpu.instructions() < 100000);
+    // The same through the stand-in when the kernel waits for something the script never does.
+    AfterLoader b(FakeKernel::Good);
+    b.m.diag.set_stuck_window(20000);
+    ArmScript script = small_script();
+    script.slice = 1'000'000;  // an ARM that looks far too rarely
+    const ArmStandIn::Result r = ArmStandIn(b.m, b.keys, script).run(10'000'000);
+    CHECK(r.end == CmepMachine::End::Stopped && r.failure.find("the Cmep stopped: stuck wait") == 0);
+}
+
+// `vitaemu run --arm-script`: exit status 0 only for the whole chain.
+void run_command_arm_script() {
+    const MachineKeys keys = fake_machine_keys();
+    struct Outcome {
+        int status;
+        std::vector<std::string> lines;
+    };
+    const auto run = [&](const Bytes& loader, bool arm, std::uint64_t budget = 1'000'000, Addr log_buffer = 0) {
+        const Installed in(&loader);
+        RunRequest request;
+        request.max_instructions = budget;
+        request.swap_smi_modulus = false;
+        request.machine = small();
+        request.arm_script = arm;
+        request.script = small_script();
+        if (log_buffer)
+            request.script.log_buffer = log_buffer;
+        Outcome out;
+        request.out = [&](const std::string& line) { out.lines.push_back(line); };
+        out.status = run_second_loader(*in.dev, in.console, keys, request);
+        return out;
+    };
+    const Bytes good = loader_with_kernel(fake_kernel(FakeKernel::Good), keys);
+    {
+        const Outcome ok = run(good, true);
+        CHECK(ok.status == 0);
+        CHECK(ok.lines.back().find("secure_kernel started, answered a request and sleeps waiting for the next") == 0);
+        std::size_t arm_lines = 0;
+        for (const std::string& line : ok.lines)
+            arm_lines += line.find("arm stand-in: ") == 0;
+        CHECK(arm_lines == 7);
+        // Without the flag the run ends where it did before.
+        const Outcome plain = run(good, false);
+        CHECK(plain.status == 0 && plain.lines.back() == "second_loader reported success: the ARM is released to run the kernel boot loader");
+    }
+    // second_loader's failure ends the run before the stand-in does anything.
+    {
+        const Outcome bad = run(loader_with_kernel(fake_kernel(FakeKernel::Good), keys, 0x609), true);
+        CHECK(bad.status == 1 && bad.lines.back() == "the loader reported failure");
+    }
+    // The kernel does not start; the request is refused; the budget runs out; the run stops.
+    {
+        const Outcome bad = run(loader_with_kernel(fake_kernel(FakeKernel::FailsToStart), keys), true);
+        CHECK(bad.status == 1 &&
+              bad.lines.back() == "the ARM stand-in's script did not finish: secure_kernel reported 0x802F while starting");
+        const Outcome refused = run(good, true, 1'000'000, cmepmap::dram + 0x90002);
+        CHECK(refused.status == 1 && refused.lines.back() == "secure_kernel refused the request");
+        const Outcome slow = run(good, true, 5000);
+        CHECK(slow.status == 1 && slow.lines.back().find("still running after") != std::string::npos);
+        CHECK(slow.lines.back().find("; raise --max-instructions to go on") != std::string::npos);
+        // A kernel that touches hardware the machine does not have: the stop is reported
+        // as any stop is, with the last device accesses.
+        Bytes wild = fake_kernel(FakeKernel::Good);
+        Asm jump(0x800000);
+        jump.li(r1, 0xE0000020);
+        jump.lw(r2, r1);
+        const Bytes head = jump.bytes();
+        std::copy(head.begin(), head.end(), wild.begin());
+        const Outcome stopped = run(loader_with_kernel(wild, keys), true);
+        CHECK(stopped.status == 1);
+        bool said = false, listed = false;
+        for (const std::string& line : stopped.lines) {
+            said = said || line.find("unmapped access") != std::string::npos;
+            listed = listed || line == "last device accesses:";
+        }
+        CHECK(said && listed);
+    }
+}
+
+// The 3.65 secure_kernel, unmodified: after the real second_loader, the stand-in resets
+// the Cmep, the kernel is loaded from where second_loader left it, reports 0x101 and
+// 0x102, sleeps with interrupt 8 enabled, and answers one request delivered by interrupt.
+void secure_kernel_boots_and_answers() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    CmepMachine m;
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+    CHECK(m.run(60'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
+    const std::uint64_t before = m.cpu.instructions();
+
+    ArmStandIn arm(m, real.keys);
+    std::vector<std::string> steps;
+    arm.on_step = [&](const std::string& line) { steps.push_back(line); };
+    const ArmStandIn::Result r = arm.run(200'000'000);
+    if (!r.failure.empty()) {
+        std::printf("  the script did not finish: %s (pc %08x)\n", r.failure.c_str(), m.diag.report().pc);
+        for (const MmioRecord& record : m.diag.report().recent)
+            std::printf("    %s\n", Diagnostics::format(record).c_str());
+    }
+    for (std::uint32_t w : r.messages)
+        std::printf("  message 0x%08X\n", static_cast<unsigned>(w));
+    std::printf("  %llu instructions from the Cmep reset; %zu log lines\n",
+                static_cast<unsigned long long>(m.cpu.instructions() - before), r.log.size());
+    CHECK(r.failure.empty() && r.ok());
+    // first_loader's word, then the kernel's two reports, then the answer to the request.
+    CHECK(r.messages.size() >= 4 && r.messages[0] == 1 && r.messages[1] == 0x101 && r.messages[2] == 0x102 &&
+          r.messages[3] == 1);
+    CHECK(r.request_answered && r.reply == 1 && steps.size() >= 7);
+    // Asleep, interrupt channel 8 enabled and nothing else, both mailbox words empty.
+    CHECK(r.end == CmepMachine::End::Waiting && m.cpu.sleeping() && m.cpu.can_wake() && (m.cpu.ctrl[mepreg::psw] & meppsw::iec));
+    CHECK(m.cpu.control_bus_read(2) == 0x100);
+    CHECK(m.mailbox().to_arm() == 0 && m.mailbox().from_arm() == 0);
+    // The kernel's own marks on the machine: it locked the firmware-version slot against
+    // writing (it had read 0x18000003), and it runs from the cached copy of its memory.
+    std::printf("  slot 0x50E status 0x%08X, pc %08x\n", static_cast<unsigned>(slot_status(m, 0x50E)), m.cpu.pc());
+    CHECK(slot_status(m, 0x50E) == 0x10000003 && (m.cpu.pc() & 0xFFF00000) == 0x00800000);
+    CHECK(!m.diag.stopped());
+    // It still answers: a second request, sent by hand, is delivered and answered too.
+    CHECK(m.bus.write(0x40100000, 4, 0x40110000) && m.bus.write(0x40100004, 4, 0x1000));
+    m.mailbox().arm_post(ArmStandIn::kRequestSetLogBuffer);
+    CmepMachine::End end = CmepMachine::End::Budget;
+    for (int i = 0; i < 100 && (m.mailbox().to_arm() & 0xFFFF) == 0; i++)
+        end = m.run(10000);
+    CHECK((m.mailbox().to_arm() & 0xFFFF) == 1 && m.mailbox().from_arm() == 0);
+    m.mailbox().arm_clear(0xFFFF);
+    for (int i = 0; i < 100 && end != CmepMachine::End::Waiting; i++) {
+        end = m.run(10000);
+        m.mailbox().arm_clear(0xFFFF0000);
+    }
+    CHECK(end == CmepMachine::End::Waiting && !m.diag.stopped());
+}
+
+// The real kernel's own checks are live: with a firmware-version slot that does not say
+// 3.65, it reports an error in place of "ready" and never enables its interrupt.
+void secure_kernel_refuses_wrong_state() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    CmepMachine m;
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+    CHECK(m.run(60'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
+    CHECK(rd32(m.keyring.value(0x50E), 0) == 0x03650000);
+    Bytes other(32, 0);
+    wr32(other, 0, 0x03600000);
+    m.keyring.load(0x50E, other);  // contents survive the Cmep reset
+    const ArmStandIn::Result r = ArmStandIn(m, real.keys).run(200'000'000);
+    std::printf("  %s\n", r.failure.c_str());
+    CHECK(!r.ok() && r.kernel_up && !r.ready && !r.request_sent);
+    CHECK(r.messages == (std::vector<std::uint32_t>{1, 0x101, 0x802F}));
+    CHECK(r.failure == "secure_kernel reported 0x802F instead of ready (0x0102)");
+    CHECK(m.cpu.control_bus_read(2) == 0);
+}
+
+// The same for a keyring slot whose flags are not what a Cmep reset leaves: here slot
+// 0x502 with its write permission already gone, by hand, after the second load. The
+// flags the kernel accepts in the acceptance test are therefore the reset rule's.
+void secure_kernel_refuses_wrong_flags() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    CmepMachine m;
+    const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+    machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+    m.attach_emmc(real.dev);
+    m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+    CHECK(m.run(60'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release());
+    m.cmep_reset();
+    m.mailbox().arm_post(0x1F850001);
+    machine_stage0_reload(m, real.keys);
+    CHECK(slot_status(m, 0x502) == 0x18000003);
+    m.keyring.command(0x08000502);
+    CHECK(slot_status(m, 0x502) == 0x10000003);
+    // The ARM's side by hand: take each word, post the shared buffer after 0x101.
+    std::vector<std::uint32_t> seen;
+    for (int i = 0; i < 2000 && seen.size() < 3 && !m.diag.stopped(); i++) {
+        const std::uint32_t word = m.mailbox().to_arm() & 0xFFFF;
+        if (word) {
+            seen.push_back(word);
+            m.mailbox().arm_clear(0xFFFF);
+            if (word == 0x101)
+                m.mailbox().arm_post(0x40100001);
+        }
+        m.run(2000);
+    }
+    CHECK(seen == (std::vector<std::uint32_t>{1, 0x101, 0x802F}) && !m.diag.stopped());
+    CHECK(m.cpu.control_bus_read(2) == 0);
 }
 
 // The 3.65 second_loader, unmodified, from stage 0 to its success exit: the kernel
@@ -1197,6 +2112,18 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["stage0_boot_parameters_normal_boot"] = stage0_boot_parameters_normal_boot;
     tests["machine_stage0_smi_swap"] = machine_stage0_smi_swap;
     tests["second_loader_reaches_success"] = second_loader_reaches_success;
+    tests["machine_int8_wakes_sleeper"] = machine_int8_wakes_sleeper;
+    tests["machine_idle_vs_waiting"] = machine_idle_vs_waiting;
+    tests["machine_cmep_reset"] = machine_cmep_reset;
+    tests["machine_stage0_reload_synthetic"] = machine_stage0_reload_synthetic;
+    tests["machine_stage0_reload_refusals"] = machine_stage0_reload_refusals;
+    tests["secure_kernel_handover_state"] = secure_kernel_handover_state;
+    tests["arm_standin_synthetic"] = arm_standin_synthetic;
+    tests["arm_standin_absent_stops"] = arm_standin_absent_stops;
+    tests["run_command_arm_script"] = run_command_arm_script;
+    tests["secure_kernel_boots_and_answers"] = secure_kernel_boots_and_answers;
+    tests["secure_kernel_refuses_wrong_state"] = secure_kernel_refuses_wrong_state;
+    tests["secure_kernel_refuses_wrong_flags"] = secure_kernel_refuses_wrong_flags;
     tests["second_loader_fails_on_other_console"] = second_loader_fails_on_other_console;
     tests["second_loader_rejects_unsealed_console"] = second_loader_rejects_unsealed_console;
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;

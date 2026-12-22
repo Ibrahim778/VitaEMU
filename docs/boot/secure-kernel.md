@@ -129,9 +129,43 @@ zero (errors `0x800F0000` and `0x800F0624`). The 0x40-byte metadata info at
 `metadata offset + 0x30` is decrypted, then the metadata up to the header length; the
 signature algorithm must match and the section table is validated.
 
+## What runs today
+
+`vitaemu run --arm-script` goes on from second_loader's success exit: a host-side
+stand-in for the ARM (`src/machine/arm_standin.cpp`; `docs/STANDINS.md`, 47) does what
+the kernel boot loader would do through hardware, and the unmodified 3.65
+`secure_kernel` does the rest. In order:
+
+| Who | What |
+|---|---|
+| stand-in | reads the kernel image's address and size from the KBL parameter block second_loader left (`0x1F000180`, `0x1F000184`): `0x1F850000`, 33792 bytes |
+| stand-in | resets the Cmep and posts the address, bit 0 set, in `0xE0000010` |
+| stage 0 | first_loader's second load (`docs/boot/stage0.md`): the kernel at `0x40000`, mailbox word 1 |
+| stand-in | takes the 1 and clears the word |
+| kernel | clears the ARM's word, sets its keyring permissions, checks slot statuses, locks slot 0x50E, sends `0x101` |
+| stand-in | acknowledges, posts the shared buffer's address (`0x40100000`) |
+| kernel | takes it, checks the boot status, slot 0x501 and the firmware version in slot 0x50E, sets up its interrupt controller, sends `0x102`, enables interrupts and sleeps |
+| stand-in | acknowledges; once the Cmep is asleep, writes a buffer descriptor (`0x40110000`, `0x1000` bytes) to the shared buffer and posts request `0x80901` (set the debug log buffer) |
+| kernel | woken by interrupt 8, clears the request word, reads the descriptor, answers 1, sleeps again |
+
+About 22 thousand instructions from the reset to the second sleep. The run ends there
+with exit status 0: the kernel asleep, interrupt channel 8 the only one enabled, both
+mailbox words empty. The kernel prints nothing after the request because the QA flag
+that enables its log is not set on a generated console.
+
+The stand-in looks at the mailbox every 2000 Cmep instructions, so each of the
+kernel's wait loops really waits. It ends the run with a reason, and exit status 1, if
+first_loader refuses the image, the kernel reports an error code in place of `0x101`
+or `0x102` (a firmware version in slot 0x50E that is not 3.65 gets `0x802F`), it
+raises the panic flag, sleeps without answering, or answers anything but 1.
+
+Not exercised: every request but `0x80901`, secure modules, system calls, the second
+request word and interrupt channel 9, suspend and resume.
+
 ## What the emulator has to supply for this stage
 
-- The Cmep mailbox at `0xE0000000`-`0xE000001C`, raising IRQ 8 and IRQ 9.
+- The Cmep mailbox at `0xE0000000`-`0xE000001C`, raising IRQ 8 and IRQ 9. (Built so far:
+  `+0x00`, `+0x10` with IRQ 8, and the start-up write to `+0x40`.)
 - The registers at `0xE0010004` (must read `0x80000005`) and `0xE0020000`/`0xE0020004`.
 - Slot 0x501 as first_loader leaves it.
 - MeP CFG bits 3 and 4, the instruction-cache control registers, and the control-bus

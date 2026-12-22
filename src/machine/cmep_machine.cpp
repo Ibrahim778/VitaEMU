@@ -49,7 +49,8 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
             spi_->request(level);
     };
 
-    bus.map_device(cmepmap::mailbox, 0x20, mailbox_);
+    bus.map_device(cmepmap::mailbox, 0x50, mailbox_);
+    mailbox_->on_request_line = [this](bool level) { cpu.set_irq(8, level); };
     bus.map_device(cmepmap::boot_status, 0x10, boot_status_);
     bus.map_device(cmepmap::status_block, 0x200, status_block_);
     bus.map_device(cmepmap::keyring, 0x30, keyring.control());
@@ -130,6 +131,22 @@ void CmepMachine::power_on() {
     cpu.set_clock_hz(56'000'000);
 }
 
+void CmepMachine::cmep_reset() {
+    keyring.cmep_reset();
+    bigmac_->reset();
+    bignum_->reset();
+    status_block_->reset();
+    boot_status_->set(0);
+    mailbox_->cmep_reset();
+    cpu.reset();
+    for (std::uint32_t& r : cpu.gpr)
+        r = 0;
+    cpu.set_clock_hz(56'000'000);
+    // The ARM's word is still there, and the interrupt lines belong to the devices that
+    // drive them: a request posted before the reset still asks after it.
+    event("cmep reset", "the ARM side reset the Cmep");
+}
+
 void CmepMachine::event(const std::string& kind, const std::string& text) {
     events_.push_back(MachineEvent{kind, text, cpu.instructions()});
     diag.event(kind == "uart" ? Channel::Uart : Channel::Event, kind + ": " + text);
@@ -143,9 +160,9 @@ CmepMachine::End CmepMachine::run(std::uint64_t max_instructions) {
     const RunResult result = cpu.run(max_instructions);
     if (diag.stopped() || result.reason == StopReason::Fault)
         return End::Stopped;
-    // No device raises an interrupt yet, so a sleeping processor stays asleep.
+    // Asleep with nothing asking: either something can still wake it, or this is the end.
     if (result.reason == StopReason::Sleep)
-        return End::Idle;
+        return cpu.can_wake() ? End::Waiting : End::Idle;
     return End::Budget;
 }
 
