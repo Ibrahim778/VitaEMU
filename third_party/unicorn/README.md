@@ -83,8 +83,10 @@ In system mode the instance also gets, from `uc_vita_system`:
   among them. An access to any other is not performed: the translator sends it to
   `access_check_cp_reg`, which calls the trace callback with
   `UC_VITA_TRACE_UNMODELLED` (or raises an undefined instruction if there is no
-  callback). The preload engine's `p15, 0, c11` is defined as one such wildcard, so
-  that all of it but PLEUAR is reported.
+  callback). The check comes before the register's access rights, so reads, writes
+  and every mode are treated alike. The preload engine's `p15, 0, c11` is defined as
+  one such wildcard, so that all of it but PLEUAR is reported. The TLB lockdown
+  register `p15, 0, c10, c0, 0` gets storage of its own in place of QEMU's no-op.
 
 Files changed:
 

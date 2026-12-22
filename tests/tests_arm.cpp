@@ -1199,10 +1199,11 @@ void arm_unmodelled_sysreg_stops() {
     };
     const Case stops[] = {
         {"p15, 0, c7, c15, 0", false, 0, 7, 15, 0},   // no cache operation there
+        {"p15, 0, c7, c15, 0", true, 0, 7, 15, 0},    // nor anything to read (the wildcard is write-only)
         {"p15, 0, c7, c5, 3", false, 0, 7, 5, 3},     // between ICIMVAU and ISB: nothing
         {"p15, 0, c3, c1, 0", true, 0, 3, 1, 0},      // not DACR
         {"p15, 1, c3, c0, 0", false, 1, 3, 0, 0},     // not DACR
-        {"p15, 0, c10, c0, 0", true, 0, 10, 0, 0},    // the A9's TLB lockdown register: not modelled
+        {"p15, 0, c10, c0, 1", true, 0, 10, 0, 1},    // beside the TLB lockdown register: nothing
         {"p15, 1, c10, c4, 2", false, 1, 10, 4, 2},   // nothing
         {"p15, 0, c11, c0, 0", true, 0, 11, 0, 0},    // preload engine ID: not modelled
         {"p15, 0, c11, c1, 1", false, 0, 11, 1, 1},   // preload engine parameters control: not modelled
@@ -1262,12 +1263,15 @@ void arm_unmodelled_sysreg_stops() {
                         mcr(15, 0, 4, 11, 1, 0),    // 14C: mcr p15, 0, r4, c11, c1, 0  (PLEUAR)
                         mrc(15, 0, 5, 11, 1, 0),    // 150: mrc p15, 0, r5, c11, c1, 0
                         mrc(15, 5, 6, 15, 5, 2),    // 154: mrc p15, 5, r6, c15, c5, 2  (the A9's TLB lockdown VA register)
-                        b(0x158, 0x158),            // 158: b .
+                        mcr(15, 0, 0, 10, 0, 0),    // 158: mcr p15, 0, r0, c10, c0, 0  (TLB lockdown register)
+                        mrc(15, 0, 7, 10, 0, 0),    // 15C: mrc p15, 0, r7, c10, c0, 0
+                        b(0x160, 0x160),            // 160: b .
                     });
-    const RunResult r = rig.core.run(24);
-    CHECK(r.cycles == 24 && r.reason == StopReason::Budget && !rig.diag.stopped());
-    CHECK(rig.core.pc() == 0x158 && rig.mode() == kSvcMode);
+    const RunResult r = rig.core.run(26);
+    CHECK(r.cycles == 26 && r.reason == StopReason::Budget && !rig.diag.stopped());
+    CHECK(rig.core.pc() == 0x160 && rig.mode() == kSvcMode);
     CHECK(rig.core.reg(1) == 5 && rig.core.reg(2) == 0x410FC090 && rig.core.reg(3) == 0 && rig.core.reg(5) == 1);
+    CHECK(rig.core.reg(7) == 5 && rig.cp15(0, 10, 0, 0) == 5);
     CHECK(rig.cp15(0, 3, 0, 0) == 5 && rig.cp15(0, 0, 0, 4) == 0x410FC090 && rig.cp15(0, 0, 3, 1) == 0);
 }
 

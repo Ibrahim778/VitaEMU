@@ -113,6 +113,7 @@ this table, which are the ones the processor defines. Tested by
 | Coordinates | What it is | What it does here |
 |---|---|---|
 | `p15, 0, c3, c0, 0` | DACR | The register (banked) |
+| `p15, 0, c10, c0, 0` | TLB lockdown register | Storage (patch 0004 replaces QEMU's, which ignored a write and left a read's destination register unchanged). Nothing is locked down |
 | `p15, 0, c7, c1, 0` and `6` | ICIALLUIS, BPIALLIS | Nothing |
 | `p15, 0, c7, c5, 0`, `1`, `6`, `7` | ICIALLU, ICIMVAU, BPIALL, BPIMVA | Nothing |
 | `p15, 0, c7, c5, 4` | ISB | Nothing |
@@ -132,14 +133,16 @@ what they must do to translated code is stage 2's hook (stand-in 51).
 **Every other coordinate in those ranges stops the run**: `Diagnostics` kind
 `unmodelled system register`, with the core, read or write, the coordinates and the pc
 of the instruction; `run` returns `Fault`, pc stays on the instruction, which is not
-counted, and the access is not done. `ArmCore::sysreg` refuses the same coordinates.
-The same stop is given for two things a Cortex-A9 does have and this model does not:
+counted, and the access is not done. This is so for a read and for a write, in any
+mode: the wildcard's own access rights are not consulted. `ArmCore::sysreg` refuses
+the same coordinates.
 
-- **The TLB lockdown register** `p15, 0, c10, c0, 0`. QEMU ignores a write and leaves
-  a read's destination register unchanged, which is not a value.
-- **The preload engine** at `p15, 0, c11`: everything but PLEUAR (its ID, status and
-  parameter registers and its operations). The patch defines the whole of
-  `p15, 0, c11` so that these are a stop and not an undefined instruction.
+The same stop is given for something a Cortex-A9 does have and this model does not:
+**the preload engine** at `p15, 0, c11`, everything but PLEUAR (its ID, status and
+parameter registers and its operations). The patch defines the whole of `p15, 0, c11`
+(the 32-bit `mrc`/`mcr` accesses) so that these are a stop and not an undefined
+instruction. A 64-bit (`mcrr`/`mrrc`) access to `p15 c11` has no definition and is an
+undefined instruction.
 
 Still accepted with no effect, at their exact coordinates, because QEMU's Cortex-A9
 defines them one by one (stand-in 51): the TLB lockdown operations
