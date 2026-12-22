@@ -485,7 +485,12 @@ std::uint32_t ArmCore::pc() const { return impl_->read_reg(UC_ARM_REG_PC); }
 std::uint32_t ArmCore::reg(unsigned n) const { return impl_->read_reg(reg_id(n)); }
 void ArmCore::set_reg(unsigned n, std::uint32_t value) { impl_->write_reg(reg_id(n), value); }
 std::uint32_t ArmCore::cpsr() const { return impl_->read_reg(UC_ARM_REG_CPSR); }
-std::uint64_t ArmCore::instructions() const { return impl_->instructions; }
+// Inside a run the instruction that is asking (through a device or on_trace) has not
+// completed: it is the last one begun.
+std::uint64_t ArmCore::instructions() const {
+    const Impl& s = *impl_;
+    return s.instructions + (s.running && s.started ? s.started - 1 : 0);
+}
 bool ArmCore::halted() const { return impl_->asleep; }
 bool ArmCore::secure() const { return impl_->secure(); }
 std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const {

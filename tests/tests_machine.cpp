@@ -19,6 +19,7 @@
 #include "machine/cmep_machine.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
+#include "machine/vita_machine.h"
 #include "mep_asm.h"
 #include "storage/block_device.h"
 #include "test_firmware.h"
@@ -2099,6 +2100,514 @@ void run_command_tests(bool exit_status_only) {
     }
 }
 
+// ---------------------------------------------------------------- VitaMachine: both processors
+
+// The few ARM-state encodings the programs below use (condition: always unless named).
+namespace arm {
+constexpr std::uint32_t movw(unsigned rd, std::uint32_t imm16) {
+    return 0xE3000000u | ((imm16 >> 12) << 16) | (rd << 12) | (imm16 & 0xFFF);
+}
+constexpr std::uint32_t movt(unsigned rd, std::uint32_t imm16) {
+    return 0xE3400000u | ((imm16 >> 12) << 16) | (rd << 12) | (imm16 & 0xFFF);
+}
+constexpr std::uint32_t mov_imm(unsigned rd, std::uint32_t imm8) { return 0xE3A00000u | (rd << 12) | imm8; }
+constexpr std::uint32_t add_imm(unsigned rd, unsigned rn, std::uint32_t imm8) {
+    return 0xE2800000u | (rn << 16) | (rd << 12) | imm8;
+}
+constexpr std::uint32_t subs_imm(unsigned rd, unsigned rn, std::uint32_t imm8) {
+    return 0xE2500000u | (rn << 16) | (rd << 12) | imm8;
+}
+constexpr std::uint32_t tst_imm(unsigned rn, std::uint32_t imm8) { return 0xE3100000u | (rn << 16) | imm8; }
+constexpr std::uint32_t ldr(unsigned rt, unsigned rn, std::uint32_t imm12) {
+    return 0xE5900000u | (rn << 16) | (rt << 12) | imm12;
+}
+constexpr std::uint32_t str(unsigned rt, unsigned rn, std::uint32_t imm12) {
+    return 0xE5800000u | (rn << 16) | (rt << 12) | imm12;
+}
+constexpr std::uint32_t branch(std::uint32_t cond, std::uint32_t at, std::uint32_t to) {
+    return (cond << 28) | 0x0A000000u | (((to - at - 8) >> 2) & 0xFFFFFF);
+}
+constexpr std::uint32_t kWfi = 0xE320F003u;
+constexpr std::uint32_t kMrsR1Cpsr = 0xE10F1000u;  // mrs r1, cpsr
+constexpr std::uint32_t kMovR2Pc = 0xE1A0200Fu;    // mov r2, pc
+constexpr std::uint32_t kEq = 0, kNe = 1, kAlways = 14;
+
+// A program for address 0, where a released core starts.
+struct Prog {
+    std::vector<std::uint32_t> words;
+    std::uint32_t here() const { return static_cast<std::uint32_t>(4 * words.size()); }
+    void op(std::uint32_t word) { words.push_back(word); }
+    void li(unsigned rd, std::uint32_t value) {  // always two instructions
+        op(movw(rd, value & 0xFFFF));
+        op(movt(rd, value >> 16));
+    }
+    void b(std::uint32_t to) { op(branch(kAlways, here(), to)); }
+    void bne(std::uint32_t to) { op(branch(kNe, here(), to)); }
+    void beq(std::uint32_t to) { op(branch(kEq, here(), to)); }
+    void spin() { b(here()); }
+};
+}  // namespace arm
+
+// Into the scratch buffer, through the Cmep's side of it.
+void load_arm(VitaMachine& m, const arm::Prog& p) {
+    Bytes bytes;
+    for (std::uint32_t word : p.words)
+        for (int i = 0; i < 4; i++)
+            bytes.push_back(static_cast<std::uint8_t>(word >> (8 * i)));
+    CHECK(m.cmep.bus.write_block(cmepmap::secure_ram0, bytes));
+}
+
+constexpr int kReleaseInstructions = 7;
+// The Cmep holds the ARM in reset and lets it go, as second_loader does. Uses r1, r2.
+void emit_release(Asm& a) {
+    a.li(r1, cmepmap::pervasive);
+    a.li(r2, 0x0001000F);
+    a.sw16(r2, 0x1000, r1);
+    a.movi8(r2, 0);
+    a.sw16(r2, 0x1000, r1);
+}
+// A Cmep that releases the ARM and sleeps for good.
+void start_releasing_cmep(VitaMachine& m) {
+    Asm a(cmepmap::sram);
+    emit_release(a);
+    a.sleep();
+    start(m.cmep, a);
+}
+
+void vita_machine_memory_map() {
+    VitaMachine m(small());
+    std::uint32_t v = 0;
+    // The scratch buffer: one memory, at 0x1F000000 for the Cmep, there and at 0 for the ARM.
+    CHECK(m.cmep.bus.write(0x1F000010, 4, 0xCAFE0010));
+    CHECK(m.arm_bus.read(0x10, 4, v) && v == 0xCAFE0010);
+    CHECK(m.arm_bus.read(0x1F000010, 4, v) && v == 0xCAFE0010);
+    CHECK(m.arm_bus.write(armmap::scratch + 0x7FFC, 4, 0x11223344));
+    CHECK(m.cmep.bus.read(cmepmap::secure_ram0 + 0x7FFC, 4, v) && v == 0x11223344);
+    CHECK(m.cmep.bus.write(cmepmap::dram + 0x20, 4, 0xD00D0020));
+    CHECK(m.arm_bus.read(armmap::dram + 0x20, 4, v) && v == 0xD00D0020);
+    CHECK(m.cmep.secure_ram0()->bytes().size() == cmepmap::secure_ram0_size && m.cmep.dram()->bytes().size() == 0x100000);
+    // Nothing else of the Cmep's is on the ARM's bus, and nothing reads where nothing is.
+    for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
+                   cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::mailbox, cmepmap::boot_status,
+                   cmepmap::status_block, cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
+                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::ddrc, cmepmap::bignum, Addr{0x1A000100},
+                   Addr{0x1A001000}, Addr{0x1C000000}})
+        CHECK(!m.arm_bus.read(a, 4, v));
+    // The ARM's own devices; the Cmep does not see them.
+    CHECK(m.arm_bus.read(armmap::scu, 4, v) && m.arm_bus.read(armmap::pl310 + 0x100, 4, v));
+    CHECK(!m.cmep.bus.read(armmap::scu, 4, v) && !m.cmep.bus.read(armmap::pl310 + 0x100, 4, v));
+    // The shared devices are the same objects on both buses.
+    CHECK(m.arm_bus.read(armmap::pervasive, 4, v) && v == 0x42);
+    CHECK(m.arm_bus.write(armmap::uart0 + 0x70, 4, 'A') && m.cmep.bus.write(cmepmap::uart0 + 0x70, 4, 'B'));
+    CHECK(m.cmep.uart(0).text() == "AB" && m.cmep.uart_ptr(0).get() == &m.cmep.uart(0));
+    CHECK(m.arm_bus.write(armmap::uart0 + 0x10000 + 0x70, 4, 'Z') && m.cmep.uart(1).text() == "Z");
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x2100, 4, 1) && m.cmep.pervasive().peek(0x2100) == 1);
+    CHECK(m.cmep.pervasive_ptr().get() == &m.cmep.pervasive() && m.cmep.gpio_ptr(0).get() == &m.cmep.gpio(0));
+    CHECK(m.arm_bus.write(armmap::gpio0, 4, 0x80) && m.cmep.gpio(0).is_output(7));
+    CHECK(!m.cmep.diag.stopped());
+
+    // And what a core reads is what the bus says.
+    arm::Prog p;
+    p.b(0x20);                     // over the word at 0x10
+    while (p.here() < 0x20)
+        p.op(0);
+    p.op(arm::movw(0, 0x10));      // r0 = 0x10
+    p.op(arm::ldr(1, 0, 0));       // r1 = [0x10]
+    p.li(2, armmap::scratch_alias);
+    p.op(arm::ldr(3, 2, 0x10));    // r3 = [0x1F000010]
+    p.li(4, armmap::dram);
+    p.op(arm::ldr(5, 4, 0x20));    // r5 = [0x40000020]
+    p.li(6, armmap::uart0);
+    p.op(arm::mov_imm(7, 'C'));
+    p.op(arm::str(7, 6, 0x70));    // a character on UART 0
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    CHECK(m.cmep.bus.write(0x1F000010, 4, 0xCAFE0010));
+    start_releasing_cmep(m);
+    CHECK(m.run(10000) == VitaMachine::End::Asleep);
+    CHECK(m.core(0).reg(1) == 0xCAFE0010 && m.core(0).reg(3) == 0xCAFE0010 && m.core(0).reg(5) == 0xD00D0020);
+    CHECK(m.cmep.uart(0).text() == "ABC");
+    CHECK(throws<std::out_of_range>([&] { m.core(4); }));
+}
+
+// Review Focus 3: nothing of the ARM runs before the reset register lets it go.
+void vita_machine_arm_held_until_release() {
+    arm::Prog p;
+    p.op(arm::kMrsR1Cpsr);          // 0: r1 = cpsr
+    p.op(arm::kMovR2Pc);            // 4: r2 = 0xC
+    p.op(arm::add_imm(3, 3, 1));    // 8: r3 counts the times the core came through here
+    p.op(arm::kWfi);
+    {
+        // Code at 0 and a Cmep that never writes the register.
+        VitaMachine m(small());
+        load_arm(m, p);
+        Asm a(cmepmap::sram);
+        a.label("spin");
+        a.addi(r1, 1);
+        a.bra("spin");
+        start(m.cmep, a);
+        CHECK(m.run(5000) == VitaMachine::End::Budget);
+        CHECK(!m.arm_released() && m.core(0).instructions() == 0 && m.cmep.cpu.instructions() == 5000);
+        // 0 written over 0 is not a release: the cores were never held by the register.
+        CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0));
+        CHECK(m.run(5000) == VitaMachine::End::Budget && !m.arm_released() && m.core(0).instructions() == 0);
+        // A value that is neither word is something nobody modelled.
+        CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x00010000));
+        CHECK(m.run(5000) == VitaMachine::End::Stopped && m.cmep.diag.report().kind == "unknown reset setting");
+        CHECK(lower(m.cmep.diag.report().detail).find("0x00010000") != std::string::npos);
+    }
+    VitaMachine m(small());
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    // Up to the hold word: still nothing.
+    CHECK(m.run(5) == VitaMachine::End::Budget && !m.arm_released() && m.core(0).instructions() == 0);
+    CHECK(m.cmep.pervasive().peek(0x1000) == 0x0001000F);
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && m.arm_released());
+    CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
+    // From pc 0, in secure SVC with interrupts masked.
+    CHECK(m.core(0).instructions() == 4 && m.core(0).reg(2) == 0xC && m.core(0).reg(3) == 1);
+    CHECK((m.core(0).reg(1) & 0x1F) == 0x13 && (m.core(0).reg(1) & 0xC0) == 0xC0 && m.core(0).secure());
+    for (unsigned n = 1; n < 4; n++)
+        CHECK(m.core(n).instructions() == 0 && m.core(n).pc() == 0);
+    CHECK(m.cmep.events().size() == 2 && m.cmep.events()[0].kind == "arm reset" && m.cmep.events()[0].source == "cmep");
+    CHECK(m.cmep.events()[1].text == "0x00000000" && m.cmep.events()[1].instruction == kReleaseInstructions - 1);
+    // The hold word puts core 0 back in reset; the next release starts it at 0 again.
+    CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && !m.arm_released() && m.core(0).instructions() == 4);
+    CHECK(m.core(0).pc() == 0 && m.core(0).reg(3) == 0 && !m.core(0).halted());  // as reset leaves it
+    m.core(0).set_irq(0, true);  // a line does not wake a core in reset
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && m.core(0).instructions() == 4);
+    m.core(0).set_irq(0, false);
+    CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0));
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && m.arm_released());
+    CHECK(m.core(0).instructions() == 8 && m.core(0).reg(3) == 1 && m.core(0).reg(2) == 0xC);
+    for (unsigned n = 1; n < 4; n++)
+        CHECK(m.core(n).instructions() == 0);
+    CHECK(!m.cmep.diag.stopped());
+}
+
+const MachineEvent* find_progress(const VitaMachine& m, const std::string& code) {
+    for (const MachineEvent& e : m.cmep.events())
+        if (e.kind == "progress" && e.text == code)
+            return &e;
+    return nullptr;
+}
+
+void vita_machine_progress_from_arm() {
+    for (std::uint64_t slice : {256u, 1u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p;
+        p.li(0, armmap::gpio0);
+        p.li(1, 0x00810000);
+        p.op(arm::str(1, 0, 8));         // 0x10: code 0x81
+        p.li(2, 3000);
+        const std::uint32_t loop = p.here();
+        p.op(arm::subs_imm(2, 2, 1));
+        p.bne(loop);
+        p.li(1, 0x00830000);
+        p.op(arm::str(1, 0, 8));         // code 0x83, after 4 + 1 + 2 + 6000 + 2 instructions
+        p.spin();
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        std::vector<std::string> seen;
+        m.cmep.on_event = [&](const MachineEvent& e) { seen.push_back(e.source + " " + e.kind + " " + e.text); };
+        CHECK(m.run(100, 0x99) == VitaMachine::End::Budget);  // a code nobody shows
+        CHECK(m.run(1'000'000, 0x83) == VitaMachine::End::Reached);
+        CHECK(seen == std::vector<std::string>({"cmep arm reset 0x0001000f", "cmep arm reset 0x00000000",
+                                                "arm0 progress 0x81", "arm0 progress 0x83"}));
+        const MachineEvent* first = find_progress(m, "0x81");
+        const MachineEvent* second = find_progress(m, "0x83");
+        CHECK(first && second && first->source == "arm0" && second->source == "arm0");
+        // The count is the core's own, at the instruction that wrote: whatever the slice.
+        CHECK(first->instruction == 4 && second->instruction == 6009);
+        CHECK(second->time - first->time == 6005 * o.arm_ps_per_instruction);
+        // Within one slice of the write (a slice may run four instructions over).
+        CHECK(m.core(0).instructions() > 6009 && m.core(0).instructions() <= 6009 + slice + 4);
+        // Asked again, it waits for the code to be shown again.
+        CHECK(m.run(2000, 0x83) == VitaMachine::End::Budget);
+        CHECK(!m.cmep.diag.stopped());
+    }
+}
+
+struct TwoPrograms {
+    std::vector<std::uint32_t> cmep, arm;      // registers at the end
+    std::vector<std::string> cmep_events, arm_events;  // kind, text, that processor's count
+    std::uint64_t cmep_instructions = 0, arm_instructions = 0;
+    std::string digest;
+    bool operator==(const TwoPrograms&) const = default;
+};
+
+// Both processors compute and show codes, then sleep.
+TwoPrograms run_two_programs(std::uint64_t arm_slice, std::uint64_t cmep_slice) {
+    MachineOptions o = small();
+    o.arm_slice = arm_slice;
+    o.cmep_slice = cmep_slice;
+    VitaMachine m(o);
+    arm::Prog p;
+    p.li(0, armmap::gpio0);
+    p.li(2, 20000);
+    const std::uint32_t first = p.here();
+    p.op(arm::add_imm(3, 3, 3));     // r3 += 3
+    p.op(arm::subs_imm(2, 2, 1));
+    p.bne(first);
+    p.li(1, 0x00810000);
+    p.op(arm::str(1, 0, 8));         // 0x81
+    p.li(2, 7000);
+    const std::uint32_t second = p.here();
+    p.op(arm::add_imm(4, 4, 5));     // r4 += 5
+    p.op(arm::subs_imm(2, 2, 1));
+    p.bne(second);
+    p.li(1, 0x00830000);
+    p.op(arm::str(1, 0, 8));         // 0x83
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    Asm a(cmepmap::sram);
+    emit_release(a);
+    a.li(r5, cmepmap::gpio0);
+    a.movu16(r3, 900);
+    a.label("one");
+    a.addi(r4, 3);
+    a.addi(r3, -1);
+    a.bnez(r3, "one");
+    a.li(r6, 0x00410000);
+    a.sw16(r6, 8, r5);               // 0x41
+    a.movu16(r3, 1500);
+    a.label("two");
+    a.addi(r7, 5);
+    a.addi(r3, -1);
+    a.bnez(r3, "two");
+    a.li(r6, 0x00430000);
+    a.sw16(r6, 8, r5);               // 0x43
+    a.sleep();
+    start(m.cmep, a);
+    CHECK(m.run(10'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    TwoPrograms out;
+    out.cmep.assign(std::begin(m.cmep.cpu.gpr), std::end(m.cmep.cpu.gpr));
+    for (unsigned n = 0; n < 13; n++)
+        out.arm.push_back(m.core(0).reg(n));
+    for (const MachineEvent& e : m.cmep.events())
+        (e.source == "cmep" ? out.cmep_events : out.arm_events).push_back(e.kind + " " + e.text + " " + std::to_string(e.instruction));
+    out.cmep_instructions = m.cmep.cpu.instructions();
+    out.arm_instructions = m.core(0).instructions();
+    out.digest = m.digest();
+    return out;
+}
+
+void vita_machine_interleave_repeatable() {
+    const TwoPrograms a = run_two_programs(256, 1000), b = run_two_programs(256, 1000);
+    CHECK(a == b && a.digest == b.digest);
+    CHECK(a.cmep[4] == 2700 && a.cmep[7] == 7500 && a.arm[3] == 60000 && a.arm[4] == 35000);
+    CHECK(a.cmep_events.size() == 4 && a.arm_events.size() == 2);
+    // One line for each code: who showed it, the code, its own count, the clock.
+    CHECK(std::count(a.digest.begin(), a.digest.end(), '\n') == 4);
+    for (const char* line : {"cmep 0x41 ", "cmep 0x43 ", "arm0 0x81 60006 ", "arm0 0x83 81011 "})
+        CHECK(a.digest.find(line) != std::string::npos);
+    // A different slice is a different interleaving, and neither program can tell.
+    const std::vector<std::pair<std::uint64_t, std::uint64_t>> slices = {{1, 1000}, {16, 1000}, {4096, 1000}, {256, 1}, {1, 1}};
+    for (const auto& [arm_slice, cmep_slice] : slices) {
+        TwoPrograms c = run_two_programs(arm_slice, cmep_slice);
+        CHECK(c == run_two_programs(arm_slice, cmep_slice));
+        c.digest = a.digest;  // the clock at each code may differ with the slice; nothing else may
+        CHECK(c == a);
+    }
+}
+
+void vita_machine_clock() {
+    for (std::uint64_t ps : {1000u, 2500u}) {
+        MachineOptions o = small();
+        o.arm_ps_per_instruction = ps;
+        VitaMachine m(o);
+        arm::Prog p;
+        p.li(0, 500'000);
+        const std::uint32_t loop = p.here();
+        p.op(arm::subs_imm(0, 0, 1));
+        p.bne(loop);                     // 1,000,000 instructions
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.scheduler.now() == 0);
+        // The Cmep's eight instructions at 56 MHz, the last of them its sleep.
+        CHECK(m.run(kReleaseInstructions + 1) == VitaMachine::End::Budget && m.arm_released());
+        const Picoseconds start = m.scheduler.now();
+        CHECK(start == 8 * 1'000'000'000'000ull / 56'000'000 && m.core(0).instructions() == 0);
+        // Part of the way: the clock is where the ARM is, to within a slice.
+        CHECK(m.run(400'000) == VitaMachine::End::Budget);
+        CHECK(m.scheduler.now() - start == m.core(0).instructions() * ps);
+        CHECK(m.core(0).instructions() >= 400'000 && m.core(0).instructions() <= 400'000 + 4);
+        CHECK(m.run(5'000'000) == VitaMachine::End::Asleep);
+        CHECK(m.core(0).instructions() == 1'000'003 && m.cmep.cpu.instructions() == 8);
+        CHECK(m.scheduler.now() - start == 1'000'003 * ps);
+        // Asleep, the clock stands.
+        CHECK(m.run(1000) == VitaMachine::End::Asleep && m.scheduler.now() - start == 1'000'003 * ps);
+    }
+    // A faster Cmep clock is less time for each of its instructions.
+    VitaMachine m(small());
+    Asm a(cmepmap::sram);
+    a.li(r1, cmepmap::pervasive + 0x3040);
+    a.li(r2, 0x10006);
+    a.sw(r2, r1);                        // 111 MHz from here
+    a.label("spin");
+    a.addi(r3, 1);
+    a.bra("spin");
+    start(m.cmep, a);
+    CHECK(m.run(5) == VitaMachine::End::Budget && m.cmep.cpu.clock_hz() == 111'000'000);
+    const Picoseconds before = m.scheduler.now();
+    CHECK(m.run(111'000) == VitaMachine::End::Budget && m.scheduler.now() - before == 1'000'000'000);
+    CHECK(throws<std::invalid_argument>([] {
+        MachineOptions o = small();
+        o.arm_slice = 0;
+        VitaMachine bad(o);
+    }));
+}
+
+// Review Focus 1: an offset nobody modelled stops the ARM as it stops the Cmep.
+void vita_machine_unmodelled_register_stops() {
+    VitaMachine m(small());
+    arm::Prog p;
+    p.li(0, armmap::pervasive + 0x300);
+    p.op(arm::ldr(1, 0, 0));             // 8
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(10000) == VitaMachine::End::Stopped);
+    const StopReport& r = m.cmep.diag.report();
+    CHECK(r.kind == "bus fault" && r.pc == 8);
+    CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100300") != std::string::npos);
+    CHECK(m.core(0).pc() == 8 && m.core(0).instructions() == 2);
+    CHECK(m.run(10000) == VitaMachine::End::Stopped && m.core(0).instructions() == 2);
+    // The Cmep's part of the map is not the ARM's: the mailbox is not there yet.
+    VitaMachine other(small());
+    arm::Prog q;
+    q.li(0, cmepmap::mailbox);
+    q.op(arm::str(1, 0, 0x10));          // 8
+    load_arm(other, q);
+    start_releasing_cmep(other);
+    CHECK(other.run(10000) == VitaMachine::End::Stopped && other.cmep.diag.report().kind == "bus fault");
+    CHECK(other.cmep.diag.report().pc == 8 && lower(other.cmep.diag.report().detail).find("e0000010") != std::string::npos);
+}
+
+// Review Focus 4: a wait that never ends is found on the processor that waits, whatever
+// the other one is doing.
+void vita_machine_arm_stuck_wait() {
+    const std::uint64_t window = 30000;
+    {
+        // The ARM polls; the Cmep is busy with devices (reads of three registers and a write).
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        arm::Prog p;
+        p.li(0, armmap::pervasive + 0x30);
+        p.op(arm::ldr(1, 0, 0));         // 8: the word
+        p.op(arm::tst_imm(1, 1));        //    bit 0 never sets
+        p.beq(8);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        a.li(r5, cmepmap::gpio0);
+        a.label("busy");
+        a.lw16(r3, 0x00, r5);
+        a.lw16(r3, 0x34, r5);
+        a.lw16(r3, 0x00, r1);
+        a.sw16(r3, 0x0C, r5);
+        a.bra("busy");
+        start(m.cmep, a);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.pc == 8);
+        CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100030") != std::string::npos);
+        // Counted in the ARM's own instructions.
+        CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
+    }
+    {
+        // The other way round: the Cmep polls, the ARM is busy.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        arm::Prog p;
+        p.li(0, armmap::gpio0);
+        p.op(arm::ldr(1, 0, 0));         // 8
+        p.op(arm::ldr(1, 0, 0x34));
+        p.op(arm::ldr(1, 0, 0x10));
+        p.op(arm::str(1, 0, 0x0C));
+        p.b(8);
+        load_arm(m, p);
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        const std::uint32_t poll = a.here();
+        a.label("poll");
+        a.lw16(r3, 0x30, r1);
+        a.and3(r4, r3, 1);
+        a.beqz(r4, "poll");
+        a.sleep();
+        start(m.cmep, a);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.pc == poll);
+        CHECK(r.detail.find("core") == std::string::npos && lower(r.detail).find("e3100030") != std::string::npos);
+        CHECK(m.cmep.cpu.instructions() >= window && m.cmep.cpu.instructions() < window + 1000);
+    }
+    {
+        // A wait the other processor ends is not stuck.
+        MachineOptions o = small();
+        o.cmep_slice = 10;  // so that the ARM is let go before the Cmep is done
+        VitaMachine m(o);
+        m.cmep.diag.set_stuck_window(window);
+        arm::Prog p;
+        p.li(0, armmap::pervasive + 0x30);
+        p.op(arm::ldr(1, 0, 0));         // 8
+        p.op(arm::tst_imm(1, 1));
+        p.beq(8);
+        p.op(arm::mov_imm(5, 9));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        a.movu16(r3, 200);
+        a.label("count");
+        a.addi(r3, -1);
+        a.bnez(r3, "count");
+        a.movi8(r3, 1);
+        a.sw16(r3, 0x30, r1);
+        a.sleep();
+        start(m.cmep, a);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.core(0).reg(5) == 9 && m.core(0).instructions() > 1000);
+    }
+}
+
+void vita_machine_all_asleep() {
+    VitaMachine m(small());
+    arm::Prog p;
+    p.op(arm::kWfi);
+    p.op(arm::mov_imm(5, 7));
+    p.spin();
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.core(0).halted() && m.cmep.cpu.sleeping() && m.core(0).instructions() == 1);
+    CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
+    const Picoseconds slept = m.scheduler.now();
+    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && m.core(0).instructions() == 1 && m.scheduler.now() == slept);
+    // Something on the clock can still wake a core: then the machine is not asleep, and
+    // the time to the event passes without an instruction.
+    m.scheduler.schedule(5'000'000, [&] { m.core(0).set_irq(0, true); });
+    CHECK(m.run(1000) == VitaMachine::End::Budget);
+    CHECK(m.core(0).reg(5) == 7 && m.core(0).instructions() >= 1001 && m.scheduler.now() >= slept + 5'000'000);
+    CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
+    // A Cmep that never sleeps keeps the machine awake.
+    VitaMachine awake(small());
+    load_arm(awake, p);
+    Asm a(cmepmap::sram);
+    emit_release(a);
+    a.label("spin");
+    a.addi(r3, 1);
+    a.bra("spin");
+    start(awake.cmep, a);
+    CHECK(awake.run(20000) == VitaMachine::End::Budget && awake.core(0).halted());
+    CHECK(awake.cmep.cpu.instructions() == 19999 && awake.core(0).instructions() == 1);
+}
+
 }  // namespace
 
 void register_machine_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -2128,6 +2637,14 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["second_loader_rejects_unsealed_console"] = second_loader_rejects_unsealed_console;
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
+    tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_arm_held_until_release"] = vita_machine_arm_held_until_release;
+    tests["vita_machine_progress_from_arm"] = vita_machine_progress_from_arm;
+    tests["vita_machine_interleave_repeatable"] = vita_machine_interleave_repeatable;
+    tests["vita_machine_clock"] = vita_machine_clock;
+    tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
+    tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;
+    tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
     tests["run_command_synthetic"] = [] { run_command_tests(false); };
     tests["run_command_exit_status"] = [] { run_command_tests(true); };
 }

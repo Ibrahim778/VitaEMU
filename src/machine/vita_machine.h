@@ -1,0 +1,116 @@
+// The whole machine as far as it goes: the security processor's side (CmepMachine)
+// and the ARM cores, sharing memory and devices, on one clock.
+// docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md, "Machine".
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/scheduler.h"
+#include "cpu/arm/arm_core.h"
+#include "hw/arm/pl310.h"
+#include "hw/arm/scu.h"
+#include "machine/cmep_machine.h"
+
+namespace vitaemu {
+
+// The ARM's address space, as far as this stage maps it.
+namespace armmap {
+inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // secure_ram0, 0x8000 bytes
+inline constexpr Addr dram = 0x40000000;
+inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
+inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
+}
+
+class VitaMachine {
+public:
+    // std::invalid_argument for a slice or an instruction time of 0.
+    explicit VitaMachine(const MachineOptions& options = {});
+    VitaMachine(const VitaMachine&) = delete;
+    VitaMachine& operator=(const VitaMachine&) = delete;
+
+    CmepMachine cmep;                 // everything that existed before, unchanged
+    Bus arm_bus;
+    Scheduler scheduler;
+    ArmCore& core(unsigned n);        // 0-3; std::out_of_range above
+    Scu& scu() { return *scu_; }
+    Pl310& pl310() { return *pl310_; }
+
+    // The reset register went from the hold value to 0, and has not been given the
+    // hold value since. Until then no core runs. Cores 1-3 never run in this stage.
+    bool arm_released() const { return released_; }
+
+    enum class End {
+        Budget,   // ran the instructions it was given
+        Asleep,   // every processor that could run is asleep and nothing is due on the clock
+        Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
+        Reached,  // the progress code asked for was shown
+    };
+    // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
+    // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
+    //
+    // The rules. The processor that runs next is the one whose own time is smallest
+    // (the Cmep when they are equal); it runs for its slice, or for what is left of
+    // max_instructions, or until it sleeps or stops. An ARM slice can end up to four
+    // instructions late (ArmCore::run), so the total can pass max_instructions by that.
+    // A processor's time advances by what it ran. One that is asleep, or an ARM core in
+    // reset, has the machine's time, and is looked at again before each slice of
+    // another. `scheduler` is advanced to the smallest time of the processors that are
+    // awake (when none is, to the largest), firing what falls due. With every processor
+    // asleep and something scheduled, the clock goes to that event without an
+    // instruction being run.
+    //
+    // What a slice hides: `until` and a write of the reset register take effect when
+    // the slice of the processor that caused them ends.
+    End run(std::uint64_t max_instructions, std::optional<unsigned> until = std::nullopt);
+
+    // One line for each progress code shown since construction: the processor that
+    // showed it, the code, how many instructions that processor had run and the clock
+    // as it had it (MachineEvent::time). Two runs of the same machine with the same
+    // settings give the same text.
+    std::string digest() const;
+
+private:
+    enum : unsigned { kCmep = 0, kArm0 = 1, kProcessors = 2, kNobody = kProcessors };
+    enum class ResetWrite { None, Release, Hold };
+    struct Progress {
+        std::string source;
+        unsigned code = 0;
+        std::uint64_t instruction = 0;
+        Picoseconds time = 0;
+    };
+
+    void annotate(MachineEvent& event);
+    void apply_reset_write(Picoseconds at);
+    bool runnable(unsigned processor) const { return processor == kCmep || released_; }
+    std::uint64_t instructions(unsigned processor);
+    Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
+    RunResult run_slice(unsigned processor, std::uint64_t count);
+    void advance_clock();
+    End run_loop(std::uint64_t max_instructions);
+
+    MachineOptions options_;
+    std::shared_ptr<Scu> scu_;
+    std::shared_ptr<Pl310> pl310_;
+    std::array<std::unique_ptr<ArmCore>, 4> cores_;
+
+    Picoseconds time_[kProcessors] = {};  // each processor's own time
+    bool asleep_[kProcessors] = {};
+    std::uint64_t cmep_remainder_ = 0;    // of the Cmep's time: see elapsed
+    unsigned running_ = kNobody;          // whose slice it is
+    std::uint64_t slice_start_ = 0;       // that processor's instruction count when the slice began
+
+    bool released_ = false;
+    std::uint32_t reset_word_ = 0;        // what the reset register last held
+    ResetWrite reset_write_ = ResetWrite::None;  // written since it was last acted on
+    std::optional<unsigned> until_;
+    bool reached_ = false;
+    std::vector<Progress> progress_;
+};
+
+}  // namespace vitaemu

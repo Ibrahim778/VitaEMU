@@ -50,11 +50,19 @@ struct MachineOptions {
     std::uint64_t seed = 0;                    // of the hardware random number generator
     std::size_t dram_bytes = 0x20000000;       // 512 MiB
     std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
+    // For VitaMachine, which runs the ARM beside the Cmep (docs/STANDINS.md):
+    std::uint64_t arm_ps_per_instruction = 1000;  // the time one ARM instruction takes, in picoseconds
+    std::uint64_t arm_slice = 256;                // instructions an ARM core runs before the machine looks again
+    std::uint64_t cmep_slice = 1000;              // the same for the Cmep
 };
 
 struct MachineEvent {
     std::string kind, text;
-    std::uint64_t instruction = 0;  // how many the processor had run
+    std::uint64_t instruction = 0;  // how many the processor that caused it had run
+    // The clock when it happened, in picoseconds, as that processor had it. 0 in a
+    // CmepMachine on its own, which keeps no clock.
+    std::uint64_t time = 0;
+    std::string source = "cmep";    // the processor that was running: "cmep", "arm0"...
 };
 
 class CmepMachine {
@@ -71,6 +79,12 @@ public:
     Uart& uart(unsigned port) { return *uarts_.at(port); }
     Gpio& gpio(unsigned port) { return *gpios_.at(port); }
     Pervasive& pervasive() { return *pervasive_; }
+    // The same objects, for a second address space to map (VitaMachine's ARM bus).
+    std::shared_ptr<Uart> uart_ptr(unsigned port) const { return uarts_.at(port); }
+    std::shared_ptr<Gpio> gpio_ptr(unsigned port) const { return gpios_.at(port); }
+    std::shared_ptr<Pervasive> pervasive_ptr() const { return pervasive_; }
+    std::shared_ptr<Ram> secure_ram0() const { return secure_ram0_; }  // the scratch buffer
+    std::shared_ptr<Ram> dram() const { return dram_; }
     Mailbox& mailbox() { return *mailbox_; }
     BootStatus& boot_status() { return *boot_status_; }
     StatusBlock& status_block() { return *status_block_; }
@@ -95,6 +109,9 @@ public:
     // "uart", "progress", "arm reset": in the order they happened.
     const std::vector<MachineEvent>& events() const { return events_; }
     std::function<void(const MachineEvent&)> on_event;  // called as each one happens
+    // For a machine this one is part of (VitaMachine): called with each event before it
+    // is listed, to say which processor caused it and when. Not for anyone else.
+    std::function<void(MachineEvent&)> annotate;
 
     enum class End {
         Budget,   // ran the instructions it was given
@@ -118,6 +135,7 @@ private:
 
     Random random_;
     std::vector<MachineEvent> events_;
+    std::shared_ptr<Ram> secure_ram0_, dram_;
     std::shared_ptr<Mailbox> mailbox_;
     std::shared_ptr<BootStatus> boot_status_;
     std::shared_ptr<StatusBlock> status_block_;

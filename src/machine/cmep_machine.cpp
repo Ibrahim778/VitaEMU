@@ -18,9 +18,11 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     bus.map_ram(cmepmap::sram, sram_ram, 0, cmepmap::sram_size, "sram");
     bus.map_ram(cmepmap::sram_cached, sram_ram, 0, cmepmap::sram_size, "sram (cached)");
     bus.map_ram(cmepmap::cache_tags, std::make_shared<Ram>(cmepmap::cache_tags_size), 0, cmepmap::cache_tags_size, "cache tags");
-    bus.map_ram(cmepmap::secure_ram0, std::make_shared<Ram>(cmepmap::secure_ram0_size), 0, cmepmap::secure_ram0_size, "secure sram 0");
+    secure_ram0_ = std::make_shared<Ram>(cmepmap::secure_ram0_size);
+    bus.map_ram(cmepmap::secure_ram0, secure_ram0_, 0, cmepmap::secure_ram0_size, "secure sram 0");
     bus.map_ram(cmepmap::secure_ram1, std::make_shared<Ram>(cmepmap::secure_ram1_size), 0, cmepmap::secure_ram1_size, "secure sram 1");
-    bus.map_ram(cmepmap::dram, std::make_shared<Ram>(options.dram_bytes), 0, options.dram_bytes, "dram");
+    dram_ = std::make_shared<Ram>(options.dram_bytes);
+    bus.map_ram(cmepmap::dram, dram_, 0, options.dram_bytes, "dram");
 
     mailbox_ = std::make_shared<Mailbox>();
     boot_status_ = std::make_shared<BootStatus>();
@@ -148,7 +150,13 @@ void CmepMachine::cmep_reset() {
 }
 
 void CmepMachine::event(const std::string& kind, const std::string& text) {
-    events_.push_back(MachineEvent{kind, text, cpu.instructions()});
+    MachineEvent e;
+    e.kind = kind;
+    e.text = text;
+    e.instruction = cpu.instructions();
+    if (annotate)
+        annotate(e);
+    events_.push_back(std::move(e));
     diag.event(kind == "uart" ? Channel::Uart : Channel::Event, kind + ": " + text);
     if (on_event)
         on_event(events_.back());

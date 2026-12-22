@@ -130,10 +130,11 @@ target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_stor
 
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
+    src/machine/vita_machine.cpp
     src/machine/stage0.cpp
     src/machine/arm_standin.cpp
     src/machine/run_command.cpp)
-target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_boot)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot)
 
 add_executable(vitaemu tools/vitaemu/main.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine)
@@ -196,7 +197,10 @@ foreach(t
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
-        scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side)
+        scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side
+        vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_interleave_repeatable vita_machine_clock vita_machine_unmodelled_register_stops
+        vita_machine_arm_stuck_wait vita_machine_all_asleep)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

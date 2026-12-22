@@ -5,9 +5,11 @@
 // addresses and sizes, never data bytes.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -66,6 +68,21 @@ public:
     // mean it went on to compute; a register reported as pending is not a stuck wait.
     void set_stuck_window(std::uint64_t instructions) { stuck_window_ = instructions; }
 
+    // Several processors can report to one Diagnostics. Each has a stuck-wait window of
+    // its own: what one reads, writes or computes says nothing about the other's wait.
+    // The machine says whose turn it is before it runs that processor; accesses and
+    // instructions reported from then on are that processor's. 0 is the processor of a
+    // machine with only one, and the one selected to begin with. std::out_of_range for
+    // an index of kProcessors or more.
+    static constexpr unsigned kProcessors = 5;  // the Cmep and four ARM cores
+    void select_processor(unsigned index) {
+        if (index >= kProcessors)
+            throw std::out_of_range("Diagnostics::select_processor");
+        selected_ = index;
+    }
+    // What a stuck-wait report calls it ("core 0"); nothing by default.
+    void name_processor(unsigned index, std::string name) { windows_.at(index).name = std::move(name); }
+
     static std::string format(const MmioRecord& record);
 
 private:
@@ -80,15 +97,21 @@ private:
     bool stopped_ = false;
     StopReport report_;
 
+    // One processor's wait, as far as it has been watched.
+    struct Window {
+        std::string name;
+        std::uint64_t instructions = 0;
+        unsigned addresses = 0;  // 0, 1 or 2
+        std::uint64_t key[2] = {};  // address, with bit 32 set for a control-bus register
+        std::uint32_t value[2] = {};  // what each last read as
+        std::uint32_t pc = 0;
+        std::uint64_t since_read = 0;  // instructions since the last read in the window
+    };
     std::uint64_t stuck_window_ = 50'000'000;
-    std::uint64_t window_instructions_ = 0;
-    unsigned window_addresses_ = 0;  // 0, 1, 2, or 3 meaning "more than two"
-    std::uint64_t window_key_[2] = {};  // address, with bit 32 set for a control-bus register
-    std::uint32_t window_value_[2] = {};  // what each last read as
+    std::array<Window, kProcessors> windows_;
+    unsigned selected_ = 0;
     bool window_has_device() const;
-    std::uint32_t window_pc_ = 0;
     std::uint32_t pc_ = 0;
-    std::uint64_t since_read_ = 0;  // instructions since the last read in the window
 };
 
 }  // namespace vitaemu

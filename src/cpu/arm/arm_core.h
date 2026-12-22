@@ -64,7 +64,9 @@ public:
     // Writing r15 sets where the core runs next; bit 0 chooses Thumb state, as bx does.
     void set_reg(unsigned n, std::uint32_t value);
     std::uint32_t cpsr() const;
-    std::uint64_t instructions() const;  // since construction
+    // Completed since construction. Asked from inside a run (by a device the core is
+    // accessing), it counts the instructions before the one making the access.
+    std::uint64_t instructions() const;
     unsigned index() const;
 
     bool halted() const;  // asleep at a wfi, until a run finds a line high: see run

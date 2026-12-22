@@ -43,9 +43,10 @@ std::string Diagnostics::format(const MmioRecord& r) {
 }
 
 void Diagnostics::restart_window() {
-    window_instructions_ = 0;
-    window_addresses_ = 0;
-    since_read_ = 0;
+    Window& w = windows_[selected_];
+    w.instructions = 0;
+    w.addresses = 0;
+    w.since_read = 0;
 }
 
 void Diagnostics::on_access(std::uint32_t pc, Addr addr, unsigned size, bool write, std::uint32_t value) {
@@ -83,8 +84,9 @@ void Diagnostics::on_control_bus(std::uint32_t pc, std::uint32_t reg, bool write
 }
 
 bool Diagnostics::window_has_device() const {
-    for (unsigned i = 0; i < window_addresses_ && i < 2; i++)
-        if (!(window_key_[i] >> 32))
+    const Window& w = windows_[selected_];
+    for (unsigned i = 0; i < w.addresses && i < 2; i++)
+        if (!(w.key[i] >> 32))
             return true;
     return false;
 }
@@ -99,6 +101,7 @@ void Diagnostics::note(const MmioRecord& r) {
 
 void Diagnostics::record(const MmioRecord& r) {
     note(r);
+    Window& w = windows_[selected_];
 
     // Stuck-wait bookkeeping: a write, or a third address, is progress.
     if (r.write) {
@@ -106,42 +109,43 @@ void Diagnostics::record(const MmioRecord& r) {
         return;
     }
     const std::uint64_t key = r.addr | (r.control_bus ? std::uint64_t{1} << 32 : 0);
-    since_read_ = 0;
-    for (unsigned i = 0; i < window_addresses_ && i < 2; i++)
-        if (window_key_[i] == key) {
+    w.since_read = 0;
+    for (unsigned i = 0; i < w.addresses && i < 2; i++)
+        if (w.key[i] == key) {
             // A device register that reads differently each time is being used, not
             // waited on. (The timer's own status is expected to change.)
-            if (!r.control_bus && window_value_[i] != r.value) {
+            if (!r.control_bus && w.value[i] != r.value) {
                 restart_window();
-                window_pc_ = r.pc;
-                window_key_[0] = key;
-                window_value_[0] = r.value;
-                window_addresses_ = 1;
+                w.pc = r.pc;
+                w.key[0] = key;
+                w.value[0] = r.value;
+                w.addresses = 1;
             }
             return;
         }
-    if (window_addresses_ >= 2) {
+    if (w.addresses >= 2) {
         restart_window();
         return;
     }
-    if (window_addresses_ == 0)
-        window_pc_ = r.pc;
-    window_value_[window_addresses_] = r.value;
-    window_key_[window_addresses_++] = key;
+    if (w.addresses == 0)
+        w.pc = r.pc;
+    w.value[w.addresses] = r.value;
+    w.key[w.addresses++] = key;
 }
 
 void Diagnostics::note_instructions(std::uint64_t count) {
-    if (window_addresses_ == 0) {
-        window_instructions_ = 0;  // nothing is being polled: a computation, not a wait
+    Window& w = windows_[selected_];
+    if (w.addresses == 0) {
+        w.instructions = 0;  // nothing is being polled: a computation, not a wait
         return;
     }
-    since_read_ += count;
-    if (since_read_ > stuck_window_ / 4) {
+    w.since_read += count;
+    if (w.since_read > stuck_window_ / 4) {
         restart_window();  // the reads stopped: it is computing, not waiting
         return;
     }
-    window_instructions_ += count;
-    if (window_instructions_ < stuck_window_ || stopped_)
+    w.instructions += count;
+    if (w.instructions < stuck_window_ || stopped_)
         return;
     const auto name = [](std::uint64_t key) {
         char buf[40];
@@ -151,11 +155,11 @@ void Diagnostics::note_instructions(std::uint64_t count) {
             std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(key));
         return std::string(buf);
     };
-    std::string detail = "the program has only been reading " + name(window_key_[0]);
-    if (window_addresses_ == 2)
-        detail += " and " + name(window_key_[1]);
-    detail += " for " + std::to_string(window_instructions_) + " instructions; whatever it is waiting for never happens";
-    stop("stuck wait", window_pc_, detail);
+    std::string detail = (w.name.empty() ? std::string() : w.name + ": ") + "the program has only been reading " + name(w.key[0]);
+    if (w.addresses == 2)
+        detail += " and " + name(w.key[1]);
+    detail += " for " + std::to_string(w.instructions) + " instructions; whatever it is waiting for never happens";
+    stop("stuck wait", w.pc, detail);
 }
 
 void Diagnostics::event(Channel channel, const std::string& text) {
