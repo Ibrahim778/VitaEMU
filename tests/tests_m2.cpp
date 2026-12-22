@@ -611,6 +611,67 @@ void console_create() {
     CHECK(a.installed_version() == 0 && !a.idstorage().leaf(0x80) && a.idstorage().leaf(0x115));
 }
 
+// DIP switches are bits of the syscon's scratchpad, where second_loader reads them
+// (docs/boot/kbl-param.md).
+void console_dip_switches() {
+    const fs::path dir = scratch_dir("console_dip_switches");
+    Console c = console_a();
+    // A console as it is made has every switch off.
+    CHECK(c.scratchpad() == Bytes(kScratchpadSize, 0));
+    for (unsigned n = 0; n < 256; n++)
+        CHECK(!c.dip_switch(n));
+    c.set_dip_switch(197, true);
+    CHECK(c.dip_switch(197) && !c.dip_switch(196) && !c.dip_switch(198));
+    // Switch n is bit n & 31 of word n >> 5, the words little-endian from offset 0xE0.
+    Bytes expected(kScratchpadSize, 0);
+    expected[0xE0 + 4 * 6 + 0] = 0x20;  // 197 = word 6, bit 5
+    CHECK(c.scratchpad() == expected);
+    c.set_dip_switch(159, true);  // word 4, bit 31
+    c.set_dip_switch(0, true);
+    c.set_dip_switch(255, true);
+    expected[0xE0 + 4 * 4 + 3] = 0x80;
+    expected[0xE0] = 0x01;
+    expected[0xFF] = 0x80;
+    CHECK(c.scratchpad() == expected);
+    c.set_dip_switch(0, false);
+    c.set_dip_switch(255, false);
+    c.set_dip_switch(255, false);  // off twice is off
+    CHECK(!c.dip_switch(0) && !c.dip_switch(255) && c.dip_switch(159) && c.dip_switch(197));
+    // Word 3 is the ASLR seed, which second_loader draws itself: not a switch to set.
+    for (unsigned n : {96u, 97u, 111u, 127u}) {
+        const Bytes before = c.scratchpad();
+        try {
+            c.set_dip_switch(n, true);
+            CHECK(false);
+        } catch (const std::invalid_argument& e) {
+            CHECK(std::string(e.what()).find("ASLR") != std::string::npos);
+        }
+        CHECK(throws<std::invalid_argument>([&] { c.set_dip_switch(n, false); }));
+        CHECK(c.scratchpad() == before && !c.dip_switch(n));
+    }
+    c.set_dip_switch(95, true);
+    c.set_dip_switch(128, true);
+    CHECK(c.dip_switch(95) && c.dip_switch(128));
+    c.set_dip_switch(95, false);
+    c.set_dip_switch(128, false);
+    // There are 256.
+    CHECK(throws<std::invalid_argument>([&] { c.set_dip_switch(256, true); }));
+    CHECK(throws<std::invalid_argument>([&] { (void)c.dip_switch(256); }));
+
+    c.save(dir / "one");
+    const Console loaded = Console::load(dir / "one");
+    CHECK(loaded.dip_switch(197) && loaded.dip_switch(159) && !loaded.dip_switch(196) && !loaded.dip_switch(0));
+    CHECK(loaded.scratchpad() == c.scratchpad() && loaded.fingerprint() == c.fingerprint());
+    // What an installation writes back keeps them.
+    loaded.save_state(dir / "one");
+    CHECK(Console::load(dir / "one").dip_switch(197));
+    // And a console saved without any is as before: a scratchpad of zeros.
+    console_a().save(dir / "plain");
+    CHECK(read_file(dir / "plain" / "scratchpad.bin") == Bytes(kScratchpadSize, 0));
+    for (unsigned n = 0; n < 256; n++)
+        CHECK(!Console::load(dir / "plain").dip_switch(n));
+}
+
 void console_save_load() {
     const fs::path dir = scratch_dir("console_save_load");
     Console c = console_a();
@@ -1403,6 +1464,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["idstorage_defaults"] = idstorage_defaults;
     tests["console_create"] = console_create;
     tests["console_save_load"] = console_save_load;
+    tests["console_dip_switches"] = console_dip_switches;
     tests["console_install_version"] = console_install_version;
     tests["personalise_roundtrip"] = personalise_roundtrip;
     tests["loader_checks_pass"] = loader_checks_pass;

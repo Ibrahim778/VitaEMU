@@ -58,7 +58,7 @@ Unicorn, which takes a few minutes.
 vitaemu-fw info    <PSP2UPDAT.PUP>
 vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
-vitaemu-fw console new <console-dir> [--seed <text>]
+vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
@@ -68,21 +68,36 @@ vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file
 
 ```
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
-            [--keys <dir>] [--trace <channels>] [--max-instructions <n>] [--arm-script]
+            [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
+            [--until <code>] [--arm-slice <n>] [--arm-script]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
 checked, decrypted and in memory; the keyring filled and locked) and runs until the
-program stops, sleeps for good, or touches hardware the emulator does not have. It
-prints UART text and progress codes as they happen, then why the run ended and, after
-a stop, the last device accesses before it. Exit status 0 means `second_loader`
-reported success; anything else (a failure report, a stop, the instruction limit) is 1.
-With `--arm-script` the run goes on past that point with the ARM stand-in, and exit
-status 0 means `secure_kernel` also started, answered the stand-in's request with
-success and went back to sleep. `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`,
-`event`, separated by commas; values read from or written to key registers, and the
-data registers of the syscon port, the eMMC and the big-number unit, are shown as
-`<masked>`.
+program stops, sleeps for good, or touches hardware the emulator does not have. When
+`second_loader` releases the ARM, core 0 starts and the two processors run on one
+clock. UART text and progress codes are printed as they happen, each with the
+processor it came from (`cmep:`, `arm0:`), then why the run ended and, after a stop,
+the last device accesses before it. The last line says how far the run got.
+
+Exit status 0 means the run showed progress code `0x83`, the last one this build is
+known to reach, and `second_loader` did not report failure; a stop after that code is
+reported as information ("stopped beyond what this build models"). Anything else is 1.
+
+- `--until <code>` ends the run when that progress code is shown (`0x82`, or `130`).
+  Exit status 0 then means only that the code was shown.
+- `--arm-slice <n>` is how many instructions an ARM core runs before another
+  processor has its turn (default 256). 1 is the most exact and the slowest.
+- `--max-instructions <n>` is the limit for both processors together.
+- `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
+  separated by commas. `arm` is what a core does: leaving reset, exceptions, changes
+  of world, sleep and wake. Values read from or written to key registers, and the
+  data registers of the syscon port, the eMMC and the big-number unit, are shown as
+  `<masked>`.
+- `--arm-script` stops at `second_loader`'s success instead (the ARM core does not
+  run) and goes on with the ARM stand-in; exit status 0 then means `secure_kernel`
+  started, answered the stand-in's request with success and went back to sleep. Not
+  with `--until` or `--arm-slice`.
 
 ### An emulated console
 
@@ -104,7 +119,11 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 | `scratchpad.bin` | the syscon's scratchpad |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
-`--seed` makes the console reproducible, for tests.
+`--seed` makes the console reproducible, for tests. `--dip <n>` turns DIP switch `n`
+(0-255) on and may be given several times; without it every switch is off. The
+switches are bits of `scratchpad.bin`, where `second_loader` reads them
+([docs/boot/kbl-param.md](docs/boot/kbl-param.md), "DIP switches"). 96-127 are refused:
+that word is the ASLR seed, which the loader draws itself.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows

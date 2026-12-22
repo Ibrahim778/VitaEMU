@@ -17,7 +17,8 @@
 
 namespace vitaemu {
 
-enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event };
+enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event, Arm };
+inline constexpr int kChannels = 7;
 
 struct MmioRecord {
     std::uint32_t pc = 0;
@@ -103,7 +104,7 @@ private:
     void note(const MmioRecord& record);  // into the recent list and the trace, nothing more
     void restart_window();
 
-    bool enabled_[6] = {};
+    bool enabled_[kChannels] = {};
     std::function<void(const std::string&)> sink_;
     std::vector<std::pair<Addr, Addr>> masks_;
     std::deque<MmioRecord> recent_;

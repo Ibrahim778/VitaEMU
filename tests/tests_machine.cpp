@@ -1449,9 +1449,14 @@ void run_command_arm_script() {
         for (const std::string& line : ok.lines)
             arm_lines += line.find("arm stand-in: ") == 0;
         CHECK(arm_lines == 7);
-        // Without the flag the run ends where it did before.
+        // Without the flag the run goes on into the ARM itself, and this made-up loader
+        // leaves it nothing to run: second_loader's success is said, and is not enough.
         const Outcome plain = run(good, false);
-        CHECK(plain.status == 0 && plain.lines.back() == "second_loader reported success: the ARM is released to run the kernel boot loader");
+        CHECK(plain.status == 1);
+        CHECK(std::find(plain.lines.begin(), plain.lines.end(),
+                        "second_loader reported success: the ARM is released to run the kernel boot loader") != plain.lines.end());
+        for (const std::string& line : plain.lines)
+            CHECK(line.find("arm stand-in") == std::string::npos);
     }
     // second_loader's failure ends the run before the stand-in does anything.
     {
@@ -1733,8 +1738,16 @@ void second_loader_reaches_success() {
     RunRequest request;
     std::vector<std::string> lines;
     request.out = [&](const std::string& line) { lines.push_back(line); };
-    CHECK(run_second_loader(real.dev, console, keys, request) == 0);
-    CHECK(!lines.empty() && lines.back().find("second_loader reported success") == 0);
+    // It goes on into the ARM, whose boot loader gets to the last code this build knows.
+    const int status = run_second_loader(real.dev, console, keys, request);
+    for (std::size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); i++)
+        if (lines[i].find("uart: session ID") == std::string::npos)
+            std::printf("  %s\n", lines[i].c_str());
+    CHECK(status == 0 && !lines.empty() && lines.back().find("reached 0x83") == 0);
+    CHECK(std::find(lines.begin(), lines.end(),
+                    "second_loader reported success: the ARM is released to run the kernel boot loader") != lines.end());
+    CHECK(std::find(lines.begin(), lines.end(), "cmep: progress: 0x40") != lines.end());
+    CHECK(std::find(lines.begin(), lines.end(), "arm0: progress: 0x83") != lines.end());
 }
 
 
@@ -1935,169 +1948,6 @@ void stage3_traces_masked() {
         bignum_length = bignum_length || line.find("bignum modular exponentiation") != std::string::npos;
     }
     CHECK(emmc_length && bignum_length);
-}
-
-// ---------------------------------------------------------------- the run command
-
-void run_command_tests(bool exit_status_only) {
-    const MachineKeys keys = fake_machine_keys();
-    struct Result {
-        int status;
-        std::vector<std::string> lines;
-        bool has(const std::string& part) const {
-            for (const std::string& line : lines)
-                if (line.find(part) != std::string::npos)
-                    return true;
-            return false;
-        }
-    };
-    const auto run = [&](const Asm& code, std::uint64_t budget = 100000, const std::string& trace = "") {
-        const Bytes body = whole_blocks(code.bytes());
-        const Installed in(&body);
-        RunRequest request;
-        request.max_instructions = budget;
-        request.swap_smi_modulus = false;  // the made-up loader holds no SMI modulus
-        request.machine = small();
-        request.trace = parse_trace_channels(trace);
-        Result result;
-        request.out = [&](const std::string& line) { result.lines.push_back(line); };
-        result.status = run_second_loader(*in.dev, in.console, keys, request);
-        return result;
-    };
-    // The exit status says one thing: did second_loader report success.
-    const auto mailbox_then_sleep = [](std::initializer_list<std::uint32_t> words) {
-        Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::mailbox);
-        for (std::uint32_t w : words) {
-            a.li(r2, w);
-            a.sw(r2, r1);
-        }
-        a.sleep();
-        return a;
-    };
-    {
-        // As the real loader ends: "release the ARM" (0x604 over the word it found), then 0x700.
-        const Result ok = run(mailbox_then_sleep({0x605, 0x700}));
-        CHECK(ok.status == 0 && ok.lines.back() == "second_loader reported success: the ARM is released to run the kernel boot loader");
-        CHECK(ok.has("mailbox word 00000700"));
-        // The success word alone is enough; what follows it is not judged.
-        CHECK(run(mailbox_then_sleep({0x604})).status == 0);
-        // Failure, in any order with anything else, is failure.
-        for (const auto& words : std::vector<std::vector<std::uint32_t>>{{0x609}, {0x609, 0x700}, {0x605, 0x609}, {0x60D}}) {
-            Asm a(cmepmap::sram);
-            a.li(r1, cmepmap::mailbox);
-            for (std::uint32_t w : words) {
-                a.li(r2, w);
-                a.sw(r2, r1);
-            }
-            a.sleep();
-            const Result bad = run(a);
-            CHECK(bad.status == 1 && bad.lines.back() == "the loader reported failure");
-        }
-        // However many words follow the success word, a failure word among them counts.
-        {
-            Asm a(cmepmap::sram);
-            a.li(r1, cmepmap::mailbox);
-            a.li(r2, 0x605);
-            a.sw(r2, r1);
-            a.li(r2, 0x700);
-            for (int i = 0; i < 70; i++)
-                a.sw(r2, r1);
-            a.li(r2, 0x609);
-            a.sw(r2, r1);
-            a.sleep();
-            const Result late = run(a);
-            CHECK(late.status == 1 && late.lines.back() == "the loader reported failure");
-        }
-        // Neither word: not success. Nor is 0x700 alone, or half of the success word.
-        CHECK(run(mailbox_then_sleep({})).status == 1 && run(mailbox_then_sleep({0x700})).status == 1);
-        CHECK(run(mailbox_then_sleep({0x600})).status == 1 && run(mailbox_then_sleep({0x004})).status == 1);
-        // Success reported and then a stop, or still running: not success.
-        Asm s2(cmepmap::sram);
-        s2.li(r1, cmepmap::mailbox);
-        s2.li(r2, 0x605);
-        s2.sw(r2, r1);
-        s2.li(r1, cmepmap::pervasive + 0x4018);
-        s2.lw(r2, r1);
-        s2.sleep();
-        CHECK(run(s2).status == 1);
-        Asm s3(cmepmap::sram);
-        s3.li(r1, cmepmap::mailbox);
-        s3.li(r2, 0x605);
-        s3.sw(r2, r1);
-        s3.label("spin");
-        s3.bra("spin");
-        CHECK(run(s3, 5000).status == 1);
-    }
-    if (exit_status_only)
-        return;
-    const auto hello = [] {
-        Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::uart0);
-        for (char c : std::string("hi\n")) {
-            a.movi8(r3, c);
-            a.sw16(r3, 0x70, r1);
-        }
-        return a;
-    };
-    {
-        Asm a = hello();
-        a.sleep();
-        const Result r = run(a);
-        // Asleep without a word about success is not success.
-        CHECK(r.status == 1 && r.lines.size() == 4);
-        CHECK(r.lines[0].find("stage 0") == 0 && r.lines[1] == "uart: hi");
-        CHECK(r.lines[2].find("idle after 9 instructions") == 0 && r.has("mailbox word 00000001"));
-        CHECK(r.lines[3] == "the loader went to sleep without reporting success or failure");
-        // With the channel traced the text comes once, through the trace.
-        const Result traced = run(a, 100000, "uart,mmio");
-        CHECK(traced.status == 1 && traced.has("  uart: hi") && !traced.has("\nuart: hi"));
-        std::size_t shown = 0;
-        for (const std::string& line : traced.lines)
-            shown += line.find("uart: hi") != std::string::npos;
-        CHECK(shown == 1 && traced.has("W32 e2030070"));
-    }
-    {
-        // The loader's own failure report: 0x608 in the mailbox word, then sleep.
-        Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::mailbox);
-        a.lw(r2, r1);
-        a.or3(r2, r2, 0x608);
-        a.sw(r2, r1);
-        a.sleep();
-        const Result r = run(a);
-        CHECK(r.status == 1 && r.has("mailbox word 00000609") && r.has("reported failure"));
-    }
-    {
-        Asm a(cmepmap::sram);
-        a.label("spin");
-        a.addi(r1, 1);
-        a.bra("spin");
-        const Result r = run(a, 5000);
-        CHECK(r.status == 1 && r.has("still running after 5000 instructions"));
-    }
-    {
-        // A stop that is not the expected one is a failure, and says where.
-        Asm a(cmepmap::sram);
-        a.li(r1, cmepmap::pervasive + 0x4018);
-        a.lw(r2, r1);
-        a.sleep();
-        const Result r = run(a);
-        CHECK(r.status == 1 && r.has("unmapped access at pc 00040008") && r.has("e3104018"));
-    }
-    CHECK(parse_trace_channels("").empty() && parse_trace_channels("event,,mmio").size() == 2);
-    CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
-    // With the swap asked for and no modulus in the image, nothing runs.
-    {
-        const Bytes body = whole_blocks(hello().bytes());
-        const Installed in(&body);
-        RunRequest request;
-        request.machine = small();
-        std::vector<std::string> lines;
-        request.out = [&](const std::string& line) { lines.push_back(line); };
-        CHECK(throws<FormatError>([&] { run_second_loader(*in.dev, in.console, keys, request); }));
-        CHECK(lines.empty());
-    }
 }
 
 // ---------------------------------------------------------------- VitaMachine: both processors
@@ -2689,6 +2539,392 @@ void vita_machine_all_asleep() {
     CHECK(awake.cmep.cpu.instructions() == 19999 && awake.core(0).instructions() == 1);
 }
 
+// ---------------------------------------------------------------- the run command
+
+// The Cmep's part of a made-up second loader: it leaves `program` at the start of the
+// scratch buffer, where a released ARM core starts. Uses r1, r2.
+void emit_arm_program(Asm& a, const arm::Prog& program) {
+    a.li(r1, cmepmap::secure_ram0);
+    for (std::size_t i = 0; i < program.words.size(); i++) {
+        a.li(r2, program.words[i]);
+        a.sw16(r2, static_cast<int>(4 * i), r1);
+    }
+}
+
+// An ARM program that shows `codes` on the progress display and sleeps. `pause_before`
+// (an index into codes, or -1) puts some thousands of instructions before that code,
+// so that it falls in a later slice than the one before it.
+arm::Prog arm_progress_program(const std::vector<unsigned>& codes, int pause_before = -1) {
+    arm::Prog p;
+    p.li(0, armmap::gpio0);
+    for (std::size_t i = 0; i < codes.size(); i++) {
+        if (static_cast<int>(i) == pause_before) {
+            p.li(2, 3000);
+            const std::uint32_t loop = p.here();
+            p.op(arm::subs_imm(2, 2, 1));
+            p.bne(loop);
+        }
+        p.li(1, codes[i] << 16);
+        p.op(arm::str(1, 0, 8));
+    }
+    p.op(arm::kWfi);
+    return p;
+}
+
+struct Ran {
+    int status = -1;
+    std::vector<std::string> lines;
+    bool has(const std::string& part) const { return index_of(part) >= 0; }
+    int index_of(const std::string& part) const {
+        for (std::size_t i = 0; i < lines.size(); i++)
+            if (lines[i].find(part) != std::string::npos)
+                return static_cast<int>(i);
+        return -1;
+    }
+    std::size_t count(const std::string& part) const {
+        std::size_t n = 0;
+        for (const std::string& line : lines)
+            n += line.find(part) != std::string::npos;
+        return n;
+    }
+};
+
+Ran run_made_up_loader(const Asm& code, const std::function<void(RunRequest&)>& change = {}) {
+    const MachineKeys keys = fake_machine_keys();
+    const Bytes body = whole_blocks(code.bytes());
+    const Installed in(&body);
+    RunRequest request;
+    request.max_instructions = 100000;
+    request.swap_smi_modulus = false;  // the made-up loader holds no SMI modulus
+    request.machine = small();
+    if (change)
+        change(request);
+    Ran result;
+    request.out = [&](const std::string& line) { result.lines.push_back(line); };
+    result.status = run_second_loader(*in.dev, in.console, keys, request);
+    return result;
+}
+
+// A made-up second loader: shows 0x40, leaves the ARM its program, writes `mailbox`
+// (as the real one ends: 0x604 over the word it found, then 0x700), lets the ARM go
+// and sleeps for good.
+Asm loader_releasing(const arm::Prog& program, const std::vector<std::uint32_t>& mailbox = {0x605, 0x700}) {
+    Asm a(cmepmap::sram);
+    a.li(r1, cmepmap::gpio0);
+    a.li(r2, 0x00400000);
+    a.sw16(r2, 8, r1);
+    emit_arm_program(a, program);
+    a.li(r1, cmepmap::mailbox);
+    for (std::uint32_t w : mailbox) {
+        a.li(r2, w);
+        a.sw(r2, r1);
+    }
+    emit_release(a);
+    a.sleep();
+    return a;
+}
+
+void run_command_tests(bool exit_status_only) {
+    const auto run = [](const Asm& code, const std::function<void(RunRequest&)>& change = {}) {
+        return run_made_up_loader(code, change);
+    };
+    const auto mailbox_then_sleep = [](std::initializer_list<std::uint32_t> words) {
+        Asm a(cmepmap::sram);
+        a.li(r1, cmepmap::mailbox);
+        for (std::uint32_t w : words) {
+            a.li(r2, w);
+            a.sw(r2, r1);
+        }
+        a.sleep();
+        return a;
+    };
+    const std::string success = "second_loader reported success: the ARM is released to run the kernel boot loader";
+    // The exit status says one thing: did the run get as far as this build is known to
+    // get (kLastKnownProgress), without second_loader reporting failure.
+    CHECK(kLastKnownProgress == 0x83);
+    {
+        const Ran ok = run(loader_releasing(arm_progress_program({0x81, 0x82, 0x83})));
+        CHECK(ok.status == 0);
+        // Each code with the processor that showed it, the Cmep's first.
+        const int c40 = ok.index_of("cmep: progress: 0x40"), a81 = ok.index_of("arm0: progress: 0x81"),
+                  a82 = ok.index_of("arm0: progress: 0x82"), a83 = ok.index_of("arm0: progress: 0x83");
+        CHECK(c40 > 0 && c40 < a81 && a81 < a82 && a82 < a83);
+        CHECK(ok.count("progress: ") == 4 && !ok.has("arm0: progress: 0x40") && !ok.has("cmep: progress: 0x8"));
+        CHECK(ok.has(success) && ok.has("mailbox word 00000700"));
+        CHECK(ok.lines.back().find("reached 0x83") == 0 && ok.lines.back().find("asleep") != std::string::npos);
+
+        // The ARM stops showing codes at 0x82: not as far as this build gets.
+        const Ran early = run(loader_releasing(arm_progress_program({0x81, 0x82})));
+        CHECK(early.status == 1 && early.has(success) && early.has("arm0: progress: 0x82") && !early.has("progress: 0x83"));
+        CHECK(early.lines.back().find("0x82") != std::string::npos && early.lines.back().find("arm0") != std::string::npos);
+        CHECK(early.lines.back().find("0x83") != std::string::npos);  // and what it was expected to reach
+
+        // second_loader's word of success alone is not the end any more: the ARM has to get there.
+        const Ran no_arm = run(mailbox_then_sleep({0x605, 0x700}));
+        CHECK(no_arm.status == 1 && no_arm.has(success) && no_arm.has("mailbox word 00000700"));
+        CHECK(no_arm.lines.back().find("no progress code") != std::string::npos);
+        CHECK(run(mailbox_then_sleep({0x604})).status == 1);
+
+        // Failure, in any order with anything else, is failure: also when the ARM got to 0x83.
+        const arm::Prog all = arm_progress_program({0x81, 0x82, 0x83});
+        for (const auto& words : std::vector<std::vector<std::uint32_t>>{{0x609}, {0x609, 0x700}, {0x605, 0x609}, {0x60D}}) {
+            const Ran bad = run(loader_releasing(all, words));
+            CHECK(bad.status == 1 && bad.has("arm0: progress: 0x83") && bad.lines.back() == "the loader reported failure");
+            Asm a(cmepmap::sram);
+            a.li(r1, cmepmap::mailbox);
+            for (std::uint32_t w : words) {
+                a.li(r2, w);
+                a.sw(r2, r1);
+            }
+            a.sleep();
+            const Ran held = run(a);
+            CHECK(held.status == 1 && held.lines.back() == "the loader reported failure");
+        }
+        // However many words follow the success word, a failure word among them counts.
+        {
+            Asm a(cmepmap::sram);
+            a.li(r1, cmepmap::mailbox);
+            a.li(r2, 0x605);
+            a.sw(r2, r1);
+            a.li(r2, 0x700);
+            for (int i = 0; i < 70; i++)
+                a.sw(r2, r1);
+            a.li(r2, 0x609);
+            a.sw(r2, r1);
+            a.sleep();
+            const Ran late = run(a);
+            CHECK(late.status == 1 && late.lines.back() == "the loader reported failure");
+        }
+        // Neither word is not a report of failure, and 0x83 is what counts.
+        CHECK(run(mailbox_then_sleep({})).status == 1 && run(mailbox_then_sleep({0x700})).status == 1);
+        CHECK(run(loader_releasing(all, {})).status == 0 && run(loader_releasing(all, {0x600})).status == 0);
+
+        // 0x83 and then a stop: the stop is beyond what this build models, and is shown.
+        arm::Prog beyond = arm_progress_program({0x81, 0x82, 0x83});
+        beyond.words.pop_back();  // the wfi
+        beyond.li(3, 0x1C000000);
+        beyond.op(arm::ldr(4, 3, 0));
+        beyond.op(arm::kWfi);
+        const Ran past = run(loader_releasing(beyond));
+        CHECK(past.status == 0 && past.has("stopped beyond what this build models: ") && past.has("core 0"));
+        CHECK(past.has("1c000000") && past.has("last device accesses:"));
+        CHECK(past.lines.back().find("reached 0x83") == 0 && past.lines.back().find("stopped") != std::string::npos);
+        // The same stop before 0x83 is a failure, and says where.
+        arm::Prog before = arm_progress_program({0x81, 0x82});
+        before.words.pop_back();
+        before.li(3, 0x1C000000);
+        before.op(arm::ldr(4, 3, 0));
+        const Ran short_of = run(loader_releasing(before));
+        CHECK(short_of.status == 1 && short_of.has("stopped after ") && !short_of.has("beyond what this build models"));
+        CHECK(short_of.has("core 0") && short_of.lines.back().find("0x82") != std::string::npos);
+        // 0x83 and still running at the limit: reached all the same.
+        arm::Prog spins = arm_progress_program({0x81, 0x82, 0x83});
+        spins.words.pop_back();
+        spins.spin();
+        const Ran on = run(loader_releasing(spins), [](RunRequest& r) { r.max_instructions = 20000; });
+        CHECK(on.status == 0 && on.has("still running after ") && on.lines.back().find("reached 0x83") == 0);
+        // A Cmep that stops, or spins, before the ARM is let go.
+        Asm s2(cmepmap::sram);
+        s2.li(r1, cmepmap::mailbox);
+        s2.li(r2, 0x605);
+        s2.sw(r2, r1);
+        s2.li(r1, cmepmap::pervasive + 0x4018);
+        s2.lw(r2, r1);
+        s2.sleep();
+        CHECK(run(s2).status == 1);
+        Asm s3(cmepmap::sram);
+        s3.li(r1, cmepmap::mailbox);
+        s3.li(r2, 0x605);
+        s3.sw(r2, r1);
+        s3.label("spin");
+        s3.bra("spin");
+        CHECK(run(s3, [](RunRequest& r) { r.max_instructions = 5000; }).status == 1);
+    }
+    if (exit_status_only)
+        return;
+    const auto hello = [] {
+        Asm a(cmepmap::sram);
+        a.li(r1, cmepmap::uart0);
+        for (char c : std::string("hi\n")) {
+            a.movi8(r3, c);
+            a.sw16(r3, 0x70, r1);
+        }
+        return a;
+    };
+    {
+        Asm a = hello();
+        a.sleep();
+        const Ran r = run(a);
+        // Asleep without a word about success is not success.
+        CHECK(r.status == 1 && r.lines.size() == 5);
+        CHECK(r.lines[0].find("stage 0") == 0 && r.lines[1] == "cmep: uart: hi");
+        CHECK(r.lines[2].find("asleep after 9 instructions") != std::string::npos && r.has("mailbox word 00000001"));
+        CHECK(r.lines[3] == "the loader went to sleep without reporting success or failure");
+        CHECK(r.lines[4].find("no progress code") != std::string::npos);
+        // With the channel traced the text still comes once, with its source.
+        const Ran traced = run(a, [](RunRequest& q) { q.trace = parse_trace_channels("uart,mmio"); });
+        CHECK(traced.status == 1 && traced.count("uart: hi") == 1 && traced.has("cmep: uart: hi"));
+        CHECK(traced.has("W32 e2030070"));
+    }
+    {
+        // Text from the ARM on the same port is the ARM's.
+        arm::Prog p;
+        p.li(0, armmap::uart0);
+        for (char c : std::string("yo\n")) {
+            p.op(arm::mov_imm(1, static_cast<std::uint32_t>(c)));
+            p.op(arm::str(1, 0, 0x70));
+        }
+        p.op(arm::kWfi);
+        Asm a = hello();
+        emit_arm_program(a, p);
+        emit_release(a);
+        a.sleep();
+        const Ran r = run(a);
+        const int cmep = r.index_of("cmep: uart: hi"), arm0 = r.index_of("arm0: uart: yo");
+        CHECK(r.status == 1 && cmep > 0 && cmep < arm0 && r.count("uart: ") == 2);
+    }
+    {
+        // The loader's own failure report: 0x608 in the mailbox word, then sleep.
+        Asm a(cmepmap::sram);
+        a.li(r1, cmepmap::mailbox);
+        a.lw(r2, r1);
+        a.or3(r2, r2, 0x608);
+        a.sw(r2, r1);
+        a.sleep();
+        const Ran r = run(a);
+        CHECK(r.status == 1 && r.has("mailbox word 00000609") && r.has("reported failure"));
+    }
+    {
+        Asm a(cmepmap::sram);
+        a.label("spin");
+        a.addi(r1, 1);
+        a.bra("spin");
+        const Ran r = run(a, [](RunRequest& q) { q.max_instructions = 5000; });
+        CHECK(r.status == 1 && r.has("still running after 5000 instructions"));
+    }
+    {
+        // A stop is a failure, and says where.
+        Asm a(cmepmap::sram);
+        a.li(r1, cmepmap::pervasive + 0x4018);
+        a.lw(r2, r1);
+        a.sleep();
+        const Ran r = run(a);
+        CHECK(r.status == 1 && r.has("unmapped access at pc 00040008") && r.has("e3104018"));
+    }
+    {
+        // --arm-slice reaches the machine: the same codes at any slice, and 0 is refused.
+        const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0x83}, 2));
+        const Ran one = run(a, [](RunRequest& q) { q.arm_slice = 1; });
+        const Ran big = run(a, [](RunRequest& q) { q.arm_slice = 4096; });
+        CHECK(one.status == 0 && big.status == 0 && one.count("arm0: progress: ") == 3 && big.count("arm0: progress: ") == 3);
+        CHECK(throws<std::invalid_argument>([&] { run(a, [](RunRequest& q) { q.arm_slice = 0; }); }));
+    }
+    CHECK(parse_trace_channels("").empty() && parse_trace_channels("event,,mmio").size() == 2);
+    CHECK(parse_trace_channels("arm") == std::vector<Channel>{Channel::Arm});
+    CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
+    // With the swap asked for and no modulus in the image, nothing runs.
+    {
+        const MachineKeys keys = fake_machine_keys();
+        const Bytes body = whole_blocks(hello().bytes());
+        const Installed in(&body);
+        RunRequest request;
+        request.machine = small();
+        std::vector<std::string> lines;
+        request.out = [&](const std::string& line) { lines.push_back(line); };
+        CHECK(throws<FormatError>([&] { run_second_loader(*in.dev, in.console, keys, request); }));
+        CHECK(lines.empty());
+    }
+}
+
+// Review Focus 5: --until ends the run at a progress code, and the exit status says
+// whether that code was shown.
+void run_command_until() {
+    // Some thousands of instructions lie between 0x82 and 0x83: more than a slice.
+    const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0x83}, 2));
+    const Ran whole = run_made_up_loader(a);
+    CHECK(whole.status == 0 && whole.has("arm0: progress: 0x83"));
+
+    const Ran at82 = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x82; });
+    CHECK(at82.status == 0 && at82.has("arm0: progress: 0x82") && !at82.has("progress: 0x83"));
+    CHECK(at82.lines.back().find("0x82 appeared") == 0);
+    // A code of the Cmep's ends the run as well, before the ARM has shown anything.
+    const Ran at40 = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x40; });
+    CHECK(at40.status == 0 && at40.has("cmep: progress: 0x40") && !at40.has("arm0: progress"));
+
+    const Ran never = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x99; });
+    CHECK(never.status == 1 && never.has("arm0: progress: 0x83"));  // 0x83 is not what was asked for
+    CHECK(never.lines.back().find("0x99 never appeared") == 0);
+    // Nor does second_loader's failure word matter to it, either way.
+    const Asm failing = loader_releasing(arm_progress_program({0x81, 0x82, 0x83}, 2), {0x609});
+    CHECK(run_made_up_loader(failing, [](RunRequest& r) { r.until = 0x82; }).status == 0);
+    // The code shown, and then a stop in the same slice: it appeared.
+    arm::Prog stops = arm_progress_program({0x81, 0x82});
+    stops.words.pop_back();
+    stops.li(3, 0x1C000000);
+    stops.op(arm::ldr(4, 3, 0));
+    const Ran stopped = run_made_up_loader(loader_releasing(stops), [](RunRequest& r) { r.until = 0x82; });
+    CHECK(stopped.status == 0 && stopped.lines.back().find("0x82 appeared") == 0);
+
+    // With the stand-in there is no ARM to show a code: refused before anything runs.
+    {
+        const MachineKeys keys = fake_machine_keys();
+        const Bytes body = whole_blocks(a.bytes());
+        const Installed in(&body);
+        RunRequest request;
+        request.swap_smi_modulus = false;
+        request.machine = small();
+        request.arm_script = true;
+        request.until = 0x82;
+        std::vector<std::string> lines;
+        request.out = [&](const std::string& line) { lines.push_back(line); };
+        CHECK(throws<std::invalid_argument>([&] { run_second_loader(*in.dev, in.console, keys, request); }));
+        CHECK(lines.empty());
+        request.until.reset();
+        request.arm_slice = 16;  // nor is there an ARM slice
+        CHECK(throws<std::invalid_argument>([&] { run_second_loader(*in.dev, in.console, keys, request); }));
+    }
+
+    // What --until takes: one byte, in hex or decimal.
+    CHECK(parse_progress_code("0x82") == 0x82 && parse_progress_code("0X83") == 0x83 && parse_progress_code("131") == 0x83);
+    CHECK(parse_progress_code("0") == 0 && parse_progress_code("0xff") == 0xFF && parse_progress_code("255") == 255);
+    for (const char* bad : {"0x1FF", "256", "banana", "", "0x", "-1", "+3", " 5", "5 ", "0x8g", "82h", "1e2", "99999999999999999999"})
+        CHECK(throws<std::invalid_argument>([&] { parse_progress_code(bad); }));
+}
+
+// --trace arm: what the core itself does, as ArmCore tells it.
+void run_command_arm_trace() {
+    // A value the program holds in a register throughout: a trace of what the core does
+    // (where it sleeps, which exception it took) never shows what it computes with.
+    const auto with_marker = [](arm::Prog p) {
+        const std::uint32_t last = p.words.back();
+        p.words.pop_back();
+        p.li(5, 0xCAFEF00D);
+        p.op(last);
+        return p;
+    };
+    const Asm sleeper = loader_releasing(with_marker(arm_progress_program({0x81, 0x82, 0x83})));
+    const Ran plain = run_made_up_loader(sleeper);
+    CHECK(plain.status == 0 && !plain.has("leaves reset") && !plain.has("sleep: wfi"));
+
+    const Ran r = run_made_up_loader(sleeper, [](RunRequest& q) { q.trace = parse_trace_channels("arm"); });
+    CHECK(r.status == 0 && r.lines.size() == plain.lines.size() + 2);
+    const int out = r.index_of("  arm0: leaves reset"), first = r.index_of("arm0: progress: 0x81"),
+              last = r.index_of("arm0: progress: 0x83"), wfi = r.index_of("  arm0: sleep: wfi at ");
+    CHECK(out > 0 && out < first && first < last && last < wfi);
+    CHECK(r.count("leaves reset") == 1 && r.count("sleep: wfi") == 1 && !r.has("core 0: "));
+    // An exception is told too: svc goes to the vector at 8, inside the same program.
+    arm::Prog p = arm_progress_program({0x81});
+    p.words.back() = 0xEF000000;  // svc 0 in place of the wfi
+    const Ran svc = run_made_up_loader(loader_releasing(with_marker(p)), [](RunRequest& q) {
+        q.trace = parse_trace_channels("arm");
+        q.max_instructions = 3000;
+    });
+    CHECK(svc.has("  arm0: exception: ") && svc.count("leaves reset") == 1);
+    for (const Ran* result : {&r, &svc})
+        for (const std::string& line : result->lines)
+            CHECK(lower(line).find("cafef00d") == std::string::npos);
+}
+
 }  // namespace
 
 void register_machine_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -2728,4 +2964,6 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
     tests["run_command_synthetic"] = [] { run_command_tests(false); };
     tests["run_command_exit_status"] = [] { run_command_tests(true); };
+    tests["run_command_until"] = run_command_until;
+    tests["run_command_arm_trace"] = run_command_arm_trace;
 }

@@ -108,6 +108,7 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
     released_ = write == ResetWrite::Release;
     asleep_[kArm0] = false;
     cores_[0]->reset();
+    cmep.diag.event(Channel::Arm, released_ ? "arm0: leaves reset, at pc 00000000" : "arm0: held in reset");
     if (released_)
         time_[kArm0] = std::max(time_[kArm0], at);
 }

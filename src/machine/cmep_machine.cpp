@@ -157,7 +157,9 @@ void CmepMachine::event(const std::string& kind, const std::string& text) {
     if (annotate)
         annotate(e);
     events_.push_back(std::move(e));
-    diag.event(kind == "uart" ? Channel::Uart : Channel::Event, kind + ": " + text);
+    // In a machine with several processors (one that annotates) the trace says whose it is.
+    diag.event(kind == "uart" ? Channel::Uart : Channel::Event,
+               (annotate ? events_.back().source + ": " : std::string()) + kind + ": " + text);
     if (on_event)
         on_event(events_.back());
 }

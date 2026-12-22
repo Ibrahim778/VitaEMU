@@ -1,9 +1,11 @@
-// What `vitaemu run` does once its inputs are open: stage 0, then the Cmep machine
-// until it stops, with a report a person can read.
+// What `vitaemu run` does once its inputs are open: stage 0, then the machine (the
+// Cmep and, once second_loader releases it, ARM core 0) until it stops, with a report
+// a person can read.
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,19 +26,40 @@ struct RunRequest {
     // secure_kernel loaded, and send it one request (docs/boot/secure-kernel.md).
     bool arm_script = false;
     ArmScript script;
+    // End the run when this progress code is shown; the exit status then says only
+    // whether it was. Not with arm_script (std::invalid_argument).
+    std::optional<unsigned> until;
+    // In place of MachineOptions::arm_slice; at least 1. Not with arm_script.
+    std::optional<std::uint64_t> arm_slice;
     std::function<void(const std::string& line)> out;  // every line of the report
 };
 
-// Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event,
+// The last progress code this build is known to reach on the real firmware: without
+// `until`, a run that does not show it has failed. Each stage raises it.
+inline constexpr unsigned kLastKnownProgress = 0x83;
+
+// Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
 // separated by commas. Throws std::invalid_argument naming an unknown one.
 std::vector<Channel> parse_trace_channels(const std::string& list);
+// A progress code as --until takes it: one byte, in decimal or in hex with 0x in front.
+// Throws std::invalid_argument for anything else.
+unsigned parse_progress_code(const std::string& text);
 
-// Returns the process exit status: 0 when second_loader reported success and, with
-// arm_script, secure_kernel then started, answered the stand-in's request with success
-// and sleeps waiting for more; 1 otherwise. Throws what stage 0 throws.
 // What the syscon model needs from a console: its stores and the handshake keys.
 SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys);
 
+// Returns the process exit status.
+// - Without arm_script: the whole machine runs (VitaMachine) until a diagnostic stop,
+//   max_instructions, every processor asleep, or `until`. Each event line of the
+//   report begins with the processor it came from ("cmep: ", "arm0: "); the last line
+//   says how the run ended. With `until`: 0 if that code was shown, else 1. Without:
+//   0 if kLastKnownProgress was shown and second_loader did not write its failure
+//   word, else 1; a stop after kLastKnownProgress is printed as information.
+// - With arm_script: the Cmep alone, as before there was an ARM core. 0 when
+//   second_loader reported success and secure_kernel then started, answered the
+//   stand-in's request with success and sleeps waiting for more; 1 otherwise.
+// Throws what stage 0 throws, and std::invalid_argument for `until` or `arm_slice`
+// with arm_script, or an arm_slice of 0, before anything runs.
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request);
 
 }  // namespace vitaemu

@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <ctime>
+#include <stdexcept>
 #include <string>
 
 #include "common/io.h"
@@ -76,7 +77,7 @@ Console Console::create(Random& random) {
     // 0x481 stays 0xFF: the loader does not ask the syscon to power the debug UART.
     // 0x4A0 stays 0xFF: no update in progress; it becomes the boot loader's first boot flag.
     c.nvs_[0x4C4] = 0;
-    c.scratchpad_.assign(kScratchpadSize, 0);  // on a devkit: every DIP switch off
+    c.scratchpad_.assign(kScratchpadSize, 0);  // on a devkit: every DIP switch off (set_dip_switch)
 
     // Identity, at the places second_loader reads it. The MACs are added on install.
     Bytes leaf44(kLeafSize, 0);
@@ -112,6 +113,30 @@ ByteSpan Console::slot(std::uint32_t id) const {
 void Console::set_installed_version(std::uint32_t fw, const SmiKeys& keys) {
     idstorage_.set_leaf(kSmiLeaf, build_smi_leaf(fw, slot(0x213), keys, smi_key_));
     installed_version_ = fw;
+}
+
+bool Console::dip_switch(unsigned n) const {
+    if (n > 255)
+        throw std::invalid_argument("DIP switch " + std::to_string(n) + ": they are numbered 0 to 255");
+    return (scratchpad_[kDipSwitchOffset + n / 8] >> (n % 8)) & 1;
+}
+
+// Eight little-endian words, so switch n (bit n & 31 of word n >> 5) is bit n & 7 of
+// byte n >> 3.
+void Console::check_dip_switch_can_be_set(unsigned n) {
+    if (n > 255)
+        throw std::invalid_argument("DIP switch " + std::to_string(n) + ": they are numbered 0 to 255");
+    if (n >= 96 && n <= 127)
+        throw std::invalid_argument("DIP switch " + std::to_string(n) +
+                                    " cannot be set: switches 96-127 are the ASLR seed, which second_loader "
+                                    "replaces with a random number on every boot");
+}
+
+void Console::set_dip_switch(unsigned n, bool on) {
+    check_dip_switch_can_be_set(n);
+    std::uint8_t& byte = scratchpad_[kDipSwitchOffset + n / 8];
+    const std::uint8_t bit = static_cast<std::uint8_t>(1u << (n % 8));
+    byte = on ? (byte | bit) : (byte & static_cast<std::uint8_t>(~bit));
 }
 
 Bytes Console::ps_code() const {

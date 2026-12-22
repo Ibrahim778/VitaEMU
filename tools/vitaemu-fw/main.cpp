@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -33,13 +34,17 @@ void usage() {
         "  vitaemu-fw info    <PSP2UPDAT.PUP>\n"
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
-        "  vitaemu-fw console new <console-dir> [--seed <text>]\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
         "\n"
         "console new  creates an emulated console: its own keys, idstorage and syscon storage.\n"
         "             --seed makes the result reproducible; use it for tests only.\n"
+        "             --dip <n> turns DIP switch n (0-255) on, and may be given several times:\n"
+        "             197 puts the boot loaders' messages on UART 1. Without it every switch\n"
+        "             is off. Switches 96-127 cannot be set: they are the ASLR seed, which\n"
+        "             second_loader draws itself.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
         "             --overlay writes only a file for later changes; the storage itself is\n"
         "             rebuilt from the PUP on each run.\n"
@@ -125,7 +130,26 @@ Base build_base(const PupImages& pup, const Console& console, const LoaderKeys& 
     return Base{device, base_fingerprint(result, console)};
 }
 
-int console_new(const std::string& dir, const Options& options) {
+// An option given a value it cannot take: exit status 2, as for any misuse.
+struct UsageError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+int console_new(const std::string& dir, const Options& options, const std::vector<std::string>& dips) {
+    // The switches first: a console is not made, nor its keys generated, for a bad one.
+    std::vector<unsigned> switches;
+    for (const std::string& text : dips) {
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(text.c_str(), &end, 10);
+        if (text.empty() || text.size() > 3 || text[0] < '0' || text[0] > '9' || *end != 0 || n > 255)
+            throw UsageError("--dip takes a switch number, 0 to 255; \"" + text + "\" is not one");
+        try {
+            Console::check_dip_switch_can_be_set(static_cast<unsigned>(n));
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(std::string("--dip: ") + e.what());
+        }
+        switches.push_back(static_cast<unsigned>(n));
+    }
     std::error_code ec;
     if (std::filesystem::exists(dir, ec) && !std::filesystem::is_empty(dir, ec))
         throw std::runtime_error(dir + " exists and is not empty; a console is never overwritten");
@@ -136,9 +160,18 @@ int console_new(const std::string& dir, const Options& options) {
     if (seed != options.end())
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
-    const Console console = Console::create(random);
+    Console console = Console::create(random);
+    for (unsigned n : switches)
+        console.set_dip_switch(n, true);
     console.save(dir);
     std::printf("console created in %s\n", dir.c_str());
+    if (!switches.empty()) {
+        std::printf("DIP switches on:");
+        for (unsigned n = 0; n < 256; n++)
+            if (console.dip_switch(n))
+                std::printf(" %u", n);
+        std::printf("\n");
+    }
     std::printf("it is generated, not a real console: see console.json and docs/STANDINS.md\n");
     return 0;
 }
@@ -243,13 +276,17 @@ int main(int argc, char** argv) {
 #endif
     std::vector<std::string> positional;
     Options options;
+    std::vector<std::string> dips;  // --dip may be given several times
     for (int i = 1; i < argc; i++) {
         if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;
             }
-            options[argv[i] + 2] = argv[i + 1];
+            if (std::strcmp(argv[i], "--dip") == 0)
+                dips.push_back(argv[i + 1]);
+            else
+                options[argv[i] + 2] = argv[i + 1];
             i++;
         } else {
             positional.push_back(argv[i]);
@@ -263,6 +300,8 @@ int main(int argc, char** argv) {
 
     try {
         const std::string& command = positional[0];
+        if (!dips.empty() && !(command == "console" && positional.size() == 3 && positional[1] == "new"))
+            throw UsageError("--dip goes with console new: the switches are set when a console is made");
         if (command == "info" && positional.size() == 2) {
             const Bytes file = read_file(positional[1]);
             const Pup pup = parse_pup(file);
@@ -280,12 +319,15 @@ int main(int argc, char** argv) {
         if (command == "slb2" && positional.size() == 3)
             return print_report(unpack_slb2(positional[1], positional[2], load_keys(keys_dir)));
         if (command == "console" && positional.size() == 3 && positional[1] == "new")
-            return console_new(positional[2], options);
+            return console_new(positional[2], options, dips);
         if (command == "install" && positional.size() == 2)
             return install(positional[1], options, keys_dir);
         if (command == "stage0" && positional.size() == 1)
             return stage0(options, keys_dir);
         usage();
+        return 2;
+    } catch (const UsageError& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
         return 2;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

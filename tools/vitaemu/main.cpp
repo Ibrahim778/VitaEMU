@@ -1,5 +1,5 @@
 // vitaemu: runs the emulated console. So far: the security processor, from the first
-// loader's hand-over into second_loader.
+// loader's hand-over into second_loader, and ARM core 0 once second_loader lets it go.
 #ifdef _MSC_VER
 #ifdef _MSC_VER
 #define WIN32_LEAN_AND_MEAN
@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -34,22 +35,39 @@ void usage() {
         stderr,
         "usage:\n"
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
-        "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>] [--arm-script]\n"
+        "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
+        "              [--until <code>] [--arm-slice <n>] [--arm-script]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
-        "       second_loader, and runs until the program stops, sleeps for good, or reaches\n"
-        "       hardware the emulator does not have yet. Exit status 0 means second_loader\n"
-        "       reported success (the ARM released to run the kernel boot loader).\n"
-        "--arm-script goes on from there with a stand-in for the ARM: it resets the security\n"
-        "       processor, has secure_kernel loaded, and sends it one request. Exit status 0\n"
-        "       then means secure_kernel started, answered with success and waits for more.\n"
+        "       second_loader, goes on into ARM core 0 when second_loader releases it, and\n"
+        "       runs until a processor reaches hardware the emulator does not have yet, every\n"
+        "       processor sleeps, or the instruction limit. Progress codes and serial text are\n"
+        "       printed with the processor they came from (cmep, arm0). Exit status 0 means\n"
+        "       the run showed progress code 0x%02x, the last one this build is known to reach,\n"
+        "       and second_loader did not report failure.\n"
+        "--until <code> ends the run when that progress code is shown (0x82, or 130); exit\n"
+        "       status 0 then means it was shown, whatever else happened.\n"
+        "--arm-slice <n> is how many instructions an ARM core runs before another processor\n"
+        "       has its turn (default 256; 1 is the most exact and the slowest).\n"
+        "--arm-script stops at second_loader's success instead and goes on with a stand-in\n"
+        "       for the ARM: it resets the security processor, has secure_kernel loaded, and\n"
+        "       sends it one request. Exit status 0 then means secure_kernel started, answered\n"
+        "       with success and waits for more. Not with --until or --arm-slice.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
-        "       syscon, event, separated by commas. Key material is never printed.\n"
+        "       syscon, event, arm, separated by commas. arm is what a core does: leaving\n"
+        "       reset, exceptions, changes of world, sleep and wake. Key material is never\n"
+        "       printed.\n"
         "--keys names the directory with the sceutils key files and keys_page.txt.\n"
-        "       Without it, VITAEMU_KEYS is used.\n");
+        "       Without it, VITAEMU_KEYS is used.\n",
+        kLastKnownProgress);
 }
+
+// An option given a value it cannot take: exit status 2, as for any misuse.
+struct UsageError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 using Options = std::map<std::string, std::string>;
 
@@ -85,6 +103,24 @@ int run(const Options& options) {
             throw std::runtime_error("--max-instructions takes a number greater than 0");
     }
     request.arm_script = options.count("arm-script") != 0;
+    if (const auto it = options.find("until"); it != options.end()) {
+        if (request.arm_script)
+            throw UsageError("--until cannot be used with --arm-script");
+        try {
+            request.until = parse_progress_code(it->second);
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(std::string("--until: ") + e.what());
+        }
+    }
+    if (const auto it = options.find("arm-slice"); it != options.end()) {
+        if (request.arm_script)
+            throw UsageError("--arm-slice cannot be used with --arm-script");
+        char* end = nullptr;
+        const unsigned long long slice = std::strtoull(it->second.c_str(), &end, 10);
+        if (it->second.empty() || it->second[0] < '0' || it->second[0] > '9' || *end != 0 || slice == 0)
+            throw UsageError("--arm-slice takes a number of instructions, at least 1");
+        request.arm_slice = slice;
+    }
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);
@@ -153,6 +189,9 @@ int main(int argc, char** argv) {
     }
     try {
         return run(options);
+    } catch (const UsageError& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        return 2;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;

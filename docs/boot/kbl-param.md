@@ -54,6 +54,31 @@ Byte 0 from NVS 0x4A0, byte 1 from 0x481, byte 2 zero, byte 3 from 0x483, byte 4
 
 Eight 32-bit words. Switch `n` is bit `n & 31` of word `n >> 5`.
 
+Where second_loader gets them (psp2 `security/second_loader`: `boot.c`, `qaf.c`,
+`kbl_param.c`):
+
+- When the board byte of the hardware info (syscon command 5, bits 16-23) is one of
+  `0x10`, `0x31`, `0x41`, `0x51`, `0x60`, `0x70`, `0x72`, `0x80`, `0x82`, `0x90` (the
+  syscon model answers `0x41`), the 3.65 TOOL loader reads 32 bytes of the syscon's
+  scratchpad at offset `0xE0` with one command `0x90`, straight into the eight words. The Cmep is little-endian, so word
+  `w` is the four bytes at `0xE0 + 4 * w`, least significant first, and switch `n` is
+  bit `n & 7` of the scratchpad byte at `0xE0 + (n >> 3)`. On any other board, or when
+  the read fails, all eight words are zero.
+- The words are copied whole into the block at `+0x40`. Nothing is taken from
+  anywhere else, and that goes for words 0-2 as well: the CP's timestamp, version and
+  board ID are there only because something outside second_loader put them in the
+  scratchpad.
+- Word 3 is then replaced with a number from the random number generator, on every
+  cold boot. The one exception: a development board with switch 214 on and QA flag
+  0xE:1 set keeps the word it read. On resume the word is the one the cold boot left.
+- second_loader itself tests switches 159 and 129 (neither on: its debug UART is
+  turned off), 240 and 241 (QA flags, below) and 214.
+
+In the emulator a console's switches are bits of its `scratchpad.bin`, at those
+places: `Console::set_dip_switch`, `vitaemu-fw console new --dip <n>`. Switches 96-127
+are refused, because what is put there is not what the boot loaders see. Switches
+0-95 can be set, and mean a CP is present: see the forcing rule below.
+
 | Word | Switches | Contents |
 |---|---|---|
 | 0 | 0-31 | CP timestamp |
@@ -90,7 +115,11 @@ Example words 6 and 7: `0x001453E7`, `0x20000010` (development mode); `0x0008000
 
 On test and tool units with CP version and board ID both zero, SKBL forces on
 switches 128, 159, 192, 193, 194, 197, 198, 199, 200, 201, 204, 210, 228 and 253,
-from a 0x20-byte buffer at physical 0x80 (`0x1F000080`).
+from a 0x20-byte buffer at physical 0x80 (`0x1F000080`). (psp2's SKBL `boot.c`: the
+test is product code `& 0xFEFF == 1` and word 1 zero, and the defaults are ORed into
+whatever the words hold.) A generated console has product code `0x0101` and no CP, so
+this applies to it: the 3.65 SKBL prints its banner on UART 1 whether or not switch
+197 was set with `--dip`.
 
 ## QA flags
 

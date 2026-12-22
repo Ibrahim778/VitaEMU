@@ -161,7 +161,7 @@ foreach(t
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults
-        console_create console_save_load console_install_version
+        console_create console_save_load console_dip_switches console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
         slb2_replace unpack_memory_matches_disk install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
@@ -185,7 +185,7 @@ foreach(t
         stage0_boot_parameters_normal_boot timer_compare_not_above_count stuck_wait_sees_poll_with_delay stuck_wait_ignores_changing_value stuck_wait_allows_long_delay
         pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
-        machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status
+        machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state arm_standin_synthetic arm_standin_absent_stops
         run_command_arm_script secure_kernel_boots_and_answers secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
