@@ -1739,6 +1739,7 @@ void second_loader_reaches_success() {
     std::vector<std::string> lines;
     request.out = [&](const std::string& line) { lines.push_back(line); };
     // It goes on into the ARM, whose boot loader gets to the last code this build knows.
+    request.max_instructions = 200'000'000;  // about eight times what it takes
     const int status = run_second_loader(real.dev, console, keys, request);
     for (std::size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); i++)
         if (lines[i].find("uart: session ID") == std::string::npos)
