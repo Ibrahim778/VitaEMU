@@ -1,0 +1,57 @@
+// Putting a firmware update onto a console's storage, and reading the loader back
+// the way the Cmep's first loader does (stage 0).
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "boot/loader_image.h"
+#include "console/console.h"
+#include "firmware/installer.h"
+#include "storage/block_device.h"
+#include "storage/emmc_layout.h"
+
+namespace vitaemu {
+
+struct InstallResult {
+    MasterBlock layout;
+    std::vector<std::string> log;
+    Bytes content_digest;  // SHA-256 over everything written: identifies this storage
+};
+
+// The size of device this firmware needs, in sectors.
+std::uint32_t required_sectors(const PupImages& pup);
+
+// The one-time part of an installation: records the firmware version in the console
+// (SMI leaf, syscon version sector). Call before write_firmware.
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys);
+
+// Writes the master block, the boot partition with both loaders personalised for this
+// console, the system partitions and the console's idstorage. Reads the console and
+// never changes it, so the same storage can be rebuilt from the PUP at any time.
+// Throws FormatError when the PUP lacks a boot partition or a loader, or a
+// personalised loader would not fit the place the boot partition has for it.
+InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev);
+
+// Writes a complete eMMC image file. The image is built beside `path`; `before_commit`
+// runs once it is complete (the place to save the console), and only then does it take
+// the place of whatever was at `path`. If anything throws, the old file is untouched.
+InstallResult install_image(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                            const std::filesystem::path& path, const std::function<void()>& before_commit);
+
+// Identifies installed storage and the console it was made for: everything
+// write_firmware wrote, and the console's fingerprint. An overlay file is tied to it.
+Bytes base_fingerprint(const InstallResult& installed, const Console& console);
+
+enum class LoaderName { SecondLoader, SecureKernel };
+
+// Stage 0. SecondLoader is read from the sectors the master block names, as the first
+// loader reads it; SecureKernel from the active boot partition by name, as
+// second_loader does later. Throws FormatError when the storage is not a usable
+// image, Stage0Error when a check on the loader fails.
+LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKeys& keys,
+                        LoaderName which = LoaderName::SecondLoader);
+
+}  // namespace vitaemu

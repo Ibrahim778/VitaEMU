@@ -1,0 +1,346 @@
+#include "crypto/crypto.h"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+#include <string>
+
+#include <mbedtls/aes.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/hmac_drbg.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/rsa.h>
+#include <mbedtls/sha256.h>
+#include <miniz.h>
+
+namespace vitaemu {
+
+namespace {
+
+struct AesContext {
+    mbedtls_aes_context ctx;
+    AesContext() { mbedtls_aes_init(&ctx); }
+    ~AesContext() { mbedtls_aes_free(&ctx); }
+    AesContext(const AesContext&) = delete;
+    AesContext& operator=(const AesContext&) = delete;
+};
+
+void check_cbc_arguments(ByteSpan key, ByteSpan iv, ByteSpan data) {
+    if (key.size() != 16 && key.size() != 24 && key.size() != 32)
+        throw std::invalid_argument("AES key must be 16, 24 or 32 bytes");
+    if (iv.size() != 16)
+        throw std::invalid_argument("AES IV must be 16 bytes");
+    if (data.size() % 16 != 0)
+        throw std::invalid_argument("AES-CBC data must be a multiple of 16 bytes");
+}
+
+Bytes aes_cbc(ByteSpan key, ByteSpan iv, ByteSpan data, bool encrypt) {
+    check_cbc_arguments(key, iv, data);
+    AesContext aes;
+    const unsigned bits = static_cast<unsigned>(key.size() * 8);
+    const int set = encrypt ? mbedtls_aes_setkey_enc(&aes.ctx, key.data(), bits)
+                            : mbedtls_aes_setkey_dec(&aes.ctx, key.data(), bits);
+    if (set != 0)
+        throw std::runtime_error("AES key setup failed");
+    std::array<unsigned char, 16> chain;
+    std::memcpy(chain.data(), iv.data(), 16);
+    Bytes out(data.size());
+    if (!data.empty() &&
+        mbedtls_aes_crypt_cbc(&aes.ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.size(),
+                              chain.data(), data.data(), out.data()) != 0)
+        throw std::runtime_error("AES-CBC failed");
+    return out;
+}
+
+}  // namespace
+
+Bytes aes_cbc_decrypt(ByteSpan key, ByteSpan iv, ByteSpan data) { return aes_cbc(key, iv, data, false); }
+Bytes aes_cbc_encrypt(ByteSpan key, ByteSpan iv, ByteSpan data) { return aes_cbc(key, iv, data, true); }
+
+Bytes aes128_ctr(ByteSpan key, ByteSpan iv, ByteSpan data) {
+    if (key.size() != 16 || iv.size() != 16)
+        throw std::invalid_argument("AES-128-CTR needs a 16-byte key and IV");
+    AesContext aes;
+    if (mbedtls_aes_setkey_enc(&aes.ctx, key.data(), 128) != 0)
+        throw std::runtime_error("AES key setup failed");
+    std::array<unsigned char, 16> counter;
+    std::array<unsigned char, 16> stream{};
+    std::memcpy(counter.data(), iv.data(), 16);
+    std::size_t offset = 0;
+    Bytes out(data.size());
+    if (!data.empty() && mbedtls_aes_crypt_ctr(&aes.ctx, data.size(), &offset, counter.data(), stream.data(),
+                                               data.data(), out.data()) != 0)
+        throw std::runtime_error("AES-CTR failed");
+    return out;
+}
+
+namespace {
+Bytes aes_ecb(ByteSpan key, ByteSpan data, bool encrypt) {
+    if (key.size() != 16 && key.size() != 24 && key.size() != 32)
+        throw std::invalid_argument("AES key must be 16, 24 or 32 bytes");
+    if (data.size() % 16 != 0)
+        throw std::invalid_argument("AES-ECB data must be a multiple of 16 bytes");
+    AesContext aes;
+    const unsigned bits = static_cast<unsigned>(key.size() * 8);
+    if ((encrypt ? mbedtls_aes_setkey_enc(&aes.ctx, key.data(), bits)
+                 : mbedtls_aes_setkey_dec(&aes.ctx, key.data(), bits)) != 0)
+        throw std::runtime_error("AES key setup failed");
+    Bytes out(data.size());
+    for (std::size_t i = 0; i < data.size(); i += 16)
+        if (mbedtls_aes_crypt_ecb(&aes.ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.data() + i,
+                                  out.data() + i) != 0)
+            throw std::runtime_error("AES-ECB failed");
+    return out;
+}
+}  // namespace
+
+Bytes aes_ecb_encrypt(ByteSpan key, ByteSpan data) { return aes_ecb(key, data, true); }
+Bytes aes_ecb_decrypt(ByteSpan key, ByteSpan data) { return aes_ecb(key, data, false); }
+
+Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
+    Bytes out(32);
+    if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), key.data(), key.size(), data.data(),
+                        data.size(), out.data()) != 0)
+        throw std::runtime_error("HMAC-SHA256 failed");
+    return out;
+}
+
+// ---------------------------------------------------------------- random
+
+struct Random::Impl {
+    mbedtls_hmac_drbg_context drbg;
+    Impl() { mbedtls_hmac_drbg_init(&drbg); }
+    ~Impl() { mbedtls_hmac_drbg_free(&drbg); }
+};
+
+Random::Random(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+Random::Random(Random&&) noexcept = default;
+Random& Random::operator=(Random&&) noexcept = default;
+Random::~Random() = default;
+
+Random Random::from_seed(ByteSpan seed) {
+    auto impl = std::make_unique<Impl>();
+    if (mbedtls_hmac_drbg_seed_buf(&impl->drbg, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), seed.data(),
+                                   seed.size()) != 0)
+        throw std::runtime_error("random generator setup failed");
+    return Random(std::move(impl));
+}
+
+Random Random::from_host() {
+    mbedtls_entropy_context entropy;
+    mbedtls_entropy_init(&entropy);
+    std::array<unsigned char, 48> seed;
+    const int got = mbedtls_entropy_func(&entropy, seed.data(), seed.size());
+    mbedtls_entropy_free(&entropy);
+    if (got != 0)
+        throw std::runtime_error("the operating system gave no random data");
+    return from_seed(seed);
+}
+
+void Random::fill(std::span<std::uint8_t> out) {
+    std::size_t done = 0;
+    while (done < out.size()) {
+        const std::size_t n = std::min<std::size_t>(out.size() - done, MBEDTLS_HMAC_DRBG_MAX_REQUEST);
+        if (mbedtls_hmac_drbg_random(&impl_->drbg, out.data() + done, n) != 0)
+            throw std::runtime_error("random generator failed");
+        done += n;
+    }
+}
+
+Bytes Random::bytes(std::size_t n) {
+    Bytes out(n);
+    fill(out);
+    return out;
+}
+
+// ---------------------------------------------------------------- RSA
+
+namespace {
+
+constexpr std::size_t kRsaBytes = 256;
+
+int random_callback(void* random, unsigned char* out, std::size_t size) {
+    static_cast<Random*>(random)->fill({out, size});
+    return 0;
+}
+
+struct PkContext {
+    mbedtls_pk_context pk;
+    PkContext() { mbedtls_pk_init(&pk); }
+    ~PkContext() { mbedtls_pk_free(&pk); }
+    PkContext(const PkContext&) = delete;
+    PkContext& operator=(const PkContext&) = delete;
+    mbedtls_rsa_context* rsa() { return mbedtls_pk_rsa(pk); }
+};
+
+struct RsaContext {
+    mbedtls_rsa_context rsa;
+    RsaContext() { mbedtls_rsa_init(&rsa); }
+    ~RsaContext() { mbedtls_rsa_free(&rsa); }
+    RsaContext(const RsaContext&) = delete;
+    RsaContext& operator=(const RsaContext&) = delete;
+};
+
+void load_public(RsaContext& ctx, const RsaPublicKey& key) {
+    if (key.modulus.size() != kRsaBytes)
+        throw std::invalid_argument("RSA modulus must be 256 bytes");
+    const unsigned char e[4] = {static_cast<unsigned char>(key.exponent >> 24),
+                                static_cast<unsigned char>(key.exponent >> 16),
+                                static_cast<unsigned char>(key.exponent >> 8),
+                                static_cast<unsigned char>(key.exponent)};
+    if (mbedtls_rsa_import_raw(&ctx.rsa, key.modulus.data(), key.modulus.size(), nullptr, 0, nullptr, 0, nullptr, 0,
+                               e, sizeof e) != 0 ||
+        mbedtls_rsa_complete(&ctx.rsa) != 0)
+        throw std::invalid_argument("RSA public key is not usable");
+}
+
+// Blinding needs random numbers but the results do not depend on them.
+Random blinding_random(const RsaPrivateKey& key) { return Random::from_seed(sha256(key.der)); }
+
+void parse_private(PkContext& ctx, const RsaPrivateKey& key, Random& random) {
+    if (mbedtls_pk_parse_key(&ctx.pk, key.der.data(), key.der.size(), nullptr, 0, random_callback, &random) != 0 ||
+        mbedtls_pk_get_type(&ctx.pk) != MBEDTLS_PK_RSA)
+        throw FormatError("RSA private key file is not a usable RSA key");
+}
+
+RsaPublicKey public_of(mbedtls_rsa_context* rsa) {
+    RsaPublicKey pub;
+    pub.modulus.resize(kRsaBytes);
+    unsigned char e[4];
+    if (mbedtls_rsa_get_len(rsa) != kRsaBytes ||
+        mbedtls_rsa_export_raw(rsa, pub.modulus.data(), kRsaBytes, nullptr, 0, nullptr, 0, nullptr, 0, e, 4) != 0)
+        throw FormatError("RSA key is not 2048 bits");
+    pub.exponent = (std::uint32_t{e[0]} << 24) | (std::uint32_t{e[1]} << 16) | (std::uint32_t{e[2]} << 8) | e[3];
+    return pub;
+}
+
+}  // namespace
+
+RsaPrivateKey rsa_generate_2048(Random& random) {
+    PkContext ctx;
+    if (mbedtls_pk_setup(&ctx.pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)) != 0 ||
+        mbedtls_rsa_gen_key(ctx.rsa(), random_callback, &random, 2048, 65537) != 0)
+        throw std::runtime_error("RSA key generation failed");
+    Bytes buffer(4096);
+    const int size = mbedtls_pk_write_key_der(&ctx.pk, buffer.data(), buffer.size());
+    if (size <= 0)
+        throw std::runtime_error("RSA key could not be encoded");
+    RsaPrivateKey key;
+    key.der.assign(buffer.end() - size, buffer.end());
+    key.pub = public_of(ctx.rsa());
+    return key;
+}
+
+RsaPrivateKey rsa_load_der(ByteSpan der) {
+    RsaPrivateKey key;
+    key.der.assign(der.begin(), der.end());
+    Random random = Random::from_seed(sha256(der));
+    PkContext ctx;
+    parse_private(ctx, key, random);
+    key.pub = public_of(ctx.rsa());
+    return key;
+}
+
+Bytes rsa_public(const RsaPublicKey& key, ByteSpan block) {
+    if (block.size() != kRsaBytes)
+        throw std::invalid_argument("RSA block must be 256 bytes");
+    RsaContext ctx;
+    load_public(ctx, key);
+    Bytes out(kRsaBytes);
+    if (mbedtls_rsa_public(&ctx.rsa, block.data(), out.data()) != 0)
+        throw std::invalid_argument("RSA block is not below the modulus");
+    return out;
+}
+
+Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block) {
+    if (block.size() != kRsaBytes)
+        throw std::invalid_argument("RSA block must be 256 bytes");
+    Random random = blinding_random(key);
+    PkContext ctx;
+    parse_private(ctx, key, random);
+    Bytes out(kRsaBytes);
+    if (mbedtls_rsa_private(ctx.rsa(), random_callback, &random, block.data(), out.data()) != 0)
+        throw std::invalid_argument("RSA block is not below the modulus");
+    return out;
+}
+
+Bytes rsa_sign_sha256(const RsaPrivateKey& key, ByteSpan digest32) {
+    if (digest32.size() != 32)
+        throw std::invalid_argument("SHA-256 digest must be 32 bytes");
+    Random random = blinding_random(key);
+    PkContext ctx;
+    parse_private(ctx, key, random);
+    Bytes out(kRsaBytes);
+    if (mbedtls_rsa_pkcs1_sign(ctx.rsa(), random_callback, &random, MBEDTLS_MD_SHA256, 32, digest32.data(),
+                               out.data()) != 0)
+        throw std::runtime_error("RSA signing failed");
+    return out;
+}
+
+bool rsa_verify_sha256(const RsaPublicKey& key, ByteSpan digest32, ByteSpan signature) {
+    if (digest32.size() != 32 || signature.size() != kRsaBytes)
+        return false;
+    RsaContext ctx;
+    load_public(ctx, key);
+    return mbedtls_rsa_pkcs1_verify(&ctx.rsa, MBEDTLS_MD_SHA256, 32, digest32.data(), signature.data()) == 0;
+}
+
+Bytes sha256(ByteSpan data) {
+    Bytes digest(32);
+    if (mbedtls_sha256(data.data(), data.size(), digest.data(), 0) != 0)
+        throw std::runtime_error("SHA-256 failed");
+    return digest;
+}
+
+Bytes zlib_inflate(ByteSpan data, std::size_t max_output) {
+    // Ends the stream on every path out of this function, including exceptions.
+    struct Inflater {
+        mz_stream stream{};
+        bool open = false;
+        ~Inflater() {
+            if (open)
+                mz_inflateEnd(&stream);
+        }
+    } inflater;
+    mz_stream& stream = inflater.stream;
+    if (mz_inflateInit(&stream) != MZ_OK)
+        throw std::runtime_error("inflate setup failed");
+    inflater.open = true;
+    Bytes out;
+    std::array<unsigned char, 1 << 16> chunk;
+    std::size_t consumed = 0;
+    int status = MZ_OK;
+    while (status != MZ_STREAM_END) {
+        // miniz counts in 32 bits, so feed input in pieces.
+        const std::size_t feed = std::min<std::size_t>(data.size() - consumed, 1u << 30);
+        stream.next_in = data.data() + consumed;
+        stream.avail_in = static_cast<unsigned int>(feed);
+        stream.next_out = chunk.data();
+        stream.avail_out = static_cast<unsigned int>(chunk.size());
+        status = mz_inflate(&stream, MZ_NO_FLUSH);
+        const std::size_t produced = chunk.size() - stream.avail_out;
+        consumed += feed - stream.avail_in;
+        if (produced > max_output - out.size())
+            throw FormatError("compressed data expands past the " + std::to_string(max_output) + "-byte limit");
+        out.insert(out.end(), chunk.begin(), chunk.begin() + produced);
+        if (status == MZ_STREAM_END)
+            break;
+        const bool stalled = produced == 0 && feed == stream.avail_in;
+        if ((status != MZ_OK && status != MZ_BUF_ERROR) || stalled)
+            throw FormatError("compressed data is corrupt or ends early");
+    }
+    return out;
+}
+
+Bytes zlib_deflate(ByteSpan data) {
+    mz_ulong size = mz_compressBound(static_cast<mz_ulong>(data.size()));
+    Bytes out(size);
+    if (mz_compress(out.data(), &size, data.data(), static_cast<mz_ulong>(data.size())) != MZ_OK)
+        throw std::runtime_error("deflate failed");
+    out.resize(size);
+    return out;
+}
+
+}  // namespace vitaemu

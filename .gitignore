@@ -1,0 +1,33 @@
+build/
+out/
+.vs/
+CMakeUserPresets.json
+
+# Never commit firmware, dumps or keys.
+*.PUP
+*.pup
+*.pkg
+*.self
+*.skprx
+*.suprx
+*.enc
+*.enp
+*.srvk
+*.img
+keys_*.py
+keys.py
+keys/
+firmware/
+dumps/
+
+# console identity and key files
+keys_page.txt
+console.json
+keyring.bin
+idstorage.bin
+nvs.bin
+smi_key.der
+*.vemu-overlay
+.superpowers/
+*.bin
+*.der

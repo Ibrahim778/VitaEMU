@@ -1,0 +1,224 @@
+#include "boot/install.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "crypto/crypto.h"
+#include "firmware/slb2.h"
+
+namespace vitaemu {
+
+namespace {
+
+constexpr std::uint32_t kMiB = 0x800;  // sectors
+constexpr std::uint32_t kSlb2Sectors = 0x2000;
+constexpr std::uint32_t kMaxLoaderSectors = 0xDE;  // the first loader refuses 0xDF and up
+
+std::uint32_t sectors_for(std::uint64_t bytes) { return static_cast<std::uint32_t>((bytes + kSectorSize - 1) / kSectorSize); }
+
+// The size a FAT volume says it has, in sectors; 0 when the image has no usable boot sector.
+std::uint64_t fat_volume_sectors(const Bytes& image) {
+    if (image.size() < 0x200 || image[0x1FE] != 0x55 || image[0x1FF] != 0xAA)
+        return 0;
+    const std::uint32_t bytes_per_sector = rd16(image, 0x0B);
+    if (bytes_per_sector < 512 || bytes_per_sector > 4096 || (bytes_per_sector & (bytes_per_sector - 1)) != 0)
+        return 0;
+    const std::uint64_t total = rd16(image, 0x13) != 0 ? rd16(image, 0x13) : rd32(image, 0x20);
+    return total * bytes_per_sector / kSectorSize;
+}
+
+const Bytes* image_of(const PupImages& pup, const char* name) {
+    const auto it = pup.images.find(name);
+    return it == pup.images.end() || it->second.empty() ? nullptr : &it->second;
+}
+
+std::uint32_t partition_sectors(const PupImages& pup, const char* name, std::uint32_t blank) {
+    const Bytes* image = image_of(pup, name);
+    if (!image)
+        return blank;
+    const std::uint64_t sectors = std::max<std::uint64_t>(sectors_for(image->size()), fat_volume_sectors(*image));
+    if (sectors > 0x7FFFFFFF)
+        throw FormatError(std::string(name) + " image declares an impossible size");
+    return static_cast<std::uint32_t>(sectors);
+}
+
+// The partitions of an installed console, in order. The first of each pair is the active one.
+std::vector<LayoutRequest> layout_requests(const PupImages& pup) {
+    const Bytes* slb2 = image_of(pup, "boot_slb2");
+    const std::uint32_t boot = std::max(kSlb2Sectors, slb2 ? sectors_for(slb2->size()) : 0);
+    const std::uint32_t os0 = partition_sectors(pup, "os0", 16 * kMiB);
+    return {
+        {PartCode::IdStorage, PartType::Raw, false, static_cast<std::uint32_t>(kIdStorageSectors)},
+        {PartCode::Slb2, PartType::Raw, true, boot},
+        {PartCode::Slb2, PartType::Raw, false, boot},
+        {PartCode::Os0, PartType::Fat16, true, os0},
+        {PartCode::Os0, PartType::Fat16, false, os0},
+        {PartCode::Vs0, PartType::Fat16, false, partition_sectors(pup, "vs0", 256 * kMiB)},
+        {PartCode::Vd0, PartType::Fat16, false, 32 * kMiB},
+        {PartCode::Tm0, PartType::Fat16, false, 32 * kMiB},
+        {PartCode::Ur0, PartType::Fat16, false, 256 * kMiB},
+        {PartCode::Ux0, PartType::ExFat, false, 256 * kMiB},
+        {PartCode::Ud0, PartType::Fat16, false, 256 * kMiB},
+        {PartCode::Sa0, PartType::Fat16, false, partition_sectors(pup, "sa0", 96 * kMiB)},
+        {PartCode::Pd0, PartType::Fat16, false, partition_sectors(pup, "pd0", 16 * kMiB)},
+    };
+}
+
+std::string describe(const Partition& p) {
+    char line[128];
+    std::snprintf(line, sizeof line, "  %-9s %s sector 0x%08X, %u sectors (%.1f MiB)", part_name(p.code),
+                  p.active ? "active  " : "        ", p.offset, p.size, p.size / 2048.0);
+    return line;
+}
+
+}  // namespace
+
+std::uint32_t required_sectors(const PupImages& pup) {
+    const std::uint64_t sectors = layout_sectors(layout_requests(pup));
+    if (sectors > 0xFFFFFFFFull)
+        throw FormatError("the firmware's partitions do not fit a 32-bit sector count");
+    return static_cast<std::uint32_t>(sectors);
+}
+
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys) {
+    console.set_installed_version(pup.version, keys);
+}
+
+InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev) {
+    const Bytes* stored = image_of(pup, "boot_slb2");
+    if (!stored)
+        throw FormatError("the update has no boot partition (boot_slb2), so there is nothing to boot from");
+    InstallResult result;
+
+    // Both loaders, personalised for this console, go over the .enp files in place.
+    Bytes slb2 = *stored;
+    const Bytes slot8 = derive_slot8(console.slot(0x206), keys);
+    for (const char* loader : {"second_loader", "secure_kernel"}) {
+        const std::string enc = std::string(loader) + ".enc", enp = std::string(loader) + ".enp";
+        slb2_replace(slb2, enp, personalise(slb2_read(slb2, enc), slot8));
+        result.log.push_back(std::string("personalised ") + enp);
+    }
+
+    if (dev.sector_count() > 0xFFFFFFFFull)
+        throw FormatError("the device is too large for a master block");
+    MasterBlock mb;
+    try {
+        mb = make_layout(layout_requests(pup), static_cast<std::uint32_t>(dev.sector_count()));
+    } catch (const std::invalid_argument& e) {
+        throw FormatError(std::string("the device is too small for this firmware: ") + e.what());
+    }
+    const Partition boot_active = *mb.find(PartCode::Slb2, true);
+    const Partition boot_other = *mb.find(PartCode::Slb2, false);
+    const Partition os_active = *mb.find(PartCode::Os0, true);
+
+    Slb2Entry loader{};
+    for (const Slb2Entry& entry : parse_slb2(slb2))
+        if (entry.name == "second_loader.enp")
+            loader = entry;
+    const std::uint32_t loader_sectors = sectors_for(loader.size);
+    if (loader_sectors == 0 || loader_sectors > kMaxLoaderSectors)
+        throw FormatError("second_loader.enp is " + std::to_string(loader.size) +
+                          " bytes; the first loader reads at most " + std::to_string(kMaxLoaderSectors) + " sectors");
+    mb.loader_start = boot_active.offset + static_cast<std::uint32_t>(loader.offset / kSectorSize);
+    mb.loader_count = loader_sectors;
+    mb.current_bl_lba = boot_active.offset;
+    mb.first_bl_lba = boot_active.offset;
+    mb.other_bl_lba = boot_other.offset;
+    mb.current_os_lba = os_active.offset;
+
+    // Everything is checked by now; the master block goes on last, so storage that was
+    // only partly written is not mistaken for a complete installation.
+    Bytes digests;
+    const auto put = [&](std::uint32_t sector, ByteSpan data) {
+        dev.write_bytes(sector, data);
+        const Bytes digest = sha256(data);
+        std::uint8_t where[4];
+        for (int i = 0; i < 4; i++)
+            where[i] = static_cast<std::uint8_t>(sector >> (8 * i));
+        digests.insert(digests.end(), where, where + 4);
+        digests.insert(digests.end(), digest.begin(), digest.end());
+    };
+    put(mb.find(PartCode::IdStorage, false)->offset, console.idstorage().bytes());
+    put(boot_active.offset, slb2);
+    put(boot_other.offset, slb2);
+    const struct {
+        const char* name;
+        PartCode code;
+    } system[] = {{"os0", PartCode::Os0}, {"vs0", PartCode::Vs0}, {"sa0", PartCode::Sa0}, {"pd0", PartCode::Pd0}};
+    for (const auto& part : system) {
+        const Bytes* image = image_of(pup, part.name);
+        if (!image) {
+            result.log.push_back(std::string(part.name) + ": not in this update, left blank");
+            continue;
+        }
+        for (const Partition& p : mb.partitions)
+            if (p.code == part.code)
+                put(p.offset, *image);
+    }
+    put(0, mb.serialise());
+    result.content_digest = sha256(digests);
+    result.log.push_back("partitions:");
+    for (const Partition& p : mb.partitions)
+        result.log.push_back(describe(p));
+    result.layout = mb;
+    return result;
+}
+
+InstallResult install_image(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                            const std::filesystem::path& path, const std::function<void()>& before_commit) {
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
+    std::error_code ec;
+    InstallResult result;
+    try {
+        {
+            auto dev = FileBlockDevice::create(temporary, required_sectors(pup));
+            result = write_firmware(pup, console, keys, *dev);
+        }
+        before_commit();
+    } catch (...) {
+        std::filesystem::remove(temporary, ec);
+        throw;
+    }
+    std::filesystem::rename(temporary, path, ec);
+    if (ec) {
+        std::filesystem::remove(temporary, ec);
+        throw std::runtime_error("cannot put the finished image at " + path.string());
+    }
+    return result;
+}
+
+Bytes base_fingerprint(const InstallResult& installed, const Console& console) {
+    Bytes data = installed.content_digest;
+    const Bytes id = console.fingerprint();
+    data.insert(data.end(), id.begin(), id.end());
+    return sha256(data);
+}
+
+LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKeys& keys, LoaderName which) {
+    const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, kSectorSize, "the master block"));
+    if (mb.size > dev.sector_count())
+        throw FormatError("image ends before the end of the device its master block describes (" +
+                          std::to_string(dev.sector_count()) + " of " + std::to_string(mb.size) + " sectors)");
+    Bytes image;
+    if (which == LoaderName::SecondLoader) {
+        if (mb.loader_count == 0 || mb.loader_count > kMaxLoaderSectors)
+            throw FormatError("the master block gives the loader " + std::to_string(mb.loader_count) +
+                              " sectors; the first loader accepts 1 to " + std::to_string(kMaxLoaderSectors));
+        image = dev.read_bytes(std::uint64_t{mb.loader_start} * kSectorSize, std::uint64_t{mb.loader_count} * kSectorSize,
+                               "the second_loader image");
+    } else {
+        const Partition* boot = nullptr;
+        for (const Partition& p : mb.partitions)
+            if (p.code == PartCode::Slb2 && p.offset == mb.current_bl_lba)
+                boot = &p;
+        if (!boot)
+            throw FormatError("the master block's active boot partition is not in its partition table");
+        const Bytes slb2 = dev.read_bytes(std::uint64_t{boot->offset} * kSectorSize, std::uint64_t{boot->size} * kSectorSize,
+                                          "the boot partition");
+        image = slb2_read(slb2, "secure_kernel.enp");
+    }
+    return load_loader(image, console.slot(0x206), keys);
+}
+
+}  // namespace vitaemu

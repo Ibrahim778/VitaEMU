@@ -1,0 +1,276 @@
+// vitaemu-fw: inspect and unpack PS Vita firmware.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "boot/install.h"
+#include "common/io.h"
+#include "console/console.h"
+#include "firmware/installer.h"
+#include "firmware/keys.h"
+#include "firmware/keys_page.h"
+#include "firmware/pup.h"
+
+using namespace vitaemu;
+
+namespace {
+
+void usage() {
+    std::fputs(
+        "usage:\n"
+        "  vitaemu-fw info    <PSP2UPDAT.PUP>\n"
+        "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
+        "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>]\n"
+        "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
+        "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
+        "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
+        "\n"
+        "console new  creates an emulated console: its own keys, idstorage and syscon storage.\n"
+        "             --seed makes the result reproducible; use it for tests only.\n"
+        "install      puts an update on a console. --image writes a complete eMMC image.\n"
+        "             --overlay writes only a file for later changes; the storage itself is\n"
+        "             rebuilt from the PUP on each run.\n"
+        "stage0       reads the loader from that storage and checks it as the console's boot\n"
+        "             ROM would; --out saves the loader's code.\n"
+        "\n"
+        "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
+        "and, for install and stage0, keys_page.txt: the wikitext of\n"
+        "https://www.psdevwiki.com/vita/edit/Keys. Without --keys, VITAEMU_KEYS is used.\n",
+        stderr);
+}
+
+int print_report(const UnpackReport& report) {
+    for (const auto& l : report.log)
+        std::printf("%s\n", l.c_str());
+    if (report.failures.empty()) {
+        std::printf("done, no failures\n");
+        return 0;
+    }
+    std::printf("%zu failure(s):\n", report.failures.size());
+    for (const auto& f : report.failures)
+        std::printf("  - %s\n", f.c_str());
+    return 1;
+}
+
+std::string key_dir(const std::string& option) {
+    std::string dir = option;
+    if (dir.empty())
+        if (const char* env = std::getenv("VITAEMU_KEYS"))
+            dir = env;
+    if (dir.empty())
+        throw std::runtime_error("no key directory: pass --keys <dir> or set VITAEMU_KEYS");
+    return dir;
+}
+
+KeyStore load_keys(const std::string& option) {
+    const std::string dir = key_dir(option);
+    std::vector<std::string> warnings;
+    KeyStore keys = KeyStore::load_sceutils_dir(dir, &warnings);
+    for (const auto& w : warnings)
+        std::fprintf(stderr, "warning: %s\n", w.c_str());
+    std::printf("keys: %zu container keys, %zu loader keys from %s\n", keys.size(), keys.loader_keys().size(),
+                dir.c_str());
+    return keys;
+}
+
+KeysPage load_keys_page(const std::string& option) {
+    return KeysPage::load(std::filesystem::path(key_dir(option)) / "keys_page.txt");
+}
+
+using Options = std::map<std::string, std::string>;
+
+const std::string& need(const Options& options, const char* name) {
+    const auto it = options.find(name);
+    if (it == options.end())
+        throw std::runtime_error(std::string("missing --") + name);
+    return it->second;
+}
+
+PupImages unpack_for_install(const std::string& pup_path, const std::string& keys_option) {
+    PupImages pup = unpack_pup_to_memory(pup_path, load_keys(keys_option));
+    for (const auto& l : pup.report.log)
+        std::printf("  %s\n", l.c_str());
+    if (!pup.report.failures.empty()) {
+        for (const auto& f : pup.report.failures)
+            std::fprintf(stderr, "  - %s\n", f.c_str());
+        throw std::runtime_error("the update could not be unpacked completely");
+    }
+    return pup;
+}
+
+struct Base {
+    std::shared_ptr<BlockDevice> device;
+    Bytes fingerprint;
+};
+
+Base build_base(const PupImages& pup, const Console& console, const LoaderKeys& keys, bool print) {
+    auto device = std::make_shared<MemoryBlockDevice>(required_sectors(pup));
+    const InstallResult result = write_firmware(pup, console, keys, *device);
+    if (print)
+        for (const auto& l : result.log)
+            std::printf("%s\n", l.c_str());
+    return Base{device, base_fingerprint(result, console)};
+}
+
+int console_new(const std::string& dir, const Options& options) {
+    std::error_code ec;
+    if (std::filesystem::exists(dir, ec) && !std::filesystem::is_empty(dir, ec))
+        throw std::runtime_error(dir + " exists and is not empty; a console is never overwritten");
+    const auto seed = options.find("seed");
+    Random random = seed == options.end()
+                        ? Random::from_host()
+                        : Random::from_seed({reinterpret_cast<const std::uint8_t*>(seed->second.data()), seed->second.size()});
+    if (seed != options.end())
+        std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
+    std::printf("generating keys...\n");
+    const Console console = Console::create(random);
+    console.save(dir);
+    std::printf("console created in %s\n", dir.c_str());
+    std::printf("it is generated, not a real console: see console.json and docs/STANDINS.md\n");
+    return 0;
+}
+
+int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
+    const bool to_image = options.count("image") != 0, to_overlay = options.count("overlay") != 0;
+    if (to_image == to_overlay)
+        throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
+    const std::string& dir = need(options, "console");
+    Console console = Console::load(dir);
+    const KeysPage page = load_keys_page(keys_option);
+    const LoaderKeys keys = loader_keys_from(page);
+    const PupImages pup = unpack_for_install(pup_path, keys_option);
+    std::printf("firmware 0x%08X\n", pup.version);
+
+    // The console in memory takes the new firmware; its directory is updated only once
+    // the storage has been built without error, and an existing image or overlay is
+    // replaced only after that.
+    adopt_firmware(console, pup, smi_keys_from(page));
+    if (to_image) {
+        const std::string& file = options.at("image");
+        const InstallResult result = install_image(pup, console, keys, file, [&] { console.save_state(dir); });
+        for (const auto& l : result.log)
+            std::printf("%s\n", l.c_str());
+        std::printf("image: %s (%llu MiB)\n", file.c_str(), static_cast<unsigned long long>(result.layout.size / 2048));
+    } else {
+        const std::string& file = options.at("overlay");
+        const Base base = build_base(pup, console, keys, true);
+        console.save_state(dir);
+        std::error_code ec;
+        std::filesystem::remove(file, ec);  // changes made over an older installation do not carry over
+        OverlayBlockDevice overlay(base.device, file, base.fingerprint);
+        std::printf("overlay: %s (empty). The storage is rebuilt from the PUP on each run;\n"
+                    "only changes are kept in this file.\n", file.c_str());
+    }
+    if (!pup.skipped.empty()) {
+        std::printf("not installed (firmware for other devices, and vs0 post-processing):");
+        for (const auto& s : pup.skipped)
+            std::printf(" %s", s.c_str());
+        std::printf("\n");
+    }
+    std::printf("installed for console %s\n", dir.c_str());
+    return 0;
+}
+
+int stage0(const Options& options, const std::string& keys_option) {
+    const Console console = Console::load(need(options, "console"));
+    const LoaderKeys keys = loader_keys_from(load_keys_page(keys_option));
+    LoaderName which = LoaderName::SecondLoader;
+    std::string name = "second_loader";
+    if (const auto it = options.find("loader"); it != options.end()) {
+        name = it->second;
+        if (name == "secure_kernel")
+            which = LoaderName::SecureKernel;
+        else if (name != "second_loader")
+            throw std::runtime_error("--loader is second_loader or secure_kernel");
+    }
+
+    std::shared_ptr<BlockDevice> dev;
+    if (options.count("image") && !options.count("pup")) {
+        dev = FileBlockDevice::open(options.at("image"), false);
+    } else if (options.count("pup") && options.count("overlay") && !options.count("image")) {
+        const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
+        if (console.installed_version() != pup.version)
+            throw std::runtime_error("this console does not have that firmware installed; run install first");
+        std::error_code ec;
+        if (!std::filesystem::exists(options.at("overlay"), ec))
+            throw std::runtime_error("no overlay file " + options.at("overlay") + "; install with --overlay creates it");
+        const Base base = build_base(pup, console, keys, false);
+        dev = std::make_shared<OverlayBlockDevice>(base.device, options.at("overlay"), base.fingerprint);
+    } else {
+        throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
+    }
+
+    const LoadedLoader loader = run_stage0(*dev, console, keys, which);
+    std::printf("%s: all first-loader checks passed\n", name.c_str());
+    std::printf("  code: %zu bytes\n", loader.body.size());
+    std::printf("  key revision %u, signature key revision %u\n", loader.key_revision, loader.signature_revision);
+    std::printf("  slots 0x208-0x20D: the key file's %s set\n", loader.slot208_set == 0 ? "\"Type 2\"" : "\"Type 3\"");
+    std::printf("  HMAC key: %d bytes of slot 0x20; RSA values %s\n", loader.hmac_key_bytes,
+                loader.rsa_byte_order.c_str());
+    if (const auto it = options.find("out"); it != options.end()) {
+        write_file(it->second, loader.body);
+        std::printf("  written to %s\n", it->second.c_str());
+    }
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    std::vector<std::string> positional;
+    Options options;
+    for (int i = 1; i < argc; i++) {
+        if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
+                return 2;
+            }
+            options[argv[i] + 2] = argv[i + 1];
+            i++;
+        } else {
+            positional.push_back(argv[i]);
+        }
+    }
+    const std::string keys_dir = options.count("keys") ? options["keys"] : "";
+    if (positional.empty()) {
+        usage();
+        return 2;
+    }
+
+    try {
+        const std::string& command = positional[0];
+        if (command == "info" && positional.size() == 2) {
+            const Bytes file = read_file(positional[1]);
+            const Pup pup = parse_pup(file);
+            std::printf("PUP format %u, firmware 0x%08X, build %u, %zu entries\n", pup.format_version,
+                        pup.firmware_version, pup.build, pup.entries.size());
+            for (std::size_t i = 0; i < pup.entries.size(); i++) {
+                const PupEntry& e = pup.entries[i];
+                std::printf("  [%2zu] type 0x%04llx  %10llu bytes  %s\n", i, static_cast<unsigned long long>(e.type),
+                            static_cast<unsigned long long>(e.size), e.name.c_str());
+            }
+            return 0;
+        }
+        if (command == "unpack" && positional.size() == 3)
+            return print_report(unpack_pup(positional[1], positional[2], load_keys(keys_dir)));
+        if (command == "slb2" && positional.size() == 3)
+            return print_report(unpack_slb2(positional[1], positional[2], load_keys(keys_dir)));
+        if (command == "console" && positional.size() == 3 && positional[1] == "new")
+            return console_new(positional[2], options);
+        if (command == "install" && positional.size() == 2)
+            return install(positional[1], options, keys_dir);
+        if (command == "stage0" && positional.size() == 1)
+            return stage0(options, keys_dir);
+        usage();
+        return 2;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "error: %s\n", e.what());
+        return 1;
+    }
+}

@@ -1,0 +1,68 @@
+// Shared by the test files.
+#pragma once
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+#include "common/bytes.h"
+
+using vitaemu::Bytes;
+using vitaemu::ByteSpan;
+
+struct TestFailure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+struct TestSkip : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+#define CHECK(cond)                                                                                  \
+    do {                                                                                             \
+        if (!(cond))                                                                                 \
+            throw TestFailure(std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": " #cond); \
+    } while (0)
+
+template <typename E, typename F>
+bool throws(F&& f) {
+    try {
+        f();
+    } catch (const E&) {
+        return true;
+    }
+    return false;
+}
+
+inline Bytes hex(const char* s) {
+    Bytes out;
+    for (std::size_t i = 0; s[i] && s[i + 1]; i += 2)
+        out.push_back(static_cast<std::uint8_t>(std::stoul(std::string(s + i, 2), nullptr, 16)));
+    return out;
+}
+
+inline void put(Bytes& out, std::size_t off, ByteSpan data) {
+    if (out.size() < off + data.size())
+        out.resize(off + data.size());
+    std::memcpy(out.data() + off, data.data(), data.size());
+}
+
+
+inline std::filesystem::path scratch_dir(const std::string& name) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / ("vitaemu_test_" + name);
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+inline std::string env_or_skip(const char* name) {
+    const char* value = std::getenv(name);
+    if (!value || !*value)
+        throw TestSkip(std::string(name) + " is not set");
+    return value;
+}
+
+void register_m2_tests(std::map<std::string, std::function<void()>>& tests);

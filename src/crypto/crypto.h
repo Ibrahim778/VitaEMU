@@ -1,0 +1,69 @@
+// The ciphers and compression the firmware containers use.
+#pragma once
+
+#include <memory>
+
+#include "common/bytes.h"
+
+namespace vitaemu {
+
+// AES-CBC without padding. The key is 16, 24 or 32 bytes, the IV 16, and the data a
+// multiple of 16 bytes; anything else throws std::invalid_argument.
+Bytes aes_cbc_decrypt(ByteSpan key, ByteSpan iv, ByteSpan data);
+Bytes aes_cbc_encrypt(ByteSpan key, ByteSpan iv, ByteSpan data);
+
+// AES-128-CTR with the IV as a 128-bit big-endian counter. Encrypts and decrypts.
+Bytes aes128_ctr(ByteSpan key, ByteSpan iv, ByteSpan data);
+
+// AES-ECB without padding; the data is a multiple of 16 bytes.
+Bytes aes_ecb_encrypt(ByteSpan key, ByteSpan data);
+Bytes aes_ecb_decrypt(ByteSpan key, ByteSpan data);
+
+// SHA-256 digest, 32 bytes.
+Bytes sha256(ByteSpan data);
+Bytes hmac_sha256(ByteSpan key, ByteSpan data);
+
+// A deterministic random bit generator (HMAC-DRBG over SHA-256).
+class Random {
+public:
+    static Random from_host();               // seeded from the operating system
+    static Random from_seed(ByteSpan seed);  // reproducible: same seed, same output
+    Random(Random&&) noexcept;
+    Random& operator=(Random&&) noexcept;
+    ~Random();
+    void fill(std::span<std::uint8_t> out);
+    Bytes bytes(std::size_t n);
+
+private:
+    struct Impl;
+    explicit Random(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
+
+// RSA-2048. Moduli, signatures and blocks are 256 bytes, big-endian.
+struct RsaPublicKey {
+    Bytes modulus;
+    std::uint32_t exponent = 65537;
+};
+struct RsaPrivateKey {
+    Bytes der;  // PKCS#1 RSAPrivateKey
+    RsaPublicKey pub;
+};
+RsaPrivateKey rsa_generate_2048(Random& random);
+RsaPrivateKey rsa_load_der(ByteSpan der);
+// The raw operations: block^e mod n and block^d mod n.
+Bytes rsa_public(const RsaPublicKey& key, ByteSpan block);
+Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block);
+// PKCS#1 v1.5 signatures over a SHA-256 digest, with the standard SHA-256 DigestInfo.
+Bytes rsa_sign_sha256(const RsaPrivateKey& key, ByteSpan digest32);
+bool rsa_verify_sha256(const RsaPublicKey& key, ByteSpan digest32, ByteSpan signature);
+
+// zlib streams. Inflate stops at the end of the stream and ignores bytes after it;
+// a stream that is corrupt, ends early, or expands past max_output throws FormatError.
+// The default limit is far above any firmware segment and stops a crafted stream from
+// exhausting memory.
+inline constexpr std::size_t kDefaultInflateLimit = std::size_t{1} << 30;
+Bytes zlib_inflate(ByteSpan data, std::size_t max_output = kDefaultInflateLimit);
+Bytes zlib_deflate(ByteSpan data);
+
+}  // namespace vitaemu
