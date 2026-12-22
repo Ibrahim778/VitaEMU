@@ -82,7 +82,7 @@ struct ArmCore::Impl {
     std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
     unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
     bool dead = false;           // the run cannot go on: nothing more counts or reaches the bus
-    bool cut_short = false;      // ... because of a device access by the instruction at insn_pc
+    bool cut_short = false;      // ... because of something the instruction at insn_pc did (a device access, a register)
     bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
     std::uint32_t fetch_pc = 0;
     std::exception_ptr thrown;   // an exception from a device, held until Unicorn has returned
@@ -187,6 +187,24 @@ struct ArmCore::Impl {
         if (kind == UC_VITA_TRACE_EXCEPTION && (a == 5 || a == 6)) {
             s.interrupted = true;
             s.interrupted_pc = b;
+        }
+        if (kind == UC_VITA_TRACE_UNMODELLED) {
+            // A register the model would take only through a catch-all definition. The
+            // access has not been done; the run ends on this instruction, as it does
+            // for a device offset nobody modelled.
+            if (s.dead)
+                return;
+            try {
+                s.diag.stop("unmodelled system register", s.insn_pc,
+                            "core " + std::to_string(s.index) + ": " + (b ? "read" : "write") + " of p" +
+                                std::to_string(a >> 16) + ", " + std::to_string((a >> 12) & 0xF) + ", c" +
+                                std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) + ", " +
+                                std::to_string(a & 0xF));
+            } catch (...) {
+                s.thrown = std::current_exception();
+            }
+            s.cut();
+            return;
         }
         if (kind == UC_VITA_TRACE_WORLD) {
             s.say(std::string(a ? "secure" : "non-secure") + " world, from " + hex8(s.insn_pc));

@@ -1187,6 +1187,90 @@ void arm_cache_ops_accepted() {
     CHECK(rig.core.reg(2) == 4 && rig.core.reg(3) == 0x100 && rig.core.reg(0) == 0xC0001FE0);
 }
 
+// Coordinates the translator's ARM model would accept only because of a catch-all
+// definition, and that a Cortex-A9 does not define (or that are not modelled): an
+// access stops the run for a person to look at. Nothing is ignored or read as zero
+// because nobody modelled it.
+void arm_unmodelled_sysreg_stops() {
+    struct Case {
+        const char* what;   // as the report names it
+        bool read;
+        unsigned opc1, crn, crm, opc2;
+    };
+    const Case stops[] = {
+        {"p15, 0, c7, c15, 0", false, 0, 7, 15, 0},   // no cache operation there
+        {"p15, 0, c7, c5, 3", false, 0, 7, 5, 3},     // between ICIMVAU and ISB: nothing
+        {"p15, 0, c3, c1, 0", true, 0, 3, 1, 0},      // not DACR
+        {"p15, 1, c3, c0, 0", false, 1, 3, 0, 0},     // not DACR
+        {"p15, 0, c10, c0, 0", true, 0, 10, 0, 0},    // the A9's TLB lockdown register: not modelled
+        {"p15, 1, c10, c4, 2", false, 1, 10, 4, 2},   // nothing
+        {"p15, 0, c11, c0, 0", true, 0, 11, 0, 0},    // preload engine ID: not modelled
+        {"p15, 0, c11, c1, 1", false, 0, 11, 1, 1},   // preload engine parameters control: not modelled
+    };
+    for (const Case& c : stops) {
+        Rig rig;
+        rig.load(0, {
+                        b(0, 0x100),                // 000: b 0x100
+                        b(4, 4),                    // 004: b .   (undefined instruction)
+                    });
+        rig.load(0x100, {
+                            mov_imm(1, 0x5A),                                   // 100: mov r1, #0x5A
+                            c.read ? mrc(15, c.opc1, 1, c.crn, c.crm, c.opc2)   // 104: mrc p15, ..., r1, ...
+                                   : mcr(15, c.opc1, 1, c.crn, c.crm, c.opc2),  //   or mcr p15, ..., r1, ...
+                            mov_imm(9, 0x99),                                   // 108: mov r9, #0x99   (must not run)
+                            b(0x10C, 0x10C),                                    // 10C: b .
+                        });
+        RunResult r = rig.core.run(100);
+        if (!(r.reason == StopReason::Fault && r.cycles == 2 && rig.diag.stopped() &&
+              rig.diag.report().kind == "unmodelled system register" && rig.diag.report().pc == 0x104 &&
+              rig.said(c.what) && rig.said(c.read ? "read" : "write") && rig.said("core 0") &&
+              rig.core.pc() == 0x104 && rig.mode() == kSvcMode && rig.core.reg(9) == 0 && rig.core.reg(1) == 0x5A &&
+              rig.core.instructions() == 2))
+            throw TestFailure(std::string("no stop for ") + c.what + ": " + rig.diag.report().kind + " " +
+                              rig.diag.report().detail);
+        r = rig.core.run(100);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
+        CHECK(throws<std::logic_error>([&] { rig.core.sysreg(15, c.opc1, c.crn, c.crm, c.opc2, true); }));
+    }
+
+    // What the processor does define in the same ranges still works.
+    Rig rig;
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 4),                    // 004: b .   (undefined instruction)
+                });
+    rig.load(0x100, {
+                        mov_imm(0, 5),              // 100: mov r0, #5
+                        mcr(15, 0, 0, 3, 0, 0),     // 104: mcr p15, 0, r0, c3, c0, 0   (DACR)
+                        mrc(15, 0, 1, 3, 0, 0),     // 108: mrc p15, 0, r1, c3, c0, 0
+                        mcr(15, 0, 0, 7, 5, 4),     // 10C: mcr p15, 0, r0, c7, c5, 4   (ISB)
+                        mcr(15, 0, 0, 7, 10, 4),    // 110: mcr p15, 0, r0, c7, c10, 4  (DSB)
+                        mcr(15, 0, 0, 7, 10, 5),    // 114: mcr p15, 0, r0, c7, c10, 5  (DMB)
+                        mcr(15, 0, 0, 7, 1, 0),     // 118: mcr p15, 0, r0, c7, c1, 0   (ICIALLUIS)
+                        mcr(15, 0, 0, 7, 1, 6),     // 11C: mcr p15, 0, r0, c7, c1, 6   (BPIALLIS)
+                        mcr(15, 0, 0, 7, 5, 1),     // 120: mcr p15, 0, r0, c7, c5, 1   (ICIMVAU)
+                        mcr(15, 0, 0, 7, 5, 7),     // 124: mcr p15, 0, r0, c7, c5, 7   (BPIMVA)
+                        mcr(15, 0, 0, 7, 6, 1),     // 128: mcr p15, 0, r0, c7, c6, 1   (DCIMVAC)
+                        mcr(15, 0, 0, 7, 10, 1),    // 12C: mcr p15, 0, r0, c7, c10, 1  (DCCMVAC)
+                        mcr(15, 0, 0, 7, 11, 1),    // 130: mcr p15, 0, r0, c7, c11, 1  (DCCMVAU)
+                        mcr(15, 0, 0, 7, 14, 1),    // 134: mcr p15, 0, r0, c7, c14, 1  (DCCIMVAC)
+                        mcr(15, 0, 0, 7, 8, 1),     // 138: mcr p15, 0, r0, c7, c8, 1   (ATS1CPW)
+                        mrc(15, 0, 2, 0, 0, 4),     // 13C: mrc p15, 0, r2, c0, c0, 4   (no register: reads as MIDR)
+                        mov_imm(3, 0x5A),           // 140: mov r3, #0x5A
+                        mrc(15, 0, 3, 0, 3, 1),     // 144: mrc p15, 0, r3, c0, c3, 1   (reserved ID space: reads as zero)
+                        mov_imm(4, 1),              // 148: mov r4, #1
+                        mcr(15, 0, 4, 11, 1, 0),    // 14C: mcr p15, 0, r4, c11, c1, 0  (PLEUAR)
+                        mrc(15, 0, 5, 11, 1, 0),    // 150: mrc p15, 0, r5, c11, c1, 0
+                        mrc(15, 5, 6, 15, 5, 2),    // 154: mrc p15, 5, r6, c15, c5, 2  (the A9's TLB lockdown VA register)
+                        b(0x158, 0x158),            // 158: b .
+                    });
+    const RunResult r = rig.core.run(24);
+    CHECK(r.cycles == 24 && r.reason == StopReason::Budget && !rig.diag.stopped());
+    CHECK(rig.core.pc() == 0x158 && rig.mode() == kSvcMode);
+    CHECK(rig.core.reg(1) == 5 && rig.core.reg(2) == 0x410FC090 && rig.core.reg(3) == 0 && rig.core.reg(5) == 1);
+    CHECK(rig.cp15(0, 3, 0, 0) == 5 && rig.cp15(0, 0, 0, 4) == 0x410FC090 && rig.cp15(0, 0, 3, 1) == 0);
+}
+
 // A guest with no usable handler cannot hang the host or bring it down.
 void arm_exception_storm_ends() {
     {
@@ -1319,4 +1403,5 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_impdef_registers"] = arm_impdef_registers;
     tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
     tests["arm_exception_storm_ends"] = arm_exception_storm_ends;
+    tests["arm_unmodelled_sysreg_stops"] = arm_unmodelled_sysreg_stops;
 }

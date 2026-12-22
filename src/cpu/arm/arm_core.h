@@ -45,6 +45,10 @@ public:
     // vector that cannot be fetched through the guest's own page tables) stop the run
     // through Diagnostics ("exception loop").
     //
+    // An access to a system register that is not modelled (docs/hardware/cortex-a9.md
+    // says which coordinates) stops the run through Diagnostics ("unmodelled system
+    // register"), with pc on that instruction and the instruction not counted.
+    //
     // After wfi the result is Sleep (the wfi is counted), and stays Sleep, with nothing
     // run, until a run finds an interrupt line high, masked or not. The lines are
     // looked at when the core is run, not when they change: one raised and lowered

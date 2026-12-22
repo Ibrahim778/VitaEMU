@@ -76,6 +76,15 @@ In system mode the instance also gets, from `uc_vita_system`:
 - PLEUAR (`p15, 0, c11, c1, 0`) as storage: the model does not have it, so an access was
   an undefined instruction.
 - Level 1 caches of 32 KiB (4 ways, 256 sets) in CCSIDR, where the model has 16 KiB.
+- No wildcard registers. QEMU defines DACR, the `c7` cache operations, TLB lockdown and
+  parts of the ID space with wildcards that accept thousands of coordinates no
+  processor defines. Each entry made from a wildcard is marked (`vita_wild`), and
+  `vita_cp_unmodelled` (`helper.c`) lists the coordinates the Cortex-A9 really has
+  among them. An access to any other is not performed: the translator sends it to
+  `access_check_cp_reg`, which calls the trace callback with
+  `UC_VITA_TRACE_UNMODELLED` (or raises an undefined instruction if there is no
+  callback). The preload engine's `p15, 0, c11` is defined as one such wildcard, so
+  that all of it but PLEUAR is reported.
 
 Files changed:
 
@@ -91,6 +100,8 @@ Files changed:
   instructions that need 16-byte alignment, `QEMU_ALIGNED` is empty when Unicorn is
   built with MSVC, and so their alignment is whatever the offsets before them give:
   twelve bytes added further up made every NEON operation fault.
+- `qemu/target/arm/translate.c`, `qemu/target/arm/op_helper.c`: the unmodelled-register
+  path above. `cpu.h` also gains `ARMCPRegInfo.vita_wild`.
 - `qemu/target/arm/helper.c`: the callback is called from `arm_cpu_do_interrupt`
   (every exception and interrupt goes through it), and a world change is looked for
   after an exception entry, after a write of the CPSR mode bits and after a write of SCR.

@@ -87,7 +87,7 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
 | Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
 | Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
-| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). There is no preload engine: its other registers and operations at `c11` are undefined, and NSACR.PLE is not consulted | no |
+| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). There is no preload engine: its other registers and operations at `c11` stop the run (below), and NSACR.PLE is not consulted | no |
 | TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
 | TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
 | JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JIDR and JMCR stay constants 0: Jazelle is not implemented | no |
@@ -96,37 +96,68 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
 
 Cache, branch-predictor and TLB maintenance (`arm_cache_ops_accepted`): ICIALLU,
-BPIALL, DCISW, DCCSW, DCCISW and the other `c7` operations are accepted and do
-nothing, because the model has no caches. TLBIALL and the other `c8` operations flush
+BPIALL, DCISW, DCCSW, DCCISW and the other `c7` operations in the table below are
+accepted and do nothing, because the model has no caches. TLBIALL and the other `c8` operations flush
 the translator's own address-translation cache. None of them drops translated code:
 that is the cache-maintenance hook of stage 2.
 
-### Coordinates the model accepts more broadly than an A9 does
+### Coordinates QEMU would accept through a wildcard
 
-The project rule is that nothing is silently accepted. These are inherited from QEMU
-and are not changed by the patches; they are listed so that a guest relying on one is
-not a surprise:
+QEMU defines some registers with wildcards that take in far more coordinates than a
+processor has anything at. For this model they are: all of `p15 c3`, all of
+`p15, 0, c7`, `p15 c10` with crm 0, 1, 4 or 8, `p15, 0, c0, c0` and `p15, 0, c0, c3..c7`.
+In system mode an access through one of them is accepted only at the coordinates in
+this table, which are the ones the processor defines. Tested by
+`arm_unmodelled_sysreg_stops`, `arm_cache_ops_accepted` and `arm_mmu_short_descriptors`.
 
-- `p15, 0, c7, <any crm>, <any opc2>` is a write-only no-op unless a specific register
-  is defined there (the address translation operations at `c7, c8` and PAR at `c7, c4`
-  are).
-- `p15, <any>, c3, <any>, <any>` is DACR.
-- `p15, <any>, c10, c0|c1|c4|c8, <any>` (TLB lockdown) ignores a write, and a read
-  leaves the destination register as it was. The A9's own TLB lockdown registers at
-  `p15, 5, c15, c4..c7` ignore writes and read as zero.
-- `p15, 0, c0, c0, <opc2 with no register>` reads as MIDR, and `p15, 0, c0, c3..c7, *`
-  reads as zero.
+| Coordinates | What it is | What it does here |
+|---|---|---|
+| `p15, 0, c3, c0, 0` | DACR | The register (banked) |
+| `p15, 0, c7, c1, 0` and `6` | ICIALLUIS, BPIALLIS | Nothing |
+| `p15, 0, c7, c5, 0`, `1`, `6`, `7` | ICIALLU, ICIMVAU, BPIALL, BPIMVA | Nothing |
+| `p15, 0, c7, c5, 4` | ISB | Nothing |
+| `p15, 0, c7, c6, 1` and `2` | DCIMVAC, DCISW | Nothing |
+| `p15, 0, c7, c8, 0..7` | ATS1CPR, ATS1CPW, ATS1CUR, ATS1CUW, ATS12NSOPR/PW/UR/UW | The translation, result in PAR (`p15, 0, c7, c4, 0`) |
+| `p15, 0, c7, c10, 1` and `2` | DCCMVAC, DCCSW | Nothing |
+| `p15, 0, c7, c10, 4` and `5` | DSB, DMB | Nothing |
+| `p15, 0, c7, c11, 1` | DCCMVAU | Nothing |
+| `p15, 0, c7, c14, 1` and `2` | DCCIMVAC, DCCISW | Nothing |
+| `p15, 0, c0, c0, <opc2 with no register of its own>` | The architecture returns MIDR there | Reads as MIDR |
+| `p15, 0, c0, c3..c7, <any opc2>` | Reserved ID space, which the architecture defines to read as zero | Reads as zero |
 
-A coordinate outside these and outside the defined registers is an undefined
-instruction for the guest, as on hardware.
+"Nothing" is right for the cache and barrier operations as far as a single core's view
+of memory goes, because the model has no caches and runs one instruction at a time;
+what they must do to translated code is stage 2's hook (stand-in 51).
+
+**Every other coordinate in those ranges stops the run**: `Diagnostics` kind
+`unmodelled system register`, with the core, read or write, the coordinates and the pc
+of the instruction; `run` returns `Fault`, pc stays on the instruction, which is not
+counted, and the access is not done. `ArmCore::sysreg` refuses the same coordinates.
+The same stop is given for two things a Cortex-A9 does have and this model does not:
+
+- **The TLB lockdown register** `p15, 0, c10, c0, 0`. QEMU ignores a write and leaves
+  a read's destination register unchanged, which is not a value.
+- **The preload engine** at `p15, 0, c11`: everything but PLEUAR (its ID, status and
+  parameter registers and its operations). The patch defines the whole of
+  `p15, 0, c11` so that these are a stop and not an undefined instruction.
+
+Still accepted with no effect, at their exact coordinates, because QEMU's Cortex-A9
+defines them one by one (stand-in 51): the TLB lockdown operations
+`p15, 5, c15, c4, 2` and `4` (write-only, ignored), `p15, 5, c15, c5..c7, 2` (read as
+zero, writes ignored), and NEON busy `p15, 0, c15, c1, 0` (reads zero).
+
+A coordinate where the model has nothing at all is an undefined instruction for the
+guest, as on hardware, and the trace says so (`exception: undefined instruction at
+<pc>`). The model's list of registers has not been compared one by one with the
+Cortex-A9's: a register the processor has and the model lacks would show up this way.
 
 ## Reading registers from outside
 
 `ArmCore::sysreg(cp, opc1, crn, crm, opc2, secure_bank)` reads any 32-bit system
 register without the guest's access checks, for tests and the debugger. For a banked
 register `secure_bank` picks the world's copy. Coordinates with no register, a
-write-only operation, or a register the model ignores give `std::logic_error`, never
-a zero. `ArmCore::secure()` is "SCR.NS clear, or Monitor mode".
+write-only operation, a register the model ignores, or one that would stop a guest as
+unmodelled give `std::logic_error`, never a zero. `ArmCore::secure()` is "SCR.NS clear, or Monitor mode".
 
 ## Sleep
 

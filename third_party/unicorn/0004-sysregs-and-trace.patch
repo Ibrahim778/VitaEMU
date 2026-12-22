@@ -16,10 +16,10 @@ index f4a9d3ba..d3434805 100644
      uc_write_mem_t write_mem;
      uc_read_mem_t read_mem;
 diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
-index 09ea957b..a19e4e32 100644
+index 09ea957b..cfa5b348 100644
 --- a/include/unicorn/unicorn.h
 +++ b/include/unicorn/unicorn.h
-@@ -1100,6 +1100,56 @@ uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
+@@ -1100,6 +1100,63 @@ uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
  UNICORN_EXPORT
  uc_err uc_vita_halted(uc_engine *uc, int *halted);
  
@@ -54,6 +54,13 @@ index 09ea957b..a19e4e32 100644
 +    UC_VITA_TRACE_EXCEPTION = 0,
 +    /* The CPU has changed world. a: 1 now secure, 0 now non-secure. */
 +    UC_VITA_TRACE_WORLD = 1,
++    /* The guest is accessing a system register that QEMU's model would accept
++       only through a catch-all definition and that is not one the Cortex-A9
++       is known to define and this model to implement. The access is not
++       performed; the callback is expected to stop the run.
++       a: cp << 16 | opc1 << 12 | crn << 8 | crm << 4 | opc2. b: 1 read,
++       0 write. */
++    UC_VITA_TRACE_UNMODELLED = 2,
 +} uc_vita_trace_kind;
 +
 +typedef void (*uc_vita_trace_t)(uc_engine *uc, uc_vita_trace_kind kind,
@@ -77,7 +84,7 @@ index 09ea957b..a19e4e32 100644
   Register callback for a hook event.
   The callback will be run when the hook event is hit.
 diff --git a/qemu/target/arm/cpu.h b/qemu/target/arm/cpu.h
-index f857850c..e36d4ce6 100644
+index f857850c..8b94d650 100644
 --- a/qemu/target/arm/cpu.h
 +++ b/qemu/target/arm/cpu.h
 @@ -617,6 +617,19 @@ typedef struct CPUARMState {
@@ -100,14 +107,93 @@ index f857850c..e36d4ce6 100644
  #ifdef TARGET_AARCH64
      struct {
          ARMPACKey apia;
+@@ -2648,8 +2661,21 @@ struct ARMCPRegInfo {
+      */
+     CPReadFn *orig_readfn;
+     CPWriteFn *orig_writefn;
++
++    /*
++     * VitaEMU: this entry exists because of a definition with a CP_ANY
++     * wildcard, not one written for exactly these coordinates.
++     */
++    bool vita_wild;
+ };
+ 
++/*
++ * VitaEMU: true for a register that system mode must not accept: one that is
++ * there only through a wildcard and is not on the list of what a Cortex-A9
++ * defines at those coordinates (helper.c).
++ */
++bool vita_cp_unmodelled(const ARMCPRegInfo *ri);
++
+ /* Macros which are lvalues for the field in CPUARMState for the
+  * ARMCPRegInfo *ri.
+  */
 diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
-index 60c9db9e..d443ab1a 100644
+index 60c9db9e..adc01f62 100644
 --- a/qemu/target/arm/helper.c
 +++ b/qemu/target/arm/helper.c
-@@ -1616,6 +1616,29 @@ static void vbar_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -1616,6 +1616,86 @@ static void vbar_write(CPUARMState *env, const ARMCPRegInfo *ri,
      raw_write(env, ri, value & ~0x1FULL);
  }
  
++/*
++ * VitaEMU: QEMU defines some registers with wildcards that take in far more
++ * coordinates than any processor has anything at. For the Cortex-A9 these
++ * are: all of p15 c3 (DACR), p15 0 c7 (cache maintenance, a no-op), p15 c10
++ * crm 0, 1, 4, 8 (TLB lockdown, a no-op), p15 0 c0 c0 (MIDR) and p15 0 c0
++ * c3..c7 (zero), and p15 0 c11 (added by VitaEMU for the preload engine). What
++ * the processor really defines among them is listed here; anything else is
++ * reported as unmodelled instead of being accepted.
++ */
++bool vita_cp_unmodelled(const ARMCPRegInfo *ri)
++{
++    if (!ri->vita_wild) {
++        return false;
++    }
++    if (ri->cp != 15) {
++        return true;
++    }
++    switch (ri->crn) {
++    case 0:
++        /*
++         * c0 c0: the main ID register, which the architecture also returns
++         * for the opc2 values that have no register of their own. c0 c3..c7:
++         * reserved ID space, which the architecture defines to read as zero.
++         */
++        return ri->opc1 != 0 || !(ri->crm == 0 || (ri->crm >= 3 && ri->crm <= 7));
++    case 3:
++        return !(ri->opc1 == 0 && ri->crm == 0 && ri->opc2 == 0); /* DACR */
++    case 7:
++        if (ri->opc1 != 0) {
++            return true;
++        }
++        switch (ri->crm) {
++        case 1: /* ICIALLUIS, BPIALLIS */
++            return !(ri->opc2 == 0 || ri->opc2 == 6);
++        case 5: /* ICIALLU, ICIMVAU, ISB, BPIALL, BPIMVA */
++            return !(ri->opc2 == 0 || ri->opc2 == 1 || ri->opc2 == 4 ||
++                     ri->opc2 == 6 || ri->opc2 == 7);
++        case 6: /* DCIMVAC, DCISW */
++            return !(ri->opc2 == 1 || ri->opc2 == 2);
++        case 8: /* ATS1CPR, ATS1CPW, ATS1CUR, ATS1CUW, ATS12NSO** */
++            return false;
++        case 10: /* DCCMVAC, DCCSW, DSB, DMB */
++            return !(ri->opc2 == 1 || ri->opc2 == 2 || ri->opc2 == 4 ||
++                     ri->opc2 == 5);
++        case 11: /* DCCMVAU */
++            return ri->opc2 != 1;
++        case 14: /* DCCIMVAC, DCCISW */
++            return !(ri->opc2 == 1 || ri->opc2 == 2);
++        default:
++            return true;
++        }
++    default:
++        /* c10 TLB lockdown, c11 preload engine: not modelled */
++        return true;
++    }
++}
++
 +/*
 + * VitaEMU: tell the host when the CPU has changed world. Called after
 + * everything that can change it: an exception entry, a write of the mode
@@ -134,7 +220,7 @@ index 60c9db9e..d443ab1a 100644
  static void scr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
  {
      /* Begin with base v8.0 state.  */
-@@ -1653,6 +1676,7 @@ static void scr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+@@ -1653,6 +1733,7 @@ static void scr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
      /* Clear all-context RES0 bits.  */
      value &= valid_mask;
      raw_write(env, ri, value);
@@ -142,7 +228,15 @@ index 60c9db9e..d443ab1a 100644
  }
  
  static CPAccessResult access_aa64_tid2(CPUARMState *env,
-@@ -8022,6 +8046,7 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
+@@ -7499,6 +7580,7 @@ static void add_cpreg_to_hashtable(ARMCPU *cpu, const ARMCPRegInfo *r,
+     int ns = (secstate & ARM_CP_SECSTATE_NS) ? 1 : 0;
+ 
+     r2->name = g_strdup(name);
++    r2->vita_wild = r->crm == CP_ANY || r->opc1 == CP_ANY || r->opc2 == CP_ANY;
+     /* Reset the secure state to the specific incoming state.  This is
+      * necessary as the register may have been defined with both states.
+      */
+@@ -8022,6 +8104,7 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
      }
      mask &= ~CACHED_CPSR_BITS;
      env->uncached_cpsr = (env->uncached_cpsr & ~mask) | (val & mask);
@@ -150,7 +244,7 @@ index 60c9db9e..d443ab1a 100644
  }
  
  /* Sign/zero extend */
-@@ -8897,11 +8922,17 @@ void arm_cpu_do_interrupt(CPUState *cs)
+@@ -8897,11 +8980,17 @@ void arm_cpu_do_interrupt(CPUState *cs)
      arm_call_pre_el_change_hook(cpu);
  
      assert(!excp_is_internal(cs->exception_index));
@@ -168,11 +262,72 @@ index 60c9db9e..d443ab1a 100644
  
      arm_call_el_change_hook(cpu);
  
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index a9cbc792..38214c32 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -616,6 +616,24 @@ void HELPER(access_check_cp_reg)(CPUARMState *env, void *rip, uint32_t syndrome,
+     const ARMCPRegInfo *ri = rip;
+     int target_el = 0;
+ 
++    if (env->uc->vita_system && vita_cp_unmodelled(ri)) {
++        /*
++         * VitaEMU: the translator sends such an access here and nowhere
++         * else. With nobody to tell, it is an undefined instruction.
++         */
++        struct uc_struct *uc = env->uc;
++
++        if (!uc->vita_trace) {
++            raise_exception(env, EXCP_UDEF, syndrome,
++                            exception_target_el(env));
++        }
++        uc->vita_trace(uc, UC_VITA_TRACE_UNMODELLED,
++                       ri->cp << 16 | ri->opc1 << 12 | ri->crn << 8 |
++                           ri->crm << 4 | ri->opc2,
++                       isread, 0, uc->vita_trace_user);
++        return;
++    }
++
+     if (arm_feature(env, ARM_FEATURE_XSCALE) && ri->cp < 14
+         && extract32(env->cp15.c15_cpar, ri->cp, 1) == 0) {
+         raise_exception(env, EXCP_UDEF, syndrome, exception_target_el(env));
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 4b2b40c8..69672410 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -7210,6 +7210,27 @@ static int disas_coproc_insn(DisasContext *s, uint32_t insn)
+             return 1;
+         }
+ 
++        if (s->uc->vita_system && vita_cp_unmodelled(ri)) {
++            /*
++             * VitaEMU: not a register this model may accept. The helper
++             * reports it; the access itself is not done.
++             */
++            TCGv_ptr tmpptr;
++            TCGv_i32 tcg_syn, tcg_isread;
++
++            gen_set_condexec(s);
++            gen_set_pc_im(s, s->pc_curr);
++            tmpptr = tcg_const_ptr(tcg_ctx, ri);
++            tcg_syn = tcg_const_i32(tcg_ctx, syn_uncategorized());
++            tcg_isread = tcg_const_i32(tcg_ctx, isread);
++            gen_helper_access_check_cp_reg(tcg_ctx, tcg_ctx->cpu_env, tmpptr,
++                                           tcg_syn, tcg_isread);
++            tcg_temp_free_ptr(tcg_ctx, tmpptr);
++            tcg_temp_free_i32(tcg_ctx, tcg_syn);
++            tcg_temp_free_i32(tcg_ctx, tcg_isread);
++            return 0;
++        }
++
+         if (s->hstr_active || ri->accessfn ||
+             (arm_dc_feature(s, ARM_FEATURE_XSCALE) && cpnum < 14)) {
+             /* Emit code to perform further access permissions checks at
 diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
-index b53b5a4e..eab28a8b 100644
+index b53b5a4e..19d3cf18 100644
 --- a/qemu/target/arm/unicorn_arm.c
 +++ b/qemu/target/arm/unicorn_arm.c
-@@ -770,15 +770,89 @@ static uc_err uc_arm_context_restore(struct uc_struct *uc, uc_context *context)
+@@ -770,15 +770,98 @@ static uc_err uc_arm_context_restore(struct uc_struct *uc, uc_context *context)
      return UC_ERR_OK;
  }
  
@@ -183,6 +338,15 @@ index b53b5a4e..eab28a8b 100644
 + * entry take the place of the model's own definition.
 + */
 +static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
++    /*
++     * The preload engine's registers and operations, all at p15 c11. Only
++     * PLEUAR (below, which replaces its place in this) is modelled; the
++     * wildcard makes the rest "unmodelled" (vita_cp_unmodelled) instead of
++     * undefined instructions, which they are not on the processor.
++     */
++    { .name = "VITA_PLE", .cp = 15, .crn = 11, .crm = CP_ANY, .opc1 = 0,
++      .opc2 = CP_ANY, .access = PL1_RW,
++      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
 +    /* Auxiliary Control Register: the model has it as a constant 0 */
 +    { .name = "VITA_ACTLR", .cp = 15, .crn = 1, .crm = 0, .opc1 = 0, .opc2 = 1,
 +      .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
@@ -238,7 +402,7 @@ index b53b5a4e..eab28a8b 100644
 +    }
 +    ri = get_arm_cp_reginfo(
 +        cpu->cp_regs, ENCODE_CP_REG(cp, 0, secure ? 0 : 1, crn, crm, opc1, opc2));
-+    if (!ri || !(ri->access & PL3_R)) {
++    if (!ri || !(ri->access & PL3_R) || vita_cp_unmodelled(ri)) {
 +        return UC_ERR_ARG;
 +    }
 +    if (ri->type & ARM_CP_CONST) {
@@ -262,7 +426,7 @@ index b53b5a4e..eab28a8b 100644
  /* VitaEMU: line 0 is IRQ, anything else FIQ; level-sensitive. */
  static void arm_vita_set_line(struct uc_struct *uc, int line, int level)
  {
-@@ -796,6 +870,7 @@ void uc_init(struct uc_struct *uc)
+@@ -796,6 +879,7 @@ void uc_init(struct uc_struct *uc)
  {
      uc->vita_enter_system = arm_vita_enter_system;
      uc->vita_set_line = arm_vita_set_line;
