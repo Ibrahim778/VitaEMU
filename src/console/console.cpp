@@ -11,7 +11,7 @@ namespace vitaemu {
 namespace {
 
 constexpr std::size_t kSlotSize = 32;
-constexpr int kFormat = 1;
+constexpr int kFormat = 2;
 
 Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t expected) {
     Bytes data;
@@ -68,12 +68,26 @@ Console Console::create(Random& random) {
     c.smi_key_ = rsa_generate_2048(random);
     write_default_leaves(c.idstorage_);
     c.nvs_.assign(kNvsSize, 0xFF);
-    // SNVS, logical content. Sector 0: management data, all clear: storage and QA flags
-    // initialised, no manufacturing or SD mode. Its magic, version and CMAC are not
-    // known and stay zero. Sector 1: the firmware version words.
+    // SNVS sectors 0 and 1 are sealed when firmware is installed (console_data.cpp);
+    // until then they are blank.
     std::fill(c.nvs_.begin(), c.nvs_.begin() + 0x40, std::uint8_t{0});
-    c.nvs_[0x480] = 1;  // QA token flag: not set
+    // NVS bytes second_loader reads (docs/hardware/ernie.md):
+    c.nvs_[0x480] = 1;  // bit 0 set: no QA token stored, so the loader skips its QA token check
+    // 0x481 stays 0xFF: the loader does not ask the syscon to power the debug UART.
+    // 0x4A0 stays 0xFF: no update in progress; it becomes the boot loader's first boot flag.
     c.nvs_[0x4C4] = 0;
+    c.scratchpad_.assign(kScratchpadSize, 0);  // on a devkit: every DIP switch off
+
+    // Identity, at the places second_loader reads it. The MACs are added on install.
+    Bytes leaf44(kLeafSize, 0);
+    wr16(leaf44, kPsCodeOffset + 2, 1);       // company code
+    wr16(leaf44, kPsCodeOffset + 4, 0x0101);  // product code: development kit
+    wr16(leaf44, kPsCodeOffset + 6, 0x0010);  // product sub code
+    c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    Bytes leaf46(kLeafSize, 0);
+    const Bytes psid = random.bytes(16);
+    std::copy(psid.begin(), psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
     return c;
 }
 
@@ -97,9 +111,17 @@ ByteSpan Console::slot(std::uint32_t id) const {
 
 void Console::set_installed_version(std::uint32_t fw, const SmiKeys& keys) {
     idstorage_.set_leaf(kSmiLeaf, build_smi_leaf(fw, slot(0x213), keys, smi_key_));
-    for (std::size_t i = 0; i < 4; i++)
-        wr32(nvs_, 0x20 + i * 4, fw);
     installed_version_ = fw;
+}
+
+Bytes Console::ps_code() const {
+    const Bytes leaf = *idstorage_.leaf(kPsCodeLeaf);
+    return Bytes(leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + 16);
+}
+
+Bytes Console::open_psid() const {
+    const Bytes leaf = *idstorage_.leaf(kOpenPsIdLeaf);
+    return Bytes(leaf.begin() + kOpenPsIdOffset, leaf.begin() + kOpenPsIdOffset + 16);
 }
 
 void Console::save(const std::filesystem::path& dir) const {
@@ -115,19 +137,20 @@ void Console::save_state(const std::filesystem::path& dir) const {
         throw FormatError("console " + dir.string() + ": no keyring.bin; this is not a console directory");
     write_file_atomic(dir / "idstorage.bin", idstorage_.bytes());
     write_file_atomic(dir / "nvs.bin", nvs_);
+    write_file_atomic(dir / "scratchpad.bin", scratchpad_);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08X", installed_version_);
     const std::string json = std::string("{\n") +
         "  \"format\": " + std::to_string(kFormat) + ",\n"
         "  \"profile\": \"dev\",\n"
         "  \"installed_version\": \"" + version + "\",\n"
-        "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"smi_key\"],\n"
+        "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
         "  \"not_generated\": [\n"
         "    \"idstorage leaves 0x000-0x007 and 0x020-0x027 (PSP certificates)\",\n"
-        "    \"idstorage leaves 0x040-0x04F (PSP2 certificates: ConsoleId, OpenPSID)\",\n"
+        "    \"idstorage leaves 0x040-0x04F (PSP2 certificates), except the PsCode and OpenPSID sections the loader checks\",\n"
         "    \"idstorage leaf 0x07E (certificate signature)\",\n"
         "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
-        "    \"SNVS management data magic, version and CMAC\"\n"
+        "    \"SNVS management data magic and version\"\n"
         "  ],\n"
         "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"]\n"
         "}\n";
@@ -138,7 +161,12 @@ Console Console::load(const std::filesystem::path& dir) {
     Console c;
     const Bytes json_bytes = read_part(dir, "console.json", 0);
     const std::string json(json_bytes.begin(), json_bytes.end());
-    if (json_value(json, "format") != std::to_string(kFormat))
+    const std::string format = json_value(json, "format");
+    if (format == "1")
+        throw FormatError("console " + dir.string() +
+                          " is format 1, from before the loader's checks on console data were supported. "
+                          "Create a new one with: vitaemu-fw console new <dir>");
+    if (format != std::to_string(kFormat))
         throw FormatError("console " + dir.string() + ": console.json is not format " + std::to_string(kFormat));
     try {
         c.installed_version_ = static_cast<std::uint32_t>(std::stoul(json_value(json, "installed_version"), nullptr, 16));
@@ -159,6 +187,7 @@ Console Console::load(const std::filesystem::path& dir) {
         throw FormatError("console " + dir.string() + ": idstorage.bin: " + e.what());
     }
     c.nvs_ = read_part(dir, "nvs.bin", kNvsSize);
+    c.scratchpad_ = read_part(dir, "scratchpad.bin", kScratchpadSize);
     try {
         c.smi_key_ = rsa_load_der(read_part(dir, "smi_key.der", 0));
     } catch (const FormatError& e) {

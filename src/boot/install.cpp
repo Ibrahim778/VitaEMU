@@ -80,8 +80,29 @@ std::uint32_t required_sectors(const PupImages& pup) {
     return static_cast<std::uint32_t>(sectors);
 }
 
-void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys) {
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds) {
     console.set_installed_version(pup.version, keys);
+    seal_console_data(console, seeds, pup.version);
+}
+
+ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys) {
+    return console_seeds_for(pup, console, keys, known_second_loaders());
+}
+
+ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                               const std::vector<KnownImage>& table) {
+    const Bytes* slb2 = image_of(pup, "boot_slb2");
+    if (!slb2)
+        throw FormatError("the update has no boot partition (boot_slb2), so there is nothing to boot from");
+    const Bytes enp = personalise(slb2_read(*slb2, "second_loader.enc"), derive_slot8(console.slot(0x206), keys));
+    return console_seeds_from(load_loader(enp, console.slot(0x206), keys).body, table);
+}
+
+InstallResult install_console_image(Console& console, const std::filesystem::path& console_dir, const PupImages& pup,
+                                    const LoaderKeys& keys, const SmiKeys& smi, const std::filesystem::path& image) {
+    const ConsoleSeeds seeds = console_seeds_for(pup, console, keys);  // refuses an unknown loader build here
+    adopt_firmware(console, pup, smi, seeds);
+    return install_image(pup, console, keys, image, [&] { console.save_state(console_dir); });
 }
 
 InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev) {

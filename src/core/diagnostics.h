@@ -1,0 +1,86 @@
+// Where a run explains itself: traces, and the report of why it stopped.
+//
+// Nothing here formats a value read from or written to a masked range, and payloads
+// are reported by length only. Callers of event() must pass text built from names,
+// addresses and sizes, never data bytes.
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+
+namespace vitaemu {
+
+enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event };
+
+struct MmioRecord {
+    std::uint32_t pc = 0;
+    Addr addr = 0;
+    unsigned size = 0;
+    bool write = false;
+    std::uint32_t value = 0;  // 0 when masked
+    bool masked = false;
+    bool control_bus = false;  // addr is a control-bus register number, not a memory address
+};
+
+struct StopReport {
+    std::string kind;  // "unmapped access", "unknown instruction", "stuck wait", "guest failure"
+    std::uint32_t pc = 0;
+    std::string detail;
+    std::vector<MmioRecord> recent;  // the last device accesses, oldest first
+};
+
+class Diagnostics : public BusObserver {
+public:
+    void enable(Channel channel, bool on);
+    void set_sink(std::function<void(const std::string& line)> sink);  // default: discard
+    // Values of accesses in this range are never kept or formatted.
+    void mask_range(Addr base, Addr size);
+
+    void on_access(std::uint32_t pc, Addr addr, unsigned size, bool write, std::uint32_t value) override;
+    // An access to a processor's control bus (a space of its own, beside memory).
+    // `pending`: the register reports on something still running (a timer counting),
+    // so reading it again and again is not a wait that never ends.
+    void on_control_bus(std::uint32_t pc, std::uint32_t reg, bool write, std::uint32_t value, bool pending = false);
+    // Whether any byte of [addr, addr + size) is in a masked range.
+    bool masked(Addr addr, unsigned size = 1) const;
+    void note_instructions(std::uint64_t count);  // the CPU loop reports progress here
+    void event(Channel channel, const std::string& text);
+    void payload(Channel channel, const std::string& what, std::size_t length);
+
+    // The first stop is kept; later ones are ignored.
+    void stop(std::string kind, std::uint32_t pc, std::string detail);
+    bool stopped() const { return stopped_; }
+    const StopReport& report() const { return report_; }
+
+    // A wait that never ends: for this many instructions the program kept reading at
+    // most two addresses and wrote nothing. Reads that stop for a quarter of the window
+    // mean it went on to compute; a register reported as pending is not a stuck wait.
+    void set_stuck_window(std::uint64_t instructions) { stuck_window_ = instructions; }
+
+    static std::string format(const MmioRecord& record);
+
+private:
+    void record(const MmioRecord& record);
+    void restart_window();
+
+    bool enabled_[6] = {};
+    std::function<void(const std::string&)> sink_;
+    std::vector<std::pair<Addr, Addr>> masks_;
+    std::deque<MmioRecord> recent_;
+    bool stopped_ = false;
+    StopReport report_;
+
+    std::uint64_t stuck_window_ = 50'000'000;
+    std::uint64_t window_instructions_ = 0;
+    unsigned window_addresses_ = 0;  // 0, 1, 2, or 3 meaning "more than two"
+    std::uint64_t window_key_[2] = {};  // address, with bit 32 set for a control-bus register
+    std::uint32_t window_pc_ = 0;
+    std::uint64_t since_read_ = 0;  // instructions since the last read in the window
+};
+
+}  // namespace vitaemu

@@ -1,0 +1,172 @@
+// The instruction handlers and the decoder built from mep_insn.inc.
+#include <array>
+#include <bit>
+#include <climits>
+#include <cstdint>
+
+#include "cpu/mep/mep.h"
+
+namespace vitaemu {
+namespace {
+
+constexpr std::uint32_t sext(std::uint32_t value, unsigned bits) {
+    const std::uint32_t sign = 1u << (bits - 1);
+    value &= (sign << 1) - 1;
+    return (value ^ sign) - sign;
+}
+constexpr std::uint32_t sra(std::uint32_t value, unsigned amount) {
+    return static_cast<std::uint32_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(value)) >> amount);
+}
+constexpr std::uint32_t clz32(std::uint32_t value) { return static_cast<std::uint32_t>(std::countl_zero(value)); }
+constexpr std::uint64_t smul(std::uint32_t a, std::uint32_t b) {
+    return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(a)) * static_cast<std::int32_t>(b));
+}
+constexpr std::uint64_t umul(std::uint32_t a, std::uint32_t b) { return static_cast<std::uint64_t>(a) * b; }
+constexpr std::uint32_t saturate(std::int64_t value) {
+    return static_cast<std::uint32_t>(value > INT32_MAX ? INT32_MAX : value < INT32_MIN ? INT32_MIN : value);
+}
+
+// Pattern strings: 16 bits, '_' ignored, anything but 0 and 1 is an operand bit.
+constexpr std::uint32_t pattern_bits(const char* p) {
+    std::uint32_t n = 0;
+    for (; *p; ++p)
+        n += *p != '_';
+    return n;
+}
+constexpr std::uint32_t pattern_value(const char* p, bool mask) {
+    std::uint32_t v = 0;
+    for (; *p; ++p) {
+        if (*p == '_')
+            continue;
+        v <<= 1;
+        if (*p == '0' || *p == '1')
+            v |= mask ? 1u : static_cast<std::uint32_t>(*p == '1');
+    }
+    return v;
+}
+
+}  // namespace
+
+#define RN c.gpr[(op >> 8) & 15]
+#define RM c.gpr[(op >> 4) & 15]
+#define RL c.gpr[op & 15]
+#define RN3 c.gpr[(op >> 8) & 7]
+#define EXT_RL c.gpr[(ext >> 8) & 15]
+#define R0 c.gpr[0]
+#define SP c.gpr[15]
+#define TP c.gpr[13]
+#define CR(name) c.ctrl[mepreg::name]
+#define PC c.pc_
+#define NEXT c.next_pc_
+#define SIMM16 sext(ext, 16)
+#define IMM5 ((op >> 3) & 31)
+#define IMM4 ((op >> 4) & 15)
+#define BIT3 (1u << ((op >> 8) & 7))
+#define DISP17 sext(ext << 1, 17)
+#define TARGET24 (ext << 8 | ((op >> 4) & 0x7F) << 1)
+#define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
+
+struct MepOps {
+    static std::uint64_t hi_lo(MepCpu& c) { return static_cast<std::uint64_t>(CR(hi)) << 32 | CR(lo); }
+    static void set_hi_lo(MepCpu& c, std::uint64_t value) {
+        CR(hi) = static_cast<std::uint32_t>(value >> 32);
+        CR(lo) = static_cast<std::uint32_t>(value);
+    }
+    static void compare_and_swap(MepCpu& c, std::uint32_t addr, unsigned size, std::uint32_t& rl, std::uint32_t rn) {
+        const std::uint32_t expected = rl;
+        const std::uint32_t current = c.load(addr, size);
+        rl = current;
+        // The description writes memory either way: the new value, or what was there.
+        c.store(addr, size, expected == current ? rn : current);
+    }
+
+#define MEP_INSN(name, p0, p1, ...)                                             \
+    static void op_##name(MepCpu& c, std::uint32_t op, std::uint32_t ext) {     \
+        (void)c;                                                                \
+        (void)op;                                                               \
+        (void)ext;                                                              \
+        __VA_ARGS__                                                             \
+    }
+#include "cpu/mep/mep_insn.inc"
+#undef MEP_INSN
+};
+
+namespace {
+
+#define MEP_INSN(name, p0, p1, ...) \
+    static_assert(pattern_bits(p0) == 16 && (pattern_bits(p1) == 0 || pattern_bits(p1) == 16), #name);
+#include "cpu/mep/mep_insn.inc"
+#undef MEP_INSN
+
+#define MEP_INSN(name, p0, p1, ...)                                             \
+    MepInsn{pattern_value(p0, true) | pattern_value(p1, true) << 16,            \
+            pattern_value(p0, false) | pattern_value(p1, false) << 16,          \
+            static_cast<std::uint8_t>(pattern_bits(p1) ? 4 : 2), #name, &MepOps::op_##name},
+const MepInsn kTable[] = {
+#include "cpu/mep/mep_insn.inc"
+};
+#undef MEP_INSN
+
+constexpr std::int16_t kReserved = -1, kSecondWord = -2;
+
+// For every first halfword: the table row, or one of the two markers above.
+struct FirstWordIndex {
+    std::array<std::int16_t, 0x10000> row{};
+    FirstWordIndex() {
+        for (std::uint32_t first = 0; first < 0x10000; first++) {
+            std::int16_t found = kReserved;
+            int best = -1;
+            for (std::size_t i = 0; i < std::size(kTable); i++) {
+                const MepInsn& insn = kTable[i];
+                if ((first & insn.mask & 0xFFFF) != (insn.match & 0xFFFF))
+                    continue;
+                if (insn.mask >> 16) {
+                    found = kSecondWord;
+                    break;
+                }
+                const int specific = std::popcount(insn.mask);
+                if (specific > best) {
+                    best = specific;
+                    found = static_cast<std::int16_t>(i);
+                }
+            }
+            row[first] = found;
+        }
+    }
+};
+
+const FirstWordIndex& index() {
+    static const FirstWordIndex built;
+    return built;
+}
+
+}  // namespace
+
+std::span<const MepInsn> mep_table() { return kTable; }
+
+int mep_first_word_index(std::uint16_t first) { return index().row[first]; }
+
+bool mep_needs_second_word(std::uint16_t first) { return index().row[first] == kSecondWord; }
+
+const MepInsn* mep_decode(std::uint16_t first, std::uint16_t second) {
+    const std::int16_t row = index().row[first];
+    if (row >= 0)
+        return &kTable[row];
+    if (row == kReserved)
+        return nullptr;
+    const std::uint32_t raw = first | static_cast<std::uint32_t>(second) << 16;
+    const MepInsn* found = nullptr;
+    int best = -1;
+    for (const MepInsn& insn : kTable) {
+        if ((raw & insn.mask) != insn.match)
+            continue;
+        const int specific = std::popcount(insn.mask);
+        if (specific > best) {
+            best = specific;
+            found = &insn;
+        }
+    }
+    return found;
+}
+
+}  // namespace vitaemu

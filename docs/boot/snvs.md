@@ -1,0 +1,50 @@
+# Syscon secure storage (SNVS) as second_loader reads it
+
+Source: psp2 `security/second_loader/snvs.c`, `keyring.c` and `boot.c`, read as
+specification. No constants are reproduced here. See `docs/hardware/ernie.md` for the
+syscon's side and `.superpowers/research/m3-second-loader-hardware.md` for the transport.
+
+## Sectors
+
+SNVS is addressed in 32-byte sectors; sector `n` is at byte `n * 0x20` of the syscon's
+NVS. Sector 0 is the management sector; sectors 1 to 31 hold data. second_loader reads
+sectors 0, 1 and 21.
+
+Every sector is stored encrypted with XTS-AES-128: one 32-byte unit per sector, tweak =
+the sector number shifted left by one, as a 128-bit little-endian value. Data key: the
+first 16 bytes of slot 0x502. Tweak key: the first 16 bytes of slot 0x503.
+
+## Keys
+
+Slots 0x502, 0x503 and 0x504 are produced in one Bigmac operation: AES-256-CBC encrypt
+(function `0x2309`) of a 0x60-byte seed table with slot 0x216 as the key and a fixed IV.
+Both the table and the IV are constants in second_loader's image. The three 32-byte
+results go to the three slots in order. A second, plain table is used instead when the
+SMI leaf's minimum firmware is below 0.996; that case is outside this project.
+
+## Sector 0, management
+
+After decryption:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x00 | 8 | not read by second_loader (the wiki names a magic and a version here) |
+| 0x08 | 4 | flags. Byte 0 bit 0 and bit 1 are tested; the 8 bytes from here go to slot 0x50B |
+| 0x0C | 4 | status |
+| 0x10 | 16 | AES-CMAC-128, key = first 16 bytes of slot 0x504, over 64 bytes: bytes 0x00-0x0F of this sector followed by 48 zero bytes |
+
+A CMAC mismatch is error `0x800F0027` and stops the boot after one retry.
+
+## Sector 1, OS versions
+
+Eight little-endian 32-bit words, no MAC. second_loader takes the word indexed by the
+active os0 bank (0 or 1) as the current version and the word indexed by the factory
+index (0 to 3) as the factory version. `0xDEADBEEF` means "unset" and is treated as the
+loader's own version. Any other current version that is not the loader's own stops the
+boot with `0x800F0037`.
+
+## Transport
+
+Read through syscon command `0xD2` under the session key from handshake `0x0F` when the
+syscon is new enough, otherwise raw through command `0x1082`. Both return the stored
+(encrypted) sector bytes.

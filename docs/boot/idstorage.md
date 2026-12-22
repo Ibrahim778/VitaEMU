@@ -88,3 +88,25 @@ real console together with that console's slot 0x213, or the check needs a recor
 stand-in. The signature over leaves 0x000-0x07D is, by the psdevwiki Keys page, not
 checked at boot. The certificate leaves' protection (slot 0x204 and the KIRK-style
 commands) is not described on this page.
+
+## Leaves second_loader authenticates: 0x44, 0x46, 0x47
+
+Source: psp2 `security/second_loader/slb2.c` (leaf readers and section check) and
+`kbl_param.c` (PsCode fields). A failure in either read stops the boot.
+
+| Read | Bytes taken | First 16 bytes are |
+|---|---|---|
+| PsCode | 0x100 bytes at offset 0xA0 of leaf 0x44 | the raw PsCode |
+| OpenPSID | 0x100 bytes starting at offset 0x128 of leaf 0x46 and running on into leaf 0x47 (the two leaves are read back to back) | the OpenPSID |
+
+Section check, the same for both:
+
+1. Slot 0 = Bigmac function `0x10000001` (encrypt, result to a slot) of a 16-byte
+   constant from the loader's image, key slot 0x204.
+2. AES-256-CMAC (function `0x33B`, key slot 0x212) over section bytes 0x00 to 0xD7.
+3. Section bytes 0xD8 to 0xE7, decrypted with AES-128-ECB under slot 0 (function
+   `0x102`), must equal that CMAC. Bytes 0xE8 to 0xFF are not read.
+
+Raw PsCode fields used: company code at bytes 2-3, product code at 4-5, product sub
+code at 6-7 (little-endian 16-bit), factory code as the low 16 bits of the big-endian
+32-bit word at 8-11.

@@ -7,6 +7,8 @@
 #include <string>
 
 #include <mbedtls/aes.h>
+#include <mbedtls/cipher.h>
+#include <mbedtls/cmac.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/hmac_drbg.h>
 #include <mbedtls/md.h>
@@ -98,6 +100,50 @@ Bytes aes_ecb(ByteSpan key, ByteSpan data, bool encrypt) {
 
 Bytes aes_ecb_encrypt(ByteSpan key, ByteSpan data) { return aes_ecb(key, data, true); }
 Bytes aes_ecb_decrypt(ByteSpan key, ByteSpan data) { return aes_ecb(key, data, false); }
+
+Bytes aes_cmac(ByteSpan key, ByteSpan data) {
+    if (key.size() != 16 && key.size() != 32)
+        throw std::invalid_argument("AES-CMAC key must be 16 or 32 bytes");
+    const mbedtls_cipher_info_t* info =
+        mbedtls_cipher_info_from_type(key.size() == 16 ? MBEDTLS_CIPHER_AES_128_ECB : MBEDTLS_CIPHER_AES_256_ECB);
+    Bytes out(16);
+    static const std::uint8_t none = 0;
+    if (!info || mbedtls_cipher_cmac(info, key.data(), key.size() * 8, data.empty() ? &none : data.data(),
+                                     data.size(), out.data()) != 0)
+        throw std::runtime_error("AES-CMAC failed");
+    return out;
+}
+
+namespace {
+Bytes aes_xts128(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data, bool encrypt) {
+    if (data_key.size() != 16 || tweak_key.size() != 16 || tweak16.size() != 16)
+        throw std::invalid_argument("XTS-AES-128 takes two 16-byte keys and a 16-byte tweak");
+    if (data.size() < 16 || data.size() % 16 != 0)
+        throw std::invalid_argument("XTS data must be a multiple of 16 bytes, at least 16");
+    std::uint8_t key[32];
+    std::memcpy(key, data_key.data(), 16);
+    std::memcpy(key + 16, tweak_key.data(), 16);
+    mbedtls_aes_xts_context ctx;
+    mbedtls_aes_xts_init(&ctx);
+    const int rc_key = encrypt ? mbedtls_aes_xts_setkey_enc(&ctx, key, 256) : mbedtls_aes_xts_setkey_dec(&ctx, key, 256);
+    Bytes out(data.size());
+    const int rc = rc_key ? rc_key
+                          : mbedtls_aes_crypt_xts(&ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT, data.size(),
+                                                  tweak16.data(), data.data(), out.data());
+    mbedtls_aes_xts_free(&ctx);
+    std::memset(key, 0, sizeof key);
+    if (rc != 0)
+        throw std::runtime_error("XTS-AES failed");
+    return out;
+}
+}  // namespace
+
+Bytes aes_xts128_encrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data) {
+    return aes_xts128(data_key, tweak_key, tweak16, data, true);
+}
+Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data) {
+    return aes_xts128(data_key, tweak_key, tweak16, data, false);
+}
 
 Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
     Bytes out(32);

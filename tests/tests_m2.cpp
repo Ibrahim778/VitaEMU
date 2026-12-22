@@ -485,6 +485,8 @@ void layout_basic() {
 
 // ---------------------------------------------------------------- idstorage and console
 
+ConsoleSeeds fake_console_seeds() { return ConsoleSeeds{ramp(16, 0x61), ramp(0x60, 0x62), ramp(16, 0x63)}; }
+
 SmiKeys fake_smi_keys() {
     return SmiKeys{ramp(32, 0x10), ramp(16, 0x11), ramp(16, 0x12), ramp(32, 0x13), ramp(16, 0x14), ramp(16, 0x15)};
 }
@@ -652,9 +654,9 @@ void console_install_version() {
     c.set_installed_version(0x03650000, keys);
     const SmiContents smi = open_smi_leaf(*c.idstorage().leaf(0x80), c.slot(0x213), keys, c.smi_key().pub);
     CHECK(smi.min_fw == 0x03650000 && smi.signature_ok);
-    for (std::size_t i = 0; i < 4; i++)
-        CHECK(rd32(c.nvs(), 0x20 + i * 4) == 0x03650000);
-    CHECK(c.nvs()[0x30] == 0 && c.nvs()[0x40] == 0xFF);
+    // The version sector of the syscon's storage is sealed separately (console_format2
+    // in tests_m3.cpp); set_installed_version leaves the storage alone.
+    CHECK(c.nvs() == console_a().nvs() && c.nvs()[0x40] == 0xFF);
     c.set_installed_version(0x03700000, keys);
     CHECK(open_smi_leaf(*c.idstorage().leaf(0x80), c.slot(0x213), keys, c.smi_key().pub).min_fw == 0x03700000);
     CHECK(c.installed_version() == 0x03700000);
@@ -1027,12 +1029,50 @@ void unpack_memory_matches_disk() {
     fs::remove_all(dir);
 }
 
+// The whole install sequence on a loader build the constants table does not know (the
+// synthetic one is in no table): refused, naming the hash, with the console directory
+// and an image already at the path left exactly as they were.
+void install_refuses_unknown_loader() {
+    const fs::path dir = scratch_dir("install_refuses_unknown_loader");
+    const SyntheticFirmware fw = synthetic_firmware();
+    Console console = console_a();
+    console.save(dir / "c");
+    const fs::path image = dir / "emmc.img";
+    const Bytes old_image = {'o', 'l', 'd', ' ', 'i', 'm', 'a', 'g', 'e'};
+    write_file(image, old_image);
+    const auto snapshot = [&] {
+        std::map<std::string, Bytes> files;
+        for (const auto& item : fs::recursive_directory_iterator(dir))
+            if (item.is_regular_file())
+                files[fs::relative(item.path(), dir).generic_string()] = read_file(item.path());
+        return files;
+    };
+    const auto before = snapshot();
+    const Bytes idstorage = console.idstorage().bytes(), nvs = console.nvs();
+    std::string message;
+    try {
+        install_console_image(console, dir / "c", fw.pup, fake_loader_keys(), fake_smi_keys(), image);
+    } catch (const FormatError& e) {
+        message = e.what();
+    }
+    CHECK(message.find("not a known build") != std::string::npos);
+    std::size_t run = 0, longest = 0;
+    for (char ch : message) {
+        run = std::isxdigit(static_cast<unsigned char>(ch)) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    CHECK(longest == 64);  // the SHA-256 of the body, so a new build can be added
+    CHECK(snapshot() == before);
+    CHECK(console.idstorage().bytes() == idstorage && console.nvs() == nvs && console.installed_version() == 0);
+    fs::remove_all(dir);
+}
+
 void install_synthetic() {
     const LoaderKeys k = fake_loader_keys();
     const SmiKeys smi = fake_smi_keys();
     const SyntheticFirmware fw = synthetic_firmware();
     Console console = console_a();
-    adopt_firmware(console, fw.pup, smi);
+    adopt_firmware(console, fw.pup, smi, fake_console_seeds());
     CHECK(console.installed_version() == 0x03650000);
     MemoryBlockDevice dev(required_sectors(fw.pup));
     const Bytes before_idstorage = console.idstorage().bytes(), before_nvs = console.nvs();
@@ -1076,7 +1116,7 @@ void install_synthetic() {
 
     // A second update over the same device and console: nothing stale is kept.
     const SyntheticFirmware next = synthetic_firmware(0x03700000, 5);
-    adopt_firmware(console, next.pup, smi);
+    adopt_firmware(console, next.pup, smi, fake_console_seeds());
     write_firmware(next.pup, console, k, dev);
     CHECK(open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi, console.smi_key().pub).min_fw == 0x03700000);
     const MasterBlock mb2 = MasterBlock::parse(dev.read_bytes(0, 512));
@@ -1107,7 +1147,7 @@ void install_is_safe() {
         CHECK(item.path().filename() == "emmc.img" || item.path().filename() == "c");  // no temporary file left
 
     bool committed = false;
-    adopt_firmware(console, fw.pup, fake_smi_keys());
+    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds());
     const InstallResult result = install_image(fw.pup, console, k, image, [&] { committed = true; });
     CHECK(committed && fs::file_size(image) == std::uint64_t{required_sectors(fw.pup)} * 512);
     auto dev = FileBlockDevice::open(image, false);
@@ -1174,7 +1214,7 @@ void stage0_synthetic() {
     const LoaderKeys k = fake_loader_keys();
     const SyntheticFirmware fw = synthetic_firmware();
     Console console = console_a();
-    adopt_firmware(console, fw.pup, fake_smi_keys());
+    adopt_firmware(console, fw.pup, fake_smi_keys(), fake_console_seeds());
     auto base = std::make_shared<MemoryBlockDevice>(required_sectors(fw.pup));
     const InstallResult installed = write_firmware(fw.pup, console, k, *base);
 
@@ -1273,7 +1313,7 @@ void stage0_365() {
     std::printf("\n");
 
     Console console = console_a();
-    adopt_firmware(console, pup, smi_keys_from(page));
+    adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, loader_keys_from(page)));
     const SmiContents smi =
         open_smi_leaf(*console.idstorage().leaf(0x80), console.slot(0x213), smi_keys_from(page), console.smi_key().pub);
     CHECK(smi.signature_ok && smi.min_fw == 0x03650000);
@@ -1354,6 +1394,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["slb2_replace"] = slb2_replace_test;
     tests["unpack_memory_matches_disk"] = unpack_memory_matches_disk;
     tests["install_synthetic"] = install_synthetic;
+    tests["install_refuses_unknown_loader"] = install_refuses_unknown_loader;
     tests["install_errors"] = install_errors;
     tests["install_is_safe"] = install_is_safe;
     tests["stage0_synthetic"] = stage0_synthetic;

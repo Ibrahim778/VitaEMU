@@ -19,6 +19,14 @@ Bytes aes128_ctr(ByteSpan key, ByteSpan iv, ByteSpan data);
 Bytes aes_ecb_encrypt(ByteSpan key, ByteSpan data);
 Bytes aes_ecb_decrypt(ByteSpan key, ByteSpan data);
 
+// AES-CMAC (OMAC1), 16-byte tag. The key is 16 or 32 bytes.
+Bytes aes_cmac(ByteSpan key, ByteSpan data);
+
+// XTS-AES-128 over one data unit. tweak16 is the unit's tweak value before it is
+// encrypted with tweak_key. The data is a multiple of 16 bytes, at least 16.
+Bytes aes_xts128_encrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data);
+Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data);
+
 // SHA-256 digest, 32 bytes.
 Bytes sha256(ByteSpan data);
 Bytes hmac_sha256(ByteSpan key, ByteSpan data);

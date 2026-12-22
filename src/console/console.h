@@ -15,6 +15,10 @@
 namespace vitaemu {
 
 inline constexpr std::size_t kNvsSize = 0xB60;
+inline constexpr std::size_t kScratchpadSize = 0x100;
+// Where second_loader reads the console's identity (docs/boot/idstorage.md).
+inline constexpr std::uint16_t kPsCodeLeaf = 0x44, kOpenPsIdLeaf = 0x46;
+inline constexpr std::size_t kPsCodeOffset = 0xA0, kOpenPsIdOffset = 0x128;
 
 class Console {
 public:
@@ -36,10 +40,17 @@ public:
     const IdStorage& idstorage() const { return idstorage_; }
     Bytes& nvs() { return nvs_; }
     const Bytes& nvs() const { return nvs_; }
+    // The syscon's scratchpad, a store of its own beside NVS.
+    Bytes& scratchpad() { return scratchpad_; }
+    const Bytes& scratchpad() const { return scratchpad_; }
     const RsaPrivateKey& smi_key() const { return smi_key_; }
+    // 16 bytes each, fixed when the console is created.
+    Bytes ps_code() const;
+    Bytes open_psid() const;
 
     std::uint32_t installed_version() const { return installed_version_; }  // 0: nothing installed
-    // Rewrites the SMI leaf and the version sector of the syscon's storage.
+    // Rewrites the SMI leaf. The version sector of the syscon's storage is sealed by
+    // seal_console_data (console/console_data.h).
     void set_installed_version(std::uint32_t fw, const SmiKeys& keys);
 
     // SHA-256 of the keyring: identifies the console without revealing anything in it.
@@ -51,6 +62,7 @@ private:
     std::map<std::uint32_t, Bytes> slots_;
     IdStorage idstorage_;
     Bytes nvs_;
+    Bytes scratchpad_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
 };

@@ -3,10 +3,12 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 2 of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
+Status: milestone 3, stage 1 of 4, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
-boot ROM does. No guest code runs yet; the first CPU core is milestone 3.
+boot ROM does. The machine framework (bus, scheduler, diagnostics) and the Toshiba MeP
+core ([docs/hardware/mep.md](docs/hardware/mep.md)) exist and pass their own tests on
+hand-assembled programs; no Sony code runs on them yet. That is stage 2.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
 and a directory of key files (below). An emulated console is generated, not a copy of a
@@ -65,9 +67,15 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 | `keyring.bin` | the console's own key slots, random |
 | `idstorage.bin` | the idstorage partition |
 | `nvs.bin` | the syscon's storage |
+| `scratchpad.bin` | the syscon's scratchpad |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
 `--seed` makes the console reproducible, for tests.
+
+Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
+one and install again. `install` works only with a `second_loader` build it knows
+(3.65 TOOL so far), because part of the console's data is derived from constants in
+that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:
 idstorage, two boot partitions, two os0, vs0, sa0, and blank user partitions (about

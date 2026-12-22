@@ -60,20 +60,34 @@ target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
 add_library(vitaemu_console STATIC
     src/console/idstorage.cpp
-    src/console/console.cpp)
+    src/console/console.cpp
+    src/console/console_data.cpp)
 target_link_libraries(vitaemu_console PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_boot STATIC
     src/boot/loader_image.cpp
+    src/boot/image_constants.cpp
     src/boot/install.cpp)
 target_link_libraries(vitaemu_boot PUBLIC vitaemu_firmware vitaemu_storage vitaemu_console)
+
+add_library(vitaemu_core STATIC
+    src/core/bus.cpp
+    src/core/scheduler.cpp
+    src/core/diagnostics.cpp)
+target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
+
+add_library(vitaemu_mep STATIC
+    src/cpu/mep/mep.cpp
+    src/cpu/mep/mep_decode.cpp
+    src/cpu/mep/mep_control_bus.cpp)
+target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
 
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
 enable_testing()
-add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot)
+add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -91,7 +105,17 @@ foreach(t
         console_create console_save_load console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
         slb2_replace unpack_memory_matches_disk install_synthetic install_errors install_is_safe
-        stage0_synthetic stage0_365)
+        stage0_synthetic stage0_365
+        image_constants_lookup image_constants_unknown image_constants_real_365
+        aes_cmac_vectors aes_xts_vectors
+        console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
+        install_unknown_loader console_data_real_365
+        bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
+        diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_mask_straddle
+        install_refuses_unknown_loader
+        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
+        mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
+        mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()

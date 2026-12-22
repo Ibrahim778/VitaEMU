@@ -1,0 +1,80 @@
+// One address space: RAM regions and devices.
+#pragma once
+
+#include <cstddef>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "common/bytes.h"
+#include "core/device.h"
+
+namespace vitaemu {
+
+enum class Access { Read, Write, Execute };
+
+// An access nothing answers: an unmapped address, one that straddles two mappings, or
+// a device offset the device does not model.
+struct BusFault {
+    Addr addr = 0;
+    unsigned size = 0;
+    Access access = Access::Read;
+};
+
+// Storage that can be mapped at several addresses, and later into several spaces.
+class Ram {
+public:
+    explicit Ram(std::size_t size) : bytes_(size, 0) {}
+    Bytes& bytes() { return bytes_; }
+    const Bytes& bytes() const { return bytes_; }
+
+private:
+    Bytes bytes_;
+};
+
+// Sees every device access that succeeded. pc is whatever set_pc last gave the bus.
+class BusObserver {
+public:
+    virtual ~BusObserver() = default;
+    virtual void on_access(std::uint32_t pc, Addr addr, unsigned size, bool write, std::uint32_t value) = 0;
+};
+
+class Bus {
+public:
+    // Both throw std::logic_error for an empty range, one that wraps past 4 GiB, one
+    // that overlaps an existing mapping, or a RAM window outside the RAM.
+    void map_ram(Addr base, std::shared_ptr<Ram> ram, std::size_t ram_offset, std::size_t size, const char* name);
+    void map_device(Addr base, Addr size, std::shared_ptr<Device> device);
+
+    // size is 1, 2 or 4. On failure these return false, fill *fault (if given) and
+    // leave value alone: there is no default value for an unanswered read.
+    bool read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault = nullptr);
+    bool write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault = nullptr);
+
+    // RAM only, within one mapping: for loaders and for devices that do DMA.
+    bool read_block(Addr addr, std::span<std::uint8_t> out) const;
+    bool write_block(Addr addr, ByteSpan data);
+
+    const char* region_name(Addr addr) const;  // "unmapped" if none
+
+    void set_observer(BusObserver* observer) { observer_ = observer; }
+    void set_pc(std::uint32_t pc) { pc_ = pc; }  // the CPU says where it is, for the observer
+
+private:
+    struct Region {
+        Addr base = 0;
+        std::uint64_t size = 0;
+        std::shared_ptr<Ram> ram;
+        std::size_t ram_offset = 0;
+        std::shared_ptr<Device> device;
+        const char* name = "";
+    };
+    const Region* find(Addr addr, std::uint64_t size) const;
+    void insert(Region region);
+
+    std::vector<Region> regions_;  // sorted by base
+    BusObserver* observer_ = nullptr;
+    std::uint32_t pc_ = 0;
+};
+
+}  // namespace vitaemu

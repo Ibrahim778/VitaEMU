@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+
+#include "boot/image_constants.h"
 #include <vector>
 
 #include "boot/loader_image.h"
@@ -26,7 +28,14 @@ std::uint32_t required_sectors(const PupImages& pup);
 
 // The one-time part of an installation: records the firmware version in the console
 // (SMI leaf, syscon version sector). Call before write_firmware.
-void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys);
+void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds);
+
+// The constants this update's second_loader derives console keys from. The loader is
+// decrypted the way stage 0 does it. Throws FormatError for a loader build the
+// emulator does not know (boot/image_constants.h), before anything is written.
+ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys);
+ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys,
+                               const std::vector<KnownImage>& table);
 
 // Writes the master block, the boot partition with both loaders personalised for this
 // console, the system partitions and the console's idstorage. Reads the console and
@@ -40,6 +49,13 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
 // the place of whatever was at `path`. If anything throws, the old file is untouched.
 InstallResult install_image(const PupImages& pup, const Console& console, const LoaderKeys& keys,
                             const std::filesystem::path& path, const std::function<void()>& before_commit);
+
+// The whole of `install --image`: works out the console data for this firmware,
+// builds the image, and only then saves the console to `console_dir` and replaces
+// `image`. A loader build whose constants are not known is refused before anything
+// changes, in memory or on disk.
+InstallResult install_console_image(Console& console, const std::filesystem::path& console_dir, const PupImages& pup,
+                                    const LoaderKeys& keys, const SmiKeys& smi, const std::filesystem::path& image);
 
 // Identifies installed storage and the console it was made for: everything
 // write_firmware wrote, and the console's fingerprint. An overlay file is tied to it.

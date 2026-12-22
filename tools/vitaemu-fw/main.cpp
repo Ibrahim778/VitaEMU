@@ -150,15 +150,16 @@ int install(const std::string& pup_path, const Options& options, const std::stri
     // The console in memory takes the new firmware; its directory is updated only once
     // the storage has been built without error, and an existing image or overlay is
     // replaced only after that.
-    adopt_firmware(console, pup, smi_keys_from(page));
     if (to_image) {
         const std::string& file = options.at("image");
-        const InstallResult result = install_image(pup, console, keys, file, [&] { console.save_state(dir); });
+        const InstallResult result = install_console_image(console, dir, pup, keys, smi_keys_from(page), file);
         for (const auto& l : result.log)
             std::printf("%s\n", l.c_str());
         std::printf("image: %s (%llu MiB)\n", file.c_str(), static_cast<unsigned long long>(result.layout.size / 2048));
     } else {
         const std::string& file = options.at("overlay");
+        const ConsoleSeeds seeds = console_seeds_for(pup, console, keys);  // refuses an unknown loader build here
+        adopt_firmware(console, pup, smi_keys_from(page), seeds);
         const Base base = build_base(pup, console, keys, true);
         console.save_state(dir);
         std::error_code ec;
