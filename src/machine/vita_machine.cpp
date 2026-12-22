@@ -116,6 +116,8 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
     running_ = processor;
     slice_start_ = instructions(processor);
     cmep.diag.select_processor(processor);
+    for (unsigned p = 0; p < kProcessors; p++)
+        cmep.diag.set_processor_running(p, runnable(p) && !asleep_[p]);
     RunResult result;
     try {
         result = processor == kCmep ? cmep.cpu.run(count) : cores_[processor - kArm0]->run(count);

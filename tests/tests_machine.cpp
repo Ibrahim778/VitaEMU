@@ -2255,6 +2255,7 @@ void vita_machine_arm_held_until_release() {
         CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x00010000));
         CHECK(m.run(5000) == VitaMachine::End::Stopped && m.cmep.diag.report().kind == "unknown reset setting");
         CHECK(lower(m.cmep.diag.report().detail).find("0x00010000") != std::string::npos);
+        CHECK(m.cmep.diag.report().detail.find("core 0:") == std::string::npos);  // the host wrote it
     }
     VitaMachine m(small());
     load_arm(m, p);
@@ -2488,21 +2489,94 @@ void vita_machine_unmodelled_register_stops() {
     CHECK(other.cmep.diag.report().pc == 8 && lower(other.cmep.diag.report().detail).find("e0000010") != std::string::npos);
 }
 
-// Review Focus 4: a wait that never ends is found on the processor that waits, whatever
-// the other one is doing.
+// Review Focus 4: a wait that never ends is found on the processor that waits, and only
+// when no other processor could still end it.
 void vita_machine_arm_stuck_wait() {
     const std::uint64_t window = 30000;
-    {
-        // The ARM polls; the Cmep is busy with devices (reads of three registers and a write).
-        VitaMachine m(small());
-        m.cmep.diag.set_stuck_window(window);
+    // ARM: polls pervasive +0x30 for bit 0, then r5 = 9 and sleeps.
+    const auto arm_poll = [] {
         arm::Prog p;
         p.li(0, armmap::pervasive + 0x30);
         p.op(arm::ldr(1, 0, 0));         // 8: the word
-        p.op(arm::tst_imm(1, 1));        //    bit 0 never sets
+        p.op(arm::tst_imm(1, 1));
         p.beq(8);
+        p.op(arm::mov_imm(5, 9));
+        p.op(arm::kWfi);
+        return p;
+    };
+    // ARM: reads three registers and writes one, for ever.
+    const auto arm_busy = [] {
+        arm::Prog p;
+        p.li(0, armmap::gpio0);
+        p.op(arm::ldr(1, 0, 0));         // 8
+        p.op(arm::ldr(1, 0, 0x34));
+        p.op(arm::ldr(1, 0, 0x10));
+        p.op(arm::str(1, 0, 0x0C));
+        p.b(8);
+        return p;
+    };
+    // Cmep, after the release (r1 = pervasive): polls pervasive +0x44 for bit 0.
+    const auto cmep_poll = [](Asm& a) {
+        const std::uint32_t at = a.here();
+        a.label("poll");
+        a.lw16(r3, 0x44, r1);
+        a.and3(r4, r3, 1);
+        a.beqz(r4, "poll");
+        a.sleep();
+        return at;
+    };
+    {
+        // The bit never sets and the Cmep is asleep for good: nobody is left to set it.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        load_arm(m, arm_poll());
+        start_releasing_cmep(m);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.pc == 8);
+        CHECK(r.detail.find("core 0: ") == 0 && lower(r.detail).find("e3100030") != std::string::npos);
+        CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
+    }
+    {
+        // Each waits for something only the other could do: both are stuck, and the
+        // first to have waited a whole window is the one reported.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        load_arm(m, arm_poll());
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        cmep_poll(a);
+        start(m.cmep, a);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.pc == 8 && r.detail.find("core 0: ") == 0);
+        CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
+    }
+    {
+        // The Cmep waits and the ARM sleeps: the Cmep's wait, reported as it always was.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        arm::Prog p;
         p.op(arm::kWfi);
         load_arm(m, p);
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        const std::uint32_t poll = cmep_poll(a);
+        start(m.cmep, a);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.pc == poll);
+        CHECK(r.detail.find("the program has only been reading e3100044") == 0);
+        // Counted from when the ARM fell asleep, which is after the Cmep's second slice.
+        CHECK(m.cmep.cpu.instructions() >= window && m.cmep.cpu.instructions() < window + 3000);
+    }
+    {
+        // The ARM polls while the Cmep is busy with devices: the Cmep may yet set the bit,
+        // so this is not a stuck wait however long it lasts, and the Cmep's reads and
+        // writes are not taken for the ARM's.
+        VitaMachine m(small());
+        m.cmep.diag.set_stuck_window(window);
+        load_arm(m, arm_poll());
         Asm a(cmepmap::sram);
         emit_release(a);
         a.li(r5, cmepmap::gpio0);
@@ -2511,56 +2585,31 @@ void vita_machine_arm_stuck_wait() {
         a.lw16(r3, 0x34, r5);
         a.lw16(r3, 0x00, r1);
         a.sw16(r3, 0x0C, r5);
+        a.addi(r6, 1);
         a.bra("busy");
         start(m.cmep, a);
-        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
-        const StopReport& r = m.cmep.diag.report();
-        CHECK(r.kind == "stuck wait" && r.pc == 8);
-        CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100030") != std::string::npos);
-        // Counted in the ARM's own instructions.
-        CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
+        CHECK(m.run(1'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
+        CHECK(m.core(0).instructions() > 20 * window && m.core(0).pc() >= 8 && m.core(0).pc() <= 0x10);
     }
     {
-        // The other way round: the Cmep polls, the ARM is busy.
+        // The other way round: the Cmep polls while the ARM is busy.
         VitaMachine m(small());
         m.cmep.diag.set_stuck_window(window);
-        arm::Prog p;
-        p.li(0, armmap::gpio0);
-        p.op(arm::ldr(1, 0, 0));         // 8
-        p.op(arm::ldr(1, 0, 0x34));
-        p.op(arm::ldr(1, 0, 0x10));
-        p.op(arm::str(1, 0, 0x0C));
-        p.b(8);
-        load_arm(m, p);
+        load_arm(m, arm_busy());
         Asm a(cmepmap::sram);
         emit_release(a);
-        const std::uint32_t poll = a.here();
-        a.label("poll");
-        a.lw16(r3, 0x30, r1);
-        a.and3(r4, r3, 1);
-        a.beqz(r4, "poll");
-        a.sleep();
+        cmep_poll(a);
         start(m.cmep, a);
-        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
-        const StopReport& r = m.cmep.diag.report();
-        CHECK(r.kind == "stuck wait" && r.pc == poll);
-        CHECK(r.detail.find("core") == std::string::npos && lower(r.detail).find("e3100030") != std::string::npos);
-        CHECK(m.cmep.cpu.instructions() >= window && m.cmep.cpu.instructions() < window + 1000);
+        CHECK(m.run(2'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
+        CHECK(m.cmep.cpu.instructions() > 3 * window);
     }
     {
-        // A wait the other processor ends is not stuck.
+        // A wait the other processor ends.
         MachineOptions o = small();
         o.cmep_slice = 10;  // so that the ARM is let go before the Cmep is done
         VitaMachine m(o);
         m.cmep.diag.set_stuck_window(window);
-        arm::Prog p;
-        p.li(0, armmap::pervasive + 0x30);
-        p.op(arm::ldr(1, 0, 0));         // 8
-        p.op(arm::tst_imm(1, 1));
-        p.beq(8);
-        p.op(arm::mov_imm(5, 9));
-        p.op(arm::kWfi);
-        load_arm(m, p);
+        load_arm(m, arm_poll());
         Asm a(cmepmap::sram);
         emit_release(a);
         a.movu16(r3, 200);
@@ -2573,6 +2622,21 @@ void vita_machine_arm_stuck_wait() {
         start(m.cmep, a);
         CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
         CHECK(m.core(0).reg(5) == 9 && m.core(0).instructions() > 1000);
+    }
+    {
+        // A stop a device raises during an ARM slice says which core.
+        VitaMachine m(small());
+        arm::Prog p;
+        p.li(0, armmap::pervasive + 0x1000);
+        p.li(1, 0x00010000);
+        p.op(arm::str(1, 0, 0));         // 0x10: a reset word nobody modelled
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.run(10000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "unknown reset setting" && r.pc == 0x10 && r.detail.find("core 0: ") == 0);
+        CHECK(m.core(0).pc() == 0x10 && m.core(0).instructions() == 4);
     }
 }
 

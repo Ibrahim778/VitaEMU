@@ -59,7 +59,9 @@ public:
     // For devices, which do not know where the processor is: the processor says so
     // with set_pc before each instruction, and this form uses that.
     void set_pc(std::uint32_t pc) { pc_ = pc; }
-    void stop(std::string kind, std::string detail) { stop(std::move(kind), pc_, std::move(detail)); }
+    // In a machine with several processors the detail begins with the name of the one
+    // that was running (name_processor).
+    void stop(std::string kind, std::string detail);
     bool stopped() const { return stopped_; }
     const StopReport& report() const { return report_; }
 
@@ -80,8 +82,13 @@ public:
             throw std::out_of_range("Diagnostics::select_processor");
         selected_ = index;
     }
-    // What a stuck-wait report calls it ("core 0"); nothing by default.
+    // What a report calls it ("core 0"); nothing by default.
     void name_processor(unsigned index, std::string name) { windows_.at(index).name = std::move(name); }
+    // Whether a processor is running: out of reset and not asleep. None is to begin
+    // with, which is right for a machine with one processor. A wait is only called
+    // stuck while no other running processor is doing anything but wait itself: one
+    // that computes or works with devices may be about to end it.
+    void set_processor_running(unsigned index, bool running) { windows_.at(index).running = running; }
 
     static std::string format(const MmioRecord& record);
 
@@ -100,6 +107,7 @@ private:
     // One processor's wait, as far as it has been watched.
     struct Window {
         std::string name;
+        bool running = false;
         std::uint64_t instructions = 0;
         unsigned addresses = 0;  // 0, 1 or 2
         std::uint64_t key[2] = {};  // address, with bit 32 set for a control-bus register
@@ -111,6 +119,7 @@ private:
     std::array<Window, kProcessors> windows_;
     unsigned selected_ = 0;
     bool window_has_device() const;
+    bool another_is_busy() const;
     std::uint32_t pc_ = 0;
 };
 

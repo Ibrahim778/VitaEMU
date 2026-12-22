@@ -91,6 +91,14 @@ bool Diagnostics::window_has_device() const {
     return false;
 }
 
+// Some other processor is running and is not itself in a wait.
+bool Diagnostics::another_is_busy() const {
+    for (unsigned i = 0; i < kProcessors; i++)
+        if (i != selected_ && windows_[i].running && windows_[i].addresses == 0)
+            return true;
+    return false;
+}
+
 void Diagnostics::note(const MmioRecord& r) {
     if (recent_.size() == kRecent)
         recent_.pop_front();
@@ -144,6 +152,10 @@ void Diagnostics::note_instructions(std::uint64_t count) {
         restart_window();  // the reads stopped: it is computing, not waiting
         return;
     }
+    if (another_is_busy()) {
+        w.instructions = 0;  // whatever it waits for may be on its way
+        return;
+    }
     w.instructions += count;
     if (w.instructions < stuck_window_ || stopped_)
         return;
@@ -169,6 +181,11 @@ void Diagnostics::event(Channel channel, const std::string& text) {
 
 void Diagnostics::payload(Channel channel, const std::string& what, std::size_t length) {
     event(channel, what + ": " + std::to_string(length) + " bytes");
+}
+
+void Diagnostics::stop(std::string kind, std::string detail) {
+    const std::string& name = windows_[selected_].name;
+    stop(std::move(kind), pc_, name.empty() ? std::move(detail) : name + ": " + detail);
 }
 
 void Diagnostics::stop(std::string kind, std::uint32_t pc, std::string detail) {
