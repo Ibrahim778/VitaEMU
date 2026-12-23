@@ -88,3 +88,4 @@ void register_venezia_tests(std::map<std::string, std::function<void()>>& tests)
 void register_video_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m4v_tests(std::map<std::string, std::function<void()>>& tests);
+void register_allegrex_tests(std::map<std::string, std::function<void()>>& tests);

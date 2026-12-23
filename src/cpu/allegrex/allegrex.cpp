@@ -1,0 +1,398 @@
+#include "cpu/allegrex/allegrex.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+namespace vitaemu {
+namespace {
+
+constexpr std::uint32_t kResetVector = 0xBFC00000;
+constexpr std::uint32_t kPhysical = 0x1FFFFFFF;  // the segment bits come off
+constexpr std::uint64_t kCountPeriod = 1ull << 32;
+constexpr std::uint64_t kReportEvery = 4096;  // how often the diagnostics hear of progress
+constexpr unsigned kLine = 64;                // of the instruction cache
+// What Config says: two caches of 16 KiB.
+constexpr std::uint32_t kConfig = 2u << 9 | 2u << 6;
+
+std::string hex8(std::uint32_t v) {
+    char text[12];
+    std::snprintf(text, sizeof text, "%08x", v);
+    return text;
+}
+
+}  // namespace
+
+Allegrex::Allegrex(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
+
+void Allegrex::reset() {
+    std::fill(std::begin(gpr), std::end(gpr), 0u);
+    std::fill(std::begin(fpr), std::end(fpr), 0u);
+    std::fill(std::begin(cop0), std::end(cop0), 0u);
+    std::fill(std::begin(ctrl0), std::end(ctrl0), 0u);
+    hi = lo = fcr31 = 0;
+    ic = true;
+    cop0[c0::status] = c0status::erl;
+    cop0[c0::config] = kConfig;
+    set_pc(kResetVector);
+    ll_ = sleeping_ = faulted_ = exit_ = false;
+    irq_lines_ = 0;
+    timer_pending_ = false;
+    count_offset_ = static_cast<std::uint32_t>(0 - time_);
+    arm_timer();
+    update_mode();
+    pages_.clear();
+    page_ = nullptr;
+    page_at_ = 1;
+}
+
+void Allegrex::set_pc(std::uint32_t pc) {
+    pc_ = pc;
+    next_pc_ = pc + 4;
+    branch_ = false;
+}
+
+bool Allegrex::kernel() const { return !user_; }
+
+void Allegrex::update_mode() {
+    const std::uint32_t s = cop0[c0::status];
+    const bool user = (s & c0status::ksu) == c0status::user && !(s & (c0status::exl | c0status::erl));
+    if (user != user_)
+        page_at_ = 1;  // the next fetch is checked again
+    user_ = user;
+}
+
+// ---------------------------------------------------------------- interrupts and time
+
+void Allegrex::update_cause() {
+    cop0[c0::cause] = (cop0[c0::cause] & ~(c0cause::ip & ~c0cause::software)) | irq_lines_ << 10 |
+                      (timer_pending_ ? c0cause::timer : 0);
+    attention_ = true;
+}
+
+void Allegrex::set_irq(unsigned line, bool level) {
+    if (line >= 6)
+        return;
+    irq_lines_ = level ? irq_lines_ | 1u << line : irq_lines_ & ~(1u << line);
+    update_cause();
+}
+
+void Allegrex::arm_timer() {
+    const std::uint32_t count = static_cast<std::uint32_t>(time_) + count_offset_;
+    const std::uint32_t left = cop0[c0::compare] - count;
+    timer_at_ = time_ + (left ? left : kCountPeriod);
+    attention_ = true;
+}
+
+void Allegrex::pass(std::uint64_t cycles) {
+    time_ += cycles;
+    if (time_ >= timer_at_) {
+        timer_at_ += ((time_ - timer_at_) / kCountPeriod + 1) * kCountPeriod;
+        timer_pending_ = true;
+        update_cause();
+    }
+}
+
+std::uint32_t Allegrex::read_cop0(unsigned reg) {
+    switch (reg) {
+    case c0::count:
+        return static_cast<std::uint32_t>(time_) + count_offset_;
+    case c0::badvaddr:
+    case c0::compare:
+    case c0::status:
+    case c0::cause:
+    case c0::epc:
+    case c0::prid:
+    case c0::config:
+    case c0::syscall:
+    case c0::cpuid:
+    case c0::debug24:
+    case c0::ebase:
+    case c0::taglo:
+    case c0::taghi:
+    case c0::errorepc:
+        return cop0[reg];
+    default:
+        stop("unknown register", "read of coprocessor 0 register " + std::to_string(reg));
+        return 0;
+    }
+}
+
+void Allegrex::write_cop0(unsigned reg, std::uint32_t value) {
+    switch (reg) {
+    case c0::count:
+        count_offset_ = value - static_cast<std::uint32_t>(time_);
+        arm_timer();
+        return;
+    case c0::compare:
+        cop0[reg] = value;
+        timer_pending_ = false;
+        update_cause();
+        arm_timer();
+        return;
+    case c0::status:
+        cop0[reg] = value;
+        update_mode();
+        break;
+    case c0::cause:
+        cop0[reg] = (cop0[reg] & ~c0cause::software) | (value & c0cause::software);
+        break;
+    case c0::epc:
+    case c0::syscall:
+    case c0::debug24:
+    case c0::ebase:
+    case c0::taglo:
+    case c0::taghi:
+    case c0::errorepc:
+        cop0[reg] = value;
+        break;
+    case c0::badvaddr:  // these only report
+    case c0::prid:
+    case c0::config:
+    case c0::cpuid:
+        break;
+    default:
+        stop("unknown register", "write of coprocessor 0 register " + std::to_string(reg));
+        return;
+    }
+    attention_ = true;
+}
+
+// ---------------------------------------------------------------- exceptions and stops
+
+void Allegrex::take_exception(unsigned code, std::uint32_t at, bool in_delay_slot, unsigned unit) {
+    std::uint32_t& status = cop0[c0::status];
+    std::uint32_t& cause = cop0[c0::cause];
+    if (!(status & c0status::exl)) {
+        cop0[c0::epc] = in_delay_slot ? at - 4 : at;
+        cause = (cause & ~c0cause::bd) | (in_delay_slot ? c0cause::bd : 0);
+        status |= c0status::exl;
+    }
+    cause = (cause & ~(c0cause::code | c0cause::ce)) | code << 2 | unit << 28;
+    set_pc(cop0[c0::ebase]);
+    ll_ = false;
+    update_mode();
+    attention_ = true;
+}
+
+void Allegrex::nmi() {
+    cop0[c0::errorepc] = branch_ ? pc_ - 4 : pc_;
+    cop0[c0::status] |= c0status::erl;
+    set_pc(kResetVector);
+    sleeping_ = false;
+    update_mode();
+    attention_ = true;
+}
+
+void Allegrex::address_error(unsigned code, std::uint32_t vaddr) {
+    cop0[c0::badvaddr] = vaddr;
+    raise(code);
+}
+
+// The run ends on the instruction that caused it.
+void Allegrex::stop(const char* kind, const std::string& detail) {
+    diag_.stop(kind, cur_, detail);
+    set_pc(cur_);
+    faulted_ = true;
+    attention_ = true;
+}
+
+void Allegrex::reserved(std::uint32_t op) {
+    const std::string word = diag_.masked(cur_ & kPhysical, 4) ? "<masked>" : hex8(op);
+    diag_.event(Channel::Event, "reserved instruction " + word + " at " + hex8(cur_));
+    if (stop_on_reserved_instruction)
+        stop("unknown instruction", word + " is not an instruction this core has");
+    else
+        raise(excode::reserved);
+}
+
+void Allegrex::fault(const BusFault& f) {
+    const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
+    stop("unmapped access", std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex8(f.addr) +
+                                " (" + bus_.region_name(f.addr) + ")");
+}
+
+// ---------------------------------------------------------------- memory
+
+bool Allegrex::translate(std::uint32_t vaddr, unsigned size, bool write, Addr& phys) {
+    if ((vaddr & (size - 1)) || (user_ && (vaddr >> 31))) {
+        address_error(write ? excode::address_store : excode::address_load, vaddr);
+        return false;
+    }
+    phys = vaddr & kPhysical;
+    return true;
+}
+
+bool Allegrex::load(std::uint32_t vaddr, unsigned size, std::uint32_t& value) {
+    Addr phys;
+    if (!translate(vaddr, size, false, phys))
+        return false;
+    bus_.set_pc(cur_);
+    diag_.set_pc(cur_);
+    BusFault f;
+    if (!bus_.read(phys, size, value, &f)) {
+        fault(f);
+        return false;
+    }
+    if (diag_.stopped())
+        attention_ = true;
+    return true;
+}
+
+bool Allegrex::store(std::uint32_t vaddr, unsigned size, std::uint32_t value) {
+    Addr phys;
+    if (!translate(vaddr, size, true, phys))
+        return false;
+    bus_.set_pc(cur_);
+    diag_.set_pc(cur_);
+    BusFault f;
+    if (!bus_.write(phys, size, value, &f)) {
+        fault(f);
+        return false;
+    }
+    if (diag_.stopped())
+        attention_ = true;
+    return true;
+}
+
+// ---------------------------------------------------------------- kept code
+
+const Allegrex::Slot* Allegrex::fetch(std::uint32_t at) {
+    if ((at & 3) || (user_ && (at >> 31))) {
+        address_error(excode::address_load, at);
+        return nullptr;
+    }
+    if ((at & ~0xFFFu) != page_at_) {
+        std::unique_ptr<Page>& page = pages_[(at & kPhysical) >> 12];
+        if (!page)
+            page = std::make_unique<Page>();
+        page_ = page.get();
+        page_at_ = at & ~0xFFFu;
+    }
+    Slot& slot = (*page_)[(at >> 2) & 1023];
+    if (!slot.exec || !keep_) {
+        std::uint32_t op = 0;
+        bus_.set_pc(at);
+        diag_.set_pc(at);
+        BusFault f;
+        if (!bus_.read(at & kPhysical, 4, op, &f)) {
+            f.access = Access::Execute;
+            fault(f);
+            return nullptr;
+        }
+        decode(slot, op);
+    }
+    return &slot;
+}
+
+void Allegrex::invalidate_code(Addr phys, std::uint64_t size) {
+    if (!size)
+        return;
+    const std::uint64_t first = phys >> 2, last = (std::uint64_t{phys} + size - 1) >> 2;
+    for (auto& [number, page] : pages_) {
+        const std::uint64_t base = std::uint64_t{number} << 10;
+        if (first >= base + 1024 || last < base)
+            continue;
+        for (std::uint64_t w = std::max(first, base); w <= std::min(last, base + 1023); w++)
+            (*page)[static_cast<std::size_t>(w - base)].exec = nullptr;
+    }
+}
+
+// Operations below 0x10 are the instruction cache's. The one that names a line by its
+// address drops that line; the others, which go by index, drop everything.
+void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
+    if (kind >= 0x10)
+        return;  // the data cache: there is none to keep in step
+    if (kind == 0x08) {
+        const Addr line = vaddr & kPhysical & ~(kLine - 1);
+        const auto found = pages_.find(line >> 12);
+        if (found != pages_.end())
+            for (unsigned i = 0; i < kLine / 4; i++)
+                (*found->second)[((line >> 2) & 1023) + i].exec = nullptr;
+    } else {
+        for (auto& entry : pages_)
+            for (Slot& slot : *entry.second)
+                slot.exec = nullptr;
+    }
+}
+
+// ---------------------------------------------------------------- running
+
+bool Allegrex::service(std::uint64_t end, StopReason& reason) {
+    diag_.note_instructions(instructions_ - reported_);
+    reported_ = instructions_;
+    for (;;) {
+        if (faulted_ || diag_.stopped()) {
+            reason = StopReason::Fault;
+            return false;
+        }
+        pass(0);  // the timer, if its time has come
+        if (exit_) {
+            exit_ = false;
+            reason = StopReason::Requested;
+            return false;
+        }
+        if (!sleeping_)
+            break;
+        // A request in the mask ends a halt, whether or not it is then taken.
+        if (cop0[c0::cause] & cop0[c0::status] & c0cause::ip) {
+            sleeping_ = false;
+        } else if ((cop0[c0::status] & c0cause::timer) && time_ < end) {
+            time_ = std::min(end, timer_at_);  // nothing to do until then
+        } else {
+            reason = StopReason::Sleep;
+            return false;
+        }
+    }
+    if (time_ >= end) {
+        reason = StopReason::Budget;
+        return false;
+    }
+    attention_ = false;
+    const std::uint32_t status = cop0[c0::status];
+    if (ic && (status & c0status::ie) && !(status & (c0status::exl | c0status::erl)) &&
+        (cop0[c0::cause] & status & c0cause::ip)) {
+        if (branch_) {
+            attention_ = true;  // a branch and its delay slot are not parted
+        } else {
+            take_exception(excode::interrupt, pc_, false, 0);
+            attention_ = false;
+        }
+    }
+    limit_ = std::min({end, timer_at_, time_ + kReportEvery});
+    return true;
+}
+
+void Allegrex::step() {
+    cur_ = pc_;
+    delay_ = branch_;
+    if (const Slot* slot = fetch(cur_)) {
+        const Exec exec = slot->exec;
+        const std::uint32_t op = slot->op;
+        pc_ = next_pc_;
+        next_pc_ += 4;
+        branch_ = false;
+        exec(*this, op);
+        gpr[0] = 0;
+        instructions_++;
+    }
+    time_++;  // also when the fetch failed: a vector that cannot be fetched must not hang the run
+}
+
+RunResult Allegrex::run(std::uint64_t max_cycles) {
+    const std::uint64_t start = time_;
+    const std::uint64_t end = max_cycles > ~time_ ? ~0ull : time_ + max_cycles;
+    StopReason reason = StopReason::Budget;
+    update_mode();
+    attention_ = true;
+    for (;;) {
+        if ((attention_ || time_ >= limit_) && !service(end, reason))
+            break;
+        step();
+    }
+    diag_.note_instructions(instructions_ - reported_);
+    reported_ = instructions_;
+    return {time_ - start, reason};
+}
+
+}  // namespace vitaemu

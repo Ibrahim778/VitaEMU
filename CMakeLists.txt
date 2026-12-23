@@ -125,6 +125,11 @@ add_library(vitaemu_mep STATIC
     src/cpu/mep/mep_control_bus.cpp)
 target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
 
+add_library(vitaemu_allegrex STATIC
+    src/cpu/allegrex/allegrex.cpp
+    src/cpu/allegrex/allegrex_decode.cpp)
+target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core)
+
 add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r.cpp
     src/cpu/rl78/k0r_table.cpp)
@@ -223,8 +228,9 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp
+    tests/tests_allegrex.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -293,6 +299,10 @@ foreach(t
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
+        allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
+        allegrex_unknown_stops allegrex_fpu_arithmetic allegrex_fpu_rounding allegrex_fpu_convert allegrex_fpu_compare allegrex_fpu_exceptions
+        allegrex_cop0 allegrex_exceptions allegrex_exception_delay_slot allegrex_privileges allegrex_interrupts allegrex_timer allegrex_reset_nmi
+        allegrex_code_cache allegrex_same_run
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
