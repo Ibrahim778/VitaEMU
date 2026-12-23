@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include "common/bytes.h"
 
@@ -26,6 +27,9 @@ Bytes read_nvs_journal(ByteSpan journal);
 
 // What the chip keeps at kKeptRamBase, with its mark and checksum: no reset cause, clock
 // and alarm at 0, and the scratchpad's 0x100 bytes. Throws FormatError for another size.
-Bytes make_kept_ram(ByteSpan scratchpad);
+// With a clock, in half seconds, it is the RAM of a chip that never lost its supply: it
+// says that it was only reset, and the firmware then lets the clock run on.
+Bytes make_kept_ram(ByteSpan scratchpad, std::optional<std::uint32_t> clock = std::nullopt);
+inline constexpr std::size_t kKeptRamSize = 0x10E, kKeptClock = 6, kKeptScratchpad = 0x0E;
 
 }  // namespace vitaemu

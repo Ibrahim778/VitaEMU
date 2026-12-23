@@ -415,6 +415,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel shows nothing: no picture was written");
         }
     }
+    if (request.keep_syscon)
+        if (const auto syscon = on->take_ernie()) {
+            try {
+                request.keep_syscon(syscon->memory());
+            } catch (const FormatError& e) {
+                say(std::string("the syscon's settings and clock were not kept: ") + e.what());
+            }
+        }
     if (released && !held)
         say("second_loader reported success: the ARM is released to run the kernel boot loader");
     else if (!held && end == VitaMachine::End::Asleep)

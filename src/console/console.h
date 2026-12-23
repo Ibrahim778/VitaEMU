@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <vector>
 
 #include "common/bytes.h"
@@ -34,6 +35,8 @@ public:
     // into an existing console directory. The keys are written once, by save, and never
     // again: losing them would make the console's storage unreadable for good.
     void save_state(const std::filesystem::path& dir) const;
+    // Only what the syscon holds: its storage, its scratchpad and its clock.
+    void save_syscon(const std::filesystem::path& dir) const;
 
     // 32 bytes. Throws std::out_of_range for a slot the console does not own.
     ByteSpan slot(std::uint32_t id) const;
@@ -49,6 +52,15 @@ public:
     // The syscon's scratchpad, a store of its own beside NVS.
     Bytes& scratchpad() { return scratchpad_; }
     const Bytes& scratchpad() const { return scratchpad_; }
+    // The syscon's clock as the last run left it, and when that was. None for a console that
+    // has kept no run yet: its battery is new.
+    struct Clock {
+        std::uint32_t half_seconds = 0;
+        std::uint64_t stopped = 0;  // on the PC's clock, in seconds since 1970
+        std::uint32_t at(std::uint64_t now) const;  // it went on in between
+    };
+    std::optional<Clock>& clock() { return clock_; }
+    const std::optional<Clock>& clock() const { return clock_; }
     // DIP switch n (0-255), as second_loader reads the eight words of them from the
     // scratchpad: bit n & 31 of the little-endian word at kDipSwitchOffset + 4 * (n >> 5)
     // (docs/boot/kbl-param.md). std::invalid_argument for n above 255, and from
@@ -81,6 +93,7 @@ private:
     IdStorage idstorage_;
     Bytes nvs_;
     Bytes scratchpad_;
+    std::optional<Clock> clock_;
     Bytes syscon_update_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;

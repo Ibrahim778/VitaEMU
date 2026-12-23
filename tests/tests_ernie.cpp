@@ -110,6 +110,10 @@ void kept_ram_layout() {
     CHECK(std::all_of(kept.begin() + 4, kept.begin() + 0x0E, [](std::uint8_t b) { return b == 0; }));
     CHECK(rd16(kept, 2) == ((0xFFFF - std::accumulate(kept.begin() + 4, kept.begin() + 0x100, 0u)) & 0xFFFF));
     CHECK(throws<FormatError>([] { (void)make_kept_ram(Bytes(0xFF)); }));
+
+    const Bytes went_on = make_kept_ram(pad, 0x01020304);
+    CHECK(went_on[4] == 0x10 && rd32(went_on, 6) == 0x01020304 && rd32(went_on, 10) == 0);
+    CHECK(rd16(went_on, 2) == ((0xFFFF - std::accumulate(went_on.begin() + 4, went_on.begin() + 0x100, 0u)) & 0xFFFF));
 }
 
 // --- registers and interrupts ----------------------------------------------------------
@@ -1022,6 +1026,16 @@ void ernie_kept_ram() {
     CHECK(std::equal(kept.begin(), kept.end(), ram.begin() + at));
     for (std::size_t i = 0; i < ram.size(); ++i)
         CHECK((i >= at && i < at + kept.size()) || ram[i] == 0);
+
+    ErnieConfig config = program("EFFE");
+    const Bytes nvs = ramp(0xB60, 7), journal = make_nvs_journal(nvs);
+    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    config.scratchpad = ramp(0x100);
+    config.clock = 77;
+    const BoardRig again(std::move(config));
+    const ErnieBoard::Memory memory = again.board.memory();
+    CHECK(memory.clock == 77 && memory.scratchpad == ramp(0x100));
+    CHECK(memory.nvs.size() == kNvsStoreSize && std::equal(nvs.begin(), nvs.end(), memory.nvs.begin()));
 }
 
 // --- the real firmware -----------------------------------------------------------------

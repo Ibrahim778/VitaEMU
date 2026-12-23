@@ -119,7 +119,7 @@ struct ErnieBoard::Parts {
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
         std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
-        const Bytes kept = make_kept_ram(config.scratchpad);
+        const Bytes kept = make_kept_ram(config.scratchpad, config.clock);
         std::copy(kept.begin(), kept.end(), ram.begin() + (kKeptRamBase - K0rCpu::kRamBase));
         add_ports();
         add_clock();
@@ -317,6 +317,10 @@ void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
 void ErnieBoard::set_battery(const Battery& battery) { parts_->battery_chip.set_battery(battery); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
+ErnieBoard::Memory ErnieBoard::memory() const {
+    const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize), pad = kept.subspan(kKeptScratchpad);
+    return {read_nvs_journal(sub(parts_->config.flash, kNvsJournalBase, kNvsJournalSize)), Bytes(pad.begin(), pad.end()), rd32(kept, kKeptClock)};
+}
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }
 

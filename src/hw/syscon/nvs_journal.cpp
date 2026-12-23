@@ -59,9 +59,13 @@ Bytes read_nvs_journal(ByteSpan journal) {
     return store;
 }
 
-Bytes make_kept_ram(ByteSpan scratchpad) {
+Bytes make_kept_ram(ByteSpan scratchpad, std::optional<std::uint32_t> clock) {
     require(scratchpad, 0x100, "the syscon's scratchpad");
-    Bytes kept(0x0E);
+    Bytes kept(kKeptScratchpad);
+    if (clock) {
+        kept[4] = 0x10;  // a reset that was asked for
+        wr32(kept, kKeptClock, *clock);
+    }
     kept.insert(kept.end(), scratchpad.begin(), scratchpad.end());
     unsigned sum = 0;
     for (std::size_t i = 4; i < 0x100; ++i)
