@@ -20,6 +20,8 @@
 
 namespace vitaemu {
 
+struct K0rInsn;
+
 struct K0rInterrupt {
     std::uint16_t vector = 0;
     unsigned level = 0;  // 0 is the most urgent, 3 the least
@@ -74,6 +76,9 @@ private:
     void step();
     void fail(const char* kind, const std::string& detail);
     std::uint8_t fetch();
+    // The instruction at next_, its prefix taken off. nullptr after a failure.
+    const K0rInsn* decode(bool& prefix);
+    void skip(bool when);  // SKC and the like: passes over the next instruction
 
     // Data. After a failure reads give 0 and writes do nothing: the run has ended.
     std::uint8_t read8(std::uint32_t addr);
@@ -87,6 +92,9 @@ private:
 
     void push16(std::uint16_t value);
     std::uint16_t pop16();
+    // Four bytes: next_, and on top of it PSW or 0.
+    void push_pc(std::uint8_t top);
+    std::uint32_t pop_pc(std::uint8_t* top = nullptr);
     bool stack_in_ram(std::uint32_t low, unsigned size);
 
     std::span<const std::uint8_t> flash_;

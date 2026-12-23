@@ -50,7 +50,9 @@ struct Family {
 #define ROW (c.op_ >> 4 & 3u)
 #define BIT (c.op_ >> 4 & 7u)
 #define COUNT (c.op_ >> 4)
+#define MASK (static_cast<u8>(1u << BIT))
 #define CY (c.psw_ & kCy)
+#define ZERO (c.psw_ & kZ)
 
 // What the bodies in k0r_insn.inc use. `c` is the processor.
 struct K0rOps {
@@ -170,6 +172,43 @@ struct K0rOps {
         return static_cast<T>(result);
     }
 
+    static u8 with_bit(u8 value, u8 mask, bool on) { return static_cast<u8>(on ? value | mask : value & ~mask); }
+    static void store_bit(K0rCpu& c, u32 addr, u8 mask, bool on) {
+        const u8 old = c.read8(addr);
+        c.write8(addr, with_bit(old, mask, on));
+    }
+
+    static u32 imm20(K0rCpu& c) {  // three bytes, of which four bits are not used
+        const u32 low = imm16(c);
+        return low | static_cast<u32>(imm8(c) & 0x0F) << 16;
+    }
+    static u32 near(K0rCpu& c) {  // relative, by 16 bits
+        const auto by = static_cast<std::int16_t>(imm16(c));
+        return (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF;
+    }
+    static void jump_by(K0rCpu& c, std::int8_t by) { c.next_ = (c.next_ + static_cast<u32>(static_cast<std::int32_t>(by))) & 0xFFFFF; }
+    // Relative by a byte from the code. Taken, it costs two clocks more, or one if the
+    // bit it looked at came from flash.
+    static void branch(K0rCpu& c, bool taken) {
+        const auto by = static_cast<std::int8_t>(imm8(c));
+        if (!taken)
+            return;
+        jump_by(c, by);
+        c.extra_clocks_ += c.from_flash_ ? 1 : 2;
+    }
+    static void branch_and_clear(K0rCpu& c, u32 addr, u8 mask) {  // BTCLR
+        const u8 old = c.read8(addr);
+        if (old & mask)
+            c.write8(addr, with_bit(old, mask, false));
+        c.extra_clocks_ = 0;  // PSW has no clocks of its own here
+        branch(c, old & mask);
+    }
+    static void call(K0rCpu& c, u32 to) {
+        c.push_pc(0);
+        c.next_ = to;
+    }
+    static void call_table(K0rCpu& c, u32 entry) { call(c, c.flash_[entry] | static_cast<u32>(c.flash_[entry + 1]) << 8); }
+
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \
     {K0rMap::map, first, step, count, text, names,                                       \
@@ -192,7 +231,9 @@ struct K0rOps {
 #undef ROW
 #undef BIT
 #undef COUNT
+#undef MASK
 #undef CY
+#undef ZERO
 
 namespace {
 

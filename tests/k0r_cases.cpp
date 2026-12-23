@@ -2,6 +2,8 @@
 // manual's maps, and not taken from the table under test.
 #include "k0r_case.h"
 
+#include <cstdio>
+
 namespace {
 
 using State = K0rState;
@@ -459,5 +461,156 @@ std::vector<K0rCase> arithmetic_cases() {
         l.add(text, code, [=](State& s) { s.rp(p, 0x4080); s.cy(false); }, [=](State& s) { s.rp(p, 0x8100); s.cy(false); });
         l.add(text, code, [=](State& s) { s.rp(p, 0x8080); s.cy(false); }, [=](State& s) { s.rp(p, 0x0100); s.cy(true); });
     }
+    return l.cases;
+}
+
+namespace {
+
+// Where the bit instructions find their byte, and what follows the opcode.
+struct BitPlace {
+    std::string text;
+    Bytes operands;
+    std::function<void(State&, unsigned)> put;  // the byte, with what leads to it
+};
+
+std::vector<BitPlace> bit_places() {
+    std::vector<BitPlace> places;
+    for (const char* text : {"saddr", "sfr", "[HL]", "!addr16"}) {
+        const unsigned t = place(text);
+        const Mode m = mode(text, t);
+        places.push_back({text, m.operands, [=](State& s, unsigned v) { m.setup(s); s.mem[0xF0000 + t] = static_cast<std::uint8_t>(v); }});
+    }
+    places.push_back({"A", {}, [](State& s, unsigned v) { s.a = static_cast<std::uint8_t>(v); }});
+    return places;
+}
+
+// 0x5A with one bit as given
+unsigned with_bit(unsigned bit, bool on) { return (0x5Au & ~(1u << bit)) | (on ? 1u << bit : 0); }
+
+}  // namespace
+
+std::vector<K0rCase> bit_cases() {
+    List l;
+    const std::vector<BitPlace> places = bit_places();  // saddr, sfr, [HL], !addr16, A
+    const auto op = [](unsigned base, unsigned bit) { return static_cast<std::uint8_t>(base + 16 * bit); };
+    for (unsigned bit = 0; bit < 8; ++bit) {
+        const std::string dot = "." + std::to_string(bit);
+        const struct { const char* name; std::uint8_t row; } reads[] = {{"MOV1", 4}, {"AND1", 5}, {"OR1", 6}, {"XOR1", 7}};
+        const std::uint8_t column[] = {0x00, 0x08, 0x80, 0xFF, 0x88};
+        for (const auto& [name, row] : reads)
+            for (unsigned p : {0u, 1u, 2u, 4u})
+                for (unsigned v = 0; v < 4; ++v) {
+                    const bool cy = v & 1, on = v & 2;
+                    const bool result = row == 4 ? on : row == 5 ? cy && on : row == 6 ? cy || on : cy != on;
+                    l.add(std::string(name) + " CY, " + places[p].text + dot, Bytes{0x71, op(column[p] + row, bit)} + places[p].operands,
+                          [=](State& s) { places[p].put(s, with_bit(bit, on)); s.cy(cy); }, [=](State& s) { s.cy(result); });
+                }
+        for (const auto& [name, row] : reads)
+            for (const bool on : {false, true})
+                l.add(std::string(name) + " CY, [HL]" + dot, {0x71, op(0x80 + row, bit)},
+                      [=](State& s) { s.rp(3, kFlashAt); s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(bit, on)); s.cy(row != 6); },
+                      [=](State& s) { s.cy(row == 7 ? !on : on); }, 4);
+        const std::uint8_t store[] = {0x01, 0x09, 0x81, 0xFF, 0x89}, set[] = {0x02, 0x0A, 0x82, 0x00, 0x8A},
+                           clear[] = {0x03, 0x0B, 0x83, 0x08, 0x8B};
+        for (unsigned p = 0; p < 5; ++p) {
+            const unsigned clocks = p == 4 ? 1 : 2;
+            for (const bool on : {false, true}) {
+                if (p != 3)
+                    l.add("MOV1 " + places[p].text + dot + ", CY", Bytes{0x71, op(store[p], bit)} + places[p].operands,
+                          [=](State& s) { places[p].put(s, with_bit(bit, !on)); s.cy(on); },
+                          [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
+                l.keep((on ? "SET1 " : "CLR1 ") + places[p].text + dot, Bytes{0x71, op(on ? set[p] : clear[p], bit)} + places[p].operands,
+                       [=](State& s) { places[p].put(s, with_bit(bit, !on)); }, [=](State& s) { places[p].put(s, with_bit(bit, on)); }, clocks);
+            }
+        }
+    }
+    for (const bool cy : {false, true}) {
+        const Change before = [=](State& s) { s.cy(cy); };
+        l.add("SET1 CY", hex("7180"), before, [](State& s) { s.cy(true); });
+        l.add("CLR1 CY", hex("7188"), before, [](State& s) { s.cy(false); });
+        l.add("NOT1 CY", hex("71C0"), before, [=](State& s) { s.cy(!cy); });
+    }
+    l.add("SET1 sfr.7", hex("717AFA"), none, [](State& s) { s.psw = 0x86; }, 4);                                   // EI
+    l.add("CLR1 sfr.7", hex("717BFA"), [](State& s) { s.psw = 0xD7; }, [](State& s) { s.psw = 0x57; }, 4);        // DI
+    l.add("MOV1 sfr.0, CY", hex("7109FA"), [](State& s) { s.psw = 0x47; }, none, 4);
+    l.add("MOV1 sfr.6, CY", hex("7169FA"), [](State& s) { s.psw = 0x07; }, [](State& s) { s.psw = 0x47; }, 4);
+    l.add("MOV1 CY, sfr.6", hex("716CFA"), [](State& s) { s.psw = 0x46; }, [](State& s) { s.psw = 0x47; });
+    return l.cases;
+}
+
+std::vector<K0rCase> flow_cases() {
+    List l;
+    const auto to = [](std::uint32_t pc) { return Change([=](State& s) { s.pc = pc; }); };
+    const auto z_cy = [](unsigned v) { return Change([=](State& s) { s.flags(v & 2, false, v & 1); }); };
+    // ---- on Z and CY: branches, and the skips, which find a NOP behind them
+    const struct { const char *name, *branch, *skip_name, *skip; bool when[4]; } conditions[] = {  // Z, CY = 00, 01, 10, 11
+        {"BC", "DC", "SKC", "61C8", {0, 1, 0, 1}},   {"BNC", "DE", "SKNC", "61D8", {1, 0, 1, 0}},
+        {"BZ", "DD", "SKZ", "61E8", {0, 0, 1, 1}},   {"BNZ", "DF", "SKNZ", "61F8", {1, 1, 0, 0}},
+        {"BH", "61C3", "SKH", "61E3", {1, 0, 0, 0}}, {"BNH", "61D3", "SKNH", "61F3", {0, 1, 1, 1}}};
+    for (const auto& c : conditions)
+        for (unsigned v = 0; v < 4; ++v) {
+            const Bytes code = hex(c.branch);
+            const std::uint32_t end = 0x02001 + static_cast<std::uint32_t>(code.size());
+            const std::string text = std::string(c.name) + " $addr20";
+            l.add(text, code + Bytes{0x10}, z_cy(v), c.when[v] ? to(end + 0x10) : none, c.when[v] ? 4 : 2);
+            l.add(text, code + Bytes{0xFE}, z_cy(v), c.when[v] ? to(end - 2) : none, c.when[v] ? 4 : 2);
+            l.add(c.skip_name, hex(c.skip), z_cy(v), c.when[v] ? to(0x02003) : none, c.when[v] ? 2 : 1);
+        }
+    // ---- always
+    l.keep("BR $addr20", hex("EF80"), none, to(0x01F82), 3);
+    l.keep("BR $addr20", hex("EF7F"), none, to(0x02081), 3);
+    l.keep("BR $!addr20", hex("EE0080"), none, to(0xFA003), 3);  // wraps in 20 bits
+    l.keep("BR $!addr20", hex("EEFF7F"), none, to(0x0A002), 3);
+    l.keep("BR !addr16", hex("ED3412"), none, to(0x01234), 3);
+    l.keep("BR !!addr20", hex("EC563402"), none, to(0x23456), 3);
+    l.keep("BR AX", hex("61CB"), [](State& s) { s.cs = 2; s.rp(0, 0x3456); }, to(0x23456), 3);
+    const auto call = [](std::uint8_t back, std::uint32_t pc) {
+        return Change([=](State& s) { s.sp = 0xFDFC; s.word(0xFFDFC, 0x2000u + back); s.word(0xFFDFE, 0); s.pc = pc; });
+    };
+    l.keep("CALL !addr16", hex("FD3412"), none, call(3, 0x01234), 3);
+    l.keep("CALL !!addr20", hex("FC563402"), none, call(4, 0x23456), 3);
+    l.keep("CALL $!addr20", hex("FE0010"), none, call(3, 0x03003), 3);
+    l.keep("CALL $!addr20", hex("FEFDFF"), none, call(3, 0x02000), 3);
+    for (unsigned n = 0; n < 4; ++n)
+        l.keep(std::string("CALL ") + kRp[n], {0x61, static_cast<std::uint8_t>(0xCA + 16 * n)},
+               [=](State& s) { s.cs = 2; s.rp(n, 0x3456); }, call(2, 0x23456), 3);
+    for (unsigned at = 0x80; at < 0xC0; at += 2) {
+        char text[24];
+        std::snprintf(text, sizeof text, "CALLT [%04XH]", at);
+        const std::uint8_t code = static_cast<std::uint8_t>(0x84 + (at / 16 - 8) + at % 16 / 2 * 16);
+        l.keep(text, {0x61, code}, [=](State& s) { s.word(at, 0x1200 + at); }, call(2, 0x1200 + at), 5);
+    }
+    l.keep("RET", hex("D7"), [](State& s) { s.word(0xFFE00, 0x3456); s.word(0xFFE02, 0xFF02); },
+           [](State& s) { s.sp = 0xFE04; s.pc = 0x23456; }, 6);
+    l.keep("RET", hex("D7"), [](State& s) { s.word(0xFFE00, 0x3456); s.word(0xFFE02, 0x00F1); },
+           [](State& s) { s.sp = 0xFE04; s.pc = 0x13456; }, 6);
+    // ---- on a bit
+    const std::vector<BitPlace> places = bit_places();
+    for (unsigned bit = 0; bit < 8; ++bit)
+        for (unsigned p : {0u, 1u, 2u, 4u})
+            for (const bool on : {false, true}) {
+                const struct { const char* name; std::uint8_t row; bool taken; } kinds[] = {{"BTCLR ", 0, on}, {"BT ", 2, on}, {"BF ", 4, !on}};
+                for (const auto& [name, row, taken] : kinds) {
+                    const std::uint8_t column = p == 0 ? 0x00 : p == 1 ? 0x80 : p == 2 ? 0x81 : 0x01;
+                    const Bytes code = Bytes{0x31, static_cast<std::uint8_t>(row + column + 16 * bit)} + places[p].operands + Bytes{0x10};
+                    const bool jumps = taken, clears = taken && row == 0;
+                    l.keep(std::string(name) + places[p].text + "." + std::to_string(bit) + ", $addr20", code,
+                           [=](State& s) { places[p].put(s, with_bit(bit, on)); },
+                           [=, size = static_cast<std::uint32_t>(code.size())](State& s) {
+                               if (clears)
+                                   places[p].put(s, with_bit(bit, false));
+                               if (jumps)
+                                   s.pc = 0x02010 + size;
+                           },
+                           jumps ? 5 : 3);
+                }
+            }
+    for (const bool on : {false, true}) {
+        const Change before = [=](State& s) { s.rp(3, kFlashAt); s.mem[kFlashAt] = static_cast<std::uint8_t>(with_bit(5, on)); };
+        l.keep("BT [HL].5, $addr20", hex("31D310"), before, on ? to(0x02013) : none, on ? 7 : 6);
+        l.keep("BF [HL].5, $addr20", hex("31D510"), before, on ? none : to(0x02013), on ? 6 : 7);
+    }
+    l.add("BTCLR sfr.7, $addr20", hex("31F0FA10"), [](State& s) { s.psw = 0x86; }, [](State& s) { s.psw = 0x06; s.pc = 0x02014; }, 5);
+    l.add("BTCLR sfr.7, $addr20", hex("31F0FA10"), none, none, 3);
     return l.cases;
 }

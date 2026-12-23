@@ -86,28 +86,12 @@ RunResult K0rCpu::run(std::uint64_t max_cycles) {
 
 void K0rCpu::step() {
     hold_ = false;
-    prefix_ = from_flash_ = false;
+    from_flash_ = false;
     extra_clocks_ = 0;
     next_ = pc_;
-    op_ = fetch();
-    if (!failed_ && op_ == 0x11) {
-        prefix_ = true;
-        op_ = fetch();
-    }
-    const char* where = "the first map";
-    K0rMap map = K0rMap::First;
-    if (op_ == 0x61 || op_ == 0x71 || op_ == 0x31) {
-        where = op_ == 0x61 ? "the second map" : op_ == 0x71 ? "the third map" : "the fourth map";
-        map = op_ == 0x61 ? K0rMap::After61 : op_ == 0x71 ? K0rMap::After71 : K0rMap::After31;
-        op_ = fetch();
-    }
-    if (failed_)
+    const K0rInsn* insn = decode(prefix_);
+    if (!insn)
         return;
-    const K0rInsn* insn = k0r_decode(map, op_);
-    if (!insn || !insn->exec)
-        return fail("unknown instruction", std::string("there is no such opcode in ") + where);
-    if (prefix_ && !insn->es)
-        return fail("unknown instruction", "ES: is in front of an instruction that has no use for it");
     insn->exec(*this);
     if (diag_.stopped())  // by a device
         failed_ = true;
@@ -122,6 +106,45 @@ void K0rCpu::step() {
     pc_ = next_;
     cycles_ += clocks + prefix_ + extra_clocks_;
     ++instructions_;
+}
+
+const K0rInsn* K0rCpu::decode(bool& prefix) {
+    op_ = fetch();
+    prefix = !failed_ && op_ == 0x11;
+    if (prefix)
+        op_ = fetch();
+    const char* where = "the first map";
+    K0rMap map = K0rMap::First;
+    if (op_ == 0x61 || op_ == 0x71 || op_ == 0x31) {
+        where = op_ == 0x61 ? "the second map" : op_ == 0x71 ? "the third map" : "the fourth map";
+        map = op_ == 0x61 ? K0rMap::After61 : op_ == 0x71 ? K0rMap::After71 : K0rMap::After31;
+        op_ = fetch();
+    }
+    if (failed_)
+        return nullptr;
+    const K0rInsn* insn = k0r_decode(map, op_);
+    if (!insn || !insn->exec) {
+        fail("unknown instruction", std::string("there is no such opcode in ") + where);
+        return nullptr;
+    }
+    if (prefix && !insn->es) {
+        fail("unknown instruction", "ES: is in front of an instruction that has no use for it");
+        return nullptr;
+    }
+    return insn;
+}
+
+void K0rCpu::skip(bool when) {
+    hold_ = true;
+    if (!when)
+        return;
+    const std::uint32_t at = next_;
+    pc_ = at;  // for the report, if there is no such instruction
+    bool prefix = false;
+    if (const K0rInsn* insn = decode(prefix)) {
+        next_ = at + insn->length + prefix;
+        extra_clocks_ += 1 + prefix;
+    }
 }
 
 std::uint8_t K0rCpu::fetch() {
@@ -254,6 +277,25 @@ std::uint16_t K0rCpu::pop16() {
     const std::uint16_t value = read16(0xF0000 + sp_);
     sp_ = static_cast<std::uint16_t>(sp_ + 2);
     return value;
+}
+
+void K0rCpu::push_pc(std::uint8_t top) {
+    const std::uint32_t low = (sp_ - 4) & 0xFFFF;
+    if (failed_ || !stack_in_ram(low, 4))
+        return;
+    sp_ = static_cast<std::uint16_t>(low);
+    write16(0xF0000 + low, static_cast<std::uint16_t>(next_));
+    write16(0xF0002 + low, static_cast<std::uint16_t>((next_ >> 16 & 0x0F) | top << 8));
+}
+
+std::uint32_t K0rCpu::pop_pc(std::uint8_t* top) {
+    if (failed_ || !stack_in_ram(sp_, 4))
+        return 0;
+    const std::uint32_t low = read16(0xF0000 + sp_), high = read16(0xF0002 + sp_);
+    sp_ = static_cast<std::uint16_t>(sp_ + 4);
+    if (top)
+        *top = static_cast<std::uint8_t>(high >> 8);
+    return low | (high & 0x0F) << 16;
 }
 
 }  // namespace vitaemu

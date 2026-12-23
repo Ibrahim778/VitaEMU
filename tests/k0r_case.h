@@ -47,10 +47,10 @@ struct K0rCase {
     bool keeps_flags = false;  // Z, AC and CY stay, whatever they were
 };
 
-std::vector<K0rCase> transfer_cases(), arithmetic_cases();
+std::vector<K0rCase> transfer_cases(), arithmetic_cases(), bit_cases(), flow_cases();
 
-// Runs the case, then again with Z, AC and CY set if it keeps them, and with the ES:
-// prefix in front if the table allows it. Throws TestFailure for any difference in
+// Runs the case, then again with Z, AC and CY set if it keeps them, with the ES: prefix
+// in front if the table allows it, and behind an SKC that skips it. Throws TestFailure for any difference in
 // registers, flags, clocks, RAM or device registers.
 void run_case(const K0rCase& c);
 

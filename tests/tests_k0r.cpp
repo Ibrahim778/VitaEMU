@@ -213,8 +213,11 @@ void run_case(const K0rCase& c) {
     run_variant(c, Variant::Plain, false);
     if (c.keeps_flags)
         run_variant(c, Variant::FlagsSet, false);
-    if (insn->es)
+    run_variant(c, Variant::Plain, true);
+    if (insn->es) {
         run_variant(c, Variant::Prefix, false);
+        run_variant(c, Variant::Prefix, true);
+    }
 }
 
 namespace {
@@ -228,6 +231,49 @@ void run_cases(const std::vector<K0rCase>& cases) {
 void k0r_transfers() { run_cases(transfer_cases()); }
 
 void k0r_arithmetic() { run_cases(arithmetic_cases()); }
+
+void k0r_bits() { run_cases(bit_cases()); }
+void k0r_flow() { run_cases(flow_cases()); }
+
+void k0r_skips() {
+    const auto skip = [](K0rRig& rig, const char* bytes) {
+        rig.cpu.set_psw(0x01);
+        return rig.step(bytes);
+    };
+    K0rRig rig;  // MOV ES:!addr16, #byte: five bytes with the prefix
+    CHECK(skip(rig, "61C811CF000000").cycles == 3 && rig.cpu.pc() == 0x02007 && rig.cpu.instructions() == 1);
+    CHECK(rig.log.empty());
+    CHECK(skip(rig, "61C861C8").cycles == 2 && rig.cpu.pc() == 0x02004);  // a skipped skip skips nothing
+    // What cannot run cannot be skipped either, and the report names its address.
+    for (const char* code : {"61C821", "61C86119", "61C81100"}) {
+        K0rRig bad;
+        CHECK(skip(bad, code).reason == StopReason::Fault);
+        CHECK(bad.diag.report().kind == "unknown instruction" && bad.diag.report().pc == 0x02002);
+    }
+}
+
+void k0r_every_opcode_has_a_case() {
+    std::set<std::pair<K0rMap, std::uint8_t>> covered;
+    for (const auto& cases : {transfer_cases(), arithmetic_cases(), bit_cases(), flow_cases()})
+        for (const K0rCase& c : cases) {
+            const std::uint8_t first = c.code.at(0);
+            if (first == 0x61 || first == 0x71 || first == 0x31)
+                covered.emplace(first == 0x61 ? K0rMap::After61 : first == 0x71 ? K0rMap::After71 : K0rMap::After31, c.code.at(1));
+            else
+                covered.emplace(K0rMap::First, first);
+        }
+    std::set<std::string> left;
+    for (const K0rMap map : {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31})
+        for (unsigned opcode = 0; opcode < 256; ++opcode) {
+            const K0rInsn* insn = k0r_decode(map, static_cast<std::uint8_t>(opcode));
+            if (!insn || covered.count({map, static_cast<std::uint8_t>(opcode)}))
+                continue;
+            std::printf("no case: %s\n", insn->text);
+            left.insert(insn->text);
+        }
+    // These have tests of their own.
+    CHECK(left == (std::set<std::string>{"BRK", "RETI", "RETB", "HALT", "STOP"}));
+}
 
 // A read, a change and a write are one access each, of the operand's size.
 void k0r_register_devices() {
@@ -371,6 +417,10 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_reset"] = k0r_reset;
     tests["k0r_transfers"] = k0r_transfers;
     tests["k0r_arithmetic"] = k0r_arithmetic;
+    tests["k0r_bits"] = k0r_bits;
+    tests["k0r_flow"] = k0r_flow;
+    tests["k0r_skips"] = k0r_skips;
+    tests["k0r_every_opcode_has_a_case"] = k0r_every_opcode_has_a_case;
     tests["k0r_register_devices"] = k0r_register_devices;
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;
