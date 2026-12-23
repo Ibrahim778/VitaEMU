@@ -113,6 +113,7 @@ struct State {
 
     unsigned width = 0, rows = 0;  // of the picture, in macroblocks
     unsigned address = 0, good = 0, first_address = 0;
+    unsigned copied = 0;      // macroblocks of this slice that deblock_into has had
     bool done = true, broken = false;
     int skips = -1;           // CAVLC: left to skip before a coded one; -1: to be read
     bool use_left = false, use_top = false, use_top_left = false, use_top_right = false;  // for intra samples
@@ -175,6 +176,7 @@ void add_inter_residual(State& s);
 void add_chroma_residual(State& s);  // both planes, over the prediction
 
 // deblock.cpp
-void deblock_macroblock(State& s, unsigned x, unsigned y, const SliceInfo& slice);
+// planes: the Y, Cb and Cr to filter.
+void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice);
 
 }  // namespace vitaemu::h264

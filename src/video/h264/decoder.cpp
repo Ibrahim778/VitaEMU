@@ -293,7 +293,7 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
     s.qp_changed = false;
     s.skips = -1;
     s.first_address = s.address = setup.first_macroblock;
-    s.good = 0;
+    s.good = s.copied = 0;
     s.broken = false;
     s.done = false;
     if (setup.cabac) {
@@ -340,8 +340,27 @@ void Decoder::deblock() {
     if (s.set.disable_deblocking == 1)
         return;
     const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
+    const Plane planes[3] = {s.y, s.cb, s.cr};
     for (unsigned a = s.first_address; a < s.first_address + s.good; a++)
-        deblock_macroblock(s, a % s.width, a / s.width, slice);
+        deblock_macroblock(s, planes, a % s.width, a / s.width, slice);
+}
+
+void Decoder::deblock_into(Picture& out) {
+    State& s = *s_;
+    const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
+    const Plane from[3] = {s.y, s.cb, s.cr};
+    const Plane to[3] = {{out.luma, out.stride}, {out.cb, out.chroma_stride}, {out.cr, out.chroma_stride}};
+    for (; s.copied < s.good; s.copied++) {
+        const unsigned a = s.first_address + s.copied, x = a % s.width, y = a / s.width;
+        for (int plane = 0; plane < 3; plane++) {
+            const std::size_t size = plane ? 8 : 16;
+            for (std::size_t row = y * size; row < (y + 1) * size; row++)
+                std::memcpy(to[plane].data + row * to[plane].stride + x * size,
+                            from[plane].data + row * from[plane].stride + x * size, size);
+        }
+        if (slice.disable != 1)
+            deblock_macroblock(s, to, x, y, slice);
+    }
 }
 
 unsigned Decoder::decoded() const { return s_->good; }

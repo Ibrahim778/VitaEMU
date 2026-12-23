@@ -137,7 +137,7 @@ bool has_coefficients(const MbInfo& m, int block) {
 
 }  // namespace
 
-void deblock_macroblock(State& s, unsigned x, unsigned y, const SliceInfo& slice) {
+void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice) {
     const MbInfo& q = s.mbs[y * s.width + x];
     const bool field = s.set.field;
     for (int direction = 0; direction < 2; direction++) {  // vertical edges, then horizontal
@@ -183,7 +183,7 @@ void deblock_macroblock(State& s, unsigned x, unsigned y, const SliceInfo& slice
                 edge.beta = kBeta[clip3(0, 51, average + slice.beta)];
                 if (!edge.alpha || !edge.beta)
                     continue;
-                const Plane& out = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;
+                const Plane& out = planes[plane];
                 const int size = plane ? 8 : 16;
                 const int step = direction == 0 ? 1 : out.stride, along = direction == 0 ? out.stride : 1;
                 std::uint8_t* at_edge = out.data + static_cast<std::ptrdiff_t>(y) * size * out.stride + x * size +
