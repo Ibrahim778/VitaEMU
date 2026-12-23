@@ -13,7 +13,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 - Shared RAM: 128 KiB at `0x1F840000`. The first word is a state: the ARM writes 1 before it lets the
   cores go, the firmware 8 when it is ready; `0x10000` is "powered down", `0x80000` "back again".
 - Doorbells: pervasive `+0x6000`. `+0x110 + 4n` rings slot *n* there, `+0x010 + 4n` is the ring back,
-  whose ones the ARM clears. Interrupts 80-95 for slots 0-15; 56 and 57 for the VIP's.
+  whose ones the ARM clears. Interrupts 80-95 for slots 0-15. What would be slots 16 and 17 is the VIP's ([vip.md](vip.md)).
 - A slot is 0x100 bytes from `+0x400` of the RAM: command (`+0x00`: the call's number, and `0x10000`
   to be told when it is done), a number that counts up (`+0x04`), arguments (from `+0x08`), result
   (`+0x18`), state (`+0x1C`: 1 begun, 2 done, 3 and a ring back when somebody waits).
@@ -28,6 +28,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x004E0000` | RAM the cores share; code of theirs is copied into it |
 | `0x004FD000`-`0x004FD03C` | 16 locks. Reading one takes it: 0 is read by the core that gets it, 1 by others until 0 is written. The firmware keeps its cores apart with these alone |
 | `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
+| `0x004FD568` | the switch of counters of events (`0x004FD540`, `+0x48`): the firmware reads it before it sleeps and writes it back. Only "off", 0, is modelled |
 | `0x004F0000` | the level 2 cache's controller: address, command (`+0x04`, starts), busy (`+0x0C`) |
 | `0x004F1000 + 0x20n` | calls between the cores, below |
 | `0x004F5000` | the unit that takes video apart, with interrupt 21 ([venezia-video.md](venezia-video.md)); its encoder's neighbours at `0x004E8000` are not modelled |

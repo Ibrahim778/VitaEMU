@@ -48,13 +48,20 @@ Surface IftuEngine::target(unsigned bank) const {
     return {at(b + 0x20), at(b + 0x24), at(b + 0x28), {at(b), at(b + 4), at(b + 8)}, at(b + 0x34), at(b + 0x38)};
 }
 
-const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out) const {
+const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const {
     const Addr b = bank_at(bank);
-    const Surface from = source(bank), to = target(bank);
+    Surface from = source(bank);
+    const Surface to = target(bank);
     if (kind_of(from.format) == PixelKind::Unknown || kind_of(to.format) == PixelKind::Unknown)
         return "a pixel format that is not modelled";
     if (!to.width || !to.height || to.width > 4096 || to.height > 4096)
         return "a target without a size";
+    if (from.format == kVipPicture) {
+        const unsigned space = static_cast<unsigned>(from.at[0] >> 29);
+        if (space > 1 || !vip_memory)
+            return "a picture of the VIP in a memory that is not known";
+        from.at[1] = vip_memory(space);
+    }
     std::vector<Pixel> in;
     if (!load_surface(bus, from, in))
         return "a source that is not all memory";
@@ -169,7 +176,7 @@ bool IftuHead::picture(Picture& out) {
         return false;
     std::vector<Pixel> shown, above;
     const auto plane = [&](unsigned p, std::vector<Pixel>& pixels) {
-        const char* why = planes_[p].engine.convert(bus_, planes_[p].bank, pixels);
+        const char* why = planes_[p].engine.convert(bus_, planes_[p].bank, pixels, vip_memory);
         if (why)
             stop(p, why);
         return !why;
@@ -268,7 +275,7 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
         if (value == 0)
             return;
         std::vector<Pixel> pixels;
-        const char* why = value != 1 || engine_.at(kField) ? "a mode for fields" : engine_.convert(bus_, 0, pixels);
+        const char* why = value != 1 || engine_.at(kField) ? "a mode for fields" : engine_.convert(bus_, 0, pixels, vip_memory);
         if (!why) {
             for (Pixel& p : pixels)
                 p.alpha = static_cast<std::uint16_t>(engine_.at(kAlpha) & 0xFF);

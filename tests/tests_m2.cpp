@@ -17,6 +17,7 @@
 #include "firmware/slsk.h"
 #include "storage/block_device.h"
 #include "storage/emmc_layout.h"
+#include "storage/exfat_volume.h"
 #include "storage/volume_format.h"
 #include "test_firmware.h"
 #include "test_util.h"
@@ -1307,6 +1308,104 @@ void volume_exfat() {
     CHECK(throws<std::invalid_argument>([&] { format_exfat(dev, 0, 0x3FFF, 1); }));
 }
 
+// Files on an exFAT volume, found again by following its records.
+void volume_files() {
+    constexpr std::uint32_t kFirst = 0x800, kSectors = 0x4800, kEach = 0x8000;
+    MemoryBlockDevice dev(kFirst + kSectors);
+    format_exfat(dev, kFirst, kSectors, 1);
+    const Bytes boot = dev.read_bytes(kFirst * 512, 512);
+    const auto sector = [&](std::uint32_t cluster) { return kFirst + rd32(boot, 0x58) + (cluster - 2) * 64ull; };
+    const auto chain = [&](std::uint32_t cluster) {
+        Bytes data;
+        for (unsigned n = 0; cluster != 0xFFFFFFFF && n < 1000; n++) {
+            const Bytes part = dev.read_bytes(sector(cluster) * 512, kEach);
+            data.insert(data.end(), part.begin(), part.end());
+            cluster = rd32(dev.read_bytes((kFirst + rd32(boot, 0x50)) * 512ull + cluster * 4ull, 4), 0);
+        }
+        return data;
+    };
+    // The set of entries with this name, checked against its own sums; empty when it is missing.
+    const auto entry = [&](ByteSpan directory, const std::string& name) {
+        for (std::size_t at = 0; directory[at] != 0; at += 32) {
+            if (directory[at] != 0x85)
+                continue;
+            const Bytes set(directory.begin() + at, directory.begin() + at + (directory[at + 1] + 1) * 32);
+            CHECK(set[32] == 0xC0 && set[1] == 1 + (set[35] + 14) / 15);
+            std::string found;
+            std::uint16_t hash = 0, sum = 0;
+            for (std::size_t i = 0; i < set[35]; i++) {
+                CHECK(set[64 + i / 15 * 32] == 0xC1);
+                const std::uint16_t c = rd16(set, 66 + i / 15 * 32 + i % 15 * 2);
+                found += static_cast<char>(c);
+                const std::uint16_t up = c >= 'a' && c <= 'z' ? c - 32 : c;
+                for (const int b : {up & 0xFF, up >> 8})
+                    hash = static_cast<std::uint16_t>((hash << 15 | hash >> 1) + b);
+            }
+            for (std::size_t i = 0; i < set.size(); i++)
+                if (i != 2 && i != 3)
+                    sum = static_cast<std::uint16_t>((sum << 15 | sum >> 1) + set[i]);
+            CHECK(rd16(set, 36) == hash && rd16(set, 2) == sum);
+            if (found == name)
+                return set;
+        }
+        return Bytes();
+    };
+    const auto content = [&](const Bytes& set) {
+        CHECK(!set.empty() && rd64(set, 40) == rd64(set, 56));
+        Bytes data = rd64(set, 56) ? chain(rd32(set, 52)) : Bytes();
+        CHECK(data.size() == (rd64(set, 56) + kEach - 1) / kEach * kEach);
+        data.resize(static_cast<std::size_t>(rd64(set, 56)));
+        return data;
+    };
+    const auto pattern = [](std::size_t size, unsigned seed) {
+        Bytes data(size);
+        for (std::size_t i = 0; i < size; i++)
+            data[i] = static_cast<std::uint8_t>((i * 7 + i / 251) ^ seed);
+        return data;
+    };
+    // One free cluster between used ones, so that a file is in two pieces.
+    Bytes bitmap = dev.read_bytes(sector(2) * 512, 512);
+    CHECK(bitmap[0] == 7);
+    bitmap[0] = 0x0F | 0x20 | 0x80;
+    dev.write_bytes(sector(2), bitmap);
+
+    const std::uint32_t when = exfat_time(2026, 12, 23, 14, 5, 58);
+    CHECK((when >> 25) + 1980 == 2026 && (when >> 21 & 15) == 12 && (when >> 16 & 31) == 23 && (when >> 11 & 31) == 14 &&
+          (when >> 5 & 63) == 5 && (when & 31) == 29);
+    const Bytes a = pattern(3 * kEach + 5, 1), b = pattern(kEach, 2);
+    ExFatVolume volume(dev, kFirst);
+    const std::uint64_t before = volume.free_bytes();
+    volume.add_file("video/A holiday by the sea, 2.mp4", a, when);
+    volume.add_file("VIDEO/b.mp4", b, when);  // the same directory
+    ExFatVolume(dev, kFirst).add_file("empty", Bytes(), when);
+    CHECK(before - volume.free_bytes() == 6 * kEach && ExFatVolume(dev, kFirst).free_bytes() == volume.free_bytes());
+
+    const Bytes root = chain(rd32(boot, 0x60));
+    const Bytes directory = entry(root, "video");
+    CHECK(!directory.empty() && rd16(directory, 4) == 0x10 && rd32(directory, 8) == when && entry(root, "VIDEO").empty());
+    const Bytes files = content(directory);
+    CHECK(rd16(entry(files, "b.mp4"), 4) == 0x20 && content(entry(files, "b.mp4")) == b);
+    CHECK(content(entry(files, "A holiday by the sea, 2.mp4")) == a);
+    CHECK(content(entry(root, "empty")).empty());
+    bitmap = dev.read_bytes(sector(2) * 512, 512);
+    CHECK(bitmap[0] == 0xFF && bitmap[1] == 0x0F && bitmap[2] == 0);  // 3 + 3 there already, 6 now
+
+    const std::uint64_t left = volume.free_bytes();
+    CHECK(throws<std::runtime_error>([&] { volume.add_file("video/B.MP4", b, when); }));
+    CHECK(throws<std::runtime_error>([&] { volume.add_file("video/b.mp4/c", b, when); }));
+    CHECK(throws<std::runtime_error>([&] { volume.add_file("new/large", Bytes(static_cast<std::size_t>(left) + 1), when); }));
+    for (const char* name : {"", "a//b", "/a", "a/", "a/../b", "what?", "\xC3\xA9"})
+        CHECK(throws<std::invalid_argument>([&] { volume.add_file(name, b, when); }));
+    CHECK(volume.free_bytes() == left);
+    // A directory of one cluster holds 1,024 entries, three for each of these.
+    for (unsigned i = 0; i < 341; i++)
+        volume.add_file("many/" + std::to_string(i), Bytes(), when);
+    CHECK(throws<std::runtime_error>([&] { volume.add_file("many/more", Bytes(), when); }));
+    CHECK(!entry(content(entry(chain(rd32(boot, 0x60)), "many")), "340").empty());
+    MemoryBlockDevice nothing(0x4000);
+    CHECK(throws<FormatError>([&] { ExFatVolume(nothing, 0); }));
+}
+
 void install_synthetic() {
     const LoaderKeys k = fake_loader_keys();
     const SmiKeys smi = fake_smi_keys();
@@ -1668,6 +1767,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["unpack_memory_matches_disk"] = unpack_memory_matches_disk;
     tests["volume_fat16"] = volume_fat16;
     tests["volume_exfat"] = volume_exfat;
+    tests["volume_files"] = volume_files;
     tests["install_synthetic"] = install_synthetic;
     tests["install_refuses_unknown_loader"] = install_refuses_unknown_loader;
     tests["install_errors"] = install_errors;

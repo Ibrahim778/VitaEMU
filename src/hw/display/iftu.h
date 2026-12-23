@@ -16,6 +16,9 @@
 
 namespace vitaemu {
 
+// Where the memory that the VIP's pictures are in begins: one of two.
+using VipMemory = std::function<Addr(unsigned space)>;
+
 // The registers of one engine, and what they ask for.
 class IftuEngine {
 public:
@@ -29,7 +32,7 @@ public:
     Surface target(unsigned bank) const;
     // The target's pixels: the source scaled, placed on the background, and through the
     // matrix when the formats are of two kinds. Null, or why it cannot be done.
-    const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out) const;
+    const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const;
 
 private:
     std::array<std::uint32_t, 0x100> regs_{};
@@ -42,6 +45,7 @@ public:
 
     std::function<void(unsigned plane, bool level)> on_interrupt;
     std::function<bool()> scanning;     // a picture is on its way out
+    VipMemory vip_memory;
 
     void fetch();                       // a new picture begins: the chosen banks are taken
     // What is shown now, from the memory as it is. Nothing: false.
@@ -74,6 +78,7 @@ public:
     IftuConverter(Bus& bus, Diagnostics& diag) : bus_(bus), diag_(diag) {}
 
     std::function<void(bool)> on_interrupt;
+    VipMemory vip_memory;
 
     const char* name() const override { return "iftu 2"; }
     std::uint32_t read(Addr offset, unsigned size) override;

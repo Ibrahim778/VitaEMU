@@ -18,11 +18,13 @@ cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tr
 
 **What does not work yet**
 
-- **Speed.** A boot takes about 15 times as long as on the console, so expect minutes to the home screen.
-- **Video in the Videos application.** The chip it uses for that, the VIP, is being built.
-- **Network**, and a memory card in the slot (a card inside the console's own storage works).
-- **A development kit's debug hardware.** Until it is there, a console needs the DIP switches
-  shown under [Quick start](#quick-start).
+- **Speed.** A boot takes roughly 5 to 10 times as long as on the console, so expect a few minutes to
+  the home screen. Screens that move little are the fastest.
+- **USB and network.** Content Manager cannot reach a PC yet, and that is how videos, music and
+  photos get onto a console, so those applications are empty. The media chips behind them work.
+- **A memory card in the slot.** A card inside the console's own storage works.
+- **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
+  on a bench of their own (`vitaemu-psp`), but the console does not start them yet.
 
 The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:
@@ -38,8 +40,11 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 One part is a *model*: the GPU's microkernel, whose commands are answered as it would, without
 running it. The GPU's shader programs are run for what they are, in software. Venezia, the media
 processor, runs its own firmware on eight MeP cores with their vector unit
-([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, and H.264
-decoding work on it. The cameras see a test card.
+([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, MPEG-4 and
+H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, runs its own firmware
+too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)); interlaced ones stop it for now.
+A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)).
+The cameras see a test card.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.
@@ -56,15 +61,15 @@ real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
 
 ```powershell
 $env:VITAEMU_KEYS = "D:\vita\keys"
-.\vitaemu-fw console new D:\vita\console1 --dip 32 --dip 197 --dip 203
+.\vitaemu-fw console new D:\vita\console1
 .\vitaemu-fw console card D:\vita\console1 on
 .\vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
 ```
 
 The first start asks for the date: click OK, and the home screen follows. Click a bubble to open
-it. Without the three switches the run stops early or prints nothing; [An emulated
-console](#an-emulated-console) says what they do. Add `--keep-writes` to keep what the console saves.
+it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
+console saves. Restarting, and switching off and on again, work as on a console.
 
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.
@@ -118,6 +123,7 @@ vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
+vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
@@ -133,7 +139,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
-            [--seconds <n>] [--input <file>] [--keep-writes]
+            [--seconds <n>] [--input <file>] [--keep-writes] [--measure]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -152,7 +158,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   Exit status 0 then means only that the code was shown.
 - `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
   processor is awake (default 256). Beside the security processor a lone core always
-  runs 256 at a time, and cores that are awake together 8 each in turn. The result of
+  runs 256 at a time, and cores that are awake together 64 each in turn, or 8 just after an event. The result of
   a run must not depend on it.
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
@@ -164,6 +170,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
   L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
+  Hold `P`, `H` and `E` from the start for Safe Mode.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
@@ -176,19 +183,22 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.
   Without it the writes last as long as the run.
+- `--measure` prints, for each second of the machine's clock, how long it took and what each processor
+  did, and at the end a hash of the memory.
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
-  `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
+  `irq`, `cp`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
   changes of world, sleep and wake. `irq` is what the interrupt controller does:
-  interrupts sent, taken and ended, and the cores' lines. Values read from or written to key registers, and the
+  interrupts sent, taken and ended, and the cores' lines. `cp` is each packet between the
+  kit and its communication processor: link, protocol, code and size. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
 
 ### An emulated console
 
 ```powershell
-vitaemu-fw console new D:\vita\console1 --dip 32 --dip 197 --dip 203
+vitaemu-fw console new D:\vita\console1
 vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
 vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out second_loader.bin
 ```
@@ -196,6 +206,11 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 `console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
 as the consoles with built-in storage have. Photos and Music need one. A card for the slot is
 not emulated: a real one holds a certificate that Sony signed.
+
+`vitaemu-fw put holiday.mp4 video/holiday.mp4 --image D:\vita\emmc.img` copies a file onto that card,
+while the console is not running (pictures to `picture/`, music to `music/`). Videos does not list
+a file that arrived this way, not even after Safe Mode has rebuilt the database: it shows what Content
+Manager brought from a PC, which needs the USB that is still missing.
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):
@@ -220,9 +235,10 @@ written, and it turns its default switches on, the serial banner among them;
 `--dip 32` alone makes a console on which the secure kernel boot loader prints
 nothing; second_loader still sends its one warning line.
 
-**To get to the home screen, make the console with `--dip 32 --dip 197 --dip 203`.** With no switch the
-kernel looks for a development kit's debug hardware, which is not there yet, and the run stops. `--dip 32`
-avoids that; 197 is the loader's and the kernel's text on UART 1, and 203 keeps the loader from turning 197 off.
+**The home screen.** A console made with no switch is a development kit in development mode, and reaches the home screen
+with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
+other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--dip 32` makes a console in release mode,
+which starts none of the kit's debug modules.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows

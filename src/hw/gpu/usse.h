@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <vector>
 
@@ -24,13 +25,19 @@ struct UsseOperand {
     std::uint32_t value = 0;                           // of an immediate
 };
 
-enum class UsseFormat : std::uint8_t { U8, S8, O8, U16, S16, F16, F32, C10 };
+// The first eight are numbered as a pack writes them.
+enum class UsseFormat : std::uint8_t { U8, S8, O8, U16, S16, F16, F32, C10, S32, U32 };
 
 struct UsseInstruction {
     enum class Operation : std::uint8_t {
         Mad, Mul, Add, Fraction, SlopeX, SlopeY, Min, Max, Dot, Move, Reciprocal, ReciprocalRoot, Log2, Exp2,  // of floats
         Choose,                             // the second or the third, by a test of the first
-        Test,                               // sets a predicate by a test of the first, or of it plus or minus the second
+        Test,                               // sets a predicate by a test of the first, or of it and the second
+        CompareMask,                        // the same test, written as all ones or none
+        Select,                             // the second or the third of whole numbers, element by element
+        Kill,                               // the pixels that reach it are not drawn
+        Depth,                              // the depth of the pixel is the first source
+        Mad32, Mad16,                       // of whole numbers: a * b + c, of one half of b, or of halves
         Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
         Load,                               // words of memory: where, and offset
         Branch                              // go on at instruction `offset`
@@ -48,7 +55,14 @@ struct UsseInstruction {
     // A test: zero (1) or not (2), below zero (1) or above (2); one of them, or both.
     std::uint8_t zero = 0, sign = 0;
     bool both = false;
-    enum class Compare : std::uint8_t { Alone, Sum, Difference } compare = Compare::Alone;
+    // What a test makes of its operands before it tests.
+    enum class Alu : std::uint8_t { First, Sum, Difference, Product, And, Or, Xor, ShiftLeft, ShiftRight, ShiftRightSigned, RotateLeft };
+    Alu alu = Alu::First;
+    bool by_byte = false;      // a choice of which each channel is tested in its own byte of one register
+    bool packed = false;       // a mask of four channels in one register, a byte each
+    bool high = false;         // of Mad32 the second half; of Mad16 the high half of the first number
+    bool second_high = false;  // of Mad16, the high half of the second
+    bool is_signed = false;    // of Mad16
     std::uint8_t predicate = 0;
     enum class Detail : std::uint8_t { Neighbours, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
     std::uint8_t texture = 0;  // which of those that the program reads
@@ -96,6 +110,13 @@ public:
 
     // textures is what each instruction that reads one reads, in their order; memory is for loads.
     void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr);
+    bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
+    // The depth that the last run gave a pixel in place of its own, if it did.
+    bool replaced(unsigned lane, float& depth) const {
+        if (deep_[lane])
+            depth = std::bit_cast<float>(depth_[lane]);
+        return deep_[lane] != 0;
+    }
 
 private:
     using Values = std::array<float, kLanes>;
@@ -107,7 +128,11 @@ private:
     void put(std::uint32_t* to, const std::uint32_t* from, std::uint32_t bits = ~0u) const;
     void compute(const UsseInstruction& op);
     void test(const UsseInstruction& op);
+    void judge(const UsseInstruction& op, unsigned channel, Register& out) const;  // all ones where the test holds
+    void compare_mask(const UsseInstruction& op);
+    void select(const UsseInstruction& op);
     void mad_short(const UsseInstruction& op);
+    void mad_whole(const UsseInstruction& op);
     void load_memory(const UsseInstruction& op);
     const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);
@@ -120,6 +145,7 @@ private:
     alignas(32) Results result_{}, held_{};
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
     std::array<Register, 4> predicate_{};
+    Register killed_{}, deep_{}, depth_{};
     bool all_ = true;
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;

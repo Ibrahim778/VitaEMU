@@ -17,8 +17,8 @@
 
 namespace vitaemu {
 
-enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event, Arm, Irq };
-inline constexpr int kChannels = 8;
+enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event, Arm, Irq, Cp };
+inline constexpr int kChannels = 9;
 
 struct MmioRecord {
     std::uint32_t pc = 0;
@@ -65,6 +65,9 @@ public:
     // In a machine with several processors the detail begins with the name of the one
     // that was running (name_processor).
     void stop(std::string kind, std::string detail);
+    // For the next machine that reports here: no accesses, waits or processors from before. The
+    // sink, the channels, the masks, and a stop, if there was one, stay.
+    void begin_anew();
     bool stopped() const { return stopped_; }
     const StopReport& report() const { return report_; }
 
@@ -79,7 +82,7 @@ public:
     // instructions reported from then on are that processor's. 0 is the processor of a
     // machine with only one, and the one selected to begin with. std::out_of_range for
     // an index of kProcessors or more.
-    static constexpr unsigned kProcessors = 14;  // the Cmep, four ARM cores, the syscon, Venezia's eight
+    static constexpr unsigned kProcessors = 16;  // the Cmep, four ARM cores, the syscon, Venezia's eight, the VIP's two
     static constexpr std::uint64_t kPollGap = 256;
     static constexpr unsigned kPatience = 4;
     void select_processor(unsigned index) {

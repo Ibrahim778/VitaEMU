@@ -84,10 +84,11 @@ void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
     ctrl[number] = (ctrl[number] & ~mask) | (value & mask);
 }
 
-void MepCpu::fault(const BusFault& f) {
+void MepCpu::fault(BusFault f) {
     if (faulted_)
         return;
     faulted_ = true;
+    f.addr = lane(f.addr, f.size);  // as the core named it
     const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
     diag_.stop("unmapped access", pc_,
                std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex(f.addr, 8) + " (" +
@@ -98,7 +99,7 @@ void MepCpu::fault(const BusFault& f) {
 std::uint32_t MepCpu::load(std::uint32_t addr, unsigned size) {
     std::uint32_t value = 0;
     BusFault f;
-    if (!bus_.read(addr & ~(size - 1), size, value, &f)) {
+    if (!bus_.read(lane(addr & ~(size - 1), size), size, value, &f)) {
         fault(f);
         return 0;
     }
@@ -109,13 +110,13 @@ void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value) {
     BusFault f;
     if (faulted_)
         return;  // the load half of a read-modify-write already failed
-    if (!bus_.write(addr & ~(size - 1), size, value, &f))
+    if (!bus_.write(lane(addr & ~(size - 1), size), size, value, &f))
         fault(f);
 }
 
 std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
     std::uint32_t value = 0;
-    if (!cbus_.read(reg, value) && !(media_core && reg == 1)) {
+    if (of_the_chip(reg) ? !control_registers->read(reg, value) : !cbus_.read(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_, "read of control bus register " + hex(reg, 4) + ", which is not modelled");
@@ -129,7 +130,7 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
 }
 
 void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
-    if (!cbus_.write(reg, value) && !(media_core && reg == 1)) {
+    if (of_the_chip(reg) ? !control_registers->write(reg, value) : !cbus_.write(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
@@ -142,7 +143,11 @@ void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
 
 bool MepCpu::can_wake() const { return cbus_.enabled() != 0; }
 
-std::uint32_t MepCpu::vector_base() const { return (ctrl[mepreg::cfg] & 0x0040'0010) == 0x10 ? 0x00040000u : 0x00800000u; }
+std::uint32_t MepCpu::vector_base() const {
+    if (own_vectors)
+        return ctrl[mepreg::cfg] & 0x10 ? 0x0020'0000u : 0;
+    return (ctrl[mepreg::cfg] & 0x0040'0010) == 0x10 ? 0x00040000u : 0x00800000u;
+}
 
 void MepCpu::branch_or_change_mode(std::uint32_t target) {
     if (media_core && (target & 1))
@@ -212,7 +217,7 @@ bool MepCpu::take_pending_interrupt() {
     const int channel = cbus_.request();
     if (channel >= 0 && (psw & meppsw::hie)) {
         cbus_.accept(static_cast<unsigned>(channel));
-        const std::uint32_t per_channel = (ctrl[mepreg::cfg] & 0x08) ? 4u * static_cast<unsigned>(channel) : 0;
+        const std::uint32_t per_channel = (own_vectors || (ctrl[mepreg::cfg] & 0x08)) ? 4u * static_cast<unsigned>(channel) : 0;
         enter_exception(pc_, 0, 0x30 + per_channel);
         pc_ = next_pc_;
         return true;
@@ -222,7 +227,7 @@ bool MepCpu::take_pending_interrupt() {
 
 bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
     BusFault f;
-    if (bus_.read(addr, size, value, &f))
+    if (bus_.read(lane(addr, size), size, value, &f))
         return true;
     f.access = Access::Execute;
     fault(f);

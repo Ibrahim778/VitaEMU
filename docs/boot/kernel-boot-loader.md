@@ -230,7 +230,9 @@ list):
   whatever was set (psp2 adds: unless switch 129 is on; that case was not run). Seen with consoles made by the tool (not pinned by a test):
   `--dip 32 --dip 197` is as silent as `--dip 32`; `--dip 32 --dip 159` prints the six
   lines, the fifth now naming the board and version (27 characters). So on a console
-  with a communication processor it is switch 159, not 197, that turns the banner on.
+  with a communication processor it is switch 159, not 197, that turns the banner on. With 203 on it is 197
+again: `--dip 32 --dip 197 --dip 203` prints the loader's and the kernel's text and goes on to the shell, while
+159 brings the development kit's modules, and with them the stop at `0xE5800040`.
 
 The banner on the generated console is six lines on UART 1, each ended by CR LF, 232
 bytes in all:

@@ -9,8 +9,8 @@ namespace vitaemu {
 namespace {
 constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
                ICCABPR = 0x1C;
-constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDIPR = 0x400,
-               ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
+constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
+               ICDIPR = 0x400, ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
 
 // ICCICR in the secure view.
 constexpr std::uint32_t kEnableSecure = 1, kEnableNonsecure = 2, kAckControl = 4, kFiqEnable = 8, kOnePoint = 0x10;
@@ -315,6 +315,13 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
         return secure ? group(core, word) : 0;
     if (within(ICDISER, 4 * kWords) || within(ICDICER, 4 * kWords))
         return enabled(core, word) & (secure ? 0xFFFFFFFF : group(core, word));
+    // What is pending, whether or not it is enabled or has a target. SceSDfMgr looks here.
+    if (within(ICDISPR, 4 * kWords)) {
+        std::uint32_t pending = (level_[word] & ~edge_[word]) | latched_[word];
+        for (unsigned id = 0; !word && id < 16; id++)
+            pending |= cores_[core].sent[id] ? 1u << id : 0;
+        return secure ? pending : pending & group(core, word);
+    }
     throw UnmappedOffset("interrupt distributor", offset);
 }
 

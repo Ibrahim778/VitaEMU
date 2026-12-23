@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -37,6 +38,7 @@ private:
     // The registers of the tiler, which the commands of a scene change as they go.
     struct State {
         std::uint32_t front = 0, bias = 0, stencil = 0;
+        std::array<std::uint32_t, 3> back{};  // the same three for back faces, when the sides differ
         std::array<std::uint32_t, 3> shader{};  // the programs that fetch for the pixels
         std::array<std::uint32_t, 2> clip{};
         std::array<float, 6> viewport{};
@@ -64,7 +66,8 @@ private:
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms);
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of);
-    void set_up(const Draw& draw, unsigned number, std::vector<Triangle>& out) const;
+    // depth_step: the unit of a depth bias
+    void set_up(const Draw& draw, unsigned number, float depth_step, std::vector<Triangle>& out) const;
     void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile) const;
 
     Bus& bus_;

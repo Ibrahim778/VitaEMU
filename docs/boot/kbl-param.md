@@ -103,6 +103,7 @@ Switches that matter early:
 | 197 | kernel and NSKBL logging on UART1 |
 | 203 | stop SKBL from reconfiguring switches |
 | 204, 205 | default debug level 1, 2 |
+| 206, 212 | among those SKBL sets and clears with development mode (below) |
 | 210 | devkit 512 MiB DRAM budget |
 | 214 | disable ASLR |
 | 222, 223 | KBL memory test of the scratch buffer, of secure DRAM |
@@ -119,7 +120,12 @@ switches 128, 159, 192, 193, 194, 197, 198, 199, 200, 201, 204, 210, 228 and 253
 from a 0x20-byte buffer at physical 0x80 (`0x1F000080`). (psp2's SKBL `boot.c`: the
 test is product code `& 0xFEFF == 1` and word 1 zero, and the defaults are ORed into
 whatever the words hold.) A generated console has product code `0x0101` and no CP, so
-this applies to it: the 3.65 SKBL prints its banner on UART 1 whether or not switch
+this applies to it. That is SKBL's first step. In a second, on every such unit
+whatever word 1 holds, unless switch 203 is on: with switch 159 on it turns on 192-194, 197-201, 204, 206, 212 and 228,
+and 210 with this memory size; with 159 off it turns them all off; 253 goes on in both cases. So the debug channel over
+SDIO (193, 194; [debug-sdio.md](../hardware/debug-sdio.md)) belongs to development mode, not to the absence of a CP, and
+the console as generated uses it. A console made with `--dip 32` is in release mode and does not. On the generated
+console the 3.65 SKBL prints its banner on UART 1 whether or not switch
 197 was set with `--dip`. A switch in 32-63 makes word 1 non-zero and the defaults
 are then not applied: a console made with `--dip 32` and nothing else runs to 0x83
 with no banner (seen on 3.65), which is how to make a console on which SKBL prints

@@ -624,7 +624,7 @@ void bit_reader_watches_zeros() {
 void bit_reader_instruction() {
     CHECK(Bits().refuses(Bits::kPeek, 0, 33) && Bits().refuses(Bits::kSkip, 33) && Bits().refuses(Bits::kPush, 0));
     CHECK(Bits().refuses(Bits::kRead + 7, 0) && Bits().refuses(Bits::kWrite + 7, 0) && Bits().refuses(0x4000, 0));
-    CHECK(Bits().refuses(Bits::kWrite + Bits::kExtraCount, 8));
+    CHECK(Bits().refuses(unsigned{Bits::kWrite} + Bits::kExtraCount, 8));
     {
         Bits b;  // more pushed while there is a reserve: the unit's answer is not known
         b.begin(0, {1, 2, 3, 4});
@@ -645,7 +645,7 @@ void bit_reader_instruction() {
     };
     u32 out = 0;
     CHECK(run(true, Bits::kPush, 32, 0x55, out) && out == 24);
-    CHECK(!run(true, 0x4000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
+    CHECK(!run(true, 0x7000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
 }
 
 void ivc2_stops() {

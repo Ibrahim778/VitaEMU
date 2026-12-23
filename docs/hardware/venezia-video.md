@@ -39,7 +39,7 @@ into eleven tables, a run of macroblocks at a time.
 |---|---|
 | `00` | 1 resets |
 | `03` | the version of the firmware's encoder; nothing reads it |
-| `04` | what for: `F0000` H.264 |
+| `04` | what for: `F0000` H.264, `F0001` MPEG-4, `F0100` writing H.264 |
 | `07` | command, below |
 | `08` | its argument |
 | `0A` | how a run ended: 0 all done and the slice goes on, 1 the slice ended before, 3 it ended with the last one, 129 the stream is broken |
@@ -70,6 +70,37 @@ The tables, each filled without gaps from its start in every row:
 | 5, 6, 7 | coefficients of luma, Cb, Cr: 16 of 16 bits for each block that has some, in their places in the block; chroma's DC takes four, as sent. An intra 16x16's DC and chroma's have room as soon as other blocks of the same component follow |
 | 8, 9, 10 | the samples of a macroblock without compression |
 
+### MPEG-4
+
+`src/hw/venezia/m4v_unit.{h,cpp}`. The loads, skips and runs are the same; a run ends with the video
+packet. Four registers of its own:
+
+| Number | What |
+|---|---|
+| `C0` | bit 0 the short header (H.263), bit 8 no resynchronisation markers, the quantiser at bit 16 |
+| `C1` | bit 0 a P picture, the DC threshold at bit 8, the vectors' range (fcode) at bit 16 |
+| `C2` | the picture's width in macroblocks, the packet's first column at bit 8, its row at 16 |
+| `C3` | 0 |
+
+Tables 0 to 4 are a record of 8 bytes for each macroblock (type, quantiser's change, AC prediction, 0,
+which blocks have something, which have more than a DC, which a DC, 0), vectors' differences, and the
+coefficients of Y, Cb and Cr in raster order: 64 of a block, or 4 when there is only a DC. The DC is
+the difference that was sent, though its prediction chooses the scan. The firmware reads streams with
+data partitions itself.
+
+### Writing H.264
+
+The encoder's firmware decides on everything; hardware makes the bits. With variable length codes that is this
+unit (`video_unit_encode.cpp`, `avc_writer.{h,cpp}`), from the same row tables, filled by the firmware. Its
+commands are then: 6 where to write, `(n - 1) << 8` the first n bits, 16 so many macroblocks, 18 the slice's end, 5
+how many bits it was. Status 16 says that the room was not enough.
+
+With CABAC it is an engine of its own (`cabac_unit.{h,cpp}`), whose registers lie at `004E8000` in the RAM the
+cores share. The cores make the bins, 32 in a word, with a second set of `dsp` instructions (`bin_writer.{h,cpp}`), and
+put them into two buffers of 512 bytes at `014E8800`; the engine takes each buffer, finds every bin's context from
+the syntax, and fills two buffers of output behind them. It also writes the slice's header, from eight registers at
+`004E9000`.
+
 ## What comes out
 
 The decoder's pictures lie macroblock by macroblock: 256 bytes of luma for each, row by row, and apart
@@ -82,5 +113,15 @@ that Windows' encoder made: Baseline, Main with B pictures, and both kinds of ar
 and without B pictures. The firmware decodes all 120 pictures, and every byte is the same as from
 Windows' decoder.
 
-Not tried: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
+MPEG-4, with streams a script made: I and P pictures, 4 vectors, half pixels, all escapes, changes of the
+quantiser, packets, H.263 with and without groups of blocks, and an I picture with data partitions, 30
+pictures each. They are within 61 to 68 dB of the script's own reconstruction, whose inverse transform
+rounds otherwise. Not tried: the other quantiser with its matrices, fcodes above 2.
+
+The encoder made streams of 30 pictures with both codings, 320x240 and larger, four slices, and rate control;
+Windows' decoder reads them, 34 dB from the source at quantiser 28, and both codings give the same pictures. **It
+stops the run** when a picture with CABAC is larger than its level allows (noise at quantiser 10): the
+firmware goes on writing bins past the end of the buffers. Whether there is RAM on a console is not known.
+
+Not tried in H.264: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
 errors.

@@ -8,6 +8,7 @@
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/bin_writer.h"
 #include "cpu/mep/bit_reader.h"
 #include "cpu/mep/ivc2.h"
 #include "cpu/mep/mep_control_bus.h"
@@ -87,13 +88,30 @@ public:
     bool media_core = false;
     Ivc2 vector;
     BitReader bits;
+    BinWriter bins;
+
+    // One of the VIP's cores, which count bytes from the other end on a bus of 64 bits: what
+    // they have at a, of 1, 2 or 4 bytes, the bus has at a ^ (8 - size).
+    bool swapped_lanes = false;
+    // Their vectors are at 0, and at 00200000 with bit 4 of $cfg; every interrupt has its own.
+    bool own_vectors = false;
+    // Registers of the control bus that a chip has beside the interrupt controller's and
+    // timer 0: it is asked for 1 and 3, and for all from 800. false: there is none.
+    struct ControlRegisters {
+        virtual ~ControlRegisters() = default;
+        virtual bool read(std::uint32_t reg, std::uint32_t& value) = 0;
+        virtual bool write(std::uint32_t reg, std::uint32_t value) = 0;
+    };
+    ControlRegisters* control_registers = nullptr;
 
 private:
     friend struct MepOps;
 
     std::uint32_t load(std::uint32_t addr, unsigned size);
     void store(std::uint32_t addr, unsigned size, std::uint32_t value);
-    void fault(const BusFault& f);
+    void fault(BusFault f);
+    Addr lane(std::uint32_t addr, unsigned size) const { return swapped_lanes ? addr ^ (8 - size) : addr; }
+    bool of_the_chip(std::uint32_t reg) const { return control_registers && (reg == 1 || reg == 3 || reg >= 0x800); }
     bool bundles() const { return ctrl[mepreg::psw] & meppsw::om; }
     void branch(std::uint32_t target) { next_pc_ = target & (bundles() ? ~7u : ~1u); branched_ = true; }
     // A jump whose target carries in bit 0 whether the mode changes.

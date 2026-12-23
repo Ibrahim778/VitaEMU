@@ -4,7 +4,7 @@
 
 namespace vitaemu {
 
-static_assert(kChannels == static_cast<int>(Channel::Irq) + 1);  // Irq is the last one
+static_assert(kChannels == static_cast<int>(Channel::Cp) + 1);  // Cp is the last one
 
 namespace {
 
@@ -23,6 +23,15 @@ void Diagnostics::enable(Channel channel, bool on) { enabled_[static_cast<int>(c
 void Diagnostics::set_sink(std::function<void(const std::string&)> sink) { sink_ = std::move(sink); }
 
 void Diagnostics::mask_range(Addr base, Addr size) { masks_.emplace_back(base, size); }
+
+void Diagnostics::begin_anew() {
+    recent_.clear();
+    recent_apart_.clear();
+    windows_ = {};
+    selected_ = 0;
+    apart_ = kProcessors;
+    pc_ = 0;
+}
 
 bool Diagnostics::masked(Addr addr, unsigned size) const {
     const std::uint64_t first = addr, end = first + (size ? size : 1);

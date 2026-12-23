@@ -24,3 +24,11 @@ as. RW: gives back what was written. Any other offset stops the run
 The pairs are 64-bit stores of the loader, which arrive as two writes of 32 bits.
 
 Tested by `register_list_kinds` and, from ARM code, `vita_machine_soc_map`.
+
+## The performance monitor, `0xE50D0000` (size `0x2000`)
+
+psp2 `perfmon_regs.h`; `PerfMonitor`. A development kit starts `ScePamgr` (switch 212), which sets the trace off and
+switches the timebase on. The first page is the one mapped into processes; only the timebase (`+0x88`, `+0x8C`) is there.
+It counts 333 to a microsecond of the machine's time while bit 0 of the control (`+0x10BC`) is set. The event masks
+(`+0x1048`, `+0x1050`) and configurations (`+0x10C0`, `+0x10C4`) are storage. Nothing is traced; every other offset,
+another bit of the control included, stops.

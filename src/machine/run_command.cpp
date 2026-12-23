@@ -1,13 +1,25 @@
 #include "machine/run_command.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#undef ERROR
+#endif
+
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
+#include <thread>
 
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
+#include "crypto/crypto.h"
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
 #include "hw/syscon/nvs_journal.h"
@@ -27,6 +39,64 @@ std::string hex2(unsigned v) {
     std::snprintf(text, sizeof text, "0x%02x", v);
     return text;
 }
+
+// The processor time of this thread, which other programs change less than the time that passes.
+double thread_seconds() {
+#ifdef _WIN32
+    FILETIME created, ended, kernel, user;
+    GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user);
+    const auto ticks = [](const FILETIME& t) { return static_cast<double>(std::uint64_t{t.dwHighDateTime} << 32 | t.dwLowDateTime); };
+    return (ticks(kernel) + ticks(user)) * 1e-7;
+#else
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) * 1e-9;
+#endif
+}
+
+// The cost of a run by seconds of the machine's clock, against the host's.
+class Meter {
+public:
+    std::string second(VitaMachine& vm, Picoseconds time) {
+        const auto host = std::chrono::steady_clock::now();
+        const double busy = thread_seconds();
+        const VitaMachine::Work& work = vm.work();
+        std::uint64_t arm = 0, arm_turns = 0;
+        for (unsigned p = 1; p < 5; p++) {
+            arm += work.instructions[p] - last_.instructions[p];
+            arm_turns += work.turns[p] - last_.turns[p];
+        }
+        char text[300];
+        std::snprintf(text, sizeof text,
+                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M; all asleep %7.2f ms",
+                      static_cast<unsigned long long>(time / 1'000'000'000'000), std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6,
+                      arm_turns / 1e6, (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
+                      (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6, (work.slept - last_.slept) / 1e9);
+        host_ = host;
+        busy_ = busy;
+        last_ = work;
+        return text;
+    }
+    void another_machine() { last_ = {}; }
+
+private:
+    std::chrono::steady_clock::time_point host_ = std::chrono::steady_clock::now();
+    double busy_ = thread_seconds();
+    VitaMachine::Work last_;
+};
+
+std::string memory_hash(const VitaMachine& vm) {
+    Bytes hashes;
+    for (const ByteSpan memory : vm.memory()) {
+        const Bytes one = sha256(memory);
+        hashes.insert(hashes.end(), one.begin(), one.end());
+    }
+    std::string text;
+    const Bytes all = sha256(hashes);
+    for (unsigned n = 0; n < 8; n++)
+        text += hex2(all[n]).substr(2);
+    return text;
+}
 }  // namespace
 
 std::vector<Channel> parse_trace_channels(const std::string& list) {
@@ -34,6 +104,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
         {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
         {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
         {"arm", Channel::Arm},     {"irq", Channel::Irq},
+        {"cp", Channel::Cp},
     };
     std::vector<Channel> out;
     std::size_t start = 0;
@@ -105,48 +176,37 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.out)
             request.out(line);
     };
-    const LoadedLoader loader = run_stage0(storage, console, keys.loader);
+    if ((!request.input.empty() || request.controls) && !request.syscon)
+        throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
     MachineOptions options = request.machine;
     if (request.arm_slice)
         options.arm_slice = *request.arm_slice;
     options.arm_fresh = options.arm_fresh || request.arm_fresh;
-    VitaMachine vm(options);
-    CmepMachine& machine = vm.cmep;
-    machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
-    vm.first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
-    machine.attach_emmc(storage);
-    if (request.syscon)
-        vm.attach_ernie(*request.syscon);
-    else
-        machine.attach_syscon(syscon_inputs_for(console, keys));
-    say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
-        " bytes at 00040000");
-
-    machine.diag.set_sink([&](const std::string& line) { say("  " + line); });
+    options.diagnostics = std::make_shared<Diagnostics>();
+    Diagnostics& diag = *options.diagnostics;
+    diag.set_sink([&](const std::string& line) { say("  " + line); });
     for (Channel channel : request.trace)
-        machine.diag.enable(channel, true);
+        diag.enable(channel, true);
     const auto traced = [&](Channel c) {
         for (Channel t : request.trace)
             if (t == c)
                 return true;
         return false;
     };
-    // Events are always shown, each with the processor that caused it; with their trace
-    // channel on they arrive through the sink, tagged the same way (CmepMachine::event).
-    machine.on_event = [&](const MachineEvent& e) {
-        if (!traced(e.kind == "uart" ? Channel::Uart : Channel::Event))
-            say(e.source + ": " + e.kind + ": " + e.text);
-    };
-    // What a core says of itself begins "core N: "; here it is tagged as its events are.
-    for (unsigned n = 0; n < 4; n++)
-        vm.core(n).on_trace = [&machine, n](const std::string& what) {
-            const std::string own = "core " + std::to_string(n) + ": ";
-            machine.diag.event(Channel::Arm, "arm" + std::to_string(n) + ": " +
-                                                 (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
-        };
 
-    if ((!request.input.empty() || request.controls) && !request.syscon)
-        throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
+    // The console can switch itself off and on. Each time the SoC gets its power there is a new
+    // machine; what goes on is the storage, the syscon and the time.
+    std::unique_ptr<VitaMachine> on;
+    Picoseconds before = 0;  // from the first start to the last one
+    const auto time = [&] { return before + on->scheduler.now(); };
+    std::uint64_t instructions_before = 0;
+    const auto instructions = [&] {
+        std::uint64_t all = 0;
+        for (unsigned p = 0; p < 5; p++)
+            all += p ? on->core(p - 1).instructions() : on->cmep.cpu.instructions();
+        return all;
+    };
+
     SoundTrack track;
     std::unique_ptr<SoundFile> sound_file;
     if (request.sound_file)
@@ -160,37 +220,126 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.play)
             request.play(samples);
     };
-    if (sound_file || request.play)
-        vm.on_sound = [&](Picoseconds from, ByteSpan samples) { track.add(from, samples); };
     // A piece is known once it is over, so the track is taken as it was this long ago.
     constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
     std::size_t step = 0;
     Controls user;
-    vm.on_picture = [&] {
-        if (vm.scheduler.now() > kLongestPiece)
-            listen(vm.scheduler.now() - kLongestPiece);
+    const auto take_input = [&] {
         Controls next = user;
-        while (step < request.input.size() && request.input[step].at <= vm.scheduler.now())
+        while (step < request.input.size() && request.input[step].at <= time())
             next = request.input[step++].controls;
         if (request.controls && step == request.input.size())
             next = request.controls();
         if (next != user)
-            vm.set_controls(user = next);
-        if (request.quit && request.quit())
-            vm.end_run();
-        Picture picture;
-        if (request.show && (!request.picture_wanted || request.picture_wanted()) && vm.picture(picture))
-            request.show(picture);
+            on->set_controls(user = next);
+    };
+    Meter meter;
+    bool time_is_up = false;
+
+    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon) {
+        const LoadedLoader loader = run_stage0(storage, console, keys.loader);
+        on.reset();  // its memory, before there is another
+        on = std::make_unique<VitaMachine>(options);
+        meter.another_machine();
+        machine_stage0(on->cmep, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
+        on->first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
+        on->cmep.attach_emmc(storage);
+        if (syscon)
+            on->attach_ernie(std::move(syscon));
+        else if (request.syscon)
+            on->attach_ernie(*request.syscon);
+        else
+            on->cmep.attach_syscon(syscon_inputs_for(console, keys));
+        say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
+            " bytes at 00040000");
+
+        // Events are always shown, each with the processor that caused it; with their trace
+        // channel on they arrive through the sink, tagged the same way (CmepMachine::event).
+        on->cmep.on_event = [&](const MachineEvent& e) {
+            if (!traced(e.kind == "uart" ? Channel::Uart : Channel::Event))
+                say(e.source + ": " + e.kind + ": " + e.text);
+        };
+        // What a core says of itself begins "core N: "; here it is tagged as its events are.
+        for (unsigned n = 0; n < 4; n++)
+            on->core(n).on_trace = [&diag, n](const std::string& what) {
+                const std::string own = "core " + std::to_string(n) + ": ";
+                diag.event(Channel::Arm, "arm" + std::to_string(n) + ": " +
+                                             (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
+            };
+        if (sound_file || request.play)
+            on->on_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+        on->on_picture = [&] {
+            if (time() > kLongestPiece)
+                listen(time() - kLongestPiece);
+            take_input();
+            if (request.quit && request.quit())
+                on->end_run();
+            Picture picture;
+            if (request.show && (!request.picture_wanted || request.picture_wanted()) && on->picture(picture))
+                request.show(picture);
+        };
+        if (request.time_limit)
+            on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
+                time_is_up = true;
+                on->end_run();
+            });
+        if (request.measure)
+            on->on_second = [&] { say(meter.second(*on, time())); };
+    };
+    // The SoC is in reset. True once the syscon has let it go: at once for a restart, or
+    // when somebody presses the button.
+    const auto stays_off = [&] {
+        constexpr Picoseconds kEach = 1'000'000'000'000 / 60, kPatience = 5'000'000'000'000;
+        say("the syscon put the SoC into reset");
+        before = time();
+        for (Picoseconds off = 0;;) {
+            const Picoseconds start = on->ernie()->now();
+            const bool back = on->stay_off(kEach);
+            const Picoseconds passed = on->ernie()->now() - start;
+            before += passed;
+            off += passed;
+            if (diag.stopped())
+                return false;
+            if (back) {
+                say("the syscon let the SoC go again after " + std::to_string(off / 1'000'000'000) + " ms");
+                return true;
+            }
+            if (request.time_limit && before >= *request.time_limit) {
+                time_is_up = true;
+                return false;
+            }
+            if (request.quit && request.quit())
+                return false;
+            if (!request.controls && step == request.input.size() && off >= kPatience)
+                return false;  // there is nobody who could switch it on
+            if (request.controls)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000 / 60));
+        }
     };
 
-    bool time_is_up = false;
-    if (request.time_limit)
-        vm.scheduler.schedule(*request.time_limit, [&] {
-            time_is_up = true;
-            vm.end_run();
-        });
-    const VitaMachine::End end = vm.run(request.max_instructions, request.until);
-    listen(vm.scheduler.now());
+    switch_on(nullptr);
+    take_input();  // what is held as the console is switched on: its syscon looks at once
+    VitaMachine::End end;
+    for (;;) {
+        end = on->run(request.max_instructions - instructions_before, request.until);
+        if (end != VitaMachine::End::PoweredOff || !stays_off())
+            break;
+        instructions_before += instructions();
+        switch_on(on->take_ernie());
+        if (instructions_before >= request.max_instructions) {
+            end = VitaMachine::End::Budget;
+            break;
+        }
+    }
+    VitaMachine& vm = *on;
+    CmepMachine& machine = vm.cmep;
+    if (end == VitaMachine::End::PoweredOff && time_is_up)
+        end = VitaMachine::End::Ended;
+    listen(time());
+    if (request.measure) {
+        say(meter.second(vm, time()));
+        say("measure: memory " + memory_hash(vm));
+    }
 
     const std::uint64_t on_cmep = machine.cpu.instructions();
     std::uint64_t on_arm = 0;
@@ -231,6 +380,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     case VitaMachine::End::Ended:
         say(std::string(time_is_up ? "still running at the time limit" : "ended by the user") + " after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + ")");
         how = time_is_up ? "still running at the time limit" : "the user ended the run";
+        break;
+    case VitaMachine::End::PoweredOff:
+        say(diag.stopped() ? "stopped while the SoC was off: " + diag.report().kind + ": " + diag.report().detail : "the console is off, after " + count);
+        how = diag.stopped() ? "the run stopped" : "the console switched itself off";
         break;
     case VitaMachine::End::Asleep:
         say("every processor is asleep after " + count + " (" + where + ", mailbox word " +

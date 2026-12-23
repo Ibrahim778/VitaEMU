@@ -1,7 +1,5 @@
 #include "hw/soc/pervasive.h"
 
-#include <cstdio>
-
 namespace vitaemu {
 
 namespace {
@@ -33,6 +31,10 @@ void Pervasive::reset() {
     bus_status_ = kStatusAtReset;
     if (venezia)
         venezia->reset();
+    if (vip)
+        vip->reset();
+    if (vip_locks)
+        vip_locks->reset();
 }
 
 namespace {
@@ -50,7 +52,7 @@ bool is_zero(Addr o) {
 // Resets at 0x1000 and gates at 0x2000 of blocks SKBL starts, by their common offset.
 bool is_skbl_block(Addr o) {
     switch (o) {
-    case 0x024: case 0x028: case 0x040: case 0x048:
+    case 0x024: case 0x028: case 0x040: case 0x044: case 0x048:  // 0x044: the debug SDIO's function 1
     case 0x050: case 0x054: case 0x058: case 0x05C: case 0x060: case 0x064: case 0x068:  // the DMA controllers
     case 0x154: case 0x158: case 0x164: case 0x170: case 0x174:
         return true;
@@ -68,6 +70,23 @@ bool is_kernel_block(Addr o) {
 bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44 || o == 0x10F54; }
 constexpr Addr kUsbReady = 0x10F30, kUsbGate = 0x2090;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
+constexpr Addr kArmClock = 0x3000, kArmDivider = 0x3004, kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
+constexpr unsigned kVipLevels = 6;
+// What the ARM's clock register selects, in MHz; 0: not known.
+constexpr unsigned arm_mhz(std::uint32_t selector) {
+    switch (selector) {
+    case 1: return 41;
+    case 3: return 83;
+    case 4: return 111;
+    case 5: return 166;
+    case 6: return 222;
+    case 7: return 333;
+    case 14: return 444;
+    default: return 0;
+    }
+}
+// From its cores, taken, to its cores: a word each. The rest of the page is Venezia's.
+bool is_vip_mail(Addr o) { return o >= 0x6050 && o < 0x6158 && ((o - 0x6050) & 0x7F) < 8; }
 // Voltage calibration words (sl/pervasive_clk.c): read-only.
 bool is_calibration(Addr o) {
     return !(o & 3) && ((o >= 0x4000 && o <= 0x4014) || (o >= 0x4040 && o <= 0x404C) || (o >= 0x4060 && o <= 0x406C) || (o >= 0x40A4 && o <= 0x40AC));
@@ -78,6 +97,7 @@ bool is_calibration(Addr o) {
 // plain storage that reads back what was written; nothing else exists.
 bool Pervasive::is_storage(Addr o) {
     switch (o) {
+    case 0x0020:  // misc: bit 31, by the kernel, before the cores stop for good
     case 0x0030: case 0x0044: case 0x0050: case 0x0124: case 0x0180: case 0x0194:  // misc
     case 0x1000: case 0x1004: case 0x10A0: case 0x1100: case 0x1104: case 0x1160: case 0x1184: case 0x1190:  // resets
     case 0x2000: case 0x2004: case 0x20A0: case 0x2100: case 0x2104: case 0x2160: case 0x2180:               // gates
@@ -90,10 +110,12 @@ bool Pervasive::is_storage(Addr o) {
     // NSKBL, for the SD controllers: a setting each for two of them, resets, clock gates.
     case 0x0110: case 0x0114:
     // The kernel: the camera's, by the wiki; the memory stick controller's clock.
-    case 0x0144: case 0x30B0:
-    // The clock of the ARM cores and its divider, which do not change how fast they run here.
+    // 0x0188: the motion sensors' SPI, off or on.
+    case 0x0144: case 0x0188: case 0x30B0:
+    // The divider of the ARM cores' clock.
     case 0x3004: case 0x0140:
     // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
+    // (0x0180: the access to the VIP's registers.)
     case 0x0034: case 0x0038: case 0x0084: case 0x0088: case 0x008C: case 0x017C: case 0x0190: case 0x10F58:
     case 0x3020: case 0x3030: case 0x3044: case 0x3060: case 0x3064: case 0x3068: case 0x3070: case 0x30A4:
     case 0x31D0: case 0x31E0: case 0x31F0: case 0x3210: case 0x3214:
@@ -105,6 +127,10 @@ bool Pervasive::is_storage(Addr o) {
         return false;
     if ((o >= 0x10300 && o <= 0x10310) || o == 0x10380 || (o >= 0x10390 && o <= 0x103BC) || o == 0x10400 || o == 0x10E08 || o == 0x10E44)
         return true;  // Venezia's windows on the memory, its interrupts and its start
+    // The VIP: its image and memory, a window and two ranges, what was refused (nothing is),
+    // and where the IFTUs find its pictures.
+    if (o == 0x10100 || (o >= 0x10110 && o <= 0x10120) || (o >= 0x10200 && o <= 0x10210) || (o >= 0x10248 && o <= 0x10268) || (o >= 0x10F60 && o <= 0x10F70))
+        return true;
     if ((o >= 0x1000 && o < 0x3000) && (is_skbl_block(o & 0xFFF) || is_kernel_block(o & 0xFFF)))
         return true;
     return (o >= 0x1120 && o <= 0x113C)     // UART resets
@@ -126,6 +152,10 @@ std::uint32_t Pervasive::peek(Addr offset) const {
 }
 
 std::uint32_t Pervasive::read(Addr offset, unsigned size) {
+    if (vip && is_vip_mail(offset))
+        return vip->read(offset - kVeneziaDoorbells, size);
+    if (vip_locks && offset >= kLocks && offset < kLocksEnd)
+        return vip_locks->read(offset - kLocks, size);
     if (venezia && offset - kVeneziaDoorbells < 0x1000)
         return venezia->read(offset - kVeneziaDoorbells, size);
     if (size != 4)
@@ -152,6 +182,10 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
 }
 
 void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
+    if (vip && is_vip_mail(offset))
+        return vip->write(offset - kVeneziaDoorbells, size, value);
+    if (vip_locks && offset >= kLocks && offset < kLocksEnd)
+        return vip_locks->write(offset - kLocks, size, value);
     if (venezia && offset - kVeneziaDoorbells < 0x1000)
         return venezia->write(offset - kVeneziaDoorbells, size, value);
     if (size == 4 && offset == kBusStatus) {
@@ -186,7 +220,21 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
             on_cmep_clock(mhz);
         return;
     }
+    if ((offset == kArmClock || offset == kArmDivider) && on_arm_clock) {
+        const unsigned mhz = arm_mhz(offset == kArmClock ? value : regs_[kArmClock]);
+        const std::uint32_t divider = offset == kArmDivider ? value : regs_[kArmDivider];
+        if (!mhz || divider > 15)
+            return diag_.stop("unknown clock setting", "the ARM's clock register " + hex32(offset) + " written with " + hex32(value));
+        regs_[offset] = value;
+        return on_arm_clock(mhz * (16 - divider) * 62'500);
+    }
+    if (offset == kVipClock && value > kVipLevels)
+        return diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
     regs_[offset] = value;
+    if (offset == kVipReset && on_vip_reset)
+        on_vip_reset(value & 1);
+    if (offset == kVipClock && on_vip_clock)
+        on_vip_clock(value);
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
     if (offset == kArmReset && events_)

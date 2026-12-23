@@ -9,6 +9,7 @@
 #include "common/bytes.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/board/battery.h"
 #include "hw/board/controls.h"
 #include "hw/board/touch_panel.h"
 
@@ -18,6 +19,7 @@ struct ErnieConfig {
     Bytes flash;               // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
     Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
     bool power_button = true;  // held from the start until 20 ms after the link opens; false: never pressed
+    Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
 };
 
 class ErnieBoard {
@@ -35,6 +37,7 @@ public:
     bool step();
     // Steps until this time, asleep to the moment itself. The last instruction may end a
     // little later.
+    // It ends early where the SoC goes into reset: the time of what is there stops.
     bool run_until(Picoseconds time);
     Picoseconds now() const;
     std::uint64_t instructions() const;
@@ -43,6 +46,7 @@ public:
     bool drives_high(unsigned port, unsigned bit) const;  // an output whose latch is 1
     bool board_power() const { return drives_high(9, 5); }
     bool link_open() const { return drives_high(5, 6); }
+    bool soc_on() const { return drives_high(1, 7); }  // the SoC's reset is let go
 
     // The link to the SoC. The SoC raises its request line to ask for a frame; the syscon
     // then clocks it byte by byte: `other_end` takes the byte it sends and gives the one it
@@ -50,12 +54,14 @@ public:
     void request(bool level);
     void on_byte(std::function<std::uint8_t(std::uint8_t from_syscon)> other_end);
     void on_frame_done(std::function<void(bool level)> line);
-    void on_link(std::function<void(bool open)> line);  // P5.6
+    void on_soc(std::function<void(bool on)> line);  // P1.7
 
     TouchPanel& touch(unsigned panel);  // 0 the front, 1 the back
     // What the user holds from now on. The button that switched the console on is let go by
     // itself (ErnieConfig::power_button), whatever this says before then.
     void set_controls(const Controls& controls);
+    // The battery and the charger from now on. The firmware looks at them when it next does.
+    void set_battery(const Battery& battery);
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

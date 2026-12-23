@@ -54,6 +54,60 @@ void picture_formats() {
     CHECK(!load_surface(s.bus, {0x10, 1, 1, {0x100, 0, 0}, 0, 0}, out) && !load_surface(s.bus, {0x10, 0, 1, {kRam, 0, 0}, 0, 0}, out));
 }
 
+// As the VIP leaves a picture: lines of 8 KB, a macroblock 32 bytes wide and 12 lines high; the
+// even lines on the left of each half, and three of its lines are two of the picture's with
+// their colours in between. The first pixel is at the last byte of eight.
+void picture_from_the_vip() {
+    Screen s;
+    const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
+        const unsigned column = 8 + x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
+        const unsigned line = 2 + (colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2);
+        CHECK(s.bus.write(kRam + line * 0x2000 + column * 8 + 7 - x % 8, 1, value));
+    };
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 32; x++)
+            put(x, y, false, (y * 32 + x) & 0xFF);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 32; x++)
+            put(x, y, true, (x % 2 ? 0x80 : 0) + y * 16 + x / 2);
+    CHECK(kind_of(kVipPicture) == PixelKind::Converted);
+    const auto right = [&](const Surface& from) {
+        std::vector<Pixel> out;
+        if (!load_surface(s.bus, from, out) || out.size() != std::size_t{32} * from.height)
+            return false;
+        for (unsigned y = 0; y < from.height; y++)
+            for (unsigned x = 0; x < 32; x++) {
+                const Pixel& p = out[y * 32 + x];
+                const int blue = static_cast<int>(y / 2 * 16 + x / 2), bright = static_cast<int>((y * 32 + x) & 0xFF);
+                if (p.c[0] >> 2 != bright || p.c[1] >> 2 != blue || p.c[2] >> 2 != 0x80 + blue || p.alpha != 255)
+                    return false;
+            }
+        return true;
+    };
+    // The line's low twelve bits, the column, the line's high four; where line 0 is, is apart.
+    const Surface at{kVipPicture, 32, 16, {8 << 15 | 2 << 3, kRam}, 0, 0};
+    CHECK(right(at));
+    CHECK(right({kVipPicture, 32, 14, {0x2000'0000 | 8 << 15 | 2 << 3, kRam}, 0, 0}));
+    CHECK(right({kVipPicture, 32, 16, {0x0200'0000 | 8 << 15 | 2 << 3, kRam - 0x200'0000}, 0, 0}));
+    std::vector<Pixel> out;
+    CHECK(!load_surface(s.bus, {kVipPicture, 32, 16, {8 << 15 | 5 << 3, kRam}, 0, 0}, out));     // past the memory
+    CHECK(!load_surface(s.bus, {kVipPicture, 32, 16, {8 << 15 | 2 << 3 | 4, kRam}, 0, 0}, out));  // not at a whole column
+    CHECK(!load_surface(s.bus, {kVipPicture, 24, 16, {8 << 15 | 2 << 3, kRam}, 0, 0}, out));     // not whole macroblocks
+    CHECK(!load_surface(s.bus, {kVipPicture, 32, 16, {1020 << 15 | 2 << 3, kRam}, 0, 0}, out));    // past the line's end
+
+    // The engine asks where the memory begins.
+    IftuConverter engine(s.bus, s.diag);
+    unsigned asked = 9;
+    engine.vip_memory = [&](unsigned space) { asked = space; return kRam; };
+    const std::pair<Addr, std::uint32_t> all[] = {{0x200, 0x2000'0000 | 8 << 15 | 2 << 3}, {0x240, kVipPicture}, {0x244, 32}, {0x248, 16},
+        {0x280, kRam + 0x1'E000}, {0x284, kRam + 0x1'E400}, {0x2A0, 0x10000}, {0x2A4, 32}, {0x2A8, 16}, {0x2C0, 0x10000}, {0x2C4, 0x10000}};
+    for (const auto& [offset, value] : all)
+        engine.write(offset, 4, value);
+    engine.write(0, 4, 1);
+    CHECK(!s.diag.stopped() && asked == 1);
+    CHECK(s.word(kRam + 0x1'E000) == 0x0302'0100 && s.word(kRam + 0x1'E400) == 0x8101'8000);
+}
+
 // One bank of a plane: a source of 32 bits a pixel on a target of the same size.
 template <typename D>
 void set_bank(D& iftu, Addr bank, std::uint32_t at, unsigned width, unsigned height) {
@@ -181,6 +235,7 @@ void dsi_timing() {
 void register_display_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["png_layout"] = png_layout;
     tests["picture_formats"] = picture_formats;
+    tests["picture_from_the_vip"] = picture_from_the_vip;
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_converts"] = iftu_converts;
     tests["dsi_timing"] = dsi_timing;

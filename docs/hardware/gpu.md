@@ -52,7 +52,57 @@ A command in a ring waits until the counters it names have the values it names. 
 they are counted up, its status words are written, and the driver gets an interrupt. The last
 piece of geometry of a scene is followed by the picture.
 
-**Copies** (`0x0C1`) are not drawn: none has been seen, and one stops the run.
+The copies, fills and halvings of `0x0C1` are done by `transfer.cpp`: see Transfers.
+
+## Transfers
+
+The words that libgxm's three calls make, for the 2D engine (PTLA); they were seen from no run
+yet. At most 26. A colour key comes first: `2`, the value, the mask. Then:
+
+| | |
+|---|---|
+| copy, halving | source, address, position (top byte `0x10`), size; destination, address; control, position, size |
+| fill | source, address; destination, address (the same surface); control, colour, position, size |
+
+A surface word: top byte `0x40` for the source, `0x50` for the destination; bits 23:22 the
+layout (0 linear, 1 tiled, 2 swizzled), bits 20:16 the format, bits 15:0 the stride in bytes,
+signed. A position and a size are x, or the width, in bits 25:13 and y, or the height, in bits
+12:0. The control word is `0x60000000`, plus `0x10` fill, `0x20` a colour key, `0x100` with it
+to pass what matches (else it is rejected), `0x80` halve.
+
+Row y of a linear surface is at address + y * stride. Colours go through 8 bits: fewer are
+widened by repeating them, more are cut to the top ones. A key is matched against the source
+widened so, and ANDed with the mask before it is compared; with Y, Cb and Cr against the pair of
+pixels as the destination has it; with 10 bits on both sides against the pixel as it is. Y, Cb
+and Cr change only their order. The colour of a fill is red, green, blue and alpha from the
+lowest byte, or Cr, Cb, Y and alpha, or, for 10 bits, the pixel itself.
+
+The sizes, places, layouts and formats that the library refuses stop the run, and so do swizzled
+Y, Cb and Cr. Tested by the `gpu_transfer_*` tests in `tests/tests_gpu_transfer.cpp`.
+
+## What is checked, and what has no effect
+
+Of the words that the driver gives with a command, those that are always the same are looked at,
+and anything else stops: the flags (`0x17C00477` may be set) and the control word (`0xEFBC`) of a
+geometry command; how many sources, statuses, patches and transfer words it has (8, 32 and 4,
+12, 26); what the tiler is set up with (primitives `0x04000000`, control bits `0x02C80000` at
+most, `0xA2` for the near clip, the two sample words, nothing redirected); and of the details of a
+picture the pixel back end, the drawn-in-parts bit, the bias of the scene (`0xE9`), the two
+measures of a triangle that stands on edge, and the tiler's samples, which must be the
+picture's.
+
+Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
+side and the least *w* only; a vertex has no other values than those named below; the depth bias
+is 0 (only the visibility index shares its word); bit 10 of the depth word is 0. A picture starts
+at its corner.
+
+Read, and without any effect on a picture here: the frame and scene numbers; the size of the
+background object; how many vertex partitions and how large the split of primitives; the layout
+of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
+cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
+back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
+library always sets, and its bits for lines and for the visibility test while both are off (both
+stop); the back face's three words while drawing is one-sided.
 
 ## Geometry
 
@@ -134,21 +184,43 @@ a conversion that repeats, are known.
 
 Four words: filters and what is outside, layout, format and size, address, palette and the order
 of the channels. Layouts: swizzled (x and y bits in turns, y first), linear, tiles of 32 x 32,
-and linear with a length of its own. Formats: 8, 16, 24 and 32 bits of whole numbers, palettes of
-16 and 256, BC1 to BC3, and Y, Cb and Cr in three planes (one Cb and one Cr for four pixels).
+linear with a length of its own, and cube maps. A swizzled texture of any size is placed as in the
+powers of 2 that hold it. Formats: all of the library's but ETC1, which it refuses at its level.
 
-The last are turned into red, green and blue with one of the two conversions of the scene, which
-bit 1 of the order chooses; bit 0 puts Cr first. A conversion is six words of the render details,
-two numbers to a word: what Y, Cb and Cr each add to red, green and blue (12 bits, 512 is 1), then
-what is added to each (13 bits, 2 is one step of 255). The words are at 52 and 56, their last two
-at 60 and 62, and 61 and 63.
+The top bit of the fourth word says that whole numbers are read as 0 to 1 (signed: -1 to 1, the
+least one too); without it they are read as they are. 2-10-10-10 is always 0 to 1. Bits 28:27 of
+the first word turn channels from sRGB (8-bit kinds only): 1 red, or red, green and blue; 3 red
+and green of two channels. Alpha stays. 32-bit integers and floats come as their bits and cannot
+be mixed; X8U24 with its first order gives the 24 bits of depth as an integer, else 0 to 1.
 
-A texture can have smaller copies of itself: bits 20:17 of the first word are how many. They
-follow the picture without a gap, each half as wide and high as the one before (the pictures in
-the firmware's own files prove the order). Bit 9 mixes the two nearest ones; without it the
-nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being nothing. The level
-is the logarithm of the longer of the ways, in pixels of the texture, to the next pixel and to
-the next line. Copies of tiled textures, and of sizes that are not powers of 2, stop.
+PVRT and PVRT II (`texture_blocks.cpp`) give what the SDK's `psp2pvrt -d` gives: each colour is
+widened to 8 bits from the bits it has, mixed in full and cut off; at 2 bits a pixel the picks
+between are the mean of the picks around, not of their weights. PVRT II's second bit, taken from
+the upper left of the four blocks around a pixel, turns the mixing off; the pixel then has its own
+block's colours, or (with the first bit) one of a palette of the four blocks'.
+
+Y, Cb and Cr are turned into red, green and blue with one of the two conversions of the scene: in
+three planes (bit 0 of the order puts Cr first, bit 1 chooses), in two planes (bit 0 clear: Cr in
+the first byte of each pair) or two pixels in four bytes (orders 0 to 3, bit 2 chooses). A
+conversion is six words of the render details, two numbers to a word: what Y, Cb and Cr each add
+to red, green and blue (12 bits, 512 is 1), then what is added to each (13 bits, 2 is one step of
+255). The words are at 52 and 56, their last two at 60 and 62, and 61 and 63. Planes are spaced as
+for powers of 2 unless the texture was made with a count of no copies (15).
+
+A texture can have smaller copies of itself: bits 20:17 of the first word are how many more (15:
+made with none at all). Swizzled, they follow the picture without a gap, each half as wide and
+high as the one before (the pictures in the firmware's own files prove the order); linear and
+tiled ones are spaced as for the powers of 2 that hold the picture. Bit 9 mixes the two nearest
+ones; without it the nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being
+nothing. The level is the logarithm of the longer of the ways, in pixels of the texture, to the
+next pixel and to the next line. A least level is in bits 27:26 of the fourth word and, its high
+half, bits 1:0 of the address.
+
+A cube map has its faces one behind the other: +x, -x, +y, -y, +z, -z, laid out as in Direct3D.
+With a count of copies each face has room for all of them down to 1 x 1, rounded up to 2 KiB for
+large ones. A border (modes 4 to 7) lies before the pixels: the corners of 13 sizes, then the four
+edges (below, left, right, above) of every size from 1 up. Mode 5 goes all the way into it, mode 7
+half, 4 and 6 leave it out.
 
 ## Drawing
 
@@ -167,4 +239,19 @@ tile gives memory the mean of the samples. Each sample has its own depth, stenci
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each.
 
-Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`.
+Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp` and
+`tests/tests_gpu_textures.cpp`, and by `tests/tests_usse.cpp`.
+
+## Pass types, depth in memory and the other states of a primitive
+
+- Discard and depth replace: the pixel program runs first, then depth and stencil are tested
+  for the pixels that it did not kill, with its depth where it gave one.
+- Mask update: the covered samples take bit 25 of the stencil word as their mask, without any
+  test. A sample without a mask is not drawn.
+- Depth, stencil and mask are loaded before a tile and stored after it, as the control word
+  says (`src/hw/gpu/surface.cpp`): bit 1 load, bit 2 store, bits 3-10 the stride in 32 sample
+  tiles less one, bit 12 and 16 tiled, bits 13-15 and 17-19 the planes (stencil, depth, mask),
+  bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
+- Two-sided drawing takes the back words for faces that run with the clock. The depth bias is
+  its units in the least step of the stored depth plus its slope factor in the steeper slope.
+- Visibility counts the samples that pass, into the first core's table.

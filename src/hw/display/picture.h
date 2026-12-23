@@ -15,6 +15,10 @@ struct Pixel {
     std::uint16_t alpha;  // 0-255
 };
 
+// The VIP's own layout. Its address has the line and the column of 8 bytes, and which of two
+// memories; at[1] is where that memory begins.
+inline constexpr std::uint32_t kVipPicture = 0x8014'0000;
+
 struct Surface {
     std::uint32_t format = 0;
     unsigned width = 0, height = 0;

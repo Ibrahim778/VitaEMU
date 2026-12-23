@@ -6,6 +6,7 @@
 
 #include "cpu/mep/mep.h"
 #include "hw/register_list.h"
+#include "hw/venezia/cabac_unit.h"
 #include "hw/venezia/video_unit.h"
 
 namespace vitaemu {
@@ -19,6 +20,7 @@ constexpr Addr kUncached = 0xF000'0000, kUncachedSize = 0x0200'0000;
 constexpr Addr kNmiVector = 0, kNmiVectorSize = 0x10;
 constexpr Addr kWork = 0x004E'0000, kWorkSize = 0x1'0000;  // the RAM the cores share
 constexpr Addr kLocks = 0x004F'D000;
+constexpr Addr kCabac = 0x004E'8000, kCabacBuffers = 0x014E'8800;  // its registers lie in the shared RAM's range
 constexpr Addr kCacheLine = 0x004B'0000, kCache = 0x004F'0000, kCalls = 0x004F'1000;
 constexpr Addr kDoorbells = 0xE310'6000;
 constexpr Addr kVideo = 0x004F'5000;
@@ -63,7 +65,8 @@ struct Venezia::Cores {
 };
 
 // Sixteen locks, each taken by reading it: 0 is found by the one that gets it, who gives it
-// back by writing 0. Beside them is a timer that counts the clock and never stops.
+// back by writing 0. Beside them is a timer that counts the clock and never stops, and the
+// switch of counters of events: off, as the firmware finds it and puts it back after a sleep.
 class Venezia::Locks : public Device {
 public:
     explicit Locks(const Venezia& owner) : owner_(owner) {}
@@ -72,16 +75,20 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override {
         if (size == 4 && offset == kTimer)
             return static_cast<std::uint32_t>(owner_.turn_began_ + owner_.turn_of_->instructions());
+        if (size == 4 && offset == kCounting)
+            return 0;
         return std::exchange(lock(offset, size), 1);
     }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         if (value != 0)
             throw UnmappedOffset(name(), offset);
+        if (size == 4 && offset == kCounting)
+            return;
         lock(offset, size) = 0;
     }
 
 private:
-    static constexpr Addr kTimer = 0x80;
+    static constexpr Addr kTimer = 0x80, kCounting = 0x568;
 
     std::uint32_t& lock(Addr offset, unsigned size) {
         if (size != 4 || offset % 4 != 0 || offset / 4 >= taken_.size())
@@ -167,7 +174,12 @@ Venezia::Cores::Cores(Venezia& owner) {
         map(kPublic + n * kPublicSize, w.public_memory[n], kPublicSize, "public memory");
         map(kUncached + n * kUncachedSize, w.uncached[n], kUncachedSize, "uncached memory");
     }
-    bus.map_ram(kWork, owner.work_, 0, kWorkSize, "work ram");
+    constexpr Addr kBelow = kCabac - kWork, kAbove = kBelow + CabacUnit::kSize;
+    bus.map_ram(kWork, owner.work_, 0, kBelow, "work ram");
+    bus.map_ram(kWork + kAbove, owner.work_, kAbove, kWorkSize - kAbove, "work ram");
+    const auto bins = std::make_shared<Ram>(CabacUnit::kBuffersSize);
+    bus.map_ram(kCabacBuffers, bins, 0, CabacUnit::kBuffersSize, "CABAC buffers");
+    bus.map_device(kCabac, CabacUnit::kSize, std::make_shared<CabacUnit>(bins));
     bus.map_ram(kNmiVector, std::make_shared<Ram>(kNmiVectorSize), 0, kNmiVectorSize, "nmi vector");
     // The level 2 cache: what is written back or dropped of one line of 256 bytes, or of all,
     // is done at once, for nothing is kept from memory here.

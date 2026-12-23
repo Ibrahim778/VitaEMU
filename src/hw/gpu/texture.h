@@ -27,8 +27,9 @@ using TextureWords = std::array<std::uint32_t, 4>;
 using ColourWords = std::array<std::uint32_t, 6>;
 
 struct Texture {
-    // How an address outside the texture is brought back into it.
-    enum class Outside : std::uint8_t { Repeat, Mirror, Clamp, MirrorOnce };
+    // How an address outside the texture is brought back into it. The last two go on into the
+    // border that the texture brings with it (rim), as far as all of it or half of it.
+    enum class Outside : std::uint8_t { Repeat, Mirror, Clamp, MirrorOnce, FullBorder, HalfBorder };
 
     unsigned width = 0, height = 0;
     Outside u = Outside::Repeat, v = Outside::Repeat;
@@ -40,6 +41,17 @@ struct Texture {
     std::vector<Texture> smaller;
     float bias = 0.0f;  // added to the level that the slopes give
     bool mixes = false;  // between the two nearest levels; else the nearest one
+
+    float least = 0.0f;        // no level below this one is read
+    bool unfiltered = false;   // the pixels cannot be mixed (32-bit values): asking for that stops
+    std::vector<Texture> rim;  // one, if any: the picture with its border of one pixel around it
+    std::vector<Texture> sides;  // a cube map: the faces 1 to 5 (-x, +y, -y, +z, -z); this is face 0 (+x)
+
+    // Cube maps: the face that the direction points at, and the place in it
+    static void cube_place(float x, float y, float z, unsigned& face, float& u, float& v);
+    const Texture& face(unsigned n) const { return n ? sides[n - 1] : *this; }
+    // As sample(), by directions; the levels, if any, are those of the face that is hit.
+    void sample_cube(const float* x, const float* y, const float* z, const float* levels, float (*out)[64], unsigned count) const;
 
     // Whether it matters how large the texture is shown
     bool asks_level() const { return smooth_small != smooth_large || !smaller.empty(); }
@@ -56,8 +68,21 @@ struct Texture {
     }
 
 private:
+    void sample_lanes(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const;
     void sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const;
+    void sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const;  // the same, with AVX2
 };
+
+// The compressed formats (texture_blocks.cpp). Channels come in the order in which a block holds
+// them, the first one in the lowest byte.
+namespace texture_blocks {
+// The 16 values of a block of one channel (UBC3's alpha, UBC4, SBC4 and both halves of UBC5 and SBC5)
+void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]);
+void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]);  // UBC1, 2 or 3
+// PVRT or PVRT II at 4 or 2 bits a pixel: the blocks line by line, the picture they make.
+void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across, unsigned down,
+          std::vector<std::uint32_t>& out);
+}  // namespace texture_blocks
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.
 class TextureCache {

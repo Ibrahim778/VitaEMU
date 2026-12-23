@@ -15,8 +15,9 @@ public:
     // ReadWrite gives back what was written (0 at first). WriteOnly keeps it for peek,
     // and reading it stops the run: nobody has seen what it reads as. ReadZero reads 0 and
     // writing it stops the run. Starts takes a write that starts something, which is over
-    // at once: it reads 0.
-    enum class Kind { ReadWrite, WriteOnly, ReadZero, Starts };
+    // at once: it reads 0. Refresh is Starts for bit 0, and its bit 4 asks a memory to refresh
+    // itself, which bit 5 then says it does.
+    enum class Kind { ReadWrite, WriteOnly, ReadZero, Starts, Refresh };
 
     // `name` is kept as it is given: a literal.
     RegisterList(const char* name, std::map<Addr, Kind> registers);

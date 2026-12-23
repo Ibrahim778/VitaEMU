@@ -11,8 +11,10 @@ Random seeded(std::uint64_t seed) {
 }
 }  // namespace
 
-CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random_(seeded(options.seed)) {
+CmepMachine::CmepMachine(const MachineOptions& options)
+    : diagnostics(options.diagnostics ? options.diagnostics : std::make_shared<Diagnostics>()), diag(*diagnostics), cpu(bus, diag), random_(seeded(options.seed)) {
     const EventSink sink = [this](const std::string& kind, const std::string& text) { event(kind, text); };
+    diag.begin_anew();
 
     auto sram_ram = std::make_shared<Ram>(cmepmap::sram_size);
     bus.map_ram(cmepmap::sram, sram_ram, 0, cmepmap::sram_size, "sram");

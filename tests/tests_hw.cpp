@@ -1386,8 +1386,12 @@ void ddrc_channel_states() {
     // Resume: command 5 leads to state 4.
     d.write(0x8018, 1, 5);
     CHECK(d.read(0x8020, 4) == 0x4111);
-    // A command the loader never gives is not modelled, and the state is unchanged.
-    for (std::uint32_t command : {0u, 3u, 4u, 6u, 7u, 8u})
+    // So does 4, which the kernel gives before the console sleeps or restarts.
+    d.write(0x8010, 4, 4);
+    CHECK(d.read(0x8020, 4) == 0x4411);
+    d.write(0x8010, 4, 1);
+    // A command that nobody gives is not modelled, and the state is unchanged.
+    for (std::uint32_t command : {0u, 3u, 6u, 7u, 8u})
         CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 1, command); }));
     CHECK(d.read(0x8020, 4) == 0x4111);
     // The command registers are write-only; the status is a word.
@@ -1607,9 +1611,9 @@ void pervasive_skbl_registers() {
     }
     std::vector<Addr> storage = {0x3C, 0x40, 0x48, 0xB0, 0xB4, 0x2F8, 0x3010, 0x3094, 0x30C0, 0x30C4, 0x10FC0};
     for (Addr base : {Addr{0x1000}, Addr{0x2000}})
-        for (Addr o : {0x24, 0x28, 0x40, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164, 0x170, 0x174})
+        for (Addr o : {0x24, 0x28, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164, 0x170, 0x174})
             storage.push_back(base + o);
-    CHECK(storage.size() == 43);
+    CHECK(storage.size() == 45);
     for (Addr o : storage) {
         CHECK(p.read(o, 4) == 0);
         p.write(o, 4, 0xA5A50000 | o);

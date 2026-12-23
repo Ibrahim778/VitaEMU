@@ -15,9 +15,12 @@
 #include "core/scheduler.h"
 #include "cpu/arm/arm_core.h"
 #include "hw/arm/gic.h"
+#include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
+#include "hw/devkit/cp.h"
+#include "hw/devkit/debug_sdio.h"
 #include "hw/gpu/sgx.h"
 #include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
@@ -46,6 +49,8 @@ inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE310
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
 inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
+// The debug SDIO's two functions: a development kit's links to its communication processor.
+inline constexpr Addr debug_sdio0 = 0xE5800000, debug_sdio1 = 0xE5810000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 }
 
@@ -81,13 +86,20 @@ public:
     // Puts the real syscon behind SPI 0 (request on GPIO 0 pin 3, "busy" on pin 4) in
     // place of CmepMachine's model. Before the first `run`. Throws what ErnieBoard throws.
     //
-    // The first `run` begins with it alone: from its power-on until it opens the link to
-    // the SoC, which is when the Cmep starts and the machine's clock is 0. From then on it
+    // The first `run` begins with it alone: from its power-on until it lets the
+    // SoC go, which is when the Cmep starts and the machine's clock is 0. From then on it
     // is brought up to a processor's time before that processor's slice, and up to the
     // moment its request line changes; so what a processor sees of it does not depend on
     // the slices of another. Its instructions do not count against max_instructions. When
-    // it closes the link the SoC has no power, and the run stops.
+    // it puts the SoC into reset, for a restart or to switch it off, the run ends with PoweredOff.
     void attach_ernie(ErnieConfig config);
+    // The syscon goes on then. `stay_off` runs it alone for so long, or until it lets
+    // the SoC go again: true if it did, and the SoC starts from the beginning, with nothing in
+    // its memory. That is another VitaMachine: it is given the board that `take_ernie` takes out
+    // of this one, and must have the same MachineOptions::diagnostics.
+    bool stay_off(Picoseconds time);
+    std::unique_ptr<ErnieBoard> take_ernie();
+    void attach_ernie(std::unique_ptr<ErnieBoard> board);
 
     // What the user holds from this moment on (ErnieBoard::set_controls). std::logic_error
     // without attach_ernie: only the real syscon has pins.
@@ -97,6 +109,19 @@ public:
     bool picture(Picture& out);
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
+    // What a run has cost so far, for whoever measures it: turns and instructions of the
+    // Cmep, the four cores, Venezia and the VIP, and how often and how long every processor slept.
+    struct Work {
+        std::array<std::uint64_t, 7> turns = {}, instructions = {};
+        std::uint64_t sleeps = 0;
+        Picoseconds slept = 0;
+    };
+    const Work& work() const { return work_; }
+    // The clock has passed another whole second. Called between turns, and not by an event
+    // on the clock: that would end a turn, and the run would be another one.
+    std::function<void()> on_second;
+    // Everything in memory, for comparing two runs.
+    std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
     ErnieBoard* ernie() { return ernie_.get(); }
 
@@ -107,6 +132,7 @@ public:
         Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
         Reached,  // the progress code asked for was shown
         Ended,    // end_run was called
+        PoweredOff,  // the syscon put the SoC into reset; nothing here runs again
     };
     // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
     // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
@@ -161,10 +187,11 @@ public:
     std::string where() const;
 
 private:
-    // Venezia's eight cores have one turn together.
-    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kProcessors = 6, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6;  // for diagnostics, where each core counts
-    static_assert(kVenezia0 + Venezia::kCores == Diagnostics::kProcessors);
+    // Venezia's eight cores have one turn together, and so have the VIP's two.
+    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kProcessors = 7, kNobody = kProcessors };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores;  // for diagnostics, where each core counts
+    static_assert(kVip0 + Vip::kCores == Diagnostics::kProcessors);
+    static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
@@ -177,7 +204,12 @@ private:
     void annotate(MachineEvent& event);
     void apply_reset_write(Picoseconds at);
     bool runnable(unsigned processor) const {
-        return processor == kCmep ? cmep_state_ == CmepState::Running : processor == kVenezia ? !venezia_->held() : released_;
+        switch (processor) {
+        case kCmep: return cmep_state_ == CmepState::Running;
+        case kVenezia: return !venezia_->held();
+        case kVip: return !vip_->held() && vip_instruction_ != 0;
+        default: return released_;
+        }
     }
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.
@@ -192,6 +224,8 @@ private:
     void map_lowio();
     void map_display();
     void map_gpu();
+    void map_vip();
+    void map_devkit();
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
@@ -209,7 +243,7 @@ private:
 
     std::unique_ptr<ErnieBoard> ernie_;
     Picoseconds ernie_start_ = 0;         // its time when the machine's was 0
-    bool ernie_ready_ = false;            // the link has been opened
+    bool ernie_ready_ = false;            // the SoC has been let go
     bool frame_open_ = false;             // asked for, and not over
     std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
 
@@ -222,8 +256,14 @@ private:
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::shared_ptr<Venezia> venezia_;
+    std::shared_ptr<Vip> vip_;
+    Picoseconds vip_instruction_ = 0;     // 0: it has no clock
+    Picoseconds close_until_ = 0;         // the ARM cores take short turns until then
+    Picoseconds arm_instruction_;         // changes with the clock the guest selects
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
+    std::array<std::shared_ptr<DebugSdio>, 2> debug_sdio_;
+    std::unique_ptr<Cp> cp_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time
@@ -242,7 +282,10 @@ private:
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;
+    bool powered_off_ = false;
     std::vector<Progress> progress_;
+    Work work_;
+    Picoseconds next_second_ = 1'000'000'000'000;
 };
 
 }  // namespace vitaemu

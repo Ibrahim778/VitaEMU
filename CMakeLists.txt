@@ -93,6 +93,7 @@ target_link_libraries(vitaemu_firmware PUBLIC vitaemu_common vitaemu_crypto)
 add_library(vitaemu_storage STATIC
     src/storage/block_device.cpp
     src/storage/emmc_layout.cpp
+    src/storage/exfat_volume.cpp
     src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
@@ -118,10 +119,27 @@ target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 add_library(vitaemu_mep STATIC
     src/cpu/mep/ivc2.cpp
     src/cpu/mep/bit_reader.cpp
+    src/cpu/mep/bin_writer.cpp
     src/cpu/mep/mep.cpp
     src/cpu/mep/mep_decode.cpp
     src/cpu/mep/mep_control_bus.cpp)
 target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
+
+add_library(vitaemu_allegrex STATIC
+    src/cpu/allegrex/allegrex.cpp
+    src/cpu/allegrex/allegrex_decode.cpp
+    src/cpu/allegrex/vfpu.cpp)
+target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core)
+
+# The PSP inside the Vita, around that core.
+add_library(vitaemu_psp STATIC
+    src/hw/psp/psp_bus.cpp
+    src/hw/psp/psp_system.cpp
+    src/hw/psp/psp_dma.cpp
+    src/hw/psp/psp_display.cpp
+    src/hw/psp/kermit.cpp
+    src/hw/psp/psp_bench.cpp)
+target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_hw)
 
 add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r.cpp
@@ -134,6 +152,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/syscon/k0r_interrupt_unit.cpp
     src/hw/syscon/k0r_timers.cpp
     src/hw/syscon/k0r_i2c.cpp
+    src/hw/syscon/power_chips.cpp
     src/hw/syscon/k0r_host_link.cpp
     src/hw/syscon/k0r_adc.cpp
     src/hw/syscon/k0r_multiplier.cpp
@@ -141,20 +160,49 @@ add_library(vitaemu_ernie STATIC
     src/hw/board/touch_panel.cpp
     src/hw/board/audio_codec.cpp
     src/hw/venezia/venezia.cpp
+    src/hw/vip/vip.cpp
+    src/hw/vip/vip_control.cpp
     src/hw/venezia/video_unit.cpp
     src/hw/venezia/avc_slice.cpp
+    src/hw/venezia/m4v_unit.cpp
+    src/hw/venezia/cabac_unit.cpp
+    src/hw/venezia/avc_writer.cpp
+    src/hw/venezia/video_unit_encode.cpp
+    src/hw/venezia/cabac_tables.cpp
+    src/hw/vip/vip_bits.cpp
+    src/hw/vip/vip_scanner.cpp
+    src/hw/vip/vip_units.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
     src/hw/gpu/renderer.cpp
+    src/hw/gpu/surface.cpp
     src/hw/gpu/texture.cpp
+    src/hw/gpu/transfer.cpp
+    src/hw/gpu/texture_blocks.cpp
     src/hw/gpu/usse.cpp
     src/hw/gpu/usse_decode.cpp
     src/hw/gpu/workers.cpp
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)
-target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
+target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r PRIVATE vitaemu_h264)
+
+# The software H.264 decoder behind the VIP's units. It knows nothing of them.
+add_library(vitaemu_h264 STATIC
+    src/video/h264/cabac.cpp
+    src/video/h264/cabac_tables.cpp
+    src/video/h264/cavlc.cpp
+    src/video/h264/deblock.cpp
+    src/video/h264/decoder.cpp
+    src/video/h264/inter.cpp
+    src/video/h264/intra.cpp
+    src/video/h264/motion.cpp
+    src/video/h264/parse.cpp
+    src/video/h264/tables.cpp
+    src/video/h264/transform.cpp)
+# The CAVLC codes it shares with Venezia's macroblock unit are there.
+target_link_libraries(vitaemu_h264 PUBLIC vitaemu_common PRIVATE vitaemu_ernie)
 
 # The only code that includes <unicorn/unicorn.h>.
 add_library(vitaemu_arm STATIC
@@ -191,8 +239,23 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/scu.cpp
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
+    src/hw/devkit/debug_sdio.cpp
+    src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
+
+add_library(vitaemu_ge STATIC
+    src/hw/psp/ge.cpp
+    src/hw/psp/ge_vertex.cpp
+    src/hw/psp/ge_draw.cpp
+    src/hw/psp/ge_texture.cpp)
+# Workers is built with the SGX, RegisterList with the other devices.
+target_link_libraries(vitaemu_ge PUBLIC vitaemu_core vitaemu_ernie vitaemu_hw)
+
+# The PSP side's crypto engine.
+add_library(vitaemu_kirk STATIC
+    src/hw/psp/kirk.cpp)
+target_link_libraries(vitaemu_kirk PUBLIC vitaemu_core vitaemu_crypto vitaemu_firmware)
 
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
@@ -204,6 +267,11 @@ target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
 
+# The bench for the PSP hardware: our own programs only; the window is vitaemu's.
+add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
+target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp)
+
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
@@ -212,10 +280,16 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
     tests/tests_gpu.cpp
+    tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_devkit.cpp
+    tests/tests_allegrex.cpp
+    tests/tests_vfpu.cpp
+    tests/tests_psp.cpp
+    tests/tests_ge.cpp tests/tests_kirk.cpp
+    tests/tests_psp_bench.cpp tests/tests_h264.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -233,7 +307,7 @@ foreach(t
         idstorage_table smi_roundtrip idstorage_defaults
         console_create console_save_load console_dip_switches console_memory_card console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
-        slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat install_synthetic install_errors install_is_safe
+        slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat volume_files install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
         image_constants_lookup image_constants_unknown image_constants_real_365
         aes_cmac_vectors aes_xts_vectors
@@ -264,39 +338,66 @@ foreach(t
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
-        k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody
+        k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody k0r_i2c_transfer power_chips
         flash_library_commands flash_library_refusals flash_mode_sequence
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
-        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_controls ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_frame
+        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_battery ernie_real_controls ernie_real_start_buttons ernie_real_restart ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
-        arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
+        arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
-        arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block
+        arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
-        png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
-        video_intra video_between video_bits video_stops
+        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
+        gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
+        gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick
+        gpu_texture_numbers gpu_texture_as_they_are gpu_texture_gamma gpu_texture_blocks gpu_texture_pvrt gpu_texture_pvrt_second gpu_texture_yuv gpu_texture_copies gpu_texture_cubes gpu_texture_borders
+        gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
+        gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
+        gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
+        png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
+        video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
+        mep_swapped_lanes mep_own_vectors mep_control_registers
+        allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
+        allegrex_unknown_stops allegrex_fpu_arithmetic allegrex_fpu_rounding allegrex_fpu_convert allegrex_fpu_compare allegrex_fpu_exceptions
+        allegrex_cop0 allegrex_exceptions allegrex_exception_delay_slot allegrex_privileges allegrex_interrupts allegrex_timer allegrex_reset_nmi
+        allegrex_code_cache allegrex_same_run
+        vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
+        vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
+        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_dma psp_display psp_in_step
+        psp_picture_to_arm
+        psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
+        ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
+        ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
+        kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
+        kirk_elliptic kirk_missing_keys kirk_stops
+        debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
+        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
+        vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
+        vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
+        m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions
-        gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
+        gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
-        vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
+        vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_set_up_blocks vita_machine_memory_map vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable
-        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9)
+        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9
+        h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_entropy_macroblocks h264_intra_modes
+        h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

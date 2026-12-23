@@ -54,13 +54,21 @@ struct MachineOptions {
     std::size_t dram_bytes = 0x40000000;       // 1 GiB, a development kit's; what Ddrc's part reports
     std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
     // For VitaMachine, which runs the ARM beside the Cmep (docs/STANDINS.md):
-    std::uint64_t arm_ps_per_instruction = 1000;  // the time one ARM instruction takes, in picoseconds
+    // The time one ARM instruction takes, in picoseconds, until the guest selects a clock:
+    // then it is one cycle of that.
+    std::uint64_t arm_ps_per_instruction = 1000;
     // Instructions an ARM core runs before the machine looks again, when nothing else is
     // awake. The rules for when something is: VitaMachine::run.
     std::uint64_t arm_slice = 256;
+    std::uint64_t arm_together = 64;              // the same with another core awake
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
     std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
+    // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
+    std::uint64_t boot_rom_ps = 50'000'000'000;
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
+    // Where the machine reports; one of its own without this. Machines that follow each other
+    // (VitaMachine::stay_off) share one, which begins anew with each.
+    std::shared_ptr<Diagnostics> diagnostics;
 };
 
 struct MachineEvent {
@@ -79,7 +87,8 @@ public:
     CmepMachine& operator=(const CmepMachine&) = delete;
 
     Bus bus;
-    Diagnostics diag;
+    const std::shared_ptr<Diagnostics> diagnostics;
+    Diagnostics& diag;
     MepCpu cpu;
     Keyring keyring;
     const std::shared_ptr<DmaKeyring> dma_keyring = std::make_shared<DmaKeyring>();  // of DMA controller 5

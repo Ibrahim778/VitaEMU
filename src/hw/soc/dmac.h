@@ -34,6 +34,9 @@ public:
 
     std::function<void(unsigned line, bool level)> on_interrupt;  // 0 is the controller's first
     std::function<void()> on_alarm_set;                           // an event was scheduled
+    // A device's FIFO at one address, fed by a tag whose target stays there; false: there
+    // is none at this address.
+    std::function<bool(Addr at, ByteSpan data)> on_fifo_write;
     // What memory gave a sound device, and when it began to play; said once it is over.
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
 
@@ -55,6 +58,7 @@ private:
         std::array<std::uint8_t, 0x40> external_key{};
     };
     bool run(Channel& channel, const Tag& tag);
+    bool fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
     bool hash(const Channel& channel, const Tag& tag);
     ByteSpan key(const Channel& channel, const Tag& tag) const;

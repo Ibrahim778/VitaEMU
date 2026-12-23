@@ -1,0 +1,316 @@
+#include "hw/psp/psp_system.h"
+
+#include <map>
+#include <numeric>
+
+namespace vitaemu {
+namespace {
+
+void words_only(Diagnostics& diag, const Device& device, Addr offset, unsigned size) {
+    if (size != 4)
+        psp_refuse(diag, "unknown access", device.name(), offset, "only words are known");
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------- the interrupt controller
+
+// The third word holds sources 38, 39, 46 and 47, which the second leaves out.
+namespace {
+constexpr std::uint64_t kThird = 1ull << 38 | 1ull << 39 | 1ull << 46 | 1ull << 47;
+// The two that are latched or written off: the vertical blank is a pulse, and the lines'
+// handler is written off the same way though that source follows its lines.
+constexpr std::uint32_t kWrittenOff = 1u << pspirq::vblank | 1u << pspirq::lines;
+}  // namespace
+
+std::uint32_t PspInterrupts::pending(unsigned word) const {
+    const std::uint64_t all = levels_ | latched_;
+    switch (word) {
+    case 0: return static_cast<std::uint32_t>(all);
+    case 1: return static_cast<std::uint32_t>((all & ~kThird) >> 32);
+    default:
+        return static_cast<std::uint32_t>((all >> 38 & 3) | (all >> 46 & 3) << 2);
+    }
+}
+
+void PspInterrupts::update() {
+    const bool level = (pending(0) & mask_[0]) || (pending(1) & mask_[1]) || (pending(2) & mask_[2]);
+    if (level == output_)
+        return;
+    output_ = level;
+    if (on_output)
+        on_output(level);
+}
+
+void PspInterrupts::set(unsigned source, bool level) {
+    const std::uint64_t bit = 1ull << (source & 63);
+    levels_ = level ? levels_ | bit : levels_ & ~bit;
+    update();
+}
+
+void PspInterrupts::latch(unsigned source) {
+    latched_ |= 1ull << (source & 63);
+    update();
+}
+
+// 0x00, 0x10, 0x20 are pending, and 0x04, 0x14, 0x24 read the same; 0x08, 0x18, 0x28 enable.
+std::uint32_t PspInterrupts::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    const unsigned word = offset / 0x10, reg = offset % 0x10;
+    if (word < 3 && (reg == 0 || reg == 4))
+        return pending(word);
+    if (word < 3 && reg == 8)
+        return mask_[word];
+    psp_refuse(diag_, "unknown register", name(), offset, "read");
+}
+
+void PspInterrupts::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    const unsigned word = offset / 0x10, reg = offset % 0x10;
+    if (word < 3 && reg == 8) {
+        mask_[word] = value;
+    } else if (offset == 0 && !(value & ~kWrittenOff)) {
+        latched_ &= ~std::uint64_t{value};
+    } else {
+        psp_refuse(diag_, "unknown register", name(), offset, "write");
+    }
+    update();
+}
+
+void PspInterrupts::reset() {
+    levels_ = latched_ = 0;
+    mask_ = {};
+    update();
+}
+
+// ---------------------------------------------------------------- the timers
+//
+// The control word: bits 0-21 the period, bit 22 the interrupt, bit 23 counting, bits 24-31
+// the rounds finished (read), bit 31 start the round and the count of rounds anew (write).
+// Reading it clears the rounds, and with them the interrupt; its copy at 0x100 does not.
+
+namespace {
+constexpr std::uint32_t kPeriod = 0x3FFFFF, kInterrupt = 1u << 22, kRunning = 1u << 23, kRestart = 1u << 31;
+constexpr std::uint64_t kLargestRatio = 1u << 16;
+}
+
+// Ticks happen kHz * num / den times a second.
+void PspTimers::rate(Timer& t, unsigned n) {
+    const std::uint32_t shared = std::gcd(t.num, t.den);
+    if (!t.num || !t.den || t.num / shared > kLargestRatio || t.den / shared > kLargestRatio)
+        psp_refuse(diag_, "unknown value", name(), n * 0x10 + 8, "a prescaler this model does not count with");
+    // 1e12 / 48e6 is 1e6 / 48.
+    std::uint64_t p = std::uint64_t{t.den / shared} * 1'000'000, q = std::uint64_t{t.num / shared} * (kHz / 1'000'000);
+    const std::uint64_t g = std::gcd(p, q);
+    t.p = p / g;
+    t.q = q / g;
+}
+
+void PspTimers::restart(Timer& t) {
+    t.base = clock_.now();
+    t.counted = 0;
+}
+
+void PspTimers::sync(Timer& t) {
+    if (!t.running)
+        return;
+    const std::uint64_t past = clock_.now() - t.base;
+    const std::uint64_t ticks = past / t.p * t.q + past % t.p * t.q / t.p;
+    std::uint64_t d = ticks - t.counted;
+    t.counted = ticks;
+    if (d <= t.left) {
+        t.left -= static_cast<std::uint32_t>(d);
+        return;
+    }
+    d -= std::uint64_t{t.left} + 1;
+    const std::uint64_t round = std::uint64_t{t.period} + 1;
+    const std::uint64_t rounds = t.rounds + 1 + d / round;
+    t.rounds = rounds > 255 ? 255 : static_cast<std::uint32_t>(rounds);
+    t.left = static_cast<std::uint32_t>(t.period - d % round);
+}
+
+// The line, and the event that raises it.
+void PspTimers::arm(unsigned n) {
+    Timer& t = timers_[n];
+    if (t.event)
+        clock_.cancel(t.event);
+    t.event = 0;
+    irq_.set(pspirq::timer0 + n, t.interrupt && t.rounds);
+    if (!t.running || !t.interrupt || t.rounds)
+        return;
+    const std::uint64_t tick = t.counted + t.left + 1;
+    const Picoseconds when = t.base + tick / t.q * t.p + (tick % t.q * t.p + t.q - 1) / t.q;
+    t.event = clock_.at(when, [this, n] {
+        timers_[n].event = 0;
+        sync(timers_[n]);
+        arm(n);
+    });
+}
+
+std::uint32_t PspTimers::control(const Timer& t) const {
+    return t.period | (t.interrupt ? kInterrupt : 0) | (t.running ? kRunning : 0) | t.rounds << 24;
+}
+
+std::uint32_t PspTimers::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    const unsigned n = (offset & 0xFF) / 0x10, reg = offset & 0x0F;
+    if (n < 4 && offset < 0x40) {
+        Timer& t = timers_[n];
+        sync(t);
+        switch (reg) {
+        case 0x0: {
+            const std::uint32_t value = control(t);
+            t.rounds = 0;
+            arm(n);
+            return value;
+        }
+        case 0x4: return t.left;
+        case 0x8: return t.num;
+        case 0xC: return t.den;
+        default: break;
+        }
+    } else if (n < 4 && offset >= 0x100 && reg == 0) {
+        sync(timers_[n]);
+        return control(timers_[n]);
+    }
+    psp_refuse(diag_, "unknown register", name(), offset, "read");
+}
+
+void PspTimers::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    const unsigned n = offset / 0x10, reg = offset & 0x0F;
+    if (offset >= 0x40 || (reg != 0 && reg != 8 && reg != 0xC))
+        psp_refuse(diag_, "unknown register", name(), offset, "write");
+    Timer& t = timers_[n];
+    sync(t);
+    if (reg == 0) {
+        const bool was = t.running;
+        t.period = value & kPeriod;
+        t.interrupt = value & kInterrupt;
+        t.running = value & kRunning;
+        if (value & kRestart) {
+            t.left = t.period;
+            t.rounds = 0;
+        } else if (t.left > t.period) {
+            t.left = t.period;
+        }
+        if (t.running && (!was || (value & kRestart))) {
+            rate(t, n);
+            restart(t);
+        }
+    } else {
+        (reg == 8 ? t.num : t.den) = value;
+        // The driver sets it while the timer is stopped; it is looked at when it counts.
+        if (t.running) {
+            rate(t, n);
+            restart(t);
+        }
+    }
+    arm(n);
+}
+
+void PspTimers::reset() {
+    for (unsigned n = 0; n < 4; n++) {
+        if (timers_[n].event)
+            clock_.cancel(timers_[n].event);
+        timers_[n] = Timer{};
+        irq_.set(pspirq::timer0 + n, false);
+    }
+}
+
+// ---------------------------------------------------------------- system control
+
+bool PspSysreg::plain(Addr offset) {
+    switch (offset) {
+    case 0x50: case 0x54: case 0x58:                                 // clock gates
+    case 0x5C: case 0x60: case 0x64: case 0x68:                      // clock selects, the PLL
+    case 0x74: case 0x78: case 0x7C:                                 // power, pins
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::uint32_t PspSysreg::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    if (offset == 0x00)
+        return 0;  // which processor asks: the main one
+    if (offset == 0x40)
+        return kVersion | words_[offset / 4];
+    if (offset == 0x4C || plain(offset))
+        return words_[offset / 4];
+    psp_refuse(diag_, "unknown register", name(), offset, "read");
+}
+
+void PspSysreg::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    if (offset == 0x40) {
+        words_[offset / 4] = value & 0x103;  // how much memory there is, as the boot chain sets it
+    } else if (offset == 0x4C) {
+        if (value & 1)
+            psp_refuse(diag_, "unknown value", name(), offset, "a reset of the whole PSP");
+        const bool core = value & 2;
+        words_[offset / 4] = value & ~2u;  // the core is reset and the bit falls back
+        if (core && on_core_reset)
+            on_core_reset();
+    } else if (plain(offset)) {
+        words_[offset / 4] = value;
+    } else {
+        psp_refuse(diag_, "unknown register", name(), offset, "write");
+    }
+}
+
+// ---------------------------------------------------------------- dividers
+
+std::uint32_t PspDividers::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    if (offset == 0)
+        return cpu_;
+    if (offset == 4)
+        return bus_;
+    psp_refuse(diag_, "unknown register", name(), offset, "read");
+}
+
+void PspDividers::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    if (offset != 0 && offset != 4)
+        psp_refuse(diag_, "unknown register", name(), offset, "write");
+    const std::uint32_t num = value >> 16, den = value & 0xFFFF;
+    if (!num || num > den || den > 0x1FF)
+        psp_refuse(diag_, "unknown value", name(), offset, "not a ratio");
+    (offset == 0 ? cpu_ : bus_) = value;
+    if (offset == 0 && on_change)
+        on_change();
+}
+
+void PspDividers::reset() {
+    cpu_ = bus_ = 0x01FF01FF;
+    if (on_change)
+        on_change();
+}
+
+// ---------------------------------------------------------------- memory
+
+// 0x04: a write starts the barrier. The words from 0x20 are the controller's set-up.
+PspMemoryControl::PspMemoryControl()
+    : RegisterList("PSP memory controller", {{0x00, Kind::ReadZero},
+                                             {0x04, Kind::Starts},
+                                             {0x20, Kind::ReadWrite},
+                                             {0x24, Kind::ReadWrite},
+                                             {0x2C, Kind::ReadWrite},
+                                             {0x30, Kind::ReadWrite},
+                                             {0x38, Kind::ReadWrite}}) {}
+
+std::uint32_t PspMemoryControl::read(Addr offset, unsigned size) {
+    const std::uint32_t value = RegisterList::read(offset, size);
+    return offset == 0 ? 0xF : value;  // every port's barrier is through
+}
+
+std::shared_ptr<RegisterList> psp_protection() {
+    std::map<Addr, RegisterList::Kind> registers;
+    for (Addr at = 0; at <= 0x48; at += 4)
+        registers.emplace(at, RegisterList::Kind::ReadWrite);
+    return std::make_shared<RegisterList>("PSP memory protection", std::move(registers));
+}
+
+}  // namespace vitaemu

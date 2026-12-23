@@ -8,18 +8,20 @@ namespace {
 // Registers, by word.
 constexpr unsigned kReset = 0x00, kVersion = 0x03, kMode = 0x04, kCommand = 0x07, kArgument = 0x08, kRunStatus = 0x0A,
                    kRemaining = 0x0B, kBits = 0x0D, kInterrupt = 0x14, kRowLeft = 0x40, kTables = 0x42, kEnable = 0x80,
-                   kPicture = 0x83, kTransform = 0x84, kSlice = 0x85, kColumn = 0x86;
-constexpr std::uint32_t kModeAvc = 0xF'0000;
+                   kPicture = 0x83, kTransform = 0x84, kSlice = 0x85, kColumn = 0x86, kM4v = 0xC0;
+constexpr std::uint32_t kModeAvc = 0xF'0000, kModeM4v = 0xF'0001, kModeAvcEncode = 0xF'0100;
 constexpr std::uint32_t kLoad = 6, kRun = 16;
 constexpr std::uint32_t kLastDescriptor = 2;
 constexpr std::uint32_t kGoesOn = 0, kEndedWithin = 1, kEndedAtLast = 3, kBroken = 129;
 constexpr std::size_t kMostStream = 0x40'0000;
+constexpr unsigned kMostDescriptors = 0x1'0000;  // a chain that bites its tail
 }  // namespace
 
 void VideoUnit::reset() {
     reg_ = {};
     stream_.clear();
     slice_ = {};
+    m4v_ = {};
     begins_ = false;
 }
 
@@ -35,13 +37,19 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4 || offset % 4)
         throw UnmappedOffset(name(), offset);
     const bool table = r >= kTables && r < kTables + 2 * AvcSlice::kTables;
+    const bool m4v = reg_[kMode] == kModeM4v;
+    if (m4v && r >= kM4v && r < kM4v + 4) {  // MPEG-4's own registers
+        if (!m4v_.write(r - kM4v, value))
+            throw UnmappedOffset(name(), offset);
+        return;
+    }
     switch (r) {
     case kReset:
         if (value != 1)
             break;
         return reset();
     case kMode:
-        if (value != kModeAvc)
+        if (value != kModeAvc && value != kModeM4v && value != kModeAvcEncode)
             break;
         reg_[r] = value;
         return;
@@ -72,12 +80,31 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
     case kColumn:
         reg_[r] = value;
         begins_ = true;
+        if (encodes()) {
+            const std::uint32_t type = reg_[kSlice] >> 24 & 3;
+            if (value != 0 || (type != AvcSlice::kP && type != AvcSlice::kI))
+                break;
+            writer_.begin(type == AvcSlice::kP, (reg_[kPicture] >> 8 & 0x7F) + 1);
+        }
         return;
     case kCommand:
+        if (encodes()) {
+            if (encode_command(value))
+                return;
+            break;
+        }
         if (value == kLoad)
             return load(reg_[kArgument]);
         if (value == kRun)
-            return run(reg_[kArgument]);
+            return m4v ? run_m4v(reg_[kArgument]) : run(reg_[kArgument]);
+        if (m4v && !(value & 0xFF) && value <= 0xFF00) {  // a skip
+            try {
+                m4v_.skip((value >> 8) + 1);
+            } catch (const BrokenStream&) {
+                break;
+            }
+            return done();
+        }
         if (value & 0xFF || value > 0xFF00 || !begins_ || !reg_[kEnable])
             break;
         {
@@ -101,19 +128,21 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
 
 void VideoUnit::load(Addr descriptor) {
     stream_.clear();
-    for (bool last = false; !last;) {
+    for (unsigned n = 0, last = 0; !last; n++) {
         std::uint32_t word[4] = {};  // the next one's address, flags, where, how much
         for (unsigned i = 0; i < 4; i++)
             if (!bus_.read(descriptor + 4 * i, 4, word[i]))
                 throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
         const std::size_t had = stream_.size();
         const std::uint8_t* from = word[3] <= kMostStream - had ? bus_.ram(word[2], word[3]) : nullptr;
-        if (!from || (word[1] & ~kLastDescriptor))
+        if (!from || (word[1] & ~kLastDescriptor) || n >= kMostDescriptors)
             throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
         stream_.insert(stream_.end(), from, from + word[3]);
         last = word[1] == kLastDescriptor;
         descriptor = word[0];
     }
+    if (reg_[kMode] == kModeM4v)
+        m4v_.load(stream_);
     done();
 }
 
@@ -137,6 +166,23 @@ void VideoUnit::run(std::uint32_t count) {
     reg_[kRunStatus] = status;
     reg_[kRemaining] = left;
     reg_[kBits] += static_cast<std::uint32_t>(slice_.bits().position() - began);
+    done();
+}
+
+void VideoUnit::run_m4v(std::uint32_t count) {
+    const auto rows = [this](unsigned table, unsigned row) -> std::span<std::uint8_t> {
+        const std::uint32_t base = reg_[kTables + 2 * table], size = reg_[kTables + 2 * table + 1];
+        std::uint8_t* at = size ? bus_.ram(base + row * size, size) : nullptr;
+        if (!at)
+            throw UnmappedOffset("a table of venezia's macroblock unit", base);
+        return {at, size};
+    };
+    M4vUnit::Result result;
+    if (!m4v_.run(count, reg_[kRowLeft], rows, result))
+        throw UnmappedOffset(name(), kCommand * 4);
+    reg_[kRunStatus] = result.status;
+    reg_[kRemaining] = result.left;
+    reg_[kBits] += result.bits;
     done();
 }
 

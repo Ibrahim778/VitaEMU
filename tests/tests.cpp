@@ -109,7 +109,11 @@ void keys_parse() {
         "SCE_KEYS.register(KeyType.METADATA, SceType.FUTURE, 0, 'zz', 'zz')\n"
         // an upper limit wider than 64 bits means "no limit"
         "SCE_KEYS.register(KeyType.NPDRM, SceType.SELF, 1, '" + kFakeIv + "', '" + kFakeIv +
-        "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n";
+        "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n"
+        // the PSP crypto engine's keys go by their whole name; the first of a name wins
+        "KIRK1_KEY = binascii.a2b_hex('" + kFakeIv + "')\n"
+        "KIRK7_KEY_43 = binascii.a2b_hex( \"" + kFakeKey32 + "\" )\n"
+        "KIRK7_KEY_43 = binascii.a2b_hex('" + kFakeIv + "')\n";
     KeyStore keys;
     std::vector<std::string> warnings;
     keys.load_sceutils_text(text, &warnings);
@@ -119,6 +123,9 @@ void keys_parse() {
     CHECK(keys.candidates(KeyType::Npdrm, SceType::Self, ~0ull, 1, SelfType::App).size() == 1);
     CHECK(keys.loader_keys().size() == 1);
     CHECK(keys.loader_keys()[0].key == Bytes(16, 0));
+    CHECK(keys.named("KIRK1_KEY") && *keys.named("KIRK1_KEY") == hex(kFakeIv));
+    CHECK(keys.named("KIRK7_KEY_43") && *keys.named("KIRK7_KEY_43") == hex(kFakeKey32));
+    CHECK(!keys.named("KIRK7_KEY_5B") && !keys.named("ENC_KEY"));
 
     // version range
     CHECK(keys.candidates(KeyType::Metadata, SceType::Spkg, 0x18000000000, 0, SelfType::None).size() == 1);
@@ -689,7 +696,7 @@ int main(int argc, char** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
-    for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+    for ([[maybe_unused]] int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
@@ -698,6 +705,12 @@ int main(int argc, char** argv) {
     register_m2_tests(all);
     register_m3_tests(all);
     register_mep_tests(all);
+    register_allegrex_tests(all);
+    register_vfpu_tests(all);
+    register_psp_tests(all);
+    register_psp_bench_tests(all);
+    register_ge_tests(all);
+    register_kirk_tests(all);
     register_hw_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);
@@ -710,11 +723,21 @@ int main(int argc, char** argv) {
     register_k0r_tests(all);
     register_ernie_tests(all);
     register_gpu_tests(all);
+    register_gpu_transfer_tests(all);
+    register_gpu_texture_tests(all);
+    register_usse_tests(all);
+    register_gpu_draw_tests(all);
     register_board_tests(all);
     register_display_tests(all);
     register_venezia_tests(all);
     register_video_tests(all);
+    register_avcenc_tests(all);
+    register_vip_tests(all);
+    register_vip_bits_tests(all);
     register_ivc2_tests(all);
+    register_m4v_tests(all);
+    register_devkit_tests(all);
+    register_h264_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)

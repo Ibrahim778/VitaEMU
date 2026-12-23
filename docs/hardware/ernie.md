@@ -53,17 +53,21 @@ registers that firmware touches and no others: anything else stops the run. The 
 them is in the plan of milestone 5, stage 3. What it does with them:
 
 - **Pins.** P4.6 is the power button, low when pressed, and also INTP1. P9.5 switches the
-  board's power on, P5.6 opens the link to the SoC, P1.7 rises soon after. Every other input reads high.
+  board's power on, P5.6 opens the link to the SoC, P1.7 lets the SoC out of reset 23 ms after. P12.6 reads low (the modem's
+  line). Every other input reads high.
 - **The chip's timers.** TM10 ticks every 4.000 ms (vector `0x56`) and drives everything. TM02 and
   TM03 count once, for short waits. The RTC interrupts every half second (vector `0x36`).
-- **I2C.** With nobody there the firmware tries addresses `0xD0` and `0xA4` 26 times in the first
-  0.2 s, and `0xD0` three times more at power-on, and goes on.
+- **I2C.** A power controller at `0xD0`, and a charger with the battery's gauge at `0xA4`
+  ([board-power.md](board-power.md)).
 - **The controls** are pins that read low when pressed: P8.0 to P8.7 up, right, down, left,
   triangle, circle, cross, square; P5.0 to P5.3 select, L, R, start; P11.2 and P11.3 volume;
   P11.5 the PS button. The sticks are at ANI15 to ANI12: left x and y, right x and y. Commands
   `0x0100`, `0x0101` and `0x0104` carry them to the SoC, asked at every picture.
-- **Start with the button held**, at 8 MHz: board power on at 1741 ms, link open at 1745 ms, P1.7 at
-  1769 ms. With the button up none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
+- **Start with the button held**, at 8 MHz: board power on at 2190 ms, link open at 2215 ms, P1.7 at
+  2237 ms. A cold reset (command `0x0801`) pulls P1.7 low for 15 ms and leaves the link and the board
+  on. Off (`0x00C0`, its argument the causes that may not wake it) closes the link, leaves P1.7 low
+  and takes P9.5 low within half a second; then the button switches it on again. With the button up
+  from the start none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
 
 ### The flash library
 
@@ -100,7 +104,7 @@ reset, clock and alarm, and the scratchpad from `0x0E`.
 
 ## In the machine
 
-The syscon runs alone from its power-on until it opens the link, 1.75 s; that moment is 0 on the machine's clock.
+The syscon runs alone from its power-on until 50 ms after P1.7 rises, 2.29 s; that moment is 0 on the machine's clock.
 After that it is brought up to a processor's time before that processor's slice and before its request line changes, so
 no slice length changes what anybody sees (`VitaMachine::run_syscon`). SPI 0 gives and takes the bytes, GPIO 0 pin 3 is
 the request and pin 4 the inverted P5.7. Its instructions do not count towards `--max-instructions`, and its register

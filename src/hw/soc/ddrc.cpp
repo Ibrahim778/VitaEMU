@@ -83,7 +83,7 @@ void Ddrc::write(Addr offset, unsigned size, std::uint32_t value) {
         switch (value) {
         case 1: state_[ch] = 1; break;
         case 2: state_[ch] = 2; break;
-        case 5: state_[ch] = 4; break;
+        case 4: case 5: state_[ch] = 4; break;  // 4: the kernel, before the console sleeps or restarts
         default: throw UnmappedOffset(name(), offset);
         }
         return;

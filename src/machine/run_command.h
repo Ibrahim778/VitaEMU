@@ -52,6 +52,8 @@ struct RunRequest {
     // listens.
     std::optional<std::filesystem::path> sound_file;
     std::function<void(const std::vector<std::int16_t>&)> play;
+    // Says what each second of the machine's clock cost, and at the end a hash of its memory.
+    bool measure = false;
 };
 
 // The last progress code ARM core 0 is known to reach in this build on the real

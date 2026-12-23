@@ -244,6 +244,42 @@ empty the tables, drops all that is kept for spaces that are not current. The re
 - `qemu/target/arm/cpu.h`: the vector registers are aligned to 16 bytes with MSVC too, where
   `QEMU_ALIGNED` is empty; they were so only by chance.
 
+### 0013-stores-and-changed-pages.patch
+
+Two costs of every run, together a third of the time that the console's start took. Neither
+change can be seen by the guest.
+
+- A store to a page that may be executed went the slow way every time, with two searches for
+  its memory, and the Vita's kernel lets nearly all of its memory be executed. Now it is slow
+  only for the first store after the page was translated by the MMU, and for as long as the page
+  has translated code; when a page gets its first block, its writable translations of every kept
+  space are made slow again (`vita_protect_code`). The searches for hooks and memory, which this
+  mode does not need for loads and stores, are left out.
+- `UC_VITA_DROP_CHANGED` compared every block of a core with its source. Now each page with
+  code has a copy of what it held when all its blocks agreed with it, and only the blocks of a
+  page that differs are looked at one by one; a page is marked when a block is made from bytes
+  that are not those of the copy. Tested by `arm_stores_to_code` and `arm_code_dropped_when_mixed`.
+
+- `qemu/accel/tcg/cputlb.c`: `vita_protect_code`, `notdirty_write`, `load_helper`, `store_helper`.
+- `qemu/accel/tcg/translate-all.c`: `VitaPage`, `vita_drop_changed`, `vita_page_add`.
+
+### 0014-jump-cache.patch
+
+The table that finds translated code by virtual address had 64 places for the code of any one
+page. A run of a few instructions can begin at any of them, so one look in five found another
+block there and went on to the slow table. The hash now spreads code over the whole table, which
+is twice as large; an invalidation of one page empties all of it. Six in ten of those misses are gone.
+
+- `qemu/include/exec/tb-hash.h`, `qemu/include/hw/core/cpu.h`, `qemu/accel/tcg/translate-all.c`.
+
+### 0015-dacr-aliases.patch
+
+The domain access control register at `p15, 0, c3, c0` with opcode 1 and 2 as well: the kernel
+keeps it through the second and sets it through the first when the console sleeps and wakes. The
+rest of `c3` still stops the run. Tested by `arm_domain_register_aliases`.
+
+- `qemu/target/arm/helper.c`: `not_v8_cp_reginfo`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
