@@ -285,10 +285,10 @@ modelling only the offsets the loaders touch, everything else a stop:
 | Mailbox, Cmep controller | `0xE0000000`, `0xE0010000` | ARM-side access to the existing mailbox; the reset register |
 
 **Mailbox, ARM side.** SKBL writes the command area's address to `+0x10` and then
-writes 1 and polls until the word is 0. Whether an ARM write replaces the word or
-ORs into it is not known; milestone 3 assumed "replaces" (STANDINS 48). Stage 3
-settles it against the real secure_kernel: the model that makes the handshake
-complete with the kernel's own code is the one kept, and the row is rewritten.
+writes 1 and polls until the word is 0. An ARM write sets bits in the word: the real
+secure_kernel reads the address and the 1 together, and with a write that replaces the
+word the handshake never ends (tried at the start of stage 3, 2026-12-22). Milestone 3
+had assumed "replaces" (STANDINS 48).
 
 ### Tool
 
