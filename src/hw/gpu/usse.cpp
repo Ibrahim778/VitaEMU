@@ -198,20 +198,28 @@ void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel
             out[n] = -out[n];
 }
 
-// The results so far, as numbers of the target's format.
-void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask) {
+// Every write of a register comes here: only the lanes that take part change, and only these bits.
+void UsseMachine::put(std::uint32_t* to, const std::uint32_t* from, std::uint32_t bits) const {
+    if (all_ && bits == ~0u)
+        std::memcpy(to, from, lanes_ * sizeof *to);
+    else if (all_)
+        for (unsigned n = 0; n < lanes_; n++)
+            to[n] = (to[n] & ~bits) | (from[n] & bits);
+    else
+        for (unsigned n = 0; n < lanes_; n++)
+            to[n] = (to[n] & ~(bits & active_[n])) | (from[n] & bits & active_[n]);
+}
+
+// Results as numbers of the target's format.
+void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, const Results& results) {
     const unsigned width = width_of(format), each = 32 / width;
     for (unsigned c = 0; c < 4; c++) {
         if (!(mask >> c & 1))
             continue;
-        const float* const from = result_[c].data();
-        if (o.bank == Bank::Internal) {
-            std::copy_n(from, lanes_, internal_[o.reg][c].data());
-            continue;
-        }
-        std::uint32_t* const to = target(o, c / each);
-        if (format == UsseFormat::F32) {
-            std::memcpy(to, from, lanes_ * sizeof(float));
+        const float* const from = results[c].data();
+        if (o.bank == Bank::Internal || format == UsseFormat::F32) {
+            std::uint32_t* const to = o.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[o.reg][c].data()) : target(o, c);
+            put(to, reinterpret_cast<const std::uint32_t*>(from));
             continue;
         }
         alignas(32) Register raw;
@@ -222,8 +230,10 @@ void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask) 
         else
             for (unsigned n = 0; n < lanes_; n++)
                 raw[n] = static_cast<std::uint32_t>(static_cast<std::int32_t>(from[n])) & all;
-        for (unsigned n = 0; n < lanes_; n++)
-            to[n] = (to[n] & ~(all << shift)) | raw[n] << shift;
+        if (shift)
+            for (unsigned n = 0; n < lanes_; n++)
+                raw[n] <<= shift;
+        put(target(o, c / each), raw.data(), all << shift);
     }
 }
 
@@ -251,7 +261,7 @@ void UsseMachine::pack(const UsseInstruction& op) {
                 v[n] = static_cast<float>(static_cast<std::int32_t>(held + (held < 0 ? -0.5f : 0.5f)));
             }
     }
-    store(op.target, op.to, op.mask);
+    store(op.target, op.to, op.mask, result_);
 }
 
 void UsseMachine::bits(const UsseInstruction& op) {
@@ -285,11 +295,7 @@ void UsseMachine::bits(const UsseInstruction& op) {
                 break;
             }
         }
-        if (op.target.bank == Bank::Internal)
-            for (unsigned n = 0; n < lanes_; n++)
-                internal_[op.target.reg][r & 3][n] = std::bit_cast<float>(out[n]);
-        else
-            std::copy_n(out.data(), lanes_, target(op.target, r));
+        put(op.target.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[op.target.reg][r & 3].data()) : target(op.target, r), out.data());
     }
 }
 
@@ -309,10 +315,13 @@ void UsseMachine::blend(const UsseInstruction& op) {
         }
     };
     for (unsigned r = 0; r < op.repeat; r++) {
-        alignas(32) Register a, b;
+        alignas(32) Register a, b, blended;
         const std::uint32_t* const x = words(op.source[0], r, a);
         const std::uint32_t* const y = words(op.source[1], r, b);
         std::uint32_t* const to = target(op.target, r);
+        std::uint32_t bits = 0;
+        for (unsigned c = 0; c < 4; c++)
+            bits |= op.mask >> c & 1 ? 255u << (8 * c) : 0;
         for (unsigned n = 0; n < lanes_; n++) {
             const std::uint32_t first = x[n], second = y[n];
             const auto factor = [&](const UsseInstruction::Factor& f, unsigned c) {
@@ -323,129 +332,293 @@ void UsseMachine::blend(const UsseInstruction& op) {
                                                                    : 0;
                 return static_cast<std::int32_t>(f.inverted ? 255 - v : v);
             };
-            std::uint32_t out = to[n];
+            std::uint32_t out = 0;
             for (unsigned c = 0; c < 4; c++) {
                 if (!(op.mask >> c & 1))
                     continue;
                 const auto& factors = c == 3 ? op.alpha : op.colour;
                 const std::int32_t v = meet(static_cast<std::int32_t>(first >> (8 * c) & 255), factor(factors[0], c),
                                             static_cast<std::int32_t>(second >> (8 * c) & 255), factor(factors[1], c), c == 3 ? op.alpha_meets : op.colour_meets);
-                out = (out & ~(255u << (8 * c))) | static_cast<std::uint32_t>(v) << (8 * c);
+                out |= static_cast<std::uint32_t>(v) << (8 * c);
             }
-            to[n] = out;
+            blended[n] = out;
         }
+        put(to, blended.data(), bits);
     }
 }
 
 void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
+    using Detail = UsseInstruction::Detail;
     alignas(32) Values u, v;
-    load(op.source[0], UsseFormat::F32, 0, u.data());
-    load(op.source[0], UsseFormat::F32, 1, v.data());
+    load(op.source[0], op.from, 0, u.data());
+    load(op.source[0], op.from, 1, v.data());
     bool small[kLanes] = {};
-    if (from.smooth_small != from.smooth_large && lanes_ == kLanes)
-        for (unsigned n = 0; n < kLanes; n++) {
-            const float across = (u[n | 1] - u[n & ~1u]) * static_cast<float>(from.width), down = (v[n | 32] - v[n & ~32u]) * static_cast<float>(from.height);
-            small[n] = std::fabs(across) > 1.0f || std::fabs(down) > 1.0f;
+    if (from.smooth_small != from.smooth_large) {
+        const float width = static_cast<float>(from.width), height = static_cast<float>(from.height);
+        if (op.detail == Detail::Level) {
+            alignas(32) Values level;
+            load(op.source[2], op.from, 0, level.data());
+            for (unsigned n = 0; n < lanes_; n++)
+                small[n] = level[n] > 0.0f;
+        } else if (op.detail == Detail::Slopes) {
+            alignas(32) Values slope[4];
+            for (unsigned c = 0; c < 4; c++)
+                load(op.source[2], op.from, c, slope[c].data());
+            for (unsigned n = 0; n < lanes_; n++)
+                small[n] = std::fabs(slope[0][n]) * width > 1.0f || std::fabs(slope[1][n]) * height > 1.0f ||
+                           std::fabs(slope[2][n]) * width > 1.0f || std::fabs(slope[3][n]) * height > 1.0f;
+        } else if (lanes_ == kLanes) {
+            for (unsigned n = 0; n < kLanes; n++)
+                small[n] = std::fabs(u[n | 1] - u[n & ~1u]) * width > 1.0f || std::fabs(v[n | 32] - v[n & ~32u]) * height > 1.0f;
         }
+    }
     alignas(32) float out[4][64];
     from.sample(u.data(), v.data(), small, out, lanes_);
     const float scale = whole(op.to) ? 255.0f : 1.0f;
     for (unsigned c = 0; c < 4; c++)
         for (unsigned n = 0; n < lanes_; n++)
             result_[c][n] = out[c][n] * scale + (whole(op.to) ? 0.5f : 0.0f);
-    store(op.target, op.to, 15);
+    store(op.target, op.to, 15, result_);
 }
 
-void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes) {
+namespace {
+bool holds(const UsseInstruction& op, float v) {
+    const bool sign = op.sign == 0 || (op.sign == 1 ? v < 0.0f : v > 0.0f);
+    const bool zero = op.zero == 0 || (op.zero == 1) == (v == 0.0f);
+    return op.both ? sign && zero : sign || zero;
+}
+}  // namespace
+
+void UsseMachine::test(const UsseInstruction& op) {
+    using Compare = UsseInstruction::Compare;
+    alignas(32) Values a, b;
+    alignas(32) Register out;
+    load(op.source[0], op.from, 0, a.data());
+    if (op.compare != Compare::Alone) {
+        load(op.source[1], op.from, 0, b.data());
+        for (unsigned n = 0; n < lanes_; n++)
+            a[n] = op.compare == Compare::Sum ? a[n] + b[n] : a[n] - b[n];
+    }
+    if (op.from == UsseFormat::S16)  // 16 bits, and what does not fit is lost
+        for (unsigned n = 0; n < lanes_; n++)
+            a[n] = static_cast<float>(static_cast<std::int16_t>(static_cast<std::int32_t>(a[n])));
+    for (unsigned n = 0; n < lanes_; n++)
+        out[n] = holds(op, a[n]) ? ~0u : 0;
+    put(predicate_[op.predicate].data(), out.data());
+}
+
+void UsseMachine::mad_short(const UsseInstruction& op) {
+    alignas(32) Register a, b, c, out;
+    const std::uint32_t* const x = words(op.source[0], 0, a);
+    const std::uint32_t* const y = words(op.source[1], 0, b);
+    const std::uint32_t* const z = words(op.source[2], 0, c);
+    const auto value = [](std::uint32_t v, std::uint32_t counts) {
+        return counts == 0xFFFF ? static_cast<std::int32_t>(static_cast<std::int16_t>(v)) : static_cast<std::int32_t>(v & counts);
+    };
+    for (unsigned n = 0; n < lanes_; n++) {
+        const std::int32_t more = value(z[n], op.offset >> 16);
+        const std::int32_t sum = value(x[n], 0xFFFF) * value(y[n], op.offset & 0xFFFF) + (op.source[2].negate ? -more : more);
+        out[n] = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::int16_t>(sum)));
+    }
+    put(target(op.target, 0), out.data());
+}
+
+void UsseMachine::load_memory(const UsseInstruction& op) {
+    if (!memory_)
+        throw GpuUnknown("a pixel program that reads memory");
+    alignas(32) Register scratch;
+    std::array<Register, 16> out{};
+    const std::uint32_t* const from = words(op.source[0], 0, scratch);
+    for (unsigned n = 0; n < lanes_; n++) {
+        if (!all_ && !active_[n])
+            continue;
+        std::uint32_t loaded[16];
+        memory_->read(from[n] + op.offset, loaded, op.channels * 4u);
+        for (unsigned w = 0; w < op.channels; w++)
+            out[w][n] = loaded[w];
+    }
+    for (unsigned w = 0; w < op.channels; w++)
+        put(target(op.target, w), out[w].data());
+}
+
+// What works on floats: gives its results, and does not store them yet.
+void UsseMachine::compute(const UsseInstruction& op) {
+    const unsigned lanes = lanes_;
+    alignas(32) Values a, b, c;
+    if (op.operation == Operation::Dot) {
+        c.fill(0.0f);
+        for (unsigned channel = 0; channel < op.channels; channel++) {
+            load(op.source[0], op.from, channel, a.data());
+            load(op.source[1], op.from, channel, b.data());
+            for (unsigned n = 0; n < lanes; n++)
+                c[n] += a[n] * b[n];
+        }
+        result_.fill(c);
+        return;
+    }
+    for (unsigned channel = 0; channel < 4; channel++) {
+        if (op.single ? channel != 0 : !(op.mask >> channel & 1))
+            continue;
+        float* const out = result_[channel].data();
+        const auto operand = [&](unsigned n, Values& to) { load(op.source[n], op.from, channel, to.data()); };
+        operand(0, a);
+        switch (op.operation) {
+        case Operation::Mad:
+            operand(1, b);
+            operand(2, c);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] * b[n] + c[n];
+            break;
+        case Operation::Mul:
+            operand(1, b);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] * b[n];
+            break;
+        case Operation::Add:
+            operand(1, b);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] + b[n];
+            break;
+        case Operation::Fraction:
+            operand(1, b);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] - std::floor(b[n]);
+            break;
+        case Operation::Min:
+            operand(1, b);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] < b[n] ? a[n] : b[n];
+            break;
+        case Operation::Max:
+            operand(1, b);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n] > b[n] ? a[n] : b[n];
+            break;
+        case Operation::SlopeX:  // between the pixels of each group of 2 x 2
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n | 1] - a[n & ~1u];
+            break;
+        case Operation::SlopeY:
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = a[n | 32] - a[n & ~32u];
+            break;
+        case Operation::Reciprocal:
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = 1.0f / a[n];
+            break;
+        case Operation::ReciprocalRoot:
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = 1.0f / std::sqrt(a[n]);
+            break;
+        case Operation::Log2:
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = std::log2(a[n]);
+            break;
+        case Operation::Exp2:
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = std::exp2(a[n]);
+            break;
+        case Operation::Choose:
+            operand(1, b);
+            operand(2, c);
+            for (unsigned n = 0; n < lanes; n++)
+                out[n] = holds(op, a[n]) ? b[n] : c[n];
+            break;
+        default:
+            std::copy_n(a.data(), lanes, out);
+            break;
+        }
+    }
+    if (op.single)
+        for (unsigned channel = 1; channel < 4; channel++)
+            result_[channel] = result_[0];
+}
+
+void UsseMachine::step(const UsseInstruction& op, const std::vector<const Texture*>& textures) {
+    switch (op.operation) {
+    case Operation::Pack:
+        return pack(op);
+    case Operation::Blend:
+        return blend(op);
+    case Operation::Texture:
+        return texture(op, *textures[op.texture]);
+    case Operation::And:
+    case Operation::Or:
+    case Operation::Xor:
+    case Operation::ShiftLeft:
+    case Operation::RotateLeft:
+    case Operation::ShiftRight:
+    case Operation::ShiftRightSigned:
+        return bits(op);
+    case Operation::Test:
+        return test(op);
+    case Operation::MadShort:
+        return mad_short(op);
+    case Operation::Load:
+        return load_memory(op);
+    default:
+        break;
+    }
+    compute(op);
+    if (op.with_next) {
+        held_ = result_;
+        pending_ = &op;
+        return;
+    }
+    if (pending_)
+        store(pending_->target, pending_->to, pending_->mask, held_);
+    pending_ = nullptr;
+    store(op.target, op.to, op.mask, result_);
+}
+
+// The lanes can be at different places: those furthest behind go on first, together, so that
+// they meet again after a branch or a loop.
+void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures) {
+    std::array<std::uint32_t, kLanes> at{};
+    const auto size = static_cast<std::uint32_t>(program.instructions.size());
+    constexpr unsigned kLongest = 1 << 20;
+    for (unsigned steps = 0; steps < kLongest; steps++) {
+        const std::uint32_t now = *std::min_element(at.begin(), at.begin() + lanes_);
+        if (now >= size)
+            return;
+        const UsseInstruction& op = program.instructions[now];
+        bool all = true, any = false;
+        for (unsigned n = 0; n < lanes_; n++) {
+            const bool here = at[n] == now, takes_part = here && (op.when < 0 || (predicate_[static_cast<unsigned>(op.when)][n] != 0) != op.unless);
+            active_[n] = takes_part ? ~0u : 0;
+            all &= takes_part;
+            any |= takes_part;
+            if (here)
+                at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
+        }
+        if (op.operation == Operation::Branch || !any)
+            continue;
+        all_ = all;
+        step(op, textures);
+    }
+    throw GpuUnknown("a shader that does not come to an end");
+}
+
+void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory) {
     secondary_ = &secondary;
+    memory_ = memory;
     lanes_ = lanes;
+    all_ = true;
+    pending_ = nullptr;
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         temporary[n].fill(0);
     for (auto& reg : internal_)
         for (Values& channel : reg)
             channel.fill(0.0f);
-    unsigned texture_number = 0;
-    alignas(32) Values a, b, c;
-    for (const UsseInstruction& op : program.instructions) {
-        switch (op.operation) {
-        case Operation::Pack:
-            pack(op);
-            continue;
-        case Operation::Blend:
-            blend(op);
-            continue;
-        case Operation::Texture:
-            texture(op, *textures[texture_number++]);
-            continue;
-        case Operation::And:
-        case Operation::Or:
-        case Operation::Xor:
-        case Operation::ShiftLeft:
-        case Operation::RotateLeft:
-        case Operation::ShiftRight:
-        case Operation::ShiftRightSigned:
-            bits(op);
-            continue;
-        case Operation::Dot: {
-            Values sum;
-            sum.fill(0.0f);
-            for (unsigned channel = 0; channel < op.channels; channel++) {
-                load(op.source[0], op.from, channel, a.data());
-                load(op.source[1], op.from, channel, b.data());
-                for (unsigned n = 0; n < lanes; n++)
-                    sum[n] += a[n] * b[n];
-            }
-            result_.fill(sum);
-            store(op.target, op.to, op.mask);
-            continue;
-        }
-        default:
-            break;
-        }
-        for (unsigned channel = 0; channel < 4; channel++) {
-            if (!(op.mask >> channel & 1))
-                continue;
-            float* const out = result_[channel].data();
-            load(op.source[0], op.from, channel, a.data());
-            if (op.operation != Operation::Move && op.operation != Operation::SlopeX && op.operation != Operation::SlopeY)
-                load(op.source[1], op.from, channel, b.data());
-            switch (op.operation) {
-            case Operation::Mad:
-                load(op.source[2], op.from, channel, c.data());
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n] * b[n] + c[n];
-                break;
-            case Operation::Mul:
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n] * b[n];
-                break;
-            case Operation::Add:
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n] + b[n];
-                break;
-            case Operation::Min:
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n] < b[n] ? a[n] : b[n];
-                break;
-            case Operation::Max:
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n] > b[n] ? a[n] : b[n];
-                break;
-            case Operation::SlopeX:  // between the pixels of each group of 2 x 2
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n | 1] - a[n & ~1u];
-                break;
-            case Operation::SlopeY:
-                for (unsigned n = 0; n < lanes; n++)
-                    out[n] = a[n | 32] - a[n & ~32u];
-                break;
-            default:
-                std::copy_n(a.data(), lanes, out);
-                break;
-            }
-        }
-        store(op.target, op.to, op.mask);
+    if (program.splits) {
+        for (Register& p : predicate_)
+            p.fill(0);
+        run_apart(program, textures);
+        all_ = true;
+        return;
     }
+    for (const UsseInstruction& op : program.instructions)
+        step(op, textures);
 }
 
 }  // namespace vitaemu

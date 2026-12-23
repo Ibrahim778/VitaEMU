@@ -62,6 +62,7 @@ private:
     void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned words);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words);
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
+    std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms);
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of);
     void set_up(const Draw& draw, unsigned number, std::vector<Triangle>& out) const;
     void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile) const;

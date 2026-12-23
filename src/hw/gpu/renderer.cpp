@@ -163,7 +163,18 @@ void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t s
     const UsseProgram program = read_usse(memory, bases, shader, true);
     if (program.textures)
         throw GpuUnknown("a texture that is read once for all pixels");
-    machine_->run(program, uniforms, {}, 1);
+    machine_->run(program, uniforms, {}, 1, &memory);
+}
+
+std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms) {
+    std::vector<const Texture*> out;
+    for (const UsseInstruction& op : program.instructions)
+        if (op.operation == UsseInstruction::Operation::Texture) {
+            TextureWords texture;
+            std::copy_n(&uniforms[op.source[1].reg], 4, texture.begin());
+            out.push_back(&textures_.get(memory, texture));
+        }
+    return out;
 }
 
 void Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases) {
@@ -255,8 +266,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     if (!fetch.has_shader || !fetch.inputs.empty())
         throw GpuUnknown("a vertex program that does not start one");
     const UsseProgram program = read_usse(memory, bases, fetch.shader, false);
-    if (program.textures)
-        throw GpuUnknown("a vertex program that reads a texture");
+    const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms);
     draw.vertices.resize(numbers.size() * draw.stride);
     std::array<std::uint32_t, 256> loaded;
     for (std::size_t first = 0; first < numbers.size(); first += kLanes) {
@@ -270,7 +280,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                     machine_->primary[load.reg + w][lane] = loaded[w];
             }
         }
-        machine_->run(program, target.uniforms, {}, lanes);
+        machine_->run(program, target.uniforms, textures, lanes, &memory);
         for (unsigned lane = 0; lane < lanes; lane++)
             for (unsigned v = 0; v < draw.stride; v++)
                 draw.vertices[(first + lane) * draw.stride + v] = std::bit_cast<float>(machine_->output[v][lane]);
@@ -297,12 +307,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     if (!fetch.has_shader || !fetch.loads.empty())
         throw GpuUnknown("a pixel program that does not start one");
     out.program = read_usse(memory, bases, fetch.shader, false);
-    for (const UsseInstruction& op : out.program.instructions)
-        if (op.operation == UsseInstruction::Operation::Texture) {
-            TextureWords texture;
-            std::copy_n(&out.uniforms[op.source[1].reg], 4, texture.begin());
-            out.textures.push_back(&textures_.get(memory, texture));
-        }
+    out.textures = textures_of(memory, out.program, out.uniforms);
 
     // Where a vertex has the n-th of its texture coordinates, or its colours.
     const auto varying = [&](std::uint32_t which, int& at, unsigned& given) {

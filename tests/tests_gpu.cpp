@@ -182,10 +182,21 @@ struct Lab {
         const UsseProgram program = read_usse(view, w.bases, w.shader(instructions), false);
         for (std::size_t n = 0; n < primary.size(); n++)
             machine.primary[n].fill(primary[n]);
-        machine.run(program, uniforms, {}, lanes);
+        machine.run(program, uniforms, {}, lanes, &view);
     }
     std::uint32_t out(unsigned n) const { return machine.output[n][0]; }
 };
+
+// An instruction of a group: its other fields, each as where it starts and its value.
+std::array<std::uint32_t, 2> op(unsigned group, std::initializer_list<std::pair<unsigned, std::uint64_t>> fields) {
+    std::uint64_t word = std::uint64_t{group} << 59;
+    for (const auto& [at, value] : fields)
+        word |= value << at;
+    return {static_cast<std::uint32_t>(word >> 32), static_cast<std::uint32_t>(word)};
+}
+constexpr unsigned kPrimary = 2, kSecondary = 3, kImmediate = 2;  // as the second and third source
+// Two registers from pa(from) to o(to), both even
+std::array<std::uint32_t, 2> show(unsigned to, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, to / 2}, {6, from / 2}}); }
 
 void gpu_usse_arithmetic() {
     Lab lab;
@@ -258,10 +269,171 @@ void gpu_usse_blend() {
     CHECK(lab.out(0) == 0x11EE'11CC);
 }
 
+void gpu_usse_functions() {
+    Lab lab;
+    // o0.x of pa0.x, pa1: 1/v, 1/root, the logarithm and the power, of 2
+    const auto of = [&](std::uint64_t which, std::uint64_t modifier, std::uint64_t channel, float a, float b) {
+        lab.run({op(0x06, {{41, which}, {37, modifier}, {35, channel}, {32, 1}, {30, kPrimary}, {0, 1}})}, {bits(a), bits(b)});
+        return std::bit_cast<float>(lab.out(0));
+    };
+    CHECK(of(0, 0, 0, 4.0f, 9.0f) == 0.25f && of(1, 0, 0, 4.0f, 9.0f) == 0.5f && of(2, 0, 0, 4.0f, 9.0f) == 2.0f && of(3, 0, 0, 4.0f, 9.0f) == 16.0f);
+    CHECK(of(3, 0, 1, 4.0f, 3.0f) == 8.0f && of(3, 1, 0, 2.0f, 0.0f) == 0.25f && of(2, 2, 0, -8.0f, 0.0f) == 3.0f);
+    // The same value for two halves
+    lab.run({op(0x06, {{53, 1}, {32, 1}, {30, kPrimary}, {0, 3}})}, {bits(4.0f)});
+    CHECK(lab.out(0) == 0x3400'3400);
+
+    // o0.xy = a test of pa0.xy ? pa2.xy : pa4.xy, each channel for itself
+    const auto choose = [&](std::uint64_t two, std::uint64_t one, float a, float b) {
+        lab.run({op(0x07, {{54, two}, {46, 1}, {40, 5}, {39, one}, {35, 4}, {34, 1}, {32, 1}, {30, kPrimary}, {28, kPrimary}, {24, 3}, {6, 1}, {0, 2}})},
+                {bits(a), bits(b), 1, 2, 3, 4});
+        return lab.out(0) * 10 + lab.out(1);
+    };
+    CHECK(choose(0, 0, 0.0f, 1.0f) == 14 && choose(0, 1, 0.0f, 1.0f) == 32);     // zero, not zero
+    CHECK(choose(1, 0, -1.0f, 0.0f) == 14 && choose(1, 1, 0.0f, 1.0f) == 14 && choose(1, 1, -1.0f, -0.0f) == 12);  // below, not above
+    CHECK(choose(1, 0, 1.0f, -2.0f) == 32);
+}
+
+void gpu_usse_repeats() {
+    Lab lab;
+    Words in(16);
+    for (unsigned n = 0; n < 16; n++)
+        in[n] = bits(static_cast<float>(n + 1));
+    // Three moves of two registers
+    const auto thrice = op(0x07, {{44, 2}, {40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}});
+    lab.run({thrice}, in);
+    for (unsigned n = 0; n < 6; n++)
+        CHECK(lab.out(n) == in[n]);
+    // The source by a list: the third pair, the fourth, the first. Then in order again.
+    lab.run({{0xFA10'0002, 0x0101'0E01}, thrice, {0xFA14'0000, 0x0101'0101}, op(0x07, {{44, 1}, {40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, 4}})}, in);
+    const unsigned order[] = {4, 5, 6, 7, 0, 1};
+    for (unsigned n = 0; n < 6; n++)
+        CHECK(lab.out(n) == in[order[n]]);
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(lab.out(8 + n) == in[n]);
+    // Backwards: o4, then o2, then o0
+    lab.run({{0xFA10'0000, 0xFF01'0101}, op(0x07, {{44, 2}, {40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, 2}})}, in);
+    for (unsigned n = 0; n < 6; n++)
+        CHECK(lab.out(n) == in[4 - n / 2 * 2 + n % 2]);
+    // A row of the matrix after the other: i0 = pa0.xyzw, o0.xyzw = sa(4n) . i0
+    for (unsigned n = 0; n < 16; n++)
+        lab.uniforms[n] = bits(static_cast<float>(n * n));
+    lab.run({op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60}}),
+             op(0x03, {{52, 1}, {44, 3}, {39, 1}, {32, 1}, {30, kSecondary}, {18, 4}, {15, 3}, {12, 2}, {9, 1}})},
+            in);
+    for (unsigned row = 0; row < 4; row++) {
+        float sum = 0;
+        for (unsigned n = 0; n < 4; n++)
+            sum += static_cast<float>((4 * row + n) * (4 * row + n)) * static_cast<float>(n + 1);
+        CHECK(lab.out(row) == bits(sum));
+    }
+    CHECK(throws<GpuUnknown>([&] { lab.run({op(0x07, {{44, 1}, {40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60}})}, in); }));  // into internal ones
+}
+
+void gpu_usse_pairs() {
+    Lab lab;
+    Words in(12);
+    for (unsigned n = 0; n < 12; n++)
+        in[n] = bits(static_cast<float>(n + 1));
+    const auto keep = [](unsigned internal, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60 + internal}, {6, from / 2}}); };
+    const auto shown = op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {18, 2}, {6, 60}});  // o4 = i0
+    // i0 = pa0 * i1 and, of what i0 was, o0.xy = i0 + i2
+    const std::initializer_list<std::pair<unsigned, std::uint64_t>> pair{{48, 4}, {44, 3}, {38, 4}, {34, 4}, {32, 1}, {30, kPrimary}, {18, 4}, {14, 2}, {12, 1}, {7, 7}};
+    lab.run({keep(0, 0), keep(1, 4), keep(2, 8), op(0x04, pair), shown}, in);
+    CHECK(lab.out(0) == bits(1.0f + 9.0f) && lab.out(1) == bits(2.0f + 10.0f));
+    CHECK(lab.out(4) == bits(1.0f * 5.0f) && lab.out(6) == bits(3.0f * 7.0f) && lab.out(7) == bits(4.0f));  // three channels
+    // The other way round: o0.x = 1 / pa2.x and i0.xy = i0.yx-less, by a move
+    lab.run({keep(0, 4), op(0x04, {{48, 0}, {44, 7}, {42, 1}, {38, 1}, {34, 4}, {32, 1}, {30, kPrimary}, {18, 5}, {7, 3}, {0, 3}}), shown}, in);
+    CHECK(lab.out(0) == bits(1.0f / 4.0f) && lab.out(4) == in[5] && lab.out(5) == in[5] && lab.out(6) == in[6]);
+}
+
+void gpu_usse_branches() {
+    // Whole numbers: p0 = pa(n) - value is not above zero
+    const auto not_above = [](unsigned reg, unsigned value) {
+        return op(0x09, {{48, 1}, {42, 1}, {40, 1}, {30, kPrimary}, {28, kImmediate}, {18, 1}, {14, 7}, {7, reg}, {0, value}});
+    };
+    const auto add = [](unsigned reg, unsigned value, bool less) {  // pa(n) = pa(n) * 1 +- value
+        return op(0x14, {{53, less}, {49, 1}, {48, 1}, {42, 2}, {34, 1}, {32, kPrimary}, {30, kImmediate}, {28, kImmediate}, {21, reg}, {14, reg}, {7, 1}, {0, value}});
+    };
+    const auto branch = [](unsigned when, int by) { return op(0x1F, {{56, when}, {38, 1}, {0, static_cast<std::uint32_t>(by) & 0xF'FFFF}}); };
+    Lab lab;
+    // Every lane as often as its pa0 says
+    for (unsigned n = 0; n < 64; n++)
+        lab.machine.primary[0][n] = n * 7 % 20;
+    lab.machine.primary[1].fill(100);
+    lab.run({not_above(0, 0), branch(1, 4), add(1, 2, false), add(0, 1, true), branch(0, -4), show(0, 0)}, {}, 64);
+    for (unsigned n = 0; n < 64; n++)
+        CHECK(lab.machine.output[0][n] == 0 && lab.machine.output[1][n] == 100 + n * 7 % 20 * 2);
+    // Only some lanes, without a branch; and an end that others go past
+    auto some = show(0, 2), others = show(0, 4), last = show(2, 6);
+    some[0] |= 1u << 24;    // where p0 is true
+    others[0] |= 5u << 24;  // where it is not
+    for (unsigned n = 0; n < 64; n++)
+        lab.machine.primary[0][n] = n;
+    for (unsigned r = 2; r < 8; r++)
+        lab.machine.primary[r].fill(r);
+    lab.run({not_above(0, 9), some, others}, {}, 64);
+    for (unsigned n = 0; n < 64; n++)
+        CHECK(lab.machine.output[0][n] == (n <= 9 ? 2u : 4u));
+    some = show(0, 2);
+    some[0] |= 1u << 18;  // and the program is over
+    lab.machine.output[2].fill(0);
+    lab.run({not_above(0, 9), branch(5, 2), some, show(0, 4), last}, {}, 64);
+    for (unsigned n = 0; n < 64; n++)
+        CHECK(lab.machine.output[0][n] == (n <= 9 ? 2u : 4u) && lab.machine.output[2][n] == (n <= 9 ? 0u : 6u));
+    // The slopes and sums of floats too: p0 = pa0 + pa2 is above zero, 32 bits
+    lab.run({op(0x09, {{47, 1}, {42, 2}, {40, 2}, {39, 1}, {30, kPrimary}, {28, kPrimary}, {14, 2}, {0, 1}}), others}, {bits(1.0f), 0, bits(-1.0f), 0, 8, 9});
+    CHECK(lab.out(0) == 8);
+    CHECK(throws<GpuUnknown>([&] { lab.run({branch(0, 0)}, {}); }));   // never over
+    CHECK(throws<GpuUnknown>([&] { lab.run({branch(0, -9)}, {}); }));  // before its start
+}
+
+void gpu_usse_memory() {
+    Lab lab;
+    const std::uint32_t at = lab.w.put({10, 11, 12, 13, 14});
+    // pa4 and pa5 from the address in pa0, one word on; the hardware adds another unless it is told not to
+    const auto load = [](unsigned plain) {
+        return op(0x1D, {{53, plain}, {49, 1}, {48, 1}, {44, 1}, {39, 1}, {34, 1}, {30, kImmediate}, {28, kImmediate}, {21, 4}, {7, 1}});
+    };
+    lab.run({load(0), show(0, 4)}, {at});
+    CHECK(lab.out(0) == 12 && lab.out(1) == 13);
+    lab.run({load(1), show(0, 4)}, {at});
+    CHECK(lab.out(0) == 11 && lab.out(1) == 12);
+    GpuView view = lab.w.view();
+    const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, load(1), kEnd}), false);
+    CHECK(throws<GpuUnknown>([&] { lab.machine.run(program, lab.uniforms, {}, 1); }));  // a pixel's
+}
+
+void gpu_usse_textures() {
+    // A texture whose nearest pixel, or the mean of four, tells how it was read
+    Lab lab;
+    Texture texture;
+    texture.width = texture.height = 2;
+    texture.smooth_small = true;
+    texture.u = texture.v = Texture::Outside::Clamp;
+    texture.pixels = {0xFF, 0, 0, 0};
+    const auto red = [&](std::uint64_t halves, std::uint64_t detail, const Words& primary) {
+        GpuView view = lab.w.view();
+        const auto sample = op(0x1C, {{42, 1}, {40, detail}, {39, 1}, {35, halves}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 6}, {0, detail ? 1 : 0}});
+        const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, sample, show(0, 6), kEnd}), false);
+        for (std::size_t n = 0; n < primary.size(); n++)
+            lab.machine.primary[n].fill(primary[n]);
+        lab.machine.run(program, lab.uniforms, {&texture}, 1);
+        return lab.out(0) & 255;
+    };
+    const float middle = 0.4999f;
+    CHECK(red(0, 0, {bits(middle), bits(middle)}) == 255);                    // nothing says that it is small
+    CHECK(red(0, 2, {bits(middle), bits(middle), bits(0.0f)}) == 255);        // the level
+    CHECK(red(0, 2, {bits(middle), bits(middle), bits(1.0f)}) == 64);
+    CHECK(red(0, 3, {bits(middle), bits(middle), 0, 0, 0, 0}) == 255);        // the slopes
+    CHECK(red(0, 3, {bits(middle), bits(middle), 0, 0, 0, bits(0.6f)}) == 64);
+    const std::uint32_t half = to_half(0.499f);
+    CHECK(red(1, 2, {half << 16 | half, 0, 0x3C00}) == 64);
+}
+
 void gpu_usse_unknown() {
     Lab lab;
-    for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3900'0521, 0x8F00'0000},
-                                                   {0x3800'0721, 0x8F00'0000}, {0x0120'9185, 0}, {0xFB27'5000, 0}})
+    for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3F00'0521, 0x8F00'0000},
+                                                   {0x3800'0721, 0x8F00'0000}, {0x0020'9385, 0}, {0xFB27'5000, 0}})
         CHECK(throws<GpuUnknown>([&] { lab.run({bad}, {}); }));
     // No end
     GpuView view = lab.w.view();
@@ -597,6 +769,12 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_slopes"] = gpu_usse_slopes;
     tests["gpu_usse_pack_and_bits"] = gpu_usse_pack_and_bits;
     tests["gpu_usse_blend"] = gpu_usse_blend;
+    tests["gpu_usse_functions"] = gpu_usse_functions;
+    tests["gpu_usse_repeats"] = gpu_usse_repeats;
+    tests["gpu_usse_pairs"] = gpu_usse_pairs;
+    tests["gpu_usse_branches"] = gpu_usse_branches;
+    tests["gpu_usse_memory"] = gpu_usse_memory;
+    tests["gpu_usse_textures"] = gpu_usse_textures;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
     tests["gpu_texture_layouts"] = gpu_texture_layouts;
     tests["gpu_texture_formats"] = gpu_texture_formats;

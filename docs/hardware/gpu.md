@@ -84,16 +84,31 @@ banks of two words in turns.
 |---|---|
 | `00`, `03` | multiply and add; `03` also dot products, with the internal registers |
 | `01`, `02` | multiply, add, least, greatest, slopes, dot product: 32-bit and 16-bit floats |
-| `07` | move |
+| `04`, `05` | two operations at once, on three and on four channels: one writes any register, the other an internal one |
+| `06` | reciprocal, reciprocal root, logarithm and power of 2, of one value |
+| `07` | move; or choose one of two by a test of a third, for each channel |
+| `09` | test a value, a sum or a difference, and keep the answer in one of four predicates |
 | `08` | convert between formats |
 | `0A`-`0D` | and, or, xor, shifts |
 | `10`, `12` | blend four bytes with four |
-| `1C` | read a texture |
-| `1F` | phases, waits, the end |
+| `14` | multiply and add whole numbers of 16 bits |
+| `1C` | read a texture: smaller or larger by the pixel's neighbours, by a level, or by slopes that the program gives |
+| `1D` | read up to 16 words of memory |
+| `1F` | phases, waits, branches, steps of repeats, the end |
 
 A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
-in groups `03`, `07`, `08`, `0A`-`0D`, `10` and `12`. Blending is done by the pixel program
+in groups `03`, `06`, `07`, `08`, `0A`-`0D`, `10` and `12`. Blending is done by the pixel program
 itself, which finds the colour that is there in its first output register.
+
+Most instructions can be made to count only where a predicate is true, or is not. A branch says how
+many instructions on, or back, from itself. Vertices and pixels run 64 at once: when they part
+at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
+two registers each time, or by the steps that an instruction before it gives; a dot product that
+repeats takes the next four registers and writes the next channel. An address for a load is one
+word short of the first word, unless the instruction says that it is not.
+
+Of the 4,840 instructions in the 199 shader programs of the 3.65 firmware's modules all but one,
+a conversion that repeats, are known.
 
 ## Textures
 

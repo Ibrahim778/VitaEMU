@@ -28,13 +28,31 @@ enum class UsseFormat : std::uint8_t { U8, S8, O8, U16, S16, F16, F32, C10 };
 
 struct UsseInstruction {
     enum class Operation : std::uint8_t {
-        Mad, Mul, Add, Fraction, SlopeX, SlopeY, Min, Max, Dot, Move, Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, Blend, Texture
+        Mad, Mul, Add, Fraction, SlopeX, SlopeY, Min, Max, Dot, Move, Reciprocal, ReciprocalRoot, Log2, Exp2,  // of floats
+        Choose,                             // the second or the third, by a test of the first
+        Test,                               // sets a predicate by a test of the first, or of it plus or minus the second
+        Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
+        Load,                               // words of memory: where, and offset
+        Branch                              // go on at instruction `offset`
     };
     Operation operation;
+    // Only where this predicate is true, or is not: 0-3, or -1 for everywhere.
+    std::int8_t when = -1;
+    bool unless = false;
+    bool with_next = false;    // both of a pair read what was there before either wrote
+    bool single = false;       // one value, for all the channels that are written
     UsseFormat from = UsseFormat::F32, to = UsseFormat::F32;
     std::uint8_t mask = 15;    // the channels of the target that are written
     std::uint8_t repeat = 1;   // once for each of as many registers
-    std::uint8_t channels = 4; // that a dot product sums
+    std::uint8_t channels = 4; // that a dot product sums, or that a load reads
+    // A test: zero (1) or not (2), below zero (1) or above (2); one of them, or both.
+    std::uint8_t zero = 0, sign = 0;
+    bool both = false;
+    enum class Compare : std::uint8_t { Alone, Sum, Difference } compare = Compare::Alone;
+    std::uint8_t predicate = 0;
+    enum class Detail : std::uint8_t { Neighbours, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
+    std::uint8_t texture = 0;  // which of those that the program reads
+    std::uint32_t offset = 0;
     bool normalize = false;
     UsseOperand target;
     std::array<UsseOperand, 3> source;
@@ -51,6 +69,7 @@ struct UsseProgram {
     std::vector<UsseInstruction> instructions;
     unsigned temporaries = 0;  // how many it uses
     unsigned textures = 0;     // how many of its instructions read one
+    bool splits = false;       // it branches, or does something only for some of the lanes
 };
 
 // Throws GpuUnknown for an instruction that is not known, GpuFault for code that is not there.
@@ -75,13 +94,21 @@ public:
     alignas(32) std::array<Register, kRegisters> temporary{}, primary{};
     alignas(32) std::array<Register, kRegisters> output{};
 
-    // textures is what each instruction that reads one reads, in their order.
-    void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes);
+    // textures is what each instruction that reads one reads, in their order; memory is for loads.
+    void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr);
 
 private:
     using Values = std::array<float, kLanes>;
+    using Results = std::array<Values, 4>;
+    void step(const UsseInstruction& op, const std::vector<const Texture*>& textures);
+    void run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures);
     void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
-    void store(const UsseOperand& operand, UsseFormat format, unsigned mask);
+    void store(const UsseOperand& operand, UsseFormat format, unsigned mask, const Results& from);
+    void put(std::uint32_t* to, const std::uint32_t* from, std::uint32_t bits = ~0u) const;
+    void compute(const UsseInstruction& op);
+    void test(const UsseInstruction& op);
+    void mad_short(const UsseInstruction& op);
+    void load_memory(const UsseInstruction& op);
     const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);
     void pack(const UsseInstruction& op);
@@ -90,8 +117,13 @@ private:
     void texture(const UsseInstruction& op, const Texture& from);
 
     alignas(32) std::array<std::array<Values, 4>, 4> internal_{};
-    alignas(32) std::array<Values, 4> result_{};
+    alignas(32) Results result_{}, held_{};
+    alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
+    std::array<Register, 4> predicate_{};
+    bool all_ = true;
+    const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
+    GpuView* memory_ = nullptr;
     unsigned lanes_ = 0;
 };
 
