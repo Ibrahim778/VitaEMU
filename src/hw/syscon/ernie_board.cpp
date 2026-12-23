@@ -24,6 +24,7 @@ constexpr std::uint32_t kPort = 0xFFF00, kMode = 0xFFF20;
 constexpr unsigned kNoPort = 10, kPorts = 16;
 constexpr unsigned kRequestPort = 1, kRequestBit = 6, kRequestPin = 5;  // P1.6 is INTP5
 constexpr unsigned kButtonPort = 4, kButtonBit = 6, kButtonPin = 1;  // P4.6 is INTP1 too
+constexpr unsigned kPsPin = 13;  // P11.5 is INTP13
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
 constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
@@ -188,6 +189,8 @@ struct ErnieBoard::Parts {
             if (link && held) {
                 held = false;
                 scheduler.schedule(kHeldAfterLink, [this] {
+                    if (controls.buttons & button::power)
+                        return;  // somebody holds it on
                     pins[kButtonPort] |= 1u << kButtonBit;
                     say("power button released");
                     interrupts.pin_edge(kButtonPin, true);
@@ -206,6 +209,8 @@ struct ErnieBoard::Parts {
                 pins[b.port] ^= bit;
                 if (b.button == button::power)
                     interrupts.pin_edge(kButtonPin, up);
+                if (b.button == button::ps)
+                    interrupts.pin_edge(kPsPin, up);
             }
         for (unsigned axis = 0; axis < next.sticks.size(); axis++)
             if (next.sticks[axis] != controls.sticks[axis])

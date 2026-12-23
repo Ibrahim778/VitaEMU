@@ -222,6 +222,12 @@ void k0r_pin_edges() {
     rig.unit.pin_edge(1, true);
     rig.unit.pin_edge(5, true);
     CHECK(rig.requested(0x0A) && rig.requested(0x12));
+    rig.w(0xFFFE0, 0, 2);
+    rig.w(0xFFF3B, 0x20);
+    rig.unit.pin_edge(13, true);
+    CHECK(!rig.requested(0x22));
+    rig.unit.pin_edge(13, false);
+    CHECK(rig.requested(0x22) && !rig.requested(0x0A));
 }
 
 // --- timers and I2C --------------------------------------------------------------------
@@ -728,6 +734,13 @@ void ernie_button() {
         CHECK(rig.trace.size() == 3 && rig.trace[0].find("power button pressed at 0 us") != std::string::npos);
         CHECK(rig.trace[1].find("link open at") != std::string::npos && rig.trace[2].find("power button released at") != std::string::npos);
     }
+    BoardRig longer(run("CE3802", true));  // a hand on the button
+    longer.board.set_controls({.buttons = button::power});
+    longer.until(30 * kMs);
+    CHECK(longer.ram(0xFFE21) == 0xBF && longer.ram(0xFFE20) == 0);
+    longer.board.set_controls({});
+    longer.until(31 * kMs);
+    CHECK(longer.ram(0xFFE21) == 0xFF && longer.ram(0xFFE20) == 1);
     BoardRig never(run("CE3802", false));
     never.until(1 * kMs);
     CHECK(never.ram(0xFFE21) == 0xFF);

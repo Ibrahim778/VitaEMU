@@ -166,9 +166,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
     std::size_t step = 0;
     Controls user;
-    vm.on_picture = [&] {
-        if (vm.scheduler.now() > kLongestPiece)
-            listen(vm.scheduler.now() - kLongestPiece);
+    const auto take_input = [&] {
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= vm.scheduler.now())
             next = request.input[step++].controls;
@@ -176,6 +174,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             next = request.controls();
         if (next != user)
             vm.set_controls(user = next);
+    };
+    vm.on_picture = [&] {
+        if (vm.scheduler.now() > kLongestPiece)
+            listen(vm.scheduler.now() - kLongestPiece);
+        take_input();
         if (request.quit && request.quit())
             vm.end_run();
         Picture picture;
@@ -189,6 +192,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             time_is_up = true;
             vm.end_run();
         });
+    take_input();  // what is held as the console is switched on: its syscon looks at once
     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
     listen(vm.scheduler.now());
 

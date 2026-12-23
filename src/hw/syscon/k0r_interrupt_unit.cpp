@@ -9,7 +9,7 @@ namespace {
 constexpr unsigned kWords = 3;
 constexpr std::uint32_t kIf[kWords] = {0xFFFE0, 0xFFFE2, 0xFFFD0}, kMk[kWords] = {0xFFFE4, 0xFFFE6, 0xFFFD4};
 constexpr std::uint32_t kPr0[kWords] = {0xFFFE8, 0xFFFEA, 0xFFFD8}, kPr1[kWords] = {0xFFFEC, 0xFFFEE, 0xFFFDC};
-constexpr std::uint32_t kEgp0 = 0xFFF38, kEgn0 = 0xFFF39;
+constexpr std::uint32_t kEgp0 = 0xFFF38, kEgn0 = 0xFFF39, kEgp1 = 0xFFF3A, kEgn1 = 0xFFF3B;
 
 }  // namespace
 
@@ -24,8 +24,8 @@ K0rInterruptUnit::K0rInterruptUnit(K0rRegisters& registers, std::function<void()
                                                    .write = [hold](std::uint16_t, std::uint16_t) { hold(); }});
     registers_.add(kEgp0, {.name = "EGP0"});
     registers_.add(kEgn0, {.name = "EGN0"});
-    registers_.add(0xFFF3A, {.name = "EGP1"});
-    registers_.add(0xFFF3B, {.name = "EGN1"});
+    registers_.add(kEgp1, {.name = "EGP1"});
+    registers_.add(kEgn1, {.name = "EGN1"});
 }
 
 unsigned K0rInterruptUnit::bit_of(std::uint16_t vector) {
@@ -45,8 +45,13 @@ void K0rInterruptUnit::accept(std::uint16_t vector) {
 }
 
 void K0rInterruptUnit::pin_edge(unsigned intp, bool rising) {
+    if (intp == 13) {
+        if (registers_.value(rising ? kEgp1 : kEgn1) >> 5 & 1)
+            request(0x22);
+        return;
+    }
     if (intp > 5)
-        throw std::logic_error("K0rInterruptUnit: only INTP0 to INTP5 are known");
+        throw std::logic_error("K0rInterruptUnit: only INTP0 to INTP5 and INTP13 are known");
     if (registers_.value(rising ? kEgp0 : kEgn0) >> intp & 1)
         request(static_cast<std::uint16_t>(8 + 2 * intp));
 }
