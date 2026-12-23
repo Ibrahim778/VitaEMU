@@ -1,13 +1,22 @@
 #include "machine/run_command.h"
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#undef ERROR
+#endif
+
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <memory>
 #include <stdexcept>
 
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
+#include "crypto/crypto.h"
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
 #include "hw/syscon/nvs_journal.h"
@@ -25,6 +34,63 @@ std::string hex32(std::uint32_t v) {
 std::string hex2(unsigned v) {
     char text[8];
     std::snprintf(text, sizeof text, "0x%02x", v);
+    return text;
+}
+
+// The processor time of this thread, which other programs change less than the time that passes.
+double thread_seconds() {
+#ifdef _WIN32
+    FILETIME created, ended, kernel, user;
+    GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user);
+    const auto ticks = [](const FILETIME& t) { return static_cast<double>(std::uint64_t{t.dwHighDateTime} << 32 | t.dwLowDateTime); };
+    return (ticks(kernel) + ticks(user)) * 1e-7;
+#else
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) * 1e-9;
+#endif
+}
+
+// The cost of a run by seconds of the machine's clock, against the host's.
+class Meter {
+public:
+    std::string second(VitaMachine& vm) {
+        const auto host = std::chrono::steady_clock::now();
+        const double busy = thread_seconds();
+        const VitaMachine::Work& work = vm.work();
+        std::uint64_t arm = 0, arm_turns = 0;
+        for (unsigned p = 1; p < 5; p++) {
+            arm += work.instructions[p] - last_.instructions[p];
+            arm_turns += work.turns[p] - last_.turns[p];
+        }
+        char text[280];
+        std::snprintf(text, sizeof text,
+                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M; all asleep %7.2f ms",
+                      static_cast<unsigned long long>(vm.scheduler.now() / 1'000'000'000'000), std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6,
+                      arm_turns / 1e6, (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
+                      (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.slept - last_.slept) / 1e9);
+        host_ = host;
+        busy_ = busy;
+        last_ = work;
+        return text;
+    }
+
+private:
+    std::chrono::steady_clock::time_point host_ = std::chrono::steady_clock::now();
+    double busy_ = thread_seconds();
+    VitaMachine::Work last_;
+};
+
+std::string memory_hash(const VitaMachine& vm) {
+    Bytes hashes;
+    for (const ByteSpan memory : vm.memory()) {
+        const Bytes one = sha256(memory);
+        hashes.insert(hashes.end(), one.begin(), one.end());
+    }
+    std::string text;
+    const Bytes all = sha256(hashes);
+    for (unsigned n = 0; n < 8; n++)
+        text += hex2(all[n]).substr(2);
     return text;
 }
 }  // namespace
@@ -189,8 +255,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             time_is_up = true;
             vm.end_run();
         });
+    Meter meter;
+    if (request.measure)
+        vm.on_second = [&] { say(meter.second(vm)); };
     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
     listen(vm.scheduler.now());
+    if (request.measure) {
+        say(meter.second(vm));
+        say("measure: memory " + memory_hash(vm));
+    }
 
     const std::uint64_t on_cmep = machine.cpu.instructions();
     std::uint64_t on_arm = 0;

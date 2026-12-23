@@ -568,6 +568,8 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
         throw;
     }
     time_[processor] += elapsed(processor, result.cycles, cmep_remainder_);
+    work_.turns[processor]++;
+    work_.instructions[processor] += result.cycles;
     deliver_event();
     running_ = kNobody;
     cmep.diag.select_processor(0);
@@ -621,6 +623,11 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             return End::Ended;
         if (done >= max_instructions)
             return End::Budget;
+        if (scheduler.now() >= next_second_) {
+            next_second_ = (scheduler.now() / kSecond + 1) * kSecond;
+            if (on_second)
+                on_second();
+        }
 
         // A processor that is asleep has the machine's time.
         for (unsigned p = 0; p < kProcessors; p++)
@@ -682,8 +689,15 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         const Picoseconds next = scheduler.until_next_event();
         if (next == UINT64_MAX)
             return End::Asleep;
+        work_.sleeps++;
+        work_.slept += next;
         scheduler.advance(next);
     }
+}
+
+std::vector<ByteSpan> VitaMachine::memory() const {
+    const auto bytes = [](const Ram& ram) { return ram.bytes(); };
+    return {bytes(*cmep.secure_ram0()), bytes(*cmep.secure_ram1()), bytes(*cmep.dram()), bytes(*dram2_), bytes(*compat_ram_), bytes(*video_ram_)};
 }
 
 std::string VitaMachine::where() const {
