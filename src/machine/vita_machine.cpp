@@ -674,7 +674,8 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
     cmep.diag.select_processor(processor == kVenezia ? kVenezia0 : processor == kVip ? kVip0 : processor == kPsp ? kPsp0 : processor);
     for (unsigned p = 0; p < kArmEnd; p++)
         cmep.diag.set_processor_running(p, awake(p));
-    cmep.diag.set_processor_running(kPsp0, awake(kPsp));
+    if (psp_started_)
+        cmep.diag.set_processor_running(kPsp0, awake(kPsp));
     RunResult result;
     Picoseconds psp_time = 0;  // its cycles are not all the same length
     try {
@@ -753,14 +754,17 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 on_second();
         }
 
+        // The PSP's, the last, is not looked at before it is first let go: a console that
+        // never uses it pays nothing for it in this loop, which runs for every turn.
+        const unsigned processors = psp_started_ ? kProcessors : kPsp;
         // A processor that is asleep has the machine's time.
-        for (unsigned p = 0; p < kProcessors; p++)
+        for (unsigned p = 0; p < processors; p++)
             if (asleep_[p])
                 time_[p] = std::max(time_[p], scheduler.now());
         // Smallest time first; at equal times one that is asleep is looked at before
         // one that is awake (or it would never be), and then the lowest number.
         unsigned order[kProcessors];
-        for (unsigned p = 0; p < kProcessors; p++) {
+        for (unsigned p = 0; p < processors; p++) {
             unsigned at = p;
             for (; at > 0; at--) {
                 const unsigned other = order[at - 1];
@@ -772,7 +776,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         }
 
         bool ran = false;
-        for (unsigned p : order) {
+        for (unsigned i = 0; i < processors; i++) {
+            const unsigned p = order[i];
             if (!runnable(p))
                 continue;
             // Between two frames nobody sees the syscon, unless it takes the power away.

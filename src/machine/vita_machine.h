@@ -210,7 +210,7 @@ private:
         case kCmep: return cmep_state_ == CmepState::Running;
         case kVenezia: return !venezia_->held();
         case kVip: return !vip_->held() && vip_instruction_ != 0;
-        case kPsp: return kermit_->running();
+        case kPsp: return psp_started_ && kermit_->running();
         default: return released_;
         }
     }
