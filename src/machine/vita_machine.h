@@ -41,7 +41,7 @@ inline constexpr Addr dram2 = 0x80000000;            // a second bank, on develo
 inline constexpr Addr video_ram = 0x20000000, video_ram_size = 0x8000000;  // 128 MiB, beside the GPU
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr venezia_ram = 0x1F840000;  // the Cmep's second secure RAM: one memory
-inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000, dsi0 = 0xE5050000, gpu = 0xE8400000;
+inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000, cif0 = 0xE3020000, csi0 = 0xE3050000, dsi0 = 0xE5050000, gpu = 0xE8400000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7

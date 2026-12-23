@@ -519,6 +519,36 @@ void gpu_texture_formats() {
     CHECK(floats(0x0B, 0, 0) == (Four{1, 0, 0, 0}) && floats(0x0B, 2, 0) == (Four{1, 1, 1, 1}) && floats(0x0B, 4, 0) == (Four{1, 1, 1, 0}) && floats(0x0B, 6, 0) == (Four{0, 0, 0, 1}));
 }
 
+void gpu_texture_planes() {
+    World w;
+    GpuView view = w.view();
+    // 16 x 4: Y is 100, 101 and so on; Cb is 128 and 130 for the first squares, Cr is 128, 128, 138.
+    Bytes data(16 * 4 * 3 / 2, 128);
+    for (unsigned n = 0; n < 64; n++)
+        data[n] = static_cast<std::uint8_t>(100 + n);
+    data[64 + 1] = 130;
+    data[64 + 16 + 2] = 138;
+    Words words(data.size() / 4);
+    for (std::size_t n = 0; n < words.size(); n++)
+        words[n] = rd32(data, 4 * n);
+    const std::uint32_t at = w.put(words);
+    TextureCache cache;
+    CHECK(throws<GpuUnknown>([&] { cache.get(view, texture_words(3, 0x91, 16, 4, at)); }));
+    // Red Y + 2 Cr, green Y - Cr, blue Y + 2 Cb, with 128 as the middle; the second one only has Y.
+    const auto two = [](int low, int high, unsigned bits) { return (static_cast<std::uint32_t>(low) & ((1u << bits) - 1)) | (static_cast<std::uint32_t>(high) & ((1u << bits) - 1)) << 16; };
+    cache.conversions = {{{two(512, 512, 12), two(512, 0, 12), two(0, 1024, 12), two(1024, -512, 12), two(0, -512, 13), two(256, -512, 13)},
+                          {two(512, 512, 12), two(512, 0, 12), 0, 0, 0, 0}}};
+    const Texture& t = cache.get(view, texture_words(3, 0x91, 16, 4, at));
+    CHECK(t.pixel(0, 0) == 0xFF64'6464 && t.pixel(1, 1) == 0xFF75'7575);
+    CHECK(t.pixel(2, 0) == 0xFF6A'6666 && t.pixel(3, 1) == 0xFF7B'7777 && t.pixel(2, 2) == 0xFF86'8686);
+    CHECK(t.pixel(4, 0) == 0xFF68'5E7C);
+    CHECK(cache.get(view, texture_words(3, 0x91, 16, 4, at, 1)).pixel(4, 0) == 0xFF7C'6868);
+    CHECK(cache.get(view, texture_words(3, 0x91, 16, 4, at, 2)).pixel(4, 0) == 0xFF68'6868);
+    cache.conversions[0] = cache.conversions[1];
+    CHECK(cache.get(view, texture_words(3, 0x91, 16, 4, at)).pixel(4, 0) == 0xFF68'6868);
+    CHECK(throws<GpuUnknown>([&] { cache.get(view, texture_words(3, 0x91, 8, 4, at)); }));
+}
+
 void gpu_texture_sampling() {
     Texture t;
     t.width = t.height = 2;
@@ -966,6 +996,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
     tests["gpu_texture_layouts"] = gpu_texture_layouts;
     tests["gpu_texture_formats"] = gpu_texture_formats;
+    tests["gpu_texture_planes"] = gpu_texture_planes;
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_picture"] = gpu_picture;

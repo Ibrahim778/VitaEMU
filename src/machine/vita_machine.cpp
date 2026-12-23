@@ -9,6 +9,9 @@
 #include "boot/loader_image.h"
 #include "common/bytes.h"
 #include "hw/register_list.h"
+#include "hw/board/camera_sensor.h"
+#include "hw/board/clock_generator.h"
+#include "hw/soc/camera_port.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
 #include "hw/soc/spi_master.h"
@@ -215,6 +218,20 @@ void VitaMachine::map_lowio() {
     cmep.pervasive().venezia = venezia;
     cmep.pervasive().on_venezia_reset = [venezia = venezia.get()](bool held) { venezia->hold(held); };
     i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
+    i2c_[0]->attach(ClockGenerator::kAddress, std::make_shared<ClockGenerator>());
+    // On this board the camera at the back is on bus 0 and port 0, the one at the front on 1.
+    for (unsigned n = 0; n < 2; n++) {
+        const auto sensor = std::make_shared<CameraSensor>(n == 1);
+        i2c_[n]->attach(CameraSensor::kAddress, sensor);
+        const auto receiver = make_csi_receiver();
+        const auto port = std::make_shared<CameraPort>(n, receiver, arm_bus, cmep.diag, scheduler);
+        port->period = [sensor]() -> std::optional<Picoseconds> { return sensor->sends() ? std::optional(sensor->period()) : std::nullopt; };
+        port->see = [sensor](std::uint64_t number, unsigned width, unsigned height) { return sensor->see(number, width, height); };
+        port->on_interrupt = line(166 + 2 * n);
+        port->on_alarm_set = [this] { wake_ends_slice(); };
+        arm_bus.map_device(armmap::cif0 + 0x10000 * n, 0x1000, port);
+        arm_bus.map_device(armmap::csi0 + 0x10000 * n, 0x1000, receiver);
+    }
     arm_bus.map_device(cmepmap::dmac5_keyring, 0x1000, cmep.dma_keyring->arm_side());
     static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
     for (unsigned n = 0; n < std::size(kDmac); n++) {

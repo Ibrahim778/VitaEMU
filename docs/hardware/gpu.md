@@ -135,7 +135,13 @@ a conversion that repeats, are known.
 Four words: filters and what is outside, layout, format and size, address, palette and the order
 of the channels. Layouts: swizzled (x and y bits in turns, y first), linear, tiles of 32 x 32,
 and linear with a length of its own. Formats: 8, 16, 24 and 32 bits of whole numbers, palettes of
-16 and 256, and BC1 to BC3.
+16 and 256, BC1 to BC3, and Y, Cb and Cr in three planes (one Cb and one Cr for four pixels).
+
+The last are turned into red, green and blue with one of the two conversions of the scene, which
+bit 1 of the order chooses; bit 0 puts Cr first. A conversion is six words of the render details,
+two numbers to a word: what Y, Cb and Cr each add to red, green and blue (12 bits, 512 is 1), then
+what is added to each (13 bits, 2 is one step of 255). The words are at 52 and 56, their last two
+at 60 and 62, and 61 and 63.
 
 A texture can have smaller copies of itself: bits 20:17 of the first word are how many. They
 follow the picture without a gap, each half as wide and high as the one before (the pictures in

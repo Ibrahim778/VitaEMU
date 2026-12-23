@@ -5,11 +5,14 @@
 
 #include "crypto/crypto.h"
 #include "hw/board/audio_codec.h"
+#include "hw/board/camera_sensor.h"
+#include "hw/board/clock_generator.h"
 #include "hw/board/oled_panel.h"
 #include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
 #include "common/io.h"
 #include "hw/register_list.h"
+#include "hw/soc/camera_port.h"
 #include "hw/soc/dma_keyring.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/i2c.h"
@@ -390,6 +393,96 @@ void sound_file_is_wav() {
     CHECK(throws<std::runtime_error>([&] { SoundFile(path / "no" / "such.wav"); }));
 }
 
+void clock_generator_registers() {
+    ClockGenerator clock;
+    const auto read = [&](std::uint8_t at) {
+        clock.start(false), clock.write(at), clock.start(true);
+        return clock.read();
+    };
+    CHECK(read(0x80) == 0x1C);
+    clock.start(false), clock.write(0x81), clock.write(0x1B), clock.write(5);
+    CHECK(read(0x81) == 0x1B && read(0x82) == 5);
+    clock.start(false), clock.write(0x80), clock.write(0);
+    CHECK(read(0x80) == 0x1C);
+}
+
+void camera_sensor_registers() {
+    CameraSensor camera(true);
+    const auto set = [&](std::uint16_t at, std::initializer_list<int> values) {
+        camera.start(false), camera.write(static_cast<std::uint8_t>(at >> 8)), camera.write(static_cast<std::uint8_t>(at));
+        for (const int v : values)
+            camera.write(static_cast<std::uint8_t>(v));
+    };
+    set(0x300A, {}), camera.start(true);
+    CHECK(camera.read() == 0x77 && camera.read() == 0x35);
+    set(0x3500, {1, 2, 3}), set(0x3501, {}), camera.start(true);
+    CHECK(camera.read() == 2 && camera.read() == 3 && camera.read() == 0);
+    set(0x300A, {1}), set(0x300A, {}), camera.start(true);
+    CHECK(camera.read() == 0x77);
+    // On, at 788 clocks a line and 508 lines: 30 pictures a second. A reset ends it.
+    set(0x0100, {1});
+    CHECK(!camera.sends());
+    set(0x3035, {0x21, 0x44, 0x12}), set(0x380C, {0x03, 0x14, 0x01, 0xFC});
+    CHECK(camera.sends() && camera.period() / 1'000'000 == 33358);
+    set(0x3035, {0x41});
+    CHECK(camera.period() / 1'000'000 == 66717);
+    set(0x0103, {1});
+    CHECK(!camera.sends());
+    // It sees something that moves, and not what the other one does.
+    CHECK(camera.see(0, 64, 48).pixels != camera.see(30, 64, 48).pixels && camera.see(0, 64, 48).pixels != CameraSensor(false).see(0, 64, 48).pixels);
+}
+
+void camera_port_fills_buffers() {
+    constexpr Picoseconds kFrame = 1'000'000'000;
+    Diagnostics diag;
+    Scheduler scheduler;
+    Bus bus;
+    bus.map_ram(0x1000'0000, std::make_shared<Ram>(0x1'0000), 0, 0x1'0000, "ram");
+    const auto receiver = make_csi_receiver();
+    CameraPort port(0, receiver, bus, diag, scheduler);
+    bool on = false, level = false;
+    port.period = [&]() -> std::optional<Picoseconds> { return on ? std::optional(kFrame) : std::nullopt; };
+    port.see = [](std::uint64_t number, unsigned width, unsigned height) {
+        return Picture{width, height, std::vector<std::uint32_t>(std::size_t{width} * height, number ? 0x0000FF : 0xFFFFFF)};  // white, then red
+    };
+    port.on_interrupt = [&](bool l) { level = l; };
+    for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x14u, 0u}, {0x28u, 2u}, {0x30u, 0u}, {0x34u, 4u}, {0x38u, 0u},
+                                    {0x3Cu, 2u}, {0x40u, 0u}, {0x50u, 16u}, {0x5Cu, 8u}, {0x90u, 0u}, {0xC0u, 0x100000u}, {0x18u, 1u}})
+        port.write(at, 4, value);
+    constexpr Addr kPlanes[3][3] = {{0x4C, 0x54, 0x58}, {0x78, 0x7C, 0x80}, {0x84, 0x88, 0x8C}};
+    for (unsigned b = 0; b < 3; b++)
+        for (unsigned p = 0; p < 3; p++)
+            port.write(kPlanes[b][p], 4, 0x1000'0000 + 0x1000 * b + 0x100 * p);
+    CHECK(port.read(0x08, 4) == 0);
+    port.write(0x04, 4, 1);
+    receiver->write(0x000, 4, 1);
+    receiver->write(0x008, 4, 1);
+    scheduler.advance(100 * kFrame);  // the camera is not on yet
+    CHECK(port.read(0x08, 4) == 1 && port.read(0xBC, 4) == 0 && !level);
+    on = true;
+    scheduler.advance(100 * kFrame - scheduler.now() % kFrame);
+    CHECK(level && port.read(0xBC, 4) == 0x100'0000);
+    port.write(0x00, 4, 1);
+    port.write(0xBC, 4, 0x100'0000);
+    CHECK(!level && port.read(0x08, 4) == 0);
+    // Started again it begins with the first buffer.
+    port.write(0x04, 4, 1);
+    scheduler.advance(kFrame);
+    CHECK(port.read(0xB4, 4) == 1 && level);
+    const auto byte = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(bus.read(at, 1, v));
+        return v;
+    };
+    CHECK(byte(0x1000'0000) == 82 && byte(0x1000'0013) == 82 && byte(0x1000'0004) == 0);  // red's Y, on both lines
+    CHECK(byte(0x1000'0100) == 90 && byte(0x1000'0109) == 90 && byte(0x1000'0200) == 240);
+    scheduler.advance(3 * kFrame);
+    CHECK(port.read(0xB4, 4) == 1 && !diag.stopped());
+    port.write(0x24, 4, 0xFF0001);
+    scheduler.advance(kFrame);
+    CHECK(diag.stopped());
+}
+
 void dmac_paces_sound() {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
@@ -455,6 +548,9 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["sound_track_places_and_mixes"] = sound_track_places_and_mixes;
     tests["sound_file_is_wav"] = sound_file_is_wav;
+    tests["clock_generator_registers"] = clock_generator_registers;
+    tests["camera_sensor_registers"] = camera_sensor_registers;
+    tests["camera_port_fills_buffers"] = camera_port_fills_buffers;
     tests["dmac_paces_sound"] = dmac_paces_sound;
     tests["register_list_starts"] = register_list_starts;
 }

@@ -17,7 +17,7 @@ namespace {
 // A geometry command, in words, and the details of its picture, which it points at.
 constexpr unsigned kFlags = 1, kBackground = 2, kDetails = 16, kTarget = 19, kSamples = 142, kStream = 148, kScreen = 160, kPlaces = 165;
 constexpr std::uint32_t kFirst = 1, kFourSamples = 0xC000'0000, kMiddle = 0x88;
-constexpr unsigned kDepthControl = 27, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40;
+constexpr unsigned kDepthControl = 27, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40, kConversions = 52;
 constexpr std::uint32_t kDepthKept = 6;  // of the depth control: read before the scene, written after it
 
 // Of the tiler's word about hidden surfaces.
@@ -196,6 +196,7 @@ void Renderer::geometry(Addr directory, const Command& command, const CodeBases&
     Target& target = targets_[command[kTarget]];
     if (command[kFlags] & kFirst)
         target = {};
+    textures_.conversions = {};  // which come with the picture
     GpuView memory(bus_, directory);
     std::uint32_t at = command[kStream];
     constexpr unsigned kLongest = 1'000'000;
@@ -518,7 +519,11 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     Target& target = found->second;
     GpuView memory(bus_, directory);
     textures_.next_scene();
-    const auto details = memory.words<48>(command[kDetails]);
+    const auto details = memory.words<64>(command[kDetails]);
+    for (unsigned n = 0; n < 2; n++) {
+        const unsigned at = kConversions + 4 * n;
+        textures_.conversions[n] = {details[at], details[at + 1], details[at + 2], details[at + 3], details[kConversions + 8 + n], details[kConversions + 10 + n]};
+    }
     if (details[kDepthControl] & kDepthKept)
         throw GpuUnknown("a picture with depth control " + hex(details[kDepthControl]));
 

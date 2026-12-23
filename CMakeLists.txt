@@ -175,6 +175,9 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/spi_master.cpp
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
+    src/hw/board/clock_generator.cpp
+    src/hw/board/camera_sensor.cpp
+    src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
     src/hw/soc/dmac.cpp
     src/hw/cmep/bignum.cpp
@@ -271,8 +274,8 @@ foreach(t
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav register_list_starts
+        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_calls
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end

@@ -22,6 +22,10 @@ public:
 
 using TextureWords = std::array<std::uint32_t, 4>;
 
+// How a scene turns Y, Cb and Cr into red, green and blue. As the driver gives them: twelve
+// numbers, two to a word; 512 of the first nine is 1, and 2 of the last three is 1/255.
+using ColourWords = std::array<std::uint32_t, 6>;
+
 struct Texture {
     // How an address outside the texture is brought back into it.
     enum class Outside : std::uint8_t { Repeat, Mirror, Clamp, MirrorOnce };
@@ -59,12 +63,14 @@ private:
 class TextureCache {
 public:
     const Texture& get(GpuView& memory, const TextureWords& words);
+    std::array<ColourWords, 2> conversions{};  // of the scene
     void next_scene();
     void clear() { kept_.clear(); }
 
 private:
     struct Kept {
         TextureWords words;
+        ColourWords conversion;
         std::vector<std::uint8_t> stored, palette;
         Texture texture;
         unsigned unused = 0;

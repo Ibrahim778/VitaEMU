@@ -20,7 +20,7 @@ std::string hex(std::uint32_t v) {
 enum class Layout { Swizzled = 0, Linear = 3, Tiled = 4, Strided = 6 };
 enum Format : std::uint32_t {
     kU8 = 0x00, kU4444 = 0x02, kU1555 = 0x04, kU565 = 0x05, kU8U8 = 0x07, kF16 = 0x0B, kU8888 = 0x0C, kF16x4 = 0x1B,
-    kBc1 = 0x85, kBc2 = 0x86, kBc3 = 0x87, kP4 = 0x94, kP8 = 0x95, kU888 = 0x98,
+    kBc1 = 0x85, kBc2 = 0x86, kBc3 = 0x87, kYuv420 = 0x91, kP4 = 0x94, kP8 = 0x95, kU888 = 0x98,
 };
 
 struct Shape {
@@ -40,6 +40,8 @@ unsigned bits_of(std::uint32_t format) {
     case kU8:
     case kP8:
         return 8;
+    case kYuv420:
+        return 12;  // with its share of the other two planes
     case kU4444:
     case kU1555:
     case kU565:
@@ -243,6 +245,8 @@ Shape shape_of(const TextureWords& w) {
         if (w[2] & 3 || w[3] & 0x0C00'0000)
             throw GpuUnknown("a texture whose largest copies are left out");
     }
+    if (s.format == kYuv420 && (s.layout != Layout::Linear || s.levels > 1 || s.width % 16 || s.height % 2 || s.swizzle > 3))
+        throw GpuUnknown("a texture in three planes of type " + std::to_string(type) + ", " + std::to_string(s.width) + " x " + std::to_string(s.height) + " and order " + std::to_string(s.swizzle));
     measure(s);
     if (type == 6) {
         s.stride = (((w[0] >> 9 & 7) | (w[0] >> 14 & 0x1FF8) | (w[0] & 6) << 12) + 1) * 32 / s.bits;
@@ -276,7 +280,37 @@ std::array<float, 4> halves(std::uint32_t format, std::uint32_t swizzle, const s
     return out;
 }
 
-void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<std::uint8_t>& palette, Texture& t) {
+// Y for every pixel, then Cb and Cr, or Cr and Cb, for every four.
+void planes(const Shape& s, const std::uint8_t* stored, const ColourWords& conversion, Texture& t) {
+    const auto number = [&](unsigned n, unsigned bits) {
+        const int v = static_cast<int>(conversion[n / 2] >> (n % 2 * 16) & ((1u << bits) - 1));
+        return v < 1 << (bits - 1) ? v : v - (1 << bits);
+    };
+    int by[3][3], add[3];
+    for (unsigned c = 0; c < 3; c++) {
+        for (unsigned from = 0; from < 3; from++)
+            by[c][from] = number(from * 3 + c, 12);
+        add[c] = number(9 + c, 13) * 256;
+    }
+    const std::uint8_t* first = stored + std::size_t{s.width} * s.height;
+    const std::uint8_t* second = first + std::size_t{s.width} * s.height / 4;
+    if (s.swizzle & 1)
+        std::swap(first, second);
+    t.pixels.reserve(std::size_t{t.width} * t.height);
+    for (unsigned y = 0; y < t.height; y++)
+        for (unsigned x = 0; x < t.width; x++) {
+            const std::size_t at = std::size_t{y / 2} * (s.width / 2) + x / 2;
+            const int luma = stored[std::size_t{y} * s.width + x], cb = first[at], cr = second[at];
+            unsigned out[3];
+            for (unsigned c = 0; c < 3; c++)
+                out[c] = static_cast<unsigned>(std::clamp((luma * by[c][0] + cb * by[c][1] + cr * by[c][2] + add[c] + 256) >> 9, 0, 255));
+            t.pixels.push_back(rgba(out[0], out[1], out[2], 255));
+        }
+}
+
+void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<std::uint8_t>& palette, const ColourWords& conversion, Texture& t) {
+    if (s.format == kYuv420)
+        return planes(s, stored, conversion, t);
     if (s.format == kF16x4 || s.format == kF16) {
         t.floats.reserve(std::size_t{t.width} * t.height);
         for (unsigned y = 0; y < t.height; y++)
@@ -401,10 +435,13 @@ void Texture::sample(const float* at_u, const float* at_v, const float* levels, 
 const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     const Shape s = shape_of(words);
     const std::size_t colours = s.format == kP4 ? 64 : s.format == kP8 ? 1024 : 0;
+    const ColourWords conversion = s.format == kYuv420 ? conversions[s.swizzle >> 1] : ColourWords{};
+    if (s.format == kYuv420 && conversion == ColourWords{})
+        throw GpuUnknown("a texture of Y, Cb and Cr outside a picture");
     std::size_t size = 0;
     for (auto [n, level] = std::pair{0u, s}; n < s.levels; n++, level = halved(level))
         size += level.size;
-    const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words; });
+    const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words && k.conversion == conversion; });
     if (found != kept_.end()) {
         if (!found->unused)
             return found->texture;  // already used by this scene, whose memory does not change
@@ -416,6 +453,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     }
     Kept& k = kept_.emplace_back();
     k.words = words;
+    k.conversion = conversion;
     Texture& t = k.texture;
     t.width = s.width;
     t.height = s.height;
@@ -441,14 +479,14 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         memory.read(s.palette, k.palette.data(), colours);
         const std::uint8_t* from = k.stored.data();
         Texture smaller = t;
-        take_apart(s, from, k.palette, t);
+        take_apart(s, from, k.palette, conversion, t);
         t.smaller.reserve(s.levels - 1);
         for (Shape level = s; t.smaller.size() + 1 < s.levels;) {
             from += level.size;
             level = halved(level);
             smaller.width = level.width;
             smaller.height = level.height;
-            take_apart(level, from, k.palette, t.smaller.emplace_back(smaller));
+            take_apart(level, from, k.palette, conversion, t.smaller.emplace_back(smaller));
         }
     } catch (...) {
         kept_.pop_back();
