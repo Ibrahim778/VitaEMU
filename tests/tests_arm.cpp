@@ -1040,6 +1040,112 @@ void arm_mmu_short_descriptors() {
     CHECK(rig.core.reg(6) == 0x00200010 && rig.core.reg(7) == 0x77 && rig.core.reg(9) == 0 && rig.core.reg(10) == 0xAA);
 }
 
+// Every core knows which one it is: MPIDR's low bits, with the multiprocessing bit set.
+void arm_core_number() {
+    for (unsigned index = 0; index < 4; index++) {
+        Rig rig(index);
+        rig.load(0, {
+                        mrc(15, 0, 0, 0, 0, 5),     // 0: mrc p15, 0, r0, c0, c0, 5   (MPIDR)
+                        b(4, 4),                    // 4: b .
+                    });
+        CHECK(rig.core.run(1).cycles == 1 && rig.core.reg(0) == (0x80000000u | index));
+        rig.core.reset();
+        CHECK(rig.core.reg(0) == 0);
+        CHECK(rig.core.run(1).cycles == 1 && rig.core.reg(0) == (0x80000000u | index));
+        CHECK(rig.cp15(0, 0, 0, 5) == (0x80000000u | index));
+    }
+}
+
+// SCTLR has bits a Cortex-A9 always reads as one, whatever is written, in both worlds.
+void arm_sctlr_fixed_bits() {
+    Rig rig;
+    rig.load(0, {
+                    mov_imm(0, 0),              // 00: mov r0, #0
+                    mcr(15, 0, 0, 1, 0, 0),     // 04: mcr p15, 0, r0, c1, c0, 0   (SCTLR)
+                    mrc(15, 0, 1, 1, 0, 0),     // 08: mrc p15, 0, r1, c1, c0, 0
+                    0xF1020016u,                // 0C: cps #0x16                   (Monitor mode)
+                    mov_imm(2, 1),              // 10: mov r2, #1
+                    mcr(15, 0, 2, 1, 1, 0),     // 14: mcr p15, 0, r2, c1, c1, 0   (SCR.NS: the other world's registers)
+                    mcr(15, 0, 0, 1, 0, 0),     // 18: mcr p15, 0, r0, c1, c0, 0   (the non-secure SCTLR)
+                    mrc(15, 0, 3, 1, 0, 0),     // 1C: mrc p15, 0, r3, c1, c0, 0
+                    b(0x20, 0x20),              // 20: b .
+                });
+    RunResult r = rig.core.run(3);
+    CHECK(r.cycles == 3 && rig.core.reg(1) == 0x00C50078 && rig.cp15(0, 1, 0, 0) == 0x00C50078);
+    r = rig.core.run(6);
+    CHECK(r.cycles == 6 && rig.mode() == kMon && rig.core.pc() == 0x20);
+    CHECK(rig.core.reg(3) == 0x00C50078 && rig.cp15(0, 1, 0, 0, false) == 0x00C50078);
+
+    // What SKBL writes last. It turns the MMU on, so it is looked at from outside.
+    Rig on;
+    on.load(0, {
+                   movw(0, 0x5805),            // 0: movw r0, #0x5805
+                   movt(0, 0x2000),            // 4: movt r0, #0x2000
+                   mcr(15, 0, 0, 1, 0, 0),     // 8: mcr p15, 0, r0, c1, c0, 0
+               });
+    CHECK(on.core.run(3).cycles == 3 && on.cp15(0, 1, 0, 0) == 0x20C5587D);
+}
+
+// A 64 KiB page is one page from end to end, also for a guest that wrote SCTLR without
+// the bits that always read as one (bit 23 among them, which chose the table format
+// before ARMv6: four parts with permissions of their own).
+void arm_mmu_large_page() {
+    Rig rig;
+    rig.load(0x8000, {0x00000402,       // 0x000xxxxx -> 0x000xxxxx: section, PL1 read/write, accessed
+                      0x0000C001});     // 0x001xxxxx: page table at 0xC000
+    for (std::uint32_t at = 0xC000; at < 0xC040; at += 4)
+        rig.load(at, {0x0000941D});     // 0x0010xxxx -> 0x0000xxxx: large page, PL1 read/write, accessed, no execute
+    rig.load(0, {
+                    b(0, 0x100),                // 000: b 0x100
+                    b(4, 4),                    // 004: b .
+                    b(8, 8),                    // 008: b .
+                    b(0xC, 0xC),                // 00C: b .
+                    b(0x10, 0x10),              // 010: b .   (data abort)
+                });
+    rig.load(0x100, {
+                        movw(0, 0x8000),            // 100: movw r0, #0x8000
+                        mcr(15, 0, 0, 2, 0, 0),     // 104: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                        mov_imm(0, 1),              // 108: mov r0, #1
+                        mcr(15, 0, 0, 3, 0, 0),     // 10C: mcr p15, 0, r0, c3, c0, 0   (DACR: domain 0 is a client)
+                        movt(0, 0x2000),            // 110: movt r0, #0x2000            (AFE and M, nothing else)
+                        mcr(15, 0, 0, 1, 0, 0),     // 114: mcr p15, 0, r0, c1, c0, 0   (SCTLR)
+                        movw(1, 0x0200),            // 118: movw r1, #0x0200
+                        movt(1, 0x0010),            // 11C: movt r1, #0x0010
+                        str(0, 1, 0),               // 120: str r0, [r1]                (0x00100200)
+                        movw(1, 0x3FFC),            // 124: movw r1, #0x3FFC
+                        movt(1, 0x0010),            // 128: movt r1, #0x0010
+                        str(0, 1, 0),               // 12C: str r0, [r1]
+                        str(0, 1, 4),               // 130: str r0, [r1, #4]            (0x00104000)
+                        movw(1, 0xFFFC),            // 134: movw r1, #0xFFFC
+                        movt(1, 0x0010),            // 138: movt r1, #0x0010
+                        str(0, 1, 0),               // 13C: str r0, [r1]
+                        b(0x140, 0x140),            // 140: b .
+                    });
+    const RunResult r = rig.core.run(17);
+    if (rig.traced("exception"))
+        throw TestFailure(rig.trace.front());
+    CHECK(r.cycles == 17 && rig.core.pc() == 0x140 && rig.mode() == kSvcMode && !rig.diag.stopped());
+    for (std::uint32_t at : {0x200u, 0x3FFCu, 0x4000u, 0xFFFCu})
+        CHECK(rig.mem32(at) == 0x20000001);
+}
+
+// The preload engine is there and has nothing to do: its queue can be emptied, and it
+// says it is not running. The rest of it is not modelled.
+void arm_preload_engine_idle() {
+    Rig rig;
+    rig.load(0, {
+                    mov_imm(1, 0x5A),           // 00: mov r1, #0x5A
+                    mcr(15, 0, 1, 11, 2, 1),    // 04: mcr p15, 0, r1, c11, c2, 1   (FIFO flush)
+                    mrc(15, 0, 1, 11, 0, 2),    // 08: mrc p15, 0, r1, c11, c0, 2   (activity status)
+                    mcr(15, 0, 1, 11, 3, 0),    // 0C: mcr p15, 0, r1, c11, c3, 0   (pause: not modelled)
+                });
+    RunResult r = rig.core.run(3);
+    CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.core.reg(1) == 0 && !rig.diag.stopped());
+    r = rig.core.run(1);
+    CHECK(r.reason == StopReason::Fault && rig.diag.report().kind == "unmodelled system register");
+    CHECK(rig.said("p15, 0, c11, c3, 0") && rig.core.pc() == 0xC);
+}
+
 void arm_ldrex_strex() {
     Rig rig;
     rig.load(0x9000, {0x1234});
@@ -1404,6 +1510,10 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
     tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
     tests["arm_ldrex_strex"] = arm_ldrex_strex;
+    tests["arm_core_number"] = arm_core_number;
+    tests["arm_sctlr_fixed_bits"] = arm_sctlr_fixed_bits;
+    tests["arm_mmu_large_page"] = arm_mmu_large_page;
+    tests["arm_preload_engine_idle"] = arm_preload_engine_idle;
     tests["arm_impdef_registers"] = arm_impdef_registers;
     tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
     tests["arm_exception_storm_ends"] = arm_exception_storm_ends;

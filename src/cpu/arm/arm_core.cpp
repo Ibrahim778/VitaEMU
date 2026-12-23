@@ -96,7 +96,7 @@ struct ArmCore::Impl {
         must(uc_open(UC_ARCH_ARM, UC_MODE_ARM, &uc), "open");
         try {
             must(uc_ctl_set_cpu_model(uc, UC_CPU_ARM_CORTEX_A9), "CPU model");
-            must(uc_vita_system(uc), "system mode");
+            must(uc_vita_system(uc, static_cast<int>(index)), "system mode");
             // No stop address: a run ends by its count, a sleep or a stop from here.
             must(uc_ctl_exits_enable(uc), "exits");
             must(uc_vita_set_trace(uc, &on_cpu_event, this), "trace");

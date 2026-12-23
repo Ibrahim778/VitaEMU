@@ -1,7 +1,7 @@
 # The ARM cores: Cortex-A9
 
 What `src/cpu/arm` (`ArmCore`) gives a guest, where each fact came from, and what is
-still a guess. The console has four of these cores; stage 1 of milestone 4 runs core 0.
+still a guess. The console has four of these cores, each an `ArmCore` of its own.
 
 ## Sources
 
@@ -30,7 +30,7 @@ State after a cold reset (`ArmCore::reset`, and after construction), tested by
 | pc | 0 |
 | CPSR | Supervisor mode, ARM state, I and F set |
 | World | secure (SCR = 0) |
-| SCTLR (secure) | `0x00C50078`: MMU, caches, branch prediction, high vectors, access flag all off; the set bits are ones the A9 always reads as 1 |
+| SCTLR (secure) | `0x00C50078`: MMU, caches, branch prediction, high vectors, access flag all off; the set bits are ones the A9 always reads as 1, whatever is written (patch 0005, both worlds' copies; `arm_sctlr_fixed_bits`) |
 | VBAR, MVBAR, TTBR0/1, TTBCR, DACR | 0 |
 | CPACR, FPEXC | 0: VFP and NEON instructions are undefined until the guest enables them |
 
@@ -52,6 +52,7 @@ Each on this Unicorn in system mode, by the test named:
 | Thumb-2 reached by `blx`: `movw`/`movt`, `ldrd`/`strd`, IT blocks, `cbz` | `arm_thumb2_vfp_neon` |
 | VFP and NEON after CPACR and FPEXC.EN; undefined before | `arm_thumb2_vfp_neon` |
 | The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
+| A 64 KiB page is one page from end to end, also when SCTLR was written without its fixed bits | `arm_mmu_large_page` |
 | `ldrex`/`strex`/`clrex` | `arm_ldrex_strex` |
 | A prefetch abort from the guest's own page tables goes to the guest, with IFSR and IFAR | `arm_exception_storm_ends` |
 | A guest with no usable exception handler ends by its instruction count, by a fetch fault, or by the exception-loop stop below, never a hang | `arm_exception_storm_ends` |
@@ -67,6 +68,7 @@ Everything else in the table worked as Unicorn stood after patches 0001 to 0003.
 | Register | Value | From |
 |---|---|---|
 | MIDR (`c0, 0, c0, 0`) | `0x410FC090`: ARM, Cortex-A9, r0p0 | QEMU's model. A console's revision is not known (stand-in 50) |
+| MPIDR (`c0, 0, c0, 5`) | `0x80000000` + the core's number, 0 to 3: multiprocessing extensions, not a uniprocessor, cluster 0 | The architecture's layout; the core number is `ArmCore`'s `index` (patch 0005, `arm_core_number`). Cluster 0 is assumed (stand-in 64) |
 | CCSIDR, level 1 data (CSSELR = 0) | `0xE01FE019`: 4 ways, 256 sets, 32-byte lines = 32 KiB | Set by the patch; the milestone plan's value. QEMU's model has 16 KiB (stand-in 50) |
 | CCSIDR, level 1 instruction (CSSELR = 1) | `0x201FE019`: the same geometry | Assumed equal to the data cache (stand-in 50) |
 | CLIDR | `0x09000003`: level 1 only, separate caches | QEMU's model. The level 2 cache is a separate device (PL310), not seen here |
@@ -74,8 +76,7 @@ Everything else in the table worked as Unicorn stood after patches 0001 to 0003.
 | PMCR (`c9, 0, c12, 0`) read-only part | `0x41002000`: implementer ARM, 4 event counters, ID code 0 | QEMU's model. A real A9 reports `0x41093000` (six counters) (stand-in 51) |
 | Other ID registers (ID_PFR, ID_MMFR, ID_ISAR, MVFR, FPSID) | as in Unicorn's `cortex_a9_initfn` | QEMU's model |
 
-MPIDR and the SCU base (CBAR) are per core and belong to the task that brings up the
-other cores.
+The SCU base (CBAR, `p15, 4, c15, c0, 0`) is QEMU's, zero; nothing has read it.
 
 ## Implementation-defined and auxiliary registers
 
@@ -87,7 +88,9 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
 | Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
 | Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
-| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). There is no preload engine: its other registers and operations at `c11` stop the run (below), and NSACR.PLE is not consulted | no |
+| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). NSACR.PLE is not consulted | no |
+| PLEASR, preload engine activity status | `p15, 0, c11, c0, 2` | Reads 0: not running (patch 0005). Read-only | no |
+| Preload engine FIFO flush | `p15, 0, c11, c2, 1` | Accepted, nothing to do (patch 0005). Write-only. The name and the encoding are from the Cortex-A9 technical reference manual | no |
 | TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
 | TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
 | JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JIDR and JMCR stay constants 0: Jazelle is not implemented | no |
@@ -140,8 +143,9 @@ mode: the wildcard's own access rights are not consulted. `ArmCore::sysreg` refu
 the same coordinates.
 
 The same stop is given for something a Cortex-A9 does have and this model does not:
-**the preload engine** at `p15, 0, c11`, everything but PLEUAR (its ID, status and
-parameter registers and its operations). The patch defines the whole of `p15, 0, c11`
+**the preload engine** at `p15, 0, c11`, everything but the three registers in the table
+above: its ID and parameter registers and the operations that would start, pause or
+resume it. Nothing can start it, so it is always idle (stand-in 65). The patch defines the whole of `p15, 0, c11`
 (the 32-bit `mrc`/`mcr` accesses) so that these are a stop and not an undefined
 instruction. A 64-bit (`mcrr`/`mrrc`) access to `p15 c11` has no definition and is an
 undefined instruction.

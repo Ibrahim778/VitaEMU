@@ -1,0 +1,123 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index d3434805..d7d96863 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -281,7 +281,7 @@ struct uc_struct {
+     reg_reset_t reg_reset;
+     /* VitaEMU system mode: guest exceptions go to the guest's vectors. */
+     bool vita_system;
+-    void (*vita_enter_system)(struct uc_struct *uc);
++    void (*vita_enter_system)(struct uc_struct *uc, int core);
+     void (*vita_set_line)(struct uc_struct *uc, int line, int level);
+     uc_err (*vita_sysreg_read)(struct uc_struct *uc, int cp, int opc1, int crn,
+                                int crm, int opc2, int secure,
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index cfa5b348..7645b621 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1067,11 +1067,14 @@ uc_err uc_emu_stop(uc_engine *uc);
+  before the first run.
+ 
+  @uc: handle returned by uc_open()
++ @core: which of the four cores this CPU is, 0 to 3: what the guest reads in
++   the low bits of MPIDR
+ 
+- @return UC_ERR_OK on success, UC_ERR_ARCH for an architecture other than ARM.
++ @return UC_ERR_OK on success, UC_ERR_ARG for a core number out of range,
++   UC_ERR_ARCH for an architecture other than ARM.
+ */
+ UNICORN_EXPORT
+-uc_err uc_vita_system(uc_engine *uc);
++uc_err uc_vita_system(uc_engine *uc, int core);
+ 
+ /*
+  VitaEMU: raise or lower an interrupt input of an ARM instance in system mode.
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index adc01f62..b605e088 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -4387,6 +4387,15 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ {
+     ARMCPU *cpu = env_archcpu(env);
+ 
++    if (env->uc->vita_system) {
++        /*
++         * VitaEMU: these read as one on a Cortex-A9 whatever is written.
++         * One of them, bit 23, selected the page table format before ARMv7,
++         * and the table walk still looks at it.
++         */
++        value |= 0x00c50078;
++    }
++
+     if (raw_read(env, ri) == value) {
+         /* Skip the TLB flush if nothing actually changed; Linux likes
+          * to do a lot of pointless SCTLR writes.
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index 4a880282..fc58c015 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -787,7 +787,7 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+       .fieldoffset = offsetof(CPUARMState, vita.tlblr) },
+     /*
+      * The preload engine's registers and operations, the 32-bit ones, all
+-     * at p15 0 c11. Only PLEUAR (below, which replaces its place in this) is
++     * at p15 0 c11. The three below replace their places in this and are
+      * modelled; the wildcard makes the rest "unmodelled"
+      * (vita_cp_unmodelled) instead of undefined instructions, which they
+      * are not on the processor.
+@@ -795,6 +795,13 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+     { .name = "VITA_PLE", .cp = 15, .crn = 11, .crm = CP_ANY, .opc1 = 0,
+       .opc2 = CP_ANY, .access = PL1_RW,
+       .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++    /* Preload Engine Activity Status Register: not running */
++    { .name = "VITA_PLEASR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
++      .opc2 = 2, .access = PL1_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
++      .resetvalue = 0 },
++    /* Preload Engine FIFO flush: there is never anything in the FIFO */
++    { .name = "VITA_PLEFF", .cp = 15, .crn = 11, .crm = 2, .opc1 = 0,
++      .opc2 = 1, .access = PL1_W, .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
+     /* Auxiliary Control Register: the model has it as a constant 0 */
+     { .name = "VITA_ACTLR", .cp = 15, .crn = 1, .crm = 0, .opc1 = 0, .opc2 = 1,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+@@ -811,7 +818,7 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+ };
+ 
+ /* VitaEMU: exceptions are the guest's, and the CPU starts in the secure world. */
+-static void arm_vita_enter_system(struct uc_struct *uc)
++static void arm_vita_enter_system(struct uc_struct *uc, int core)
+ {
+     ARMCPU *cpu = ARM_CPU(uc->cpu);
+     if (uc->vita_system) {
+@@ -820,6 +827,7 @@ static void arm_vita_enter_system(struct uc_struct *uc)
+     uc->vita_system = true;
+     uc->vita_secure = true;
+     cpu->env.cp15.scr_el3 &= ~SCR_NS;
++    cpu->mp_affinity = core; /* MPIDR: cluster 0, this core */
+     /*
+      * The level 1 caches: 32 KiB, 4 ways, 256 sets of 32-byte lines (the
+      * model's Cortex-A9 has 16 KiB ones). Read through CCSIDR.
+diff --git a/uc.c b/uc.c
+index 88ac162e..58973a3b 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3070,14 +3070,18 @@ void trace_end(uc_tracer *tracer, trace_loc loc, const char *fmt, ...)
+ #endif
+ 
+ UNICORN_EXPORT
+-uc_err uc_vita_system(uc_engine *uc)
++uc_err uc_vita_system(uc_engine *uc, int core)
+ {
+     UC_INIT(uc);
+     if (!uc->vita_enter_system) {
+         restore_jit_state(uc);
+         return UC_ERR_ARCH;
+     }
+-    uc->vita_enter_system(uc);
++    if (core < 0 || core > 3) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    uc->vita_enter_system(uc, core);
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }

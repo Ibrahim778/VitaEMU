@@ -279,7 +279,7 @@ PL310: `+0x000` reads `0x410000C7`; storage `+0x100 +0x104 +0x108 +0x10C +0xF60 
 - [ ] **Step 5: Documents.** `kernel-boot-loader.md`: a "0x83 to 0x88 (seen)" section with the access table, the differences from psp2 (`0xE6000094` holds `0x00EC0004` where psp2 says `0x00EC0604`), and what stage 3 starts from. README's status. Run a search of the diff for serial text and key bytes.
 - [ ] **Step 6: Commit** (`SKBL reaches 0x88 on four cores`).
 
-Then superpowers:executing-plans' final whole-branch review, and superpowers:finishing-a-development-branch.
+Then a review of the whole branch, done in the same session with no reviewer agent (user decision), and superpowers:finishing-a-development-branch.
 
 ## Not in this stage
 

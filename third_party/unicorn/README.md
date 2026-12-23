@@ -26,7 +26,7 @@ drive the interrupt inputs.
 
 | Function | What it does |
 |---|---|
-| `uc_err uc_vita_system(uc_engine*)` | Puts the instance in system mode, once, before the first run: guest exceptions are delivered to the guest's own vectors, as upstream QEMU does, and the CPU is in the secure world (SCR.NS clear). |
+| `uc_err uc_vita_system(uc_engine*)` (patch 0005 adds the core's number) | Puts the instance in system mode, once, before the first run: guest exceptions are delivered to the guest's own vectors, as upstream QEMU does, and the CPU is in the secure world (SCR.NS clear). |
 | `uc_err uc_vita_set_line(uc_engine*, int line, int level)` | Raises or lowers IRQ (`line` 0) or FIQ (`line` 1). Level-sensitive. |
 
 Files changed:
@@ -109,6 +109,28 @@ Files changed:
 - `qemu/target/arm/helper.c`: the callback is called from `arm_cpu_do_interrupt`
   (every exception and interrupt goes through it), and a world change is looked for
   after an exception entry, after a write of the CPSR mode bits and after a write of SCR.
+
+### 0005-a9-identity.patch
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_system(uc_engine*, int core)` | Replaces the one-argument form of patch 0001. `core` is 0 to 3 (`UC_ERR_ARG` otherwise) and is what MPIDR's low bits give the guest. |
+
+In system mode also:
+
+- SCTLR's bits `0x00C50078` stay one whatever is written, as on a Cortex-A9. QEMU keeps
+  exactly what is written. A guest that writes them as zero then loses bit 23, which
+  before ARMv7 selected the page-table format and which QEMU's table walk still
+  consults: a 64 KiB page then has four parts with their own permissions.
+- Two registers of the preload engine: its activity status (`p15, 0, c11, c0, 2`, reads
+  zero: not running) and its FIFO flush (`p15, 0, c11, c2, 1`, a write, nothing to do).
+  The rest of `p15, 0, c11` is still reported as unmodelled.
+
+Files changed:
+
+- `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the new argument.
+- `qemu/target/arm/unicorn_arm.c`: `ARMCPU.mp_affinity` from it; the two registers.
+- `qemu/target/arm/helper.c`: `sctlr_write`.
 
 ## Changing a patch
 
