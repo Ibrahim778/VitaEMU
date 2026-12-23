@@ -2070,7 +2070,7 @@ void vita_machine_memory_map() {
     for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
                    cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::mailbox, cmepmap::boot_status,
                    cmepmap::status_block, cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
-                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::ddrc, cmepmap::bignum, Addr{0x1A000100},
+                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum, Addr{0x1A000100},
                    Addr{0x1A001000}, Addr{0x1C000000}})
         CHECK(!m.arm_bus.read(a, 4, v));
     // The ARM's own devices; the Cmep does not see them.
@@ -2348,7 +2348,7 @@ void vita_machine_clock() {
 void vita_machine_unmodelled_register_stops() {
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
-    p.li(0, armmap::pervasive + 0x300);
+    p.li(0, armmap::pervasive + 0x310);
     p.op(arm::ldr(1, 0, 0));             // kPark + 8
     p.op(arm::kWfi);
     load_arm(m, p);
@@ -2356,7 +2356,7 @@ void vita_machine_unmodelled_register_stops() {
     CHECK(m.run(10000) == VitaMachine::End::Stopped);
     const StopReport& r = m.cmep.diag.report();
     CHECK(r.kind == "bus fault" && r.pc == arm::kPark + 8);
-    CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100300") != std::string::npos);
+    CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100310") != std::string::npos);
     CHECK(m.core(0).pc() == arm::kPark + 8 && m.core(0).instructions() == 6);
     CHECK(m.run(10000) == VitaMachine::End::Stopped && m.core(0).instructions() == 6);
     // The Cmep's part of the map is not the ARM's: the mailbox is not there yet.
@@ -2912,6 +2912,61 @@ void vita_machine_tlb_broadcast() {
     CHECK(second_result(false) == 0xAAAA);
 }
 
+// What SKBL finds on the ARM's bus between 0x83 and 0x88, reached from ARM code.
+void vita_machine_soc_map() {
+    struct Access {
+        Addr at;
+        bool reads_back;
+    };
+    std::vector<Access> all = {
+        {0xE6000090, true}, {0xE6000094, true}, {0xE5880000, true}, {0xE58880A8, true}, {0x80000000, true}, {0x80FFFFFC, true},
+        {0xE8000010, false}, {0xE8301210, false},
+        {0xE20B6000, false}, {0xE20B6004, false}, {0xE20B6008, false}, {0xE20B600C, false}, {0xE20B601C, false},
+        {0xEC560880, false}, {0xEC560884, false}, {0xEC560888, false}, {0xEC56088C, false},
+        {0xEC060480, false}, {0xEC060484, false}, {0xEC060488, true}, {0xEC06048C, true},
+        {armmap::pl310 + 0x104, true}, {armmap::pervasive + 0x3C, true},
+    };
+    for (Addr n = 0; n < 6; n++) {
+        all.push_back({0xEC070078 + n * 0x100000, false});
+        all.push_back({0xEC07007C + n * 0x100000, false});
+    }
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(3, 0x40001000);
+    for (std::size_t i = 0; i < all.size(); i++) {
+        p.li(0, all[i].at);
+        p.li(1, 0x5A000000 + static_cast<std::uint32_t>(i));
+        p.op(arm::str(1, 0, 0));
+        if (all[i].reads_back) {
+            p.op(arm::ldr(2, 0, 0));
+            p.op(arm::str(2, 3, static_cast<std::uint32_t>(4 * i)));
+        }
+    }
+    p.op(arm::kWfi);
+    p.li(0, 0xE20B6000);
+    const std::uint32_t reading = p.here();
+    p.op(arm::ldr(1, 0, 0));
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    for (std::size_t i = 0; i < all.size(); i++)
+        CHECK(word_at(m, 0x40001000 + static_cast<Addr>(4 * i)) == (all[i].reads_back ? 0x5A000000 + i : 0));
+    // The first DDR controller is the Cmep's own; the rest the Cmep's bus does not have.
+    std::uint32_t v = 0;
+    CHECK(m.cmep.bus.read(cmepmap::ddrc + 0x90, 4, v) && v == 0x5A000000);
+    for (const Access& a : all)
+        if (a.at >> 16 != cmepmap::ddrc >> 16 && a.at >> 20 != armmap::pervasive >> 20)
+            CHECK(!m.cmep.bus.read(a.at, 4, v) && !m.cmep.bus.write(a.at, 4, 0));
+    // The bank ends where it says.
+    CHECK(!m.arm_bus.read(0x81000000, 4, v));
+    // A timer nobody runs has no count to read.
+    m.core(0).set_irq(0, true);
+    CHECK(m.run(100) == VitaMachine::End::Stopped);
+    const StopReport& r = m.cmep.diag.report();
+    CHECK(r.kind == "bus fault" && r.pc == reading && r.detail.find("core 0: ") == 0);
+    CHECK(r.detail.find("long timer 5") != std::string::npos);
+}
+
 // Something on the clock that comes back for ever and wakes nobody.
 void vita_machine_repeating_event_ends() {
     VitaMachine m(small());
@@ -3348,6 +3403,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
     tests["vita_machine_barrier"] = vita_machine_barrier;

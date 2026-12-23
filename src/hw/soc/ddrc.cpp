@@ -3,7 +3,7 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr kCommand = 0x8000;    // one byte a channel, 8 apart
+constexpr Addr kCommand = 0x8000;    // one register a channel, 8 apart
 constexpr Addr kStatus = 0x8020;     // one nibble a channel
 constexpr Addr kModeWrite = 0x8100;  // one word a channel, 8 apart
 constexpr Addr kModeRead = 0x8120;
@@ -16,7 +16,8 @@ int channel_of(Addr offset, Addr base) {
 }
 }  // namespace
 
-Ddrc::Ddrc(std::uint8_t vendor, std::uint8_t type_density) : vendor_(vendor), type_density_(type_density) {}
+Ddrc::Ddrc(std::uint8_t vendor, std::uint8_t type_density, const char* name)
+    : name_(name), vendor_(vendor), type_density_(type_density) {}
 
 void Ddrc::reset() {
     state_.fill(0);
@@ -26,8 +27,8 @@ void Ddrc::reset() {
     regs_.clear();
 }
 
-// The registers second_loader's tables write (sl/ddrc.c). Each reads back what was
-// written; nothing else exists.
+// The registers second_loader's tables write (sl/ddrc.c), and 0x80A8, which only SKBL
+// writes, on the second controller. Each reads back what was written; nothing else exists.
 bool Ddrc::is_storage(Addr o) {
     if (o & 3)
         return false;
@@ -37,7 +38,7 @@ bool Ddrc::is_storage(Addr o) {
         return (o & 0xF) == 0 || (o & 0xF) == 4;
     switch (o) {
     case 0x8030: case 0x8038: case 0x8040: case 0x8048: case 0x8050: case 0x8058: case 0x8060: case 0x8068:
-    case 0x8070: case 0x8088: case 0x8090: case 0x8098: case 0x80B0: case 0x80C8: case 0x80E0: case 0x80E8:
+    case 0x8070: case 0x8088: case 0x8090: case 0x8098: case 0x80A8: case 0x80B0: case 0x80C8: case 0x80E0: case 0x80E8:
     case 0x80F0: case 0x8140: case 0x8150: case 0x8158: case 0x8160: case 0x8168: case 0x8178: case 0x8180:
     case 0x81A0: case 0x81A8: case 0x81B0: case 0x81B8: case 0x8200: case 0x8208: case 0x8210: case 0x8218:
     case 0x8220: case 0x8228: case 0x8230: case 0x8238: case 0x8260: case 0x83B0: case 0x83B4:
@@ -76,7 +77,7 @@ std::uint32_t Ddrc::read(Addr offset, unsigned size) {
 
 void Ddrc::write(Addr offset, unsigned size, std::uint32_t value) {
     if (const int ch = channel_of(offset, kCommand); ch >= 0) {
-        if (size != 1)
+        if (size != 1 && size != 4)  // second_loader writes a byte, SKBL a word
             throw UnmappedOffset(name(), offset);
         // Commands the loader gives and the state each leads to (sl/ddrc.c:303-365).
         switch (value) {

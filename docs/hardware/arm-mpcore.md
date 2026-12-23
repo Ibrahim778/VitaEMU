@@ -6,13 +6,13 @@ cache controller beside it. The boot loader uses `0x1A000000` as a constant for 
 block; it never asks the core where it is.
 
 This page covers what `src/hw/arm` models: only what the secure kernel boot loader
-(SKBL) touches before progress code `0x83`. The evidence for each offset is the psp2
-reconstruction of SKBL's reset code ("the source says"; nothing here was read from a
-console). An offset that is not listed does not exist in the model: touching it stops
+(SKBL) touches before progress code `0x88`. The evidence for the snoop control unit is
+the psp2 reconstruction of SKBL's reset code ("the source says"), and for the level 2
+cache controller a trace of the 3.65 loader; nothing here was read from a console. An offset that is not listed does not exist in the model: touching it stops
 the run. All accesses are 32 bits.
 
 `VitaMachine` maps these devices into the ARM's address space; the classes are also
-tested on their own (`scu_registers`, `pl310_control_only` in `tests/tests_hw.cpp`).
+tested on their own (`scu_registers`, `pl310_registers` in `tests/tests_hw.cpp`).
 
 ## Snoop control unit (`Scu`, `0x1A000000`, size `0x100`)
 
@@ -49,9 +49,17 @@ the boot code before `0x83` and are not modelled.
 
 | Offset | Name | What SKBL does | Model |
 |---|---|---|---|
-| `+0x100` | control | every core writes 0 at reset: cache off | storage |
+| `+0x000` | cache ID | reads it before each set-up | reads `0x410000C7`, a value of the model's (`docs/STANDINS.md`, 56); a write stops the run |
+| `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage |
+| `+0x104` | auxiliary control | `0x60090001`; bit 20 added on a console with default DIP switches | storage |
+| `+0x108`, `+0x10C` | tag and data RAM latency | 0 and `0x131` | storage |
+| `+0xF60` | prefetch control | `0x21000000` | storage |
+| `+0xF80` | power control | 2 | storage |
+| `+0x730` | cache sync | writes 0, then reads until bit 0 is 0 | no effect; reads 0 |
+| `+0x770` | invalidate a line by physical address | many, after `0x87` | no effect; reads 0 |
+| `+0x77C` | invalidate by way | writes `0xFFFF`, then reads until it is 0 | no effect; reads 0 |
 
-That is all before `0x83`. The cache ID word, auxiliary control, the RAM latency words,
-prefetch and power control, and the sync and invalidate-by-way operations are used
-when SKBL sets the cache up after `0x85`; they belong to stage 2 and stop the run
-until then. The model has no level 2 cache, so the control word does nothing.
+The names are the PL310 technical reference manual's. The model has no level 2 cache:
+every core and device sees memory directly, so there is nothing to invalidate, and an
+operation is over when it is asked for. The clean operations and the lockdown registers
+have not been seen in use and stop the run.

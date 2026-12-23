@@ -1,11 +1,11 @@
-# DDR controller, `0xE6000000`
+# DDR controllers, `0xE6000000` and `0xE5880000`
 
 Source: psp2 `security/second_loader/ddrc.c`, read as specification. Only what the
 loader's memory initialisation touches is modelled; anything else stops the run.
 
 | Offset | Width | Behaviour |
 |---|---|---|
-| `0x8000 + 8n` | 8, write | command for channel n (0-3): 1 → state 1, 2 → state 2, 5 → state 4 (resume). Other commands are not modelled |
+| `0x8000 + 8n` | 8 or 32, write | command for channel n (0-3): 1 → state 1, 2 → state 2, 5 → state 4 (resume). Other commands are not modelled |
 | `0x8020` | 32, read | channel states, one nibble each |
 | `0x8100 + 8n` | 32, write | mode-register write: value in bits 15:8, register number in bits 7:0 |
 | `0x8120 + 8n` | 32 | mode-register read: write the number, read `value << 8 | number`. Only registers 5 (vendor) and 8 (type and density) answer |
@@ -19,3 +19,17 @@ density 6. Total size is channels × (8 MiB << density code).
 The model's part is vendor `0x01`, mode register 8 = `0x10`: four channels of
 128 MiB, 512 MiB in all. A state change is immediate. The DRAM itself is mapped from
 power-on whatever the controller's state (`docs/STANDINS.md`).
+
+## The second controller
+
+SKBL starts a second controller at `0xE5880000` on a console whose DIP switches are the
+defaults of a development kit (seen in the 3.65 loader; with `--dip 32` it does not
+touch it). It is driven like the first: the same settings, commands as 32-bit writes on
+channels 0 and 1, status `0x11`, then mode register 2 on both. It also writes `0x80A8`,
+which second_loader does not use on the first. The model is the same class, `Ddrc`,
+under the name `ddrc 1`, and only the ARM's bus has it. Its memory is a bank of 16 MiB
+at `0x80000000` (`MachineOptions::dram2_bytes`), there whatever the controller's state
+(`docs/STANDINS.md`, 70 and 71). SKBL never asks which part it is.
+
+SKBL also writes the first controller's `0x90` and `0x94`. The 3.65 loader puts
+`0x00EC0004` in `0x94`, where psp2 has `0x00EC0604`.

@@ -56,6 +56,7 @@ struct MachineOptions {
     // ARM core awake. While two or more are, each runs one at a time (VitaMachine::run).
     std::uint64_t arm_slice = 256;
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
+    std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
 };
 
@@ -86,6 +87,7 @@ public:
     std::shared_ptr<Uart> uart_ptr(unsigned port) const { return uarts_.at(port); }
     std::shared_ptr<Gpio> gpio_ptr(unsigned port) const { return gpios_.at(port); }
     std::shared_ptr<Pervasive> pervasive_ptr() const { return pervasive_; }
+    std::shared_ptr<Ddrc> ddrc_ptr() const { return ddrc_; }
     std::shared_ptr<Ram> secure_ram0() const { return secure_ram0_; }  // the scratch buffer
     std::shared_ptr<Ram> dram() const { return dram_; }
     Mailbox& mailbox() { return *mailbox_; }

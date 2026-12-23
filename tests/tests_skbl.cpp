@@ -90,15 +90,8 @@ struct Skbl {
                 return false;
         return true;
     }
-    // The run ended at the one place this build is known to end after 0x83: core 0
-    // reads pervasive +0x300, the first register of the next phase that is not modelled.
-    bool stopped_beyond_83() {
-        if (!vm.cmep.diag.stopped())
-            return false;
-        const StopReport& r = vm.cmep.diag.report();
-        return r.kind == "bus fault" && r.detail.find("core 0: read of 4 bytes at e3100300") == 0 &&
-               vm.core(0).instructions() > arm_event(0x83).instruction;
-    }
+    // Runs until core 0 shows 0x83, and no further than its turn goes.
+    bool reaches_83() { return vm.run(kLimit, 0x83) == VitaMachine::End::Reached && !vm.cmep.diag.stopped(); }
 };
 
 const std::vector<std::pair<std::string, unsigned>> kSkblCodes = {{"arm0", 0x81}, {"arm0", 0x82}, {"arm0", 0x83}};
@@ -163,12 +156,7 @@ void skbl_reaches_83() {
     }
     CHECK(core.instructions() == 1 && core.pc() == entry && !vm.cmep.diag.stopped());
 
-    // On to 0x83. The code and the first access that is not modelled are 25 instructions
-    // apart, so at the default slice both happen in one turn of core 0, and a run that
-    // has stopped says so before it says what it reached (skbl_repeatable runs it at a
-    // slice of 1, where 0x83 ends the run). When that register is modelled this is
-    // End::Reached.
-    CHECK(vm.run(kLimit, 0x83) == VitaMachine::End::Stopped && s.stopped_beyond_83());
+    CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes && s.only_arm0_since_release());
     // Still in the secure world, in System mode. Why is psp2's account: its reset code
     // ends in System mode and calls the C code from there. Cores 1-3 run as well,
@@ -215,7 +203,7 @@ void skbl_silent_console() {
     RealFirmware real(fw, key_dir, {32});
     CHECK(real.console.dip_switch(32));
     Skbl s(real);
-    CHECK(s.vm.run(kLimit, 0x83) == VitaMachine::End::Stopped && s.stopped_beyond_83());  // see skbl_reaches_83
+    CHECK(s.reaches_83());
     CHECK(s.release_seen && s.codes_since_release() == kSkblCodes && s.only_arm0_since_release());
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());
@@ -233,7 +221,7 @@ void skbl_repeatable() {
     std::uint64_t counts[3] = {};
     for (std::string& digest : digests) {
         Skbl s(real);
-        CHECK(s.vm.run(kLimit, 0x83) == VitaMachine::End::Stopped && s.stopped_beyond_83());  // see skbl_reaches_83
+        CHECK(s.reaches_83());
         digest = s.vm.digest();
         for (unsigned i = 0; i < 3; i++)
             counts[i] = s.arm_event(0x81 + i).instruction;
@@ -242,11 +230,11 @@ void skbl_repeatable() {
     std::printf("%s", digests[0].c_str());  // codes, instruction counts and times: nothing of the firmware's
     CHECK(digests[0].find("\narm0 0x83 " + std::to_string(counts[2]) + " ") != std::string::npos);
 
-    // One instruction at a time: 0x83 ends the run before the next phase's first access.
+    // One instruction at a time.
     MachineOptions options;
     options.arm_slice = 1;
     Skbl s(real, options);
-    CHECK(s.vm.run(kLimit, 0x83) == VitaMachine::End::Reached && !s.vm.cmep.diag.stopped());
+    CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes);
     for (unsigned i = 0; i < 3; i++)
         CHECK(s.arm_event(0x81 + i).instruction == counts[i]);

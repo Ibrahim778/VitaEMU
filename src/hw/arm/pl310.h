@@ -1,8 +1,10 @@
-// The PL310 level 2 cache controller: its control word only (the rest is stage 2).
+// The PL310 level 2 cache controller as far as the boot loader sets it up. There is no
+// level 2 cache here: the settings are kept and the operations have nothing to do.
 // docs/hardware/arm-mpcore.md.
 #pragma once
 
 #include <cstdint>
+#include <map>
 
 #include "core/device.h"
 
@@ -16,7 +18,7 @@ public:
     void reset() override;
 
 private:
-    std::uint32_t control_ = 0;
+    std::map<Addr, std::uint32_t> settings_;
 };
 
 }  // namespace vitaemu

@@ -10,6 +10,7 @@
 #include "crypto/crypto.h"
 #include "hw/soc/ddrc.h"
 #include "hw/arm/pl310.h"
+#include "hw/register_list.h"
 #include "hw/arm/scu.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
@@ -1000,8 +1001,7 @@ void ddrc_channel_states() {
     for (std::uint32_t command : {0u, 3u, 4u, 6u, 7u, 8u})
         CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 1, command); }));
     CHECK(d.read(0x8020, 4) == 0x4111);
-    // The command registers are a byte wide and write-only; the status is a word.
-    CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 4, 2); }));
+    // The command registers are write-only; the status is a word.
     CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8000, 1); }));
     CHECK(throws<UnmappedOffset>([&] { (void)d.read(0x8020, 1); }));
     CHECK(throws<UnmappedOffset>([&] { d.write(0x8020, 4, 0); }));
@@ -1123,15 +1123,24 @@ void scu_registers() {
     CHECK(scu.read(0x00, 4) == 0 && scu.read(0x54, 4) == 0);
 }
 
-// The level 2 cache controller before 0x83: every core turns it off, nothing more.
-void pl310_control_only() {
+// The level 2 cache controller as SKBL sets it up.
+void pl310_registers() {
     Pl310 l2;
     CHECK(std::string(l2.name()) == "pl310");
-    l2.write(0x100, 4, 0);
-    CHECK(l2.read(0x100, 4) == 0);
-    // The rest of the controller is stage 2's.
-    for (Addr o : {Addr{0x000}, Addr{0x004}, Addr{0x0FC}, Addr{0x104}, Addr{0x108}, Addr{0x10C}, Addr{0x730}, Addr{0x77C},
-                   Addr{0xF60}, Addr{0xF80}, Addr{0xFFC}}) {
+    // Which controller it is: an r3p1 or later PL310, and read-only.
+    CHECK(l2.read(0x000, 4) == 0x410000C7);
+    CHECK(throws<UnmappedOffset>([&] { l2.write(0x000, 4, 0); }));
+    for (Addr o : {Addr{0x100}, Addr{0x104}, Addr{0x108}, Addr{0x10C}, Addr{0xF60}, Addr{0xF80}}) {
+        CHECK(l2.read(o, 4) == 0);
+        l2.write(o, 4, 0x5A000000 | o);
+        CHECK(l2.read(o, 4) == (0x5A000000 | o));
+    }
+    // Sync, invalidate a line, invalidate by way: done as soon as they are asked for.
+    for (Addr o : {Addr{0x730}, Addr{0x770}, Addr{0x77C}}) {
+        l2.write(o, 4, 0xFFFF);
+        CHECK(l2.read(o, 4) == 0);
+    }
+    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7B0}, Addr{0x7FC}, Addr{0xF40}, Addr{0xFFC}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)l2.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { l2.write(o, 4, 0); }));
     }
@@ -1139,7 +1148,102 @@ void pl310_control_only() {
     CHECK(throws<UnmappedOffset>([&] { l2.write(0x100, 1, 0); }));
     CHECK(throws<UnmappedOffset>([&] { (void)l2.read(0x101, 4); }));
     l2.reset();
-    CHECK(l2.read(0x100, 4) == 0);
+    CHECK(l2.read(0x100, 4) == 0 && l2.read(0x104, 4) == 0);
+}
+
+void register_list_kinds() {
+    using Kind = RegisterList::Kind;
+    RegisterList list("some block", {{0x10, Kind::ReadWrite}, {0x14, Kind::WriteOnly}});
+    CHECK(std::string(list.name()) == "some block");
+    CHECK(list.read(0x10, 4) == 0 && list.peek(0x10) == 0 && list.peek(0x14) == 0);
+    list.write(0x10, 4, 0x12345678);
+    list.write(0x14, 4, 0x9ABCDEF0);
+    CHECK(list.read(0x10, 4) == 0x12345678 && list.peek(0x14) == 0x9ABCDEF0);
+    CHECK(throws<UnmappedOffset>([&] { (void)list.read(0x14, 4); }));  // nobody has seen what it reads as
+    for (Addr o : {Addr{0x0C}, Addr{0x11}, Addr{0x18}}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)list.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { list.write(o, 4, 1); }));
+    }
+    for (unsigned size : {1u, 2u}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)list.read(0x10, size); }));
+        CHECK(throws<UnmappedOffset>([&] { list.write(0x10, size, 1); }));
+    }
+    CHECK(list.read(0x10, 4) == 0x12345678);
+    list.reset();
+    CHECK(list.read(0x10, 4) == 0 && list.peek(0x14) == 0);
+}
+
+// The two bus operations SKBL starts and waits for, in its order.
+void pervasive_bus_operations() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    p.write(0xC0, 4, 1);  // second_loader has been here
+    CHECK(p.read(0xC0, 4) == 0);
+    for (const auto& [start, done] : {std::pair<Addr, std::uint32_t>{0x5C, 8}, {0x60, 0x10}}) {
+        CHECK(p.read(start, 4) == 0);
+        p.write(start, 4, 1);
+        CHECK(p.read(start, 4) == 0);      // finished
+        CHECK(p.read(0xC0, 4) == done);
+        p.write(0xC0, 4, 0x18 & ~done);    // only the bits written with one go
+        CHECK(p.read(0xC0, 4) == done);
+        p.write(0xC0, 4, done);
+        CHECK(p.read(0xC0, 4) == 0);
+        CHECK(!p.poke(start, 1));
+    }
+    // Both at once, beside bit 0, which second_loader's handshake uses.
+    p.reset();
+    p.write(0x5C, 4, 1);
+    p.write(0x60, 4, 1);
+    CHECK(p.read(0xC0, 4) == 0x19);
+    p.reset();
+    CHECK(p.read(0xC0, 4) == 1 && !diag.stopped());
+    // Any other operation is one nobody has seen.
+    p.write(0x60, 4, 3);
+    CHECK(diag.stopped() && diag.report().kind == "unknown bus operation" && p.read(0xC0, 4) == 1);
+}
+
+// The other registers SKBL touches between 0x83 and 0x88.
+void pervasive_skbl_registers() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    for (Addr o : {Addr{0x2F0}, Addr{0x300}, Addr{0x304}, Addr{0x308}, Addr{0x3124}, Addr{0x31A4}}) {
+        CHECK(p.read(o, 4) == 0);
+        CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
+        CHECK(!p.poke(o, 1));
+    }
+    std::vector<Addr> storage = {0x3C, 0x40, 0x48, 0xB0, 0xB4, 0x2F8, 0x3010, 0x3094, 0x30C0, 0x30C4, 0x10FC0};
+    for (Addr base : {Addr{0x1000}, Addr{0x2000}})
+        for (Addr o : {0x24, 0x28, 0x40, 0x48, 0x154, 0x158, 0x164, 0x170, 0x174})
+            storage.push_back(base + o);
+    CHECK(storage.size() == 29);
+    for (Addr o : storage) {
+        CHECK(p.read(o, 4) == 0);
+        p.write(o, 4, 0xA5A50000 | o);
+        CHECK(p.read(o, 4) == (0xA5A50000 | o));
+    }
+    CHECK(ev.list.empty() && !diag.stopped());
+    p.reset();
+    for (Addr o : storage)
+        CHECK(p.read(o, 4) == 0);
+}
+
+// The second DDR controller, as SKBL starts it: two channels, commands of 32 bits.
+void ddrc_second_controller() {
+    Ddrc d(0x01, 0x10, "ddrc 1");
+    CHECK(std::string(d.name()) == "ddrc 1" && std::string(Ddrc().name()) == "ddrc");
+    d.write(0x80A8, 4, 0x2475);
+    CHECK(d.read(0x80A8, 4) == 0x2475);
+    d.write(0x8000, 4, 1);
+    d.write(0x8008, 4, 1);
+    CHECK(d.read(0x8020, 4) == 0x11);
+    d.write(0x8000, 4, 5);
+    d.write(0x8008, 4, 5);
+    CHECK(d.read(0x8020, 4) == 0x44);
+    CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 4, 3); }));
+    CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 2, 1); }));
+    CHECK(d.read(0x8020, 4) == 0x44);
 }
 
 // Port 0 the way the ARM boot loader drives the progress display.
@@ -1280,7 +1384,11 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["bigmac_aes_ctr"] = bigmac_aes_ctr;
     tests["gpio_output_edge_on_direction"] = gpio_output_edge_on_direction;
     tests["scu_registers"] = scu_registers;
-    tests["pl310_control_only"] = pl310_control_only;
+    tests["pl310_registers"] = pl310_registers;
+    tests["register_list_kinds"] = register_list_kinds;
+    tests["pervasive_bus_operations"] = pervasive_bus_operations;
+    tests["pervasive_skbl_registers"] = pervasive_skbl_registers;
+    tests["ddrc_second_controller"] = ddrc_second_controller;
     tests["gpio_arm_side"] = gpio_arm_side;
     tests["uart_idle_status"] = uart_idle_status;
     tests["pervasive_arm_side"] = pervasive_arm_side;

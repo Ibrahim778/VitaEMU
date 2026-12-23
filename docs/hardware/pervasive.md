@@ -39,10 +39,6 @@ be mistaken for one that reads zero.
 | `0x5000`-`0x501C` | UART clock generators | |
 | `0x10C00` | unnamed | ARM clock sequence |
 
-Not modelled yet, because the loader reaches them only after the eMMC: the bus idle
-handshake at `0x00C0` and the voltage read-backs at `0x4000`-`0x4014` and
-`0x40A4`-`0x40AC`.
-
 The ARM boot loader, before progress code `0x83`, uses only registers already in the
 table, plus `0x0004`: the GPIO gate (`0x2100`: read, OR in 1, read back) and, for
 each UART it starts, the reset word (`0x1120 + 4n`: set, later cleared and read
@@ -58,6 +54,28 @@ is what a working console shows.
 
 | Offset | Behaviour |
 |---|---|
-| `0x00C0` | reads 1 until 1 is written to it, then 0: a handshake in the ARM clock sequence |
+| `0x00C0` | bus status. Bit 0 reads 1 until 1 is written to it, then 0: a handshake in the ARM clock sequence. Bits 3 and 4: see below. Writing a one clears that bit |
 | `0x1004`, `0x2004` | DSP reset and gate: storage |
 | `0x4000`-`0x4014`, `0x40A4`-`0x40AC` | voltage calibration words, read-only. They read 0 here ("not calibrated") |
+
+## What SKBL uses between 0x83 and 0x88
+
+Every offset, its order and what is written come from a trace of the 3.65 loader; what
+the registers are for is psp2's account or not known. Tested by
+`pervasive_bus_operations` and `pervasive_skbl_registers`.
+
+| Offset | Behaviour |
+|---|---|
+| `0x003C`, `0x0040`, `0x0048`, `0x00B0`, `0x00B4`, `0x02F8` | storage |
+| `0x3010`, `0x3094`, `0x30C0`, `0x30C4`, `0x10FC0` | storage; the `0x3000` ones are clock settings |
+| `0x1000` + `0x24 0x28 0x40 0x48 0x154 0x158 0x164 0x170 0x174` | resets: storage |
+| `0x2000` + the same | gates: storage. SKBL sets each and reads it back |
+| `0x02F0`, `0x0300`, `0x0304`, `0x0308`, `0x3124`, `0x31A4` | read 0; a write stops the run (`docs/STANDINS.md`, 68) |
+| `0x005C`, `0x0060` | writing 1 starts a bus operation. It is finished at once: the register reads 0, and bit 3 (`0x5C`) or bit 4 (`0x60`) of `0x00C0` is set, which SKBL waits for and then clears by writing it back. Any other value stops the run (`docs/STANDINS.md`, 69) |
+
+SKBL reads the reset word `0x1154` again after `0x85`: with 0 there it programs the
+debug-bus firewall and sets the second DDR controller's access up. On the console with
+default DIP switches it also starts that controller ([ddrc.md](ddrc.md)).
+
+The Cmep and the ARM reach one and the same block. The model does not tell them apart:
+neither side is refused a register only the other is known to use.

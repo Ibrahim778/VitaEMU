@@ -34,7 +34,7 @@ private:
     static bool is_storage(Addr offset);
     Diagnostics& diag_;
     EventSink events_;
-    bool bus_idle_ = true;
+    std::uint32_t bus_status_;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
 };

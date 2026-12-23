@@ -125,7 +125,8 @@ add_library(vitaemu_hw STATIC
     src/hw/emmc/card.cpp
     src/hw/syscon/syscon_model.cpp
     src/hw/arm/scu.cpp
-    src/hw/arm/pl310.cpp)
+    src/hw/arm/pl310.cpp
+    src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
 add_library(vitaemu_machine STATIC
@@ -201,10 +202,11 @@ foreach(t
         arm_code_dropped_on_invalidate arm_code_dropped_through_alias arm_code_dropped_in_own_block
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
-        scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side
+        scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
+        ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_clock vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_repeatable run_command_real_to_83)

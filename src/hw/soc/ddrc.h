@@ -11,14 +11,14 @@
 
 namespace vitaemu {
 
-class Ddrc : public Device {  // 0xE6000000, size 0x10000
+class Ddrc : public Device {  // 0xE6000000 and 0xE5880000, size 0x10000
 public:
     // The memory part's identity, read through mode registers 5 (vendor) and 8
     // (type and density). The defaults are a part the loader accepts on four channels
     // for 512 MiB in all (docs/STANDINS.md).
-    explicit Ddrc(std::uint8_t vendor = 0x01, std::uint8_t type_density = 0x10);
+    explicit Ddrc(std::uint8_t vendor = 0x01, std::uint8_t type_density = 0x10, const char* name = "ddrc");
 
-    const char* name() const override { return "ddrc"; }
+    const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
@@ -29,6 +29,7 @@ public:
 
 private:
     static bool is_storage(Addr offset);
+    const char* name_;  // a literal
     std::uint8_t vendor_, type_density_;
     std::array<std::uint8_t, 4> state_{};
     std::array<std::uint8_t, 4> selected_{};  // mode register chosen for reading, per channel

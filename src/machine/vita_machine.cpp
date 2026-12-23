@@ -2,12 +2,35 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <stdexcept>
 #include <utility>
+
+#include "hw/register_list.h"
 
 namespace vitaemu {
 
 namespace {
+using Kind = RegisterList::Kind;
+
+// Blocks SKBL writes a few settings to: docs/hardware/interconnect.md.
+void map_settings_blocks(Bus& bus) {
+    const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
+        bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
+    };
+    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
+    map(0xE8000000, "sonyregbus", {{0x10, W}});
+    map(0xE8301000, "grab", {{0x210, W}});
+    // The count (+0x00, +0x04) is not modelled: it can be set, and reading it stops the run.
+    map(0xE20B6000, "long timer 5", {{0x00, W}, {0x04, W}, {0x08, W}, {0x0C, W}, {0x1C, W}});
+    static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
+                                                    "interconnect 3", "interconnect 4", "interconnect 5"};
+    for (Addr n = 0; n < 6; n++)
+        map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
+    map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
+    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}});
+}
+
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 }  // namespace
@@ -16,13 +39,16 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     if (options.arm_slice == 0 || options.cmep_slice == 0 || options.arm_ps_per_instruction == 0)
         throw std::invalid_argument("VitaMachine: a slice and the ARM instruction time must not be 0");
 
-    // The ARM's address space: the scratch buffer twice, DRAM, its own two devices, and
-    // the objects the Cmep's bus has for GPIO 0, the UARTs and pervasive. Nothing else:
+    // The ARM's address space: the scratch buffer twice, DRAM and a second bank of it,
+    // its own devices, and the objects the Cmep's bus has for GPIO 0, the UARTs,
+    // pervasive and the first DDR controller. Nothing else: the interrupt controller,
     // the mailbox and the Cmep controller word join in stage 3.
     const std::shared_ptr<Ram> scratch = cmep.secure_ram0(), dram = cmep.dram();
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
+    dram2_ = std::make_shared<Ram>(options.dram2_bytes);
+    arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     scu_ = std::make_shared<Scu>();
     pl310_ = std::make_shared<Pl310>();
     arm_bus.map_device(armmap::scu, 0x100, scu_);
@@ -31,6 +57,9 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
+    arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
+    arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x10}, "ddrc 1"));
+    map_settings_blocks(arm_bus);
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -39,6 +68,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
+        cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
         cores_[n]->set_fresh(options.arm_fresh);
         cores_[n]->on_sev = [this] { sev_ = true; };
         cores_[n]->on_shared_maintenance = [this, n](const ArmMaintenance& what) {

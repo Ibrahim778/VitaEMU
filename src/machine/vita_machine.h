@@ -24,6 +24,8 @@ namespace armmap {
 inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // secure_ram0, 0x8000 bytes
 inline constexpr Addr dram = 0x40000000;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
+inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
+inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 }
 
@@ -115,6 +117,7 @@ private:
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
+    std::shared_ptr<Ram> dram2_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time

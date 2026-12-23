@@ -1,0 +1,38 @@
+// A device that is only a list of 32-bit registers, for the blocks a loader sets up and
+// that have no effect here: docs/hardware/interconnect.md. An offset that is not in the
+// list does not exist, as in every device.
+#pragma once
+
+#include <cstdint>
+#include <map>
+
+#include "core/device.h"
+
+namespace vitaemu {
+
+class RegisterList : public Device {
+public:
+    // ReadWrite gives back what was written (0 at first). WriteOnly keeps it for peek,
+    // and reading it stops the run: nobody has seen what it reads as.
+    enum class Kind { ReadWrite, WriteOnly };
+
+    // `name` is kept as it is given: a literal.
+    RegisterList(const char* name, std::map<Addr, Kind> registers);
+
+    const char* name() const override { return name_; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+    // What was last written, of either kind; 0 if nothing was.
+    std::uint32_t peek(Addr offset) const;
+
+private:
+    Kind kind(Addr offset, unsigned size) const;  // UnmappedOffset if there is no such register
+
+    const char* name_;
+    std::map<Addr, Kind> registers_;
+    std::map<Addr, std::uint32_t> values_;
+};
+
+}  // namespace vitaemu
