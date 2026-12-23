@@ -3452,7 +3452,7 @@ void vita_machine_soc_map() {
         {0xE0400800, false}, {0xE0400804, false}, {0xE0400924, false}, {0xE040092C, false}, {0xE0400934, false}, {0xE040093C, false},
         {0xE04E0400, false}, {0xE04E0404, false},
         {armmap::pl310 + 0x104, true}, {armmap::pervasive + 0x3C, true},
-        {0xE50D1048, true}, {0xE50D1050, true}, {0xE50D10BC, true}, {0xE50D10C0, true}, {0xE50D10C4, true},
+        {0xE50D1048, true}, {0xE50D1050, true}, {0xE50D10C0, true}, {0xE50D10C4, true},
     };
     for (Addr n = 0; n < 6; n++) {
         all.push_back({0xEC070078 + n * 0x100000, false});

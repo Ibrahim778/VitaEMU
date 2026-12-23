@@ -11,6 +11,7 @@
 #include "hw/register_list.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/soc/perf_monitor.h"
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
@@ -329,12 +330,8 @@ void VitaMachine::map_devkit() {
         // What goes through the windows has the kernel's text in it.
         cmep.diag.mask_range(kAt[function] + 0x800, 0x800);
     }
-    // The performance monitor's trace unit, which ScePamgr sets to "off" at its start
-    // (event masks, control, the two configurations): storage. Nothing is traced.
-    std::map<Addr, Kind> trace;
-    for (const Addr at : {0x048u, 0x050u, 0x0BCu, 0x0C0u, 0x0C4u})
-        trace.emplace(at, Kind::ReadWrite);
-    arm_bus.map_device(0xE50D1000, 0x1000, std::make_shared<RegisterList>("performance monitor", std::move(trace)));
+    // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
+    arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }

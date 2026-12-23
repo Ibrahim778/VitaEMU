@@ -12,6 +12,7 @@
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
 #include "hw/soc/dmac.h"
+#include "hw/soc/perf_monitor.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -439,6 +440,34 @@ void dmac_to_debug_sdio() {
     CHECK(none.stopped());
 }
 
+
+// The timebase counts 333 to a microsecond while its control is on, and holds while off.
+void perf_monitor_timebase() {
+    Picoseconds now = 5'000'000;
+    PerfMonitor monitor([&] { return now; });
+    CHECK(monitor.read(0x10BC, 4) == 0 && monitor.read(0x88, 4) == 0);
+    monitor.write(0x10BC, 4, 1);
+    now += 2'000'000;
+    CHECK(monitor.read(0x10BC, 4) == 1 && monitor.read(0x88, 4) == 666 && monitor.read(0x8C, 4) == 0);
+    monitor.write(0x10BC, 4, 0);
+    now += 1'000'000'000;
+    CHECK(monitor.read(0x88, 4) == 666);
+    monitor.write(0x10BC, 4, 1);
+    now += 20'000'000'000'000;  // 20 s: past 32 bits
+    const std::uint64_t ticks = 666 + 20'000'000ull * 333;
+    CHECK(monitor.read(0x88, 4) == static_cast<std::uint32_t>(ticks) && monitor.read(0x8C, 4) == ticks >> 32);
+    // Masks and configurations are storage; the rest stops.
+    for (Addr at : {0x1048u, 0x1050u, 0x10C0u, 0x10C4u}) {
+        monitor.write(at, 4, 0xFFFF);
+        CHECK(monitor.read(at, 4) == 0xFFFF);
+    }
+    for (Addr at : {0x0u, 0x84u, 0x1000u, 0x1080u})
+        CHECK(throws<UnmappedOffset>([&] { (void)monitor.read(at, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { monitor.write(0x88, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { monitor.write(0x10BC, 4, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)monitor.read(0x88, 2); }));
+}
+
 }  // namespace
 
 void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -455,4 +484,5 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["dmac_to_debug_sdio"] = dmac_to_debug_sdio;
+    tests["perf_monitor_timebase"] = perf_monitor_timebase;
 }
