@@ -1,0 +1,422 @@
+// The interrupt controller on its own. docs/hardware/arm-mpcore.md.
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "core/diagnostics.h"
+#include "hw/arm/gic.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+
+namespace {
+
+// Offsets, by the names of the GIC architecture's first version.
+constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
+               ICCABPR = 0x1C;
+constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDIPR = 0x400,
+               ICDIPTR = 0x800, ICDSGIR = 0xF00;
+
+struct Rig {
+    Diagnostics diag;
+    Gic gic{diag};
+    std::shared_ptr<Device> cpu = gic.cpu_interface(), dist = gic.distributor();
+    Gic::Who as;
+    bool irq[4] = {}, fiq[4] = {};
+    std::vector<std::string> trace;
+    Rig() {
+        gic.who = [this] { return as; };
+        gic.on_line = [this](unsigned core, ArmLine line, bool level) {
+            bool& now = (line == ArmLine::Irq ? irq : fiq)[core];
+            CHECK(now != level);  // told of changes only
+            now = level;
+        };
+        gic.on_trace = [this](const std::string& what) { trace.push_back(what); };
+    }
+    Rig& on(unsigned core, bool secure) {
+        as = {core, secure};
+        return *this;
+    }
+    std::uint32_t c(Addr o) { return cpu->read(o, 4); }
+    void c(Addr o, std::uint32_t v) { cpu->write(o, 4, v); }
+    std::uint32_t d(Addr o) { return dist->read(o, 4); }
+    void d(Addr o, std::uint32_t v) { dist->write(o, 4, v); }
+    std::uint32_t b(Addr o) { return dist->read(o, 1); }  // one byte
+    void b(Addr o, std::uint32_t v) { dist->write(o, 1, v); }
+
+    bool said(const std::string& what) const { return std::find(trace.begin(), trace.end(), what) != trace.end(); }
+
+    // As SKBL sets the controller up: interrupts 128 to 159 secure, everything else not,
+    // secure ones are FIQs.
+    void start(std::uint32_t cpu_control = 0xB) {
+        for (unsigned core = 0; core < 4; core++) {
+            on(core, true);
+            d(ICDISR, 0xFFFFFFFF);
+            c(ICCPMR, 0xF8);
+            c(ICCICR, cpu_control);
+        }
+        on(0, true);
+        for (unsigned w = 1; w < 8; w++)
+            d(ICDISR + 4 * w, w == 4 ? 0 : 0xFFFFFFFF);
+        d(ICDDCR, 3);
+    }
+    void give(unsigned id, std::uint32_t priority, std::uint32_t targets) {
+        const Gic::Who before = as;
+        on(0, true);
+        b(ICDIPR + id, priority);
+        b(ICDIPTR + id, targets);
+        d(ICDISER + 4 * (id / 32), 1u << (id % 32));
+        as = before;
+    }
+};
+
+void gic_registers() {
+    Rig g;
+    // After reset nothing is enabled but the software-generated interrupts, which
+    // always are, and everything is secure.
+    CHECK(g.c(ICCICR) == 0 && g.c(ICCPMR) == 0 && g.c(ICCBPR) == 2 && g.c(ICCABPR) == 3);
+    CHECK(g.c(ICCRPR) == 0xFF && g.c(ICCHPIR) == 1023 && g.c(ICCIAR) == 1023);
+    CHECK(g.d(ICDDCR) == 0 && g.d(ICDICTR) == 0xFC67 && g.d(ICDISR) == 0 && g.d(ICDISER) == 0xFFFF && g.d(ICDISER + 4) == 0);
+    // Set and clear.
+    g.d(ICDISER + 8, 0x80000001);
+    g.d(ICDISER + 8, 0x00000010);
+    CHECK(g.d(ICDISER + 8) == 0x80000011 && g.d(ICDICER + 8) == 0x80000011);
+    g.d(ICDICER + 8, 1);
+    CHECK(g.d(ICDISER + 8) == 0x80000010);
+    // Interrupts 16 to 26 do not exist, and 0 to 15 cannot be disabled.
+    g.d(ICDISER, 0xFFFFFFFF);
+    CHECK(g.d(ICDISER) == 0xF800FFFF);
+    g.d(ICDICER, 0xFFFFFFFF);
+    CHECK(g.d(ICDISER) == 0x0000FFFF);
+    g.d(ICDISR, 0xFFFFF7FF);
+    CHECK(g.d(ICDISR) == 0xF800F7FF);
+    // Priorities have five bits, bytes and words.
+    g.d(ICDIPR + 0x40, 0xA7FF3412);
+    CHECK(g.d(ICDIPR + 0x40) == 0xA0F83010 && g.b(ICDIPR + 0x43) == 0xA0);
+    g.b(ICDIPR + 0x41, 0x48);
+    CHECK(g.d(ICDIPR + 0x40) == 0xA0F84810);
+    // Targets: four cores. Those of 0 to 31 say which core is asking.
+    g.d(ICDIPTR + 0x40, 0xFF020103);
+    CHECK(g.d(ICDIPTR + 0x40) == 0x0F020103 && g.b(ICDIPTR + 0x43) == 0x0F);
+    CHECK(g.on(2, true).d(ICDIPTR) == 0x04040404 && g.d(ICDIPTR + 0x1C) == 0x04040404);
+    g.d(ICDIPTR, 0x01010101);
+    CHECK(g.d(ICDIPTR) == 0x04040404 && g.d(ICDIPTR + 0x10) == 0);
+    // Settings of 0 to 31 and the CPU interface are a core's own; the rest is shared.
+    CHECK(g.d(ICDISR) == 0 && g.d(ICDISER + 8) == 0x80000010);
+    g.b(ICDIPR, 0x20);
+    g.c(ICCPMR, 0xFF);
+    g.c(ICCICR, 0xFFFFFFFF);
+    g.c(ICCBPR, 0);
+    g.c(ICCABPR, 0xFF);
+    CHECK(g.c(ICCPMR) == 0xF8 && g.c(ICCICR) == 0x1F && g.c(ICCBPR) == 2 && g.c(ICCABPR) == 7);
+    g.on(0, true);
+    CHECK(g.b(ICDIPR) == 0 && g.c(ICCPMR) == 0 && g.c(ICCICR) == 0 && g.c(ICCABPR) == 3);
+    // What is not modelled, or cannot be read or written, stops.
+    const auto stops = [](const std::function<void()>& f) { return throws<UnmappedOffset>(f); };
+    for (Addr o : {0x20u, 0xFCu, Addr{ICCEOIR}})
+        CHECK(stops([&] { (void)g.c(o); }));
+    for (Addr o : {0x20u, 0xFCu, Addr{ICCIAR}, Addr{ICCRPR}, Addr{ICCHPIR}})
+        CHECK(stops([&] { g.c(o, 0); }));
+    for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x200u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC00u, Addr{ICDSGIR}, 0xFE0u})
+        CHECK(stops([&] { (void)g.d(o); }));
+    for (Addr o : {Addr{ICDICTR}, 0x200u, 0x280u, 0xC00u})
+        CHECK(stops([&] { g.d(o, 0); }));
+    CHECK(stops([&] { (void)g.cpu->read(ICCPMR, 1); }) && stops([&] { (void)g.dist->read(ICDISER, 1); }));
+    CHECK(stops([&] { (void)g.dist->read(ICDIPR, 2); }) && stops([&] { g.dist->write(ICDIPTR, 2, 0); }));
+    CHECK(throws<std::logic_error>([&] { g.gic.set_line(31, true); }));
+    CHECK(throws<std::logic_error>([&] { g.gic.set_line(256, true); }));
+    CHECK(!g.diag.stopped());
+    // A reset puts everything back.
+    g.gic.reset();
+    CHECK(g.d(ICDISER + 8) == 0 && g.d(ICDIPR + 0x40) == 0 && g.d(ICDIPTR + 0x40) == 0 && g.d(ICDISR) == 0);
+    CHECK(g.on(2, true).c(ICCPMR) == 0 && g.c(ICCICR) == 0 && g.c(ICCABPR) == 3);
+}
+
+// What the non-secure world sees and can change.
+void gic_views() {
+    Rig g;
+    g.start();
+    g.give(135, 0x40, 1);  // secure
+    g.give(40, 0xC0, 3);   // not
+    g.give(41, 0x20, 1);   // not, with a priority only the secure world can give
+    g.on(0, false);
+    // A secure interrupt's settings read 0, and writing them does nothing.
+    CHECK(g.d(ICDISR + 4) == 0 && g.d(ICDISER + 16) == 0 && g.b(ICDIPR + 135) == 0 && g.b(ICDIPTR + 135) == 0);
+    g.d(ICDISR + 16, 0xFFFFFFFF);
+    g.d(ICDICER + 16, 0xFFFFFFFF);
+    g.d(ICDISER + 16, 0xFFFFFFFF);
+    g.b(ICDIPR + 135, 0xF8);
+    g.d(ICDIPTR + 132, 0x0F0F0F0F);
+    g.on(0, true);
+    CHECK(g.d(ICDISR + 16) == 0 && g.d(ICDISER + 16) == 0x80 && g.b(ICDIPR + 135) == 0x40 && g.d(ICDIPTR + 132) == 0x01000000);
+    // Its own: a priority is the lower half of the range, shifted.
+    g.on(0, false);
+    CHECK(g.d(ICDISER + 4) == 0x300 && g.b(ICDIPR + 40) == 0x80 && g.b(ICDIPR + 41) == 0x40 && g.d(ICDIPTR + 40) == 0x0103);
+    g.b(ICDIPR + 40, 0x55);
+    CHECK(g.b(ICDIPR + 40) == 0x50);
+    g.d(ICDICER + 4, 0x200);
+    g.on(0, true);
+    CHECK(g.b(ICDIPR + 40) == 0xA8 && g.d(ICDISER + 4) == 0x100);
+    // The distributor's enable and the CPU interface's are the second bit of the secure word.
+    g.on(0, false);
+    CHECK(g.d(ICDDCR) == 1 && g.c(ICCICR) == 1 && g.d(ICDICTR) == 0xFC67);
+    g.d(ICDDCR, 0);
+    g.c(ICCICR, 0xFFFFFFFE);
+    CHECK(g.on(0, true).d(ICDDCR) == 1 && g.c(ICCICR) == 9);
+    g.on(0, false).d(ICDDCR, 0xFFFFFFFF);
+    g.c(ICCICR, 1);
+    CHECK(g.on(0, true).d(ICDDCR) == 3 && g.c(ICCICR) == 0xB);
+    // The priority mask: shifted too, and out of reach while the secure world has it in
+    // the upper half.
+    g.on(0, false);
+    CHECK(g.c(ICCPMR) == 0xF0);
+    g.c(ICCPMR, 0x80);
+    CHECK(g.c(ICCPMR) == 0x80 && g.on(0, true).c(ICCPMR) == 0xC0);
+    g.c(ICCPMR, 0x78);
+    g.on(0, false).c(ICCPMR, 0xFF);
+    CHECK(g.c(ICCPMR) == 0 && g.on(0, true).c(ICCPMR) == 0x78);
+    // The binary point: a register of its own, which the secure world has at +0x1C.
+    g.on(0, false).c(ICCBPR, 5);
+    CHECK(g.c(ICCBPR) == 5 && g.c(ICCABPR) == 0);
+    g.c(ICCABPR, 7);
+    CHECK(g.on(0, true).c(ICCBPR) == 2 && g.c(ICCABPR) == 5);
+    g.on(0, false).c(ICCBPR, 0);
+    CHECK(g.c(ICCBPR) == 3);
+    // ... unless the secure world keeps one for both.
+    g.on(0, true).c(ICCICR, 0x1B);
+    g.on(0, false).c(ICCBPR, 6);
+    CHECK(g.c(ICCBPR) == 3 && g.on(0, true).c(ICCABPR) == 3);
+    g.c(ICCBPR, 7);
+    CHECK(g.on(0, false).c(ICCBPR) == 7);
+    CHECK(!g.diag.stopped());
+}
+
+void gic_delivery() {
+    Rig g;
+    // Each thing that keeps an interrupt from a core, one at a time.
+    g.gic.set_line(135, true);
+    CHECK(!g.fiq[0] && !g.irq[0]);
+    g.start();
+    CHECK(!g.fiq[0]);  // not enabled
+    g.give(135, 0x40, 1);
+    CHECK(g.fiq[0] && !g.irq[0] && !g.fiq[1] && g.trace.back() == "core 0: FIQ line high");
+    g.b(ICDIPTR + 135, 2);
+    CHECK(!g.fiq[0] && g.fiq[1]);
+    g.b(ICDIPTR + 135, 3);
+    CHECK(g.fiq[0] && g.fiq[1]);
+    g.c(ICCPMR, 0x40);  // only what is more urgent than the mask
+    CHECK(!g.fiq[0] && g.fiq[1]);
+    g.c(ICCPMR, 0x48);
+    CHECK(g.fiq[0]);
+    g.c(ICCICR, 0xA);
+    CHECK(!g.fiq[0]);
+    g.c(ICCICR, 0x3);  // secure ones as IRQs
+    CHECK(!g.fiq[0] && g.irq[0]);
+    g.c(ICCICR, 0xB);
+    g.d(ICDDCR, 2);
+    CHECK(!g.fiq[0] && !g.fiq[1]);
+    g.d(ICDDCR, 3);
+    g.d(ICDICER + 16, 0x80);
+    CHECK(!g.fiq[0]);
+    g.d(ICDISER + 16, 0x80);
+    CHECK(g.fiq[0] && g.fiq[1] && g.c(ICCHPIR) == 135);
+    // Taken by one core: gone for both, though its line is still high.
+    CHECK(g.c(ICCIAR) == 135 && g.said("core 0: takes interrupt 135"));
+    CHECK(!g.fiq[0] && !g.fiq[1] && g.c(ICCRPR) == 0x40 && g.c(ICCHPIR) == 1023 && g.on(1, true).c(ICCIAR) == 1023);
+    // Ended with the line still high: pending again. With the line low: not.
+    g.on(0, true).c(ICCEOIR, 135);
+    CHECK(g.fiq[0] && g.fiq[1] && g.c(ICCRPR) == 0xFF);
+    CHECK(g.on(1, true).c(ICCIAR) == 135);
+    g.gic.set_line(135, false);
+    g.c(ICCEOIR, 135);
+    CHECK(!g.fiq[0] && !g.fiq[1] && g.trace.back() == "core 1: ends interrupt 135");
+    // Low before anyone takes it: a level, so nothing is left.
+    g.gic.set_line(135, true);
+    g.gic.set_line(135, false);
+    CHECK(!g.fiq[0] && g.on(0, true).c(ICCIAR) == 1023);
+    // A non-secure one is an IRQ. Lowest priority value first, then lowest number.
+    g.c(ICCPMR, 0xF8);
+    g.give(200, 0xC0, 1);
+    g.give(50, 0xC0, 1);
+    g.give(60, 0xB8, 1);
+    g.gic.set_line(200, true);
+    g.gic.set_line(50, true);
+    CHECK(g.irq[0] && !g.fiq[0] && g.on(0, false).c(ICCHPIR) == 50);
+    g.gic.set_line(60, true);
+    CHECK(g.c(ICCHPIR) == 60 && g.c(ICCIAR) == 60 && g.c(ICCRPR) == 0x70);
+    CHECK(!g.irq[0]);  // 50 waits: it is less urgent than what is running
+    g.gic.set_line(60, false);
+    g.c(ICCEOIR, 60);
+    CHECK(g.irq[0] && g.c(ICCIAR) == 50);
+    CHECK(!g.diag.stopped());
+}
+
+void gic_preemption() {
+    Rig g;
+    g.start();
+    g.give(130, 0x60, 1);
+    g.give(131, 0x58, 1);
+    g.give(132, 0x40, 1);
+    g.gic.set_line(130, true);
+    CHECK(g.c(ICCIAR) == 130);
+    // Every step of priority counts with binary point 2.
+    g.gic.set_line(131, true);
+    CHECK(g.fiq[0]);
+    g.c(ICCBPR, 4);  // bits 7:5 only: 0x58 is in the group of 0x40, 0x60 above it
+    CHECK(g.fiq[0]);
+    g.c(ICCBPR, 5);  // bits 7:6: all three together
+    CHECK(!g.fiq[0]);
+    g.gic.set_line(132, true);
+    CHECK(!g.fiq[0]);
+    CHECK(g.c(ICCIAR) == 1023 && g.c(ICCHPIR) == 132);  // it does not get through by asking
+    g.c(ICCBPR, 7);
+    CHECK(!g.fiq[0]);
+    g.c(ICCBPR, 2);
+    CHECK(g.fiq[0] && g.c(ICCIAR) == 132 && g.c(ICCRPR) == 0x40);
+    CHECK(!g.fiq[0]);  // 131 waits for 132
+    // Ended in the opposite order.
+    g.gic.set_line(132, false);
+    g.c(ICCEOIR, 132);
+    CHECK(g.c(ICCRPR) == 0x60 && g.fiq[0] && g.c(ICCIAR) == 131);
+    g.gic.set_line(131, false);
+    g.c(ICCEOIR, 131);
+    g.gic.set_line(130, false);
+    g.c(ICCEOIR, 130);
+    CHECK(g.c(ICCRPR) == 0xFF && !g.fiq[0]);
+    // With nothing running even a point of 7 lets one through.
+    g.c(ICCBPR, 7);
+    g.gic.set_line(130, true);
+    CHECK(g.fiq[0] && g.c(ICCIAR) == 130);
+    g.gic.set_line(130, false);
+    g.c(ICCEOIR, 130);
+    // Non-secure ones use their own point, which counts one bit more.
+    g.give(40, 0xC0, 1);
+    g.give(41, 0xA0, 1);
+    g.gic.set_line(40, true);
+    g.on(0, false);
+    CHECK(g.c(ICCIAR) == 40);
+    g.gic.set_line(41, true);
+    CHECK(g.irq[0]);
+    g.c(ICCBPR, 7);  // bit 7 only
+    CHECK(!g.irq[0]);
+    g.c(ICCBPR, 6);  // bits 7:6
+    CHECK(g.irq[0]);
+    // A secure one comes through whatever the non-secure world runs, and its running
+    // priority reads 0 there.
+    g.on(0, true).c(ICCBPR, 2);
+    g.gic.set_line(132, true);
+    CHECK(g.fiq[0] && !g.irq[0] && g.c(ICCIAR) == 132 && g.on(0, false).c(ICCRPR) == 0);
+    CHECK(!g.diag.stopped());
+}
+
+void gic_sgi() {
+    Rig g;
+    g.start();
+    // Interrupt 3 is non-secure on every core but 2.
+    g.on(2, true).d(ICDISR, 0xFFFFFFF7);
+    for (unsigned core = 0; core < 4; core++)
+        g.on(core, true).b(ICDIPR + 3, 0xA0);
+    // To a list, from the non-secure world: only where it is non-secure.
+    g.on(1, false).d(ICDSGIR, 0x000D0003);
+    CHECK(g.irq[0] && !g.irq[1] && !g.irq[2] && !g.fiq[2] && g.irq[3]);
+    CHECK(g.said("core 1: sends interrupt 3 to cores 0 3") && g.on(0, false).c(ICCHPIR) == 0x403);
+    // The same from another core stays apart: one answer for each sender.
+    g.on(3, false).d(ICDSGIR, 0x00010003);
+    CHECK(g.on(0, false).c(ICCIAR) == 0x403 && !g.irq[0]);
+    g.c(ICCEOIR, 0x403);
+    CHECK(g.irq[0] && g.c(ICCIAR) == 0xC03);
+    g.c(ICCEOIR, 0xC03);
+    CHECK(!g.irq[0] && g.c(ICCIAR) == 1023 && g.irq[3]);
+    CHECK(g.on(3, false).c(ICCIAR) == 0x403);
+    g.c(ICCEOIR, 0x403);
+    // From the secure world bit 15 says which kind is meant.
+    g.on(0, true).d(ICDSGIR, 0x000F0003);
+    CHECK(g.fiq[2] && !g.irq[0] && !g.irq[1] && !g.irq[3]);
+    g.d(ICDSGIR, 0x000F8003);
+    CHECK(g.irq[0] && g.irq[1] && g.irq[3] && g.on(2, true).c(ICCIAR) == 0x003);
+    g.c(ICCEOIR, 3);
+    CHECK(!g.fiq[2] && !g.irq[2]);
+    for (unsigned core : {0u, 1u, 3u}) {
+        CHECK(g.on(core, false).c(ICCIAR) == 3);
+        g.c(ICCEOIR, 3);
+    }
+    // To everyone else, and to oneself; the list is not looked at.
+    g.on(1, false).d(ICDSGIR, 0x01020005);
+    CHECK(g.irq[0] && !g.irq[1] && g.irq[2] && g.irq[3]);
+    g.d(ICDSGIR, 0x020D0006);
+    CHECK(g.irq[1] && g.c(ICCIAR) == 0x406);
+    CHECK(!g.diag.stopped());
+    g.d(ICDSGIR, 0x03010006);
+    CHECK(g.diag.stopped() && g.diag.report().kind == "unknown interrupt request");
+}
+
+// What each world is told of an interrupt that is the other's.
+void gic_special_ids() {
+    Rig g;
+    g.start();
+    g.give(135, 0x40, 1);
+    g.gic.set_line(135, true);
+    CHECK(g.on(0, false).c(ICCHPIR) == 1023 && g.c(ICCIAR) == 1023 && g.fiq[0]);  // not taken
+    g.on(0, true).d(ICDICER + 16, 0x80);
+    g.give(40, 0xA0, 1);
+    g.gic.set_line(40, true);
+    CHECK(g.irq[0] && g.c(ICCHPIR) == 1022 && g.c(ICCIAR) == 1022 && g.irq[0]);   // not taken either
+    g.c(ICCICR, 0xF);  // the secure world may take non-secure ones
+    CHECK(g.c(ICCHPIR) == 40 && g.c(ICCIAR) == 40 && !g.irq[0]);
+    g.gic.set_line(40, false);
+    g.c(ICCEOIR, 40);
+    // Ending a special number does nothing.
+    g.c(ICCEOIR, 1022);
+    g.c(ICCEOIR, 1023);
+    CHECK(!g.diag.stopped() && g.c(ICCRPR) == 0xFF);
+    // The non-secure world cannot end a secure interrupt.
+    g.d(ICDISER + 16, 0x80);
+    CHECK(g.c(ICCIAR) == 135);
+    g.on(0, false).c(ICCEOIR, 135);
+    CHECK(!g.diag.stopped() && g.on(0, true).c(ICCRPR) == 0x40);
+}
+
+// An end that fits nothing is a mistake of the guest's, or of this model: a stop.
+void gic_bad_end() {
+    const auto stop_of = [](const std::function<void(Rig&)>& f) {
+        Rig g;
+        g.start();
+        g.give(130, 0x60, 1);
+        g.give(131, 0x40, 1);
+        g.gic.set_line(130, true);
+        CHECK(g.c(ICCIAR) == 130);
+        g.gic.set_line(131, true);
+        CHECK(g.c(ICCIAR) == 131);
+        CHECK(!g.diag.stopped());
+        f(g);
+        CHECK(g.diag.stopped() && g.diag.report().kind == "bad end of interrupt");
+        return g.diag.report().detail;
+    };
+    CHECK(stop_of([](Rig& g) { g.c(ICCEOIR, 140); }).find("140") != std::string::npos);
+    CHECK(stop_of([](Rig& g) { g.c(ICCEOIR, 130); }).find("131") != std::string::npos);  // not the last one taken
+    CHECK(stop_of([](Rig& g) { g.on(1, true).c(ICCEOIR, 131); }).find("core 1") != std::string::npos);
+    // An SGI's end has to name its sender.
+    CHECK(stop_of([](Rig& g) {
+              g.b(ICDIPR, 0x08);
+              g.d(ICDISR, 0);
+              g.on(2, true).d(ICDSGIR, 0x00010000);
+              CHECK(g.on(0, true).c(ICCIAR) == 0x800);
+              g.c(ICCEOIR, 0);
+          }).find("interrupt 0") != std::string::npos);
+}
+
+}  // namespace
+
+void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["gic_registers"] = gic_registers;
+    tests["gic_views"] = gic_views;
+    tests["gic_delivery"] = gic_delivery;
+    tests["gic_preemption"] = gic_preemption;
+    tests["gic_sgi"] = gic_sgi;
+    tests["gic_special_ids"] = gic_special_ids;
+    tests["gic_bad_end"] = gic_bad_end;
+}

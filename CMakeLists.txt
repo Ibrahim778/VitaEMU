@@ -127,6 +127,7 @@ add_library(vitaemu_hw STATIC
     src/hw/syscon/syscon_model.cpp
     src/hw/arm/scu.cpp
     src/hw/arm/pl310.cpp
+    src/hw/arm/gic.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
@@ -146,7 +147,7 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
-    tests/tests_hw.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
+    tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm)
 
@@ -203,6 +204,7 @@ foreach(t
         arm_code_dropped_on_invalidate arm_code_dropped_through_alias arm_code_dropped_in_own_block
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
+        gic_registers gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported

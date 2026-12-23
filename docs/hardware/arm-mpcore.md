@@ -1,12 +1,12 @@
-# The ARM side's private peripherals: SCU and level 2 cache controller
+# The ARM side's private peripherals: SCU, interrupt controller, level 2 cache controller
 
 The Cortex-A9 MPCore has a block of memory-mapped registers of its own (the snoop
 control unit, the interrupt controller, timers), and the Vita puts a PL310 level 2
 cache controller beside it. The boot loader uses `0x1A000000` as a constant for the
 block; it never asks the core where it is.
 
-This page covers what `src/hw/arm` models: only what the secure kernel boot loader
-(SKBL) touches before progress code `0x88`. The evidence for the snoop control unit is
+This page covers what `src/hw/arm` models: what the two kernel boot loaders touch, and
+for the interrupt controller the rest of what taking an interrupt needs. The evidence for the snoop control unit is
 the psp2 reconstruction of SKBL's reset code ("the source says"), and for the level 2
 cache controller a trace of the 3.65 loader; nothing here was read from a console. An offset that is not listed does not exist in the model: touching it stops
 the run. All accesses are 32 bits.
@@ -44,6 +44,59 @@ written and no console was asked; the offsets themselves are from the loader's s
 The configuration word at `+0x04` (number of cores, which are in SMP mode), the power
 status word at `+0x08` and the filtering registers at `+0x40`/`+0x44` are not read by
 the boot code before `0x83` and are not modelled.
+
+## Interrupt controller (`Gic`, `0x1A000100` and `0x1A001000`)
+
+The architecture's first version (GICv1) with the security extensions, as an A9 MPCore
+has it: 256 interrupts, a CPU interface for each of the four cores, five bits of
+priority. The type register reads `0xFC67`. The rules are the architecture's; the
+constants marked below are the A9's, from memory of its manual, and none was read from
+a console (`docs/STANDINS.md`, 73).
+
+CPU interface, `0x1A000100`. Each core reaches its own:
+
+| Offset | Name | Secure view | Non-secure view |
+|---|---|---|---|
+| `+0x00` | ICCICR | bit 0 secure enable, 1 non-secure enable, 2 the secure world may take non-secure interrupts, 3 secure ones are FIQs, 4 one binary point for both | bit 0 is the secure view's bit 1 |
+| `+0x04` | ICCPMR, priority mask | bits 7:3 | shifted (below); 0 and not writable while the secure world has it under `0x80` |
+| `+0x08` | ICCBPR, binary point | at least 2 | its own register, at least 3 |
+| `+0x0C` | ICCIAR, read: take the most urgent interrupt | 1022 for a non-secure one, unless bit 2 of ICCICR is set | 1023 for a secure one |
+| `+0x10` | ICCEOIR, write: end it | | ignored for a secure one |
+| `+0x14` | ICCRPR, running priority | `0xFF` with nothing running | shifted; 0 while a secure interrupt runs |
+| `+0x18` | ICCHPIR, what ICCIAR would take, whatever the mask | | |
+| `+0x1C` | ICCABPR, the non-secure binary point | | reads 0, not writable |
+
+Distributor, `0x1A001000`. Interrupts 0-31 have their settings once for each core:
+
+| Offset | Name | |
+|---|---|---|
+| `+0x000` | ICDDCR | bit 0 forwards secure interrupts, bit 1 non-secure ones; the non-secure view has only the second, as its bit 0 |
+| `+0x004` | ICDICTR | the type register |
+| `+0x080`-`+0x09C` | ICDISR, 1 = non-secure | secure view only |
+| `+0x100`-`+0x11C`, `+0x180`-`+0x19C` | ICDISER, ICDICER: enable, disable | 0-15 are always enabled; 16-26 do not exist |
+| `+0x400`-`+0x4FF` | ICDIPR, priorities | a byte each; bytes and words |
+| `+0x800`-`+0x8FF` | ICDIPTR, target cores | a byte each; for 0-31 the asking core, read-only |
+| `+0xF00` | ICDSGIR, write: interrupt other cores | bit 15 matters to the secure world only |
+
+A setting of a secure interrupt reads 0 in the non-secure view and cannot be changed
+there. A priority `p` of a non-secure interrupt reads `p << 1` there, and `v` written
+there is `0x80 | v >> 1`: SKBL writes its non-secure priorities in that form itself.
+
+Shared interrupts (32-255) are inputs that count while they are high; there are no
+edge-triggered ones, and nothing private to a core (16-31) has a device behind it. A
+line is taken once by whichever of its targets comes first, and is pending again if it
+is still high when that core ends it. An interrupt lets a more urgent one in, as far
+as the binary point tells their priorities apart.
+
+Not there, so a stop: the pending, active and trigger registers (`+0x200`, `+0x300`,
+`+0xC00`), the identification words, halfword accesses, and anything else. Ending an
+interrupt that is not the last one the core took, and target filter 3, stop the run
+too: the architecture does not say what they do.
+
+What uses it so far, on the 3.65 loaders: every core runs the secure set-up (disable
+all, groups, SGI priorities, mask `0xF8`, binary points 2 and 3, ICCICR 9), core 0
+enables 33 (the bus error module), 135 and 200 (the Cmep's mailbox word), and no
+interrupt is taken. `vitaemu run --trace irq` shows what happens here.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 

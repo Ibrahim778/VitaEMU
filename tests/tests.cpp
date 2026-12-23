@@ -697,6 +697,7 @@ int main(int argc, char** argv) {
     register_m3_tests(all);
     register_mep_tests(all);
     register_hw_tests(all);
+    register_gic_tests(all);
     register_machine_tests(all);
     register_storage_hw_tests(all);
     register_syscon_tests(all);
