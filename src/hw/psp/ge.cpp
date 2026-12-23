@@ -46,8 +46,9 @@ bool assigned(unsigned c) {
 
 Ge::Ge(Bus& bus, Scheduler& scheduler, std::function<Picoseconds()> now, unsigned workers)
     : bus_(bus), scheduler_(scheduler), now_(std::move(now)) {
+    // The threads are made when something is first drawn: a machine whose PSP is off has none.
     constexpr unsigned kMost = 8;
-    workers_ = std::make_unique<Workers>(workers ? workers : std::clamp(std::thread::hardware_concurrency() / 2, 1u, kMost));
+    worker_count_ = workers ? workers : std::clamp(std::thread::hardware_concurrency() / 2, 1u, kMost);
     // Refresh, power and the order of the video RAM's mirrors: kept, without effect here.
     using Kind = RegisterList::Kind;
     std::map<Addr, Kind> registers;
@@ -62,7 +63,7 @@ Ge::~Ge() { scheduler_.cancel(event_); }
 
 std::shared_ptr<Device> Ge::edram_control() const { return edram_; }
 
-unsigned Ge::workers() const { return workers_->count(); }
+unsigned Ge::workers() const { return worker_count_; }
 
 void Ge::reset() {
     scheduler_.cancel(event_);

@@ -727,6 +727,8 @@ void Ge::flush() {
             for (std::size_t t = 0; t < bins.size(); t++)
                 tile(t);
         } else {
+            if (!workers_)
+                workers_ = std::make_unique<Workers>(worker_count_);
             workers_->run(bins.size(), [&](unsigned, std::size_t t) { tile(t); });
         }
         for (const std::uint64_t n : counts)
