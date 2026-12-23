@@ -1,4 +1,5 @@
-// A software H.264 decoder of slice data (ITU-T H.264): progressive High profile, 4:2:0, 8 bit.
+// A software H.264 decoder of slice data (ITU-T H.264): progressive High profile, 4:2:0, 8 bit
+// (not yet: field and MBAFF pictures, and cabac_init_idc 1 with the 8x8 transform in P and B).
 // Parameter sets, slice headers, the picture buffer, reference lists and output order are the
 // caller's: it gives each slice what those said.
 #pragma once
