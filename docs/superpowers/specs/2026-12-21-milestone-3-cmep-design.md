@@ -1,9 +1,9 @@
 # Milestone 3: the security processor runs Sony's loaders
 
 Date: 2026-12-21. Status: approved 2026-12-21.
-Parent: [VitaEMU design](2026-12-21-vitaemu-design.md). Research this rests on (not in
-the repository): `.superpowers/research/m3-second-loader-hardware.md` and
-`.superpowers/research/m3-secure-kernel-mepulator.md`. They hold the register tables,
+Parent: [VitaEMU design](2026-12-21-vitaemu-design.md). Research this rests on (added to
+the repository later): `Research/m3-second-loader-hardware.md` and
+`Research/m3-secure-kernel-mepulator.md`. They hold the register tables,
 command lists and file:line evidence; this document does not repeat them.
 
 ## Intent

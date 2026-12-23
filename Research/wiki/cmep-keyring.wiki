@@ -1,0 +1,667 @@
+<!-- henkaku wiki, "cmep-keyring" page, as pasted by the project owner in December 2026. Reference only; the running firmware wins. -->
+
+The [[Secure Block]] Keyring holds sensitive cryptographic material used for content decryption and/or authentication.
+
+[[Secure Block/Bigmac|Bigmac]] can access data inside the SBL Keyring via an unknown (out-of-band?) mechanism.
+
+?This device is mapped to ScePervasiveResetReg at offset 0x190 for controlling reset and enabling mask writing.?
+
+== Registers ==
+
+Two distinct MMIO ranges allow interacting with the SBL Keyring:
+* the ''control interface'' (<code>0xE0030000~0xE003FFFF</code>) used to control the keyring 
+* the ''readout interface'' (<code>0xE0060000~0xE006FFFF</code>) used to read the data inside keyslots
+
+This section only covers the control interface; see [[#Readout interface|this section]] for information about the readout interface.
+
+<source lang="C">
+typedef struct BigmacKeyringControllerRegs { // physical address 0xE0030000
+    SceUInt32 keyring_new_value[8];
+    SceUInt32 keyring_set_value_trigger;
+    SceUInt32 keyring_clear_flags;
+    SceUInt32 keyring_query_flags_request;
+    SceUInt32 keyring_query_flags_response;
+} BigmacKeyringControllerRegs;
+</source>
+
+=== KeyringNewValue ===
+
+Physical address: <code>0xE0030000</code>
+
+Write-only. Reads as zero.
+
+=== KeyringSetValueTrigger ===
+
+Physical address: <code>0xE0030020</code>
+
+Write value currently held in <code>KeyringNewValue</code> to a keyslot.
+Requires the keyslot to be enabled with WriteByCmepAllowed flag set.
+
+Write target keyslot ID to this address, and the Bigmac Keyring Controller will write the key in <code>KeyringNewValue</code> to specified keyslot.
+
+Write-only. Reads as zero.
+
+=== KeyringClearFlags ===
+
+Physical address: <code>0xE0030024</code>
+
+Note that there is no known way to set some keyrings flags in any way (doing keyring_flags |= or_flags), even though the opposite (clearing flags) is doable for some flags.
+
+Writing <code>((flags_mask<<16)|keyring_id)</code> to <code>keyring_clear_flags</code> clear flags for this keyring.
+
+    Bit0-15:  KeyringId
+    Bit16-31: KeyringClearFlagsMask
+
+Write-only. Reads as zero.
+
+=== KeyringQueryFlags ===
+
+Physical address: <code>0xE0030028</code>
+
+Writing <code>keyring_id</code> to <code>keyring_query_flags_request</code> returns current flags in <code>keyring_query_flags_response</code>.
+
+    Bit0-15: KeyringId
+
+Write-only. Reads as zero.
+
+=== KeyringQueryFlagsResponse ===
+
+Physical address: <code>0xE003002C</code>
+
+This register is read-only. See [[#Keyslot flags]] for the meaning of the bits in this register.
+
+== Readout interface ==
+
+Starting from physical address <code>0xE0060000</code>, the data contains inside keyslots 0x400~0x7FF can be read directly.
+The address at which the contents of keyslot <code>keyslot_id</code> can be found is:
+
+   keyslot_address = 0xE0060000 + ((keyslot_id - 0x400) * 0x20)
+
+For example, keyslot 0x501 is readable at address <code>0xE0060000 + ((0x501 - 0x400) * 0x20) = 0xE0062020</code>.
+
+NOTE: a pattern found more commonly in code is <code>keyslot_address = 0xE0058000 + (keyslot_id * 0x20)</code> instead.
+The two formulas are equivalent after optimization, but the latter variant is misleading because it implies that keyslots
+0x000~0x3FF ''could'' be read and that the readout interface begins at address <code>0xE0058000</code>; however, this
+address actually maps to [[Secure Block/Bigmac|Bigmac]] and triggers an ''Address Space Hole'' bus error upon read.
+
+== Keyslots ==
+
+The SBL Keyring can accommodate up to 0x800 keyslots of 0x20 bytes each (256 bits).
+
+Keyslots 0x000 to 0x3FF can only be manipulated indirectly by performing operations using [[Secure Block/Bigmac|Bigmac]].
+
+=== Keyslot flags ===
+
+The keyring control interface allows reading keyslot ''flags'' using registers [[#KeyringQueryFlags]] and [[#KeyringQueryFlagsResponse]].
+Each keyslot has its own flags which indicate information about it, or affect allowed accesses to/usage of it.
+
+All keyrings flags are initialized to a keyslot-specific value when Cmep is reset<sup>which event makes this happens exactly?</sup>.
+Flags can be cleared using the [[#KeyringClearFlags |Clear Flags register]]. Note that is a permanent modification (lasts until the next
+hardware reset) since the hardware does not allow ''setting a flag to when it is currently clear''.
+
+    Bit Mask value    Clearable   Description
+    0  (0x0000 0001): N/A       | KeyringExists
+    1  (0x0000 0002): N/A       | KeyringEnabled. You cannot use the keyring if this is not set.
+    2  (0x0000 0004): N/A       | Unknown
+    16 (0x0001 0000): Clearable | AesEncryptAllowed (CTR+CBC+ECB, any key size)
+    17 (0x0002 0000): Clearable | AesDecryptAllowed (CTR+CBC+ECB, any key size)
+    18 (0x0004 0000): Clearable | ShaHmacAllowed (SHA1+SHA256)
+    19 (0x0008 0000): Clearable | AesCmacAllowed
+    20 (0x0010 0000): Clearable | Master keyring can target memory.
+    21 (0x0020 0000): Fixed     | IsMaster. Master keyring can target slave keyring (based on Mask Group below).
+    22 (0x0040 0000): Fixed     | MemberOfGroup0. Keyring Pairing Lock Mask Group 0 (master keyrings 0x204-0x205 and slave keyrings 0-7).
+    23 (0x0080 0000): Fixed     | MemberOfGroup1. Keyring Pairing Lock Mask Group 1 (master keyrings 0x206-0x20D and slave keyrings 8-0xF).
+    24 (0x0100 0000): Fixed     | MemberOfGroup2. Keyring Pairing Lock Mask Group 2 (master keyrings 0x340-0x343 and slave keyrings 0x10-0x1F).
+    25 (0x0200 0000): Fixed     | MemberOfGroup3. Keyring Pairing Lock Mask Group 3 (master keyrings 0x344-0x353 and slave keyrings 0x20-0x2F).
+    26 (0x0400 0000): Clearable | ?WriteByBigmacAllowed?. ?Locked keyring can target Cmep memory.?
+    27 (0x0800 0000): Clearable | WriteByCmepAllowed. Can be written directly by Cmep.
+    28 (0x1000 0000): Clearable | ReadByCmepAllowed. Can be read directly by Cmep.
+
+A normal keyring is a keyring that do not belong to any group (bit21-25 are all zeroes). It can be written by slaves of groups, and also by normal non-keyring operations. They can write to ?a normal keyring or to external memory?.
+
+A master keyring can only write into a slave keyring belonging to the same group(s) as itself. A master keyring cannot write into a non-slave keyring or external memory.
+
+A slave keyring can write to a normal keyring or to external memory, but not to a master keyring.
+
+VULN!! If a keyring has AesDecryptAllowed flag, it is possible to encrypt arbitrary AES blocks without AesEncryptAllowed flag by using AES CTR mode.
+
+=== Locking by software ===
+
+The access/usage flags of a keyslot can be cleared using [[#KeyringClearFlags|KeyringClearFlags]].
+[[First Loader]] and [[Second Loader]] clear flags for various keyslots during the [[Boot Sequence]],
+and [[Secure Kernel]] clears flags of various other keyslots when requested by TZS.
+
+  Keyrings lock list
+    Location        Keyring       Clear    When
+     first_loader |         0xA | 0x1C1F | decrypt_enc_body
+                           0x20 | 0x1C1F | update_slsk_metadata_keys
+                          0x207 | 0x1C1F | remove_slsk_personalization
+                    0x208~0x20D | 0x1C1F | update_slsk_metadata_keys
+                          0x20F | 0x1C0F | set first eMMC key
+                          0x501 | 0x0800 | update_bigmac_key_0x501
+                    0x700~0x7FF | 0x1000 | slsk_header_rsa_check
+                    Any keyring | 0x1C1F | disable_bigmac_keys_by_header
+    second_loader |       0x20E | 0x1FEF | set second eMMC key
+    secure_kernel |         0x8 | 0x1FFE | on TZS communication
+                      0x2~  0x7 | 0x1FFF | on TZS communication
+                      0x9~  0xF | 0x1FFF | on TZS communication
+                     0x11~ 0x21 | 0x1FFF | on TZS communication
+                     0x25~ 0x2F | 0x1FFF | on TZS communication
+                     0x35~ 0x7F | 0x1FFF | on TZS communication
+                    0x101~0x17F | 0x1FFF | on TZS communication
+                    0x200~0x203 | 0x1FFF | on TZS communication
+                    0x206~0x20D | 0x1FFF | on TZS communication
+                    0x20E~0x20F | 0x1FEF | on TZS communication
+                    0x210~0x211 | 0x1FFF | on TZS communication
+                    0x214~0x215 | 0x1FFF | on TZS communication
+                          0x217 | 0x1FFF | on TZS communication
+                    0x300~0x33F | 0x1FFF | on TZS communication
+                    0x341~0x344 | 0x1FFF | on TZS communication
+                    0x349~0x3FF | 0x1FFF | on TZS communication
+                    0x400~0x47F | 0x1FFF | on TZS communication
+                          0x50E | 0x0800 | on TZS communication
+                    0x51C~0x57F | 0x1FFF | on TZS communication
+                    0x605~0x607 | 0x1FFF | on TZS communication
+                    0x700~0x7FF | 0x1FFF | on TZS communication
+
+=== Keyslots description ===
+
+''TODO: this section refers to keyslots using the old naming convention of "keyring". Needs to be cleaned up.''
+
+==== 0x0~0xFF: Slave keyrings ====
+
+  Initial state: Empty keyrings.
+    0x000-0x007: Empty group0 slave keyrings, for AES decryption only.
+    0x008-0x00F: Empty group1 slave keyrings, any algorithm.
+    0x010-0x01F: Empty group2 slave keyrings, for AES decryption only.
+    0x020-0x02F: Empty group3 slave keyrings, any algorithm.
+    0x030-0x07F: Empty normal keyrings, any algorithm.
+
+{| class="wikitable"
+|-
+! Keyring
+! Initial flags
+! Flags after kernel boot
+! Per-console
+! Set By
+! Description
+|-
+| 0
+| rowspan="3" | 0x04420001
+| 0x04420003
+| Y/N
+| Secure Modules
+| General common keyring for crypto operation.
+|-
+| 1
+<!-- | 0x04420001 -->
+| 0x04420001
+| rowspan="2" | ?
+| rowspan="2" | ?
+| rowspan="2" | ?
+|-
+| 2-7
+<!-- | 0x04420001 -->
+| 0x00400001
+<!-- | ?
+| ?
+| ? -->
+|-
+| 8
+| rowspan="3" | 0x049F0001
+| 0x00810003
+| rowspan="2" | Y
+| rowspan="3" | first_loader
+| [[SLSK]] personalization key. Derived from keyrings 0x206.
+|-
+| 9
+<!-- | 0x049F0001 -->
+| 0x00800001
+<!-- | ? -->
+<!-- | ? -->
+| [[SLSK]] personalization key. Derived from keyrings 0x207.
+|-
+| 0xA-0xF
+<!-- | 0x049F0001 -->
+| 0x00800003
+| N
+<!-- | first_loader -->
+| 6 [[SLSK]] metadata decryption keys. Derived from keyrings 0x208-0x20D.
+|-
+| 0x10
+| rowspan="2" | 0x05020001
+| 0x05020001
+| rowspan="2" | ?
+| rowspan="2" | ?
+| Supports decryption only.
+|-
+| 0x11-0x1F
+<!-- | 0x05020001 -->
+| 0x01000001
+<!-- | ? -->
+<!-- | ? -->
+| ?
+|-
+| 0x20
+| rowspan="3" | 0x061F0001
+| 0x02000003
+| N
+| first_loader
+| [[SLSK]] HMAC-SHA256 Key. Derived from keyring 0x344.
+|-
+| 0x21-0x24
+<!-- | 0x061F0001 -->
+| 0x061F0001
+| rowspan="5" | ?
+| rowspan="5" | N/A
+| Supports encryption and decryption.
+|-
+| 0x25-0x2F
+<!-- | 0x061F0001 -->
+| 0x02000001
+<!-- | ? -->
+<!-- | ? -->
+| rowspan="3" | ?
+|-
+| 0x30-0x34
+| rowspan="2" | 0x041F0001
+| 0x041F0001
+<!-- | ? -->
+<!-- | ? -->
+<!-- | ? -->
+|-
+| 0x35-0x7F
+<!-- | 0x041F0001 -->
+| 0x00000001
+<!-- | ? -->
+<!-- | ? -->
+<!-- | ? -->
+|-
+| 0x80-0xFF
+| 0x00000000
+| 0x00000000
+<!-- | ?
+| N/A -->
+| Not exist.
+|}
+
+==== 0x100~0x1FF: Slave keyrings (Reserved) ====
+
+  Initial state: Empty keyrings.
+    0x100-0x17F: Empty normal keyrings, any algorithm.
+
+{| class="wikitable"
+|-
+! Keyring
+! Initial flags
+! Flags after kernel boot
+! Per-console
+! Set By
+! Description
+|-
+| 0x100
+| 0x041F0001
+| 0x041F0001
+| ?
+| ?
+| ?
+|-
+| 0x101-0x13F
+| 0x00000001
+| rowspan="2" | 0x00000001
+| rowspan="2" | ?
+| rowspan="2" | ?
+| rowspan="2" | ?
+|-
+| 0x140-0x17F
+<!-- | 0x041F0001 -->
+| 0x041F0001
+<!-- | ?
+| ?
+| ? -->
+|-
+| 0x180-0x1FF
+| 0x00000000
+| 0x00000000
+<!-- | ? -->
+| N/A
+| Not exist.
+|}
+
+==== 0x200~0x2FF: Fuse keyrings ====
+
+  Initial state: Filled in, key material.
+    0x200-0x203: AES decryption-only keys (for memory buffers).
+    0x204-0x205: Master keys (for group0), any algorithm.
+    0x206-0x20D: Master keys (for group1), any algorithm.
+    0x20E-0x20F: Emmc keys, fully protected.
+    0x210-0x217: General purpose keys (for memory buffers).
+
+{| class="wikitable"
+|-
+! Keyring
+! Initial flags
+! Flags after kernel boot
+! Per-console
+! Set By
+! Description
+|-
+| 0x200-0x203
+| 0x00020003
+| 0x00000003
+| Y
+| Fuses
+| ?
+|-
+| 0x204
+| rowspan="2" | 0x006F0003
+| rowspan="2" | 0x006F0003
+| rowspan="2" | Y
+| rowspan="7" | Fuses
+| AES-256 master key for IdStorage Certificates AES-128-ECB keys derivation. Used by KIRK commands 0x10, 0x12, 0x17 and 0x19.
+|-
+| 0x205
+<!-- | 0x006F0003
+| 0x006F0003
+| Y
+| Fuses -->
+| ?
+|-
+| 0x206
+| rowspan="3" | 0x00AF0003
+| rowspan="3" | 0x00A00003
+| rowspan="2" | Y
+<!-- | Fuses -->
+| Master key used to derive key that decrypts personalized layer over [[SLSK]]. 
+|-
+| 0x207
+<!-- | 0x00AF0003
+| 0x00A00003
+| Y
+| Fuses -->
+| Master key used instead of keyring 0x206 when first_loader secret debug mode is set.
+|-
+| 0x208-0x20D
+<!-- | 0x00AF0003
+| 0x00A00003 -->
+| N
+<!-- | Fuses -->
+| 6 master keys used to derive AES-128-CBC Key that decrypts [[SLSK]] metadata. Which one is used depends on encryption key revision in [[SLSK]] header.
+|-
+| 0x20E
+| rowspan="2" | 0xXXXX0003
+| rowspan="2" | 0x00100003
+| rowspan="2" | Y
+<!-- | Fuses -->
+| per-console eMMC crypto keys.
+|-
+| 0x20F
+<!-- | 0xXXXX0003
+| 0x00100003
+| Y
+| Fuses -->
+| per-console eMMC crypto keys.
+|-
+| 0x210-0x211
+| rowspan="7" | 0x001F0003
+| 0x00000003
+| Y
+| Fuses
+| ?
+|-
+| 0x212
+<!-- | 0x001F0003 -->
+| rowspan="2" | 0x001F0003
+| rowspan="2" | Y
+| rowspan="2" | Fuses
+| AES-256-CMAC key used by KIRK commands 0x12 and 0x19.
+|-
+| 0x213
+<!-- | 0x001F0003
+| 0x001F0003
+| Y
+| Bigmac -->
+| AES-256-CBC key used to derive (by seed encryption) SMI keys in second_loader, which are used for minimum firmware version decryption.
+|-
+| 0x214
+<!-- | 0x001F0003 -->
+| rowspan="2" | 0x00000003
+| rowspan="2" | Y
+| rowspan="2" | Fuses
+| AES-256-CBC key used to derive (by seed encryption) keyrings 0x514 and 0x515 in second_loader. IVs and seeds hardcoded in second_loader.
+|-
+| 0x215
+<!-- | 0x001F0003
+| 0x00000003
+| ?
+| ? -->
+| ?
+|-
+| 0x216
+<!-- | 0x001F0003 -->
+| 0x001F0003
+| Y
+| Fuses
+| AES-256-CBC key used to derive (by seed encryption) keyrings 0x502-0x504 in second_loader. IV hardcoded in second_loader. If SMI minimum FW < 0.996, this key is not used and keyrings 0x502-0x504 are set with hardcoded values from second_loader.
+|-
+| 0x217
+<!-- | 0x001F0003 -->
+| 0x00000003
+| Y
+| Fuses
+| ?
+|-
+| 0x218-0x2FF
+| 0x00000000
+| 0x00000000
+| X
+| N/A
+| Not exist.
+|}
+
+==== 0x300~0x3FF: ROM keyrings ====
+
+  Initial state: Filled in, key material.
+    0x300-0x33F: AES decryption-only keys (for memory buffers).
+    0x340-0x343: Master keys (for group2), any algorithm.
+    0x344-0x353: Master keys (for group3), any algorithm.
+    0x354-0x3FF: General purpose keys (for memory buffers).
+
+{| class="wikitable"
+|-
+! Keyring !! Initial flags !! Flags after kernel boot !! Per-console !! Set By !! Description
+|-
+| 0x300-0x33F || 0x00020003 || 0x00000003 || N || ROM || ?
+|-
+| 0x340 || 0x012F0003 || 0x012F0003 || N || ROM || Used to decrypt keys into the 0x10 keyring.
+|-
+| 0x341-0x343 || 0x012F0003 || 0x01200003 || N || ROM || ?
+|-
+| 0x344 || 0x022F0003 || 0x02200003 || N || ROM || Master key used to derive the 0x20 keyring in first_loader.
+|-
+| 0x345 || 0x022F0003 || 0x022F0003 || N || ROM || Game Card Authentication AES256-CMAC key. Used by GameCard authentication command 56.
+|-
+| 0x346 || 0x022F0003 || 0x022F0003 || N || ROM || Used to decrypt keys into one of the 0x21-0x24 keyrings.
+|-
+| 0x347 || 0x022F0003 || 0x022F0003 || N || ROM || Used to decrypt keys into one of the 0x21-0x24 keyrings.
+|-
+| 0x348 || 0x022F0003 || 0x022F0003 || N || ROM || Game Card Authentication AES128-CBC key. Used by GameCard authentication command 56.
+|-
+| 0x349-0x353 || 0x022F0003 || 0x02200003 || N || ROM || ?
+|-
+| 0x354-0x3FF || 0x001F0003 || 0x00000003 || N || ROM || ?
+|}
+
+==== 0x400~0x4FF: RW storage keyrings (Reserved) ====
+
+  Initial state: Empty data storage, read-write from keyring.
+
+{| class="wikitable"
+|-
+! Keyring
+! Initial flags
+! Flags after kernel boot
+! Per-console
+! Set By
+! Description
+|-
+| 0x400-0x47F
+| 0x18000001
+| 0x00000001
+| ?
+| ?
+| ?
+|-
+| 0x480-0x4FF
+| 0x00000000
+| 0x00000000
+| X
+| N/A
+| Not exist.
+|}
+
+==== 0x500~0x5FF: RW storage keyrings ====
+
+  Initial state: Empty data storage, read-write from keyring.
+
+{| class="wikitable"
+|-
+! Keyring !! Initial flags !! Flags after kernel boot !! Per-console !! Set By !! Description
+|-
+| 0x500 || 0x18000001 || 0x18000001 || ? || ? || ?
+|-
+| 0x501 || 0x18000001? || 0x10000007 || N || first_loader
+| Offset 0x0: <code>bootRomStatus</code> (selects first_loader load source after reset - eMMC/ARM comms)
+Offset 0x1C: [[SLSK]] AES Key revision (bitmask <code>0xF0000000</code>)
+|-
+| 0x502 || 0x18000001 || 0x18000003 || Y || second_loader || AES XTS Tweak for [[Ernie_Secure#SNVS|Ernie SNVS]] sectors.
+|-
+| 0x503 || 0x18000001 || 0x18000003 || Y || second_loader || AES XTS Decryption Key for [[Ernie_Secure#SNVS|Ernie SNVS]] sectors.
+|-
+| 0x504 || 0x18000001 || 0x18000003 || Y || second_loader || AES-128-CMAC Key for [[Ernie_Secure#SNVS|Ernie SNVS]] sectors.
+|-
+| 0x505 || 0x18000001 || 0x00000001 || ? || ? || ?
+|-
+| 0x506 || 0x18000001 || 0x18000003 || N || second_loader || QAF Token AES-256-CBC and AES-256-CMAC key. Hardcoded in second_loader. Used with IV = keyring 0x507.
+|-
+| 0x507 || 0x18000001 || 0x18000003 || N || second_loader || QAF Token AES-256-CBC IV. Hardcoded in second_loader.
+|-
+| 0x508 || 0x18000001 || 0x18000003 || Y || second_loader || Ernie version. Comes from [[Ernie]] Code Flash memory ([[Ernie]] command 1). 4 bytes. If lower (older) than 0x00090903, old Ernie protocols (unencrypted [[Ernie_Secure#SNVS|Ernie SNVS]] packets and maybe different [[Ernie_Secure#SNVS|Ernie SNVS]] keys) are used.
+|-
+| 0x509 || 0x18000001 || 0x18000003 || Y || second_loader || ConsoleId of unit. Comes from IdStorage (eMMC).
+|-
+| 0x50A || 0x18000001? || 0x18000007 || Y || second_loader || [[KBL Param#QA_flags|QA flags]]. 0x10 bytes. Comes from [[Ernie#NVS]] ([[Ernie]] command 0x1082).
+|-
+| 0x50B || 0x18000001 || 0x18000003 || Y || second_loader || Mgmt Data. 8 bytes. Comes from [[Ernie_Secure#SNVS|Ernie SNVS]] block 0 ([[Ernie]] command 0xD2).
+|-
+| 0x50C || 0x18000001 || 0x18000003 || N || second_loader || [[Second_Loader#Boot_type_indicator_1_for_SLSK]]
+|-
+| 0x50D || 0x18000001 || 0x18000003 || Y || second_loader || OpenPSID of unit. Comes from IdStorage (eMMC).
+|-
+| 0x50E || 0x18000001
+| 1.69: 0x18000003
+3.60: 0x10000003
+| Y || second_loader || Current System Software version. Comes from [[Ernie_Secure#SNVS|Ernie SNVS]] sector 1 first block ([[Ernie]] command 0xD0). Used by [[secure_kernel]] for KPRX version checks.
+|-
+| 0x50F || 0x18000001 || 0x18000003 || Y || second_loader || Minimum firmware version. 4 bytes. Comes from IdStorage SMI leaf (eMMC).
+|-
+| 0x510 || 0x18000001 || 0x18000003 || Y || second_loader || [[KBL Param#DIP_Switches|DIP Switches]]. 0x20 bytes. Comes from CP and [[Ernie]] ScratchPad ([[Ernie]] command 0x90 offset 0xE0).
+|-
+| 0x511 || 0x18000001 || 0x18000003 || N (random) || second_loader || Ernie communication session key. Unique per boot. It is generated by a handshake with Ernie through Ernie command 0xD0. AES-128-ECB key used to encrypt/decrypt the content of [[Ernie_Secure|secure Ernie]] packets. If (ernieVersion < 0x90903 && (ernieDLVersion & 0xffffff) < 0x3600) it is zeroed by second_loader. Part of [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] data. Used by [[secure_kernel]] command 0xF01.
+|-
+| 0x512 || 0x18000001? || 0x18000007 || N (counter) || second_loader || Ernie communication ticket count. Used as a challenge at the start of each [[Ernie_Secure|secure Ernie]] encrypted communication, for example for [[Ernie_Secure#SNVS|Ernie SNVS]] read/write. On each boot it is set to a random value by second_loader. Incremented by 1 after each [[Ernie_Secure|secure Ernie]] commmand usage. Part of [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] data. Used by [[secure_kernel]] command 0xF01.
+|-
+| 0x513 || 0x18000001 || 0x18000003 || Y || second_loader || DRAM size. Set to 0x20000000 by default, 0x40000000 on DevKit in DevKit Memory Size mode. Determined by [[KBL Param#DIP_Switches|DIP Switches]] ([[Communication Processor]]).
+|-
+| 0x514 || 0x18000001 || 0x18000003 || see keyring 0x214 || second_loader || [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] AES-256-CMAC key. Protected on FW 1.05. Data size 0x90 bytes. Used to verify SKSO. Used by [[secure_kernel]] command 0xF01.
+|-
+| 0x515 || 0x18000001 || 0x18000003 || see keyring 0x214 || second_loader || [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] AES-128-CBC key. Protected on FW 1.05. Data size 0xA0 bytes. Hardcoded IV in second_loader and second_kernel. Used to encrypt/decrypt [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] (the content written into keyrings 0x511, 0x512, 0x517 and 0x519). Used by [[secure_kernel]] command 0xF01.
+|-
+| 0x516 || 0x18000001? || 0x18000007 || N || second_loader || Some status. Set to 0 at the start of second_loader main(). Checked for 0 before initiating communication with Ernie. 4 bytes. Used by [[secure_kernel]] command 0xF01: writes (u32)1 here after having exported the [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] to paddr 0x4001FF00.
+|-
+| 0x517 || 0x18000001 || 0x18000003 || Y || second_loader, act_sm || Kit Activation status. 4 bytes. Part of [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] data. When initializing the keyrings, this is zeroed if keyring ?0x50D? has bit8 clear (on FW 1.692). Used by [[secure_kernel]] command 0xF01.
+|-
+| 0x518 || 0x18000001 || 0x18000003 || Y || second_loader || Fallback current System Software version (3.60+?). Comes from [[Ernie_Secure#SNVS|Ernie SNVS]] sector 1 second block ([[Ernie]] command 0xD0). Used in in update_service_sm command 0x40002 as fallback for "os0" SPKGs version checks.
+|-
+| 0x519 || 0x18000001 || 0x18000003 || N (per-console file) || second_loader/utoken_sm || [[SceSblPostSsMgr#Types|Utoken flags]]. Part of [[Secure_Kernel#0xF01:_GetSKSO|SKSO]] data. Used by [[secure_kernel]] command 0xF01. Not used (maybe zeroed) on old FWs (<=1.69). Read on FW 3.60 by update_service_sm.
+|-
+| 0x51A || 0x18000001 || 0x18000003 || N (random) || second_loader || Coredump Encrypted Session Key (FW 2.12+). Randomized 0x20 byte key. Unique for every boot/reboot/resume. Used for Kernel coredump encryption. See [[KBL Param]] and [[SCECAF#Kernel_Coredump_Encrypted_ELF]]. Used by [[secure_kernel]] command 0x1001.
+|-
+| 0x51B || 0x18000001 || 0x18000003 || Y || second_loader || [[KBL Param#Hardware_Info|Hardware Info]]. 4 bytes. Comes from [[Ernie]] Code Flash memory ([[Ernie]] command 5).
+|-
+| 0x51C-0x51D || 0x18000001 || 0x00000001 || ? || ? || Used in update_service_sm for NVS. 4 bytes for each keyring.
+|-
+| 0x51E-0x521 || 0x18000001 || 0x00000001 || ? || ? || Used in update_service_sm for NVS. 4 bytes for each keyring.
+|-
+| 0x522-0x57F || 0x18000001 || 0x00000001 || ? || ? || ?
+|-
+| 0x580-0x5FF
+| 0x00000000
+| 0x00000000
+| X
+| N/A
+| Not exist.
+|}
+
+==== 0x600~0x6FF: OTP keyrings ====
+
+  Initial state: Filled in data, read-only. Keyring only.
+    0x603: DWORD BootromFlags.
+      Bit 0~15: HasRsaRevocationKey. This is set to 0xFFFF.
+      Bit   16: UseAlternativeEmmcClock
+      Bit   17: Maybe eMMC clock speed option.
+
+{| class="wikitable"
+|-
+! Keyring !! Initial flags !! Flags after kernel boot !! Per-console !! Set By !! Description
+|-
+| 0x600 || 0x10000003 || 0x10000003 || Y || Fuses || VisibleId of unit. Can also be obtained through [[Syscon UART RPC]] command 0x120.
+|-
+| 0x601 || 0x10000003 || 0x10000003 || Y || Fuses || First half (0x20 bytes) of [https://www.psdevwiki.com/psp/index.php?title=Kirk#PSP_Individual_Key_Mesh_Certificate ScePspIndividualKeyMeshCert]. Copied to 0xE0020120 by second_loader.
+|-
+| 0x602 || 0x10000003 || 0x10000003 || Y || Fuses || Second half (0x20 bytes) of [https://www.psdevwiki.com/psp/index.php?title=Kirk#PSP_Individual_Key_Mesh_Certificate ScePspIndividualKeyMeshCert]. Copied to 0xE0020100 by second_loader.
+|-
+| 0x603 || 0x10000003 || 0x10000003 || N || Fuses || [[SLSK]] RSA public key flags
+|-
+| 0x604 || 0x10000003 || 0x10000003 || N || Fuses || ?
+|-
+| 0x605 || 0x10000003 || 0x00000003 || N || Fuses || ?
+|-
+| 0x606 || 0x10000003 || 0x00000003 || Y || Fuses || ?
+|-
+| 0x607 || 0x10000003 || 0x00000003 || Y || Fuses || ?
+|-
+| 0x608-0x6FF || 0x00000000 || 0x00000000 || X || N/A || Does not exist.
+|}
+
+==== 0x700~0x7FF: SLSK RSA Public keyrings ====
+
+  Initial state: Filled in data, read-only. Keyring only.
+
+{| class="wikitable"
+|-
+! Keyring !! Initial flags !! Flags after kernel boot !! Per-console !! Set By !! Description
+|-
+| 0x700-0x77F || 0x10000003 || 0x00000003 || N || ROM || 16 RSA public keys for [[SLSK]] files. Which key is used depends on public key revision specified in [[SLSK]] header.
+|-
+| 0x780-0x7FF || 0x00000000 || 0x00000000 || N || ROM || -
+|}
+
+
+That's Cmep Key
+
+
+
+
+First Loader is the Boot Code, <s>also called Boot ROM</s> (To be precise, first_loader is not a [[BootROM]]), of the PS Vita. It is a short MeP executable run by the [[Cmep]] processor at boot. After initializing the most secure [[Cmep_Key_Ring_Base|Cmep keyrings]], it launches [[Second Loader]].
+
+See also the detailed [[Boot_Sequence#Boot_Process|boot process]].
+
+= Structure =
+
+For all First Loader dumped at [[Physical Memory|physical address]] 0x5C000, anything relevant is before the bss segment.
+
+For a DEM-3000H First Loader, bss segment starts at 0x2A80.
+
+
+That's First Loader

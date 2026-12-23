@@ -1,0 +1,228 @@
+diff --git a/src/core/bus.cpp b/src/core/bus.cpp
+index bc5a485..e0bf4ba 100644
+--- a/src/core/bus.cpp
++++ b/src/core/bus.cpp
+@@ -74,6 +74,11 @@ bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault)
+         } catch (const UnmappedOffset&) {
+         }
+     }
++    if (fallback) {  // PROBE
++        value = fallback->read(addr, size);
++        if (observer_) observer_->on_access(pc_, addr, size, false, value);
++        return true;
++    }
+     if (fault)
+         *fault = BusFault{addr, size, Access::Read};
+     return false;
+@@ -98,6 +103,11 @@ bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault)
+         } catch (const UnmappedOffset&) {
+         }
+     }
++    if (fallback) {  // PROBE
++        fallback->write(addr, size, value);
++        if (observer_) observer_->on_access(pc_, addr, size, true, value);
++        return true;
++    }
+     if (fault)
+         *fault = BusFault{addr, size, Access::Write};
+     return false;
+diff --git a/src/core/bus.h b/src/core/bus.h
+index 4e510f8..5e7d041 100644
+--- a/src/core/bus.h
++++ b/src/core/bus.h
+@@ -57,6 +57,7 @@ public:
+ 
+     const char* region_name(Addr addr) const;  // "unmapped" if none
+ 
++    std::shared_ptr<Device> fallback;  // PROBE
+     void set_observer(BusObserver* observer) { observer_ = observer; }
+     void set_pc(std::uint32_t pc) { pc_ = pc; }  // the CPU says where it is, for the observer
+ 
+diff --git a/src/hw/arm/pl310.cpp b/src/hw/arm/pl310.cpp
+index 5d3ccfe..049f14a 100644
+--- a/src/hw/arm/pl310.cpp
++++ b/src/hw/arm/pl310.cpp
+@@ -25,6 +25,7 @@ bool is_operation(Addr o) {
+     switch (o) {
+     case 0x730:  // sync
+     case 0x770:  // invalidate a line by physical address
++    case 0x7B0: case 0x7BC: case 0x7F0: case 0x7FC: // PROBE
+     case 0x77C:  // invalidate by way
+         return true;
+     default:
+diff --git a/src/hw/cmep/bigmac.cpp b/src/hw/cmep/bigmac.cpp
+index 3f7a000..132716a 100644
+--- a/src/hw/cmep/bigmac.cpp
++++ b/src/hw/cmep/bigmac.cpp
+@@ -92,6 +92,7 @@ void Bigmac::write(Addr offset, unsigned size, std::uint32_t value) {
+         default: throw UnmappedOffset(name(), offset);
+         }
+     }
++    if (offset == 0x104) { std::printf("PROBE bigmac+104 %x\n", value); return; }
+     for (unsigned c = 0; c < 2; c++) {
+         const Addr base = 0x200 + 0x80 * c;
+         if (offset >= base && offset < base + 0x40) {
+diff --git a/src/machine/run_command.cpp b/src/machine/run_command.cpp
+index 011696a..bb31fb6 100644
+--- a/src/machine/run_command.cpp
++++ b/src/machine/run_command.cpp
+@@ -211,6 +211,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
+                                                  (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
+         };
+ 
++    vm.reload = [&] { machine_stage0_reload(machine, keys); };
+     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
+ 
+     const std::uint64_t on_cmep = machine.cpu.instructions();
+diff --git a/src/machine/vita_machine.cpp b/src/machine/vita_machine.cpp
+index fed6bf6..c1d447e 100644
+--- a/src/machine/vita_machine.cpp
++++ b/src/machine/vita_machine.cpp
+@@ -3,6 +3,7 @@
+ #include <algorithm>
+ #include <cstdio>
+ #include <map>
++#include <set>
+ #include <stdexcept>
+ #include <utility>
+ 
+@@ -12,6 +13,25 @@ namespace vitaemu {
+ 
+ namespace {
+ using Kind = RegisterList::Kind;
++// PROBE
++struct Probe : Device {
++    const char* n; std::map<Addr, std::uint8_t> v; std::map<Addr, std::uint32_t> fixed;
++    std::function<void(Addr, std::uint32_t)> on_write; std::function<bool(Addr, std::uint32_t&)> on_read;
++    Probe(const char* name, std::map<Addr, std::uint32_t> f = {}) : n(name), fixed(std::move(f)) {}
++    const char* name() const override { return n; }
++    void reset() override {}
++    std::uint32_t read(Addr o, unsigned s) override {
++        std::uint32_t r = 0;
++        if (on_read && on_read(o, r)) return r;
++        if (auto i = fixed.find(o); i != fixed.end()) return i->second;
++        for (unsigned k = 0; k < s; k++) r |= std::uint32_t{v[o + k]} << (8 * k);
++        return r;
++    }
++    void write(Addr o, unsigned s, std::uint32_t x) override {
++        if (on_write) on_write(o, x);
++        for (unsigned k = 0; k < s; k++) v[o + k] = static_cast<std::uint8_t>(x >> (8 * k));
++    }
++};
+ 
+ // Blocks SKBL writes a few settings to: docs/hardware/interconnect.md.
+ void map_settings_blocks(Bus& bus) {
+@@ -22,13 +42,12 @@ void map_settings_blocks(Bus& bus) {
+     map(0xE8000000, "sonyregbus", {{0x10, W}});
+     map(0xE8301000, "grab", {{0x210, W}});
+     // The count (+0x00, +0x04) is not modelled: it can be set, and reading it stops the run.
+-    map(0xE20B6000, "long timer 5", {{0x00, W}, {0x04, W}, {0x08, W}, {0x0C, W}, {0x1C, W}});
+     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
+                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
+     for (Addr n = 0; n < 6; n++)
+         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
+     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
+-    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}});
++    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
+ }
+ 
+ constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
+@@ -56,10 +75,59 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
+     arm_bus.map_device(armmap::gpio0, 0x100, cmep.gpio_ptr(0));
+     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
+-    arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
++    {   // PROBE: what pervasive does not have is storage
++        struct Fall : Device {
++            std::shared_ptr<Device> d; Probe p{"pervasive+"}; std::set<Addr> seen;
++            const char* name() const override { return "pervasive"; }
++            void reset() override {}
++            void note(Addr o, const char* k) { if (seen.insert(o).second) std::printf("PROBE pervasive +%x %s\n", (unsigned)o, k); }
++            std::uint32_t read(Addr o, unsigned s) override { try { return d->read(o, s); } catch (const UnmappedOffset&) { note(o, "read"); return p.read(o, s); } }
++            void write(Addr o, unsigned s, std::uint32_t x) override { try { d->write(o, s, x); } catch (const UnmappedOffset&) { note(o, "write"); p.write(o, s, x); } }
++        };
++        auto f = std::make_shared<Fall>(); f->d = cmep.pervasive_ptr();
++        arm_bus.map_device(armmap::pervasive, 0x11000, f);
++    }
+     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
+     arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x10}, "ddrc 1"));
+     map_settings_blocks(arm_bus);
++    arm_bus.map_device(0x1A000100, 0x100, std::make_shared<Probe>("gic cpu", std::map<Addr, std::uint32_t>{{0x0C, 0x3FF}}));
++    arm_bus.map_device(0x1A001000, 0x1000, std::make_shared<Probe>("gic dist", std::map<Addr, std::uint32_t>{{0x04, 0xFC67}}));
++    { auto kr = std::make_shared<Probe>("dmac5 keyring"); arm_bus.map_device(0xE04E0000, 0x1000, kr); cmep.bus.map_device(0xE04E0000, 0x1000, kr); cmep.diag.mask_range(0xE04E0000, 0x400); }
++    auto t5 = std::make_shared<Probe>("long timer 5");
++    t5->on_read = [this](Addr o, std::uint32_t& r) {
++        if (o != 0 && o != 4) return false;
++        std::uint64_t rem = 0;
++        const Picoseconds t = running_ == kNobody ? 0 : time_[running_] + elapsed(running_, instructions(running_) - slice_start_, rem);
++        r = static_cast<std::uint32_t>(o ? (t / 1000000) >> 32 : t / 1000000); return true; };
++    arm_bus.map_device(0xE20B6000, 0x1000, t5);
++    {
++        struct Any : Device {
++            Probe p{"any"}; std::set<std::pair<Addr, char>> seen; VitaMachine* vm = nullptr;
++            const char* name() const override { return "any"; }
++            void reset() override {}
++            void note(Addr a, char k, unsigned s, std::uint32_t v) {
++                if (a < 0x1A000000 || (a >= 0x40000000 && a < 0xE0000000)) { vm->cmep.diag.stop("wild", a, "wild"); return; }
++                if (seen.insert({a, k}).second) std::printf("ANY arm%u %c%u %08x %08x\n", vm->running_ - 1, k, s, (unsigned)a, (unsigned)v); }
++            std::uint32_t read(Addr a, unsigned s) override { auto v = p.read(a, s); note(a, 'R', s, v); return v; }
++            void write(Addr a, unsigned s, std::uint32_t x) override { note(a, 'W', s, x); p.write(a, s, x); }
++        };
++        auto any = std::make_shared<Any>(); any->vm = this; arm_bus.fallback = any;
++    }
++    arm_bus.map_device(0xE8200000, 0x1000, std::make_shared<Probe>("emc"));
++    compat_ = std::make_shared<Ram>(0x200000);
++    arm_bus.map_ram(0x1C000000, compat_, 0, 0x200000, "compat");
++    auto mb = std::make_shared<Probe>("mailbox (arm)");
++    mb->on_read = [this](Addr o, std::uint32_t& r) {
++        if (o == 0) r = cmep.mailbox().to_arm(); else if (o == 0x10) r = cmep.mailbox().from_arm(); else return false;
++        return true; };
++    mb->on_write = [this](Addr o, std::uint32_t x) {
++        if (o == 0) cmep.mailbox().arm_clear(x);
++        if (o == 0x10) { cmep.mailbox().arm_post(x); if (hold_) { hold_ = false; reload(); } } };
++    arm_bus.map_device(0xE0000000, 0x50, mb);
++    auto cc = std::make_shared<Probe>("cmep ctrl");
++    cc->on_read = [this](Addr o, std::uint32_t& r) { if (o == 4) { r = 0x80000005; return true; } return false; };
++    cc->on_write = [this](Addr o, std::uint32_t x) { if (o == 0 && x == 0) { cmep.cmep_reset(); asleep_[0] = false; hold_ = true; } };
++    arm_bus.map_device(0xE0010000, 0x10, cc);
+     arm_bus.set_observer(&cmep.diag);
+ 
+     cmep.diag.name_processor(kCmep, "cmep");
+@@ -68,6 +136,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
+         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
+         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
+         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
++        cores_[n]->map_ram(0x1C000000, compat_->bytes().data(), compat_->bytes().size());
+         cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
+         cores_[n]->set_fresh(options.arm_fresh);
+         cores_[n]->on_sev = [this] { sev_ = true; };
+@@ -203,7 +272,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
+ void VitaMachine::advance_clock() {
+     Picoseconds awake = UINT64_MAX, latest = 0;
+     for (unsigned p = 0; p < kProcessors; p++) {
+-        if (!runnable(p))
++        if (!runnable(p) || (p == 0 && hold_))
+             continue;
+         latest = std::max(latest, time_[p]);
+         if (!asleep_[p])
+@@ -257,7 +326,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
+ 
+         bool ran = false;
+         for (unsigned p : order) {
+-            if (!runnable(p))
++            if (!runnable(p) || (p == 0 && hold_))
+                 continue;
+             const RunResult result = run_slice(p, std::min(slice(p), max_instructions - done));
+             if (result.reason == StopReason::Sleep && result.cycles == 0) {
+diff --git a/src/machine/vita_machine.h b/src/machine/vita_machine.h
+index 22f7b24..359b3d7 100644
+--- a/src/machine/vita_machine.h
++++ b/src/machine/vita_machine.h
+@@ -81,6 +81,7 @@ public:
+     // What a slice hides: `until` and a write of the reset register take effect when
+     // the slice of the processor that caused them ends. When the code asked for and a
+     // diagnostic stop fall in the same slice, the answer is Stopped; events() has the code.
++    std::shared_ptr<Ram> compat_; bool hold_ = false; std::function<void()> reload;  // PROBE
+     End run(std::uint64_t max_instructions, std::optional<unsigned> until = std::nullopt);
+ 
+     // One line for each progress code shown since construction: the processor that

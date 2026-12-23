@@ -2,7 +2,7 @@
 
 Source: psp2 `security/second_loader/snvs.c`, `keyring.c` and `boot.c`, read as
 specification. No constants are reproduced here. See `docs/hardware/ernie.md` for the
-syscon's side and `.superpowers/research/m3-second-loader-hardware.md` for the transport.
+syscon's side and `Research/m3-second-loader-hardware.md` for the transport.
 
 ## Sectors
 
