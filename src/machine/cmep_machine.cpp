@@ -94,6 +94,9 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     diag.mask_range(cmepmap::bigmac + 0xBC, 4);
     diag.mask_range(cmepmap::status_block + 0x100, 0x40);  // key words
     diag.mask_range(cmepmap::dmac5_keyring, 0x400);     // DMA controller 5's key slots
+    diag.mask_range(cmepmap::dmac5 + 0x200, 0x100);     // its external keys, on the ARM's bus
+    diag.mask_range(cmepmap::dmac5 + 0x3C, 4);          // its random numbers
+    diag.mask_range(cmepmap::dmac5 + 0xBC, 4);
 
     bus.set_observer(&diag);
     cpu.reset();

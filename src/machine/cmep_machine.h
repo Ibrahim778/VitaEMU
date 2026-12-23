@@ -45,6 +45,7 @@ inline constexpr unsigned uart_ports = 7;
 inline constexpr Addr spi0 = 0xE0A00000;
 inline constexpr Addr ddrc = 0xE6000000;
 inline constexpr Addr bignum = 0xE0040000;
+inline constexpr Addr dmac5 = 0xE0410000;          // on the ARM's bus only
 inline constexpr Addr dmac5_keyring = 0xE04E0000;  // 32 slots of 0x20 bytes, then two settings
 }  // namespace cmepmap
 
