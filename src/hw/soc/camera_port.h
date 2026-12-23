@@ -13,7 +13,7 @@
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
-#include "hw/display/picture.h"
+#include "hw/board/camera_sensor.h"
 #include "hw/register_list.h"
 
 namespace vitaemu {
@@ -29,7 +29,7 @@ public:
 
     // The camera: how long a picture takes, nothing while it sends none; and what it sees.
     std::function<std::optional<Picoseconds>()> period;
-    std::function<Picture(std::uint64_t number, unsigned width, unsigned height)> see;
+    std::function<CameraPicture(std::uint64_t number, unsigned width, unsigned height)> see;
 
     std::function<void(bool)> on_interrupt;
     std::function<void()> on_alarm_set;

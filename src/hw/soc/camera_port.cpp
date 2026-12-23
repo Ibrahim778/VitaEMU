@@ -77,26 +77,12 @@ void CameraPort::picture() {
     if (at(kInput) != kYuv422 || at(kOutput) != kPlanes || at(kOrder) || at(kWindow) || at(kLeft) || at(kTop) || at(kLast) != 2 || width % 2 ||
         !width || !height || width > 4096 || height > 4096)
         return stop("only YCbCr 4:2:2 in three planes and three buffers is modelled");
-    const Picture seen = see(number_++, width, height);
-    Bytes luma(width), chroma[2] = {Bytes(width / 2), Bytes(width / 2)};
-    for (unsigned y = 0; y < height; y++) {
-        int sum[2] = {};
-        for (unsigned x = 0; x < width; x++) {
-            // BT.601, with black at 16 and white at 235
-            const std::uint32_t p = seen.pixels[std::size_t{y} * width + x];
-            const int r = p & 0xFF, g = p >> 8 & 0xFF, b = p >> 16 & 0xFF;
-            luma[x] = static_cast<std::uint8_t>((66 * r + 129 * g + 25 * b + 128) / 256 + 16);
-            sum[0] += -38 * r - 74 * g + 112 * b;
-            sum[1] += 112 * r - 94 * g - 18 * b;
-            if (x % 2)
-                for (int c = 0; c < 2; c++)
-                    chroma[c][x / 2] = static_cast<std::uint8_t>((std::exchange(sum[c], 0) + 256 * 256 + 256) / 512);
-        }
-        bool there = bus_.write_block(at(kBuffer[buffer_][0]) + y * at(kPitch), luma);
-        for (int c = 0; c < 2; c++)
-            there = there && bus_.write_block(at(kBuffer[buffer_][1 + c]) + y * at(kChromaPitch), chroma[c]);
-        if (!there)
-            return stop("a buffer is not all memory");
+    const CameraPicture seen = see(number_++, width, height);
+    for (unsigned p = 0; p < 3; p++) {
+        const std::size_t row = p ? width / 2 : width;
+        for (unsigned y = 0; y < height; y++)
+            if (!bus_.write_block(at(kBuffer[buffer_][p]) + y * at(p ? kChromaPitch : kPitch), ByteSpan(seen.planes[p]).subspan(y * row, row)))
+                return stop("a buffer is not all memory");
     }
     filled_ = buffer_ + 1;
     buffer_ = (buffer_ + 1) % 3;

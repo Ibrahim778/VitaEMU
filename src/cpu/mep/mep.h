@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <span>
 
 #include "core/bus.h"
@@ -77,6 +78,11 @@ public:
     // No program in the Cmep's boot is expected to execute a reserved instruction on
     // purpose, so by default one stops the run after the exception has been entered.
     bool stop_on_reserved_instruction = true;
+
+    // What this core is made with, beyond the Cmep.
+    bool has_cache = false;
+    // Registers of its control bus that the Cmep's does not have. False: nor does this one.
+    std::function<bool(std::uint32_t reg, bool write, std::uint32_t& value)> more_control;
 
 private:
     friend struct MepOps;

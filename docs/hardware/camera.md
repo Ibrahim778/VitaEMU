@@ -34,7 +34,8 @@ The receiver (`0x000` and `0x008` on, `0x100` the format) lets pictures through 
 Byte registers behind 16-bit addresses that count on. `0x300A` is its identity, `0x302A` its
 revision, `0x0103` resets it, bit 0 of `0x0100` lets it send. `0x380C` has the clocks of a line and
 `0x380E` the lines of a picture, `0x3035`-`0x3037` the clock; from these comes the time from one
-picture to the next. The other registers keep what they are given and change nothing.
+picture to the next. `0x4302` is the largest Y in ten bits: 940 when the driver asks for the narrow
+range of BT.601, 1023 for the full one. The other registers keep what they are given and change nothing.
 
 What a camera sees is a test card: bars of colour, a white mark that moves, steps of grey
 (`STANDINS.md`, 116).

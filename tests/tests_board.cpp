@@ -429,7 +429,16 @@ void camera_sensor_registers() {
     set(0x0103, {1});
     CHECK(!camera.sends());
     // It sees something that moves, and not what the other one does.
-    CHECK(camera.see(0, 64, 48).pixels != camera.see(30, 64, 48).pixels && camera.see(0, 64, 48).pixels != CameraSensor(false).see(0, 64, 48).pixels);
+    const CameraSensor other(false);
+    CHECK(camera.see(0, 64, 48).planes[0] != camera.see(30, 64, 48).planes[0] && camera.see(0, 64, 48).planes[0] != other.see(0, 64, 48).planes[0]);
+    // White, red and black; the narrow range when Y is held to 235.
+    const auto at = [&](unsigned bar) {
+        const CameraPicture p = camera.see(0, 64, 48);
+        return std::array<int, 3>{p.planes[0][bar * 8], p.planes[1][bar * 4], p.planes[2][bar * 4]};
+    };
+    CHECK((at(7) == std::array<int, 3>{255, 128, 128}) && (at(2) == std::array<int, 3>{76, 85, 255}) && (at(0) == std::array<int, 3>{0, 128, 128}));
+    set(0x4302, {3, 0xAC});
+    CHECK((at(7) == std::array<int, 3>{235, 128, 128}) && (at(2) == std::array<int, 3>{81, 91, 240}) && (at(0) == std::array<int, 3>{16, 128, 128}));
 }
 
 void camera_port_fills_buffers() {
@@ -443,7 +452,8 @@ void camera_port_fills_buffers() {
     bool on = false, level = false;
     port.period = [&]() -> std::optional<Picoseconds> { return on ? std::optional(kFrame) : std::nullopt; };
     port.see = [](std::uint64_t number, unsigned width, unsigned height) {
-        return Picture{width, height, std::vector<std::uint32_t>(std::size_t{width} * height, number ? 0x0000FF : 0xFFFFFF)};  // white, then red
+        const auto plane = [&](unsigned part, std::uint8_t value) { return Bytes(std::size_t{width} * height / part, static_cast<std::uint8_t>(value + (number ? 1 : 0))); };
+        return CameraPicture{width, height, {plane(1, 10), plane(2, 20), plane(2, 30)}};
     };
     port.on_interrupt = [&](bool l) { level = l; };
     for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x14u, 0u}, {0x28u, 2u}, {0x30u, 0u}, {0x34u, 4u}, {0x38u, 0u},
@@ -474,8 +484,8 @@ void camera_port_fills_buffers() {
         CHECK(bus.read(at, 1, v));
         return v;
     };
-    CHECK(byte(0x1000'0000) == 82 && byte(0x1000'0013) == 82 && byte(0x1000'0004) == 0);  // red's Y, on both lines
-    CHECK(byte(0x1000'0100) == 90 && byte(0x1000'0109) == 90 && byte(0x1000'0200) == 240);
+    CHECK(byte(0x1000'0000) == 11 && byte(0x1000'0013) == 11 && byte(0x1000'0004) == 0);  // Y, on both lines
+    CHECK(byte(0x1000'0100) == 21 && byte(0x1000'0109) == 21 && byte(0x1000'0102) == 0 && byte(0x1000'0200) == 31);
     scheduler.advance(3 * kFrame);
     CHECK(port.read(0xB4, 4) == 1 && !diag.stopped());
     port.write(0x24, 4, 0xFF0001);

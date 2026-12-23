@@ -149,7 +149,7 @@ MEP_INSN(prefd,       "1111_iiii_mmmm_0011", "dddd_dddd_dddd_dddd", )
 // These belong to options this core is modelled without (coprocessor, cache, debug
 // unit); the description makes them reserved instructions then.
 MEP_INSN(synccp,      "0111_0000_0010_0001", "", c.reserved_instruction(op);)
-MEP_INSN(cache,       "0111_iiii_mmmm_0100", "", c.reserved_instruction(op);)
+MEP_INSN(cache,       "0111_iiii_mmmm_0100", "", if (!c.has_cache) c.reserved_instruction(op);)
 MEP_INSN(dret,        "0111_0000_0001_0011", "", c.reserved_instruction(op);)
 MEP_INSN(dbreak,      "0111_0000_0011_0011", "", c.reserved_instruction(op);)
 MEP_INSN(jsrv,        "0001_1000_mmmm_1111", "", c.reserved_instruction(op);)

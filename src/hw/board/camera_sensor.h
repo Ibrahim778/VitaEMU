@@ -6,10 +6,14 @@
 #include <vector>
 
 #include "core/scheduler.h"
-#include "hw/display/picture.h"
 #include "hw/soc/i2c.h"
 
 namespace vitaemu {
+
+struct CameraPicture {  // YCbCr, one Cb and one Cr for two pixels of a row
+    unsigned width = 0, height = 0;
+    std::vector<std::uint8_t> planes[3];
+};
 
 class CameraSensor : public I2cDevice {
 public:
@@ -22,7 +26,7 @@ public:
 
     bool sends() const;          // it is on, and sends one picture after another
     Picoseconds period() const;  // from one to the next
-    Picture see(std::uint64_t number, unsigned width, unsigned height) const;
+    CameraPicture see(std::uint64_t number, unsigned width, unsigned height) const;
 
 private:
     void clear();

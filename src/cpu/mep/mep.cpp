@@ -111,7 +111,7 @@ void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value) {
 
 std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
     std::uint32_t value = 0;
-    if (!cbus_.read(reg, value)) {
+    if (!cbus_.read(reg, value) && !(more_control && more_control(reg, false, value))) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_, "read of control bus register " + hex(reg, 4) + ", which is not modelled");
@@ -125,7 +125,7 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
 }
 
 void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
-    if (!cbus_.write(reg, value)) {
+    if (!cbus_.write(reg, value) && !(more_control && more_control(reg, true, value))) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
@@ -138,7 +138,7 @@ void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
 
 bool MepCpu::can_wake() const { return cbus_.enabled() != 0; }
 
-std::uint32_t MepCpu::vector_base() const { return (ctrl[mepreg::cfg] & 0x10) ? 0x00040000u : 0x00800000u; }
+std::uint32_t MepCpu::vector_base() const { return (ctrl[mepreg::cfg] & 0x0040'0010) == 0x10 ? 0x00040000u : 0x00800000u; }
 
 void MepCpu::enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::uint32_t vector_offset) {
     ctrl[mepreg::epc] = return_pc & ~1u;
