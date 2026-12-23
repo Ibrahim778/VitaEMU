@@ -1,6 +1,6 @@
 # VitaEMU design
 
-Date: 2026-12-21. Status: approved 2026-12-21; milestones 1 and 2 are built.
+Date: 2026-12-21. Status: approved 2026-12-21; milestones 1 to 4 are built.
 
 ## Intent
 
@@ -326,7 +326,7 @@ something its debug build prints more about.
 | 1 | `vitaemu-fw`: unpack and decrypt a PUP, unpack SLB2, decrypt the `.enc` loaders | Output byte-identical to `3.65-TOOL\PUP_dec\*.bin`, `SLB2\*` and `SLB2_dec\{second_loader,secure_kernel}.bin`; the 4.00 `slb2` image unpacks to the same files as its extraction |
 | 2 | Console identity, eMMC image from a PUP with `.enc` personalised to `.enp`, and direct-from-PUP storage | sceutils `emmc_extract.py` parses the image and returns the partitions that went in; stage 0 turns the stored `.enp` back into the bytes of `second_loader.bin` |
 | 3 | Core, MeP, Cmep devices, eMMC, host syscon model: second_loader then secure_kernel run from stage 0 | GPO reaches 0x60, the Cmep resets into secure_kernel, and secure_kernel requests the ARM reset, with no patched guest code |
-| 4 | ARM cores, GIC, SCU, timers, PL310, pervasive, UART | GPO reaches 0x83 with the boot message on the emulated UART, then 0xA9 |
+| 4 | ARM cores, GIC, SCU, timers, PL310, pervasive, UART | GPO reaches 0x83 with the boot message on the emulated UART, then 0xA9. Done 2026-12-22 |
 | 5 | RL78 core and Ernie board | Syscon firmware answers the SoC's command channel itself |
 | 6 | SDIF, DMAC, IFTU, DSI, display window | Boot logo on screen |
 | 7 | Kernel to shell | LiveArea, software-rendered until the GPU exists |

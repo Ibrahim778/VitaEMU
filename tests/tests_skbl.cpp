@@ -1,5 +1,5 @@
 // Sony's secure kernel boot loader (SKBL) of 3.65 on the four ARM cores, from the reset
-// vector to progress code 0xA7, and Sony's secure_kernel started by it on the Cmep:
+// vector to progress code 0xA9, and Sony's secure_kernel started by it on the Cmep:
 // docs/boot/kernel-boot-loader.md, docs/boot/secure-kernel.md.
 //
 // The loader's serial text is firmware output: these tests pin it by length and
@@ -117,7 +117,25 @@ struct Skbl {
     // loader of the non-secure world turns to the SD host controllers
     // (docs/boot/kernel-boot-loader.md, "What runs today").
     void to_the_end() {
-        CHECK(vm.run(kLimit) == VitaMachine::End::Stopped);
+        // Who has called the secure monitor since core 0's 0xA1, and the last code that
+        // core had shown by then. And everything the interrupt controller says.
+        std::vector<std::pair<unsigned, unsigned>> monitor_calls;
+        for (unsigned n = 0; n < 4; n++)
+            vm.core(n).on_trace = [this, n, &monitor_calls](const std::string& what) {
+                if (what.find("exception: smc at ") == std::string::npos)
+                    return;
+                const std::vector<unsigned> zeros = codes_of("arm0"), own = codes_of("arm" + std::to_string(n));
+                if (std::find(zeros.begin(), zeros.end(), 0xA1u) != zeros.end())
+                    monitor_calls.emplace_back(n, own.empty() ? 0u : own.back());
+            };
+        unsigned interrupts = 0;
+        const auto gic_trace = vm.gic().on_trace;
+        vm.gic().on_trace = [&](const std::string&) { interrupts++; };
+        const VitaMachine::End end = vm.run(kLimit);
+        vm.gic().on_trace = gic_trace;
+        for (unsigned n = 0; n < 4; n++)
+            vm.core(n).on_trace = nullptr;
+        CHECK(end == VitaMachine::End::Stopped);
         const StopReport& r = vm.cmep.diag.report();
         std::printf("  the end: %s\n", r.detail.substr(0, 60).c_str());
         CHECK(r.kind == "bus fault");
@@ -131,6 +149,16 @@ struct Skbl {
         CHECK(codes_since_release().size() == zero.size() + 3 * others.size());  // and nobody else showed one
         for (unsigned n = 0; n < 4; n++)
             CHECK(!vm.core(n).secure());
+        // Core 0 alone has gone to the monitor: between 0xA1 and 0xA2, and between 0xA8
+        // and 0xA9.
+        for (const auto& [n, code] : monitor_calls)
+            std::printf("  monitor call by core %u after 0x%02x\n", n, code);
+        CHECK(monitor_calls == (std::vector<std::pair<unsigned, unsigned>>{{0, 0xA1}, {0, 0xA8}}));
+        // The interrupt controller is on for both worlds, as core 0 sees it from the secure
+        // one, and has had nothing to do.
+        std::uint32_t interface = 0, distributor = 0;
+        CHECK(vm.arm_bus.read(armmap::gic_cpu, 4, interface) && vm.arm_bus.read(armmap::gic_distributor, 4, distributor));
+        CHECK(interface == 0xB && distributor == 3 && interrupts == 0);
         // Secure_kernel waits for the next request.
         CHECK(vm.cmep.cpu.sleeping() && vm.cmep.cpu.can_wake());
     }
@@ -319,7 +347,7 @@ void skbl_starts_secure_kernel() {
 }
 
 // To where this build ends, on the console as generated: a development kit's branches.
-void skbl_reaches_a7() {
+void skbl_reaches_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -398,9 +426,9 @@ void skbl_fresh() {
     same_run_with(options);
 }
 
-// The command a person runs, on the real firmware: to 0xA7 with --until, and without
+// The command a person runs, on the real firmware: to 0xA9 with --until, and without
 // it to where this build ends.
-void run_command_real_to_a7() {
+void run_command_real_to_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -419,30 +447,30 @@ void run_command_real_to_a7() {
         return std::count_if(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(prefix) == 0; });
     };
 
-    std::vector<std::string> to_a7;
-    CHECK(run(0xA7, to_a7) == 0 && !to_a7.empty());
-    std::size_t last = index_of(to_a7, "cmep: progress: 0x40");
+    std::vector<std::string> to_a9;
+    CHECK(run(0xA9, to_a9) == 0 && !to_a9.empty());
+    std::size_t last = index_of(to_a9, "cmep: progress: 0x40");
     for (const char* code : {"0x81", "0x82", "0x83", "0x84", "0x85", "0x86", "0x87", "0x88", "0x89",
-                             "0xa1", "0xa2", "0xa3", "0xa4", "0xa5", "0xa6"}) {
-        const std::size_t at = index_of(to_a7, std::string("arm0: progress: ") + code);
-        CHECK(last < at && at < to_a7.size());
+                             "0xa1", "0xa2", "0xa3", "0xa4", "0xa5", "0xa6", "0xa7", "0xa8"}) {
+        const std::size_t at = index_of(to_a9, std::string("arm0: progress: ") + code);
+        CHECK(last < at && at < to_a9.size());
         last = at;
     }
-    CHECK(starting(to_a7, "arm0: uart: ") > 6);  // SKBL's six lines, then the next loader's
-    const std::size_t reset = index_of(to_a7, "arm0: cmep reset: the ARM side reset the Cmep");
-    CHECK(index_of(to_a7, "arm0: progress: 0x88") < reset && reset < index_of(to_a7, "arm0: first loader: loaded the image the ARM posted"));
-    CHECK(index_of(to_a7, "arm0: first loader: loaded the image the ARM posted") < index_of(to_a7, "arm0: progress: 0x89"));
-    CHECK(starting(to_a7, "stopped beyond what this build models") == 0);
-    CHECK(to_a7.back().find("0xa7 appeared: ") == 0);
+    CHECK(starting(to_a9, "arm0: uart: ") > 6);  // SKBL's six lines, then the next loader's
+    const std::size_t reset = index_of(to_a9, "arm0: cmep reset: the ARM side reset the Cmep");
+    CHECK(index_of(to_a9, "arm0: progress: 0x88") < reset && reset < index_of(to_a9, "arm0: first loader: loaded the image the ARM posted"));
+    CHECK(index_of(to_a9, "arm0: first loader: loaded the image the ARM posted") < index_of(to_a9, "arm0: progress: 0x89"));
+    CHECK(starting(to_a9, "stopped beyond what this build models") == 0);
+    CHECK(to_a9.back().find("0xa9 appeared: ") == 0);
 
     std::vector<std::string> whole;
     CHECK(run(std::nullopt, whole) == 0 && !whole.empty());
     for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
-        CHECK(starting(whole, std::string(who) + ": progress: 0xa7") == 1);
+        CHECK(starting(whole, std::string(who) + ": progress: 0xa9") == 1);
     CHECK(starting(whole, "stopped beyond what this build models: bus fault at pc ") == 1);
     CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") < whole.size());
-    CHECK(whole.back() == "reached 0xa7, the last progress code this build is known to reach: then it stopped, beyond what this build models");
-    std::printf("  report lines: %zu with --until 0xa7, %zu without\n", to_a7.size(), whole.size());
+    CHECK(whole.back() == "reached 0xa9, the last progress code this build is known to reach: then it stopped, beyond what this build models");
+    std::printf("  report lines: %zu with --until 0xa9, %zu without\n", to_a9.size(), whole.size());
 }
 
 }  // namespace
@@ -452,11 +480,11 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_silent_console"] = skbl_silent_console;
     tests["skbl_repeatable"] = skbl_repeatable;
     tests["skbl_starts_secure_kernel"] = skbl_starts_secure_kernel;
-    tests["skbl_reaches_a7"] = skbl_reaches_a7;
+    tests["skbl_reaches_a9"] = skbl_reaches_a9;
     tests["skbl_silent_a9"] = skbl_silent_a9;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
     tests["skbl_fresh"] = skbl_fresh;
-    tests["run_command_real_to_a7"] = run_command_real_to_a7;
+    tests["run_command_real_to_a9"] = run_command_real_to_a9;
 }

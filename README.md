@@ -3,7 +3,7 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 4 stage 3 (milestone 3 complete), of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+Status: milestone 4 complete, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 and the [milestone 4 design](docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
@@ -20,8 +20,9 @@ then start at the reset vector and run Sony's secure kernel boot loader, unmodif
 in step. It prints its banner on the emulated UART, resets the security processor, has
 it load Sony's `secure_kernel`, exchanges the first requests with it
 ([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What runs today") and hands
-over to the non-secure world, where the next loader runs to progress code `0xA7`. The
-run stops soon after, at hardware that is the next stage's work
+over to the non-secure world, where the next loader runs to progress code `0xA9`. The
+run stops right after, where the ARM turns to the SD host controllers for the eMMC,
+which are not modelled on its side yet
 ([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
 today"). A console installed with an
 earlier version of this tool must be installed again (the idstorage SMI leaf was
@@ -85,7 +86,7 @@ clock. UART text and progress codes are printed as they happen, each with the
 processor it came from (`cmep:`, `arm0:` to `arm3:`), then why the run ended and, after a stop,
 the last device accesses before it. The last line says how far the run got.
 
-Exit status 0 means ARM core 0 showed progress code `0xA7`, the last one this build is
+Exit status 0 means ARM core 0 showed progress code `0xA9`, the last one this build is
 known to reach, and `second_loader` did not report failure; a stop after that code is
 reported as information ("stopped beyond what this build models"). Anything else is 1.
 

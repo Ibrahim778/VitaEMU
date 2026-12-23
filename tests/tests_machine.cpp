@@ -3284,25 +3284,25 @@ void run_command_tests(bool exit_status_only) {
     const std::string success = "second_loader reported success: the ARM is released to run the kernel boot loader";
     // The exit status says one thing: did the run get as far as this build is known to
     // get (kLastKnownProgress), without second_loader reporting failure.
-    CHECK(kLastKnownProgress == 0xA7);
+    CHECK(kLastKnownProgress == 0xA9);
     {
-        const Ran ok = run(loader_releasing(arm_progress_program({0x81, 0x82, 0xA7})));
+        const Ran ok = run(loader_releasing(arm_progress_program({0x81, 0x82, 0xA9})));
         CHECK(ok.status == 0);
         // Each code with the processor that showed it, the Cmep's first.
         const int c40 = ok.index_of("cmep: progress: 0x40"), a81 = ok.index_of("arm0: progress: 0x81"),
-                  a82 = ok.index_of("arm0: progress: 0x82"), a83 = ok.index_of("arm0: progress: 0xa7");
+                  a82 = ok.index_of("arm0: progress: 0x82"), a83 = ok.index_of("arm0: progress: 0xa9");
         CHECK(c40 > 0 && c40 < a81 && a81 < a82 && a82 < a83);
         CHECK(ok.count("progress: ") == 4 && !ok.has("arm0: progress: 0x40") && !ok.has("cmep: progress: 0x8"));
         CHECK(ok.has(success) && ok.has("mailbox word 00000700"));
         // Asleep: where each core is, for the case that they should not be.
         CHECK(ok.has("core 0 asleep at ") && ok.has(", core 3 asleep at 0000000c"));
-        CHECK(ok.lines.back().find("reached 0xa7") == 0 && ok.lines.back().find("asleep") != std::string::npos);
+        CHECK(ok.lines.back().find("reached 0xa9") == 0 && ok.lines.back().find("asleep") != std::string::npos);
 
         // The ARM stops showing codes at 0x82: not as far as this build gets.
         const Ran early = run(loader_releasing(arm_progress_program({0x81, 0x82})));
-        CHECK(early.status == 1 && early.has(success) && early.has("arm0: progress: 0x82") && !early.has("progress: 0xa7"));
+        CHECK(early.status == 1 && early.has(success) && early.has("arm0: progress: 0x82") && !early.has("progress: 0xa9"));
         CHECK(early.lines.back().find("0x82") != std::string::npos && early.lines.back().find("arm0") != std::string::npos);
-        CHECK(early.lines.back().find("0xa7") != std::string::npos);  // and what it was expected to reach
+        CHECK(early.lines.back().find("0xa9") != std::string::npos);  // and what it was expected to reach
 
         // second_loader's word of success alone is not the end any more: the ARM has to get there.
         const Ran no_arm = run(mailbox_then_sleep({0x605, 0x700}));
@@ -3310,11 +3310,11 @@ void run_command_tests(bool exit_status_only) {
         CHECK(no_arm.lines.back().find("no progress code") != std::string::npos);
         CHECK(run(mailbox_then_sleep({0x604})).status == 1);
 
-        // Failure, in any order with anything else, is failure: also when the ARM got to 0xA7.
-        const arm::Prog all = arm_progress_program({0x81, 0x82, 0xA7});
+        // Failure, in any order with anything else, is failure: also when the ARM got to 0xA9.
+        const arm::Prog all = arm_progress_program({0x81, 0x82, 0xA9});
         for (const auto& words : std::vector<std::vector<std::uint32_t>>{{0x609}, {0x609, 0x700}, {0x605, 0x609}, {0x60D}}) {
             const Ran bad = run(loader_releasing(all, words));
-            CHECK(bad.status == 1 && bad.has("arm0: progress: 0xa7") && bad.lines.back() == "the loader reported failure");
+            CHECK(bad.status == 1 && bad.has("arm0: progress: 0xa9") && bad.lines.back() == "the loader reported failure");
             Asm a(cmepmap::sram);
             a.li(r1, cmepmap::mailbox);
             for (std::uint32_t w : words) {
@@ -3340,12 +3340,12 @@ void run_command_tests(bool exit_status_only) {
             const Ran late = run(a);
             CHECK(late.status == 1 && late.lines.back() == "the loader reported failure");
         }
-        // Neither word is not a report of failure, and 0xA7 is what counts.
+        // Neither word is not a report of failure, and 0xA9 is what counts.
         CHECK(run(mailbox_then_sleep({})).status == 1 && run(mailbox_then_sleep({0x700})).status == 1);
         CHECK(run(loader_releasing(all, {})).status == 0 && run(loader_releasing(all, {0x600})).status == 0);
 
-        // 0xA7 and then a stop: the stop is beyond what this build models, and is shown.
-        arm::Prog beyond = arm_progress_program({0x81, 0x82, 0xA7});
+        // 0xA9 and then a stop: the stop is beyond what this build models, and is shown.
+        arm::Prog beyond = arm_progress_program({0x81, 0x82, 0xA9});
         beyond.words.pop_back();  // the wfi
         beyond.li(3, 0x1D001000);
         beyond.op(arm::ldr(4, 3, 0));
@@ -3353,8 +3353,8 @@ void run_command_tests(bool exit_status_only) {
         const Ran past = run(loader_releasing(beyond));
         CHECK(past.status == 0 && past.has("stopped beyond what this build models: ") && past.has("core 0"));
         CHECK(past.has("1d001000") && past.has("last device accesses:"));
-        CHECK(past.lines.back().find("reached 0xa7") == 0 && past.lines.back().find("stopped") != std::string::npos);
-        // The same stop before 0xA7 is a failure, and says where.
+        CHECK(past.lines.back().find("reached 0xa9") == 0 && past.lines.back().find("stopped") != std::string::npos);
+        // The same stop before 0xA9 is a failure, and says where.
         arm::Prog before = arm_progress_program({0x81, 0x82});
         before.words.pop_back();
         before.li(3, 0x1D001000);
@@ -3362,12 +3362,12 @@ void run_command_tests(bool exit_status_only) {
         const Ran short_of = run(loader_releasing(before));
         CHECK(short_of.status == 1 && short_of.has("stopped after ") && !short_of.has("beyond what this build models"));
         CHECK(short_of.has("core 0") && short_of.lines.back().find("0x82") != std::string::npos);
-        // 0xA7 and still running at the limit: reached all the same.
-        arm::Prog spins = arm_progress_program({0x81, 0x82, 0xA7});
+        // 0xA9 and still running at the limit: reached all the same.
+        arm::Prog spins = arm_progress_program({0x81, 0x82, 0xA9});
         spins.words.pop_back();
         spins.spin();
         const Ran on = run(loader_releasing(spins), [](RunRequest& r) { r.max_instructions = 20000; });
-        CHECK(on.status == 0 && on.has("still running after ") && on.lines.back().find("reached 0xa7") == 0);
+        CHECK(on.status == 0 && on.has("still running after ") && on.lines.back().find("reached 0xa9") == 0);
         // A Cmep that stops, or spins, before the ARM is let go.
         Asm s2(cmepmap::sram);
         s2.li(r1, cmepmap::mailbox);
@@ -3458,7 +3458,7 @@ void run_command_tests(bool exit_status_only) {
     }
     {
         // --arm-slice reaches the machine: the same codes at any slice, and 0 is refused.
-        const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0xA7}, 2));
+        const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0xA9}, 2));
         const Ran one = run(a, [](RunRequest& q) { q.arm_slice = 1; });
         const Ran big = run(a, [](RunRequest& q) { q.arm_slice = 4096; });
         CHECK(one.status == 0 && big.status == 0 && one.count("arm0: progress: ") == 3 && big.count("arm0: progress: ") == 3);
@@ -3485,23 +3485,23 @@ void run_command_tests(bool exit_status_only) {
 // Review Focus 5: --until ends the run at a progress code, and the exit status says
 // whether that code was shown.
 void run_command_until() {
-    // Some thousands of instructions lie between 0x82 and 0xA7: more than a slice.
-    const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0xA7}, 2));
+    // Some thousands of instructions lie between 0x82 and 0xA9: more than a slice.
+    const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0xA9}, 2));
     const Ran whole = run_made_up_loader(a);
-    CHECK(whole.status == 0 && whole.has("arm0: progress: 0xa7"));
+    CHECK(whole.status == 0 && whole.has("arm0: progress: 0xa9"));
 
     const Ran at82 = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x82; });
-    CHECK(at82.status == 0 && at82.has("arm0: progress: 0x82") && !at82.has("progress: 0xa7"));
+    CHECK(at82.status == 0 && at82.has("arm0: progress: 0x82") && !at82.has("progress: 0xa9"));
     CHECK(at82.lines.back().find("0x82 appeared") == 0);
     // A code of the Cmep's ends the run as well, before the ARM has shown anything.
     const Ran at40 = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x40; });
     CHECK(at40.status == 0 && at40.has("cmep: progress: 0x40") && !at40.has("arm0: progress"));
 
     const Ran never = run_made_up_loader(a, [](RunRequest& r) { r.until = 0x99; });
-    CHECK(never.status == 1 && never.has("arm0: progress: 0xa7"));  // 0xA7 is not what was asked for
+    CHECK(never.status == 1 && never.has("arm0: progress: 0xa9"));  // 0xA9 is not what was asked for
     CHECK(never.lines.back().find("0x99 never appeared") == 0);
     // Nor does second_loader's failure word matter to it, either way.
-    const Asm failing = loader_releasing(arm_progress_program({0x81, 0x82, 0xA7}, 2), {0x609});
+    const Asm failing = loader_releasing(arm_progress_program({0x81, 0x82, 0xA9}, 2), {0x609});
     CHECK(run_made_up_loader(failing, [](RunRequest& r) { r.until = 0x82; }).status == 0);
     // The code shown, and then a stop in the same slice: it appeared.
     arm::Prog stops = arm_progress_program({0x81, 0x82});
@@ -3537,7 +3537,7 @@ void run_command_arm_fresh() {
         p.li(3, arm::kBxLr);
         p.op(arm::str(3, 1, 4));
         show();
-        p.li(3, arm::mov_imm(5, 0xA7));
+        p.li(3, arm::mov_imm(5, 0xA9));
         p.op(arm::str(3, 2, 0));
         if (invalidate)
             p.op(arm::mcr15(3, 7, 5, 0));    // ICIALLU
@@ -3551,10 +3551,10 @@ void run_command_arm_fresh() {
     };
     const auto fresh = [](RunRequest& r) { r.arm_fresh = true; };
     const Ran right = run_made_up_loader(program(true)), right_fresh = run_made_up_loader(program(true), fresh);
-    CHECK(right.status == 0 && right.has("arm0: progress: 0xa7") && right_fresh.lines == right.lines);
+    CHECK(right.status == 0 && right.has("arm0: progress: 0xa9") && right_fresh.lines == right.lines);
     const Ran wrong = run_made_up_loader(program(false)), wrong_fresh = run_made_up_loader(program(false), fresh);
-    CHECK(wrong.status == 1 && !wrong.has("progress: 0xa7"));
-    CHECK(wrong_fresh.status == 0 && wrong_fresh.has("arm0: progress: 0xa7"));
+    CHECK(wrong.status == 1 && !wrong.has("progress: 0xa9"));
+    CHECK(wrong_fresh.status == 0 && wrong_fresh.has("arm0: progress: 0xa9"));
 }
 
 // The boot has got as far as a code when core 0 shows it: the others show the same ones,
@@ -3564,7 +3564,7 @@ void run_command_counts_core_0() {
         arm::Prog p = per_core_prologue();
         p.op(arm::cmp_imm(12, 0));
         p.li(0, armmap::gpio0);
-        p.li(1, 0x00A70000);
+        p.li(1, 0x00A90000);
         p.words.push_back(arm::branch(arm::kNe, p.here(), p.here() + 12));
         p.li(1, core_0_shows << 16);
         p.op(arm::str(1, 0, 8));
@@ -3572,8 +3572,8 @@ void run_command_counts_core_0() {
         return loader_releasing(p);
     };
     const Ran others = run_made_up_loader(program(0x82));
-    CHECK(others.status == 1 && others.has("arm1: progress: 0xa7") && others.lines.back().find("did not reach 0xa7") == 0);
-    CHECK(run_made_up_loader(program(0xA7)).status == 0);
+    CHECK(others.status == 1 && others.has("arm1: progress: 0xa9") && others.lines.back().find("did not reach 0xa9") == 0);
+    CHECK(run_made_up_loader(program(0xA9)).status == 0);
 }
 
 // --trace arm: what the core itself does, as ArmCore tells it.
@@ -3587,14 +3587,14 @@ void run_command_arm_trace() {
         p.op(last);
         return p;
     };
-    const Asm sleeper = loader_releasing(with_marker(arm_progress_program({0x81, 0x82, 0xA7})));
+    const Asm sleeper = loader_releasing(with_marker(arm_progress_program({0x81, 0x82, 0xA9})));
     const Ran plain = run_made_up_loader(sleeper);
     CHECK(plain.status == 0 && !plain.has("leave reset") && !plain.has("sleep: wfi"));
 
     const Ran r = run_made_up_loader(sleeper, [](RunRequest& q) { q.trace = parse_trace_channels("arm"); });
     CHECK(r.status == 0 && r.lines.size() == plain.lines.size() + 5);  // the release and four wfi
     const int out = r.index_of("  arm: the four cores leave reset"), first = r.index_of("arm0: progress: 0x81"),
-              last = r.index_of("arm0: progress: 0xa7"), wfi = r.index_of("  arm0: sleep: wfi at ");
+              last = r.index_of("arm0: progress: 0xa9"), wfi = r.index_of("  arm0: sleep: wfi at ");
     CHECK(out > 0 && out < first && first < last && last < wfi);
     CHECK(r.count("leave reset") == 1 && r.count("sleep: wfi") == 4 && r.count("arm3: sleep: wfi") == 1 && !r.has("core 0: "));
     // An exception is told too: svc goes to the vector at 8, inside the same program.

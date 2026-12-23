@@ -1,6 +1,6 @@
 # Milestone 4: the ARM cores run Sony's kernel boot loaders
 
-Date: 2026-12-22. Status: draft for approval.
+Date: 2026-12-22. Status: approved 2026-12-22; built, all four stages.
 
 Parent: `2026-12-21-vitaemu-design.md` (milestone 4 row; open question 6).
 
@@ -321,10 +321,12 @@ firmware inputs, and predicts where the real loaders stop before running them.
 | 1 | Unicorn in the build with the system-mode patches; `ArmCore`; the ARM address space; `VitaMachine` with the Cmep and core 0 on the scheduler; the devices needed to 0x83 | From `vitaemu run`: second_loader's codes, then 0x81, 0x82, 0x83 from core 0. With a debug-port console the banner is on the UART; with a release-style one it is not. Only core 0 is released in this stage: cores 1-3 are held in reset by the machine, a scaffold listed in STANDINS and removed in stage 2 (in the real sequence they wait at the first barrier, which comes after 0x83) |
 | 2 | Four cores released together; `wfe`/`sev`; the cache-maintenance rule and its checking mode; MMU and caches; PL310; the rest of the pervasive, timer and firewall devices; cores awake together in step | 0x88 shown by all four cores, on both test consoles; repeatable (the digest test); the same digest with `--arm-fresh` and at slices of 1, 16, 256 and 4096 |
 | 3 | Interrupt controller; Cmep reset register and ARM-side mailbox; SKBL's handshake with the real secure_kernel; the stand-in deleted | 0x89 reached; the Cmep reports 0x101 and 0x102 and answers `0x80A01` and `0x80901` with success; all four cores are in the non-secure world |
-| 4 | Non-secure views; monitor calls; whatever NSKBL adds | 0xA9 reached; README and the parent design updated: milestone 4 complete |
+| 4 | Non-secure views; monitor calls; whatever NSKBL adds (it was memory: a development kit's gigabyte) | 0xA9 reached by all four cores on both test consoles; README and the parent design updated: milestone 4 complete. Done 2026-12-22 |
 
 The parent design's acceptance ("0x83 with the boot message on the emulated UART,
-then 0xA9") is met by stage 1 on a debug-port console and stage 4.
+then 0xA9") is met by stage 1 on a debug-port console and stage 4. The run ends right
+after 0xA9, at core 0's write to pervasive `+0x110`: the SD host controllers from the
+ARM's side, which the parent design puts in milestone 6.
 
 ## Risks, in the order they bite
 
