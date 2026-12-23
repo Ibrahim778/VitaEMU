@@ -91,13 +91,15 @@ public:
     std::array<ColourWords, 2> conversions{};  // of the scene
     void next_scene();
     void clear() { kept_.clear(); }
+    // Those of this scene. They stay as they are for as long as somebody has them.
+    std::vector<std::shared_ptr<const Texture>> used() const;
 
 private:
     struct Kept {
         TextureWords words;
         ColourWords conversion;
         std::vector<std::uint8_t> stored, palette;
-        Texture texture;
+        std::shared_ptr<Texture> texture = std::make_shared<Texture>();
         unsigned unused = 0;
     };
     std::list<Kept> kept_;

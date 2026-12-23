@@ -29,6 +29,14 @@ public:
     bool keeps_mask() const { return load_.planes & kMask; }
     float step() const { return step_; }  // the least by which two depths differ
 
+    // Every page that it reads or writes, which work may replace by another place of the same.
+    template <typename Work>
+    void for_pages(Work&& work) {
+        for (Plane* plane : {&load_.depth, &load_.stencil, &store_.depth, &store_.stencil})
+            for (std::uint8_t*& page : plane->pages)
+                work(page);
+    }
+
     // One sample, which only changes what the surface has of it.
     void load(unsigned x, unsigned y, Sample& sample) const;
     void store(unsigned x, unsigned y, const Sample& sample) const;

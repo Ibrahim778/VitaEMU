@@ -27,7 +27,7 @@ inline std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
 
 struct World {
     Bus bus;
-    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x50'0000);
+    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x50'0000, Ram::Kind::Gated);
     CodeBases bases{};
     std::uint32_t free = kGpu + 0x2'0000, code = kCode;
 

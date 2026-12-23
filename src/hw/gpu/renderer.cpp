@@ -6,10 +6,13 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
+#include "core/ram_gate.h"
 #include "hw/gpu/surface.h"
 #include "hw/gpu/workers.h"
 
@@ -113,6 +116,21 @@ struct Renderer::Picture {
     std::vector<std::vector<std::uint32_t>> bins;
 };
 
+// A picture, and all that it needs until it is drawn.
+struct Renderer::Job {
+    Picture picture;
+    Shading none;  // for what only changes the mask or the depth
+    struct Counter {
+        std::uint8_t* at = nullptr;  // nullptr: there is no memory
+        std::uint32_t address = 0;
+        bool used = false, set = false;  // set to 1 rather than added to
+    };
+    std::vector<std::atomic<std::uint32_t>> counts;
+    std::vector<Counter> counters;
+    std::vector<std::shared_ptr<const Texture>> textures;
+    std::vector<std::uint8_t*> closed;  // pages, while it is drawn apart
+};
+
 struct Renderer::Tile {
     static constexpr unsigned kSamples = 4;
     using Covered = std::array<std::uint32_t, kLanes>;  // all ones for the pixels that are
@@ -159,9 +177,22 @@ Renderer::Renderer(Bus& bus) : bus_(bus), machine_(std::make_unique<UsseMachine>
     for (unsigned n = 0; n < workers_->count(); n++)
         tiles_.push_back(std::make_unique<Tile>());
 }
-Renderer::~Renderer() = default;
+Renderer::~Renderer() {
+    {
+        const std::lock_guard lock(mutex_);
+        stop_ = true;
+    }
+    more_.notify_one();
+    if (artist_.joinable())
+        artist_.join();  // once it has drawn all
+}
 
 void Renderer::reset() {
+    wait_for(handed_);
+    {
+        const std::lock_guard lock(mutex_);
+        failure_ = nullptr;
+    }
     targets_.clear();
     textures_.clear();
 }
@@ -583,7 +614,8 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     // The tiler's samples are the picture's.
     if (details[36] != command[kPlaces] || details[8] != (command[kSamples] ? 2u : 0u))
         throw GpuUnknown("details with samples " + hex(details[36]) + " and " + hex(details[8]));
-    Picture picture;
+    auto job = std::make_unique<Job>();
+    Picture& picture = job->picture;
     picture.width = (command[kScreen] & 0xFFF) + 1;
     picture.height = (command[kScreen] >> 12 & 0xFFF) + 1;
     picture.depth = std::bit_cast<float>(details[kDepthStart]);
@@ -646,10 +678,7 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     picture.shadings.reserve(target.draws.size());
     const unsigned across = (picture.width + kTile - 1) / kTile, down = (picture.height + kTile - 1) / kTile;
     picture.bins.resize(std::size_t{across} * down);
-    Shading none;
-    none.shades = false;
-    std::vector<std::atomic<std::uint32_t>> counts;
-    std::vector<std::uint8_t> sets;  // counters that are set rather than added to
+    job->none.shades = false;
     for (const Draw& draw : target.draws) {
         const State& state = draw.state;
         const std::uint32_t clip = state.clip[0] >> 30;
@@ -668,9 +697,9 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
                     throw GpuUnknown("a primitive with " + hex(t.front));
                 if (pass == kMaskUpdate) {
                     picture.masked = true;
-                    t.shading = &none;
+                    t.shading = &job->none;
                 } else if (t.front & kNoShader) {
-                    t.shading = &none;
+                    t.shading = &job->none;
                 } else {
                     if (!shaded) {
                         shaded = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state));
@@ -679,13 +708,14 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
                     t.shading = shaded;
                 }
                 if (t.front & kVisibility) {
-                    if (counts.empty()) {
-                        counts = std::vector<std::atomic<std::uint32_t>>(kCounters);
-                        sets.resize(kCounters);
-                        picture.counts = counts.data();
+                    if (job->counts.empty()) {
+                        job->counts = std::vector<std::atomic<std::uint32_t>>(kCounters);
+                        job->counters.resize(kCounters);
+                        picture.counts = job->counts.data();
                     }
                     const std::uint32_t index = (t.front >> 12 & 3) << 12 | t.index;
-                    sets[index] = (t.front & kSetVisible) != 0;
+                    job->counters[index].used = true;
+                    job->counters[index].set = (t.front & kSetVisible) != 0;
                 }
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
@@ -701,17 +731,134 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
             }
         }
     }
+    // Visibility goes to the first core's table.
+    for (std::uint32_t n = 0; n < job->counters.size(); n++)
+        if (Job::Counter& counter = job->counters[n]; counter.used) {
+            counter.address = details[kVisibilityAt] + 4 * n;
+            try {
+                counter.at = memory.page(counter.address) + counter.address % GpuView::kPage;
+            } catch (const GpuFault&) {  // which only matters if there is something to write
+            }
+        }
+    targets_.erase(found);
+    hand_over(std::move(job));
+}
+
+void Renderer::draw_picture(Job& job) {
+    const Picture& picture = job.picture;
+    const unsigned across = (picture.width + kTile - 1) / kTile;
     workers_->run(picture.bins.size(), [&](unsigned worker, std::size_t n) {
         draw_tile(picture, static_cast<unsigned>(n % across), static_cast<unsigned>(n / across), *tiles_[worker]);
     });
-    // Visibility goes to the first core's table.
-    for (unsigned n = 0; n < counts.size(); n++)
-        if (const std::uint32_t seen = counts[n].load()) {
-            const std::uint32_t at = details[kVisibilityAt] + 4 * n;
-            const std::uint32_t value = sets[n] ? 1 : memory.word(at) + seen;
-            std::memcpy(memory.page(at) + at % GpuView::kPage, &value, 4);
+    for (std::size_t n = 0; n < job.counts.size(); n++)
+        if (const std::uint32_t seen = job.counts[n].load()) {
+            const Job::Counter& counter = job.counters[n];
+            if (!counter.at)
+                throw GpuFault("it needs " + hex(counter.address) + " for what is visible, which is no memory");
+            std::uint32_t value = 1;
+            if (!counter.set) {
+                std::memcpy(&value, counter.at, 4);
+                value += seen;
+            }
+            std::memcpy(counter.at, &value, 4);
         }
-    targets_.erase(found);
+}
+
+void Renderer::hand_over(std::unique_ptr<Job> job) {
+    Picture& picture = job->picture;
+    // Every place that the picture is drawn to, or read from while it is drawn
+    const auto for_places = [&](auto&& work) {
+        for (std::uint8_t*& page : picture.pages)
+            work(page);
+        picture.surface.for_pages(work);
+        for (Job::Counter& counter : job->counters)
+            if (counter.at)
+                work(counter.at);
+    };
+    bool gated = apart_ && !picture.reads_memory && !picture.background.reads_memory;
+    if (gated)
+        for_places([&](std::uint8_t*& at) { gated = gated && ram_gate::inside(at); });
+    if (!gated) {
+        finish();
+        return draw_picture(*job);
+    }
+    for_places([&](std::uint8_t*& at) {
+        job->closed.push_back(reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::uintptr_t>(at) & ~std::uintptr_t{ram_gate::kPage - 1}));
+        at = ram_gate::inside(at);
+    });
+    std::sort(job->closed.begin(), job->closed.end());
+    job->closed.erase(std::unique(job->closed.begin(), job->closed.end()), job->closed.end());
+    job->textures = textures_.used();
+    constexpr std::uint64_t kWaiting = 16;  // pictures, each with its triangles
+    if (handed_ >= kWaiting)
+        wait_for(handed_ + 1 - kWaiting);
+    ram_gate::close(job->closed);
+    handed_++;
+    std::vector<std::shared_ptr<const Texture>> released;
+    {
+        const std::lock_guard lock(mutex_);
+        jobs_.push_back(std::move(job));
+        released.swap(released_);
+    }
+    more_.notify_one();
+}
+
+void Renderer::draw_jobs() {
+    std::unique_lock lock(mutex_);
+    while (true) {
+        more_.wait(lock, [&] { return stop_ || !jobs_.empty(); });
+        if (jobs_.empty())
+            return;
+        std::unique_ptr<Job> job = std::move(jobs_.front());
+        jobs_.pop_front();
+        lock.unlock();
+        std::exception_ptr failure;
+        try {
+            draw_picture(*job);
+        } catch (...) {
+            failure = std::current_exception();
+        }
+        ram_gate::open(job->closed);
+        std::vector<std::shared_ptr<const Texture>> textures = std::move(job->textures);
+        job.reset();
+        lock.lock();
+        std::move(textures.begin(), textures.end(), std::back_inserter(released_));
+        finished_++;
+        if (failure && !failure_) {
+            failure_ = failure;
+            failed_ = finished_;
+        }
+        drawn_.notify_all();
+    }
+}
+
+void Renderer::wait_for(std::uint64_t picture) {
+    std::unique_lock lock(mutex_);
+    drawn_.wait(lock, [&] { return finished_ >= picture; });
+}
+
+void Renderer::frame() {
+    if (!handed_)
+        return;
+    const std::uint64_t before = std::exchange(last_frame_, handed_);
+    wait_for(before);
+    const std::lock_guard lock(mutex_);
+    if (failure_ && failed_ <= before)
+        std::rethrow_exception(std::exchange(failure_, nullptr));
+}
+
+void Renderer::finish() {
+    wait_for(handed_);
+    const std::lock_guard lock(mutex_);
+    if (failure_)
+        std::rethrow_exception(std::exchange(failure_, nullptr));
+}
+
+void Renderer::apart(bool on) {
+    finish();
+    apart_ = on;
+    if (on && !artist_.joinable())
+        artist_ = std::thread([this] { draw_jobs(); });
 }
 
 bool Renderer::Tile::same_in_all(unsigned line) const {

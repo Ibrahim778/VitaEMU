@@ -1057,10 +1057,10 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words && k.conversion == conversion; });
     if (found != kept_.end()) {
         if (!found->unused)
-            return found->texture;  // already used by this scene, whose memory does not change
+            return *found->texture;  // already used by this scene, whose memory does not change
         if (memory.same(s.at, found->stored.data(), size) && memory.same(s.palette, found->palette.data(), colours)) {
             found->unused = 0;
-            return found->texture;
+            return *found->texture;
         }
     }
     // What changed is taken apart again in the memory it has: pictures that the GPU draws and
@@ -1070,7 +1070,9 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     k.words = words;
     k.conversion = conversion;
     k.unused = 0;
-    Texture& t = k.texture;
+    if (k.texture.use_count() > 1)
+        k.texture = std::make_shared<Texture>();  // a picture that is still being drawn has the old one
+    Texture& t = *k.texture;
     t.width = s.width;
     t.height = s.height;
     if (s.layout != Layout::Strided) {
@@ -1145,6 +1147,14 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         throw;
     }
     return t;
+}
+
+std::vector<std::shared_ptr<const Texture>> TextureCache::used() const {
+    std::vector<std::shared_ptr<const Texture>> out;
+    for (const Kept& k : kept_)
+        if (!k.unused)
+            out.push_back(k.texture);
+    return out;
 }
 
 void TextureCache::next_scene() {

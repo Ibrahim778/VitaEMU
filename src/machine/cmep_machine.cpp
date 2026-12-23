@@ -24,7 +24,7 @@ CmepMachine::CmepMachine(const MachineOptions& options)
     bus.map_ram(cmepmap::secure_ram0, secure_ram0_, 0, cmepmap::secure_ram0_size, "secure sram 0");
     secure_ram1_ = std::make_shared<Ram>(cmepmap::secure_ram1_size);
     bus.map_ram(cmepmap::secure_ram1, secure_ram1_, 0, cmepmap::secure_ram1_size, "secure sram 1");
-    dram_ = std::make_shared<Ram>(options.dram_bytes);
+    dram_ = std::make_shared<Ram>(options.dram_bytes, Ram::Kind::Gated);
     bus.map_ram(cmepmap::dram, dram_, 0, options.dram_bytes, "dram");
 
     mailbox_ = std::make_shared<Mailbox>();

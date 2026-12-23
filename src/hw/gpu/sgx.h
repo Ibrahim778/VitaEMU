@@ -30,6 +30,13 @@ public:
 
     std::function<void(bool level)> on_interrupt;
 
+    // Pictures may be drawn on another thread while the machine goes on, which it cannot tell
+    // (Renderer::apart). frame(): the display begins a new one. What went wrong with a picture
+    // stops the machine at the second frame() after it, or at finish(), which waits for all.
+    void draw_apart(bool on) { renderer_.apart(on); }
+    void frame();
+    void finish();
+
 private:
     void start();
     void kick();

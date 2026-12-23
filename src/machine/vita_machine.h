@@ -261,6 +261,7 @@ private:
     Picoseconds close_until_ = 0;         // the ARM cores take short turns until then
     Picoseconds arm_instruction_;         // changes with the clock the guest selects
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
+    std::shared_ptr<Sgx> gpu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::shared_ptr<DebugSdio>, 2> debug_sdio_;
     std::unique_ptr<Cp> cp_;

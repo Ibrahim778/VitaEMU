@@ -107,11 +107,11 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
-    dram2_ = std::make_shared<Ram>(options.dram2_bytes);
+    dram2_ = std::make_shared<Ram>(options.dram2_bytes, Ram::Kind::Gated);
     arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     compat_ram_ = std::make_shared<Ram>(armmap::compat_ram_size);
     arm_bus.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
-    video_ram_ = std::make_shared<Ram>(armmap::video_ram_size);
+    video_ram_ = std::make_shared<Ram>(armmap::video_ram_size, Ram::Kind::Gated);
     arm_bus.map_ram(armmap::video_ram, video_ram_, 0, armmap::video_ram_size, "video ram");
     const std::shared_ptr<Ram> venezia_ram = cmep.secure_ram1();
     arm_bus.map_ram(armmap::venezia_ram, venezia_ram, 0, venezia_ram->bytes().size(), "venezia ram");
@@ -303,6 +303,8 @@ void VitaMachine::map_display() {
         dsi_[head]->on_interrupt = [this, head](bool level) { gic_->set_line(kDsiInterrupt[head], level); };
         dsi_[head]->on_fetch = [this, head] {
             iftu_[head]->fetch();
+            if (head == 0)
+                gpu_->frame();
             if (head == 0 && on_picture)
                 on_picture();
         };
@@ -348,9 +350,10 @@ void VitaMachine::map_vip() {
 }
 
 void VitaMachine::map_gpu() {
-    const auto gpu = std::make_shared<Sgx>(arm_bus, cmep.diag, [this] { return now(); });
-    gpu->on_interrupt = [this](bool level) { gic_->set_line(52, level); };
-    arm_bus.map_device(armmap::gpu, 0x20000, gpu);
+    gpu_ = std::make_shared<Sgx>(arm_bus, cmep.diag, [this] { return now(); });
+    gpu_->on_interrupt = [this](bool level) { gic_->set_line(52, level); };
+    gpu_->draw_apart(true);
+    arm_bus.map_device(armmap::gpu, 0x20000, gpu_);
 }
 
 // A development kit's communication processor, with no PC, at the other end of the two
@@ -705,7 +708,9 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
         throw;
     }
     until_.reset();
-    return end;
+    if (end != End::Budget)
+        gpu_->finish();
+    return cmep.diag.stopped() ? End::Stopped : end;
 }
 
 VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {

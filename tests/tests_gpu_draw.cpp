@@ -1,9 +1,12 @@
 // Pictures that the GPU draws. docs/hardware/gpu.md.
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
-#include "hw/gpu/renderer.h"
+#include "core/ram_gate.h"
 #include "gpu_world.h"
+#include "hw/gpu/renderer.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -24,6 +27,88 @@ void gpu_picture() {
     // Nothing is left of it for the next scene
     s.render();
     CHECK(s.at(0, 0) == 0xFF00'0000);
+}
+
+// Drawn on another thread, a picture is the same for whoever looks at it, however soon.
+void gpu_picture_apart() {
+    const auto scenes = [](bool apart) {
+        Scene s;
+        s.renderer.apart(apart);
+        const std::uint32_t first = s.picture;
+        std::vector<std::uint32_t> pictures, seen;
+        for (unsigned n = 0; n < 40; n++) {  // more than may wait
+            s.picture = n % 3 ? first : s.put(Words(Scene::kWidth * Scene::kHeight, 0), 4096);
+            pictures.push_back(s.picture);
+            const float edge = static_cast<float>(n) / 20.0f - 1.0f;
+            s.draw(sheet(-1, -1, edge, 1, 0, 1, static_cast<float>(n % 5) / 4.0f, 0, 1), {0, 1, 2, 3}, 3);
+            s.render();
+            if (n % 4 == 0)
+                seen.push_back(s.at(n, n));  // at once
+            if (n % 8 == 1)
+                CHECK(s.memory().word(s.picture + 4 * Scene::kWidth) >> 24 == 0xFF);
+        }
+        for (const std::uint32_t at : pictures)
+            for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+                seen.push_back(s.memory().word(at + 4 * n));
+        return seen;
+    };
+    CHECK(scenes(false) == scenes(true));
+}
+
+void gpu_picture_apart_fails() {
+    // A counter of what is visible where there is no memory: only the drawing finds out.
+    Scene s;
+    const std::uint32_t front = s.front;
+    const auto one = [&](bool good) {
+        s.front = good ? front : front | 0x4000;
+        s.detail_words[0] = good ? 0 : 0x10;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+    };
+    CHECK(throws<GpuFault>([&] { one(false); }));
+    s.renderer.apart(true);
+    one(true);
+    s.renderer.frame();
+    one(false);
+    one(true);
+    s.renderer.frame();  // not yet: not even if it is known already
+    CHECK(s.at(3, 3) == 0xFF00'00FF);
+    CHECK(throws<GpuFault>([&] { s.renderer.frame(); }));
+    s.renderer.frame();
+    one(false);
+    CHECK(throws<GpuFault>([&] { s.renderer.finish(); }));
+    one(false);
+    s.renderer.reset();
+    s.renderer.finish();
+}
+
+// A closed page makes others wait, a page that is closed twice is opened twice.
+void ram_gate_waits() {
+    const auto ram = std::make_shared<Ram>(0x8000, Ram::Kind::Gated), plain = std::make_shared<Ram>(0x8000);
+    std::uint8_t* const at = ram->bytes().data();
+    CHECK(!ram_gate::inside(plain->bytes().data()));
+    if (!ram_gate::inside(at))
+        return;  // a host without gates
+    at[0x1234] = 5;
+    CHECK(ram_gate::inside(at) != at && ram_gate::inside(at + 0x1234)[0] == 5);
+    std::uint8_t* const three[] = {at + 0x1000, at + 0x2000, at + 0x4000};
+    std::uint8_t* const one[] = {at + 0x1000};
+    ram_gate::close(three);
+    ram_gate::close(one);
+    at[0x3000] = 7;  // between them
+    std::thread other([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        ram_gate::open(three);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        ram_gate::inside(at + 0x1234)[0] = 9;
+        ram_gate::open(one);
+    });
+    at[0x2000] = 1;
+    at[0x4FFF] = 1;
+    CHECK(at[0x1234] == 9);
+    at[0x1234] = 11;
+    CHECK(ram_gate::inside(at + 0x1234)[0] == 11 && ram_gate::inside(at + 0x3000)[0] == 7);
+    other.join();
 }
 
 void gpu_picture_copies() {
@@ -343,6 +428,9 @@ void gpu_picture_two_sides_and_bias() {
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_copies"] = gpu_picture_copies;
+    tests["gpu_picture_apart"] = gpu_picture_apart;
+    tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
+    tests["ram_gate_waits"] = ram_gate_waits;
     tests["gpu_picture_samples"] = gpu_picture_samples;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
     tests["gpu_picture_coordinates"] = gpu_picture_coordinates;
