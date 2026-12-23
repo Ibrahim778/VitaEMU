@@ -32,6 +32,9 @@ public:
     Surface target(unsigned bank) const;
     // The target's pixels: the source scaled, placed on the background, and through the
     // matrix when the formats are of two kinds. Null, or why it cannot be done.
+    // The same as words of 8 bits a component, red the lowest and the alpha on top: quicker,
+    // for a source of 32 bits a pixel that is shown as it is. False: use convert().
+    bool words(Bus& bus, unsigned bank, std::vector<std::uint32_t>& out) const;
     const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const;
 
 private:
@@ -63,6 +66,7 @@ private:
     const std::string name_;
     Bus& bus_;
     Diagnostics& diag_;
+    std::vector<std::uint32_t> above_;  // of picture(), kept for its memory
     struct Plane {
         IftuEngine engine;
         unsigned bank = 0;              // the one being shown

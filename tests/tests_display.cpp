@@ -166,6 +166,41 @@ void iftu_planes() {
     CHECK(!head.picture(p));
 }
 
+// Pictures that are shown as they are take a shorter way. The same with a line more in
+// memory, cut off again, takes the long one.
+void iftu_quick_planes() {
+    Screen s;
+    IftuHead head(0, s.bus, s.diag);
+    std::uint32_t v = 12345;
+    for (unsigned i = 0; i < 2048; i++)
+        s.bus.write(kRam + 4 * i, 4, i % 7 == 0 ? i << 8 : i % 7 == 1 ? 0xFF000000 | i : v = v * 1664525 + 1013904223);
+    head.write(0x2000, 4, 1);
+    for (const std::uint32_t format : {0x10u, 0x20u})
+        for (const std::uint32_t way : {0u, 2u, 4u})  // 0: not blended
+            for (const std::uint32_t own : {0u, 1u})
+                for (const bool both : {false, true}) {
+                    Picture pictures[2];
+                    for (const std::uint32_t cut : {0u, 1u}) {
+                        set_bank(head, 0x200, kRam, 32, 15);
+                        set_bank(head, 0x1200, kRam + 0x1000, 32, 15);
+                        for (const Addr plane : {0x0000u, 0x1000u}) {
+                            head.write(plane + 0x240, 4, format);
+                            head.write(plane + 0x248, 4, 15 + cut);
+                            head.write(plane + 0x264, 4, cut);
+                            head.write(plane + 0x254, 4, 8);
+                        }
+                        head.write(0x124C, 4, !both);
+                        head.write(0x2004, 4, way != 0);
+                        head.write(0x2020, 4, way);
+                        head.write(0x10A0, 4, own);
+                        head.write(0x108C, 4, 0x55);
+                        CHECK(head.picture(pictures[cut]));
+                    }
+                    CHECK(pictures[0].width == 32 && pictures[0].height == 15 && pictures[0].pixels.size() == 480);
+                    CHECK(pictures[0].pixels == pictures[1].pixels);
+                }
+}
+
 void iftu_converts() {
     Screen s;
     IftuConverter iftu(s.bus, s.diag);
@@ -237,6 +272,7 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["picture_formats"] = picture_formats;
     tests["picture_from_the_vip"] = picture_from_the_vip;
     tests["iftu_planes"] = iftu_planes;
+    tests["iftu_quick_planes"] = iftu_quick_planes;
     tests["iftu_converts"] = iftu_converts;
     tests["dsi_timing"] = dsi_timing;
 }
