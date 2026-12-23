@@ -679,7 +679,11 @@ void broken_slices() {
     CHECK(result.macroblocks == 0 && result.fault);
 
     s = setup(out);
-    s.field = true;
+    s.field = s.mbaff = true;  // a field picture has no pairs
+    CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
+    s = setup(out);
+    s.mbaff = true;
+    s.height = 1;  // not an interlaced frame's
     CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
 }
 
