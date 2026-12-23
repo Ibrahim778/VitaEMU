@@ -53,6 +53,7 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
 
     bus.map_device(cmepmap::mailbox, 0x50, mailbox_);
     mailbox_->on_request_line = [this](bool level) { cpu.set_irq(8, level); };
+    mailbox_->on_second_request_line = [this](bool level) { cpu.set_irq(9, level); };
     bus.map_device(cmepmap::boot_status, 0x10, boot_status_);
     bus.map_device(cmepmap::status_block, 0x200, status_block_);
     bus.map_device(cmepmap::keyring, 0x30, keyring.control());

@@ -42,7 +42,7 @@ void map_settings_blocks(Bus& bus) {
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
-constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0
+constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 }  // namespace
@@ -89,7 +89,8 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     };
     gic_->on_trace = [this](const std::string& what) { cmep.diag.event(Channel::Irq, "irq: " + what); };
     cmep.mailbox().on_message_line = [this](bool level) { gic_->set_line(kMailboxInterrupt, level); };
-    arm_bus.map_device(armmap::mailbox, 0x50, cmep.mailbox().arm_side());
+    cmep.mailbox().on_second_message_line = [this](bool level) { gic_->set_line(kMailboxInterrupt + 1, level); };
+    arm_bus.map_device(armmap::mailbox, 0x60, cmep.mailbox().arm_side());
     cmep.mailbox().on_arm_post = [this] { on_arm_post(); };
     const auto control = std::make_shared<CmepControl>(cmep.diag, [this] { return cmep.boot_status().value(); });
     control->on_reset = [this](bool held) { on_cmep_reset(held); };
@@ -178,7 +179,7 @@ void VitaMachine::on_cmep_reset(bool held) {
     on_arm_post();  // an address may be there already
 }
 
-// The ARM has written its mailbox word, or let the Cmep go.
+// The ARM has written one of its mailbox words, or let the Cmep go.
 void VitaMachine::on_arm_post() {
     if (cmep_state_ == CmepState::Running) {
         if (asleep_[kCmep])

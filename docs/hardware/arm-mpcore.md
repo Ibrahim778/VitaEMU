@@ -93,10 +93,11 @@ Not there, so a stop: the pending, active and trigger registers (`+0x200`, `+0x3
 interrupt that is not the last one the core took, and target filter 3, stop the run
 too: the architecture does not say what they do.
 
-What uses it so far, on the 3.65 loaders: every core runs the secure set-up (disable
+What uses it so far. On the 3.65 loaders: every core runs the secure set-up (disable
 all, groups, SGI priorities, mask `0xF8`, binary points 2 and 3, ICCICR 9), core 0
 enables 33 (the bus error module), 135 and 200 (the Cmep's mailbox word), and no
-interrupt is taken. `vitaemu run --trace irq` shows what happens here.
+interrupt is taken up to progress code `0xA9`. After it the kernel's loader enables 201
+(the Cmep's second word) and takes it for every answer of the module decrypter. `vitaemu run --trace irq` shows what happens here.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 

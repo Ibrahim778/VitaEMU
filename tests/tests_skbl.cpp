@@ -15,6 +15,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -180,6 +181,22 @@ struct Skbl {
         CHECK(end == VitaMachine::End::Stopped);
         CHECK(r.kind == kind && r.detail.find(detail) == 0);
         CHECK(codes_since_release().size() == kCodesToA9);
+    }
+    // The names of the modules reported as started on port 1, in order. A report is a line
+    // "[Name   ]:..." with " OK" in it; its text is the firmware's and is not repeated here.
+    std::vector<std::string> modules_started() {
+        std::vector<std::string> out;
+        std::istringstream text(sent_since_release(1));
+        for (std::string line; std::getline(text, line);) {
+            const std::size_t end = line.find_first_of(" ]");
+            if (line.empty() || line[0] != '[' || end == std::string::npos || line.find("]:") == std::string::npos ||
+                line.find(" OK") == std::string::npos)
+                continue;
+            out.push_back(line.substr(1, end - 1));
+        }
+        for (const std::string& name : out)
+            std::printf("  started: %s\n", name.c_str());
+        return out;
     }
     // The codes one processor has shown since the release, in order.
     std::vector<unsigned> codes_of(const std::string& source) {
@@ -430,8 +447,9 @@ void kernel_starts() {
     s.to_a9();
     std::map<unsigned, unsigned> commands;
     note_card_commands(s, commands);
-    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e0000054");
+    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e3320100");
     only_reads(commands);
+    CHECK(s.modules_started() == (std::vector<std::string>{"ScePsp2BootConfig", "SceSysmem"}));
     // By now the non-secure world's loader has said something too, on the same port.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
@@ -451,7 +469,7 @@ void kernel_starts_silent() {
     s.to_a9();
     std::map<unsigned, unsigned> commands;
     note_card_commands(s, commands);
-    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e0000054");
+    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e3320100");
     only_reads(commands);
     CHECK(ddrc1 == 0);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)

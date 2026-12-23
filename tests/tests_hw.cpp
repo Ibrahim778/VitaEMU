@@ -969,6 +969,8 @@ void mailbox_second_word() {
     Mailbox m;
     const std::shared_ptr<Device> arm = m.arm_side();
     std::vector<bool> message, request, first;
+    int posts = 0;
+    m.on_arm_post = [&] { posts++; };
     m.on_second_message_line = [&](bool level) { message.push_back(level); };
     m.on_second_request_line = [&](bool level) { request.push_back(level); };
     m.on_message_line = m.on_request_line = [&](bool level) { first.push_back(level); };
@@ -981,7 +983,7 @@ void mailbox_second_word() {
     arm->write(0x04, 4, 2);
     CHECK(m.second_to_arm() == 0 && message == (std::vector<bool>{true, false}));
     arm->write(0x14, 4, 0x40100000);  // any bit asks, not only bit 0
-    CHECK(request == std::vector<bool>{true} && m.read(0x14, 4) == 0x40100000);
+    CHECK(request == std::vector<bool>{true} && m.read(0x14, 4) == 0x40100000 && posts == 1);
     arm->write(0x14, 4, 1);           // the ARM's writes add up
     m.write(0x14, 4, 0x40100000);     // only what the Cmep has read goes
     CHECK(arm->read(0x14, 4) == 1 && request.size() == 1);
@@ -1145,7 +1147,7 @@ void cmep_io_words() {
     m.write(0, 4, m.read(0, 4) | 0x604);
     CHECK(m.read(0, 4) == 0x605 && m.to_arm() == 0x605);
     for (Addr o = 4; o < 0x50; o += 4) {
-        if (o == 0x10 || o == 0x40)
+        if (o == 0x04 || o == 0x10 || o == 0x14 || o == 0x40 || o == 0x44)
             continue;
         CHECK(throws<UnmappedOffset>([&] { (void)m.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { m.write(o, 4, 0); }));

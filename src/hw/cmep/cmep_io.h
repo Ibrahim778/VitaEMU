@@ -56,7 +56,7 @@ public:
     // The words on the ARM's bus: reads as they are; the ARM clears the Cmep's words and
     // adds to its own (arm_clear, arm_post). It must not outlive the mailbox.
     std::shared_ptr<Device> arm_side();
-    std::function<void()> on_arm_post;  // after each write of the ARM's to +0x10
+    std::function<void()> on_arm_post;  // after each write of the ARM's to +0x10 or +0x14
 
 private:
     void set_from_arm(std::uint32_t value);

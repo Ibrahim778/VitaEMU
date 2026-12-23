@@ -99,7 +99,11 @@ public:
             if (mailbox_.on_arm_post)
                 mailbox_.on_arm_post();
             break;
-        case 0x14: mailbox_.arm_post_second(value); break;
+        case 0x14:
+            mailbox_.arm_post_second(value);
+            if (mailbox_.on_arm_post)
+                mailbox_.on_arm_post();
+            break;
         case 0x54: mailbox_.arm_withdraw_second(value); break;
         // The kernel's start on words 2 and 3, and no other value (STANDINS 78).
         case 0x18: case 0x1C: case 0x58: case 0x5C:

@@ -92,12 +92,13 @@ void start(CmepMachine& m, const Asm& code) {
 
 // ---------------------------------------------------------------- mailbox and interrupt 8
 
-// A guest with interrupt vectors at 0x800000 and a handler for channel 8 that takes
-// the ARM's word (into r5), clears it and counts (r9). Its main program sleeps in a loop.
-void load_int8_guest(CmepMachine& m, bool enable) {
+// An interrupt guest: vectors at 0x800000 of which only `channel`'s goes anywhere, to
+// `handler` at 0x800300; `program` at 0x801000 starts with interrupts on, but no channel
+// enabled.
+void load_interrupt_guest(CmepMachine& m, unsigned channel, const Asm& handler, const Asm& program) {
     Asm v(0x800000);
     for (std::uint32_t offset = 0; offset < 0xB0; offset += 4) {
-        if (offset == 0x50) {
+        if (offset == 0x30 + 4 * channel) {
             v.jmp24(0x800300);
         } else {
             v.reti();
@@ -105,6 +106,23 @@ void load_int8_guest(CmepMachine& m, bool enable) {
         }
     }
     CHECK(m.bus.write_block(0x800000, v.bytes()));
+    CHECK(m.bus.write_block(0x800300, handler.bytes()));
+    CHECK(m.bus.write_block(0x801000, program.bytes()));
+    m.cpu.reset();
+    for (std::uint32_t reg : {3u, 6u, 7u})
+        m.cpu.control_bus_write(reg, 0);
+    m.cpu.control_bus_write(4, 0x07777777);
+    m.cpu.control_bus_write(5, 0x777F);
+    m.cpu.control_bus_write(0, 0x600);
+    m.cpu.control_bus_write(2, 0);
+    m.cpu.ctrl[mepreg::cfg] = 0x08;  // one vector per interrupt channel
+    m.cpu.ctrl[mepreg::psw] = meppsw::iec | meppsw::hie;
+    m.cpu.set_pc(0x801000);
+}
+
+// A guest with a handler for channel 8 that takes the ARM's word (into r5), clears it and
+// counts (r9). Its main program sleeps in a loop.
+void load_int8_guest(CmepMachine& m, bool enable) {
     Asm h(0x800300);
     h.li(r11, cmepmap::mailbox);
     h.lw16(r5, 0x10, r11);
@@ -112,23 +130,13 @@ void load_int8_guest(CmepMachine& m, bool enable) {
     h.sw16(r8, 0x10, r11);
     h.addi(r9, 1);
     h.reti();
-    CHECK(m.bus.write_block(0x800300, h.bytes()));
     Asm a(0x801000);
     a.label("again");
     a.sleep();
     a.addi(r1, 1);
     a.bra("again");
-    CHECK(m.bus.write_block(0x801000, a.bytes()));
-    m.cpu.reset();
-    for (std::uint32_t reg : {3u, 6u, 7u})
-        m.cpu.control_bus_write(reg, 0);
-    m.cpu.control_bus_write(4, 0x07777777);
-    m.cpu.control_bus_write(5, 0x777F);
-    m.cpu.control_bus_write(0, 0x600);
+    load_interrupt_guest(m, 8, h, a);
     m.cpu.control_bus_write(2, enable ? 0x100 : 0);
-    m.cpu.ctrl[mepreg::cfg] = 0x08;  // one vector per interrupt channel
-    m.cpu.ctrl[mepreg::psw] = meppsw::iec | meppsw::hie;
-    m.cpu.set_pc(0x801000);
 }
 
 void machine_int8_wakes_sleeper() {
@@ -2796,6 +2804,75 @@ void vita_machine_mailbox_interrupt() {
     CHECK(m.core(0).reg(10) == 1 && m.core(0).reg(9) == 1 && m.cmep.mailbox().to_arm() == 0);
 }
 
+// A question and its answer on the mailbox's second channel, each announced by an
+// interrupt: the Cmep's channel 9, the ARM's interrupt 201.
+void vita_machine_second_mailbox() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p;
+        p.b(0x80);
+        pad_to(p, 0x18);
+        p.b(0x20);
+        pad_to(p, 0x20);
+        p.op(arm::ldr(7, 1, 0x0C));
+        p.op(arm::ldr(5, 4, 0x04));
+        p.op(arm::str(5, 4, 0x04));
+        p.op(arm::str(7, 1, 0x10));
+        p.op(arm::add_imm(6, 6, 1));
+        show_code_and_number(p, 0x20);
+        p.op(kReturnFromInterrupt);
+        pad_to(p, 0x80);
+        p.op(arm::mrc15(12, 0, 0, 5));
+        p.op(arm::ands_imm(12, 12, 3));
+        p.op(arm::kWfiNe);
+        p.bne(0x88);
+        p.li(0, armmap::gic_distributor);
+        p.li(1, armmap::gic_cpu);
+        p.li(4, armmap::mailbox);
+        p.op(arm::mov_imm(2, 0xF8));
+        p.op(arm::str(2, 1, 4));
+        p.op(arm::mov_imm(2, 1));
+        p.op(arm::str(2, 1, 0));
+        p.op(arm::str(2, 0, 0));
+        p.op(0xE5C02000u | 0x8C9);                   // strb r2, [r0, #0x8C9]: core 0
+        p.li(2, 0x200);
+        p.op(arm::str(2, 0, 0x118));
+        p.op(0xF1080080u);                           // cpsie i
+        p.li(2, 0x40101);
+        p.op(arm::str(2, 4, 0x14));
+        p.op(arm::kWfi);
+        p.b(p.here() - 4);
+        load_arm(m, p);
+
+        Asm h(0x800300);
+        h.li(r11, cmepmap::mailbox);
+        h.lw16(r5, 0x14, r11);
+        h.sw16(r5, 0x14, r11);
+        h.movi8(r8, 5);
+        h.sw16(r8, 0x04, r11);
+        h.addi(r9, 1);
+        h.reti();
+        Asm a(0x801000);
+        emit_release(a);
+        a.label("again");
+        a.sleep();
+        a.bra("again");
+        load_interrupt_guest(m.cmep, 9, h, a);
+        m.cmep.cpu.control_bus_write(2, 0x200);
+
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.cmep.cpu.gpr[9] == 1 && m.cmep.cpu.gpr[5] == 0x40101);
+        CHECK(m.core(0).reg(6) == 1 && m.core(0).reg(7) == 201 && m.core(0).reg(5) == 5);
+        CHECK(m.cmep.mailbox().second_to_arm() == 0 && m.cmep.mailbox().second_from_arm() == 0);
+        if (first.empty())
+            first = m.digest();
+        CHECK(!first.empty() && m.digest() == first);
+    }
+}
+
 // Two cores, one in each world, read the same addresses at the same time.
 void vita_machine_gic_worlds() {
     VitaMachine m(small());
@@ -3756,6 +3833,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_cmep_handshake"] = vita_machine_cmep_handshake;
     tests["vita_machine_cmep_image_refused"] = vita_machine_cmep_image_refused;
     tests["vita_machine_sgi_wakes"] = vita_machine_sgi_wakes;
+    tests["vita_machine_second_mailbox"] = vita_machine_second_mailbox;
     tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
     tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
     tests["vita_machine_timer"] = vita_machine_timer;
