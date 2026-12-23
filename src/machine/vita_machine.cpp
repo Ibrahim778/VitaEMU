@@ -755,25 +755,32 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         }
 
         // The PSP's, the last, is not looked at before it is first let go: a console that
-        // never uses it pays nothing for it in this loop, which runs for every turn.
-        const unsigned processors = psp_started_ ? kProcessors : kPsp;
-        // A processor that is asleep has the machine's time.
-        for (unsigned p = 0; p < processors; p++)
-            if (asleep_[p])
-                time_[p] = std::max(time_[p], scheduler.now());
-        // Smallest time first; at equal times one that is asleep is looked at before
-        // one that is awake (or it would never be), and then the lowest number.
-        unsigned order[kProcessors];
-        for (unsigned p = 0; p < processors; p++) {
-            unsigned at = p;
-            for (; at > 0; at--) {
-                const unsigned other = order[at - 1];
-                if (time_[p] != time_[other] ? time_[p] > time_[other] : asleep_[other] || !asleep_[p])
-                    break;
-                order[at] = other;
+        // never uses it pays nothing for it. This loop runs for every turn and the count is
+        // a constant in each of the two, so that the compiler can unroll it.
+        const auto in_order = [this]<unsigned N>(unsigned (&order)[kProcessors]) {
+            // A processor that is asleep has the machine's time.
+            for (unsigned p = 0; p < N; p++)
+                if (asleep_[p])
+                    time_[p] = std::max(time_[p], scheduler.now());
+            // Smallest time first; at equal times one that is asleep is looked at before
+            // one that is awake (or it would never be), and then the lowest number.
+            for (unsigned p = 0; p < N; p++) {
+                unsigned at = p;
+                for (; at > 0; at--) {
+                    const unsigned other = order[at - 1];
+                    if (time_[p] != time_[other] ? time_[p] > time_[other] : asleep_[other] || !asleep_[p])
+                        break;
+                    order[at] = other;
+                }
+                order[at] = p;
             }
-            order[at] = p;
-        }
+        };
+        unsigned order[kProcessors];
+        const unsigned processors = psp_started_ ? kProcessors : kPsp;
+        if (psp_started_)
+            in_order.operator()<kProcessors>(order);
+        else
+            in_order.operator()<kPsp>(order);
 
         bool ran = false;
         for (unsigned i = 0; i < processors; i++) {
