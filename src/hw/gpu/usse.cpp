@@ -604,6 +604,31 @@ void UsseMachine::mad_short(const UsseInstruction& op) {
     put(target(op.target, 0), out.data());
 }
 
+void UsseMachine::mad_whole(const UsseInstruction& op) {
+    alignas(32) Register scratch[3], out;
+    const std::uint32_t* const x = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const y = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const z = words(op.source[2], 0, scratch[2]);
+    if (op.operation == Operation::Mad32) {
+        for (unsigned n = 0; n < lanes_; n++) {
+            const std::uint32_t b = op.source[1].negate ? 0u - y[n] : y[n], c = op.source[2].negate ? 0u - z[n] : z[n];
+            out[n] = (op.high ? (x[n] >> 16) * b << 16 : (x[n] & 0xFFFF) * b) + c;
+        }
+    } else {
+        const unsigned first = op.high ? 16 : 0, second = op.second_high ? 16 : 0;
+        for (unsigned n = 0; n < lanes_; n++) {
+            std::uint32_t a = x[n] >> first & 0xFFFF, b = y[n] >> second & 0xFFFF;
+            if (op.is_signed) {
+                a = static_cast<std::uint32_t>(static_cast<std::int16_t>(a));
+                b = static_cast<std::uint32_t>(static_cast<std::int16_t>(b));
+            }
+            out[n] = a * b + z[n];
+        }
+    }
+    const UsseOperand& to = op.target;
+    put(to.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[to.reg][0].data()) : target(to, 0), out.data());
+}
+
 void UsseMachine::load_memory(const UsseInstruction& op) {
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
@@ -745,6 +770,9 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
         return mad_short(op);
     case Operation::Load:
         return load_memory(op);
+    case Operation::Mad32:
+    case Operation::Mad16:
+        return mad_whole(op);
     default:
         break;
     }

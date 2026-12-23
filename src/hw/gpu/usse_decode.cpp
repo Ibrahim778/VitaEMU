@@ -107,6 +107,7 @@ struct Decoder {
         }
         return o;
     }
+
     UsseOperand target(bool extended, std::uint32_t bank, std::uint32_t n, bool doubled, bool long_number = false) const {
         static constexpr Bank kBanks[3] = {Bank::Temporary, Bank::Output, Bank::Primary};
         if (extended && bank == 0)
@@ -128,7 +129,7 @@ struct Decoder {
         const bool halves = h(26);
         i.operation = Operation::Mad;
         i.from = i.to = halves ? UsseFormat::F16 : UsseFormat::F32;
-        only(0x07AF'FFFF);
+        only(0x07FF'FFFF);  // bits 20 and 22 do not change what the disassembler shows: hints for the scheduler
         when(i, h(25, 24), 2);
         i.target = target(h(19), h(1, 0), l(27, 22), true);
         i.mask = static_cast<std::uint8_t>(h(10, 7));
@@ -412,11 +413,13 @@ struct Decoder {
         i.operation = Operation::CompareMask;
         only(0x7FFF'FFFF);
         when(i, h(26, 24), 4);
-        if (h(13, 12) || h(6) || h(4, 2) || l(20))
+        if (h(6) || h(3, 2) || !l(20))
             unknown("an option of it");
         tested(i);
         const bool floats = i.from == UsseFormat::F32 || i.from == UsseFormat::F16;
         const bool whole32 = i.from == UsseFormat::S32 || i.from == UsseFormat::U32;
+        if (h(4) != whole32)
+            unknown("an option of it");
         if ((!floats && !whole32) || (whole32 && (h(5) || h(14) || h(18))))
             unknown("a mask of that");
         i.packed = floats && !h(5);
@@ -449,6 +452,37 @@ struct Decoder {
 
     // Words of memory: one after the other (fetch), or one, at the sum of three operands. A number
     // counts words; a register counts bytes.
+    // a * b + c of 32 bits in two steps, by a half of a each; the two together give the low 32
+    // bits of the product with the sum, which are the same with and without a sign.
+    void mad_wide(UsseInstruction& i) const {
+        i.operation = Operation::Mad32;
+        i.from = i.to = UsseFormat::U32;
+        only(0xFFDF'F387);  // bit 22 is such a hint, 18 the end
+        when(i, h(26, 24), 4);
+        i.high = h(20);
+        i.target = target(h(19), h(1, 0), l(27, 21), false, true);
+        i.source[0] = first_source(h(15), h(2), l(20, 14), false, true);
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false, true);
+        i.source[2] = source(h(16), l(29, 28), l(6, 0), false, true);
+        i.source[1].negate = h(8);
+        i.source[2].negate = h(7);
+    }
+
+    // a * b + c, of one half of a and one of b.
+    void mad_halves(UsseInstruction& i) const {
+        i.operation = Operation::Mad16;
+        i.from = i.to = UsseFormat::U32;
+        only(0xFFEF'7887);  // bit 22 is such a hint, 18 the end
+        when(i, h(26, 25), 2);
+        i.high = h(24);
+        i.second_high = h(21);
+        i.is_signed = h(11);
+        i.target = target(h(19), h(1, 0), l(27, 21), false, true);
+        i.source[0] = first_source(false, h(2), l(20, 14), false, true);
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false, true);
+        i.source[2] = source(h(16), l(29, 28), l(6, 0), false, true);
+    }
+
     void load(UsseInstruction& i) const {
         i.operation = Operation::Load;
         only(0xEFFF'FFFF);
@@ -478,7 +512,7 @@ struct Decoder {
 
     void pack(UsseInstruction& i) const {
         i.operation = Operation::Pack;
-        only(0x47FF'0FFF);
+        only(0x47FF'FFFF);
         when(i, h(26, 24), 4);
         i.from = static_cast<UsseFormat>(h(11, 9));
         i.to = static_cast<UsseFormat>(h(8, 6));
@@ -504,7 +538,7 @@ struct Decoder {
                                       : (h(3) ? Operation::ShiftRightSigned : Operation::ShiftRight);
         only(0x7FFF'FFFB);
         when(i, h(26, 24), 4);
-        if ((h(15, 12) && !h(21)) || (group == 0x0B && h(3)))
+        if (group == 0x0B && h(3))
             unknown();
         i.repeat = static_cast<std::uint8_t>(h(15, 12) + 1);
         i.target = target(h(19), h(1, 0), l(27, 21), false);
@@ -585,7 +619,6 @@ struct Decoder {
 struct Steps {
     std::array<std::int8_t, 4> each{1, 1, 1, 1};  // of the target and of the three sources
     std::array<bool, 4> listed{};                 // two bits for each time instead
-    bool unsure = false;
 
     int after(unsigned which, unsigned times) const {
         return listed[which] ? static_cast<std::uint8_t>(each[which]) >> (2 * times) & 3 : each[which] * static_cast<int>(times);
@@ -596,14 +629,20 @@ struct Steps {
 void move_on(const Decoder& d, UsseOperand& o, int by, unsigned each = 2) {
     if (o.bank == Bank::Immediate)
         return;
-    const int reg = o.reg + by * static_cast<int>(o.bank == Bank::Constant ? 1 : each);
-    if (o.bank == Bank::Internal || reg < 0 || reg > (o.bank == Bank::Constant ? 63 : 127))
+    // The internal registers are whole ones of four channels, and move one by one.
+    const bool single = o.bank == Bank::Constant || o.bank == Bank::Internal;
+    const int reg = o.reg + by * static_cast<int>(single ? 1 : each);
+    const int last = o.bank == Bank::Internal ? 3 : o.bank == Bank::Constant ? 63 : 127;
+    if (reg < 0 || reg > last)
         d.unknown("a repeat that leaves its registers");
     o.reg = static_cast<std::uint8_t>(reg);
 }
 
 // A 32-bit constant has two parts that are known.
 void check_constants(const Decoder& d, const UsseInstruction& i) {
+    // A pack of four floats takes its channels from the two parts of two registers.
+    if (i.operation == Operation::Pack && i.from == UsseFormat::F32)
+        return;
     const bool raw = i.operation >= Operation::And && i.operation <= Operation::ShiftRightSigned;
     const unsigned used = i.operation == Operation::Dot || i.operation == Operation::CompareMask ? (1u << i.channels) - 1 : i.single ? 1u : i.mask;
     for (const UsseOperand& s : i.source)
@@ -674,10 +713,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
         default:
             if ((d.high & ~0x80Fu) == 0xF920'0000 || (d.high == 0x4883'0282 && d.low == 0xA00C'0000) || (d.high == 0xE983'3084 && d.low == 0xA000'0000))
                 continue;  // a wait; a test and a load that keep nothing
-            // The steps of repeats. Of the second kind it is not known what else it says, so only
-            // what does not repeat may follow it with other steps than one.
+            // The steps of repeats. The disassembler shows the same for both kinds.
             if (d.high >> 4 == 0xFA1'0000 || (d.high & ~0xFu) == 0xFA14'0000) {
-                steps.unsure = d.high >> 4 != 0xFA1'0000 && d.low != 0x0101'0101;
                 for (unsigned k = 0; k < 4; k++) {
                     steps.each[k] = static_cast<std::int8_t>(d.low >> (24 - 8 * k));
                     steps.listed[k] = d.high >> (3 - k) & 1;
@@ -744,6 +781,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 break;
             case 0x08:
                 d.pack(i);
+                repeat = d.h(15, 12) + 1;
                 end = d.h(18);
                 break;
             case 0x0A:
@@ -758,9 +796,22 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 break;
             case 0x0F:
                 d.compare_mask(i);
+                repeat = d.h(13, 12) + 1;
+                if (repeat > 1 && i.from != UsseFormat::S32 && i.from != UsseFormat::U32)
+                    d.unknown("a repeat of a mask of floats");
                 break;
             case 0x14:
                 d.mad_short(i);
+                break;
+            case 0x15:
+                d.mad_halves(i);
+                repeat = d.h(14, 12) + 1;
+                end = d.h(18);
+                break;
+            case 0x1A:
+                d.mad_wide(i);
+                repeat = d.h(14, 12) + 1;
+                end = d.h(18);
                 break;
             case 0x1D:
                 d.load(i);
@@ -779,20 +830,32 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             default:
                 d.unknown();
             }
-            if (repeat > 1 && steps.unsure)
-                d.unknown("steps of a repeat that are not understood");
             if (repeat == 1 && steps.listed != std::array<bool, 4>{})
                 d.unknown("a list of steps for what does not repeat");
+            // Bits and blends repeat in the machine, one register after the other.
+            if (i.repeat > 1 && (steps.listed != std::array<bool, 4>{} || steps.each != std::array<std::int8_t, 4>{1, 1, 1, 1}))
+                d.unknown("steps of a repeat that are not followed");
             for (unsigned time = 0; time < repeat + (i.with_next ? 1 : 0); time++) {
                 UsseInstruction one = time && i.with_next ? second : i;
                 if (time && one.operation == Operation::Dot && !i.with_next) {
                     move_on(d, one.source[0], static_cast<int>(4 * time), 1);
                     one.mask = static_cast<std::uint8_t>((one.mask << time | one.mask >> (4 - time)) & 15);
                 } else if (repeat > 1 && one.operation != Operation::Dot) {
+                    // Registers of floats are numbered in pairs, of whole numbers one by one.
                     const unsigned each = one.from == UsseFormat::F32 || one.from == UsseFormat::F16 ? 2 : 1;
-                    move_on(d, one.target, steps.after(0, time), each);
+                    move_on(d, one.target, steps.after(0, time), one.operation == Operation::Pack ? 1 : each);
                     if (one.operation == Operation::Move) {
                         move_on(d, one.source[0], steps.after(2, time), each);
+                    } else if (one.operation == Operation::CompareMask) {
+                        move_on(d, one.source[0], steps.after(2, time), each);
+                        move_on(d, one.source[1], steps.after(3, time), each);
+                    } else if (one.operation == Operation::Pack) {
+                        const bool both = one.from == UsseFormat::F32;  // the second is a register of its own
+                        move_on(d, one.source[0], steps.after(2, time), each);
+                        if (both)
+                            move_on(d, one.source[1], steps.after(3, time), each);
+                        else
+                            one.source[1] = one.source[0];
                     } else {
                         for (unsigned k = 0; k < 3; k++)
                             move_on(d, one.source[k], steps.after(k + 1, time), each);

@@ -35,6 +35,7 @@ struct UsseInstruction {
         CompareMask,                        // the same test, written as all ones or none
         Select,                             // the second or the third of whole numbers, element by element
         Kill,                               // the pixels that reach it are not drawn
+        Mad32, Mad16,                       // of whole numbers: a * b + c, of one half of b, or of halves
         Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
         Load,                               // words of memory: where, and offset
         Branch                              // go on at instruction `offset`
@@ -57,6 +58,9 @@ struct UsseInstruction {
     Alu alu = Alu::First;
     bool by_byte = false;      // a choice of which each channel is tested in its own byte of one register
     bool packed = false;       // a mask of four channels in one register, a byte each
+    bool high = false;         // of Mad32 the second half; of Mad16 the high half of the first number
+    bool second_high = false;  // of Mad16, the high half of the second
+    bool is_signed = false;    // of Mad16
     std::uint8_t predicate = 0;
     enum class Detail : std::uint8_t { Neighbours, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
     std::uint8_t texture = 0;  // which of those that the program reads
@@ -120,6 +124,7 @@ private:
     void compare_mask(const UsseInstruction& op);
     void select(const UsseInstruction& op);
     void mad_short(const UsseInstruction& op);
+    void mad_whole(const UsseInstruction& op);
     void load_memory(const UsseInstruction& op);
     const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);

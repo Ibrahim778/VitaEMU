@@ -127,6 +127,10 @@ void gpu_usse_pack_and_bits() {
     // Its opposite, and with a register
     lab.run({{0x5001'0E01, 2u << 30 | 2u << 28 | 1u << 14 | 0x7F}}, {0x1234'5678});
     CHECK(lab.out(0) == 0x0034'5678);
+    // A pack that repeats: i0 = pa0 to pa3, i1 = pa2 to pa5; then o0 to o3 = i1
+    lab.run({{0x40C0'1DBC, 0xAF99'8002}, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {6, 61}})}, {1, 2, 3, 4, 5, 6});
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(lab.out(n) == n + 3);
 }
 
 void gpu_usse_blend() {
@@ -252,7 +256,10 @@ void gpu_usse_repeats() {
             sum += static_cast<float>((4 * row + n) * (4 * row + n)) * static_cast<float>(n + 1);
         CHECK(lab.out(row) == bits(sum));
     }
-    CHECK(throws<GpuUnknown>([&] { lab.run({op(0x07, {{44, 1}, {40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60}})}, in); }));  // into internal ones
+    // Into internal ones, which move one by one: i1 = pa2 to pa5, then o4 to o7 = i1
+    lab.run({op(0x07, {{44, 1}, {40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60}}), op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {18, 2}, {6, 61}})}, in);
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(lab.out(4 + n) == in[2 + n]);
 }
 
 void gpu_usse_pairs() {
@@ -351,14 +358,14 @@ void gpu_usse_selects() {
     // pa2 = a byte for each of four channels: pa0.xyzw > sa4.xyzw
     for (unsigned n = 0; n < 4; n++)
         lab.uniforms[4 + n] = f(2.0f);
-    lab.run({{0x7800'8A82, 0xB023'8002}}, {f(3), f(1), f(2), f(5)});
+    lab.run({{0x7800'8A82, 0xB033'8002}}, {f(3), f(1), f(2), f(5)});
     CHECK(lab.machine.primary[2][0] == 0xFF00'00FF);
     // The same with four registers: ge
-    lab.run({{0x7800'8922, 0xB023'8002}}, {f(3), f(1), f(2), f(5)});
+    lab.run({{0x7800'8922, 0xB033'8002}}, {f(3), f(1), f(2), f(5)});
     CHECK(lab.machine.primary[2][0] == ~0u && lab.machine.primary[3][0] == 0 && lab.machine.primary[4][0] == ~0u);
     // One whole number: pa3 = pa1 < sa2
     lab.uniforms[2] = 7;
-    lab.run({{0x7800'0682, 0xB067'8082}}, {0, 6});
+    lab.run({{0x7800'0692, 0xB077'8082}}, {0, 6});
     CHECK(lab.machine.primary[3][0] == ~0u);
     // cmov8.i32: pa10 = sa3 or pa2, byte by byte as the bytes of pa1 say
     lab.uniforms[3] = 0x4433'2211;
@@ -396,6 +403,26 @@ void gpu_usse_kill() {
     lab.uniforms[0] = bits(10.0f);
     lab.machine.run(program, lab.uniforms, {}, 4);
     CHECK(!lab.machine.killed(3));
+}
+
+// a * b + c of whole numbers: pa0 = a, pa1 = b, pa2 = c.
+void gpu_usse_whole_mads() {
+    Lab lab;
+    // mad.u32.s0 pa3 = the low half of pa0 * pa1 + pa2, then s1 adds the high half's
+    const std::initializer_list<std::pair<unsigned, std::uint64_t>> wide{{32, kPrimary}, {21, 3}, {34, 1}, {30, kPrimary}, {28, kPrimary}, {7, 1}, {0, 2}};
+    const std::initializer_list<std::pair<unsigned, std::uint64_t>> upper{{52, 1}, {32, kPrimary}, {21, 3}, {34, 1}, {30, kPrimary}, {28, kPrimary}, {7, 1}, {0, 3}};
+    lab.run({op(0x1A, wide)}, {0x0003'0005, 0x0000'0007, 100});
+    CHECK(lab.machine.primary[3][0] == 5 * 7 + 100);
+    lab.run({op(0x1A, wide), op(0x1A, upper)}, {0x0003'0005, 0x0000'0007, 100});
+    CHECK(lab.machine.primary[3][0] == 0x0003'0005u * 7 + 100);
+    // Halves: the second of pa0 and the first of pa1, with and without a sign
+    const auto halves = [](unsigned with_sign) {
+        return op(0x15, {{56, 1}, {43, with_sign}, {32, kPrimary}, {21, 3}, {34, 1}, {30, kPrimary}, {28, kPrimary}, {7, 1}, {0, 2}});
+    };
+    lab.run({halves(0)}, {0xFFFF'0000, 0x0000'0002, 1});
+    CHECK(lab.machine.primary[3][0] == 0xFFFF * 2 + 1);
+    lab.run({halves(1)}, {0xFFFF'0000, 0x0000'0002, 1});
+    CHECK(lab.machine.primary[3][0] == 0xFFFF'FFFF);
 }
 
 void gpu_usse_memory() {
@@ -479,6 +506,7 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_whole_numbers"] = gpu_usse_whole_numbers;
     tests["gpu_usse_selects"] = gpu_usse_selects;
     tests["gpu_usse_kill"] = gpu_usse_kill;
+    tests["gpu_usse_whole_mads"] = gpu_usse_whole_mads;
     tests["gpu_usse_memory"] = gpu_usse_memory;
     tests["gpu_usse_textures"] = gpu_usse_textures;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
