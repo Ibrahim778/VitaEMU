@@ -516,10 +516,15 @@ struct Decoder {
         when(i, h(26, 24), 4);
         i.from = static_cast<UsseFormat>(h(11, 9));
         i.to = static_cast<UsseFormat>(h(8, 6));
-        for (const UsseFormat f : {i.from, i.to})
-            if (f == UsseFormat::O8 || f == UsseFormat::C10)
-                unknown();
+        if (i.from == UsseFormat::O8 || i.to == UsseFormat::O8)
+            unknown();
         i.normalize = l(18);
+        // 10-bit fixed point is a number of its own, not whole: only to and from floats. The compiler
+        // sets the bit of normalizing where it is read, never where it is written.
+        const UsseFormat other = i.from == UsseFormat::C10 ? i.to : i.from;
+        const bool fixed = i.from == UsseFormat::C10 || i.to == UsseFormat::C10;
+        if (fixed && ((other != UsseFormat::F16 && other != UsseFormat::F32) || i.normalize != (i.from == UsseFormat::C10)))
+            unknown("a conversion of 10-bit fixed point");
         i.mask = static_cast<std::uint8_t>(h(5, 2));
         i.target = target(h(19), h(1, 0), l(27, 21), false);
         const bool wide = i.from == UsseFormat::F32;
@@ -528,6 +533,10 @@ struct Decoder {
         // Four 32-bit floats come out of two pairs of registers.
         i.source[0] = ordered(wide ? source(h(17), l(31, 30), l(13, 8), true) : source(h(17), l(31, 30), l(13, 7), false), parts);
         i.source[1] = wide ? ordered(source(h(16), l(29, 28), l(6, 1), true), parts) : i.source[0];
+        if (i.from == UsseFormat::C10 && (i.source[0].bank == Bank::Internal || i.source[0].bank == Bank::Constant || i.source[0].bank == Bank::Immediate))
+            unknown("10-bit fixed point from there");
+        if (i.to == UsseFormat::C10 && i.target.bank == Bank::Internal)
+            unknown("10-bit fixed point in an internal register");
     }
 
     void bits(UsseInstruction& i) const {
@@ -798,6 +807,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 d.pack(i);
                 repeat = d.h(15, 12) + 1;
                 end = d.h(18);
+                if (repeat > 1 && (i.from == UsseFormat::C10 || i.to == UsseFormat::C10))
+                    d.unknown("a repeat of 10-bit fixed point");
                 break;
             case 0x0A:
             case 0x0B:

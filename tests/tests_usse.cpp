@@ -1,5 +1,6 @@
 // The shader processor: its instructions, built word by word. docs/hardware/gpu.md.
 #include <cmath>
+#include <utility>
 #include <cstring>
 #include <random>
 
@@ -599,6 +600,33 @@ void gpu_usse_texture_forms() {
     CHECK(throws<GpuUnknown>([&] { sample(pair, 2, 0, 0, false); }));
 }
 
+// 10-bit fixed point, 1.0 as 255: three channels in a register, the fourth in the next. The words
+// for the two vectors are those that the compiler writes for them.
+void gpu_usse_fixed_point() {
+    Lab lab;
+    const auto run = [&](std::array<std::uint32_t, 2> word) {
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader({kStart, word, kEnd}), false), lab.uniforms, {}, 1);
+    };
+    const auto pack = [&](float x, float y, float z, float w) {
+        const float values[4] = {x, y, z, w};
+        for (unsigned n = 0; n < 4; n++)
+            lab.machine.primary[n].fill(bits(values[n]));
+        run({0x4080'0DFE, 0xA019'8002});  // pa0.xyzw as fixed point from the floats at pa0
+        return std::pair{lab.machine.primary[0][0], lab.machine.primary[1][0]};
+    };
+    // What is not written stays
+    CHECK((pack(1.99f, -1, 0.125f, 1) == std::pair{0x020C'05FBu, (bits(-1.0f) & ~0x3FFu) | 0xFF}));
+    CHECK((pack(1, 1, 0, -2).first == 0x0003'FCFFu && (lab.machine.primary[1][0] & 0x3FF) == 0x202));
+    CHECK((pack(10, -10, 0, 0).first & 0xFFFFF) == (511u | 512u << 10));
+    lab.machine.primary[0].fill(0x020C'05FB);
+    lab.machine.primary[1].fill(0x202);
+    run({0x4081'0F7E, 0xA01D'8000});  // and back as 16-bit floats
+    CHECK(lab.machine.primary[0][0] == (to_half(507 / 255.0f) | to_half(-1.0f) << 16));
+    CHECK(lab.machine.primary[1][0] == (to_half(32 / 255.0f) | to_half(-510 / 255.0f) << 16));
+    CHECK(throws<GpuUnknown>([&] { run({0x4081'0F7E, 0xA019'8000}); }));  // read without the bit of normalizing
+}
+
 void gpu_usse_unknown() {
     Lab lab;
     for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3F00'0521, 0x8F00'0000},
@@ -630,5 +658,6 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_memory"] = gpu_usse_memory;
     tests["gpu_usse_textures"] = gpu_usse_textures;
     tests["gpu_usse_texture_forms"] = gpu_usse_texture_forms;
+    tests["gpu_usse_fixed_point"] = gpu_usse_fixed_point;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }

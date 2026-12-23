@@ -54,14 +54,29 @@ float largest(UsseFormat format) {
         return 65535.0f;
     case UsseFormat::S16:
         return 32767.0f;
+    case UsseFormat::C10:  // what 1.0 is
+        return 255.0f;
     default:
         return 1.0f;
     }
 }
 bool whole(UsseFormat format) { return format != UsseFormat::F16 && format != UsseFormat::F32; }
-bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16; }
+bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16 || format == UsseFormat::C10; }
 unsigned width_of(UsseFormat format) {
+    if (format == UsseFormat::C10)
+        return 10;
     return format == UsseFormat::U8 || format == UsseFormat::S8 ? 8 : format == UsseFormat::F32 || format == UsseFormat::S32 || format == UsseFormat::U32 ? 32 : 16;
+}
+// Where a channel of a narrow format is: in which register, from which bit. Of 10-bit fixed
+// point, three are in one register and the fourth in the next.
+struct Place {
+    unsigned word, shift;
+};
+Place place_of(UsseFormat format, unsigned channel) {
+    if (format == UsseFormat::C10)
+        return {channel / 3, channel % 3 * 10};
+    const unsigned width = width_of(format), each = 32 / width;
+    return {channel / each, channel % each * width};
 }
 }  // namespace
 
@@ -178,9 +193,9 @@ void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel
         std::copy_n(internal_[o.reg][from].data(), lanes_, out);
     } else {
         alignas(32) Register scratch;
-        const unsigned width = width_of(format), each = 32 / width;
-        const std::uint32_t* const in = words(o, from / each, scratch);
-        const unsigned shift = from % each * width;
+        const unsigned width = width_of(format);
+        const auto [word, shift] = place_of(format, from);
+        const std::uint32_t* const in = words(o, word, scratch);
         if (format == UsseFormat::F32)
             std::memcpy(out, in, lanes_ * sizeof(float));
         else if (format == UsseFormat::F16)
@@ -214,7 +229,7 @@ void UsseMachine::put(std::uint32_t* to, const std::uint32_t* from, std::uint32_
 
 // Results as numbers of the target's format.
 void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, const Results& results) {
-    const unsigned width = width_of(format), each = 32 / width;
+    const unsigned width = width_of(format);
     for (unsigned c = 0; c < 4; c++) {
         if (!(mask >> c & 1))
             continue;
@@ -226,7 +241,7 @@ void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, 
         }
         alignas(32) Register raw;
         const std::uint32_t all = (1u << width) - 1;
-        const unsigned shift = c % each * width;
+        const auto [word, shift] = place_of(format, c);
         if (format == UsseFormat::F16)
             to_halves(from, raw.data(), lanes_);
         else
@@ -235,14 +250,15 @@ void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, 
         if (shift)
             for (unsigned n = 0; n < lanes_; n++)
                 raw[n] <<= shift;
-        put(target(o, c / each), raw.data(), all << shift);
+        put(target(o, word), raw.data(), all << shift);
     }
 }
 
 void UsseMachine::pack(const UsseInstruction& op) {
     const float up = whole(op.from) && op.normalize ? 1.0f / largest(op.from) : 1.0f;
-    const float down = whole(op.to) && op.normalize ? largest(op.to) : 1.0f;
-    const float most = largest(op.to), least = is_signed(op.to) ? -most : 0.0f, scale = up * down;
+    const float down = whole(op.to) && (op.normalize || op.to == UsseFormat::C10) ? largest(op.to) : 1.0f;
+    const bool fixed = op.to == UsseFormat::C10;  // all 10 bits of it
+    const float most = fixed ? 511.0f : largest(op.to), least = fixed ? -512.0f : is_signed(op.to) ? -most : 0.0f, scale = up * down;
     for (unsigned c = 0; c < 4; c++) {
         if (!(op.mask >> c & 1))
             continue;
