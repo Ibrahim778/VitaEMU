@@ -9,6 +9,7 @@
 #include "boot/loader_image.h"
 #include "common/bytes.h"
 #include "hw/register_list.h"
+#include "hw/soc/long_timer.h"
 
 namespace vitaemu {
 
@@ -23,8 +24,6 @@ void map_settings_blocks(Bus& bus) {
     constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
     map(0xE8000000, "sonyregbus", {{0x10, W}});
     map(0xE8301000, "grab", {{0x210, W}});
-    // The count (+0x00, +0x04) is not modelled: it can be set, and reading it stops the run.
-    map(0xE20B6000, "long timer 5", {{0x00, W}, {0x04, W}, {0x08, W}, {0x0C, W}, {0x1C, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
@@ -80,6 +79,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     control->on_reset = [this](bool held) { on_cmep_reset(held); };
     arm_bus.map_device(armmap::cmep_control, 0x10, control);
     map_settings_blocks(arm_bus);
+    arm_bus.map_device(armmap::long_timer5, 0x1000, std::make_shared<LongTimer>("long timer 5", cmep.diag, [this] { return now(); }));
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");

@@ -32,6 +32,7 @@ inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
+inline constexpr Addr long_timer5 = 0xE20B6000;
 }
 
 class VitaMachine {

@@ -16,6 +16,7 @@
 #include "hw/cmep/cmep_io.h"
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/gpio.h"
+#include "hw/soc/long_timer.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
 #include "hw/cmep/keyring.h"
@@ -972,6 +973,68 @@ void cmep_control_registers() {
     CHECK(diag.report().detail.find("0x00000003") != std::string::npos);
 }
 
+void long_timer_counts() {
+    constexpr std::uint32_t kStop = 0x2F345008, kRun = 0x2F34500D;
+    constexpr Picoseconds us = 1'000'000;
+    Diagnostics diag;
+    Picoseconds now = 5 * us + 7;
+    LongTimer t("long timer 5", diag, [&] { return now; });
+    CHECK(std::string(t.name()) == "long timer 5" && t.read(0, 4) == 0 && t.read(4, 4) == 0);
+    const auto limit = [&](std::uint32_t low, std::uint32_t high) {
+        t.write(8, 4, low);
+        t.write(0xC, 4, high);
+    };
+    t.write(0x1C, 4, kStop);
+    t.write(0, 4, 0xFFFFFFFE);
+    t.write(4, 4, 6);
+    limit(0xFFFFFFFF, 0xFFFFFFFF);
+    now += 100 * us;
+    CHECK(t.read(0, 4) == 0xFFFFFFFE && t.read(4, 4) == 6);  // stopped: it stands
+    t.write(0x1C, 4, kRun);
+    now += us - 1;
+    CHECK(t.read(0, 4) == 0xFFFFFFFE);
+    now += 1;
+    CHECK(t.read(0, 4) == 0xFFFFFFFF && t.read(4, 4) == 6);
+    now += us;
+    CHECK(t.read(0, 4) == 0 && t.read(4, 4) == 7);           // into the high word
+    // Started again while it runs: it goes on.
+    t.write(0x1C, 4, kRun);
+    now += 10 * us;
+    CHECK(t.read(0, 4) == 10);
+    t.write(0x1C, 4, kStop);
+    now += 10 * us;
+    CHECK(t.read(0, 4) == 10 && t.read(4, 4) == 7);
+    // Another processor may be a little behind the one that started it: no count yet,
+    // not an enormous one.
+    t.write(0x1C, 4, kRun);
+    now -= 3 * us;
+    CHECK(t.read(0, 4) == 10 && t.read(4, 4) == 7);
+    // What nobody has seen it read as, and what it does not have.
+    for (Addr o : {0x08u, 0x0Cu, 0x10u, 0x14u, 0x18u, 0x1Cu, 0x20u})
+        CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
+    for (Addr o : {0x10u, 0x14u, 0x18u, 0x20u})
+        CHECK(throws<UnmappedOffset>([&] { t.write(o, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)t.read(0, 2); }) && throws<UnmappedOffset>([&] { t.write(0x1C, 1, 0); }));
+    CHECK(!diag.stopped());
+    t.reset();
+    CHECK(t.read(0, 4) == 0 && t.read(4, 4) == 0);
+    // Settings that are not modelled stop the run.
+    const auto stops = [&](const std::function<void(LongTimer&)>& f) {
+        Diagnostics d;
+        LongTimer u("long timer 5", d, [&] { return now; });
+        u.write(8, 4, 0xFFFFFFFF);
+        u.write(0xC, 4, 0xFFFFFFFF);
+        CHECK(!d.stopped());
+        f(u);
+        return d.stopped() && d.report().kind == "unknown timer setting" && d.report().detail.find("long timer 5") == 0;
+    };
+    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, 0); }));
+    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, 0x2F34500F); }));
+    CHECK(stops([&](LongTimer& u) { u.write(8, 4, 1000); u.write(0x1C, 4, kRun); }));
+    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, kRun); u.write(0, 4, 0); }));
+    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, kRun); u.write(0xC, 4, 1); }));
+}
+
 void cmep_io_words() {
     Mailbox m;
     CHECK(m.read(0, 4) == 0);
@@ -1441,6 +1504,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mailbox_arm_words"] = mailbox_arm_words;
     tests["mailbox_arm_side"] = mailbox_arm_side;
     tests["cmep_control_registers"] = cmep_control_registers;
+    tests["long_timer_counts"] = long_timer_counts;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;

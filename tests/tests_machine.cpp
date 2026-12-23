@@ -3039,6 +3039,61 @@ void vita_machine_gic_worlds() {
     CHECK(m.run(1000) == VitaMachine::End::Asleep && word_at(m, armmap::gic_cpu) == 0);
 }
 
+// The timer counts the time of the core that reads it.
+void vita_machine_timer() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        CHECK(o.arm_ps_per_instruction == 1000);     // 1000 instructions are a microsecond
+        VitaMachine m(o);
+        arm::Prog p = arm::park_other_cores();
+        p.li(0, 0xE20B6000);
+        p.li(1, 0xFFFFFFFF);
+        p.op(arm::str(1, 0, 8));
+        p.op(arm::str(1, 0, 0xC));
+        p.li(1, 0x2F34500D);
+        const std::uint32_t started = p.here();
+        p.op(arm::str(1, 0, 0x1C));
+        compute(p, 1234);                            // 1233 times its two instructions beyond those laid down
+        const std::uint32_t one = p.here();
+        p.op(arm::ldr(2, 0, 0));
+        compute(p, 5000);
+        const std::uint32_t two = p.here();
+        p.op(arm::ldr(3, 0, 0));
+        // Until 40 more have passed: far longer than the stuck window below.
+        p.op(arm::add_imm(5, 3, 40));
+        const std::uint32_t look = p.here();
+        p.op(arm::ldr(4, 0, 0));
+        p.op(0xE1540005u);                           // cmp r4, r5
+        p.op(arm::branch(arm::kNe, p.here(), look));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        m.cmep.diag.set_stuck_window(5000);
+        start_releasing_cmep(m);
+        CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        const std::uint32_t to_one = (one - started) / 4 + 2 * 1233, to_two = (two - started) / 4 + 2 * (1233 + 4999);
+        CHECK(m.core(0).reg(2) == to_one / 1000 && m.core(0).reg(3) == to_two / 1000);
+        CHECK(m.core(0).reg(4) == m.core(0).reg(3) + 40);
+        if (first.empty())
+            first = m.digest();
+        CHECK(m.digest() == first);
+    }
+    // One that stands still is a wait that never ends.
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, 0xE20B6000);
+    const std::uint32_t look = p.here();
+    p.op(arm::ldr(4, 0, 0));
+    p.op(arm::cmp_imm(4, 1));
+    p.op(arm::branch(arm::kNe, p.here(), look));
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    m.cmep.diag.set_stuck_window(5000);
+    start_releasing_cmep(m);
+    CHECK(m.run(1'000'000) == VitaMachine::End::Stopped && m.cmep.diag.report().kind == "stuck wait");
+}
+
 // ---- four cores together
 
 void vita_machine_four_cores_start() {
@@ -3331,7 +3386,7 @@ void vita_machine_soc_map() {
     std::vector<Access> all = {
         {0xE6000090, true}, {0xE6000094, true}, {0xE5880000, true}, {0xE58880A8, true}, {0x80000000, true}, {0x80FFFFFC, true},
         {0xE8000010, false}, {0xE8301210, false},
-        {0xE20B6000, false}, {0xE20B6004, false}, {0xE20B6008, false}, {0xE20B600C, false}, {0xE20B601C, false},
+        {0xE20B6000, true}, {0xE20B6004, true}, {0xE20B6008, false}, {0xE20B600C, false},
         {0xEC560880, false}, {0xEC560884, false}, {0xEC560888, false}, {0xEC56088C, false},
         {0xEC060480, false}, {0xEC060484, false}, {0xEC060488, true}, {0xEC06048C, true},
         {armmap::pl310 + 0x104, true}, {armmap::pervasive + 0x3C, true},
@@ -3353,7 +3408,7 @@ void vita_machine_soc_map() {
         }
     }
     p.op(arm::kWfi);
-    p.li(0, 0xE20B6000);
+    p.li(0, 0xE8301210);
     const std::uint32_t reading = p.here();
     p.op(arm::ldr(1, 0, 0));
     load_arm(m, p);
@@ -3369,12 +3424,12 @@ void vita_machine_soc_map() {
             CHECK(!m.cmep.bus.read(a.at, 4, v) && !m.cmep.bus.write(a.at, 4, 0));
     // The bank ends where it says.
     CHECK(!m.arm_bus.read(0x81000000, 4, v));
-    // A timer nobody runs has no count to read.
+    // Nobody has seen what these read as.
     m.core(0).set_irq(0, true);
     CHECK(m.run(100) == VitaMachine::End::Stopped);
     const StopReport& r = m.cmep.diag.report();
     CHECK(r.kind == "bus fault" && r.pc == reading && r.detail.find("core 0: ") == 0);
-    CHECK(r.detail.find("long timer 5") != std::string::npos);
+    CHECK(r.detail.find("grab") != std::string::npos);
 }
 
 // Something on the clock that comes back for ever and wakes nobody.
@@ -3898,6 +3953,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_sgi_wakes"] = vita_machine_sgi_wakes;
     tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
     tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
+    tests["vita_machine_timer"] = vita_machine_timer;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

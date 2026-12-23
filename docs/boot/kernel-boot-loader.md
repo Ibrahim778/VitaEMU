@@ -111,7 +111,7 @@ pervasive `+0x2000`, "reset" one at `+0x1000`: each is read, written and read ba
 | 9 | DDR controller 1, DK | its settings, a 1 to each of two command registers, status until `0x11`, mode register 2 of both channels | the second bank of memory ([ddrc.md](../hardware/ddrc.md)) |
 | 10 | GRAB, DK | write `+0x210` = 1 | |
 | 11 | pervasive | write `+0xB0` = `0x1F3DA`, `+0xB4` = `0xFF`, `+0x10FC0` = `0x7FFFF` | access modes |
-| 12 | long timer 5 | control, count 0, limit all ones, control again | started; not read before `0x88` |
+| 12 | long timer 5 | control, count 0, limit all ones, control again | started; not read before `0x88` ([timers.md](../hardware/timers.md)) |
 | 13 | GPIO 0 | | **progress `0x84`** (111653 instructions) |
 | 14 | GPIO 0 | | **progress `0x85`** (111915), from every core |
 | 15 | pervasive | read reset `0x154` | 0: the next two rows follow ([STANDINS](../STANDINS.md), 68) |
