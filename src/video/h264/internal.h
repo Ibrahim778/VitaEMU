@@ -144,7 +144,6 @@ struct State {
     bool use_left[2] = {}, use_top = false, use_top_left = false, use_top_right = false;
     // Lines from the current macroblock's first one up to the samples above it, in its own
     // lines: 1, but half of one where a field macroblock has a frame pair above.
-    bool up_frame_top = false, up_frame_right = false, up_frame_corner = false;
     int qp = 0;
     bool qp_changed = false;  // the last macroblock had a mb_qp_delta other than 0
 

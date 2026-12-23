@@ -191,13 +191,12 @@ void predict_chroma(std::uint8_t* d, int mode, const bool (&half)[2], bool top) 
 // The macroblock's surroundings into the buffer whose macroblock starts at `d`. Left of a
 // line is always the same row of the frame's pair.
 void surround(std::uint8_t* d, const std::uint8_t* from, int stride, int size, const State& s) {
-    const auto up = [&](bool frame) { return from - (frame ? stride / 2 : stride); };
     if (s.use_top)
-        std::memcpy(d - kRow, up(s.up_frame_top), static_cast<std::size_t>(size));
+        std::memcpy(d - kRow, from - stride, static_cast<std::size_t>(size));
     if (s.use_top_right && size == 16)
-        std::memcpy(d - kRow + 16, up(s.up_frame_right) + 16, 8);
+        std::memcpy(d - kRow + 16, from - stride + 16, 8);
     if (s.use_top_left)
-        d[-kRow - 1] = up(s.up_frame_corner)[-1];
+        d[-kRow - 1] = from[-stride - 1];
     for (int y = 0; y < size; y++)
         if (s.use_left[y >= size / 2])
             d[y * kRow - 1] = from[static_cast<std::ptrdiff_t>(y) * stride - 1];

@@ -193,11 +193,6 @@ void place(State& s, unsigned bottom, bool field) {
     s.mb_info->flags = static_cast<std::uint16_t>(s.field_mb ? kFieldMb : 0);
     s.left = s.left_of(0, 16).mb;
     s.top = s.above(s.b);
-    // The samples above a top field macroblock under a frame pair are the frame's last row.
-    const bool top_field = s.set.mbaff && field && !bottom;
-    s.up_frame_top = top_field && s.b.mb[0] && !s.b.field();
-    s.up_frame_right = top_field && s.c.mb[0] && !s.c.field();
-    s.up_frame_corner = top_field && s.d.mb[0] && !s.d.field();
 }
 
 // Whether macroblocks may take their intra samples from their neighbours.
@@ -233,11 +228,9 @@ bool peek_field(State& s) {
     bool field = s.inferred_field;
     if (s.set.cabac) {
         const Cabac kept = s.cabac;
-        if (!s.cabac.terminate()) {
-            place(s, 1, s.inferred_field);
-            if (!cabac_skip_flag(s))
-                field = cabac_field_flag(s);
-        }
+        place(s, 1, s.inferred_field);
+        if (!cabac_skip_flag(s))
+            field = cabac_field_flag(s);
         s.cabac = kept;
     } else if (s.skips == 1 && s.bits.position() < s.stop) {
         StreamBits ahead = s.bits;
@@ -317,7 +310,7 @@ bool decode(State& s) {
         s.skips = -1;
     }
     if (s.set.cabac) {
-        ends = s.cabac.terminate();
+        ends = (!mbaff || bottom) && s.cabac.terminate();  // no flag between a pair's two
         if (s.cabac.position() > s.rbsp.size() * 8)
             throw BrokenStream{};
     } else {
