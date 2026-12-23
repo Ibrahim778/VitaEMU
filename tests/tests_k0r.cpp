@@ -227,6 +227,25 @@ void run_cases(const std::vector<K0rCase>& cases) {
 
 void k0r_transfers() { run_cases(transfer_cases()); }
 
+void k0r_arithmetic() { run_cases(arithmetic_cases()); }
+
+// A read, a change and a write are one access each, of the operand's size.
+void k0r_register_devices() {
+    const auto accesses = [](const char* code) {
+        K0rRig rig;
+        rig.rp(3, 0);
+        CHECK(rig.step(code).reason == StopReason::Budget);
+        return rig.log;
+    };
+    using Log = std::vector<K0rAccess>;
+    CHECK(accesses("A01000") == (Log{{0xF0010, 1, false}, {0xF0010, 1, true}}));    // INC !addr16
+    CHECK(accesses("0A1001") == (Log{{0xFFF10, 1, false}, {0xFFF10, 1, true}}));    // ADD saddr, #byte
+    CHECK(accesses("A21000") == (Log{{0xF0010, 2, false}, {0xF0010, 2, true}}));    // INCW !addr16
+    CHECK(accesses("4A1001") == (Log{{0xFFF10, 1, false}}));                        // CMP saddr, #byte
+    CHECK(accesses("40100001") == (Log{{0xF0010, 1, false}}));                      // CMP !addr16, #byte
+    CHECK(accesses("61DE10") == (Log{{0xF0010, 1, false}}));                        // CMPS X, [HL + byte]
+}
+
 void k0r_reset() {
     K0rRig rig;
     rig.flash[0] = 0x45;
@@ -351,6 +370,8 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_table_rows"] = k0r_table_rows;
     tests["k0r_reset"] = k0r_reset;
     tests["k0r_transfers"] = k0r_transfers;
+    tests["k0r_arithmetic"] = k0r_arithmetic;
+    tests["k0r_register_devices"] = k0r_register_devices;
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;
 }

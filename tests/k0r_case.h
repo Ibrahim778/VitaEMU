@@ -47,7 +47,7 @@ struct K0rCase {
     bool keeps_flags = false;  // Z, AC and CY stay, whatever they were
 };
 
-std::vector<K0rCase> transfer_cases();
+std::vector<K0rCase> transfer_cases(), arithmetic_cases();
 
 // Runs the case, then again with Z, AC and CY set if it keeps them, and with the ES:
 // prefix in front if the table allows it. Throws TestFailure for any difference in

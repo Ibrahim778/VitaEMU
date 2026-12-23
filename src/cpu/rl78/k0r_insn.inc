@@ -116,17 +116,17 @@ K0R(After61, 0xDD, 1, 1, "PUSH PSW", kNone, 2, 1, 0, false, c.push16(static_cast
 K0R(After61, 0xCD, 1, 1, "POP PSW", kNone, 2, 3, 0, false, c.set_psw(static_cast<u8>(c.pop16() >> 8)); c.hold_ = true;)
 
 // ---- 8-bit arithmetic and logic: the operation is in bits 4 to 6 of the opcode
-#define K0R_ALU(n, name)                                                                         \
-    K0R(First, 0x0B + 16 * n, 1, 1, name " A, saddr", kNone, 2, 1, 0, false, )                   \
-    K0R(First, 0x0C + 16 * n, 1, 1, name " A, #byte", kNone, 2, 1, 0, false, )                   \
-    K0R(First, 0x0D + 16 * n, 1, 1, name " A, [HL]", kNone, 1, 1, 4, true, )                     \
-    K0R(First, 0x0E + 16 * n, 1, 1, name " A, [HL + byte]", kNone, 2, 1, 4, true, )              \
-    K0R(First, 0x0F + 16 * n, 1, 1, name " A, !addr16", kNone, 3, 1, 4, true, )                  \
-    K0R(After61, 0x00 + 16 * n, 1, 8, name " %, A", kR, 2, 1, 0, false, )                        \
-    K0R(After61, 0x08 + 16 * n, 1, 1, name " A, X", kNone, 2, 1, 0, false, )                     \
-    K0R(After61, 0x0A + 16 * n, 1, 6, name " A, %", kRfromC, 2, 1, 0, false, )                   \
-    K0R(After61, 0x80 + 16 * n, 1, 1, name " A, [HL + B]", kNone, 2, 1, 4, true, )               \
-    K0R(After61, 0x82 + 16 * n, 1, 1, name " A, [HL + C]", kNone, 2, 1, 4, true, )
+#define K0R_ALU(n, name)                                                                                               \
+    K0R(First, 0x0B + 16 * n, 1, 1, name " A, saddr", kNone, 2, 1, 0, false, A = alu(c, A, c.read8(saddr(c)));)        \
+    K0R(First, 0x0C + 16 * n, 1, 1, name " A, #byte", kNone, 2, 1, 0, false, A = alu(c, A, imm8(c));)                  \
+    K0R(First, 0x0D + 16 * n, 1, 1, name " A, [HL]", kNone, 1, 1, 4, true, A = alu(c, A, c.read8(hl(c)));)             \
+    K0R(First, 0x0E + 16 * n, 1, 1, name " A, [HL + byte]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_byte(c)));) \
+    K0R(First, 0x0F + 16 * n, 1, 1, name " A, !addr16", kNone, 3, 1, 4, true, A = alu(c, A, c.read8(addr16(c)));)      \
+    K0R(After61, 0x00 + 16 * n, 1, 8, name " %, A", kR, 2, 1, 0, false, r(c, LOW) = alu(c, r(c, LOW), A);)             \
+    K0R(After61, 0x08 + 16 * n, 1, 1, name " A, X", kNone, 2, 1, 0, false, A = alu(c, A, X);)                          \
+    K0R(After61, 0x0A + 16 * n, 1, 6, name " A, %", kRfromC, 2, 1, 0, false, A = alu(c, A, r(c, LOW));)                \
+    K0R(After61, 0x80 + 16 * n, 1, 1, name " A, [HL + B]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_b(c)));)     \
+    K0R(After61, 0x82 + 16 * n, 1, 1, name " A, [HL + C]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_c(c)));)
 K0R_ALU(0, "ADD")
 K0R_ALU(1, "ADDC")
 K0R_ALU(2, "SUB")
@@ -136,62 +136,62 @@ K0R_ALU(5, "AND")
 K0R_ALU(6, "OR")
 K0R_ALU(7, "XOR")
 #undef K0R_ALU
-K0R(First, 0x0A, 16, 4, "% saddr, #byte", kAlu, 3, 2, 0, false, )
-K0R(First, 0x5A, 16, 3, "% saddr, #byte", kAluLogic, 3, 2, 0, false, )
-K0R(First, 0x4A, 1, 1, "CMP saddr, #byte", kNone, 3, 1, 0, false, )
-K0R(First, 0x40, 1, 1, "CMP !addr16, #byte", kNone, 4, 1, 4, true, )
-K0R(First, 0xD0, 1, 4, "CMP0 %", kXACB, 1, 1, 0, false, )
-K0R(First, 0xD4, 1, 1, "CMP0 saddr", kNone, 2, 1, 0, false, )
-K0R(First, 0xD5, 1, 1, "CMP0 !addr16", kNone, 3, 1, 4, true, )
-K0R(After61, 0xDE, 1, 1, "CMPS X, [HL + byte]", kNone, 3, 1, 4, true, )
+K0R(First, 0x0A, 16, 4, "% saddr, #byte", kAlu, 3, 2, 0, false, alu_memory(c, saddr(c));)
+K0R(First, 0x5A, 16, 3, "% saddr, #byte", kAluLogic, 3, 2, 0, false, alu_memory(c, saddr(c));)
+K0R(First, 0x4A, 1, 1, "CMP saddr, #byte", kNone, 3, 1, 0, false, const u8 a = c.read8(saddr(c)); alu(c, a, imm8(c));)
+K0R(First, 0x40, 1, 1, "CMP !addr16, #byte", kNone, 4, 1, 4, true, const u8 a = c.read8(addr16(c)); alu(c, a, imm8(c));)
+K0R(First, 0xD0, 1, 4, "CMP0 %", kXACB, 1, 1, 0, false, compare0(c, r(c, LOW & 3));)
+K0R(First, 0xD4, 1, 1, "CMP0 saddr", kNone, 2, 1, 0, false, compare0(c, c.read8(saddr(c)));)
+K0R(First, 0xD5, 1, 1, "CMP0 !addr16", kNone, 3, 1, 4, true, compare0(c, c.read8(addr16(c)));)
+K0R(After61, 0xDE, 1, 1, "CMPS X, [HL + byte]", kNone, 3, 1, 4, true, const u8 b = c.read8(hl_byte(c)); subtract(c, X, b, 0); flag(c, kCy, X != b || A == 0 || b == 0);)
 
 // ---- 16-bit arithmetic: ADDW, SUBW and CMPW in bits 5 and 6 of the opcode
-#define K0R_ALUW(n, name)                                                                        \
-    K0R(First, 0x02 + 32 * n, 1, 1, name " AX, !addr16", kNone, 3, 1, 4, true, )                 \
-    K0R(First, 0x03 + 32 * n, 2, 3, name " AX, %", kRpFromBc, 1, 1, 0, false, )                  \
-    K0R(First, 0x04 + 32 * n, 1, 1, name " AX, #word", kNone, 3, 1, 0, false, )                  \
-    K0R(First, 0x06 + 32 * n, 1, 1, name " AX, saddrp", kNone, 2, 1, 0, false, )                 \
-    K0R(After61, 0x09 + 32 * n, 1, 1, name " AX, [HL + byte]", kNone, 3, 1, 4, true, )
-K0R(First, 0x01, 1, 1, "ADDW AX, AX", kNone, 1, 1, 0, false, )
+#define K0R_ALUW(n, name)                                                                                     \
+    K0R(First, 0x02 + 32 * n, 1, 1, name " AX, !addr16", kNone, 3, 1, 4, true, aluw(c, c.read16(addr16(c)));) \
+    K0R(First, 0x03 + 32 * n, 2, 3, name " AX, %", kRpFromBc, 1, 1, 0, false, aluw(c, rp(c, PAIR));)          \
+    K0R(First, 0x04 + 32 * n, 1, 1, name " AX, #word", kNone, 3, 1, 0, false, aluw(c, imm16(c));)             \
+    K0R(First, 0x06 + 32 * n, 1, 1, name " AX, saddrp", kNone, 2, 1, 0, false, aluw(c, c.read16(saddr(c)));)  \
+    K0R(After61, 0x09 + 32 * n, 1, 1, name " AX, [HL + byte]", kNone, 3, 1, 4, true, aluw(c, c.read16(hl_byte(c)));)
+K0R(First, 0x01, 1, 1, "ADDW AX, AX", kNone, 1, 1, 0, false, aluw(c, AX);)
 K0R_ALUW(0, "ADDW")
 K0R_ALUW(1, "SUBW")
 K0R_ALUW(2, "CMPW")
 #undef K0R_ALUW
-K0R(First, 0xD6, 1, 1, "MULU X", kNone, 1, 1, 0, false, )
+K0R(First, 0xD6, 1, 1, "MULU X", kNone, 1, 1, 0, false, set_rp(c, 0, A * X);)
 
 // ---- increment and decrement
-K0R(First, 0x80, 1, 8, "INC %", kR, 1, 1, 0, false, )
-K0R(First, 0xA4, 1, 1, "INC saddr", kNone, 2, 2, 0, false, )
-K0R(First, 0xA0, 1, 1, "INC !addr16", kNone, 3, 2, 0, true, )
-K0R(After61, 0x59, 1, 1, "INC [HL + byte]", kNone, 3, 2, 0, true, )
-K0R(First, 0x90, 1, 8, "DEC %", kR, 1, 1, 0, false, )
-K0R(First, 0xB4, 1, 1, "DEC saddr", kNone, 2, 2, 0, false, )
-K0R(First, 0xB0, 1, 1, "DEC !addr16", kNone, 3, 2, 0, true, )
-K0R(After61, 0x69, 1, 1, "DEC [HL + byte]", kNone, 3, 2, 0, true, )
-K0R(First, 0xA1, 2, 4, "INCW %", kRp, 1, 1, 0, false, )
-K0R(First, 0xA6, 1, 1, "INCW saddrp", kNone, 2, 2, 0, false, )
-K0R(First, 0xA2, 1, 1, "INCW !addr16", kNone, 3, 2, 0, true, )
-K0R(After61, 0x79, 1, 1, "INCW [HL + byte]", kNone, 3, 2, 0, true, )
-K0R(First, 0xB1, 2, 4, "DECW %", kRp, 1, 1, 0, false, )
-K0R(First, 0xB6, 1, 1, "DECW saddrp", kNone, 2, 2, 0, false, )
-K0R(First, 0xB2, 1, 1, "DECW !addr16", kNone, 3, 2, 0, true, )
-K0R(After61, 0x89, 1, 1, "DECW [HL + byte]", kNone, 3, 2, 0, true, )
+K0R(First, 0x80, 1, 8, "INC %", kR, 1, 1, 0, false, r(c, LOW) = add1(c, r(c, LOW), 1);)
+K0R(First, 0xA4, 1, 1, "INC saddr", kNone, 2, 2, 0, false, add1_memory(c, saddr(c), 1);)
+K0R(First, 0xA0, 1, 1, "INC !addr16", kNone, 3, 2, 0, true, add1_memory(c, addr16(c), 1);)
+K0R(After61, 0x59, 1, 1, "INC [HL + byte]", kNone, 3, 2, 0, true, add1_memory(c, hl_byte(c), 1);)
+K0R(First, 0x90, 1, 8, "DEC %", kR, 1, 1, 0, false, r(c, LOW) = add1(c, r(c, LOW), -1);)
+K0R(First, 0xB4, 1, 1, "DEC saddr", kNone, 2, 2, 0, false, add1_memory(c, saddr(c), -1);)
+K0R(First, 0xB0, 1, 1, "DEC !addr16", kNone, 3, 2, 0, true, add1_memory(c, addr16(c), -1);)
+K0R(After61, 0x69, 1, 1, "DEC [HL + byte]", kNone, 3, 2, 0, true, add1_memory(c, hl_byte(c), -1);)
+K0R(First, 0xA1, 2, 4, "INCW %", kRp, 1, 1, 0, false, set_rp(c, PAIR, rp(c, PAIR) + 1u);)
+K0R(First, 0xA6, 1, 1, "INCW saddrp", kNone, 2, 2, 0, false, add1w_memory(c, saddr(c), 1);)
+K0R(First, 0xA2, 1, 1, "INCW !addr16", kNone, 3, 2, 0, true, add1w_memory(c, addr16(c), 1);)
+K0R(After61, 0x79, 1, 1, "INCW [HL + byte]", kNone, 3, 2, 0, true, add1w_memory(c, hl_byte(c), 1);)
+K0R(First, 0xB1, 2, 4, "DECW %", kRp, 1, 1, 0, false, set_rp(c, PAIR, static_cast<unsigned>(rp(c, PAIR) + (-1)));)
+K0R(First, 0xB6, 1, 1, "DECW saddrp", kNone, 2, 2, 0, false, add1w_memory(c, saddr(c), -1);)
+K0R(First, 0xB2, 1, 1, "DECW !addr16", kNone, 3, 2, 0, true, add1w_memory(c, addr16(c), -1);)
+K0R(After61, 0x89, 1, 1, "DECW [HL + byte]", kNone, 3, 2, 0, true, add1w_memory(c, hl_byte(c), -1);)
 
 // ---- shifts and rotates: the count is the high half of the opcode, and 0 is no instruction
-K0R(After31, 0x1A, 16, 7, "SHR A, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x1E, 16, 15, "SHRW AX, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x19, 16, 7, "SHL A, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x18, 16, 7, "SHL B, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x17, 16, 7, "SHL C, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x1D, 16, 15, "SHLW AX, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x1C, 16, 15, "SHLW BC, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x1B, 16, 7, "SAR A, %", kCount, 2, 1, 0, false, )
-K0R(After31, 0x1F, 16, 15, "SARW AX, %", kCount, 2, 1, 0, false, )
-K0R(After61, 0xDB, 1, 1, "ROR A, 1", kNone, 2, 1, 0, false, )
-K0R(After61, 0xEB, 1, 1, "ROL A, 1", kNone, 2, 1, 0, false, )
-K0R(After61, 0xFB, 1, 1, "RORC A, 1", kNone, 2, 1, 0, false, )
-K0R(After61, 0xDC, 1, 1, "ROLC A, 1", kNone, 2, 1, 0, false, )
-K0R(After61, 0xEE, 16, 2, "ROLWC %, 1", kRp, 2, 1, 0, false, )
+K0R(After31, 0x1A, 16, 7, "SHR A, %", kCount, 2, 1, 0, false, A = shift_right(c, A, COUNT);)
+K0R(After31, 0x1E, 16, 15, "SHRW AX, %", kCount, 2, 1, 0, false, set_rp(c, 0, shift_right(c, AX, COUNT));)
+K0R(After31, 0x19, 16, 7, "SHL A, %", kCount, 2, 1, 0, false, A = shift_left(c, A, COUNT);)
+K0R(After31, 0x18, 16, 7, "SHL B, %", kCount, 2, 1, 0, false, B = shift_left(c, B, COUNT);)
+K0R(After31, 0x17, 16, 7, "SHL C, %", kCount, 2, 1, 0, false, C = shift_left(c, C, COUNT);)
+K0R(After31, 0x1D, 16, 15, "SHLW AX, %", kCount, 2, 1, 0, false, set_rp(c, 0, shift_left(c, AX, COUNT));)
+K0R(After31, 0x1C, 16, 15, "SHLW BC, %", kCount, 2, 1, 0, false, set_rp(c, 1, shift_left(c, rp(c, 1), COUNT));)
+K0R(After31, 0x1B, 16, 7, "SAR A, %", kCount, 2, 1, 0, false, A = static_cast<u8>(shift_right(c, static_cast<std::int8_t>(A), COUNT));)
+K0R(After31, 0x1F, 16, 15, "SARW AX, %", kCount, 2, 1, 0, false, set_rp(c, 0, static_cast<u16>(shift_right(c, static_cast<std::int16_t>(AX), COUNT)));)
+K0R(After61, 0xDB, 1, 1, "ROR A, 1", kNone, 2, 1, 0, false, const u8 a = A; A = static_cast<u8>(a >> 1 | a << 7); flag(c, kCy, a & 0x01);)
+K0R(After61, 0xEB, 1, 1, "ROL A, 1", kNone, 2, 1, 0, false, const u8 a = A; A = static_cast<u8>(a << 1 | a >> 7); flag(c, kCy, a & 0x80);)
+K0R(After61, 0xFB, 1, 1, "RORC A, 1", kNone, 2, 1, 0, false, const u8 a = A; A = static_cast<u8>(a >> 1 | CY << 7); flag(c, kCy, a & 0x01);)
+K0R(After61, 0xDC, 1, 1, "ROLC A, 1", kNone, 2, 1, 0, false, const u8 a = A; A = static_cast<u8>(a << 1 | CY); flag(c, kCy, a & 0x80);)
+K0R(After61, 0xEE, 16, 2, "ROLWC %, 1", kRp, 2, 1, 0, false, const u16 v = rp(c, ROW & 1); set_rp(c, ROW & 1, static_cast<unsigned>(v << 1 | CY)); flag(c, kCy, v & 0x8000);)
 
 // ---- bits: the bit is in bits 4 to 6 of the opcode (EI, DI and the PSW forms are those with sfr)
 K0R(After71, 0x04, 16, 8, "MOV1 CY, saddr.%", kBit, 3, 1, 0, false, )

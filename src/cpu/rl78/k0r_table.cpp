@@ -27,7 +27,7 @@ constexpr const char* kCount[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "
 constexpr const char* kEven[] = {"0", "2", "4", "6", "8", "A", "C", "E"};
 
 constexpr std::uint8_t kXbcReg[] = {0, 3, 2};  // of kXBC
-constexpr std::uint8_t kCy = 0x01, kZ = 0x40;
+constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40;
 
 struct Family {
     K0rMap map;
@@ -49,6 +49,8 @@ struct Family {
 #define PAIR (c.op_ >> 1 & 3u)
 #define ROW (c.op_ >> 4 & 3u)
 #define BIT (c.op_ >> 4 & 7u)
+#define COUNT (c.op_ >> 4)
+#define CY (c.psw_ & kCy)
 
 // What the bodies in k0r_insn.inc use. `c` is the processor.
 struct K0rOps {
@@ -95,6 +97,79 @@ struct K0rOps {
         A = old;
     }
 
+    static u8 add(K0rCpu& c, unsigned a, unsigned b, unsigned carry) {
+        const unsigned sum = a + b + carry;
+        flag(c, kZ, (sum & 0xFF) == 0);
+        flag(c, kAc, (a ^ b ^ sum) & 0x10);
+        flag(c, kCy, sum > 0xFF);
+        return static_cast<u8>(sum);
+    }
+    static u8 subtract(K0rCpu& c, unsigned a, unsigned b, unsigned borrow) {
+        const unsigned difference = a - b - borrow;
+        flag(c, kZ, (difference & 0xFF) == 0);
+        flag(c, kAc, (a ^ b ^ difference) & 0x10);
+        flag(c, kCy, difference > 0xFF);
+        return static_cast<u8>(difference);
+    }
+    // ADD to XOR, by bits 4 to 6 of the opcode. Gives what goes into the first operand:
+    // for CMP, what is there.
+    static u8 alu(K0rCpu& c, u8 a, u8 b) {
+        switch (c.op_ >> 4 & 7) {
+            case 0: return add(c, a, b, 0);
+            case 1: return add(c, a, b, c.psw_ & kCy);
+            case 2: return subtract(c, a, b, 0);
+            case 3: return subtract(c, a, b, c.psw_ & kCy);
+            case 4: subtract(c, a, b, 0); return a;
+            case 5: a &= b; break;
+            case 6: a |= b; break;
+            default: a ^= b; break;
+        }
+        flag(c, kZ, a == 0);
+        return a;
+    }
+    static void alu_memory(K0rCpu& c, u32 addr) {  // with a byte from the code
+        const u8 old = c.read8(addr);
+        c.write8(addr, alu(c, old, imm8(c)));
+    }
+    static void compare0(K0rCpu& c, u8 value) {
+        flag(c, kZ, value == 0);
+        flag(c, kAc | kCy, false);
+    }
+    // ADDW, SUBW and CMPW on AX, by bits 5 and 6 of the opcode. The manual leaves AC
+    // undefined.
+    static void aluw(K0rCpu& c, unsigned b) {
+        const unsigned op = c.op_ >> 5 & 3, a = rp(c, 0), result = op ? a - b : a + b;
+        flag(c, kZ, (result & 0xFFFF) == 0);
+        flag(c, kAc, false);
+        flag(c, kCy, result > 0xFFFF);
+        if (op != 2)
+            set_rp(c, 0, result);
+    }
+    // INC and DEC: CY stays.
+    static u8 add1(K0rCpu& c, u8 value, int by) {
+        const u8 result = static_cast<u8>(value + by);
+        flag(c, kZ, result == 0);
+        flag(c, kAc, (value & 0x0F) == (by > 0 ? 0x0F : 0x00));
+        return result;
+    }
+    static void add1_memory(K0rCpu& c, u32 addr, int by) {
+        const u8 old = c.read8(addr);
+        c.write8(addr, add1(c, old, by));
+    }
+    static void add1w_memory(K0rCpu& c, u32 addr, int by) { c.write16(addr, static_cast<u16>(c.read16(addr) + by)); }
+    // By 1 or more. CY gets the last bit that goes out.
+    template <class T>
+    static T shift_right(K0rCpu& c, T value, unsigned count) {
+        flag(c, kCy, value >> (count - 1) & 1);
+        return static_cast<T>(value >> count);
+    }
+    template <class T>
+    static T shift_left(K0rCpu& c, T value, unsigned count) {
+        const u32 result = static_cast<u32>(value) << count;
+        flag(c, kCy, result >> 8 * sizeof(T) & 1);
+        return static_cast<T>(result);
+    }
+
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \
     {K0rMap::map, first, step, count, text, names,                                       \
@@ -116,6 +191,8 @@ struct K0rOps {
 #undef PAIR
 #undef ROW
 #undef BIT
+#undef COUNT
+#undef CY
 
 namespace {
 
