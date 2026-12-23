@@ -4082,10 +4082,12 @@ void input_script_reads() {
                                           "5050 stick right 0 255\n"
                                           "3000 tap 959 543\n"
                                           "4000 touch 10 20\n"
-                                          "4250 lift\n");
+                                          "4250 lift\n"
+                                          "6000 cable in\n"
+                                          "7000 cable out\n");
     const Picoseconds ms = 1'000'000'000;
-    CHECK(steps.size() == 7);
-    const Picoseconds times[] = {3000, 3100, 4000, 4250, 5000, 5050, 5100};
+    CHECK(steps.size() == 9);
+    const Picoseconds times[] = {3000, 3100, 4000, 4250, 5000, 5050, 5100, 6000, 7000};
     for (std::size_t n = 0; n < steps.size(); n++)
         CHECK(steps[n].at == times[n] * ms);
     CHECK(steps[0].controls.front[0] == (Controls::Finger{true, 1918, 1086}) && !steps[1].controls.front[0].down);
@@ -4093,8 +4095,9 @@ void input_script_reads() {
     CHECK(steps[3].controls.buttons == 0 && !steps[3].controls.front[0].down);
     CHECK(steps[5].controls.buttons == button::circle && steps[5].controls.sticks == (std::array<std::uint8_t, 4>{0x80, 0x80, 0, 255}));
     CHECK(steps[6].controls.buttons == 0 && steps[6].controls.sticks[3] == 255);
+    CHECK(!steps[6].controls.usb_cable && steps[7].controls.usb_cable && !steps[8].controls.usb_cable);
     CHECK(parse_input_script("").empty());
-    for (const char* bad : {"press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "99999999999 lift"}) {
+    for (const char* bad : {"press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "10 cable", "10 cable up", "99999999999 lift"}) {
         bool refused = false;
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);

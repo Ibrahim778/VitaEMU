@@ -1,4 +1,5 @@
-// What the user holds: the buttons, the sticks, and the fingers on the front panel.
+// What the user does to the console: the buttons, the sticks, the fingers on the front panel,
+// and the cable at the bottom.
 #pragma once
 
 #include <array>
@@ -22,6 +23,7 @@ struct Controls {
     std::uint32_t buttons = 0;                                    // the ones that are down
     std::array<std::uint8_t, 4> sticks{0x80, 0x80, 0x80, 0x80};  // left x and y, right x and y; 0 is left or up
     std::array<Finger, 6> front{};
+    bool usb_cable = false;  // to a PC
     bool operator==(const Controls&) const = default;
 };
 

@@ -37,17 +37,27 @@ public:
     std::function<void(unsigned level)> on_vip_clock;
     std::function<void(unsigned hz)> on_arm_clock;
 
+    // The USB ports, 0 to 2: a host's 5 V come or go; what the CPU is told of it (a level);
+    // and the reset line and the clock of a port's device controller.
+    void set_vbus(unsigned port, bool on);
+    std::function<void(unsigned port, bool level)> on_vbus_interrupt;
+    std::function<void(unsigned port, bool held, bool clocked)> on_usb_device;
+
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);
     std::uint32_t peek(Addr offset) const;
 
 private:
     static bool is_storage(Addr offset);
+    void tell_vbus();
+    void tell_usb_device(unsigned port);
     Diagnostics& diag_;
     EventSink events_;
     std::uint32_t bus_status_;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
+    std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)
+    std::uint32_t vbus_lines_ = 0;
 };
 
 }  // namespace vitaemu

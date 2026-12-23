@@ -63,6 +63,12 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
             out.push_back({at + kShort, [](Controls& c) { c.front[0].down = false; }});
     } else if (what == "lift") {
         out.push_back({at, [](Controls& c) { c.front[0].down = false; }});
+    } else if (what == "cable") {
+        std::string where;
+        in >> where;
+        if (where != "in" && where != "out")
+            throw std::invalid_argument("the cable goes in or out");
+        out.push_back({at, [in = where == "in"](Controls& c) { c.usb_cable = in; }});
     } else if (what == "stick") {
         std::string side;
         in >> side;

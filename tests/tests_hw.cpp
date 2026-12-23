@@ -1599,12 +1599,55 @@ void pervasive_bus_operations() {
     CHECK(diag.stopped() && diag.report().kind == "unknown bus operation" && p.read(0xC0, 4) == 1);
 }
 
+// A host at the other end of a USB cable, and what the CPU sees and hears of it.
+void pervasive_usb_ports() {
+    Diagnostics diag;
+    Pervasive p(diag, {}, 0x42);
+    std::vector<std::string> told;
+    p.on_vbus_interrupt = [&](unsigned port, bool level) { told.push_back("vbus " + std::to_string(port) + (level ? " up" : " down")); };
+    p.on_usb_device = [&](unsigned port, bool held, bool clocked) {
+        told.push_back("device " + std::to_string(port) + (held ? " held" : " free") + (clocked ? " clocked" : " still"));
+    };
+    const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
+    CHECK(p.read(0x10F50, 4) == 0 && p.read(0x10F54, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x10F50, 4, 1); }));
+
+    p.write(0x10F58, 4, 0x333);  // nobody listens
+    p.set_vbus(2, true);
+    CHECK(p.read(0x10F50, 4) == 4 && p.read(0x10F54, 4) == 0x100 && said({}));
+    p.write(0x10F58, 4, 0x033);  // for port 2 somebody does, and hears what was before
+    CHECK(said({"vbus 2 up"}));
+    p.set_vbus(2, true);
+    CHECK(said({}));
+    p.write(0x10F54, 4, 0x0FF);  // other ports' bits clear nothing here
+    CHECK(p.read(0x10F54, 4) == 0x100 && said({}));
+    p.set_vbus(2, false);
+    CHECK(p.read(0x10F50, 4) == 0 && p.read(0x10F54, 4) == 0x300 && said({}));
+    p.write(0x10F54, 4, 0x100);
+    CHECK(said({}));  // it still has the other to tell
+    p.write(0x10F54, 4, 0x200);
+    CHECK(p.read(0x10F54, 4) == 0 && said({"vbus 2 down"}));
+
+    p.write(0x1098, 4, 0xA);
+    p.write(0x2098, 4, 0xA);
+    p.write(0x1098, 4, 0);
+    p.write(0x1094, 4, 0);
+    CHECK(said({"device 2 held still", "device 2 held clocked", "device 2 free clocked", "device 1 free still"}));
+
+    p.set_vbus(2, true);
+    p.write(0x10F58, 4, 0);
+    said({});
+    p.reset();  // the cable is still in
+    CHECK(p.read(0x10F50, 4) == 4 && p.read(0x10F54, 4) == 0 && said({"vbus 2 down"}));
+    CHECK(throws<std::out_of_range>([&] { p.set_vbus(3, true); }));
+}
+
 // The other registers SKBL touches between 0x83 and 0x88.
 void pervasive_skbl_registers() {
     Diagnostics diag;
     Events ev;
     Pervasive p(diag, ev.sink(), 0x42);
-    for (Addr o : {Addr{0x2F0}, Addr{0x300}, Addr{0x304}, Addr{0x308}, Addr{0x10F40}, Addr{0x10F50}}) {
+    for (Addr o : {Addr{0x2F0}, Addr{0x300}, Addr{0x304}, Addr{0x308}, Addr{0x10F40}}) {
         CHECK(p.read(o, 4) == 0);
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
         CHECK(!p.poke(o, 1));
@@ -1812,6 +1855,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["register_list_kinds"] = register_list_kinds;
     tests["pervasive_bus_operations"] = pervasive_bus_operations;
     tests["pervasive_skbl_registers"] = pervasive_skbl_registers;
+    tests["pervasive_usb_ports"] = pervasive_usb_ports;
     tests["ddrc_second_controller"] = ddrc_second_controller;
     tests["gpio_arm_side"] = gpio_arm_side;
     tests["uart_idle_status"] = uart_idle_status;

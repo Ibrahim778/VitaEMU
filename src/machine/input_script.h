@@ -23,6 +23,7 @@ struct InputStep {
 //   7000 touch 480 272      in points of the picture, 960 x 544
 //   7100 lift
 //   8000 tap 480 272        for a tenth of a second
+//   9000 cable in           the USB cable; `cable out`
 // The steps come in the order of their times. std::invalid_argument, with the line's
 // number, for a line that is none of these.
 std::vector<InputStep> parse_input_script(const std::string& text);
