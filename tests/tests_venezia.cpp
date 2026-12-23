@@ -111,6 +111,7 @@ void venezia_locks() {
     a.li(r5, 0x004F'D038); a.lw(r3, r5); a.li(r4, kShared + 0x44); a.sw(r3, r4);  // one of its own
     a.movi8(r3, 0); a.sw(r3, r5); a.lw(r3, r5); a.li(r4, kShared + 0x48); a.sw(r3, r4);  // given back, taken
     a.lw(r3, r5); a.li(r4, kShared + 0x4C); a.sw(r3, r4);
+    a.li(r5, 0x004F'D568); a.lw(r3, r5); a.sw(r3, r5); a.li(r4, kShared + 0x50); a.sw(r3, r4);  // counters that are off, kept over a sleep
     a.label("others"); a.sleep(); a.bra("others");
     m.load(a);
     m.venezia.clock = [] { return std::uint64_t{0x1'0000'1000}; };
@@ -121,7 +122,7 @@ void venezia_locks() {
         got += m.word(4 * n) == 0;
     CHECK(got == 1);
     CHECK(m.word(0x40) > 0 && m.word(0x40) <= 32);
-    CHECK(m.word(0x44) == 0 && m.word(0x48) == 0 && m.word(0x4C) == 1);
+    CHECK(m.word(0x44) == 0 && m.word(0x48) == 0 && m.word(0x4C) == 1 && m.word(0x50) == 0);
 }
 
 void venezia_stops() {
@@ -141,6 +142,9 @@ void venezia_stops() {
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D000); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D040); a.lw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D080); a.movi8(r2, 0); a.sw(r2, r1); }).empty());
+    // Counters of events that are started, and what they counted.
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D568); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D548); a.lw(r2, r1); }).empty());
     // The second set of a core's registers takes no call.
     CHECK(!first([](Asm& a) { a.li(r1, kBetween + 0x810); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
 }

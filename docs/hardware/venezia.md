@@ -28,6 +28,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x004E0000` | RAM the cores share; code of theirs is copied into it |
 | `0x004FD000`-`0x004FD03C` | 16 locks. Reading one takes it: 0 is read by the core that gets it, 1 by others until 0 is written. The firmware keeps its cores apart with these alone |
 | `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
+| `0x004FD568` | the switch of counters of events (`0x004FD540`, `+0x48`): the firmware reads it before it sleeps and writes it back. Only "off", 0, is modelled |
 | `0x004F0000` | the level 2 cache's controller: address, command (`+0x04`, starts), busy (`+0x0C`) |
 | `0x004F1000 + 0x20n` | calls between the cores, below |
 | `0x004F5000` | the unit that takes video apart, with interrupt 21 ([venezia-video.md](venezia-video.md)); its encoder's neighbours at `0x004E8000` are not modelled |

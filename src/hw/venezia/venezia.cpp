@@ -65,7 +65,8 @@ struct Venezia::Cores {
 };
 
 // Sixteen locks, each taken by reading it: 0 is found by the one that gets it, who gives it
-// back by writing 0. Beside them is a timer that counts the clock and never stops.
+// back by writing 0. Beside them is a timer that counts the clock and never stops, and the
+// switch of counters of events: off, as the firmware finds it and puts it back after a sleep.
 class Venezia::Locks : public Device {
 public:
     explicit Locks(const Venezia& owner) : owner_(owner) {}
@@ -74,16 +75,20 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override {
         if (size == 4 && offset == kTimer)
             return static_cast<std::uint32_t>(owner_.turn_began_ + owner_.turn_of_->instructions());
+        if (size == 4 && offset == kCounting)
+            return 0;
         return std::exchange(lock(offset, size), 1);
     }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         if (value != 0)
             throw UnmappedOffset(name(), offset);
+        if (size == 4 && offset == kCounting)
+            return;
         lock(offset, size) = 0;
     }
 
 private:
-    static constexpr Addr kTimer = 0x80;
+    static constexpr Addr kTimer = 0x80, kCounting = 0x568;
 
     std::uint32_t& lock(Addr offset, unsigned size) {
         if (size != 4 || offset % 4 != 0 || offset / 4 >= taken_.size())
