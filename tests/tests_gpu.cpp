@@ -582,6 +582,7 @@ struct Scene : World {
     std::uint32_t picture = put(Words(kWidth * kHeight, 0x1234'5678), 4096);
     std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
     std::uint32_t cull = 0, format = 0x1'0000;
+    std::uint32_t samples = 0, places = 0x88, mean = 0;  // one in the middle of each pixel
     std::array<std::uint32_t, 2> clip{0, 0};
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
     std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, halves = 0, colour = 0xA;
@@ -614,7 +615,7 @@ struct Scene : World {
         std::vector<std::array<std::uint32_t, 2>> end{kStart};
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});
-        end.push_back({0xFB24'0000, 0x0120'0082});
+        end.push_back({0xFB24'0000, 0x0120'0082 | mean});
         Words details(48, 0);
         details[32] = bits(1.0f);
         details[39] = put({shader(end), 0, 0, 0});
@@ -626,7 +627,9 @@ struct Scene : World {
         c[16] = put(details);
         c[19] = 1;
         c[148] = put(stream);
+        c[142] = samples;
         c[160] = (kWidth - 1) | (kHeight - 1) << 12;
+        c[165] = places;
         stream.clear();
         return c;
     }
@@ -665,6 +668,36 @@ void gpu_picture() {
     // Nothing is left of it for the next scene
     s.render();
     CHECK(s.at(0, 0) == 0xFF00'0000);
+}
+
+void gpu_picture_samples() {
+    const auto four = [](Scene& s) { s.samples = 0xC000'0000, s.places = 0xEAA2'6E26, s.mean = 0x40'0000; };  // at x = 6, 14, 2 and 10 sixteenths
+    const auto across = [](float pixels) { return pixels / 40.0f - 1.0f; };
+    for (const auto [edge, red] : {std::pair{10.25f, 0x40u}, {10.5f, 0x80u}, {10.75f, 0xBFu}, {11.0f, 0xFFu}}) {
+        Scene s;
+        four(s);
+        s.draw(sheet(-1, -1, across(edge), 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(9, 20) == 0xFF00'00FF && s.at(10, 20) == (0xFF00'0000 | red) && s.at(11, 20) == 0xFF00'0000);
+    }
+    {
+        // Each sample has its own depth, and its own colour under what is laid over it
+        Scene s;
+        four(s);
+        s.front = 0x00C0'0000;  // the depth is kept
+        s.draw(sheet(-1, -1, across(10.5f), 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.draw(sheet(-1, -1, 1, 0, 0.5f, 0, 1, 0, 1), {0, 1, 2, 3}, 3);         // behind it, in the lower half
+        s.draw(sheet(-1, -1, 1, 1, -0.5f, 0, 0, 1, 0.5f), {0, 1, 2, 3}, 3);     // before all, by half
+        s.render();
+        CHECK(s.at(10, 10) == 0xFF80'0040 && s.at(9, 10) == 0xFF80'007F && s.at(11, 10) == 0xFF80'0000);
+        CHECK(s.at(10, 40) == 0xFF80'4040 && s.at(9, 40) == 0xFF80'007F && s.at(11, 40) == 0xFF80'7F00);
+    }
+    const auto stops = [&](std::uint32_t samples, std::uint32_t places, std::uint32_t mean) {
+        Scene s;
+        s.samples = samples, s.places = places, s.mean = mean;
+        return throws<GpuUnknown>([&] { s.render(); });
+    };
+    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && stops(0xC000'0000, 0xEAA2'6E26, 0) && stops(0, 0x88, 0x40'0000) && stops(0, 0x84, 0) && !stops(0, 0x88, 0));
 }
 
 void gpu_picture_interpolates() {
@@ -907,6 +940,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_samples"] = gpu_picture_samples;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
     tests["gpu_picture_formats"] = gpu_picture_formats;
     tests["gpu_picture_coordinates"] = gpu_picture_coordinates;

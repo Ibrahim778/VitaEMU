@@ -145,6 +145,14 @@ threads draw tiles of 32 x 32 pixels, each from the background program to the la
 write them to memory. The tiles do not share anything, so the picture does not depend on the
 threads. Pixels are shaded 64 at once.
 
-Drawn so: colour of 32 bits, one sample a pixel, depth and stencil that live for one scene.
+Drawn so: colour of 32 or 64 bits, one or four samples a pixel, depth and stencil that live for
+one scene.
+
+Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
+samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
+middle, `0xEAA26E26` for four. Bit 22 of the instruction that ends the program for the end of a
+tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
+pixel is shaded once, at its middle, as long as the colours that are there already are the same
+in all its samples, and else once for each.
 
 Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`.
