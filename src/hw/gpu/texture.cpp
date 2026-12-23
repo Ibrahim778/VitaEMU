@@ -4,9 +4,16 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include "hw/gpu/usse.h"
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#include <intrin.h>
+#define VITAEMU_AVX2 1
+#endif
 
 namespace vitaemu {
 
@@ -296,6 +303,7 @@ void planes(const Shape& s, const std::uint8_t* stored, const ColourWords& conve
     const std::uint8_t* second = first + std::size_t{s.width} * s.height / 4;
     if (s.swizzle & 1)
         std::swap(first, second);
+    t.pixels.clear();
     t.pixels.reserve(std::size_t{t.width} * t.height);
     for (unsigned y = 0; y < t.height; y++)
         for (unsigned x = 0; x < t.width; x++) {
@@ -312,6 +320,7 @@ void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<st
     if (s.format == kYuv420)
         return planes(s, stored, conversion, t);
     if (s.format == kF16x4 || s.format == kF16) {
+        t.floats.clear();
         t.floats.reserve(std::size_t{t.width} * t.height);
         for (unsigned y = 0; y < t.height; y++)
             for (unsigned x = 0; x < t.width; x++)
@@ -334,20 +343,36 @@ void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<st
     std::array<std::uint32_t, 256> colours{};
     for (std::size_t n = 0; n < palette.size() / 4; n++)
         colours[n] = colour(kU8888, s.swizzle, little(palette.data() + 4 * n, 4));
+    if (s.format == kU8)
+        for (unsigned n = 0; n < 256; n++)
+            colours[n] = colour(kU8, s.swizzle, n);
     const bool plain = s.format == kU8888 && s.swizzle == 0;
+    // In every layout, x and y each add their own part to the place of a pixel.
+    std::vector<std::uint32_t> across(t.width);
+    for (unsigned x = 0; x < t.width; x++)
+        across[x] = static_cast<std::uint32_t>(place(s, x, 0, s.width, s.height));
     std::uint32_t* out = t.pixels.data();
-    for (unsigned y = 0; y < t.height; y++)
-        for (unsigned x = 0; x < t.width; x++) {
-            const std::size_t at = place(s, x, y, s.width, s.height);
-            if (s.format == kP4)
-                *out++ = colours[stored[at / 2] >> (at % 2 * 4) & 15];
-            else if (s.format == kP8)
-                *out++ = colours[stored[at]];
-            else {
-                const std::uint32_t raw = little(stored + at * (s.bits / 8), s.bits / 8);
-                *out++ = plain ? raw : colour(s.format, s.swizzle, raw);
+    for (unsigned y = 0; y < t.height; y++, out += t.width) {
+        const std::size_t row = place(s, 0, y, s.width, s.height);
+        const std::uint8_t* const line = stored + row * s.bits / 8;
+        if (plain && (s.layout == Layout::Linear || s.layout == Layout::Strided)) {
+            std::memcpy(out, line, std::size_t{t.width} * 4);
+        } else if (plain) {
+            for (unsigned x = 0; x < t.width; x++)
+                std::memcpy(out + x, line + std::size_t{across[x]} * 4, 4);
+        } else if (s.format == kP8 || s.format == kU8) {
+            for (unsigned x = 0; x < t.width; x++)
+                out[x] = colours[line[across[x]]];
+        } else if (s.format == kP4) {
+            for (unsigned x = 0; x < t.width; x++) {
+                const std::size_t at = row + across[x];
+                out[x] = colours[stored[at / 2] >> (at % 2 * 4) & 15];
             }
+        } else {
+            for (unsigned x = 0; x < t.width; x++)
+                out[x] = colour(s.format, s.swizzle, little(line + std::size_t{across[x]} * (s.bits / 8), s.bits / 8));
         }
+    }
 }
 
 int inside(int at, int size, Texture::Outside mode) {
@@ -408,9 +433,103 @@ void Texture::sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) c
                      static_cast<float>(e >> (8 * c) & 255)) * (1.0f / 255.0f);
 }
 
+#ifdef VITAEMU_AVX2
+namespace {
+const bool kEight = [] {  // the processor has AVX2, and the system keeps its registers
+    int info[4];
+    __cpuid(info, 1);
+    if ((info[2] & (1 << 27 | 1 << 28)) != (1 << 27 | 1 << 28) || (_xgetbv(0) & 6) != 6)
+        return false;
+    __cpuidex(info, 7, 0);
+    return (info[1] & 1 << 5) != 0;
+}();
+
+// inside() for eight at once: the numbers are small enough for the quotient of two floats to be right.
+__m256i inside(__m256i at, unsigned size, Texture::Outside mode) {
+    using Outside = Texture::Outside;
+    const __m256i last = _mm256_set1_epi32(static_cast<int>(size) - 1);
+    if (mode == Outside::MirrorOnce)
+        at = _mm256_xor_si256(at, _mm256_srai_epi32(at, 31));
+    if (mode == Outside::Clamp || mode == Outside::MirrorOnce)
+        return _mm256_min_epi32(_mm256_max_epi32(at, _mm256_setzero_si256()), last);
+    const unsigned turn = mode == Outside::Mirror ? 2 * size : size;
+    if (std::has_single_bit(turn)) {
+        at = _mm256_and_si256(at, _mm256_set1_epi32(static_cast<int>(turn) - 1));
+    } else {
+        const __m256 turns = _mm256_floor_ps(_mm256_div_ps(_mm256_cvtepi32_ps(at), _mm256_set1_ps(static_cast<float>(turn))));
+        at = _mm256_sub_epi32(at, _mm256_mullo_epi32(_mm256_cvttps_epi32(turns), _mm256_set1_epi32(static_cast<int>(turn))));
+    }
+    if (mode == Outside::Mirror)
+        at = _mm256_blendv_epi8(at, _mm256_sub_epi32(_mm256_set1_epi32(static_cast<int>(turn) - 1), at), _mm256_cmpgt_epi32(at, last));
+    return at;
+}
+
+__m256 held(__m256 v) {
+    const __m256 far_out = _mm256_set1_ps(1e6f), number = _mm256_cmp_ps(v, v, _CMP_ORD_Q);
+    return _mm256_and_ps(_mm256_max_ps(_mm256_min_ps(v, far_out), _mm256_set1_ps(-1e6f)), number);
+}
+}  // namespace
+
+// The same steps as in sample_one, so that every bit of the results is the same.
+void Texture::sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const {
+    const __m256i wide = _mm256_set1_epi32(static_cast<int>(width)), low = _mm256_set1_epi32(255), one = _mm256_set1_epi32(1);
+    const __m256 half = _mm256_set1_ps(0.5f), unit = _mm256_set1_ps(1.0f / 255.0f);
+    __m256 x = held(_mm256_mul_ps(_mm256_loadu_ps(at_u), _mm256_set1_ps(static_cast<float>(width))));
+    __m256 y = held(_mm256_mul_ps(_mm256_loadu_ps(at_v), _mm256_set1_ps(static_cast<float>(height))));
+    const auto channel = [&](__m256i at, __m256i four, unsigned c) {
+        return floats.empty() ? _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srl_epi32(four, _mm_cvtsi32_si128(static_cast<int>(8 * c))), low))
+                              : _mm256_i32gather_ps(floats[0].data() + c, _mm256_slli_epi32(at, 2), 4);
+    };
+    const auto pixel_at = [&](__m256i at) {
+        return floats.empty() ? _mm256_i32gather_epi32(reinterpret_cast<const int*>(pixels.data()), at, 4) : _mm256_setzero_si256();
+    };
+    if (!smooth) {
+        const __m256i at = _mm256_add_epi32(_mm256_mullo_epi32(inside(_mm256_cvttps_epi32(_mm256_floor_ps(y)), height, v), wide),
+                                            inside(_mm256_cvttps_epi32(_mm256_floor_ps(x)), width, u));
+        const __m256i four = pixel_at(at);
+        for (unsigned c = 0; c < 4; c++) {
+            const __m256 value = channel(at, four, c);
+            _mm256_storeu_ps(out[c], floats.empty() ? _mm256_mul_ps(value, unit) : value);
+        }
+        _mm256_zeroupper();
+        return;
+    }
+    x = _mm256_sub_ps(x, half);
+    y = _mm256_sub_ps(y, half);
+    const __m256 left = _mm256_floor_ps(x), top = _mm256_floor_ps(y), fx = _mm256_sub_ps(x, left), fy = _mm256_sub_ps(y, top);
+    const __m256i x0 = _mm256_cvttps_epi32(left), y0 = _mm256_cvttps_epi32(top);
+    const __m256i row0 = _mm256_mullo_epi32(inside(y0, height, v), wide), row1 = _mm256_mullo_epi32(inside(_mm256_add_epi32(y0, one), height, v), wide);
+    const __m256i xa = inside(x0, width, u), xb = inside(_mm256_add_epi32(x0, one), width, u);
+    const __m256i at[4] = {_mm256_add_epi32(row0, xa), _mm256_add_epi32(row0, xb), _mm256_add_epi32(row1, xa), _mm256_add_epi32(row1, xb)};
+    const __m256i four[4] = {pixel_at(at[0]), pixel_at(at[1]), pixel_at(at[2]), pixel_at(at[3])};
+    for (unsigned c = 0; c < 4; c++) {
+        const __m256 a = channel(at[0], four[0], c), b = channel(at[1], four[1], c), d = channel(at[2], four[2], c), e = channel(at[3], four[3], c);
+        const __m256 upper = _mm256_add_ps(a, _mm256_mul_ps(_mm256_sub_ps(b, a), fx)), lower = _mm256_add_ps(d, _mm256_mul_ps(_mm256_sub_ps(e, d), fx));
+        const __m256 value = _mm256_add_ps(upper, _mm256_mul_ps(_mm256_sub_ps(lower, upper), fy));
+        _mm256_storeu_ps(out[c], floats.empty() ? _mm256_mul_ps(value, unit) : value);
+    }
+    _mm256_zeroupper();
+}
+#endif
+
 void Texture::sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const {
     const float last = static_cast<float>(smaller.size());
     for (unsigned n = 0; n < count; n++) {
+#ifdef VITAEMU_AVX2
+        if (kEight && n % 8 == 0 && n + 8 <= count) {
+            unsigned small = 0;
+            for (unsigned k = 0; levels && k < 8; k++)
+                small += levels[n + k] > 0.0f;
+            if (!small || (small == 8 && smaller.empty())) {
+                float eight[4][8];
+                sample_eight(at_u + n, at_v + n, small ? smooth_small : smooth_large, eight);
+                for (unsigned c = 0; c < 4; c++)
+                    std::memcpy(&out[c][n], eight[c], sizeof eight[c]);
+                n += 7;
+                continue;
+            }
+        }
+#endif
         const bool small = levels && levels[n] > 0.0f;  // not a number is not
         const bool smooth = small ? smooth_small : smooth_large;
         float one[4];
@@ -449,11 +568,14 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
             found->unused = 0;
             return found->texture;
         }
-        kept_.erase(found);
     }
-    Kept& k = kept_.emplace_back();
+    // What changed is taken apart again in the memory it has: pictures that the GPU draws and
+    // then reads change with every scene.
+    const auto kept = found != kept_.end() ? found : kept_.emplace(kept_.end());
+    Kept& k = *kept;
     k.words = words;
     k.conversion = conversion;
+    k.unused = 0;
     Texture& t = k.texture;
     t.width = s.width;
     t.height = s.height;
@@ -469,7 +591,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     }
     t.smooth_large = words[0] >> 12 & 1;
     if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1)) {
-        kept_.pop_back();
+        kept_.erase(kept);
         throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
     }
     try {
@@ -478,8 +600,11 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         k.palette.resize(colours);
         memory.read(s.palette, k.palette.data(), colours);
         const std::uint8_t* from = k.stored.data();
-        Texture smaller = t;
+        t.smaller.clear();
         take_apart(s, from, k.palette, conversion, t);
+        Texture smaller;
+        smaller.u = t.u;
+        smaller.v = t.v;
         t.smaller.reserve(s.levels - 1);
         for (Shape level = s; t.smaller.size() + 1 < s.levels;) {
             from += level.size;
@@ -489,7 +614,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
             take_apart(level, from, k.palette, conversion, t.smaller.emplace_back(smaller));
         }
     } catch (...) {
-        kept_.pop_back();
+        kept_.erase(kept);
         throw;
     }
     return t;

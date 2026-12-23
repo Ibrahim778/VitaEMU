@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -273,6 +274,59 @@ void gpu_usse_blend() {
     lab.machine.output[0].fill(0x1111'1111);
     lab.run({{0x90B0'0601 | 10u << 11, 2u << 30 | 2u << 28}}, {0xFFEE'DDCC});
     CHECK(lab.out(0) == 0x11EE'11CC);
+}
+
+// Many lanes at once take another way through the code than one: both must give the same bits.
+void gpu_usse_lanes_agree() {
+    using Bank = UsseOperand::Bank;
+    using Of = UsseInstruction::Factor::Of;
+    std::mt19937 random(1);
+    std::vector<UsseInstruction> all;
+    UsseInstruction op{};
+    op.target.bank = Bank::Output;
+    op.source[0].bank = op.source[1].bank = Bank::Primary;
+    op.operation = UsseInstruction::Operation::Blend;
+    op.source[1].reg = 1;
+    for (unsigned meets = 0; meets < 4; meets++)
+        for (unsigned a = 0; a < 5; a++)
+            for (unsigned b = 0; b < 10; b++) {
+                op.colour_meets = static_cast<std::uint8_t>(meets), op.alpha_meets = static_cast<std::uint8_t>(3 - meets);
+                op.colour = {UsseInstruction::Factor{static_cast<Of>(a), b % 3 == 0}, UsseInstruction::Factor{static_cast<Of>(b / 2), b % 2 == 0}};
+                op.alpha = {op.colour[1], op.colour[0]};
+                op.mask = b == 9 ? 6 : 15;
+                all.push_back(op);
+            }
+    op.operation = UsseInstruction::Operation::Pack;
+    op.source[1] = op.source[2] = op.source[0];
+    op.source[1].reg = 2;
+    op.mask = 15;
+    for (const UsseFormat to : {UsseFormat::U8, UsseFormat::S8, UsseFormat::U16, UsseFormat::S16})
+        for (const bool normalize : {false, true}) {
+            op.to = to, op.normalize = normalize, op.from = UsseFormat::F32;
+            all.push_back(op);
+        }
+    const float odd[] = {0.0f, -0.0f, 0.5f, -0.5f, 1.0f, 2.0f, -3.0f, 1e20f, -1e20f, INFINITY, -INFINITY, NAN, 254.5f, 255.5f, 0.00196f, 127.5f};
+    auto many = std::make_unique<UsseMachine>(), one = std::make_unique<UsseMachine>();
+    UsseMachine::Uniforms uniforms{};
+    for (const UsseInstruction& i : all) {
+        const bool floats = i.operation == UsseInstruction::Operation::Pack;
+        for (unsigned reg = 0; reg < 4; reg++)
+            for (unsigned n = 0; n < 64; n++)
+                many->primary[reg][n] = floats ? bits(n < 16 ? odd[n] : static_cast<float>(random() % 4000) / 1000.0f - 1.5f)
+                                        : n < 4 ? (n & 1 ? 0xFFFF'FFFF : 0) : static_cast<std::uint32_t>(random());
+        UsseProgram program;
+        program.instructions = {i};
+        many->run(program, uniforms, {}, 64);
+        for (unsigned n = 0; n < 64; n++) {
+            for (unsigned reg = 0; reg < 4; reg++)
+                one->primary[reg][0] = many->primary[reg][n], one->output[reg][0] = 0;
+            one->run(program, uniforms, {}, 1);
+            for (unsigned reg = 0; reg < 2; reg++)
+                CHECK(one->output[reg][0] == many->output[reg][n]);
+        }
+        for (auto& reg : many->output)
+            reg.fill(0);
+    }
 }
 
 void gpu_usse_functions() {
@@ -561,6 +615,56 @@ void gpu_texture_sampling() {
     t.u = Texture::Outside::Clamp;
     t.sample(u, v, nullptr, out, 4);
     CHECK(out[0][0] == 0.0f && out[0][1] == 1.0f && std::fabs(out[0][2] - 0.5f) < 1e-6f && out[0][3] == 1.0f);
+}
+
+// Eight pixels at once are the same as each alone, wherever they are and whatever is outside.
+void gpu_texture_eight_agree() {
+    using Outside = Texture::Outside;
+    std::mt19937 random(1);
+    float u[64], v[64], levels[64], many[4][64], one[4][64];
+    for (const auto& [width, height] : {std::pair{8u, 4u}, std::pair{5u, 3u}, std::pair{1u, 1u}, std::pair{960u, 544u}})
+        for (const Outside outside : {Outside::Repeat, Outside::Mirror, Outside::Clamp, Outside::MirrorOnce})
+            for (unsigned kind = 0; kind < 8; kind++) {
+                Texture t;
+                t.width = width, t.height = height;
+                t.u = outside, t.v = kind & 4 ? Outside::Clamp : outside;
+                t.smooth_large = kind & 1, t.smooth_small = kind & 2;
+                for (unsigned n = 0; n < width * height; n++)
+                    if (kind == 7)
+                        t.floats.push_back({static_cast<float>(random() % 1000) / 7.0f, 1.0f, -0.0f, static_cast<float>(n)});
+                    else
+                        t.pixels.push_back(static_cast<std::uint32_t>(random()));
+                for (unsigned n = 0; n < 64; n++) {
+                    u[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
+                    v[n] = static_cast<float>(random() % 8000) / 1000.0f - 4.0f;
+                    levels[n] = n < 16 ? 1.0f : n < 32 ? static_cast<float>(n % 2) : -1.0f;
+                }
+                u[0] = NAN, v[1] = NAN, u[2] = INFINITY, v[3] = -INFINITY, u[4] = 1e9f, v[5] = -1e9f, u[6] = 1.0f, u[7] = -1.0f, u[8] = 0.0f, v[9] = -0.0f, u[10] = 0.5f;
+                u[34] = NAN, v[35] = -1e9f;
+                t.sample(u, v, levels, many, 64);
+                for (unsigned n = 0; n < 64; n++) {
+                    t.sample(u + n, v + n, levels + n, one, 1);
+                    for (unsigned c = 0; c < 4; c++)
+                        CHECK(bits(one[c][0]) == bits(many[c][n]));
+                }
+            }
+}
+
+// A texture whose memory changed is taken apart anew, with its smaller copies and its palette.
+void gpu_texture_changes() {
+    World w;
+    GpuView view = w.view();
+    TextureCache cache;
+    TextureWords words = texture_words(3, 0x0C, 8, 8, w.put(Words(64 + 32, 1)));
+    words[0] |= 1 << 17;
+    for (const std::uint32_t shade : {1u, 7u, 9u}) {
+        for (std::uint32_t n = 0; n < 96; n++)
+            w.memory().set_word((words[2] & ~3u) + 4 * n, shade + (n >= 64));
+        cache.next_scene();
+        const Texture& t = cache.get(view, words);
+        CHECK(t.pixels == std::vector<std::uint32_t>(64, shade) && t.smaller.size() == 1);
+        CHECK(t.smaller[0].pixels == std::vector<std::uint32_t>(16, shade + 1) && t.smaller[0].floats.empty() && t.smaller[0].width == 4);
+    }
 }
 
 void gpu_texture_levels() {
@@ -987,6 +1091,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_slopes"] = gpu_usse_slopes;
     tests["gpu_usse_pack_and_bits"] = gpu_usse_pack_and_bits;
     tests["gpu_usse_blend"] = gpu_usse_blend;
+    tests["gpu_usse_lanes_agree"] = gpu_usse_lanes_agree;
     tests["gpu_usse_functions"] = gpu_usse_functions;
     tests["gpu_usse_repeats"] = gpu_usse_repeats;
     tests["gpu_usse_pairs"] = gpu_usse_pairs;
@@ -998,6 +1103,8 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_formats"] = gpu_texture_formats;
     tests["gpu_texture_planes"] = gpu_texture_planes;
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
+    tests["gpu_texture_eight_agree"] = gpu_texture_eight_agree;
+    tests["gpu_texture_changes"] = gpu_texture_changes;
     tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_copies"] = gpu_picture_copies;
