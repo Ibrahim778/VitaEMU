@@ -1,5 +1,5 @@
-// Depth, stencil and mask of a scene in memory: what is there before it is drawn, and what
-// stays there after. docs/hardware/gpu.md.
+// The surfaces of a scene in memory: the colour that stays of it, and depth, stencil and mask,
+// which are there before it is drawn and stay after. docs/hardware/gpu.md.
 #pragma once
 
 #include <array>
@@ -9,6 +9,38 @@
 #include "hw/gpu/gpu_memory.h"
 
 namespace vitaemu {
+
+// Where the colour goes. A pixel is the first bytes of its output registers, its channels in the
+// order that the surface's swizzle gives them.
+class ColourSurface {
+public:
+    static constexpr unsigned kTile = 32;
+
+    // The six words that the program at the end of a tile gives to what writes the picture.
+    // width and height are of the screen. Throws GpuUnknown.
+    void set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, unsigned width, unsigned height);
+
+    bool written() const { return written_; }
+    unsigned bytes() const { return bytes_; }  // of a pixel
+    bool has_mean() const { return mean_; }    // whether the mean of samples is known
+
+    // One tile of output registers: kTile x kTile of the first word, then of the second.
+    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const;
+
+private:
+    enum Layout : unsigned { kLinear = 0, kTiled = 1, kSwizzled = 2 };
+    bool written_ = false, mean_ = false;
+    Layout layout_ = kLinear;
+    std::uint32_t at_ = 0;
+    unsigned bytes_ = 4, channel_ = 1, count_ = 4;  // a pixel's, a channel's, and how many of those
+    std::array<std::uint8_t, 4> order_{0, 1, 2, 3};  // the register's channel for each in memory
+    unsigned stride_ = 0;                            // pixels from a line, or a line of tiles, to the next
+    unsigned width_ = 0, height_ = 0;                // of the whole surface
+    unsigned left_ = 0, top_ = 0, right_ = 0, bottom_ = 0;  // what is written: from, and up to before
+    std::vector<std::uint8_t*> pages_;
+
+    void put(std::size_t at, const std::uint8_t* from, std::size_t size) const;
+};
 
 class DepthSurface {
 public:

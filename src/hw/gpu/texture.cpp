@@ -19,6 +19,15 @@
 
 namespace vitaemu {
 
+// The bits of x and y are taken in turns, y first, for as long as both have some.
+std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
+    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
+    std::size_t at = 0;
+    for (unsigned n = 0; n < shared; n++)
+        at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
+    return at | static_cast<std::size_t>((width > height ? x : y) >> shared) << (2 * shared);
+}
+
 namespace {
 std::string hex(std::uint32_t v) {
     char text[16];
@@ -100,15 +109,6 @@ struct Shape {
     std::size_t step;     // from one level to the next
     unsigned levels;      // the picture itself and its smaller copies
 };
-
-// The place of x and y with their bits taken in turns, y first, for as long as both have some.
-std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
-    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
-    std::size_t at = 0;
-    for (unsigned n = 0; n < shared; n++)
-        at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
-    return at | static_cast<std::size_t>((width > height ? x : y) >> shared) << (2 * shared);
-}
 
 unsigned blocks_of(unsigned pixels, unsigned each) { return (pixels + each - 1) / each; }
 

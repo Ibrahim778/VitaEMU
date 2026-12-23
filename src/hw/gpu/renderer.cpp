@@ -98,20 +98,17 @@ struct Renderer::Triangle {
 
 struct Renderer::Picture {
     unsigned width, height;
-    bool written = false;           // the picture goes to memory
-    std::uint32_t at = 0, swizzle = 0;
-    unsigned stride = 0;            // bytes
-    unsigned pixel = 4;             // bytes of one: 4 of 8 bits, or 4 floats of 16
+    unsigned pixel = 4;             // bytes of one
     unsigned samples = 1;           // of a pixel; memory gets their mean
     // How much finer than the pixels the samples lie
     unsigned fine_x() const { return samples == 4 ? 2 : 1; }
     unsigned fine_y() const { return samples > 1 ? 2 : 1; }
     std::array<int, 4> sample_x{}, sample_y{};  // where they are, in sixteenths of the pixel
-    std::vector<std::uint8_t*> pages;
     float depth = 1;
     std::uint32_t stencil = 0;
     bool mask = true;               // where nothing says otherwise
     bool masked = false;            // some pixel may be masked
+    ColourSurface colour;
     DepthSurface surface;
     Addr directory = 0;
     bool reads_memory = false;
@@ -653,22 +650,10 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         // It gives the mean of a pixel's samples; nobody has asked for the samples themselves.
         if (memory.words<2>(at + 8) != std::array<std::uint32_t, 2>{picture.samples == 1 ? 0x0120'0082u : 0x0160'0082u, 0xFB24'0000})
             throw GpuUnknown("how the program for the end of a tile ends");
-        constexpr std::uint32_t kEnabled = 0x1'0000, kFourHalves = 0x0100'0000;
-        picture.written = surface[0] & kEnabled;
-        picture.pixel = surface[0] & kFourHalves ? 8 : 4;
-        if (surface[0] & ~(kEnabled | kFourHalves | 0x0030'0000u) || surface[3])
-            throw GpuUnknown("a picture of format " + hex(surface[0]));
-        if (surface[4] & 0x00FF'FFFF)  // the least x and y; above them, the size's logarithm in tiles of 16
-            throw GpuUnknown("a picture that starts at " + hex(surface[4]));
-        picture.swizzle = surface[0] >> 20 & 3;
-        picture.at = surface[1];
-        picture.stride = (surface[2] + 1) * 2 * picture.pixel;
-        picture.width = std::min(picture.width, (surface[5] & 0xFFF) + 1);
-        picture.height = std::min(picture.height, (surface[5] >> 12 & 0xFFF) + 1);
-        if (picture.written)
-            for (std::uint32_t page = picture.at / GpuView::kPage;
-                 page <= (picture.at + picture.stride * (picture.height - 1) + picture.width * picture.pixel - 1) / GpuView::kPage; page++)
-                picture.pages.push_back(memory.page(page * GpuView::kPage));
+        picture.colour.set_up(memory, surface, picture.width, picture.height);
+        picture.pixel = picture.colour.bytes();
+        if (picture.samples > 1 && picture.colour.written() && !picture.colour.has_mean())
+            throw GpuUnknown("the mean of samples of a picture of format " + hex(surface[0]));
     }
 
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
@@ -938,7 +923,7 @@ std::uint32_t mean(const std::array<std::uint32_t, 4>& of, bool halves) {
 }  // namespace
 
 void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_y, Tile& tile) const {
-    tile.words = picture.pixel / 4;
+    tile.words = picture.pixel > 4 ? 2 : 1;
     tile.samples = picture.samples;
     for (unsigned k = 0; k < picture.samples; k++) {
         tile.sample[k].colour.fill(0);
@@ -1086,39 +1071,19 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
 
     if (picture.surface.stores())
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) { picture.surface.store(x, y, {s.depth[at], s.stencil[at], s.mask[at]}); });
-    if (!picture.written)
+    if (!picture.colour.written())
         return;
-    for (unsigned y = 0; y < high; y++) {
-        std::uint32_t* pixels = &tile.sample[0].colour[y * kTile];
-        if (picture.samples > 1)
+    if (picture.samples > 1)
+        for (unsigned y = 0; y < high; y++)
             for (unsigned o = 0; o < tile.words; o++)
                 for (unsigned x = 0; x < wide; x++) {
                     const std::size_t at = std::size_t{o * kTile + y} * kTile + x;
                     // Of two samples, each counts twice
                     const unsigned third = picture.samples == 4 ? 2 : 0, fourth = picture.samples == 4 ? 3 : 1;
-                    pixels[o * kTile * kTile + x] = mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[third].colour[at], tile.sample[fourth].colour[at]}, picture.pixel == 8);
+                    tile.sample[0].colour[at] =
+                        mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[third].colour[at], tile.sample[fourth].colour[at]}, picture.pixel == 8);
                 }
-        std::uint32_t both[2 * kTile];
-        if (picture.pixel == 8) {
-            for (unsigned x = 0; x < wide; x++) {
-                const std::uint32_t first = pixels[x], second = pixels[kTile * kTile + x], r = first & 0xFFFF, b = second & 0xFFFF;
-                const std::uint32_t g = first & 0xFFFF'0000, a = second & 0xFFFF'0000;
-                both[2 * x] = picture.swizzle == 0 ? first : picture.swizzle == 1 ? b | g : picture.swizzle == 2 ? a >> 16 | b << 16 : a >> 16 | r << 16;
-                both[2 * x + 1] = picture.swizzle == 0 ? second : picture.swizzle == 1 ? r | a : picture.swizzle == 2 ? g >> 16 | r << 16 : g >> 16 | b << 16;
-            }
-            pixels = both;
-        } else if (picture.swizzle)
-            for (unsigned x = 0; x < wide; x++) {
-                const std::uint32_t p = pixels[x], r = p & 255, g = p >> 8 & 255, b = p >> 16 & 255, a = p >> 24;
-                pixels[x] = picture.swizzle == 1 ? b | g << 8 | r << 16 | a << 24 : picture.swizzle == 2 ? a | b << 8 | g << 16 | r << 24 : a | r << 8 | g << 16 | b << 24;
-            }
-        const std::uint32_t from = picture.at % GpuView::kPage + (tile_y * kTile + y) * picture.stride + tile_x * kTile * picture.pixel;
-        for (std::uint32_t done = 0; done < wide * picture.pixel;) {
-            const std::uint32_t at = from + done, inside = at % GpuView::kPage, length = std::min(wide * picture.pixel - done, GpuView::kPage - inside);
-            std::memcpy(picture.pages[at / GpuView::kPage] + inside, reinterpret_cast<const std::uint8_t*>(pixels) + done, length);
-            done += length;
-        }
-    }
+    picture.colour.store(tile.sample[0].colour.data(), tile_x, tile_y);
 }
 
 }  // namespace vitaemu

@@ -255,6 +255,23 @@ high half. It is kept in the machine for one run; reading what was not written s
 
 A test of bytes (unit 2, operation 8) compares one byte with another, without a sign.
 
+## Colour surfaces
+
+The first word that the end of a tile gives: enabled (bit 16), the format (bits 31:28 and
+24:23), the swizzle (21:20) and the layout (27:26: linear, tiled, swizzled). Then the address,
+the stride in pairs of pixels less one, the least x and y with the logarithms of the size in
+tiles of 16 above them, and the greatest x and y. Nothing outside the least and greatest is
+written.
+
+A pixel is the first bytes of its output registers: of 8, 16 or 32 bits a channel, one to four
+channels, in the order of the swizzle. Formats that are converted (packed ones, `F11F11F10`, a
+register of another format than the surface's), gamma, dither and the downscale stop. A tiled
+surface is tiles of 32 x 32 along its stride; a swizzled one takes the bits of x and y in turns
+and must be written whole. The mean of samples is known for bytes and for four 16-bit floats.
+
+Samples: two lie one above the other, four in two columns and two rows. A state that leaves out
+the viewport gives positions on the screen; only a w of 1 is known.
+
 ## Drawing
 
 Corners are transformed as the geometry comes. When the scene is complete, up to eight host

@@ -100,6 +100,9 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
 }  // namespace texture_blocks
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.
+// Where in a swizzled picture of width x height (powers of 2) the element (x, y) is.
+std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height);
+
 class TextureCache {
 public:
     const Texture& get(GpuView& memory, const TextureWords& words);

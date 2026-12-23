@@ -96,6 +96,8 @@ struct Scene : World {
     // Words of the state, the command and its details that are not as the library sends them
     std::map<unsigned, std::uint32_t> state_words, command_words, detail_words;
     std::uint32_t least = 0;  // of the picture's corner
+    // The surface's pixels from a line to the next, and its greatest x and y
+    std::uint32_t stride = kWidth, greatest = (kWidth - 1) | (kHeight - 1) << 12;
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
     std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, halves = 0, colour = 0xA;
     // What a pixel is given instead, how, and its program
@@ -154,7 +156,7 @@ struct Scene : World {
         stream.push_back(0xC000'0000);
         const std::uint32_t black = shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
         const auto nothing = small({}, {}), background = small({black, 0, 0, 0}, {0x0700'0185});
-        const std::array<std::uint32_t, 6> surface{format, picture, kWidth / 2 - 1, 0, least, (kWidth - 1) | (kHeight - 1) << 12};
+        const std::array<std::uint32_t, 6> surface{format, picture, stride / 2 - 1, 0, least, greatest};
         std::vector<std::array<std::uint32_t, 2>> end{kStart};
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});

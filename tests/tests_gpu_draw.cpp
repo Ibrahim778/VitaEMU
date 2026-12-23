@@ -4,6 +4,8 @@
 #include <tuple>
 
 #include "hw/gpu/renderer.h"
+#include "hw/gpu/texture.h"
+#include "hw/gpu/usse.h"
 #include "gpu_world.h"
 #include "test_util.h"
 
@@ -207,7 +209,6 @@ void gpu_picture_unknown_words() {
     CHECK(stops({{1, 0x0400'0000}}, {}, {}));  // above the depth bias
     CHECK(stops({{9, 1}}, {}, {}) && stops({{13, 1}}, {}, {}));
     CHECK(stops({{7, 0}}, {}, {}));  // one word in place of the two of the region
-    CHECK(stops({}, {}, {}, 1));
     CHECK(stops({}, {}, {}, 0, 0x00D0'0400));  // a bit of the front word that nothing sets
     CHECK(stops({{10, 8u << 24 | 0x3800}}, {}, {}) && stops({{12, 4}}, {}, {}) && stops({{12, 0x4000}}, {}, {}) && stops({{14, 0x4000'0000}}, {}, {}));
     for (const auto& [at, value] : {std::pair{7u, 0u}, {147u, 0x1u}, {149u, 0x22u}, {158u, 0u}, {159u, 0u}, {161u, 1u}, {162u, 1u}})
@@ -367,6 +368,109 @@ void gpu_picture_memory_set_and_link() {
     CHECK(s.memory().word(counts + 4 * 7) == 1 && s.memory().word(counts) == 5);
 }
 
+// What is drawn to a surface is what the texture of the same format reads: every format that is
+// known, in every order and every layout.
+void gpu_picture_surfaces() {
+    // A surface's format and its texture's; how many channels of how many bytes
+    enum class Kind { Byte, SignedByte, Half, Short, SignedShort, Float };
+    constexpr struct {
+        std::uint32_t surface, texture;
+        unsigned count, bytes;
+        Kind kind;
+    } formats[] = {{0x0000'0000, 0x0C, 4, 1, Kind::Byte},        {0x1000'0000, 0x98, 3, 1, Kind::Byte},       {0x8080'0000, 0x00, 1, 1, Kind::Byte},
+                   {0x9080'0000, 0x01, 1, 1, Kind::SignedByte},  {0xB080'0000, 0x07, 2, 1, Kind::Byte},       {0xC080'0000, 0x08, 2, 1, Kind::SignedByte},
+                   {0xE080'0000, 0x0D, 4, 1, Kind::SignedByte},  {0xF000'0000, 0x0B, 1, 2, Kind::Half},       {0x0080'0000, 0x11, 2, 2, Kind::Half},
+                   {0x0100'0000, 0x1B, 4, 2, Kind::Half},        {0x2080'0000, 0x0A, 1, 2, Kind::SignedShort}, {0x3080'0000, 0x10, 2, 2, Kind::SignedShort},
+                   {0x4080'0000, 0x09, 1, 2, Kind::Short},       {0x5080'0000, 0x0F, 2, 2, Kind::Short},      {0x1080'0000, 0x12, 1, 4, Kind::Float},
+                   {0x1100'0000, 0x1E, 2, 4, Kind::Float}};
+    // The two registers for a set of four values, and what the texture makes of them
+    const auto registers = [](Kind kind, unsigned which, std::array<std::uint32_t, 2>& out, std::array<float, 4>& read) {
+        const float halves[2][4] = {{0.25f, 0.5f, 1, 2}, {-1, 4, 0.125f, 8}};
+        const int numbers[2][4] = {{0x20, 0x60, 0x50, 0x70}, {0x7F, 0x01, 0x30, 0x11}};
+        out = {};
+        for (unsigned c = 0; c < 4; c++) {
+            const int n = numbers[which][c];
+            switch (kind) {
+            case Kind::Byte:
+                out[0] |= static_cast<std::uint32_t>(n) << (8 * c), read[c] = static_cast<float>(n) / 255;
+                break;
+            case Kind::SignedByte:
+                out[0] |= static_cast<std::uint32_t>(n) << (8 * c), read[c] = static_cast<float>(n) / 127;
+                break;
+            case Kind::Half:
+                out[c / 2] |= to_half(halves[which][c]) << (16 * (c % 2)), read[c] = halves[which][c];
+                break;
+            case Kind::Short:
+            case Kind::SignedShort:
+                out[c / 2] |= static_cast<std::uint32_t>(n * 256) << (16 * (c % 2));
+                read[c] = static_cast<float>(n * 256) / (kind == Kind::Short ? 65535 : 32767);
+                break;
+            case Kind::Float:
+                if (c < 2)
+                    out[c] = bits(halves[which][c]), read[c] = halves[which][c];
+                break;
+            }
+        }
+    };
+    for (const auto& f : formats)
+        for (std::uint32_t swizzle = 0; swizzle < (f.count == 4 ? 4u : f.count == 1 ? 1u : 2u); swizzle++)
+            for (const unsigned layout : {0u, 1u, 2u}) {
+                Scene s;
+                const unsigned width = layout == 2 ? 64 : Scene::kWidth, height = layout == 2 ? 32 : Scene::kHeight;
+                s.picture = s.put(Words(128 * 64 * 2, 0), 4096);
+                s.format = f.surface | 0x1'0000 | swizzle << 20 | layout << 26;
+                s.stride = layout == 1 ? 96 : Scene::kWidth;
+                s.greatest = (width - 1) | (height - 1) << 12;
+                s.least = layout == 2 ? 2u << 24 | 1u << 28 : 0;
+                // All of it one set of values, a small part the other
+                std::array<std::uint32_t, 2> out{};
+                std::array<float, 4> read[2]{};
+                for (unsigned which = 0; which < 2; which++) {
+                    registers(f.kind, which, out, read[which]);
+                    s.pixels = {kStart};
+                    for (std::uint32_t n = 0; n < 2; n++)
+                        s.pixels.push_back({0xFCA0'0001 | (out[n] >> 21 & 31) << 4 | (out[n] >> 26) << 12, n << 21 | (out[n] & 0x1F'FFFF)});
+                    s.pixels.push_back(kEnd);
+                    if (which == 0)
+                        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+                    else
+                        s.draw(sheet(0, 1 - 12 / 24.0f, 8 / 40.0f, 1 - 10 / 24.0f, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+                }
+                s.render();
+                const std::uint32_t type = layout == 0 ? 3 : layout == 1 ? 4 : 0;
+                const std::uint32_t order = f.count == 1 ? 1 : f.count == 2 ? (swizzle ? 5 : 1) : swizzle;
+                const std::uint32_t size = layout == 2 ? 6u << 16 | 5u : (width - 1) << 12 | (height - 1);
+                TextureCache cache;
+                GpuView view = s.view();
+                const Texture& t = cache.get(view, {f.texture & 0x80 ? 0x8000'0000u : 0, type << 29 | (f.texture & 0x1F) << 24 | size, s.picture, 0x8000'0000u | order << 28});
+                for (const auto& [x, y, which] : {std::tuple{0u, 0u, 0u}, {39u, 10u, 0u}, {40u, 9u, 0u}, {40u, 10u, 1u}, {47u, 11u, 1u}, {48u, 11u, 0u}, {63u, 31u, 0u}}) {
+                    float got[4][64];
+                    t.pixel(x, y, 0, got);
+                    for (unsigned c = 0; c < 4; c++) {
+                        const float wanted = c < f.count ? read[which][c] : f.count == 3 ? 1.0f : 0.0f;
+                        if (std::fabs(got[c][0] - wanted) > 1e-4f) {
+                            std::printf("  %08x swizzle %u layout %u at %u,%u channel %u: %f, not %f\n", f.surface, swizzle, layout, x, y, c, got[c][0], wanted);
+                            CHECK(false);
+                        }
+                    }
+                }
+            }
+    // The greatest x and y that are written, and the least
+    Scene s;
+    s.least = 8 | 4 << 12, s.greatest = 30 | 20 << 12;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(8, 4) == 0xFF00'00FF && s.at(30, 20) == 0xFF00'00FF);
+    CHECK(s.at(7, 4) == 0x1234'5678 && s.at(8, 3) == 0x1234'5678 && s.at(31, 20) == 0x1234'5678 && s.at(30, 21) == 0x1234'5678);
+    // Converted, gamma, and a swizzle whose channels are not known
+    for (const std::uint32_t format : {0x3001'0000u, 0x0201'0000u, 0x0001'1000u, 0x8091'0000u, 0x0C01'0000u}) {
+        Scene other;
+        other.format = format;
+        other.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { other.render(); }));
+    }
+}
+
 // Textures that the program which fetches for the pixels reads: the coordinates as they are,
 // divided by the fourth, or as a direction; and what of the texel it gives.
 void gpu_picture_texture_fetch() {
@@ -461,6 +565,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
+    tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_picture_two_samples"] = gpu_picture_two_samples;
     tests["gpu_picture_no_viewport"] = gpu_picture_no_viewport;
     tests["gpu_picture_memory_set_and_link"] = gpu_picture_memory_set_and_link;
