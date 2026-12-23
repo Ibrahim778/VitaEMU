@@ -5,7 +5,7 @@ loader's memory initialisation touches is modelled; anything else stops the run.
 
 | Offset | Width | Behaviour |
 |---|---|---|
-| `0x8000 + 8n` | 8 or 32, write | command for channel n (0-3): 1 → state 1, 2 → state 2, 5 → state 4 (resume). Other commands are not modelled |
+| `0x8000 + 8n` | 8 or 32, write | command for channel n (0-3): 1 → state 1, 2 → state 2, 4 and 5 → state 4 (4: from the kernel, before a restart or a switch-off; 5: resume). Other commands are not modelled |
 | `0x8020` | 32, read | channel states, one nibble each |
 | `0x8100 + 8n` | 32, write | mode-register write: value in bits 15:8, register number in bits 7:0 |
 | `0x8120 + 8n` | 32 | mode-register read: write the number, read `value << 8 | number`. Only registers 5 (vendor) and 8 (type and density) answer |

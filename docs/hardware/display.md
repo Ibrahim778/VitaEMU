@@ -33,6 +33,9 @@ Formats: `0x1`-`0x80` packed RGB of 16 and 32 bits, `0x100` three planes of RGB,
 packed YCbCr, `0x10000`, `0x20000`, `0x80020000` and `0x200000` in planes. The matrix is used
 only between a format of RGB and one of YCbCr.
 
+Format `0x80140000` is a picture in the VIP's work memory, seen by columns ([vip.md](vip.md)); its first
+pixel is at the lowest address for the VIP's cores, which is the last byte of 8 here.
+
 At `+0x2000`: bit 0 of the first word switches the head on, bit 0 of `+0x04` blends, and
 `+0x20` says how (`STANDINS.md`, 99). For plane B over plane A, with alpha *a*:
 
