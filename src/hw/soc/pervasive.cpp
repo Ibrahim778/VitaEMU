@@ -99,7 +99,8 @@ bool Pervasive::is_storage(Addr o) {
     // NSKBL, for the SD controllers: a setting each for two of them, resets, clock gates.
     case 0x0110: case 0x0114:
     // The kernel: the camera's, by the wiki; the memory stick controller's clock.
-    case 0x0144: case 0x30B0:
+    // 0x0188: the motion sensors' SPI, off or on.
+    case 0x0144: case 0x0188: case 0x30B0:
     // The clock of the ARM cores and its divider, which do not change how fast they run here.
     case 0x3004: case 0x0140:
     // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
