@@ -190,10 +190,8 @@ MEP_INSN(lbcp,        "1111_nnnn_mmmm_0110", "0100_dddd_dddd_dddd", VECTOR(op, e
 MEP_INSN(lhcp,        "1111_nnnn_mmmm_0110", "0101_dddd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM + DISP12, 2);)
 MEP_INSN(lbucp,       "1111_nnnn_mmmm_0110", "1100_dddd_dddd_dddd", VECTOR(op, ext); VN = c.load(RM + DISP12, 1);)
 MEP_INSN(lhucp,       "1111_nnnn_mmmm_0110", "1101_dddd_dddd_dddd", VECTOR(op, ext); VN = c.load((RM + DISP12) & ~1u, 2);)
-MEP_INSN(bcpeq,       "1101_1000_iiii_0100", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS == IMM4) c.branch(PC + DISP17);)
-MEP_INSN(bcpne,       "1101_1000_iiii_0101", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS != IMM4) c.branch(PC + DISP17);)
-MEP_INSN(bcpat,       "1101_1000_iiii_0110", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS & IMM4) c.branch(PC + DISP17);)
-MEP_INSN(bcpaf,       "1101_1000_iiii_0111", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (!(VFLAGS & IMM4)) c.branch(PC + DISP17);)
+MEP_INSN(bcpeq,       "1101_1000_0000_0100", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (!(VFLAGS & 1)) c.branch(PC + DISP17);)
+MEP_INSN(bcpne,       "1101_1000_0000_0101", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS & 1) c.branch(PC + DISP17);)
 MEP_INSN(vector_op,   "1111_xxxx_xxxx_0111", "xxxx_xxxx_xxxx_xxxx", c.vector_instruction(op, ext);)
 
 // ---- bit manipulation

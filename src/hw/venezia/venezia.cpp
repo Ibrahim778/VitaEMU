@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 
 #include "cpu/mep/mep.h"
 #include "hw/register_list.h"
@@ -16,7 +17,7 @@ constexpr Addr kPublic = 0xC000'0000, kPublicSize = 0x0800'0000;
 constexpr Addr kUncached = 0xF000'0000, kUncachedSize = 0x0200'0000;
 constexpr Addr kNmiVector = 0, kNmiVectorSize = 0x10;
 constexpr Addr kWork = 0x004E'0000, kWorkSize = 0x1'0000;  // the RAM the cores share
-constexpr Addr kLocks = 0x004F'D000, kLocksSize = 0x1000;
+constexpr Addr kLocks = 0x004F'D000;
 constexpr Addr kCacheLine = 0x004B'0000, kCache = 0x004F'0000, kCalls = 0x004F'1000;
 constexpr Addr kDoorbells = 0xE310'6000;
 constexpr unsigned kDoorbellChannel = 15, kEachOtherChannel = 17;
@@ -57,6 +58,37 @@ struct Venezia::Cores {
 
     Bus bus;
     std::array<std::unique_ptr<MepCpu>, kCores> cpu;
+};
+
+// Sixteen locks, each taken by reading it: 0 is found by the one that gets it, who gives it
+// back by writing 0. Beside them is a timer that counts the clock and never stops.
+class Venezia::Locks : public Device {
+public:
+    explicit Locks(const Venezia& owner) : owner_(owner) {}
+    const char* name() const override { return "venezia's locks"; }
+
+    std::uint32_t read(Addr offset, unsigned size) override {
+        if (size == 4 && offset == kTimer)
+            return static_cast<std::uint32_t>(owner_.turn_began_ + owner_.turn_of_->instructions());
+        return std::exchange(lock(offset, size), 1);
+    }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        if (value != 0)
+            throw UnmappedOffset(name(), offset);
+        lock(offset, size) = 0;
+    }
+
+private:
+    static constexpr Addr kTimer = 0x80;
+
+    std::uint32_t& lock(Addr offset, unsigned size) {
+        if (size != 4 || offset % 4 != 0 || offset / 4 >= taken_.size())
+            throw UnmappedOffset(name(), offset);
+        return taken_[offset / 4];
+    }
+
+    const Venezia& owner_;
+    std::array<std::uint32_t, 16> taken_ = {};
 };
 
 // The interrupts the cores raise for each other.
@@ -134,7 +166,6 @@ Venezia::Cores::Cores(Venezia& owner) {
         map(kUncached + n * kUncachedSize, w.uncached[n], kUncachedSize, "uncached memory");
     }
     bus.map_ram(kWork, owner.work_, 0, kWorkSize, "work ram");
-    bus.map_ram(kLocks, owner.locks_, 0, kLocksSize, "locks");
     bus.map_ram(kNmiVector, std::make_shared<Ram>(kNmiVectorSize), 0, kNmiVectorSize, "nmi vector");
     // The level 2 cache: what is written back or dropped of one line of 256 bytes, or of all,
     // is done at once, for nothing is kept from memory here.
@@ -142,6 +173,7 @@ Venezia::Cores::Cores(Venezia& owner) {
     bus.map_device(kCacheLine, 0x100, std::make_shared<RegisterList>("venezia's cache, a line", std::map<Addr, RegisterList::Kind>{{0x80, Kind::WriteOnly}}));
     bus.map_device(kCache, 0x20, std::make_shared<RegisterList>("venezia's cache", std::map<Addr, RegisterList::Kind>{
         {0x00, Kind::ReadWrite}, {0x04, Kind::Starts}, {0x0C, Kind::ReadZero}, {0x10, Kind::ReadWrite}, {0x14, Kind::ReadWrite}, {0x18, Kind::ReadWrite}}));
+    bus.map_device(kLocks, 0x1000, std::make_shared<Locks>(owner));
     bus.map_device(kCalls, 0x1000, std::make_shared<Calls>(*this));
     bus.map_device(kDoorbells, 0x1000, std::make_shared<Bells>(owner));
     bus.set_observer(&owner.diag_);
@@ -156,7 +188,7 @@ Venezia::Cores::Cores(Venezia& owner) {
 
 Venezia::Venezia(std::vector<Memory> memory, Diagnostics& diag, unsigned first_processor)
     : memory_(std::move(memory)), diag_(diag), first_processor_(first_processor),
-      work_(std::make_shared<Ram>(kWorkSize)), locks_(std::make_shared<Ram>(kLocksSize)) {}
+      work_(std::make_shared<Ram>(kWorkSize)) {}
 
 Venezia::~Venezia() = default;
 
@@ -194,6 +226,7 @@ RunResult Venezia::run(std::uint64_t count) {
     if (!running_)
         return {0, StopReason::Sleep};
     const unsigned selected = diag_.selected_processor();
+    const std::uint64_t began = clock ? clock() : instructions_;
     std::uint64_t done = 0;
     StopReason reason = StopReason::Budget;
     while (done < count && reason == StopReason::Budget) {
@@ -205,6 +238,8 @@ RunResult Venezia::run(std::uint64_t count) {
                 continue;
             diag_.select_processor(first_processor_ + n);
             diag_.set_processor_running(first_processor_ + n, true);
+            turn_of_ = running_->cpu[n].get();
+            turn_began_ = began + done - turn_of_->instructions();
             const RunResult r = running_->cpu[n]->run(step);
             most = std::max(most, r.cycles);
             asleep = asleep && r.reason == StopReason::Sleep;

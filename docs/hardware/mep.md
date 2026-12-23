@@ -48,6 +48,9 @@ Sixteen general registers (`$12` is not special here, `$13` = `$tp`, `$14` = `$g
 `swi` 0-3, 8 HIE (hardware interrupts enabled), 9 NMI, 11 HALT. User mode has no effect
 on what a program may do here; nothing the Cmep runs uses it.
 
+A load or store of a word ignores the two lowest bits of its address, one of a halfword the lowest: a
+value that lies across two words is put together with `ssarb` and `fsft`.
+
 ## Exceptions and interrupts
 
 | Cause | `$exc` 3:0 | Vector | `$epc` |

@@ -25,7 +25,9 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x00000000` | the NMI's vector, a RAM of 16 bytes |
 | `0x00800000` | the image, 8 MiB |
 | `0x004B0080` | the level 2 cache, one line of 256 bytes: write only |
-| `0x004E0000`, `0x004FD000` | RAM the cores share; code of theirs is copied into the first |
+| `0x004E0000` | RAM the cores share; code of theirs is copied into it |
+| `0x004FD000`-`0x004FD03C` | 16 locks. Reading one takes it: 0 is read by the core that gets it, 1 by others until 0 is written. The firmware keeps its cores apart with these alone |
+| `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
 | `0x004F0000` | the level 2 cache's controller: address, command (`+0x04`, starts), busy (`+0x0C`) |
 | `0x004F1000 + 0x20n` | calls between the cores, below |
 | `0x004F5000` | accelerators for pictures and video: not modelled |

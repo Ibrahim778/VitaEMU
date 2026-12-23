@@ -21,6 +21,8 @@ struct VeneziaWindows {
     std::array<Addr, 4> uncached = {};       // at 0xF0000000, 32 MiB each
 };
 
+class MepCpu;
+
 class Venezia : public Device {
 public:
     static constexpr unsigned kCores = 8, kSlots = 18;
@@ -38,6 +40,8 @@ public:
     std::function<VeneziaWindows()> windows;                      // asked for as the cores are let go
     std::function<void(unsigned slot, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the ARM gave the cores something to do
+
+    std::function<std::uint64_t()> clock;                         // the time in clocks of the cores, as a turn begins
 
     // Held in reset, they do nothing; let go, all begin at the start of the image.
     void hold(bool held);
@@ -58,6 +62,7 @@ private:
     struct Cores;
     class Bells;
     class Calls;
+    class Locks;
 
     void set_ring(unsigned slot, std::uint32_t value);
     void set_back(unsigned slot, std::uint32_t value);
@@ -65,10 +70,12 @@ private:
     std::vector<Memory> memory_;
     Diagnostics& diag_;
     unsigned first_processor_;
-    std::shared_ptr<Ram> work_, locks_;
+    std::shared_ptr<Ram> work_;
     std::unique_ptr<Cores> running_;
     std::array<std::uint32_t, kSlots> ring_ = {}, back_ = {};
     std::uint64_t instructions_ = 0;
+    const MepCpu* turn_of_ = nullptr;  // the core that runs now
+    std::uint64_t turn_began_ = 0;     // the time as its own count of instructions was 0
 };
 
 }  // namespace vitaemu

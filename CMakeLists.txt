@@ -278,7 +278,7 @@ foreach(t
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
-        png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_stops
+        png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions

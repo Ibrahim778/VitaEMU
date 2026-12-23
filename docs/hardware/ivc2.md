@@ -69,4 +69,12 @@ ends one bundle after the one that `$rpe` names, as it does with instructions.
 Any other combination of bits stops the run, as do the addresses that wrap round and the core's DSP
 instructions (`1111 nnnn mmmm 0000`), which no program has needed yet.
 
-Tested by the `ivc2_` tests.
+The branches of the core on the flags, `bcpeq` and `bcpne`, look at the first flag only. The
+description compares all of them with the instruction's number, which is 0 in all 35 places; but there
+the flags come from comparing words of which only the first is meant, and what is in the second is left
+over from before.
+
+Tested by the `ivc2_` tests, and by hand with pictures: a JPEG picture that the firmware makes is as
+good as one that another encoder makes with the same tables (27.29 and 27.30 dB against the original,
+9,001 and 9,024 bytes), and what it makes out of five kinds of JPEG picture (4:2:0, 4:2:2, 4:4:4,
+progressive, grey) is within 4 levels of what another decoder does.

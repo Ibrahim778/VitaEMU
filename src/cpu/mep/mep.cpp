@@ -94,10 +94,11 @@ void MepCpu::fault(const BusFault& f) {
                    bus_.region_name(f.addr) + ")");
 }
 
+// The lowest bits of an address that is not a multiple of the size do not count.
 std::uint32_t MepCpu::load(std::uint32_t addr, unsigned size) {
     std::uint32_t value = 0;
     BusFault f;
-    if (!bus_.read(addr, size, value, &f)) {
+    if (!bus_.read(addr & ~(size - 1), size, value, &f)) {
         fault(f);
         return 0;
     }
@@ -108,7 +109,7 @@ void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value) {
     BusFault f;
     if (faulted_)
         return;  // the load half of a read-modify-write already failed
-    if (!bus_.write(addr, size, value, &f))
+    if (!bus_.write(addr & ~(size - 1), size, value, &f))
         fault(f);
 }
 

@@ -314,6 +314,25 @@ void mep_load_store() {
         const auto& g = rig.cpu.gpr;
         CHECK(g[3] == 0x80 && g[4] == 0x8091 && g[5] == 0xFFFFFF80 && g[6] == 0xFFFF8091);
     }
+    // The low bits of an address do not count: a word that lies across two is put together
+    // with ssarb and fsft from the two around it.
+    {
+        Rig rig;
+        prog(rig, [](Asm& a) {
+            a.li(r1, kData);
+            a.li(r2, 0x44332211); a.sw16(r2, 3, r1);
+            a.li(r2, 0x88776655); a.sw16(r2, 5, r1);
+            a.li(r2, 0xCAFE); a.sh16(r2, 9, r1);
+            a.lw16(r3, 2, r1);
+            a.lhu16(r4, 3, r1);
+            a.add3i(r5, r1, 3);
+            a.lw(r6, r5); a.lw16(r7, 4, r5);
+            a.w(0x105C); a.w(0x276F);  // ssarb 0(r5); fsft r7,r6
+        });
+        const auto& g = rig.cpu.gpr;
+        CHECK(rig.mem32(kData) == 0x44332211 && rig.mem32(kData + 4) == 0x88776655 && rig.mem32(kData + 8) == 0xCAFE);
+        CHECK(g[3] == 0x44332211 && g[4] == 0x4433 && g[7] == 0x77665544);
+    }
 }
 
 void mep_branches() {
@@ -633,7 +652,7 @@ void mep_fetch_fault() {
 
 void mep_decode_total() {
     const auto table = mep_table();
-    CHECK(table.size() == 173);
+    CHECK(table.size() == 171);
     std::set<const MepInsn*> reached;
     const auto matches = [&](std::uint32_t raw, bool with_second) {
         std::vector<const MepInsn*> out;

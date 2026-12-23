@@ -98,6 +98,32 @@ void venezia_cores() {
     CHECK(m.diag.stopped());
 }
 
+// A lock is taken by reading it: the first read of all finds 0. The timer counts the clock.
+void venezia_locks() {
+    Media m;
+    Asm a(kStart);
+    a.ldc(r1, c_id); a.srli(r1, 16); a.and3(r1, r1, 7); a.slli(r1, 2);
+    a.li(r2, 0x004F'D03C); a.lw(r3, r2);
+    a.li(r4, kShared); a.add3(r4, r4, r1); a.sw(r3, r4);
+    a.bnei(r1, 0, "others");
+    a.li(r6, 0x004F'D080); a.lw(r7, r6); a.nop(); a.nop(); a.lw(r8, r6); a.sub(r8, r7);
+    a.li(r4, kShared + 0x40); a.sw(r8, r4);
+    a.li(r5, 0x004F'D038); a.lw(r3, r5); a.li(r4, kShared + 0x44); a.sw(r3, r4);  // one of its own
+    a.movi8(r3, 0); a.sw(r3, r5); a.lw(r3, r5); a.li(r4, kShared + 0x48); a.sw(r3, r4);  // given back, taken
+    a.lw(r3, r5); a.li(r4, kShared + 0x4C); a.sw(r3, r4);
+    a.label("others"); a.sleep(); a.bra("others");
+    m.load(a);
+    m.venezia.clock = [] { return std::uint64_t{0x1'0000'1000}; };
+    m.venezia.hold(false);
+    CHECK(m.venezia.run(1000).reason == StopReason::Sleep && !m.diag.stopped());
+    unsigned got = 0;
+    for (unsigned n = 0; n < 8; n++)
+        got += m.word(4 * n) == 0;
+    CHECK(got == 1);
+    CHECK(m.word(0x40) > 0 && m.word(0x40) <= 32);
+    CHECK(m.word(0x44) == 0 && m.word(0x48) == 0 && m.word(0x4C) == 1);
+}
+
 void venezia_stops() {
     const auto first = [](auto&& program) {
         auto m = std::make_unique<Media>();
@@ -111,6 +137,10 @@ void venezia_stops() {
     // Where nothing is known to be: the core that asked is named.
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'5000); a.lw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x6000'0000); a.lw(r2, r1); }).empty());
+    // A lock is not made taken by a write, and there are sixteen; the timer is not set.
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D000); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D040); a.lw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D080); a.movi8(r2, 0); a.sw(r2, r1); }).empty());
     // The second set of a core's registers takes no call.
     CHECK(!first([](Asm& a) { a.li(r1, kBetween + 0x810); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
 }
@@ -118,5 +148,6 @@ void venezia_stops() {
 
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["venezia_cores"] = venezia_cores;
+    tests["venezia_locks"] = venezia_locks;
     tests["venezia_stops"] = venezia_stops;
 }

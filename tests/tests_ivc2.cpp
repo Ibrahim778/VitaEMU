@@ -486,11 +486,11 @@ void ivc2_memory() {
     CHECK(rig.mem32(kData + 0x100) == 0x44332280 && rig.mem32(kData + 0x104) == 0x88772280);
     CHECK(rig.mem32(kData + 0x108) == 0x00002280);
 
-    // Branches on the flags.
-    const auto taken = [](u32 kind, u32 number, u32 flags) {
+    // Branches on the first of the flags.
+    const auto taken = [](u32 kind, u32 flags) {
         Rig r;
         Asm b(kMain);
-        b.w2(0xD800 | number << 4 | kind, 3);  // to the third instruction
+        b.w2(0xD800 | kind, 3);  // to the third instruction
         b.movi8(r1, 1);
         b.movi8(r2, 1);
         b.label("end");
@@ -501,8 +501,7 @@ void ivc2_memory() {
         CHECK(!r.diag.stopped() && r.cpu.gpr[2] == 1);
         return r.cpu.gpr[1] == 0;
     };
-    CHECK(taken(4, 3, 3) && !taken(4, 3, 0x13) && taken(5, 3, 0x13) && !taken(5, 3, 3));
-    CHECK(taken(6, 4, 6) && !taken(6, 4, 3) && taken(7, 4, 3) && !taken(7, 4, 6));
+    CHECK(taken(4, 0) && taken(4, 0xF0) && !taken(4, 0x0F) && !taken(5, 0) && !taken(5, 0xF0) && taken(5, 0x0F));
 }
 
 void ivc2_stops() {

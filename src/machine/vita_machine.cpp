@@ -219,6 +219,7 @@ void VitaMachine::map_lowio() {
                                          cmep.diag, kVenezia0);
     venezia_->on_interrupt = [this](unsigned slot, bool level) { gic_->set_line(slot < 16 ? 80 + slot : 56 + slot - 16, level); };
     venezia_->on_work = [this] { wake_ends_slice(); };
+    venezia_->clock = [this] { return static_cast<std::uint64_t>(now() / kVeneziaInstruction); };
     venezia_->windows = [this] {
         const auto word = [this](Addr offset) { return cmep.pervasive().peek(0x10000 + offset); };
         VeneziaWindows w;
