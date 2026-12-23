@@ -25,6 +25,7 @@ void MepCpu::reset() {
     ctrl[mepreg::cfg] = 0x10;
     pc_ = next_pc_ = 0;
     branched_ = faulted_ = sleeping_ = repeat_tail_ = false;
+    vector.reset();
     cbus_.reset();
 }
 
@@ -51,6 +52,8 @@ void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
     case mepreg::lp:
     case mepreg::epc:
     case mepreg::npc:
+        mask = media_core ? 0xFFFFFFFF : 0xFFFFFFFE;  // bit 0: the mode to return to
+        break;
     case mepreg::rpb:
         mask = 0xFFFFFFFE;
         break;
@@ -111,7 +114,7 @@ void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value) {
 
 std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
     std::uint32_t value = 0;
-    if (!cbus_.read(reg, value) && !(more_control && more_control(reg, false, value))) {
+    if (!cbus_.read(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_, "read of control bus register " + hex(reg, 4) + ", which is not modelled");
@@ -125,7 +128,7 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
 }
 
 void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
-    if (!cbus_.write(reg, value) && !(more_control && more_control(reg, true, value))) {
+    if (!cbus_.write(reg, value) && !(media_core && reg == 1)) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
@@ -140,15 +143,27 @@ bool MepCpu::can_wake() const { return cbus_.enabled() != 0; }
 
 std::uint32_t MepCpu::vector_base() const { return (ctrl[mepreg::cfg] & 0x0040'0010) == 0x10 ? 0x00040000u : 0x00800000u; }
 
+void MepCpu::branch_or_change_mode(std::uint32_t target) {
+    if (media_core && (target & 1))
+        ctrl[mepreg::psw] ^= meppsw::om;
+    branch(target);
+}
+
+void MepCpu::call_in_other_mode(std::uint32_t target) {
+    ctrl[mepreg::lp] = next_pc_ | 1;
+    ctrl[mepreg::psw] ^= meppsw::om;
+    branch(target);
+}
+
 void MepCpu::enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::uint32_t vector_offset) {
-    ctrl[mepreg::epc] = return_pc & ~1u;
+    ctrl[mepreg::epc] = (return_pc & ~1u) | (bundles() ? 1u : 0u);
     ctrl[mepreg::exc] = (ctrl[mepreg::exc] & ~0xFu) | cause;
     std::uint32_t psw = ctrl[mepreg::psw];
     // The current interrupt-enable and user-mode bits move to their "previous" places
     // and are cleared.
     psw &= ~(meppsw::iep | meppsw::ump);
     psw |= (psw & meppsw::iec) << 1 | (psw & meppsw::umc) << 1;
-    psw &= ~(meppsw::iec | meppsw::umc | (1u << 12));
+    psw &= ~(meppsw::iec | meppsw::umc | meppsw::om);
     ctrl[mepreg::psw] = psw;
     branch(vector_base() + vector_offset);
 }
@@ -174,11 +189,11 @@ void MepCpu::zero_divide() {
 void MepCpu::return_from_exception() {
     std::uint32_t& psw = ctrl[mepreg::psw];
     if (psw & meppsw::nmi) {
-        branch(ctrl[mepreg::npc]);
+        branch_or_change_mode(ctrl[mepreg::npc]);
         psw &= ~meppsw::nmi;
         return;
     }
-    branch(ctrl[mepreg::epc]);
+    branch_or_change_mode(ctrl[mepreg::epc]);
     psw &= ~(meppsw::iec | meppsw::umc);
     psw |= (psw & meppsw::iep) >> 1 | (psw & meppsw::ump) >> 1;
 }
@@ -202,6 +217,92 @@ bool MepCpu::take_pending_interrupt() {
         return true;
     }
     return false;
+}
+
+bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
+    BusFault f;
+    if (bus_.read(addr, size, value, &f))
+        return true;
+    f.access = Access::Execute;
+    fault(f);
+    return false;
+}
+
+bool MepCpu::run_instruction() {
+    std::uint32_t op = 0, ext = 0;
+    if (!fetch(pc_, 2, op))
+        return false;
+    const MepInsn* insn = nullptr;
+    const int row = mep_first_word_index(static_cast<std::uint16_t>(op));
+    if (row >= 0)
+        insn = &mep_table()[static_cast<std::size_t>(row)];
+    const bool two_words = row == -2 || (insn && insn->length == 4);
+    if (two_words) {
+        if (!fetch(pc_ + 2, 2, ext))
+            return false;
+        if (row == -2)
+            insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
+    }
+    if (insn) {
+        next_pc_ = pc_ + insn->length;
+        insn->exec(*this, op, ext);
+    } else {
+        next_pc_ = pc_ + (two_words ? 4 : 2);
+        reserved_instruction(op, two_words ? static_cast<int>(ext) : -1);
+    }
+    return true;
+}
+
+// Four halfwords. The second slot of the vector unit is the last 28 bits. Before it is
+// the first slot, which takes three shapes: beside an instruction of 16 bits it has 20
+// bits left; an instruction of 32 bits leaves it none; and a first halfword of the vector
+// unit's own form, 1111 .... .... 0111, gives it the eight bits in the middle as well.
+bool MepCpu::run_bundle() {
+    std::uint32_t low = 0, high = 0;
+    if (!fetch(pc_, 4, low) || !fetch(pc_ + 4, 4, high))
+        return false;
+    const std::uint32_t op = low & 0xFFFF, ext = low >> 16, third = high & 0xFFFF;
+    const std::uint32_t short_slot = ext << 4 | third >> 12;
+    next_pc_ = pc_ + 8;
+
+    const MepInsn* insn = nullptr;
+    Ivc2::Writes first, second;
+    bool known = true;
+    if ((op & 0xF00F) == 0xF007) {
+        known = vector.work_out(Ivc2::Slot::P0, (op >> 4 & 0xFF) << 20 | short_slot, gpr, first);
+    } else if (op >> 14 == 3) {
+        insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
+        known = insn && insn->length == 4 && third >> 12 == 0;
+    } else {
+        insn = mep_decode(static_cast<std::uint16_t>(op), 0);
+        known = insn && insn->length == 2 && vector.work_out(Ivc2::Slot::P0Short, short_slot, gpr, first);
+    }
+    if (!known) {
+        reserved_instruction(op, static_cast<int>(ext));
+        return true;
+    }
+    if (!vector.work_out(Ivc2::Slot::P1, (third & 0xFFF) << 16 | high >> 16, gpr, second)) {
+        reserved_instruction(third, static_cast<int>(high >> 16));
+        return true;
+    }
+    // Every part has read the registers by now, but for the core's instruction, which is
+    // why it comes before the results of the others.
+    if (insn)
+        insn->exec(*this, op, ext);
+    vector.commit(first, gpr);
+    vector.commit(second, gpr);
+    return true;
+}
+
+void MepCpu::vector_instruction(std::uint32_t op, std::uint32_t ext) {
+    Ivc2::Slot slot = Ivc2::Slot::P1;
+    Ivc2::Writes writes;
+    std::uint32_t insn = 0;
+    if (!media_core || !Ivc2::from_core_form(op, ext, slot, insn) || !vector.work_out(slot, insn, gpr, writes)) {
+        reserved_instruction(op, static_cast<int>(ext));
+        return;
+    }
+    vector.commit(writes, gpr);
 }
 
 RunResult MepCpu::run(std::uint64_t max_cycles) {
@@ -229,40 +330,10 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
 
         bus_.set_pc(pc_);
         diag_.set_pc(pc_);
-        BusFault f;
-        std::uint32_t op = 0, ext = 0;
-        if (!bus_.read(pc_, 2, op, &f)) {
-            f.access = Access::Execute;
-            fault(f);
-            reason = StopReason::Fault;
-            break;
-        }
-        const MepInsn* insn = nullptr;
-        const int row = mep_first_word_index(static_cast<std::uint16_t>(op));
-        if (row >= 0)
-            insn = &mep_table()[static_cast<std::size_t>(row)];
-        const bool two_words = row == -2 || (insn && insn->length == 4);
-        if (two_words) {
-            if (!bus_.read(pc_ + 2, 2, ext, &f)) {
-                f.access = Access::Execute;
-                fault(f);
-                reason = StopReason::Fault;
-                break;
-            }
-            if (row == -2)
-                insn = mep_decode(static_cast<std::uint16_t>(op), static_cast<std::uint16_t>(ext));
-        }
-
         const std::uint32_t at = pc_;
         branched_ = false;
-        if (insn) {
-            next_pc_ = at + insn->length;
-            insn->exec(*this, op, ext);
-        } else {
-            next_pc_ = at + (two_words ? 4 : 2);
-            reserved_instruction(op, two_words ? static_cast<int>(ext) : -1);
-        }
-        if (faulted_) {  // the program counter stays on the instruction that failed
+        if (!(bundles() ? run_bundle() : run_instruction()) || faulted_) {
+            // the program counter stays on the instruction that failed
             reason = StopReason::Fault;
             break;
         }

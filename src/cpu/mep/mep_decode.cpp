@@ -64,6 +64,15 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
 #define BIT3 (1u << ((op >> 8) & 7))
 #define DISP17 sext(ext << 1, 17)
 #define TARGET24 (ext << 8 | ((op >> 4) & 0x7F) << 1)
+#define DISP10 sext(ext, 10)
+#define DISP12 sext(ext, 12)
+#define VN c.vector.reg[(op >> 8) & 15]
+#define VFLAGS c.vector.control[Ivc2::kCc]
+#define VECTOR(first, second)                 \
+    if (!c.media_core) {                      \
+        c.reserved_instruction(first, second); \
+        return;                               \
+    }
 #define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
 
 struct MepOps {
@@ -71,6 +80,21 @@ struct MepOps {
     static void set_hi_lo(MepCpu& c, std::uint64_t value) {
         CR(hi) = static_cast<std::uint32_t>(value >> 32);
         CR(lo) = static_cast<std::uint32_t>(value);
+    }
+    // The lowest bits of an address that is not a multiple of the size are ignored.
+    static void store_vector(MepCpu& c, std::uint32_t addr, unsigned size, std::uint64_t value) {
+        addr &= ~(size - 1);
+        const std::uint32_t low = static_cast<std::uint32_t>(value);
+        c.store(addr, size == 8 ? 4 : size, size == 1 ? low & 0xFF : size == 2 ? low & 0xFFFF : low);
+        if (size == 8)
+            c.store(addr + 4, 4, static_cast<std::uint32_t>(value >> 32));
+    }
+    static std::uint64_t load_vector(MepCpu& c, std::uint32_t addr, unsigned size) {
+        addr &= ~(size - 1);
+        const std::uint32_t low = c.load(addr, size == 8 ? 4 : size);
+        if (size == 8)
+            return static_cast<std::uint64_t>(c.load(addr + 4, 4)) << 32 | low;
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(sext(low, 8 * size))));
     }
     static void compare_and_swap(MepCpu& c, std::uint32_t addr, unsigned size, std::uint32_t& rl, std::uint32_t rn) {
         const std::uint32_t expected = rl;

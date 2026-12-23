@@ -111,7 +111,7 @@ detail or a sign the rule is incomplete.
 | `div` of `0x80000000` by -1 | `$lo = 0x80000000`, `$hi = 0` | host behaviour |
 | `swi` | sets a request bit, taken at the next boundary if enabled | taken at once |
 | `clip`, `clipu` with 0 bits | 0 | undefined shift |
-| `jsrv`, `bsrv`, `synccp`, `cache`, `dret`, `dbreak` | reserved instruction | various |
+| `jsrv`, `bsrv`, `synccp`, `cache`, `dret`, `dbreak` | reserved instruction (Venezia's cores have the first four) | various |
 | repeat tail | a taken branch in the last slot leaves the loop | jumps back regardless |
 
 ## Control bus
@@ -143,6 +143,10 @@ stuck-wait window. A single look at a device followed by a long delay is not: wh
 device has not been read for a quarter of the window, the wait is forgotten.
 
 ## Not modelled, or guessed
+
+Venezia's cores are the same interpreter with more to it: a vector unit and bundles of 64 bits
+([ivc2.md](ivc2.md)), `cache`, register 1 of the interrupt controller, and vectors at `0x800000`
+whatever bit 4 of `$cfg` says when bit 22 is set. What follows is about the Cmep.
 
 Stand-ins 18-22 in `docs/STANDINS.md`: no cache, coprocessor or debug unit; `$id`,
 `$opt`, `$rcfg` read 0; the vector base and reset value of `$cfg`; one cycle an

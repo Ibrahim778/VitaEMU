@@ -1,0 +1,122 @@
+// Venezia's cores, with programs of our own: docs/hardware/venezia.md.
+#include <memory>
+#include <vector>
+
+#include "hw/venezia/venezia.h"
+#include "mep_asm.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+using namespace vitaemu::mepasm;
+
+namespace {
+constexpr Addr kImageAt = 0x4080'0000, kSharedAt = 0x1F84'0000;
+constexpr std::uint32_t kStart = 0x0080'0000, kShared = 0xF184'0000, kBells = 0xE310'6000, kBetween = 0x004F'1000;
+
+struct Media {
+    Diagnostics diag;
+    std::shared_ptr<Ram> image = std::make_shared<Ram>(0x80'0000), shared = std::make_shared<Ram>(0x2'0000);
+    Venezia venezia{{{kImageAt, image}, {kSharedAt, shared}}, diag, 6};
+    std::vector<std::pair<unsigned, bool>> line;
+    unsigned work = 0;
+
+    Media() {
+        venezia.windows = [] { return VeneziaWindows{kImageAt, {0x1800'0000, 0x2000'0000, 0x4000'0000, 0x4800'0000}, {0x1E00'0000, 0x2000'0000, 0x2200'0000, 0x4000'0000}}; };
+        venezia.on_interrupt = [this](unsigned slot, bool level) { line.emplace_back(slot, level); };
+        venezia.on_work = [this] { work++; };
+    }
+    void load(const Asm& a) {
+        const Bytes code = a.bytes();
+        std::copy(code.begin(), code.end(), image->bytes().begin());
+    }
+    std::uint32_t word(std::size_t at) const {
+        const auto b = shared->bytes().subspan(at, 4);
+        return b[0] | b[1] << 8 | b[2] << 16 | static_cast<std::uint32_t>(b[3]) << 24;
+    }
+};
+
+// All eight begin at the image, each with a number of its own; the ARM's ring reaches core
+// 7, which passes it to core 2, which rings back.
+void venezia_cores() {
+    Media m;
+    Asm a(kStart);
+    a.jmp24(kStart + 0x200);
+    a.org(kStart + 0x30 + 4 * 15);
+    a.jmp24(kStart + 0x300);
+    a.org(kStart + 0x30 + 4 * 17);
+    a.jmp24(kStart + 0x380);
+    a.org(kStart + 0x200);
+    a.li(r1, 0x00C0'0018); a.stc(r1, c_cfg);  // vectors in the image, one for each channel
+    a.ldc(r1, c_id); a.srli(r1, 16); a.and3(r1, r1, 7);
+    a.mov(r8, r1); a.slli(r8, 2);
+    a.li(r2, kShared + 0x10); a.add3(r2, r2, r8); a.or3(r3, r1, 0x100); a.sw(r3, r2);
+    a.li(r2, 0x004E'0000); a.add3(r2, r2, r8); a.sw(r3, r2);  // the RAM they share
+    a.li(r7, kBetween); a.mov(r4, r1); a.slli(r4, 5); a.add3(r7, r7, r4);
+    a.movu16(r2, 0xFF); a.sw16(r2, 8, r7);  // hears everyone
+    a.movu24(r2, 0xA0); a.stcb(r2, 6);
+    a.movh(r2, 2); a.stcb(r2, 2);
+    a.bnei(r1, 7, "wait");
+    a.movh(r2, 0xF000); a.stcb(r2, 5);
+    a.li(r2, 0x0002'8000); a.stcb(r2, 2);
+    a.label("wait");
+    a.movu16(r2, 0x101); a.stc(r2, c_psw);
+    a.label("again"); a.sleep(); a.bra("again");
+    a.org(kStart + 0x300);  // core 7: the ARM rings
+    a.li(r2, kBells + 0x110); a.lw(r3, r2); a.sw(r3, r2);
+    a.movi8(r3, 4); a.sw16(r3, 0x10, r7);
+    a.reti();
+    a.org(kStart + 0x380);  // core 2: core 7 calls
+    a.lw(r3, r7); a.movi8(r2, 0); a.sw(r2, r7);
+    a.li(r2, kShared + 0x40); a.sw(r3, r2);
+    a.li(r2, 0x004E'001C); a.lw(r3, r2); a.li(r2, kShared + 0x44); a.sw(r3, r2);
+    a.li(r2, kBells + 0x10); a.movi8(r3, 1); a.sw(r3, r2);
+    a.reti();
+    m.load(a);
+
+    CHECK(m.venezia.held() && m.venezia.stays_asleep() && m.venezia.run(100).cycles == 0);
+    m.venezia.hold(false);
+    CHECK(m.work == 1 && !m.venezia.stays_asleep());
+    const RunResult r = m.venezia.run(1000);
+    CHECK(r.reason == StopReason::Sleep && r.cycles > 20 && r.cycles < 100 && m.venezia.instructions() == r.cycles && m.venezia.stays_asleep());
+    for (unsigned n = 0; n < 8; n++)
+        CHECK(m.word(0x10 + 4 * n) == 0x100 + n);
+
+    m.venezia.write(0x110, 4, 1);
+    CHECK(m.work == 2 && !m.venezia.stays_asleep() && m.venezia.read(0x110, 4) == 1);
+    CHECK(m.venezia.run(1000).reason == StopReason::Sleep && m.venezia.stays_asleep());
+    CHECK(m.word(0x40) == 0x80 && m.word(0x44) == 0x107);  // core 7 called; what it left in the shared RAM
+    CHECK(m.venezia.read(0x110, 4) == 0 && m.venezia.read(0x10, 4) == 1 && m.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
+    m.venezia.write(0x10, 4, 1);
+    CHECK(m.line.size() == 2 && !m.line.back().second && !m.diag.stopped());
+
+    // Held again it hears nothing, and nothing is left of the ring back.
+    m.venezia.write(0x110, 4, 1);
+    m.venezia.run(1000);
+    m.venezia.hold(true);
+    CHECK(m.line.size() == 4 && !m.line.back().second && m.venezia.read(0x10, 4) == 0);
+    m.venezia.write(0x110, 4, 1);
+    CHECK(m.diag.stopped());
+}
+
+void venezia_stops() {
+    const auto first = [](auto&& program) {
+        auto m = std::make_unique<Media>();
+        Asm a(kStart);
+        program(a);
+        m->load(a);
+        m->venezia.hold(false);
+        CHECK(m->venezia.run(1000).reason == StopReason::Fault && m->diag.stopped());
+        return m->diag.report().detail;
+    };
+    // Where nothing is known to be: the core that asked is named.
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'5000); a.lw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x6000'0000); a.lw(r2, r1); }).empty());
+    // The second set of a core's registers takes no call.
+    CHECK(!first([](Asm& a) { a.li(r1, kBetween + 0x810); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
+}
+}  // namespace
+
+void register_venezia_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["venezia_cores"] = venezia_cores;
+    tests["venezia_stops"] = venezia_stops;
+}

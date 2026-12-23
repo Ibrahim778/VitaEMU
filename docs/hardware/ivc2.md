@@ -1,0 +1,72 @@
+# IVC2, the vector unit of Venezia's cores
+
+`src/cpu/mep/ivc2.{h,cpp}`: the unit and its operations. `src/cpu/mep/mep.cpp`: the bundles.
+
+Sources: the processor description that Toshiba's port of the GNU tools has of it (read for what the
+instructions are and do; none of its code is here), checked against the 14,054 bundles of Venezia's
+firmware of 3.65, all of which decode. Where the two leave something open it says so below.
+
+## Registers
+
+32 of 64 bits. Element 0 is in the lowest bits, for bytes, halfwords and words alike. Control
+registers of 32 bits:
+
+| Number | What |
+|---|---|
+| 0, 15 | how many bytes a funnel moves, two of them |
+| 1 | flags: a bit for each byte, from comparisons |
+| 4, 5 | what was limited in a register's elements, by slot 0 and slot 1: set and kept |
+| 6, 7 | the same for the accumulators |
+| 8-11 | which bytes the four shuffles take |
+| 16-23, 24-31 | two sets of eight accumulators of 32 bits; slot 0 uses the first, slot 1 the second |
+
+## An operation
+
+VitaEMU brings all of them into 28 bits, highest first: immediate (8), operation (5), `q` (5),
+`p` (5), `o` (5). 0 does nothing.
+
+| Operation | What |
+|---|---|
+| 01-03 | sums of bytes, halfwords, words |
+| 04 | each byte from `q` or `p`, by the flags |
+| 05-07, 09-0B | elements of `p` and `q` in turn, from the upper and the lower halves |
+| 08, 0C, 0D | `q` moved up some bytes and filled from the top of `p` |
+| 10 | one operand (`p` says which): copies, magnitudes, leading zeros, sums of pairs, one element everywhere, widening |
+| 11 | control registers 0, 1 and 15 to and from a register |
+| 12, 13 | comparisons into the flags; alone, "and" what is there, "or" it |
+| 14 | three operands (the immediate says which): sums, differences, averages, distances, logic, shuffles, narrowing, largest, smallest, shifts |
+| 15 | shifts by an immediate, and clipping to a number of bits |
+| 16, 17 | constants in every byte, halfword, word, or alone |
+| 18, 19 | registers into accumulators and back, shifts of a set, exchange of the sets |
+| 1C, 1D, 1F | bytes of a funnel, or sums, times a constant |
+| 1E | products, added, subtracted, and as fractions |
+
+A core instruction `1111 xxxx xxxx 0111` of 32 bits is one operation too, written another way;
+`Ivc2::from_core_form` turns it round.
+
+## Bundles
+
+With bit 12 of `$psw` set a core runs bundles of 64 bits, on multiples of eight. The last 28 bits are
+slot 1's. Before them:
+
+- a core instruction of 16 bits and 20 bits for slot 0,
+- a core instruction of 32 bits, and four zeros,
+- or `1111`, 8 bits, `0111`, 20 bits: slot 0 with an immediate, and no core instruction.
+
+All parts of a bundle see the registers as they were before it. `bsrv` and `jsrv` call into the other
+mode: bit 0 of `$lp`, of a jump's register and of `$epc` says that the mode changes. A repeated block
+ends one bundle after the one that `$rpe` names, as it does with instructions.
+
+## Not in the description
+
+- **The four shuffles** (operation 14, immediate 28-2B). The firmware loads control registers 8 to 11
+  with constants whose digits are byte numbers, and then uses these: digit *i* chooses result byte *i*
+  out of `p` (0-7) and `q` (8-15). Every use fits. `STANDINS.md`, 119.
+- **Fractions** (1E with immediate 2 or 3). The description's program compares and limits these as if
+  they had no sign, which cannot be meant. Here they are what the names say: the product doubled, the
+  square of the most negative number limited, and sums limited. `STANDINS.md`, 120.
+
+Any other combination of bits stops the run, as do the addresses that wrap round and the core's DSP
+instructions (`1111 nnnn mmmm 0000`), which no program has needed yet.
+
+Tested by the `ivc2_` tests.

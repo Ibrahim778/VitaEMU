@@ -82,3 +82,5 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_board_tests(std::map<std::string, std::function<void()>>& tests);
 void register_display_tests(std::map<std::string, std::function<void()>>& tests);
+void register_venezia_tests(std::map<std::string, std::function<void()>>& tests);
+void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests);

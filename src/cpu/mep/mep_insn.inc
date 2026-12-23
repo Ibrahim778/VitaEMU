@@ -109,21 +109,21 @@ MEP_INSN(beq,         "1110_nnnn_mmmm_0001", "dddd_dddd_dddd_dddd", if (RN == RM
 MEP_INSN(bne,         "1110_nnnn_mmmm_0101", "dddd_dddd_dddd_dddd", if (RN != RM) c.branch(PC + DISP17);)
 MEP_INSN(bsr_disp12,  "1011_dddd_dddd_ddd1", "", CR(lp) = NEXT; c.branch(PC + sext(op & 0xFFE, 12));)
 MEP_INSN(bsr_disp24,  "1101_1DDD_DDDD_1001", "dddd_dddd_dddd_dddd", CR(lp) = NEXT; c.branch(PC + sext(TARGET24, 24));)
-MEP_INSN(jmp_rm,      "0001_0000_mmmm_1110", "", c.branch(RM);)
+MEP_INSN(jmp_rm,      "0001_0000_mmmm_1110", "", c.branch_or_change_mode(RM);)
 MEP_INSN(jmp_target24,"1101_1TTT_TTTT_1000", "tttt_tttt_tttt_tttt", c.branch((PC & 0xF0000000) | TARGET24);)
 MEP_INSN(jsr,         "0001_0000_mmmm_1111", "", const std::uint32_t target = RM; CR(lp) = NEXT; c.branch(target);)
-MEP_INSN(ret,         "0111_0000_0000_0010", "", c.branch(CR(lp));)
+MEP_INSN(ret,         "0111_0000_0000_0010", "", c.branch_or_change_mode(CR(lp));)
 
 // ---- repeat. The block is $rpb up to the instruction after $rpe; see MepCpu::run.
 MEP_INSN(repeat,      "1110_nnnn_0000_1001", "dddd_dddd_dddd_dddd",
-         CR(rpb) = PC + 4;
-         CR(rpe) = (PC + DISP17) & ~1u;
+         CR(rpb) = NEXT;
+         CR(rpe) = (PC + DISP17) & (c.bundles() ? ~7u : ~1u);
          CR(rpc) = RN;)
 // Bit 0 of $rpe marks an endless loop. The description calls $rpc undefined afterwards;
 // the reference simulator leaves 1 there, and so does this.
 MEP_INSN(erepeat,     "1110_0000_0001_1001", "dddd_dddd_dddd_dddd",
-         CR(rpb) = PC + 4;
-         CR(rpe) = ((PC + DISP17) & ~1u) | 1;
+         CR(rpb) = NEXT;
+         CR(rpe) = ((PC + DISP17) & (c.bundles() ? ~7u : ~1u)) | 1;
          CR(rpc) = 1;)
 
 // ---- control
@@ -146,14 +146,55 @@ MEP_INSN(syncm,       "0111_0000_0001_0001", "", )
 // Prefetch hints: nothing to do without a cache.
 MEP_INSN(pref,        "0111_iiii_mmmm_0101", "", )
 MEP_INSN(prefd,       "1111_iiii_mmmm_0011", "dddd_dddd_dddd_dddd", )
-// These belong to options this core is modelled without (coprocessor, cache, debug
-// unit); the description makes them reserved instructions then.
-MEP_INSN(synccp,      "0111_0000_0010_0001", "", c.reserved_instruction(op);)
-MEP_INSN(cache,       "0111_iiii_mmmm_0100", "", if (!c.has_cache) c.reserved_instruction(op);)
+// These belong to options (coprocessor, cache, debug unit) that the Cmep is modelled
+// without; the description makes them reserved instructions then.
+MEP_INSN(synccp,      "0111_0000_0010_0001", "", if (!c.media_core) c.reserved_instruction(op);)
+MEP_INSN(cache,       "0111_iiii_mmmm_0100", "", if (!c.media_core) c.reserved_instruction(op);)
 MEP_INSN(dret,        "0111_0000_0001_0011", "", c.reserved_instruction(op);)
 MEP_INSN(dbreak,      "0111_0000_0011_0011", "", c.reserved_instruction(op);)
-MEP_INSN(jsrv,        "0001_1000_mmmm_1111", "", c.reserved_instruction(op);)
-MEP_INSN(bsrv,        "1101_1DDD_DDDD_1011", "dddd_dddd_dddd_dddd", c.reserved_instruction(op, ext);)
+MEP_INSN(jsrv,        "0001_1000_mmmm_1111", "",
+         if (c.media_core) c.call_in_other_mode(RM); else c.reserved_instruction(op);)
+MEP_INSN(bsrv,        "1101_1DDD_DDDD_1011", "dddd_dddd_dddd_dddd",
+         if (c.media_core) c.call_in_other_mode(PC + sext(TARGET24, 24)); else c.reserved_instruction(op, ext);)
+
+// ---- the vector unit (Venezia's cores only, see ivc2.h): loads, stores and branches on
+// its flags. Words and smaller take the low half of a register and are sign-extended on
+// the way in, except the two marked u.
+MEP_INSN(swcpi,       "0011_nnnn_mmmm_0000", "", VECTOR(op, -1); store_vector(c, RM, 4, VN); RM += 4;)
+MEP_INSN(lwcpi,       "0011_nnnn_mmmm_0001", "", VECTOR(op, -1); VN = load_vector(c, RM, 4); RM += 4;)
+MEP_INSN(smcpi,       "0011_nnnn_mmmm_0010", "", VECTOR(op, -1); store_vector(c, RM, 8, VN); RM += 8;)
+MEP_INSN(lmcpi,       "0011_nnnn_mmmm_0011", "", VECTOR(op, -1); VN = load_vector(c, RM, 8); RM += 8;)
+MEP_INSN(swcp,        "0011_nnnn_mmmm_1000", "", VECTOR(op, -1); store_vector(c, RM, 4, VN);)
+MEP_INSN(lwcp,        "0011_nnnn_mmmm_1001", "", VECTOR(op, -1); VN = load_vector(c, RM, 4);)
+MEP_INSN(smcp,        "0011_nnnn_mmmm_1010", "", VECTOR(op, -1); store_vector(c, RM, 8, VN);)
+MEP_INSN(lmcp,        "0011_nnnn_mmmm_1011", "", VECTOR(op, -1); VN = load_vector(c, RM, 8);)
+MEP_INSN(swcp_disp16, "1111_nnnn_mmmm_1100", "dddd_dddd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM + SIMM16, 4, VN);)
+MEP_INSN(lwcp_disp16, "1111_nnnn_mmmm_1101", "dddd_dddd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM + SIMM16, 4);)
+MEP_INSN(smcp_disp16, "1111_nnnn_mmmm_1110", "dddd_dddd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM + SIMM16, 8, VN);)
+MEP_INSN(lmcp_disp16, "1111_nnnn_mmmm_1111", "dddd_dddd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM + SIMM16, 8);)
+// The displacement is added afterwards. (Bits 10 and 11 of the second halfword select
+// addresses that wrap around; no program seen uses them, and they count as reserved.)
+MEP_INSN(sbcpa,       "1111_nnnn_mmmm_0101", "0000_00dd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM, 1, VN); RM += DISP10;)
+MEP_INSN(shcpa,       "1111_nnnn_mmmm_0101", "0001_00dd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM, 2, VN); RM += DISP10;)
+MEP_INSN(swcpa,       "1111_nnnn_mmmm_0101", "0010_00dd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM, 4, VN); RM += DISP10;)
+MEP_INSN(smcpa,       "1111_nnnn_mmmm_0101", "0011_00dd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM, 8, VN); RM += DISP10;)
+MEP_INSN(lbcpa,       "1111_nnnn_mmmm_0101", "0100_00dd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM, 1); RM += DISP10;)
+MEP_INSN(lhcpa,       "1111_nnnn_mmmm_0101", "0101_00dd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM, 2); RM += DISP10;)
+MEP_INSN(lwcpa,       "1111_nnnn_mmmm_0101", "0110_00dd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM, 4); RM += DISP10;)
+MEP_INSN(lmcpa,       "1111_nnnn_mmmm_0101", "0111_00dd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM, 8); RM += DISP10;)
+MEP_INSN(lbucpa,      "1111_nnnn_mmmm_0101", "1100_00dd_dddd_dddd", VECTOR(op, ext); VN = c.load(RM, 1); RM += DISP10;)
+MEP_INSN(lhucpa,      "1111_nnnn_mmmm_0101", "1101_00dd_dddd_dddd", VECTOR(op, ext); VN = c.load(RM & ~1u, 2); RM += DISP10;)
+MEP_INSN(sbcp,        "1111_nnnn_mmmm_0110", "0000_dddd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM + DISP12, 1, VN);)
+MEP_INSN(shcp,        "1111_nnnn_mmmm_0110", "0001_dddd_dddd_dddd", VECTOR(op, ext); store_vector(c, RM + DISP12, 2, VN);)
+MEP_INSN(lbcp,        "1111_nnnn_mmmm_0110", "0100_dddd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM + DISP12, 1);)
+MEP_INSN(lhcp,        "1111_nnnn_mmmm_0110", "0101_dddd_dddd_dddd", VECTOR(op, ext); VN = load_vector(c, RM + DISP12, 2);)
+MEP_INSN(lbucp,       "1111_nnnn_mmmm_0110", "1100_dddd_dddd_dddd", VECTOR(op, ext); VN = c.load(RM + DISP12, 1);)
+MEP_INSN(lhucp,       "1111_nnnn_mmmm_0110", "1101_dddd_dddd_dddd", VECTOR(op, ext); VN = c.load((RM + DISP12) & ~1u, 2);)
+MEP_INSN(bcpeq,       "1101_1000_iiii_0100", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS == IMM4) c.branch(PC + DISP17);)
+MEP_INSN(bcpne,       "1101_1000_iiii_0101", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS != IMM4) c.branch(PC + DISP17);)
+MEP_INSN(bcpat,       "1101_1000_iiii_0110", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (VFLAGS & IMM4) c.branch(PC + DISP17);)
+MEP_INSN(bcpaf,       "1101_1000_iiii_0111", "dddd_dddd_dddd_dddd", VECTOR(op, ext); if (!(VFLAGS & IMM4)) c.branch(PC + DISP17);)
+MEP_INSN(vector_op,   "1111_xxxx_xxxx_0111", "xxxx_xxxx_xxxx_xxxx", c.vector_instruction(op, ext);)
 
 // ---- bit manipulation
 MEP_INSN(bsetm,       "0010_0iii_mmmm_0000", "", c.store(RM, 1, c.load(RM, 1) | BIT3);)

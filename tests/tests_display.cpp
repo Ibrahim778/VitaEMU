@@ -1,5 +1,4 @@
-// The way of a picture to the panel, and the media processor's model.
-// docs/hardware/display.md, venezia.md.
+// The way of a picture to the panel: docs/hardware/display.md.
 #include <memory>
 #include <vector>
 
@@ -7,7 +6,6 @@
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
 #include "hw/display/picture.h"
-#include "hw/venezia/venezia_model.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -178,54 +176,6 @@ void dsi_timing() {
     CHECK(diag.stopped());
 }
 
-struct Media {
-    static constexpr Addr kShared = kRam, kSlot = kRam + 0x400, kSystem = kRam + 0xC00;
-    Screen s;
-    VeneziaModel venezia{s.bus, kShared, s.diag};
-    std::vector<std::pair<unsigned, bool>> line;
-    Media() {
-        venezia.on_interrupt = [this](unsigned slot, bool level) { line.emplace_back(slot, level); };
-        s.bus.write(kShared, 4, 1);
-        venezia.hold(false);
-    }
-    std::uint32_t call(unsigned function, std::uint32_t a = 0, std::uint32_t b = 0, std::uint32_t c = 0) {
-        s.bus.write(kSlot, 4, function | 0x10000);
-        s.bus.write(kSlot + 0x08, 4, a);
-        s.bus.write(kSlot + 0x0C, 4, b);
-        s.bus.write(kSlot + 0x10, 4, c);
-        s.bus.write(kSlot + 0x1C, 4, 0);
-        venezia.write(0x110, 4, 1);
-        if (!s.diag.stopped()) {
-            CHECK(s.word(kSlot + 0x1C) == 3 && line.back() == std::make_pair(0u, true) && venezia.read(0x10, 4) == 1);
-            venezia.write(0x10, 4, 1);
-            CHECK(!line.back().second);
-        }
-        return s.word(kSlot + 0x18);
-    }
-};
-
-void venezia_calls() {
-    Media m;
-    CHECK(m.s.word(Media::kShared) == 8);
-    // Its heap: what is let go is given out again, and joins what is next to it.
-    const std::uint32_t a = m.call(496, 1, 0x180), b = m.call(496, 1, 0x100);
-    CHECK(a && b == a + 0x200);
-    CHECK(m.call(497, 1, a, 0x180) == 0 && m.call(497, 1, b, 0x100) == 0 && m.call(496, 1, 0x20'0000) == a && m.call(496, 1, 1) == 0);
-    // How much memory a codec wants
-    CHECK(m.call(176, kRam + 0x8000) == 0 && m.s.word(kRam + 0x8024) == 0x5BC0 && m.call(176, 0) == static_cast<std::uint32_t>(-1001));
-    CHECK(!m.s.diag.stopped());
-    m.call(1);  // a codec, which it does not have
-    CHECK(m.s.diag.stopped());
-    Media held;
-    held.venezia.hold(true);
-    held.venezia.write(0x110, 4, 1);
-    CHECK(held.s.diag.stopped());
-    Media twice;
-    const std::uint32_t once = twice.call(496, 1, 0x100);
-    twice.call(497, 1, once, 0x100);
-    twice.call(497, 1, once, 0x100);
-    CHECK(twice.s.diag.stopped());
-}
 }  // namespace
 
 void register_display_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -234,5 +184,4 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_converts"] = iftu_converts;
     tests["dsi_timing"] = dsi_timing;
-    tests["venezia_calls"] = venezia_calls;
 }

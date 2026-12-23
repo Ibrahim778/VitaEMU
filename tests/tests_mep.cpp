@@ -633,7 +633,7 @@ void mep_fetch_fault() {
 
 void mep_decode_total() {
     const auto table = mep_table();
-    CHECK(table.size() == 140);
+    CHECK(table.size() == 173);
     std::set<const MepInsn*> reached;
     const auto matches = [&](std::uint32_t raw, bool with_second) {
         std::vector<const MepInsn*> out;
@@ -649,10 +649,10 @@ void mep_decode_total() {
     for (std::uint32_t first = 0; first < 0x10000; first++) {
         if (mep_needs_second_word(static_cast<std::uint16_t>(first))) {
             two_word_firsts++;
-            // The whole group shares the shape 1111 nnnn mmmm 0001.
-            CHECK((first & 0xF00F) == 0xF001);
-            if (first != 0xF001 && first != 0xF121)
-                continue;  // every second word for two representatives is enough
+            // Three groups: 1111 nnnn mmmm 0001, and the vector unit's 0101 and 0110.
+            CHECK((first & 0xF00F) == 0xF001 || (first & 0xF00F) == 0xF005 || (first & 0xF00F) == 0xF006);
+            if (first != 0xF001 && first != 0xF121 && first != 0xF125 && first != 0xF126)
+                continue;  // every second word for a few representatives is enough
             for (std::uint32_t second = 0; second < 0x10000; second++) {
                 const auto m = matches(first | second << 16, true);
                 CHECK(m.size() <= 1);
@@ -675,7 +675,7 @@ void mep_decode_total() {
             }
         }
     }
-    CHECK(two_word_firsts == 256);
+    CHECK(two_word_firsts == 3 * 256);
     CHECK(reached.size() == table.size());
     for (const MepInsn& insn : table)
         CHECK(insn.name && insn.exec && (insn.length == 2 || insn.length == 4) && (insn.match & ~insn.mask) == 0);

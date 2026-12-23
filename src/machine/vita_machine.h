@@ -19,7 +19,7 @@
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
 #include "hw/gpu/sgx.h"
-#include "hw/venezia/venezia_model.h"
+#include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
@@ -161,9 +161,11 @@ public:
     std::string where() const;
 
 private:
-    enum : unsigned { kCmep = 0, kArm0 = 1, kProcessors = 5, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = kProcessors;  // for diagnostics only
-    static_assert(kProcessors + 1 == Diagnostics::kProcessors);
+    // Venezia's eight cores have one turn together.
+    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kProcessors = 6, kNobody = kProcessors };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6;  // for diagnostics, where each core counts
+    static_assert(kVenezia0 + Venezia::kCores == Diagnostics::kProcessors);
+    static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
         std::string source;
@@ -174,7 +176,9 @@ private:
 
     void annotate(MachineEvent& event);
     void apply_reset_write(Picoseconds at);
-    bool runnable(unsigned processor) const { return processor == kCmep ? cmep_state_ == CmepState::Running : released_; }
+    bool runnable(unsigned processor) const {
+        return processor == kCmep ? cmep_state_ == CmepState::Running : processor == kVenezia ? !venezia_->held() : released_;
+    }
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.
     Picoseconds now();
@@ -217,6 +221,7 @@ private:
     Random random_;                       // DMA controller 5's
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
+    std::shared_ptr<Venezia> venezia_;
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;

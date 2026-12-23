@@ -15,9 +15,10 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 | ARM, kernel | the kernel's modules, threads and drivers; the boot logo | [kernel-start.md](docs/boot/kernel-start.md) |
 | Shell | `SceShell` and the applications it starts, as user processes, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
 
-Two parts are *models*: they answer as the firmware of the chip would, without running it.
-They are the GPU's microkernel and Venezia, the media processor. The GPU's shader programs
-are run for what they are, in software. There is no network yet,
+One part is a *model*: the GPU's microkernel, whose commands are answered as it would, without
+running it. The GPU's shader programs are run for what they are, in software. Venezia, the media
+processor, runs its own firmware on eight MeP cores, but its accelerators for pictures and video
+are missing. There is no network yet,
 and a boot takes about 15 times as long as on the console.
 
 A device or a register the emulator does not know stops the run and is named; nothing is

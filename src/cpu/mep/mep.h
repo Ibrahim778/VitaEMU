@@ -3,12 +3,12 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include <span>
 
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/ivc2.h"
 #include "cpu/mep/mep_control_bus.h"
 
 namespace vitaemu {
@@ -42,7 +42,8 @@ inline constexpr unsigned pc = 0, lp = 1, sar = 2, rpb = 4, rpe = 5, rpc = 6, hi
 // $psw bits.
 namespace meppsw {
 inline constexpr std::uint32_t iec = 1u << 0, iep = 1u << 1, umc = 1u << 2, ump = 1u << 3, swi_enable = 0xF0,
-                               hie = 1u << 8, nmi = 1u << 9, halt = 1u << 11;
+                               hie = 1u << 8, nmi = 1u << 9, halt = 1u << 11,
+                               om = 1u << 12;  // the core runs bundles of 64 bits
 }
 
 class MepCpu : public Cpu {
@@ -79,10 +80,11 @@ public:
     // purpose, so by default one stops the run after the exception has been entered.
     bool stop_on_reserved_instruction = true;
 
-    // What this core is made with, beyond the Cmep.
-    bool has_cache = false;
-    // Registers of its control bus that the Cmep's does not have. False: nor does this one.
-    std::function<bool(std::uint32_t reg, bool write, std::uint32_t& value)> more_control;
+    // One of Venezia's cores: it has caches, which hide nothing here, and register 1 of the
+    // interrupt controller, where what an edge left behind is cleared. It also has the
+    // vector unit, with its instructions, and the mode in which it runs bundles.
+    bool media_core = false;
+    Ivc2 vector;
 
 private:
     friend struct MepOps;
@@ -90,7 +92,15 @@ private:
     std::uint32_t load(std::uint32_t addr, unsigned size);
     void store(std::uint32_t addr, unsigned size, std::uint32_t value);
     void fault(const BusFault& f);
-    void branch(std::uint32_t target) { next_pc_ = target & ~1u; branched_ = true; }
+    bool bundles() const { return ctrl[mepreg::psw] & meppsw::om; }
+    void branch(std::uint32_t target) { next_pc_ = target & (bundles() ? ~7u : ~1u); branched_ = true; }
+    // A jump whose target carries in bit 0 whether the mode changes.
+    void branch_or_change_mode(std::uint32_t target);
+    void call_in_other_mode(std::uint32_t target);
+    bool fetch(std::uint32_t addr, unsigned size, std::uint32_t& value);
+    bool run_instruction();
+    bool run_bundle();
+    void vector_instruction(std::uint32_t op, std::uint32_t ext);
 
     std::uint32_t vector_base() const;
     void enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::uint32_t vector_offset);
