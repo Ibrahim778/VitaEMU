@@ -291,16 +291,17 @@ Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_
 - `skbl_starts_secure_kernel`: every write either side makes to the mailbox and to the
   Cmep's reset register between `0x88` and `0x89`, and the state `secure_kernel` is left
   in.
-- `skbl_reaches_a9`, `skbl_silent_a9`: MMU and caches on at `0x88`; each core's codes in
-  order, the monitor calls, every core in the non-secure world at the end, the interrupt
-  controller on for both worlds and idle, where the run stops, and that only the first
-  console touches the second DDR controller.
+- `kernel_starts`, `kernel_starts_silent`: MMU and caches on at `0x88`; each core's codes in
+  order, the monitor calls, every core in the non-secure world at `0xA9`, the interrupt
+  controller on for both worlds and idle until then, and that only the first console
+  touches the second DDR controller. Then on from `0xA9`: which commands the eMMC gets
+  (reading only), and where the run stops.
 - `skbl_repeatable`, `skbl_slice_1`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`: the
   same boot once more, at other ARM slices, and with the cores forgetting translated code
-  and addresses before every turn. Each checks what `skbl_reaches_a9` does about the end,
+  and addresses before every turn. Each checks what `kernel_starts` does about `0xA9`,
   and leaves the digest of its run (each core's instruction count and the clock at every
   code).
-- `skbl_same_run`: those digests and `skbl_reaches_a9`'s are one and the same. ctest runs the
+- `skbl_same_run`: those digests and `kernel_starts`'s are one and the same. ctest runs the
   others first; on its own it is skipped.
 - `run_command_real_to_a9`: the command's report and exit status, with and without
   `--until 0xa9`.

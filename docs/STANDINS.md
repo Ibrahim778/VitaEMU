@@ -82,6 +82,7 @@ this page, it is a bug.
 | 75 | A write of 0 to 3 to Bigmac `+0x104` does nothing, and the word goes on reading 0 (no channel busy). A larger value stops the run | What the two bits do | `Bigmac::write` (`src/hw/cmep/bigmac.cpp`); `docs/hardware/bigmac.md` | A program that depends on it |
 | 76 | The compatibility RAM is 2 MiB at `0x1C000000`, on the ARM's bus only, and is there from power-on | Whatever turns it on, and the PSP-side processor it belongs to | `VitaMachine` (`src/machine/vita_machine.cpp`) | The compatibility processor |
 | 77 | Every console has the gigabyte of STANDINS 41, whatever its DIP switches: `--dip 32` changes which branches the loaders take, not the hardware | A retail console: 512 MiB, revision word with bit 31 set | `MachineOptions::dram_bytes` (`src/machine/cmep_machine.h`), `Ddrc` | A console that can be made as a retail one |
+| 79 | The second and third SD controllers (`0xE0C00000`, `0xE0C10000`) have nothing in them | A game card, and the Wi-Fi chip, which every console has | `VitaMachine` (`src/machine/vita_machine.cpp`) | Models of the two |
 
 ## Proven against Sony's files
 

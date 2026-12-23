@@ -34,6 +34,7 @@ using testfw::RealFirmware;
 
 namespace {
 
+constexpr std::size_t kCodesToA9 = 18 + 3 * 10;  // progress codes, core 0's and the others'
 constexpr std::uint64_t kLimit = 200'000'000;  // about three times what a whole run takes
 
 std::string hex_of(ByteSpan s) {
@@ -116,10 +117,9 @@ struct Skbl {
         std::printf("  the memory's size: %08x, %08x in slot 0x513 (flags %08x)\n", told, kept, vm.cmep.keyring.flags(0x513));
         CHECK(told == 0x40000000 && kept == 0x40000000);
     }
-    // Runs to the place where this build is known to end, just past 0xA9: the kernel boot
-    // loader of the non-secure world turns to the SD host controllers
-    // (docs/boot/kernel-boot-loader.md, "What runs today").
-    void to_the_end() {
+    // Runs until every core has shown 0xA9, the last progress code there is, and checks
+    // what has happened on the way.
+    void to_a9() {
         // Who has called the secure monitor since core 0's 0xA1, and the last code that
         // core had shown by then. And everything the interrupt controller says.
         std::vector<std::pair<unsigned, unsigned>> monitor_calls;
@@ -134,22 +134,27 @@ struct Skbl {
         unsigned interrupts = 0;
         const auto gic_trace = vm.gic().on_trace;
         vm.gic().on_trace = [&](const std::string&) { interrupts++; };
-        const VitaMachine::End end = vm.run(kLimit);
+        const VitaMachine::End end = vm.run(kLimit, 0xA9);
+        // The cores show it within some 35,000 instructions of each other.
+        const auto all_there = [this] {
+            for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
+                if (const std::vector<unsigned> own = codes_of(who); own.empty() || own.back() != 0xA9)
+                    return false;
+            return true;
+        };
+        for (int i = 0; i < 1000 && !all_there() && !vm.cmep.diag.stopped(); i++)
+            vm.run(100);
         vm.gic().on_trace = gic_trace;
         for (unsigned n = 0; n < 4; n++)
             vm.core(n).on_trace = nullptr;
-        CHECK(end == VitaMachine::End::Stopped);
-        const StopReport& r = vm.cmep.diag.report();
-        std::printf("  the end: %s\n", r.detail.substr(0, 60).c_str());
-        CHECK(r.kind == "bus fault");
-        CHECK(r.detail.find("core 0: write of 4 bytes at e3100110") == 0);
+        CHECK(end == VitaMachine::End::Reached && !vm.cmep.diag.stopped());
         const std::vector<unsigned> zero = {0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
                                             0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9};
         const std::vector<unsigned> others = {0x85, 0x86, 0x87, 0x88, 0x89, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9};
         CHECK(codes_of("arm0") == zero);
         for (const char* other : {"arm1", "arm2", "arm3"})
             CHECK(codes_of(other) == others);
-        CHECK(codes_since_release().size() == zero.size() + 3 * others.size());  // and nobody else showed one
+        CHECK(codes_since_release().size() == kCodesToA9);  // and nobody else showed one
         for (unsigned n = 0; n < 4; n++)
             CHECK(!vm.core(n).secure());
         // Core 0 alone has gone to the monitor: between 0xA1 and 0xA2, and between 0xA8
@@ -164,6 +169,17 @@ struct Skbl {
         CHECK(interface == 0xB && distributor == 3 && interrupts == 0);
         // Secure_kernel waits for the next request.
         CHECK(vm.cmep.cpu.sleeping() && vm.cmep.cpu.can_wake());
+    }
+    // Runs on from 0xA9 to the place where this build is known to end
+    // (docs/boot/kernel-boot-loader.md, "What runs today"): the stop's kind, and how its
+    // text begins. No further progress code comes.
+    void to_the_stop(const std::string& kind, const std::string& detail) {
+        const VitaMachine::End end = vm.run(kLimit);
+        const StopReport& r = vm.cmep.diag.report();
+        std::printf("  the end: %s: %s\n", r.kind.c_str(), r.detail.substr(0, 60).c_str());
+        CHECK(end == VitaMachine::End::Stopped);
+        CHECK(r.kind == kind && r.detail.find(detail) == 0);
+        CHECK(codes_since_release().size() == kCodesToA9);
     }
     // The codes one processor has shown since the release, in order.
     std::vector<unsigned> codes_of(const std::string& source) {
@@ -340,7 +356,7 @@ void skbl_starts_secure_kernel() {
 
     // Then it sleeps, both words empty, interrupt channel 8 enabled and nothing else, and
     // it has locked the firmware-version slot against writing.
-    s.to_the_end();
+    s.to_a9();
     CHECK(said.size() == expected.size() + 2 && said.back() == "cmep e0000010 ffffffff");
     CHECK(cmep.mailbox().to_arm() == 0 && cmep.mailbox().from_arm() == 0);
     CHECK(cmep.cpu.control_bus_read(2) == 0x100 && (cmep.cpu.pc() & 0xFFF00000) == 0x00800000);
@@ -374,16 +390,35 @@ void keep_digest(const std::string& test, const VitaMachine& vm) {
 void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {}) {
     forget_digest(test);
     Skbl s(real, options);
-    s.to_the_end();
+    s.to_a9();
     keep_digest(test, s.vm);
 }
 
+// What the loader and the kernel ask the eMMC for from now on: reading, and no command
+// that writes or erases.
+void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands) {
+    s.vm.cmep.diag.set_sink([&commands](const std::string& line) {
+        if (const std::size_t at = line.find("emmc CMD"); at != std::string::npos)
+            commands[static_cast<unsigned>(std::stoul(line.substr(at + 8)))]++;
+    });
+    s.vm.cmep.diag.enable(Channel::Mmio, false);
+    s.vm.cmep.diag.enable(Channel::Emmc, true);
+}
+void only_reads(const std::map<unsigned, unsigned>& commands) {
+    CHECK(commands.count(18) == 1);
+    for (const auto& [index, count] : commands) {
+        std::printf("  CMD%u: %u\n", index, count);
+        const std::vector<unsigned> known = {0, 1, 2, 3, 5, 6, 7, 8, 9, 13, 16, 18, 23, 55};
+        CHECK(std::find(known.begin(), known.end(), index) != known.end());
+    }
+}
+
 // To where this build ends, on the console as generated: a development kit's branches.
-void skbl_reaches_a9() {
+void kernel_starts() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
-    forget_digest("skbl_reaches_a9");
+    forget_digest("kernel_starts");
     Skbl s(real);
     unsigned ddrc1 = 0;
     count_ddrc1(s, ddrc1);
@@ -392,16 +427,20 @@ void skbl_reaches_a9() {
     // The banner is all there is on the serial ports, as at 0x83.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).size() == (port == 1 ? 232u : 0u));
-    s.to_the_end();
+    s.to_a9();
+    std::map<unsigned, unsigned> commands;
+    note_card_commands(s, commands);
+    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e0000054");
+    only_reads(commands);
     // By now the non-secure world's loader has said something too, on the same port.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
     std::printf("%s", s.vm.digest().c_str());  // codes, instruction counts and times: nothing of the firmware's
-    keep_digest("skbl_reaches_a9", s.vm);
+    keep_digest("kernel_starts", s.vm);
 }
 
 // The same with DIP switch 32: a released console's branches, and no text.
-void skbl_silent_a9() {
+void kernel_starts_silent() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -409,7 +448,11 @@ void skbl_silent_a9() {
     unsigned ddrc1 = 0;
     count_ddrc1(s, ddrc1);
     s.to_88();
-    s.to_the_end();
+    s.to_a9();
+    std::map<unsigned, unsigned> commands;
+    note_card_commands(s, commands);
+    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e0000054");
+    only_reads(commands);
     CHECK(ddrc1 == 0);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());
@@ -417,7 +460,7 @@ void skbl_silent_a9() {
 }
 
 // The same console and settings give the same run, to the instruction: this one and
-// skbl_reaches_a9's.
+// kernel_starts's.
 void skbl_repeatable() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
@@ -467,11 +510,11 @@ void skbl_same_run() {
             throw TestFailure(test + " left no digest in " + file.string());
         return digest;
     };
-    const std::string reference = digest_of("skbl_reaches_a9");
+    const std::string reference = digest_of("kernel_starts");
     CHECK(reference.find("arm0 0xa9 ") != std::string::npos);
     for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
         if (digest_of(test) != reference)
-            throw TestFailure(std::string(test) + " did not run as skbl_reaches_a9 did: compare their files in " +
+            throw TestFailure(std::string(test) + " did not run as kernel_starts did: compare their files in " +
                               digest_file(test).parent_path().string());
 }
 
@@ -529,8 +572,8 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_silent_console"] = skbl_silent_console;
     tests["skbl_repeatable"] = skbl_repeatable;
     tests["skbl_starts_secure_kernel"] = skbl_starts_secure_kernel;
-    tests["skbl_reaches_a9"] = skbl_reaches_a9;
-    tests["skbl_silent_a9"] = skbl_silent_a9;
+    tests["kernel_starts"] = kernel_starts;
+    tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

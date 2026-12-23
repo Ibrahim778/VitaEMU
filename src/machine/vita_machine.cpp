@@ -53,7 +53,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
 
     // The ARM's address space: the scratch buffer twice, DRAM and a second bank of it,
     // its own devices, and the objects the Cmep's bus has for GPIO 0, the UARTs,
-    // pervasive and the first DDR controller.
+    // pervasive, the first DDR controller and the eMMC's SD controller.
     const std::shared_ptr<Ram> scratch = cmep.secure_ram0(), dram = cmep.dram();
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
@@ -73,6 +73,11 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
     arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
+    // The eMMC's controller goes on writing through the Cmep's bus. The other two, for the
+    // game card and the Wi-Fi chip, have nothing in them.
+    arm_bus.map_device(armmap::sdif0, 0x100, cmep.sdif_ptr());
+    arm_bus.map_device(armmap::sdif1, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif1"));
+    arm_bus.map_device(armmap::sdif2, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif2"));
     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
     // An access is the running core's, with the view of the world it is in; the host's

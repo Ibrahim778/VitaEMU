@@ -5,7 +5,15 @@ Controller and JEDEC eMMC specifications for the register and command meanings.
 
 ## Host controller, `0xE0B00000`
 
-Only what second_loader drives is modelled. Any other offset, or a listed offset at
+The Cmep and the ARM see the same controller at the same address. Its ADMA2 transfers go
+through the Cmep's bus whoever starts them, so a descriptor that points at memory only
+the ARM has (`0x80000000`, `0x1C000000`) stops the run before a byte is written.
+
+The ARM has two more controllers of the kind, `0xE0C00000` (`sdif1`) and `0xE0C10000`
+(`sdif2`), with nothing in them (`docs/STANDINS.md`, 79). The present state of an empty
+one reads `0x00020000`, and every command ends in a command time-out.
+
+Only what second_loader and the non-secure kernel boot loader drive is modelled. Any other offset, or a listed offset at
 another width, stops the run.
 
 | Offset | Width | Behaviour |

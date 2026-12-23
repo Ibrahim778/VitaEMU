@@ -90,6 +90,7 @@ public:
     std::shared_ptr<Gpio> gpio_ptr(unsigned port) const { return gpios_.at(port); }
     std::shared_ptr<Pervasive> pervasive_ptr() const { return pervasive_; }
     std::shared_ptr<Ddrc> ddrc_ptr() const { return ddrc_; }
+    std::shared_ptr<Sdif> sdif_ptr() const { return sdif_; }
     std::shared_ptr<Ram> secure_ram0() const { return secure_ram0_; }  // the scratch buffer
     std::shared_ptr<Ram> dram() const { return dram_; }
     Mailbox& mailbox() { return *mailbox_; }

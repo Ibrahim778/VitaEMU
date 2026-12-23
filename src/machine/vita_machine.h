@@ -32,6 +32,7 @@ inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
+inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
 inline constexpr Addr long_timer5 = 0xE20B6000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 }

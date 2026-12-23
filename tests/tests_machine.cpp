@@ -1778,6 +1778,107 @@ void vita_machine_memory_map() {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// ---- the eMMC from the ARM
+
+std::uint32_t word_at(VitaMachine& m, Addr at);
+
+// One command to the SD controller at r0, as a loader gives it; the status it leaves is
+// taken into r2 (normal) and r3 (error) and cleared. r1 is used.
+constexpr std::uint32_t strh_r0(unsigned rt, std::uint32_t o) { return 0xE1C000B0u | rt << 12 | (o >> 4) << 8 | (o & 15); }
+constexpr std::uint32_t ldrh_r0(unsigned rt, std::uint32_t o) { return 0xE1D000B0u | rt << 12 | (o >> 4) << 8 | (o & 15); }
+void sd_command(arm::Prog& p, unsigned index, std::uint32_t argument, std::uint16_t mode, unsigned flags) {
+    p.li(1, argument);
+    p.op(arm::str(1, 0, 0x08));
+    p.li(1, mode);
+    p.op(strh_r0(1, 0x0C));
+    p.li(1, index << 8 | flags);
+    p.op(strh_r0(1, 0x0E));
+    p.op(ldrh_r0(2, 0x30));
+    p.op(ldrh_r0(3, 0x32));
+    p.op(strh_r0(2, 0x30));
+    p.op(strh_r0(3, 0x32));
+}
+
+// Core 0 brings the card up and has sector 5 put at `target` by ADMA2, in two pieces.
+void emit_read_of_sector_5(arm::Prog& p, Addr target) {
+    constexpr Addr kTable = armmap::dram + 0x2000;
+    p.li(4, kTable);
+    for (unsigned i = 0; i < 2; i++) {
+        p.li(5, 0x100u << 16 | (i == 0 ? 0x21u : 0x23u));  // 0x100 bytes; the second is the last
+        p.op(arm::str(5, 4, 8 * i));
+        p.li(5, target + 0x100 * i);
+        p.op(arm::str(5, 4, 8 * i + 4));
+    }
+    p.li(0, armmap::sdif0);
+    sd_command(p, 0, 0, 0, 0x00);
+    sd_command(p, 1, 0x40000080, 0, 0x02);
+    sd_command(p, 2, 0, 0, 0x09);
+    sd_command(p, 3, 0x10000, 0, 0x1A);
+    sd_command(p, 9, 0x10000, 0, 0x09);
+    sd_command(p, 7, 0x10000, 0, 0x1A);
+    p.op(arm::mov_imm(1, 0x10));
+    p.op(0xE5C01028u);                  // strb r1, [r0, #0x28]: 32-bit ADMA2
+    p.li(1, 0x200);
+    p.op(strh_r0(1, 0x04));             // blocks of 512 bytes
+    p.op(arm::mov_imm(1, 1));
+    p.op(strh_r0(1, 0x06));             // one
+    p.li(1, kTable);
+    p.op(arm::str(1, 0, 0x58));
+    sd_command(p, 17, 5, 0x13, 0x3A);
+    p.op(arm::kWfi);
+}
+
+void vita_machine_arm_reads_emmc() {
+    MemoryBlockDevice dev(16);
+    Bytes sector(512);
+    for (std::size_t i = 0; i < sector.size(); i++)
+        sector[i] = static_cast<std::uint8_t>(i * 5 + (i >> 8) + 1);
+    dev.write(5, 1, sector);
+    const auto run = [&](VitaMachine& m, Addr target) {
+        arm::Prog p = arm::park_other_cores();
+        emit_read_of_sector_5(p, target);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        return m.run(20000);
+    };
+    {
+        VitaMachine m(small());
+        m.cmep.attach_emmc(dev);
+        CHECK(run(m, armmap::dram + 0x3000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.core(0).reg(2) == 0x0003 && m.core(0).reg(3) == 0);  // command and transfer complete
+        CHECK(m.cmep.sdif().commands_run() == 7);
+        Bytes seen(512);
+        CHECK(m.arm_bus.read_block(armmap::dram + 0x3000, seen) && seen == sector);
+        CHECK(mem(m.cmep, cmepmap::dram + 0x3000, 512) == sector);
+    }
+    {
+        // Nothing in the socket: every command times out, and the loader is told so.
+        VitaMachine m(small());
+        CHECK(run(m, armmap::dram + 0x3000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.core(0).reg(2) == 0x8000 && m.core(0).reg(3) == 0x0001);
+        CHECK(word_at(m, armmap::dram + 0x3000) == 0);
+    }
+    // The controller writes where the Cmep can: not to memory that only the ARM has. The
+    // run stops, and nothing has been written.
+    for (Addr target : {armmap::dram2, armmap::compat_ram}) {
+        VitaMachine m(small());
+        m.cmep.attach_emmc(dev);
+        CHECK(run(m, target) == VitaMachine::End::Stopped && m.cmep.diag.report().kind == "sdif");
+        CHECK(word_at(m, target) == 0 && word_at(m, target + 0x100) == 0);
+    }
+    // The other two controllers have nothing in them.
+    VitaMachine m(small());
+    m.cmep.attach_emmc(dev);
+    std::uint32_t v = 0;
+    static_assert(armmap::sdif0 == 0xE0B00000 && armmap::sdif1 == 0xE0C00000 && armmap::sdif2 == 0xE0C10000);
+    CHECK(m.arm_bus.read(armmap::sdif0 + 0x24, 4, v) && v != 0x00020000);
+    for (Addr base : {armmap::sdif1, armmap::sdif2}) {
+        CHECK(m.arm_bus.read(base + 0x24, 4, v) && v == 0x00020000);
+        CHECK(m.arm_bus.write(base + 0x0E, 2, 0) && m.arm_bus.read(base + 0x30, 2, v) && v == 0x8000);
+        CHECK(!m.arm_bus.read(base + 0x40, 4, v) && !m.cmep.bus.read(base + 0x24, 4, v));
+    }
+}
+
 // All of a development kit's memory: one gigabyte, the same for the Cmep, its DMA and
 // the ARM, and nothing after it that is not the ARM's second bank.
 void vita_machine_whole_dram() {
@@ -3638,6 +3739,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
