@@ -1,6 +1,6 @@
 # VitaEMU design
 
-Date: 2026-12-21. Status: approved 2026-12-21; milestones 1 to 4 are built.
+Date: 2026-12-21. Status: approved 2026-12-21; milestones 1 to 7 are built.
 
 ## Intent
 
