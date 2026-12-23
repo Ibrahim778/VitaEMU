@@ -157,8 +157,9 @@ void gpu_pds() {
 
     const auto pixel = w.small({0x0E40'0900, 0, 0, 0, 1, 2, 3, 4}, {0x0700'0012, 0x0704'1024, 0x0700'0185});
     program = read_pds(view, pixel.at, pixel.size);
-    CHECK(program.inputs.size() == 1 && program.inputs[0].iterator == 0x0E40'0900 && program.inputs[0].iterated && !program.inputs[0].wide);
-    CHECK(program.inputs[0].textured && program.inputs[0].halves && (program.inputs[0].texture == TextureWords{1, 2, 3, 4}));
+    CHECK(program.inputs.size() == 1 && program.inputs[0].iterator == 0x0E40'0900 && program.inputs[0].value_registers == 2 &&
+          program.inputs[0].texture_registers == 1);
+    CHECK(program.inputs[0].textured && program.inputs[0].format == 2 && (program.inputs[0].texture == TextureWords{1, 2, 3, 4}));
 
     const auto vertex = w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x2F01'81A3});
     program = read_pds(view, vertex.at, vertex.size);
@@ -492,6 +493,25 @@ void gpu_texture_formats() {
     const Texture& t = cache.get(view, texture_words(3, 0x85, 8, 4, w.put(data)));
     CHECK(t.pixel(0, 0) == 0xFF00'00FF && t.pixel(1, 0) == 0xFFFF'0000 && t.pixel(2, 0) == 0xFF55'00AA && t.pixel(3, 0) == 0xFFAA'0055);
     CHECK(throws<GpuUnknown>([&] { first(0x1E, 0, data); }));
+
+    // 16-bit floats: 1, 2, -0.5 and 0.25, and between two pixels of them
+    using Four = std::array<float, 4>;
+    data = Words(64, 0);
+    data[0] = 0x4000'3C00;
+    data[1] = 0x3400'B800;
+    const auto floats = [&](std::uint32_t format, std::uint32_t swizzle, float u) {
+        TextureCache kept;
+        TextureWords words = texture_words(3, format, 8, 4, w.put(data), swizzle);
+        words[0] |= u > 0.1f ? 0x1000 : 0;  // smooth
+        float out[4][64];
+        const float v = 0.125f;
+        kept.get(view, words).sample(&u, &v, nullptr, out, 1);
+        return Four{out[0][0], out[1][0], out[2][0], out[3][0]};
+    };
+    CHECK(floats(0x1B, 0, 0) == (Four{1, 2, -0.5f, 0.25f}) && floats(0x1B, 1, 0) == (Four{-0.5f, 2, 1, 0.25f}));
+    CHECK(floats(0x1B, 2, 0) == (Four{0.25f, -0.5f, 2, 1}) && floats(0x1B, 3, 0) == (Four{2, -0.5f, 0.25f, 1}) && floats(0x1B, 6, 0) == (Four{0.25f, -0.5f, 2, 1}));
+    CHECK(floats(0x1B, 0, 0.125f) == (Four{0.5f, 1, -0.25f, 0.125f}));
+    CHECK(floats(0x0B, 0, 0) == (Four{1, 0, 0, 0}) && floats(0x0B, 2, 0) == (Four{1, 1, 1, 1}) && floats(0x0B, 4, 0) == (Four{1, 1, 1, 0}) && floats(0x0B, 6, 0) == (Four{0, 0, 0, 1}));
 }
 
 void gpu_texture_sampling() {
@@ -514,17 +534,20 @@ struct Scene : World {
     Renderer renderer{bus};
     std::uint32_t picture = put(Words(kWidth * kHeight, 0x1234'5678), 4096);
     std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
-    std::uint32_t cull = 0;
+    std::uint32_t cull = 0, format = 0x1'0000;
     std::array<std::uint32_t, 2> clip{0, 0};
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
     std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, colour = 0xA;
+    // What a pixel is given instead, how, and its program
+    std::uint32_t iterator = 0, iterate = 0x0700'0052;
+    std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
     Words stream;
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
         const auto nothing = small({}, {});
-        const std::uint32_t shade = shader({kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}});
-        const auto pixel = small({0x0ED0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {0x0700'0052, 0x0704'0185});
+        const std::uint32_t shade = shader(pixels);
+        const auto pixel = small({iterator ? iterator : 0x2EC0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185});
         const std::uint32_t block = put({1u << 0 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 12 | 1u << 14, front, nothing.at >> 4 | nothing.size << 27, 0,
                                          pixel.at >> 4 | pixel.size << 27, clip[0], clip[1], bits(kWidth / 2.0f), bits(kWidth / 2.0f), bits(kHeight / 2.0f),
                                          bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), outputs, cull, coordinates});
@@ -540,7 +563,7 @@ struct Scene : World {
         stream.push_back(0xC000'0000);
         const std::uint32_t black = shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
         const auto nothing = small({}, {}), background = small({black, 0, 0, 0}, {0x0700'0185});
-        const std::array<std::uint32_t, 6> surface{0x1'0000, picture, kWidth / 2 - 1, 0, 0, (kWidth - 1) | (kHeight - 1) << 12};
+        const std::array<std::uint32_t, 6> surface{format, picture, kWidth / 2 - 1, 0, 0, (kWidth - 1) | (kHeight - 1) << 12};
         std::vector<std::array<std::uint32_t, 2>> end{kStart};
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});
@@ -632,6 +655,47 @@ void gpu_picture_coordinates() {
     s.outputs = 8u << 24 | 0x1000, s.coordinates = 2, s.colour = 0;
     s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
     CHECK(throws<GpuUnknown>([&] { s.render(); }));
+}
+
+void gpu_picture_formats() {
+    // The same colour as 32-bit floats and as bytes; and where on the screen the pixel is
+    const struct {
+        std::uint32_t iterator, iterate;
+        std::array<std::uint32_t, 2> shade;
+        std::uint32_t picture;
+    } cases[] = {{0x0ED0'A00F, 0x0700'0032, {0x40A4'0C3D, 0xA01D'8002}, 0x80FF'6633},
+                 {0x0EC0'A00F, 0x0700'0002, {0x5004'0001, 0xA000'0000}, 0x80FF'6633},
+                 {0x0E40'D00F, 0x0700'0012, {0x40A4'0C3D, 0xA009'0002}, 0x1529'1529}};
+    for (const auto& c : cases) {
+        Scene s;
+        s.iterator = c.iterator, s.iterate = c.iterate, s.pixels = {kStart, c.shade};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0.2f, 0.4f, 1, 0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        if (s.at(40, 20) != c.picture)
+            std::printf("  %x: %08x\n", c.iterator, s.at(40, 20));
+        CHECK(s.at(40, 20) == c.picture);
+    }
+    // A picture of 16-bit floats, eight bytes a pixel: the same colour in the four orders
+    const std::uint32_t orders[4][2] = {{0x3400'0000, 0x3800'3C00}, {0x3400'3C00, 0x3800'0000}, {0x3C00'3800, 0x0000'3400}, {0x0000'3800, 0x3C00'3400}};
+    for (std::uint32_t n = 0; n < 4; n++) {
+        Scene s;
+        s.format = 0x0101'0000 | n << 20;
+        s.picture = s.put(Words(Scene::kWidth * Scene::kHeight * 2, 0), 4096);
+        s.pixels = {kStart, {0x5000'0001, 0xA000'0000}, {0x5004'0001, 0xA020'0081}};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0.25f, 1, 0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        const std::uint32_t at = s.picture + 8 * (20 * Scene::kWidth + 40);
+        if (s.memory().word(at) != orders[n][0] || s.memory().word(at + 4) != orders[n][1])
+            std::printf("  %u: %08x %08x\n", n, s.memory().word(at), s.memory().word(at + 4));
+        CHECK(s.memory().word(at) == orders[n][0] && s.memory().word(at + 4) == orders[n][1]);
+    }
+    // Too few registers, a fixed-point value, a depth
+    for (const auto& [iterator, iterate] : {std::pair{0x0ED0'A00Fu, 0x0700'0012u}, {0x1EC0'A00Fu, 0x0700'0032u}, {0x0E80'D00Fu, 0x0700'0022u}}) {
+        Scene s;
+        s.iterator = iterator, s.iterate = iterate;
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
 }
 
 void gpu_picture_depth_and_clip() {
@@ -781,6 +845,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
+    tests["gpu_picture_formats"] = gpu_picture_formats;
     tests["gpu_picture_coordinates"] = gpu_picture_coordinates;
     tests["gpu_picture_depth_and_clip"] = gpu_picture_depth_and_clip;
     tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;

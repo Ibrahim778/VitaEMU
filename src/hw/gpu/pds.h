@@ -21,9 +21,10 @@ struct PdsLoad {
 // Something interpolated or read for every pixel; it goes to the next free registers.
 struct PdsInput {
     std::uint32_t iterator;
-    bool wide, iterated;       // two registers for a result as it is stored; the value itself is wanted
-    bool textured, halves;     // a texture is read there, and gives four 16-bit floats
-    TextureWords texture;
+    unsigned value_registers, texture_registers;  // how many each gives, if there is one
+    bool textured = false;
+    unsigned format = 0;  // of what the texture gives: as it is stored, -, four 16-bit floats, four of 32 bits
+    TextureWords texture{};
 };
 
 struct PdsProgram {

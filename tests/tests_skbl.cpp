@@ -543,7 +543,7 @@ void kernel_shows_logo() {
     for (std::uint32_t pixel : last)
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});
     std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
-    CHECK(hex_of(sha256(shown)) == "?");
+    CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
 }
 
 // The same console and settings give the same run, to the instruction: this one and

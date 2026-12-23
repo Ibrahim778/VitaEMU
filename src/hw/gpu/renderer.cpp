@@ -38,14 +38,13 @@ std::string hex(std::uint32_t v) {
 // What a draw's pixels need, all of it the same for each of them.
 struct Renderer::Shading {
     struct Input {
-        int value = -1;             // where among a vertex's floats it starts, or -1
+        int value = -1;             // where among a vertex's floats it starts, or -1; 0 is the pixel's place on the screen
         unsigned channels = 0;      // that are wanted of it
         unsigned given = 0;         // that there are
-        bool value_halves = false;
+        UsseFormat format = UsseFormat::F32;  // and how: bytes, 16-bit or 32-bit floats
         const Texture* texture = nullptr;
         int place = -1;             // of the texture; -1: the pixel's own place on the screen
-        bool halves = false;
-        bool wide = false;
+        UsseFormat texture_format = UsseFormat::U8;
     };
     bool shades = true;
     UsseProgram program;
@@ -70,6 +69,7 @@ struct Renderer::Picture {
     bool written = false;           // the picture goes to memory
     std::uint32_t at = 0, swizzle = 0;
     unsigned stride = 0;            // bytes
+    unsigned pixel = 4;             // bytes of one: 4 of 8 bits, or 4 floats of 16
     std::vector<std::uint8_t*> pages;
     float depth = 1;
     std::uint32_t stencil = 0;
@@ -81,7 +81,8 @@ struct Renderer::Picture {
 
 struct Renderer::Tile {
     UsseMachine machine;
-    alignas(32) std::array<std::uint32_t, kTile * kTile> colour;
+    alignas(32) std::array<std::uint32_t, kTile * kTile * 2> colour;  // the second half: what else 8 bytes hold
+    unsigned words = 1;  // of a pixel
     std::array<float, kTile * kTile> depth;
     std::array<std::uint8_t, kTile * kTile> stencil;
 
@@ -335,16 +336,35 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     for (const PdsInput& input : fetch.inputs) {
         const std::uint32_t it = input.iterator;
         Shading::Input i;
-        const bool whole_screen = it == 0xF800 && input.textured && !input.iterated;
+        const bool whole_screen = it == 0xF800 && input.textured && input.format <= 2;
         if (!whole_screen) {
+            // Two bits only say that nothing follows: 25 no value, 11 no texture.
             const std::uint32_t value = it >> 12 & 15, sampled = it & 15, top = it >> 16;
-            if (input.iterated != (value != 15) || input.textured != (sampled != 15) || (input.textured && (it & 0xFF0) != 0x900) ||
-                (input.iterated ? (top & 0xFF0F) != 0x0E00 : top != 0) || (top >> 4 & 3) > 1)
+            const bool iterated = value != 15, colour = value == 0xA || value == 0xB;
+            if (input.textured != (sampled != 15) || (it & 0x7F0) != (input.textured ? 0x100u : 0u) || (iterated ? (top & 0xCD2F) != 0x0C00 : top != 0))
                 throw GpuUnknown("an interpolation " + hex(it));
-            if (input.iterated) {
+            if (iterated) {
                 i.channels = (it >> 22 & 3) + 1;
-                i.value_halves = it >> 20 & 1;
-                varying(value, i.value, i.given);
+                const std::uint32_t how = top >> 4 & 0x301;
+                if (how == 0x200)
+                    i.format = UsseFormat::F16;
+                else if (how == (colour ? 1u : 0u))
+                    i.format = UsseFormat::F32;
+                else if (how == 0 && colour)
+                    i.format = UsseFormat::U8;
+                else
+                    throw GpuUnknown("an interpolation " + hex(it));
+                if (value == 0xD) {
+                    if (i.channels > 2)
+                        throw GpuUnknown("the depth of a pixel for its program");
+                    i.value = 0;
+                    i.given = 2;
+                } else {
+                    varying(value, i.value, i.given);
+                }
+                const unsigned registers = i.format == UsseFormat::F32 ? i.channels : i.format == UsseFormat::F16 ? (i.channels + 1) / 2 : 1;
+                if (registers != input.value_registers)
+                    throw GpuUnknown("an interpolation " + hex(it) + " for " + std::to_string(input.value_registers) + " registers");
             }
             if (input.textured) {
                 unsigned given = 0;
@@ -353,9 +373,11 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         }
         if (input.textured) {
             i.texture = &textures_.get(memory, input.texture);
-            i.halves = input.halves;
+            static constexpr unsigned kRegistersOf[4] = {1, 0, 2, 4};
+            if (input.texture_registers != kRegistersOf[input.format])
+                throw GpuUnknown("a texture of format " + std::to_string(input.format) + " for " + std::to_string(input.texture_registers) + " registers");
+            i.texture_format = input.format == 0 ? UsseFormat::U8 : input.format == 2 ? UsseFormat::F16 : UsseFormat::F32;
         }
-        i.wide = input.wide;
         out.inputs.push_back(i);
     }
     return out;
@@ -493,18 +515,19 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         }
         if (memory.words<2>(at + 8) != std::array<std::uint32_t, 2>{0x0120'0082, 0xFB24'0000})
             throw GpuUnknown("how the program for the end of a tile ends");
-        constexpr std::uint32_t kEnabled = 0x1'0000;
+        constexpr std::uint32_t kEnabled = 0x1'0000, kFourHalves = 0x0100'0000;
         picture.written = surface[0] & kEnabled;
-        if (surface[0] & ~(kEnabled | 0x0030'0000u) || surface[3])
+        picture.pixel = surface[0] & kFourHalves ? 8 : 4;
+        if (surface[0] & ~(kEnabled | kFourHalves | 0x0030'0000u) || surface[3])
             throw GpuUnknown("a picture of format " + hex(surface[0]));
         picture.swizzle = surface[0] >> 20 & 3;
         picture.at = surface[1];
-        picture.stride = (surface[2] + 1) * 2 * 4;
+        picture.stride = (surface[2] + 1) * 2 * picture.pixel;
         picture.width = std::min(picture.width, (surface[5] & 0xFFF) + 1);
         picture.height = std::min(picture.height, (surface[5] >> 12 & 0xFFF) + 1);
         if (picture.written)
             for (std::uint32_t page = picture.at / GpuView::kPage;
-                 page <= (picture.at + picture.stride * (picture.height - 1) + picture.width * 4 - 1) / GpuView::kPage; page++)
+                 page <= (picture.at + picture.stride * (picture.height - 1) + picture.width * picture.pixel - 1) / GpuView::kPage; page++)
                 picture.pages.push_back(memory.page(page * GpuView::kPage));
     }
 
@@ -568,6 +591,11 @@ void Renderer::Tile::shade(const Shading& s, const Triangle* t, unsigned tile_x,
                 w[n] = 1.0f / (t->w[0] + t->w[1] * px[n] + t->w[2] * py[n]);
     }
     const auto interpolate = [&](int from, float* to) {
+        if (from < 4) {
+            for (unsigned n = 0; n < kLanes; n++)
+                to[n] = from ? static_cast<float>(tile_y * kTile + line + n / kTile) + 0.5f : static_cast<float>(tile_x * kTile + n % kTile) + 0.5f;
+            return;
+        }
         const float* const p = &t->values[static_cast<std::size_t>(from - 4) * 3];
         for (unsigned n = 0; n < kLanes; n++)
             to[n] = p[0] + p[1] * px[n] + p[2] * py[n];
@@ -576,32 +604,49 @@ void Renderer::Tile::shade(const Shading& s, const Triangle* t, unsigned tile_x,
                 to[n] *= w[n];
     };
     unsigned reg = 0;
+    // One channel after the other, in one of the three formats
+    const auto give = [&](unsigned c, UsseFormat format, const float* from) {
+        const unsigned each = format == UsseFormat::F32 ? 1 : format == UsseFormat::F16 ? 2 : 4;
+        UsseMachine::Register& to = machine.primary[reg + c / each];
+        if (format == UsseFormat::F32) {
+            std::memcpy(to.data(), from, sizeof to);
+            return;
+        }
+        alignas(32) UsseMachine::Register part;
+        if (format == UsseFormat::F16)
+            to_halves(from, part.data(), kLanes);
+        else
+            for (unsigned n = 0; n < kLanes; n++)
+                part[n] = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(from[n], 0.0f, 1.0f) * 255.0f + 0.5f));
+        const unsigned shift = c % each * (32 / each);
+        for (unsigned n = 0; n < kLanes; n++)
+            to[n] = shift ? to[n] | part[n] << shift : part[n];
+    };
+    const auto registers_of = [](unsigned channels, UsseFormat format) {
+        return format == UsseFormat::F32 ? channels : format == UsseFormat::F16 ? (channels + 1) / 2 : 1;
+    };
     for (const Shading::Input& i : s.inputs) {
-        if (i.value >= 0)
+        if (i.value >= 0) {
             for (unsigned c = 0; c < i.channels; c++) {
                 if (c < i.given)
                     interpolate(i.value + static_cast<int>(c), value);
                 else
                     std::fill_n(value, kLanes, c == 3 ? 1.0f : 0.0f);
-                if (!i.value_halves) {
-                    std::memcpy(machine.primary[reg++].data(), value, sizeof value);
-                    continue;
-                }
-                UsseMachine::Register& to = machine.primary[reg + c / 2];
-                alignas(32) UsseMachine::Register halves;
-                to_halves(value, halves.data(), kLanes);
-                for (unsigned n = 0; n < kLanes; n++)
-                    to[n] = c % 2 ? (to[n] & 0xFFFF) | halves[n] << 16 : halves[n];
+                give(c, i.format, value);
             }
-        if (i.value >= 0 && i.value_halves)
-            reg += (i.channels + 1) / 2;
+            reg += registers_of(i.channels, i.format);
+        }
         if (!i.texture)
             continue;
         const Texture& texture = *i.texture;
         if (i.place < 0) {  // the pixel of the same place
-            UsseMachine::Register& to = machine.primary[reg++];
-            for (unsigned n = 0; n < kLanes; n++)
-                to[n] = texture.pixel(std::min(tile_x * kTile + n % kTile, texture.width - 1), std::min(tile_y * kTile + line + n / kTile, texture.height - 1));
+            for (unsigned n = 0; n < kLanes; n++) {
+                const unsigned x = std::min(tile_x * kTile + n % kTile, texture.width - 1), y = std::min(tile_y * kTile + line + n / kTile, texture.height - 1);
+                texture.pixel(x, y, n, texels);
+            }
+            for (unsigned c = 0; c < 4; c++)
+                give(c, i.texture_format, texels[c]);
+            reg += registers_of(4, i.texture_format);
             continue;
         }
         interpolate(i.place, place[0]);
@@ -612,28 +657,18 @@ void Renderer::Tile::shade(const Shading& s, const Triangle* t, unsigned tile_x,
                 small[n] = std::fabs(place[0][n | 1] - place[0][n & ~1u]) * static_cast<float>(texture.width) > 1.0f ||
                            std::fabs(place[1][n | 32] - place[1][n & ~32u]) * static_cast<float>(texture.height) > 1.0f;
         texture.sample(place[0], place[1], small, texels, kLanes);
-        if (!i.halves) {
-            UsseMachine::Register& to = machine.primary[reg++];
-            to.fill(0);
-            for (unsigned c = 0; c < 4; c++)
-                for (unsigned n = 0; n < kLanes; n++)
-                    to[n] |= static_cast<std::uint32_t>(static_cast<std::int32_t>(texels[c][n] * 255.0f + 0.5f)) << (8 * c);
-            continue;
-        }
-        for (unsigned c = 0; c < 4; c += 2) {
-            alignas(32) UsseMachine::Register low, high;
-            to_halves(texels[c], low.data(), kLanes);
-            to_halves(texels[c + 1], high.data(), kLanes);
-            UsseMachine::Register& to = machine.primary[reg++];
-            for (unsigned n = 0; n < kLanes; n++)
-                to[n] = low[n] | high[n] << 16;
-        }
+        for (unsigned c = 0; c < 4; c++)
+            give(c, i.texture_format, texels[c]);
+        reg += registers_of(4, i.texture_format);
     }
-    std::uint32_t* const pixels = &colour[line * kTile];
-    std::copy_n(pixels, kLanes, machine.output[0].data());
+    for (unsigned o = 0; o < words; o++)
+        std::copy_n(&colour[(o * kTile + line) * kTile], kLanes, machine.output[o].data());
     machine.run(s.program, const_cast<UsseMachine::Uniforms&>(s.uniforms), s.textures, kLanes);
-    for (unsigned n = 0; n < kLanes; n++)
-        pixels[n] = (pixels[n] & ~covered[n]) | (machine.output[0][n] & covered[n]);
+    for (unsigned o = 0; o < words; o++) {
+        std::uint32_t* const pixels = &colour[(o * kTile + line) * kTile];
+        for (unsigned n = 0; n < kLanes; n++)
+            pixels[n] = (pixels[n] & ~covered[n]) | (machine.output[o][n] & covered[n]);
+    }
 }
 
 namespace {
@@ -669,6 +704,7 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
     alignas(32) std::uint32_t covered[kLanes];
     std::fill_n(covered, kLanes, ~0u);
     tile.colour.fill(0);
+    tile.words = picture.pixel / 4;
     tile.depth.fill(picture.depth);
     tile.stencil.fill(static_cast<std::uint8_t>(picture.stencil));
     for (unsigned line = 0; line < kTile; line += 2)
@@ -752,15 +788,24 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         return;
     const unsigned wide = std::min(kTile, picture.width - tile_x * kTile), high = std::min(kTile, picture.height - tile_y * kTile);
     for (unsigned y = 0; y < high; y++) {
-        std::uint32_t* const pixels = &tile.colour[y * kTile];
-        if (picture.swizzle)
+        std::uint32_t* pixels = &tile.colour[y * kTile];
+        std::uint32_t both[2 * kTile];
+        if (picture.pixel == 8) {
+            for (unsigned x = 0; x < wide; x++) {
+                const std::uint32_t first = pixels[x], second = pixels[kTile * kTile + x], r = first & 0xFFFF, b = second & 0xFFFF;
+                const std::uint32_t g = first & 0xFFFF'0000, a = second & 0xFFFF'0000;
+                both[2 * x] = picture.swizzle == 0 ? first : picture.swizzle == 1 ? b | g : picture.swizzle == 2 ? a >> 16 | b << 16 : a >> 16 | r << 16;
+                both[2 * x + 1] = picture.swizzle == 0 ? second : picture.swizzle == 1 ? r | a : picture.swizzle == 2 ? g >> 16 | r << 16 : g >> 16 | b << 16;
+            }
+            pixels = both;
+        } else if (picture.swizzle)
             for (unsigned x = 0; x < wide; x++) {
                 const std::uint32_t p = pixels[x], r = p & 255, g = p >> 8 & 255, b = p >> 16 & 255, a = p >> 24;
                 pixels[x] = picture.swizzle == 1 ? b | g << 8 | r << 16 | a << 24 : picture.swizzle == 2 ? a | b << 8 | g << 16 | r << 24 : a | r << 8 | g << 16 | b << 24;
             }
-        const std::uint32_t from = picture.at % GpuView::kPage + (tile_y * kTile + y) * picture.stride + tile_x * kTile * 4;
-        for (std::uint32_t done = 0; done < wide * 4;) {
-            const std::uint32_t at = from + done, inside = at % GpuView::kPage, length = std::min(wide * 4 - done, GpuView::kPage - inside);
+        const std::uint32_t from = picture.at % GpuView::kPage + (tile_y * kTile + y) * picture.stride + tile_x * kTile * picture.pixel;
+        for (std::uint32_t done = 0; done < wide * picture.pixel;) {
+            const std::uint32_t at = from + done, inside = at % GpuView::kPage, length = std::min(wide * picture.pixel - done, GpuView::kPage - inside);
             std::memcpy(picture.pages[at / GpuView::kPage] + inside, reinterpret_cast<const std::uint8_t*>(pixels) + done, length);
             done += length;
         }

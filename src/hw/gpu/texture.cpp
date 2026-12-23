@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 
+#include "hw/gpu/usse.h"
+
 namespace vitaemu {
 
 namespace {
@@ -16,7 +18,7 @@ std::string hex(std::uint32_t v) {
 
 enum class Layout { Swizzled = 0, Linear = 3, Tiled = 4, Strided = 6 };
 enum Format : std::uint32_t {
-    kU8 = 0x00, kU4444 = 0x02, kU1555 = 0x04, kU565 = 0x05, kU8U8 = 0x07, kU8888 = 0x0C,
+    kU8 = 0x00, kU4444 = 0x02, kU1555 = 0x04, kU565 = 0x05, kU8U8 = 0x07, kF16 = 0x0B, kU8888 = 0x0C, kF16x4 = 0x1B,
     kBc1 = 0x85, kBc2 = 0x86, kBc3 = 0x87, kP4 = 0x94, kP8 = 0x95, kU888 = 0x98,
 };
 
@@ -40,11 +42,13 @@ unsigned bits_of(std::uint32_t format) {
     case kU1555:
     case kU565:
     case kU8U8:
+    case kF16:
         return 16;
     case kU888:
         return 24;
     case kU8888:
         return 32;
+    case kF16x4:
     case kBc1:
         return 64;
     case kBc2:
@@ -231,7 +235,31 @@ Shape shape_of(const TextureWords& w) {
     return s;
 }
 
+// The same orders as for bytes.
+std::array<float, 4> halves(std::uint32_t format, std::uint32_t swizzle, const std::uint8_t* from) {
+    if (format == kF16) {
+        const float v = from_half(little(from, 2)), other = swizzle == 2 || swizzle == 7 ? 1.0f : 0.0f;
+        if (swizzle < 3)
+            return {v, other, other, other};
+        if (swizzle > 5)
+            return {other, other, other, v};
+        return {v, v, v, swizzle == 3 ? v : swizzle == 4 ? 0.0f : 1.0f};
+    }
+    static constexpr std::uint8_t kOrder[4][4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {3, 2, 1, 0}, {1, 2, 3, 0}};
+    std::array<float, 4> out;
+    for (unsigned c = 0; c < 4; c++)
+        out[c] = c == 3 && swizzle > 3 ? 1.0f : from_half(little(from + 2 * kOrder[swizzle & 3][c], 2));
+    return out;
+}
+
 void take_apart(const Shape& s, const std::vector<std::uint8_t>& stored, const std::vector<std::uint8_t>& palette, Texture& t) {
+    if (s.format == kF16x4 || s.format == kF16) {
+        t.floats.reserve(std::size_t{t.width} * t.height);
+        for (unsigned y = 0; y < t.height; y++)
+            for (unsigned x = 0; x < t.width; x++)
+                t.floats.push_back(halves(s.format, s.swizzle, stored.data() + place(s, x, y, s.width, s.height) * (s.bits / 8)));
+        return;
+    }
     t.pixels.resize(std::size_t{t.width} * t.height);
     if (s.blocks) {
         const unsigned across = (s.width + 3) / 4, down = (s.height + 3) / 4;
@@ -289,6 +317,26 @@ float held(float v) { return v > -1e6f ? (v < 1e6f ? v : 1e6f) : (v <= -1e6f ? -
 void Texture::sample(const float* at_u, const float* at_v, const bool* small, float (*out)[64], unsigned count) const {
     const int w = static_cast<int>(width), h = static_cast<int>(height);
     const float fw = static_cast<float>(width), fh = static_cast<float>(height);
+    if (!floats.empty()) {
+        const auto texel = [&](int x, int y) { return floats[static_cast<std::size_t>(inside(y, h, v)) * width + static_cast<std::size_t>(inside(x, w, u))].data(); };
+        for (unsigned n = 0; n < count; n++) {
+            const float x = held(at_u[n] * fw), y = held(at_v[n] * fh);
+            if (!(small && small[n] ? smooth_small : smooth_large)) {
+                const float* const p = texel(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
+                for (unsigned c = 0; c < 4; c++)
+                    out[c][n] = p[c];
+                continue;
+            }
+            const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f), fx = x - 0.5f - left, fy = y - 0.5f - top;
+            const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
+            const float *const a = texel(x0, y0), *const b = texel(x0 + 1, y0), *const d = texel(x0, y0 + 1), *const e = texel(x0 + 1, y0 + 1);
+            for (unsigned c = 0; c < 4; c++) {
+                const float upper = a[c] + (b[c] - a[c]) * fx, lower = d[c] + (e[c] - d[c]) * fx;
+                out[c][n] = upper + (lower - upper) * fy;
+            }
+        }
+        return;
+    }
     for (unsigned n = 0; n < count; n++) {
         const float x = held(at_u[n] * fw), y = held(at_v[n] * fh);
         if (!(small && small[n] ? smooth_small : smooth_large)) {

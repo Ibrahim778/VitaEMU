@@ -248,7 +248,7 @@ foreach(t
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers soc_timer_counts soc_timer_interrupts soc_timer_unknown_settings vita_machine_alarm bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state
-        run_command_arm_fresh input_script_reads run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
+        run_command_arm_fresh input_script_reads run_command_ends_in_time run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
@@ -269,7 +269,7 @@ foreach(t
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_picture gpu_picture_interpolates gpu_picture_coordinates gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
+        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_picture gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_paces_sound register_list_starts
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_calls
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions

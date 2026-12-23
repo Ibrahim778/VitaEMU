@@ -48,7 +48,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
         case kIterate:
             // Only the first of the four words counts; the bits that would choose the others
             // say how it is wanted.
-            program.inputs.push_back({moved(0), (code & 0x40) != 0, (code & 0x10) != 0, false, false, {}});
+            program.inputs.push_back({moved(0), (code >> 4 & 3) + 1, (code >> 6 & 3) + 1});
             break;
         case kLoad:
             if (moved(1) >> 16)
@@ -60,8 +60,8 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             if (!input || input->textured)
                 throw GpuUnknown("a texture that is read without a place");
             input->textured = true;
-            input->halves = (code & 0x20) != 0;
-            if (code & 0xFD0)
+            input->format = code >> 4 & 3;
+            if (code & 0xFC0)
                 throw GpuUnknown("PDS instruction " + hex(code));
             input->texture = {from(0), from(1), from(2), from(3)};
             break;

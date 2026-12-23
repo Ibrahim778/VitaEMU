@@ -78,6 +78,19 @@ the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the
 and textures for a pixel, and then they start a USSE program. Their data come first, in two
 banks of two words in turns.
 
+What a pixel is given is one word each: bits 15:12 the value (0-9 texture coordinates, 10 and 11
+the colours, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
+bits 29:28 and 20 the format (coordinates: 0 32-bit floats; colours: 0 bytes, bit 20 32-bit
+floats; both: bit 29 16-bit floats), bits 3:0 the coordinates at which a texture is read (15
+none). Bits 25 and 11 say that no more values, or textures, follow. The PDS instruction says how
+many registers the value and the texture take, and the next one the format of what a texture
+gives.
+
+A picture is written as four bytes a pixel, or, with bit 24 of the first word that the end of a
+tile gives, as four 16-bit floats, eight bytes a pixel: then a pixel program has two output
+registers. Bits 21:20 are the order of the channels, as for textures (format 0x1B; 0x0B is one
+16-bit float).
+
 **USSE** instructions are 64 bits, by the top five:
 
 | | |

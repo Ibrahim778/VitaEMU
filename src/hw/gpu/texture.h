@@ -30,10 +30,16 @@ struct Texture {
     Outside u = Outside::Repeat, v = Outside::Repeat;
     bool smooth_small = false, smooth_large = false;  // shown smaller, larger than it is: the four nearest pixels are mixed
     std::vector<std::uint32_t> pixels;                // red in the lowest byte, then green, blue and alpha
+    std::vector<std::array<float, 4>> floats;         // instead of these, for formats that hold more
 
     // One pixel of every place; small says whether each is shown smaller than it is.
     void sample(const float* at_u, const float* at_v, const bool* small, float (*out)[64], unsigned count) const;
     std::uint32_t pixel(unsigned x, unsigned y) const { return pixels[std::size_t{y} * width + x]; }
+    void pixel(unsigned x, unsigned y, unsigned n, float (*out)[64]) const {
+        const std::size_t at = std::size_t{y} * width + x;
+        for (unsigned c = 0; c < 4; c++)
+            out[c][n] = floats.empty() ? static_cast<float>(pixels[at] >> (8 * c) & 255) * (1.0f / 255.0f) : floats[at][c];
+    }
 };
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.

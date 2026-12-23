@@ -3863,6 +3863,29 @@ void input_script_reads() {
     }
 }
 
+// --seconds ends the run on the machine's clock, however much is left to do; --picture
+// writes nothing for a panel that is off.
+void run_command_ends_in_time() {
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::branch(arm::kAlways, p.here(), p.here()));
+    const Asm forever = loader_releasing(p);
+    const auto limited = [&](std::uint64_t ms) {
+        return run_made_up_loader(forever, [&](RunRequest& r) {
+            r.time_limit = ms * 1'000'000'000;
+            r.max_instructions = UINT64_MAX;
+        });
+    };
+    CHECK(limited(2).status == 1 && limited(2).lines == limited(2).lines && limited(2).lines != limited(3).lines);
+
+    const fs_path file = std::filesystem::temp_directory_path() / "vitaemu-no-picture.png";
+    std::filesystem::remove(file);
+    const Ran dark = run_made_up_loader(forever, [&](RunRequest& r) {
+        r.time_limit = 1'000'000'000;
+        r.picture_file = file;
+    });
+    CHECK(dark.has("the panel shows nothing: no picture was written") && !std::filesystem::exists(file));
+}
+
 void run_command_counts_core_0() {
     const auto program = [](unsigned core_0_shows) {
         arm::Prog p = per_core_prologue();
@@ -3935,6 +3958,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["secure_kernel_handover_state"] = secure_kernel_handover_state;
     tests["run_command_arm_fresh"] = run_command_arm_fresh;
     tests["input_script_reads"] = input_script_reads;
+    tests["run_command_ends_in_time"] = run_command_ends_in_time;
     tests["run_command_counts_core_0"] = run_command_counts_core_0;
     tests["secure_kernel_refuses_wrong_state"] = secure_kernel_refuses_wrong_state;
     tests["secure_kernel_refuses_wrong_flags"] = secure_kernel_refuses_wrong_flags;
