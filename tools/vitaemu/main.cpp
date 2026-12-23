@@ -81,10 +81,11 @@ void usage(std::FILE* to) {
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
         "       Without it the writes last as long as the run.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
-        "       syscon, event, arm, irq, separated by commas. arm is what a core does:\n"
+        "       syscon, event, arm, irq, cp, separated by commas. arm is what a core does:\n"
         "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
         "       interrupt controller does: interrupts sent, taken and ended, and the cores'\n"
-        "       lines. Key material is never printed.\n"
+        "       lines. cp is each packet between the kit and its communication processor: link,\n"
+        "       protocol, code and size. Key material is never printed.\n"
         "--keys names the directory with the sceutils key files and keys_page.txt.\n"
         "       Without it, VITAEMU_KEYS is used.\n",
         kLastKnownProgress);

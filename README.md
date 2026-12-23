@@ -128,9 +128,10 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
-  `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
+  `irq`, `cp`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
   changes of world, sleep and wake. `irq` is what the interrupt controller does:
-  interrupts sent, taken and ended, and the cores' lines. Values read from or written to key registers, and the
+  interrupts sent, taken and ended, and the cores' lines. `cp` is each packet between the
+  kit and its communication processor: link, protocol, code and size. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
 

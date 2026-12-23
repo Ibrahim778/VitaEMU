@@ -1,0 +1,33 @@
+// DECI4P, the packets between a development kit, its communication processor and the PC:
+// a header of 16 bytes (size in 24 bits, version, source, destination, protocol, a zero
+// word), then the protocol's own data. docs/hardware/debug-sdio.md.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "common/bytes.h"
+
+namespace vitaemu::deci4p {
+
+inline constexpr std::size_t kHeader = 16, kLargest = 0x11000;
+inline constexpr std::uint8_t kVersion = 0x40;
+inline constexpr std::uint16_t kNodeCp = 0x6000;
+inline constexpr std::uint32_t kDcmp = 0x100, kTsmp = 0x2000, kCpup = 0x3000;
+inline constexpr std::uint32_t kKernelText = 0x90030080;  // and the three after: one for each core
+
+inline std::size_t size_of(ByteSpan p) { return rd32(p, 0) & 0xFFFFFF; }
+inline std::uint16_t source(ByteSpan p) { return rd16(p, 4); }
+inline std::uint16_t destination(ByteSpan p) { return rd16(p, 6); }
+inline std::uint32_t protocol(ByteSpan p) { return rd32(p, 8); }
+
+// A packet of zeroes after its header, `size` bytes in all.
+inline Bytes packet(std::size_t size, std::uint16_t from, std::uint16_t to, std::uint32_t protocol_number) {
+    Bytes p(size);
+    wr32(p, 0, static_cast<std::uint32_t>(size) | std::uint32_t{kVersion} << 24);
+    wr32(p, 4, from | std::uint32_t{to} << 16);
+    wr32(p, 8, protocol_number);
+    return p;
+}
+
+}  // namespace vitaemu::deci4p

@@ -34,6 +34,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
         {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
         {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
         {"arm", Channel::Arm},     {"irq", Channel::Irq},
+        {"cp", Channel::Cp},
     };
     std::vector<Channel> out;
     std::size_t start = 0;

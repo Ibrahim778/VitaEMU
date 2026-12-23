@@ -718,6 +718,7 @@ int main(int argc, char** argv) {
     register_vip_tests(all);
     register_ivc2_tests(all);
     register_m4v_tests(all);
+    register_devkit_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)
