@@ -220,7 +220,7 @@ void video_stops() {
         }
     };
     CHECK(unreadable(1) && unreadable(4) && u.get(0x0A) == 0);
-    CHECK(u.refuses(0x04, 0xF0100) && u.refuses(0x04, 0xF0101));  // the encoder
+    CHECK(u.refuses(0x04, 0xF0002) && u.refuses(0x04, 0xF0101));
     CHECK(u.refuses(0x84, 1 << 8));                               // the 8x8 transform
     CHECK(u.refuses(0x58, 0) && u.refuses(0x87, 0));
     CHECK(u.refuses(0x07, 1) && u.refuses(0x07, 0x700));  // no such command, and a slice that was not set

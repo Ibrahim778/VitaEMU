@@ -6,6 +6,7 @@
 
 #include "cpu/mep/mep.h"
 #include "hw/register_list.h"
+#include "hw/venezia/cabac_unit.h"
 #include "hw/venezia/video_unit.h"
 
 namespace vitaemu {
@@ -19,6 +20,7 @@ constexpr Addr kUncached = 0xF000'0000, kUncachedSize = 0x0200'0000;
 constexpr Addr kNmiVector = 0, kNmiVectorSize = 0x10;
 constexpr Addr kWork = 0x004E'0000, kWorkSize = 0x1'0000;  // the RAM the cores share
 constexpr Addr kLocks = 0x004F'D000;
+constexpr Addr kCabac = 0x004E'8000, kCabacBuffers = 0x014E'8800;  // its registers lie in the shared RAM's range
 constexpr Addr kCacheLine = 0x004B'0000, kCache = 0x004F'0000, kCalls = 0x004F'1000;
 constexpr Addr kDoorbells = 0xE310'6000;
 constexpr Addr kVideo = 0x004F'5000;
@@ -167,7 +169,12 @@ Venezia::Cores::Cores(Venezia& owner) {
         map(kPublic + n * kPublicSize, w.public_memory[n], kPublicSize, "public memory");
         map(kUncached + n * kUncachedSize, w.uncached[n], kUncachedSize, "uncached memory");
     }
-    bus.map_ram(kWork, owner.work_, 0, kWorkSize, "work ram");
+    constexpr Addr kBelow = kCabac - kWork, kAbove = kBelow + CabacUnit::kSize;
+    bus.map_ram(kWork, owner.work_, 0, kBelow, "work ram");
+    bus.map_ram(kWork + kAbove, owner.work_, kAbove, kWorkSize - kAbove, "work ram");
+    const auto bins = std::make_shared<Ram>(CabacUnit::kBuffersSize);
+    bus.map_ram(kCabacBuffers, bins, 0, CabacUnit::kBuffersSize, "CABAC buffers");
+    bus.map_device(kCabac, CabacUnit::kSize, std::make_shared<CabacUnit>(bins));
     bus.map_ram(kNmiVector, std::make_shared<Ram>(kNmiVectorSize), 0, kNmiVectorSize, "nmi vector");
     // The level 2 cache: what is written back or dropped of one line of 256 bytes, or of all,
     // is done at once, for nothing is kept from memory here.

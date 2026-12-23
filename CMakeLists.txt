@@ -119,6 +119,7 @@ target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 add_library(vitaemu_mep STATIC
     src/cpu/mep/ivc2.cpp
     src/cpu/mep/bit_reader.cpp
+    src/cpu/mep/bin_writer.cpp
     src/cpu/mep/mep.cpp
     src/cpu/mep/mep_decode.cpp
     src/cpu/mep/mep_control_bus.cpp)
@@ -145,6 +146,10 @@ add_library(vitaemu_ernie STATIC
     src/hw/venezia/video_unit.cpp
     src/hw/venezia/avc_slice.cpp
     src/hw/venezia/m4v_unit.cpp
+    src/hw/venezia/cabac_unit.cpp
+    src/hw/venezia/avc_writer.cpp
+    src/hw/venezia/video_unit_encode.cpp
+    src/hw/venezia/cabac_tables.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
@@ -216,7 +221,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
@@ -284,7 +289,7 @@ foreach(t
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
-        video_intra video_between video_bits video_stops
+        video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops

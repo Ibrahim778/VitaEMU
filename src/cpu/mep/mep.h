@@ -8,6 +8,7 @@
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/bin_writer.h"
 #include "cpu/mep/bit_reader.h"
 #include "cpu/mep/ivc2.h"
 #include "cpu/mep/mep_control_bus.h"
@@ -87,6 +88,7 @@ public:
     bool media_core = false;
     Ivc2 vector;
     BitReader bits;
+    BinWriter bins;
 
 private:
     friend struct MepOps;

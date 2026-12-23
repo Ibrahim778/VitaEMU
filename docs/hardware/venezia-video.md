@@ -39,7 +39,7 @@ into eleven tables, a run of macroblocks at a time.
 |---|---|
 | `00` | 1 resets |
 | `03` | the version of the firmware's encoder; nothing reads it |
-| `04` | what for: `F0000` H.264, `F0001` MPEG-4 |
+| `04` | what for: `F0000` H.264, `F0001` MPEG-4, `F0100` writing H.264 |
 | `07` | command, below |
 | `08` | its argument |
 | `0A` | how a run ended: 0 all done and the slice goes on, 1 the slice ended before, 3 it ended with the last one, 129 the stream is broken |
@@ -88,6 +88,19 @@ coefficients of Y, Cb and Cr in raster order: 64 of a block, or 4 when there is 
 the difference that was sent, though its prediction chooses the scan. The firmware reads streams with
 data partitions itself.
 
+### Writing H.264
+
+The encoder's firmware decides on everything; hardware makes the bits. With variable length codes that is this
+unit (`video_unit_encode.cpp`, `avc_writer.{h,cpp}`), from the same row tables, filled by the firmware. Its
+commands are then: 6 where to write, `(n - 1) << 8` the first n bits, 16 so many macroblocks, 18 the slice's end, 5
+how many bits it was. Status 16 says that the room was not enough.
+
+With CABAC it is an engine of its own (`cabac_unit.{h,cpp}`), whose registers lie at `004E8000` in the RAM the
+cores share. The cores make the bins, 32 in a word, with a second set of `dsp` instructions (`bin_writer.{h,cpp}`), and
+put them into two buffers of 512 bytes at `014E8800`; the engine takes each buffer, finds every bin's context from
+the syntax, and fills two buffers of output behind them. It also writes the slice's header, from eight registers at
+`004E9000`.
+
 ## What comes out
 
 The decoder's pictures lie macroblock by macroblock: 256 bytes of luma for each, row by row, and apart
@@ -104,6 +117,11 @@ MPEG-4, with streams a script made: I and P pictures, 4 vectors, half pixels, al
 quantiser, packets, H.263 with and without groups of blocks, and an I picture with data partitions, 30
 pictures each. They are within 61 to 68 dB of the script's own reconstruction, whose inverse transform
 rounds otherwise. Not tried: the other quantiser with its matrices, fcodes above 2.
+
+The encoder made streams of 30 pictures with both codings, 320x240 and larger, four slices, and rate control;
+Windows' decoder reads them, 34 dB from the source at quantiser 28, and both codings give the same pictures. **It
+stops the run** when a picture with CABAC is larger than its level allows (noise at quantiser 10): the
+firmware goes on writing bins past the end of the buffers. Whether there is RAM on a console is not known.
 
 Not tried in H.264: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
 errors.

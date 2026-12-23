@@ -645,7 +645,7 @@ void bit_reader_instruction() {
     };
     u32 out = 0;
     CHECK(run(true, Bits::kPush, 32, 0x55, out) && out == 24);
-    CHECK(!run(true, 0x4000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
+    CHECK(!run(true, 0x7000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
 }
 
 void ivc2_stops() {

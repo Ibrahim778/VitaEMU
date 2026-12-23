@@ -10,6 +10,7 @@
 #include "core/device.h"
 #include "hw/venezia/avc_slice.h"
 #include "hw/venezia/m4v_unit.h"
+#include "hw/venezia/avc_writer.h"
 
 namespace vitaemu {
 
@@ -30,6 +31,11 @@ private:
     void run_m4v(std::uint32_t count);
     AvcSlice::Tables tables(unsigned row);
     void done();
+    // The same registers as the encoder has them (video_unit_encode.cpp).
+    bool encodes() const;
+    bool encode_command(std::uint32_t value);
+    void encode_load(Addr descriptor);
+    void encode_run(std::uint32_t count);
 
     Bus& bus_;
     std::function<void(bool)> interrupt_;
@@ -38,6 +44,9 @@ private:
     AvcSlice slice_;
     M4vUnit m4v_;
     bool begins_ = false;  // a slice, with the next skip
+    AvcWriter writer_;
+    Addr out_at_ = 0;
+    std::uint32_t out_size_ = 0, started_with_ = 0;
 };
 
 }  // namespace vitaemu
