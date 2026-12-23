@@ -68,6 +68,7 @@ public:
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction
     std::uint64_t clock_hz() const { return clock_hz_; }
     bool sleeping() const { return sleeping_; }
+    bool stays_asleep() const { return sleeping_ && cbus_.request() < 0; }  // nothing asks for the sleep to end
     // Could a device end a sleep as things stand: some channel is enabled in the
     // interrupt controller. (A request ends a sleep whether or not $psw lets the
     // interrupt be taken.)

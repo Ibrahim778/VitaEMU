@@ -40,7 +40,7 @@ private:
         std::array<std::uint32_t, 3> shader{};  // the programs that fetch for the pixels
         std::array<std::uint32_t, 2> clip{};
         std::array<float, 6> viewport{};
-        std::uint32_t outputs = 0, cull = 0, coordinates = 0;
+        std::uint32_t outputs = 0, cull = 0, coordinates = 0, halves = 0;
         float least_w = 0;
     };
     struct Draw {

@@ -577,6 +577,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
         switch (d.high) {
         case 0xFA44'0000:
         case 0xFA44'0800:
+        case 0xFA44'2000:  // for one pixel after the other: those that branch
             next_phase = bases[program & 15] + d.low * 8;
             continue;
         case 0xFA44'0700:

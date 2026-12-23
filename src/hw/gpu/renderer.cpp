@@ -154,10 +154,9 @@ void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsi
     take(12, state.cull);
     take(13, other);
     take(14, state.coordinates);
-    other = 0;
-    take(15, other);
-    if (other || what >> 16)
-        throw GpuUnknown("state " + hex(what) + " with " + hex(other));
+    take(15, state.halves);
+    if (state.halves >> 10 || what >> 16)
+        throw GpuUnknown("state " + hex(what) + " with " + hex(state.halves));
 }
 
 void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms) {
@@ -242,9 +241,12 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
     draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0) + (sized ? 1 : 0);
+    std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     for (unsigned n = 0; n < 10; n++)
         if (const unsigned kind = state.coordinates >> (3 * n) & 7)
-            draw.stride += coordinate_values(kind);
+            for (const unsigned end = draw.stride + coordinate_values(kind); draw.stride < end; draw.stride++)
+                if (state.halves >> n & 1)
+                    halves.push_back(draw.stride);
     if (draw.stride > state.outputs >> 24)
         throw GpuUnknown("a vertex of " + std::to_string(state.outputs >> 24) + " values that should be " + std::to_string(draw.stride));
 
@@ -285,6 +287,11 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         for (unsigned lane = 0; lane < lanes; lane++)
             for (unsigned v = 0; v < draw.stride; v++)
                 draw.vertices[(first + lane) * draw.stride + v] = std::bit_cast<float>(machine_->output[v][lane]);
+        for (unsigned lane = 0; lane < lanes; lane++)
+            for (const unsigned v : halves) {
+                float& value = draw.vertices[(first + lane) * draw.stride + v];
+                value = from_half(to_half(value));
+            }
     }
 
     for (unsigned n = 0; n + 2 < count; n += shape == Triangles ? 3 : 1) {
@@ -651,12 +658,11 @@ void Renderer::Tile::shade(const Shading& s, const Triangle* t, unsigned tile_x,
         }
         interpolate(i.place, place[0]);
         interpolate(i.place + 1, place[1]);
-        bool small[kLanes] = {};
-        if (texture.smooth_small != texture.smooth_large)
-            for (unsigned n = 0; n < kLanes; n++)
-                small[n] = std::fabs(place[0][n | 1] - place[0][n & ~1u]) * static_cast<float>(texture.width) > 1.0f ||
-                           std::fabs(place[1][n | 32] - place[1][n & ~32u]) * static_cast<float>(texture.height) > 1.0f;
-        texture.sample(place[0], place[1], small, texels, kLanes);
+        float levels[kLanes];
+        const bool asks = texture.asks_level();
+        if (asks)
+            levels_of(texture, place[0], place[1], levels);
+        texture.sample(place[0], place[1], asks ? levels : nullptr, texels, kLanes);
         for (unsigned c = 0; c < 4; c++)
             give(c, i.texture_format, texels[c]);
         reg += registers_of(4, i.texture_format);

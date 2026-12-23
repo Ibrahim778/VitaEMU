@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "hw/gpu/usse.h"
 
@@ -29,6 +30,7 @@ struct Shape {
     unsigned bits;                   // of a pixel, or of a block
     bool blocks;
     std::size_t size;
+    unsigned levels;  // the picture itself and its smaller copies
 };
 
 unsigned bits_of(std::uint32_t format) {
@@ -203,6 +205,16 @@ Texture::Outside outside(std::uint32_t mode) {
     return static_cast<Texture::Outside>(mode);
 }
 
+// How long its lines are and how much memory it takes
+void measure(Shape& s) {
+    const unsigned across = s.blocks ? (s.width + 3) / 4 : s.width, down = s.blocks ? (s.height + 3) / 4 : s.height;
+    s.stride = s.blocks ? across : (across + 7) & ~7u;
+    s.size = s.layout == Layout::Tiled      ? std::size_t{(across + 31) / 32} * ((down + 31) / 32) * 1024
+             : s.layout == Layout::Swizzled ? std::size_t{across} * down
+                                            : std::size_t{s.stride} * down;
+    s.size = (s.size * s.bits + 7) / 8;
+}
+
 Shape shape_of(const TextureWords& w) {
     Shape s{};
     const std::uint32_t type = w[1] >> 29;
@@ -221,17 +233,28 @@ Shape shape_of(const TextureWords& w) {
         throw GpuUnknown("a texture whose addresses count pixels");
     if (w[0] & 0x1800'0000)
         throw GpuUnknown("a texture with gamma");
-    if (type != 6 && (w[0] & 0x001E'0000))
-        throw GpuUnknown("a texture with smaller copies of itself");
-    const unsigned across = s.blocks ? (s.width + 3) / 4 : s.width, down = s.blocks ? (s.height + 3) / 4 : s.height;
-    s.stride = s.blocks ? across : (across + 7) & ~7u;
-    if (type == 6)
+    s.levels = type == 6 ? 1 : (w[0] >> 17 & 15) + 1;
+    if (s.levels > 1) {
+        if (s.layout == Layout::Tiled || !std::has_single_bit(s.width) || !std::has_single_bit(s.height))
+            throw GpuUnknown("a texture of type " + std::to_string(type) + " and " + std::to_string(s.width) + " x " + std::to_string(s.height) + " with smaller copies of itself");
+        if (s.levels > static_cast<unsigned>(std::bit_width(std::max(s.width, s.height))))
+            throw GpuUnknown("a texture with more copies of itself than it has sizes");
+        if (w[2] & 3 || w[3] & 0x0C00'0000)
+            throw GpuUnknown("a texture whose largest copies are left out");
+    }
+    measure(s);
+    if (type == 6) {
         s.stride = (((w[0] >> 9 & 7) | (w[0] >> 14 & 0x1FF8) | (w[0] & 6) << 12) + 1) * 32 / s.bits;
-    if (type == 4)
-        s.size = std::size_t{(across + 31) / 32} * ((down + 31) / 32) * 1024;
-    else
-        s.size = type == 0 ? std::size_t{across} * down : std::size_t{s.stride} * down;
-    s.size = (s.size * s.bits + 7) / 8;
+        s.size = (std::size_t{s.stride} * (s.blocks ? (s.height + 3) / 4 : s.height) * s.bits + 7) / 8;
+    }
+    return s;
+}
+
+// The next smaller copy, which lies right behind this one
+Shape halved(Shape s) {
+    s.width = std::max(s.width / 2, 1u);
+    s.height = std::max(s.height / 2, 1u);
+    measure(s);
     return s;
 }
 
@@ -252,12 +275,12 @@ std::array<float, 4> halves(std::uint32_t format, std::uint32_t swizzle, const s
     return out;
 }
 
-void take_apart(const Shape& s, const std::vector<std::uint8_t>& stored, const std::vector<std::uint8_t>& palette, Texture& t) {
+void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<std::uint8_t>& palette, Texture& t) {
     if (s.format == kF16x4 || s.format == kF16) {
         t.floats.reserve(std::size_t{t.width} * t.height);
         for (unsigned y = 0; y < t.height; y++)
             for (unsigned x = 0; x < t.width; x++)
-                t.floats.push_back(halves(s.format, s.swizzle, stored.data() + place(s, x, y, s.width, s.height) * (s.bits / 8)));
+                t.floats.push_back(halves(s.format, s.swizzle, stored + place(s, x, y, s.width, s.height) * (s.bits / 8)));
         return;
     }
     t.pixels.resize(std::size_t{t.width} * t.height);
@@ -266,7 +289,7 @@ void take_apart(const Shape& s, const std::vector<std::uint8_t>& stored, const s
         for (unsigned by = 0; by < down; by++)
             for (unsigned bx = 0; bx < across; bx++) {
                 std::uint32_t out[16];
-                block(s.format, stored.data() + place(s, bx, by, across, down) * (s.bits / 8), out);
+                block(s.format, stored + place(s, bx, by, across, down) * (s.bits / 8), out);
                 for (unsigned y = 0; y < 4 && by * 4 + y < t.height; y++)
                     for (unsigned x = 0; x < 4 && bx * 4 + x < t.width; x++)
                         t.pixels[std::size_t{by * 4 + y} * t.width + bx * 4 + x] = s.swizzle & 1 ? out[y * 4 + x] | 0xFF00'0000 : out[y * 4 + x];
@@ -286,7 +309,7 @@ void take_apart(const Shape& s, const std::vector<std::uint8_t>& stored, const s
             else if (s.format == kP8)
                 *out++ = colours[stored[at]];
             else {
-                const std::uint32_t raw = little(stored.data() + at * (s.bits / 8), s.bits / 8);
+                const std::uint32_t raw = little(stored + at * (s.bits / 8), s.bits / 8);
                 *out++ = plain ? raw : colour(s.format, s.swizzle, raw);
             }
         }
@@ -314,61 +337,77 @@ int inside(int at, int size, Texture::Outside mode) {
 float held(float v) { return v > -1e6f ? (v < 1e6f ? v : 1e6f) : (v <= -1e6f ? -1e6f : 0.0f); }
 }  // namespace
 
-void Texture::sample(const float* at_u, const float* at_v, const bool* small, float (*out)[64], unsigned count) const {
+float Texture::level(float u_across, float v_across, float u_down, float v_down) const {
+    const float w = static_cast<float>(width), h = static_cast<float>(height);
+    const float across = u_across * w * u_across * w + v_across * h * v_across * h, down = u_down * w * u_down * w + v_down * h * v_down * h;
+    return 0.5f * std::log2(std::max(across, down)) + bias;
+}
+
+void Texture::sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const {
     const int w = static_cast<int>(width), h = static_cast<int>(height);
-    const float fw = static_cast<float>(width), fh = static_cast<float>(height);
-    if (!floats.empty()) {
-        const auto texel = [&](int x, int y) { return floats[static_cast<std::size_t>(inside(y, h, v)) * width + static_cast<std::size_t>(inside(x, w, u))].data(); };
-        for (unsigned n = 0; n < count; n++) {
-            const float x = held(at_u[n] * fw), y = held(at_v[n] * fh);
-            if (!(small && small[n] ? smooth_small : smooth_large)) {
-                const float* const p = texel(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
-                for (unsigned c = 0; c < 4; c++)
-                    out[c][n] = p[c];
-                continue;
-            }
-            const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f), fx = x - 0.5f - left, fy = y - 0.5f - top;
-            const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
-            const float *const a = texel(x0, y0), *const b = texel(x0 + 1, y0), *const d = texel(x0, y0 + 1), *const e = texel(x0 + 1, y0 + 1);
-            for (unsigned c = 0; c < 4; c++) {
-                const float upper = a[c] + (b[c] - a[c]) * fx, lower = d[c] + (e[c] - d[c]) * fx;
-                out[c][n] = upper + (lower - upper) * fy;
-            }
-        }
+    const float x = held(at_u * static_cast<float>(width)), y = held(at_v * static_cast<float>(height));
+    if (!smooth) {
+        const std::size_t at = static_cast<std::size_t>(inside(static_cast<int>(std::floor(y)), h, v)) * width +
+                               static_cast<std::size_t>(inside(static_cast<int>(std::floor(x)), w, u));
+        for (unsigned c = 0; c < 4; c++)
+            out[c] = floats.empty() ? static_cast<float>(pixels[at] >> (8 * c) & 255) * (1.0f / 255.0f) : floats[at][c];
         return;
     }
+    const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f), fx = x - 0.5f - left, fy = y - 0.5f - top;
+    const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
+    const std::size_t row0 = static_cast<std::size_t>(inside(y0, h, v)) * width, row1 = static_cast<std::size_t>(inside(y0 + 1, h, v)) * width;
+    const std::size_t xa = static_cast<std::size_t>(inside(x0, w, u)), xb = static_cast<std::size_t>(inside(x0 + 1, w, u));
+    const auto mix = [&](float a, float b, float d, float e) {
+        const float upper = a + (b - a) * fx, lower = d + (e - d) * fx;
+        return upper + (lower - upper) * fy;
+    };
+    if (!floats.empty()) {
+        const float *const a = floats[row0 + xa].data(), *const b = floats[row0 + xb].data(), *const d = floats[row1 + xa].data(), *const e = floats[row1 + xb].data();
+        for (unsigned c = 0; c < 4; c++)
+            out[c] = mix(a[c], b[c], d[c], e[c]);
+        return;
+    }
+    const std::uint32_t a = pixels[row0 + xa], b = pixels[row0 + xb], d = pixels[row1 + xa], e = pixels[row1 + xb];
+    for (unsigned c = 0; c < 4; c++)
+        out[c] = mix(static_cast<float>(a >> (8 * c) & 255), static_cast<float>(b >> (8 * c) & 255), static_cast<float>(d >> (8 * c) & 255),
+                     static_cast<float>(e >> (8 * c) & 255)) * (1.0f / 255.0f);
+}
+
+void Texture::sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const {
+    const float last = static_cast<float>(smaller.size());
     for (unsigned n = 0; n < count; n++) {
-        const float x = held(at_u[n] * fw), y = held(at_v[n] * fh);
-        if (!(small && small[n] ? smooth_small : smooth_large)) {
-            const std::uint32_t p = pixels[static_cast<std::size_t>(inside(static_cast<int>(std::floor(y)), h, v)) * width +
-                                           static_cast<std::size_t>(inside(static_cast<int>(std::floor(x)), w, u))];
-            for (unsigned c = 0; c < 4; c++)
-                out[c][n] = static_cast<float>(p >> (8 * c) & 255) * (1.0f / 255.0f);
-            continue;
+        const bool small = levels && levels[n] > 0.0f;  // not a number is not
+        const bool smooth = small ? smooth_small : smooth_large;
+        float one[4];
+        if (!small || smaller.empty()) {
+            sample_one(at_u[n], at_v[n], smooth, one);
+        } else {
+            const float at = std::min(levels[n], last), whole = std::floor(mixes ? at : at + 0.5f), part = mixes ? at - whole : 0.0f;
+            const auto numbered = [&](float k) -> const Texture& { return k < 1.0f ? *this : smaller[static_cast<std::size_t>(k) - 1]; };
+            numbered(whole).sample_one(at_u[n], at_v[n], smooth, one);
+            if (part > 0.0f) {
+                float next[4];
+                numbered(whole + 1.0f).sample_one(at_u[n], at_v[n], smooth, next);
+                for (unsigned c = 0; c < 4; c++)
+                    one[c] += (next[c] - one[c]) * part;
+            }
         }
-        const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f), fx = x - 0.5f - left, fy = y - 0.5f - top;
-        const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
-        const std::uint32_t* const row0 = pixels.data() + static_cast<std::size_t>(inside(y0, h, v)) * width;
-        const std::uint32_t* const row1 = pixels.data() + static_cast<std::size_t>(inside(y0 + 1, h, v)) * width;
-        const int xa = inside(x0, w, u), xb = inside(x0 + 1, w, u);
-        const std::uint32_t p00 = row0[xa], p10 = row0[xb], p01 = row1[xa], p11 = row1[xb];
-        for (unsigned c = 0; c < 4; c++) {
-            const float a = static_cast<float>(p00 >> (8 * c) & 255), b = static_cast<float>(p10 >> (8 * c) & 255);
-            const float d = static_cast<float>(p01 >> (8 * c) & 255), e = static_cast<float>(p11 >> (8 * c) & 255);
-            const float upper = a + (b - a) * fx, lower = d + (e - d) * fx;
-            out[c][n] = (upper + (lower - upper) * fy) * (1.0f / 255.0f);
-        }
+        for (unsigned c = 0; c < 4; c++)
+            out[c][n] = one[c];
     }
 }
 
 const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     const Shape s = shape_of(words);
     const std::size_t colours = s.format == kP4 ? 64 : s.format == kP8 ? 1024 : 0;
+    std::size_t size = 0;
+    for (auto [n, level] = std::pair{0u, s}; n < s.levels; n++, level = halved(level))
+        size += level.size;
     const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words; });
     if (found != kept_.end()) {
         if (!found->unused)
             return found->texture;  // already used by this scene, whose memory does not change
-        if (memory.same(s.at, found->stored.data(), s.size) && memory.same(s.palette, found->palette.data(), colours)) {
+        if (memory.same(s.at, found->stored.data(), size) && memory.same(s.palette, found->palette.data(), colours)) {
             found->unused = 0;
             return found->texture;
         }
@@ -383,6 +422,8 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         t.u = outside(words[0] >> 6 & 7);
         t.v = outside(words[0] >> 3 & 7);
         t.smooth_small = words[0] >> 10 & 1;
+        t.mixes = words[0] >> 9 & 1;
+        t.bias = (static_cast<float>(words[0] >> 21 & 63) - 31.0f) / 8.0f;
     } else {
         t.u = t.v = Texture::Outside::Clamp;
         t.smooth_small = words[0] >> 12 & 1;
@@ -393,11 +434,21 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
     }
     try {
-        k.stored.resize(s.size);
-        memory.read(s.at, k.stored.data(), s.size);
+        k.stored.resize(size);
+        memory.read(s.at, k.stored.data(), size);
         k.palette.resize(colours);
         memory.read(s.palette, k.palette.data(), colours);
-        take_apart(s, k.stored, k.palette, t);
+        const std::uint8_t* from = k.stored.data();
+        Texture smaller = t;
+        take_apart(s, from, k.palette, t);
+        t.smaller.reserve(s.levels - 1);
+        for (Shape level = s; t.smaller.size() + 1 < s.levels;) {
+            from += level.size;
+            level = halved(level);
+            smaller.width = level.width;
+            smaller.height = level.height;
+            take_apart(level, from, k.palette, t.smaller.emplace_back(smaller));
+        }
     } catch (...) {
         kept_.pop_back();
         throw;

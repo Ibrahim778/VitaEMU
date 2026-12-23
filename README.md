@@ -98,7 +98,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   Exit status 0 then means only that the code was shown.
 - `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
   processor is awake (default 256). Beside the security processor a lone core always
-  runs 256 at a time, and cores that are awake together one each in turn. The result of
+  runs 256 at a time, and cores that are awake together 8 each in turn. The result of
   a run must not depend on it.
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on

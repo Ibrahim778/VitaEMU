@@ -1744,7 +1744,7 @@ void vita_machine_memory_map() {
     CHECK(m.arm_bus.write(armmap::venezia_ram + 0x10, 4, 0x7E9E71A0));
     CHECK(m.cmep.bus.read(cmepmap::secure_ram1 + 0x10, 4, v) && v == 0x7E9E71A0);
     // The compatibility processor's memory is the ARM's alone.
-    CHECK(armmap::compat_ram == 0x1C000000 && armmap::compat_ram_size == 0x200000);
+    static_assert(armmap::compat_ram == 0x1C000000 && armmap::compat_ram_size == 0x200000);
     CHECK(m.arm_bus.write(0x1C1FFFFC, 4, 0xC0DE1C1F) && m.arm_bus.read(0x1C1FFFFC, 4, v) && v == 0xC0DE1C1F);
     CHECK(!m.cmep.bus.read(0x1C1FFFFC, 4, v));
     // The ARM's own devices; the Cmep does not see them.
@@ -3077,7 +3077,7 @@ void vita_machine_four_cores_start() {
     for (unsigned n = 0; n < 4; n++) {
         CHECK(word_at(m, 0x40001000 + 4 * n) == 0x80000000u + n);
         ran[n] = m.core(n).instructions();
-        CHECK(ran[n] >= ran[0] - 1 && ran[n] <= ran[0] && ran[n] > 240);  // in step
+        CHECK(ran[n] + 8 >= ran[0] && ran[n] <= ran[0] + 8 && ran[n] > 240);  // in step
     }
     // Held again, none runs; let go again, all start over.
     CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
@@ -3170,9 +3170,9 @@ void vita_machine_barrier() {
         p.words[to_last / 4] = arm::branch(arm::kEq, to_last, p.here());
         tell(p, 0, 4);
         p.words[to_done / 4] = arm::branch(arm::kAlways, to_done, p.here());
-        p.op(arm::add_imm(3, 3, 1));                  // eight instructions to the next one
+        p.op(arm::add_imm(3, 3, 1));                  // thirty instructions to the next one
         p.op(arm::str(3, 1, 0));
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 26; i++)
             p.op(arm::kNop);
         p.op(arm::subs_imm(2, 2, 1));
         p.bne(again);
@@ -3556,7 +3556,7 @@ void run_command_tests(bool exit_status_only) {
     const std::string success = "second_loader reported success: the ARM is released to run the kernel boot loader";
     // The exit status says one thing: did the run get as far as this build is known to
     // get (kLastKnownProgress), without second_loader reporting failure.
-    CHECK(kLastKnownProgress == 0xA9);
+    static_assert(kLastKnownProgress == 0xA9);
     {
         const Ran ok = run(loader_releasing(arm_progress_program({0x81, 0x82, 0xA9})));
         CHECK(ok.status == 0);

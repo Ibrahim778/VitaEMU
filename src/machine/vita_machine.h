@@ -113,9 +113,9 @@ public:
     // The rules. The processor that runs next is the one whose own time is smallest
     // (when they are equal the Cmep, then the core with the lowest number); it runs for
     // its slice, or for what is left of max_instructions, or until it sleeps or stops.
-    // An ARM core's slice is one instruction while another core is awake too, so that
-    // cores working together stay in step as they do on hardware (boot code depends on
-    // it). When it is the only one its slice is 256 instructions while the Cmep is awake,
+    // An ARM core's slice is 8 instructions while another core is awake too, so that
+    // cores working together stay as close as they do on hardware (the secure kernel boot
+    // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is 256 instructions while the Cmep is awake,
     // so that what it sees of the Cmep does not depend on the options, and
     // options.arm_slice when nothing else is awake at all. An ARM slice can end up to
     // four instructions late (ArmCore::run), so the total can pass max_instructions by

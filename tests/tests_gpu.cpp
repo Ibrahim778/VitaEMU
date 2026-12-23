@@ -528,6 +528,53 @@ void gpu_texture_sampling() {
     CHECK(out[0][0] == 0.0f && out[0][1] == 1.0f && std::fabs(out[0][2] - 0.5f) < 1e-6f && out[0][3] == 1.0f);
 }
 
+void gpu_texture_levels() {
+    // 16 x 8 pixels and behind them their copies of 8 x 4, 4 x 2 and 2 x 1, each of one shade of red
+    World w;
+    GpuView view = w.view();
+    const auto shades = [&](std::uint32_t type, std::uint32_t filters, unsigned count) {
+        Words pixels;
+        for (unsigned n = 0; n < count; n++) {
+            const unsigned wide = type == 3 ? std::max(16u >> n, 8u) : 16u >> n;  // lines of at least 8
+            pixels.resize(pixels.size() + wide * (8u >> n), 51 * (n + 1));
+        }
+        TextureWords words = texture_words(type, 0x0C, 16, 8, w.put(pixels));
+        words[0] |= (count - 1) << 17 | filters;
+        TextureCache cache;
+        const Texture& t = cache.get(view, words);
+        CHECK(t.asks_level() && t.smaller.size() == count - 1);
+        const float at[6] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f}, levels[6] = {-1.0f, 0.0f, 0.4f, 1.75f, 9.0f, NAN};
+        float out[4][64];
+        t.sample(at, at, levels, out, 6);
+        std::array<int, 6> tenths{};  // of a level: 0 is the largest picture
+        for (unsigned n = 0; n < 6; n++)
+            tenths[n] = static_cast<int>(std::lround((out[0][n] * 5.0f - 1.0f) * 100.0f));
+        return tenths;
+    };
+    constexpr std::uint32_t kNoBias = 31u << 21, kMixes = 0x200;
+    for (const std::uint32_t type : {0u, 3u}) {
+        CHECK((shades(type, kNoBias, 4) == std::array<int, 6>{0, 0, 0, 200, 300, 0}));
+        CHECK((shades(type, kNoBias | kMixes, 4) == std::array<int, 6>{0, 0, 40, 175, 300, 0}));
+    }
+    CHECK(shades(0, kNoBias, 2)[4] == 100);
+
+    // How large it is shown: the longer of the ways to the next pixel and to the next line, and what is added
+    Texture t;
+    t.width = 16, t.height = 8;
+    CHECK(t.level(1.0f / 16, 0, 0, 1.0f / 8) == 0.0f && t.level(1.0f / 16, 0, 0, 4.0f / 8) == 2.0f && t.level(2.0f / 16, 0, 0, 0) == 1.0f);
+    CHECK(std::fabs(t.level(3.0f / 16, 4.0f / 8, 0, 0) - std::log2(5.0f)) < 1e-5f);
+    t.bias = 0.5f;
+    CHECK(t.level(1.0f / 16, 0, 0, 0) == 0.5f);
+
+    const auto stops = [&](std::uint32_t type, unsigned width, std::uint32_t more, std::uint32_t last) {
+        TextureWords words = texture_words(type, 0x0C, width, 8, w.put(Words(4096)));
+        words[0] |= more, words[3] |= last;
+        TextureCache cache;
+        return throws<GpuUnknown>([&] { cache.get(view, words); });
+    };
+    CHECK(!stops(3, 16, 1 << 17, 0) && stops(3, 20, 1 << 17, 0) && stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && stops(3, 16, 1 << 17, 0x0400'0000));
+}
+
 // A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
 struct Scene : World {
     static constexpr unsigned kWidth = 80, kHeight = 48;
@@ -537,7 +584,7 @@ struct Scene : World {
     std::uint32_t cull = 0, format = 0x1'0000;
     std::array<std::uint32_t, 2> clip{0, 0};
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
-    std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, colour = 0xA;
+    std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, halves = 0, colour = 0xA;
     // What a pixel is given instead, how, and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
@@ -548,10 +595,10 @@ struct Scene : World {
         const auto nothing = small({}, {});
         const std::uint32_t shade = shader(pixels);
         const auto pixel = small({iterator ? iterator : 0x2EC0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185});
-        const std::uint32_t block = put({1u << 0 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 12 | 1u << 14, front, nothing.at >> 4 | nothing.size << 27, 0,
+        const std::uint32_t block = put({1u << 0 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 12 | 1u << 14 | 1u << 15, front, nothing.at >> 4 | nothing.size << 27, 0,
                                          pixel.at >> 4 | pixel.size << 27, clip[0], clip[1], bits(kWidth / 2.0f), bits(kWidth / 2.0f), bits(kHeight / 2.0f),
-                                         bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), outputs, cull, coordinates});
-        const auto state = small({block, 15, 0, 0}, {0x0700'0103});
+                                         bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), outputs, cull, coordinates, halves});
+        const auto state = small({block, 16, 0, 0}, {0x0700'0103});
         stream.insert(stream.end(), {0x4000'0000 | state.at >> 4, state.size << 27 | 0x2000});
         // For the vertices: their eight registers as they are
         const std::uint32_t copy = shader({kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex});
@@ -650,6 +697,21 @@ void gpu_picture_coordinates() {
         if (s.at(40, 20) != c.picture)
             std::printf("  %x %x: %08x\n", c.outputs, c.coordinates, s.at(40, 20));
         CHECK(s.at(40, 20) == c.picture);
+    }
+    // Coordinates kept as 16-bit floats: a little less than a half becomes one
+    for (const std::uint32_t halves : {0u, 1u, 2u}) {
+        Scene s;
+        s.outputs = 8u << 24 | 0x1000, s.coordinates = 7 << 3, s.halves = halves;
+        s.iterator = 0x0EC0'000F, s.iterate = 0x0700'0032, s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0.49999f, 0.49999f, 0.49999f, 0.49999f), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(40, 20) == (halves == 2 ? 0x8080'8080 : 0x7F7F'7F7F));
+    }
+    {
+        Scene s;
+        s.halves = 1u << 10;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
     }
     Scene s;
     s.outputs = 8u << 24 | 0x1000, s.coordinates = 2, s.colour = 0;
@@ -843,6 +905,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_layouts"] = gpu_texture_layouts;
     tests["gpu_texture_formats"] = gpu_texture_formats;
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
+    tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
     tests["gpu_picture_formats"] = gpu_picture_formats;

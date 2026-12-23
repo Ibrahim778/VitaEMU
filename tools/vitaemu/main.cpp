@@ -36,9 +36,9 @@ using namespace vitaemu;
 
 namespace {
 
-void usage() {
+void usage(std::FILE* to) {
     std::fprintf(
-        stderr,
+        to,
         "usage:\n"
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
@@ -57,7 +57,7 @@ void usage() {
         "       130); exit status 0 then means it was shown, whatever else happened.\n"
         "--arm-slice <n> is how many instructions an ARM core runs at a time while no other\n"
         "       processor is awake (default 256). Beside the Cmep a lone core always runs 256,\n"
-        "       and cores that are awake together one each in turn.\n"
+        "       and cores that are awake together 8 each in turn.\n"
         "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
         "       A check, and slow: a run that goes differently with it depends on something\n"
         "       the guest did not invalidate.\n"
@@ -123,7 +123,7 @@ std::string key_dir(const Options& options) {
 std::uint64_t instruction_count(const std::string& option, const std::string& text, bool hex) {
     char* end = nullptr;
     errno = 0;
-    const unsigned long long n = std::strtoull(text.c_str(), &end, hex ? 0 : 10);
+    const unsigned long long n = std::strtoull(text.c_str(), &end, hex && text.size() > 1 && (text[1] | 0x20) == 'x' ? 16 : 10);
     // strtoull takes a sign and leading spaces, and makes a huge number of -1.
     if (text.empty() || text[0] < '0' || text[0] > '9' || *end != 0 || n == 0 || errno != 0)
         throw UsageError(option + " takes a whole number, at least 1");
@@ -243,6 +243,7 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        (void)kind;  // these do nothing in a Release build
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
@@ -250,6 +251,10 @@ int main(int argc, char** argv) {
     std::vector<std::string> positional;
     Options options;
     for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            usage(stdout);
+            return 0;
+        }
         if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
             const auto known = kOptions.find(argv[i] + 2);
             if (known == kOptions.end()) {
@@ -271,7 +276,7 @@ int main(int argc, char** argv) {
         }
     }
     if (positional.size() != 1 || positional[0] != "run") {
-        usage();
+        usage(stderr);
         return 2;
     }
     try {

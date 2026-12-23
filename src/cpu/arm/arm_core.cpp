@@ -292,7 +292,9 @@ struct ArmCore::Impl {
         if (m.what == ArmMaintenance::What::Translations) {
             must(uc_vita_drop(uc, UC_VITA_DROP_TRANSLATIONS, 0), "drop translations");
         } else if (!m.line) {
-            must(uc_vita_drop(uc, UC_VITA_DROP_CODE, 0), "drop code");
+            // The guest does this hundreds of times a second and hardly any code has
+            // changed: what is still translated from the same bytes may stay.
+            must(uc_vita_drop(uc, UC_VITA_DROP_CHANGED, 0), "drop changed code");
         } else {
             // The same memory may be mapped at several addresses, and Unicorn keeps
             // the code it translated from each of them apart.
@@ -465,7 +467,7 @@ struct ArmCore::Impl {
             map_gaps();
         has_run = true;
         if (fresh) {
-            drop({ArmMaintenance::What::Code, {}});
+            must(uc_vita_drop(uc, UC_VITA_DROP_CODE, 0), "drop code");
             drop({ArmMaintenance::What::Translations, {}});
         }
 
@@ -605,6 +607,9 @@ void ArmCore::end_run() {
     // Not a stop request now: made during a memory access it would leave the instruction
     // half done. The next instruction to be announced makes it, as for a line raised.
     impl_->ended = impl_->recheck = true;
+}
+bool ArmCore::stays_asleep() const {
+    return impl_->asleep != Impl::Asleep::No && !impl_->line[0] && !impl_->line[1] && !(impl_->asleep == Impl::Asleep::Event && impl_->event);
 }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }

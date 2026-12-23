@@ -1,0 +1,166 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 11e7ae2..79548bf 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -287,6 +287,7 @@ struct uc_struct {
+                                int crm, int opc2, int secure,
+                                uint32_t *value);
+     void (*vita_drop_line)(struct uc_struct *uc, uint32_t line);
++    void (*vita_drop_changed)(struct uc_struct *uc);
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index c32a63d..46bba10 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1122,6 +1122,7 @@ typedef enum uc_vita_drop_what {
+     UC_VITA_DROP_CODE = 0, /* all translated code */
+     UC_VITA_DROP_LINE = 1, /* the translated code of one 32-byte line */
+     UC_VITA_DROP_TRANSLATIONS = 2, /* all address translations */
++    UC_VITA_DROP_CHANGED = 3, /* the translated code whose source has changed */
+ } uc_vita_drop_what;
+ 
+ /*
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 71b6b2b..d4a254e 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1114,6 +1114,38 @@ static void uc_tb_flush(struct uc_struct *uc) {
+     tb_exec_lock(uc);
+ }
+ 
++/*
++ * VitaEMU: drop the blocks whose guest code is not what it was when they were
++ * translated. For the guest this is the same as dropping all of them, which
++ * is what it asks for when it invalidates its whole instruction cache.
++ */
++static gboolean vita_drop_if_changed(gpointer key, gpointer value, gpointer data)
++{
++    struct uc_struct *uc = data;
++    TranslationBlock *tb = value;
++    uint32_t first;
++
++    if (tb->cflags & CF_INVALID) {
++        return FALSE;
++    }
++    if (tb->vita_source && tb->size) {
++        first = MIN((uint32_t)tb->size,
++                    (uint32_t)(TARGET_PAGE_SIZE - (tb->pc & ~TARGET_PAGE_MASK)));
++        if (!memcmp(tb->vita_source, tb->vita_host[0], first) &&
++            (first == tb->size ||
++             !memcmp(tb->vita_source + first, tb->vita_host[1], tb->size - first))) {
++            return FALSE;
++        }
++    }
++    tb_phys_invalidate(uc->tcg_ctx, tb, -1);
++    return FALSE;
++}
++
++static void vita_drop_changed(struct uc_struct *uc)
++{
++    tcg_tb_foreach(uc->tcg_ctx, vita_drop_if_changed, uc);
++}
++
+ static void uc_invalidate_tb(struct uc_struct *uc, uint64_t start_addr, size_t len) 
+ {
+     tb_page_addr_t start, end;
+@@ -1228,6 +1260,7 @@ void tcg_exec_init(struct uc_struct *uc, uint32_t tb_size)
+     uc->uc_invalidate_tb = uc_invalidate_tb;
+     uc->uc_gen_tb = uc_gen_tb;
+     uc->tb_flush = uc_tb_flush;
++    uc->vita_drop_changed = vita_drop_changed;
+ 
+     /* Inline hooks optimization */
+     uc->add_inline_hook = uc_add_inline_hook;
+@@ -1704,12 +1737,13 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     target_ulong virt_page2;
+     tcg_insn_unit *gen_code_buf;
+     int gen_code_size, search_size, max_insns;
++    void *host_pc = NULL, *host_page2 = NULL;
+ 
+     assert_memory_lock();
+ #ifdef HAVE_PTHREAD_JIT_PROTECT
+     tb_exec_unlock(cpu->uc);
+ #endif
+-    phys_pc = get_page_addr_code(env, pc);
++    phys_pc = get_page_addr_code_hostp(env, pc, &host_pc);
+ 
+     if (phys_pc == -1) {
+         /* Generate a temporary TB; do not cache */
+@@ -1812,6 +1846,17 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     }
+     tb->tc.size = gen_code_size;
+ 
++    /* VitaEMU: the source goes behind the block, for vita_drop_changed. */
++    tb->vita_source = NULL;
++    if (phys_pc != -1) {
++        uint8_t *source = (uint8_t *)gen_code_buf + gen_code_size + search_size;
++        if ((void *)(source + tb->size) > tcg_ctx->code_gen_highwater) {
++            goto buffer_overflow;
++        }
++        tb->vita_source = source;
++        search_size += tb->size;
++    }
++
+     tcg_ctx->code_gen_ptr = (void *)
+         ROUND_UP((uintptr_t)gen_code_buf + gen_code_size + search_size,
+                  CODE_GEN_ALIGN);
+@@ -1835,7 +1880,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     virt_page2 = (pc + tb->size - 1) & TARGET_PAGE_MASK;
+     phys_page2 = -1;
+     if ((pc & TARGET_PAGE_MASK) != virt_page2) {
+-        phys_page2 = get_page_addr_code(env, virt_page2);
++        phys_page2 = get_page_addr_code_hostp(env, virt_page2, &host_page2);
+     }
+ 
+     /* Undoes tlb_set_dirty in notdirty_write. */
+@@ -1848,6 +1893,19 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+      * No explicit memory barrier is required -- tb_link_page() makes the
+      * TB visible in a consistent state.
+      */
++    if (tb->vita_source) {
++        uint32_t first = MIN((uint32_t)tb->size, (uint32_t)(TARGET_PAGE_SIZE - (pc & ~TARGET_PAGE_MASK)));
++        tb->vita_host[0] = host_pc;
++        tb->vita_host[1] = host_page2;
++        memcpy(tb->vita_source, host_pc, first);
++        if (first < tb->size) {
++            if (phys_page2 == -1) {
++                tb->vita_source = NULL;
++            } else {
++                memcpy(tb->vita_source + first, host_page2, tb->size - first);
++            }
++        }
++    }
+     existing_tb = tb_link_page(cpu->uc, tb, phys_pc, phys_page2);
+     /* if the TB already exists, discard what we just translated */
+     if (unlikely(existing_tb != tb)) {
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 68c6567..6fc8310 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -364,6 +364,10 @@ struct TranslationBlock {
+     uintptr_t jmp_list_next[2];
+     uintptr_t jmp_dest[2];
+     uint32_t hash;  // unicorn needs this hash to remove this TB from QHT cache
++    /* VitaEMU: a copy of the size guest bytes this was translated from, NULL if they
++     * are not in RAM; and where they are on the host, in the first page and the second. */
++    uint8_t *vita_source;
++    const uint8_t *vita_host[2];
+ };
+ 
+ // extern bool parallel_cpus;
+diff --git a/uc.c b/uc.c
+index 4d8a820..29fabe2 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3138,6 +3138,9 @@ uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line)
+     case UC_VITA_DROP_LINE:
+         uc->vita_drop_line(uc, line);
+         break;
++    case UC_VITA_DROP_CHANGED:
++        uc->vita_drop_changed(uc);
++        break;
+     case UC_VITA_DROP_TRANSLATIONS:
+         uc->tcg_flush_tlb(uc);
+         break;

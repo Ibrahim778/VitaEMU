@@ -198,8 +198,8 @@ void touch_panel_registers() {
 void audio_codec_registers() {
     AudioCodec codec;
     codec.start(false);
-    for (const std::uint8_t b : {0x01, 0x02, 0xAB, 0xCD, 0x12, 0x34})  // two registers in a row
-        codec.write(b);
+    for (const int b : {0x01, 0x02, 0xAB, 0xCD, 0x12, 0x34})  // two registers in a row
+        codec.write(static_cast<std::uint8_t>(b));
     codec.start(false);
     codec.write(0x01);
     codec.write(0x02);

@@ -67,7 +67,8 @@ A stream of words, by the top four bits of each:
 
 A block of state is a word that says which words follow: depth and stencil (0-5), the programs of
 the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has (10, 14), the
-least *w* (11), culling (12).
+least *w* (11), culling (12), and which texture coordinates are kept as 16-bit floats between the
+vertices and the pixels (15, a bit each: read from what the firmware's programs do, not proven).
 
 Of the depth word: bits 24:22 the test (1 nearer, 2 the same, 4 farther, and their sums), bit 20
 the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass.
@@ -129,6 +130,13 @@ Four words: filters and what is outside, layout, format and size, address, palet
 of the channels. Layouts: swizzled (x and y bits in turns, y first), linear, tiles of 32 x 32,
 and linear with a length of its own. Formats: 8, 16, 24 and 32 bits of whole numbers, palettes of
 16 and 256, and BC1 to BC3.
+
+A texture can have smaller copies of itself: bits 20:17 of the first word are how many. They
+follow the picture without a gap, each half as wide and high as the one before (the pictures in
+the firmware's own files prove the order). Bit 9 mixes the two nearest ones; without it the
+nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being nothing. The level
+is the logarithm of the longer of the ways, in pixels of the texture, to the next pixel and to
+the next line. Copies of tiled textures, and of sizes that are not powers of 2, stop.
 
 ## Drawing
 

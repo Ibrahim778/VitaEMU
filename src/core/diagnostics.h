@@ -99,11 +99,12 @@ public:
     // devices may be about to end it. A running processor is busy unless it is in a
     // wait of its own, and it is in one only while it keeps reading and does nothing
     // else between two looks at it: kPollGap of its instructions after its last device
-    // read it counts as computing, whatever it read before. The excuse is good for kPatience stuck windows of the one that
-    // waits: after that its wait is reported all the same, with the name of the busy
-    // one, which may be busy with something that has nothing to do with it. (A poll loop reads every few instructions. One that idles longer
-    // than that between two reads looks busy to the others, which costs the report of
-    // a wait that involves both; its own wait is still found by the rules above.)
+    // read it counts as computing, whatever it read before. The excuse is good for
+    // kPatience stuck windows of the one that waits: after that its wait is reported all
+    // the same, with the name of the busy one, which may be busy with something that has
+    // nothing to do with it. (A poll loop reads every few instructions. One that idles
+    // longer than that between two reads looks busy to the others, which costs the report
+    // of a wait that involves both; its own wait is still found by the rules above.)
     void set_processor_running(unsigned index, bool running) { windows_.at(index).running = running; }
 
     static std::string format(const MmioRecord& record);

@@ -191,6 +191,17 @@ instructions. In system mode this does the same, for every width of `strex`.
 
 - `qemu/target/arm/translate.c`: `op_strex`.
 
+### 0009-drop-changed.patch
+
+A guest that invalidates its whole instruction cache nearly always has changed little or
+no code (the console's kernel does it hundreds of times a second), and translating
+everything again is slow. `uc_vita_drop` with `UC_VITA_DROP_CHANGED` compares each
+translated block with the bytes it was translated from, a copy of which is kept behind
+the block, and drops those that differ. The guest cannot tell this from dropping all.
+
+- `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the kind.
+- `qemu/include/exec/exec-all.h`, `qemu/accel/tcg/translate-all.c`: the copy and the comparison.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

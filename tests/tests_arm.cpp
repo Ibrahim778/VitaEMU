@@ -1592,6 +1592,23 @@ void arm_code_dropped_on_invalidate() {
     CHECK(second_call(kIcimvau, 0xA000) == 1);  // another page
 }
 
+// An instruction that lies across the end of a page, changed in its second half only:
+// everything that is invalidated is looked at in both pages.
+void arm_code_dropped_across_pages() {
+    for (const std::uint32_t operation : {kNopArm, kIciallu}) {
+        Rig rig;
+        rig.load(0, {0xE59FF008, 0, operation, b(12, 12), 0x9FFD});  // ldr pc, [pc, #8]: into Thumb code
+        rig.load(0x9FFC, {thumb(0xBF00, 0xF240), thumb(0x0001, 0x4770)});  // nop; movw r0, #1; bx lr
+        for (const std::uint32_t expected : {1u, operation == kNopArm ? 1u : 2u}) {
+            rig.core.set_reg(14, 8);
+            rig.core.set_reg(15, 0);
+            CHECK(rig.core.run(4).cycles == 4 && rig.core.reg(0) == expected && rig.core.pc() == 8);
+            rig.load(0xA000, {thumb(0x0002, 0x4770)});  // movw r0, #2
+            CHECK(rig.core.run(2).cycles == 2 && rig.core.pc() == 12 && !rig.diag.stopped());
+        }
+    }
+}
+
 // RAM that the core sees at two addresses: the scratch buffer is at 0 and 0x1F000000.
 constexpr std::uint32_t kAlias = 0x1F000000;
 void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }
@@ -2002,6 +2019,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_events_in_it_block"] = arm_events_in_it_block;
     tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
     tests["arm_code_dropped_on_invalidate"] = arm_code_dropped_on_invalidate;
+    tests["arm_code_dropped_across_pages"] = arm_code_dropped_across_pages;
     tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
     tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
     tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;

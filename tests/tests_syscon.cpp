@@ -154,8 +154,8 @@ void syscon_two_phase() {
     CHECK(rig.two_phase(0x0190, Bytes{0x01, 0x00}).result == sysconresult::ok);
     // Which commands are two-phase follows the loader's own rule (sl/syscon.c:296-301):
     // bit 7 of the command's low byte.
-    for (std::uint16_t single : {0x0000, 0x0001, 0x0002, 0x0003, 0x0005, 0x0010, 0x0100, 0x0800, 0x1100})
-        CHECK(rig.send(single).result == sysconresult::ok);
+    for (const int single : {0x0000, 0x0001, 0x0002, 0x0003, 0x0005, 0x0010, 0x0100, 0x0800, 0x1100})
+        CHECK(rig.send(static_cast<std::uint16_t>(single)).result == sysconresult::ok);
     CHECK(rig.two_phase(0x0080, Bytes{0x12}).result == sysconresult::bad_argument);  // a payload of the wrong length
     // Polling several times changes nothing; the answer is still there.
     CHECK(rig.send(0x0080, Bytes{0x12, 0x00}).result == sysconresult::accepted);
@@ -530,7 +530,7 @@ void syscon_handshake_0f_and_snvs() {
         for (int i = 0; i < 46; i++)
             sum = static_cast<std::uint16_t>(sum + plain[i]);
         CHECK(static_cast<std::uint16_t>(~sum) == (plain[46] | (plain[47] << 8)));
-        CHECK((plain[0] | (plain[1] << 8)) == sector * 0x20);
+        CHECK((plain[0] | (std::uint32_t{plain[1]} << 8)) == sector * 0x20);
         CHECK((plain[4] | (plain[5] << 8) | (plain[6] << 16) | (std::uint32_t{plain[7]} << 24)) == seq);
         CHECK(Bytes(plain.begin() + 14, plain.begin() + 46) == Bytes(rig.nvs.begin() + sector * 0x20, rig.nvs.begin() + sector * 0x20 + 0x20));
     }

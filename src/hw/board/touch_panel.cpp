@@ -31,7 +31,7 @@ constexpr std::uint32_t kReport = 0x0E, kTested = 0x62;  // in object 34
 constexpr std::uint8_t kPassed = 0xFE, kNone = 0x80;
 
 constexpr std::uint32_t where(std::uint8_t type) {
-    std::uint32_t at = kInfo + kEntry * std::size(kObjects) + kChecksum;
+    std::uint32_t at = kInfo + kEntry * static_cast<std::uint32_t>(std::size(kObjects)) + kChecksum;
     for (const Object& o : kObjects) {
         if (o.type == type)
             return at;
@@ -46,7 +46,7 @@ TouchPanel::TouchPanel(unsigned number, Diagnostics& diag) : number_(number), di
 
 void TouchPanel::set_up() {
     memory_.assign(where(0), 0);
-    const std::uint8_t info[kInfo] = {0x80, 0x0A, 0x24, 0x01, 16, 14, std::size(kObjects)};
+    const std::uint8_t info[kInfo] = {0x80, 0x0A, 0x24, 0x01, 16, 14, static_cast<std::uint8_t>(std::size(kObjects))};
     std::copy(std::begin(info), std::end(info), memory_.begin());
     std::size_t at = kInfo;
     for (const Object& o : kObjects) {

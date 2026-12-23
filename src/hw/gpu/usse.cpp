@@ -347,33 +347,34 @@ void UsseMachine::blend(const UsseInstruction& op) {
     }
 }
 
+void levels_of(const Texture& texture, const float* u, const float* v, float* levels) {
+    for (unsigned n = 0; n < UsseMachine::kLanes; n++) {
+        const unsigned right = n | 1, left = n & ~1u, below = n | 32, above = n & ~32u;
+        levels[n] = texture.level(u[right] - u[left], v[right] - v[left], u[below] - u[above], v[below] - v[above]);
+    }
+}
+
 void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
     using Detail = UsseInstruction::Detail;
     alignas(32) Values u, v;
     load(op.source[0], op.from, 0, u.data());
     load(op.source[0], op.from, 1, v.data());
-    bool small[kLanes] = {};
-    if (from.smooth_small != from.smooth_large) {
-        const float width = static_cast<float>(from.width), height = static_cast<float>(from.height);
+    alignas(32) Values levels{};
+    if (from.asks_level()) {
         if (op.detail == Detail::Level) {
-            alignas(32) Values level;
-            load(op.source[2], op.from, 0, level.data());
-            for (unsigned n = 0; n < lanes_; n++)
-                small[n] = level[n] > 0.0f;
+            load(op.source[2], op.from, 0, levels.data());
         } else if (op.detail == Detail::Slopes) {
             alignas(32) Values slope[4];
             for (unsigned c = 0; c < 4; c++)
                 load(op.source[2], op.from, c, slope[c].data());
             for (unsigned n = 0; n < lanes_; n++)
-                small[n] = std::fabs(slope[0][n]) * width > 1.0f || std::fabs(slope[1][n]) * height > 1.0f ||
-                           std::fabs(slope[2][n]) * width > 1.0f || std::fabs(slope[3][n]) * height > 1.0f;
+                levels[n] = from.level(slope[0][n], slope[1][n], slope[2][n], slope[3][n]);
         } else if (lanes_ == kLanes) {
-            for (unsigned n = 0; n < kLanes; n++)
-                small[n] = std::fabs(u[n | 1] - u[n & ~1u]) * width > 1.0f || std::fabs(v[n | 32] - v[n & ~32u]) * height > 1.0f;
+            levels_of(from, u.data(), v.data(), levels.data());
         }
     }
     alignas(32) float out[4][64];
-    from.sample(u.data(), v.data(), small, out, lanes_);
+    from.sample(u.data(), v.data(), levels.data(), out, lanes_);
     const float scale = whole(op.to) ? 255.0f : 1.0f;
     for (unsigned c = 0; c < 4; c++)
         for (unsigned n = 0; n < lanes_; n++)

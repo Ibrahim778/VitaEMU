@@ -127,4 +127,7 @@ private:
     unsigned lanes_ = 0;
 };
 
+// How large a texture is shown at each pixel of two lines, by the places of its neighbours.
+void levels_of(const Texture& texture, const float* u, const float* v, float* levels);
+
 }  // namespace vitaemu

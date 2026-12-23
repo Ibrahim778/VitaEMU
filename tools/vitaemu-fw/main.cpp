@@ -1,7 +1,9 @@
 // vitaemu-fw: inspect and unpack PS Vita firmware.
 #ifdef _MSC_VER
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <crtdbg.h>
 #include <cstdlib>
@@ -30,7 +32,7 @@ using namespace vitaemu;
 
 namespace {
 
-void usage() {
+void usage(std::FILE* to) {
     std::fputs(
         "usage:\n"
         "  vitaemu-fw info    <PSP2UPDAT.PUP>\n"
@@ -62,7 +64,7 @@ void usage() {
         "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
         "and, for syscon, install and stage0, keys_page.txt: the wikitext of\n"
         "https://www.psdevwiki.com/vita/edit/Keys. Without --keys, VITAEMU_KEYS is used.\n",
-        stderr);
+        to);
 }
 
 int print_report(const UnpackReport& report) {
@@ -310,6 +312,7 @@ int main(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
     for (int kind : {_CRT_WARN, _CRT_ERROR, _CRT_ASSERT}) {
+        (void)kind;  // these do nothing in a Release build
         _CrtSetReportMode(kind, _CRTDBG_MODE_FILE);
         _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
     }
@@ -318,6 +321,10 @@ int main(int argc, char** argv) {
     Options options;
     std::vector<std::string> dips;  // --dip may be given several times
     for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            usage(stdout);
+            return 0;
+        }
         if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
@@ -334,7 +341,7 @@ int main(int argc, char** argv) {
     }
     const std::string keys_dir = options.count("keys") ? options["keys"] : "";
     if (positional.empty()) {
-        usage();
+        usage(stderr);
         return 2;
     }
 
@@ -366,7 +373,7 @@ int main(int argc, char** argv) {
             return install(positional[1], options, keys_dir);
         if (command == "stage0" && positional.size() == 1)
             return stage0(options, keys_dir);
-        usage();
+        usage(stderr);
         return 2;
     } catch (const UsageError& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

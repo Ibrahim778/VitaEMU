@@ -75,6 +75,7 @@ Random seeded(std::uint64_t seed) {
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
 constexpr unsigned kWordTimerInterrupt = 128, kLongTimerInterrupt = 136;  // of the first of each
 constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
+constexpr std::uint64_t kTogether = 8;            // the slice of ARM cores that are awake together
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
@@ -344,7 +345,7 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return options_.cmep_slice;
     for (unsigned p = kArm0; p < kProcessors; p++)
         if (p != processor && !asleep_[p])
-            return 1;
+            return kTogether;
     return awake(kCmep) || frame_open_ ? kSharedSlice : options_.arm_slice;
 }
 
@@ -579,11 +580,16 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         // Smallest time first; at equal times one that is asleep is looked at before
         // one that is awake (or it would never be), and then the lowest number.
         unsigned order[kProcessors];
-        for (unsigned p = 0; p < kProcessors; p++)
-            order[p] = p;
-        std::stable_sort(std::begin(order), std::end(order), [this](unsigned a, unsigned b) {
-            return time_[a] != time_[b] ? time_[a] < time_[b] : asleep_[a] && !asleep_[b];
-        });
+        for (unsigned p = 0; p < kProcessors; p++) {
+            unsigned at = p;
+            for (; at > 0; at--) {
+                const unsigned other = order[at - 1];
+                if (time_[p] != time_[other] ? time_[p] > time_[other] : asleep_[other] || !asleep_[p])
+                    break;
+                order[at] = other;
+            }
+            order[at] = p;
+        }
 
         bool ran = false;
         for (unsigned p : order) {
@@ -594,6 +600,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 run_syscon(frame_open_ ? time_[p] : time_[p] - time_[p] % kIdleSyscon);
             if (cmep.diag.stopped())
                 break;
+            if (asleep_[p] && (p == kCmep ? cmep.cpu.stays_asleep() : cores_[p - kArm0]->stays_asleep()))
+                continue;
             const RunResult result = run_slice(p, std::min({slice(p), until_event(p), max_instructions - done}));
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it

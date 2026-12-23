@@ -32,14 +32,27 @@ struct Texture {
     std::vector<std::uint32_t> pixels;                // red in the lowest byte, then green, blue and alpha
     std::vector<std::array<float, 4>> floats;         // instead of these, for formats that hold more
 
-    // One pixel of every place; small says whether each is shown smaller than it is.
-    void sample(const float* at_u, const float* at_v, const bool* small, float (*out)[64], unsigned count) const;
+    // The same picture at half the size, a quarter of it and so on
+    std::vector<Texture> smaller;
+    float bias = 0.0f;  // added to the level that the slopes give
+    bool mixes = false;  // between the two nearest levels; else the nearest one
+
+    // Whether it matters how large the texture is shown
+    bool asks_level() const { return smooth_small != smooth_large || !smaller.empty(); }
+    // The level at which pixels of the texture and of the screen have the same size, from
+    // how far the place moves to the next pixel and to the next line.
+    float level(float u_across, float v_across, float u_down, float v_down) const;
+    // One pixel of every place. The levels: 0 and less show the texture at its size or larger; nullptr: all 0.
+    void sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const;
     std::uint32_t pixel(unsigned x, unsigned y) const { return pixels[std::size_t{y} * width + x]; }
     void pixel(unsigned x, unsigned y, unsigned n, float (*out)[64]) const {
         const std::size_t at = std::size_t{y} * width + x;
         for (unsigned c = 0; c < 4; c++)
             out[c][n] = floats.empty() ? static_cast<float>(pixels[at] >> (8 * c) & 255) * (1.0f / 255.0f) : floats[at][c];
     }
+
+private:
+    void sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const;
 };
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.
