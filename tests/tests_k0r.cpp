@@ -644,6 +644,36 @@ void k0r_same_in_slices() {
 
 // The first instructions of the real firmware, up to the first register it writes. What
 // the stop says is an address, and nothing the flash holds.
+void k0r_rom_call() {
+    K0rRig rig;
+    rig.cpu.set_sp(0xFE00);
+    int calls = 0;
+    rig.cpu.set_rom_call(0xEFFF8, [&] {
+        ++calls;
+        CHECK(rig.cpu.pc() == 0xEFFF8);
+        rig.cpu.set_reg(1, 0x5A);
+    });
+    rig.code(0x02000, hex("FCF8FF0E"));  // CALL !!0EFFF8H
+    rig.code(0x02004, hex("70"));             // MOV X, A
+    rig.cpu.set_pc(0x02000);
+    CHECK(rig.cpu.run(1).cycles == 3 && rig.cpu.pc() == 0xEFFF8 && calls == 0);
+    const std::uint64_t clocks = rig.cpu.cycles();
+    CHECK(rig.cpu.run(1).cycles == 1);  // the call, and the next instruction
+    CHECK(calls == 1 && rig.cpu.reg(0) == 0x5A && rig.cpu.sp() == 0xFE00 && rig.cpu.pc() == 0x02005);
+    CHECK(rig.cpu.instructions() == 2 && rig.cpu.cycles() == clocks + 1);
+
+    rig.cpu.set_rom_call(0xEFFF8, [&] { rig.diag.stop("no", "why"); });
+    rig.cpu.set_pc(0x02000);
+    CHECK(rig.cpu.run(100).reason == StopReason::Fault);
+    CHECK(rig.diag.report().kind == "no" && rig.diag.report().pc == 0xEFFF8);
+
+    K0rRig plain;
+    plain.cpu.set_sp(0xFE00);
+    plain.code(0x02000, hex("FCF8FF0E"));
+    plain.cpu.set_pc(0x02000);
+    CHECK(plain.cpu.run(100).reason == StopReason::Fault && plain.diag.report().kind == "execution outside the flash");
+}
+
 void k0r_real_start() {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
@@ -688,4 +718,5 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_register_devices"] = k0r_register_devices;
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;
+    tests["k0r_rom_call"] = k0r_rom_call;
 }

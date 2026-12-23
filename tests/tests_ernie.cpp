@@ -11,6 +11,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/syscon/flash_library.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
 #include "hw/syscon/k0r_i2c.h"
 #include "hw/syscon/k0r_registers.h"
@@ -341,6 +342,110 @@ void k0r_i2c_nobody() {
     CHECK(other.stopped_at("IICCTL0"));
 }
 
+// --- the flash library -----------------------------------------------------------------
+
+struct FlashRig : ChipRig {
+    Bytes flash = Bytes(K0rCpu::kFlashSize, 0xFF), ram = Bytes(K0rCpu::kRamSize);
+    K0rCpu cpu{flash, ram, bus, diag};
+    FlashLibrary library{flash, ram, registers, cpu, diag};
+
+    void mode(unsigned value) {
+        w(0xFFFC0, 0xA5);
+        w(0xFFFC4, value);
+        w(0xFFFC4, value ^ 0xFF);
+        w(0xFFFC4, value);
+    }
+    // CALL !!0EFFF8H with this command in bank 3, then HALT. Returns the status.
+    int call(unsigned command) {
+        put(flash, 0x1000, hex("FCF8FF0E61ED"));
+        cpu.reset();  // it sleeps since the last call
+        cpu.set_psw(0x2E);
+        cpu.set_sp(0xFE00);
+        cpu.set_reg(2, static_cast<std::uint8_t>(command));
+        cpu.set_reg(3, 0xEE);
+        cpu.set_pc(0x1000);
+        cpu.run(100);
+        return cpu.reg(3);
+    }
+    int block(unsigned command, unsigned number) {
+        w(0xF0803, number & 0xFF);
+        w(0xF0804, number >> 8, 2);
+        return call(command);
+    }
+    int write(std::uint32_t to, unsigned words, unsigned from) {
+        w(0xF0800, to & 0xFFFF, 2);
+        w(0xF0802, to >> 16);
+        w(0xF0803, words);
+        w(0xF0804, from, 2);
+        return call(0x17);
+    }
+};
+
+void flash_library_commands() {
+    FlashRig rig;
+    rig.mode(0x1D);
+    CHECK(rig.call(0) == 0 && rig.call(2) == 0);
+    CHECK(rig.block(8, 240) == 0);
+    rig.flash[0x3C3FF] = 0xFE;
+    CHECK(rig.block(8, 240) == 0x1B && rig.block(6, 240) == 0 && rig.block(8, 241) == 0);
+    const Bytes data = ramp(8, 0x30);
+    std::copy(data.begin(), data.end(), rig.ram.begin() + (0xFE07C - K0rCpu::kRamBase));
+    CHECK(rig.block(8, 248) == 0 && rig.write(0x3E008, 2, 0xE07C) == 0);
+    CHECK(sub(rig.flash, 0x3E008, 8)[0] == data[0] && std::equal(data.begin(), data.end(), rig.flash.begin() + 0x3E008));
+    CHECK(erased(sub(rig.flash, 0x3E000, 8)) && erased(sub(rig.flash, 0x3E010, 0x3F0)));
+    CHECK(rig.trace.back().find("flash: 8 bytes written in block 248") != std::string::npos);
+    CHECK(rig.block(3, 248) == 0 && erased(sub(rig.flash, 0x3E000, 0x400)) && rig.flash[0x3C3FF] == 0xFE);
+    CHECK(rig.trace.back().find("flash: block 248 erased") != std::string::npos);
+    CHECK(!rig.diag.stopped() && rig.cpu.sleeping());
+}
+
+void flash_library_refusals() {
+    const auto refused = [](const char* what, const std::function<void(FlashRig&)>& act) {
+        FlashRig rig;
+        rig.mode(0x1D);
+        std::fill(rig.ram.begin(), rig.ram.end(), std::uint8_t{0x5A});
+        rig.flash[0x3E010] = 0xA7;
+        (void)rig.call(0);
+        const Bytes before = rig.flash;
+        act(rig);
+        CHECK(rig.diag.stopped() && rig.diag.report().kind == "unsupported flash call" && rig.flash == before);
+        CHECK(rig.diag.report().detail.find(what) != std::string::npos);
+    };
+    refused("command 9", [](FlashRig& r) { (void)r.call(9); });
+    refused("block 239", [](FlashRig& r) { (void)r.block(3, 239); });
+    refused("block 256", [](FlashRig& r) { (void)r.block(3, 256); });
+    refused("block 239", [](FlashRig& r) { (void)r.write(0x3BFFC, 2, 0xE000); });
+    refused("block 255", [](FlashRig& r) { (void)r.write(0x3FFFC, 2, 0xE000); });
+    refused("may be written", [](FlashRig& r) { (void)r.write(0x3E002, 1, 0xE000); });
+    refused("0 words", [](FlashRig& r) { (void)r.write(0x3E000, 0, 0xE000); });
+    refused("65 words", [](FlashRig& r) { (void)r.write(0x3E100, 65, 0xE000); });
+    refused("not in RAM", [](FlashRig& r) { (void)r.write(0x3E100, 1, 0xCEFE); });
+    refused("not in RAM", [](FlashRig& r) { (void)r.write(0x3E100, 1, 0xFEFE); });
+    refused("not erased", [](FlashRig& r) { (void)r.write(0x3E00C, 2, 0xE000); });
+    refused("programming mode", [](FlashRig& r) {
+        r.mode(0x0C);
+        (void)r.call(0);
+    });
+}
+
+void flash_mode_sequence() {
+    FlashRig rig;
+    CHECK(rig.r(0xFFFC4) == 0x0C);
+    rig.w(0xFFFC0, 0xA5);
+    rig.w(0xFFFC4, 0x1D);
+    rig.w(0xFFFC4, 0xE2);
+    CHECK(rig.r(0xFFFC4) == 0x0C);
+    rig.w(0xFFFC4, 0x1D);
+    CHECK(rig.r(0xFFFC4) == 0x1D && !rig.diag.stopped());
+    rig.w(0xFFFC4, 0x0C);
+    CHECK(rig.diag.stopped() && rig.diag.report().detail.rfind("FLPMC: ", 0) == 0 && rig.r(0xFFFC4) == 0x1D);
+    FlashRig other;
+    other.w(0xFFFC0, 0xA5);
+    other.w(0xFFFC4, 0x1D);
+    other.w(0xFFFC4, 0xE3);
+    CHECK(other.diag.stopped() && other.r(0xFFFC4) == 0x0C);
+}
+
 }  // namespace
 
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -356,4 +461,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_timer_refusals"] = k0r_timer_refusals;
     tests["k0r_rtc"] = k0r_rtc;
     tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
+    tests["flash_library_commands"] = flash_library_commands;
+    tests["flash_library_refusals"] = flash_library_refusals;
+    tests["flash_mode_sequence"] = flash_mode_sequence;
 }

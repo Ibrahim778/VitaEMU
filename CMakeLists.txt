@@ -129,7 +129,8 @@ add_library(vitaemu_ernie STATIC
     src/hw/syscon/k0r_registers.cpp
     src/hw/syscon/k0r_interrupt_unit.cpp
     src/hw/syscon/k0r_timers.cpp
-    src/hw/syscon/k0r_i2c.cpp)
+    src/hw/syscon/k0r_i2c.cpp
+    src/hw/syscon/flash_library.cpp)
 target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
 
 # The only code that includes <unicorn/unicorn.h>.
@@ -223,9 +224,10 @@ foreach(t
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
-        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops
+        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody
+        flash_library_commands flash_library_refusals flash_mode_sequence
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon

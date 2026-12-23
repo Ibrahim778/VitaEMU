@@ -111,6 +111,8 @@ bool K0rCpu::take_interrupt() {
 }
 
 void K0rCpu::step() {
+    if (rom_call_ && pc_ == rom_entry_)
+        return run_rom_call();
     hold_ = false;
     from_flash_ = false;
     extra_clocks_ = 0;
@@ -132,6 +134,16 @@ void K0rCpu::step() {
     pc_ = next_;
     cycles_ += clocks + prefix_ + extra_clocks_;
     ++instructions_;
+}
+
+void K0rCpu::run_rom_call() {
+    diag_.set_pc(pc_);
+    rom_call_();
+    if (diag_.stopped())
+        failed_ = true;
+    const std::uint32_t back = pop_pc();
+    if (!failed_)
+        pc_ = back;
 }
 
 const K0rInsn* K0rCpu::decode(bool& prefix) {

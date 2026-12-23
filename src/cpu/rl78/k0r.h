@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -53,6 +54,12 @@ public:
     void set_interrupts(K0rInterruptController* controller) { interrupts_ = controller; }
     // For a controller whose registers were written: none is taken before the next instruction.
     void hold_interrupts() { hold_ = true; }
+    // Code that is not ours to run: reaching `entry` runs `call` and returns to the caller.
+    // It takes no clocks and counts as no instruction. A stop in `call` ends the run.
+    void set_rom_call(std::uint32_t entry, std::function<void()> call) {
+        rom_entry_ = entry;
+        rom_call_ = std::move(call);
+    }
 
     // Of the selected bank: 0 X, 1 A, 2 C, 3 B, 4 E, 5 D, 6 L, 7 H.
     std::uint8_t reg(unsigned n) const { return ram_[bank_ + (n & 7)]; }
@@ -75,6 +82,7 @@ private:
     friend struct K0rOps;  // the bodies in k0r_insn.inc
 
     void step();
+    void run_rom_call();
     bool take_interrupt();
     void fail(const char* kind, const std::string& detail);
     std::uint8_t fetch();
@@ -106,6 +114,8 @@ private:
     Bus& bus_;
     Diagnostics& diag_;
     K0rInterruptController* interrupts_ = nullptr;
+    std::uint32_t rom_entry_ = 0;
+    std::function<void()> rom_call_;
 
     std::uint32_t pc_ = 0;
     std::uint32_t bank_ = 0;  // offset of the selected bank in RAM
