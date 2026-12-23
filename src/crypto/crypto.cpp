@@ -11,6 +11,8 @@
 #include <mbedtls/bignum.h>
 #include <mbedtls/cipher.h>
 #include <mbedtls/cmac.h>
+#include <mbedtls/ecdsa.h>
+#include <mbedtls/ecp.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/hmac_drbg.h>
 #include <mbedtls/md.h>
@@ -441,6 +443,126 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
     if (mbedtls_mpi_exp_mod(&x.v, &a.v, &e.v, &n.v, nullptr) != 0 || mbedtls_mpi_write_binary(&x.v, out.data(), out.size()) != 0)
         throw std::invalid_argument("mod_exp failed");
     return out;
+}
+
+namespace {
+
+struct Number {
+    mbedtls_mpi v;
+    Number() { mbedtls_mpi_init(&v); }
+    explicit Number(ByteSpan bytes) : Number() {
+        if (mbedtls_mpi_read_binary(&v, bytes.data(), bytes.size()) != 0)
+            throw std::runtime_error("elliptic curve: out of memory");
+    }
+    ~Number() { mbedtls_mpi_free(&v); }
+    Number(const Number&) = delete;
+    Number& operator=(const Number&) = delete;
+};
+
+struct Point {
+    mbedtls_ecp_point v;
+    Point() { mbedtls_ecp_point_init(&v); }
+    ~Point() { mbedtls_ecp_point_free(&v); }
+    Point(const Point&) = delete;
+    Point& operator=(const Point&) = delete;
+};
+
+struct Group {
+    mbedtls_ecp_group v;
+    std::size_t plen = 0;  // bytes of a coordinate, as mbedTLS counts them
+    Group() { mbedtls_ecp_group_init(&v); }
+    ~Group() { mbedtls_ecp_group_free(&v); }
+    Group(const Group&) = delete;
+    Group& operator=(const Group&) = delete;
+};
+
+// x||y with halves of any length into a point of the group; false if it is not on the curve.
+bool load_point(const Group& group, ByteSpan xy, mbedtls_ecp_point& out) {
+    const std::size_t half = xy.size() / 2;
+    if (xy.empty() || xy.size() % 2 != 0)
+        return false;
+    Bytes encoded(1 + 2 * group.plen);
+    encoded[0] = 4;  // uncompressed
+    for (unsigned i = 0; i < 2; i++) {
+        const ByteSpan from = xy.subspan(i * half, half);
+        for (std::size_t n = 0; n < half; n++) {
+            const std::size_t weight = half - 1 - n;  // of this byte, counted from the low end
+            if (weight < group.plen)
+                encoded[1 + i * group.plen + group.plen - 1 - weight] = from[n];
+            else if (from[n] != 0)
+                return false;
+        }
+    }
+    return mbedtls_ecp_point_read_binary(&group.v, &out, encoded.data(), encoded.size()) == 0 &&
+           mbedtls_ecp_check_pubkey(&group.v, &out) == 0;
+}
+
+// The generator goes in by its numbers: mbedTLS takes a point in binary only once the group
+// has one, which tells it what kind of curve it is.
+bool load_generator(Group& group, ByteSpan xy) {
+    if (xy.empty() || xy.size() % 2 != 0)
+        return false;
+    static const char digits[] = "0123456789abcdef";
+    std::string half[2];
+    for (std::size_t i = 0; i < xy.size(); i++) {
+        std::string& to = half[i < xy.size() / 2 ? 0 : 1];
+        to += digits[xy[i] >> 4];
+        to += digits[xy[i] & 15];
+    }
+    return mbedtls_ecp_point_read_string(&group.v.G, 16, half[0].c_str(), half[1].c_str()) == 0 &&
+           mbedtls_ecp_check_pubkey(&group.v, &group.v.G) == 0;
+}
+
+void load_curve(const EcCurve& curve, Group& group) {
+    const auto read = [](mbedtls_mpi& to, const Bytes& from) {
+        if (from.empty() || mbedtls_mpi_read_binary(&to, from.data(), from.size()) != 0)
+            throw std::invalid_argument("elliptic curve: a number is missing");
+    };
+    read(group.v.P, curve.p);
+    read(group.v.A, curve.a);
+    read(group.v.B, curve.b);
+    read(group.v.N, curve.n);
+    group.v.pbits = mbedtls_mpi_bitlen(&group.v.P);
+    group.v.nbits = mbedtls_mpi_bitlen(&group.v.N);
+    group.plen = mbedtls_mpi_size(&group.v.P);
+    if (mbedtls_mpi_get_bit(&group.v.P, 0) == 0 || mbedtls_mpi_get_bit(&group.v.N, 0) == 0 ||
+        !load_generator(group, curve.g))
+        throw std::invalid_argument("elliptic curve: the numbers are no curve");
+}
+
+}  // namespace
+
+Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point) {
+    Group group;
+    load_curve(curve, group);
+    Point in, out;
+    const Number d(scalar);
+    if (!load_point(group, point, in.v) || mbedtls_ecp_check_privkey(&group.v, &d.v) != 0)
+        return {};
+    // mbedTLS wants randomness to blind the steps; the result does not depend on it.
+    Random blinding = Random::from_seed(scalar);
+    Bytes encoded(1 + 2 * group.plen);
+    std::size_t length = 0;
+    if (mbedtls_ecp_mul(&group.v, &out.v, &d.v, &in.v, random_callback, &blinding) != 0 ||
+        mbedtls_ecp_point_write_binary(&group.v, &out.v, MBEDTLS_ECP_PF_UNCOMPRESSED, &length, encoded.data(),
+                                       encoded.size()) != 0 ||
+        length != encoded.size())
+        throw std::runtime_error("elliptic curve multiplication failed");
+    const std::size_t half = point.size() / 2;
+    Bytes xy(point.size());
+    for (unsigned i = 0; i < 2; i++)
+        std::copy_n(encoded.begin() + 1 + i * group.plen, group.plen, xy.begin() + i * half + half - group.plen);
+    return xy;
+}
+
+bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, ByteSpan rs) {
+    Group group;
+    load_curve(curve, group);
+    Point q;
+    if (rs.size() % 2 != 0 || !load_point(group, public_point, q.v))
+        return false;
+    const Number r(rs.first(rs.size() / 2)), s(rs.subspan(rs.size() / 2));
+    return mbedtls_ecdsa_verify(&group.v, hash.data(), hash.size(), &q.v, &r.v, &s.v) == 0;
 }
 
 Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block) {

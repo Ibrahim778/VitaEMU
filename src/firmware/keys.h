@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,6 +38,10 @@ public:
     // factory layer.
     const std::vector<KeyIv>& loader_keys() const { return loader_keys_; }
 
+    // A key the chip has and no file of Sony's: a line "KIRK... = binascii.a2b_hex('..')",
+    // by its whole name. nullptr if the files have none of that name.
+    const Bytes* named(const std::string& name) const;
+
     std::size_t size() const { return entries_.size(); }
 
 private:
@@ -50,6 +55,7 @@ private:
     };
     std::vector<Entry> entries_;
     std::vector<KeyIv> loader_keys_;
+    std::map<std::string, Bytes> named_;
 };
 
 }  // namespace vitaemu

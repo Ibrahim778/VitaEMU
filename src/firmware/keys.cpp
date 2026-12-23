@@ -119,6 +119,15 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
         }
     }
 
+    // KIRK... = binascii.a2b_hex('..'): the PSP crypto engine's, under the names it asks for.
+    {
+        static const std::regex assign(R"(\b(KIRK\w+)\s*=\s*binascii\.a2b_hex\(\s*['"]([0-9A-Fa-f]*)['"]\s*\))");
+        const std::string owned(text);
+        for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it)
+            if (auto bytes = parse_hex((*it)[2].str()))
+                named_.emplace((*it)[1], std::move(*bytes));  // the first file that has a name wins
+    }
+
     // SCE_KEYS.register(KeyType.X, SceType.Y, keyrev, 'key', 'iv'[, minver[, maxver[, SelfType.Z]]])
     static constexpr std::string_view call = "SCE_KEYS.register(";
     std::size_t pos = 0;
@@ -191,9 +200,14 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
     if (found == 0)
         throw std::runtime_error("no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py) in " +
                                  dir.string());
-    if (store.entries_.empty() && store.loader_keys_.empty())
+    if (store.entries_.empty() && store.loader_keys_.empty() && store.named_.empty())
         throw std::runtime_error("the key files in " + dir.string() + " hold no keys this tool can read");
     return store;
+}
+
+const Bytes* KeyStore::named(const std::string& name) const {
+    const auto it = named_.find(name);
+    return it == named_.end() ? nullptr : &it->second;
 }
 
 std::vector<KeyIv> KeyStore::candidates(KeyType key_type, SceType sce_type, std::uint64_t sysver, int keyrev,

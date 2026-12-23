@@ -109,7 +109,11 @@ void keys_parse() {
         "SCE_KEYS.register(KeyType.METADATA, SceType.FUTURE, 0, 'zz', 'zz')\n"
         // an upper limit wider than 64 bits means "no limit"
         "SCE_KEYS.register(KeyType.NPDRM, SceType.SELF, 1, '" + kFakeIv + "', '" + kFakeIv +
-        "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n";
+        "', 0x00000000000, 0xFFFFFFFFFFFFFFFFFFFFFFFF, SelfType.APP)\n"
+        // the PSP crypto engine's keys go by their whole name; the first of a name wins
+        "KIRK1_KEY = binascii.a2b_hex('" + kFakeIv + "')\n"
+        "KIRK7_KEY_43 = binascii.a2b_hex( \"" + kFakeKey32 + "\" )\n"
+        "KIRK7_KEY_43 = binascii.a2b_hex('" + kFakeIv + "')\n";
     KeyStore keys;
     std::vector<std::string> warnings;
     keys.load_sceutils_text(text, &warnings);
@@ -119,6 +123,9 @@ void keys_parse() {
     CHECK(keys.candidates(KeyType::Npdrm, SceType::Self, ~0ull, 1, SelfType::App).size() == 1);
     CHECK(keys.loader_keys().size() == 1);
     CHECK(keys.loader_keys()[0].key == Bytes(16, 0));
+    CHECK(keys.named("KIRK1_KEY") && *keys.named("KIRK1_KEY") == hex(kFakeIv));
+    CHECK(keys.named("KIRK7_KEY_43") && *keys.named("KIRK7_KEY_43") == hex(kFakeKey32));
+    CHECK(!keys.named("KIRK7_KEY_5B") && !keys.named("ENC_KEY"));
 
     // version range
     CHECK(keys.candidates(KeyType::Metadata, SceType::Spkg, 0x18000000000, 0, SelfType::None).size() == 1);
@@ -700,6 +707,7 @@ int main(int argc, char** argv) {
     register_mep_tests(all);
     register_allegrex_tests(all);
     register_vfpu_tests(all);
+    register_kirk_tests(all);
     register_hw_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);
