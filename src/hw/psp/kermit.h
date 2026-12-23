@@ -1,0 +1,103 @@
+// Kermit: the PSP inside the Vita as one part of the machine. It owns the Allegrex, its
+// address space and its devices, and what the ARM has of it: the lines both ways, the SRAM
+// they share, the bank and access words, the LCD DMA, and power, reset and clock.
+//
+// The graphics engine joins through bus().add_device (pspmap::ge, pspmap::ge_edram),
+// interrupts().set(pspirq::ge, ...), bus().ram() for memory, and this as its PspClock.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/device.h"
+#include "core/diagnostics.h"
+#include "core/scheduler.h"
+#include "cpu/allegrex/allegrex.h"
+#include "hw/psp/psp_bus.h"
+#include "hw/psp/psp_display.h"
+#include "hw/psp/psp_dma.h"
+#include "hw/psp/psp_system.h"
+
+namespace vitaemu {
+
+class Kermit : public PspClock {
+public:
+    static constexpr unsigned kLines = 32;           // line n is ARM interrupt 64 + n
+    static constexpr std::uint64_t kCompatHz = 333'000'000;
+
+    // `edram` is the 2 MiB at the ARM's 0x1C000000; `memory` is what the banks and the LCD
+    // DMA may point into.
+    Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram, std::vector<PspBus::Memory> memory);
+    Kermit(const Kermit&) = delete;
+    Kermit& operator=(const Kermit&) = delete;
+
+    Allegrex& cpu() { return *cpu_; }
+    PspBus& bus() { return bus_; }
+    PspInterrupts& interrupts() { return *interrupts_; }
+
+    // ---- the ARM's side
+    std::shared_ptr<Device> arm_lines() { return arm_lines_; }      // 0xE5070000
+    std::shared_ptr<Device> lcd_dma() { return lcd_dma_; }          // 0xE5071000
+    std::shared_ptr<Device> arm_sram() { return arm_sram_; }        // 0xE8100000, 4 KiB
+    std::shared_ptr<Device> arm_regbus() { return arm_regbus_; }    // 0xE8000000
+    std::shared_ptr<Device> arm_grab() { return arm_grab_; }        // 0xE8300000, the secure page
+    std::function<void(unsigned line)> on_arm_interrupt;            // a pulse
+    std::function<void()> on_picture;                               // the LCD DMA's buffer is new
+
+    // ---- power. It is held in reset to begin with.
+    void set_reset(bool held);  // while held, the devices are as after power-on
+    void set_hold(bool held);   // the core stands still, as while its clock changes
+    void set_compat_clock(std::uint64_t hz);
+    bool running() const { return !reset_ && !hold_; }
+
+    // Lets `time` pass: the core and the events, on one clock.
+    void run(Picoseconds time);
+
+    Picoseconds now() const override;
+    std::uint64_t at(Picoseconds when, std::function<void()> fn) override;
+    void cancel(std::uint64_t id) override { scheduler_.cancel(id); }
+
+private:
+    class Lines;
+    class ArmLines;
+    class ArmSram;
+    class ArmRegbus;
+    class ArmGrab;
+
+    void start_if_let_go();
+    void update_clock();
+    void update_lines();
+    void arm_raise(unsigned line);
+    void psp_raise(unsigned line);
+
+    Scheduler& scheduler_;
+    Diagnostics& diag_;
+    PspBus bus_;
+    std::unique_ptr<Allegrex> cpu_;
+    PspDmaEngine dma_engine_;
+
+    std::shared_ptr<PspInterrupts> interrupts_;
+    std::shared_ptr<PspSysreg> sysreg_;
+    std::shared_ptr<PspDividers> dividers_;
+    std::shared_ptr<PspDmacPlus> dmacplus_;
+    std::shared_ptr<PspLcdc> lcdc_;
+    std::shared_ptr<PspLcdDma> lcd_dma_;
+    std::shared_ptr<Device> arm_lines_, arm_sram_, arm_regbus_, arm_grab_;
+
+    // The lines, as each side left them.
+    std::uint32_t pending_ = 0, enabled_ = 0, trigger_ = 0;  // the PSP's
+    std::array<std::uint32_t, kLines> let_through_ = {};     // the ARM's
+    std::array<std::uint32_t, 5> access_ = {};               // SonyRegbus: [1] is the SRAM's
+
+    bool reset_ = true, hold_ = false, fresh_ = true;  // fresh: the core is to start from its reset
+    std::uint64_t compat_hz_ = kCompatHz;
+    bool in_slice_ = false;
+    Picoseconds slice_from_ = 0;
+    std::uint64_t slice_cycles_ = 0;
+};
+
+}  // namespace vitaemu

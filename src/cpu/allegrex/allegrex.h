@@ -83,6 +83,7 @@ public:
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction
     std::uint64_t clock_hz() const { return clock_hz_; }
     std::uint64_t instructions() const { return instructions_; }
+    std::uint64_t cycles() const { return time_; }  // since the start, slept ones included
     bool sleeping() const { return sleeping_; }
 
     std::uint32_t read_cop0(unsigned reg);
