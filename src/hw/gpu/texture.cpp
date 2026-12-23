@@ -993,9 +993,9 @@ void Texture::sample_cube(const float* x, const float* y, const float* z, const 
     float one[4][64];
     for (unsigned n = 0; n < count; n++) {
         unsigned n_face;
-        float u, v;
-        cube_place(x[n], y[n], z[n], n_face, u, v);
-        face(n_face).sample_lanes(&u, &v, levels ? &levels[n] : nullptr, one, 1);
+        float at_u, at_v;
+        cube_place(x[n], y[n], z[n], n_face, at_u, at_v);
+        face(n_face).sample_lanes(&at_u, &at_v, levels ? &levels[n] : nullptr, one, 1);
         for (unsigned c = 0; c < 4; c++)
             out[c][n] = one[c][0];
     }
