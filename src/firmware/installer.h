@@ -44,6 +44,8 @@ struct PupImages {
     // The syscon's packages with the SCE container removed, in the order the PUP has them,
     // one for each board. The blocks inside are still encrypted (firmware/syscon_update.h).
     std::vector<Bytes> syscon_updates;
+    // The version of each package that goes onto storage, by the package's type.
+    std::map<std::uint32_t, std::uint32_t> package_versions;
     UnpackReport report;
 };
 

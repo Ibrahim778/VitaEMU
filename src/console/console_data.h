@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 
 #include "common/bytes.h"
 
@@ -41,8 +42,10 @@ Bytes open_snvs_sector(std::uint32_t index, ByteSpan stored32, const DerivedCons
 Bytes seal_snvs_management(std::uint32_t flags, std::uint32_t status, const DerivedConsoleKeys& keys);
 bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys);
 
-// Writes the authenticated leaves and SNVS sectors 0 and 1 into the console.
-void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version);
+// Writes the authenticated leaves and SNVS sectors 0 to 20 into the console. packages holds
+// the version of each package that was installed, by type, as an updater records it.
+void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
+                       const std::map<std::uint32_t, std::uint32_t>& packages = {});
 
 // second_loader's checks as this project understands them, in host code, for tests and
 // for diagnosing a console. It shares its formulas with the code that builds the data, so

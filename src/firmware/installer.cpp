@@ -226,10 +226,12 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             for (SceSegment& segment : sce_decrypt(data, keys)) {
                 if (segment.index != 2)  // the payload
                     continue;
-                if (wanted)
+                if (wanted) {
                     groups[kind].push_back({info.total_parts > 1 ? info.part_index : 1, std::move(segment.data)});
-                else
+                    out.package_versions[info.type] = static_cast<std::uint32_t>(info.update_version);
+                } else {
                     out.syscon_updates.push_back(std::move(segment.data));
+                }
             }
         } catch (const std::exception& e) {
             out.report.failures.push_back("package " + entry.name + ": " + e.what());

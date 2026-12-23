@@ -107,7 +107,8 @@ bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys) {
     return management_mac(ByteSpan(plain).first(16), keys) == Bytes(plain.begin() + 16, plain.end());
 }
 
-void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version) {
+void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
+                       const std::map<std::uint32_t, std::uint32_t>& packages) {
     const DerivedConsoleKeys keys = derive_console_keys(console, seeds);
 
     const Bytes pscode = build_leaf_section(console.ps_code(), console, keys);
@@ -127,11 +128,22 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
     std::copy(management.begin(), management.end(), nvs.begin());
     // Sector 1: the version of each os0 bank and of the factory image. Words 0 to 3
     // cover every index second_loader can take; the rest are "unset".
-    Bytes versions(kSnvsSectorSize, 0);
-    for (std::size_t i = 0; i < 8; i++)
-        wr32(versions, i * 4, i < 4 ? firmware_version : 0xDEADBEEFu);
-    const Bytes sector1 = seal_snvs_sector(1, versions, keys);
-    std::copy(sector1.begin(), sector1.end(), nvs.begin() + kSnvsSectorSize);
+    // The sectors after it are what an updater starts with, all "unset", and then the
+    // versions of the other packages that went onto storage.
+    constexpr std::uint32_t kUnset = 0xDEADBEEF, kLastSector = 20;
+    constexpr struct {
+        std::uint32_t package, sector, offset;
+    } kPlaces[] = {{0x0A, 2, 0}, {0x17, 3, 8}, {0x18, 3, 12}};  // vs0, sa0, pd0
+    for (std::uint32_t sector = 1; sector <= kLastSector; sector++) {
+        Bytes plain(kSnvsSectorSize, 0);
+        for (std::size_t i = 0; i < 8; i++)
+            wr32(plain, i * 4, sector == 1 && i < 4 ? firmware_version : kUnset);
+        for (const auto& place : kPlaces)
+            if (place.sector == sector && packages.contains(place.package))
+                wr32(plain, place.offset, packages.at(place.package));
+        const Bytes sealed = seal_snvs_sector(sector, plain, keys);
+        std::copy(sealed.begin(), sealed.end(), nvs.begin() + sector * kSnvsSectorSize);
+    }
 }
 
 ConsoleDataReport verify_console_data(const Console& console, const ConsoleSeeds& seeds) {

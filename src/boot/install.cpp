@@ -86,7 +86,7 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
     for (const Bytes& package : pup.syscon_updates)
         if (syscon_update_header(package).hardware_info == kSysconBoard)
             console.syscon_update() = package;
-    seal_console_data(console, seeds, pup.version);
+    seal_console_data(console, seeds, pup.version, pup.package_versions);
 }
 
 ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys) {
