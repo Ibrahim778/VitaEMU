@@ -28,6 +28,17 @@ constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
 constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
 
+constexpr struct {
+    std::uint32_t button;
+    unsigned port, bit;  // low: pressed
+} kButtons[] = {
+    {button::up, 8, 0},       {button::right, 8, 1},     {button::down, 8, 2},   {button::left, 8, 3},
+    {button::triangle, 8, 4}, {button::circle, 8, 5},    {button::cross, 8, 6},  {button::square, 8, 7},
+    {button::select, 5, 0},   {button::l, 5, 1},         {button::r, 5, 2},      {button::start, 5, 3},
+    {button::volume_up, 11, 2}, {button::volume_down, 11, 3}, {button::ps, 11, 5}, {button::power, kButtonPort, kButtonBit},
+};
+constexpr unsigned kFirstStick = 15;  // ANI15 the left one's x, then down to ANI12
+
 bool all_erased(ByteSpan data) {
     return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
 }
@@ -97,6 +108,7 @@ struct ErnieBoard::Parts {
     std::uint8_t pins[kPorts];  // what an input reads
     bool power = false, link = false, held = false, done = false;
     std::function<void(bool)> on_done, on_link;
+    Controls controls;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
         std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
@@ -114,8 +126,8 @@ struct ErnieBoard::Parts {
         }
         diag.mask_range(0xFFF50, 1);
         adc.set_level(11, 0x3FF);  // the multi connector, with nothing in it
-        for (unsigned axis = 12; axis < 16; axis++)
-            adc.set_level(axis, 0x200);  // the sticks, let go
+        for (unsigned axis = 0; axis < controls.sticks.size(); axis++)
+            adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
         cpu.set_interrupts(&interrupts);
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
         touch_link.on_byte = [this](std::uint8_t sent) {
@@ -182,6 +194,30 @@ struct ErnieBoard::Parts {
                 });
             }
         }
+    }
+
+    void set_controls(const Controls& next) {
+        for (const auto& b : kButtons)
+            if ((next.buttons ^ controls.buttons) & b.button) {
+                const bool up = !(next.buttons & b.button);
+                const auto bit = static_cast<std::uint8_t>(1u << b.bit);
+                if (((pins[b.port] & bit) != 0) == up)
+                    continue;  // the power button may be held still from the start
+                pins[b.port] ^= bit;
+                if (b.button == button::power)
+                    interrupts.pin_edge(kButtonPin, up);
+            }
+        for (unsigned axis = 0; axis < next.sticks.size(); axis++)
+            if (next.sticks[axis] != controls.sticks[axis])
+                adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(next.sticks[axis] * 4));
+        for (unsigned id = 0; id < next.front.size(); id++)
+            if (const Controls::Finger& f = next.front[id]; f != controls.front[id]) {
+                if (f.down)
+                    touch[0].down(id, {.x = f.x, .y = f.y});
+                else
+                    touch[0].up(id);
+            }
+        controls = next;
     }
 
     void request(bool level) {
@@ -255,6 +291,7 @@ void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { 
 void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }
 void ErnieBoard::on_link(std::function<void(bool)> line) { parts_->on_link = std::move(line); }
 void ErnieBoard::request(bool level) { parts_->request(level); }
+void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }

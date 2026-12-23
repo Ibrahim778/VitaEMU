@@ -1134,6 +1134,34 @@ void ernie_real_commands() {
     CHECK(soc.longest < 5 * kMs);
 }
 
+// The buttons, the sticks and a finger, as the SoC's drivers ask for them.
+void ernie_real_controls() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    must_run(soc.rig, soc.rig.board.now() + 50 * kMs);  // the button that switched it on is up
+    const Bytes nothing = soc.good(0x0100);
+    CHECK(nothing.size() == 4 && nothing[0] == 0xFF && nothing[1] == 0xFF && nothing[2] == 0xFF);
+    // Each is one bit of the answer, low, in the place that the SoC's driver looks at
+    const struct {
+        std::uint32_t button;
+        unsigned byte, bit;
+    } places[] = {{button::up, 0, 0},     {button::right, 0, 1},  {button::down, 0, 2},      {button::left, 0, 3},        {button::triangle, 0, 4}, {button::circle, 0, 5},
+                  {button::cross, 0, 6},  {button::square, 0, 7}, {button::select, 1, 0},    {button::l, 1, 1},           {button::r, 1, 2},        {button::start, 1, 3},
+                  {button::ps, 1, 4},     {button::power, 1, 6},  {button::volume_up, 2, 0}, {button::volume_down, 2, 1}};
+    for (const auto& p : places) {
+        Controls c;
+        c.buttons = p.button;
+        soc.rig.board.set_controls(c);
+        Bytes wanted = nothing, got = soc.good(0x0100);
+        wanted[p.byte] = static_cast<std::uint8_t>(wanted[p.byte] & ~(1u << p.bit));
+        got[3] = wanted[3];
+        CHECK(got == wanted);
+        soc.rig.board.set_controls({});
+        CHECK(part(soc.good(0x0100), 0, 3) == part(nothing, 0, 3));
+    }
+}
+
 // The NVS is closed until the handshake with keyset 0xB; to one who asks before
 // it closes the link and lowers P1.7. The board keeps its power (P9.5).
 void ernie_real_too_early() {
@@ -1214,6 +1242,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_power"] = ernie_machine_power;
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_commands"] = ernie_real_commands;
+    tests["ernie_real_controls"] = ernie_real_controls;
     tests["ernie_real_too_early"] = ernie_real_too_early;
     tests["ernie_real_sealed"] = ernie_real_sealed;
 }

@@ -15,6 +15,7 @@
 #include "firmware/keys_page.h"
 #include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
+#include "machine/input_script.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
 
@@ -41,6 +42,10 @@ struct RunRequest {
     std::function<bool()> picture_wanted;
     std::function<void(const Picture&)> show;
     std::function<bool()> quit;
+    // What the user does, in time and by hand, looked at as each picture begins. Both need
+    // `syscon`; the second is asked once the steps are over.
+    std::vector<InputStep> input;
+    std::function<Controls()> controls;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
 };

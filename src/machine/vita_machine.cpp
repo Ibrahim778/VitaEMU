@@ -309,6 +309,14 @@ void VitaMachine::run_syscon(Picoseconds until) {
     cmep.diag.set_pc(pc);
 }
 
+void VitaMachine::set_controls(const Controls& controls) {
+    if (!ernie_)
+        throw std::logic_error("VitaMachine: no syscon that could see the controls");
+    if (ernie_ready_)
+        run_syscon(now());
+    ernie_->set_controls(controls);
+}
+
 void VitaMachine::on_syscon_request(bool level) {
     run_syscon(now());
     frame_open_ = frame_open_ || level;

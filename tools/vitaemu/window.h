@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include "hw/board/controls.h"
 #include "hw/display/picture.h"
 
 class Window {
@@ -10,6 +11,7 @@ public:
     Window();   // throws std::runtime_error if there cannot be one
     ~Window();  // closes it
     void show(const vitaemu::Picture& picture);
+    vitaemu::Controls controls() const;  // what the keys and the mouse hold now
     bool wants_more() const;  // open, and the last picture has been up for 1/60 of a second
     bool closed() const;      // by the user
 

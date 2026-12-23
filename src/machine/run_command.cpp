@@ -143,7 +143,18 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                                  (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
         };
 
+    if ((!request.input.empty() || request.controls) && !request.syscon)
+        throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
+    std::size_t step = 0;
+    Controls user;
     vm.on_picture = [&] {
+        Controls next = user;
+        while (step < request.input.size() && request.input[step].at <= vm.scheduler.now())
+            next = request.input[step++].controls;
+        if (request.controls && step == request.input.size())
+            next = request.controls();
+        if (next != user)
+            vm.set_controls(user = next);
         if (request.quit && request.quit())
             vm.end_run();
         Picture picture;

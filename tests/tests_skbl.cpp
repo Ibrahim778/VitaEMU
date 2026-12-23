@@ -506,13 +506,44 @@ void kernel_starts_silent() {
                 seen.push_back(w);
     });
     s.vm.cmep.diag.enable(Channel::Mmio, true);
-    s.to_the_stop("bus fault", "core 0: read of 4 bytes at e0100000");
+    // This one does not stop: on to the first switch from one thread to another.
+    for (int i = 0; i < 100 && seen.size() < wanted.size() && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);
+    CHECK(!s.vm.cmep.diag.stopped());
     only_reads(commands);
     CHECK(seen == wanted);
     CHECK(ddrc1 == 0);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());
     std::printf("%s", s.vm.digest().c_str());
+}
+
+// The whole kernel, its drivers and the start of the user modules: at the end of them the
+// panel shows the maker's logo, the same picture for a quarter of a second.
+void kernel_shows_logo() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    std::vector<std::uint32_t> last;
+    unsigned same = 0, frames = 0;
+    s.vm.on_picture = [&] {
+        Picture picture;
+        if (!s.vm.picture(picture) || std::all_of(picture.pixels.begin(), picture.pixels.end(), [](std::uint32_t p) { return !(p & 0xFFFFFF); }))
+            return;
+        frames++;
+        same = picture.pixels == last ? same + 1 : 0;
+        CHECK(picture.width == 960 && picture.height == 544);
+        last = std::move(picture.pixels);
+    };
+    for (int i = 0; i < 4000 && same < 15 && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);
+    CHECK(!s.vm.cmep.diag.stopped() && same >= 15);
+    Bytes shown;
+    for (std::uint32_t pixel : last)
+        shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});
+    std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
+    CHECK(hex_of(sha256(shown)) == "?");
 }
 
 // The same console and settings give the same run, to the instruction: this one and
@@ -652,6 +683,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_starts_secure_kernel"] = skbl_starts_secure_kernel;
     tests["kernel_starts"] = kernel_starts;
     tests["kernel_starts_silent"] = kernel_starts_silent;
+    tests["kernel_shows_logo"] = kernel_shows_logo;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

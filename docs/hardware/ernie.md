@@ -58,6 +58,10 @@ them is in the plan of milestone 5, stage 3. What it does with them:
   TM03 count once, for short waits. The RTC interrupts every half second (vector `0x36`).
 - **I2C.** With nobody there the firmware tries addresses `0xD0` and `0xA4` 26 times in the first
   0.2 s, and `0xD0` three times more at power-on, and goes on.
+- **The controls** are pins that read low when pressed: P8.0 to P8.7 up, right, down, left,
+  triangle, circle, cross, square; P5.0 to P5.3 select, L, R, start; P11.2 and P11.3 volume;
+  P11.5 the PS button. The sticks are at ANI15 to ANI12: left x and y, right x and y. Commands
+  `0x0100`, `0x0101` and `0x0104` carry them to the SoC, asked at every picture.
 - **Start with the button held**, at 8 MHz: board power on at 1741 ms, link open at 1745 ms, P1.7 at
   1769 ms. With the button up none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
 

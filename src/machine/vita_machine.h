@@ -89,6 +89,10 @@ public:
     // it closes the link the SoC has no power, and the run stops.
     void attach_ernie(ErnieConfig config);
 
+    // What the user holds from this moment on (ErnieBoard::set_controls). std::logic_error
+    // without attach_ernie: only the real syscon has pins.
+    void set_controls(const Controls& controls);
+
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
     std::function<void()> on_picture;  // the next one begins, about 60 times a second

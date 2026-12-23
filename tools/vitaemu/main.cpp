@@ -3,7 +3,9 @@
 #ifdef _MSC_VER
 #ifdef _MSC_VER
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 #include <crtdbg.h>
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "boot/install.h"
+#include "common/io.h"
 #include "console/console.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
@@ -41,7 +44,7 @@ void usage() {
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>]\n"
-        "              [--seconds <n>] [--keep-writes]\n"
+        "              [--seconds <n>] [--input <file>] [--keep-writes]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -64,6 +67,12 @@ void usage() {
         "--seconds ends the run after so many seconds on the machine's own clock.\n"
         "--window shows the panel's picture as it changes. Closing the window ends the run, and\n"
         "       without --max-instructions nothing else limits it.\n"
+        "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
+        "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
+        "       IJKL the sticks. The mouse is a finger on the front.\n"
+        "--input presses buttons and touches the screen as a file says, one action a line:\n"
+        "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
+        "       stick left|right <x> <y>. The keys work when it is over.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
@@ -89,7 +98,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"syscon", true}, {"picture", true}, {"seconds", true}, {"keep-writes", false}, {"window", false},
+    {"syscon", true}, {"picture", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
     {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
 };
 
@@ -151,6 +160,14 @@ RunRequest request_from(const Options& options) {
         request.time_limit = seconds * 1'000'000'000'000;
         request.max_instructions = UINT64_MAX;
     }
+    if (const auto it = options.find("input"); it != options.end()) {
+        const Bytes text = read_file(it->second);
+        try {
+            request.input = parse_input_script(std::string(text.begin(), text.end()));
+        } catch (const std::invalid_argument& e) {
+            throw UsageError("--input " + it->second + ", " + e.what());
+        }
+    }
     if (options.count("window") && !options.count("max-instructions"))
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
@@ -165,6 +182,8 @@ int run(const Options& options) {
     const bool syscon_firmware = syscon == options.end() || syscon->second == "firmware";
     if (!syscon_firmware && syscon->second != "model")
         throw UsageError("--syscon takes firmware or model");
+    if (!syscon_firmware && options.count("input"))
+        throw UsageError("--input needs --syscon firmware: the model has no buttons");
     const Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
@@ -208,6 +227,8 @@ int run(const Options& options) {
         window = std::make_unique<Window>();
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
+        if (syscon_firmware)
+            request.controls = [&window] { return window->controls(); };
         request.quit = [&window] { return window->closed(); };
     }
     return run_second_loader(*storage, console, keys, request);

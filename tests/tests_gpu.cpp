@@ -344,16 +344,18 @@ struct Scene : World {
     std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
     std::uint32_t cull = 0;
     std::array<std::uint32_t, 2> clip{0, 0};
+    // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
+    std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, colour = 0xA;
     Words stream;
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
         const auto nothing = small({}, {});
         const std::uint32_t shade = shader({kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}});
-        const auto pixel = small({0x0ED0'A00F, 0, 0, 0, shade, 0, 0, 0}, {0x0700'0052, 0x0704'0185});
+        const auto pixel = small({0x0ED0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {0x0700'0052, 0x0704'0185});
         const std::uint32_t block = put({1u << 0 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 12 | 1u << 14, front, nothing.at >> 4 | nothing.size << 27, 0,
                                          pixel.at >> 4 | pixel.size << 27, clip[0], clip[1], bits(kWidth / 2.0f), bits(kWidth / 2.0f), bits(kHeight / 2.0f),
-                                         bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), 8u << 24 | 0x1800, cull, 0});
+                                         bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), outputs, cull, coordinates});
         const auto state = small({block, 15, 0, 0}, {0x0700'0103});
         stream.insert(stream.end(), {0x4000'0000 | state.at >> 4, state.size << 27 | 0x2000});
         // For the vertices: their eight registers as they are
@@ -435,6 +437,29 @@ void gpu_picture_interpolates() {
             CHECK(std::abs(red - static_cast<int>(std::lround(value * 255))) <= 1);
         }
     }
+}
+
+void gpu_picture_coordinates() {
+    // The same vertices, with their last values as texture coordinates of other kinds
+    struct {
+        std::uint32_t outputs, coordinates, colour, picture;
+    } const cases[] = {{8u << 24 | 0x1000, 7, 0, 0xFF66'3300},       // four values
+                       {7u << 24 | 0x1000, 3 << 6, 0, 0xFFFF'8000},  // three, and the fourth is one
+                       {8u << 24 | 0x1000, 1 | 1 << 3, 1, 0xFF00'66FF},   // twice two, and the pixels take the second
+                       {9u << 24 | 0x1900, 0, 0xA, 0xFF66'3300}};    // a size for points, which these are not
+    for (const auto& c : cases) {
+        Scene s;
+        s.outputs = c.outputs, s.coordinates = c.coordinates, s.colour = c.colour;
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0.5f, 1, 0.4f), {0, 1, 2, 3}, 3);
+        s.render();
+        if (s.at(40, 20) != c.picture)
+            std::printf("  %x %x: %08x\n", c.outputs, c.coordinates, s.at(40, 20));
+        CHECK(s.at(40, 20) == c.picture);
+    }
+    Scene s;
+    s.outputs = 8u << 24 | 0x1000, s.coordinates = 2, s.colour = 0;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
 }
 
 void gpu_picture_depth_and_clip() {
@@ -578,6 +603,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
+    tests["gpu_picture_coordinates"] = gpu_picture_coordinates;
     tests["gpu_picture_depth_and_clip"] = gpu_picture_depth_and_clip;
     tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;
     tests["gpu_picture_unknown"] = gpu_picture_unknown;

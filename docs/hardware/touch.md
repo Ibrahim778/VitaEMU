@@ -15,6 +15,7 @@ checksum of three bytes follows, which is 0 and which nobody checks.
 command is done at once. The report, in object 34, has eight fingers of six bytes from
 `+0x0E`: id, or `0x80` for none, x and y of 11 bits, force.
 
-`ErnieBoard::touch(n)` gives a panel to whoever moves the fingers. Nobody does yet.
+`ErnieBoard::set_controls` moves the fingers of the front one: the mouse in `--window`, or an
+`--input` file. `ErnieBoard::touch(n)` gives either panel to a test.
 
 Tested by `touch_panel_registers`.

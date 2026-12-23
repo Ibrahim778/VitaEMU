@@ -15,21 +15,72 @@
 
 using Clock = std::chrono::steady_clock;
 
+namespace {
+namespace button = vitaemu::button;
+constexpr struct {
+    int key;
+    std::uint32_t button;
+} kKeys[] = {
+    {VK_UP, button::up},      {VK_RIGHT, button::right}, {VK_DOWN, button::down},     {VK_LEFT, button::left},
+    {'X', button::cross},     {'C', button::circle},     {'V', button::triangle},     {'Z', button::square},
+    {'Q', button::l},         {'E', button::r},          {VK_RETURN, button::start},  {VK_BACK, button::select},
+    {'H', button::ps},        {'P', button::power},      {VK_OEM_PLUS, button::volume_up}, {VK_OEM_MINUS, button::volume_down},
+};
+constexpr struct {
+    int key;
+    unsigned axis;
+    std::uint8_t value;
+} kSticks[] = {{'A', 0, 0}, {'D', 0, 255}, {'W', 1, 0}, {'S', 1, 255}, {'J', 2, 0}, {'L', 2, 255}, {'I', 3, 0}, {'K', 3, 255}};
+}  // namespace
+
 struct Window::State {
     std::thread thread;
     HWND window = nullptr;
     std::atomic<bool> closed = false;
-    std::mutex lock;  // for the two below
+    std::mutex lock;  // for what is below
+    vitaemu::Controls controls;
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
     Clock::time_point shown{};
 
+    void key(int code, bool down) {
+        const std::lock_guard hold(lock);
+        for (const auto& k : kKeys)
+            if (k.key == code)
+                controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
+        for (const auto& s : kSticks)
+            if (s.key == code)
+                controls.sticks[s.axis] = down ? s.value : std::uint8_t{0x80};
+    }
+    // The picture's place in the window: as large as it fits, in its own proportions.
+    RECT place(const RECT& area) const {
+        const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
+        const int pw = static_cast<int>(width * scale), ph = static_cast<int>(height * scale), x = (area.right - pw) / 2, y = (area.bottom - ph) / 2;
+        return {x, y, x + pw, y + ph};
+    }
+    void finger(HWND of, int x, int y) {
+        RECT area;
+        GetClientRect(of, &area);
+        const std::lock_guard hold(lock);
+        const RECT at = place(area);
+        if (at.right <= at.left || at.bottom <= at.top)
+            return;
+        const auto part = [](int v, int from, int to, int points) {
+            return static_cast<std::uint16_t>(std::clamp((v - from) * points / (to - from), 0, points - 1));
+        };
+        controls.front[0] = {true, part(x, at.left, at.right, 1920), part(y, at.top, at.bottom, 1088)};
+    }
+    void let_go(bool everything) {
+        const std::lock_guard hold(lock);
+        if (everything)
+            controls = {};
+        controls.front[0].down = false;
+    }
+
     void paint(HDC to, const RECT& area) {
         const std::lock_guard hold(lock);
-        // As large as it fits, in its own proportions.
-        const int w = area.right, h = area.bottom;
-        const double scale = std::min(double(w) / width, double(h) / height);
-        const int pw = static_cast<int>(width * scale), ph = static_cast<int>(height * scale), x = (w - pw) / 2, y = (h - ph) / 2;
+        const RECT at = place(area);
+        const int w = area.right, h = area.bottom, x = at.left, y = at.top, pw = at.right - at.left, ph = at.bottom - at.top;
         const HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         for (const RECT& edge : {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
             FillRect(to, &edge, black);
@@ -62,6 +113,25 @@ struct Window::State {
             return 0;
         }
         case WM_ERASEBKGND: return 1;
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+            if (self)
+                self->key(static_cast<int>(w), message == WM_KEYDOWN);
+            return 0;
+        case WM_LBUTTONDOWN:
+            SetCapture(window);
+            [[fallthrough]];
+        case WM_MOUSEMOVE:
+            if (self && (w & MK_LBUTTON))
+                self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)));
+            return 0;
+        case WM_LBUTTONUP:
+            ReleaseCapture();
+            [[fallthrough]];
+        case WM_KILLFOCUS:  // what is held then would stay held
+            if (self)
+                self->let_go(message == WM_KILLFOCUS);
+            return 0;
         case WM_CLOSE:
             if (self)
                 self->closed = true;
@@ -125,6 +195,10 @@ void Window::show(const vitaemu::Picture& picture) {
         InvalidateRect(state_->window, nullptr, FALSE);
 }
 
+vitaemu::Controls Window::controls() const {
+    const std::lock_guard hold(state_->lock);
+    return state_->controls;
+}
 bool Window::wants_more() const { return !state_->closed && Clock::now() - state_->shown >= std::chrono::microseconds(16600); }
 bool Window::closed() const { return state_->closed; }
 
@@ -134,6 +208,7 @@ struct Window::State {};
 Window::Window() { throw std::runtime_error("there is no window on this system yet; use --picture"); }
 Window::~Window() = default;
 void Window::show(const vitaemu::Picture&) {}
+vitaemu::Controls Window::controls() const { return {}; }
 bool Window::wants_more() const { return false; }
 bool Window::closed() const { return false; }
 

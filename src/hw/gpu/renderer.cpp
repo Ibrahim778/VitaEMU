@@ -88,6 +88,21 @@ struct Renderer::Tile {
     void shade(const Shading& shading, const Triangle* triangle, unsigned x, unsigned y, unsigned line, const std::uint32_t* covered);
 };
 
+// How many values the kinds of texture coordinates have: all vertex programs of the 3.65
+// firmware agree on it, and have only these.
+unsigned coordinate_values(unsigned kind) {
+    switch (kind) {
+    case 1:
+        return 2;
+    case 3:
+        return 3;
+    case 7:
+        return 4;
+    default:
+        throw GpuUnknown("texture coordinates of kind " + std::to_string(kind));
+    }
+}
+
 Renderer::Renderer(Bus& bus) : bus_(bus), machine_(std::make_unique<UsseMachine>()) {
     constexpr unsigned kMost = 8;
     workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, kMost));
@@ -207,18 +222,17 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     const State& state = target.state;
     if ((shape != Triangles && shape != Strip && shape != Fan) || (words[2] & 0x0EFF'FFFF) || words[3])
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
-    if ((state.front & (kTwoSided | kVisibility | kLines)) || (state.outputs & 0x2FF) || (state.cull & 0x1'4000))
+    // A point's size comes last, and only points have a use for it.
+    const bool sized = (state.outputs & 0x100) && !state.coordinates;
+    if ((state.front & (kTwoSided | kVisibility | kLines)) || (state.outputs & (sized ? 0x2FF : 0x3FF)) || (state.cull & 0x1'4000))
         throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.outputs) + " and " + hex(state.cull));
 
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
-    draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0);
+    draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0) + (sized ? 1 : 0);
     for (unsigned n = 0; n < 10; n++)
-        if (const unsigned kind = state.coordinates >> (3 * n) & 7) {
-            if (kind > 3)
-                throw GpuUnknown("texture coordinates of kind " + std::to_string(kind));
-            draw.stride += kind + 1;
-        }
+        if (const unsigned kind = state.coordinates >> (3 * n) & 7)
+            draw.stride += coordinate_values(kind);
     if (draw.stride > state.outputs >> 24)
         throw GpuUnknown("a vertex of " + std::to_string(state.outputs >> 24) + " values that should be " + std::to_string(draw.stride));
 
@@ -305,12 +319,11 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         std::uint32_t n = 0;
         for (unsigned c = 0; c < 10; c++)
             if (const unsigned kind = coordinates >> (3 * c) & 7) {
-                if (n++ == which) {
-                    at = from;
-                    given = kind + 1;
+                given = coordinate_values(kind);
+                at = from;
+                if (n++ == which)
                     return;
-                }
-                from += static_cast<int>(kind + 1);
+                from += static_cast<int>(given);
             }
         throw GpuUnknown("texture coordinates that no vertex has: " + std::to_string(which));
     };

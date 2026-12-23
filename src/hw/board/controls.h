@@ -1,0 +1,28 @@
+// What the user holds: the buttons, the sticks, and the fingers on the front panel.
+#pragma once
+
+#include <array>
+#include <cstdint>
+
+namespace vitaemu {
+
+// The values that the console's own programs know them by.
+namespace button {
+inline constexpr std::uint32_t select = 1, start = 8, up = 0x10, right = 0x20, down = 0x40, left = 0x80, l = 0x400, r = 0x800,
+                               triangle = 0x1000, circle = 0x2000, cross = 0x4000, square = 0x8000, ps = 0x1'0000,
+                               volume_up = 0x10'0000, volume_down = 0x20'0000, power = 0x4000'0000;
+}
+
+struct Controls {
+    struct Finger {
+        bool down = false;
+        std::uint16_t x = 0, y = 0;  // 0-1919, 0-1087: twice the picture's
+        bool operator==(const Finger&) const = default;
+    };
+    std::uint32_t buttons = 0;                                    // the ones that are down
+    std::array<std::uint8_t, 4> sticks{0x80, 0x80, 0x80, 0x80};  // left x and y, right x and y; 0 is left or up
+    std::array<Finger, 6> front{};
+    bool operator==(const Controls&) const = default;
+};
+
+}  // namespace vitaemu

@@ -3,32 +3,28 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 4 complete, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
-and the [milestone 4 design](docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md).
-The firmware tool can unpack an update, create an emulated console, install the update
-onto it as an eMMC image, and read the first loader stage back the way the console's
-boot ROM does. `vitaemu run` then starts the emulated security processor (a Toshiba MeP
-core, [docs/hardware/mep.md](docs/hardware/mep.md), with its keyring, crypto engine and
-the system devices that program uses: eMMC, syscon, memory controller, big-number
-unit) and runs Sony's `second_loader` from start to finish. (One value inside it is
-replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) The loader checks the
-console's identity and sealed storage, authenticates and decrypts the kernel boot
-loader into memory, and releases the ARM cores from reset:
-[docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". The
-four ARM cores (Cortex-A9, [docs/hardware/cortex-a9.md](docs/hardware/cortex-a9.md))
-then start at the reset vector and run Sony's secure kernel boot loader, unmodified and
-in step. It prints its banner on the emulated UART, resets the security processor, has
-it load Sony's `secure_kernel`, exchanges the first requests with it
-([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What runs today") and hands
-over to the non-secure world, where the next loader runs to progress code `0xA9`
-([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
-today"). It then reads the kernel's modules from the emulated eMMC, has each decrypted by
-the security processor, and starts the kernel's 13 core modules. The run stops after
-them: on a console as generated in a development kit's debug hardware, on one made with
-`--dip 32` at the timer the kernel's threads need
-([docs/boot/kernel-start.md](docs/boot/kernel-start.md)). A console installed with an
-earlier version of this tool must be installed again (the idstorage SMI leaf was
-sealed wrongly before milestone 3 stage 3).
+**Status.** The firmware boots from the first loader to the system shell, which draws its
+own screens on the emulated display. The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:
+
+| | What runs | More |
+|---|---|---|
+| Security processor | Sony's `second_loader`, on a Toshiba MeP core with its keyring, crypto engine, eMMC, memory controller and big-number unit. One value inside it is replaced first ([STANDINS](docs/STANDINS.md), 6) | [second-loader.md](docs/boot/second-loader.md) |
+| System controller | its own firmware, on a 78K0R core, or a model of what it answers (`--syscon`) | [ernie.md](docs/hardware/ernie.md) |
+| ARM, secure world | the secure kernel boot loader and `secure_kernel`, on four Cortex-A9 cores in step | [secure-kernel.md](docs/boot/secure-kernel.md) |
+| ARM, kernel | the kernel's modules, threads and drivers; the boot logo | [kernel-start.md](docs/boot/kernel-start.md) |
+| Shell | `SceShell`, as a user process, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
+
+Two parts are *models*: they answer as the firmware of the chip would, without running it.
+They are the GPU's microkernel and Venezia, the media processor. The GPU's shader programs
+are run for what they are, in software. There is no sound and no network yet,
+and a run is several times slower than the console.
+
+A device or a register the emulator does not know stops the run and is named; nothing is
+passed over in silence.
+
+A console installed with an earlier version of this tool must be installed again: the
+package versions in its sealed storage and the formatted user partitions are new.
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
 and a directory of key files (below). An emulated console is generated, not a copy of a
@@ -83,7 +79,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>]
-            [--seconds <n>] [--keep-writes]
+            [--seconds <n>] [--input <file>] [--keep-writes]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -110,7 +106,15 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--syscon firmware` (the default) runs the system controller's own firmware, on an emulated
   78K0R. The console needs `syscon_update.bin`, which `install` puts there; a console installed
   before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
-- `--window` shows the panel's picture as it changes. Closing the window ends the run.
+- `--window` shows the panel's picture as it changes. Closing the window ends the run. The
+  keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
+  L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
+  `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
+- `--input <file>` does the same from a file, at the same moments every time. One action a
+  line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
+  (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
+  picture; `lift`; or `stick left` or `stick right` and two numbers from 0 to 255. `#`
+  begins a comment. Example: `12000 push cross`.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.

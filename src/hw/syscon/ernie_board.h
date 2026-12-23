@@ -9,6 +9,7 @@
 #include "common/bytes.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/board/controls.h"
 #include "hw/board/touch_panel.h"
 
 namespace vitaemu {
@@ -52,6 +53,9 @@ public:
     void on_link(std::function<void(bool open)> line);  // P5.6
 
     TouchPanel& touch(unsigned panel);  // 0 the front, 1 the back
+    // What the user holds from now on. The button that switched the console on is let go by
+    // itself (ErnieConfig::power_button), whatever this says before then.
+    void set_controls(const Controls& controls);
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

@@ -1,4 +1,4 @@
-# From 0xA9 to the kernel's threads
+# From 0xA9 to the shell
 
 What happens on the 3.65 firmware after the last progress code of the boot loaders
 ([kernel-boot-loader.md](kernel-boot-loader.md)). **Seen** is from runs of the unmodified
@@ -12,8 +12,7 @@ firmware here; **psp2** and **wiki** are those sources' claims.
    erase group size, CMD8 for the EXT_CSD, CMD16, and two more CMD6 for high speed and the
    8-bit bus ([sdif-emmc.md](../hardware/sdif-emmc.md)).
 2. **os0 (seen).** It reads the partition table and the kernel's modules from os0, always
-   with CMD23 and CMD18 through ADMA2. From here to the end of this page nothing writes
-   to the card.
+   with CMD23 and CMD18 through ADMA2. Nothing writes to the card before point 10.
 3. **Decryption (seen).** Every module is decrypted on the Cmep, by a secure module that
    secure_kernel loads for it (`kprx_auth_sm`). The ARM asks and the Cmep answers over the
    mailbox's second channel, each with an interrupt: about 190 messages each way
@@ -44,30 +43,49 @@ firmware here; **psp2** and **wiki** are those sources' claims.
    the kit's debug modules. The `--dip 32` one skips them and begins to use
    threads: `0x87` goes into the VFP interrupt registers' `+0x000` (by psp2 the thread
    manager's doing, when it switches threads), and core 3 sets long timer 5's limit.
-7. **Threads (psp2).** The thread manager's alarm is long timer 5 with a limit and
-   interrupt 141. Then `psp2bootconfig` starts the device modules: `lowio`, `syscon` (the
-   ARM's first talk with the syscon) and the rest.
+7. **Threads (seen).** The thread manager's alarm is long timer 5 with a limit and
+   interrupt 141. From here on the cores wait for interrupts most of the time.
+8. **The drivers (seen).** `psp2bootconfig` starts the device modules: `lowio`, `syscon`
+   (the ARM's first talk with the syscon, over SPI2 and a pair of GPIO lines), display, DMA,
+   sound, touch, Venezia, the GPU. Each looks for its device and stays when it finds it. The
+   blocks have pages of their own in [`docs/hardware`](../hardware).
+9. **The logo (seen).** The display driver turns the panel on through DSI and SPI and points
+   the window at a picture in memory. It is on screen a little more than one second after
+   the reset, by the machine's own clock.
+10. **The partitions (seen).** The file manager mounts what the start needs: `vs0`, `sa0`,
+    `vd0`, `tm0`, `ur0`, `ux0`, `pd0`. A partition that is not formatted is refused, and the
+    shell then ends in an error of its own; the installer therefore formats them
+    ([STANDINS](../STANDINS.md), row 13). The first writes to the card are here, CMD24 for
+    one block and CMD25 for more.
+11. **The shell (seen).** `SceShell` starts as a user process about two seconds in, loads its
+    libraries, starts the GPU's microkernel and draws with it. What it draws is laid over the
+    logo's plane by the IFTU.
 
 ## What runs today
 
-| Console | The run stops at | Instructions, all processors | Cmep | ARM |
-|---|---|---|---|---|
-| as generated | a read of `0xE5800040` by core 0: a block only development kits have | 125,456,783 | 28,268,582 | 97,188,201 |
-| `--dip 32` | a read of `0xE0100000` by core 0: GPIO port 1, by the kernel's `lowio` | see `docs/hardware/timers.md`: its threads run, and no alarm has gone off yet | | |
+| Console | What happens |
+|---|---|
+| as generated | the run stops at a read of `0xE5800040` by core 0, after 125,456,783 instructions of all processors (28,268,582 on the Cmep, 97,188,201 on the ARM cores): a block only development kits have |
+| `--dip 32` | logo, then the shell's own start. How far it gets is in the [README](../../README.md) |
 
 On the first console the serial port says so: a line for `psp2bootconfig` and one for each
 of the 13. The other prints nothing, and is known to have started them by the writes in
-the table above and the `0x87`, which come in that order before its stop.
+the table above and the `0x87`, which come in that order.
 
-The stops are the emulator's limits, not the kernel's: it does nothing with either block
-that a real console would refuse.
+The stop is the emulator's limit, not the kernel's: it does nothing with the block that a
+real console would refuse.
+
+**An activation is missing.** The console is a development kit, and the shell asks the kernel
+whether the kit is activated. The answer needs the time from the kit's communication
+processor, which is not modelled: the shell then says in a corner of its screens that a
+battery is flat. It goes on all the same.
 
 Tests, all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_365`:
 
 - `kernel_starts`: the card gets no command but those above, the fourteen names in order,
   the stop. The text of the lines is the firmware's and is not in the test.
-- `kernel_starts_silent`: the same commands, no character sent, the four writes in order,
-  the stop.
+- `kernel_starts_silent`: the same commands, no character sent, the four writes in order.
+- `kernel_shows_logo`: the picture on the panel, by its digest, for a quarter of a second.
 - `skbl_repeatable`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`, compared by
   `skbl_same_run`: the same end to the instruction, whatever the emulator's own settings.
   `skbl_slice_1` ends at `0xA9`, for time: a slice of one instruction is slow in a Debug
