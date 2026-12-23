@@ -593,23 +593,27 @@ struct Decoder {
                     unknown("a saturated factor");
     }
 
+    // Coordinates of one, two or three values, and of a level: none, a bias, the level
+    // itself, or how the coordinates move across and down.
     void texture(UsseInstruction& i) const {
+        using Detail = UsseInstruction::Detail;
         i.operation = Operation::Texture;
-        only(0xE7D7'CF9F | 0x0001'0000);
+        only(0xE7D7'CF9F | 0x0009'0000);
         when(i, h(26, 24), 4);
-        if (h(11, 10) != 1 || h(15, 14) == 1 || h(9, 8) == 1 || h(4, 3) > 1)
+        if (h(11, 10) == 3 || h(15, 14) == 1 || h(4, 3) > 1)
             unknown();
+        i.dimension = static_cast<std::uint8_t>(h(11, 10) + 1);
+        i.partial = h(19);
         i.from = h(3) ? UsseFormat::F16 : UsseFormat::F32;
-        i.to = h(15, 14) == 0 ? UsseFormat::U8 : h(15, 14) == 2 ? UsseFormat::F16 : UsseFormat::F32;
+        i.to = h(15, 14) == 0 ? UsseFormat::U8 : h(15, 14) == 2 ? UsseFormat::F16 : UsseFormat::F32;  // U8: as stored
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
         i.source[0] = first_source(h(18), h(2), l(20, 14), true, true);
         i.source[1] = source(h(17), l(31, 30), l(13, 7), true, true);
-        if (h(9, 8)) {
-            i.detail = h(8) ? UsseInstruction::Detail::Slopes : UsseInstruction::Detail::Level;
+        i.detail = static_cast<Detail>(h(9, 8));
+        if (i.detail != Detail::Neighbours)
             i.source[2] = source(h(16), l(29, 28), l(6, 0), true, true);
-        } else if (l(6, 0)) {
+        else if (l(6, 0))
             unknown();
-        }
         if (i.source[1].bank != Bank::Secondary)
             unknown("a texture that is not the same for all pixels");
     }

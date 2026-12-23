@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -24,6 +25,17 @@ inline constexpr Addr kData = kDram + 0x10'0000, kDirectory = kDram, kTable = kD
 inline constexpr std::uint32_t kCode = kGpu + 0x1'0000;  // every code base
 
 inline std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
+
+// An instruction of a group: its other fields, each as where it starts and its value.
+inline std::array<std::uint32_t, 2> op(unsigned group, std::initializer_list<std::pair<unsigned, std::uint64_t>> fields) {
+    std::uint64_t word = std::uint64_t{group} << 59;
+    for (const auto& [at, value] : fields)
+        word |= value << at;
+    return {static_cast<std::uint32_t>(word >> 32), static_cast<std::uint32_t>(word)};
+}
+constexpr unsigned kPrimary = 2, kSecondary = 3, kImmediate = 2;  // as the second and third source
+// Two registers from pa(from) to o(to), both even
+inline std::array<std::uint32_t, 2> show(unsigned to, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, to / 2}, {6, from / 2}}); }
 
 struct World {
     Bus bus;
@@ -89,13 +101,19 @@ struct Scene : World {
     // What a pixel is given instead, how, and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
+    // A texture that is fetched for the pixels, and how: bits of the instruction that does it
+    Words texture;
+    std::uint32_t sampling = 0;
     Words stream;
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
         const auto nothing = small({}, {});
         const std::uint32_t shade = shader(pixels);
-        const auto pixel = small({iterator ? iterator : 0x2EC0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185});
+        const std::uint32_t taken = iterator ? iterator : 0x2EC0'000F | colour << 12;
+        const auto pixel = texture.empty() ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185})
+                                           : small({taken, 0, 0, 0, texture[0], texture[1], texture[2], texture[3], shade, 0, 0, 0},
+                                                   {iterate, 0x0704'1004 | sampling, 0x0708'0185});
         // The state: a word that says which follow, by their bits, and then those
         std::map<unsigned, Words> parts{{0, {front}},
                                         {6, {nothing.at >> 4 | nothing.size << 27, 0, pixel.at >> 4 | pixel.size << 27}},

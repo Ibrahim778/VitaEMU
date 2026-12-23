@@ -64,7 +64,9 @@ struct UsseInstruction {
     bool second_high = false;  // of Mad16, the high half of the second
     bool is_signed = false;    // of Mad16
     std::uint8_t predicate = 0;
-    enum class Detail : std::uint8_t { Neighbours, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
+    enum class Detail : std::uint8_t { Neighbours, Bias, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
+    std::uint8_t dimension = 2;  // of the coordinates of a texture: 1, 2, or 3 of a cube map
+    bool partial = false;        // a query of fewer than four channels
     std::uint8_t texture = 0;  // which of those that the program reads
     std::uint32_t offset = 0;
     bool normalize = false;
@@ -155,5 +157,6 @@ private:
 
 // How large a texture is shown at each pixel of two lines, by the places of its neighbours.
 void levels_of(const Texture& texture, const float* u, const float* v, float* levels);
+void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels);
 
 }  // namespace vitaemu

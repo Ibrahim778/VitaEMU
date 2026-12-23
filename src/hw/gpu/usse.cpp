@@ -401,32 +401,80 @@ void levels_of(const Texture& texture, const float* u, const float* v, float* le
     }
 }
 
+void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels) {
+    for (unsigned n = 0; n < UsseMachine::kLanes; n++) {
+        const unsigned right = n | 1, left = n & ~1u, below = n | 32, above = n & ~32u;
+        const float d[3] = {x[n], y[n], z[n]}, across[3] = {x[right] - x[left], y[right] - y[left], z[right] - z[left]},
+                    down[3] = {x[below] - x[above], y[below] - y[above], z[below] - z[above]};
+        levels[n] = texture.cube_level(d, across, down);
+    }
+}
+
 void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
     using Detail = UsseInstruction::Detail;
-    alignas(32) Values u, v;
-    load(op.source[0], op.from, 0, u.data());
-    load(op.source[0], op.from, 1, v.data());
+    if (op.dimension == 1 && from.height != 1)
+        throw GpuUnknown("a texture of one coordinate that has more than one line");
+    alignas(32) Values at[3]{};
+    for (unsigned c = 0; c < op.dimension; c++)
+        load(op.source[0], op.from, c, at[c].data());
     alignas(32) Values levels{};
     if (from.asks_level()) {
         if (op.detail == Detail::Level) {
             load(op.source[2], op.from, 0, levels.data());
         } else if (op.detail == Detail::Slopes) {
-            alignas(32) Values slope[4];
-            for (unsigned c = 0; c < 4; c++)
-                load(op.source[2], op.from, c, slope[c].data());
-            for (unsigned n = 0; n < lanes_; n++)
-                levels[n] = from.level(slope[0][n], slope[1][n], slope[2][n], slope[3][n]);
-        } else if (lanes_ == kLanes) {
-            levels_of(from, u.data(), v.data(), levels.data());
+            // Two values across and two down; of a cube map three and three, each in four places.
+            alignas(32) Values slope[2][4];
+            UsseOperand down = op.source[2];
+            if (op.dimension == 3)
+                down.reg = static_cast<std::uint8_t>(down.reg + (down.bank == Bank::Internal ? 1 : op.from == UsseFormat::F16 ? 2 : 4));
+            for (unsigned c = 0; c < 4; c++) {
+                load(op.source[2], op.from, c, slope[0][c].data());
+                if (op.dimension == 3)
+                    load(down, op.from, c, slope[1][c].data());
+            }
+            for (unsigned n = 0; n < lanes_; n++) {
+                if (op.dimension == 3) {
+                    const float d[3] = {at[0][n], at[1][n], at[2][n]}, across[3] = {slope[0][0][n], slope[0][1][n], slope[0][2][n]},
+                                under[3] = {slope[1][0][n], slope[1][1][n], slope[1][2][n]};
+                    levels[n] = from.cube_level(d, across, under);
+                } else if (op.dimension == 2) {
+                    levels[n] = from.level(slope[0][0][n], slope[0][1][n], slope[0][2][n], slope[0][3][n]);
+                } else {
+                    levels[n] = from.level(slope[0][0][n], 0.0f, slope[0][1][n], 0.0f);
+                }
+            }
+        } else {
+            if (lanes_ == kLanes) {
+                if (op.dimension == 3)
+                    cube_levels_of(from, at[0].data(), at[1].data(), at[2].data(), levels.data());
+                else
+                    levels_of(from, at[0].data(), at[1].data(), levels.data());
+            }
+            if (op.detail == Detail::Bias) {
+                alignas(32) Values bias;
+                load(op.source[2], op.from, 0, bias.data());
+                for (unsigned n = 0; n < lanes_; n++)
+                    levels[n] += bias[n];
+            }
         }
     }
     alignas(32) float out[4][64];
-    from.sample(u.data(), v.data(), levels.data(), out, lanes_);
-    const float scale = whole(op.to) ? 255.0f : 1.0f;
-    for (unsigned c = 0; c < 4; c++)
-        for (unsigned n = 0; n < lanes_; n++)
-            result_[c][n] = out[c][n] * scale + (whole(op.to) ? 0.5f : 0.0f);
-    store(op.target, op.to, 15, result_);
+    if (op.dimension == 3)
+        from.sample_cube(at[0].data(), at[1].data(), at[2].data(), levels.data(), out, lanes_);
+    else
+        from.sample(at[0].data(), at[1].data(), levels.data(), out, lanes_);
+    const auto as = op.to == UsseFormat::U8 ? Texture::As::Stored : op.to == UsseFormat::F16 ? Texture::As::Half : Texture::As::Float;
+    // A query of fewer than four channels gets as many as its texture has.
+    unsigned values = 4;
+    if (op.partial && as != Texture::As::Stored) {
+        if (from.channels == 4)
+            throw GpuUnknown("a query of fewer than four channels of a texture that has four");
+        values = from.channels;
+    }
+    alignas(32) std::uint32_t words[4][64];
+    const unsigned count = from.registers(as, values, out, words, lanes_);
+    for (unsigned r = 0; r < count; r++)
+        put(target(op.target, r), words[r]);
 }
 
 namespace {

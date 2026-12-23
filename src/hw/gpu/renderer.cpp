@@ -67,7 +67,11 @@ struct Renderer::Shading {
         UsseFormat format = UsseFormat::F32;  // and how: bytes, 16-bit or 32-bit floats
         const Texture* texture = nullptr;
         int place = -1;             // of the texture; -1: the pixel's own place on the screen
-        UsseFormat texture_format = UsseFormat::U8;
+        unsigned divisor = 0;       // of its coordinates: which of them they are divided by, if any
+        bool cube = false;
+        Texture::As as = Texture::As::Stored;
+        unsigned values = 4;        // of the texel that are wanted
+        unsigned registers = 0;     // that it takes
     };
     bool shades = true;
     bool late = false;          // the program says which pixels stay, or how deep they are
@@ -416,7 +420,9 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             // Two bits only say that nothing follows: 25 no value, 11 no texture.
             const std::uint32_t value = it >> 12 & 15, sampled = it & 15, top = it >> 16;
             const bool iterated = value != 15, colour = value == 0xA || value == 0xB;
-            if (input.textured != (sampled != 15) || (it & 0x7F0) != (input.textured ? 0x100u : 0u) || (iterated ? (top & 0xCD2F) != 0x0C00 : top != 0))
+            // How the texture's coordinates are taken: 1 as they are, 2 divided by the fourth, 3 as a direction.
+            const std::uint32_t taken = it >> 8 & 3;
+            if (input.textured != (sampled != 15) || (it & 0x4F0) || input.textured != (taken != 0) || (iterated ? (top & 0xCD2F) != 0x0C00 : top != 0))
                 throw GpuUnknown("an interpolation " + hex(it));
             if (iterated) {
                 i.channels = (it >> 22 & 3) + 1;
@@ -444,14 +450,29 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             if (input.textured) {
                 unsigned given = 0;
                 varying(sampled, i.place, given);
+                i.cube = taken == 3;
+                i.divisor = taken == 2 ? 3 : 0;
+                if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
+                    throw GpuUnknown("an interpolation " + hex(it) + " of " + std::to_string(given) + " coordinates");
             }
         }
         if (input.textured) {
             i.texture = &textures_.get(memory, input.texture);
-            static constexpr unsigned kRegistersOf[4] = {1, 0, 2, 4};
-            if (input.texture_registers != kRegistersOf[input.format])
+            if (input.format == 1)
+                throw GpuUnknown("a texture of format 1");
+            i.as = static_cast<Texture::As>(input.format);
+            i.registers = input.texture_registers;
+            // A query of fewer than four channels: as many as the registers hold and the texture has.
+            unsigned needed;
+            if (i.as == Texture::As::Stored) {
+                needed = i.texture->raw == Texture::Raw::Byte || i.texture->raw == Texture::Raw::None ? 1 : (i.texture->channels * i.texture->raw_bits + 31) / 32;
+            } else {
+                const unsigned holds = i.registers * (i.as == Texture::As::Half ? 2 : 1);
+                i.values = input.partial ? std::min<unsigned>(holds, i.texture->channels) : 4;
+                needed = i.as == Texture::As::Half ? (i.values + 1) / 2 : i.values;
+            }
+            if (needed > i.registers)
                 throw GpuUnknown("a texture of format " + std::to_string(input.format) + " for " + std::to_string(input.texture_registers) + " registers");
-            i.texture_format = input.format == 0 ? UsseFormat::U8 : input.format == 2 ? UsseFormat::F16 : UsseFormat::F32;
         }
         out.inputs.push_back(i);
     }
@@ -750,7 +771,7 @@ void Renderer::Tile::shade(const Shading& shading, const Triangle* t, unsigned t
 
 void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, unsigned tile_y, unsigned line, const Sample& there) {
     // Two lines of the tile at once, so that every pixel has its neighbours.
-    alignas(32) float px[kLanes], py[kLanes], w[kLanes], place[2][kLanes], texels[4][kLanes], value[kLanes];
+    alignas(32) float px[kLanes], py[kLanes], w[kLanes], place[3][kLanes], texels[4][kLanes], value[kLanes];
     for (unsigned n = 0; n < kLanes; n++) {
         px[n] = static_cast<float>(tile_x * kTile + n % kTile) + 0.5f;
         py[n] = static_cast<float>(tile_y * kTile + line + n / kTile) + 0.5f;
@@ -818,21 +839,34 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
                 const unsigned x = std::min(tile_x * kTile + n % kTile, texture.width - 1), y = std::min(tile_y * kTile + line + n / kTile, texture.height - 1);
                 texture.pixel(x, y, n, texels);
             }
-            for (unsigned c = 0; c < 4; c++)
-                give(c, i.texture_format, texels[c]);
-            reg += registers_of(4, i.texture_format);
-            continue;
+        } else {
+            interpolate(i.place, place[0]);
+            interpolate(i.place + 1, place[1]);
+            if (i.cube)
+                interpolate(i.place + 2, place[2]);
+            if (i.divisor) {
+                interpolate(i.place + static_cast<int>(i.divisor), value);
+                for (unsigned c = 0; c < 2; c++)
+                    for (unsigned n = 0; n < kLanes; n++)
+                        place[c][n] /= value[n];
+            }
+            float levels[kLanes];
+            const bool asks = texture.asks_level();
+            if (i.cube) {
+                if (asks)
+                    cube_levels_of(texture, place[0], place[1], place[2], levels);
+                texture.sample_cube(place[0], place[1], place[2], asks ? levels : nullptr, texels, kLanes);
+            } else {
+                if (asks)
+                    levels_of(texture, place[0], place[1], levels);
+                texture.sample(place[0], place[1], asks ? levels : nullptr, texels, kLanes);
+            }
         }
-        interpolate(i.place, place[0]);
-        interpolate(i.place + 1, place[1]);
-        float levels[kLanes];
-        const bool asks = texture.asks_level();
-        if (asks)
-            levels_of(texture, place[0], place[1], levels);
-        texture.sample(place[0], place[1], asks ? levels : nullptr, texels, kLanes);
-        for (unsigned c = 0; c < 4; c++)
-            give(c, i.texture_format, texels[c]);
-        reg += registers_of(4, i.texture_format);
+        alignas(32) std::uint32_t given[4][kLanes];
+        const unsigned count = texture.registers(i.as, i.values, texels, given, kLanes);
+        for (unsigned r = 0; r < count; r++)
+            std::memcpy(machine.primary[reg + r].data(), given[r], sizeof given[r]);
+        reg += i.registers;
     }
     for (unsigned o = 0; o < words; o++)
         std::copy_n(&there.colour[(o * kTile + line) * kTile], kLanes, machine.output[o].data());

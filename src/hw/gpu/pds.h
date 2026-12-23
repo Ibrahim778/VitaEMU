@@ -24,7 +24,8 @@ struct PdsInput {
     std::uint32_t iterator;
     unsigned value_registers, texture_registers;  // how many each gives, if there is one
     bool textured = false;
-    unsigned format = 0;  // of what the texture gives: as it is stored, -, four 16-bit floats, four of 32 bits
+    unsigned format = 0;  // of what the texture gives: as it is stored, -, 16-bit floats, 32-bit ones
+    bool partial = false;  // only as many channels as the registers hold
     TextureWords texture{};
 };
 

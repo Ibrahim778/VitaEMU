@@ -1,6 +1,7 @@
 // Pictures that the GPU draws. docs/hardware/gpu.md.
 #include <cmath>
 #include <cstdio>
+#include <tuple>
 
 #include "hw/gpu/renderer.h"
 #include "gpu_world.h"
@@ -316,6 +317,61 @@ void gpu_picture_mask_and_visibility() {
     CHECK(s.memory().word(counts + 4 * 7) == 5 + 40 * 48 && s.memory().word(counts) == 5);
 }
 
+// Textures that the program which fetches for the pixels reads: the coordinates as they are,
+// divided by the fourth, or as a direction; and what of the texel it gives.
+void gpu_picture_texture_fetch() {
+    // Draws with the texture in the pixels' first registers, which go to the picture as they are.
+    // taken: of the iterator's word. registers: that the texel has. a to d: the coordinates.
+    const auto draw = [](std::uint32_t type, std::uint32_t format, unsigned width, unsigned height, const Words& texels, std::uint32_t taken, unsigned registers,
+                         std::uint32_t fetch, float a, float b, float c, float d, bool normalize = true) {
+        Scene s;
+        const std::uint32_t at = s.put(texels, 4096);
+        // Clamps, takes the nearest pixel
+        s.texture = {2u << 6 | 2u << 3, type << 29 | format << 24 | (width - 1) << 12 | (height - 1), at, normalize ? 0x8000'0000u : 0u};
+        s.sampling = fetch;
+        s.iterator = 0xF000 | taken << 8;
+        s.iterate = 0x0700'0002 | (registers - 1) << 6;
+        s.pixels = {kStart, show(0, 0), kEnd};
+        s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+        s.draw(sheet(-1, -1, 1, 1, 0, a, b, c, d), {0, 1, 2, 3}, 3);
+        s.render();
+        return s.at(40, 20);
+    };
+    constexpr std::uint32_t kLinearType = 3, kCubeArbitrary = 7, kBytes = 0x0C, kShorts = 0x10, kFloat = 0x12;
+    // Red on the left, green on the right
+    const Words two{0xFF00'00FF, 0xFF00'FF00};
+    CHECK(draw(kLinearType, kBytes, 2, 1, two, 1, 1, 0, 0.2f, 0, 0, 4) == 0xFF00'00FF);
+    CHECK(draw(kLinearType, kBytes, 2, 1, two, 1, 1, 0, 1, 0, 0, 4) == 0xFF00'FF00);
+    CHECK(draw(kLinearType, kBytes, 2, 1, two, 2, 1, 0, 1, 0, 0, 4) == 0xFF00'00FF);  // divided: a quarter
+    CHECK(draw(kLinearType, kBytes, 2, 1, two, 2, 1, 0, 3, 0, 0, 4) == 0xFF00'FF00);
+    // A cube map of 8 x 8 (each face 256 bytes apart): the face n is all n + 1
+    Words faces(6 * 64);
+    for (std::uint32_t n = 0; n < 6 * 64; n++)
+        faces[n] = n / 64 + 1;
+    for (const auto& [x, y, z, face] : {std::tuple{1.0f, 0.1f, 0.2f, 1u}, {-1.0f, 0.1f, 0.2f, 2u}, {0.1f, 1.0f, 0.2f, 3u}, {0.1f, -1.0f, 0.2f, 4u},
+                                        {0.1f, 0.2f, 1.0f, 5u}, {0.1f, 0.2f, -1.0f, 6u}}) {
+        Scene s;
+        s.texture = {2u << 6 | 2u << 3 | 15u << 17, kCubeArbitrary << 29 | kBytes << 24 | 7u << 12 | 7u, s.put(faces, 4096), 0x8000'0000u};
+        s.iterator = 0xF300, s.iterate = 0x0700'0002, s.pixels = {kStart, show(0, 0), kEnd};
+        s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+        s.draw(sheet(-1, -1, 1, 1, 0, x, y, z, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(40, 20) == face);
+    }
+    // Two shorts as stored: one register
+    CHECK(draw(kLinearType, kShorts, 1, 1, {0x8001'7FFF}, 1, 1, 0, 0, 0, 0, 1) == 0x8001'7FFF);
+    // Bytes that are whole numbers, as stored
+    CHECK(draw(kLinearType, kBytes, 1, 1, {0x0403'0201}, 1, 1, 0, 0, 0, 0, 1, false) == 0x0403'0201);
+    // A float of 32 bits as itself, the only channel: minus zero stays
+    CHECK(draw(kLinearType, kFloat, 1, 1, {0x8000'0000}, 1, 1, 3u << 4 | 1u << 6, 0, 0, 0, 1) == 0x8000'0000);
+    // One channel as a 16-bit float, and two shorts made into halves (of 1 and -1)
+    CHECK((draw(kLinearType, kFloat, 1, 1, {0x3F80'0000}, 1, 1, 2u << 4 | 1u << 6, 0, 0, 0, 1) & 0xFFFF) == 0x3C00);
+    CHECK(draw(kLinearType, kShorts, 1, 1, {0x8001'7FFF}, 1, 1, 2u << 4 | 1u << 6, 0, 0, 0, 1) == 0xBC00'3C00);
+    // Too few registers, and coordinates that are not there
+    CHECK(throws<GpuUnknown>([&] { draw(kLinearType, kFloat, 1, 1, {0}, 1, 1, 3u << 4, 0, 0, 0, 1); }));
+    CHECK(throws<GpuUnknown>([&] { draw(kLinearType, kBytes, 2, 1, two, 0, 1, 0, 0, 0, 0, 1); }));
+}
+
 void gpu_picture_two_sides_and_bias() {
     // Two-sided: the two windings go by their own words.
     Scene s;
@@ -354,5 +410,6 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_discard_and_depth_replace"] = gpu_picture_discard_and_depth_replace;
     tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
+    tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_two_sides_and_bias"] = gpu_picture_two_sides_and_bias;
 }

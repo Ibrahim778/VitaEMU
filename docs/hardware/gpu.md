@@ -222,6 +222,27 @@ large ones. A border (modes 4 to 7) lies before the pixels: the corners of 13 si
 edges (below, left, right, above) of every size from 1 up. Mode 5 goes all the way into it, mode 7
 half, 4 and 6 leave it out.
 
+## Reading a texture from a program
+
+A fetch for every pixel (PDS): bits 9:8 of the iterator's word say how the coordinates are
+taken, 1 as they are, 2 the first two divided by the fourth, 3 as a direction into a cube map.
+The instruction that fetches has in bits 5:4 what is given (0 the texel as stored, 2 16-bit
+floats, 3 32-bit ones) and in bit 6 that the program asked for fewer than four channels: then as
+many as the registers hold and the texture has. The registers it takes can be more than it fills.
+
+Instruction `1C`: bits 43:42 the coordinates (one, two, or a direction), 41:40 the level (by the
+neighbouring pixels, the same with a bias added, given, or by slopes: of a cube map three values
+across at the operand and three down four registers on), 47:46 what is given, as above, and bit
+51 that fewer than four channels were asked for: as many as the texture has. Projection is the
+program's own division.
+
+As stored is a texel's channels in the order the swizzle gives them, each at its width, the first
+in the lowest bits: bytes, 16-bit whole numbers and floats, 32-bit values with every bit. What
+is taken apart into bytes (4 to 6 bit channels, blocks, palettes) is given as those bytes.
+
+A cube map's level is from how the place in the pixel's own face changes (the quotient rule on
+the direction and its differences).
+
 ## Drawing
 
 Corners are transformed as the geometry comes. When the scene is complete, up to eight host
