@@ -192,3 +192,17 @@ pixel is shaded once, at its middle, as long as the colours that are there alrea
 in all its samples, and else once for each.
 
 Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`.
+
+## Pass types, depth in memory and the other states of a primitive
+
+- Discard and depth replace: the pixel program runs first, then depth and stencil are tested
+  for the pixels that it did not kill, with its depth where it gave one.
+- Mask update: the covered samples take bit 25 of the stencil word as their mask, without any
+  test. A sample without a mask is not drawn.
+- Depth, stencil and mask are loaded before a tile and stored after it, as the control word
+  says (`src/hw/gpu/surface.cpp`): bit 1 load, bit 2 store, bits 3-10 the stride in 32 sample
+  tiles less one, bit 12 and 16 tiled, bits 13-15 and 17-19 the planes (stencil, depth, mask),
+  bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
+- Two-sided drawing takes the back words for faces that run with the clock. The depth bias is
+  its units in the least step of the stored depth plus its slope factor in the steeper slope.
+- Visibility counts the samples that pass, into the first core's table.

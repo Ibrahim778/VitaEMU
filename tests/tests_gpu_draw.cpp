@@ -252,6 +252,18 @@ void gpu_picture_discard_and_depth_replace() {
     s.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
     s.render();
     CHECK(s.at(5, 5) == 0xFFFF'0000);
+    // Depth replace: a sheet in the middle says that it is at three quarters, so a later one
+    // behind the middle is still before it.
+    Scene d;
+    const auto usual = d.pixels;
+    d.front = 0x00C0'0000 | 5u << 25;
+    d.pixels.insert(d.pixels.begin() + 1, {{0xFCA0'F1A0, 0}, {0xFB30'0000, 0xF000'0000}});  // r0 = 0.75, depthf r0
+    d.draw(sheet(-1, -1, 1, 1, 0.0f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    d.pixels = usual;
+    d.front = 0x00C0'0000;
+    d.draw(sheet(-1, -1, 1, 1, 0.2f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+    d.render();
+    CHECK(d.at(5, 5) == 0xFFFF'0000);
 }
 
 // A scene cut in two by the depth that is stored after the first and loaded before the second
