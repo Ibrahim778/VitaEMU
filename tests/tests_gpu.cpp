@@ -606,6 +606,17 @@ struct Scene : World {
         const auto fetch = small({put(vertices), 7, 32, 0, copy, 0, 0, 0}, {0x6780'0070, 0x2F01'81A3, 0x0304'0185});
         stream.insert(stream.end(), {0x81C0'0000 | shape << 26 | static_cast<std::uint32_t>(indices.size()), put(indices), 0x0100'0000, 0, fetch.at >> 4, 0x100 | fetch.size});
     }
+    // The last that was drawn, but so many times: its places by the vertex and its colours by the copy
+    void repeat(const Words& vertices, const Words& colours, std::uint32_t indices) {
+        const std::uint32_t copy = shader({kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex});
+        const auto fetch = small({put(vertices), 3, 32, 16, put(colours), 3 | 4 << 8, 0, 0, copy, 0, 0, 0},
+                                 {0x6780'0070, 0x2F01'81A3, 0x6782'0270, 0x2F05'81A3, 0x0308'0185});
+        std::uint32_t* const words = &stream[stream.size() - 6];
+        words[0] += indices * (static_cast<std::uint32_t>(colours.size()) / 4 - 1);
+        words[3] = indices;
+        words[4] = fetch.at >> 4;
+        words[5] = 0x100 | fetch.size;
+    }
     std::uint32_t at(unsigned x, unsigned y) { return memory().word(picture + 4 * (y * kWidth + x)); }
     Renderer::Command command() {
         stream.push_back(0xC000'0000);
@@ -668,6 +679,19 @@ void gpu_picture() {
     // Nothing is left of it for the next scene
     s.render();
     CHECK(s.at(0, 0) == 0xFF00'0000);
+}
+
+void gpu_picture_copies() {
+    // The same six indices three times, blended by half: each copy has its own colour, and the last is on top
+    Scene s;
+    const Words left = sheet(-1, -1, 0, 1, 0, 0, 0, 0, 0);
+    s.draw(left, {0, 1, 2, 2, 1, 3});
+    s.repeat(left, {bits(1.0f), 0, 0, bits(1.0f), 0, bits(1.0f), 0, bits(1.0f), 0, 0, bits(1.0f), bits(0.5f)}, 6);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF80'7F00 && s.at(60, 5) == 0xFF00'0000);
+    s.draw(left, {0, 1, 2, 3}, 3);
+    s.repeat(left, Words(8, bits(1.0f)), 4);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));  // copies of a strip
 }
 
 void gpu_picture_samples() {
@@ -940,6 +964,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_samples"] = gpu_picture_samples;
     tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
     tests["gpu_picture_formats"] = gpu_picture_formats;

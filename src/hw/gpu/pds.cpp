@@ -24,19 +24,21 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
 
     PdsProgram program;
     std::uint32_t stride = 0;  // of the vertex stream whose place was computed last
+    bool by_copy = false;
     constexpr unsigned kLongest = 256;
     for (unsigned n = 0; n < kLongest; n++) {
         const std::uint32_t code = memory.word(at + data * 16 + 4 * n);
         if (code == kHalt)
             return program;
-        if ((code & 0xFFFF'E1FF) == 0x6780'0070) {  // the vertex's number times the stream's stride
+        if ((code & 0xFFFD'E1FF) == 0x6780'0070) {  // the number of the vertex, or of its copy, times the stream's stride
+            by_copy = code >> 17 & 1;
             const std::uint32_t stream = code >> 9 & 15;
             stride = bank1(stream / 2)[stream & 1];
             continue;
         }
         if ((code & 0xFF03'FFFF) == 0x2F01'81A3) {  // an attribute, from there
             const std::uint32_t* const from = bank0(code >> 18 & 63);
-            program.loads.push_back({from[0], (from[1] & 0xFF) + 1, from[1] >> 8 & 0xFF, stride});
+            program.loads.push_back({from[0], (from[1] & 0xFF) + 1, from[1] >> 8 & 0xFF, stride, by_copy});
             continue;
         }
         if (code >> 27)

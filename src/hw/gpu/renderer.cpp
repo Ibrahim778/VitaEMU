@@ -246,7 +246,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     enum Shape { Triangles = 0, Strip = 3, Fan = 4 };
     const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF;
     const State& state = target.state;
-    if ((shape != Triangles && shape != Strip && shape != Fan) || (words[2] & 0x0EFF'FFFF) || words[3])
+    // The same few indices again and again: a copy of the shape each time
+    const unsigned each = words[3] ? words[3] : count;
+    if ((shape != Triangles && shape != Strip && shape != Fan) || (words[2] & 0x0EFF'FFFF) || (words[3] && shape != Triangles))
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
     // A point's size comes last, and only points have a use for it.
     const bool sized = (state.outputs & 0x100) && !state.coordinates;
@@ -267,17 +269,22 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
 
     // Each vertex once, in the order in which they come up.
     const bool wide = words[2] >> 24 & 1;  // 32 bits each, of which 24 count
-    std::vector<std::uint8_t> raw(std::size_t{count} * (wide ? 4 : 2));
+    std::vector<std::uint8_t> raw(std::size_t{std::min(count, each)} * (wide ? 4 : 2));
     memory.read(words[1], raw.data(), raw.size());
-    std::unordered_map<std::uint32_t, std::uint32_t> known;
-    std::vector<std::uint32_t> numbers, order(count);
-    for (unsigned n = 0; n < count; n++) {
-        const std::uint32_t number = wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
-                                          : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8);
-        const auto [found, fresh] = known.try_emplace(number, static_cast<std::uint32_t>(numbers.size()));
+    struct Number {
+        std::uint32_t vertex, copy;
+    };
+    std::unordered_map<std::uint64_t, std::uint32_t> known;
+    std::vector<Number> numbers;
+    std::vector<std::uint32_t> order(count);
+    for (unsigned all = 0; all < count; all++) {
+        const unsigned n = all % each;
+        const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
+                                 : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8), all / each};
+        const auto [found, fresh] = known.try_emplace(std::uint64_t{number.copy} << 32 | number.vertex, static_cast<std::uint32_t>(numbers.size()));
         if (fresh)
             numbers.push_back(number);
-        order[n] = found->second;
+        order[all] = found->second;
     }
 
     const PdsProgram fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
@@ -293,7 +300,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             if (load.reg + load.words > UsseMachine::kRegisters)
                 throw GpuUnknown("a vertex with too many registers");
             for (unsigned lane = 0; lane < lanes; lane++) {
-                memory.read(load.at + numbers[first + lane] * load.stride, loaded.data(), load.words * 4);
+                memory.read(load.at + (load.by_copy ? numbers[first + lane].copy : numbers[first + lane].vertex) * load.stride, loaded.data(), load.words * 4);
                 for (unsigned w = 0; w < load.words; w++)
                     machine_->primary[load.reg + w][lane] = loaded[w];
             }

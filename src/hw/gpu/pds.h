@@ -16,6 +16,7 @@ struct PdsLoad {
     std::uint32_t at;
     unsigned words, reg;
     std::uint32_t stride = 0;  // for a vertex: how far its number moves at
+    bool by_copy = false;      // or how far the number of the copy that it belongs to does
 };
 
 // Something interpolated or read for every pixel; it goes to the next free registers.
