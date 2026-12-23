@@ -413,8 +413,11 @@ void boot_for_digest(const std::string& test, RealFirmware& real, const MachineO
 
 // What the loader and the kernel ask the eMMC for from now on: reading, and no command
 // that writes or erases.
-void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands) {
-    s.vm.cmep.diag.set_sink([&commands](const std::string& line) {
+// `also` sees every line too.
+void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands, std::function<void(const std::string&)> also = {}) {
+    s.vm.cmep.diag.set_sink([&commands, also](const std::string& line) {
+        if (also)
+            also(line);
         if (const std::size_t at = line.find("emmc CMD"); at != std::string::npos)
             commands[static_cast<unsigned>(std::stoul(line.substr(at + 8)))]++;
     });
@@ -447,9 +450,13 @@ void kernel_starts() {
     s.to_a9();
     std::map<unsigned, unsigned> commands;
     note_card_commands(s, commands);
-    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e3320100");
+    s.to_the_stop("bus fault", "core 0: read of 4 bytes at e5800040");
     only_reads(commands);
-    CHECK(s.modules_started() == (std::vector<std::string>{"ScePsp2BootConfig", "SceSysmem"}));
+    // The kernel's own list of core modules, all of them, and the one that starts them.
+    CHECK(s.modules_started() ==
+          (std::vector<std::string>{"ScePsp2BootConfig", "SceSysmem", "SceExcpmgr", "SceKernelIntrMgr", "SceKernelBusError",
+                                    "SceSystimer", "SceSblACMgr", "SceKernelThreadMgr", "SceKernelDmacMgr", "SceSblSmschedProxy",
+                                    "SceSblAuthMgr", "SceProcessmgr", "SceIofilemgr", "SceKernelModulemgr"}));
     // By now the non-secure world's loader has said something too, on the same port.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
@@ -468,9 +475,19 @@ void kernel_starts_silent() {
     s.to_88();
     s.to_a9();
     std::map<unsigned, unsigned> commands;
-    note_card_commands(s, commands);
-    s.to_the_stop("bus fault", "core 0: write of 4 bytes at e3320100");
+    // This console prints nothing, so what the core modules do to the hardware has to
+    // show that they started: the first write of each of four of them, in order.
+    const std::vector<std::string> wanted = {"W32 e3320100 00000001", "W32 e20b101c 00000000", "W32 e0400904 0000ffff", "W32 e3320000 00000087"};
+    std::vector<std::string> seen;
+    note_card_commands(s, commands, [&](const std::string& line) {
+        for (const std::string& w : wanted)
+            if (line.find(w) != std::string::npos && std::find(seen.begin(), seen.end(), w) == seen.end())
+                seen.push_back(w);
+    });
+    s.vm.cmep.diag.enable(Channel::Mmio, true);
+    s.to_the_stop("unknown timer setting", "core 3: long timer 5: offset 0x00000008 written while it runs");
     only_reads(commands);
+    CHECK(seen == wanted);
     CHECK(ddrc1 == 0);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());

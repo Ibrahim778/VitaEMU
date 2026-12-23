@@ -97,7 +97,8 @@ What uses it so far. On the 3.65 loaders: every core runs the secure set-up (dis
 all, groups, SGI priorities, mask `0xF8`, binary points 2 and 3, ICCICR 9), core 0
 enables 33 (the bus error module), 135 and 200 (the Cmep's mailbox word), and no
 interrupt is taken up to progress code `0xA9`. After it the kernel's loader enables 201
-(the Cmep's second word) and takes it for every answer of the module decrypter. `vitaemu run --trace irq` shows what happens here.
+(the Cmep's second word) and takes it for every answer of the module decrypter.
+`vitaemu run --trace irq` shows what happens here.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 

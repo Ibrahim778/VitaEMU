@@ -17,6 +17,7 @@
 #include "hw/cmep/cmep_io.h"
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/gpio.h"
+#include "hw/soc/idle_timer.h"
 #include "hw/soc/long_timer.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
@@ -1078,6 +1079,32 @@ void cmep_control_registers() {
     CHECK(diag.report().detail.find("0x00000003") != std::string::npos);
 }
 
+// The timers the kernel clears at start and does not run.
+void idle_timer_only_clears() {
+    Diagnostics fine;
+    IdleTimer t("word timer 3", fine, {0x00, 0x1C}, 0x18);
+    CHECK(std::string(t.name()) == "word timer 3");
+    t.write(0x00, 4, 0);
+    t.write(0x1C, 4, 0);
+    t.write(0x18, 4, 3);
+    for (Addr o : {0x00u, 0x18u, 0x1Cu, 0x04u})
+        CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { t.write(0x04, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { t.write(0x00, 1, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { t.write(0x18, 2, 3); }));
+    CHECK(!fine.stopped());
+    // What somebody asks of it beyond that is named.
+    for (const auto& [offset, value] : std::vector<std::pair<Addr, std::uint32_t>>{{0x1C, 0x2F34500D}, {0x18, 0}, {0x18, 1}, {0x00, 3}}) {
+        Diagnostics diag;
+        IdleTimer started("word timer 3", diag, {0x00, 0x1C}, 0x18);
+        started.write(offset, 4, value);
+        CHECK(diag.stopped() && diag.report().kind == "unknown timer setting");
+        char want[64];
+        std::snprintf(want, sizeof want, "word timer 3: offset 0x%08x written with 0x%08x", static_cast<unsigned>(offset), static_cast<unsigned>(value));
+        CHECK(diag.report().detail.find(want) != std::string::npos);
+    }
+}
+
 void long_timer_counts() {
     constexpr std::uint32_t kStop = 0x2F345008, kRun = 0x2F34500D;
     constexpr Picoseconds us = 1'000'000;
@@ -1632,6 +1659,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mailbox_unused_words"] = mailbox_unused_words;
     tests["mailbox_arm_side"] = mailbox_arm_side;
     tests["cmep_control_registers"] = cmep_control_registers;
+    tests["idle_timer_only_clears"] = idle_timer_only_clears;
     tests["long_timer_counts"] = long_timer_counts;
     tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;

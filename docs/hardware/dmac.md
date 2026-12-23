@@ -109,9 +109,10 @@ tag.
 
 ## What the emulator has
 
-Bigmac, and of the others only what the boot loaders set up: `+0x100` and `+0x104` of
+Bigmac, and of the others only what the boot loaders and the kernel set up: `+0x100` and `+0x104` of
 controllers 0-3, 5 and 6 (3 and 0), `+0x800 +0x804 +0x924 +0x92C +0x934 +0x93C` of
-controller 4, and of controller 5's keyring `+0x400 +0x404` for the ARM and slot 0x1B
+controller 4 and the kernel's `+0x904 +0x90C +0x914 +0x91C` there (the interrupt gates'
+enable masks: `0xFFFF`, 0, 0, 0; no interrupt is ever raised), and of controller 5's keyring `+0x400 +0x404` for the ARM and slot 0x1B
 for the Cmep. All of them keep what is written and stop the run when read; nothing else
 exists, so an operation started on any of them stops the run. What is written to a key
 slot is never shown in a trace.

@@ -22,3 +22,20 @@ waits for the count to change is not reported as a stuck wait; one that waits on
 stopped timer is.
 
 Tested by `long_timer_counts` and `vita_machine_timer`.
+
+## The other timers
+
+The kernel's timer module clears twelve more when it starts, and nothing has run one
+yet. Each has a page. The addresses, offsets and values are from the 3.65 kernel, the
+names are psp2's; what the offsets are is only known by analogy with long timer 5.
+
+| Timers | Pages | Take 0 | Takes 3 |
+|---|---|---|---|
+| long timer 0-4 | `0xE20B1000` to `0xE20B5000` | `+0x00 +0x04 +0x08 +0x0C +0x10 +0x14 +0x1C` | `+0x18` |
+| word timer 0-6 | `0xE20B7000` to `0xE20BD000` | `+0x00 +0x04 +0x08 +0x0C` | `+0x14` |
+
+The word that takes 3 clears the timer's interrupt (psp2). Another value in one of these
+registers stops the run with `unknown timer setting`, naming the timer: that is somebody
+starting one. A read, or another offset, stops it as everywhere (`docs/STANDINS.md`, 81).
+
+Tested by `idle_timer_only_clears` and `vita_machine_set_up_blocks`.

@@ -3279,6 +3279,37 @@ void vita_machine_tlb_broadcast() {
 }
 
 // What SKBL finds on the ARM's bus between 0x83 and 0x88, reached from ARM code.
+// The blocks the kernel's core modules set up and leave alone, page by page.
+void vita_machine_set_up_blocks() {
+    VitaMachine m(small());
+    std::uint32_t v = 0;
+    const auto takes = [&](Addr at, std::uint32_t value) {
+        CHECK(m.arm_bus.write(at, 4, value) && !m.cmep.diag.stopped() && !m.arm_bus.read(at, 4, v));
+        CHECK(!m.cmep.bus.write(at, 4, value));
+    };
+    static_assert(armmap::long_timer0 == 0xE20B1000 && armmap::word_timer0 == 0xE20B7000 && armmap::vfp_interrupts == 0xE3320000);
+    for (Addr n = 0; n < 5; n++) {
+        for (Addr o : {0x00u, 0x04u, 0x08u, 0x0Cu, 0x10u, 0x14u, 0x1Cu})
+            takes(armmap::long_timer0 + 0x1000 * n + o, 0);
+        takes(armmap::long_timer0 + 0x1000 * n + 0x18, 3);
+    }
+    for (Addr n = 0; n < 7; n++) {
+        for (Addr o : {0x00u, 0x04u, 0x08u, 0x0Cu})
+            takes(armmap::word_timer0 + 0x1000 * n + o, 0);
+        takes(armmap::word_timer0 + 0x1000 * n + 0x14, 3);
+    }
+    for (Addr n = 0; n < 4; n++) {
+        takes(armmap::vfp_interrupts + 0x1000 * n, 0x87);
+        takes(armmap::vfp_interrupts + 0x1000 * n + 0x100, 1);
+    }
+    takes(0xE0400904, 0xFFFF);
+    for (Addr at : {0xE040090Cu, 0xE0400914u, 0xE040091Cu})
+        takes(at, 0);
+    for (Addr at : {armmap::vfp_interrupts + 0x200, armmap::vfp_interrupts + 0x4000, Addr{0xE0400900}, Addr{0xE0400000},
+                    Addr{0xE20B0000}, Addr{0xE20BE000}, Addr{0xE20BF000}, armmap::word_timer0 + 0x10, armmap::word_timer0 + 0x18})
+        CHECK(!m.arm_bus.write(at, 4, 0));
+}
+
 void vita_machine_soc_map() {
     struct Access {
         Addr at;
@@ -3818,6 +3849,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
+    tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;

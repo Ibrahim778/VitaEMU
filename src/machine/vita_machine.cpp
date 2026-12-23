@@ -9,6 +9,7 @@
 #include "boot/loader_image.h"
 #include "common/bytes.h"
 #include "hw/register_list.h"
+#include "hw/soc/idle_timer.h"
 #include "hw/soc/long_timer.h"
 
 namespace vitaemu {
@@ -16,7 +17,7 @@ namespace vitaemu {
 namespace {
 using Kind = RegisterList::Kind;
 
-// Blocks SKBL writes a few settings to: docs/hardware/interconnect.md.
+// Blocks the loaders and the kernel write a few settings to: docs/hardware/interconnect.md.
 void map_settings_blocks(Bus& bus) {
     const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
@@ -31,14 +32,35 @@ void map_settings_blocks(Bus& bus) {
         {0xE5010000, "dmac 3"}, {0xE0410000, "dmac 5"}, {0xE50C0000, "dmac 6"}};
     for (const auto& [base, name] : kDmac)
         map(base, name, {{0x100, W}, {0x104, W}});
-    map(0xE0400000, "dmac 4", {{0x800, W}, {0x804, W}, {0x924, W}, {0x92C, W}, {0x934, W}, {0x93C, W}});
+    map(0xE0400000, "dmac 4", {{0x800, W}, {0x804, W}, {0x904, W}, {0x90C, W}, {0x914, W}, {0x91C, W}, {0x924, W}, {0x92C, W}, {0x934, W}, {0x93C, W}});
     map(cmepmap::dmac5_keyring, "dmac 5 keyring", {{0x400, W}, {0x404, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
+    // The VFP interrupt registers, a page for each core.
+    static constexpr const char* kVfp[] = {"vfp interrupts 0", "vfp interrupts 1", "vfp interrupts 2", "vfp interrupts 3"};
+    for (Addr n = 0; n < 4; n++)
+        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], {{0x000, W}, {0x100, W}});
     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
     map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
+}
+
+// The timers the kernel clears and nobody has run: docs/hardware/timers.md.
+void map_idle_timers(Bus& bus, Diagnostics& diag) {
+    static constexpr const char* kLong[] = {"long timer 0", "long timer 1", "long timer 2", "long timer 3", "long timer 4"};
+    static constexpr const char* kWord[] = {"word timer 0", "word timer 1", "word timer 2", "word timer 3",
+                                            "word timer 4", "word timer 5", "word timer 6"};
+    Addr at = armmap::long_timer0;
+    for (const char* name : kLong) {
+        bus.map_device(at, 0x1000, std::make_shared<IdleTimer>(name, diag, std::vector<Addr>{0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}, Addr{0x18}));
+        at += 0x1000;
+    }
+    at = armmap::word_timer0;
+    for (const char* name : kWord) {
+        bus.map_device(at, 0x1000, std::make_shared<IdleTimer>(name, diag, std::vector<Addr>{0x00, 0x04, 0x08, 0x0C}, Addr{0x14}));
+        at += 0x1000;
+    }
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
@@ -96,6 +118,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     control->on_reset = [this](bool held) { on_cmep_reset(held); };
     arm_bus.map_device(armmap::cmep_control, 0x10, control);
     map_settings_blocks(arm_bus);
+    map_idle_timers(arm_bus, cmep.diag);
     arm_bus.map_device(armmap::long_timer5, 0x1000, std::make_shared<LongTimer>("long timer 5", cmep.diag, [this] { return now(); }));
     arm_bus.set_observer(&cmep.diag);
 
