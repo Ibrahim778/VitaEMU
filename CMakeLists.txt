@@ -194,7 +194,7 @@ foreach(t
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
-        arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_unmapped_stops
+        arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
@@ -207,7 +207,7 @@ foreach(t
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
-        vita_machine_interleave_repeatable vita_machine_clock vita_machine_unmodelled_register_stops
+        vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_reaches_88 skbl_silent_88 skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_88)

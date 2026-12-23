@@ -2296,6 +2296,58 @@ void vita_machine_interleave_repeatable() {
     }
 }
 
+// What a core sees of a Cmep that is awake does not depend on arm_slice: it polls a
+// word the Cmep sets now and then, and shows a code each time.
+void vita_machine_slice_with_cmep_awake() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p = arm::park_other_cores();
+        p.li(0, armmap::gpio0);
+        p.li(1, 0x40001000);
+        p.op(arm::mov_imm(2, 1));
+        const std::uint32_t look = p.here();
+        p.op(arm::ldr(3, 1, 0));
+        p.op(0xE1530002u);               // cmp r3, r2
+        p.bne(look);
+        p.op(0xE1A04802u);               // mov r4, r2, lsl #16
+        p.op(arm::str(4, 0, 8));
+        p.op(arm::add_imm(2, 2, 1));
+        p.op(arm::cmp_imm(2, 5));
+        p.bne(look);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        a.li(r5, 0x40001000);
+        a.movi8(r4, 1);
+        a.label("round");
+        a.movu16(r3, 1700);
+        a.label("wait");
+        a.addi(r3, -1);
+        a.bnez(r3, "wait");
+        a.sw(r4, r5);
+        a.addi(r4, 1);
+        a.li(r6, 5);
+        a.bne(r4, r6, "round");
+        a.movu16(r3, 5000);              // still awake while the last one is seen
+        a.label("on");
+        a.addi(r3, -1);
+        a.bnez(r3, "on");
+        a.sleep();
+        start(m.cmep, a);
+        CHECK(m.run(10'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        std::string seen = m.digest();
+        CHECK(std::count(seen.begin(), seen.end(), '\n') == 4);
+        seen += std::to_string(m.core(0).instructions());
+        if (first.empty())
+            first = seen;
+        CHECK(seen == first);
+    }
+}
+
 void vita_machine_clock() {
     for (std::uint64_t ps : {1000u, 2500u}) {
         MachineOptions o = small();
@@ -3481,6 +3533,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_arm_held_until_release"] = vita_machine_arm_held_until_release;
     tests["vita_machine_progress_from_arm"] = vita_machine_progress_from_arm;
     tests["vita_machine_interleave_repeatable"] = vita_machine_interleave_repeatable;
+    tests["vita_machine_slice_with_cmep_awake"] = vita_machine_slice_with_cmep_awake;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

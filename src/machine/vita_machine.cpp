@@ -32,6 +32,7 @@ void map_settings_blocks(Bus& bus) {
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
+constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 }  // namespace
 
@@ -93,7 +94,7 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
     for (unsigned p = kArm0; p < kProcessors; p++)
         if (p != processor && !asleep_[p])
             return 1;
-    return options_.arm_slice;
+    return asleep_[kCmep] ? options_.arm_slice : kSharedSlice;
 }
 
 // After a sev, with nobody running. The core that ran it has set its own register.

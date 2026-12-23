@@ -404,6 +404,46 @@ void arm_bus_device_access() {
     }
 }
 
+// A device can end the run of the core that is accessing it: after that instruction,
+// which is done and counted, or after the IT block it is in.
+void arm_end_run() {
+    {
+        Rig rig;
+        rig.load(0, {
+                        movw(2, 0x0000),    // 00: movw r2, #0
+                        movt(2, 0xE000),    // 04: movt r2, #0xE000
+                        str(0, 2, 0x10),    // 08: str r0, [r2, #0x10]
+                        add_imm(5, 5, 1),   // 0C: add r5, r5, #1
+                        b(0x10, 0x10),      // 10: b .
+                    });
+        rig.dev->on_write = [&] { rig.core.end_run(); };
+        RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 3 && r.reason == StopReason::Budget && !rig.diag.stopped());
+        CHECK(rig.dev->calls.size() == 1 && rig.core.pc() == 0xC && rig.core.reg(5) == 0);
+        r = rig.core.run(4);  // it was for that run only
+        CHECK(r.cycles == 4 && r.reason == StopReason::Budget && rig.core.reg(5) == 1);
+        CHECK(rig.dev->calls.size() == 1 && rig.core.instructions() == 7);
+        CHECK(throws<std::logic_error>([&] { rig.core.end_run(); }));
+    }
+    {
+        Rig rig;
+        rig.load(0x100, {
+                            thumb(0x4280,   // 100: cmp r0, r0
+                                  0xBF04),  // 102: itt eq
+                            thumb(0x6110,   // 104: streq r0, [r2, #0x10]
+                                  0x3101),  // 106: addeq r1, #1
+                            thumb(0x3301,   // 108: adds r3, #1
+                                  0xE7FE),  // 10A: b .
+                        });
+        rig.core.set_reg(2, kDevice);
+        rig.core.set_reg(15, 0x101);
+        rig.dev->on_write = [&] { rig.core.end_run(); };
+        const RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 4 && r.reason == StopReason::Budget && rig.dev->calls.size() == 1);
+        CHECK(rig.core.pc() == 0x108 && rig.core.reg(1) == 1 && rig.core.reg(3) == 0);
+    }
+}
+
 void arm_unmapped_stops() {
     {
         // A load from an address nothing maps.
@@ -1927,6 +1967,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
     tests["arm_shares_ram"] = arm_shares_ram;
     tests["arm_bus_device_access"] = arm_bus_device_access;
+    tests["arm_end_run"] = arm_end_run;
     tests["arm_unmapped_stops"] = arm_unmapped_stops;
     tests["arm_reset_state"] = arm_reset_state;
     tests["arm_exceptions_to_guest"] = arm_exceptions_to_guest;

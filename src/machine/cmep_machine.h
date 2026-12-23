@@ -52,8 +52,8 @@ struct MachineOptions {
     std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
     // For VitaMachine, which runs the ARM beside the Cmep (docs/STANDINS.md):
     std::uint64_t arm_ps_per_instruction = 1000;  // the time one ARM instruction takes, in picoseconds
-    // Instructions an ARM core runs before the machine looks again, when it is the only
-    // ARM core awake. While two or more are, each runs one at a time (VitaMachine::run).
+    // Instructions an ARM core runs before the machine looks again, when nothing else is
+    // awake. The rules for when something is: VitaMachine::run.
     std::uint64_t arm_slice = 256;
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
     std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB

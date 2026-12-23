@@ -93,6 +93,7 @@ struct ArmCore::Impl {
     bool interrupted = false;    // an interrupt was taken since the last instruction was announced,
     std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
     unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
+    bool ended = false;          // a device asked for the run to end (end_run)
     bool sent_event = false;     // the guest ran sev: a stop was requested, for the host to pass it on
     bool dead = false;           // the run cannot go on: nothing more counts or reaches the bus
     bool cut_short = false;      // ... because of something the instruction at insn_pc did (a device access, a register)
@@ -470,7 +471,7 @@ struct ArmCore::Impl {
 
         budget = max_instructions;
         started = reported = 0;
-        over_budget = dead = cut_short = bad_fetch = interrupted = sent_event = false;
+        over_budget = dead = cut_short = bad_fetch = interrupted = sent_event = ended = false;
         exceptions = 0;
         thrown = nullptr;
 
@@ -505,7 +506,7 @@ struct ArmCore::Impl {
             // A stop that was only for a line raised or an invalidate done during the
             // run: Unicorn looks at its interrupt inputs when it starts, so start it again. The interrupt is
             // then taken before the instruction after the one that raised the line.
-            if (recheck && !over_budget && !sent_event && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
+            if (recheck && !over_budget && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
             break;
         }
@@ -528,7 +529,7 @@ struct ArmCore::Impl {
             say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(insn_pc));
             return RunResult{done, StopReason::Sleep};
         }
-        if (over_budget || sent_event)
+        if (over_budget || sent_event || ended)
             return RunResult{done, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
@@ -597,6 +598,13 @@ void ArmCore::set_fresh(bool on) { impl_->fresh = on; }
 bool ArmCore::signal_event() {
     impl_->event = true;
     return impl_->asleep == Impl::Asleep::Event;
+}
+void ArmCore::end_run() {
+    if (!impl_->running)
+        throw std::logic_error("ArmCore::end_run outside a run");
+    // Not a stop request now: made during a memory access it would leave the instruction
+    // half done. The next instruction to be announced makes it, as for a line raised.
+    impl_->ended = impl_->recheck = true;
 }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }

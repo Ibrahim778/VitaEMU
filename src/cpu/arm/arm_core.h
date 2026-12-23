@@ -94,6 +94,10 @@ public:
     // drop.
     void set_fresh(bool on);
 
+    // For a device this core is accessing: the run ends after the current instruction (or
+    // the IT block it is in), with Budget. std::logic_error when the core is not running.
+    void end_run();
+
     bool halted() const;  // asleep at a wfi or a wfe, until a run finds what wakes it: see run
     bool secure() const;  // in the secure world: SCR.NS clear, or Monitor mode
     // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,
