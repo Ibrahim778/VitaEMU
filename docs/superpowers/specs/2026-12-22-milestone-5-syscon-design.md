@@ -310,7 +310,7 @@ beforehand where the real firmware is expected to get.
 | Stage | Adds | Checkable end |
 |---|---|---|
 | 1 | key by name, package, checksum, flash image | `vitaemu-fw syscon <PUP>` lists the four packages as good; the image's vectors all point into present blocks |
-| 2 | the interpreter, every instruction tested | the real image runs from its reset vector to the first register nobody modelled, in the start-up code's hardware set-up |
+| 2 | the interpreter, every instruction tested | the real image runs from its reset vector to the first register nobody modelled. Measured later: that is 3 instructions, so stage 2's plan adds a run in step with the trial, from reset to the handshakes |
 | 3 | the board: registers, flash library, journal, kept RAM, button | alone, with the button up: off, idle, no flash write, two runs the same. Button held: link open, near 1.8 s |
 | 4 | the link, with a test program as the SoC | versions, wake factor `14 FF`, both handshakes, NVS, scratchpad, a sealed read and a sealed write read back from the journal |
 | 5 | the sixth processor, `Spi`, `Gpio`, install, `--syscon` | both consoles reach today's end with either syscon; same digest at slices 1, 16, 256, 4096 and `--arm-fresh` |
@@ -328,8 +328,8 @@ Whether a loader or a kernel module acts on them is a [guess, stage 5].
   transfer, a byte-wise link partner, a program that opens the link so that the Cmep starts.
 - **With firmware** (`VITAEMU_FW_365` and `VITAEMU_KEYS`): the ends of the stages above. They check numbers,
   sizes and pass or fail. They print no contents.
-- **By hand, outside the suite:** programs from GCC's rl78 target, run here and in GDB's simulator, as a
-  second opinion on the interpreter.
+- **By hand, outside the suite:** random instructions, run here and in GDB's simulator, as a second opinion on
+  the interpreter. (Changed in stage 2's plan: this was programs from GCC's rl78 target, which reach fewer flags.)
 - The existing `SysconModel` tests stay. Boot tests run with both syscons where they are quick; the
   slice tests run with the firmware only.
 
