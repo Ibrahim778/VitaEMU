@@ -42,6 +42,23 @@ What the ARM has on its bus: `docs/hardware/interconnect.md`.
 
 ### Mailbox
 
+Four words each way, of which the first two are used:
+
+| Offset | Cmep's side | ARM's side | Line |
+|---|---|---|---|
+| `+0x00` | sets the word | clears the bits written as ones | ARM interrupt 200 while not 0 |
+| `+0x04` | sets the word | clears the bits written as ones | ARM interrupt 201 while not 0 |
+| `+0x10` | clears the bits written as ones | sets the bits written as ones | Cmep channel 8 while bit 0 is set |
+| `+0x14` | clears the bits written as ones | sets the bits written as ones | Cmep channel 9 while not 0 |
+| `+0x40` | takes back its word 0; all ones only | not there | |
+| `+0x44` | takes back bits of its word 1 | not there | |
+| `+0x54` | not there | takes back bits of its word 1 | |
+| `+0x48`, `+0x4C` | takes all ones, no effect | not there | |
+| `+0x58`, `+0x5C`, `+0x18`, `+0x1C` | not there | takes all ones, all ones, 0, 0, no effect | |
+
+The first four read back on both sides; the others cannot be read. Everything else, the
+third and fourth words themselves included, stops the run (`docs/STANDINS.md`, 46, 48, 78).
+
 `+0x00` is the word the Cmep leaves for the ARM: first_loader writes 1, second_loader
 ORs in `0x604` on success ("release the ARM") and `0x608` on failure ("hold it"), and
 on success its exit code then writes `0x700` just before it sleeps. On 3.65 the writes
@@ -63,13 +80,16 @@ from the ARM's side sets the bits that are ones and leaves the rest: SKBL writes
 shared buffer's address first and then 1, and secure_kernel takes both from one read
 (tried on the real 3.65 pair: with a write that replaces the word it never answers).
 
-`+0x40` takes secure_kernel's write of `0xFFFFFFFF` at start and does nothing with it;
-what the register is, is not known, so any other value written there, and any read,
-stops the run. The ARM's side has no `+0x40`. Offsets other than these three are not modelled (the ARM's second
-request word and interrupt channel 9 among them, which nothing run so far uses).
+`+0x04` and `+0x14` are a second channel. On it the kernel's loader and the module
+decrypter `kprx_auth_sm` talk: the ARM sets `+0x14`, the module answers in `+0x04`, and
+each takes what it has read by writing it back.
 
-A Cmep reset clears `+0x00` and its history and leaves `+0x10` alone: the ARM posts
-the image address before first_loader runs.
+`+0x40` to `+0x5C` are written with all ones when a side starts. That they take back the
+side's own words is read from the pattern: one register for each word, each written only
+by the side that sets that word.
+
+A Cmep reset clears `+0x00`, its history and `+0x04`, and leaves `+0x10` and `+0x14`
+alone: the ARM posts the image address before first_loader runs.
 
 ### Boot status (`0xE0010004`)
 

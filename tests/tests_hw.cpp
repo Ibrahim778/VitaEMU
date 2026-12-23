@@ -916,7 +916,7 @@ void mailbox_arm_words() {
     CHECK(m.read(0x10, 4) == 0x1F850001 && line == (std::vector<bool>{true, false, true}));
     m.arm_post(0x00000501);
     CHECK(m.read(0x10, 4) == 0x1F850501 && line.size() == 3);
-    // +0x40: the kernel writes ones there at boot. Nothing else is known of it.
+    // +0x40 takes back the Cmep's word: the kernel writes ones there at boot.
     m.write(0x40, 4, 0xFFFFFFFF);
     CHECK(throws<UnmappedOffset>([&] { m.write(0x40, 4, 0x1); }));
     CHECK(throws<UnmappedOffset>([&] { (void)m.read(0x40, 4); }));
@@ -955,12 +955,100 @@ void mailbox_arm_side() {
     m.write(0x10, 4, 0xFFFFFFFF);
     CHECK(arm->read(0x10, 4) == 0 && posts == 2);
     // Nothing else is known on this side.
-    for (Addr o : {0x04u, 0x14u, 0x40u}) {
+    for (Addr o : {0x40u, 0x60u}) {
         CHECK(throws<UnmappedOffset>([&] { (void)arm->read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { arm->write(o, 4, 0xFFFFFFFF); }));
     }
     CHECK(throws<UnmappedOffset>([&] { (void)arm->read(0, 2); }));
     CHECK(throws<UnmappedOffset>([&] { arm->write(0x10, 1, 1); }));
+}
+
+// The second pair, +0x04 and +0x14: what secure_kernel and the kernel's module loader
+// talk over. Both lines are high while their word holds anything.
+void mailbox_second_word() {
+    Mailbox m;
+    const std::shared_ptr<Device> arm = m.arm_side();
+    std::vector<bool> message, request, first;
+    m.on_second_message_line = [&](bool level) { message.push_back(level); };
+    m.on_second_request_line = [&](bool level) { request.push_back(level); };
+    m.on_message_line = m.on_request_line = [&](bool level) { first.push_back(level); };
+    m.write(0x04, 4, 0x8001);
+    CHECK(m.read(0x04, 4) == 0x8001 && arm->read(0x04, 4) == 0x8001 && message == std::vector<bool>{true});
+    m.write(0x04, 4, 0x0003);  // the Cmep replaces its word
+    CHECK(arm->read(0x04, 4) == 3 && message.size() == 1);
+    arm->write(0x04, 4, 1);    // the ARM clears what it has taken
+    CHECK(m.second_to_arm() == 2 && message.size() == 1);
+    arm->write(0x04, 4, 2);
+    CHECK(m.second_to_arm() == 0 && message == (std::vector<bool>{true, false}));
+    arm->write(0x14, 4, 0x40100000);  // any bit asks, not only bit 0
+    CHECK(request == std::vector<bool>{true} && m.read(0x14, 4) == 0x40100000);
+    arm->write(0x14, 4, 1);           // the ARM's writes add up
+    m.write(0x14, 4, 0x40100000);     // only what the Cmep has read goes
+    CHECK(arm->read(0x14, 4) == 1 && request.size() == 1);
+    m.write(0x14, 4, 1);
+    CHECK(m.second_from_arm() == 0 && request == (std::vector<bool>{true, false}));
+    // Each side can take back what it wrote.
+    m.write(0x04, 4, 7);
+    m.write(0x44, 4, 5);
+    CHECK(m.second_to_arm() == 2 && message.back());
+    m.write(0x44, 4, 0xFFFFFFFF);
+    arm->write(0x14, 4, 7);
+    arm->write(0x54, 4, 5);
+    CHECK(m.second_from_arm() == 2 && request.back());
+    arm->write(0x54, 4, 0xFFFFFFFF);
+    CHECK(m.second_to_arm() == 0 && m.second_from_arm() == 0 && !message.back() && !request.back());
+    CHECK(first.empty() && m.writes().empty());
+    m.write(0x00, 4, 0x101);
+    m.write(0x40, 4, 0xFFFFFFFF);
+    CHECK(m.to_arm() == 0 && first == (std::vector<bool>{true, false}) && m.writes().size() == 1);
+
+    // A Cmep reset takes the Cmep's word and leaves the ARM's.
+    m.write(0x04, 4, 1);
+    arm->write(0x14, 4, 0x40001);
+    m.cmep_reset();
+    CHECK(m.second_to_arm() == 0 && !message.back() && m.second_from_arm() == 0x40001 && request.back());
+    m.reset();
+    CHECK(m.second_from_arm() == 0 && !request.back());
+}
+
+// The third and fourth pair are cleared at start and not used. Anything else stops.
+void mailbox_unused_words() {
+    Mailbox m;
+    const std::shared_ptr<Device> arm = m.arm_side();
+    const auto refused = [](Device& d, Addr o, std::uint32_t v) {
+        CHECK(throws<UnmappedOffset>([&] { d.write(o, 4, v); }));
+    };
+    for (Addr o : {0x48u, 0x4Cu}) {
+        m.write(o, 4, 0xFFFFFFFF);
+        refused(m, o, 1);
+        refused(*arm, o, 0xFFFFFFFF);
+    }
+    for (Addr o : {0x58u, 0x5Cu}) {
+        arm->write(o, 4, 0xFFFFFFFF);
+        refused(*arm, o, 0);
+        refused(m, o, 0xFFFFFFFF);
+    }
+    for (Addr o : {0x18u, 0x1Cu}) {
+        arm->write(o, 4, 0);
+        refused(*arm, o, 1);
+        refused(m, o, 0);
+    }
+    for (Addr o : {0x08u, 0x0Cu}) {
+        refused(m, o, 0);
+        refused(*arm, o, 0);
+    }
+    for (Addr o : {0x40u, 0x44u, 0x50u})
+        refused(*arm, o, 0xFFFFFFFF);
+    for (Addr o : {0x50u, 0x54u})
+        refused(m, o, 0xFFFFFFFF);
+    for (Addr o : {0x08u, 0x0Cu, 0x18u, 0x1Cu, 0x40u, 0x44u, 0x48u, 0x4Cu, 0x50u, 0x54u, 0x58u, 0x5Cu}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)m.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { (void)arm->read(o, 4); }));
+    }
+    for (unsigned size : {1u, 2u}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)m.read(0x04, size); }));
+        CHECK(throws<UnmappedOffset>([&] { arm->write(0x14, size, 1); }));
+    }
 }
 
 // 0xE0010000 from the ARM's side: the Cmep's reset and its boot status.
@@ -1538,6 +1626,8 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["uart_text"] = uart_text;
     tests["cmep_io_words"] = cmep_io_words;
     tests["mailbox_arm_words"] = mailbox_arm_words;
+    tests["mailbox_second_word"] = mailbox_second_word;
+    tests["mailbox_unused_words"] = mailbox_unused_words;
     tests["mailbox_arm_side"] = mailbox_arm_side;
     tests["cmep_control_registers"] = cmep_control_registers;
     tests["long_timer_counts"] = long_timer_counts;
