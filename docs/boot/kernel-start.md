@@ -59,7 +59,9 @@ firmware here; **psp2** and **wiki** are those sources' claims.
     one block and CMD25 for more.
 11. **The shell (seen).** `SceShell` starts as a user process about two seconds in, loads its
     libraries, starts the GPU's microkernel and draws with it. What it draws is laid over the
-    logo's plane by the IFTU.
+    logo's plane by the IFTU. A new console first shows a warning and asks for the date (at
+    seven seconds, on `--dip 32`); after that comes the home screen, and what is started from it
+    runs as a process of its own.
 
 ## What runs today
 

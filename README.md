@@ -3,8 +3,8 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-**Status.** The firmware boots from the first loader to the system shell, which draws its
-own screens on the emulated display. The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+**Status.** The firmware boots from the first loader to the home screen, which answers to touch
+and buttons, and the Settings application starts from there. The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:
 
 | | What runs | More |
@@ -13,12 +13,12 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 | System controller | its own firmware, on a 78K0R core, or a model of what it answers (`--syscon`) | [ernie.md](docs/hardware/ernie.md) |
 | ARM, secure world | the secure kernel boot loader and `secure_kernel`, on four Cortex-A9 cores in step | [secure-kernel.md](docs/boot/secure-kernel.md) |
 | ARM, kernel | the kernel's modules, threads and drivers; the boot logo | [kernel-start.md](docs/boot/kernel-start.md) |
-| Shell | `SceShell`, as a user process, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
+| Shell | `SceShell` and the applications it starts, as user processes, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
 
 Two parts are *models*: they answer as the firmware of the chip would, without running it.
 They are the GPU's microkernel and Venezia, the media processor. The GPU's shader programs
 are run for what they are, in software. There is no sound and no network yet,
-and a run is several times slower than the console.
+and a boot takes about 15 times as long as on the console.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.
