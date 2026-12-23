@@ -1,0 +1,250 @@
+// Pictures that the GPU draws. docs/hardware/gpu.md.
+#include <cmath>
+#include <cstdio>
+
+#include "hw/gpu/renderer.h"
+#include "gpu_world.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+using namespace gpu_test;
+
+namespace {
+void gpu_picture() {
+    Scene s;
+    s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // the left half red, as a strip
+    s.draw(sheet(0, 0, 1, 1, 0, 0, 0, 1, 0.5f), {0, 1, 2, 2, 1, 3});  // the upper right quarter blue, by half
+    s.render();
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++) {
+            const std::uint32_t p = s.at(x, y);
+            CHECK(p == (x < 40 ? 0xFF00'00FF : y < 24 ? 0xFF80'0000 : 0xFF00'0000));  // each pixel once, up to its edge
+        }
+    CHECK(s.memory().word(s.picture + 4 * s.kWidth * s.kHeight) != 0xFF00'0000);
+    // Nothing is left of it for the next scene
+    s.render();
+    CHECK(s.at(0, 0) == 0xFF00'0000);
+}
+
+void gpu_picture_copies() {
+    // The same six indices three times, blended by half: each copy has its own colour, and the last is on top
+    Scene s;
+    const Words left = sheet(-1, -1, 0, 1, 0, 0, 0, 0, 0);
+    s.draw(left, {0, 1, 2, 2, 1, 3});
+    s.repeat(left, {bits(1.0f), 0, 0, bits(1.0f), 0, bits(1.0f), 0, bits(1.0f), 0, 0, bits(1.0f), bits(0.5f)}, 6);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF80'7F00 && s.at(60, 5) == 0xFF00'0000);
+    s.draw(left, {0, 1, 2, 3}, 3);
+    s.repeat(left, Words(8, bits(1.0f)), 4);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));  // copies of a strip
+}
+
+void gpu_picture_samples() {
+    const auto four = [](Scene& s) { s.samples = 0xC000'0000, s.places = 0xEAA2'6E26, s.mean = 0x40'0000; };  // at x = 6, 14, 2 and 10 sixteenths
+    const auto across = [](float pixels) { return pixels / 40.0f - 1.0f; };
+    for (const auto [edge, red] : {std::pair{10.25f, 0x40u}, {10.5f, 0x80u}, {10.75f, 0xBFu}, {11.0f, 0xFFu}}) {
+        Scene s;
+        four(s);
+        s.draw(sheet(-1, -1, across(edge), 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(9, 20) == 0xFF00'00FF && s.at(10, 20) == (0xFF00'0000 | red) && s.at(11, 20) == 0xFF00'0000);
+    }
+    {
+        // Each sample has its own depth, and its own colour under what is laid over it
+        Scene s;
+        four(s);
+        s.front = 0x00C0'0000;  // the depth is kept
+        s.draw(sheet(-1, -1, across(10.5f), 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.draw(sheet(-1, -1, 1, 0, 0.5f, 0, 1, 0, 1), {0, 1, 2, 3}, 3);         // behind it, in the lower half
+        s.draw(sheet(-1, -1, 1, 1, -0.5f, 0, 0, 1, 0.5f), {0, 1, 2, 3}, 3);     // before all, by half
+        s.render();
+        CHECK(s.at(10, 10) == 0xFF80'0040 && s.at(9, 10) == 0xFF80'007F && s.at(11, 10) == 0xFF80'0000);
+        CHECK(s.at(10, 40) == 0xFF80'4040 && s.at(9, 40) == 0xFF80'007F && s.at(11, 40) == 0xFF80'7F00);
+    }
+    const auto stops = [&](std::uint32_t samples, std::uint32_t places, std::uint32_t mean) {
+        Scene s;
+        s.samples = samples, s.places = places, s.mean = mean;
+        return throws<GpuUnknown>([&] { s.render(); });
+    };
+    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && stops(0xC000'0000, 0xEAA2'6E26, 0) && stops(0, 0x88, 0x40'0000) && stops(0, 0x84, 0) && !stops(0, 0x88, 0));
+}
+
+void gpu_picture_interpolates() {
+    // Red grows from left to right: evenly on a flat sheet, and not on one that leads away
+    for (const float far : {1.0f, 3.0f}) {
+        Scene s;
+        s.draw(corners({corner(-1, -1, 0, 1, 0, 0, 0, 1), corner(far, -far, 0, far, 1, 0, 0, 1), corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(far, far, 0, far, 1, 0, 0, 1)}), {0, 1, 2, 2, 1, 3});
+        s.render();
+        for (unsigned x = 0; x < s.kWidth; x += 7) {
+            const float across = (static_cast<float>(x) + 0.5f) / s.kWidth, value = across / far / ((1 - across) + across / far);
+            const int red = static_cast<int>(s.at(x, 20) & 0xFF);
+            CHECK(std::abs(red - static_cast<int>(std::lround(value * 255))) <= 1);
+        }
+    }
+}
+
+void gpu_picture_coordinates() {
+    // The same vertices, with their last values as texture coordinates of other kinds
+    struct {
+        std::uint32_t outputs, coordinates, colour, picture;
+    } const cases[] = {{8u << 24 | 0x1000, 7, 0, 0xFF66'3300},       // four values
+                       {7u << 24 | 0x1000, 3 << 6, 0, 0xFFFF'8000},  // three, and the fourth is one
+                       {8u << 24 | 0x1000, 1 | 1 << 3, 1, 0xFF00'66FF},   // twice two, and the pixels take the second
+                       {9u << 24 | 0x1900, 0, 0xA, 0xFF66'3300}};    // a size for points, which these are not
+    for (const auto& c : cases) {
+        Scene s;
+        s.outputs = c.outputs, s.coordinates = c.coordinates, s.colour = c.colour;
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0.5f, 1, 0.4f), {0, 1, 2, 3}, 3);
+        s.render();
+        if (s.at(40, 20) != c.picture)
+            std::printf("  %x %x: %08x\n", c.outputs, c.coordinates, s.at(40, 20));
+        CHECK(s.at(40, 20) == c.picture);
+    }
+    // Coordinates kept as 16-bit floats: a little less than a half becomes one
+    for (const std::uint32_t halves : {0u, 1u, 2u}) {
+        Scene s;
+        s.outputs = 8u << 24 | 0x1000, s.coordinates = 7 << 3, s.halves = halves;
+        s.iterator = 0x0EC0'000F, s.iterate = 0x0700'0032, s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0.49999f, 0.49999f, 0.49999f, 0.49999f), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(40, 20) == (halves == 2 ? 0x8080'8080 : 0x7F7F'7F7F));
+    }
+    {
+        Scene s;
+        s.halves = 1u << 10;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+    Scene s;
+    s.outputs = 8u << 24 | 0x1000, s.coordinates = 2, s.colour = 0;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+}
+
+void gpu_picture_formats() {
+    // The same colour as 32-bit floats and as bytes; and where on the screen the pixel is
+    const struct {
+        std::uint32_t iterator, iterate;
+        std::array<std::uint32_t, 2> shade;
+        std::uint32_t picture;
+    } cases[] = {{0x0ED0'A00F, 0x0700'0032, {0x40A4'0C3D, 0xA01D'8002}, 0x80FF'6633},
+                 {0x0EC0'A00F, 0x0700'0002, {0x5004'0001, 0xA000'0000}, 0x80FF'6633},
+                 {0x0E40'D00F, 0x0700'0012, {0x40A4'0C3D, 0xA009'0002}, 0x1529'1529}};
+    for (const auto& c : cases) {
+        Scene s;
+        s.iterator = c.iterator, s.iterate = c.iterate, s.pixels = {kStart, c.shade};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0.2f, 0.4f, 1, 0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        if (s.at(40, 20) != c.picture)
+            std::printf("  %x: %08x\n", c.iterator, s.at(40, 20));
+        CHECK(s.at(40, 20) == c.picture);
+    }
+    // A picture of 16-bit floats, eight bytes a pixel: the same colour in the four orders
+    const std::uint32_t orders[4][2] = {{0x3400'0000, 0x3800'3C00}, {0x3400'3C00, 0x3800'0000}, {0x3C00'3800, 0x0000'3400}, {0x0000'3800, 0x3C00'3400}};
+    for (std::uint32_t n = 0; n < 4; n++) {
+        Scene s;
+        s.format = 0x0101'0000 | n << 20;
+        s.picture = s.put(Words(Scene::kWidth * Scene::kHeight * 2, 0), 4096);
+        s.pixels = {kStart, {0x5000'0001, 0xA000'0000}, {0x5004'0001, 0xA020'0081}};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0.25f, 1, 0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        const std::uint32_t at = s.picture + 8 * (20 * Scene::kWidth + 40);
+        if (s.memory().word(at) != orders[n][0] || s.memory().word(at + 4) != orders[n][1])
+            std::printf("  %u: %08x %08x\n", n, s.memory().word(at), s.memory().word(at + 4));
+        CHECK(s.memory().word(at) == orders[n][0] && s.memory().word(at + 4) == orders[n][1]);
+    }
+    // Too few registers, a fixed-point value, a depth
+    for (const auto& [iterator, iterate] : {std::pair{0x0ED0'A00Fu, 0x0700'0012u}, {0x1EC0'A00Fu, 0x0700'0032u}, {0x0E80'D00Fu, 0x0700'0022u}}) {
+        Scene s;
+        s.iterator = iterator, s.iterate = iterate;
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+}
+
+void gpu_picture_depth_and_clip() {
+    Scene s;
+    s.front = 0x0040'0000;  // nearer passes, and is kept
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 3}, 3);   // behind it
+    s.draw(sheet(-1, -1, 0, 1, -0.5f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);  // before it, on the left
+    s.clip = {0x8000'0000 | 2u << 16 | 2, 1u << 16 | 1};              // only the third tile of the second row
+    s.front = 0x01C0'0000 | 0x10'0000;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 1, 2, 3}, 3);
+    s.cull = 1;
+    s.clip = {0, 0};
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 1, 2}, 0);  // turns away or not, by the order of its corners
+    s.cull = 2;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 2, 1}, 0);
+    s.render();
+    CHECK(s.at(10, 47) == s.at(10, 40));
+    CHECK(s.at(70, 40) == 0xFFFF'FFFF && s.at(39, 0) == 0xFFFF'0000 && s.at(40, 0) == 0xFF00'00FF && s.at(63, 10) == 0xFF00'00FF);
+}
+
+void gpu_picture_behind_the_eye() {
+    // One corner is behind the eye: from the two others the triangle widens downwards without end.
+    Scene s;
+    s.draw(corners({corner(-1, 0, 0, 1, 1, 0, 0, 1), corner(1, 0, 0, 1, 1, 0, 0, 1), corner(0, -1, 0, -0.5f, 1, 0, 0, 1)}), {0, 1, 2});
+    s.render();
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++)
+            CHECK(s.at(x, y) == (y < s.kHeight / 2 ? 0xFF00'0000 : 0xFF00'00FF));
+}
+
+// Whatever is read and not known stops, each by itself.
+void gpu_picture_unknown_words() {
+    using Words1 = std::map<unsigned, std::uint32_t>;
+    const auto stops = [](const Words1& state, const Words1& command, const Words1& details, std::uint32_t least = 0, std::uint32_t front = 0x00D0'0000) {
+        Scene s;
+        s.state_words = state, s.command_words = command, s.detail_words = details, s.least = least, s.front = front;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        return throws<GpuUnknown>([&] { s.render(); });
+    };
+    CHECK(!stops({}, {}, {}));
+    CHECK(!stops({{1, 0xFFF}, {9, 0}, {13, 0}}, {}, {}));  // the index of visibility alone is no bias
+    CHECK(stops({{1, 0x0001'0000}}, {}, {}) && stops({{1, 0x0020'0000}}, {}, {}));  // a depth bias
+    CHECK(stops({{9, 1}}, {}, {}) && stops({{13, 1}}, {}, {}));
+    CHECK(stops({{7, 0}}, {}, {}));  // one word in place of the two of the region
+    CHECK(stops({}, {}, {}, 1));
+    CHECK(stops({}, {}, {}, 0, 0x00D0'0400));  // a bit of the front word that nothing sets
+    CHECK(stops({{10, 8u << 24 | 0x3800}}, {}, {}) && stops({{12, 4}}, {}, {}) && stops({{12, 0x4000}}, {}, {}) && stops({{14, 0x4000'0000}}, {}, {}));
+    for (const auto& [at, value] : {std::pair{7u, 0u}, {147u, 0x1u}, {149u, 0x22u}, {158u, 0u}, {159u, 0u}, {161u, 1u}, {162u, 1u}})
+        CHECK(stops({}, {{at, value}}, {}));
+    CHECK(!stops({}, {{147, 0x0240'0000}}, {{7, 0x100}}));
+    for (const auto& [at, value] : {std::pair{6u, 0u}, {7u, 2u}, {8u, 2u}, {9u, 0u}, {21u, 0u}, {22u, 0u}, {35u, 0u}, {36u, 0u}, {38u, 0u}})
+        CHECK(stops({}, {}, {{at, value}}));
+}
+
+void gpu_picture_unknown() {
+    for (const std::uint32_t front : {0x00C0'0800u, 0x00C0'4000u, 0x00C0'8000u, 0x06C0'0000u}) {
+        Scene s;
+        s.front = front;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+    Scene s;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 1);  // lines
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    Scene other;
+    Renderer::Command c = other.command();
+    c[142] = 2;
+    other.renderer.geometry(kDirectory, c, other.bases);
+    CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
+    c[19] = 9;
+    CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
+}
+
+}  // namespace
+
+void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_copies"] = gpu_picture_copies;
+    tests["gpu_picture_samples"] = gpu_picture_samples;
+    tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
+    tests["gpu_picture_coordinates"] = gpu_picture_coordinates;
+    tests["gpu_picture_formats"] = gpu_picture_formats;
+    tests["gpu_picture_depth_and_clip"] = gpu_picture_depth_and_clip;
+    tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;
+    tests["gpu_picture_unknown"] = gpu_picture_unknown;
+    tests["gpu_picture_unknown_words"] = gpu_picture_unknown_words;
+}

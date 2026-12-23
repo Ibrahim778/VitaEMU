@@ -723,6 +723,8 @@ int main(int argc, char** argv) {
     register_k0r_tests(all);
     register_ernie_tests(all);
     register_gpu_tests(all);
+    register_usse_tests(all);
+    register_gpu_draw_tests(all);
     register_board_tests(all);
     register_display_tests(all);
     register_venezia_tests(all);

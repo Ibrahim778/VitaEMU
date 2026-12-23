@@ -54,6 +54,30 @@ piece of geometry of a scene is followed by the picture.
 
 **Copies** (`0x0C1`) are not drawn: none has been seen, and one stops the run.
 
+## What is checked, and what has no effect
+
+Of the words that the driver gives with a command, those that are always the same are looked at,
+and anything else stops: the flags (`0x17C00477` may be set) and the control word (`0xEFBC`) of a
+geometry command; how many sources, statuses, patches and transfer words it has (8, 32 and 4,
+12, 26); what the tiler is set up with (primitives `0x04000000`, control bits `0x02C80000` at
+most, `0xA2` for the near clip, the two sample words, nothing redirected); and of the details of a
+picture the pixel back end, the drawn-in-parts bit, the bias of the scene (`0xE9`), the two
+measures of a triangle that stands on edge, and the tiler's samples, which must be the
+picture's.
+
+Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
+side and the least *w* only; a vertex has no other values than those named below; the depth bias
+is 0 (only the visibility index shares its word); bit 10 of the depth word is 0. A picture starts
+at its corner.
+
+Read, and without any effect on a picture here: the frame and scene numbers; the size of the
+background object; how many vertex partitions and how large the split of primitives; the layout
+of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
+cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
+back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
+library always sets, and its bits for lines and for the visibility test while both are off (both
+stop); the back face's three words while drawing is one-sided.
+
 ## Geometry
 
 A stream of words, by the top four bits of each:

@@ -23,6 +23,24 @@ constexpr std::uint32_t kDepthKept = 6;  // of the depth control: read before th
 // Of the tiler's word about hidden surfaces.
 constexpr std::uint32_t kStencilTest = 0x100, kTwoSided = 0x800, kVisibility = 0x4000, kLines = 0x38000, kDepthStays = 0x10'0000,
                         kNoShader = 0x20'0000;
+constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
+constexpr std::uint32_t kBiasIndex = 0xFFF;         // of the bias word: what is not the bias itself
+constexpr std::uint32_t kCullKnown = 0x3 | 0x8000;  // which side is culled, and the least w
+constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
+constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
+
+// The registers that the driver sets for the tiler with every command, as it always does.
+constexpr unsigned kPrimitiveControl = 7, kTilerControl = 147, kCutControl = 149, kTileSampling = 158, kRedirect = 161;
+constexpr std::uint32_t kPrimitives = 0x0400'0000, kTilerKnown = 0x02C8'0000, kCutting = 0xA2, kTileSamples = 0x3586'37BD;
+// The words of the details that have one value in all that the library sends.
+constexpr struct {
+    unsigned at;
+    std::uint32_t value, loose;  // bits that may be set
+} kAlways[] = {{6, 0x80, 0},                                // the pixel back end
+               {7, 0, 0x100},                               // of a picture that is drawn in parts
+               {9, 0xE9, 0},                                // the bias of a whole scene
+               {21, 0x1E3C'E508, 0}, {22, 0x1E3C'E508, 0},  // what counts as standing on edge
+               {35, 0x188, 0},       {38, 0x10, 0}};
 
 constexpr unsigned kLanes = UsseMachine::kLanes, kTile = Renderer::kTile;
 constexpr int kFine = 16;             // steps of a pixel that a corner is moved to
@@ -162,16 +180,17 @@ void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsi
     if (what >> 8 & 1)
         for (float& v : state.viewport)
             v = std::bit_cast<float>(next());
-    take(9, other);
+    std::uint32_t none = 0;  // the two words that the library keeps at 0
+    take(9, none);
     take(10, state.outputs);
     if (what >> 11 & 1)
         state.least_w = std::bit_cast<float>(next());
     take(12, state.cull);
-    take(13, other);
+    take(13, none);
     take(14, state.coordinates);
     take(15, state.halves);
-    if (state.halves >> 10 || what >> 16)
-        throw GpuUnknown("state " + hex(what) + " with " + hex(state.halves));
+    if (state.halves >> 10 || what >> 16 || none || state.coordinates >> 30 || (state.clip[0] & ~kClipKnown[0]) || (state.clip[1] & ~kClipKnown[1]))
+        throw GpuUnknown("state " + hex(what) + " with " + hex(state.halves) + " " + hex(none) + " " + hex(state.clip[0]) + " " + hex(state.clip[1]));
 }
 
 void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms) {
@@ -197,6 +216,10 @@ void Renderer::geometry(Addr directory, const Command& command, const CodeBases&
     if (command[kFlags] & kFirst)
         target = {};
     textures_.conversions = {};  // which come with the picture
+    if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) || command[kCutControl] != kCutting ||
+        command[kTileSampling] != kTileSamples || command[kTileSampling + 1] != kTileSamples || command[kRedirect] || command[kRedirect + 1])
+        throw GpuUnknown("a tiler set up with " + hex(command[kPrimitiveControl]) + " " + hex(command[kTilerControl]) + " " + hex(command[kCutControl]) + " " +
+                         hex(command[kTileSampling]) + " " + hex(command[kRedirect]));
     GpuView memory(bus_, directory);
     std::uint32_t at = command[kStream];
     constexpr unsigned kLongest = 1'000'000;
@@ -253,8 +276,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
     // A point's size comes last, and only points have a use for it.
     const bool sized = (state.outputs & 0x100) && !state.coordinates;
-    if ((state.front & (kTwoSided | kVisibility | kLines)) || (state.outputs & (sized ? 0x2FF : 0x3FF)) || (state.cull & 0x1'4000))
-        throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.outputs) + " and " + hex(state.cull));
+    if ((state.front & (kTwoSided | kVisibility | kLines | kUnnamedFront)) || (state.outputs & (kNoOutputs | (sized ? 0x2FF : 0x3FF))) ||
+        (state.cull & ~kCullKnown) || (state.bias & ~kBiasIndex))
+        throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.bias) + ", " + hex(state.outputs) + " and " + hex(state.cull));
 
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
@@ -524,6 +548,12 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         const unsigned at = kConversions + 4 * n;
         textures_.conversions[n] = {details[at], details[at + 1], details[at + 2], details[at + 3], details[kConversions + 8 + n], details[kConversions + 10 + n]};
     }
+    for (const auto& word : kAlways)
+        if ((details[word.at] & ~word.loose) != word.value)
+            throw GpuUnknown("details with " + hex(details[word.at]) + " in word " + std::to_string(word.at));
+    // The tiler's samples are the picture's.
+    if (details[36] != command[kPlaces] || details[8] != (command[kSamples] ? 2u : 0u))
+        throw GpuUnknown("details with samples " + hex(details[36]) + " and " + hex(details[8]));
     if (details[kDepthControl] & kDepthKept)
         throw GpuUnknown("a picture with depth control " + hex(details[kDepthControl]));
 
@@ -564,6 +594,8 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         picture.pixel = surface[0] & kFourHalves ? 8 : 4;
         if (surface[0] & ~(kEnabled | kFourHalves | 0x0030'0000u) || surface[3])
             throw GpuUnknown("a picture of format " + hex(surface[0]));
+        if (surface[4] & 0x00FF'FFFF)  // the least x and y; above them, the size's logarithm in tiles of 16
+            throw GpuUnknown("a picture that starts at " + hex(surface[4]));
         picture.swizzle = surface[0] >> 20 & 3;
         picture.at = surface[1];
         picture.stride = (surface[2] + 1) * 2 * picture.pixel;
