@@ -9,7 +9,7 @@ namespace {
 constexpr unsigned kReset = 0x00, kThird = 0x03, kMode = 0x04, kCommand = 0x07, kArgument = 0x08, kRunStatus = 0x0A,
                    kRemaining = 0x0B, kBits = 0x0D, kInterrupt = 0x14, kRowLeft = 0x40, kTables = 0x42, kEnable = 0x80,
                    kPicture = 0x83, kTransform = 0x84, kSlice = 0x85, kColumn = 0x86;
-constexpr std::uint32_t kModeAvc = 0xF'0000;
+constexpr std::uint32_t kModeAvc = 0xF'0000, kModeAvcEncode = 0xF'0100;
 constexpr std::uint32_t kLoad = 6, kRun = 16;
 constexpr std::uint32_t kLastDescriptor = 2;
 constexpr std::uint32_t kGoesOn = 0, kEndedWithin = 1, kEndedAtLast = 3, kBroken = 129;
@@ -41,11 +41,10 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
             break;
         return reset();
     case kThird:
-        if (value != 0)
-            break;
+        reg_[r] = value;  // the codec's version: the encoder's side tells it one, the decoder's 0
         return;
     case kMode:
-        if (value != kModeAvc)
+        if (value != kModeAvcEncode && (value != kModeAvc || reg_[kThird] != 0))
             break;
         reg_[r] = value;
         return;
@@ -75,8 +74,19 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
     case kColumn:
         reg_[r] = value;
         begins_ = true;
+        if (encodes()) {
+            const std::uint32_t type = reg_[kSlice] >> 24 & 3;
+            if (value != 0 || (type != AvcSlice::kP && type != AvcSlice::kI))
+                break;
+            writer_.begin(type == AvcSlice::kP, (reg_[kPicture] >> 8 & 0x7F) + 1);
+        }
         return;
     case kCommand:
+        if (encodes()) {
+            if (encode_command(value))
+                return;
+            break;
+        }
         if (value == kLoad)
             return load(reg_[kArgument]);
         if (value == kRun)

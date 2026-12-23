@@ -1,5 +1,5 @@
 // Venezia's CABAC engine: it writes an H.264 slice for the encoder, the header from
-// registers and the macroblocks from the bins the cores pack (docs/hardware/venezia-video.md).
+// registers and the macroblocks from the bins the cores pack.
 #pragma once
 
 #include <array>

@@ -109,8 +109,7 @@ void CabacUnit::command(std::uint32_t word) {
             refuse(kAt);
         write_ = false;
         nal_ = value_;
-        for (std::uint8_t b : {0, 0, 0, 1})
-            output_.push_back(b);
+        output_.insert(output_.end(), {0, 0, 0, 1});
         output_.push_back(static_cast<std::uint8_t>(value_));
         state_.zeros = 0;
         break;

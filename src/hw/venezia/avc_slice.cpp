@@ -1,6 +1,8 @@
 // The codes are H.264's (ITU-T H.264, 7.3.5 and 9.1 to 9.2).
 #include "hw/venezia/avc_slice.h"
 
+#include "hw/venezia/avc_codes.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -423,3 +425,35 @@ void AvcSlice::counted_all(unsigned count) {
 }
 
 }  // namespace vitaemu
+
+namespace vitaemu::avc {
+namespace {
+Bits of(const Code& code, unsigned value) {
+    for (const Code::Entry& e : code.entries)
+        if (e.value == value)
+            return {e.bits, e.length};
+    return {};
+}
+}  // namespace
+
+Bits coefficient_code(int context, unsigned total, unsigned ones) {
+    const unsigned token = total * 4 + ones;
+    if (context < 0)
+        return of(kChromaDcCoefficients, token);
+    if (context < 8)
+        return of(kCoefficients[context < 2 ? 0 : context < 4 ? 1 : 2], token);
+    return {total ? token - 4 : 3, 6};
+}
+
+Bits zeros_code(bool chroma_dc, unsigned total, unsigned zeros) {
+    return of(chroma_dc ? kChromaDcZeros[total - 1] : kZeros[total - 1], zeros);
+}
+
+Bits run_code(unsigned left, unsigned run) { return of(kRuns[std::min(left, 7u) - 1], run); }
+
+std::uint32_t pattern_code(bool intra, unsigned pattern) {
+    const auto* table = kPatterns[!intra];
+    return static_cast<std::uint32_t>(std::find(table, table + 48, pattern) - table);
+}
+
+}  // namespace vitaemu::avc

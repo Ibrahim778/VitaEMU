@@ -1,5 +1,5 @@
 // The second register set behind the `dsp` instruction: Venezia's H.264 encoder packs its
-// CABAC bins into words with it (docs/hardware/venezia-video.md).
+// CABAC bins into words with it.
 #pragma once
 
 #include <cstdint>
