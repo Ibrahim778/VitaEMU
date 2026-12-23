@@ -1,0 +1,440 @@
+<!-- henkaku wiki, page "I2C Registers", revision 22062 of 2026-12-22, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The two I2C master controllers of the SoC. Software fills a FIFO, writes a command with a byte count, and waits until the controller is idle or raises its interrupt. The controller makes the start condition, the address byte and the ACK bits by itself.
+
+== MMIO Interfaces ==
+{| class='wikitable'
+|-
+! Name
+! Physical address
+! Interrupt code
+! Clock gate
+! Reset
+|-
+| SceI2c0Reg
+| 0xE0500000
+| 0x8E
+| 0xE3102110
+| 0xE3101110
+|-
+| SceI2c1Reg
+| 0xE0510000
+| 0x8F
+| 0xE3102114
+| 0xE3101114
+|}
+
+Before the first access set bit 0 of the clock gate and clear bit 0 of the reset, both in [[Pervasive]].
+
+== Registers ==
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Name
+! Description
+|-
+| 0x00
+| 4
+| TX_FIFO
+| Write FIFO, one byte per 32-bit write. It holds 64 bytes
+|-
+| 0x04
+| 4
+| RX_FIFO
+| Read FIFO, one byte per 32-bit read. It holds 64 bytes
+|-
+| 0x08
+| 4
+| TX_FIFO_RESET
+| Write 1 to empty the write FIFO, done before each transfer
+|-
+| 0x0C
+| 4
+| RX_FIFO_RESET
+| Write 1 to empty the read FIFO, done before each transfer
+|-
+| 0x10
+| 4
+| ADDRESS
+| 7-bit device address, without the read/write bit. The addresses in [[#I2C Devices|I2C Devices]] are in the 8-bit form, so write them shifted right by one
+|-
+| 0x14
+| 4
+| COMMAND
+| [[#I2C Commands|Command]] and byte count. A write starts it
+|-
+| 0x18
+| 4
+| SPEED
+| [[#I2C Speed|Bus speed]], 0 to 7. 4 on models 0x800000 and up (PCH-2000), 5 on the older ones (PCH-1000 and PS TV)
+|-
+| 0x1C
+| 4
+| BUSY
+| Not 0 while a command runs
+|-
+| 0x20
+| 4
+| FIFO_LEVEL
+| bits[7:0] = bytes in the write FIFO, bits[15:8] = bytes in the read FIFO
+|-
+| 0x24
+| 4
+| COUNT
+| bits[15:8] = bytes received by the last read, bits[7:0] = bytes sent by the last write
+|-
+| 0x28
+| 4
+| INT_STATUS
+| [[#I2C Interrupts|Interrupt status]]. Write the value back to acknowledge
+|-
+| 0x2C
+| 4
+| INT_MASK
+| Same bits as INT_STATUS, a bit that is set turns its interrupt off (tested on hardware). INT_STATUS still shows it. Only the bits of 0x0100F70F can be written, 0x01000000 after a reset
+|-
+| 0x30
+| 4
+| -
+| Unknown, 0x80000000 after a reset. bits[31:8] can be written, without an effect on the speed
+|-
+| 0x34
+| 4
+| -
+| Most likely a delay around the start or stop condition in bits[11:4], 0x210 after a reset. Each step makes a transfer about 0.15 us longer, the time per byte stays the same
+|-
+| 0x38
+| 4
+| -
+| Unknown, bits[11:4], 0x10 after a reset. No effect on the speed
+|-
+| 0x124-0x134
+| 20
+| -
+| Unknown. Some of the values change with the transfers
+|}
+
+The rest of the page reads 0. There is no ID or version register.
+
+== I2C Speed ==
+In short: SPEED divides the SoC bus clock, so the I2C clock depends on both. On a PS TV as a payload finds it, 3 is 400 kHz, 4 is 208 kHz, 5 is 106 kHz and 6 is 53 kHz.
+
+One bit on the I2C bus takes
+
+ (64 * 2^SPEED + about 40) / bus clock
+
+"Bus clock" on this page is the clock of the main bus, Main Xbar in [[Pervasive#CMeP Clock|Pervasive]]. A PS TV has it at 222 MHz when a payload starts. Its real average is 220.9 MHz, because the clock generator lowers it by 0.5 % with its spread spectrum, see [[Pervasive#Base clock|Base clock]]. At 111 MHz everything is about half as fast, at 55 MHz about a quarter. Code that sets SPEED has to know the bus clock.
+
+The table is for 222 MHz. Measured on a PS TV by timing the bytes inside one read of 64 bytes as they land in the read FIFO, with the CPU cycle counter, so the start, the stop and the CPU are not part of it.
+
+{| class="wikitable" border="1"
+!  SPEED
+!  Time per byte
+!  I2C clock
+!  I2C mode
+|-
+| 0
+| 4.2 us
+| 2.1 MHz
+| above Fast mode Plus
+|-
+| 1
+| 6.8 us
+| 1.3 MHz
+| above Fast mode Plus
+|-
+| 2
+| 12.0 us
+| 748 kHz
+| Fast mode Plus (up to 1 MHz)
+|-
+| 3
+| 22.5 us
+| 400 kHz
+| Fast mode (up to 400 kHz)
+|-
+| 4
+| 43.3 us
+| 208 kHz
+| Fast mode
+|-
+| 5
+| 85.1 us
+| 106 kHz
+| Standard mode (up to 100 kHz, 6 % over)
+|-
+| 6
+| 168.5 us
+| 53 kHz
+| Standard mode
+|-
+| 7
+| 4.3 us
+| 2.1 MHz
+| above Fast mode Plus
+|}
+
+What is measured and what is not:
+* Measured: the I2C clocks in the table, and that a bit gets longer exactly as the bus clock gets slower. The bus clock itself was set to 55, 83, 111, 166 and 222 MHz for this, not only the divider. Speeds 1 to 6 on bus 1 and 3 to 6 on bus 0 fit the formula within 0.1 %, bus 0 without the 166 MHz.
+* Calculated: the 64. It comes from the nominal bus clocks. With it the measurements give 55.2, 82.8, 110.4 and 220.9 MHz, each 0.5 % below nominal, as the spread spectrum explains. With the spread spectrum off they are 55.50, 83.24, 111.00, 166.50 and 222.00 MHz, within 0.01 % of nominal.
+* Not known: whether the controller counts the main bus or the I/O bus. The I/O bus always runs at half of the main bus, so (32 * 2^SPEED + about 20) cycles of the I/O bus is the same time. The I/O bus is more likely, because this is a slow peripheral.
+
+The extra cycles per bit are not constant. In cycles of the main bus:
+
+{| class="wikitable" border="1"
+!  Bus clock
+!  Bus 0, extra cycles per bit
+!  Bus 1, extra cycles per bit
+|-
+| 55 MHz
+| 27.6
+| 27.6
+|-
+| 83 MHz
+| 31.6
+| 27.6
+|-
+| 111 MHz
+| 35.6
+| 31.6
+|-
+| 166 MHz
+| not measured
+| 35.6
+|-
+| 222 MHz
+| 43.5
+| 39.6
+|}
+
+They change in steps of 4 cycles (2 of the I/O bus), and they differ between the two buses. That fits a controller that waits until it sees SCL high before it counts on, looking every 4 cycles of the main bus: a fixed part plus the time the line takes to rise. This is a conclusion, SCL itself was not measured.
+
+7 is as fast as 0. At 2.1 MHz the clock generator on bus 0 hung, and the HDMI transmitter on bus 1 did too after many reads, until the power was cut. 8 can be written too, but then no transfer ever ends. The speeds above Fast mode Plus are not High speed mode, which needs a start sequence of its own.
+
+== I2C Commands ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-7
+| Command, see below
+|-
+| 8-14
+| Byte count of a write or read, 1 to 64
+|}
+
+{| class="wikitable" border="1"
+!  Command
+!  Name
+!  Description
+!  Interrupt status when it went through
+|-
+| 0x02
+| WRITE
+| Start, the address with the write bit, then count bytes from the write FIFO
+| bit 0
+|-
+| 0x04
+| STOP
+| Stop condition, ends the transfer
+| bit 2
+|-
+| 0x05
+| RESTART
+| Repeated start, between a write and a read of the same transfer
+| bit 3
+|-
+| 0x07
+| INIT
+| Resets the controller, wait for BUSY to read 0 afterwards
+| -
+|-
+| 0x0A
+| WRITE, continued
+| count more bytes from the write FIFO, without a start and an address
+| bit 0
+|-
+| 0x03
+| READ, more follows
+| Start, the address with the read bit, then count bytes into the read FIFO. The last byte is acknowledged
+| bit 0
+|-
+| 0x0B
+| READ, continued, more follows
+| count more bytes, without a start and an address. The last byte is acknowledged
+| bit 0
+|-
+| 0x13
+| READ
+| Like 0x03, but the last byte gets a NACK, which ends the read
+| bit 0
+|-
+| 0x1B
+| READ, continued
+| Like 0x0B, but the last byte gets a NACK, which ends the read
+| bit 0
+|}
+
+So bit 3 leaves out the start and the address, and bit 4 ends a read with a NACK. The commands with bit 3 and 0x03 were found and tested on hardware.
+
+The whole write has to be in the FIFO before the command, and a read is taken out of the FIFO after the command ended. 64 is the size of the FIFOs and the most one command moves, not the most of a transfer, see [[#Transfers|Transfers]].
+
+== I2C Interrupts ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0
+| The write or read went through
+|-
+| 1
+| NACK, the device did not answer
+|-
+| 2
+| The stop condition was sent
+|-
+| 3
+| The repeated start was sent
+|-
+| 8-15
+| Errors, see below. Bit 11 is not used
+|-
+| 24
+| A byte was taken from the read FIFO
+|}
+
+What brings up each error bit (tested on hardware):
+{| class="wikitable" border="1"
+!  Bit
+!  Cause
+|-
+| 8
+| Unknown, seen once, on an INIT in the middle of a read
+|-
+| 9
+| Unknown, never seen
+|-
+| 10
+| The command was refused: it is unknown, or another one still ran. The running one still ends as usual
+|-
+| 12
+| Write with fewer bytes in the write FIFO than its count. Nothing is sent
+|-
+| 13
+| A byte was written to a full write FIFO, the level stays at 64
+|-
+| 14
+| Read with a count of 0 or more than 64, or a continued read with a count of 1. Nothing is sent
+|-
+| 15
+| The read FIFO was read while it was empty
+|}
+
+The interrupts are optional, polling BUSY works too (tested on hardware). BUSY alone does not tell a NACK from a transfer that went through, for that check INT_STATUS.
+
+== Initialization ==
+# Turn on the clock gate and release the reset in [[Pervasive]].
+# Write 0x0100F70F to INT_MASK, and 1 to TX_FIFO_RESET and RX_FIFO_RESET.
+# Write 7 (INIT) to COMMAND and wait until BUSY reads 0.
+# Write INT_STATUS back to itself, then 0x01000000 to INT_MASK.
+# Write 4 or 5 to SPEED, depending on the model.
+
+== Transfers ==
+All of them start with 1 written to TX_FIFO_RESET and RX_FIFO_RESET and the 7-bit address to ADDRESS. After each command wait until BUSY reads 0, or for the interrupt.
+
+'''Write'''
+# Write the bytes to TX_FIFO.
+# Write <code>(size << 8) | 0x02</code> to COMMAND.
+# Write 0x04 to COMMAND.
+
+'''Read'''
+# Write <code>(size << 8) | 0x13</code> to COMMAND.
+# Read the bytes from RX_FIFO.
+# Write 0x04 to COMMAND.
+
+'''Write, then read''', for example to read a register of a device
+# Write the bytes to TX_FIFO.
+# Write <code>(write_size << 8) | 0x02</code> to COMMAND.
+# Write 0x05 to COMMAND.
+# Write <code>(read_size << 8) | 0x13</code> to COMMAND.
+# Read the bytes from RX_FIFO.
+# Write 0x04 to COMMAND.
+
+'''More than 64 bytes''' (tested on hardware with writes of 257 bytes and reads of 256)
+* Write: send the first 64 bytes with 0x02, then the rest in parts of up to 64 bytes with 0x0A. Fill the FIFO before each command.
+* Read: use 0x03 for the first part, 0x0B for the ones in the middle and 0x1B for the last one. Empty the FIFO after each command. A continued part takes at least 2 bytes, because the controller already gets the next byte when it acknowledges the last one. So 65 bytes are read as 63 and 2.
+
+When a step fails the STOP still has to be sent, to free the bus.
+
+Some mistakes leave BUSY set for good: a RESTART before any write or read, and a 0x02 or 0x13 right after a write without the RESTART in between. A STOP does not help then, only the reset in [[Pervasive]] was tried and works.
+
+== I2C Devices ==
+The addresses are in the 8-bit form, with the read/write bit as 0. On a PS TV only 0xD2 on bus 0 and 0x70, 0x7A, 0x7C and 0x7E on bus 1 answer without turning anything else on first.
+
+{| class="wikitable" border="1"
+!  I2C bus
+!  I2C Device address
+!  Device Description
+|-
+| 1
+| 0x18
+| SceMotionDev magnetometer. The ID bytes (0x48, 0x05) and the registers are the ones of the AKM AK09911, see ak8975.c in Linux. Its reset line is GPIO0 port 28
+|-
+| 0
+| 0x34
+| SceCodec, Wolfson WM1803 audio codec. 16-bit register addresses and values
+|-
+| 0
+| 0x66
+| SceCodec, Conexant audio codec, on the boards that have it instead of the WM1803. 16-bit register addresses, 8-bit values
+|-
+| ?
+| ?0x40?
+| ?[[Pervasive#ScePervasiveMisc_.280xE3100000.29]]?. Read by [[Syscon UART RPC]] command 0x121.
+|-
+| ?
+| ?0x44?
+| Unknown, no answer on either bus of a PS TV. Maybe read by some [[Syscon UART RPC]] command.
+|-
+| 1
+| 0x74
+| SceCamera front camera (device 0). 16-bit register addresses, 8-bit values
+|-
+| 0
+| 0x74
+| SceCamera back camera (device 1), the same kind of registers
+|-
+| 1
+| 0x70
+| SceHdmi ADV7533 Packet Memory I2C Map Address
+|-
+| 1
+| 0x7A
+| SceHdmi ADV7533 main address
+|-
+| 1
+| 0x7C
+| SceHdmi ADV7533 CEC
+|-
+| 1
+| 0x7E
+| SceHdmi ADV7533 EDID
+|-
+| 1
+| 0xC8
+| LCD backlight driver. The address and the registers match the ROHM BD65B60
+|-
+| 0
+| 0x94
+| Unknown, no answer on a PS TV. On the PSP this address is the Wolfson WM1801 audio codec
+|-
+| 0
+| 0xD2
+| Clock generator, see [[SceClockgen]]. On a PS TV it is an onsemi P1P40167 (ID 0x1C). The registers start at 0x80, one byte each: 0x80 is the ID (bits[7:4] revision, bits[3:0] vendor), 0x81 enables the outputs, 0x82 bits[2:0] set the down-spread of the 37 MHz clock for the SoC. The ARM clock follows it, see [[Pervasive#Base clock|Base clock]]. On the parts with ID 0x2F bit 7 of 0x81 gates the WLAN/BT clock
+|}
+
+== Notes ==
+The controller looks like a design of its own. Its register layout does not match any I2C driver of Linux, U-Boot, Zephyr, NuttX, coreboot, barebox, RT-Thread or the BSDs.
+
+It may descend from the I2C controller of the PSP (0xBE200000, see [https://github.com/jpcsp/jpcsp/blob/master/src/jpcsp/memory/mmio/MMIOHandlerI2c.java MMIOHandlerI2c.java] in JPCSP). Both have the interrupt status at 0x28, where bit 0 means that the transfer is done and writing a bit back clears it, and one more register at 0x2C that is written along with it. The rest is different: the PSP has the command at 0x04, the length at 0x08 and one data register at 0x0C, which also takes the address, and its command values are others (0x85, 0x87 and 0x8A).

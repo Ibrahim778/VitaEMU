@@ -1,0 +1,38 @@
+<!-- henkaku wiki, page "GPU", revision 21670 of 2026-02-25, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The PS Vita custom SoC ([[Kermit]]) embeds the [[SGX543]]MP4+ GPU since the model DEM-300xG (2010-09) and SDK 0.920. Older prototype models embeds the SGX541MP.
+
+Kernel module [[SceGpuEs4]] is very similar to the Linux PVR kernel module which is open source. A lot of versions are available. See for example [https://elinux.org/CI20-SGX_kernel_module], [https://github.com/wtbdaaaa/sgx/blob/master/services4/srvkm/common/pvrsrv.c].
+
+== Abbreviations ==
+* EDM: Event Data Master
+* PDS: Program Data Sequencer
+* PVR: PowerVR
+* TA: Tile Accelerator
+* USSE: Universal Scalable Shader Engine
+
+== Architecture ==
+=== Memory context ===
+The GPU has its own MMU. Every render context (one per application) gets its own GPU virtual address space. The MMU tables are managed by the ARM kernel. When a user calls <code>sceGxmMapMemory</code> the kernel first checks if the memory's accessible by the user and then maps it to the GPU with the same virtual address. However there are also other memory areas mapped to the GPU:
+
+{| class="wikitable"
+! Heap ID !! GPU vaddr !! Comments
+|-
+| 0x7000000 || 0x40000000 || General
+|-
+| 0x7000001 || 0x50000000 || TA Data
+|-
+| 0x7000002 || 0x14000000 || Kernel Code
+|-
+| 0x7000003 || 0x1C000000 || Kernel Data
+|-
+| 0x7000004 || 0x30000000 || Pixel Shader
+|-
+| 0x7000005 || 0x34000000 || Vertex Shader
+|-
+|colspan="3"| There are more heaps, 20 in total
+|}
+
+=== uKernel ===
+
+To be documented.

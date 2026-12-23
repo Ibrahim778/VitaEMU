@@ -1,0 +1,43 @@
+<!-- henkaku wiki, page "Battery", revision 21519 of 2025-03-11, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Most PS Vita models contain a battery because the PS Vita is an handheld console.
+
+= Battery models =
+
+* No battery: [[IRT-001]], [[IRT-002]]
+* [[SP65M]] with black connector: [[IRS-002]]
+* [[SP65X]] with grey connector: [[IRS-1001]]
+* [[SP86R]]: [[USS-1001]], [[USS-1002]]
+
+= Battery common features =
+
+PS Vita battery packs have exactly three cables that end in a proprietary internal connector on the motherboard:
+* one red, corresponding to 3.7V plus (phase)
+* one black, corresponding to 3.7V minus (neutral)
+* one white, corresponding to sensor data transmission to [[Abby]] IC
+
+= Battery mods =
+
+== SP65M and SP65X swap ==
+
+SP65M and SP65X can be installed on motherboards that does not have the good connector by splicing the connector then soldering it, or using electrical tape.
+
+== Samsung Galaxy Note 9 battery pack upgrade ==
+
+Samsung Galaxy Note 9 battery pack upgrade and solder your unique connector to the board. Only 3 wires and you are done with no splicing needed.
+
+Specifications:
+* 3.85 V DC
+* 4000 mAh
+
+See also:
+* https://oxyllmods.square.site/vita-battery-mod-note-9
+* https://www.youtube.com/watch?v=d0KIGezKPO8
+* https://www.reddit.com/r/vita/comments/ryemrk/a_battery_mod_for_the_ps_vita_1000_the_proper/
+
+== USB Type C charge port ==
+
+See also:
+* https://www.youtube.com/watch?v=TfXELQKGHlQ
+
+[[Category:Devices]]

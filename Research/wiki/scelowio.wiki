@@ -1,0 +1,2479 @@
+<!-- henkaku wiki, page "SceLowio", revision 21947 of 2026-12-04, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.65 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.69 || [[SceLowio#ScePervasiveForDriver|ScePervasiveForDriver]] || Non-secure || Kernel || 0xE692C727
+|-
+| 1.69 || [[SceLowio#SceGpioForDriver|SceGpioForDriver]] || Non-secure || Kernel || 0xF0EF5743
+|-
+| 1.69 || [[SceLowio#ScePwmForDriver|ScePwmForDriver]] || Non-secure || Kernel || 0xECEAE2D0
+|-
+| 1.69 || [[SceLowio#SceI2cForDriver|SceI2cForDriver]] || Non-secure || Kernel || 0xE14BEF6E
+|-
+| 1.69 || [[SceLowio#SceGrabForDriver|SceGrabForDriver]] || Non-secure || Kernel || 0x81C54BED
+|-
+| 1.69 || [[SceLowio#SceCdramForDriver|SceCdramForDriver]] || Non-secure || Kernel || 0xC8CD941E
+|-
+| 1.69 || [[SceLowio#SceDsiForDriver|SceDsiForDriver]] || Non-secure || Kernel || 0xEC897883
+|-
+| 1.69 || [[SceLowio#SceIftuForDriver|SceIftuForDriver]] || Non-secure || Kernel || 0xCAFCFE50
+|-
+| 1.69 || [[SceLowio#SceCsiForDriver|SceCsiForDriver]] || Non-secure || Kernel || 0xD85C8E44
+|}
+
+== Miscellaneous ==
+
+=== AutoClockDown idle loop ===
+
+During <code>module_start</code>, SceLowio will call [[SceKernelThreadMgr#SceThreadmgrForDriver_B4A05763|SceThreadmgrForDriver_B4A05763]] to register an optimized idle loop that performs automatic clock-down of ARM when unused.
+
+This loop uses the [[SceSysmem#SceSysrootForDriver_4B8C305A|AutoClockDown idle context]] from [[SceSysmem]].
+
+Functionally, the new idle loop behaves as follows:
+<source lang="c">
+while (1) {
+  __disable_irq(); /* cpsid i */
+
+  /* mark this core as inactive */  
+  uint32_t num_active_cores = atomic_sub_32(&SceSysrootForDriver_4B8C305A->num_active_cores, 1);
+  if (num_active_cores == 0) {
+    /* No more active ARM cores: clock down ARM to 21MHz */
+    SceSysrootForDriver_4B8C305A->arm_baseclk_config[0] = ScePervasiveBaseClock[0];
+    SceSysrootForDriver_4B8C305A->arm_baseclk_config[1] = ScePervasiveBaseClock[1];
+
+    ScePervasiveBaseClock[0] = 7;
+    ScePervasiveBaseClock[0] = 1;
+    ScePervasiveBaseClock[1] = 8;
+
+    /* Set num_active_cores to -1, such that the first core to wake up
+     * will increment to 0 and realize it needs to restore ARM clocks.
+     */
+  }
+
+  __wfi(); /* Wait For Interrupt */
+
+  while (SceSysrootForDriver_4B8C305A->num_active_cores == 0) {
+     /* Another core is restoring clocks - wait for it.
+      * Note that this check is actually integrated in the
+      * atomic_add_32 below, so there's no race condition.
+      */
+  }
+
+  num_active_cores = atomic_add_32(&SceSysrootForDriver_4B8C305A->num_active_cores, 1);
+  if (num_active_cores == 0) {
+    /* We are the first core to wake up after clock down - restore full speed */
+    ScePervasiveBaseClock[0] = 7;
+    ScePervasiveBaseClock[1] = SceSysrootForDriver_4B8C305A->arm_baseclk_config[1];
+    ScePervasiveBaseClock[0] = SceSysrootForDriver_4B8C305A->arm_baseclk_config[0];
+    /* Free all other cores */
+    SceSysrootForDriver_4B8C305A->num_active_cores = 1;
+  }
+  
+  __enable_irq(); /* cpsie i */
+  /* The pending interrupt is taken right after unmasking interrupts.
+   * When the idle thread is scheduled again, execution resumes here,
+   * which will result in the loop executing again.
+   */
+}
+</source>
+
+This explains why the <code>sceKernelSysroot*AutoClockDown</code> functions only need to atomically increment/decrement a value: if <code>num_active_cores</code> is higher than the amount of CPUs, <code>atomic_sub_32</code> always returns a non-zero value and the ARM clock is never slowed down.
+
+== ScePervasiveForDriver ==
+
+=== scePervasiveSrcClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x2FB5F88F
+|}
+
+Probably sets audio SouRCe mixer clock.
+
+Used only by [[ScePower]].
+
+<source lang="C">int scePervasiveSrcClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== scePervasiveArmClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xE9D95643
+|}
+
+Temp name was scePervasiveArmSetClockForDriver.
+
+Used only by [[ScePower]].
+
+<source lang="C">int scePervasiveArmClockSelectForDriver(SceUInt32 freq_base, SceUInt32 freq_adjust);</source>
+
+=== scePervasiveGpuClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x6AF0196F
+|}
+
+Temp name was scePervasiveGpuSetClockForDriver.
+
+Maybe called on each suspend/resume.
+
+<source lang="C">
+// freq_level1: 3 (default value), 5 when DIP Switch 236 (GPU overclock) is set
+int scePervasiveGpuClockSelectForDriver(SceUInt32 freq_level1, SceUInt32 freq_level2);
+</source>
+
+=== scePervasiveVeneziaClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x725B4F59
+|}
+
+Temp name was scePervasiveVeneziaSetClockForDriver.
+
+<source lang="C">int scePervasiveVeneziaClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== scePervasiveVipClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x12D17D47
+|}
+
+Temp name was scePervasiveVipSetClockForDriver.
+
+<source lang="C">int scePervasiveVipClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== scePervasiveDmac5ClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xA6832B33
+|}
+
+Temp name was scePervasiveDmac5SetClockForDriver.
+
+<source lang="C">int scePervasiveDmac5ClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== scePervasiveBusClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xC0F7CC39
+|}
+
+Temp name was scePervasiveBusSetClockForDriver.
+
+Requests ARM [[TrustZone]] using [[SMC]] 0x114.
+
+<source lang="C">int scePervasiveBusClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== scePervasiveSysClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x98D8914A
+|}
+
+This is a guessed name. Temp name was scePervasiveSysSetClockForDriver.
+
+<source lang="C">int scePervasiveSysClockSelectForDriver(SceUInt32 freq_level);</source>
+
+=== ScePervasiveForDriver_64ABE589 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x64ABE589
+|}
+
+A good name could be scePervasiveMsifClockSelectForDriver.
+
+<source lang="C">int ScePervasiveForDriver_64ABE589(SceUInt32 freq_level);</source>
+
+=== ScePervasiveForDriver_91C80C41 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x91C80C41
+|}
+
+A good name might be scePervasiveIftuDsiClockSelectForDriver. Temp name was ScePervasiveForDriver_91C80C41_set_dsi_bus_pixelclock, scePervasiveDsiSetPixelClockForDriver.
+
+Sets DSI bus (?IFTU?) pixel clock.
+
+<source lang="C">int ScePervasiveForDriver_91C80C41(int bus, SceUInt32 freq_level);</source>
+
+=== scePervasiveCameraBusClockSelectForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x589D0291
+|}
+
+<source lang="C">
+// freq_level can be either 2 (DOWN) or 5 (UP)
+int scePervasiveCameraBusClockSelectForDriver(SceUInt32 freq_level);
+</source>
+
+=== scePervasiveGetSoCRevisionForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x714EEFB7
+|}
+
+Returns <= 0 if Kermit revision is below 2.0.
+
+Used in [[ScePower]], [[SceGpuEs4]], [[SceSdif]]. Maybe copied to [[SceSysmem]]'s sysroot structure.
+
+<source lang="C">SceUInt32 scePervasiveGetSoCRevisionForDriver(void);</source>
+
+=== scePervasiveCecClockOutEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x26B51075
+|}
+
+=== scePervasiveCecClockOutDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0xD185D235
+|}
+
+=== ScePervasiveForDriver_243D0E78 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x243D0E78
+|}
+
+Gets IFTU DSI clock information.
+
+<source lang="C">int ScePervasiveForDriver_243D0E78(int pixelclock, int info0[2], int info1[2]);</source>
+
+=== scePervasiveGpuResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x3E79D3D3
+|}
+
+This is a guessed name.
+
+Puts the device (Gpu) at offset <code>0x10</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveGpuResetEnableForDriver(void);</source>
+
+=== scePervasiveVipResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x28731EC5
+|}
+
+This is a guessed name.
+
+Puts the device (Vip) at offset <code>0x30</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveVipResetEnableForDriver(void);</source>
+
+=== ScePervasiveForDriver_31C0A98B ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x31C0A98B
+|}
+
+Puts the device (unknown) at offset <code>0x34</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_31C0A98B(void);</source>
+
+=== ScePervasiveForDriver_FF4B3CA6 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xFF4B3CA6
+|}
+
+Puts the device (unknown) at offset <code>0x50 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_FF4B3CA6(int device);</source>
+
+=== scePervasiveCsiResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x66BF2885
+|}
+
+This is a guessed name.
+
+Puts the device (Csi) at offset <code>0x70 + head * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveCsiResetEnableForDriver(SceDisplayHead head);</source>
+
+=== scePervasiveIftuDsiResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0xE3FC1C8D
+|}
+
+Temp name was ScePervasiveForDriver_E3FC1C8D_dsi_reset_enter, scePervasiveDsiResetEnableForDriver.
+
+Puts the device (IFTU DSI) at offset <code>0x80 + device * 4</code> in reset (|= mask).
+
+<source lang="C">int scePervasiveIftuDsiResetEnableForDriver(int device, int mask);</source>
+
+=== ScePervasiveForDriver_B68254AD ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xB68254AD
+|}
+
+Puts the device (IFTU2) at offset <code>0x88</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_B68254AD(void);</source>
+
+=== ScePervasiveForDriver_7AE2F8E8 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x7AE2F8E8
+|}
+
+Puts the device (unknown) at offset <code>0x8C</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_7AE2F8E8(void);</source>
+
+=== scePervasiveUdcResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x4AF7A01E
+|}
+
+This is a guessed name.
+
+Puts the device (Udc) at offset <code>0x90 + device * 4</code> in reset (|= mask).
+
+<source lang="C">int scePervasiveUdcResetEnableForDriver(int device, int mask);</source>
+
+=== scePervasiveSdifResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x3D8A8712
+|}
+
+This is a guessed name.
+
+Puts the device (Sdif) at offset <code>0xA0 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveSdifResetEnableForDriver(void);</source>
+
+=== scePervasiveMsifResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xA3569FF1
+|}
+
+This is a guessed name.
+
+Puts the device (Msif) at offset <code>0xB0</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveMsifResetEnableForDriver(void);</source>
+
+=== scePervasiveI2sResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x146108D4
+|}
+
+This is a guessed name.
+
+Puts the device (I2s) at offset <code>0xC0 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveI2sResetEnableForDriver(int device);</source>
+
+=== scePervasiveSrcMixResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x821AE6C7
+|}
+
+This is a guessed name.
+
+Puts the device (SrcMix) at offset <code>0xE0 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveSrcMixResetEnableForDriver(int device);</source>
+
+=== scePervasiveSpdifResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB8AF1249
+|}
+
+This is a guessed name.
+
+Puts the device (Spdif) at offset <code>0xF0</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveSpdifResetEnableForDriver(void);</source>
+
+=== scePervasiveGpioResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x731A097D
+|}
+
+This is a guessed name.
+
+Puts the device (GPIO) at offset <code>0x100</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveGpioResetEnableForDriver(void);</source>
+
+=== scePervasiveSpiResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x7B16F900
+|}
+
+This is a guessed name.
+
+Puts the device (SPI) at offset <code>0x104 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveSpiResetEnableForDriver(int device);</source>
+
+=== scePervasiveI2cResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x41F9E1C3
+|}
+
+This is a guessed name.
+
+Puts the device (I2c) at offset <code>0x110 + device * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveI2cResetEnableForDriver(int device);</source>
+
+=== scePervasiveUartResetEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x788B6C61
+|}
+
+This is a guessed name.
+
+Puts the device (UART) at offset <code>0x120 + uart_bus * 4</code> in reset (|= mask) with mask = 1.
+
+<source lang="C">int scePervasiveUartResetEnableForDriver(int uart_bus);</source>
+
+=== scePervasiveGpuResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8A85E36B
+|}
+
+This is a guessed name.
+
+Puts the device (Gpu) at offset <code>0x10</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveGpuResetDisableForDriver(void);</source>
+
+=== scePervasiveVipResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931-3.60 || 0xA7E64C6F
+|}
+
+This is a guessed name.
+
+Puts the device (Vip) at offset <code>0x30</code> out of reset (&= ~mask) with mask = 1.
+
+Used to reset [[Venezia]].
+
+<source lang="C">int scePervasiveVipResetDisableForDriver(void);</source>
+
+=== ScePervasiveForDriver_E2D8F6C3 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE2D8F6C3
+|}
+
+Puts the device (unknown) at offset <code>0x34</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_E2D8F6C3(int device);</source>
+
+=== ScePervasiveForDriver_AC475961 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xAC475961
+|}
+
+Puts the device (unknown) at offset <code>0x50 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_AC475961(int device);</source>
+
+=== scePervasiveCsiResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD3B59C33
+|}
+
+This is a guessed name.
+
+Puts the device (Csi) at offset <code>0x70 + head * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveCsiResetDisableForDriver(SceDisplayHead head);</source>
+
+=== scePervasiveIftuDsiResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931-3.60 || 0xFFB43AC2
+|}
+
+Temp name was scePervasiveDsiResetDisableForDriver.
+
+Puts the device (IFTU DSI) at offset <code>0x80 + device * 4</code> out of reset (&= ~mask).
+
+<source lang="C">int scePervasiveIftuDsiResetDisableForDriver(int device, int mask);</source>
+
+=== ScePervasiveForDriver_E92E28FF ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE92E28FF
+|}
+
+Puts the device (IFTU2) at offset <code>0x88</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_E92E28FF(void);</source>
+
+=== ScePervasiveForDriver_17109C28 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x17109C28
+|}
+
+Puts the device (unknown) at offset <code>0x8C</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_17109C28(void);</source>
+
+=== scePervasiveUdcResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x13CC07C9
+|}
+
+This is a guessed name.
+
+Puts the device (Udc) at offset <code>0x90 + device * 4</code> out of reset (&= ~mask).
+
+<source lang="C">int scePervasiveUdcResetDisableForDriver(int device, int mask);</source>
+
+=== scePervasiveSdifResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD326E15F
+|}
+
+This is a guessed name.
+
+Puts the device (Sdif) at offset <code>0xA0 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveSdifResetDisableForDriver(int device);</source>
+
+=== scePervasiveMsifResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xCB0F15CD
+|}
+
+This is a guessed name.
+
+Puts the device (Msif) at offset <code>0xB0</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveMsifResetDisableForDriver(void);</source>
+
+=== scePervasiveI2sResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEEE340ED
+|}
+
+This is a guessed name.
+
+Puts the device (I2s) at offset <code>0xC0 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveI2sResetDisableForDriver(int device);</source>
+
+=== scePervasiveSrcMixResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x5BAFA0DC
+|}
+
+This is a guessed name.
+
+Puts the device (SrcMix) at offset <code>0xE0 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveSrcMixResetDisableForDriver(int device);</source>
+
+=== scePervasiveSpdifResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6A2FB697
+|}
+
+This is a guessed name.
+
+Puts the device (Spdif) at offset <code>0xF0</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveSpdifResetDisableForDriver(void);</source>
+
+=== scePervasiveGpioResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x78C34032
+|}
+
+This is a guessed name.
+
+Puts the device (GPIO) at offset <code>0x100</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveGpioResetDisableForDriver(void);</source>
+
+=== scePervasiveSpiResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE4B145AE
+|}
+
+This is a guessed name.
+
+Puts the device (SPI) at offset <code>0x104 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveSpiResetDisableForDriver(int device);</source>
+
+=== scePervasiveI2cResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x86BEA9A4
+|}
+
+This is a guessed name.
+
+Puts the device (I2c) at offset <code>0x110 + device * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveI2cResetDisableForDriver(int device);</source>
+
+=== scePervasiveUartResetDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xA7CE7DCC
+|}
+
+This is a guessed name.
+
+Puts the device (UART) at offset <code>0x120 + uart_bus * 4</code> out of reset (&= ~mask) with mask = 1.
+
+<source lang="C">int scePervasiveUartResetDisableForDriver(int uart_bus);</source>
+
+=== scePervasiveRemovableMemoryGetCardInsertStateForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x551EEE82
+|}
+
+<source lang="C">int scePervasiveRemovableMemoryGetCardInsertStateForDriver(void);</source>
+
+=== ScePervasiveForDriver_81A155F1 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x81A155F1
+|}
+
+Returns SceLowio's mapped ScePervasiveMisc virtual address.
+
+<source lang="C">void *ScePervasiveForDriver_81A155F1(void);</source>
+
+=== ScePervasiveForDriver_8BAB45F8 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8BAB45F8
+|}
+
+Changes UART baudrate of one of the 7 UART bus. See [[UART_Registers#SceUartClkgenReg|SceUartClkgenReg]] for more information.
+
+<source lang="C">int ScePervasiveForDriver_8BAB45F8(int uart_bus, int baudrate);</source>
+
+=== scePervasiveGpuClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x39E51AE2
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Gpu) at offset <code>0x10</code>.
+
+<source lang="C">int scePervasiveGpuClkGateEnableForDriver(int mask);</source>
+
+=== scePervasiveDmacClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xA10583FF
+|}
+
+This is a guessed name.
+
+Enables DMAC clock gate.
+
+<source lang="C">int scePervasiveDmacClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveDmacClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x15237AF8
+|}
+
+Disables DMAC clock gate.
+
+<source lang="C">int scePervasiveDmacClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveDbgSdioClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD34E74C5
+|}
+
+This is a guessed name.
+
+Enables [[SceDbgSdio]] clock gate.
+
+<source lang="C">int scePervasiveDbgSdioClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveDbgSdioClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x701D5355
+|}
+
+This is a guessed name.
+
+Disables [[SceDbgSdio]] clock gate.
+
+<source lang="C">int scePervasiveDbgSdioClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveVipClkGateEnable1ForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xFB01A2DD
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Vip) at offset <code>0x30</code> with mask = 1.
+
+Used to initialize [[Venezia]] registers or SPRAM.
+
+<source lang="C">int scePervasiveVipClkGateEnable1ForDriver(void);</source>
+
+=== scePervasiveVipClkGateEnable2ForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB9904983
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Vip) at offset <code>0x30</code> with mask = 2.
+
+<source lang="C">int scePervasiveVipClkGateEnable2ForDriver(void);</source>
+
+=== ScePervasiveForDriver_B1CFA18F ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB1CFA18F
+|}
+
+Turns on the clock gate (|= mask) of the device (unknown) at offset <code>0x34</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_B1CFA18F(void);</source>
+
+=== scePervasiveCsiClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x1068C067
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Csi) at offset <code>0x70 + head * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveCsiClkGateEnableForDriver(SceDisplayHead head);</source>
+
+=== scePervasiveIftuDsiClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xBC42C72F
+|}
+
+Temp name was scePervasiveDsiClockEnableForDriver.
+
+Turns on the clock gate (|= mask) of the device (IFTU DSI) at offset <code>0x80 + device * 4</code>.
+
+<source lang="C">int scePervasiveIftuDsiClkGateEnableForDriver(int device, int mask);</source>
+
+=== ScePervasiveForDriver_07F2A738 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x07F2A738
+|}
+
+Turns on the clock gate (|= mask) of the device (IFTU2) at offset <code>0x88</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_07F2A738(void);</source>
+
+=== ScePervasiveForDriver_C0C842FE ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xC0C842FE
+|}
+
+Turns on the clock gate (|= mask) of the device (unknown) at offset <code>0x8C</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_C0C842FE(void);</source>
+
+=== scePervasiveUdcClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xA2EFD7AF
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Udc) at offset <code>0x90 + device * 4</code>.
+
+<source lang="C">int scePervasiveUdcClkGateEnableForDriver(int device, int mask);</source>
+
+=== scePervasiveSdifClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3CF7A012
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Sdif) at offset <code>0xA0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSdifClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveMsifClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x7704C013
+|}
+
+This is a guessed name. Temp name was scePervasiveMsifClockEnableForDriver.
+
+Turns on the clock gate (|= mask) of the device (Msif) at offset <code>0xB0</code> with mask = 1.
+
+<source lang="C">int scePervasiveMsifClkGateEnableForDriver(void);</source>
+
+=== scePervasiveI2sClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x4235EB7D
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (I2s) at offset <code>0xC0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveI2sClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveSrcMixClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x47F2C35C
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (SrcMix) at offset <code>0xE0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSrcMixClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveSpdifClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6B5DEDA2
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (Spdif) at offset <code>0xF0</code> with mask = 1.
+
+<source lang="C">int scePervasiveSpdifClkGateEnableForDriver(void);</source>
+
+=== scePervasiveGpioClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x2F195C97
+|}
+
+This is a guessed name. Temp name was scePervasiveGpioClockEnableForDriver.
+
+Turns on the clock gate (|= mask) of the device (GPIO) at offset <code>0x100</code> with mask = 1.
+
+<source lang="C">int scePervasiveGpioClkGateEnableForDriver(void);</source>
+
+=== scePervasiveSpiClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xDFD96BFC
+|}
+
+This is a guessed name. Temp name was scePervasiveSpiClockEnableForDriver.
+
+Turns on the clock gate (|= mask) of the device (SPI) at offset <code>0x104 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSpiClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveI2cClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xC37CFDFC
+|}
+
+This is a guessed name.
+
+Turns on the clock gate (|= mask) of the device (I2c) at offset <code>0x110 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveI2cClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveUartClkGateEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEFD084D8
+|}
+
+This is a guessed name. Temp name was scePervasiveUartClockEnableForDriver.
+
+Turns on the clock gate (|= mask) of the device (UART) at offset <code>0x120 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveUartClkGateEnableForDriver(int device);</source>
+
+=== scePervasiveGpuClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xCA0ACFC5
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Gpu) at offset <code>0x10</code>.
+
+<source lang="C">int scePervasiveGpuClkGateDisableForDriver(int mask);</source>
+
+=== scePervasiveVipClkGateDisable1ForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x2EEBE9AE
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Vip) at offset <code>0x30</code> with mask = 1.
+
+Used to initialize [[Venezia]] registers or SPRAM.
+
+<source lang="C">int scePervasiveVipClkGateDisable1ForDriver(void);</source>
+
+=== scePervasiveVipClkGateDisable2ForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xFBE5AA2F
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Vip) at offset <code>0x30</code> with mask = 2.
+
+<source lang="C">int scePervasiveVipClkGateDisable2ForDriver(void);</source>
+
+=== ScePervasiveForDriver_03E1FAA6 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x03E1FAA6
+|}
+
+Turns off the clock gate (&= ~mask) of the device (unknown) at offset <code>0x34</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_03E1FAA6(void);</source>
+
+=== scePervasiveCsiClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x4B223AF5
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Csi) at offset <code>0x70 + head * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveCsiClkGateDisableForDriver(SceDisplayHead head);</source>
+
+=== scePervasiveIftuDsiClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931-3.60 || 0x25AE181E
+|}
+
+Temp name was ScePervasiveForDriver_25AE181E_dsi_clock_disable, scePervasiveDsiClockDisableForDriver.
+
+Turns off the clock gate (&= ~mask) of the device (IFTU DSI) at offset <code>0x80 + device * 4</code>.
+
+<source lang="C">int scePervasiveIftuDsiClkGateDisableForDriver(int device, int mask);</source>
+
+=== ScePervasiveForDriver_5AFE0AF0 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x5AFE0AF0
+|}
+
+Turns off the clock gate (&= ~mask) of the device (IFTU2) at offset <code>0x88</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_5AFE0AF0(void);</source>
+
+=== ScePervasiveForDriver_9BB7B932 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x9BB7B932
+|}
+
+Turns off the clock gate (&= ~mask) of the device (unknown) at offset <code>0x8C</code> with mask = 1.
+
+<source lang="C">int ScePervasiveForDriver_9BB7B932(void);</source>
+
+=== scePervasiveUdcClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xAD1E81EB
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Udc) at offset <code>0x90 + device * 4</code>.
+
+<source lang="C">int scePervasiveUdcClkGateDisableForDriver(int device, int mask);</source>
+
+=== scePervasiveSdifClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x4E43299D
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Sdif) at offset <code>0xA0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSdifClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveMsifClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x2A9778CD
+|}
+
+This is a guessed name. Temp name was scePervasiveMsifClockDisableForDriver.
+
+Turns off the clock gate (&= ~mask) of the device (Msif) at offset <code>0xB0</code> with mask = 1.
+
+<source lang="C">int scePervasiveMsifClkGateDisableForDriver(void);</source>
+
+=== scePervasiveI2sClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xA3CF9844
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (I2s) at offset <code>0xC0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveI2sClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveSrcMixClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xF861FEE4
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (SrcMix) at offset <code>0xE0 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSrcMixClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveSpdifClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x51981FEE
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (Spdif) at offset <code>0xF0</code> with mask = 1.
+
+<source lang="C">int scePervasiveSpdifClkGateDisableForDriver(void);</source>
+
+=== scePervasiveGpioClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xEB176898
+|}
+
+This is a guessed name. Temp name was scePervasiveGpioClockDisableForDriver.
+
+Turns off the clock gate (&= ~mask) of the device (GPIO) at offset <code>0x100</code> with mask = 1.
+
+<source lang="C">int scePervasiveGpioClkGateDisableForDriver(void);</source>
+
+=== scePervasiveSpiClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xA85BF98A
+|}
+
+This is a guessed name. Temp name was scePervasiveSpiClockDisableForDriver.
+
+Turns off the clock gate (&= ~mask) of the device (SPI) at offset <code>0x104 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveSpiClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveI2cClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x3F3E1AEA
+|}
+
+This is a guessed name.
+
+Turns off the clock gate (&= ~mask) of the device (I2c) at offset <code>0x110 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveI2cClkGateDisableForDriver(int device);</source>
+
+=== scePervasiveUartClkGateDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x18DD8043
+|}
+
+This is a guessed name. Temp name was scePervasiveUartClockDisableForDriver.
+
+Turns off the clock gate (&= ~mask) of the device (UART) at offset <code>0x120 + device * 4</code> with mask = 1.
+
+<source lang="C">int scePervasiveUartClkGateDisableForDriver(int device);</source>
+
+=== ScePervasiveForDriver_4F64DEF6 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x4F64DEF6
+|}
+
+Sets active bus for UDC (USB Device Controller).
+
+Step 1: Puts the device (Udc) at offset <code>0x90 + bus * 4</code> in reset then disables its clock gate.
+
+Step 2: Updates ScePervasiveMisc global with the selected bus.
+
+Step 3: Puts the device out of reset.
+
+<source lang="C">int ScePervasiveForDriver_4F64DEF6(int bus);</source>
+
+=== ScePervasiveForDriver_47708C03 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x47708C03
+|}
+
+Returns address to the ScePervasiveVid global buffer. What does "Vid" stands for? Video? Vendor ID?
+
+It might be related to clock frequencies and [[Syscon]]. Maybe this value is the clock multiplier/divider. See [[Pervasive#ARM_Clocks]].
+
+Used by [[ScePower]].
+
+<source lang="C">void *ScePervasiveForDriver_47708C03(void);</source>
+
+=== ScePervasiveForDriver_E0711D42 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xE0711D42
+|}
+
+Calls [[SMC]] 0x110: <code>smc_bus_set_state(1, 0);</code>
+
+Used by [[SceEnumWakeUp]].
+
+<source lang="C">int ScePervasiveForDriver_E0711D42(void);</source>
+
+=== scePervasiveCompatStopForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010 || not present
+|-
+| 0.990.000-3.740.011 || 0x4712740D
+|}
+
+Calls [[SMC]] 0x110: <code>smc_bus_set_state(2, 0);</code>
+
+Called in [[SceCompat#sceCompatSuspend]] and [[SceCompat#sceCompatStop]].
+
+<source lang="C">int scePervasiveCompatStopForDriver(void);</source>
+
+=== scePervasiveCompatStartForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010 || not present
+|-
+| 0.990.000-3.740.011 || 0xB2F232E5
+|}
+
+Calls [[SMC]] 0x110: <code>smc_bus_set_state(2, 1);</code>
+
+Called in [[SceCompat#sceCompatResume]] and [[SceCompat#sceCompatInit]].
+
+<source lang="C">int scePervasiveCompatStartForDriver(void);</source>
+
+=== scePervasiveCompatLcdDmacInitForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010 || not present
+|-
+| 0.990.000-3.740.011 || 0xA7855D3A
+|}
+
+Calls [[SMC]] 0x110: <code>smc_bus_set_state(2, 2);</code>
+
+Called during PSP Emulator ([[SceCompat]]) start and resume.
+
+<source lang="C">int scePervasiveCompatLcdDmacInitForDriver(void);</source>
+
+=== ScePervasiveForDriver_043B33F5 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || not present
+|-
+| 1.800.071-3.740.011 || 0x043B33F5
+|}
+
+SDIF related. [[Pervasive#ScePervasiveMisc_.280xE3100000.29|ScePervasiveMisc]] offset <code>0x310</code>.
+
+<source lang="C">int ScePervasiveForDriver_043B33F5(unsigned int device, unsigned int value);</source>
+
+<source lang="C">
+if ((device < 4) && (value < 7)) {
+    *(uint32_t *)(ScePervasiveMisc + 0x310) = (*(uint32_t *)(ScePervasiveMisc + 0x310) & ~(7 << ((device << 3) & 0xff))) | (value << ((device << 3) & 0xff));
+    dmb();
+}
+</source>
+
+=== ScePervasiveForDriver_29E65AE1 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-2.060.011 || not present
+|-
+| 2.100.081-3.740.011 || 0x29E65AE1
+|}
+
+=== ScePervasiveForDriver_453BD2EC ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || ??
+|-
+| 1.800.071-3.740.011 || 0x453BD2EC
+|}
+
+SDIF related. [[Pervasive#ScePervasiveMisc_.280xE3100000.29|ScePervasiveMisc]] offset <code>0x124</code>.
+
+<source lang="C">int ScePervasiveForDriver_453BD2EC(unsigned int device, unsigned int value);</source>
+
+<source lang="C">
+if ((device < 4) && (value < 2)) {
+    *(uint32_t *)(ScePervasiveMisc + 0x124) = (*(uint32_t *)(ScePervasiveMisc + 0x124) & ~(1 << (device & 0xff))) | (value << (device & 0xff));
+    dmb();
+}
+</source>
+
+=== ScePervasiveForDriver_9F8E589C ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-2.060.011 || ??
+|-
+| 2.100.081-3.740.011 || 0x9F8E589C
+|}
+
+SDIF related. [[Pervasive#ScePervasiveMisc_.280xE3100000.29|ScePervasiveMisc]] offsets <code>0x110</code>-<code>0x11C</code>.
+
+<source lang="C">int ScePervasiveForDriver_9F8E589C(unsigned int device, unsigned int value);</source>
+
+<source lang="C">
+if ((device < 4) && ((param_2 & 0xfffff8ff) == 0)) {
+    *(uint32_t *)(ScePervasiveMisc + 0x110 + device * 4) = value;
+    dmb();
+}
+</source>
+
+=== ScePervasiveForDriver_E3A735B9 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-2.060.011 || not present
+|-
+| 2.100.081-3.740.011 || 0xE3A735B9
+|}
+
+== SceGpioForDriver ==
+
+If <code>bus</code> is <code>0</code>, the <code>SceGpio0Reg</code> registers are used, and if <code>bus</code> is <code>1</code>, the <code>SceGpio1Reg</code> registers are used.
+
+=== Types ===
+<source lang="C">
+//For port mode
+#define SCE_GPIO_PORT_MODE_OUTPUT 0
+#define SCE_GPIO_PORT_MODE_INPUT  1
+
+//For interrupt mode
+#define SCE_GPIO_INTR_MODE_HIGH_SENSING 0  //High-level sensing
+#define SCE_GPIO_INTR_MODE_LOW_SENSING  1  //Low-level sensing
+#define SCE_GPIO_INTR_MODE_RISING_EDGE  2  //Rising-edge detection
+#define SCE_GPIO_INTR_MODE_FALLING_EDGE 3  //Falling-edge detection
+</source>
+
+=== sceGpioSetPortModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0x372022A4
+|}
+
+Set the port mode (input/output) of a port.
+
+<source lang="c">
+//mode: one of the port mode defines
+//Returns the old mode on success, <0 on error.
+int sceGpioSetPortModeForDriver(int bus, int port, int mode);
+</source>
+
+=== sceGpioGetPortModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0x372022A4
+|}
+
+Get the current port mode (input/output) of a port.
+
+<source lang="c">
+//Returns one of the port mode defines on success, <0 on error.
+int sceGpioGetPortModeForDriver(int bus, int port);
+</source>
+
+=== sceGpioSetIntrModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0xBBEA1DDC
+|}
+
+Set the interrupt mode of a port.
+
+<source lang="c">
+//mode: one of the interrupt mode defines
+int sceGpioSetIntrModeForDriver(int bus, int port, int mode);
+</source>
+
+=== sceGpioGetIntrModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.74 || 0xE97A3B31
+|}
+
+Get the current interrupt mode of a port.
+
+<source lang="c">
+//Returns one of the interrupt modes on success, <0 on error.
+int sceGpioGetIntrModeForDriver(int bus, int port);
+</source>
+
+=== sceGpioPortSetForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.74 || 0xD454A584
+|}
+
+Set a GPIO port.
+
+<source lang="c">int sceGpioPortSetForDriver(int bus, int port);</source>
+
+=== sceGpioPortClearForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.74 || 0xF6310435
+|}
+
+Clear a GPIO port.
+
+<source lang="c">int sceGpioPortClearForDriver(int bus, int port);</source>
+
+=== SceGpioForDriver_129DF5AC ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.74 || 0x129DF5AC
+|}
+
+Read the value of a port. Both input and output ports are accepted (in the latter case, latch value is returned).
+
+<source lang="c">
+//Returns SCE_TRUE if the port was set, SCE_FALSE if it was clear, <0 on error.
+int SceGpioForDriver_129DF5AC(int bus, int port);
+</source>
+
+=== SceGpioForDriver_A1B5A462 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.74 || 0xA1B5A462
+|}
+
+Read an input port, and "write" the opposite of its state (Clear if read as 1, Set if read as 0).
+
+<source lang="c">
+//Returns SCE_TRUE if the port was set, SCE_FALSE if it was clear, <0 on error.
+int SceGpioForDriver_A1B5A462(int bus, int port);
+</source>
+
+=== sceGpioQueryIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0x010DC295
+|}
+
+Check if interrupts are pending on a port.
+
+<source lang="c">
+//Returns SCE_FALSE if no interrupts are pending on port,
+//SCE_TRUE if interrupts are pending, <0 on error.
+int sceGpioQueryIntrForDriver(int bus, int port);
+</source>
+
+=== sceGpioAcquireIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0x35AAD77A
+|}
+
+Clear all pending interrupts on a port.
+
+<source lang="c">
+//Returns SCE_TRUE if an interrupt was pending,
+//SCE_FALSE if no interrupts were pending, <0 on error.
+int sceGpioAcquireIntrForDriver(int bus, int port);
+</source>
+
+== ScePwmForDriver ==
+
+          ScePwmForDriver_0374213C: 0x0374213C
+          ScePwmForDriver_13161CCC: 0x13161CCC
+          ScePwmForDriver_22C17D24: 0x22C17D24
+          ScePwmForDriver_514773B1: 0x514773B1
+          ScePwmForDriver_99911920: 0x99911920
+
+== SceI2cForDriver ==
+
+=== Types ===
+<source lang="c">
+typedef struct SceI2cDebugHandlers {
+	unsigned int size;
+	void (*write_start)(int bus, int device, unsigned char *buffer, int size);
+	void (*write_error)(int bus, int error, int result);
+	void (*read_start)(int bus, int device, unsigned char *buffer, int size);
+	void (*read_error)(int bus, int error, int result);
+	void (*write_read_start)(int bus, int write_device, unsigned char *write_buffer, int write_size);
+	void (*write_read_error)(int bus, int error, int result);
+} SceI2cDebugHandlers;
+</source>
+
+For the following functions:
+* <code>bus</code> indicate the target I²C bus
+* <code>dev_id</code> seems to indicate the address of the target device, shifted left by 1 (i.e. I²C address = <code>dev_id >> 1</code>).
+
+The ID <code>1</code> is handled in a specific way for bus 1 (see [[SceLowio#sceI2cReset|sceI2cReset]]).
+
+=== sceI2cInit ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x9CF8F3D6
+|}
+
+This is a guessed name.
+
+Reinitializes the I²C controller for selected bus?
+
+<source lang="c">int sceI2cInit(unsigned bus);</source>
+
+=== sceI2cReset ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x76D277AB
+|}
+
+This is a guessed name.
+
+This function seems to be used for synchronisation of I2c1 transfers.
+
+When calling any read/write function on I²C bus 1 with <code>dev_id == 1</code>, the function calls <code>sceKernelWaitEventFlag(/* I2c1 evf */, /* pattern = */ 0x80000000, /* ... */)</code> before performing the operation.
+
+<source lang="c">
+// a1 == 0 -> clear bits 0x7FFFFFFF of the synchronisation event flag pattern
+// a1 != 0 -> set bit 0x80000000 of the synchronisation event flag pattern
+int sceI2cReset(SceBool a1);
+</source>
+
+=== sceI2cMasterTransmit ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xCA94A759
+|}
+
+This is an official name. Temp name was sceI2cTransferWrite.
+
+Writes data to I²C device on specified bus.
+
+<source lang="c">int sceI2cMasterTransmit(unsigned bus, unsigned dev_id, const void *buffer, unsigned size);</source>
+
+=== sceI2cMasterReceive ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD1D0A9A4
+|}
+
+This is an official name. Temp name was sceI2cTransferRead.
+
+Reads data from I²C device on specified bus.
+
+<source lang="c">int sceI2cMasterReceive(unsigned bus, unsigned dev_id, void *buffer, unsigned size);</source>
+
+=== sceI2cMasterTransmitReceive ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x0A40B7BF
+|}
+
+This is an official name. Temp name was sceI2cTransferWriteRead.
+
+Performs a write to an I²C device followed by a read to a (potentially different) I2c device on the specified bus.
+
+<source lang="c">int sceI2cMasterTransmitReceive(unsigned bus, unsigned write_dev_id, const void *write_buffer, unsigned write_size, unsigned read_dev_id, void *read_buffer, unsigned read_size);</source>
+
+=== sceI2cSetDebugHandlers ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xA2C7CE62
+|}
+
+This is a guessed name.
+
+Registers callbacks called during I²C operations.
+
+<source lang="c">int sceI2cSetDebugHandlers(unsigned bus, SceI2cDebugHandlers *debug_handlers)</source>
+
+=== SceI2cForDriver_30CF9469 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x30CF9469
+|}
+
+Writes <code>a2</code> and <code>a3</code> to some per-bus global variables that are seemingly never read, then writes a value to I2cReg->unk18 depending on [[KBL Param#Hardware_Info|Hardware Info]] mask 0x00FF0000 (motherboard main version).
+
+<source lang="c">int SceI2cForDriver_30CF9469(unsigned bus, unsigned a2, unsigned a3);</source>
+
+=== SceI2cForDriver_E449AC6E ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE449AC6E
+|}
+
+Writes <code>a2</code> to some per-bus global variable that is seemingly never read.
+
+<source lang="c">int SceI2cForDriver_E449AC6E(unsigned bus, unsigned a2);</source>
+
+== SceGrabForDriver ==
+
+=== sceGrabCompatStartExForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x072B8D93
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11e. <code>smc(0x11E, 1, param)</code>
+
+Replacement for [[SceLowio#scePervasiveCompatStartForDriver]].
+
+<source lang="C">
+// command: 0, 1
+int sceGrabCompatStartExForDriver(int param);
+</source>
+
+=== SceGrabForDriver_188BBCC8 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x188BBCC8
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11C.
+
+=== SceGrabForDriver_1F292554 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x1F292554
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x121. <code>smc(0x121)</code>
+
+=== sceGrabCompatLcdDmacInitForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x379130B2
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11e. <code>smc(0x11E, 2)</code>
+
+Replacement for [[SceLowio#scePervasiveCompatLcdDmacInitForDriver]].
+
+=== SceGrabForDriver_5F36ABC4 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x5F36ABC4
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11f. <code>smc(0x11f)</code>
+
+=== SceGrabForDriver_B22EE8BC ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB22EE8BC
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11b. <code>smc(0x11b)</code>
+
+=== SceGrabForDriver_E9C25A28 ===
+
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE9C25A28
+|}
+
+Set PSP address.
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11d. <code>smc(0x11d)</code>
+
+{| class="wikitable"
+|-
+! bank !! Address in PSP
+|-
+| 0 || ?
+|-
+| 1 || ?
+|-
+| 2 || ?
+|-
+| 3 || 0xA8000000
+|-
+| 4 || ?
+|-
+| 5 || ?
+|-
+| 6 || ?
+|-
+| 7 || ?
+|}
+
+<source lang="C">
+// bank can be from 0 to 7
+int SceGrabForDriver_E9C25A28(SceUInt32 bank, SceUIntPtr paddr);
+</source>
+
+=== sceGrabCompatStopForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xF13C63DD
+|}
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x11e. <code>smc(0x11E, 0)</code>
+
+Replacement for [[SceLowio#scePervasiveCompatStopForDriver]].
+
+== SceCdramForDriver ==
+
+=== sceCdramExitSelfResreshForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || 0x41D821F3
+|-
+| 3.60 || not present
+|}
+
+Typo in name is from SCE.
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x119.
+
+=== sceCdramEnterSelfResreshForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || 0xBA81E0E3
+|-
+| 3.60 || not present
+|}
+
+Typo in name is from SCE.
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x118.
+
+=== SceCdramForDriver_0657FC1B ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || not present
+|-
+| 3.60 || 0x0657FC1B
+|}
+
+Probably <code>sceCdramExitSelfRefresh</code>.
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x119.
+
+=== SceCdramForDriver_2D728EBF ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || not present
+|-
+| 3.60 || 0x2D728EBF
+|}
+
+Probably <code>sceCdramEnterSelfRefresh</code>.
+
+Calls [[SceExcpmgr#SMC|SMC]] 0x118.
+
+=== SceCdramForDriver_3EFA7540 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || not present
+|-
+| 3.60 || 0x3EFA7540
+|}
+
+== SceDsiForDriver ==
+
+=== sceDsiStopMasterForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x114D1413
+|}
+
+Temp name was sceDsiDisableHeadForDriver.
+
+<source lang="c">int sceDsiStopMasterForDriver(SceDisplayHead head);</source>
+
+=== sceDsiDcsReadForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3FB0DF1F
+|}
+
+<source lang="c">int sceDsiDcsReadForDriver(SceDisplayHead head, unsigned short param, void *buf, SceSize size);</source>
+
+MIPI DSI DCS Read (0x06)
+
+=== sceDsiGetPixelClockForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x4DF9E924
+|}
+
+<source lang="c">int sceDsiGetPixelClockForDriver(SceDisplayHead head);</source>
+
+=== sceDsiStartMasterForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x5BE5AA9B
+|}
+
+Temp name was sceDsiEnableHeadForDriver.
+
+<source lang="c">int sceDsiStartMasterForDriver(SceDisplayHead head);</source>
+
+=== sceDsiGetCurrentLineForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6F8029A1
+|}
+
+This is a guessed name.
+
+<source lang="c">int sceDsiGetCurrentLineForDriver(SceDisplayHead head);</source>
+
+Returns the current Vcount, read from <code>((*(u32 *)([[DSI_Registers#Registers|SceDsiReg]] + 0x4C) >> 16) & 0x1FFF) - 1</code>.
+
+=== sceDsiStopDisplayForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x7640F607
+|}
+
+<source lang="c">int sceDsiStopDisplayForDriver(SceDisplayHead head);</source>
+
+=== sceDsiSetDisplayModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x78E6E3CF
+|}
+
+Temp name was sceDsiSetLanesAndPixelSizeForDriver.
+
+For <code>head</code> == SCE_DISPLAY_HEAD_MAIN_LCD_OLED, <code>lanes</code> must be 2 and <code>pixelsize</code> 24.
+
+For <code>head</code> == SCE_DISPLAY_HEAD_HDMI, <code>lanes</code> can be 2 or 3 and <code>pixelsize</code> can be 24 or 30.
+
+<source lang="c">int sceDsiSetDisplayModeForDriver(SceDisplayHead head, int lanes, int pixelsize);</source>
+
+=== sceDsiSetFrameRateRatioForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8610B795
+|}
+
+This is a guessed name.
+
+Sets internal struct member <code>struct[head].unk1C = mul * struct[head].unk18 / div</code>.
+
+<source lang="c">int sceDsiSetFrameRateRatioForDriver(SceDisplayHead head, int mul, int div);</source>
+
+=== sceDsiGenericShortWriteForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x89C00D2F
+|}
+
+Performs a MIPI DSI Generic Short Write, no parameters (0x03), MIPI DSI Generic Short Write, 1 parameter (0x13) or MIPI DSI Generic Short Write, 2 parameters (0x23) depending on the whether <code>param<sub>i</sub></code> is negative or not (bit 31 set).
+
+<source lang="c">int int sceDsiGenericShortWriteForDriver(SceDisplayHead head, int param0, int param1, int param2);</source>
+
+=== sceDsiSetScreenModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x97BFEA76
+|}
+
+Temp name was sceDsiSetVicForDriver.
+
+<source lang="c">int sceDsiSetScreenModeForDriver(SceDisplayHead head, SceDisplayScreenMode screenMode);</source>
+
+=== sceDsiGenericReadRequestForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x98120684
+|}
+
+Performs a MIPI DSI Generic Read Request, no parameters (0x04), or MIPI DSI Generic Read Request, 1 parameter (0x14) depending on the whether <code>param</code> is negative or not (bit 31 set).
+
+<source lang="c">int sceDsiGenericReadRequestForDriver(SceDisplayHead head, int param, void *buff, SceSize size);</source>
+
+=== sceDsiDcsShortWriteForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xBA6BC89F
+|}
+
+If <code>param1</code> is negative (bit 31 set), MIPI DSI DCS Short Write, no parameters (0x05) is performed. MIPI DSI DCS Short Write, 1 parameter (0x15) is performed otherwise.
+
+<source lang="c">int sceDsiDcsShortWriteForDriver(SceDisplayHead head, SceUInt16 param0, SceUInt32 param1);</source>
+
+=== sceDsiStartDisplayForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xC2E85919
+|}
+
+<source lang="c">int sceDsiStartDisplayForDriver(SceDisplayHead head, SceUInt32 control);</source>
+
+=== SceDsiForDriver_F2921E29 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xF2921E29
+|}
+
+<source lang="c">int SceDsiForDriver_F2921E29(SceDisplayHead head, SceUInt32 unk);</source>
+
+=== sceDsiQeuryResolutionSizeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || 0xFA9E2DC5
+|-
+| 3.60 || sceDsiQueryResolutionSizeForDriver
+|}
+
+The typo in the function name was fixed since an unknown FW, and so the NID was updated. See also sceDsiQueryResolutionSizeForDriver.
+
+=== sceDsiQueryResolutionSizeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || sceDsiQeuryResolutionSizeForDriver
+|-
+| 3.60 || 0xB3A70C05
+|}
+
+Temp name was sceDsiGetVicResolutionForDriver.
+
+For progressive modes, <code>V_total = V_active + VFP + VSW + VBP</code>. For interlaced modes, <code>V_total = V_active + 2 * (VFP + VSW + VBP) - 1</code>.
+
+<source lang="c">int sceDsiQueryResolutionSizeForDriver(SceDisplayScreenMode screenMode, int *width, int *height);</source>
+
+== SceIftuForDriver ==
+
+<source lang="c">
+typedef struct SceIftuFrameBuf {
+	unsigned int pixelformat;
+	unsigned int width; /* Aligned to 16 */
+	unsigned int height; /* Aligned to 8 */
+	unsigned int leftover_stride; /* (pitch - aligned_w) * bpp */
+	unsigned int leftover_align; /* if YCbCr: (width >> 1) & 0xF [chroma align?] */
+	unsigned int paddr0;
+	unsigned int paddr1;
+	unsigned int paddr2;
+} SceIftuFrameBuf; /* size = 0x20 */
+
+typedef struct SceIftuPlaneState {
+	SceIftuFrameBuf fb;
+	unsigned int unk20;               // not observed to be non-zero
+	unsigned int unk24;               // not observed to be non-zero
+	unsigned int unk28;               // not observed to be non-zero
+	unsigned int src_w;               // inverse scaling factor in 16.16 fixed point
+	unsigned int src_h;               // inverse scaling factor in 16.16 fixed point
+	unsigned int dst_x;               // offset into the destination buffer
+	unsigned int dst_y;               // offset into the destination buffer
+	unsigned int src_x;               // offset into the source buffer in 8.8 fixed point
+	unsigned int src_y;               // offset into the source buffer in 8.8 fixed point
+	unsigned int crop_top;
+	unsigned int crop_bot;
+	unsigned int crop_left;
+	unsigned int crop_right;
+} SceIftuPlaneState; /* size = 0x54 */
+
+typedef struct SceIftuCscParams {
+	unsigned int post_add_0; /* 10-bit integer */
+	unsigned int post_add_1_2; /* 10-bit integer */
+	unsigned int post_clamp_max_0; /* 10-bit integer */
+	unsigned int post_clamp_min_0; /* 10-bit integer */
+	unsigned int post_clamp_max_1_2; /* 10-bit integer */
+	unsigned int post_clamp_min_1_2; /* 10-bit integer */
+	unsigned int ctm[3][3]; /* S3.9 fixed point format */
+} SceIftuCscParams; /* size = 0x3C */
+
+typedef struct SceIftuConvParams {
+	unsigned int size;
+	unsigned int unk04;
+	SceIftuCscParams *csc_params1; // +0x08
+	SceIftuCscParams *csc_params2; // +0x0C
+	unsigned int csc_control; // +0x10
+	unsigned int unk14;
+	unsigned int unk18;
+	unsigned int unk1C;
+	unsigned int alpha;
+	unsigned int unk24;
+} SceIftuConvParams; /* size = 0x28 */
+</source>
+
+=== sceIftuEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x0D7C02F7
+|}
+
+Temp name was SceIftuForDriver_0D7C02F7_plane_enable.
+
+<source lang="c">
+// plane must be between 0 and 3
+int sceIftuEnableForDriver(unsigned int plane);
+</source>
+
+=== SceIftuForDriver_0FCBF457 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x0FCBF457
+|}
+
+Set plane CSC (Color Space Conversion) information.
+
+<source lang="c">int SceIftuForDriver_0FCBF457_set_plane_csc2(unsigned int plane, SceIftuCscParams *param);</source>
+
+=== SceIftuForDriver_357EAE24 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x357EAE24
+|}
+
+Sets plane alpha value. Only planes 1 and 3 support alpha blending. Supported alpha values are 0-0x100 where 0x100 is no transparency (alpha blending disable).
+
+<source lang="c">int SceIftuForDriver_357EAE24_set_plane_alpha(unsigned int plane, int alpha);</source>
+
+=== sceIftuSetInputFrameBufferForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x7CE0C4DA
+|}
+
+Set bilinear to 0 for nearest neighbour, set to 1 for bilinear filtering, set to -1 when plane_state is a zero struct.
+
+<source lang="c">int sceIftuSetInputFrameBufferForDriver(unsigned int plane_index, SceIftuPlaneState *plane_state, int bilinear, int sync);</source>
+
+=== sceIftuConvertForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x67E37EFC
+|}
+
+Temp name was sceIftuCscForDriver.
+
+Performs Color Space Conversion (by using SceIftu2Reg).
+
+<source lang="c">int sceIftuConvertForDriver(SceIftuFrameBuf *dst_fb, SceIftuPlaneState *src_plane_state, SceIftuConvParams *conv_params);</source>
+
+=== sceIftuSetMergeSettingForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xAF19FD85
+|}
+
+Temp name was SceIftuForDriver_AF19FD85_set_global_blending_control.
+
+<source lang="c">int sceIftuSetMergeSettingForDriver(unsigned int plane, int control);</source>
+
+=== sceIftuDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xC11F30B3
+|}
+
+Temp name was SceIftuForDriver_C11F30B3_plane_disable.
+
+<source lang="c">int sceIftuDisableForDriver(unsigned int plane);</source>
+
+=== SceIftuForDriver_D64F4C6B ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD64F4C6B
+|}
+
+Set plane CSC (Color Space Conversion) information.
+
+<source lang="c">int SceIftuForDriver_D64F4C6B_set_plane_csc(unsigned int plane, SceIftuCscParams *param);</source>
+
+=== sceIftuSetOutputFormatForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xE6EE2C6B
+|}
+
+<source lang="c">int sceIftuSetOutputFormatForDriver(int plane, int width, int height, int pixel_format, int interlaced);</source>
+
+== SceCsiForDriver ==
+
+=== SceCsiForDriver_10545393 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x10545393
+|}
+
+Copies buf to memory.
+
+<source lang="C">
+// buf size is 0x2C
+int SceCsiForDriver_10545393(SceDisplayHead head, void *buf);
+</source>
+
+=== SceCsiForDriver_2AFEA1B0 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x2AFEA1B0
+|}
+
+<source lang="C">int SceCsiForDriver_2AFEA1B0(SceDisplayHead head, SceUInt a2);</source>
+
+=== SceCsiForDriver_4AE39F26 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x4AE39F26
+|}
+
+Maybe CSI stop.
+
+<source lang="C">int SceCsiForDriver_4AE39F26(SceDisplayHead head);</source>
+
+=== SceCsiForDriver_A1D1805D ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xA1D1805D
+|}
+
+Maybe CSI start.
+
+<source lang="C">int SceCsiForDriver_A1D1805D(SceDisplayHead head);</source>
+
+=== SceCsiForDriver_B508822B ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xB508822B
+|}
+
+Sets a2 and a3 in memory.
+
+<source lang="C">int SceCsiForDriver_B508822B(SceDisplayHead head, int a2, int a3);</source>
+
+=== SceCsiForDriver_FC165297 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xFC165297
+|}
+
+Sets a2 in memory.
+
+<source lang="C">int SceCsiForDriver_FC165297(SceDisplayHead head, int a2);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

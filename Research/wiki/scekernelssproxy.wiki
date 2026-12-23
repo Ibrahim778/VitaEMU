@@ -1,0 +1,138 @@
+<!-- henkaku wiki, page "SceKernelSSProxy", revision 19573 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+SceKernelSSProxy is a proxy for [[SMC]]s (Secure Monitor Calls). The "SS" abbreviation's first S likely stands for Secure whilst the second S, maybe for State. The equivalent of this proxy for SMCs is [[SceLowio]].
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 0.931.010 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 0.931.010 || [[#SceSSProxyForKernel|SceSSProxyForKernel]] || Non-secure || Kernel || 0xCBED7956
+|}
+
+== SceSSProxyForKernel ==
+
+=== sceKernelAllocSharedMemory_SForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x4E733233
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x101 (AllocSharedMemory_S).
+
+<source lang="C">int sceKernelAllocSharedMemory_SForKernel(void *pPA, SceSize size);</source>
+
+=== sceKernelFreeSharedMemory_SForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x1710128C
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x103 (FreeSharedMemory_S).
+
+<source lang="C">int sceKernelFreeSharedMemory_SForKernel(void);</source>
+
+=== sceKernelPervasiveAccessModeForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x12394E21
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x104 (PervasiveAccessMode).
+
+<source lang="C">int sceKernelPervasiveAccessModeForKernel(int mode, SceBool cmd);</source>
+
+=== sceKernelTASAccessModeForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x6E6CB4E8
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x105 (TASAccessMode).
+
+<source lang="C">int sceKernelTASAccessModeForKernel(int mode, SceBool cmd);</source>
+
+=== sceKernelPervasive2AccessModeForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x09D5DDFE
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x106 (Pervasive2AccessMode).
+
+<source lang="C">int sceKernelPervasive2AccessModeForKernel(int mode, SceBool cmd);</source>
+
+=== sceKernelRegbusAccessModeForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0x38FD08A9
+|}
+
+This is a guessed name.
+
+Calls [[SMC]] 0x107 (RegbusAccessMode).
+
+<source lang="C">int sceKernelRegbusAccessModeForKernel(int mode, SceBool cmd);</source>
+
+=== sceKernelGetGrabCmpMapForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0xBC27A24B
+|}
+
+This is a guessed name.
+
+Get Grap compatibility map.
+
+Calls [[SMC]] 0x10A (GetGrabCmpMap).
+
+<source lang="C">int sceKernelGetGrabCmpMapForKernel(int index, int* pMap);</source>
+
+=== sceKernelSetGrabCmpMapForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010 || 0xEAC9AB12
+|}
+
+This is a guessed name.
+
+Set Grap compatibility map.
+
+Calls [[SMC]] 0x10B (SetGrabCmpMap).
+
+<source lang="C">int sceKernelSetGrabCmpMapForKernel(int index, int map);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

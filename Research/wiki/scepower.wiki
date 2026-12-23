@@ -1,0 +1,1721 @@
+<!-- henkaku wiki, page "ScePower", revision 21824 of 2026-06-14, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.60 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.000.071-3.740.011 || [[ScePower#ScePower|ScePower]] || Non-secure || User || 0x1082DA7F
+|-
+| 0.990.000-3.740.011 || [[ScePower#ScePowerForDriver|ScePowerForDriver]] || Non-secure || Kernel || 0x1590166F
+|-
+| 0.990.000-0.996.090 || [[ScePower#SceLedForDriver|SceLedForDriver]] || Non-secure || Kernel || not present. Present in [[SceLed]].
+|-
+| 1.000.071-3.740.011 || [[ScePower#SceLedForDriver|SceLedForDriver]] || Non-secure || Kernel || 0x282C1323
+|}
+
+== Clocks ==
+
+=== Default (in Shell) ===
+
+<source lang="C">
+Arm           : 333
+Gpu(Proc)     : 41
+GpuXbar       : 111
+Bus           : 222
+Compat        : 0
+Venezia       : 166
+Dmac5         : 166
+Vip           : 0
+Sys           : 190
+CameraBus     : 0
+Gpu(Internal) : 41, 41
+</source>
+
+== Power callbacks ==
+
+See also [[SceSyscon#Callbacks]].
+
+Power callback notifyArg allowed mask are listed in the table below.
+
+{| class="wikitable"
+|-
+! Process !! Mask
+|-
+| Kernel || 0xFCF71F80
+|-
+| System || 0xFCF71F80
+|-
+| Non-System || 0x361180
+|}
+
+== ScePowerMain event flag ==
+
+{| class="wikitable"
+|-
+! Value !! Function
+|-
+| 1 || SceCtrl callback subroutines
+|-
+| 4 || scePowerRequestDisplayOn
+|-
+| 8 || scePowerRequestDisplayOff
+|-
+| 0x10 || scePowerRequestSuspend, scePowerRequestStandby
+|-
+| 0x20 || scePowerRequestSuspend
+|-
+| 0x40 || scePowerRequestSuspendTouchAndGo
+|-
+| 0x80 || scePowerRequestColdReset
+|-
+| 0x200 || ScePowerAlarm0 subroutines
+|-
+| 0x400 || scePowerRequestHibernate
+|-
+| 0x800 || HDMI callback subroutines
+|}
+
+== Types ==
+
+<source lang="C">
+typedef enum ScePowerCallbackType {
+	SCE_POWER_CB_AFTER_SYSTEM_RESUME   = 0x00000080, /* TODO: confirm */
+	SCE_POWER_CB_BATTERY_ONLINE        = 0x00000100,
+	SCE_POWER_CB_THERMAL_SUSPEND       = 0x00000200, /* TODO: confirm */
+	SCE_POWER_CB_LOW_BATTERY_SUSPEND   = 0x00000400, /* TODO: confirm */
+	SCE_POWER_CB_LOW_BATTERY           = 0x00000800,
+	SCE_POWER_CB_POWER_ONLINE          = 0x00001000,
+	SCE_POWER_CB_SYSTEM_SUSPEND        = 0x00010000,
+	SCE_POWER_CB_SYSTEM_RESUMING       = 0x00020000,
+	SCE_POWER_CB_SYSTEM_RESUME         = 0x00040000,
+	SCE_POWER_CB_SYSTEM_STANDBY        = 0x00080000, /* TODO: confirm */
+	SCE_POWER_CB_UNK_0x100000          = 0x00100000, /* Related to proc_event::display_switch */
+	SCE_POWER_CB_APP_RESUME            = 0x00200000,
+	SCE_POWER_CB_APP_SUSPEND           = 0x00400000,
+	SCE_POWER_CB_APP_RESUMING          = 0x00800000, /* TODO: confirm */
+	SCE_POWER_CB_SCREENSHOT_TRIGGER    = 0x04000000,
+	SCE_POWER_CB_UNK_0x8000000         = 0x08000000, /* Triggered by a special button combo (PS + Power) on the event of ScePowerMain */
+	SCE_POWER_CB_PS_BUTTON_HOLD        = 0x10000000,
+	SCE_POWER_CB_PS_BUTTON_PRESS       = 0x20000000,
+	SCE_POWER_CB_POWER_BUTTON_HOLD     = 0x40000000,
+	SCE_POWER_CB_POWER_BUTTON_PRESS    = 0x80000000,
+	SCE_POWER_CB_VALID_MASK_KERNEL     = 0xFCF71F80,
+	SCE_POWER_CB_VALID_MASK_SYSTEM     = 0xFCF71F80,
+	SCE_POWER_CB_VALID_MASK_NON_SYSTEM = 0x00361180
+} ScePowerCallbackType;
+
+#define SCE_CLOCK_FREQ_GPU_41MHZ  (41)
+#define SCE_CLOCK_FREQ_GPU_55MHZ  (55)
+#define SCE_CLOCK_FREQ_GPU_83MHZ  (83)
+#define SCE_CLOCK_FREQ_GPU_111MHZ (111)
+#define SCE_CLOCK_FREQ_GPU_166MHZ (166)
+#define SCE_CLOCK_FREQ_GPU_222MHZ (222)
+
+#define SCE_CLOCK_FREQ_GPU_XBAR_111MHZ (111)
+#define SCE_CLOCK_FREQ_GPU_XBAR_166MHZ (166)
+
+#define SCE_CLOCK_FREQ_DMAC5_41MHZ  (41)
+#define SCE_CLOCK_FREQ_DMAC5_83MHZ  (83)
+#define SCE_CLOCK_FREQ_DMAC5_133MHZ (133)
+#define SCE_CLOCK_FREQ_DMAC5_166MHZ (166)
+
+#define SCE_CLOCK_FREQ_BUS_55MHZ  (55)
+#define SCE_CLOCK_FREQ_BUS_83MHZ  (83)
+#define SCE_CLOCK_FREQ_BUS_111MHZ (111)
+#define SCE_CLOCK_FREQ_BUS_166MHZ (166)
+#define SCE_CLOCK_FREQ_BUS_222MHZ (222)
+
+#define SCE_CLOCK_FREQ_COMPAT_0MHZ   (0)
+#define SCE_CLOCK_FREQ_COMPAT_222MHZ (222)
+#define SCE_CLOCK_FREQ_COMPAT_333MHZ (333)
+
+#define SCE_CLOCK_FREQ_VENEZIA_41MHZ  (41)
+#define SCE_CLOCK_FREQ_VENEZIA_55MHZ  (55)
+#define SCE_CLOCK_FREQ_VENEZIA_83MHZ  (83)
+#define SCE_CLOCK_FREQ_VENEZIA_111MHZ (111)
+#define SCE_CLOCK_FREQ_VENEZIA_166MHZ (166)
+#define SCE_CLOCK_FREQ_VENEZIA_222MHZ (222)
+#define SCE_CLOCK_FREQ_VENEZIA_333MHZ (333)
+
+#define SCE_CLOCK_FREQ_VIP_0MHZ   (0)
+#define SCE_CLOCK_FREQ_VIP_41MHZ  (41)
+#define SCE_CLOCK_FREQ_VIP_55MHZ  (55)
+#define SCE_CLOCK_FREQ_VIP_83MHZ  (83)
+#define SCE_CLOCK_FREQ_VIP_111MHZ (111)
+#define SCE_CLOCK_FREQ_VIP_166MHZ (166)
+#define SCE_CLOCK_FREQ_VIP_222MHZ (222)
+
+#define SCE_CLOCK_FREQ_SYS_190MHZ (190)
+#define SCE_CLOCK_FREQ_SYS_222MHZ (222)
+
+#define SCE_CLOCK_FREQ_CAMERA_BUS_0MHZ   (0)
+#define SCE_CLOCK_FREQ_CAMERA_BUS_41MHZ  (41)
+#define SCE_CLOCK_FREQ_CAMERA_BUS_67MHZ  (67)
+#define SCE_CLOCK_FREQ_CAMERA_BUS_83MHZ  (83)
+#define SCE_CLOCK_FREQ_CAMERA_BUS_131MHZ (131)
+#define SCE_CLOCK_FREQ_CAMERA_BUS_166MHZ (166)
+</source>
+
+== ScePower ==
+
+=== scePowerGetBatteryCycleCount ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.06 || not present
+|-
+| 1.500.151-3.740.011 || 0x008A54B9
+|}
+
+=== scePowerRequestColdReset ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x0442D852
+|}
+
+=== scePowerRegisterCallback ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x04B7766E
+|}
+
+=== scePowerGetGpuXbarClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x0A750DEE
+|}
+
+=== scePowerIsBatteryExist ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x0AFD0D8B
+|}
+
+=== scePowerGetGpuClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x1B04A1D6
+|}
+
+=== scePowerIsBatteryCharging ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x1E490401
+|}
+
+=== scePowerGetBatteryLifePercent ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x2085D15D
+|}
+
+=== scePowerBatteryUpdateInfo ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.030-3.740.011 || 0x27F3292C
+|}
+
+=== scePowerGetBatteryTemp ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x28E12023
+|}
+
+=== scePowerRequestStandby ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x2B7C7CF4
+|}
+
+=== scePowerSetConfigurationMode ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x3CE187B6
+|}
+
+=== scePowerGetBatteryVolt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x483CE86B
+|}
+
+=== scePowerSetUsingWireless ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x4D695C1F
+|}
+
+=== scePowerGetCaseTemp ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x525592E4
+|}
+
+=== scePowerSetGpuClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x717DB06C
+|}
+
+=== scePowerSetArmClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x74DB5AE5
+|}
+
+=== scePowerIsSuspendRequired ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x78A1A796
+|}
+
+=== scePowerIsRequest ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x7FA406DD
+|}
+
+=== scePowerGetBatteryElec ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x862AE1A6
+|}
+
+=== scePowerIsPowerOnline ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x87440F5E
+|}
+
+=== scePowerGetBatteryLifeTime ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x8EFB3FA2
+|}
+
+=== scePowerGetBatteryRemainCapacity ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0x94F5A53F
+|}
+
+=== scePowerSetGpuXbarClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xA7739DBE
+|}
+
+=== scePowerGetBatterySOH ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xA88A2B65
+|}
+
+=== scePowerGetArmClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xABC6F88F
+|}
+
+=== scePowerRequestSuspend ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xAC32C9CC
+|}
+
+=== scePowerSetIdleTimerCount ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xB11EF149
+|}
+
+=== scePowerGetBatteryChargingStatus ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xB4432BC8
+|}
+
+=== scePowerIsLowBattery ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xD3075926
+|}
+
+=== scePowerGetUsingWireless ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xD541FF03
+|}
+
+=== scePowerCancelRequest ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xDB62C9CF
+|}
+
+=== scePowerUnregisterCallback ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xDFA8BAF8
+|}
+
+=== scePowerGetBatteryFullCapacity ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.000.071-3.740.011 || 0xFD18A0FF
+|}
+
+=== scePowerGetBusClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || not present
+|-
+| 1.800.071-3.740.011 || 0x478FE6F5
+|}
+
+=== scePowerSetBusClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || not present
+|-
+| 1.800.071-3.740.011 || 0xB8D7B3FB
+|}
+
+=== scePowerRequestDisplayOff ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-2.12 || not present
+|-
+| 2.500.071-3.740.011 || 0x160EB506
+|}
+
+This function was probably added for PS TV support. Indeed, the screen of a PS TV is a HDMI device not an embedded screen like on PS Vita handled consoles.
+
+=== scePowerRequestDisplayOn ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-2.12 || not present
+|-
+| 2.500.071-3.740.011 || 0x3EA75C88
+|}
+
+This function was probably added for PS TV support. Indeed, the screen of a PS TV is a HDMI device not an embedded screen like on PS Vita handled consoles.
+
+=== scePowerIsLowBatteryInhibitUpdateDownload ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0xE3E45636
+|}
+
+This function was added along with [[SceSyscon#sceSysconIsLowBatteryInhibitUpdateDownloadForDriver]].
+
+=== scePowerIsLowBatteryInhibitUpdateReboot ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0x9AA05A48
+|}
+
+This function was added along with [[SceSyscon#sceSysconIsLowBatteryInhibitUpdateRebootForDriver]].
+
+=== scePowerGetBatteryRemainLevel ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0xEA3E3715
+|}
+
+This function was added along with [[SceSyscon#sceSysconGetBatteryRemainLevelForDriver]].
+
+=== scePowerGetBatteryRemainMaxLevel ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0x1DB00F10
+|}
+
+== ScePowerForDriver ==
+
+=== scePowerGetArmClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0xABC6F88F
+|}
+
+<source lang="C">int scePowerGetArmClockFrequencyForDriver(void);</source>
+
+=== scePowerSetArmClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x74DB5AE5
+|}
+
+<source lang="C">int scePowerSetArmClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetArmClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x2E9000F7
+|}
+
+<source lang="C">int scePowerGetArmClockFrequencyProcForDriver(SceUID pid);</source>
+
+=== scePowerSetArmClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x86CB5218
+|}
+
+<source lang="C">int scePowerSetArmClockFrequencyProcForDriver(SceUID pid, int clock);</source>
+
+=== scePowerGetGpuClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || 0x1B04A1D6
+|-
+| 1.800.071-3.740.011 || not present
+|}
+
+<source lang="C">int scePowerGetGpuClockFrequencyForDriver(void);</source>
+
+=== scePowerSetGpuClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-1.692.000 || 0x717DB06C
+|-
+| 1.800.071-3.740.011 || not present
+|}
+
+<source lang="C">int scePowerSetGpuClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetGpuClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-0.990.000 || not present
+|-
+| 0.996.090-3.740.011 || 0x642E0AF2
+|}
+
+<source lang="C">int scePowerGetGpuClockFrequencyProcForDriver(SceUID pid);</source>
+
+=== scePowerSetGpuClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-0.990.000 || not present
+|-
+| 0.996.090-3.740.011 || 0xB104EFE2
+|}
+
+<source lang="C">int scePowerSetGpuClockFrequencyProcForDriver(SceUID pid, int clock);</source>
+
+=== scePowerGetGpuClockFrequencyInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x475BCC82
+|}
+
+Temp name was scePowerGetGpuEs4ClockFrequencyForDriver, scePowerGetDeviceCountForDriver.
+
+<source lang="C">int scePowerGetGpuClockFrequencyInternalForDriver(SceInt32 *corefreq, SceInt32 *mpfreq);</source>
+
+=== scePowerSetGpuClockFrequencyInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x264C24FC
+|}
+
+Temp name was scePowerSetGpuEs4ClockFrequencyForDriver
+
+<source lang="C">int scePowerSetGpuClockFrequencyInternalForDriver(SceInt32 corefreq, SceInt32 mpfreq);</source>
+
+=== scePowerGetGpuXbarClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x0A750DEE
+|}
+
+<source lang="C">int scePowerGetGpuXbarClockFrequencyForDriver(void);</source>
+
+=== scePowerSetGpuXbarClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0xA7739DBE
+|}
+
+<source lang="C">int scePowerSetGpuXbarClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetGpuXbarClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x62C5406C
+|}
+
+<source lang="C">int scePowerGetGpuXbarClockFrequencyProcForDriver(SceUID pid);</source>
+
+=== scePowerSetGpuXbarClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x8D18F728
+|}
+
+<source lang="C">int scePowerSetGpuXbarClockFrequencyProcForDriver(SceUID pid, int clock);</source>
+
+=== scePowerGetBusClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x478FE6F5
+|}
+
+<source lang="C">int scePowerGetBusClockFrequencyForDriver(void);</source>
+
+=== scePowerSetBusClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB8D7B3FB
+|}
+
+<source lang="C">int scePowerSetBusClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetBusClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x2777A517
+|}
+
+<source lang="C">int scePowerGetBusClockFrequencyProcForDriver(SceUID pid);</source>
+
+=== scePowerSetBusClockFrequencyProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x20A33D58
+|}
+
+<source lang="C">int scePowerSetBusClockFrequencyProcForDriver(SceUID pid, int clock);</source>
+
+=== scePowerGetCompatClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xCBCC11CC
+|}
+
+<source lang="C">int scePowerGetCompatClockFrequencyForDriver(void);</source>
+
+=== scePowerSetCompatClockFrequencyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xFFC84E69
+|}
+
+<source lang="C">int scePowerSetCompatClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetVeneziaClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x64641E6A
+|}
+
+<source lang="C">int scePowerGetVeneziaClockFrequencyForDriver(void);</source>
+
+=== scePowerSetVeneziaClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x621BD8FD
+|}
+
+<source lang="C">int scePowerSetVeneziaClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetDmac5ClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xF1E14EA9
+|}
+
+<source lang="C">int scePowerGetDmac5ClockFrequencyForDriver(void);</source>
+
+=== scePowerSetDmac5ClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xA902CDDF
+|}
+
+<source lang="C">int scePowerSetDmac5ClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetVipClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x0E58FCDF
+|}
+
+Temp name was scePowerGetVeneziaForDriver.
+
+<source lang="C">int scePowerGetVipClockFrequencyForDriver(void);</source>
+
+=== scePowerSetVipClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xE5573571
+|}
+
+Temp name was scePowerSetVeneziaForDriver.
+
+VIP is set to ?222MHz? by system when video is played back, even in PspEmu. ?The two clocks it sets are 55MHz and 83MHz.?
+
+Related to [[Venezia]].
+
+<source lang="C">int scePowerSetVipClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetSysClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC63DACD5
+|}
+
+<source lang="C">int scePowerGetSysClockFrequencyForDriver(void);</source>
+
+=== scePowerSetSysClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || not present
+|-
+| 0.990-3.60 || 0x0E333BEC
+|}
+
+[[Hardware_Timers]] Clock.
+
+<source lang="C">int scePowerSetSysClockFrequencyForDriver(int clock);</source>
+
+=== scePowerGetCameraBusClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x668F01D4
+|}
+
+<source lang="C">int scePowerGetCameraBusClockFrequencyForDriver(void);</source>
+
+=== scePowerSetCameraBusClockFrequencyForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC743E392
+|}
+
+<source lang="C">int scePowerSetCameraBusClockFrequencyForDriver(int clock);</source>
+
+=== scePowerSetCallbackStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xA6FF5997
+|}
+
+This is a guessed name.
+
+=== scePowerSetDisplayBrightnessForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-0.990 || not present
+|-
+| 3.60 || 0x43D5CE1D
+|}
+
+=== scePowerGetDisplayMaxBrightnessForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xD8759B55
+|}
+
+=== scePowerSetDisplayMaxBrightnessForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x77027B6B
+|}
+
+<source lang="c">
+// ex: scePowerSetDisplayMaxBrightnessForDriver(0x10000);
+// ex: scePowerSetDisplayMaxBrightnessForDriver(0xC4EC);
+int scePowerSetDisplayMaxBrightnessForDriver(int unk);
+</source>
+
+=== scePowerTickForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-0.990 || not present
+|-
+| 3.60 || 0xEFD3C963
+|}
+
+Generate a power tick, preventing unit from powering off and turning off display.
+
+<source lang="C">int scePowerTickForDriver(SceUInt32 type);</source>
+
+=== ScePowerForDriver_394DE492 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x394DE492
+|}
+
+Returns a global boolean variable indicating if display brightness change is allowed.
+
+<source lang="C">int ScePowerForDriver_394DE492(void);</source>
+
+=== scePowerSetStandbyButtonPushTimeForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x675A84ED
+|}
+
+derived from [[SceVshBridge#vshPowerSetStandbyButtonPushTime|vshPowerSetStandbyButtonPushTime]]
+
+<source lang="C">int scePowerSetStandbyButtonPushTimeForDriver(int a1);</source>
+
+=== scePowerSetPsButtonPushTimeForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xCF8F0529
+|}
+
+derived from [[SceVshBridge#vshPowerSetPsButtonPushTime|vshPowerSetPsButtonPushTime]]
+
+<source lang="C">int scePowerSetPsButtonPushTimeForDriver(int a1);</source>
+
+=== scePowerGetWakeupFactorForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9F26222A
+|}
+
+derived from [[SceVshBridge#vshPowerGetWakeupFactor|vshPowerGetWakeupFactor]]
+
+<source lang="C">int scePowerGetWakeupFactorForDriver(void);</source>
+
+=== scePowerGetPowerSwModeForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x165CE085
+|}
+
+Derived from PSP NID.
+
+<source lang="C">
+/**
+ * Unknown, get ??? something
+ *
+ * @returns On PSP: 0 (unknown, PSP support), 1 (unknown, PSP support), 2 (default, PSP support), 3 (unknown, PSP support), 4 (unknown, PS Vita only)
+ */
+int scePowerGetPowerSwModeForDriver(void);</source>
+
+=== scePowerSetPowerSwModeForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x0CD21B1F
+|}
+
+Derived from PSP NID.
+
+<source lang="C">int scePowerSetPowerSwModeForDriver(int mode);</source>
+
+=== scePowerSetPowerSwModeForUserForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC1853BA7
+|}
+
+This is an official name. Derived from [[SceVshBridge#vshPowerSetPowerSwMode|vshPowerSetPowerSwMode]]. Temp name was scePowerSetPowerSwMode2ForDriver.
+
+<source lang="C">int scePowerSetPowerSwModeForUserForDriver(int mode);</source>
+
+=== scePowerGetBatteryCycleCountForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x008A54B9
+|}
+
+=== scePowerGetResumeCountForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.500.011-3.740.011 || 0x0074EF9B
+|}
+
+Returns the resume counter. The resume counter is increased when the console is resumed by the user from suspend mode or when scePowerRequestSuspend or scePowerRequestSuspendTouchAndGo is called.
+
+=== scePowerIsRequestForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x7FA406DD
+|}
+
+Returns 1 when a request (shutdown, suspend, cold reset, hibernate, standby, resume, display off, display on) is pending.
+
+=== scePowerCancelRequestForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0xDB62C9CF
+|}
+
+=== scePowerRequestShutdownForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x8921A7A0
+|}
+
+=== scePowerRequestSuspendTouchAndGoForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x2875994B
+|}
+
+Derived from PSP. Temp name was scePowerRequestSoftResetForDriver.
+
+<source lang="C">
+/**
+ * Requests PS Vita to do a soft reset.
+ *
+ * @return always 0
+ */
+int scePowerRequestSuspendTouchAndGoForDriver(void);
+</source>
+
+=== scePowerRequestSuspendForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0xAC32C9CC
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to enter suspend mode
+ *
+ * @return always 0
+ */
+int scePowerRequestSuspendForDriver(void);
+</source>
+
+=== scePowerRequestColdResetForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x0442D852
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to do a cold reset
+ *
+ * @return always 0
+ */
+int scePowerRequestColdResetForDriver(void);
+</source>
+
+=== scePowerRequestHibernateForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x08951418
+|}
+
+derived from [[SceVshBridge#vshPowerRequestHibernate|vshPowerRequestHibernate]]
+
+<source lang="C">
+/**
+ * Requests PS Vita to enter hibernate mode
+ *
+ * @return always 0
+ */
+int scePowerRequestHibernateForDriver(void);
+</source>
+
+=== scePowerRequestStandbyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x2B7C7CF4
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to enter standby mode
+ *
+ * @return always 0
+ */
+int scePowerRequestStandbyForDriver(void);
+</source>
+
+=== scePowerRequestResumeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x02DB1035
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to resume
+ *
+ * @return always 0
+ */
+int scePowerRequestResumeForDriver(void);
+</source>
+
+=== scePowerRequestDisplayOffForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x160EB506
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to turn off display
+ *
+ * @return always 0
+ */
+int scePowerRequestDisplayOffForDriver(void);
+</source>
+
+=== scePowerRequestDisplayOnForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3EA75C88
+|}
+
+<source lang="C">
+/**
+ * Requests PS Vita to turn on display
+ *
+ * @return always 0
+ */
+int scePowerRequestDisplayOnForDriver(void);
+</source>
+
+=== scePowerIsSuspendRequiredForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x78A1A796
+|}
+
+=== scePowerRegisterCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x04B7766E
+|}
+
+=== scePowerUnregisterCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xDFA8BAF8
+|}
+
+=== scePowerGetIdleTimerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEDC13FE5
+|}
+
+=== scePowerSetIdleTimerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6BC26FC7
+|}
+
+=== scePowerSetIdleTimerCountProcForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xFB5C3C75
+|}
+
+=== scePowerSetIdleCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.931.010-3.600.011 || 0x1BA2FCAE
+|}
+
+<source lang="C">
+// idx: 0-7
+int scePowerSetIdleCallbackForDriver(SceUInt32 idx, int inhibit_reset, SceUInt64 duration, void* idle_cb, int idle_cb_info_5);
+</source>
+
+{| class="wikitable"
+|-
+! Index !! Set by !! Description
+|-
+| 0 || [[ScePower]] || scePowerRequestSuspend
+|-
+| 1 || [[ScePower]] || Ctrl
+|-
+| 2 || [[ScePower]] || Ctrl
+|-
+| 3 || unknown || -
+|-
+| 4 || [[SceMsif]] || -
+|-
+| 5 || unknown || -
+|-
+| 6 || unknown || -
+|-
+| 7 || unknown || -
+|}
+
+=== ScePowerForDriver_660D5AB4 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || not present
+|-
+| 0.990-3.60 || 0x660D5AB4
+|}
+
+Set some value of the selected Idle Callback to 2.
+
+<source lang="C">
+// idx: 0-7
+int ScePowerForDriver_660D5AB4(SceUInt32 idx);
+</source>
+
+=== scePowerSetProcessIdleCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x0856FD0A
+|}
+
+<source lang="C">int scePowerSetProcessIdleCallbackForDriver(int idle_cb_info_1, int idle_cb_info_2);</source>
+
+=== scePowerGetCaseTempForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x525592E4
+|}
+
+Exact same code as [[#scePowerGetBatteryTempForDriver]].
+
+=== scePowerIsBatteryExistForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x0AFD0D8B
+|}
+
+=== scePowerWaitRequestCompletionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x3951AF53
+|}
+
+Temp name was scePowerEncodeUBattery (PSP NID wrong bruteforce).
+
+=== scePowerSetBatteryFakeStatusForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.996.090-3.740.011 || 0x0C6973B8
+|}
+
+Derived from [[SceVshBridge#_vshPowerSetBatteryFakeStatus|_vshPowerSetBatteryFakeStatus]].
+
+<source lang="C">int scePowerSetBatteryFakeStatusForDriver(int status);</source>
+
+=== scePowerIsPowerOnlineForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x87440F5E
+|}
+
+=== scePowerIsBatteryChargingForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x1E490401
+|}
+
+=== scePowerGetBatteryLifePercentForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x2085D15D
+|}
+
+=== scePowerBatteryUpdateInfoForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x27F3292C
+|}
+
+=== scePowerGetBatteryTempForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x28E12023
+|}
+
+Exact same code as [[#scePowerGetCaseTempForDriver]].
+
+=== scePowerGetBatteryVoltForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x483CE86B
+|}
+
+=== scePowerGetBatteryElecForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x862AE1A6
+|}
+
+=== scePowerGetBatteryLifeTimeForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.69-3.60 || 0x8EFB3FA2
+|}
+
+=== scePowerGetBatteryRemainCapacityForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x94F5A53F
+|}
+
+To document: in which unit is the remaining capacity.
+
+<source lang="C">int scePowerGetBatteryRemainCapacityForDriver(void);</source>
+
+=== scePowerGetBatteryRemainLevelForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0xEA3E3715
+|}
+
+If Syscon version < 0x1040105, returns the remaining battery level, else returns 0 (SCE_POWER_BATTERY_REMAIN_LEVEL_INVALID).
+
+<source lang="C">
+#define SCE_POWER_BATTERY_REMAIN_LEVEL_INVALID 0
+#define SCE_POWER_BATTERY_REMAIN_LEVEL_0_25_PERCENTS 1
+#define SCE_POWER_BATTERY_REMAIN_LEVEL_25_50_PERCENTS 2
+#define SCE_POWER_BATTERY_REMAIN_LEVEL_50_75_PERCENTS 3
+#define SCE_POWER_BATTERY_REMAIN_LEVEL_75_100_PERCENTS 4
+
+int scePowerGetBatteryRemainLevelForDriver(void);
+</source>
+
+=== scePowerGetBatteryRemainMaxLevelForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.18 || not present
+|-
+| 3.300.041-3.740.011 || 0x1DB00F10
+|}
+
+If Syscon version < 0x1040105, returns 4 (SCE_POWER_BATTERY_REMAIN_LEVEL_75_100_PERCENTS), else returns 0 (SCE_POWER_BATTERY_REMAIN_LEVEL_INVALID).
+
+<source lang="C">int scePowerGetBatteryRemainLevelForDriver(void);</source>
+
+=== scePowerGetBatterySOHForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xA88A2B65
+|}
+
+=== scePowerGetBatteryChargingStatusForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xB4432BC8
+|}
+
+Returns battery charging status.
+
+<source lang="C">
+// To verify
+#define SCE_POWER_ERROR_BATTERY_NOT_CONNECTED 0x802B0100
+#define SCE_POWER_ERROR_BATTERY_NOT_WORKING 0x802B0101
+
+#define SCE_BATTERY_STATUS_POWER_OFFLINE 0
+#define SCE_BATTERY_STATUS_CHARGING_NORMAL 1
+#define SCE_BATTERY_STATUS_CHARGE_FORBIDDEN 2
+#define SCE_BATTERY_STATUS_CHARGING_USB 3
+
+int scePowerGetBatteryChargingStatusForDriver(void);
+</source>
+
+=== scePowerIsLowBatteryForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xD3075926
+|}
+
+=== scePowerIsSomethingBatteryForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.996.090-3.740.011 || 0x0D56C601
+|}
+
+Returns value from [[SceSyscon#SceSysconForDriver_ACEE1C70]].
+
+=== scePowerIsSomethingBattery2ForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.996.090-3.740.011 || 0x627A89C6
+|}
+
+Returns value from [[SceSyscon#SceSysconForDriver_4A184B7C]].
+
+=== scePowerGetBatteryFullCapacityForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xFD18A0FF
+|}
+
+=== scePowerBatteryDisableUsbChargingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x90285886
+|}
+
+<source lang="c">int scePowerBatteryDisableUsbChargingForDriver(void);</source>
+
+=== scePowerBatteryEnableUsbChargingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x733F973B
+|}
+
+<source lang="c">int scePowerBatteryEnableUsbChargingForDriver(void);</source>
+
+=== scePowerBatteryForbidChargingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0x166922EC
+|}
+
+<source lang="c">int scePowerBatteryForbidChargingForDriver(void);</source>
+
+=== scePowerBatteryPermitChargingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xDD3D4DAC
+|}
+
+<source lang="c">int scePowerBatteryPermitChargingForDriver(void);</source>
+
+=== scePowerBatteryStopUsbChargingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.996.090-3.740.011 || 0xACC857A4
+|}
+
+<source lang="c">int scePowerBatteryStopUsbChargingForDriver(void);</source>
+
+=== scePowerBatterySetUsbStatusForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xE4E3C316
+|}
+
+<source lang="c">int scePowerBatterySetUsbStatusForDriver(int unk);</source>
+
+=== scePowerSetWakeupConditionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xF535D928
+|}
+
+<source lang="c">
+// cond: 4: WlanBt related, 0x20: WlanBt related, 0x8000: USB charge
+int scePowerSetWakeupConditionForDriver(int cond, SceBool enable);
+</source>
+
+=== scePowerWlanActivateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-3.60 || 0x6D2CA84B
+|}
+
+<source lang="C">int scePowerWlanActivateForDriver(void);</source>
+
+=== scePowerWlanDeactivateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-3.60 || 0x23BB0A60
+|}
+
+<source lang="C">int scePowerWlanDeactivateForDriver(void);</source>
+
+=== scePowerGetWlanActivityForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x2B51FE2F
+|}
+
+Derived from PSP.
+
+<source lang="C">int scePowerGetWlanActivityForDriver(void);</source>
+
+=== ScePowerForDriver_C62B6164 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xC62B6164
+|}
+
+Gets some information about battery.
+
+=== ScePowerForDriver_8C0D2051 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.740.011 || 0x8C0D2051
+|}
+
+Gets the battery status obtained using [[SceSyscon#SceSysconForDriver_A2FE9BF9]].
+
+Called by [[SceUdcd]] when SceUdcdAlarmTickTimer is triggered.
+
+<source lang="C">int ScePowerForDriver_8C0D2051(SceUInt32 *pResult);</source>
+
+=== scePowerGetUsingWirelessProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.996.090-3.740.011 || 0x06AF03DB
+|}
+
+<source lang="C">int scePowerGetUsingWirelessProcForDriver(SceUID pid);</source>
+
+=== scePowerSetUsingWlanProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x4A69163A
+|}
+
+=== scePowerGetUsingWlanProcForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x2784A6BD
+|}
+
+<source lang="C">int scePowerGetUsingWlanProcForDriver(SceUID pid);</source>
+
+=== ScePowerForDriver_0D80B917 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x0D80B917
+|}
+
+Maybe related to [[#scePowerGetUsingWirelessProcForDriver]].
+
+<source lang="C">int ScePowerForDriver_0D80B917(SceUID pid);</source>
+
+=== ScePowerForDriver_4159E0D9 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x4159E0D9
+|}
+
+=== ScePowerForDriver_5210A6FE ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x5210A6FE
+|}
+
+=== ScePowerForDriver_661D670D ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931.010-3.36 || not present
+|-
+| 3.500.011-3.740.011 || 0x661D670D
+|}
+
+=== ScePowerForDriver_991BDEAF ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.03-3.60 || 0x991BDEAF
+|}
+
+<source lang="C">
+// idx: 0-7
+int ScePowerForDriver_991BDEAF(SceSize idx, SceUInt32 value);
+</source>
+
+=== ScePowerForDriver_38415146 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 1.03-3.60 || 0x38415146
+|}
+
+Sets a global variable and sets global event flag 0x2000.
+
+Related to LED.
+
+<source lang="C">int ScePowerForDriver_38415146(SceBool enable);</source>
+
+== SceLedForDriver ==
+
+=== sceLedSetModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-3.740.011 || 0xEA24BE03
+|}
+
+Maybe concerns DevKit LEDs as there are 8 LEDs, or maybe led=2 is PS button LED.
+
+<source lang="c">
+typedef struct SceLedConfiguration { // size is 0x14 on FW 3.60
+   SceSize size; // Size of this structure
+   SceUInt32 maybe_onTime; // ex: 2 (2 seconds)
+   SceUInt32 maybe_offTime; // ex: 3 (3 seconds)
+   SceInt32 timeLimit; // ex: 60 (60 seconds), -1 (infinite)
+   SceUInt32 maybe_endOrStartBlinkState; // ex: 0 (OFF), 1 (ON)
+} SceLedConfiguration;
+
+#define SCE_LED_MODE_OFF 		0 // Turn a LED OFF.
+#define SCE_LED_MODE_ON 		1 // Turn a LED ON.
+#define SCE_LED_MODE_BLINK 		2 // Set a blink event for a LED.
+#define SCE_LED_MODE_SELECTIVE_EXEC	3 // Register LED configuration commands and execute them. Still not completely known how that mode works.
+#define SCE_LED_MODE_UNK_4 		4 // Only works with led = 2
+
+// ex:
+// uint32_t config_1[5] = {0x14, 2, 3, 0x3C, 0};
+// uint32_t config_2[5] = {0x14, 2, 3, -1, 0};
+// sceLedSetModeForDriver(1, 2, (SceLedConfiguration *)&config);
+// sceLedSetModeForDriver(3, 2, (SceLedConfiguration *)&config);
+
+// led: valid values are 0-7, 0: used in SceCamera, 1: used when sdstor read/write from SD, 3: used when sdstor read/write from MMC
+// mode: valid values are 0-4
+
+int sceLedSetModeForDriver(int led, int mode, SceLedConfiguration *pConfig);
+</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

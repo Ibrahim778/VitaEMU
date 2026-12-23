@@ -1,0 +1,391 @@
+<!-- henkaku wiki, page "SceTouch", revision 19650 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.60 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.69-3.60 || [[SceTouch#SceTouchForDriver|SceTouchForDriver]] || Non-secure || Kernel || 0xA4A7DAFC
+|-
+| 1.69-3.60 || [[SceTouch#SceTouch|SceTouch]] || Non-secure || User || 0x3E4F4A81
+|}
+
+== Types ==
+<source lang="C">
+//Touch panel port constants
+#define SCE_TOUCH_PORT_FRONT 0
+#define SCE_TOUCH_PORT_BACK  1
+</source>
+
+== SceTouch ==
+
+=== sceTouchEnableIdleTimerCancelSetting ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x12EAE3A
+|}
+=== sceTouchPeekRegion ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x4440622
+|}
+=== sceTouchSetRegionAttr ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x8DD4C7C
+|}
+=== sceTouchGetPanelInfo ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x10A2CA25
+|}
+=== sceTouchSetSamplingStateExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x13CDFC43
+|}
+=== sceTouchRead ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x169A1D58
+|}
+=== sceTouchSetSamplingState ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x1B9C5D14
+|}
+=== sceTouchGetSamplingState ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x26531526
+|}
+=== sceTouchPeekRegionExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x2CF6D7E2
+|}
+=== sceTouchClearRegion ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x2D94EAEA
+|}
+=== sceTouchDisableTouchForce ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x41194411
+|}
+=== sceTouchSetProcessPrivilege ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x609EA489
+|}
+=== sceTouchSetRegion ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x6134DFBE
+|}
+=== sceTouchReadRegion ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x93B5635B
+|}
+=== sceTouchReadRegionExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0x9F0ACAF9
+|}
+=== sceTouchEnableTouchForceExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xA3FE877B
+|}
+=== sceTouchGetProcessInfo ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xAB364C23
+|}
+=== sceTouchEnableTouchForce ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xB18370C2
+|}
+=== sceTouchActivateRegion ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xBD59D652
+|}
+=== sceTouchGetDeviceInfo ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xD7889B91
+|}
+
+Obtain device info for a touch panel.
+
+<source lang="C">
+typedef struct SceTouchDeviceInfo { //Size is 0xC bytes
+    SceUInt16 vendorID;
+    SceUInt16 firmwareRev;
+    SceUInt16 configRev;
+    SceUInt8 hwVersion;
+    SceUInt8 padding[4]; //Hardcoded set to 0.
+} SceTouchDeviceInfo;
+
+int sceTouchGetDeviceInfo(SceUInt32 panel, SceTouchDeviceInfo *pInfo);
+</source>
+
+=== sceTouchGetSamplingStateExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xDC8671EA
+|}
+=== sceTouchDisableTouchForceExt ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xED25DFDC
+|}
+=== sceTouchGetPixelDensity ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xF0704CF3
+|}
+=== sceTouchPeek ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69 || 0xFF082DF0
+|}
+== SceTouchForDriver ==
+
+=== sceTouchSetTouchEmulationDataForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xA32529B8
+|}
+
+only return 0 in touch.skprx
+
+<source lang="C">
+int sceTouchSetTouchEmulationDataForDriver(void *a1, void *a2);
+</source>
+
+=== sceTouchUpdateInitForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xDDCF5145
+|}
+
+<source lang="C">int sceTouchUpdateInitForDriver(void);</source>
+
+=== sceTouchUpdateRestartForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x4E6C4558
+|}
+
+<source lang="C">int sceTouchUpdateRestartForDriver(int unk);</source>
+
+=== sceTouchActivateRegionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC7F0DAA0
+|}
+
+=== sceTouchDisableTouchForceForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xCDE79889
+|}
+
+=== sceTouchEnableIdleTimerCancelSettingForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xEBF4C86A
+|}
+
+=== sceTouchEnableTouchForceForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xE41B4BF8
+|}
+
+=== sceTouchGetDeviceInfoForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xFD2E0278
+|}
+
+=== sceTouchGetPanelInfoForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x937DB4C0
+|}
+
+=== sceTouchGetProcessInfoForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x4DF3A37C
+|}
+
+=== sceTouchGetSamplingStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x174D0333
+|}
+
+=== sceTouchPeekForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xBAD1960B
+|}
+
+=== sceTouchPeekRegionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9B3F7207
+|}
+
+=== sceTouchReadForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x70C8AACE
+|}
+
+=== sceTouchReadRegionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9A91F624
+|}
+
+=== sceTouchRegisterVirtualTouchDriverForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x03C3AC7C
+|}
+
+=== sceTouchSetCtrlpCallbackForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x628D9324
+|}
+
+=== sceTouchSetRegionForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x7985B164
+|}
+
+=== sceTouchSetRegionAttrForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x10A998DE
+|}
+
+=== sceTouchSetSamplingStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x1247257A
+|}
+=== sceTouchTouchDataApplyCurve? ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x845E2115
+|}
+
+Applies a mapping curve to touch data (X, Y, force).
+
+=== sceTouchSetEnableFlagForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x328E38B0
+|}
+
+This is a guessed name.
+
+<source lang="C">int sceTouchSetEnableFlagForDriver(SceUInt32 port, SceBool enable);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

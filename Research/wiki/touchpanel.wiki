@@ -1,0 +1,5 @@
+<!-- henkaku wiki, page "Touchpanel", revision 20903 of 2024-01-04, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The PS Vita has two touchpanels. The front one is a screen whilst the rear one is part of the shell. The PS Vita touchpanels are controlled by the Atmel MaXTouch 224 controller. A maximum of 224 nodes can be allocated to the touchscreen.
+
+* [https://ww1.microchip.com/downloads/en/DeviceDoc/mXT224T_1v0_Datasheet_GX.pdf Atmel MXT224T Datasheet]

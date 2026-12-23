@@ -1,0 +1,3 @@
+<!-- henkaku wiki, page "Wireless communication", revision 15647 of 2021-03-15, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The PS Vita OLED (PCH-1XXX) model uses a [[Marvell_88W878S-BKB2|88W878S-BKB2]] Wi-Fi/Bluetooth/FM module.

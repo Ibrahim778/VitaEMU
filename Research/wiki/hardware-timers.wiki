@@ -1,0 +1,261 @@
+<!-- henkaku wiki, page "Hardware Timers", revision 22070 of 2026-12-23, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The PSVita system embeds 8 Word timers (<code>SceWT0</code> to <code>SceWT7</code>) and 6 Longrange timers (<code>SceLT0</code> to <code>SceLT5</code>). The timers consist of a counter that gets incremented at a configurable time interval (an input clock divided by a prescaler), and can generate an interrupt when a certain value is reached.
+
+Most timers are managed by [[SceSystimer]].
+
+== Available timers ==
+
+The <code>Address</code> column indicates the '''physical''' address at which the interface for a timer is located. 
+
+Each timer interface takes 0x1000 bytes.
+
+{| class="wikitable" style="text-align:center;"
+|+ List of timers
+|-
+! Name !! Address !! Interrupt ID !! Usage
+|-
+| <code>GT</code> || 0xE20B0000 || ? || Never used by the operating system
+|-
+| SceLT0 / SceSystimerLongrangeTimer0 || 0xE20B1000 || 0x88 || Available for [[SceSystimer]]
+|-
+| SceLT1 / SceSystimerLongrangeTimer1 || 0xE20B2000 || 0x89 || Available for [[SceSystimer]]
+|-
+| SceLT2 / SceSystimerLongrangeTimer2 || 0xE20B3000 || 0x8A || Available for [[SceSystimer]]
+|-
+| SceLT3 / SceSystimerLongrangeTimer3 || 0xE20B4000 || 0x8B || Available for [[SceSystimer]]
+|-
+| SceLT4 / SceSystimerLongrangeTimer4 || 0xE20B5000 || 0x8C || Available for [[SceSystimer]]
+|-
+| SceLT5 / SceThreadmgrTimer || 0xE20B6000 || 0x8D || Used by [[SceKernelThreadMgr]] as CPU timer
+|-
+| SceWT0 / SceSystimerWordTimer0 || 0xE20B7000 || 0x80 || Available for [[SceSystimer]]
+|-
+| SceWT1 / SceSystimerWordTimer1 || 0xE20B8000 || 0x81 || Available for [[SceSystimer]]
+|-
+| SceWT2 / SceSystimerWordTimer2 || 0xE20B9000 || 0x82 || Available for [[SceSystimer]]
+|-
+| SceWT3 / SceSystimerWordTimer3 || 0xE20BA000 || 0x83 || Available for [[SceSystimer]]
+|-
+| SceWT4 / SceSystimerWordTimer4 || 0xE20BB000 || 0x84 || Available for [[SceSystimer]]
+|-
+| SceWT5 / SceSystimerWordTimer5 || 0xE20BC000 || 0x85 || Available for [[SceSystimer]]
+|-
+| SceWT6 / SceSystimerWordTimer6 || 0xE20BD000 || 0x86 || Available for [[SceSystimer]]
+|-
+| SceWT7 / SceTimerForUsleep || 0xE20BE000 || 0x87 || Used by [[SceKernelIntrMgr#SceIntrmgrForTZS|Tzs SceKernelIntrMgr]] for [[SceKernelIntrMgr#sceKernelUsleepForTZS|usleep]]
+|}
+
+== Bus Error Registers ==
+
+Called <code>TMBERR</code> in 0.920. This interface found at physical address <code>0xE20BF000</code> is used to manage Timer Bus Errors.
+
+{| class="wikitable"
+|+ Timer Bus Error interface
+|-
+! Offset !! Usage
+|-
+| 0x0
+| Bus Error Address
+|-
+| 0x4
+| Bus Error Attributes
+|-
+| 0x8
+| Secure Bus Error Address
+|-
+| 0xC
+| Secure Bus Error Attributes
+|}
+
+== Configuration register ==
+
+The configuration register is identical for all timers. The period of a Systimer tick is calculated using the following formulas:
+* <code>t = (prescale_factor + 1) / src_clk</code> in seconds (multiply by 10^9 for ns)
+* <code>f = 1 / t = src_clk / (prescale_factor+1)</code> in Hz (divide by 10^6 for MHz) 
+
+<code>src_clk</code> is the frequency of the timer's input clock - see below for more information.
+
+{| class="wikitable"
+|+ Configuration register bit mappings
+|-
+! Mask !! Name !! Effect / Notes
+|-
+| 0x00000001 || enable || 0: timer stopped - 1: timer counting
+|-
+| 0x0000000E || ? ||
+|-
+| 0x00000070 || ? || ?Mode select?
+|-
+| 0x00000080 || ? ||
+|-
+| 0x00000700 || clk2_ctrl || Changes clock if <code>clk_select == 2</code>
+|-
+| 0x00000800 || RAZ/WI || Read As Zero / Write Ignore (always 0)
+|-
+| 0x0000F000 || ? ||
+|-
+| 0x000F0000 || ? ||
+|-
+| 0x00F00000 || clk_select || Controls which clock is used as input to prescaler (see below)
+|-
+| 0xFF000000 || prescale_factor || Input clock division factor (the higher this is, the slower the timer will tick)
+|}
+
+{| class="wikitable"
+|+ Available input clocks
+|-
+! <code>clk_select</code> !! <code>clk2_ctrl</code> !! Input clock !! Comes from !! Counted on a PS TV
+|-
+| 0 || - || [[ScePower#scePowerSetSysClockFrequencyForDriver|ScePower SysClock]] (190/222MHz) || 37 MHz output of the clock generator, PLL in the SoC (1332 MHz), / 6 or / 7 with [[Pervasive#Sys Clock|Pervasive 0x214]] || 222.00 MHz without spread spectrum, 220.90 MHz as found. Does not change with the Main Xbar or the ARM setting of [[Pervasive#Clock sources|Pervasive]]
+|-
+| 1 || - || 37 MHz || 37 MHz output of the clock generator || 37.000 MHz without spread spectrum, 36.816 MHz as found
+|-
+| rowspan="5" | 2
+| 0 || 27 MHz || 27 MHz output of the clock generator || 27.000 MHz
+|-
+| 2, 3 || Audio clock, 512 * 48 kHz or 512 * 44.1 kHz. 2 and 3 are the same || 22/24 MHz output of the clock generator || 24.576 MHz as found, 22.579 MHz when the clock generator is set to it
+|-
+| 4 || Pixel clock of DSI0 (OLED or LCD) || 27 MHz output, pixel clock PLLs at [[Pervasive#DSI Clock|Pervasive 0x180]] || 37.385 MHz in the OLED mode, 39.273 MHz in the LCD mode
+|-
+| 5 || Pixel clock of DSI1 (HDMI) || 27 MHz output, pixel clock PLLs at [[Pervasive#DSI Clock|Pervasive 0x100]] || 27.000, 74.176 or 74.250 MHz, depends on the mode
+|-
+| 1, 6, 7 || No clock (timer does not tick) || ||
+|-
+| 3 || - || 48 MHz || 48 MHz output of the clock generator || 48.000 MHz
+|-
+| 4 || - || Frames of DSI0 || Lines of DSI0 / lines per frame (594 for the OLED) || 59.9 Hz in the OLED 60 Hz mode
+|-
+| 5 || - || Lines of DSI0 || Pixel clock of DSI0 / pixels per line (1050 for the OLED) || 35.604 kHz in the OLED 60 Hz mode, 35.065 kHz in the LCD mode
+|-
+| 8 || - || Frames of DSI1, fields when interlaced || Lines of DSI1 / lines per frame (750 for 720p) || 60 Hz in 720p60, 50 Hz in 720p50
+|-
+| 9 || - || Lines of DSI1 || Pixel clock of DSI1 / pixels per line (1650 for 720p60) || 44.955 kHz in 720p60, 37.500 kHz in 720p50
+|-
+| 6, 7, 10-15 || - || No clock (timer does not tick) || ||
+|}
+
+The clock generator is described in [[SceClockgen]], and the whole tree in [[Pervasive#Clock sources|Clock sources]]:
+
+<pre>
+clock generator
+|- 37 MHz ------------------------------> 1
+|  `- PLL, 1332 MHz
+|     `- Sys Clock, / 6 or / 7 ---------> 0
+|- 48 MHz ------------------------------> 3
+|- 27 MHz ------------------------------> 2/0
+|  |- DSI0 pixel clock -----------------> 2/4
+|  |  `- / pixels per line = lines -----> 5
+|  |     `- / lines per frame = frames -> 4
+|  `- DSI1 pixel clock -----------------> 2/5
+|     `- / pixels per line = lines -----> 9
+|        `- / lines per frame = frames -> 8
+`- 24.576 or 22.5792 MHz ---------------> 2/2 and 2/3
+</pre>
+
+This was tested on a PS TV with all 128 combinations of <code>clk_select</code> and <code>clk2_ctrl</code>. One thing was changed at a time, and all inputs were counted again:
+
+{| class="wikitable"
+! Change !! Inputs that change !! Inputs that stop
+|-
+| 48 MHz output off || - || 3
+|-
+| 27 MHz output off || 2/4, 2/5, 4, 5, 8, 9: much slower, the PLLs have no input || 2/0
+|-
+| 22/24 MHz output off || - || 2/2, 2/3
+|-
+| 22/24 MHz output set to 22.5792 MHz || 2/2, 2/3 || -
+|-
+| 3 % spread spectrum on the 37 MHz || 0 and 1, both 1.47 % slower || -
+|-
+| Sys Clock register || 0 || -
+|-
+| 22 MHz output on (it is off at boot) || - || -
+|-
+| Clocks of all I2S, SrcMix and S/PDIF blocks on || - || -
+|}
+
+The 37 MHz output can not be turned off for this, the CPU stops with it. Input 1 has its frequency and its spread spectrum, and does not change with Sys Clock. For every <code>clk_select</code> other than 2, <code>clk2_ctrl</code> does nothing.
+
+The long timers have the same inputs and the same prescaler as the word timers (tested with SceLT0). The prescaler divides exactly by its value plus 1. The 1 MHz of SceLT5 agrees with the RTC within 0.005 %, and it does not change with the ARM, bus or spread spectrum settings. It only stops when the 48 MHz output of the clock generator is off.
+
+The display inputs only tick while that DSI port runs. The spread spectrum is the one of the clock generator, see [[Pervasive#Base clock|Base clock]].
+
+{| class="wikitable"
+|+ Known configurations
+|-
+! Timer !! Value !! Explaination
+|-
+| SceWT7 (SceTimerForUsleep) || 0xDD00000D || SysClock source / (prescale_factor = 221) -> 0.85/1MHz frequency
+|-
+| SceLT5 || 0x2F34500D || 48MHz source / (prescale_factor = 47) -> 1MHz frequency
+|}
+
+== Word Timers ==
+
+Timers with 32-bit counters.
+<source lang="C">
+typedef volatile _SceWordTimer {
+    SceUInt32 unk0; // Value at which an interrupt is triggered?
+    SceUInt32 current; // Current value of the timer's counter
+    SceUInt32 cfg; // Configuration register
+    SceUInt32 unkC; // Another counter?
+    SceUInt32 unk10; // Unused?
+    SceUInt32 unk14; // Interrupt status? Write 0x3 to clear pending IRQ?
+} SceWordTimer;
+</source>
+
+== Long Timers ==
+
+Timers with 64-bit counters.
+
+SceLT5 timer is configured to increment every microsecond (1MHz frequency).
+<source lang="C">
+typedef volatile _SceLongTimer {
+    SceKernelSysClock current;  // Current value of the timer counter
+    SceKernelSysClock unk8;  // Value at which an interrupt is triggered?
+    SceKernelSysClock unk10; // Another counter?
+    SceUInt32 unk18; // Interrupt status? Write 0x3 to clear pending IRQ?
+    SceUInt32 cfg; // Configuration register
+} SceLongTimer;
+</source>
+
+NOTE: On ARMv7 processors that do not support the Large Physical Address Extension, such as the PS Vita's CPU, [https://developer.arm.com/documentation/ddi0406/cb/Application-Level-Architecture/Application-Level-Memory-Model/Memory-types-and-attributes-and-the-memory-order-model/Atomicity-in-the-ARM-architecture?lang=en 64-bit accesses are not guaranteed to be atomic].
+
+This can lead to issues when reading the timer if the low word of a counter is about to overflow.
+
+To ensure the readings from a timer are accurate, use code similar to the following code:
+<source lang="C">
+//Return value should hopefully be optimized into registers
+SceKernelSysClock readCounter(volatile SceKernelSysClock* pTimer) {
+   SceKernelSysClock ctr;
+   SceUInt32 ctrHi;
+   do {
+       ctr.u.hi = pTimer->u.hi; //Read high word first
+       ctr.u.lo = pTimer->u.lo; //Read low word next
+       ctrHi = pTimer->u.hi;  //Read high word again to make sure no overflow happened
+    } while (ctr.hi != ctrHi); //Try again if high word changed while reading low word
+
+    return ctr;
+}
+</source>
+
+== Global Timer ==
+
+Located at physical address <code>0xE20B0000</code>.
+
+This name is derived from the abbreviation used to name it in 0.920 <code>sysmem.skprx</code> physical address table: <code>GT</code>.
+
+The Global Timer is a 64-bit timer with the following restrictions:
+* Fixed input clock selection (always SysClock)
+* Only prescale factor can be changed in the configuration register
+** '''All fields other than <code>prescale_factor</code> and <code>enable</code> are RAZ/WI'''
+* Cannot generate interrupts?
+
+<source lang="c">
+typedef volatile _SceTopTimer {
+    SceKernelSysClock current; // Current value of the timer counter
+    unsigned RAZ_WI;           //Read As Zero / Write Ignore
+    SceUInt32 cfg;             //Configuration register
+} SceHiddenTimer;
+</source>

@@ -1,0 +1,292 @@
+<!-- henkaku wiki, page "SPI Registers", revision 22065 of 2026-12-22, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The three SPI controllers of the SoC. The ones of the motion sensor and the panels run as the bus master. The one of syscon most likely is the slave, see SPI_CTL below. A transfer is full duplex: every word written to the write FIFO goes out, and the word that came in meanwhile lands in the read FIFO. The panels and the motion sensor show that the least significant bit goes out first, so data for a device that wants the most significant bit first has to be bit reversed.
+
+== MMIO Interfaces ==
+{| class='wikitable'
+|-
+! Name
+! Physical address
+! Interrupt code
+! Clock gate
+! Reset
+! Device
+|-
+| SceSpi0Reg (SceSyscon)
+| 0xE0A00000
+| ?
+| 0xE3102104
+| 0xE3101104
+| Syscon
+|-
+| SceSpi1Reg (SceMotionDev)
+| 0xE0A10000
+| ?
+| 0xE3102108
+| 0xE3101108
+| Motion sensor: a microcontroller on most models, on model 0x820000 (late PCH-2000) a TDK InvenSense ICM-20608 directly. The PS TV has none
+|-
+| SceSpi2Reg (SceOled, SceLcd)
+| 0xE0A20000
+| 0xEA
+| 0xE310210C
+| 0xE310110C
+| OLED or LCD panel commands
+|}
+
+Before the first access set bit 0 of the clock gate and clear bit 0 of the reset, both in [[Pervasive]]. The clock can be gated between transfers, the registers keep their values.
+
+== Registers ==
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Name
+! Description
+|-
+| 0x00
+| 4
+| SPI_RXFIFO
+| Read FIFO, one word of 8 or 16 bits per 32-bit read
+|-
+| 0x04
+| 4
+| SPI_TXFIFO
+| Write FIFO, one word of 8 or 16 bits per 32-bit write
+|-
+| 0x08
+| 4
+| SPI_CTL
+| Configuration, see [[#Settings per device|Settings per device]]. Bit 0 makes the controller drive the clock: without it the write FIFO never drains (tested on hardware). Syscon leaves it at 0, so there the clock most likely comes from syscon. Bits 16 and 17 are the only other ones that can be written, they do not change the speed and their purpose is unknown
+|-
+| 0x0C
+| 4
+| SPI_CLKDIV
+| [[#SPI Clock|Bus clock divider]] in bits[2:0], the bus clock is 48 MHz / 2^n. Bit 31 can be written too, its purpose is unknown. This page called it SPI_INTCTL before, but it holds no interrupt bits
+|-
+| 0x10
+| 4
+| SPI_START
+| Write 1 to start the transfer and 0 to stop it. Bit 0 reads 1 while it is started, after a stop wait until it reads 0
+|-
+| 0x14
+| 4
+| SPI_FORMAT
+| Transfer format, exact meaning unknown. Only the bits of 0x8003001F can be written. It is 0xF for the panels and 0x20007 for the motion sensor. Every FIFO word takes the time of 16 clocks with both. There is a gap of 2 more clocks between the words, unless bits[4:0] are 0xF or 0x1F, or bit 16 or 17 is set (tested on hardware). This page called it SPI_DMACTL before
+|-
+| 0x18
+| 4
+| SPI_FIFO_CLEAR
+| Bit 0 empties the write FIFO, bit 1 the read FIFO. Afterwards SPI_RXFIFO_STATUS has to read 0, and bits[8:3] of SPI_TXFIFO_STATUS too
+|-
+| 0x1C
+| 4
+| SPI_RXFIFO_TRIGGER
+| bits[7:0]: bit 0 of SPI_INT_STATUS comes up once the read FIFO holds this many words. 0 turns that off
+|-
+| 0x20
+| 4
+| SPI_INT_ENABLE
+| Interrupt enable, the same bits as in SPI_INT_STATUS (tested on hardware with bit 0). Only 0xF01 can be written. 0 at the initialization
+|-
+| 0x24
+| 4
+| SPI_INT_STATUS
+| [[#SPI Interrupts|Interrupt status]], write 1 to clear. Bits 9 and 10 (0x600) are cleared before a syscon transfer, and 0xF01 at the motion sensor initialization
+|-
+| 0x28
+| 4
+| SPI_RXFIFO_STATUS
+| Number of words in the read FIFO, which holds 128
+|-
+| 0x2C
+| 4
+| SPI_TXFIFO_STATUS
+| Number of words waiting in the write FIFO. It holds 128 words (0x80), the drivers stop at 0x7F
+|}
+
+All of them read 0 after a reset. The rest of the page reads 0, there is no ID or version register.
+
+== SPI Interrupts ==
+Tested on SPI2 of a PS TV, with nothing attached.
+
+{| class='wikitable'
+|-
+! Bit
+! Description
+|-
+| 0
+| The read FIFO holds at least SPI_RXFIFO_TRIGGER words. Comes back after a clear while that is so
+|-
+| 8
+| The read FIFO was read while it was empty
+|-
+| 9
+| A word came in while the read FIFO was full, the level stays at 128
+|-
+| 10
+| Unknown, never seen. An empty write FIFO does not bring it up while the controller drives the clock
+|-
+| 11
+| A word was written to a full write FIFO, the level stays at 128
+|}
+
+== SPI Clock ==
+The bus clock is <code>48 MHz / 2^SPI_CLKDIV</code>. The 48 MHz come from the clock generator, SPI stops when that output is off. They are fixed: they do not change with the ARM clock, the SoC bus clock or the spread spectrum of the clock generator, see [[Pervasive#Clock sources|Clock sources]].
+
+Measured on SPI2 of a PS TV, with nothing attached, from the time per FIFO word at 16 clocks a word. The measured bus clock is 16 clocks divided by the measured time. All times are within 6 ns of the theoretical ones, which is about what this measurement can resolve. A more exact measurement with <code>SPI_CLKDIV 5</code> gave 10.665 us a word, which is 48.0 MHz / 32.
+
+{| class='wikitable'
+|-
+! rowspan='2' | SPI_CLKDIV
+! colspan='2' | Bus clock
+! colspan='2' | Time per word of 16 bits
+! rowspan='2' | Used by
+|-
+! Theoretical
+! Measured
+! Theoretical
+! Measured
+|-
+| 0
+| 48 MHz
+| 47.76 MHz
+| 333.3 ns
+| 335 ns
+| -
+|-
+| 1
+| 24 MHz
+| 24.06 MHz
+| 666.7 ns
+| 665 ns
+| -
+|-
+| 2
+| 12 MHz
+| 12.04 MHz
+| 1.333 us
+| 1.329 us
+| -
+|-
+| 3
+| 6 MHz
+| 6.01 MHz
+| 2.667 us
+| 2.661 us
+| ICM-20608, OLED panel
+|-
+| 4
+| 3 MHz
+| 3.00 MHz
+| 5.333 us
+| 5.332 us
+| LCD panel
+|-
+| 5
+| 1.5 MHz
+| 1.50 MHz
+| 10.667 us
+| 10.668 us
+| -
+|-
+| 6
+| 750 kHz
+| 750.1 kHz
+| 21.333 us
+| 21.330 us
+| Motion sensor microcontroller
+|-
+| 7
+| 375 kHz
+| 375.0 kHz
+| 42.667 us
+| 42.668 us
+| -
+|}
+
+== Settings per device ==
+{| class='wikitable'
+|-
+! Device
+! Bus
+! SPI_CTL
+! SPI_CLKDIV
+! SPI_FORMAT
+! Word size
+|-
+| Syscon
+| 0
+| 0
+| not written
+| not written
+| 16 bits
+|-
+| Motion sensor microcontroller
+| 1
+| 0x30001
+| 6
+| 0x20007
+| 8 bits
+|-
+| ICM-20608
+| 1
+| 0x30001
+| 3
+| 0x20007
+| 8 bits
+|-
+| OLED panel
+| 2
+| 0x30001
+| 3
+| 0xF
+| 16 bits
+|-
+| LCD panel
+| 2
+| 0x30001
+| 4
+| 0xF
+| 16 bits
+|}
+
+== Initialization ==
+# Turn on the clock gate and release the reset in [[Pervasive]].
+# Write SPI_CTL, SPI_CLKDIV and SPI_FORMAT from the table above. Syscon needs none of them here, SPI_CTL is written with each transfer.
+# Write 0 to SPI_INT_ENABLE.
+# For the motion sensor write 0xF01 to SPI_INT_STATUS.
+
+== Transfers ==
+=== Syscon ===
+GPIO0 port 3 tells syscon that a command is ready, and GPIO0 port 4 raises its interrupt when the reply is.
+# Clear GPIO0 port 3, read SPI_RXFIFO until SPI_RXFIFO_STATUS is 0, and write 0x600 to SPI_INT_STATUS.
+# Write the packet to SPI_TXFIFO as little endian 16-bit words.
+# Write 0 to SPI_CTL and 1 to SPI_START, then set GPIO0 port 3.
+# Wait for the interrupt of GPIO0 port 4 and acknowledge it.
+# Read SPI_RXFIFO until SPI_RXFIFO_STATUS is 0, again as little endian 16-bit words.
+# Write 0 to SPI_START and clear GPIO0 port 3.
+
+=== Motion sensor ===
+Full duplex, at most 127 bytes at once.
+# Set bit 1, then bit 0 of SPI_FIFO_CLEAR, and check the FIFO levels.
+# Write the bytes to SPI_TXFIFO.
+# Write 1 to SPI_START and wait until bit 0 reads 1.
+# Wait until SPI_TXFIFO_STATUS reads 0.
+# Read as many bytes as were sent from SPI_RXFIFO, waiting for SPI_RXFIFO_STATUS before each one.
+# Write 0 to SPI_START and wait until bit 0 reads 0.
+
+The ICM-20608 sends the most significant bit first, so its bytes are bit reversed both ways. The microcontroller takes them as they are.
+
+=== Panels ===
+The panels use MIPI DBI type C with 9-bit words: a D/CX bit, 0 for a command and 1 for a parameter, then the byte with its most significant bit first. The controller sends the least significant bit first, so each 9-bit word is <code>(bit_reverse(byte) << 1) | dcx</code>. These are packed one after the other from bit 0 of the 16-bit FIFO words, followed by 9-bit words of 0 until the bits end exactly on a FIFO word.
+# Read SPI_RXFIFO until SPI_RXFIFO_STATUS is 0.
+# Write 0x30001 to SPI_CTL and 1 to SPI_START.
+# Write the words to SPI_TXFIFO, waiting while SPI_TXFIFO_STATUS reads 0x7F or more.
+# Wait until SPI_TXFIFO_STATUS reads 0.
+# Write 0 to SPI_START and wait until bit 0 reads 0.
+
+To read from a panel, send the command with parameters of 0, one per byte of the reply and some more for the bits to skip. The reply comes in at the same time and is in SPI_RXFIFO afterwards. LCD panels send the reply bytes packed, 8 bits each, after the first 9 bits. OLED panels send one byte in each 9-bit slot, after its first bit, and the first 2 slots have to be skipped. Reads of manufacturer commands (0xB0 and up) skip twice as much on both.
+
+== Notes ==
+The first registers look like the ones of the Allwinner A10 SPI controller (https://github.com/torvalds/linux/blob/master/drivers/spi/spi-sun4i.c), but only 0x00, 0x04 and 0x08 have the same meaning. That one has the interrupt status at 0x10, the clock divider at 0x1C and both FIFO levels in one register at 0x28, so it is a different controller.

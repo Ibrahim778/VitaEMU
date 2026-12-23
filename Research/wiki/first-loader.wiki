@@ -1,0 +1,11 @@
+<!-- henkaku wiki, page "First Loader", revision 21295 of 2024-06-15, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+First Loader is the Boot Code, <s>also called Boot ROM</s> (To be precise, first_loader is not a [[BootROM]]), of the PS Vita. It is a short MeP executable run by the [[Cmep]] processor at boot. After initializing the most secure [[Cmep_Key_Ring_Base|Cmep keyrings]], it launches [[Second Loader]].
+
+See also the detailed [[Boot_Sequence#Boot_Process|boot process]].
+
+= Structure =
+
+For all First Loader dumped at [[Physical Memory|physical address]] 0x5C000, anything relevant is before the bss segment.
+
+For a DEM-3000H First Loader, bss segment starts at 0x2A80.

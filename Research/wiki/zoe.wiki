@@ -1,0 +1,183 @@
+<!-- henkaku wiki, page "Zoe", revision 21289 of 2024-05-29, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Zoe is the codename of the 3G modem installed on some versions of the PS Vita, specifically PCH-11xx model. It contains a Qualcomm MDM6200 baseband modem.
+* Likely contains an ARM1136JSTM 480MHz, DSP 162MHz.
+* Speed: download at up to 14.4 Mbps, upload at up to 5.76 Mbps.
+* HSPA+/UMTS 850/900/AWS/1900/2100 MHz
+* EGPRS 850/900/1800/1900 MHz
+* Provides full-duplex PCM input and output
+* Interface: PCI express (V1.2)
+* Form Factor: mini PCIe Card Full Size
+
+== Pinout ==
+
+{| class="wikitable"
+! Pin
+! Name
+|-
+| 1
+| GND
+|-
+| 2
+| GND
+|-
+| 3
+| USB DATA-
+|-
+| 4
+| GND
+|-
+| 5
+| USB DATA+
+|-
+| 6
+| GND
+|-
+| 7
+| GND
+|-
+| 8
+| UART_KERMIT_RFR
+|-
+| 9
+| RESOUT
+|-
+| 10
+| UART_KERMIT_CTS
+|-
+| 11
+| GPIO_COM1(GPIO_H2)
+|-
+| 12
+| UART_KERMIT_TX
+|-
+| 13
+| GND
+|-
+| 14
+| UART_KERMIT_RX
+|-
+| 15
+| PSHOLD
+|-
+| 16
+| VREG_USIM_2P85
+|-
+| 17
+| VBUS_CTRL
+|-
+| 18
+| UART_SYSCON_RX
+|-
+| 19
+| MODRST
+|-
+| 20
+| UART_SYSCON_TX
+|-
+| 21
+| GND
+|-
+| 22
+| GND
+|-
+| 23
+| GPIO_COM2(GPIO80)
+|-
+| 24
+| GND
+|-
+| 25
+| ONSWA
+|-
+| 26
+| UART_EXT_TX
+|-
+| 27
+| GPIO_COM3(GPIO74)
+|-
+| 28
+| UART_EXT_RX
+|-
+| 29
+| GND
+|-
+| 30
+| UART_EXT_CTS
+|-
+| 31
+| AWR
+|-
+| 32
+| UART_EXT_RFR
+|-
+| 33
+| COM_VDD
+|-
+| 34
+| GND
+|-
+| 35
+| COM_VDD
+|-
+| 36
+| CWR
+|-
+| 37
+| COM_VDD
+|-
+| 38
+| UART_SYSCON_RFR
+|-
+| 39
+| COM_VDD
+|-
+| 40
+| UART_SYSCON_CTS
+|-
+| 41
+| COM_VDD
+|-
+| 42
+| NAND_EDL
+|-
+| 43
+| COM_VDD
+|-
+| 44
+| GND
+|-
+| 45
+| COM_VDD
+|-
+| 46
+| USIM_CLK_CONN
+|-
+| 47
+| COM_VDD
+|-
+| 48
+| USIM_DATA_CONN
+|-
+| 49
+| COM_VDD
+|-
+| 50
+| USIM_RESET_CONN
+|-
+| 51
+| COM_VDD
+|-
+| 52
+| USIM_DET
+|}
+
+== Datasheet ==
+
+* [https://fccid.io/QDJZOE]
+* [https://apps.fcc.gov/oetcf/eas/reports/ViewExhibitReport.cfm?mode=Exhibits&RequestTimeout=500&calledFromFrame=N&application_id=8WJilWr8O8ec1EzV2bqcsQ%3D%3D&fcc_id=QDJZOE]
+* A similar model is Qualcomm MSM6200. See [https://en.wikichip.org/wiki/qualcomm/msm6xxx/msm6200], [https://en.wikichip.org/w/images/e/e6/msm6200_chipset.pdf].
+
+See also:
+* [https://github.com/yifanlu/psvsd]
+* [https://yifan.lu/2017/08/22/psvsd-custom-vita-microsd-card-adapter/]

@@ -1,0 +1,144 @@
+<!-- henkaku wiki, page "SceLcd", revision 19576 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 3.60 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 3.60 || [[SceLcd#SceLcdForDriver|SceLcdForDriver]] || Non-secure || Kernel || 0xFA916D71
+|}
+
+== SceLcdForDriver ==
+
+=== sceLcdWaitReadyForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x0C7E03D8
+|}
+
+Waits until the LCD has been initialized.
+
+<source lang="c">int sceLcdWaitReadyForDriver(void);</source>
+
+=== sceLcdGetDisplayColorSpaceModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x17F66722
+|}
+
+<source lang="c">int sceLcdGetDisplayColorSpaceModeForDriver(void);</source>
+
+=== sceLcdDisplayOffForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x1A0A7519
+|}
+
+<source lang="c">int sceLcdDisplayOffForDriver(void);</source>
+
+=== SceLcdForDriver_1D73D7F3 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x1D73D7F3
+|}
+
+<source lang="c">int SceLcdForDriver_1D73D7F3(int unk);</source>
+
+=== sceLcdGetBrightnessForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3A6D6AC3
+|}
+
+<source lang="c">int sceLcdGetBrightnessForDriver(void);</source>
+
+=== SceLcdForDriver_5127FB5E ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x5127FB5E
+|}
+
+<source lang="c">int SceLcdForDriver_5127FB5E(u8 cmd, void *buffer, int size);</source>
+
+Sends a command to the LCD.
+
+=== SceLcdForDriver_59CCDC97 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x59CCDC97
+|}
+
+Dispatches the LCD cmd list (using SceLcdForDriver_5127FB5E).
+
+=== sceLcdSetBrightnessForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x581D3A87
+|}
+
+<source lang="c">int sceLcdSetBrightnessForDriver(unsigned int brightness);</source>
+
+=== sceLcdDisplayOnForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x5F4124AB
+|}
+
+<source lang="c">int sceLcdDisplayOnForDriver();</source>
+
+=== sceLcdSetDisplayColorSpaceModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD40968FB
+|}
+
+<source lang="c">int sceLcdSetDisplayColorSpaceModeForDriver(int mode);</source>
+
+=== sceLcdGetDDBForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE03E120B
+|}
+
+Returns the Device Descriptor Block (DDB), read with MIPI DSI command <code>read_DDB_start</code> (<code>0xA1</code>).
+
+<source lang="c">int sceLcdGetDDBForDriver(unsigned short *supplier_id, unsigned short *supplier_elective_data);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

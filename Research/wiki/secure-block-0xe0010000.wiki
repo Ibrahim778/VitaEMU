@@ -1,0 +1,96 @@
+<!-- henkaku wiki, page "Secure Block/0xE0010000", revision 21967 of 2026-12-15, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Miscellaneous control block at physical address <code>0xE0010000</code>; mainly reset control for Secure Block devices.
+
+== Registers ==
+
+{| class="wikitable"
+|+ Register map
+|-
+! Address !! Length !! Description
+|-
+| 0xE0010000 || 4 || [[#CmepReset|CMeP reset register]]
+|-
+| 0xE0010004 || 4 || [[#crySboot|crySboot]] (official name)
+|-
+| 0xE0010008 || 4 || [[#CMeP reset pulse|CMeP reset pulse register]]
+|-
+| 0xE001000C || 4 || [[#Bignum/Bigmac_reset|Bignum/Bigmac reset register]]
+|-
+| 0xE0010010 || 4 || [[#Misc. reset|??? reset register]]
+|}
+
+=== CmepReset ===
+
+Physical address: <code>0xE0010000</code>
+
+    [31:01] Reserved (RAZ/WI)
+    [00:00] CMeP reset gate
+       0: CMeP is not placed under reset
+       1: CMeP is placed under reset
+
+ARM uses this register to reset CMeP. ?Used by Cmep command 0 to prepare Cmep to receive an address that contains the secure_kernel.enp.?
+
+=== crySboot ===
+
+Physical address: <code>0xE0010004</code>
+
+This register is read-only (writing values to it from CMeP does nothing).
+
+    [31:31] IsCmepAlive
+       1: CMeP is running (what does this mean?)
+    [30:04] Reserved (RAZ)
+    [03:03] crySboot2
+    [02:02] crySboot1<1>
+    [01:01] Reserved (RAZ)
+    [00:00] crySboot1<0>
+        (i.e., crySboot1 = (bit 2 | bit 0) = (crySboot & 0x5))
+
+Used by Cmep command 0 to check if the value written in <code>0xE0010000</code> is okay (it should return a value <= 0).
+
+Read by second_loader, checked against mask (& 5) and (& 8).
+Read by TZ after setting reset, checked if flag 0x80000000 is set.
+Ex: 0x80000005.
+
+=== CMeP reset pulse ===
+
+Physical address: <code>0xE0010008</code>
+
+Reads as zero.
+
+Writing any value triggers a CMeP reset (as if 1 then 0 had been written to <code>0xE0010000</code>).
+
+=== Bignum/Bigmac reset ===
+
+Physical address: <code>0xE001000C</code>
+
+   [31:02] Reserved (RAZ/WI)
+   [01:01] Bignum reset gate
+      0: Bignum is not placed under reset
+      1: Bignum is placed under reset
+   [00:00] Bigmac reset gate
+      0: Bigmac is not placed under reset
+      1: Bigmac is placed under reset
+
+=== Misc. reset ===
+
+Physical address: <code>0xE0010010</code>
+
+This register is only present Kermit1.0 ES3.2+ (and Kermit1.5).
+
+Value seen after system is initialized: 0x00000001
+
+  [31:11] Reserved (RAZ/WI)
+  [10:10] ? reset gate
+  [09:09] ? reset gate
+  [08:08] ? reset gate
+  [07:07] ? reset gate
+  [06:06] ? reset gate
+  [05:05] Keyring Controller (0xE0030000) reset gate
+  [04:04] ? reset gate
+  [03:03] (0xE0070000) reset gate
+  [02:02] ? reset gate
+  [01:01] ? reset gate
+  [00:00] ? reset gate
+
+Each bit corresponds to a different secure device.

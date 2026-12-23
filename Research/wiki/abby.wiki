@@ -1,0 +1,13 @@
+<!-- henkaku wiki, page "Abby", revision 21094 of 2024-01-28, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Abby is the codename of the Fuel Gauge (battery management) IC of the PS Vita. This IC works in conjunction with [[Cookie]] to charge the battery of the unit, and also monitors the battery's charge level, health, etc.
+
+= Hardware =
+
+== SN27520 ==
+
+Customized(?) version of the Texas Instruments bq27520.
+
+Used in Fat units.
+
+[[Category:Devices]]

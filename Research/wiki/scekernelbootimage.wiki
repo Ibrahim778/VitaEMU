@@ -1,0 +1,124 @@
+<!-- henkaku wiki, page "SceKernelBootimage", revision 19567 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 3.60-3.65 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 3.60-3.65 || [[SceKernelBootimage#SceKernelBootimage|SceKernelBootimage]] || Non-secure || Kernel || 0x17E65BD7
+|}
+
+== SceKernelBootimage ==
+
+=== SceKernelBootimage_C08FC9B5 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.00-2.060.011 || 0xC08FC9B5
+|}
+
+entries_btm
+
+=== SceKernelBootimage_DF5E79B8 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.00-2.060.011 || 0xDF5E79B8
+|}
+
+entries_top
+
+=== sceKernelBootimageInfo ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 2.100.081-3.60 || 0x9C08E88A
+|}
+
+<source lang="C">
+// on 3.60
+typedef struct SceKernelBootimageModules {
+	const char *path;
+	const void *data;
+	SceSize size;
+} SceKernelBootimageModules;
+
+typedef struct SceKernelBootimageInfo {
+	SceSize number;
+	const SceKernelBootimageModules *list;
+} SceKernelBootimageInfo;
+
+const SceKernelBootimageInfo *sceKernelBootimageInfo;
+</source>
+
+== Description ==
+
+<code>os0:kd/bootimage.skprx</code> when decrypted contains a list of ELFs that are decrypted ELFs of the following SELFs. Their path returned in library information function calls are prefixed with <code>bootfs:</code>. The actual structure of the decrypted boot image is just a list of the decrypted ELFs for each of the images in the order below.
+<pre>
+os0:kd/clockgen.skprx
+os0:kd/idstorage.skprx
+os0:kd/ctrl.skprx
+os0:kd/touch.skprx
+os0:kd/motion.skprx
+os0:kd/codec.skprx
+os0:kd/audio.skprx
+os0:kd/hpremote.skprx
+os0:kd/power.skprx
+os0:kd/usbd.skprx
+os0:kd/udcd.skprx
+os0:kd/usbserv.skprx
+os0:kd/usbserial.skprx
+os0:kd/usbmtp.skprx
+os0:kd/mtpif.skprx
+os0:kd/post_ss_mgr.skprx
+os0:kd/update_mgr.skprx
+os0:kd/regmgr.skprx
+os0:kd/fwloader.skprx
+os0:kd/vnz_wrapper.skprx
+os0:kd/error.skprx
+os0:kd/npdrm.skprx
+os0:kd/ulobjmgr.skprx
+os0:kd/net_ps.skprx
+os0:kd/gps.skprx
+os0:kd/bbmc.skprx
+os0:kd/wlanbt.skprx
+os0:kd/usb_ether_smsc.skprx
+os0:kd/bt.skprx
+os0:kd/usbstor.skprx
+os0:kd/usbstorvstor.skprx
+os0:kd/avcodec.skprx
+os0:kd/audioin.skprx
+os0:kd/ngs.skprx
+os0:kd/gpu_es4.skprx
+os0:kd/gpuinit_es4.skprx
+os0:kd/compat.skprx
+os0:kd/camera.skprx
+os0:kd/coredump.skprx
+os0:kd/av_config.skprx
+os0:kd/fios2.skprx
+os0:kd/pfsmgr.skprx
+os0:kd/appmgr.skprx
+os0:kd/sysmodule.skprx
+os0:kd/vshbridge.skprx
+os0:kd/tty2uart.skprx
+</pre>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

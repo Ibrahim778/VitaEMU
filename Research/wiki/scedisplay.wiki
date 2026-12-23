@@ -1,0 +1,1358 @@
+<!-- henkaku wiki, page "SceDisplay", revision 21169 of 2024-03-29, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+This module handles management of the framebuffers. It uses various display drivers (OLED, HDMI, LCD) as well as drivers to control DMA and other low level details. Embedded in this module is also the boot logo (the PS logo seen on boot) which is gzipped. On module_start, after setting up the drivers, it gunzips the logo into the SceCamera SRAM (which is unused at this time since camera is not enabled yet). Then it sets the framebuffer to the camera SRAM and turns the brightness up in incremental levels.
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.740.011 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.69-3.740.011 || [[SceDisplay#SceDisplayForDriver|SceDisplayForDriver]] || Non-secure || Kernel || 0x9FED47AC
+|-
+| 1.69-3.740.011 || [[SceDisplay#SceDisplay|SceDisplay]] || Non-secure || User || 0x5ED8F994
+|}
+
+== Types ==
+
+<source lang="C">
+typedef enum SceDisplayHead {
+	SCE_DISPLAY_HEAD_MAIN_LCD_OLED = 0,
+	SCE_DISPLAY_HEAD_HDMI          = 1,
+	SCE_DISPLAY_HEAD_SUB_LCD       = 2
+} SceDisplayHead;
+
+typedef enum SceDisplayPixelFormat {
+	SCE_DISPLAY_PIXELFORMAT_A8B8G8R8 = 0x00000000,
+	SCE_DISPLAY_PIXELFORMAT_UNK0     = 0x00008000,
+	SCE_DISPLAY_PIXELFORMAT_UNK1     = 0x00100000,
+	SCE_DISPLAY_PIXELFORMAT_UNK2     = 0x00800000,
+	SCE_DISPLAY_PIXELFORMAT_UNK3     = 0x60000000
+} SceDisplayPixelFormat;
+
+typedef struct SceDisplayViewportConf { // size is 0x14 on FW 3.60
+	SceSize size;                       // Size of this structure
+	unsigned int x;
+	unsigned int y;
+	unsigned int width;
+	unsigned int height;
+} SceDisplayViewportConf;
+
+/* Update frame buffer base address and pixel format */
+#define SCE_DISPLAY_UPDATETIMING_NEXTHSYNC	0
+#define SCE_DISPLAY_UPDATETIMING_NEXTVSYNC	1
+
+typedef struct SceDisplayFrameBuf { // size is 0x1C on FW 3.60
+    SceSize size;                          // Size of this structure
+    void *base;
+    SceUInt32 pitch;
+    SceDisplayPixelFormat pixelformat;
+    SceUInt32 width;
+    SceUInt32 height;
+    SceUInt32 resolution;
+} SceDisplayFrameBuf;
+
+typedef struct SceDisplayProcFrameBuf { // size is 0x2C on FW 3.60
+	SceSize size;               //!< sizeof(SceDisplayProcFrameBuf)
+	SceUID pid;
+	unsigned int vblankcount;
+	uintptr_t paddr;
+	SceDisplayFrameBuf frameBuf;
+} SceDisplayProcFrameBuf;
+
+typedef struct SceDisplayCaptureFrameBuf { // size is 0x18 on FW 3.60
+	SceSize size;               //!< sizeof(SceDisplayCaptureFrameBuf)
+	void *base;                 //!< Pointer to frame buffer
+	unsigned int pitch;         //!< pitch pixels
+	SceDisplayPixelFormat pixelformat;   //!< pixel format (one of ::SceDisplayPixelFormat)
+	unsigned int width;         //!< frame buffer width
+	unsigned int height;        //!< frame buffer height
+} SceDisplayCaptureFrameBuf;
+
+typedef enum SceDisplayScreenModeFlag {
+	SCE_DISPLAY_SCREENMODE_FLAG_60_HTZ = 0x0000,
+	SCE_DISPLAY_SCREENMODE_FLAG_UNK_10 = 0x0010,
+	SCE_DISPLAY_SCREENMODE_FLAG_24_HTZ = 0x0020,
+	SCE_DISPLAY_SCREENMODE_FLAG_UNK_40 = 0x0040,
+	SCE_DISPLAY_SCREENMODE_FLAG_50_HTZ = 0x0080,
+	SCE_DISPLAY_SCREENMODE_FLAG_480P = 0x0300,
+	SCE_DISPLAY_SCREENMODE_FLAG_576P = 0x0400,
+	SCE_DISPLAY_SCREENMODE_FLAG_1080I = 0x0500,
+	SCE_DISPLAY_SCREENMODE_FLAG_720P = 0x0600,
+	SCE_DISPLAY_SCREENMODE_FLAG_1080P = 0x0700,
+	SCE_DISPLAY_SCREENMODE_FLAG_UNK_8000 = 0x8000 // Maybe standard mode. Custom PSVita oled sizes don't have this flag.
+} SceDisplayScreenModeFlag;
+
+typedef SceUInt32 SceDisplayScreenMode;
+
+typedef enum SceDisplayScanMode {
+	SCE_DISPLAY_SCANMODE_PROGRESSIVE = 0,
+	SCE_DISPLAY_SCANMODE_INTERLACED = 1
+} SceDisplayScanMode;
+
+typedef struct SceDisplayResolutionInfo { // size is 0x1C on FW 3.60
+    SceSize size;
+    SceDisplayScreenMode screenMode;
+    SceUInt32 width;
+    SceUInt32 height;
+    SceDisplayPixelFormat pixelformat;
+    SceDisplayScanMode scanMode;
+    float fps;
+} SceDisplayResolutionInfo;
+
+typedef enum SceDisplayFrameBufType {
+	SCE_DISPLAY_FRAMEBUF_GAME_APP = 0,
+	SCE_DISPLAY_FRAMEBUF_LIVEAREA = 1 // including HOME and PS overlays
+} SceDisplayFrameBufType;
+
+/* SceDisplay internal structures */
+
+typedef struct SceDisplayPlsFbInfo { // size is 0x44 on FW 3.60
+	SceDisplayFrameBuf fb_info;
+	unsigned int resolution;
+	uintptr_t paddr;
+	unsigned int pixelformat;
+	unsigned int resolution2;
+	unsigned int vblankcount;
+	unsigned int fb_set_vblankcount;
+	unsigned int unk30;
+	unsigned short src_w; // 0x34, counter
+	unsigned short src_h; // 0x36, counter
+	unsigned short dst_x; // 0x38
+	unsigned short dst_y; // 0x3A
+	unsigned int unk3C;
+	unsigned int unk40;
+} SceDisplayPlsFbInfo;
+
+typedef struct SceDisplayPls { // size is 0x1D8 on FW 3.60
+	SceDisplayPlsFbInfo fbs[2][2];
+	unsigned int unk110;
+	unsigned int unk114;
+	unsigned int unk118;
+	unsigned int unk11C;
+	unsigned int unk120;
+	unsigned int unk124;
+	unsigned int unk128;
+	unsigned int unk12C;
+	unsigned int unk130;
+	unsigned int unk134;
+	unsigned int unk138;
+	unsigned int unk13C;
+	unsigned int unk140;
+	unsigned int unk144;
+	unsigned int unk148;
+	unsigned int unk14C;
+	unsigned int unk150;
+	unsigned int unk154;
+	unsigned int unk158;
+	unsigned int unk15C;
+	unsigned int unk160;
+	unsigned int unk164;
+	unsigned int unk168;
+	unsigned int unk16C;
+	unsigned int unk170;
+	unsigned int unk174;
+	unsigned int unk178;
+	unsigned int unk17C;
+	unsigned int unk180;
+	unsigned int unk184;
+	unsigned int unk188;
+	unsigned int unk18C;
+	unsigned int unk190;
+	unsigned int unk194;
+	unsigned int vblankcount[2];
+	unsigned int unk1A0;
+	unsigned int unk1A4;
+	unsigned int unk1A8;
+	unsigned int unk1AC;
+	SceUID event; // 0x1B0
+	unsigned int fb_dimensions_value;
+	unsigned int unk1B8;
+	unsigned int unk1BC;
+	unsigned int unk1C0;
+	unsigned int unk1C4;
+	unsigned int unk1C8;
+	unsigned int unk1CC;
+	unsigned int unk1D0;
+	unsigned int unk1D4;
+} SceDisplayPls;
+
+typedef struct SceDisplayFbUnk { // size is 0x20 on FW 3.60
+	unsigned int idx; // ?
+	unsigned int pixelsize;
+	unsigned int unk08;
+	unsigned int width;
+	unsigned int height;
+	unsigned int unk14;
+	unsigned int height2;
+	unsigned int width2;
+} SceDisplayFbUnk;
+
+typedef struct SceDisplayFbUnk2 {
+	unsigned int height;
+	unsigned int width;
+} SceDisplayFbUnk2;
+
+typedef struct SceDisplayFbDataCurFbInfo { // size is 0x20 on FW 3.60
+	SceUID pid;		// +0x50, +0x70
+	void *paddr;		// +0x54, +0x74
+	unsigned int scaling;	// +0x58, +0x78
+	float scale;		// +0x5C, +0x7C
+	unsigned int vp_x;	// +0x60, +0x80  16.16
+	unsigned int vp_y;	// +0x64, +0x84  16.16
+	unsigned int vp_width;	// +0x68, +0x88  16.16
+	unsigned int vp_height;	// +0x6C, +0x8C  16.16
+} SceDisplayFbDataCurFbInfo;
+
+typedef struct SceDisplayFbData { // size is 0x98 on FW 3.60
+	int lock;
+	unsigned int enabled;
+	int initialized;
+	unsigned int vblankcount;
+	unsigned int cb_event_uid;
+	unsigned int unk14;
+	unsigned int pulse_event_value;
+	unsigned int dsi_bus;
+	unsigned int plane_idx0;
+	unsigned int plane_idx1;
+	unsigned int vic; // VIC or screenMode?
+	unsigned int dst_width;
+	unsigned int dst_height;
+	unsigned int conv_flags; // enable conv?
+	unsigned int dst_pixelformat; // ex: 0x00002000 (see IFTU Registers)
+	unsigned int pixelsize;
+	float refresh_rate;
+	unsigned int unk44;
+	unsigned int brightness; // 0x10000 = max
+	unsigned int invert_colors;
+	SceDisplayFbDataCurFbInfo fb_set_info[2]; // +0x50
+	unsigned int cb_uid;
+	unsigned int brightness_control_value;
+} SceDisplayFbData;
+
+/*
+v2 == 0
+LOAD:00C01724 ; SceIftuCscParams stru_C01724
+LOAD:00C01724 stru_C01724     DCD 0                   ; unk00
+LOAD:00C01724                 DCD 0                   ; unk04
+LOAD:00C01724                 DCD 0x3FF               ; unk08
+LOAD:00C01724                 DCD 0                   ; unk0C
+LOAD:00C01724                 DCD 0x3FF               ; unk10
+LOAD:00C01724                 DCD 0                   ; unk14
+
+LOAD:00C01724                 DCD 0x200               ; csc_rr
+LOAD:00C01724                 DCD 0                   ; csc_rg
+LOAD:00C01724                 DCD 0                   ; csc_rb
+LOAD:00C01724                 DCD 0                   ; csc_gr
+LOAD:00C01724                 DCD 0x200               ; csc_gg
+LOAD:00C01724                 DCD 0                   ; csc_gb
+LOAD:00C01724                 DCD 0                   ; csc_br
+LOAD:00C01724                 DCD 0                   ; csc_bg
+LOAD:00C01724                 DCD 0x200               ; csc_bb
+
+v2 & 1
+LOAD:00C0180C YCbCr_to_RGB_HDTV_C0180C
+LOAD:00C0180C                 DCD 0x40                ; unk00
+LOAD:00C0180C                 DCD 0x202               ; unk04
+
+LOAD:00C0180C                 DCD 0x3FF               ; unk08
+LOAD:00C0180C                 DCD 0                   ; unk0C
+LOAD:00C0180C                 DCD 0                   ; unk10
+LOAD:00C0180C                 DCD 0                   ; unk14
+
+LOAD:00C0180C                 DCD 0x254               ; csc_rr
+LOAD:00C0180C                 DCD 0                   ; csc_rg
+LOAD:00C0180C                 DCD 0x395               ; csc_rb
+LOAD:00C0180C                 DCD 0x254               ; csc_gr
+LOAD:00C0180C                 DCD 0xF93               ; csc_gg
+LOAD:00C0180C                 DCD 0xEF0               ; csc_gb
+LOAD:00C0180C                 DCD 0x254               ; csc_br
+LOAD:00C0180C                 DCD 0x439               ; csc_bg
+LOAD:00C0180C                 DCD 0                   ; csc_bb
+*/
+</source>
+
+== SceDisplayForDriver ==
+
+NIDs in this library are calculated as SHA1 so they can be bruteforced.
+
+=== sceDisplayGetPrimaryHeadForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || not present
+|-
+| 3.60 || 0xC8E554C5
+|}
+
+<source lang="C">SceDisplayHead sceDisplayGetPrimaryHeadForDriver(void);</source>
+
+=== sceDisplayEnableHeadForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x496032D6
+|}
+
+<source lang="C">int sceDisplayEnableHeadForDriver(SceDisplayHead head);</source>
+
+=== sceDisplayDisableHeadForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x43347565
+|}
+
+<source lang="C">int sceDisplayDisableHeadForDriver(SceDisplayHead head);</source>
+
+=== sceDisplayGetFrameBufForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEEDA2E54
+|}
+
+<source lang="C">
+/**
+ * Get current framebuffer parameters
+ *
+ * @param[inout] pFrameBuf - Pointer of the frame buffer
+ *
+ * @param[in] fb_idx - Index of frame buffer
+ *
+ * @param[in] iUpdateTimingMode - Specification of frame buffer start address update timing
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceDisplayGetFrameBufForDriver(SceDisplayFrameBuf *pFrameBuf, SceDisplayFrameBufType fb_idx, SceInt32 iUpdateTimingMode);
+</source>
+
+=== sceDisplayGetFrameBufInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x19F94C63
+|}
+
+<source lang="C">int sceDisplayGetFrameBufInternalForDriver(SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayFrameBuf *pFrameBuf, SceInt32 iUpdateTimingMode);</source>
+
+=== sceDisplayGetProcFrameBufInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3BC165EF
+|}
+
+Temp name was sceDisplayGetFrameBufInfoForPidForDriver.
+
+<source lang="C">
+/**
+ * Get the configured framebuffer information of a head and its framebuffer index for a PID
+ *
+ * @param[in] pid - PID of the process to get the framebuffer information from.
+ *                  It can either be a valid PID, -1 to use the current configured
+ *                  framebuffer for the head and fb_idx, or 0 to use the PID of the caller.
+ * @param[in] head - One of SceDisplayHead values
+ * @param[in] fb_idx - Can be 0 or 1
+ * @param[inout] pProcFrameBuf - Pointer to a ::SceDisplayProcFrameBuf structure
+ * which will receive the framebuffer information.
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceDisplayGetProcFrameBufInternalForDriver(SceUID pid, SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayProcFrameBuf *pProcFrameBuf);
+</source>
+
+=== sceDisplaySetFrameBufForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.74 || 0x289D82FE
+|}
+
+<source lang="C">int sceDisplaySetFrameBufForDriver(const SceDisplayFrameBuf* pFrameBuf, SceInt32 iUpdateTimingMode);</source>
+
+=== sceDisplaySetFrameBufInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x16466675
+|}
+
+<source lang="C">int sceDisplaySetFrameBufInternalForDriver(SceDisplayHead head, SceDisplayFrameBufType fb_idx, const SceDisplayFrameBuf *pFrameBuf, SceInt32 iUpdateTimingMode);</source>
+
+=== sceDisplayGetMaximumFrameBufResolutionForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x5AFE6CD3
+|}
+
+<source lang="C">int sceDisplayGetMaximumFrameBufResolutionForDriver(SceUInt32 *pWidth, SceUInt32 *pHeight);</source>
+
+=== sceDisplayGetRefreshRateInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x7911958E
+|}
+
+<source lang="C">
+/*
+Get number of frames per second and scanMode.
+This function obtains the theoretical number of frames per second in the current screen mode.
+The number of frames per second on the screen (touchscreen) is NTSC-compatible 59.94005994... Hz.
+Note that sceDisplayGetRefreshRateInternalForDriver() function returns a theoretical value, and that some error
+may be present relative to the actual time.
+head The target head
+pFps Pointer of type float * to obtain the number of frames per second
+pScanMode Pointer of type SceDisplayScanMode * to obtain the scan mode
+If an error occurs, a negative value is returned.
+*/
+SceInt32 sceDisplayGetRefreshRateInternalForDriver(SceDisplayHead head, float *pFps, SceDisplayScanMode *pScanMode);
+</source>
+
+=== sceDisplayGetResolutionInfoInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB3C6D647
+|}
+
+<source lang="C">int sceDisplayGetResolutionInfoInternalForDriver(SceDisplayHead head, SceDisplayResolutionInfo *pInfo);</source>
+
+=== sceDisplayGetVcountInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8B5DA27B
+|}
+
+<source lang="C">
+/*
+Get number of VSYNCs for a head.
+This function returns the value in which each VSYNC during free running is counted.
+It increases by 1 at every frame. A wrap-around occurs at 16 bits.
+*/
+SceUInt32 sceDisplayGetVcountInternalForDriver(SceDisplayHead head);
+</source>
+
+=== sceDisplaySetOwnerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB54962A1
+|}
+
+used in <code>SceAppMgr</code>
+
+<source lang="C">int sceDisplaySetOwnerForDriver(SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceUID pid);</source>
+
+=== sceDisplaySetInvertColorsForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x19140ACD
+|}
+
+<source lang="C">int sceDisplaySetInvertColorsForDriver(SceDisplayHead head, SceBool enable);</source>
+
+=== sceDisplayGetOutputModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xD2CED235
+|}
+
+<source lang="C">int sceDisplayGetOutputModeForDriver(SceDisplayHead head, SceDisplayScreenMode *pScreenMode, SceDisplayPixelFormat *pPixelformat);</source>
+
+=== sceDisplaySetOutputModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xAF5EE5BE
+|}
+
+<source lang="C">int sceDisplaySetOutputModeForDriver(SceDisplayHead head, SceDisplayScreenMode screenMode, SceDisplayPixelFormat pixelformat);</source>
+
+=== sceDisplaySetScaleConfForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEB390A76
+|}
+
+<source lang="C">
+// scale must be between 0.80000001 and 1.20000005
+// scaling arg has yet to be studied. scaling seems to be coded on 6 bits. Maybe it is a bitfield config.
+// scaling seen values: 1, 0x40, 0x80
+int sceDisplaySetScaleConfForDriver(float scale, SceDisplayHead head, SceDisplayFrameBufType fb_idx, int scaling);
+</source>
+
+=== sceDisplaySetMergeConfForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6B198052
+|}
+
+<source lang="C">int sceDisplaySetMergeConfForDriver(SceDisplayHead head, int control, SceUInt32 alpha);</source>
+
+=== sceDisplayGetActualViewportConfForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x40ACFE51
+|}
+
+<source lang="C">int sceDisplayGetActualViewportConfForDriver(SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayViewportConf *pViewportConf);</source>
+
+=== sceDisplaySetViewportConfForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xEE5EB52D
+|}
+
+<source lang="C">int sceDisplaySetViewportConfForDriver(SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayViewportConf *pViewportConf);</source>
+
+=== sceDisplayGetDeviceTypeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8D9A1CCE
+|}
+
+<source lang="C">
+// pDeviceType values: 0x101 or 0x103
+int sceDisplayGetDeviceTypeForDriver(SceDisplayHead head, SceUInt32 *pDeviceType);
+</source>
+
+=== sceDisplaySetBrightnessForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x9E3C6DC6
+|}
+
+<source lang="C">
+// Max value for brightness seems to be 0x10000 (untested).
+int sceDisplaySetBrightnessForDriver(SceDisplayHead head, SceUInt32 brightness);
+</source>
+
+=== sceDisplaySetColorSpaceModeForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8D79D187
+|}
+
+<source lang="C">
+// mode can be 0, 1 or 2
+int sceDisplaySetColorSpaceModeForDriver(SceDisplayHead head, SceUInt32 mode);
+</source>
+
+=== sceDisplayRegisterFrameBufCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6E22990E
+|}
+
+<source lang="C">int sceDisplayRegisterFrameBufCallbackForDriver(SceUID uid);</source>
+
+=== sceDisplayRegisterFrameBufCallbackInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xFA7CE579
+|}
+
+<source lang="C">int sceDisplayRegisterFrameBufCallbackInternalForDriver(SceDisplayHead head, SceUID uid);</source>
+
+=== sceDisplayRegisterVblankStartCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x7FB0BD28
+|}
+
+<source lang="C">int sceDisplayRegisterVblankStartCallbackForDriver(SceUID uid);</source>
+
+=== sceDisplayRegisterVblankStartCallbackInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x4AE2A2B1
+|}
+
+<source lang="C">int sceDisplayRegisterVblankStartCallbackInternalForDriver(SceDisplayHead head, SceUID uid);</source>
+
+=== sceDisplayUnregisterVblankStartCallbackForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x4B27191F
+|}
+
+<source lang="C">int sceDisplayUnregisterVblankStartCallbackForDriver(SceUID uid);</source>
+
+=== sceDisplayUnregisterVblankStartCallbackInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB027433E
+|}
+
+<source lang="C">int sceDisplayUnregisterVblankStartCallbackInternalForDriver(SceDisplayHead head, SceUID uid);</source>
+
+=== sceDisplayWaitSetFrameBufForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x1C0C9C4A
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufForDriver(void);</source>
+
+=== sceDisplayWaitSetFrameBufInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0x12A77662
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufInternalForDriver(SceDisplayHead head, int a2);</source>
+
+=== sceDisplayWaitSetFrameBufCBForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x9D7F203C
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufCBForDriver(void);</source>
+
+=== sceDisplayWaitSetFrameBufCBInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x35466D63
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufCBInternalForDriver(SceDisplayHead head, int a2);</source>
+
+=== sceDisplayWaitSetFrameBufMultiForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xE6D27E0A
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufMultiForDriver(SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitSetFrameBufMultiInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xF83C95B1
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufMultiInternalForDriver(SceDisplayHead head, int a2, SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitSetFrameBufMultiCBForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x863EACBE
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufMultiCBForDriver(SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitSetFrameBufMultiCBInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x6DC8F0F5
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitSetFrameBufMultiCBInternalForDriver(SceDisplayHead head, int a2, SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitVblankStartForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x984C27E7
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartForDriver(void);</source>
+
+=== sceDisplayWaitVblankStartInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB80CA224
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartInternalForDriver(SceDisplayHead head);</source>
+
+=== sceDisplayWaitVblankStartCBForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x46F186C3
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartCBForDriver(void);</source>
+
+=== sceDisplayWaitVblankStartCBInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x8F3C0E19
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartCBInternalForDriver(SceDisplayHead head);</source>
+
+=== sceDisplayWaitVblankStartMultiForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x40F1469C
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartMultiForDriver(SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitVblankStartMultiInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x32287576
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartMultiInternalForDriver(SceDisplayHead head, SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitVblankStartMultiCBForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x77ED8B3A
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartMultiCBForDriver(SceUInt32 uiVcount);</source>
+
+=== sceDisplayWaitVblankStartMultiCBInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x61421AAF
+|}
+
+<source lang="C">SceInt32 sceDisplayWaitVblankStartMultiCBInternalForDriver(SceDisplayHead head, SceUInt32 uiVcount);</source>
+
+=== sceDisplayCaptureFrameBufDMACForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xF116D0B4
+|}
+
+<source lang="C">SceInt32 sceDisplayCaptureFrameBufDMACForDriver(SceUID pid, SceDisplayCaptureFrameBuf *pCaptureFrameBuf);</source>
+
+=== sceDisplayCaptureFrameBufDMACInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x707EEE2E
+|}
+
+used in <code>sceAppMgrCaptureFrameBufDMACByAppId</code> together with <code>sceDisplayGetPrimaryHeadForDriver</code>
+
+<source lang="C">SceInt32 sceDisplayCaptureFrameBufDMACInternalForDriver(SceUID pid, SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayCaptureFrameBuf *pCaptureFrameBuf);</source>
+
+=== sceDisplayCaptureFrameBufIFTUForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xB0CED8BC
+|}
+
+<source lang="C">SceInt32 sceDisplayCaptureFrameBufIFTUForDriver(SceUID pid, SceDisplayCaptureFrameBuf *pCaptureFrameBuf);</source>
+
+=== sceDisplayCaptureFrameBufIFTUInternalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xD4C812E5
+|}
+
+used in <code>sceAppMgrCaptureFrameBufIFTUByAppId</code> together with <code>sceDisplayGetPrimaryHeadForDriver</code>
+
+<source lang="C">SceInt32 sceDisplayCaptureFrameBufIFTUInternalForDriver(SceUID pid, SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayCaptureFrameBuf *pCaptureFrameBuf);</source>
+
+=== SceDisplayForDriver_086DEFB6 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x086DEFB6
+|}
+
+used in <code>SceGpuEs4</code>
+
+<source lang="C">int SceDisplayForDriver_086DEFB6(SceUInt32 vcount_flags, SceUID pid);</source>
+
+=== SceDisplayForDriver_332C5410 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.03-3.60 || 0x332C5410
+|}
+
+Used in <code>SceCompat</code> in <code>SceCompatLcdc</code> interrupt handler and [[SceCompat#sceCompatLCDCSync]].
+
+Calls [[SceLowio#sceIftuConvertForDriver]].
+
+<source lang="C">int SceDisplayForDriver_332C5410(SceDisplayHead head);</source>
+
+=== SceDisplayForDriver_3D95D478 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x3D95D478
+|}
+
+Calls [[SceLcd#SceLcdForDriver_1D73D7F3]].
+
+<source lang="C">
+// head must be 0
+int SceDisplayForDriver_3D95D478(SceDisplayHead head, SceUInt32 value);
+</source>
+
+=== SceDisplayForDriver_BC76296A ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xBC76296A
+|}
+
+used in <code>SceAppMgr</code>
+
+<source lang="C">int SceDisplayForDriver_BC76296A(SceBool a1);</source>
+
+=== SceDisplayForDriver_311BF561 ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || 0x311BF561
+|-
+| 3.60 || not present
+|}
+
+Wrapper for [[SceLowio#SceIftuForDriver_0FCBF457]].
+
+<source lang="C">int SceDisplayForDriver_311BF561(SceDisplayHead head, SceUInt32 maybe_fb_idx, SceIftuCscParams *pParams);</source>
+
+=== SceDisplayForDriver_7595D44F ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || 0x7595D44F
+|-
+| 3.60 || not present
+|}
+
+Wrapper for [[SceLowio#SceIftuForDriver_D64F4C6B]].
+
+<source lang="C">int SceDisplayForDriver_7595D44F(SceDisplayHead head, SceUInt32 maybe_fb_idx, SceIftuCscParams *pParams);</source>
+
+== SceDisplay ==
+
+=== sceDisplayGetPrimaryHead ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940 || not present
+|-
+| 3.60 || 0x7178FADA
+|}
+
+<source lang="C">SceDisplayHead sceDisplayGetPrimaryHead(void);</source>
+
+=== _sceDisplayGetFrameBuf ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xA753B0CA
+|}
+
+<source lang="C">
+// Structure to check
+typedef struct SceDisplayGetFrameBufOpt {
+    SceInt32 iUpdateTimingMode;
+    SceSize frameBufSize;
+} SceDisplayGetFrameBufOpt;
+
+int _sceDisplayGetFrameBuf(SceDisplayFrameBuf *pFrameBuf, SceDisplayFrameBufType fb_idx, SceDisplayGetFrameBufOpt *pOpt);
+</source>
+
+=== _sceDisplayGetFrameBufInternal ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x86A8E436
+|}
+
+<source lang="C">
+typedef struct SceDisplayGetFrameBufInternalOpt {
+    SceInt32 iUpdateTimingMode;
+    SceSize frameBufSize;
+} SceDisplayGetFrameBufInternalOpt;
+
+int _sceDisplayGetFrameBuf(SceDisplayHead head, SceDisplayFrameBufType fb_idx, SceDisplayFrameBuf *pFrameBuf, SceDisplayGetFrameBufInternalOpt *pOpt);
+</source>
+
+=== _sceDisplaySetFrameBuf ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xF51523CB
+|}
+
+<source lang="C">
+typedef struct SceDisplaySetFrameBufOpt {
+    SceSize frameBufSize;
+} SceDisplaySetFrameBufOpt;
+
+int _sceDisplaySetFrameBuf(const SceDisplayFrameBuf *pFrameBuf, SceInt32 iUpdateTimingMode, SceDisplaySetFrameBufInternalOpt *pOpt);
+</source>
+
+=== _sceDisplaySetFrameBufInternal ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x7A8CB78E
+|}
+
+<source lang="C">
+typedef struct SceDisplaySetFrameBufInternalOpt {
+    SceInt32 iUpdateTimingMode;
+    SceSize frameBufSize;
+} SceDisplaySetFrameBufInternalOpt;
+
+int _sceDisplaySetFrameBufInternal(SceDisplayHead head, SceDisplayFrameBufType fb_idx, const SceDisplayFrameBuf *pFrameBuf, SceDisplaySetFrameBufInternalOpt *pOpt);
+</source>
+
+=== _sceDisplaySetFrameBufForCompat ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x45BCB941
+|}
+
+<source lang="C">
+typedef struct SceDisplaySetFrameBufForCompatOpt { // size is 0x18 on FW 3.60
+    SceSize size;
+    SceDisplayFrameBuf *pFrameBuf;                 // Optional: zero to skip
+    SceDisplayCaptureFrameBuf *pCaptureFrameBuf;   // Optional: zero to skip
+    SceSize frameBufSize;
+    SceSize captureFrameBufSize;
+    int unk_14;                                    // Seems unused
+} SceDisplaySetFrameBufForCompatOpt;
+
+int _sceDisplaySetFrameBufForCompat(int a1, int a2, int a3, SceDisplaySetFrameBufForCompatOpt *pOpt);</source>
+
+=== _sceDisplayGetMaximumFrameBufResolution ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0x2EBFC7CB
+|}
+
+<source lang="C">int _sceDisplayGetMaximumFrameBufResolution(SceUInt32 *width, SceUInt32 *height);</source>
+
+=== _sceDisplayGetResolutionInfoInternal ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60 || 0xFEFEB240
+|}
+
+<source lang="C">int _sceDisplayGetResolutionInfoInternal(SceDisplayHead head, SceDisplayResolutionInfo *pInfo, SceSize infoSize);</source>
+
+=== sceDisplayGetRefreshRate ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.60 || 0xA08CA60D
+|}
+
+Old SDK name was sceDisplayGetFramePerSec.
+
+<source lang="C">
+/*
+Get number of frames per second.
+This function obtains the theoretical number of frames per second in the current screen mode.
+The number of frames per second on the screen (touchscreen) is NTSC-compatible 59.94005994... Hz.
+Note that sceDisplayGetRefreshRate() function returns a theoretical value, and that some error
+may be present relative to the actual time.
+pFps Pointer of type float * to obtain the number of frames per second
+If an error occurs, a negative value is returned.
+*/
+SceInt32 sceDisplayGetRefreshRate(float *pFps);
+</source>
+
+=== sceDisplayGetVcountInternal ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x9686859E
+|}
+
+<source lang="C">
+/*
+Get number of VSYNCs for a head.
+This function returns the value in which each VSYNC during free running is counted.
+It increases by 1 at every frame. A wrap-around occurs at 16 bits.
+*/
+SceUInt32 sceDisplayGetVcountInternal(SceDisplayHead head);
+</source>
+
+=== sceDisplayGetVcount ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xB6FDE0BA
+|}
+
+<source lang="C">
+/*
+Get number of VSYNCs.
+This function returns the value in which each VSYNC during free running is counted.
+It increases by 1 at every frame. A wrap-around occurs at 16 bits.
+*/
+SceUInt32 sceDisplayGetVcount(void);
+</source>
+
+=== sceDisplayRegisterVblankStartCallback ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x6BDF4C4D
+|}
+
+<source lang="C">
+SceInt32 vblankcallback(SceUID notifyId, SceInt32 notifyCount, SceInt32 notifyArg, void *pCommon);
+
+/*
+Register VBLANK callback function.
+This function sets the callback function to be called at the each start of VBLANK.
+By registering with the sceDisplayRegisterVblankStartCallback() function the SceUID of the callback created with the
+sceKernelCreateCallback() function, the callback is notified at each VBLANK start. The callback function is actually
+called when the thread that has created the callback is placed in WAIT state by a wait function with "CB" at the end
+of the function name.
+uid Callback SceUID
+*/
+SceInt32 sceDisplayRegisterVblankStartCallback(SceUID uid);
+</source>
+
+=== sceDisplayUnregisterVblankStartCallback ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x98436A80
+|}
+
+<source lang="C">
+/*
+Unregister VBLANK callback.
+This function unregisters the callback notified at each start of VBLANK.
+Please unregister the callback function first if you wish to delete the callback function with sceKernelDeleteCallback().
+uid Callback SceUID
+*/
+SceInt32 sceDisplayUnregisterVblankStartCallback(SceUID uid);
+</source>
+
+=== sceDisplayWaitSetFrameBuf ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x9423560C
+|}
+
+<source lang="C">
+/*
+Wait for start of VBLANK interval from the last update of frame buffer.
+This function places the thread in WAIT state until the start of the next VBLANK interval taking the last update of the display frame buffer performed with sceDisplaySetFrameBuf() function as the starting point.
+Regardless of whether a VBLANK interval was in progress when the sceDisplayWaitSetFrameBuf() or sceDisplayWaitSetFrameBufCB() function was called, the thread enters WAIT state until the start of the next VBLANK interval taking the thread on which the display frame buffer was updated with the sceDisplaySetFrameBuf() function as the starting point.
+In the state in which the frame buffer update has been registered with the sceDisplaySetFrameBuf() function, if sceDisplayWaitSetFrameBuf() or sceDisplayWaitSetFrameBufCB() is called after the start timing of the next VBLANK has elapsed, the thread will not enter WAIT state and will return because the frame buffer has been already updated. In this case, the phase in which the thread returns from this function is undefined in the VSYNC cycles.
+The sceDisplayWaitSetFrameBuf() function does not execute a thread manager callback during a WAIT state. If you also want to perform callback processing during the WAIT state, use the sceDisplayWaitSetFrameBufCB() function.
+*/
+SceInt32 sceDisplayWaitSetFrameBuf(void);
+</source>
+
+=== sceDisplayWaitSetFrameBufCB ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x814C90AF
+|}
+
+<source lang="C">
+/*
+Wait for start of VBLANK interval from the last update of frame buffer.
+This function places the thread in WAIT state until the start of the next VBLANK interval taking the last update of the display frame buffer performed with sceDisplaySetFrameBuf() function as the starting point.
+Regardless of whether a VBLANK interval was in progress when the sceDisplayWaitSetFrameBuf() or sceDisplayWaitSetFrameBufCB() function was called, the thread enters WAIT state until the start of the next VBLANK interval taking the thread on which the display frame buffer was updated with the sceDisplaySetFrameBuf() function as the starting point.
+In the state in which the frame buffer update has been registered with the sceDisplaySetFrameBuf() function, if sceDisplayWaitSetFrameBuf() or sceDisplayWaitSetFrameBufCB() is called after the start timing of the next VBLANK has elapsed, the thread will not enter WAIT state and will return because the frame buffer has been already updated. In this case, the phase in which the thread returns from this function is undefined in the VSYNC cycles.
+The sceDisplayWaitSetFrameBuf() function does not execute a thread manager callback during a WAIT state. If you also want to perform callback processing during the WAIT state, use the sceDisplayWaitSetFrameBufCB() function.
+*/
+SceInt32 sceDisplayWaitSetFrameBufCB(void);
+</source>
+
+=== sceDisplayWaitSetFrameBufMulti ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x7D9864A8
+|}
+
+<source lang="C">
+/*
+Wait for start of multiple VBLANK intervals from the last update of frame buffer.
+This function places the thread in WAIT state until the start of the next VBLANK, after the specified number of
+VSYNCs has elapsed, taking the last update of the display frame buffer performed with the sceDisplaySetFrameBuf()
+function as the starting point.
+The sceDisplayWaitSetFrameBufMulti() and sceDisplayWaitSetFrameBufMultiCB() functions make the thread wait until
+the next VBLANK after the specified number of VSYNCs have elapsed as determined from the VSYNC count that the last
+frame buffer update was performed.
+For example, if the sceDisplayWaitSetFrameBufMulti() function is called with 2 specified for uiVcount, and no
+VSYNCs have elapsed since the last update of the frame buffer, the thread will wait until the start of the second
+VBLANK. If one VSYNC has elapsed since the last update of the frame buffer, the thread will wait until the start
+of the next VBLANK. If two or more VSYNCs have elapsed since the last update of the frame buffer, the thread will
+not perform any wait operations. If the function is called with 1 specified for uiVcount, the same operations as
+sceDisplayWaitSetFrameBuf() and sceDisplayWaitSetFrameBufCB() will be performed.
+The sceDisplayWaitSetFrameBufMulti() function does not execute a thread manager callback during a WAIT state. If
+you also want to perform callback processing during the WAIT state, use the sceDisplayWaitSetFrameBufMultiCB() function.
+uiVcount Number of VSYNC cycles to wait for (1 to 65535)
+*/
+SceInt32 sceDisplayWaitSetFrameBufMulti(SceUInt32 uiVcount);
+</source>
+
+=== sceDisplayWaitSetFrameBufMultiCB ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x3E796EF5
+|}
+
+<source lang="C">
+/*
+Wait for start of multiple VBLANK intervals from the last update of frame buffer.
+This function places the thread in WAIT state until the start of the next VBLANK, after the specified number of
+VSYNCs has elapsed, taking the last update of the display frame buffer performed with the sceDisplaySetFrameBuf()
+function as the starting point.
+The sceDisplayWaitSetFrameBufMulti() and sceDisplayWaitSetFrameBufMultiCB() functions make the thread wait until
+the next VBLANK after the specified number of VSYNCs have elapsed as determined from the VSYNC count that the last
+frame buffer update was performed.
+For example, if the sceDisplayWaitSetFrameBufMulti() function is called with 2 specified for uiVcount, and no
+VSYNCs have elapsed since the last update of the frame buffer, the thread will wait until the start of the second
+VBLANK. If one VSYNC has elapsed since the last update of the frame buffer, the thread will wait until the start
+of the next VBLANK. If two or more VSYNCs have elapsed since the last update of the frame buffer, the thread will
+not perform any wait operations. If the function is called with 1 specified for uiVcount, the same operations as
+sceDisplayWaitSetFrameBuf() and sceDisplayWaitSetFrameBufCB() will be performed.
+The sceDisplayWaitSetFrameBufMulti() function does not execute a thread manager callback during a WAIT state. If
+you also want to perform callback processing during the WAIT state, use the sceDisplayWaitSetFrameBufMultiCB() function.
+uiVcount Number of VSYNC cycles to wait for (1 to 65535)
+*/
+SceInt32 sceDisplayWaitSetFrameBufMultiCB(SceUInt32 uiVcount);
+</source>
+
+=== sceDisplayWaitVblankStartMulti ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0xDD0A13B8
+|}
+
+<source lang="C">
+/*
+Wait for start of multiple VBLANK intervals for each thread.
+This function places the thread in WAIT state until the start of the next VBLANK, after the
+specified number of VSYNCs has elapsed since the last time a VBLANK wait function was called.
+The sceDisplayWaitVblankStartMulti() and sceDisplayWaitVblankStartMultiCB() functions make the
+respective thread wait until the next VBLANK after the specified number of VSYNCs have elapsed
+as determined from the VSYNC count that was returned from the last VBLANK wait state, that was
+recorded for each thread.
+For example, if the sceDisplayWaitVblankStartMulti() function is called with 2 specified for
+uiVcount, and no VSYNCs have elapsed since the last call, the thread will wait until the start
+of the second VBLANK. If one VSYNC has elapsed since the last call, the thread will wait until
+the start of the next VBLANK. If two or more VSYNCs have elapsed since the last call, the thread
+will start at the next VBLANK. This enables the system to run at a fixed FPS as long as no
+processing drop occurs. If the function is called with 1 specified for uiVcount, the same
+operations as sceDisplayWaitVblankStart() and sceDisplayWaitVblankStartCB() will be performed.
+The sceDisplayWaitVblankStartMulti() function does not execute a thread manager callback during
+a WAIT state. If you also want to perform callback processing during the WAIT state, use the
+sceDisplayWaitVblankStartMultiCB() function.
+Use of the sceDisplayWaitVblankStartMulti() or sceDisplayWaitVblankStartMultiCB() function is
+not recommended while a callback function is executing.
+uiVcount Number of VSYNC cycles to wait for (1 to 65535)
+*/
+SceInt32 sceDisplayWaitVblankStartMulti(SceUInt32 uiVcount);
+</source>
+
+=== sceDisplayWaitVblankStartMultiCB ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x05F27764
+|}
+
+<source lang="C">
+/*
+Wait for start of multiple VBLANK intervals for each thread.
+This function places the thread in WAIT state until the start of the next VBLANK, after the
+specified number of VSYNCs has elapsed since the last time a VBLANK wait function was called.
+The sceDisplayWaitVblankStartMulti() and sceDisplayWaitVblankStartMultiCB() functions make the
+respective thread wait until the next VBLANK after the specified number of VSYNCs have elapsed
+as determined from the VSYNC count that was returned from the last VBLANK wait state, that was
+recorded for each thread.
+For example, if the sceDisplayWaitVblankStartMulti() function is called with 2 specified for
+uiVcount, and no VSYNCs have elapsed since the last call, the thread will wait until the start
+of the second VBLANK. If one VSYNC has elapsed since the last call, the thread will wait until
+the start of the next VBLANK. If two or more VSYNCs have elapsed since the last call, the thread
+will start at the next VBLANK. This enables the system to run at a fixed FPS as long as no
+processing drop occurs. If the function is called with 1 specified for uiVcount, the same
+operations as sceDisplayWaitVblankStart() and sceDisplayWaitVblankStartCB() will be performed.
+The sceDisplayWaitVblankStartMulti() function does not execute a thread manager callback during
+a WAIT state. If you also want to perform callback processing during the WAIT state, use the
+sceDisplayWaitVblankStartMultiCB() function.
+Use of the sceDisplayWaitVblankStartMulti() or sceDisplayWaitVblankStartMultiCB() function is
+not recommended while a callback function is executing.
+uiVcount Number of VSYNC cycles to wait for (1 to 65535)
+*/
+SceInt32 sceDisplayWaitVblankStartMultiCB(SceUInt32 uiVcount);
+</source>
+
+=== sceDisplayWaitVblankStart ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x5795E898
+|}
+
+<source lang="C">
+/*
+Thread wait for start of VBLANK interval.
+This function places the thread in WAIT state until the start of the next VBLANK interval.
+Regardless of whether a VBLANK interval was in progress when the sceDisplayWaitVblankStart() or sceDisplayWaitVblankStartCB() function was called, the thread enters WAIT state until the start of the next VBLANK interval.
+The sceDisplayWaitVblankStart() function does not execute a thread manager callback during a WAIT state. If you also want to perform callback processing during the WAIT state, use the sceDisplayWaitVblankStartCB() function.
+*/
+SceInt32 sceDisplayWaitVblankStart(void);
+</source>
+
+=== sceDisplayWaitVblankStartCB ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 1.69-3.60 || 0x78B41B92
+|}
+
+<source lang="C">
+/*
+Thread wait for start of VBLANK interval.
+This function places the thread in WAIT state until the start of the next VBLANK interval.
+Regardless of whether a VBLANK interval was in progress when the sceDisplayWaitVblankStart() or sceDisplayWaitVblankStartCB() function was called, the thread enters WAIT state until the start of the next VBLANK interval.
+The sceDisplayWaitVblankStart() function does not execute a thread manager callback during a WAIT state. If you also want to perform callback processing during the WAIT state, use the sceDisplayWaitVblankStartCB() function.
+*/
+SceInt32 sceDisplayWaitVblankStartCB(void);
+</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

@@ -1,0 +1,249 @@
+<!-- henkaku wiki, page "SceVeneziaWrapper", revision 20432 of 2023-08-09, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+On PS Vita, the [[Venezia]] processor works with a software framework named Codec Engine (CE). Codec Engine is also used by Texas Instruments in other devices. See [https://web.archive.org/web/20210114163743/https://processors.wiki.ti.com/index.php/Category:Codec_Engine TI Codec Engine documentation].
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 0.990.030-1.692.000 || Non-secure || Kernel
+|}
+
+'''For the equivalent of this module on System Software versions more recent than 1.692.000, see [[SceCodecEngineWrapper]].'''
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 0.990.030-1.692.000 || [[SceVeneziaWrapper#SceVeneziaWrapperForDriver|SceVeneziaWrapperForDriver]] || Non-secure || Kernel || 0x4F5231A4
+|-
+| 0.990.030-1.692.000 || [[SceVeneziaWrapper#SceVeneziaWrapper|SceVeneziaWrapper]] || Non-secure || User || 0x2B2DA8E1
+|}
+
+== SceVeneziaWrapperForDriver ==
+
+=== sceVeneziaGetVThreadProcessingResourceForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-1.692.000 || 0x788D332A
+|}
+
+=== sceVeneziaIsProcessSuspendedForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-1.692.000 || 0x97938556
+|}
+
+=== sceVeneziaMemcpyChainForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-1.692.000 || 0xC32A88F7
+|}
+
+<source lang="C">
+typedef struct SceVeneziaMemcpyChainParam { // size is 0x24 on FW 0.990
+    SceUInt32 unk_0; // mayse size or number of elements in the struct, must be greater or equals 9
+    SceUInt32 unk_4; // mayse size or number of elements in the struct, must be greater or equals 9
+    SceBool someId; // it affects which elements of the struct are used
+    SceUInt32 unk_C;
+    SceUInt32 unk_10;
+    SceUInt32 unk_14;
+    void *someSrc;
+    SceUInt32 unk_1C;
+    SceSize someSize;
+} SceVeneziaMemcpyChainParam;
+
+int sceVeneziaMemcpyChainForDriver(SceVeneziaMemcpyChainParam *pParam);
+</source>
+
+=== sceVipDmacMemcpyBlockingForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-1.692.000 || 0x2B78C6D2
+|}
+
+=== sceVeneziaConvertVirtualToPhysicalForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990.000-1.692.000 || 0x8BC041CA
+|}
+
+=== sceVeneziaConvertPhysicalToVirtualForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| .990.000-1.692.000 || 0x64DFA0A9
+|}
+
+== SceVeneziaWrapper ==
+
+=== _sceCodecEngineAllocMemoryFromUnmapMemBlock ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x03DCBDCA
+|}
+
+=== _sceCodecEngineChangeNumWorkerCoresMax ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x04BA9415
+|}
+
+=== _sceCodecEnginePmonStop ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x04D5F36B
+|}
+
+=== _sceCodecEngineGetMemoryState ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0x1E9E5A79
+|}
+
+=== _sceCodecEngineGetProcessorLoad ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0x241B194B
+|}
+
+=== _sceCodecEngineChangeNumWorkerCoresDefault ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x362E9415
+|}
+
+=== _sceCodecEnginePmonGetProcessorLoad ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x3EBA4982
+|}
+
+<source lang="C">
+typedef struct SceCodecEnginePmonGetProcessorLoadParam { // size is 8 on FW 0.990
+    SceSize outSize; // must be greater than 8
+    SceUInt32 reserved;
+} SceCodecEnginePmonGetProcessorLoadParam;
+
+int _sceCodecEnginePmonGetProcessorLoad(void *outBuf, SceCodecEnginePmonGetProcessorLoadParam *pParam);
+</source>
+
+=== _sceCodecEngineFreeMemoryFromUnmapMemBlock ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x489FF965
+|}
+
+=== _sceCodecEnginePmonStart ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0x6AF71F08
+|}
+
+=== _sceCodecEngineChangeNumWorkerCores ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0x7E5E1F38
+|}
+
+=== _sceCodecEngineResetNumRpcCalled ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0x8EFF2DAA
+|}
+
+=== _sceCodecEngineGetNumRpcCalled ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0x9B157692
+|}
+
+=== _sceCodecEngineCloseUnmapMemBlock ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0xAD30912D
+|}
+
+=== _sceCodecEngineOpenUnmapMemBlock ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0xB0E654EE
+|}
+
+=== _sceCodecEnginePmonReset ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-1.692.000 || 0xCA79BFC4
+|}
+
+=== _sceCodecEngineSetClockFrequency ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 1.000.071-1.692.000 || 0xDE5EF6CC
+|}
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

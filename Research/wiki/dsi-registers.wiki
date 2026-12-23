@@ -1,0 +1,1168 @@
+<!-- henkaku wiki, page "DSI Registers", revision 22045 of 2026-12-22, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The two MIPI DSI transmitters of the SoC. SceDsi0Reg drives the built-in OLED or LCD panel (head 0) and SceDsi1Reg the HDMI bridge (head 1). Each one has a timing generator, a small program engine that sends DSI packets, a read FIFO for panel responses, and a D-PHY.
+
+The registers from <code>0x400</code> to <code>0x518</code> follow the DSI-TX block of the Toshiba TC358768 bridge: the [https://www.100y.com.tw/pdf_file/35-TOSHIBA-TC358768AXBG.pdf TC358768AXBG Functional Specification] (section 5.2, from page 70) documents the same register names, offsets and bit fields. Sony extended the block: the configuration write port at <code>0x500</code> also takes packet and sequencing instructions, see [[#Programs]].
+
+The timing generator runs in transmitter clocks per pixel: 6 on two lanes, 4 on three lanes at 24 bits per pixel, and 5 on three lanes at 30 bits per pixel. The program engine runs two kinds of programs made of 32-bit words: the video program, which is loaded once per start and repeated every frame, and command programs, which send one panel command and stop.
+
+== MMIO Interfaces ==
+{| class='wikitable'
+|-
+! Name
+! Physical address
+! Interrupt code
+|-
+| SceDsi0Reg
+| 0xE5050000
+| 0xD5
+|-
+| SceDsi1Reg
+| 0xE5060000
+| 0xD2
+|}
+
+Both are mapped as one 0x1000 byte page of memory block type 0x20100806.
+
+== Registers ==
+{| class='wikitable'
+|-
+! Engine
+! Offset
+! Name
+! Size
+! Description
+|-
+| rowspan=31 style="text-align: center;" | Timing generator
+| 0x000
+| CONTROL
+| 4
+| Start mode, see [[#Start modes]]. 0 stops the output. Reads back 0 while the output runs (tested on hardware).
+|-
+| 0x004
+| VIDEO_MODE
+| 4
+| bits[1:0]: Video mode (0 = Progressive, 0b11 = Interlaced). bit[8]: phase adjust, set together with PHASE_ADJUST for the 30 bit three-lane 480p and 720p modes.
+|-
+| 0x008
+| H_TOTAL
+| 4
+| bits[31:0]: <code>(htotal * clocks_per_pixel) >> 1</code>
+|-
+| 0x00C
+| V_TOTAL
+| 4
+| Progressive: bits[31:0]: <code>vtotal</code>. Interlaced: bits[28:16]: <code>vtotal</code>, bits[12:0]: <code>(vtotal + 1) >> 1</code>. On HDMI the interrupt handler writes <code>vtotal + 1</code> for one frame to add a line when the output falls behind the target frame rate. A new value takes effect from the next frame: written in the middle of a frame, that frame keeps its old length (tested on hardware).
+|-
+| 0x010
+| H_START
+| 4
+| bits[31:0]: <code>0x10001</code>
+|-
+| 0x014
+| H_ACTIVE
+| 4
+| bits[31:16]: <code>((HSW + HBP) * clocks_per_pixel) >> 1</code>, bits[15:0]: <code>(((HSW + HBP + hact) * clocks_per_pixel) >> 1) + 1</code>
+|-
+| 0x018
+| H_ACTIVE_ADJUST
+| 4
+| Only written for the 30 bit three-lane 480p (0x131083A) and 720p (0x2890F0B) modes.
+|-
+| 0x01C
+| V_ACTIVE
+| 4
+| Progressive: bits[28:16]: <code>VSW + VBP</code>, bits[12:0]: <code>vtotal + 1 - VFP</code>. Interlaced: bits[28:16]: <code>VSW + VBP - 1</code>, bits[12:0]: <code>((vtotal + 1) >> 1) - VFP</code>
+|-
+| 0x020
+| V_ACTIVE_EVEN
+| 4
+| Interlaced only, the second field. bits[28:16]: <code>VSW + VBP + ((vtotal - 1) >> 1)</code>, bits[12:0]: <code>vtotal - VFP + 1</code>
+|-
+| 0x024
+| H_SYNC
+| 4
+| bits[31:16]: <code>(HSW * clocks_per_pixel) >> 1</code>, bit[0]: <code>1</code>
+|-
+| 0x028
+| H_SYNC_ADJUST
+| 4
+| Only written for the 30 bit three-lane 480p (0x9B0861) and 720p (0x63101D) modes.
+|-
+| 0x02C
+| V_START
+| 4
+| bits[31:0]: <code>0x10001</code>
+|-
+| 0x030
+| V_SYNC
+| 4
+| bits[28:16]: <code>VSW</code>, bits[15:0]: <code>(htotal * clocks_per_pixel) >> 1</code>
+|-
+| 0x034
+| V_SYNC_EVEN
+| 4
+| Interlaced only. bits[28:16]: <code>(vtotal + 1) >> 1</code>, bits[15:0]: <code>((htotal * clocks_per_pixel) >> 2) + 1</code>
+|-
+| 0x038
+| V_SYNC_EVEN_END
+| 4
+| Interlaced only. bits[28:16]: <code>VSW + ((vtotal + 1) >> 1)</code>, bits[15:0]: <code>(htotal * clocks_per_pixel) >> 2</code>
+|-
+| 0x03C
+| TIMING_ENABLE
+| 4
+| bits[31:0]: <code>1</code>
+|-
+| 0x040
+| LINE_INTERRUPT
+| 4
+| The lines the IFTU of the head starts fetching a frame on. bits[12:0]: the first field, <code>(VSW + VBP) - 8</code>. bits[28:16]: the second field of an interlaced frame, <code>((vtotal + 1) >> 1) + (VSW + VBP) - 8</code>. Progressive modes ignore bits[28:16]. The IFTU starts its fetch a few hundred clocks before the start of the line, and latches the bank selected in its control registers then, see [[IFTU Registers#Scanout timing]]. No INTERRUPT_STATUS bit follows this word: moving it moves the fetch and the bank switch, not the frame interrupt (tested on hardware with 10 and 40).
+|-
+| 0x048
+| PENDING
+| 4
+| bits[3:0]: video program words still queued. The stop sequence waits until they are 0. They never drain while the output runs: with the video program still running PENDING read 1 until a 0.5 s poll gave up. Writing 0 to CONTROL first lets them drain, PENDING then read 8 and went to 0 within 1 to 25 ms, at most one frame (tested on hardware on the HDMI head in 480p, 576p, 720p and 1080i).
+|-
+| 0x04C
+| POSITION
+| 4
+| The scan position, read only. [[SceLowio#sceDsiGetCurrentLineForDriver]] returns the line field minus 1. Tested on hardware in 480p, 720p, 1080p and 1080i:
+* bits[28:16]: the line, counting from 1 to vtotal. Interlaced frames count both fields in one sequence, 1 to 1125 in 1080i. At least 11 bits are used (1125 seen).
+* bits[12:0]: the clock within the line, counting from 1 to H_TOTAL and back to 1 at the start of each line. At least 13 bits are used (4400 seen in 1080).
+* bit[30]: the second field of an interlaced frame. Set from the middle of line <code>(vtotal + 1) >> 1</code> (563, around clock H_TOTAL / 2) to the end of the frame. Never set in progressive modes.
+* bit[31]: inside the active area. Set on lines <code>V_ACTIVE[28:16] + 1</code> to <code>V_ACTIVE[12:0] - 1</code> (and the same with V_ACTIVE_EVEN for the second field), and only between clocks <code>H_ACTIVE[31:16] + 1</code> and <code>H_ACTIVE[15:0] - 1</code> of those lines. In 720p that is lines 26 to 745 and clocks 521 to 3080.
+* No other bits are ever set.
+The clock counts at twice the pixel clock with 24 bit pixels on 3 lanes. In 720p a line takes 22245 ns and a frame 16683 us (59.94 Hz). Every frame has exactly vtotal lines, none are skipped. A read takes about 720 ns.
+|-
+| 0x050
+| INTERRUPT_STATUS
+| 4
+| Triggered interrupts, see [[#Interrupts]]. Write the read value back to acknowledge. A bit stays set until it is acknowledged, whether or not it is enabled in INTERRUPT_ENABLE, so it can be polled (tested on hardware).
+|-
+| 0x054
+| INTERRUPT_ENABLE
+| 4
+| One bit per sub-interrupt, see [[#Interrupts]].
+|-
+| 0x05C
+| FIELD_START
+| 4
+|
+{| class="wikitable"
+! Progressive !! Interlaced
+|-
+| 0x10001 || bits[28:16]: <code>(vtotal + 1) >> 1</code>, bits[15:0]: <code>1</code>
+|}
+Sets INTERRUPT_STATUS bit 1, the frame interrupt.
+|-
+| 0x060
+| ACTIVE_START
+| 4
+|
+{| class="wikitable"
+! Progressive !! Interlaced
+|-
+| bits[28:16]: <code>VSW + VBP</code>, bits[15:0]: <code>1</code> || bits[28:16]: <code>VSW + VBP + ((vtotal - 1) >> 1)</code>, bits[15:0]: <code>1</code>
+|}
+Sets INTERRUPT_STATUS bit 2 in progressive modes. With the interlaced values bit 2 was never seen set.
+|-
+| 0x064
+| FIELD_START_EVEN
+| 4
+| Interlaced only. bits[28:16]: <code>vtotal</code>, bits[15:0]: <code>1</code>. Sets INTERRUPT_STATUS bit 1 too, so the frame interrupt fires once per field.
+|-
+| 0x068
+| ACTIVE_START_EVEN
+| 4
+| Interlaced only. bits[28:16]: <code>VSW + VBP - 1</code>, bits[15:0]: <code>1</code>
+|-
+| 0x06C
+| FIELD_CONTROL
+| 4
+| Progressive: bits[28:16]: <code>VSW + VBP + (vtotal >> 1)</code>. Interlaced: bits[28:16]: <code>(vtotal + 1) >> 2</code>. Both with bit[30] and bit[0] set. Sets INTERRUPT_STATUS bit 3. With bit[30] clear, bit 3 is set again right after every acknowledge (over 4000 times in 100 ms). With bit[31] set and bit[30] clear, it is set twice per frame (tested on hardware).
+|-
+| 0x070
+| FIELD_CONTROL_EVEN
+| 4
+| Progressive: 0. Interlaced: bits[28:16]: <code>((vtotal + 1) * 3) >> 2</code>, with bit[30] and bit[0] set. Sets INTERRUPT_STATUS bit 4.
+|-
+| colspan=4 | FIELD_START to FIELD_CONTROL_EVEN are scan positions in the format of POSITION: bits[28:16] a line and bits[12:0] a clock in that line. The status bit is set when the scan reaches that position. Moving the line or the clock half moves the status bit with it, for example FIELD_START <code>0x000107D0</code> sets bit 1 at line 1 clock 2000 (tested on hardware in 720p).
+|-
+| 0x074
+| PHASE_ADJUST_0
+| 4
+| Only written for the 30 bit three-lane modes: 0x440 for 480p, 0 for 720p.
+|-
+| 0x078
+| PHASE_ADJUST_1
+| 4
+| Only written for the 30 bit three-lane modes: 4 for 480p, 0x444 for 720p.
+|-
+| colspan=4 | The timing words 0x018, 0x028 and 0x074 to 0x078, and the bit 8 of VIDEO_MODE, are only set for the 30 bit three-lane 480p and 720p HDMI modes. H_ACTIVE and H_SYNC are then fixed values too: 0x130083A and 0x9A0001 for 480p, 0x28A0F0B and 0x640001 for 720p.
+|-
+| rowspan=11 style="text-align: center;" | DSI-TX status and configuration
+| 0x40C
+| DSI_CONTROL
+| 4
+| DSI configuration, see [[#DSI_CONTROL]]. Read only, written through DSI_CONFW with address <code>0x03</code>.
+|-
+| 0x410
+| DSI_STATUS
+| 4
+| bit[0] <code>Hlt</code>: the DSI-TX stopped. bit[5] <code>RxEm</code>: the receive FIFO is empty. bit[6] <code>RxAE</code>: almost empty. bit[7] <code>RxAF</code>: almost full. bit[8] <code>RxAct</code>: receiving. bit[9] <code>TxAct</code>: transmitting. bit[20] (not in the TC358768): ready, a command program may start.
+|-
+| 0x414
+| DSI_INT
+| 4
+| Interrupt status, see [[#DSI_INT]]. Cleared through DSI_INT_CLR.
+|-
+| 0x418
+| DSI_INT_ENA
+| 4
+| Interrupt enables, one per DSI_INT bit. Written through DSI_CONFW with address <code>0x06</code>.
+|-
+| 0x430
+| DSICMD_RXFIFO
+| 4
+| Read responses, four bytes per word, least significant byte first.
+|-
+| 0x438
+| DSI_ACKERR_INTENA
+| 4
+| Interrupt enables of the errors the peripheral reports in its acknowledge and error report, see [[#Error enables]]. Written through DSI_CONFW with address <code>0x0E</code>.
+|-
+| 0x43C
+| DSI_ACKERR_HALT
+| 4
+| Which of those errors halt the DSI-TX. DSI_CONFW address <code>0x0F</code>.
+|-
+| 0x444
+| DSI_RXERR_INTENA
+| 4
+| Interrupt enables of the errors the receiver of the host detects. DSI_CONFW address <code>0x11</code>.
+|-
+| 0x448
+| DSI_RXERR_HALT
+| 4
+| Which of those errors halt the DSI-TX. DSI_CONFW address <code>0x12</code>.
+|-
+| 0x450
+| DSI_ERR_INTENA
+| 4
+| Interrupt enables of the other DSI errors, see [[#Error enables]]. DSI_CONFW address <code>0x14</code>.
+|-
+| 0x454
+| DSI_ERR_HALT
+| 4
+| Which of those errors halt the DSI-TX. DSI_CONFW address <code>0x15</code>.
+|-
+| rowspan=8 style="text-align: center;" | Program engine
+| 0x500
+| DSI_CONFW
+| 4
+| Configuration write and LP command port of the TC358768, also the video program queue. Write the video program here one word at a time, see [[#Programs]].
+|-
+| 0x504
+| DSI_RESET
+| 4
+| bit[0] <code>RstMdl</code>: reset the DSI layer. bit[1] <code>RstCnf</code>: reset the configuration. bit[4] <code>RstRxF</code>: reset the receive FIFO. The Vita writes <code>8</code> before a command program and <code>12</code> before the blanking program of the stop sequence, so bits 2 and 3, reserved on the TC358768, select something of its own.
+|-
+| 0x508
+| VIDEO_PROGRAM_START
+| 4
+| Write all ones to run the video program.
+|-
+| 0x50C
+| DSI_INT_CLR
+| 4
+| Write DSI_INT bits to clear them.
+|-
+| 0x510
+| COMMAND_PROGRAM
+| 4
+| Write a command program here one word at a time.
+|-
+| 0x514
+| PROGRAM_RESET
+| 4
+| Write all ones to drop the queued program words.
+|-
+| 0x518
+| DSI_START
+| 4
+| bit[0] <code>Strt</code>: supplies the clock to the DSI-TX modules. Set to 1 when the transmitter is enabled.
+|-
+| 0x51C
+| COMMAND_MODE
+| 4
+| 1 while a command program runs, 0 for video.
+|-
+| rowspan=7 style="text-align: center;" | D-PHY
+| 0x804
+| PHY_RESET
+| 4
+| Write 1 to reset the PHY, after the lane and timing setup and when stopping.
+|-
+| 0x810 to 0x830
+| PHY_TIMING[9]
+| 4 each
+| The D-PHY timing of the link rate, see [[#D-PHY timings]].
+|-
+| 0x834
+| LANE_ENABLE
+| 4
+| One bit per lane. 7 for head 0 (clock and two data lanes), 0xF for head 1 (clock and three data lanes). 0 when stopped.
+|-
+| 0x838
+| CONTINUOUS_CLOCK
+| 4
+| 1: the HS clock never drops to LP. 0: the clock lane is gated when data is in LP. Head 1 runs a continuous clock unless it drives output 1.
+|-
+| 0x83C
+| CLOCK_LANE_TIMING
+| 4
+| <code>PHY_TIMING[1] | PHY_TIMING[1] << 16</code>
+|-
+| 0x900 to 0x90C
+| LANE_CONFIG[4]
+| 4 each
+| bits[1:0] are set to 2 for each used lane on SoC revision 1 and later (ScePervasiveForDriver_714EEFB7 bits 8 to 16 above 0xFF). The fourth word is only written for head 1.
+|-
+| 0x940 to 0x94C
+| LANE_POWER[4]
+| 4 each
+| 0x200 powers the lane on, 1 powers it off. The fourth word is only written for head 1.
+|}
+
+== DSI_CONTROL ==
+
+Written with a DSI_CONFW instruction to address <code>0x03</code>, read at <code>0x40C</code>.
+
+{| class='wikitable'
+|-
+! Bit
+! Name
+! Meaning
+|-
+| 15
+| <code>dsi_mode</code>
+| 0: DSI mode.
+|-
+| 13
+| <code>PrToEn</code>
+| Enables the peripheral response timeout.
+|-
+| 12
+| <code>TaToEn</code>
+| Enables the bus turnaround timeout.
+|-
+| 11
+| <code>LrxToEn</code>
+| Enables the LP receive timeout.
+|-
+| 10
+| <code>HtxToEn</code>
+| Enables the HS transmit timeout.
+|-
+| 9
+| <code>CntDis</code>
+| Disables contention detection.
+|-
+| 8
+| <code>EccDis</code>
+| Keeps processing received data with multi-bit ECC errors.
+|-
+| 7
+| <code>TxMd</code>
+| 0: LP transmission. 1: HS transmission.
+|-
+| 6
+| <code>CrcDis</code>
+| Disables the CRC check of received long packets.
+|-
+| 5
+| <code>HsCkMd</code>
+| 0: discontinuous HS clock. 1: continuous HS clock.
+|-
+| 2:1
+| <code>NOL</code>
+| Number of data lanes minus one.
+|-
+| 0
+| <code>EoTDis</code>
+| 1: no EoT packet is sent at the end of an HS transfer.
+|}
+
+The values the Vita uses:
+
+* <code>0x3C23</code> (written by every command program on two lanes, <code>0x3C25</code> on three): all four timeouts enabled, contention detection and ECC and CRC checks on, LP transmission, continuous clock, two (three) lanes, no EoT packets.
+* <code>0x82</code> (set by the panel video program): HS transmission and two lanes.
+* <code>0xA2</code> (set by the HDMI video program on two lanes, <code>0xA4</code> on three): HS transmission, continuous clock and two (three) lanes.
+
+The video programs set these bits with mode 5, so they keep the bits a command program wrote.
+
+== DSI_INT ==
+
+{| class='wikitable'
+|-
+! Bit
+! Name
+! Meaning
+|-
+| 0
+| <code>IntAkEr</code>
+| An error from DSI_ACKERR.
+|-
+| 1
+| <code>IntRxEr</code>
+| An error from DSI_RXERR.
+|-
+| 2
+| <code>IntEr</code>
+| An error from DSI_ERR.
+|-
+| 3
+| <code>IntHlt</code>
+| The DSI-TX stopped on an error or a pause request.
+|-
+| 12
+| (not in the TC358768)
+| The command is done.
+|-
+| 18
+| <code>IntAck</code>
+| An acknowledge trigger was received.
+|-
+| 24
+| (not in the TC358768)
+| The blanking program of the stop sequence has run.
+|}
+
+A command program waits until bits <code>0x41007</code> (bits 0 to 2, 12 and 18) are clear after clearing DSI_INT, and until one of them is set again after leaving command mode.
+
+== Error enables ==
+
+DSI_ACKERR_INTENA has one bit per error of the MIPI DSI acknowledge and error report. The Vita writes <code>0xBF7F</code>, every error but bits 7 and 14:
+
+{| class='wikitable'
+|-
+! Bit
+! Error
+|-
+| 0
+| SoT error
+|-
+| 1
+| SoT sync error
+|-
+| 2
+| EoT sync error
+|-
+| 3
+| Escape mode entry command error
+|-
+| 4
+| LP transmit sync error
+|-
+| 5
+| Peripheral timeout error
+|-
+| 6
+| False control error
+|-
+| 7
+| Contention detected (not enabled)
+|-
+| 8
+| ECC error, single bit
+|-
+| 9
+| ECC error, multi bit
+|-
+| 10
+| Checksum error
+|-
+| 11
+| DSI data type not recognized
+|-
+| 12
+| DSI VC ID invalid
+|-
+| 13
+| Invalid transmission length
+|-
+| 14
+| Reserved (not enabled)
+|-
+| 15
+| DSI protocol violation
+|}
+
+DSI_ERR_INTENA has one bit per DSI_ERR error. The Vita writes <code>0x1FF</code>, every error but bit 9:
+
+{| class='wikitable'
+|-
+! Bit
+! Name
+! Error
+|-
+| 0
+| <code>Cntn</code>
+| Contention during LP transmission.
+|-
+| 1
+| <code>HTxBrk</code>
+| The byte stream broke during an HS transmission.
+|-
+| 2
+| <code>HTxTo</code>
+| HS transmit timeout.
+|-
+| 3
+| <code>QWrEr</code>
+| Write to a full command queue.
+|-
+| 4
+| <code>QUnk</code>
+| Unknown command or bad parameter in the command queue.
+|-
+| 5
+| <code>TeEr</code>
+| The peripheral did not send the expected tearing effect trigger.
+|-
+| 6
+| <code>RxFRdEr</code>
+| Read of an empty receive FIFO.
+|-
+| 7
+| <code>SynTo</code>
+| Synchronous wait timeout.
+|-
+| 8
+| <code>WCEr</code>
+| More payload bytes than expected.
+|-
+| 9
+| <code>InEr</code>
+| Internal error (not enabled).
+|}
+
+DSI_RXERR_INTENA gets <code>0x1AFFFF</code>, a mask over the receive errors of the host (timeouts, FIFO overflow, ECC and CRC errors, unknown data types). It is wider than the 16 bit DATA field of the TC358768 and sets bits that are reserved there. DSI_INT_ENA gets <code>0x043F0F</code>: bits 0 to 3 (the three error interrupts and halted), bit 18 (acknowledge), and bits 8 to 13, which are reserved on the TC358768 and include the command done bit 12.
+
+== Interrupts ==
+
+INTERRUPT_STATUS and INTERRUPT_ENABLE have one bit per sub-interrupt, 0 to 4. The handler acknowledges the status, then calls the sub-interrupt handler of each bit that is set and enabled.
+
+Each status bit is set when the scan reaches the position in one of the event words. The lines below were measured on hardware with the default words of each mode.
+
+{| class='wikitable'
+|-
+! Bit
+! Set at
+! 480p
+! 720p
+! 1080p
+! 1080i
+|-
+| 0
+| Never seen set.
+| - || - || - || -
+|-
+| 1
+| FIELD_START, and FIELD_START_EVEN when interlaced. The frame interrupt. On HDMI the handler also paces the frame rate: it adds the target pixels of a frame (scaled by [[SceLowio#sceDsiSetFrameRateRatioForDriver]]) and the output pixels, and when the output is a whole line ahead it writes <code>vtotal + 1</code> to V_TOTAL for one frame.
+| 1 || 1 || 1 || 563 and 1125
+|-
+| 2
+| ACTIVE_START, progressive modes only.
+| 36 || 25 || 41 || -
+|-
+| 3
+| FIELD_CONTROL.
+| 298 || 400 || 603 || 281
+|-
+| 4
+| FIELD_CONTROL_EVEN, interlaced modes only.
+| - || - || - || 844
+|}
+
+The frame interrupt comes before the IFTU latches the bank for the frame: in 720p bit 1 is set at line 1 and the bank is latched at the end of line 16 (the LINE_INTERRUPT line). A bank selected right after the frame interrupt is still shown in the same frame.
+
+== Start modes ==
+
+<code>sceDsiStartDisplayForDriver(head, start)</code> writes CONTROL last. <code>start</code> above 4 is refused. Start 1 on head 0, start 2 on head 1, and any value outside 1 to 4 write 1. Otherwise start 1, 2, 3 and 4 write 2, 2, 3 and 4.
+
+== Errors ==
+
+{| class='wikitable'
+|-
+! Code
+! Name
+! Meaning
+|-
+| 0x803F0600
+| SCE_DSI_ERROR_INVALID_HEAD
+| The head is above 1.
+|-
+| 0x803F0601
+| SCE_DSI_ERROR_INVALID_VIC
+| The VIC is not in the table, or has no mode on this panel.
+|-
+| 0x803F0602
+| SCE_DSI_ERROR_INVALID_PARAM
+| A bad lane count, pixel size, start mode or read size.
+|-
+| 0x803F0603
+| SCE_DSI_ERROR_NOT_ENABLED
+| The transmitter is not started.
+|}
+
+== Programs ==
+
+Program words are written to DSI_CONFW (<code>0x500</code>, the video program) or to COMMAND_PROGRAM (<code>0x510</code>). They use the DSI_CONFW and DSI_LPCMD formats of the TC358768, plus Sony's own packet and sequencing instructions. A word is one of:
+
+{| class='wikitable'
+|-
+! Bits 31 to 24
+! Word
+! Meaning
+|-
+| 0x04
+| <code>0x04000000 | words << 16 | count</code>
+| Repeat the next <code>words</code> words <code>count</code> times. 0xFFFF repeats forever, which is how the video program loops every frame.
+|-
+| 0x0C
+| <code>0x0C000000</code>
+| End of the program.
+|-
+| 0x10
+| <code>0x10000000 | packet</code>
+| Send a DSI short packet. The low 24 bits are the packet header without ECC: data type and virtual channel in bits 0 to 7, then the two data bytes.
+|-
+| 0x28
+| <code>0x28000000 | events</code>
+| Hold the lanes until the timing generator reaches the events in the mask, see below.
+|-
+| 0x30
+| <code>0x30000000 | lanes << 3 | code</code>
+| LP command (DSI_LPCMD). <code>lanes</code> (bits 7 to 3) selects the clock lane (bit 3) and data lanes 0 to 3 (bits 4 to 7) for codes 0 and 1. <code>code</code> (bits 2 to 0): 0 enters ULPS, 1 enters the LP stop state, 2 sends a remote application reset trigger on lane 0, 3 runs a bus turnaround (BTA) on lane 0, which then goes back to the LP stop state. A short write program sends <code>0x30000003</code> after its packet, so the peripheral can acknowledge it or report errors. A read request turns the bus around without it.
+|-
+| 0x40
+| <code>0x40000000 | count << 8 | type</code>
+| Send a DSI long packet of <code>count</code> bytes (16 bits) with the data type and virtual channel <code>type</code>.
+|-
+| <code>0x80</code> to <code>0x9F</code>
+| <code>0x80000000 | addr << 24 | data</code>
+| Writes <code>data</code> (24 bits) to the indirect register <code>addr</code> (bits 28 to 24, see [[#Indirect registers]]). This is mode 4 of DSI_CONFW, reserved on the TC358768, and the data field is 24 bits wide instead of 16. That it replaces the whole register is inferred from its use, not tested: the command programs write all of DSI_CONTROL with it, and the video programs only set bits on top.
+|-
+| <code>0xA0</code> to <code>0xBF</code>
+| <code>0xA0000000 | addr << 24 | data</code>
+| Sets the bits of <code>data</code> in the indirect register (mode 5).
+|-
+| <code>0xC0</code> to <code>0xDF</code>
+| <code>0xC0000000 | addr << 24 | data</code>
+| Clears the bits of <code>data</code> in the indirect register (mode 6). Not used by the Vita.
+|}
+
+=== Indirect registers ===
+
+The <code>addr</code> field of a configuration word selects the register at <code>0x400 + addr * 4</code>:
+
+{| class='wikitable'
+|-
+! Address
+! Register
+|-
+| <code>0x03</code>
+| DSI_CONTROL (<code>0x40C</code>)
+|-
+| <code>0x06</code>
+| DSI_INT_ENA (<code>0x418</code>)
+|-
+| <code>0x0E</code>
+| DSI_ACKERR_INTENA (<code>0x438</code>)
+|-
+| <code>0x0F</code>
+| DSI_ACKERR_HALT (<code>0x43C</code>)
+|-
+| <code>0x11</code>
+| DSI_RXERR_INTENA (<code>0x444</code>)
+|-
+| <code>0x12</code>
+| DSI_RXERR_HALT (<code>0x448</code>)
+|-
+| <code>0x14</code>
+| DSI_ERR_INTENA (<code>0x450</code>)
+|-
+| <code>0x15</code>
+| DSI_ERR_HALT (<code>0x454</code>)
+|}
+
+Wait events:
+{| class='wikitable'
+|-
+! Bit
+! Event
+|-
+| 0x1
+| Horizontal sync start.
+|-
+| 0x2
+| Horizontal sync end.
+|-
+| 0x4
+| Vertical sync start.
+|-
+| 0x8
+| Vertical sync end.
+|-
+| 0x10
+| End of the active area of the line (the end of the back porch).
+|-
+| 0x800000
+| The second field of an interlaced frame.
+|}
+
+=== DSI data types ===
+
+The packets use the MIPI DSI data types. The virtual channel is in bits 6 and 7. Head 1 sends interlaced video on virtual channel 2.
+
+{| class='wikitable'
+|-
+! Data type
+! Packet
+|-
+| 0x01
+| V Sync Start
+|-
+| 0x11
+| V Sync End
+|-
+| 0x21
+| H Sync Start
+|-
+| 0x31
+| H Sync End
+|-
+| 0x19
+| Blanking packet (long)
+|-
+| 0x3E
+| Packed pixel stream, 24 bit RGB888 (long)
+|-
+| 0x29
+| Packed pixel stream, 30 bit RGB101010 (long, <code>width * 30 / 8</code> bytes)
+|-
+| 0x03, 0x13, 0x23
+| Generic short write with 0, 1 and 2 parameters
+|-
+| 0x04, 0x14
+| Generic read request with 0 and 1 parameters
+|-
+| 0x05, 0x15
+| DCS short write with 0 and 1 parameters
+|-
+| 0x06
+| DCS read
+|-
+| 0x37
+| Set maximum return packet size
+|}
+
+=== C macros ===
+
+<source lang="c">
+/* Program words */
+#define DSI_PROG_REPEAT(words, count)	(0x04000000 | ((words) << 16) | ((count) & 0xFFFF))
+#define DSI_PROG_REPEAT_FOREVER(words)	DSI_PROG_REPEAT(words, 0xFFFF)
+#define DSI_PROG_END			0x0C000000
+#define DSI_PROG_SHORT(header)		(0x10000000 | ((header) & 0xFFFFFF))
+#define DSI_PROG_WAIT(events)		(0x28000000 | (events))
+#define DSI_PROG_LONG(type, bytes)	(0x40000000 | (((bytes) & 0xFFFF) << 8) | ((type) & 0xFF))
+
+/* Wait events */
+#define DSI_WAIT_HSYNC_START		0x000001
+#define DSI_WAIT_HSYNC_END		0x000002
+#define DSI_WAIT_VSYNC_START		0x000004
+#define DSI_WAIT_VSYNC_END		0x000008
+#define DSI_WAIT_ACTIVE_END		0x000010
+#define DSI_WAIT_SECOND_FIELD		0x800000
+
+/* MIPI DSI data types */
+#define DSI_DT_VSYNC_START		0x01
+#define DSI_DT_VSYNC_END		0x11
+#define DSI_DT_HSYNC_START		0x21
+#define DSI_DT_HSYNC_END		0x31
+#define DSI_DT_GENERIC_SHORT_WRITE_0	0x03
+#define DSI_DT_GENERIC_SHORT_WRITE_1	0x13
+#define DSI_DT_GENERIC_SHORT_WRITE_2	0x23
+#define DSI_DT_GENERIC_READ_0		0x04
+#define DSI_DT_GENERIC_READ_1		0x14
+#define DSI_DT_DCS_SHORT_WRITE_0	0x05
+#define DSI_DT_DCS_SHORT_WRITE_1	0x15
+#define DSI_DT_DCS_READ			0x06
+#define DSI_DT_SET_MAX_RETURN_SIZE	0x37
+#define DSI_DT_BLANKING			0x19
+#define DSI_DT_PIXELS_RGB101010		0x29
+#define DSI_DT_PIXELS_RGB888		0x3E
+
+#define DSI_VC(channel)			(((channel) & 3) << 6)
+
+/* Short packet headers: data type, then the two data bytes */
+#define DSI_SHORT_HEADER(type, data0, data1) \
+	(((type) & 0xFF) | (((data0) & 0xFF) << 8) | (((data1) & 0xFF) << 16))
+#define DSI_DCS_SHORT_WRITE_0(cmd)	DSI_SHORT_HEADER(DSI_DT_DCS_SHORT_WRITE_0, cmd, 0)
+#define DSI_DCS_SHORT_WRITE_1(cmd, val)	DSI_SHORT_HEADER(DSI_DT_DCS_SHORT_WRITE_1, cmd, val)
+#define DSI_DCS_READ(cmd)		DSI_SHORT_HEADER(DSI_DT_DCS_READ, cmd, 0)
+#define DSI_GENERIC_WRITE_0()		DSI_SHORT_HEADER(DSI_DT_GENERIC_SHORT_WRITE_0, 0, 0)
+#define DSI_GENERIC_WRITE_1(p0)		DSI_SHORT_HEADER(DSI_DT_GENERIC_SHORT_WRITE_1, p0, 0)
+#define DSI_GENERIC_WRITE_2(p0, p1)	DSI_SHORT_HEADER(DSI_DT_GENERIC_SHORT_WRITE_2, p0, p1)
+#define DSI_GENERIC_READ_0()		DSI_SHORT_HEADER(DSI_DT_GENERIC_READ_0, 0, 0)
+#define DSI_GENERIC_READ_1(p0)		DSI_SHORT_HEADER(DSI_DT_GENERIC_READ_1, p0, 0)
+#define DSI_SET_MAX_RETURN_SIZE(size)	DSI_SHORT_HEADER(DSI_DT_SET_MAX_RETURN_SIZE, size, 0)
+
+/* Pixel stream packet of one line */
+#define DSI_PROG_PIXELS_RGB888(width, vc) \
+	DSI_PROG_LONG(DSI_DT_PIXELS_RGB888 | DSI_VC(vc), (width) * 3)
+#define DSI_PROG_PIXELS_RGB101010(width, vc) \
+	DSI_PROG_LONG(DSI_DT_PIXELS_RGB101010 | DSI_VC(vc), (width) * 30 / 8)
+
+/* Configuration words (DSI_CONFW): write, set bits, clear bits of an indirect register */
+#define DSI_PROG_CFG_WRITE(addr, data)	(0x80000000 | (((addr) & 0x1F) << 24) | ((data) & 0xFFFFFF))
+#define DSI_PROG_CFG_SET(addr, data)	(0xA0000000 | (((addr) & 0x1F) << 24) | ((data) & 0xFFFFFF))
+#define DSI_PROG_CFG_CLEAR(addr, data)	(0xC0000000 | (((addr) & 0x1F) << 24) | ((data) & 0xFFFFFF))
+
+/* Indirect register addresses, the register is at 0x400 + addr * 4 */
+#define DSI_CFG_CONTROL			0x03
+#define DSI_CFG_INT_ENA			0x06
+#define DSI_CFG_ACKERR_INTENA		0x0E
+#define DSI_CFG_ACKERR_HALT		0x0F
+#define DSI_CFG_RXERR_INTENA		0x11
+#define DSI_CFG_RXERR_HALT		0x12
+#define DSI_CFG_ERR_INTENA		0x14
+#define DSI_CFG_ERR_HALT		0x15
+
+/* LP commands (DSI_LPCMD) */
+#define DSI_PROG_LP_CMD(lanes, code)	(0x30000000 | (((lanes) & 0x1F) << 3) | ((code) & 7))
+#define DSI_LP_ENTER_ULPS		0
+#define DSI_LP_ENTER_STOP		1
+#define DSI_LP_RESET_TRIGGER		2
+#define DSI_LP_BTA			3
+#define DSI_PROG_BTA			DSI_PROG_LP_CMD(0, DSI_LP_BTA)	/* 0x30000003 */
+
+/* DSI_CONTROL (0x40C) */
+#define DSI_CONTROL_EOT_DISABLE		(1 << 0)
+#define DSI_CONTROL_NOL(lanes)		((((lanes) - 1) & 3) << 1)
+#define DSI_CONTROL_HS_CLOCK_CONTINUOUS	(1 << 5)
+#define DSI_CONTROL_CRC_DISABLE		(1 << 6)
+#define DSI_CONTROL_TX_HS		(1 << 7)
+#define DSI_CONTROL_ECC_DISABLE		(1 << 8)
+#define DSI_CONTROL_CONTENTION_DISABLE	(1 << 9)
+#define DSI_CONTROL_HSTX_TO_EN		(1 << 10)
+#define DSI_CONTROL_LPRX_TO_EN		(1 << 11)
+#define DSI_CONTROL_TA_TO_EN		(1 << 12)
+#define DSI_CONTROL_PR_TO_EN		(1 << 13)
+
+/* The DSI_CONTROL words the programs start with */
+#define DSI_CONTROL_COMMAND(lanes) /* 0x3C23 on two lanes, 0x3C25 on three */ \
+	(DSI_CONTROL_PR_TO_EN | DSI_CONTROL_TA_TO_EN | DSI_CONTROL_LPRX_TO_EN | DSI_CONTROL_HSTX_TO_EN | \
+	 DSI_CONTROL_HS_CLOCK_CONTINUOUS | DSI_CONTROL_NOL(lanes) | DSI_CONTROL_EOT_DISABLE)
+#define DSI_CONTROL_PANEL_VIDEO		(DSI_CONTROL_TX_HS | DSI_CONTROL_NOL(2))	/* 0x82 */
+#define DSI_CONTROL_HDMI_VIDEO(lanes) /* 0xA2 on two lanes, 0xA4 on three */ \
+	(DSI_CONTROL_TX_HS | DSI_CONTROL_HS_CLOCK_CONTINUOUS | DSI_CONTROL_NOL(lanes))
+
+/* DSI_STATUS (0x410) */
+#define DSI_STATUS_HALTED		0x00000001
+#define DSI_STATUS_RX_FIFO_EMPTY	0x00000020
+#define DSI_STATUS_RX_FIFO_ALMOST_EMPTY	0x00000040
+#define DSI_STATUS_RX_FIFO_ALMOST_FULL	0x00000080
+#define DSI_STATUS_RX_ACTIVE		0x00000100
+#define DSI_STATUS_TX_ACTIVE		0x00000200
+#define DSI_STATUS_READY		0x00100000
+
+/* DSI_INT (0x414), DSI_INT_ENA (0x418) and DSI_INT_CLR (0x50C) */
+#define DSI_INT_ACKERR			0x00000001
+#define DSI_INT_RXERR			0x00000002
+#define DSI_INT_ERR			0x00000004
+#define DSI_INT_HALTED			0x00000008
+#define DSI_INT_COMMAND_DONE		0x00001000
+#define DSI_INT_ACK			0x00040000
+#define DSI_INT_BLANKED			0x01000000
+#define DSI_INT_COMMAND_BUSY		(DSI_INT_ACKERR | DSI_INT_RXERR | DSI_INT_ERR | DSI_INT_COMMAND_DONE | DSI_INT_ACK)
+
+/* DSI_RESET (0x504) */
+#define DSI_RESET_MODULE		0x01
+#define DSI_RESET_CONFIG		0x02
+#define DSI_RESET_RX_FIFO		0x10
+#define DSI_RESET_BEFORE_COMMAND	8	/* bits not in the TC358768 */
+#define DSI_RESET_BEFORE_BLANK		12
+</source>
+
+=== Configuration words ===
+
+Every program starts by configuring DSI_CONTROL for its head and lane count, see [[#DSI_CONTROL]]:
+
+* A command program writes <code>0x83003C23</code> (<code>0x83003C25</code> on three lanes): DSI_CONTROL = <code>0x3C23</code> (<code>0x3C25</code>).
+* The panel video program sets <code>0xA3000082</code>: the bits <code>0x82</code> of DSI_CONTROL.
+* The HDMI video program sets <code>0xA30000A2</code> (<code>0xA30000A4</code> on three lanes): the bits <code>0xA2</code> (<code>0xA4</code>).
+
+A short write program also first writes the four interrupt enables, see [[#Error enables]]:
+
+{| class='wikitable'
+|-
+! Word
+! Register
+! Value
+|-
+| <code>0x8E00BF7F</code>
+| DSI_ACKERR_INTENA
+| <code>0xBF7F</code>
+|-
+| <code>0x911AFFFF</code>
+| DSI_RXERR_INTENA
+| <code>0x1AFFFF</code>
+|-
+| <code>0x940001FF</code>
+| DSI_ERR_INTENA
+| <code>0x1FF</code>
+|-
+| <code>0x86043F0F</code>
+| DSI_INT_ENA
+| <code>0x043F0F</code>
+|}
+
+=== Command programs ===
+
+A command program is sent like this:
+
+# Set COMMAND_MODE to 1 and wait for DSI_STATUS bit 20 (ready).
+# Write 8 to DSI_RESET and read it back.
+# Write the program words to COMMAND_PROGRAM.
+# Write DSI_INT to DSI_INT_CLR, then wait until DSI_INT has none of the bits 0x41007.
+# Set COMMAND_MODE back to 0 and wait until DSI_INT has one of the bits 0x41007 again (the video program is back).
+
+Short write (generic or DCS), 8 words:
+
+<source lang="c">
+uint32_t program[] = {
+	DSI_PROG_CFG_WRITE(DSI_CFG_ACKERR_INTENA, 0xBF7F),
+	DSI_PROG_CFG_WRITE(DSI_CFG_RXERR_INTENA, 0x1AFFFF),
+	DSI_PROG_CFG_WRITE(DSI_CFG_ERR_INTENA, 0x1FF),
+	DSI_PROG_CFG_WRITE(DSI_CFG_INT_ENA, 0x043F0F),
+	DSI_PROG_CFG_WRITE(DSI_CFG_CONTROL, DSI_CONTROL_COMMAND(lanes)),
+	DSI_PROG_SHORT(header),		/* for example DSI_DCS_SHORT_WRITE_1(0x51, brightness) */
+	DSI_PROG_BTA,
+	DSI_PROG_END,
+};
+</source>
+
+After it, the driver writes DSI_INT_COMMAND_DONE to DSI_INT_CLR and waits until the bit is clear.
+
+Read (generic or DCS), 4 words, at most 32 bytes:
+
+<source lang="c">
+uint32_t program[] = {
+	DSI_PROG_CFG_WRITE(DSI_CFG_CONTROL, DSI_CONTROL_COMMAND(lanes)),
+	DSI_PROG_SHORT(DSI_SET_MAX_RETURN_SIZE(size)),
+	DSI_PROG_SHORT(header),		/* for example DSI_DCS_READ(0x0A) */
+	DSI_PROG_END,
+};
+</source>
+
+The response is then read from DSICMD_RXFIFO four bytes at a time while DSI_STATUS bit 5 (empty) is clear.
+
+The exports build the header like this:
+
+{| class='wikitable'
+|-
+! Export
+! Header
+|-
+| <code>sceDsiGenericShortWriteForDriver(head, p0, p1)</code>
+| p0 below 0: 0x03. p1 below 0: <code>p0 << 8 | 0x13</code>. Otherwise <code>p1 << 16 | p0 << 8 | 0x23</code>.
+|-
+| <code>sceDsiDcsShortWriteForDriver(head, cmd, param)</code>
+| param below 0: <code>cmd << 8 | 0x05</code>. Otherwise <code>param << 16 | cmd << 8 | 0x15</code>.
+|-
+| <code>sceDsiGenericReadRequestForDriver(head, p0, data, size)</code>
+| p0 below 0: 0x04. Otherwise <code>p0 << 8 | 0x14</code>.
+|-
+| <code>sceDsiDcsReadForDriver(head, cmd, data, size)</code>
+| <code>cmd << 8 | 0x06</code>
+|}
+
+=== Video programs ===
+
+The video program is one loop that the engine repeats forever. Each line waits for the horizontal sync, sends H Sync Start, then fills the line with blanking packets or waits, and sends the pixel stream packet in the active lines.
+
+Panel (head 0), 19 words. <code>blank</code> is a blanking packet of 0xB40 bytes on the OLED or 0xB78 bytes on the LCD, and <code>width = htotal - HFP - HSW</code>:
+
+<source lang="c">
+DSI_PROG_REPEAT_FOREVER(7),
+DSI_PROG_CFG_SET(DSI_CFG_CONTROL, DSI_CONTROL_PANEL_VIDEO),
+DSI_PROG_WAIT(DSI_WAIT_VSYNC_START),
+DSI_PROG_SHORT(DSI_DT_VSYNC_START),
+blank,
+DSI_PROG_REPEAT(2, VSW + VBP - 2),		/* the vertical sync and back porch lines */
+	DSI_PROG_WAIT(DSI_WAIT_HSYNC_START),
+	DSI_PROG_SHORT(DSI_DT_HSYNC_START),
+	blank,
+DSI_PROG_REPEAT(3, vtotal - 1 - VSW - VBP - VFP),	/* the active lines */
+	DSI_PROG_WAIT(DSI_WAIT_HSYNC_START),
+	DSI_PROG_SHORT(DSI_DT_HSYNC_START),
+	DSI_PROG_LONG(DSI_DT_BLANKING, HBP * 3 - 10),
+	DSI_PROG_LONG(DSI_DT_PIXELS_RGB888, (width - HBP) * 3),
+DSI_PROG_REPEAT(2, VFP - 1),			/* the front porch lines */
+	DSI_PROG_WAIT(DSI_WAIT_HSYNC_START),
+	DSI_PROG_SHORT(DSI_DT_HSYNC_START),
+	blank,
+DSI_PROG_END,
+</source>
+
+HDMI (head 1) uses H Sync Start and End, V Sync Start and End, and pixel streams of 24 or 30 bits. The sync width, back porch and front porch of a line are a blanking packet when the mode asks for one, otherwise a wait for the next event:
+
+* Sync width: <code>DSI_PROG_LONG(DSI_DT_BLANKING, ((HSW * bpp) >> 3) - 10)</code> or <code>DSI_PROG_WAIT(DSI_WAIT_HSYNC_END)</code>.
+* Back porch: <code>DSI_PROG_LONG(DSI_DT_BLANKING, ((HBP * bpp) >> 3) - 10)</code> or <code>DSI_PROG_WAIT(DSI_WAIT_ACTIVE_END)</code>.
+* Front porch: <code>DSI_PROG_LONG(DSI_DT_BLANKING, ((HFP * bpp) >> 3) - 12)</code>, or nothing.
+
+A progressive HDMI frame is: wait for the vertical sync, V Sync Start, then <code>VSW - 2</code> sync lines, V Sync End at the vertical sync end, <code>VBP - 2</code> back porch lines, the active lines with their pixel stream, and <code>VFP - 1</code> front porch lines. Each line is H Sync Start, the sync width, H Sync End, then the back porch and pixels in the active lines. An interlaced frame does the same for both fields on virtual channel 2, starting the first field at <code>DSI_WAIT_SECOND_FIELD | DSI_WAIT_VSYNC_START | DSI_WAIT_HSYNC_START</code>.
+
+=== Start and stop sequences ===
+
+Starting a head ([[SceLowio#sceDsiStartMasterForDriver]]):
+
+# INTERRUPT_ENABLE = 0, DSI_START = 1.
+# On SoC revision 1 and later, LANE_CONFIG[n] bits[1:0] = 2 for each lane.
+# LANE_POWER[n] = 0x200 for each lane.
+# PHY_TIMING[0..8] from the link rate, CLOCK_LANE_TIMING = <code>PHY_TIMING[1] | PHY_TIMING[1] << 16</code>.
+# LANE_ENABLE = 7 (head 0) or 0xF (head 1), CONTINUOUS_CLOCK = 0, PHY_RESET = 1, PROGRAM_RESET = 0xFFFFFFFF.
+# Write the video program to DSI_CONFW, then COMMAND_MODE = 1.
+
+Then [[SceLowio#sceDsiStartDisplayForDriver]] writes the timing generator words, acknowledges INTERRUPT_STATUS, sets INTERRUPT_ENABLE to the enabled sub-interrupts, sets CONTINUOUS_CLOCK for the head, writes all ones to VIDEO_PROGRAM_START, and writes the start mode to CONTROL.
+
+Restarting a head, for example to change the mode (tested on hardware on the HDMI head):
+
+* The registers of a stopped head do not answer: a read after the stop sequence and before the next start hangs the bus.
+* Stop the output (CONTROL = 0) and wait for PENDING bits[3:0] to drain before the stop sequence. A stop sequence and reset pulse with words still queued broke the next start in about 2 of 3 boots: every register of the DSI block, 0x000 to 0x8FC, then gave a synchronous external abort (DFSR 0x1008), the first one on the INTERRUPT_STATUS read of the start sequence, although the pervasive clock gate (0xF), reset (0) and pixel clock words all read back as running. With CONTROL = 0 and the drain first, 534 mode switches in 18 boots gave no abort (tested on hardware on the HDMI head, 576p, 480p, 1080i and 720p in turn).
+* After the stop and start sequences alone, the IFTU of the bus never fetches a whole frame again: it fetches a few rows of the next frame and stalls. Turning the IFTU off in the vertical blank before the stop does not help.
+* Pulsing bit 2 of the pervasive reset word of the head (0xE3101084 for the HDMI head) between the stop and the start fixes this. Bit 0 of that word also resets the registers of the IFTU of the bus (bank geometry, CSC and plane control read back 0 afterwards). Bit 1 alone, and bits 0 and 1 together, do not help.
+* The DSI registers read back the same after a restart as before it, only the IFTU state differs.
+* The same stall happens when a bare-metal payload starts a head that an earlier payload left running in the same boot: the IFTU fetched no whole frame in 20 flips. Running the stop sequence, setting bits[2:0] of the pervasive reset word for 100 µs and then starting the head gave 20 of 20. A head is still running when bits[3:0] of its pervasive clock gate word (0xE3102084 for the HDMI head) are set and bits[2:0] of its reset word are clear.
+
+[[SceLowio#sceDsiStopDisplayForDriver]] writes 12 to DSI_RESET, clears DSI_INT, waits for bit 24 (blanked), and writes the HDMI video DSI_CONTROL word (<code>0xA30000A2</code> or <code>0xA30000A4</code>) to DSI_CONFW. [[SceLowio#sceDsiStopMasterForDriver]] waits until PENDING bits[3:0] are 0, then PROGRAM_RESET = 0xFFFFFFFF, LANE_POWER[n] = 1, LANE_ENABLE = 0 and PHY_RESET = 1.
+
+== D-PHY timings ==
+
+The nine PHY_TIMING words for each link rate. The rate is the pixel clock the mode reports ([[SceLowio#sceDsiGetPixelClockForDriver]], in ScePervasiveForDriver_91C80C41 units).
+
+{| class='wikitable'
+|-
+! Use
+! Words 0 to 8
+|-
+| OLED, SoC revision 0
+| 0x2BCF, 0x6, 0xF05, 0x1, 0x806, 0x4906, 0x16, 0x3, 0x20
+|-
+| OLED, SoC revision 1 and later
+| 0x2BCF, 0x6, 0x1007, 0x1, 0x808, 0x4906, 0x16, 0x3, 0x20
+|-
+| LCD (0x23F48B)
+| 0x2BCF, 0x6, 0x1108, 0x1, 0x809, 0x4906, 0x65, 0x3, 0x20
+|-
+| 0x107AC0 (480p and 576p, 24 bit)
+| 0x1519, 0x3, 0x703, 0x3, 0x3, 0x34BD, 0x7, 0x0, 0x20
+|-
+| 0x149970 (480p and 576p, 30 bit)
+| 0x1A60, 0x3, 0xB03, 0x3, 0x3, 0x41EC, 0x7, 0x0, 0x20
+|-
+| 0x287CF3 (the alternate 720p mode)
+| 0x33E0, 0x7, 0x150A, 0x2, 0x40B, 0x40CA, 0x8, 0x4, 0x20
+|-
+| 0x2D45F9 (60 Hz 720p and 1080, 24 bit)
+| 0x39F5, 0x7, 0x1507, 0x5, 0x507, 0x4871, 0xB, 0x0, 0x20
+|-
+| 0x2D5190 (50 Hz 720p and 1080, 24 bit)
+| 0x3A03, 0x7, 0x1507, 0x5, 0x507, 0x4884, 0xB, 0x0, 0x20
+|-
+| 0x389777 (60 Hz 720p and 1080, 30 bit)
+| 0x4876, 0x9, 0x1F09, 0x5, 0x709, 0x4871, 0xB, 0x1, 0x20
+|-
+| 0x38A5F4 (50 Hz 720p and 1080, 30 bit)
+| 0x488A, 0x9, 0x1F09, 0x5, 0x709, 0x4890, 0xB, 0x1, 0x20
+|}
+
+== Video modes ==
+
+[[SceLowio#sceDsiSetScreenModeForDriver]] picks the mode of a head by its VIC. [[SceLowio#sceDsiQueryResolutionSizeForDriver]] returns <code>htotal - HBP - HFP - HSW</code> (two pixels less with the narrow flag) by <code>vtotal - VBP - VSW - VFP</code> (interlaced: <code>vtotal + 1 - 2 * (VFP + VSW + VBP)</code>). Head 0 starts on VIC 0, head 1 on VIC 0x8300. The first three entries depend on the panel: SceDsiForDriver_F2921E29 sets them to the OLED modes (head 0, output 0), to the LCD mode with no 50 and 48 Hz modes (head 0, output 1), or removes them (head 1, output 1).
+
+{| class='wikitable'
+|-
+! VIC
+! Mode
+! Flags
+! Pixel clock 24 / 30 bit
+! htotal
+! vtotal
+! Interlaced
+! HFP
+! HSW
+! HBP
+! VFP
+! VSW
+! VBP
+|-
+| 0x0 || OLED 60 Hz (LCD 60 Hz) || 0x5 (0x4) || 0x223A1C (0x23F48B) / - || 1050 (1120) || 594 (585) || 0 || 20 (136) || 66 (4) || 4 (20) || 4 || 4 || 42 (33)
+|-
+| 0x80 || OLED 50 Hz || 0x5 || 0x223A1C / - || 1250 || 594 || 0 || 20 || 266 || 4 || 4 || 4 || 46
+|-
+| 0x20 || OLED 48 Hz || 0x5 || 0x223A1C / - || 1375 || 567 || 0 || 20 || 391 || 4 || 4 || 4 || 15
+|-
+| 0x8900 || 1280x720 panel on DSI bus 1, not an HDMI mode || 0xF || 0x287CF3 / - || 1428 || 775 || 0 || 114 || 8 || 24 || 4 || 4 || 47
+|-
+| 0x8300 || 480p 60 Hz || 0x1 || 0x107AC0 / 0x149970 || 858 || 525 || 0 || 16 || 62 || 60 || 9 || 6 || 30
+|-
+| 0x8370 || 480p 60 Hz, 526 lines || 0x1 || 0x107AC0 / 0x149970 || 858 || 526 || 0 || 16 || 62 || 60 || 10 || 6 || 30
+|-
+| 0x8480 || 576p 50 Hz || 0x1 || 0x107AC0 / 0x149970 || 864 || 625 || 0 || 12 || 64 || 68 || 5 || 5 || 39
+|-
+| 0x84F0 || 576p 50 Hz, 626 lines || 0x1 || 0x107AC0 / 0x149970 || 864 || 626 || 0 || 12 || 64 || 68 || 6 || 5 || 40
+|-
+| 0x8500 || 1080i 60 Hz || 0x0 || 0x2D45F9 / 0x389777 || 2200 || 1125 || 1 || 88 || 44 || 148 || 2 || 5 || 16
+|-
+| 0x8580 || 1080i 50 Hz || 0x0 || 0x2D5190 / 0x38A5F4 || 2640 || 1125 || 1 || 528 || 44 || 148 || 2 || 5 || 16
+|-
+| 0x8600 || 720p 60 Hz || 0x0 || 0x2D45F9 / 0x389777 || 1650 || 750 || 0 || 110 || 40 || 220 || 5 || 5 || 20
+|-
+| 0x8680 || 720p 50 Hz || 0x0 || 0x2D5190 / 0x38A5F4 || 1980 || 750 || 0 || 440 || 40 || 220 || 5 || 5 || 20
+|-
+| 0x8710 || 1080p 30 Hz (VIC 34) || 0x0 || 0x2D45F9 / 0x389777 || 2200 || 1125 || 0 || 88 || 44 || 148 || 4 || 5 || 36
+|-
+| 0x8790 || 1080p 25 Hz (VIC 33) || 0x0 || 0x2D5190 / 0x38A5F4 || 2640 || 1125 || 0 || 528 || 44 || 148 || 4 || 5 || 36
+|-
+| 0x8730 || 1080p 24 Hz (VIC 32) || 0x0 || 0x2D45F9 / 0x389777 || 2750 || 1125 || 0 || 638 || 44 || 148 || 4 || 5 || 36
+|}
+
+Measured on hardware (PSTV, HDMI): the 60 Hz modes run at 59.94 Hz, 16683 us per frame in 480p and 720p. The 1080p modes use the same pixel clocks as 720p and 1080i, so 0x8710 runs at 29.97 Hz (33367 us per frame), 0x8790 at 25 Hz (40000 us per frame) and 0x8730 at 23.976 Hz (41708 us per frame). The ADV7533 detects them as VIC 34, 33 and 32. There is no 1080p 50 or 60 Hz mode, it would need twice the pixel clock. 1080i runs at 29.97 frames, 59.94 fields per second. The H_TOTAL and V_TOTAL words read back as programmed: 0x6B4 and 0x20D for 480p, 0xCE4 and 0x2EE for 720p, 0x1130 and 0x465 for 1080p, 0x1130 and 0x04650233 for 1080i.
+
+0x8900 is the head 0 mode of boards with no built-in panel and an LCD on DSI bus 1 instead (hardware flag byte 0 bit 3), driven as head 1 output 1 with the fixed blanking program. The PSTV has all hardware flags 0 and never uses it. Sent to HDMI on a PSTV (tested on hardware): through the progressive program the ADV7533 detects VIC 4, through the fixed program VIC 0, and HDCP connects both times, but neither a TV nor an HDMI capture device shows a picture.
+
+Mode flags:
+{| class='wikitable'
+|-
+! Bit
+! Meaning
+|-
+| 0x1
+| Send the horizontal front porch as a blanking packet.
+|-
+| 0x2
+| Send the horizontal sync width as a blanking packet.
+|-
+| 0x4
+| Send the horizontal back porch as a blanking packet.
+|-
+| 0x8
+| The active width is two pixels narrower than the timing gives.
+|}
+
+<code>sceDsiSetDisplayModeForDriver(head, lanes, bpp)</code> takes only 2 lanes and 24 bits on head 0, and 2 or 3 lanes with 24 or 30 bits on head 1. Head 0 starts with 2 lanes, head 1 with 3 lanes, both at 24 bits.

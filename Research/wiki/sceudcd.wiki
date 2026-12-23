@@ -1,0 +1,927 @@
+<!-- henkaku wiki, page "SceUdcd", revision 19652 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.60 || Non-secure || Kernel
+|}
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.69 || [[SceUdcd#SceUdcd|SceUdcd]] || Non-secure || User || 0xA84BDE8A
+|-
+| 3.60 || [[SceUdcd#SceUdcd|SceUdcd]] || Non-secure || User || 0xA84BDE8A
+|-
+| 1.69 || [[SceUdcd#SceUdcdForDriver|SceUdcdForDriver]] || Non-secure || Kernel || 0xBC05A8FB
+|-
+| 3.60 || [[SceUdcd#SceUdcdForDriver|SceUdcdForDriver]] || Non-secure || Kernel || 0xBC05A8FB
+|}
+
+== Types ==
+
+<source lang="c">
+/** USB Status
+ */
+typedef enum SceUdcdStatus {
+	SCE_UDCD_STATUS_CONNECTION_NEW          = 0x0001,
+	SCE_UDCD_STATUS_CONNECTION_ESTABLISHED  = 0x0002,
+	SCE_UDCD_STATUS_CONNECTION_SUSPENDED    = 0x0004,
+	SCE_UDCD_STATUS_CABLE_DISCONNECTED      = 0x0010,
+	SCE_UDCD_STATUS_CABLE_CONNECTED         = 0x0020,
+	SCE_UDCD_STATUS_DEACTIVATED             = 0x0100,
+	SCE_UDCD_STATUS_ACTIVATED               = 0x0200,
+	SCE_UDCD_STATUS_IS_CHARGING             = 0x0400,
+	SCE_UDCD_STATUS_USE_USB_CHARGING        = 0x0800,
+	SCE_UDCD_STATUS_UNKNOWN_1000            = 0x1000,
+	SCE_UDCD_STATUS_UNKNOWN_2000            = 0x2000
+} SceUdcdStatus;
+
+typedef struct {
+	uint8_t info[64];
+} SceUdcdDeviceInfo;
+
+typedef struct {
+	int unk_00;
+	int state;
+	int cable;
+	int connection;
+	int use_usb_charging;
+	int unk_14;
+} SceUdcdDeviceState;
+
+typedef struct {
+	int unk_00;
+	int status;
+	int unk_08;
+	int unk_0C;
+	int unk_10;
+	const char *driverName;
+} SceUdcdWaitParam;
+</source>
+
+== SceUdcd ==
+
+=== sceUdcdGetDeviceState ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xFCD31220
+|}
+
+<source lang="c">
+/**
+ * Get device state
+ *
+ * @param[out] state - Device state
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdGetDeviceState(SceUdcdDeviceState *state);
+</source>
+
+=== sceUdcdGetDeviceInfo ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x701C87CF
+|}
+
+<source lang="c">
+/**
+ * Get device information
+ *
+ * @param[out] devInfo - Device information
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdGetDeviceInfo(SceUdcdDeviceInfo *devInfo);
+</source>
+
+=== sceUdcdGetDrvState ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x99B3DA5D
+|}
+
+<source lang="c">
+/**
+ * Get state of a specific USB driver
+ *
+ * @param driverName - name of USB driver to get status from
+ *
+ * @return SCE_UDCD_STATUS_DRIVER_STARTED if the driver has been started, SCE_UDCD_STATUS_DRIVER_REGISTERED if it is stopped
+ */
+int sceUdcdGetDrvState(const char *driverName);
+</source>
+
+=== sceUdcdRegisterCallback ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xA7070093
+|}
+
+<source lang="c">
+/**
+ * Register callback
+ *
+ * @param[in] cbid - Callback UID
+ * @param[in] state - State
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdRegisterCallback(SceUID cbid, int state);
+</source>
+
+=== sceUdcdUnregisterCallback ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC3FBA889
+|}
+
+<source lang="c">
+/**
+ * Unregister callback
+ *
+ * @param[in] cbid - Callback UID
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdUnregisterCallback(SceUID cbid);
+</source>
+
+=== sceUdcdWaitState ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x59EFFAF1
+|}
+
+<source lang="c">
+/**
+ * Wait for state
+ *
+ * @param[in] waitParam - Wait parameter
+ * @param[in] timeout - Timeout
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdWaitState(SceUdcdWaitParam *waitParam, unsigned int timeout);
+</source>
+
+=== SceUdcd_F1A3690B ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xF1A3690B
+|}
+
+if (sceSblACMgrIsShellForDriver() || sceSblACMgrIsMiniSettingsForQAForDriver() || sceSblACMgrIsAllowedUsbSerialForDriver())
+
+-> calls [[SceUdcd#SceUdcdForDriver_EBB1E86B|SceUdcdForDriver_EBB1E86B();]].
+
+<source lang="c">int SceUdcd_F1A3690B(void);</source>
+
+=== sceUdcdSetChargeSetting ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xFCD876FB
+|}
+
+if (sceSblACMgrIsShellForDriver() || sceSblACMgrIsMiniSettingsForQAForDriver() || sceSblACMgrIsAllowedUsbSerialForDriver())
+
+-> calls [[SceUdcd#enable_usb_charging_for_driver|enable_usb_charging_for_driver(enable);]].
+
+<source lang="c">SceInt32 sceUdcdSetChargeSetting(SceBool enable);</source>
+
+== SceUdcdForDriver ==
+
+=== sceUdcdStartForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9FD733EA
+|}
+
+<source lang="c">
+/**
+ * Start a USB driver
+ *
+ * @param driverName - Name of the USB driver to start
+ * @param size - Size of arguments to pass to USB driver start
+ * @param args - Arguments to pass to USB driver start
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStartForDriver(const char *driverName, int size, void *args);
+</source>
+
+=== sceUdcdStartInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x90F8BCAE
+|}
+
+<source lang="c">
+/**
+ * Start a USB driver for an UDCD bus
+ *
+ * @param driverName - Name of the USB driver to start
+ * @param size - Size of arguments to pass to USB driver start
+ * @param args - Arguments to pass to USB driver start
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStartInternalForDriver(const char *driverName, int size, void *args, int bus);
+</source>
+
+=== sceUdcdStartCurrentInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x360E95B9
+|}
+
+<source lang="c">
+/**
+ * Starts the current USB driver for an UDCD bus
+ *
+ * @param[in] unused - Unused
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStartCurrentInternalForDriver(int unused, int bus);
+</source>
+
+=== sceUdcdStopForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x1494293B
+|}
+
+<source lang="c">
+// ex from SceUsbSerial:
+// sceUdcdStopForDriver("USBSerDriver", 0, 0);
+// sceUdcdStopForDriver("USBDeviceControllerDriver", 0, 0);
+// sceUdcdStopForDriver("USB_MTP_Driver", 0, 0);
+
+/**
+ * Stop a USB driver.
+ *
+ * @param driverName - Name of the USB driver to stop
+ * @param size - Size of arguments to pass to USB driver start
+ * @param args - Arguments to pass to USB driver start
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStopForDriver(const char *driverName, int size, void *args);
+</source>
+
+=== sceUdcdStopInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x150FD3BB
+|}
+
+<source lang="c">
+// ex from SceUsbDevSerial:
+// sceUdcdStopInternalForDriver("USBDeviceControllerDriver", 0, 0, 2);
+
+/**
+ * Stop a USB driver for an UDCD bus
+ *
+ * @param driverName - Name of the USB driver to stop
+ * @param size - Size of arguments to pass to USB driver start
+ * @param args - Arguments to pass to USB driver start
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStopInternalForDriver(const char *driverName, int size, void *args, int bus);
+</source>
+
+=== sceUdcdStopCurrentInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x0F3595AE
+|}
+
+<source lang="c">
+/**
+ * Stops the current USB driver for an UDCD bus
+ *
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdStopCurrentInternalForDriver(int bus);
+</source>
+
+=== sceUdcdReqSendForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x1ED0E89E
+|}
+
+<source lang="c">
+/**
+ * Queue a send request (IN from host pov)
+ *
+ * @param req - Pointer to a filled out ::SceUdcdDeviceRequest structure.
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdReqSendForDriver(SceUdcdDeviceRequest *req);
+</source>
+
+=== sceUdcdReqSendInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x2E3E622A
+|}
+
+<source lang="c">
+/**
+ * Queue a send request (IN from host pov) for an UDCD bus
+ *
+ * @param req - Pointer to a filled out ::SceUdcdDeviceRequest structure.
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdReqSendInternalForDriver(SceUdcdDeviceRequest *req, int bus);
+</source>
+
+=== sceUdcdStallForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x34079250
+|}
+
+<source lang="c">
+/**
+ * Stall an endpoint
+ *
+ * @param endp - The endpoint to stall
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdStallForDriver(SceUdcdEndpoint *endp);
+</source>
+
+=== sceUdcdStallInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x34079250
+|}
+
+<source lang="c">
+/**
+ * Stall an endpoint for an UDCD bus
+ *
+ * @param endp - The endpoint to stall
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdStallInternalForDriver(SceUdcdEndpoint *endp, int bus);
+</source>
+
+=== sceUdcdReqCancelAllForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x38787672
+|}
+
+<source lang="c">
+/**
+ * Cancel any pending requests on an endpoint
+ *
+ * @param endp - The endpoint to cancel
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdReqCancelAllForDriver(SceUdcdEndpoint *endp);
+</source>
+
+=== sceUdcdRegisterForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x4E55244D
+|}
+
+Called by [[SceUsbSerial]] module_start().
+
+<source lang="c">
+/**
+ * Register a USB driver.
+ *
+ * @param drv - Pointer to a filled out USB driver
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdRegisterForDriver(SceUdcdDriver *drv);
+</source>
+
+=== sceUdcdRegisterInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x64675918
+|}
+
+Called by [[SceUsbDevSerial]] module_start().
+
+<source lang="c">
+/**
+ * Register a USB driver for an UDCD bus
+ *
+ * @param drv - Pointer to a filled out USB driver
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdRegisterInternalForDriver(SceUdcdDriver *drv, int bus);
+</source>
+
+=== sceUdcdUnregisterForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x0DECE532
+|}
+
+Called by [[SceUsbSerial]] module_stop().
+
+<source lang="c">
+/**
+ * Unregister a USB driver
+ *
+ * @param drv - Pointer to a filled out USB driver
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdUnregisterForDriver(SceUdcdDriver *drv);
+</source>
+
+=== sceUdcdUnregisterInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x6CCD152E
+|}
+
+Called by [[SceUsbDevSerial]] module_stop().
+
+<source lang="c">
+/**
+ * Unregister a USB driver for an UDCD bus
+ *
+ * @param drv - Pointer to a filled out USB driver
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdUnregisterInternalForDriver(SceUdcdDriver *drv, int bus);
+</source>
+
+=== sceUdcdActivateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x4FDEA423
+|}
+
+<source lang="c">
+/**
+ * Activate a USB driver.
+ *
+ * @param productId - Product ID for the default USB Driver
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdActivateForDriver(unsigned int productId);
+</source>
+
+=== sceUdcdActivateInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9119247B
+|}
+
+<source lang="c">
+/**
+ * Activate a USB driver for an UDCD BUS
+ *
+ * @param productId - Product ID for the default USB Driver
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdActivateInternalForDriver(unsigned int productId, int bus);
+</source>
+
+=== sceUdcdDeactivateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x8AE87657
+|}
+
+<source lang="c">
+/**
+ * Deactivate USB driver
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdDeactivateForDriver(void);
+</source>
+
+=== sceUdcdDeactivateInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xFDC10F93
+|}
+
+<source lang="c">
+/**
+ * Deactivate USB driver for an UDCD bus
+ *
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdDeactivateInternalForDriver(int bus);
+</source>
+
+=== sceUdcdClearFIFOForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x9F53D64D
+|}
+
+<source lang="c">
+/**
+ * Clear the FIFO on an endpoint
+ *
+ * @param endp - The endpoint to clear
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdClearFIFOForDriver(SceUdcdEndpoint *endp);
+</source>
+
+=== sceUdcdClearFIFOInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xA35F3BAF
+|}
+
+<source lang="c">
+/**
+ * Clear the FIFO on an endpoint for an UDCD bus
+ *
+ * @param endp - The endpoint to clear
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdClearFIFOInternalForDriver(SceUdcdEndpoint *endp, int bus);
+</source>
+
+=== ?sceUdcdSetFIFOInternalForDriver? ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xB1C2EA5A
+|}
+
+<source lang="c">
+/**
+ * ?Set? the FIFO on an endpoint for an UDCD bus
+ *
+ * @param endp - The endpoint to clear
+ * @param bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdSetFIFOInternalForDriver(SceUdcdEndpoint *endp, int bus);
+</source>
+
+=== sceUdcdGetDrvStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC0CA5DDB
+|}
+
+<source lang="c">
+/**
+ * Get state of a specific USB driver
+ *
+ * @param driverName - name of USB driver to get status from
+ *
+ * @return SCE_UDCD_STATUS_DRIVER_STARTED if the driver has been started, SCE_UDCD_STATUS_DRIVER_REGISTERED if it is stopped
+ */
+int sceUdcdGetDrvStateForDriver(const char *driverName);
+</source>
+
+=== sceUdcdGetDrvStateInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x512F77BC
+|}
+
+<source lang="c">
+/**
+ * Get state of a specific USB driver for an UDCD bus
+ *
+ * @param driverName - name of USB driver to get status from
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return SCE_UDCD_STATUS_DRIVER_STARTED if the driver has been started, SCE_UDCD_STATUS_DRIVER_REGISTERED if it is stopped
+ */
+int sceUdcdGetDrvStateInternalForDriver(const char *driverName, int bus);
+</source>
+
+=== sceUdcdReqRecvForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xC60A74B2
+|}
+
+<source lang="c">
+/**
+ * Queue a receive request (OUT from host pov)
+ *
+ * @param req - Pointer to a filled out ::SceUdcdDeviceRequest structure
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdReqRecvForDriver(SceUdcdDeviceRequest *req);
+</source>
+
+=== sceUdcdReqRecvInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x175E6179
+|}
+
+<source lang="c">
+/**
+ * Queue a receive request (OUT from host pov) for an UDCD bus
+ *
+ * @param req - Pointer to a filled out ::SceUdcdDeviceRequest structure
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error
+ */
+int sceUdcdReqRecvInternalForDriver(SceUdcdDeviceRequest *req, int bus);
+</source>
+
+=== sceUdcdWaitBusInitializedForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x1C684884
+|}
+
+<source lang="c">
+/**
+ * Waits until an UDCD bus is initialized
+ *
+ * @param[in] timeout - Timeout
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+ */
+int sceUdcdWaitBusInitializedForDriver(unsigned int timeout, int bus);
+</source>
+
+=== sceUdcdWaitStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xD03017C0
+|}
+
+Wrapper to [[SceUdcd#sceUdcdWaitStateInternalForDriver|sceUdcdWaitStateInternalForDriver]](waitParam, timeout, 2);
+
+<source lang="c">
+/**
+ * Waits for state
+ *
+ * @param[in] waitParam - Wait parameter
+ * @param[in] timeout - Timeout
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdWaitStateForDriver(SceUdcdWaitParam *waitParam, unsigned int timeout);
+</source>
+
+=== sceUdcdWaitStateInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x7AD0C8D1
+|}
+
+<source lang="c">
+/**
+ * Waits for state for an UDCD bus
+ *
+ * @param[in] waitParam - Wait parameter
+ * @param[in] timeout - Timeout
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdWaitStateInternalForDriver(SceUdcdWaitParam *waitParam, unsigned int timeout, int bus);
+</source>
+
+=== sceUdcdGetDeviceStateForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xE054B5E4
+|}
+
+<source lang="c">
+/**
+ * Get USB state
+ *
+ * @return One or more ::SceUdcdStatus.
+ */
+int sceUdcdGetDeviceStateForDriver(void);
+</source>
+
+=== sceUdcdGetDeviceStateInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x409DD196
+|}
+
+<source lang="C">
+/**
+ * Get USB state for an UDCD bus
+ *
+ * @param bus - UDCD bus (default is 2 i.e. USB Serial)
+ *
+ * @return One or more ::SceUdcdStatus.
+ */
+int sceUdcdGetDeviceStateInternalForDriver(int bus);
+</source>
+
+=== sceUdcdGetDeviceInfoForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xFBEA3703
+|}
+
+<source lang="c">
+/**
+ * Get device information
+ *
+ * @param[out] devInfo - Device information
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdGetDeviceInfoForDriver(SceUdcdDeviceInfo *devInfo);
+</source>
+
+=== sceUdcdGetDeviceInfoInternalForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x45EB0177
+|}
+
+<source lang="c">
+/**
+ * Get device information for an UDCD bus
+ *
+ * @param[out] devInfo - Device information
+ * @param[in] bus - UDCD bus (default is 2)
+ *
+ * @return 0 on success, < 0 on error.
+*/
+int sceUdcdGetDeviceInfoInternalForDriver(SceUdcdDeviceInfo *devInfo, int bus);
+</source>
+
+=== ?enable_usb_charging_for_driver? ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x2D91F8C3
+|}
+
+?Enables/disables USB charging?
+
+<source lang="c">int enable_usb_charging_for_driver(int enable);</source>
+
+=== SceUdcdForDriver_EBB1E86B ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xDB7EF7AB
+|}
+
+Uses bus 2, ThreadMgr and SceThreadmgrForDriver_C58DF384(/*s_text_8100A608*/ "SceUdcdAlarmTickTimer", 0, sub_81008768, 2);
+
+<source lang="c">int SceUdcdForDriver_EBB1E86B(void);</source>
+
+=== SceUdcdForDriver_DB7EF7AB ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xDB7EF7AB
+|}
+
+<source lang="c">int SceUdcdForDriver_DB7EF7AB(int bus);</source>
+
+=== SceUdcdForDriver_360E95B9 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x360E95B9
+|}
+
+Firstly check that bus is 0, 1 or 2 else returns 0x80243003.
+
+<source lang="c">int SceUdcdForDriver_360E95B9(int unused, int bus);</source>
+
+=== SceUdcdForDriver_0F3595AE ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x0F3595AE
+|}
+
+Firstly check that bus is 0, 1 or 2 else returns 0x80243003.
+
+<source lang="C">int SceUdcdForDriver_0F3595AE(int bus);</source>
+
+=== SceUdcdForDriver_D01CFD22 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xD01CFD22
+|}
+
+<source lang="C">int SceUdcdForDriver_D01CFD22(void);</source>
+
+=== sceUdcdInitForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xE9E75C49
+|}
+
+<source lang="C">int sceUdcdInitForDriver(int port);</source>
+
+=== sceUdcdEndForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x2A234CAF
+|}
+
+<source lang="C">int sceUdcdEndForDriver(int port);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

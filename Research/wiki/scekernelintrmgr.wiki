@@ -1,0 +1,1130 @@
+<!-- henkaku wiki, page "SceKernelIntrMgr", revision 21880 of 2026-10-16, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+SceKernelIntrMgr is a kernel module that is primary responsible for setting up external and internal interrupts. Notably, it facilitates communication with the [[Cmep]] processor.
+
+== Module ==
+This module exists in both non-secure and secure world. The non-secure world SELF can be found in <code>os0:kd/intrmgr.skprx</code>. It also can be found in the [[Boot Sequence|Boot Image (SKBL)]].
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 1.69-3.60 || Non-secure || Kernel
+|-
+| 1.69 || Secure || Kernel
+|}
+
+== Libraries ==
+This module only exports kernel libraries.
+
+=== Known NIDs ===
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 1.69-3.60 || [[SceKernelIntrMgr#SceIntrmgrForDriver|SceIntrmgrForDriver]] || Non-secure || Kernel || 0x9DF04041
+|-
+| 1.69-3.60 || [[SceKernelIntrMgr#SceIntrmgrForKernel|SceIntrmgrForKernel]] || Non-secure || Kernel || 0x07AC5E3A
+|-
+| 1.69-1.80 || [[SceKernelIntrMgr#SceIntrmgrForTZS|SceIntrmgrForTZS]]|| Secure || Kernel || 0xEC3056FE
+|}
+
+== Interrupt ==
+
+=== Context ===
+
+<source>
+PMCNTENCLR <- PMCNTENSET
+
+TPIDRPRW <- 0
+
+CONTEXTIDR <- 0
+TTBR1 <- ?
+CONTEXTIDR <- ? (could be restore)
+
+DACR <- 0x15450000
+
+PMSELR     <- 0
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+PMSELR     <- 1
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+PMSELR     <- 2
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+PMSELR     <- 3
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+PMSELR     <- 4
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+PMSELR     <- 5
+PMXEVTYPER <- unknown
+PMXEVCNTR  <- unknown
+
+CPACR <- 0xF00000
+fpexc <- 0x40000000
+
+DBGBVR2 <- unknown
+DBGBCR2 <- unknown
+DBGBVR3 <- unknown
+DBGBCR3 <- unknown
+DBGBVR4 <- unknown
+DBGBCR4 <- unknown
+
+DBGWVR1 <- unknown
+DBGWCR1 <- unknown
+DBGWVR2 <- unknown
+DBGWCR2 <- unknown
+DBGWVR3 <- unknown
+DBGWCR3 <- unknown
+
+TPIDRURO <- 0
+</source>
+
+== Data segment layout ==
+
+{| class="wikitable"
+|-
+! Static VA !! Offset !! Length !! Description
+|-
+| 0x81004000 || 0x0 || 0x842F8 || entire
+|-
+| 0x81004000 || 0x0 || 0x40 * 0x100 || Intr entry info
+|-
+| 0x81008000 || 0x4000 || 0x80 * 4 || Intr nest info
+|-
+| 0x81008200 || 0x4200 || 0x80(?) || some memblock/misc info
+|-
+| 0x81008280 || 0x4280 || 0x2000 * 0x10 * 4 || Intr register store area
+|-
+| 0x81088280 || 0x84280 || 0x78 || Something
+|}
+
+== SceIntrmgrForDriver ==
+
+=== sceKernelIsSubInterruptOccurredForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x950B864B
+|}
+
+<source lang="C">int sceKernelIsSubInterruptOccurredForDriver(int intr_code, int subinterrupt_code);</source>
+
+=== sceKernelRegisterIntrHandlerForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x5C1FEB29
+|}
+
+<source lang="c">
+typedef struct SceKernelRegisterInterruptOptionsExtended
+{
+	unsigned int size;
+	unsigned int unk_4;
+	unsigned int unk_8;
+	SceKernelIntrOptParam2Callback1 *release_subintr_cb;
+	SceKernelIntrOptParam2Callback1 *fptr0;
+	SceKernelIntrOptParam2Callback1 *enable_subintr_cb;
+	SceKernelIntrOptParam2Callback1 *disable_subintr_cb;
+	SceKernelIntrOptParam2Callback2 *fptr3;
+	unsigned int unk_20;
+	unsigned int unk_24;
+} SceKernelRegisterInterruptOptionsExtended; /* size = 0x28 */
+
+typedef struct SceKernelRegisterInterruptOptions
+{
+	unsigned int size;
+	unsigned int num;
+	SceKernelRegisterInterruptOptionsExtended *opt2;
+	unsigned int flags; /* 0b1 = use sensitivity param */
+	unsigned int sensitivity;
+} SceKernelRegisterInterruptOptions; /* size = 0x14 */
+
+typedef int (SceKernelIntrHandler)(int intr_code, void* userCtx);
+
+int sceKernelRegisterIntrHandlerForDriver(int code, const char *name, int interrupt_type, SceKernelIntrHandler *handler, void* userCtx, int priority, int targetcpu, SceKernelRegisterInterruptOptions *opt);
+</source>
+
+=== sceKernelReleaseIntrHandlerForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xD6009B98
+|}
+
+This function first performs a disable and then removes the current interrupt handler associated with the interrupt <code>intr_code</code>.
+
+<source lang="c">int sceKernelReleaseIntrHandlerForDriver(int intr_code);</source>
+
+=== sceKernelDisableIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x180435EC
+|}
+
+<source lang="c">int sceKernelDisableIntrForDriver(int intr_code);</source>
+
+This function writes <code>1 << (intr_code % 32)</code> to the Interrupt Disable Registers (offset 0x180 from the Interrupt Distributor registers) at <code> 0x180 + (intr_code / 32) * 4</code>.
+
+=== sceKernelEnableIntrForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x7117E827
+|}
+
+<source lang="c">int sceKernelEnableIntrForDriver(int intr_code);</source>
+
+This function writes <code>1 << (intr_code % 32)</code> to the Interrupt Enable Registers (offset 0x100 from the Interrupt Distributor registers) at <code> 0x100 + (intr_code / 32) * 4</code>.
+
+=== sceKernelResumeIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0xA4C772AF
+|}
+
+<source lang="c">int sceKernelResumeIntrForDriver(int intr_code, int enabled);</source>
+
+Enables or disables an interrupt. If a <code>0</code> is passed to <code>enabled</code>, it acts as [[#sceKernelDisableIntrForDriver|sceKernelDisableIntrForDriver]], and if a <code>1</code> is passed, it acts as [[#sceKernelEnableIntrForDriver|sceKernelEnableIntrForDriver]].
+
+=== sceKernelSuspendIntrForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x6EC07C56
+|}
+
+<source lang="c">int sceKernelSuspendIntrForDriver(int intr_code, SceBool *enabled);</source>
+
+This function returns whether the interrupt <code>intr_code</code> is enabled or not. If it's enabled, a <code>1</code> will be written to <code>enabled</code> and a <code>0</code> otherwise.
+To check the enable status, the function checks the bit number <code>intr_code % 32</code> of the Interrupt Enable register (offset 0x100 from the Interrupt Distributor registers) at <code> 0x100 + (intr_code / 32) * 4</code>.
+
+=== sceKernelSetIntrPriorityForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x71020E29
+|}
+
+<source lang="c">int sceKernelSetIntrPriorityForDriver(int intr_code, unsigned char priority);</source>
+
+This function writes <code>priority</code> to the Interrupt Priority Registers (offset 0x400 from the Interrupt Distributor registers) at <code> 0x400 + intr_code</code>.
+
+=== sceKernelGetIntrPriorityForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xE427D050
+|}
+
+<source lang="c">int sceKernelGetIntrPriorityForDriver(int intr_code, int *priority);</source>
+
+=== sceKernelSetIntrTargetCpuForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x973BACCC
+|}
+
+<source lang="c">int sceKernelSetIntrTargetCpuForDriver(int intr_code, int target_cpu);</source>
+
+This function writes the bits 0-8 or 16-24 of <code>target_cpu</code>, depending on whether the mask is in former or the latter bits, to the Interrupt Processor Targets Registers (offset 0x800 from the Interrupt Distributor registers) at <code> 0x800 + intr_code</code>
+
+=== sceKernelGetIntrTargetCpuForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x353CFAAE
+|}
+
+<source lang="c">int sceKernelGetIntrTargetCpuForDriver(int intr_code, int *cpu_mask);</source>
+
+=== sceKernelGenerateSoftIntrForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x29F62500
+|}
+<source lang="c">int sceKernelGenerateSoftIntrForDriver(int intr_code, unsigned int target_list_filter, unsigned int cpu_target_list);</source>
+
+This function triggers a SGI (software generated interrupt) by writing <code>(target_list_filter << 24) | (cpu_target_list << 16) | intr_code</code> to the Software Generated Interrupt Register (offset 0xF00 from the Interrupt Distributor registers, physical address [[Physical_Memory|0x1A001F00]]).
+Note: <code>intr_code</code> must be between <code>0x0</code> and <code>0xF</code>.
+
+=== sceKernelIsIntrContextForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-3.60 || 0x182EE3E3
+|}
+
+Indicates whether or not the thread is currently handling an interrupt.
+
+<source lang="c">SceBool sceKernelIsIntrContextForDriver(void);</source>
+
+Returns <code>SCE_FALSE</code> if the current TPIDRPRW (PL1-only Thread ID Register, holds a pointer to the current ThreadCB) is non-NULL, or if an internal structure field is not set for the current CPU.
+
+=== sceKernelRegisterSubIntrHandlerForDriver ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x96576C18
+|}
+<source lang="c">int sceKernelRegisterSubIntrHandlerForDriver(int intr_code, int subintr_code, const char *name, void *handler, void *register_arg);</source>
+
+=== sceKernelReleaseSubIntrHandlerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x7B9657B3
+|}
+
+<source lang="c">int sceKernelReleaseSubIntrHandlerForDriver(int intr_code, int subintr_code);</source>
+
+=== sceKernelCallSubIntrHandlerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0xCC94B294
+|}
+
+Triggers a subinterrupt by directly calling it.
+
+<source lang="c">int sceKernelCallSubIntrHandlerForDriver(int intr_code, int subintr_code, void *subintr_arg);</source>
+
+=== sceKernelEnableSubIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x901E41D8
+|}
+
+It also calls <code>fptr1</code> of the registered <code>reg_intr_opt2</code> as: <code>reg_intr_opt2.fptr1(intrcode, subintr_code)</code>.
+
+<source lang="c">int sceKernelEnableSubIntrForDriver(unsigned int intrcode, unsigned int subintr_code);</source>
+
+=== sceKernelDisableSubIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x259C6D9E
+|}
+
+Calls <code>fptr2</code> of the registered <code>reg_intr_opt2</code> as: <code>reg_intr_opt2.fptr2(intr_code, subintr_code)</code>.
+
+<source lang="c">int sceKernelDisableSubIntrForDriver(int intr_code, int subintr_code);</source>
+
+=== sceKernelSuspendSubIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x3A9EA7D1
+|}
+
+Calls <code>fptr3</code> of the registered <code>reg_intr_opt2</code> as: <code>reg_intr_opt2.fptr3(intr_code, subintr_code, arg)</code>.
+
+<source lang="c">int sceKernelSuspendSubIntrForDriver(int intr_code, int subintr_code, void *arg);</source>
+
+=== sceKernelResumeSubIntrForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x957023D0
+|}
+
+<source lang="C">int sceKernelResumeSubIntr(int intr_code, int subinterrupt_code, int enabled);</source>
+
+=== sceKernelRegisterIntrHookHandlerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0x99048AEC
+|}
+
+<source lang="C">int sceKernelRegisterIntrHookHandler(int intr_code, void *new_handler, void **old_handler);</source>
+
+=== sceKernelReleaseIntrHookHandlerForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.60 || 0xA0B7F44E
+|}
+
+<source lang="C">int sceKernelReleaseIntrHookHandler(int intr_code);</source>
+
+=== invoke_callback_842B45DC ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990 || not present
+|-
+| 3.60 || 0xC568F145
+|}
+
+invoke callback that was set with 0x842B45DC
+
+<source lang="c">int invoke_callback_842B45DC(int arg1);</source>
+
+== SceIntrmgrForKernel ==
+
+=== sceKernelEnableCoreIntr_SceIntrmgrForKernel_A60D79A4 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.940-3.60 || 0xA60D79A4
+|-
+| 3.65 || 0xBCD3BB05
+|}
+
+Enables interrupts (<code>cpsie i</code>).
+<source lang="C">void SceIntrmgrForKernel_A60D79A4(void);</source>
+
+=== sceKernelGetIntrPendingStatusForDebuggerForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xA269003D
+|}
+
+<source lang="C">int sceKernelGetIntrPendingStatusForDebuggerForKernel(int intr_code);</source>
+
+This function returns whether the interrupt <code>intr_code</code> is pending or not. If it's pending, a <code>1</code> will be returned, and a <code>0</code> will be returned otherwise.
+To check the pending status, the function checks the bit number <code>intr_code % 32</code> of the Interrupt Set-Pending Registers (offset 0x200 from the Interrupt Distributor registers) at <code> 0x200 + (intr_code / 32) * 4</code>.
+
+=== sceKernelClearIntrPendingStatusForDebuggerForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0x4DC48A01
+|}
+
+<source lang="C">int sceKernelClearIntrPendingStatusForDebuggerForKernel(int intrcode);</source>
+
+This function writes <code>1 << (intr_code % 32)</code> to the Interrupt Clear-Pending Registers (offset 0x280 from the Interrupt Distributor registers) at <code> 0x280 + (intr_code / 32) * 4</code>.
+
+=== sceKernelAllocSystemCallTableForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xB60ACF4B
+|-
+| 3.65 || 0xB5A665C7
+|}
+
+Temp name was sceKernelAllocSyscallTableForKernel.
+
+Calls [[SceSysmem#sceKernelAllocPartitionMemBlockForKernel|sceKernelAllocPartitionMemBlockForKernel]](0x10009, "SceSyscallTable", 0x1020D006, 4 * numSyscalls, 0).
+
+0x10009 is the UID of the "SceKernelRoot" partition.
+<source lang="C">
+/**
+ * @brief Allocates the system call table.
+ *
+ * @param[in]	  numSyscalls     Number of syscalls the allocated table should be able to hold
+ * @param[in,out] ppTableBase     Pointer to a variable that will recieve the syscall table's base address (must not be NULL)
+ * @retval	(-1) numSyscalls is 0, or the table has already been allocated
+ * @retval      (<0) Error code
+ * @retval	(>0) UID of the syscall table memory block
+ */
+SceUID sceKernelAllocSystemCallTableForKernel(SceUInt32 numSyscalls, void** ppTableBase);
+</source>
+
+=== sceKernelQueryIntrHandlerInfoForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990-3.60 || 0xB5AFAE49
+|}
+
+<source lang="C">int sceKernelQueryIntrHandlerInfoForKernel(unsigned int intr_code, unsigned int a2, int a3);</source>
+
+=== SceIntrmgrForKernel_01E5233E ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x01E5233E
+|}
+
+Copy data to dst from src.
+
+<source lang="C">void SceIntrmgrForKernel_01E5233E(void *dst, const void *src);</source>
+
+=== SceIntrmgrForKernel_37F4627B ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x37F4627B
+|}
+
+Register sceKernelRegisterIntrHandler/sceKernelReleaseIntrHandler exit callback.
+
+<source lang="C">void SceIntrmgrForKernel_37F4627B(void *a1, void *a2);</source>
+
+=== SceIntrmgrForKernel_4F611A63 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x4F611A63
+|}
+
+Register irq complete callback.
+
+<source lang="C">void SceIntrmgrForKernel_4F611A63(void *a1);</source>
+
+=== SceIntrmgrForKernel_4F890B0C ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x4F890B0C
+|}
+
+Guessed name : sceKernelSetIrqDBGBVRSaveContext
+
+<source lang="C">void SceIntrmgrForKernel_4F890B0C(void *a1);</source>
+
+=== SceIntrmgrForKernel_53DD3BF5 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x53DD3BF5
+|}
+
+Register irq `setupNextContext_intr` function.
+
+<source lang="C">void SceIntrmgrForKernel_53DD3BF5(void *a1);</source>
+
+=== sceKernelIntrmgrRegisterIntrTraceHookForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x6FAC5DEF
+|}
+
+<source lang="C">void sceKernelIntrmgrRegisterIntrTraceHookForKernel(void *a1, void *a2);</source>
+
+=== SceIntrmgrForKernel_772BE54F ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x772BE54F
+|}
+
+Register irq `callThreadmgrBeforeIntrHandler` function.
+
+<source lang="C">void SceIntrmgrForKernel_772BE54F(void *a1);</source>
+
+=== SceIntrmgrForKernel_82ADA185 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x82ADA185
+|}
+
+Register sceKernelTriggerSubIntr's enter/leave callback.
+
+<source lang="C">void SceIntrmgrForKernel_82ADA185(void *a1, void *a2);</source>
+
+=== SceIntrmgrForKernel_842B45DC ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x842B45DC
+|}
+
+Register svc invalid call (?) callback.
+
+<source lang="C">void SceIntrmgrForKernel_842B45DC(void *a1);</source>
+
+=== SceIntrmgrForKernel_89E47181 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x89E47181
+|}
+
+Guessed name : sceKernelSetIrqDBGWVRSaveContext
+
+<source lang="C">void SceIntrmgrForKernel_89E47181(void *a1);</source>
+
+=== SceIntrmgrForKernel_8ED485C0 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0x8ED485C0
+|}
+
+Like setjmp->longjmp
+
+=== SceIntrmgrForKernel_CAAC949E ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xCAAC949E
+|}
+
+Set 16-bytes to global variable.
+
+<source lang="C">void SceIntrmgrForKernel_CAAC949E(void *a1);</source>
+
+=== sceKernelIntrmgrRegisterSyscallTraceHookForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xCE553E9C
+|}
+
+<source lang="C">void sceKernelIntrmgrRegisterSyscallTraceHookForKernel(void *a1, void *a2);</source>
+
+=== SceIntrmgrForKernel_EE4CE1DB ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || EE4CE1DB
+|}
+
+Like setjmp->setjmp
+
+=== SceIntrmgrForKernel_EF1D3865 ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xEF1D3865
+|}
+
+Return to SceInterruptControllerReg + 0x100 address
+
+<source lang="C">void *SceIntrmgrForKernel_EF1D3865(void);</source>
+
+=== SceIntrmgrForKernel_F281330D ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 3.60 || 0xF281330D
+|}
+
+Guessed name : sceKernelGetIrqNestCB
+
+<source lang="C">void *SceIntrmgrForKernel_F281330D(SceUInt32 core, SceUInt32 nest);</source>
+
+=== get_intr_logs ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990 || 0xB04086C6
+|-
+| 3.60 || not present
+|}
+
+Read [[Physical_Memory#Interrupt_registers]] and writes logs to str_buf.
+
+<source lang="C">int get_intr_logs(char *str_buf, unsigned int max_len);</source>
+
+=== sceKernelPMonSetThreadModeMaskForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.990 || 0x730CB409
+|-
+| 3.60 || not present
+|}
+
+<source lang="C">int sceKernelPMonSetThreadModeMaskForKernel(unsigned int mask);</source>
+
+=== sceKernelGetVfpIntRegsAddrForKernel ===
+{| class="wikitable"
+! Version !! NID
+|-
+| ? || 0xB2497FBC
+|}
+
+== SceIntrmgrForTZS ==
+
+=== sceKernelUsleepForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0xC0908EA9
+|}
+
+=== sceKernelRegisterMonitorCallHandlerForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-1.80 || 0xC188114F
+|}
+
+Register a SMC (secure only).
+
+<source lang="c">int sceKernelRegisterMonitorCallHandlerForTZS(int smc_id, void **func);</source>
+
+=== sceKernelRegisterIntrHandlerForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931-1.80 || 0x6B84DA8F
+|}
+
+<source lang="c">
+typedef struct SceKernelRegisterInterruptOptionsExtended { // size is 0x28
+	unsigned int size;
+	unsigned int unk_4;
+	unsigned int unk_8;
+	SceKernelIntrOptParam2Callback1 *release_subintr_cb;
+	SceKernelIntrOptParam2Callback1 *fptr0;
+	SceKernelIntrOptParam2Callback1 *enable_subintr_cb;
+	SceKernelIntrOptParam2Callback1 *disable_subintr_cb;
+	SceKernelIntrOptParam2Callback2 *fptr3;
+	unsigned int unk_20;
+	unsigned int unk_24;
+} SceKernelRegisterInterruptOptionsExtended;
+
+typedef struct SceKernelRegisterInterruptOptions { // size is 0x14
+	unsigned int size;
+	unsigned int num;
+	SceKernelRegisterInterruptOptionsExtended *opt2;
+	unsigned int flags; /* 0b1 = use sensitivity param */
+	unsigned int sensitivity;
+} SceKernelRegisterInterruptOptions;
+
+typedef int (SceKernelIntrHandler)(int intr_code, void* userCtx);
+
+int sceKernelRegisterIntrHandlerForTZS(int code, const char *name, int interrupt_type, SceKernelIntrHandler *handler, void* userCtx, int priority, int targetcpu, SceKernelRegisterInterruptOptions *pOpt);
+</source>
+
+=== sceKernelReleaseIntrHandlerForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x75A0F189
+|}
+
+=== sceKernelSetIntrPriorityForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x9168E78E
+|}
+
+=== sceKernelGetIntrPriorityForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0xFEAC9841
+|}
+
+=== sceKernelSetIntrTargetCpuForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0xAA3C4787
+|}
+
+=== sceKernelGetIntrTargetCpuForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0xF3B92D98
+|}
+
+=== sceKernelDisableIntrForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x4F39B381
+|}
+
+=== sceKernelEnableIntrForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x98E38390
+|}
+
+=== sceKernelResumeIntrForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x92DE2E92
+|}
+
+=== sceKernelSuspendIntrForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0xBFBEAB5C
+|}
+
+=== sceKernelIsIntrContextForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x636F4549
+|}
+
+=== sceKernelGenerateSoftIntrForTZS ===
+{| class="wikitable"
+! Version !! NID
+|-
+| 0.931 || 0x28BBA975
+|}
+
+<source lang="C">int sceKernelGenerateSoftIntrForTZS(SceUInt32 intr_code, SceUInt32 filter, SceUInt32 target);</source>
+
+== Controller ==
+
+The interrupt controller is defined in the MPCore TRM [http://infocenter.arm.com/help/topic/com.arm.doc.ddi0407i/CACCJFCJ.html]. The PERIPHBASE address (physical) is 0x1A000000.
+
+== Registered Interrupts ==
+
+As specified in the [https://web.archive.org/web/20190721065213id_/https://www.systems.ethz.ch/sites/default/files/file/aos2012/ReferenceMaterial/InterruptHandling/GIC_architecture_spec_v1_0.pdf Generic Interrupt Controller Architecture Specification v1.0], interrupt IDs 0 to 15 are reserved for Software Generated Interrupts (SGIs), while interrupt IDs 16 to 31 are reserved for Private Peripheral Interrupts (PPIs). There are no private peripherals on the PS Vita so PPIs are unused.
+
+SKBL configures the Generic Interrupt Controller (GIC) with an ICCBPR of <code>0x2</code> and an ICCABPR of <code>0x3</code>. The interrupt controller therefore has 32 discrete priority levels, with Non-secure interrupts restricted to the lower 16 priorities. To get the real priority of a non-secure interrupt, adjust the priority value like so: <code>(priority >> 4) + 16</code>. A secure interrupt's priority must be similarly adjusted to get its true priority: <code>priority >> 3</code>.
+
+The <code>Target CPU</code> indicates the CPU(s) the exception can be signaled to - "All" means it can be signaled to any CPU and <code>0x</code>-prefixed values are masks.
+
+=== Secure Interrupts ===
+
+Those interrupts are marked as Secure by [[SKBL]], using the Generic Interrupt Controller's ICDISR (Interrupt Controller Distributor's Interrupt Security Register). It also marks interrupts 96-111 as Secure; however, those IDs have never been seen in use. All other interrupts are marked as Non-Secure.
+
+{| class="wikitable"
+|-
+! Code || Name || Target CPU || Priority || Module
+|-
+| 11 || ScePervasive || All || 80 || SceDriverTzs
+|-
+| 33 || SceBusErrorSecure || All || 16 || SceKernelBusError
+|-
+| 34 || SceEmcTop || All || 80 || SceDriverTzs
+|-
+| 135 || SceTimerForUsleep || All || 128 || SceKernelIntrMgr
+|-
+| 200 || SceSblSmSchedCry2Arm0 || 3 || 128 || SceSblSmsched
+|-
+| 201 || SceSblSmSchedCry2Arm123 || 3 || 128 || SceSblSmsched
+|-
+| 202 || SceSblSmSchedCry2Arm123 || 3 || 128 || SceSblSmsched
+|-
+| 203 || SceSblSmSchedCry2Arm123 || 3 || 128 || SceSblSmsched
+|}
+
+=== Non-Secure Interrupts ===
+
+{| class="wikitable"
+|-
+! Code || Name || Target CPU || Priority || Module
+|-
+| 0 || SceSDfMgrBreakSgiHandler || 0xF || 16 || [[SceDeci4pSDfMgr]]
+|-
+| 1 || SceSDfMgrThreadSgiHandler || 0xF || 32 || [[SceDeci4pSDfMgr]]
+|-
+| 2 || SceThreadmgrSGI || 0xF || 48 || [[SceKernelThreadMgr]]
+|-
+| 4 || SceSblSmSchedProxySGI || 0xF || 128 || [[SceSblSmschedProxy]]
+|-
+| 6 || SceKernelProcessmgr || 0xF || 80 || [[SceProcessmgr]]
+|-
+| 7 || SceThreadmgrSGILow || 0xF || 80 || [[SceKernelThreadMgr]]
+|-
+| 8 || SceDisplayVbStartSGI || 0xF || 160 || [[SceDisplay]]
+|-
+| 10 || ScePowerMain || 0xF || 80 || [[ScePower]]
+|-
+| 15 || SceUsbMass || 0xF || 208 || [[SceSdstor]]
+|-
+| 32 || SceBusError || 0xF || 16 || [[SceKernelBusError]]
+|-
+| 36 || SceThreadmgrVfpException0 || 0x1 || 16 || [[SceKernelThreadMgr]]
+|-
+| 37 || SceThreadmgrVfpException1 || 0x2 || 16 || [[SceKernelThreadMgr]]
+|-
+| 38 || SceThreadmgrVfpException2 || 0x4 || 16 || [[SceKernelThreadMgr]]
+|-
+| 39 || SceThreadmgrVfpException3 || 0x8 || 16 || [[SceKernelThreadMgr]]
+|-
+| 49 || SceGpio1Gate2 || 0xF || 160 || [[SceLowio]]
+|-
+| 50 || SceGpio1Gate3 || 0xF || 192 || [[SceLowio]]
+|-
+| 51 || SceGpio1Gate4 || 0xF || 208 || [[SceLowio]]
+|-
+| 52 || SceGpuLisr || 0xF || 80 || [[SceGpuEs4]]
+|-
+| 60 || SceMsifIns || 0xF || 128 || [[SceMsif]]
+|-
+| 61 || SceMsifSmshc || 0xF || 128 || [[SceMsif]]
+|-
+| 65 || ? || ? || ? || [[SceCompat]]
+|-
+| 68 || SceCompat0c || 0x1 || 160 || [[SceCompat]]
+|-
+| 69 || SceCompat1c || 0x2 || 160 || [[SceCompat]]
+|-
+| 70 || SceCompat2c || 0x4 || 160 || [[SceCompat]]
+|-
+| 71 || SceCompat0r || 0x1 || 160 || [[SceCompat]]
+|-
+| 72 || SceCompat1r || 0x2 || 160 || [[SceCompat]]
+|-
+| 73 || SceCompat2r || 0x4 || 160 || [[SceCompat]]
+|-
+| 74 || SceCompatLcdc || 0x1 || 160 || [[SceCompat]]
+|-
+| 78 || ? || ? || ? || [[SceCompat]]
+|-
+| 80 || SceVeneziaMailbox00 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 81 || SceVeneziaMailbox01 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 82 || SceVeneziaMailbox02 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 83 || SceVeneziaMailbox03 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 84 || SceVeneziaMailbox04 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 85 || SceVeneziaMailbox05 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 86 || SceVeneziaMailbox06 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 87 || SceVeneziaMailbox07 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 88 || SceVeneziaMailbox08 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 89 || SceVeneziaMailbox09 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 90 || SceVeneziaMailbox10 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 91 || SceVeneziaMailbox11 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 92 || SceVeneziaMailbox12 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 93 || SceVeneziaMailbox13 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 94 || SceVeneziaMailbox14 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 95 || SceVeneziaMailbox15 || 0xF || 208 || [[SceCodecEngineWrapper]]
+|-
+| 112 || SceDmacmgrDmac0Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 113 || SceDmacmgrDmac0Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 114 || SceDmacmgrDmac1Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 115 || SceDmacmgrDmac1Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 116 || SceDmacmgrDmac2Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 117 || SceDmacmgrDmac2Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 118 || SceDmacmgrDmac3Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 119 || SceDmacmgrDmac3Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 120 || SceDmacmgrDmac4Gate0 || 0x80000 || 128 || [[SceKernelDmacMgr]]
+|-
+| 121 || SceDmacmgrDmac4Gate1 || 0x80000 || 128 || [[SceKernelDmacMgr]]
+|-
+| 122 || SceDmacmgrDmac4Gate2 || 0x80000 || 128 || [[SceKernelDmacMgr]]
+|-
+| 123 || SceDmacmgrDmac4Gate3 || 0x80000 || 128 || [[SceKernelDmacMgr]]
+|-
+| 124 || SceDmacmgrDmac5Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 125 || SceDmacmgrDmac5Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 126 || SceDmacmgrDmac6Ch0 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 127 || SceDmacmgrDmac6Ch1 || 0xF || 128 || [[SceKernelDmacMgr]]
+|-
+| 128 || SceSystimerWordTimer0 || 0xF || 128 || [[SceSystimer]]
+|-
+| 129 || SceSystimerWordTimer1 || 0xF || 128 || [[SceSystimer]]
+|-
+| 130 || SceSystimerWordTimer2 || 0xF || 128 || [[SceSystimer]]
+|-
+| 131 || SceSystimerWordTimer3 || 0xF || 128 || [[SceSystimer]]
+|-
+| 132 || SceSystimerWordTimer4 || 0xF || 128 || [[SceSystimer]]
+|-
+| 133 || SceSystimerWordTimer5 || 0xF || 128 || [[SceSystimer]]
+|-
+| 134 || SceSystimerWordTimer6 || 0xF || 128 || [[SceSystimer]]
+|-
+| 136 || SceSystimerLongrangeTimer0 || 0xF || 128 || [[SceSystimer]]
+|-
+| 137 || SceSystimerLongrangeTimer1 || 0xF || 128 || [[SceSystimer]]
+|-
+| 138 || SceSystimerLongrangeTimer2 || 0xF || 128 || [[SceSystimer]]
+|-
+| 139 || SceSystimerLongrangeTimer3 || 0xF || 128 || [[SceSystimer]]
+|-
+| 140 || SceSystimerLongrangeTimer4 || 0xF || 128 || [[SceSystimer]]
+|-
+| 141 || SceThreadmgrTimer || 0xF || 48 || [[SceKernelThreadMgr]]
+|-
+| 142 || SceI2c0 || 0xF || 160 || [[SceLowio]]
+|-
+| 143 || SceI2c1 || 0xF || 160 || [[SceLowio]]
+|-
+| 145 || SceUsbOhci0 || 0xF || 160 || [[SceUsbd]]
+|-
+| 146 || SceUsbEhci0 || 0xF || 160 || [[SceUsbd]]
+|-
+| 147 || SceUsbOhci1 || 0xF || 160 || [[SceUsbd]]
+|-
+| 148 || SceUsbEhci1 || 0xF || 160 || [[SceUsbd]]
+|-
+| 149 || SceUsbOhci2 || 0xF || 160 || [[SceUsbd]]
+|-
+| 150 || SceUsbEhci2 || 0xF || 160 || [[SceUsbd]]
+|-
+| 151 || SceUdcd1_EP0 || 0xF || 128 || [[SceUdcd]]
+|-
+| 152 || SceUdcd1_EP1-7 || 0xF || 128 || [[SceUdcd]]
+|-
+| 155 || SceUdcd2_EP0 || 0xF || 128 || [[SceUdcd]]
+|-
+| 156 || SceUdcd2_EP1-7 || 0xF || 128 || [[SceUdcd]]
+|-
+| 160 || SceCsi0 || 0xF || 160 || [[SceLowio]]
+|-
+| 162 || SceCsi1 || 0xF || 160 || [[SceLowio]]
+|-
+| 164 || SceUdcd1_phy-ready || 0xF || 128 || [[SceUdcd]]
+|-
+| 165 || SceUdcd1_vbus || 0xF || 128 || [[SceUdcd]]
+|-
+| 166 || SceCif0 || 0xF || 160 || [[SceLowio]]
+|-
+| 168 || SceCif1 || 0xF || 160 || [[SceLowio]]
+|-
+| 170 || SceUdcd2_phy-ready || 0xF || 128 || [[SceUdcd]]
+|-
+| 171 || SceUdcd2_vbus || 0xF || 128 || [[SceUdcd]]
+|-
+| 176 || SceSDbgSdio0Mbox || 0x1 || 16 || [[SceDeci4pSDfMgr]]
+|-
+| 177 || SceSDbgSdio0Mbox || 0x2 || 16 || [[SceDeci4pSDfMgr]]
+|-
+| 178 || SceSDbgSdio0Mbox || 0x4 || 16 || [[SceDeci4pSDfMgr]]
+|-
+| 179 || SceSDbgSdio0Mbox || 0x8 || 16 || [[SceDeci4pSDfMgr]]
+|-
+| 184 || SceDbgSdio1Mbox0 || 0xF || 128 || [[SceDbgSdio]]
+|-
+| 193 || SceI2s0 || 0x80000 || 160 || [[SceAudio]]
+|-
+| 194 || SceI2s1 || 0x80000 || 160 || [[SceAudio]]
+|-
+| 196 || SceI2s2 || 0x80000 || 160 || [[SceAudio]]
+|-
+| 204 || SceIftu0a || 0xF || 80 || [[SceLowio]]
+|-
+| 205 || SceIftu0b || 0xF || 80 || [[SceLowio]]
+|-
+| 206 || SceIftu1a || 0xF || 80 || [[SceLowio]]
+|-
+| 207 || SceIftu1b || 0xF || 80 || [[SceLowio]]
+|-
+| 210 || SceDsi1 || 0xF || 160 || [[SceLowio]]
+|-
+| 213 || SceDsi0 || 0xF || 160 || [[SceLowio]]
+|-
+| 220 || SceSdif0 || 0xF || 128 || [[SceSdif]]
+|-
+| 221 || SceSdif1 || 0xF || 128 || [[SceSdif]]
+|-
+| 222 || SceSdif2 || 0xF || 128 || [[SceSdif]]
+|-
+| 225 || SceUart1 || 0x10000 || 80 || [[SceDeci4pSDfCtl]]
+|-
+| 230 || SceUart6 || 0x10000 || 16 || [[SceDeci4pSCTtyp]]
+|-
+| 244 || SceKernelPaPmoni || 0xF || 208 || [[ScePamgr]]
+|-
+| 248 || SceGpio0Gate0 || 0xF || 80 || [[SceLowio]]
+|-
+| 249 || SceGpio0Gate1 || 0xF || 112 || [[SceLowio]]
+|-
+| 250 || SceGpio0Gate2 || 0xF || 160 || [[SceLowio]]
+|-
+| 251 || SceGpio0Gate3 || 0xF || 192 || [[SceLowio]]
+|-
+| 252 || SceGpio0Gate4 || 0xF || 208 || [[SceLowio]]
+|-
+| 253 || SceGpio1Gate0 || 0xF || 80 || [[SceLowio]]
+|-
+| 254 || SceGpio1Gate1 || 0xF || 112 || [[SceLowio]]
+|-
+| 255 || SceIftu2 || 0xF || 80 || [[SceLowio]]
+|}
+
+== Registered Subinterrupts ==
+
+Non-secure
+
+{| class="wikitable"
+|-
+! Interrupt code || Subinterrupt code || Name
+|-
+| 8 || 2 || SceDispalyVblank
+|-
+| 8 || 3 || SceCtrlVblank
+|-
+| 8 || 5 || SceTouchVblank
+|-
+| 8 || 24 || SceHprmVblank
+|-
+| 8 || 25 || SceLedVblank
+|-
+| 8 || 26 || ScePowerVblank
+|-
+| 15 || 0 || SceSdstorCardInsert
+|-
+| 15 || 1 || SceSdstorCardRemove
+|-
+| 60 || 0 || SceSdstorCardInsert
+|-
+| 60 || 1 || SceSdstorCardRemove
+|-
+| 166 || 0 || SceCif0Camera
+|-
+| 168 || 0 || SceCif1Camera
+|-
+| 210 || 1 || SceDisplayVbStartHDMI
+|-
+| 213 || 1 || SceDisplayVbStartMainLCD
+|-
+| 221 || 0 || SceSdstorCardInsert
+|-
+| 221 || 1 || SceSdstorCardRemove
+|-
+| 222 || 2 || SceWlanBtRobinWlan
+|-
+| 222 || 3 || SceBtIntr
+|-
+| 248 || 4 || SceSysconCmdclr
+|-
+| 249 || 13 || SceHdmiIntr
+|}
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]
+[[Category:Devices]]

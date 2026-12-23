@@ -1,0 +1,56 @@
+<!-- henkaku wiki, page "Secure Block/0xE0020000", revision 22016 of 2026-12-19, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Miscellaneous control block at physical address <code>0xE0020000</code>.
+
+See also [[ReadAs]].
+
+== Registers ==
+
+{| class="wikitable"
+|+ Register map
+|-
+! Address !! Length !! Description
+|-
+| 0xE0020000 || 4 || [[#Unk0xE0020000|Unk0]]
+|-
+| 0xE0020004 || 4 || [[#cryAio|cryAio]]
+|-
+| 0xE0020008 || 4 || Bits 0x1F are RW. All others are RAZ/WI. Usually 0.
+|-
+| 0xE002000C || 0x14 || RAZ/WI
+|-
+| 0xE0020020 || 4 || [[Secure_Block/Bignum#Out-of-band events register|Bignum Events register]]
+|-
+| 0xE0020024 || 0x1C || RAZ/WI
+|-
+| 0xE0020040 || 0x10 || [[ReadAs|Read As]]
+|-
+| 0xE0020060 || 0xA0 || RAZ/WI
+|-
+| 0xE0020100 || 0x20 || Write-once? Per-console 256-bit key from keyring 0x602 is copied here by second_loader.
+|}
+
+=== Unk0xE0020000 ===
+
+second_loader sets it to 0x30003 after ?clearing keys?. secure_kernel sets it to 0x2000F.
+
+    Bit0: Enable arm2cry0. Reboot when cleared. Set (or kept) by second_loader. Set (kept) by secure_kernel.
+    Bit1: Enable arm2cry1. Makes first_loader load secure_kernel. Hang when cleared and unrecoverable. Set (or kept) by second_loader. Set (kept) by secure_kernel.
+    Bit2: Enable arm2cry2. No hang when cleared. Cleared (or untouched) by second_loader. Set by secure_kernel.
+    Bit3: Enable arm2cry3. No hang when cleared. Cleared (or untouched) by second_loader. Set by secure_kernel.
+    Bit4: Enable sc2cry01 (sc2cry mailbox). Cleared (or untouched) by second_loader and secure_kernel.
+    Bit5: Unknown. Cleared (or untouched) by second_loader and secure_kernel.
+    Bit16: Enable reset registers write from arm. Allows ARM to reset Cmep. Set (or kept) by second_loader. Cleared by secure_kernel. No hang when cleared.
+    Bit17: Enable reset registers read from arm. Set (or kept) by second_loader. Set (kept) by secure_kernel.
+
+=== cryAio ===
+
+Aio may stand for Asynchronous Input/Output.
+
+Equal to 0 after power-on reset. Writeable once (bits 0x8000003F). Not cleared by SBL reset.
+
+''Release'' second_loader asserts that bits 0x8000001F are clear. Also set to ?0? by second_loader when setting 0x30003 at 0xE0020000.
+
+Set to 3 by ''Debug'' second_loader in AV (Advanced?) boot mode, which requires JIG handshake.
+
+Setting bit 0x10 prevents Allegrex (PSP CPU) from working?

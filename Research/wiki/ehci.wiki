@@ -1,0 +1,37 @@
+<!-- henkaku wiki, page "EHCI", revision 21647 of 2026-01-10, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The accessory port found only on the original PS Vita models is a custom port USB interface. The port must be activated in software and so far, there does not seem to be any official public software that uses it. It was thought that all API's that reference the accessory port were permanently disabled as of firmware 1.69, however this is not actually true: even on FW 3.73 the accessory port can be enabled using [[SceUsbServ#sceUsbServAccessoryActivate]] and disabled with [[SceUsbServ#sceUsbServAccessoryDeactivate]].
+
+According to [https://web.archive.org/web/20241202194715/https://forum.devchroma.nl/index.php/topic,194.msg448.html#msg448 a post by dots_tb], the "CBPS" were able to get the accessory port to work and to mount a USB storage device via VitaShell by modding mini-USB cables with a Y-shaped cabling.
+
+{| class="wikitable"
+! Pin
+! Name
+! Description
+|-
+| 1
+| GND
+| Ground - On the side with the mounting hole that has threads
+|-
+| 2
+| ID (1.8v)
+| USB OTG
+|-
+| 3
+| D-
+| USB Data
+|-
+| 4
+| D+
+| USB Data
+|-
+| 5
+| VBUS (3.3v)
+| Power
+|}
+
+[[File:accessory_port_usage.png|thumb|From FCC filing for AK8PDE1001A]]
+The only documented official usage of this port is from an FCC filing for the PDEL-1001 development unit. It seems that some dongle attached to the device is used as part of their hardware testing framework.
+
+
+[[Category:USB]]

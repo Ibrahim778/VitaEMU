@@ -1,0 +1,406 @@
+<!-- henkaku wiki, page "Syscon UART RPC", revision 20977 of 2024-01-09, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. 24 strings of bytes were left out. -->
+
+The PlayStation Vita/TV's [[System Controller]] hosts a RPC server accessible from multiple interfaces, each of which has its own set of available commands.<br>
+One of the interfaces is UART, enabled by a special "jig" circuit that sets specific voltage levels on Syscon's voltage sense pins/probes.<br>
+This interface exposes around 100 RPC commands ranging from simple peripheral details retrieving to more complex procedures such as Syscon flash programming or alternative SoC boot modes.
+
+= Hardware =
+
+There need to be 2 digital pins (UART TX and RX) and at least 1 analog pin (Jig enable sense) accessible to the factory agent in order for Jig to work.
+
+{| class='wikitable'
+|-
+! Model
+! Interface location
+|-
+| IRT-001
+| Unknown
+|-
+| IRT-002
+| MultiConnector
+|-
+| IRS-*
+| MultiConnector
+|-
+| DOL-*
+| Service Connector (ffc)
+|-
+| USS-*
+| microUSB
+|}
+
+== MultiConnector circuit ==
+
+The UART interface is enabled if the *"Jig Sense 1"* probe is at 0.47v-0.738v during *"Jig Sense 2"* probe state change (float <-> gnd).
+
+{| class='wikitable'
+|-
+! Type
+! Location
+|-
+| Sense 1
+| Pin 11
+|-
+| Sense 2
+| Pin 12
+|-
+| Syscon RX
+| Pin 6
+|-
+| Syscon TX
+| Pin 7
+|}
+
+Pins 11, 12, and 13 are routed directly to Syscon (seen through PCB delayering). They each have a 100K pull-up resistor to 1.8V.
+
+[[File:Multiconnector testpoints.png|frameless|Yellow = UDC pin 12, Cyan = UDC pin 11, Green = UDC pin 6 (Syscon UART RX), Magenta = UDC pin 7 (Syscon UART TX)]]
+
+== Service Connector circuit ==
+
+The UART interface is enabled if the *"Jig Sense 1"* probe is at 0.47v-0.738v during *"Jig Sense 2"* probe state change (float <-> gnd).
+
+{| class='wikitable'
+|-
+! Type
+! Location
+|-
+| Sense 1
+| Pin 4
+|-
+| Sense 2
+| Pin 6
+|-
+| Syscon RX
+| Pin 20
+|-
+| Syscon TX
+| Pin 19
+|}
+
+== MicroUSB circuit ==
+
+The UART interface is enabled if the *"Jig Sense"* probe is at 1.017v-1.14v for at least 32000 Syscon clock cycles. When enabled, a "UUU" hello packet is sent over UART.
+
+{| class='wikitable'
+|-
+! Type
+! Location
+|-
+| Sense
+| Pin 4 / ID
+|-
+| Syscon RX
+| Pin 3 / D+
+|-
+| Syscon TX
+| Pin 4 / D-
+|}
+
+== Example circuit ==
+
+[[File:Syscon JIG circuit.png|frameless|Example circuit]]
+
+= Software =
+
+== Client ==
+
+An example client implementation can be found [https://github.com/SKGleba/bert there].
+
+The UART RPC interface protocol is a simple message -> reply packet interaction.
+
+== Packet Structure ==
+
+Jig packets are ASCII-encoded hexadecimal strings (each raw byte is 2 ASCII bytes) and end in CRLF (<code>"\r\n"</code>). Each packet is converted to/from ASCII. Maximum packet size is 0x40 bytes (so 0x80 bytes in ASCII). Once decoded into raw bytes, the packet is structured as follows.
+
+{| class="wikitable"
+|-
+! Offset !! Size !! Name
+|-
+| 0x0 || 0x2 || Command ID
+|-
+| 0x2 || 0x1 || Return status
+|-
+| 0x3 || 0x2 || Data size
+|-
+| 0x5 || Up to 0x39 || Data
+|-
+| 0x5 + Data size || 0x2 || Checksum
+|}
+
+== Commands ==
+
+{| class="wikitable"
+|-
+! RPC Command ID !! Lock !! Description
+|-
+| 0x100 || 0x0 || nop <br />&nbsp;- response: 0x00
+|-
+| 0x101 || 0x0 || get console info <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- last 4 bytes are variable
+|-
+| 0x102 || 0x0 || communication settings <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 1byte protocol + 1byte baudrate + 2bytes unknown <br />&nbsp;&nbsp;&nbsp;- protocol : 00 ascii, 01 ascii in/binary out <br />&nbsp;&nbsp;&nbsp;- baudrate : 00 38400, 01 115200
+|-
+| 0x103 || 0x0 || unlock T1 <br />&nbsp;- response: 0x00
+|-
+| 0x104 || 0x0 || lock T1 <br />&nbsp;- response: 0x00
+|-
+| 0x105 || 0x1 || [[Kermit]] power control <br />&nbsp;- response: 0x00 if completed, 0x50 if bad current power mode <br />&nbsp;- input: requested new power mode, 1byte <br />&nbsp;&nbsp;&nbsp;- 00 : resp 0x00 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- power-off <br />&nbsp;&nbsp;&nbsp;- 02 : resp 0x00 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- power-on <br />&nbsp;&nbsp;&nbsp;- 03 : resp 0x00 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- powers on the SoC in SD boot mode, but does not reply to the challenge <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- this is used to talk with internal SoC subsystems via a SPI<->i2c interface
+|-
+| 0x106 || 0x0 || get power state <br />&nbsp;- response: 0x00 <br />&nbsp;- output: current power state <br />&nbsp;&nbsp;&nbsp;- 0400 : off <br />&nbsp;&nbsp;&nbsp;- 0800 : suspended <br />&nbsp;&nbsp;&nbsp;- 2000 : on <br />&nbsp;&nbsp;&nbsp;- 0002 : unk <br />&nbsp;&nbsp;&nbsp;- 0004 : unk.<br />
+|-
+| 0x107 || 0x0 || get TimeStamp <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out) <br />&nbsp;- output hex2ascii : 201312131552
+|-
+| 0x108 || 0x0 || get hw revs of some components <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- pstv: (bytes left out) <br />&nbsp;- input: unknown, min size 2 bytes, only 0000 seems good
+|-
+| 0x109 || 0x0 || get task states <br />&nbsp;- response: 0x00 <br />&nbsp;- input: mem buf idx ( 00 / 01 ) <br />&nbsp;&nbsp;&nbsp;- 00 : output: <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- slim: 0900040000000000320000000000000000000000000000000000000000000000 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- pstv: 0900080000000000510000000000000000000000000000000000000000000000 <br />&nbsp;&nbsp;&nbsp;- 01 : output: <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- pstv: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- the buffers are updated by various tasks, from various states
+|-
+| 0x110 || 0x1 || unlock via handshake <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 3-step handshake, ascii size 80 bytes <br />&nbsp;&nbsp;&nbsp;- keyset 0: enter SD boot mode <br />&nbsp;&nbsp;&nbsp;- keyset 1: unlock T2 <br />&nbsp;&nbsp;&nbsp;- keyset 14: unlock T8
+|-
+| 0x120 || 0x1 || get VisibleId <br />&nbsp;- response: 0x00 <br />&nbsp;- output: some serial read from fuses. Also stored in f00d keyring at keyslot 0x600 <br />&nbsp;&nbsp;&nbsp;- uses the SPI<->i2c interface in a special boot mode (command 0x105 mode 03) <br />&nbsp;&nbsp;&nbsp;- keyring: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- command: (bytes left out)
+|-
+| 0x121 || 0x1 || SoC i2c device 0x40 read by offset <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 16bit offset (BE) for SoC i2c device 0x40 <br />&nbsp;- output: 32bit value read from offset <br />&nbsp;&nbsp;&nbsp;- uses the SPI<->i2c interface in a special boot mode (command 0x105 mode 03) <br />&nbsp;&nbsp;&nbsp;- example in=0004 -> out=94000115 (kermit rev) <br />&nbsp;&nbsp;&nbsp;- example in=1060 -> out=00000029 <br />&nbsp;&nbsp;&nbsp;- blacklisted offsets 0x8-0x1000 in release syscon firmware
+|-
+| 0x131 || 0x3 || NVS read <br />&nbsp;- auth level: T2 <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 2byte offset + 1byte size <br />&nbsp;- output: data read from given offset
+|-
+| 0x132 || 0x3 || NVS write <br />&nbsp;- auth level: T2 <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 2byte offset + 1byte size + sizeBytes data, min size 6 ascii bytes <br />&nbsp;- output: data read from given offset
+|-
+| 0x140 || 0x0 || get [[SceSyscon#sceSysconGetConfigStorageInfoForDriver|ConfigStorageInfo]] <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 32bit values from the 0x10 field before both active and inactive ConfZZ <br />&nbsp;&nbsp;&nbsp;- slim: 5800050058000400 <br />&nbsp;&nbsp;&nbsp;- pstv: 5000040050000300 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- whole buf 03B800: (bytes left out) <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- whole buf 03BC00: (bytes left out)
+|-
+| 0x141 || 0x9 || ConfZZ read-active <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 2byte offset + 1byte size, max offset 0x3EF, max size 0x20 <br />&nbsp;- output: ConfZZ data of size read from offset
+|-
+| 0x142 || 0x9 || ConfZZ write-to-inactive <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 2byte offset + 1byte size + sizeBytes data, max offset 0x3EF, max size 0x20 <br />&nbsp;- data is written to inactive ConfZZ
+|-
+| 0x143 || 0x9 || Unlock ConfZZ write-to-inactive (command 0x142) <br />&nbsp;- response: 0x00
+|-
+| 0x144 || 0x9 || Lock ConfZZ write-to-inactive (command 0x142) <br />&nbsp;- response: 0x00
+|-
+| 0x145 || 0x9 || Switch active ConfZZ? <br />&nbsp;- response: 0x00 <br />&nbsp;- active ConfZZ is changed / ?inactive ConfZZ is written to active?
+|-
+| 0x146 || 0x9 || computes and checks some sha1, integrity checks? <br />&nbsp;- response: 0x00 if all ok <br />&nbsp;- input: unk, seems like 3 bytes followed by a sha1?
+|-
+| 0x147 || 0x9 || computes and checks some sha1, integrity checks? <br />&nbsp;- response: 0x00 if all ok <br />&nbsp;- input: unk, seems like 3 bytes followed by a sha1?
+|-
+| 0x148 || 0x9 || ??
+|-
+| 0x150 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: some INVS flags preset? <br />&nbsp;&nbsp;&nbsp;- slim: 0900001100000000 <br />&nbsp;&nbsp;&nbsp;- pstv: 100001AA00000000
+|-
+| 0x151 || 0x1 || Unlock INVS writes (0xAA) <br />&nbsp;- response: 0x00 <br />&nbsp;- unlocks 0x155 & 0x156, writes 0xAA to INVS+1
+|-
+| 0x152 || 0x9 || Lock INVS writes <br />&nbsp;- response: 0x00 <br />&nbsp;- locks 0x155 & 0x156, writes 0x00 to INVS+1
+|-
+| 0x153 || 0x9 || INVS read by id <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 4 bytes, read data id?, max id 0x1D <br />&nbsp;&nbsp;&nbsp;- 00 : output: <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- slim: 01AA0900 <br />&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;- pstv: 01001000 <br />&nbsp;&nbsp;&nbsp;- 01 : output 6A000000 <br />&nbsp;&nbsp;&nbsp;- 02 : output 06000000 <br />&nbsp;&nbsp;&nbsp;- (bytes left out) : output 00 <br />&nbsp;&nbsp;&nbsp;- 04,19 : output 02 <br />&nbsp;&nbsp;&nbsp;- 05 : output 1400 <br />&nbsp;&nbsp;&nbsp;- 08,18 : output 01 <br />&nbsp;&nbsp;&nbsp;- 09,0A,0B,17 : output 0000 <br />&nbsp;&nbsp;&nbsp;- 11 : output 07 <br />&nbsp;&nbsp;&nbsp;- 13 : output 08 <br />&nbsp;&nbsp;&nbsp;- 15 : output 03 <br />&nbsp;&nbsp;&nbsp;- 1B : output 2800 <br />&nbsp;&nbsp;&nbsp;- 1C : output 29
+|-
+| 0x154 || 0x9 || INVS read <br />&nbsp;- response: 0x00 <br />&nbsp;- input: 2byte offset + 1byte size, max offset 0x3F, max size 0x20 <br />&nbsp;- output: unknown data of size read from offset, seems to contain data from 0x153
+|-
+| 0x155 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 4 bytes, ?write data?
+|-
+| 0x156 || 0x9 || ? <br />&nbsp;- response: 0x00 (?apply data?)
+|-
+| 0x157 || 0x1 || Unlock INVS writes (0x11) <br />&nbsp;- response: 0x00 <br />&nbsp;- unlocks 0x155 & 0x156, writes 0x11 to INVS+1
+|-
+| 0x160 || 0x9 || Depersonalize <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min size 2 ascii bytes <br />&nbsp;&nbsp;&nbsp;- 01: long pause and no "UUU" message <br />&nbsp;&nbsp;&nbsp;- 02: Formats NVS and SNVS
+|-
+| 0x161 || 0x9 || ?hard? reset syscon <br />&nbsp;- response: 0x00 <br />&nbsp;- causes ?soft reset?, "UUU" message sent again, console shutdown
+|-
+| 0x162 || 0x9 || ?soft? reset syscon <br />&nbsp;- response: 0x00 <br />&nbsp;- causes ?soft reset?, "UUU" message sent again, faster than 0x162
+|-
+| 0x163 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min size 2 ascii bytes <br />&nbsp;&nbsp;&nbsp;- 5A: seems to shut down kermit and reset locks, no "UUU" message
+|-
+| 0x168 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 70033737 <br />&nbsp;&nbsp;&nbsp;- pstv: 70033535
+|-
+| 0x170 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- pstv: 0102000100
+|-
+| 0x171 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- output is variable
+|-
+| 0x172 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: CC640500FFFFFFFF00 <br />&nbsp;&nbsp;&nbsp;- output is variable
+|-
+| 0x180 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- pstv: (bytes left out)
+|-
+| 0x181 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- pstv: 000000000000000000000000
+|-
+| 0x182 || 0x9 || reset battery IC <br />&nbsp;- response: 0x00 <br />&nbsp;- causes ?hard reset?, "UUU" message sent again after a longer period (~6 seconds) <br />&nbsp;&nbsp;&nbsp;- nothing on PS TV&nbsp;-
+|-
+| 0x183 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- unlocks 0x184,0x185,0x186,0x187,0x188,0x189
+|-
+| 0x184 || 0x9 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x185 || 0x9 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x186 || 0x9 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x187 || 0x9 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x188 || 0x9 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x189 || 0x9 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x18A || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 40000000 <br />&nbsp;&nbsp;&nbsp;- pstv: 00000000
+|-
+| 0x18B || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 01
+|-
+| 0x18C || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 0C <br />&nbsp;&nbsp;&nbsp;- pstv: 09
+|-
+| 0x18D || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 00 <br />&nbsp;&nbsp;&nbsp;- pstv: 08
+|-
+| 0x18E || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 01 <br />&nbsp;&nbsp;&nbsp;- pstv: 0C
+|-
+| 0x18F || 0x9 || ??
+|-
+| 0x190 || 0x9 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0100000000010000
+|-
+| 0x191 || 0x9 || ??
+|-
+| 0x192 || 0x9 || ??
+|-
+| 0x1A0 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0000000000000000000000000000000000000000
+|-
+| 0x1A1 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 808080808080808080808080
+|-
+| 0x1B0 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0000000000000000
+|-
+| 0x1B2 || 0x9 || ??
+|-
+| 0x1C0 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 01550000
+|-
+| 0x1C1 || 0x1 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x1C2 || 0x1 || ? <br />&nbsp;- response: 0x00
+|-
+| 0x1C3 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- unlocks 0x1C1,0x1C4
+|-
+| 0x1C4 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out) <br />&nbsp;- input: unknown, min ascii size 4 bytes, ?id?, max id 0x29 <br />&nbsp;- output: unknown, data read from id? for example id=01->data=(bytes left out)
+|-
+| 0x1D0 || 0x9 || ? <br />&nbsp;- response: 0x98
+|-
+| 0x1D1 || 0x9 || ? <br />&nbsp;- response: 0x98
+|-
+| 0x1D2 || 0x1 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0000000000010000
+|-
+| 0x1D3 || 0x9 || ??
+|-
+| 0x1D4 || 0x1 || ??
+|-
+| 0x1D5 || 0x9 || ??
+|-
+| 0x1E0 || 0x1 || ??
+|-
+| 0x1E1 || 0x1 || ??
+|-
+| 0x1E2 || 0x1 || ??
+|-
+| 0x1E3 || 0x1 || ??
+|-
+| 0x300 || 0x0 || write to shared jig-kermit buffer <br />&nbsp;- response: 0x00 <br />&nbsp;- input: message to kermit, max ascii size 80 bytes <br />&nbsp;- sets some key
+|-
+| 0x301 || 0x0 || read from jig-kermit shared buffer <br />&nbsp;- response: 0x00 <br />&nbsp;- output: message from kermit, ascii size 80 bytes
+|-
+| 0x900 || 0x0 || unlock T4 <br />&nbsp;- response: 0x00 <br />&nbsp;- input: password, ascii size 32 bytes
+|-
+| 0x901 || 0x0 || lock T4 <br />&nbsp;- response: 0x00
+|-
+| 0x910 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x911 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x912 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x913 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x914 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x915 || 0x4 || ? <br />&nbsp;- response: 0x33
+|-
+| 0x916 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out)
+|-
+| 0x917 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 2D3A0543
+|-
+| 0x930 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 01C2 <br />&nbsp;&nbsp;&nbsp;- pstv: 0192
+|-
+| 0x931 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: 8043 <br />&nbsp;&nbsp;&nbsp;- pstv: FFFF
+|-
+| 0x932 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output:  <br />&nbsp;&nbsp;&nbsp;- slim: (bytes left out) <br />&nbsp;&nbsp;&nbsp;- pstv: FFFFFFFFFFFFFFFFFFFFFFFF
+|-
+| 0x940 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0300 <br />&nbsp;- input: unknown <br />&nbsp;&nbsp;&nbsp;- : output 05A9 resp 0x60 <br />&nbsp;&nbsp;&nbsp;- (bytes left out) : output 0300 <br />&nbsp;&nbsp;&nbsp;- 04-07,0F-1F,36,38-3F : output 0400 <br />&nbsp;&nbsp;&nbsp;- 0E : output 0600 <br />&nbsp;&nbsp;&nbsp;- (bytes left out) : output 0200 <br />&nbsp;&nbsp;&nbsp;- 23,26-32,90-9F : output 0100 <br />&nbsp;&nbsp;&nbsp;- 42,71,72 : output 0004 <br />&nbsp;&nbsp;&nbsp;- 45 : output 0404 <br />&nbsp;&nbsp;&nbsp;- 50 : output 5541 <br />&nbsp;&nbsp;&nbsp;- 51,54 : output 4105 <br />&nbsp;&nbsp;&nbsp;- 52,55 : output 1000 <br />&nbsp;&nbsp;&nbsp;- 53 : output AA81 <br />&nbsp;&nbsp;&nbsp;- (bytes left out) : output 0000 <br />&nbsp;&nbsp;&nbsp;- 60-70 : output FFF0 <br />&nbsp;&nbsp;&nbsp;- 73 : output 0005 <br />&nbsp;&nbsp;&nbsp;- 74-7F : output 0101 <br />&nbsp;&nbsp;&nbsp;- 81 : output 1500 <br />&nbsp;&nbsp;&nbsp;- 82-85 : output 1700 <br />&nbsp;&nbsp;&nbsp;- 86-8F : output 0F00 <br />&nbsp;&nbsp;&nbsp;- B3-BF : output F000 <br />&nbsp;&nbsp;&nbsp;- A9,C0-CF : output 8000 <br />&nbsp;&nbsp;&nbsp;- D0-EF : output 01C2
+|-
+| 0x941 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 2 bytes <br />&nbsp;- writes somewhere or sets some flag for 0x942
+|-
+| 0x942 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 2 bytes <br />&nbsp;- output: 0000 unless written with 0x941, mashed with input
+|-
+| 0x943 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 2 bytes
+|-
+| 0x944 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 9801
+|-
+| 0x945 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- input: unknown, min ascii size 2 bytes
+|-
+| 0x952 || 0xC || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- causes ?soft reset?, "UUU" message sent again after around 3 seconds
+|-
+| 0x953 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: (bytes left out)
+|-
+| 0x954 || 0x4 || ??
+|-
+| 0x955 || 0x4 || ??
+|-
+| 0x961 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 8080808080808080
+|-
+| 0x962 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0080008000800080
+|-
+| 0x963 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 00000000000000000000000000000000
+|-
+| 0x964 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0080008000800000008000800080000000800080008000000080008000800000
+|-
+| 0x965 || 0x4 || ? <br />&nbsp;- response: 0x00 <br />&nbsp;- output: 0000C0FF0000C0FF0000C0FF0000C0FF             
+|}
+
+== Reply ==
+
+The reply contains a command return status, currently the following common status IDs are known:
+
+{| class="wikitable"
+|-
+! ID !! Description
+|-
+| 0x0 || "OK"
+|-
+| 0x1 || "UNK_CMD"
+|-
+| 0x2 || "BAD_LEN"
+|-
+| 0x3 || "BAD_CHKSUM"
+|-
+| 0x4 || "NO_CRLF"
+|-
+| 0x5 || "BAD_CMD_FORMAT"
+|-
+| 0x10 || "LOCKED_HANDSHAKE"
+|-
+| 0x20 || "LOCKED_T1"
+|-
+| 0x32 || "BAD_ARG_SIZE"
+|-
+| 0x33 || "BAD_ARG"
+|-
+| 0x40 || "WRONG_STATE"
+|-
+| 0x50 || "WRONG_POWER_STATE"
+|}
+
+== Locks ==
+
+Some commands are locked behind "locks", global bits that can be set using other commands.<br>
+For example the power control command (RPC command 0x105) requires the T1 "lock" to be removed by calling command 0x103.<br>
+Some commands, such as NVS-read (0x131), might be locked behind multiple "locks" - here besides T1, the T8 lock needs to be removed/unlocked first by performing a 3-step keyset 1 handshake with cmd 0x110.
+
+{| class="wikitable"
+|-
+! Bitmask !! Unlock RPC command ID !! Lock RPC command ID
+|-
+| 1 || 0x103 || 0x104
+|-
+| 2 || 0x110 with keyset 1 || n/a
+|-
+| 4 || 0x900 with password || 0x901
+|-
+| 8 || 0x110 with keyset 14 || n/a
+|}
+
+[[Category:Syscon]]
+[[Category:Devices]]

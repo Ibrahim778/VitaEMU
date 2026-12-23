@@ -1,0 +1,315 @@
+<!-- henkaku wiki, page "Secure Block/Bignum", revision 21986 of 2026-12-18, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+"Bignum" is the nickname of the large integer operations accelerator device part of the [[Secure Block]].
+
+Bignum is used by the [[first_loader]] and [[second_loader]] for RSA signature verifications (PowMod only). Bignum is also used by gcauthmgr_sm for ECC (160-bit and 224-bit curves) cryptography.
+
+== Registers ==
+
+Bignum is mapped at physical address '''<code>0xE0040000</code>''' and occupies 0x10000 bytes of address space (<code>0xE0040000~0xE004FFFF</code>).
+However, the actual Bignum registers are only 0x1000 bytes large. To cover the entire range, registers are mirrored 16 times every 0x1000 bytes in
+the mapping; for example, the register at address <code>0xE0040020</code> is also visible at address <code>0xE0048020</code> or <code>0xE004F020</code>.
+
+More generally, the register at address <code>0xE004xyyy</code> is the same register as <code>0xE0040yyy</code> regardless of <code>x</code>.
+
+{| class="wikitable"
+|+ Bignum register map
+|-
+! Address !! Size !! RW permissions !! Description
+|-
+| 0xE0040000 || 0x800 || RW || [[Secure_Block/Bignum#Bignum RAM|Bignum RAM]]
+|-
+| 0xE0040800 || 4 || W (read: ?) || [[Secure_Block/Bignum#BignumCommand|BignumCommand]]
+|-
+| 0xE0040804 || 4 || RO? || [[Secure_Block/Bignum#BignumStatus|BignumStatus]]
+|-
+| 0xE0040808 || 4 || W (read: ?) || [[Secure_Block/Bignum#BignumExponentFifo|BignumExponentFifo]]
+|}
+
+=== Bignum RAM ===
+
+Physical address: <code>0xE0040000</code>
+
+Bignum contains two RAM banks of 132 words (0x84 words; words are 32-bit) which contain the operands.
+Numbers are loaded in the Bignum RAM as little-endian words, least significant word first.
+
+The command register refers to RAM addresses by word index: <code>index(<addr>) = ((<addr> - 0xE0040000) / 4)</code>.
+
+{| class="wikitable"
+|+ Bignum RAM layout
+|-
+! Address !! Word index !! Name !! Description
+|-
+| 0xE0040000 || 0x000 / 0 || X || Bank 0 (index 0x000-0x083). Accumulator, result of most operations.
+|-
+| 0xE0040108 || 0x042 / 66 || S0 || Bank 0. First operand. Base for PowMod.
+|-
+| 0xE0040400 || 0x100 / 256 || N || Bank 1 (index 0x100-0x183). Modulus, divisor or second operand.
+|-
+| 0xE0040508 || 0x142 / 322 || R0 || Bank 1. Second operand. Result of PowMod.
+|}
+
+Plain storage when Bignum is idle. When Bignum is busy, reads return engine internal words (seen during PowMod: accumulator, modulus and base words) whatever the address is. This leaks intermediate values.
+
+Not cleared by Bignum after an operation. bootrom clears X, S0, N and R0 (0x108 bytes each) after use.
+
+=== BignumCommand ===
+
+Physical address: <code>0xE0040800</code>
+
+    [31:27] Operation
+    [26:26] Alternate destination (see below)
+    [25:18] S: size in words
+    [17:09] A: size in words, word index or shift count
+    [08:00] B: word index
+
+Ex: 0x91000200: PowMod, 2048-bit modulus, 32-bit exponent.
+
+X(S) means the S first words of X. Unless specified, output size in BignumStatus is the size of the result.
+
+{| class="wikitable mw-collapsible mw-collapsed"
+|+ <code>Operation</code> values
+|-
+! Operation !! Name !! Description
+|-
+| 0x00 || N/A || Not implemented. No error and no completion event.
+|-
+| 0x01 || Add || X = X(S) + N(A). Result is max(S, A) words.
+|-
+| 0x02 || Sub || X = X(S) - N(A). Result is max(S, A) words.
+|-
+| 0x03 || And || X = X(S) AND N(A). Result is max(S, A) words.
+|-
+| 0x04 || Or || X = X(S) OR N(A). Result is max(S, A) words.
+|-
+| 0x05 || Xor || X = X(S) XOR N(A). Result is max(S, A) words.
+|-
+| 0x06 || Compare || Compares X(S) with N(A). Only updates BignumStatus. Output size is 0.
+|-
+| 0x07 || AndAt || S words at index A (bank 0) AND= S words at index B (bank 1)
+|-
+| 0x08 || OrAt || Same as 0x07 with OR.
+|-
+| 0x09 || XorAt || Same as 0x07 with XOR.
+|-
+| 0x0A || Mul || X = S0(S) * R0(A). Result is S+A words.
+|-
+| 0x0B || Div || X(S) / N(A). Remainder in X[0..A-1], quotient in X[A..S]. Clears N[A].
+|-
+| 0x0C || ModMul || S0 * R0 / N. Remainder in X[0..S-1], quotient in X[S..2S]. Clears N[S]. Output size is S.
+|-
+| 0x0D || ModAdd || S0 = S0 + R0, minus N once if >= N.
+|-
+| 0x0E || ModSub || S0 = S0 - R0, plus N once if negative.
+|-
+| 0x0F || MontSetup || Latches the Montgomery constant of N. S is ignored. Output size is 0.
+|-
+| 0x10 || MontMul || R0 = S0 * R0 * 2^(-32S) mod N. Overwrites X[0..S].
+|-
+| 0x11 || MontSqr || R0 = R0 * R0 * 2^(-32S) mod N. Overwrites X[0..S].
+|-
+| 0x12 || PowMod || R0 = S0^e mod N. A is the exponent size in words.
+|-
+| 0x13 || MulAdd1 || X[0..S] = X[0] * N(S) + X[1..S]
+|-
+| 0x14 || DivStep || Single step of Div on X[0..S]. Quotient word in X[0], remainder in X[1..S+1]. Output size is S.
+|-
+| 0x15 || Reciprocal || Latches the reciprocal of N[0] for DivStep. S is ignored. Output size is 0.
+|-
+| 0x16 || ModInv1 || Modular inverse of R0 mod S0, phase 1. Overwrites X, S0, N and R0.
+|-
+| 0x17 || ModInv2 || Modular inverse, phase 2. Result in X. Output size is S.
+|-
+| 0x18 || Copy || Copies S words from index A to index B. Overlapping is allowed.
+|-
+| 0x19 || Shr || X = X(S) >> A
+|-
+| 0x1A || ShlTruncate || X = X(S) << A. Result is S words, upper bits are lost.
+|-
+| 0x1B || Shl || X = X(S) << A. Result is S+1 words.
+|-
+| 0x1C || Zero || Clears S words at index A. Output size is 0.
+|-
+| 0x1D-0x1F || N/A || Same as 0x00.
+|}
+
+Alternate destination (bit 26):
+* 0x01-0x05: result is written to N instead of X.
+* 0x07-0x09: result is written to index B instead of index A.
+* 0x19-0x1B: N is shifted instead of X.
+* Others: no effect. To confirm for 0x16, which was only tested on an error.
+
+=== BignumStatus ===
+
+Physical address: <code>0xE0040804</code>
+
+Fully replaced by each command. Errors are not sticky.
+
+    [31:31] Busy
+    [30:30] Carry (Add)
+    [29:29] X == N (Compare, Sub)
+    [28:28] X < N (Compare, Sub)
+    [27:27] Exponent FIFO is empty
+    [26:26] Next exponent word is requested
+    [25:25] Error
+    [24:24] ? (never seen set)
+    [23:16] Output size in words
+    [15:08] Second output size in words. Div: A. DivStep: 1. Others: 0.
+    [07:00] Error code. 0 if bit 25 is not set.
+
+Error codes:
+
+    1 = Invalid S (0 or too big). Max is 65 for PowMod, ModMul, MontMul, MontSqr, ModInv1 and ModInv2.
+    2 = Invalid A: size, index or shift count (>= 32). PowMod: exponent size is 0.
+    3 = Invalid B: index
+    4 = Most significant word of N is 0 (PowMod, Div, ModMul) or N is 0 (ModAdd, ModSub)
+    5 = Bit 31 of the divisor word is not set (DivStep, Reciprocal)
+    6 = N is even (PowMod, MontSetup)
+    7 = S0 and R0 are both even (ModInv1)
+    8 = Index range goes out of its bank (0x07-0x09)
+
+Nothing is written to Bignum RAM on error.
+
+=== BignumExponentFifo ===
+
+Physical address: <code>0xE0040808</code>
+
+Exponent of PowMod, most significant word first.
+
+Write one word each time bit 26 of BignumStatus is set. Words can also be written before the command: bootrom does it for the first word. A word written in advance is kept until the next PowMod, even if other operations are executed in between.
+
+=== Out-of-band events register ===
+
+Bignum reports its events in the register at physical address <code>0xE0020020</code>. Write back the read value to clear it.
+
+    [01:01] An exponent word was requested during the operation
+    [00:00] Operation is finished (success or error)
+
+== Operations ==
+
+=== PowMod ===
+
+Max size is 65 words (2080 bits). N must be odd. S0 >= N is accepted.
+
+# Write the base to S0 and the modulus to N.
+# Write <code>0x90000000 | (S << 18) | (A << 9)</code> to BignumCommand.
+# While busy, write the next exponent word to BignumExponentFifo each time bit 26 is set. Abort if bit 25 is set.
+# Read the result from R0.
+# Clear 0xE0020020.
+
+Side effects: S0 is set to 1, the result is also written to X, and N[S] is cleared.
+
+Leading zero bits of the exponent are skipped, so duration depends on the exponent.
+
+=== Montgomery constant ===
+
+MontMul and MontSqr use an internal 32-bit constant and the N present in Bignum RAM when the command is executed. The constant is not updated when N is written.
+
+* MontSetup and PowMod set it to -N[0]^(-1) mod 2^32.
+* Div, ModMul and Reciprocal overwrite it with a divider reciprocal. MontSetup must be executed again before MontMul or MontSqr.
+
+Only one final subtraction is done: the result can be >= N if the inputs are >= N.
+
+=== Modular inverse ===
+
+Write the modulus to S0 and the value to R0, then execute ModInv1 and ModInv2 with the same S.
+
+Result is X = R0^(-1) * 2^(64S) mod S0 (original values of R0 and S0).
+
+ModInv2 must directly follow ModInv1. Any command in between resets the internal iteration count and the result is wrong.
+
+No error is raised if the value is not invertible. After ModInv1, S0 contains the GCD: check that it is 1.
+
+== Performance ==
+
+Measured on hardware with the 64-bit timer at 0xE20B6000.
+
+=== Clock ===
+
+Bignum runs in step with the [[CMeP]] CPU clock, measured at about 110.7 MHz. The end of an operation moves by exactly 1 CPU cycle per additional word (Add, Mul with S = 1), without jitter.
+
+Bignum executes about one 32x32-bit multiply-accumulate per cycle.
+
+=== Fundamental Operations Cycles Count ===
+
+CPU cycles between the write to BignumCommand and the first read of BignumStatus that shows the end of the operation. The internal duration may differ by a few cycles.
+
+{| class="wikitable"
+|-
+! Operation !! Cycles !! Tested sizes
+|-
+| Add || S + 9 || S = A = 40-132
+|-
+| Mul || S*A + 9*S + 4 || S = 1 with A = 20-60, S = 8 with A = 1-40, S = A = 1-20
+|-
+| MontMul || 2*S^2 + 22*S + 18 || S = 1-14
+|-
+| Div || A^2 + 75*A + 160 || S = 2*A, A = 1-8
+|}
+
+All 216 tested commands match these formulas exactly. Times measured for sizes up to 64 words are also consistent with them.
+
+=== Fundamental Operations Execution time ===
+
+Time of one operation in microseconds, including about 1.5 us of software overhead (clearing the event, writing the command, polling). BignumStatus was polled every 0.24 us, so short times are rounded up.
+
+{| class="wikitable"
+|-
+! Operation !! 8 words !! 16 words !! 32 words !! 64 words
+|-
+| Add, Sub, And, Or, Xor, Compare, AndAt, OrAt, XorAt, MulAdd1, Copy, Zero || 1.9 || 1.9 || 2.1 || 2.3
+|-
+| Shr, ShlTruncate, Shl || 1.9 || 2.1 || 2.1 || 2.3
+|-
+| ModAdd || 2.1 || 2.3 || 2.8 || 3.6
+|-
+| ModSub || 2.1 || 2.1 || 2.6 || 3.1
+|-
+| DivStep || 2.6 || 2.6 || 2.6 || 3.1
+|-
+| Mul (S = A) || 3.1 || 5.3 || 13.6 || 44.0
+|-
+| MontMul, MontSqr || 4.5 || 9.7 || 26.7 || 88.7
+|-
+| Div (S = 2*A, size is A) || 9.2 || 16.2 || 34.0 || 83.6
+|-
+| ModMul || 10.4 || 19.9 || 46.0 || 125.8
+|-
+| PowMod, exponent 0x10001 || 63 || 162 || 487 || 1651
+|-
+| PowMod, exponent of the same size || 1071 || 6079 || 37887 || 267781
+|}
+
+MontSetup and Reciprocal take 2.1 us.
+
+PowMod with a long exponent takes about one MontMul per exponent bit, plus one per exponent bit that is set.
+
+Duration of ModInv1 and ModInv2 depends on the values. Examples with the prime of a NIST curve as modulus:
+
+{| class="wikitable"
+|-
+! Operation !! P-224 (7 words) !! P-256 (8 words) !! P-384 (12 words) !! P-521 (17 words)
+|-
+| ModInv1 || 227 || 282 || 503 || 884
+|-
+| ModInv2 || 48 || 55 || 113 || 193
+|}
+
+=== RSA and ECDSA Benchmark ===
+
+Time in milliseconds of a simple software implementation on top of Bignum. ECDSA is not optimized and spends part of its time copying operands, so these are not the limits of the hardware.
+
+{| class="wikitable"
+|-
+! Algorithm !! Public key generation !! Sign !! Verify
+|-
+| RSA-2048 (exponent 0x10001) || N/A || 267.9 (77.8 with CRT) || 1.8
+|-
+| ECDSA P-224 || 75 || 73 || 88
+|-
+| ECDSA P-256 || 96 || 94 || 111
+|-
+| ECDSA P-384 || 198 || 196 || 225
+|-
+| ECDSA P-521 || 359 || 353 || 408
+|}

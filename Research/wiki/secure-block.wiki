@@ -1,0 +1,109 @@
+<!-- henkaku wiki, page "Secure Block", revision 22043 of 2026-12-20, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The Secure Block, abbreviated as SBL, is a combination of hardware and software responsible for ensuring the security of the PS Vita.
+
+== Hardware ==
+
+The Secure Block contains:
+* [[CMeP]] - a processor which executes the [[#Secure Kernel|Secure Kernel]] and [[#Secure Modules|Secure Modules]]
+* A private 128 KiB SRAM which stores the software executed by CMeP and associated data (stack/heap/etc)
+* A [[Secure_Block/Mailbox|mailbox]] used for communication with ARM
+* [[Secure Block/Bignum|Bignum]] - a large integer operations accelerator
+* [[Secure Block/Bigmac|Bigmac]] - a DMA controller and symmetric cryptography accelerator
+* A [[Secure Block/Keyring|keyring]] holding sensitive cryptographic material, read by Bigmac using an off-bus interface
+* An [[Secure Block/EmmcEncDec|on-the-fly encryption/decryption engine]] which protects data on the eMMC
+* Miscellaneous control interfaces ([[Secure Block/0xE0010000|one at 0xE0010000]], [[Secure Block/0xE0020000|another at 0xE0020000]])
+
+The aforementioned hardware is connected to a dedicated memory bus (''SBL Bus''') which is part of the global [[Memory System]].
+Thanks to this, and due to their bus-level privileges, CMeP/Bigmac can access all memory and MMIO peripherals of the system.
+On the other hand, a bus protection mechanism prevents all other bus masters from accessing (most) resources on the SBL Bus.
+
+=== Bus mapping ===
+
+The SBL SRAM is mapped at physical address <code>????????</code>.
+
+The 1 MiB physical address space range <code>0xE0000000~0xE00FFFFF</code> also maps to the SBL bus.
+This range is divided in 16 slots of 64 KiB each, which are mapped to SBL peripherals (or nothing).
+
+{| class="wikitable"
+|+ Secure Block devices mapping
+|-
+! Start address !! End address !! Device !! Notes
+|-
+| <code>0x00040000</code> || <code>0x0005FFFF</code> || rowspan="3" | SBL SRAM (128 KiB) || Uncached alias (visible only by CMeP)
+|-
+| <code>0x00800000</code> || <code>0x0081FFFF </code> || Cached alias (visible only by CMeP)
+|-
+| <code>0x????????</code> || <code>0x????????</code> || Visible by Bigmac
+|-
+| <code>0xE0000000</code> || <code>0xE000FFFF</code> || [[Secure Block/Mailbox|SBL Mailbox]] || Accessible by ARM (partially?)
+|-
+| <code>0xE0010000</code> || <code>0xE001FFFF</code> || [[Secure Block/0xE0010000|SBL Reset Controller]] || Cmep Reset Controller
+|-
+| <code>0xE0020000</code> || <code>0xE002FFFF</code> || [[Secure Block/0xE0020000|SBL IO Controller]] || Cmep Aio/ReadAs Controller
+|-
+| <code>0xE0030000</code> || <code>0xE003FFFF</code> || [[Secure Block/Keyring#Registers|Bigmac Keyring control interface]] || 
+|-
+| <code>0xE0040000</code> || <code>0xE004FFFF</code> || [[Secure Block/Bignum|Bignum]] ||
+|-
+| <code>0xE0050000</code> || <code>0xE005FFFF</code> || [[Secure Block/Bigmac|Bigmac]] ||
+|-
+| <code>0xE0060000</code> || <code>0xE006FFFF</code> || [[Secure Block/Keyring#Readout interface|Bigmac Keyring readout interface]] || 
+|-
+| <code>0xE0070000</code> || <code>0xE007FFFF</code> || [[Secure Block/EmmcEncDec|Emmc Enc/Dec Controller]] || 
+|-
+| <code>0xE0080000</code> || <code>0xE008FFFF</code> || rowspan="4" | ''N/A (not mapped)'' ||
+|-
+| <code>0xE0090000</code> || <code>0xE009FFFF</code> || 
+|-
+| <code>0xE00A0000</code> || <code>0xE00AFFFF</code> || 
+|-
+| <code>0xE00B0000</code> || <code>0xE00BFFFF</code> || 
+|-
+| <code>0xE00C0000</code> || <code>0xE00CFFFF</code> || [[Secure Block/Cmep Xbar|Cmep Xbar]] || Interconnect registers
+|-
+| <code>0xE00D0000</code> || <code>0xE00DFFFF</code> || rowspan="3" | ''N/A (not mapped)'' ||
+|-
+| <code>0xE00E0000</code> || <code>0xE00EFFFF</code> ||
+|-
+| <code>0xE00F0000</code> || <code>0xE00FFFFF</code> ||
+|}
+
+== Software ==
+
+System Software executes inside the Secure Block on [[CMeP]], and parts of the System Software running on ARM interacts with the Secure Block.
+
+=== Secure Kernel ===
+
+See [[Secure Kernel]].
+
+Secure Kernel has SceSblSk as module name. It is embedded in the file "secure_kernel" with extension ".xxx" (on FW 0.931.010 only), ".enc" or ".enp".
+
+=== Secure Modules ===
+
+See [[Secure Modules]].
+
+=== ARM TrustZone communication ===
+
+See [[TrustZone]]
+
+=== ARM Kernel communication ===
+
+* [[SceSblSsSmComm]]: to load, unload, and call [[Secure Modules Functions]]
+* [[SceSblSmsched]]: to communicate with [[TrustZone]]
+* [[SceSblSmschedProxy]]: to communicate with [[TrustZone]]
+* [[SceSblACMgr]]: to handle Attributes and Capabilities of SELF files
+* [[SceSblFwLoader]]: to decrypt firmware images such as PSPEmu IPL and flash image
+* [[SceSblApplierForKernel]]: to decrypt and even encrypt SELF and DIFF files
+* [[SceSblAuthMgr]]: to decrypt SELF and SPSFO files
+* [[SceSblGcAuthMgr]]: to decrypt, verify signatures and digests of Game cards and PSPemu files
+* [[SceSblSsMgr]]: to handle many features like Product Mode, QA Flags, User Tokens, Syscon NVS and SNVS access, Communication Processor
+* [[SceSblPostSsMgr]]: to provide higher level functions than [[SceSblSsMgr]]
+* [[SceSblMgKeyMgr]]: to manage MagicGate keys
+* [[SceSblPcbcBin]]: to decrypt the PSP Compatibility Boot Code
+* [[SceSblUpdateMgr]]: to verify and decrypt SPKG files and access Syscon SNVS
+* [[SceSblFirstImageWriter]]: to flash factory image
+
+[[Category:Cmep]]
+[[Category:ARM]]
+[[Category:MMIO]]

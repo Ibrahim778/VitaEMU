@@ -1,0 +1,102 @@
+<!-- henkaku wiki, page "Secure Block/Mailbox", revision 21961 of 2026-12-15, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The Secure Block Mailbox is used for communication between ARM [[TrustZone]] and [[CMeP]], and with the debugger.
+Communication seems to go through some sort of FIFO register.
+
+== Messages ==
+
+Messages are sent by Cmep to ARM [[TrustZone]] using the lower 16-bits at 0xE0000000. When ARM [[TrustZone]] has read it, the register is set to 0.
+
+ARM [[TrustZone]] can write a 32-bit response to 0xE0000010. For ARM to Cmep, bit0 is used to indicate that the message has been written by ARM [[TrustZone]].
+
+<pre>
+     1 = Request succeeded
+     4 = Debug string
+ 0x101 = Main init started
+ 0x102 = Sm can be loaded/resumed
+ 0x103 = Sm resumed successfully
+ 0x104 = Sm was shut down
+ 0x106 = Main shutting down
+ 0x107 = Suspend beginning
+ 0x108 = Ready for suspending, when using the async version.
+0x8016 = Error: Invalid address range
+0x802F = Error: Failed to init E003, E006.
+</pre>
+
+== Registers ==
+
+The SBL Mailbox is mapped at physical address '''<code>0xE0000000</code>''' ?and occupies 0x10000 bytes of address space (<code>0xE0000000~0xE000FFFF</code>).?
+?Only the first N bytes are accessible; the rest generates ?an address space hole? error on access.?
+
+All registers are 32-bit sized.
+
+=== CmepToArm mailbox ===
+
+Response to ARM is written here. To read, get a double word from physical address <code>0xE0000000</code>. If it returns 0, no data is available. Otherwise, acknowledge that the data has been read by ARM [[TrustZone]] by putting the same data into <code>0xE0000000</code>.
+
+{| class="wikitable"
+|-
+! Address !! RW permissions !! Use !! Description 
+|-
+| 0xE0000000 || RW || Status || Read for status.
+|-
+| 0xE0000004 || RW || Result || Cmep to ARM. 1: success. 3: command not found. 5: Invalid arguments. Used by SMC 0x12d, 0x136, 0x137, 0x13B, interrupt 0xC8.
+|-
+| 0xE0000008 || RW || ? || Used by SMC 0x12d, 0x136, 0x137, 0x13B, interrupt 0xC8.
+|-
+| 0xE000000C || RW || ? || Used by SMC 0x12d, 0x136, 0x137, 0x13B, interrupt 0xC8.
+|}
+
+=== ArmToCmep mailbox ===
+
+Request from ARM is written here. To write, put the double word into physical address <code>0xE0000010</code>. Next read <code>0xE0000010</code> until it returns 0, which indicates the data was read by Cmep.
+
+{| class="wikitable"
+|-
+! Address !! RW permissions !! Use !! Description 
+|-
+| 0xE0000010 || RW || Command || ARM to Cmep. Send a command to Cmep.
+|-
+| 0xE0000014 || RW || Arguments || ARM to Cmep. (PA & 1) == 1: valid arguments. See [[#Executing Secure Module functions|Executing Secure Module functions]].
+|-
+| 0xE0000018 || RW || ? || See [[#Executing Secure Module functions|Executing Secure Module functions]].
+|-
+| 0xE000001C || RW || ? || See [[#Executing Secure Module functions|Executing Secure Module functions]].
+|}
+
+=== CmepToDebugger mailbox ===
+
+Physical address: <code>0xE0000020</code>
+
+Size: 2 * DWORD.
+
+=== DebuggerToCmep mailbox ===
+
+Physical address: <code>0xE0000028</code>
+
+Size: 2 * DWORD.
+
+=== Misc. registers 1 ===
+
+{| class="wikitable"
+|-
+! Address !! RW permissions !! Use !! Description 
+|-
+| 0xE0000054 || RW || ? || Used by SMC 0x12d, 0x135, 0x13B, interrupt 0xC8.
+|-
+| 0xE0000058 || RW || ? || Used by SMC 0x12d, 0x135, 0x13B, interrupt 0xC8.
+|-
+| 0xE000005C || RW || ? || Used by SMC 0x12d, 0x135, 0x13B, interrupt 0xC8.
+|}
+
+=== DebuggerToCmep2 mailbox ===
+
+Physical address: <code>0xE0000060</code>
+
+Size: 2 * DWORD.
+
+=== Misc. register 2 ===
+
+Physical address: <code>0xE0000080</code>
+
+Unknown. Seen values: 0x1

@@ -1,0 +1,5 @@
+<!-- henkaku wiki, page "Sysroot", revision 19484 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Sysroot is a structure for low-level access created when ARM KBL and Kernel are started. Many are pointers to functions or structures that hold function pointers.
+
+It also saves a [[KBL Param|KblParam]] pointer.

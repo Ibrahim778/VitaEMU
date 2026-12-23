@@ -1,0 +1,447 @@
+<!-- henkaku wiki, page "SceClockgen", revision 22074 of 2026-12-23, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+== Module ==
+
+{| class="wikitable"
+|-
+! Version !! World !! Privilege
+|-
+| 0.931.010-3.740.011 || Non-secure || Kernel
+|}
+
+This module is the driver of the clock generator of the board. It sets the spread spectrum at boot and lets other drivers turn single clocks on and off.
+
+== Hardware ==
+
+Clockgen is a <code>P1P40167</code> ''1.8V 4-PLL Low Power Clock Generator'' by ON Semiconductor (onsemi) or a derivative. The reference of 27 MHz comes from a crystal next to the chip, marked 27.000, an NDK NX3225GA in the parts list of a PCH-1000 teardown. Communication between Kermit and Clockgen is performed over I²C (bus 0, address 0xD2).
+
+{| class="wikitable"
+|+ Known parts
+! ID (register 0) !! Vendor !! Revision !! Found in !! Differences
+|-
+| 0x1C || 0xC || 1 || PS TV || The plain P1P40167 of the datasheet
+|-
+| 0x3F || 0xF || 3 || PCH-1000 || Has the motion clock bit. Same clocks and same spread spectrum as the P1P40167, measured
+|-
+| 0x2F || 0xF || 2 || ? || Bit 7 is the WLAN/BT clock. The driver never touches the camera clock bit. Has the motion clock bit
+|-
+| 0x4F || 0xF || 4 || ? || Needs the registers 3 to 6 set for each spread, see below. Has the motion clock bit
+|-
+| 0x?3, 0x?4, 0x?7, 0x?8, 0x?9, 0x0A || || || ? || Known to the driver, vendor 4 has another spread table
+|}
+
+=== Outputs and what uses them ===
+{| class="wikitable"
+! Pin !! Clock !! Enable bit in register 1 !! Used by !! How this is known
+|-
+| rowspan="2" | 27M || rowspan="2" | 27 MHz, copy of the crystal || rowspan="2" | 7 || Pixel clocks of the SoC: DSI0 (OLED or LCD) and DSI1 (HDMI). Input 2/0 of the [[Hardware Timers]], and through the pixel clocks 2/4, 2/5, 4, 5, 8 and 9 || Tested
+|-
+| WLAN/BT chip, on parts with ID 0x2F || From the driver
+|-
+| 37M || 37 MHz, with spread spectrum || 6 || ARM, Main Xbar, I/O Bus, I2C, Sys Clock, Venezia, Vip, CameraBus, Dmac5, GpuXbar, GPU, UART above 250000 baud, Msif with bit 16 of its clock register, sample rate converters, DRAM and CDRAM. Input 1 of the timers, and through Sys Clock input 0 || Tested, the GPU only under Vita OS
+|-
+| 48M || 48 MHz || 5 || UART up to 250000 baud, SPI (syscon, motion, OLED or LCD), SDIF (eMMC, game card, WLAN/BT), USB, Msif without bit 16, the system timer. Input 3 of the timers || Tested
+|-
+| 22/24M || 24.576 or 22.5792 MHz || 4, bit 0 selects the frequency || Audio of the SoC: I2S and S/PDIF, both divided by 512. Inputs 2/2 and 2/3 of the timers. On the IRS-002 board it only goes to the SoC, not to the audio codec || Clock tested, wiring seen on the board
+|-
+| 22M || 22.5792 MHz || 3 || Camera sensors, front and back || From the driver, wiring seen on the board
+|-
+| ? || Motion clock || 1, reserved in the datasheet || Motion sensor, only on parts with vendor 0xF and revision 2 or later || From the driver, the frequency is not known. The IRS-002 board has no wire for it, see [[#Board wiring|Board wiring]]
+|}
+
+What each clock drives inside the SoC is in [[Pervasive#Clock sources|Clock sources]]. The RTC, and the 32.768 kHz clock of the WLAN/BT chip, come from the syscon and not from here.
+
+=== Board wiring ===
+On an IRS-002 board (PCH-1000), the clock generator is on the side opposite to the SoC, right below it. The chip is marked <code>488 142L 67LG</code>, so it does not carry the name P1P40167. Its ID was not read.
+
+{| class="wikitable"
+! Output !! Pin !! Goes to !! Path
+|-
+| 37M || 11 || SoC ball C30 || One series part, then through the board, layers 8 and 9
+|-
+| 48M || 3 || SoC ball AC27 || One series part, then through the board, layers 8 and 9
+|-
+| 27M || 14 || SoC ball A11 || One series part, layer 2, then through the board
+|-
+| 22/24M || 8 || SoC balls B5 and B6, connected together || Two series parts, then through the board, layer 9
+|-
+| 22M || 5 || Both camera connectors || One series part, then one more for each camera
+|}
+
+The ball names are the ones of [[Kermit#Pinout|Kermit]].
+
+* '''No other loads:''' the four clocks of the SoC go only to the SoC. There are no branches.
+* '''Audio codec:''' it does not get its clock from here. It gets it from the SoC, most likely from ball B4.
+* '''WLAN/BT:''' it does not get a clock from here on this board. The WLAN/BT module (Marvell 88W8787) has its own crystal, marked 26.000. This fits the driver, which only uses bit 7 for WLAN/BT with ID 0x2F.
+* '''Motion clock:''' all 16 pins are used as in the P1P40167 datasheet, and the supply and ground pins only go to supply and ground. So bit 1 most likely drives nothing on this board.
+* '''Syscon:''' it has its own 32.768 kHz crystal and a ceramic resonator next to it, the frequency of the resonator is not known.
+* '''Cameras:''' it is not known which of the two connectors is the front camera.
+
+=== Registers ===
+The registers can be read and written one by one at 0x80 plus their number. A block read starts with the command 0, the first byte of the answer is then the number of bytes that follow.
+
+{| class="wikitable"
+! Register !! Bits !! Meaning !! Power-up value in the datasheet !! Vita OS
+|-
+| rowspan="2" | 0 || 7-4 || Revision || 1 || rowspan="2" | Read only
+|-
+| 3-0 || Vendor || 0xC
+|-
+| rowspan="8" | 1 || 7 || 27M on || 1 || On. With ID 0x2F only while WLAN or Bluetooth is on
+|-
+| 6 || 37M on || 1 || On, never changed
+|-
+| 5 || 48M on || 1 || On, never changed
+|-
+| 4 || 22/24M on || 1 || On
+|-
+| 3 || 22M on || 0 || Off, on while a camera is used
+|-
+| 2 || Reserved. Turning it off changed nothing on a PS TV || 1 || On, never changed
+|-
+| 1 || Reserved. Motion clock on vendor 0xF, revision 2 or later || 1 || On. Off on boards with hardware info 0x0082xxxx
+|-
+| 0 || Audio clock: 1 is 24.576 MHz, 0 is 22.5792 MHz || 1 || 24.576 MHz
+|-
+| rowspan="2" | 2 || 7-3 || Reserved || 0 || 0
+|-
+| 2-0 || Down-spread of the 37 MHz: 1 is 0.5 %, 2 is 1 %, 4 is 2 %, 6 is 3 %, others off || 2 || 1
+|}
+
+Turning the 48 or 37 MHz output off stops parts of the SoC. Without the 48 MHz the system timer stands still, so code that waits with it hangs.
+
+=== Default values ===
+{| class="wikitable"
+! Console !! State !! Register 0 !! Register 1 !! Register 2 !! Average of the 37 MHz !! ARM clock at 333 MHz
+|-
+| PS TV || After a soft reset || 0x1C || 0xF7 || 0x02 || 36.816 MHz || 331.35 MHz
+|-
+| PS TV || Vita OS || 0x1C || 0xF7 || 0x01 || 36.90 MHz || 332.1 MHz
+|-
+| PCH-1000 || After a soft reset || 0x3F || 0xF7 || 0x02 || 36.818 MHz || 331.36 MHz
+|-
+| PCH-1000 || Vita OS, 3.60 or later || 0x3F || 0xF7 || 0x01 || 36.90 MHz || 332.1 MHz
+|}
+
+The first row of each console was read right after a soft reset by the syscon (reset type 0x11), before any software writes to the chip. Registers 1 and 2 are then the same as the power-up values in the datasheet, also when Vita OS had set 0x01 in register 2 before. So the soft reset resets the clock generator too. Both Vita OS rows were read from the chip while Vita OS was running. The ARM clock measured on the PS TV under Vita OS (332.12 MHz) fits them.
+
+So the only change of Vita OS at boot is the spread spectrum, from 1 % to 0.5 %. The CPU and the buses run 0.24 % faster with that. Version 0.990 does not do this yet and keeps 1 %.
+
+== What the module does ==
+
+=== At boot ===
+# It reads the registers 0 to 2 one by one. They are kept in memory two times: the current values, and the values found at boot.
+# If the vendor is 0x3, 0x4, 0x7, 0x8, 0x9, 0xC or 0xF, or the ID is 0x0A, it sets the spread spectrum to 0.5 % (not in 0.990).
+# With ID 0x4F it writes the registers 3 to 6 too.
+
+After that all functions work with the values in memory, and write a register only when a bit really changes.
+
+=== After sleep ===
+On resume, the module writes the registers 1 and 2 again from memory. So the clock generator most likely loses them during sleep, but that was not tested. The camera clock is always turned off by this write, except with ID 0x2F. Until that is done, all functions that change a clock have to wait.
+
+A soft reset by the syscon does put them back to the power-up values, see [[#Default values|Default values]].
+
+=== Registers 3 to 6 of ID 0x4F ===
+{| class="wikitable"
+! Spread !! Register 3 !! Register 4 !! Register 5 !! Register 6
+|-
+| 0.5 % || 0x6D || 0xA5 || 0x5F || 0x89
+|-
+| 1 % || 0x6D || 0xA4 || 0x4D || 0x7A
+|-
+| 2 % || 0x6D || 0xA7 || 0x7B || 0x61
+|-
+| 3 % || 0x6D || 0xA3 || 0x37 || 0x46
+|}
+
+The P1P40167 does not have these registers. They are most likely the settings of the PLL. They are not written when the spread is off.
+
+=== Who uses it ===
+{| class="wikitable"
+! Module !! Calls !! When
+|-
+| SceCodec || [[#sceClockgenAudioClkEnableForDriver|AudioClkEnable]] || At boot
+|-
+| SceAudio || [[#sceClockgenAudioClkSetSamplingFreqForDriver|AudioClkSetSamplingFreq]] || When Bluetooth audio switches between 8 and 48 kHz. It always asks for 48000, so the clock stays at 24.576 MHz
+|-
+| SceCamera || [[#sceClockgenCameraClkEnableForDriver|CameraClkEnable]], [[#sceClockgenCameraClkDisableForDriver|CameraClkDisable]] || On before a camera is used, with a wait of 1.5 ms after it. Off at boot, when no camera is used any more, and before sleep. A PS TV only has a dummy camera module
+|-
+| SceMotionDev || [[#sceClockgenMotionClkDisableForDriver|MotionClkDisable]] || When it starts, only on boards where the hardware info from the syscon is 0x0082xxxx. There the SoC talks to the sensor chip directly. A PS TV only has a dummy motion module
+|-
+| SceWlanBt || [[#sceClockgenWlanBtClkEnableForDriver|WlanBtClkEnable]], [[#sceClockgenWlanBtClkDisableForDriver|WlanBtClkDisable]] || On 5 ms before the chip gets power from the syscon, off after the power is off
+|-
+| SceEnumWakeup || AudioClkDisable, WlanBtClkDisable, CameraClkDisable || When the console is off and only connected by USB. AudioClkEnable again before it turns off or restarts
+|}
+
+The other functions are not called by any other module that was checked.
+
+== Libraries ==
+
+=== Known NIDs ===
+
+{| class="wikitable"
+|-
+! Version !! Name !! World !! Visibility !! NID
+|-
+| 0.940-3.73 || [[SceClockgen#SceClockgenForDriver|SceClockgenForDriver]] || Non-secure || Kernel || 0xFF160234
+|}
+
+== SceClockgenForDriver ==
+
+The functions that turn a clock on or off return the state from before: 1 if it was on, 0 if it was off. They return an error below 0 if the mutex could not be locked. An error of the I²C write itself is not returned.
+
+{| class="wikitable"
+|+ Errors
+! Value !! Meaning
+|-
+| 0x803F0500 || Register number too high
+|-
+| 0x803F0501 || Sampling frequency is not 44100 or 48000
+|-
+| 0x803F0502 || This part has no known spread spectrum
+|}
+
+=== sceClockgenInitForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0x0BA41732
+|}
+
+This is a guessed name.
+
+Reads the registers 0 to 2 into memory, as current values and as the values found at boot. Also checks if the part has the motion clock bit. The module calls it once at boot. It does not write to the chip.
+
+Returns 0, or the error of the I²C read.
+
+<source lang="C">int sceClockgenInitForDriver(void);</source>
+
+=== sceClockgenSetProtocolForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0xEFE8A68C
+|}
+
+This is a guessed name.
+
+Only affects how [[#sceClockgenInitForDriver|sceClockgenInit]] reads the Clockgen registers:
+* If <code>single_byte_mode</code> is false, all registers are read using a single 0x10-byte read burst. Only the first 3 are used
+* Otherwise, the registers are read one by one using single-byte reads (in this case, only registers 0~2 are read)
+
+By default, SceClockgen uses the single byte mode. It is set before the read at boot, so this function only matters if sceClockgenInit is called again. Always returns 0.
+
+<source lang="C">int sceClockgenSetProtocolForDriver(SceBool single_byte_mode);</source>
+
+=== sceClockgenGetRegValueForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0x09072366
+|}
+
+This is a guessed name.
+
+Returns the cached value of Clockgen register <code>reg</code>, without a read from the chip. Returns 0x803F0500 if <code>reg</code> is above 2.
+
+<source lang="C">
+// reg: between 0 and 2
+int sceClockgenGetRegValueForDriver(SceUInt32 reg);
+</source>
+
+=== sceClockgenSetSpectrumSpreadingForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0xA2CA8B65
+|}
+
+Configures the spread spectrum output (37 MHz). This changes the average speed of the ARM and of all buses.
+
+Only supported if the vendor ID is 0x3, 0x4, 0x7, 0x8, 0x9, 0xC or 0xF, or if register 0 is 0x0A. Returns 0x803F0502 on others.
+
+If vendor ID is 0xF and revision code is 0x4, the [[#Registers 3 to 6 of ID 0x4F|registers 3 to 6]] are written too.
+
+Returns the down-spread that was really set, also in 0.1 %. A negative <code>ss</code> is returned as it is. The percent values of vendor 0x4 come from these return values.
+
+<source lang="C">
+/* ss: down-spread in 0.1 %, so 5 is 0.5 %
+ *
+ * If `ss` is negative, restores the configuration read during sceClockgenInit.
+ * Otherwise, if vendor ID is NOT 0x4, regular P1P40167 behavior:
+ *  - 0~1  : no spread      (reg = 0, returns 0)
+ *  - 2~6  : -0.5% spread   (reg = 1, returns 5)
+ *  - 7~14 : -1% spread     (reg = 2, returns 10)
+ *  - 15~24: -2% spread     (reg = 4, returns 20)
+ *  - >= 25: -3% spread     (reg = 6, returns 30)
+ *
+ * Otherwise - if vendor ID is 0x4 - alternative behavior:
+ *  - 0~1  : no spread      (reg = 0, returns 0)
+ *  - 2~6  : -0.5% spread   (reg = 1, returns 5)
+ *  - 7~11 : -1% spread     (reg = 2, returns 10)
+ *  - 12~16: -1.5% spread   (reg = 3, returns 15)
+ *  - 17~21: -2% spread     (reg = 4, returns 20)
+ *  - 22~26: -2.5% spread   (reg = 5, returns 25)
+ *  - >= 27: -3% spread     (reg = 6, returns 30)
+ */
+int sceClockgenSetSpectrumSpreadingForDriver(SceInt32 ss);
+</source>
+
+=== sceClockgenGetRevisionForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0xCF63B11D
+|}
+
+This is a guessed name.
+
+Returns the contents of Clockgen register 0 (Vendor ID & Revision Code), from memory.
+
+<source lang="C">
+/* Bit <7:4>: revision code
+ * Bit <3:0>: vendor ID
+ */
+int sceClockgenGetRevisionForDriver(void);
+</source>
+
+=== sceClockgenWlanBtClkEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0x7B28A724
+|}
+
+Turns on the clock of the WLAN/BT chip: sets bit 7 of register 1.
+
+Only does something if register 0 is 0x2F. On all other parts it returns 0, and bit 7 is the 27 MHz of the SoC. So on a PS TV and on the PCH-1000 that was tested, the WLAN/BT chip does not need this.
+
+<source lang="C">int sceClockgenWlanBtClkEnableForDriver(void);</source>
+
+=== sceClockgenWlanBtClkDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0xB6F0A532
+|}
+
+Turns off the clock of the WLAN/BT chip: clears bit 7 of register 1. Only does something if register 0 is 0x2F, else it returns 0.
+
+<source lang="C">int sceClockgenWlanBtClkDisableForDriver(void);</source>
+
+=== sceClockgenCameraClkEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.73 || 0x06663ECA
+|}
+
+Turns on the 22.5792 MHz clock of the camera sensors: sets bit 3 of register 1. Both cameras share this clock.
+
+Does nothing and returns 0 if register 0 is 0x2F.
+
+<source lang="C">int sceClockgenCameraClkEnableForDriver(void);</source>
+
+=== sceClockgenCameraClkDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.940-3.73 || 0x82F39378
+|}
+
+Turns off the clock of the camera sensors: clears bit 3 of register 1. Does nothing and returns 0 if register 0 is 0x2F.
+
+<source lang="C">int sceClockgenCameraClkDisableForDriver(void);</source>
+
+=== sceClockgenAudioClkEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0x5130682D
+|}
+
+This is a guessed name.
+
+Turns on the audio clock: sets bit 4 of register 1. It is already on after power-up.
+
+<source lang="C">int sceClockgenAudioClkEnableForDriver(void);</source>
+
+=== sceClockgenAudioClkDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0xF0A0242D
+|}
+
+This is a guessed name.
+
+Turns off the audio clock: clears bit 4 of register 1.
+
+<source lang="C">int sceClockgenAudioClkDisableForDriver(void);</source>
+
+=== sceClockgenAudioClkSetSamplingFreqForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 0.990-3.73 || 0x820D3516
+|}
+
+This is a guessed name.
+
+Selects the audio clock with bit 0 of register 1: 48000 sets it (24.576 MHz, 512 * 48000), 44100 clears it (22.5792 MHz, 512 * 44100).
+
+Returns the old state of the bit: 1 for 48000 and 0 for 44100. Returns 0x803F0501 for other frequencies.
+
+<source lang="C">
+// Frequency must be 44100 or 48000 (default configuration is 48000)
+int sceClockgenAudioClkSetSamplingFreqForDriver(SceUInt32 frequency);
+</source>
+
+=== sceClockgenMotionClkEnableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.73 || 0x62478916
+|}
+
+This is a guessed name.
+
+Sets bit 1 of Clockgen register 1 (<code>Reserved</code> in P1P40167 datasheet).
+
+Only does something if the vendor ID is 0xF and the revision is at least 2, else it returns 0. Not in 0.990.
+
+<source lang="C">int sceClockgenMotionClkEnableForDriver(void);</source>
+
+=== sceClockgenMotionClkDisableForDriver ===
+{| class="wikitable"
+|-
+! Version !! NID
+|-
+| 3.60-3.73 || 0x66AC5580
+|}
+
+This is a guessed name.
+
+Clears bit 1 of Clockgen register 1 (<code>Reserved</code> in P1P40167 datasheet).
+
+Only does something if the vendor ID is 0xF and the revision is at least 2, else it returns 0. Not in 0.990.
+
+<source lang="C">int sceClockgenMotionClkDisableForDriver(void);</source>
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]
+[[Category:Library]]

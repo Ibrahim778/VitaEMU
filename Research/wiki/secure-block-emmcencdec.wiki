@@ -1,0 +1,59 @@
+<!-- henkaku wiki, page "Secure Block/EmmcEncDec", revision 21993 of 2026-12-19, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+The EmmcEncDec (eMMC '''Enc'''ryption/'''Dec'''ryption) is an unknown hardware block (assumed to be part of the [[Secure Block]]) which decrypts all data read from, and encrypts all data written to the [[eMMC]] using [[Kermit]]'s [[SDIF Registers|SceSdif0]] controller. ''This peripheral was previously called SceEmmcController.''
+
+''Two theories:'' either
+* EmmcEncDec is independent and performs enc/dec transparently for SDIF
+** (e.g., by being placed between Kermit pads and SDIF's I/O signals - ''TODO: diagram'')
+* EmmcEncDec is integrated inside the Sdif0 controller
+** (i.e., the SBL control interface is just a second slave port of Sdif0)
+
+== Features ==
+
+Algorithm: ?AES-256-XTS?
+
+''Note: SceSdif0 remains functional when EmmcEncDec is disabled. However, data is not encrypted/decrypted: reads return the same data which could be read from the eMMC using an external programmer'' (?)
+
+== Registers ==
+
+The EmmcEncDec control registers are mapped at physical address <code>0xE007000</code>.
+
+{| class="wikitable"
+|+ EmmcEncDec register map
+|-
+! Address !! Size !! RW permissions !! Description
+|-
+| 0xE0070000 || 0x4 || RW || [[#Enable register|Enable]]
+|-
+| 0xE0070400 || 4 || R || [[#Status register|Status]]
+|-
+| 0xE0070008 || 4 || W || [[#Configuration register|Configuration]]
+|-
+| 0xE007000C || 4 || R? || [[#UnkC register|UnkC]]
+|-
+| 0xE0070014 || 4 || W? || [[#Unk14 register|Unk14]]
+|}
+
+=== Enable register ===
+
+Ex: 1. Set to 0, then 1 after writing to 0xE0070008.
+
+=== Status register ===
+
+bit0 (& 1) is called <code>boot device status</code> - if set, [[Second Loader]] aborts.
+
+=== Configuration register ===
+
+A 32-bit value containing the index of two [[Secure Block/Keyring#Keyslots|keyslots]] (one in top 16 bits, one in bottom 16 bits) can be written to select which keyslots are used as ?key/IV? for ENCDEC.
+
+[[Second Loader]] (verified in 1.68-3.740.011) writes <code>0x020E020F</code> to this register, which configures per-console keyslots 0x20E and 0x20F as encryption keys. first_loader probably also sets it to 0x020E020F.
+
+''Note: writing an invalid keyslot index to this register disables EmmcEncDec.''<sup>"disable" as in, set enable=0?</sup>
+
+=== UnkC register ===
+
+Read value example: 2
+
+=== Unk14 register ===
+
+Set to 6 under some condition in second_loader.

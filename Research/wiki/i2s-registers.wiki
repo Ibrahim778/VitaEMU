@@ -1,0 +1,44 @@
+<!-- henkaku wiki, page "I2S Registers", revision 21838 of 2026-07-14, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+I2S stands for Inter-IC Sound. PS TV uses the SoC's SPDIF interface to transmit audio to the ADV7533 instead of I2S.
+
+== MMIO Interfaces ==
+{| class='wikitable'
+|-
+! Name
+! Physical address
+|-
+| SceI2s0Reg
+| 0xE0420000
+|-
+| SceI2s1Reg
+| 0xE0430000
+|-
+| SceI2s2Reg
+| 0xE0440000
+|-
+| SceI2s3Reg
+| 0xE0450000
+|-
+| SceI2s4Reg
+| 0xE0460000
+|-
+| SceI2s5Reg
+| 0xE0470000
+|-
+| SceI2s6Reg
+| 0xE0480000
+|-
+| SceI2s7Reg
+| 0xE0490000
+|}
+
+== Registers ==
+
+There are 8 devices for I2S. They can each be enabled independently. See [[SceLowio]] for helpers functions and [[Pervasive]] for addresses.
+
+== Linux Driver Status For I2S ==
+
+The I2S regions get written to by the [[DMAC]]4 engine, so you would have to get a driver for the DMAC engines up and running to have working audio. One can also probably read and write to I2S using [[ReadAs]] instead of DMAC4, however ReadAs requires a CPU ([[CMeP]]) intervention so that defeats the point of being a DMA (Direct Memory Access).
+
+Regarding the codec, the wm8962 driver in the kernel source tree should be roughly compatible with the PS Vita 1000's wm1803/wm1804.

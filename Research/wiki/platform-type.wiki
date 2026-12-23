@@ -1,0 +1,75 @@
+<!-- henkaku wiki, page "Platform type", revision 18902 of 2023-01-24, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+=== [[SceSysmem#sceSblAIMgrIsCEXForDriver|CEX]] ===
+
+C as in Consumer/Commerce. Standard device.
+
+It is the most common type installed on commercial PS Vita devices.
+
+No special feature is accessible unless there are QA flags or Diag Console Id.
+
+It cannot load SELF restricted to DEX/Tool. (i.e. CEX allowed bit not set).
+
+=== [[SceSysmem#sceSblAIMgrIsDiagForDriver|Diag]] ===
+
+Category of CEX.
+
+It cannot update the System Software and can use SELF files restricted to DEX/Tool.
+
+=== [[SceSysmem#sceSblAIMgrIsDEXForDriver|DEX]] ===
+
+D as in Debug. Testing Kit.
+
+It has ability to downgrade the System Software.
+
+It is possible to enter Show Mode with some button combos.
+
+It has preinstalled Debug applications like Debug PS Store, ★Package Installer, ★Mini Debug Settings, ★Debug Settings in Settings, home ★Debug Utility.
+
+=== [[SceSysmem#sceSblAIMgrIsToolForDriver|Tool]] ===
+
+Developer Tool Kit.
+
+It has an additional PC interactive debugger called Communication Processor.
+
+In addition some debuggers are enabled in the kernel as well.
+
+It has an extra LED and mini USB/HDMI in the hardware.
+
+It does not have a battery and is always powered by a 5V Power Adapter. The Communication Processor also has a small coin cell battery for the CP-RTC.
+
+=== [[SceSysmem#sceSblAIMgrIsToolDVT1ForDriver|ToolDVT1]] ===
+
+Category of Tool.
+
+It uses a different button combo than Tool's in [[SceSblPostSsMgr]].
+
+In 0.995, will automatically try to activate from <code>sd0:/act.dat</code> if the activation has expired.
+
+=== [[SceSysmem#sceSblAIMgrIsToolDVT2ForDriver|ToolDVT2]] ===
+
+Category of Tool.
+
+It uses a different button combo than Tool's in [[SceSblPostSsMgr]].
+
+In 0.995, will automatically try to activate from <code>sd0:VITA.ACT</code> if the activation has expired.
+
+=== [[SceSysmem#sceSblAIMgrIsToolRev4ForDriver|ToolRev4]] ===
+
+Category of Tool.
+
+It is automatically and infinitely activated.
+
+It uses a different button combo than Tool's in [[SceSblPostSsMgr]].
+
+=== [[SceSysmem#sceSblAIMgrIsCEXPrototypeRev2ForDriver|CEXPrototypeRev2]] ===
+
+Unknown prototype.
+
+It uses a different button combo than Tool's in [[SceSblPostSsMgr]].
+
+=== [[SceSysmem#sceSblAIMgrIsCEXPrototypeRev7ForDriver|CEXPrototypeRev7]] ===
+
+Unknown prototype.
+
+It uses a different button combo than Tool's in [[SceSblPostSsMgr]].

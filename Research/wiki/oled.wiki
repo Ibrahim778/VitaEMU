@@ -1,0 +1,26 @@
+<!-- henkaku wiki, page "OLED", revision 21583 of 2025-06-10, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+See also: [[SceOled]]
+
+== Hardware information ==
+
+* '''Model''': AMS495QA01 / AMS495QA04
+* '''Type''': Active Matrix OLED (AMOLED)
+* '''Controller''': Magnachip D53E6EA8966
+* '''Touch screen controller''': Silead GSL1680 (TBC)
+* '''Interfaces''': 3-wire SPI, MIPI DSI
+* '''Polarizer''': NITTO NZFUJDCVSRHCK(2 CoP)
+* '''Resolution''': 960 x 544
+* '''Size''': 4.95"
+* '''Release date''': 2011
+* '''Producer''': Samsung Display
+
+== Resources ==
+
+* Datasheets:
+** AMS495QA04 (very useful: hardware + driver API): [[File:AMS495QA04_datasheet_V5.pdf]]
+** AMS495QA01 (hardware, not very useful): [[File:AMS495QA01_datasheet.pdf]]
+* Baremetal OLED usage: https://github.com/xerpi/vita-baremetal-sample/blob/master/src/oled.c
+* Linux driver of the screen/screen controller: https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/panel/panel-magnachip-d53e6ea8966.c
+* Some interesting paper explaining how the gamma lookup table is generated: http://proceedings.spiedigitallibrary.org/proceeding.aspx?articleid=1343918
+*  [https://en.wikipedia.org/wiki/Display_Serial_Interface DCS] documentation: https://www.tonylabs.com/wp-content/uploads/MIPI_DCS_specification_v1.02.00.pdf

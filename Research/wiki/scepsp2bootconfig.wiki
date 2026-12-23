@@ -1,0 +1,7 @@
+<!-- henkaku wiki, page "ScePsp2BootConfig", revision 19612 of 2023-05-01, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+module to load base kernel
+
+[[Category:ARM]]
+[[Category:Kernel]]
+[[Category:Modules]]

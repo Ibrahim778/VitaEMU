@@ -1,0 +1,722 @@
+<!-- henkaku wiki, page "IFTU Registers", revision 22009 of 2026-12-19, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Related to Display, MIPI (Mobile Industry Processor Interface), DSI (Display Serial Interface), CSC (Color Space Conversion)...
+
+== MMIO Interfaces ==
+
+{| class='wikitable'
+|-
+! Name
+! Physical address
+|-
+| SceIftu0RegA (OLED/LCD framebuffer plane A)
+| 0xE5020000
+|-
+| SceIftu0RegB (OLED/LCD framebuffer plane B)
+| 0xE5021000
+|-
+| SceIftuc0Reg (OLED/LCD control)
+| 0xE5022000
+|-
+| SceIftu1RegA (HDMI framebuffer plane A)
+| 0xE5030000
+|-
+| SceIftu1RegB (HDMI framebuffer plane B)
+| 0xE5031000
+|-
+| SceIftuc1Reg (HDMI control)
+| 0xE5032000
+|-
+| SceIftu2Reg (off-screen CSC/scaler)
+| 0xE5040000
+|}
+
+== Registers ==
+
+=== SceIftu0RegA, SceIftu0RegB, SceIftu1RegA, SceIftu1RegB, SceIftu2Reg ===
+
+The four display-plane register blocks and the off-screen IFTU2 conversion engine share most of the register layout below. Some control-register meanings are specific to SceIftu2 and are identified as such.
+
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Description
+|-
+| 0x000
+| 4
+| Control/start register. Bit 0 starts or enables the engine. On SceIftu2, bit 2 is set for field modes 2 and 3, while bit 3 distinguishes field mode 3 from field mode 2.
+|-
+| 0x004
+| 4
+| Display-engine/CRTC mask. Bit 0 enables scanout to the OLED/LCD engine; bit 1 enables scanout to the HDMI engine. On a display plane a read returns the scanout status instead (tested on hardware): bit 1 is the bank being scanned out, bits 0 and 8 are set while a frame is in flight, from the fetch start until the output has taken the last pixel of the frame (the end of line 745 in 720p). Bit 0 can clear a few hundred clocks before bit 8.
+|-
+| 0x008
+| 4
+| Read only on a display plane (tested on hardware). bits[31:16]: the source row being fetched. It counts in steps of 8, is 0 at the fetch start, and holds the source height from the end of the fetch until the next fetch start.
+|-
+| 0x010
+| 4
+| Read only on a display plane (tested on hardware). The bytes of the source fetched so far in this frame, from 0 to <code>pitch * height * bytes_per_pixel</code> (0x384000 for 1280x720 at 4 bytes). It holds the total until the next fetch start.
+|-
+| 0x030
+| 4
+| Read only on a display plane (tested on hardware). The bytes the output has taken from the plane so far in this frame. It reads one row (0x500 for 1280 pixels at 4 bytes) right after the fetch start, grows by one row per active line, and reaches the frame size at the end of the last active line. On the HDMI bus plane B shows the same value as plane A, even with its banks disabled.
+|-
+| 0x040
+| 4
+| Interrupt status and acknowledgement. Reading returns triggered interrupts; writing clears them. On the HDMI plane A it reads 0x400 while the plane runs normally. After the fetch stalled (see [[#Scanout timing]]) it read 0xD00, and plane B read 0x100 (tested on hardware).
+|-
+| 0x050
+| 4
+| Interrupt enable. Bit 0 corresponds to the first plane and bit 1 to the second plane. FW 3.60 sets them both before starting an IFTU2 conversion.
+|-
+| 0x054
+| 4
+| Unknown.
+|-
+| 0x058
+| 4
+| Unknown. FW 3.60 writes 0x108 when enabling the display paths and before starting an IFTU2 conversion.
+|-
+| 0x080
+| 4
+| Background color component 0 in the input color space, as a 10-bit integer.
+|-
+| 0x084
+| 4
+| Background color component 1 in the input color space, as a 10-bit integer.
+|-
+| 0x088
+| 4
+| Background color component 2 in the input color space, as a 10-bit integer.
+|-
+| 0x08C
+| 4
+| Alpha value from <code>0x00</code> to <code>0xFF</code>. On SceIftu2 the alpha of the source pixels is ignored and every destination pixel gets this value in its alpha channel, for example <code>0xFF</code> gives <code>0xFF</code> and <code>0x80</code> gives <code>0x80</code> (tested on FW 3.65).
+|-
+| 0x090
+| 4
+| SceIftu2 field-mode flag. FW 3.60 writes 1 only for field mode 1 and writes 0 for field modes 0, 2, and 3. The exact hardware effect of field mode 1 is unknown.
+|-
+| 0x0A0
+| 4
+| Alpha control. Bit 0 disables alpha blending.
+|-
+| 0x100
+| 4
+| CSC control. Bit 0 enables CSC. The matrix is only applied when a conversion goes between a plain RGB format and a <code>*_MULT</code> or YCbCr format, see [[#MULT formats]]. On SceIftu2 such a conversion still goes through the matrix currently in the registers when this bit is clear (tested on FW 3.65).
+|-
+| 0x104
+| 4
+| CSC post-multiplication add for framebuffer plane 0, as a 10-bit integer. Supplied by <code>csc_params2</code> in <code>sceIftuConvertForDriver</code>.
+|-
+| 0x108
+| 4
+| CSC post-multiplication add for framebuffer planes 1 and 2, as a 10-bit integer. Supplied by <code>csc_params2</code>.
+|-
+| 0x10C
+| 4
+| <code>csc_params2</code> matrix rr coefficient in S3.9 fixed-point format.
+|-
+| 0x110
+| 4
+| <code>csc_params2</code> matrix rg coefficient in S3.9 fixed-point format.
+|-
+| 0x114
+| 4
+| <code>csc_params2</code> matrix rb coefficient in S3.9 fixed-point format.
+|-
+| 0x118
+| 4
+| <code>csc_params2</code> matrix gr coefficient in S3.9 fixed-point format.
+|-
+| 0x11C
+| 4
+| <code>csc_params2</code> matrix gg coefficient in S3.9 fixed-point format.
+|-
+| 0x120
+| 4
+| <code>csc_params2</code> matrix gb coefficient in S3.9 fixed-point format.
+|-
+| 0x124
+| 4
+| <code>csc_params2</code> matrix br coefficient in S3.9 fixed-point format.
+|-
+| 0x128
+| 4
+| <code>csc_params2</code> matrix bg coefficient in S3.9 fixed-point format.
+|-
+| 0x12C
+| 4
+| <code>csc_params2</code> matrix bb coefficient in S3.9 fixed-point format.
+|-
+| 0x130
+| 4
+| CSC post-multiplication add for framebuffer plane 0, as a 10-bit integer. Supplied by <code>csc_params1</code> in <code>sceIftuConvertForDriver</code>.
+|-
+| 0x134
+| 4
+| CSC post-multiplication add for framebuffer planes 1 and 2, as a 10-bit integer. Supplied by <code>csc_params1</code>.
+|-
+| 0x138
+| 4
+| <code>csc_params1</code> matrix rr coefficient in S3.9 fixed-point format.
+|-
+| 0x13C
+| 4
+| <code>csc_params1</code> matrix rg coefficient in S3.9 fixed-point format.
+|-
+| 0x140
+| 4
+| <code>csc_params1</code> matrix rb coefficient in S3.9 fixed-point format.
+|-
+| 0x144
+| 4
+| <code>csc_params1</code> matrix gr coefficient in S3.9 fixed-point format.
+|-
+| 0x148
+| 4
+| <code>csc_params1</code> matrix gg coefficient in S3.9 fixed-point format.
+|-
+| 0x14C
+| 4
+| <code>csc_params1</code> matrix gb coefficient in S3.9 fixed-point format.
+|-
+| 0x150
+| 4
+| <code>csc_params1</code> matrix br coefficient in S3.9 fixed-point format.
+|-
+| 0x154
+| 4
+| <code>csc_params1</code> matrix bg coefficient in S3.9 fixed-point format.
+|-
+| 0x158
+| 4
+| <code>csc_params1</code> matrix bb coefficient in S3.9 fixed-point format.
+|-
+| 0x15C
+| 4
+| CSC post-multiplication clamp maximum for framebuffer plane 0, as a 10-bit integer. Supplied by <code>csc_params1</code>.
+|-
+| 0x160
+| 4
+| CSC post-multiplication clamp minimum for framebuffer plane 0, as a 10-bit integer. Supplied by <code>csc_params1</code>.
+|-
+| 0x164
+| 4
+| CSC post-multiplication clamp maximum for framebuffer planes 1 and 2, as a 10-bit integer. Supplied by <code>csc_params1</code>.
+|-
+| 0x168
+| 4
+| CSC post-multiplication clamp minimum for framebuffer planes 1 and 2, as a 10-bit integer. Supplied by <code>csc_params1</code>.
+|-
+| 0x180
+| 4
+| Input filtering control. 0 selects nearest-neighbor filtering; 1 selects bilinear filtering.
+|-
+| 0x200 + n * 0x100 + 0x00
+| 4
+| Source plane 0 physical address.
+|-
+| 0x200 + n * 0x100 + 0x04
+| 4
+| Source plane 1 physical address.
+|-
+| 0x200 + n * 0x100 + 0x08
+| 4
+| Source plane 2 physical address.
+|-
+| 0x200 + n * 0x100 + 0x20
+| 4
+| Reserved or unknown source-configuration word 0. The FW 3.60 driver copies the caller-provided value to MMIO without interpreting it; no inspected first-party caller deliberately assigns it.
+|-
+| 0x200 + n * 0x100 + 0x24
+| 4
+| Reserved or unknown source-configuration word 1. The FW 3.60 driver copies the caller-provided value to MMIO without interpreting it; no inspected first-party caller deliberately assigns it.
+|-
+| 0x200 + n * 0x100 + 0x28
+| 4
+| Reserved or unknown source-configuration word 2. The FW 3.60 driver copies the caller-provided value to MMIO without interpreting it; no inspected first-party caller deliberately assigns it.
+|-
+| 0x200 + n * 0x100 + 0x40
+| 4
+| Source pixel format. See [[#Pixelformats]]; for example, 0x10 is BGRX8888.
+|-
+| 0x200 + n * 0x100 + 0x44
+| 4
+| Source width, aligned to 16 pixels.
+|-
+| 0x200 + n * 0x100 + 0x48
+| 4
+| Source height, aligned to 8 pixels.
+|-
+| 0x200 + n * 0x100 + 0x4C
+| 4
+| Source-plane control. Bit 0 disables the plane.
+|-
+| 0x200 + n * 0x100 + 0x54
+| 4
+| Extra bytes at the end of each source row in plane 0. For packed formats, this is commonly <code>(pitch - aligned_width) * bytes_per_pixel</code>.
+|-
+| 0x200 + n * 0x100 + 0x58
+| 4
+| Extra bytes at the end of each source row in planes 1 and 2. For tightly packed planar YCbCr, FW 3.60 callers calculate this as <code>(width &gt;&gt; 1) &amp; 0xF</code>.
+|-
+| 0x200 + n * 0x100 + 0x60
+| 4
+| Number of padded or cropped rows to exclude from the top of the source.
+|-
+| 0x200 + n * 0x100 + 0x64
+| 4
+| Number of padded or cropped rows to exclude from the bottom of the source.
+|-
+| 0x200 + n * 0x100 + 0x68
+| 4
+| Number of padded or cropped pixels to exclude from the left of the source.
+|-
+| 0x200 + n * 0x100 + 0x6C
+| 4
+| Number of padded or cropped pixels to exclude from the right of the source.
+|-
+| 0x200 + n * 0x100 + 0x80
+| 4
+| Destination plane 0 physical address.
+|-
+| 0x200 + n * 0x100 + 0x84
+| 4
+| Destination plane 1 physical address.
+|-
+| 0x200 + n * 0x100 + 0x88
+| 4
+| Destination plane 2 physical address.
+|-
+| 0x200 + n * 0x100 + 0xA0
+| 4
+| Destination pixel format. See [[#Pixelformats]].
+|-
+| 0x200 + n * 0x100 + 0xA4
+| 4
+| Destination width.
+|-
+| 0x200 + n * 0x100 + 0xA8
+| 4
+| Destination height.
+|-
+| 0x200 + n * 0x100 + 0xB4
+| 4
+| Extra bytes at the end of each destination row in plane 0. For packed formats, this is commonly <code>(pitch - aligned_width) * bytes_per_pixel</code>.
+|-
+| 0x200 + n * 0x100 + 0xB8
+| 4
+| Extra bytes at the end of each destination row in planes 1 and 2. For tightly packed planar YCbCr, this is commonly <code>(width &gt;&gt; 1) &amp; 0xF</code>.
+|-
+| 0x200 + n * 0x100 + 0xC0
+| 4
+| Horizontal inverse scaling factor, <code>source_width / destination_width</code>, in 16.16 fixed-point format.
+|-
+| 0x200 + n * 0x100 + 0xC4
+| 4
+| Vertical inverse scaling factor, <code>source_height / destination_height</code>, in 16.16 fixed-point format.
+|-
+| 0x200 + n * 0x100 + 0xC8
+| 4
+| Destination X placement offset.
+|-
+| 0x200 + n * 0x100 + 0xCC
+| 4
+| Destination Y placement offset.
+|-
+| 0x200 + n * 0x100 + 0xD0
+| 4
+| Source X sampling offset. The fixed-point format has not been confirmed; every inspected FW 3.60 first-party caller writes 0.
+|-
+| 0x200 + n * 0x100 + 0xD4
+| 4
+| Source Y sampling offset. The fixed-point format has not been confirmed; every inspected FW 3.60 first-party caller writes 0.
+|}
+
+For the display-plane register blocks, <code>n</code> can be 0 or 1 and selects one of the two configuration banks at offsets 0x2XX and 0x3XX. The active bank is selected through SceIftuc0Reg or SceIftuc1Reg. The FW 3.60 SceIftu2 conversion path uses <code>n = 0</code>.
+
+=== Scanout timing ===
+
+Tested on hardware on the HDMI bus (IFTU1) of a PSTV in 720p, 1080p, 1080i and 480p, with plane A showing a 1280x720 BGRX8888 framebuffer.
+
+* The DSI head paces the fetch. The plane starts fetching a frame a few hundred clocks before the start of the line in the LINE_INTERRUPT word of the head, see [[DSI Registers]]. In 720p that is the end of line 16. Moving LINE_INTERRUPT moves the fetch start with it.
+* The bank selected in SceIftuc1Reg is latched at the fetch start. In 720p a bank selected before line 16 clock 2800 is shown in the frame that starts fetching then, a bank selected after line 16 clock 3000 waits for the next frame. Over 120 flips at varied points the switch always landed on lines 16 to 17. Bit 1 of plane offset 0x004 follows the latched bank.
+* The fetch leads the output by about 18 lines in 720p: source row R is fetched around output line R + 8 and shown on output line R + 26, the first active line being 26. The fetch of the 720 rows ends around line 729.
+* The plane streams pixels without knowing the output lines. A 1280 pixel wide plane on a 1920 pixel wide output takes one and a half source rows per output line, so in 1080p the frame is fully taken by line 522 instead of 1121.
+* In interlaced modes, with bit 2 of the plane control word (SceIftuc1Reg 0x04) clear, the plane fetches the whole frame again for each field and the picture breaks up, as if the pitch were wrong. The fetch then rises only 3 times in 100 ms in 1080i. With bit 2 set the plane fetches once per field, 6 times in 100 ms, and 1080i at 60 and 50 Hz shows right (tested on hardware). In 1080i the fetch starts at line 13 for the first field and at line 576 for the second, the two halves of LINE_INTERRUPT.
+* The bank is latched at the fetch start of each field, not once per frame. In 1080i a bank selected during the first field is latched at line 575 or 576 and shown from the second field on, a bank selected during the second field is latched at line 12 or 13 of the next frame. So in interlaced modes a flip can take effect between the two fields of a frame.
+* A new fetch only starts at a LINE_INTERRUPT line once the previous frame has been taken. In 480p a 1280x720 plane takes more than one frame, so a new fetch only starts every other frame or so.
+* A plane that has no size makes the HDMI output black, even with both of its banks disabled. Giving plane B a width and height, with a source address of 0, is enough.
+* After the DSI head is stopped and started again the fetch stalls a few rows into the next frame (0x008, 0x010 and 0x030 stop changing) until the head is reset through the pervasive reset of the head, see [[DSI Registers]]. Bit 0 of the pervasive reset word of the HDMI head (0xE3101084) clears all the IFTU1 plane registers.
+* Reading a plane register takes about 640 ns.
+
+The FW 3.60 implementation of <code>sceIftuConvertForDriver</code> maps <code>csc_params2</code> to registers 0x104-0x12C. Its clamp fields are not written to hardware. It maps the complete <code>csc_params1</code> structure, including its clamp fields, to registers 0x130-0x168.
+
+=== SceIftuc0Reg, SceIftuc1Reg (control registers) ===
+
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Description
+|-
+| 0x00
+| 4
+| Engine control. Bit 0 enables the engine.
+|-
+| 0x04
+| 4
+| Plane control. Bit 0 enables alpha blending. Bit 2 makes RegA/the first plane scan out by field for an interlaced head, bit 4 does the same for RegB/the second plane. Both stay clear for a progressive head, the planes still show (tested on hardware). The system software sets them only when the head is interlaced.
+|-
+| 0x10
+| 4
+| RegA configuration selector. Bit 0 selects the first configuration bank at 0x2XX when clear or the second configuration bank at 0x3XX when set.
+|-
+| 0x14
+| 4
+| RegA companion control register. FW 3.60 writes 0 when enabling RegA; its exact purpose is unknown.
+|-
+| 0x18
+| 4
+| RegB configuration selector. Bit 0 selects the first configuration bank at 0x2XX when clear or the second configuration bank at 0x3XX when set.
+|-
+| 0x1C
+| 4
+| RegB companion control register. FW 3.60 writes 0 when enabling RegB; its exact purpose is unknown.
+|-
+| 0x20
+| 4
+| Blending control. Bit 0 selects subtractive blending and bit 1 selects additive blending.
+|}
+
+== Pixelformats ==
+
+{| class='wikitable'
+|-
+! Format
+! Value
+|-
+| BGR565
+| 0x01
+|-
+| RGB565
+| 0x02
+|-
+| BGRA5551
+| 0x04
+|-
+| RGBA5551
+| 0x08
+|-
+| BGRX8888
+| 0x10
+|-
+| RGBX8888
+| 0x20
+|-
+| BGRA1010102
+| 0x40
+|-
+| RGBA1010102
+| 0x80
+|-
+| BGRP
+| 0x100
+|-
+| RGBX8888_MULT
+| 0x1000
+|-
+| BGRX8888_MULT
+| 0x2000
+|-
+| RGBA1010102_MULT
+| 0x4000
+|-
+| BGRA1010102_MULT
+| 0x8000
+|-
+| NV12
+| 0x10000
+|-
+| YCbCr420
+| 0x20000
+|-
+| YCbCr422
+| 0x200000
+|-
+| YCbCr420 with bit 31 set; the meaning of bit 31 is unknown
+| 0x80020000
+|-
+| Unknown format accepted by the FW 3.60 source-format validation
+| 0x80140000
+|-
+| Unknown format accepted by the FW 3.60 source-format validation
+| 0x80180000
+|}
+
+=== MULT formats ===
+
+The <code>*_MULT</code> formats have the same memory layout as their plain counterparts, and the CSC treats them like the YCbCr formats. The pixel formats fall into two groups:
+
+* Plain RGB: BGR565, RGB565, BGRA5551, RGBA5551, BGRX8888, RGBX8888, BGRA1010102, RGBA1010102 and BGRP.
+* The CSC side: the four <code>*_MULT</code> formats, NV12, YCbCr420 and YCbCr422.
+
+A conversion goes through the CSC matrix only when the source and the destination are in different groups. Results of SceIftu2 conversions with the CSC enabled, on FW 3.65 (the source pixels are <code>0x804080FF</code> and <code>0x11223344</code> in memory, <code>0x804080FF</code> being R <code>0xFF</code>, G <code>0x80</code>, B <code>0x40</code>):
+
+{| class='wikitable'
+|-
+! Source format
+! Destination format
+! Identity matrix
+! Matrix of 0.5 on the diagonal
+|-
+| BGRX8888
+| BGRX8888
+| Copied
+| Copied
+|-
+| BGRX8888
+| BGRX8888_MULT
+| Copied
+| Halved
+|-
+| BGRX8888
+| NV12, YCbCr420, YCbCr422
+| Copied to the planes
+| Halved
+|-
+| BGRX8888_MULT
+| BGRX8888
+| Copied
+| Halved
+|-
+| BGRX8888_MULT
+| BGRX8888_MULT
+| Copied
+| Copied
+|-
+| BGRX8888_MULT
+| NV12, YCbCr420, YCbCr422
+| Copied to the planes
+| Copied to the planes
+|-
+| NV12, YCbCr420, YCbCr422
+| BGRX8888
+| Copied
+| Halved
+|-
+| NV12, YCbCr420, YCbCr422
+| BGRX8888_MULT
+| Copied
+| Copied
+|-
+| NV12, YCbCr420, YCbCr422
+| NV12, YCbCr420, YCbCr422
+| Copied
+| Copied
+|}
+
+* A conversion within one group skips the matrix, even when the CSC is enabled.
+* A conversion between the groups always goes through the matrix. With the CSC disabled (<code>0x100</code> bit 0 clear) it uses whatever matrix the registers hold: all zeros (a black output) on a unit that was never programmed since boot, or the matrix of an earlier conversion, also one made by another module.
+* The source alpha is ignored and the background color has no effect. The destination alpha is the alpha register (<code>0x08C</code>).
+
+=== Format validation ===
+
+FW 3.65 <code>sceIftuConvertForDriver</code> accepts these values as a source format and as a destination format, and gives SCE_IFTU_ERROR_INVALID_PIXELFORMAT (<code>0x803F0703</code>) for any other single bit: <code>0x01</code>, <code>0x02</code>, <code>0x04</code>, <code>0x08</code>, <code>0x10</code>, <code>0x20</code>, <code>0x40</code>, <code>0x80</code>, <code>0x100</code>, <code>0x1000</code>, <code>0x2000</code>, <code>0x4000</code>, <code>0x8000</code>, <code>0x10000</code>, <code>0x20000</code> and <code>0x200000</code>. Bits 9 to 11, 18 to 20 and 22 to 31 alone are refused.
+
+With bit 31, a source format of <code>0x80020000</code> is accepted and converts like YCbCr420 (<code>0x20000</code>). <code>0x80000010</code> and <code>0x80002000</code> are refused. A source format of <code>0x80140000</code> is accepted, but the conversion never completes: the calling thread waits forever and the engine stays busy until a reboot. <code>0x80180000</code> was not tried.
+
+=== Component order ===
+
+From SceIftu2 conversions to and from BGRX8888 on FW 3.65:
+
+* BGR565 has R in bits 0 to 4, G in bits 5 to 10 and B in bits 11 to 15. RGB565 swaps R and B.
+* BGRA5551 has R in bits 0 to 4, G in bits 5 to 9, B in bits 10 to 14 and A in bit 15. A converted pixel gets A = 1 when the alpha register is <code>0xFF</code>.
+* BGRA1010102 has R in bits 0 to 9, G in bits 10 to 19, B in bits 20 to 29 and A in bits 30 and 31. A converted pixel gets A = 3 when the alpha register is <code>0xFF</code>.
+* BGRX8888 has R in bits 0 to 7, G in 8 to 15 and B in 16 to 23, the same as the A8B8G8R8 framebuffer of SceDisplay.
+* BGRP is planar with one byte per pixel: plane 0 holds R, plane 1 G and plane 2 B.
+* NV12 has the first matrix output in plane 0 and the other two interleaved in plane 1. YCbCr420 and YCbCr422 have one output in each plane. With an identity matrix, an RGB source gives R in plane 0, G in plane 1 and B in plane 2.
+
+=== SceDisplay pixel formats ===
+
+SceDisplay maps the pixel format of a framebuffer to an IFTU source format in [[SceDisplay#sceDisplaySetFrameBufInternalForDriver]]. Bit <code>0x8000</code> of the SceDisplay format selects the <code>*_MULT</code> variant and bit <code>0x100000</code> swaps R and B:
+
+{| class='wikitable'
+|-
+! SceDisplay pixel format
+! IFTU source format
+|-
+| 0x00000000 (A8B8G8R8)
+| 0x10 BGRX8888
+|-
+| 0x00008000
+| 0x2000 BGRX8888_MULT
+|-
+| 0x00100000
+| 0x20 RGBX8888
+|-
+| 0x00108000
+| 0x1000 RGBX8888_MULT
+|-
+| 0x60800000 (A2B10G10R10)
+| 0x40 BGRA1010102
+|-
+| 0x60808000
+| 0x8000 BGRA1010102_MULT
+|-
+| 0x60900000
+| 0x80 RGBA1010102
+|-
+| 0x60908000
+| 0x4000 RGBA1010102_MULT
+|}
+
+Any other value gives SCE_DISPLAY_ERROR_INVALID_PIXELFORMAT (<code>0x80290003</code>). A usermode caller may only set <code>0x00000000</code>, <code>0x00008000</code>, <code>0x60800000</code> and <code>0x60808000</code>.
+
+The output format of a head, set by [[SceDisplay#sceDisplaySetOutputModeForDriver]], maps the other way round, with the plain SceDisplay formats giving the <code>*_MULT</code> IFTU formats:
+
+{| class='wikitable'
+|-
+! SceDisplay pixel format
+! Head 0 (OLED/LCD), 24 bits per pixel
+! Head 1 (HDMI)
+|-
+| 0x00000000
+| 0x2000 BGRX8888_MULT
+| 0x2000 BGRX8888_MULT, 24 bits per pixel (also for 0x00000001)
+|-
+| 0x00008000
+| Refused
+| 0x10 BGRX8888, 24 bits per pixel
+|-
+| 0x00100000
+| 0x1000 RGBX8888_MULT
+| 0x1000 RGBX8888_MULT, 24 bits per pixel (also for 0x00100001)
+|-
+| 0x00108000
+| Refused
+| 0x20 RGBX8888, 24 bits per pixel
+|-
+| 0x60800000
+| 0x8000 BGRA1010102_MULT
+| 0x8000 BGRA1010102_MULT, 30 bits per pixel (also for 0x60800001)
+|-
+| 0x60808000
+| Refused
+| 0x40 BGRA1010102, 30 bits per pixel
+|-
+| 0x60900000
+| 0x4000 RGBA1010102_MULT
+| 0x4000 RGBA1010102_MULT, 30 bits per pixel (also for 0x60900001)
+|-
+| 0x60908000
+| Refused
+| 0x80 RGBA1010102, 30 bits per pixel
+|}
+
+Since head 0 outputs a <code>*_MULT</code> format, a framebuffer with a plain format (the usual <code>0x00000000</code>) is in the other CSC group, so it would go through the matrix of the plane, which is the matrix the brightness code of SceDisplay scales. A framebuffer with bit <code>0x8000</code> would be in the same group and skip it. This is only known from SceIftu2 and has not been tested on a display plane.
+
+On head 1, [[SceDisplay#sceDisplaySetOutputModeForDriver]] also passes the pixel format to [[SceHdmi|sceHdmiSetupTxForDriver]] as a mode with four fields:
+
+{| class='wikitable'
+|-
+! SceDisplay pixel format
+! Input format
+! Output format
+! Color depth
+! Input full range
+|-
+| 0x00000000, 0x00100000
+| 0
+| 0
+| 0
+| 1
+|-
+| 0x00000001
+| 0
+| 0
+| 0
+| 0
+|-
+| 0x00008000, 0x00108000
+| 1
+| 1
+| 0
+| 1
+|-
+| 0x60800000, 0x60900000
+| 0
+| 0
+| 1
+| 1
+|-
+| 0x00100001, 0x60800001, 0x60900001
+| 0
+| 0
+| 1
+| 0
+|-
+| 0x60808000, 0x60908000
+| 1
+| 1
+| 1
+| 1
+|}
+
+The color depth is then replaced by the bits per pixel of the mode: 0 for 24, 1 for 30 and 2 for 36. So on HDMI, bit <code>0x8000</code> selects input and output format 1 instead of 0 (likely YCbCr instead of RGB), and bit <code>0x1</code> clears the full range flag (likely limited range RGB).
+
+A source pixel-format value of 0 is used by the display-plane path to disable or blank a plane; it is not a normal pixel format.
+
+The FW 3.60 IFTU2 destination-format validation ignores bit 31 before checking the base format, but the original value, including bit 31, is written to the hardware. The meaning of this bit is unknown.
+
+=== SceIftu2Reg ===
+
+SceIftu2Reg is the synchronous off-screen conversion, scaling, and CSC engine used by [[SceLowio#sceIftuConvertForDriver|sceIftuConvertForDriver]]. It uses the common register layout documented above with <code>n = 0</code>:
+
+* Filtering, background-color, alpha, field-mode, and CSC settings are programmed at offsets <code>0x080</code>-<code>0x180</code>.
+* The source framebuffer and source geometry are programmed at offsets <code>0x200</code>-<code>0x274</code>.
+* The destination framebuffer is programmed at offsets <code>0x280</code>-<code>0x2B8</code>.
+* Scaling and placement are programmed at offsets <code>0x2C0</code>-<code>0x2D4</code>.
+* Before starting a conversion, FW 3.60 writes <code>0x3</code> to <code>0x050</code>, and <code>0x108</code> to <code>0x058</code>.
+* The conversion is started by writing the field-dependent value below to <code>0x000</code>, after which the driver waits for the completion interrupt.
+
+{| class='wikitable'
+|-
+! <code>field_mode</code>
+! Value written to 0x000
+! Value written to 0x090
+! Observed meaning
+|-
+| 0
+| 0x1
+| 0
+| Progressive processing.
+|-
+| 1
+| 0x1
+| 1
+| Alternate field-processing mode. Its exact behavior is unknown.
+|-
+| 2
+| 0x5
+| 0
+| One of the two interlaced fields.
+|-
+| 3
+| 0xD
+| 0
+| The complementary interlaced field. The top-field/bottom-field polarity of modes 2 and 3 is unknown.
+|}
+
+The scaling factors (<code>0x2C0</code> and <code>0x2C4</code>) must be set. A conversion with both at 0 returns 0 but writes nothing to the destination (tested on FW 3.65). In the plane-state structure that the vitasdk headers name <code>src_w</code> and <code>src_h</code>, <code>0x10000</code> is a scale of 1.0.
+
+When the optional conversion-parameter pointer is NULL, FW 3.60 uses the following defaults:
+
+* Bilinear filtering enabled.
+* CSC disabled.
+* Background components set to 0.
+* Alpha set to <code>0xFF</code>.
+* Progressive field mode.

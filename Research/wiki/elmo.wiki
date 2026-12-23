@@ -1,0 +1,40 @@
+<!-- henkaku wiki, page "Elmo", revision 21932 of 2026-11-21, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. -->
+
+Elmo is the codename of the Power Management IC (PMIC) of the PS Vita. The PMIC is responsible for generating the various voltages required by [[Kermit]] and probably other devices on the board.
+
+= Hardware =
+
+The Elmo PMIC is manufactured by Fujitsu. All models are part of the custom "MB44" series but the exact model used depends on the unit.
+
+[[Ernie]] can communicate with Elmo via I²C.
+
+[[File:FCC PCH-1001 PMIC.png|thumb|<code>MB44C026A</code> on the PCH-1001 FCC application unit]]
+[[File:FCC PCH-2001 board.png|thumb|<code>MB44C032</code> on the PCH-2001 FCC application unit]]
+
+== <code>MB44C026</code> ==
+
+Seen in: DEM-3000G, PDEL-1000 (IRT-002)
+
+Date codes: 1021, 1139
+
+== <code>MB44026A</code> ==
+
+Seen in: PCH-1001 FCC application unit, PCH-1xxx (IRS-002), VTE-1xxx (DOL-1001)
+
+Date codes: 1125, 1149, 1221
+
+== <code>MB44C029</code> ==
+
+Seen in: PCH-1000 (IRS-1001)
+
+Date codes: 1240
+
+== <code>MB44C032</code> ==
+
+Uses a black package instead of white/metallic.
+
+Seen in: PCH-2001 FCC application unit, PCH-2000 (USS-1001)
+
+Date codes: 1330, 1427, 1448
+
+[[Category:Devices]]

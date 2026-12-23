@@ -1,0 +1,735 @@
+<!-- henkaku wiki, page "MSIF Registers", revision 22061 of 2026-12-22, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. 1 strings of bytes were left out. -->
+
+== Overview ==
+SceMsif is the Memory Stick PRO host controller used for the Memory Card. It matches the Sony Memory Stick / Memory Stick PRO host controller IP described in section 6.3.8 of the [https://www.mouser.com/datasheet/2/588/AS3527_Datasheet_EN_v1-263290.pdf ams AS3527 datasheet], block for block. The datasheet describes the blocks and features of the IP but not its registers or its instruction set, so the match is by description only and a register level match with the ams parts is not confirmed. The register details below come from how the controller is driven.
+
+The IP has two blocks:
+* I-CON: a microcode sequencer that runs whole card commands, a series of TPCs, without the CPU. Registers 0x00 to 0x2F.
+* Host controller: one TPC at a time through a FIFO, with a built-in CRC circuit. Registers from 0x30.
+
+The datasheet lists two 256 byte buffers, a 12 byte general purpose FIFO, DMA support and a card clock of up to 20 MHz serial and 40 MHz parallel. At 40 MHz on a 4 bit bus the card moves about 20 MB/s.
+
+TPC codes, the card INT register bits and the Memory Stick PRO commands are the standard ones, as in Linux [https://github.com/torvalds/linux/blob/master/include/linux/memstick.h include/linux/memstick.h].
+
+The host controller registers 0x30 to 0x3C have the same layout, command encoding and status bits as the PSP Memory Stick controller at 0xBD200030, see memstk.c in the [https://github.com/mathieulh/PSP_IPL_SDK PSP IPL SDK]. The TI FlashMedia driver in Linux, [https://github.com/torvalds/linux/blob/master/drivers/memstick/host/tifm_ms.c drivers/memstick/host/tifm_ms.c], has the same four registers at 0x184 to 0x190 and says its control bits conform to Sony's reference design. Its status bits 8 to 14 match the ones here. Its system bits only partly do, see below.
+
+== MMIO Interface ==
+{| class='wikitable'
+|-
+! Name
+! Physical address
+! Size
+|-
+| SceMsif
+| 0xE0900000
+| 0x1000
+|}
+
+== Registers ==
+=== Sequencer (I-CON) ===
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Name
+! Description
+|-
+| 0x00
+| 2
+| [[#Sequencer control|Sequencer control]]
+| Start, done and the mode of the next program
+|-
+| 0x02
+| 2
+| Sequencer address
+| Program address for loads through 0x20, then the entry point before a start. After a run the low byte is where the program stopped, one past its last instruction. A full sector read ends at 0x1C, one past its halt at 27. A read whose EX_SET_CMD failed stopped at 4
+|-
+| 0x04
+| 2
+| [[#Sequencer reset|Sequencer reset]]
+|
+|-
+| 0x08
+| 2
+| [[#Sequencer result|Sequencer result]]
+| How the last program ended
+|-
+| 0x0C
+| 4
+| Sequencer configuration
+| Bits 20 and 21 are cleared before every sector transfer. Other bits unknown
+|-
+| 0x10
+| 2
+| Sector count
+| Sectors of the queued command, the program counts it down (internal register 0x60)
+|-
+| 0x16
+| 2
+| Command error
+| 0 after a command that went through
+|-
+| 0x20
+| 2
+| Program port
+| Takes one 16 bit instruction per write, stored from the address in 0x02 on. The program memory holds 256 instructions
+|-
+| 0x24
+| 1
+| Command port
+| Takes one byte per write, the data the program sends with EX_SET_CMD
+|-
+| 0x28
+| 4
+| Media status
+| Set by the init program. The low byte reads 1 when the card is writable
+|}
+
+=== Host controller ===
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Name
+! Description
+|-
+| 0x30
+| 2
+| [[#TPC command|TPC command]]
+| Writing it starts a TPC
+|-
+| 0x34
+| 4
+| Data FIFO
+| Read or write two words each time FIFO ready is set
+|-
+| 0x38
+| 2
+| [[#Status|Status]]
+|
+|-
+| 0x3C
+| 2
+| [[#System control|System control]]
+|
+|-
+| 0x80
+| 4
+| DMA channel 0 data address
+| Physical address
+|-
+| 0x84
+| 4
+| DMA channel 0 next descriptor
+| Physical address of the next [[#DMA descriptor|descriptor]], 0 for none
+|-
+| 0x88
+| 4
+| DMA channel 0 control
+| See [[#DMA descriptor|DMA descriptor]]. Write 0 to stop the channel
+|-
+| 0x8C
+| 4
+| DMA channel 0 unknown
+|
+|-
+| 0x90
+| 4
+| DMA channel 1 data address
+| Sector data goes through this channel
+|-
+| 0x94
+| 4
+| DMA channel 1 next descriptor
+|
+|-
+| 0x98
+| 4
+| DMA channel 1 control
+|
+|-
+| 0x9C
+| 4
+| DMA channel 1 unknown
+|
+|-
+| 0xA0
+| 4
+| [[#Interface configuration|Interface configuration]]
+| Per model interface settings, kept across a sequencer reset
+|}
+
+== Sequencer control ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0
+| Start. Set it to run the program from the address in 0x02. Clearing it while the program runs cancels it
+|-
+| 2
+| Done. Set when the program halted, also raises the interrupt
+|-
+| 3
+| Write 1 to acknowledge done
+|-
+| 4-7
+| Mode of the next program: 0x60 init, 0xE0 sector read, 0x90 sector write (full register values)
+|}
+
+== Sequencer reset ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0
+| Reset. Set it, it clears once the sequencer is reset. Save 0xA0 before and write it back afterwards
+|-
+| 2
+| Set after the reset, meaning unknown
+|}
+
+== Sequencer result ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-3
+| Code from the program, see [[#Halt codes|halt codes]]
+|-
+| 5
+| Stopped early by a TPC that failed. When the low byte of 0x02 is 2, 0x16 holds the reason, 0 meaning the command went through
+|-
+| 6
+| Ran to a halt, bits 0-3 hold its code. Code 0 is success
+|-
+| 7
+| Set on a transfer error rather than a timeout, when neither bit 5 nor 6 is set
+|}
+
+Check bit 6 first: with it set the run went through when the code is 0. Otherwise it went through only when bit 5 is set, the low byte of 0x02 is 2 and 0x16 is 0. A full 64 sector read ends with 0x5040 and the init program with 0x4240. Without System control bit 14 the read program stops at its EX_SET_CMD with 0x4020.
+
+== TPC command ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-10
+| Data size in bytes
+|-
+| 11
+| Set in some TPCs the sequencer runs (EX_SET_CMD and the long data TPCs), meaning unknown
+|-
+| 12-15
+| TPC code
+|}
+
+{| class="wikitable" border="1"
+!  TPC
+!  Name
+|-
+| 0x2
+| READ_LONG_DATA
+|-
+| 0x3
+| READ_SHORT_DATA
+|-
+| 0x4
+| READ_REG
+|-
+| 0x7
+| GET_INT
+|-
+| 0x8
+| SET_RW_REG_ADRS
+|-
+| 0x9
+| EX_SET_CMD
+|-
+| 0xB
+| WRITE_REG
+|-
+| 0xC
+| WRITE_SHORT_DATA
+|-
+| 0xD
+| WRITE_LONG_DATA
+|-
+| 0xE
+| SET_CMD
+|}
+
+== Status ==
+Writing bits back acknowledges them. With System control bit 14 set, a read also clears the event bits 8, 9, 12 and 13. Polling bit 14 then loses a ready or card INT that arrived meanwhile, so keep every value read during a TPC and test the saved bits. Bit 14 is a level and can be polled directly. Without System control bit 14 the bits stay set across reads.
+
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-7
+| Card INT register (parallel modes), valid once bit 13 is set. tifm_ms.c has CED, ERR, BREQ and CMDNK in bits 3 to 0 instead, with FIFO full and empty in bits 4 and 5
+|-
+| 8
+| Timeout
+|-
+| 9
+| CRC error
+|-
+| 12
+| Ready, the TPC finished
+|-
+| 13
+| Card INT, the card raised its INT line. MSINT in tifm_ms.c. The PSP IPL driver also waits for it after each TPC
+|-
+| 14
+| FIFO ready, 8 bytes can be moved through 0x34
+|}
+
+Card INT register bits:
+{| class="wikitable" border="1"
+!  Bit
+!  Name
+|-
+| 0
+| CMDNK, command not accepted
+|-
+| 5
+| BREQ, the card wants data or has data
+|-
+| 6
+| ERR
+|-
+| 7
+| CED, command finished
+|}
+
+== System control ==
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-2
+| Set to 5 after a reset, the default. One field, BSY_MASK in tifm_ms.c
+|-
+| 5
+| Set in the default. DRQSL in tifm_ms.c
+|-
+| 6
+| Parallel 8 bit bus. DRM in tifm_ms.c
+|-
+| 7
+| Serial bus. Neither 6 nor 7: parallel 4 bit bus. DAM in tifm_ms.c
+|-
+| 13
+| Cleared while the init program runs, set otherwise. INTEN, interrupt enable, in tifm_ms.c
+|-
+| 14
+| Set together with bits 0-2 after a reset. The sequencer needs it, without it a program stops at its first TPC. With it set, reads of [[#Status|Status]] clear the event bits. SRAC in tifm_ms.c
+|-
+| 15
+| Reset. Set it, it clears once done. RESET in tifm_ms.c too
+|}
+
+The default value is 0x20A5, with bit 14 clear. After a reset through bit 15, clear bits 0-2 and set bit 14 and the value 5, giving (value & ~7) | 0x4005, before any sequencer program runs.
+
+tifm_ms.c also names bit 4 REI, bit 3 REO, bit 8 FDIR (FIFO direction), bit 9 FCLR (clear the FIFO), bit 10 MSIEN (card interrupt enable), bit 11 INTCLR (clear the interrupt) and bit 12 NOCRC (no CRC check). None of these are confirmed here. The bus mode bits differ: tifm_ms.c selects the serial bus with SRAC and REI and the parallel 4 bit bus with neither, while here bits 6 and 7 select it, so its names for bits 6, 7 and 14 may not mean the same thing on this controller.
+
+== Card clock ==
+The card clock is set with the Msif register of [[Pervasive#Msif Clock|Pervasive]], 0xE31030B0. It does not set the bus width. That is done with bits 6 and 7 of [[#System control|System control]] and in the card. The usual pairs are:
+
+{| class='wikitable'
+|-
+! Bus mode
+! Clock register
+! Clock
+! Limit of the card
+|-
+| Serial
+| 0x10000
+| 18.5 MHz
+| 20 MHz
+|-
+| Parallel 4 bit
+| 0x10001
+| 37 MHz
+| 40 MHz
+|-
+| Parallel 8 bit
+| 0x10002
+| 55.5 MHz
+| 60 MHz
+|}
+
+The 20 and 40 MHz limits are from the datasheet, the 60 MHz one is the usual number for PRO-HG cards. The clocks were most likely chosen to stay just below these limits.
+
+=== Clock values ===
+Only bits 0, 1 and 16 of the register exist. Together they pick one of six clocks. Measured on a PS TV with a 4 GB Memory Card:
+
+{| class='wikitable'
+|-
+! Register value
+! Clock
+! Source
+! Measured
+! Read speed, 4 bit bus
+|-
+| 0x00000
+| 12 MHz
+| 48 MHz / 4
+| 12.00 MHz
+| 5.7 MB/s
+|-
+| 0x00001
+| 24 MHz
+| 48 MHz / 2
+| 24.00 MHz
+| 11.1 MB/s
+|-
+| 0x00002
+| 48 MHz
+| 48 MHz
+| 48.0 MHz
+| 18.8 MB/s
+|-
+| 0x10000
+| 18.5 MHz
+| 37 MHz / 2
+| 18.41 MHz
+| 8.6 MB/s
+|-
+| 0x10001
+| 37 MHz
+| 37 MHz
+| 36.80 MHz
+| 16.6 MB/s
+|-
+| 0x10002
+| 55.5 MHz
+| 37 MHz * 3 / 2
+| 55.2 MHz
+| 18.8 MB/s
+|-
+| 0x00003, 0x10003
+| 12 MHz
+| 48 MHz / 4
+| 12.00 MHz
+| not measured
+|}
+
+* The 48 MHz clock is an output of the clock generator ([[SceClockgen]]), without spread spectrum. With that output off, the card clock stops at 0, 1 and 2, and goes on at 0x10000 to 0x10002.
+* The 37 MHz clock is another output of it, the ARM clock is made from it too. Its spread spectrum makes the real clocks 0.5 % lower, see [[Pervasive#Base clock|Base clock]]. With it off they are 18.50, 36.99 and 55.55 MHz. When it is changed, the ARM clock and these three clocks move together, the 48 MHz ones do not.
+* The SoC most likely makes 1332 MHz (36 * 37) in a PLL. How it gets from there to these clocks is not known, 111 MHz / 6, / 3 and / 2 would be the simplest way, see [[Pervasive#Clock sources|Clock sources]].
+* The card clock does not change with the ARM multiplier and divisor, with the SoC bus clock or with Sys Clock.
+
+The clock was measured from the time that one more byte takes in a loop of register reads: 8 card clocks on the serial bus and 2 on the 4 bit bus. This gives the average clock.
+
+=== Bus width ===
+The serial and the 4 bit bus work with all six clocks, and the clock is the same on both. That does not mean that it is safe to go over the limit of the card.
+
+The 8 bit bus gave no answer at any clock, because this card does not have it. Its interface mode register (0x05) reads 0x00, PRO-HG cards with 8 bits have 0x07. No such card was tested, so it is not known if the slot has the 8 data lines.
+
+=== Read speed ===
+The read speeds above are for 256 sectors by DMA. Above 37 MHz they get hardly faster. The card makes pauses, and the DMA is a limit too: it takes about 10 us to write 256 bytes to DRAM with the SoC bus at 222 MHz, while the card sends them in 9.3 us at 55.2 MHz.
+
+Reads through the FIFO take about 10.3 ms for 16 sectors at every clock.
+
+== Interface configuration ==
+The bits outside the mask are replaced:
+{| class="wikitable" border="1"
+!  SoC revision
+!  Model
+!  Value
+!  Mask kept
+|-
+| 0
+| PS TV
+| 0x00000000
+| 0xFFFF80FF
+|-
+| 0
+| Other
+| 0x00000300
+| 0xFFFF80FF
+|-
+| 1
+| Before PCH-2000
+| 0x0035000C
+| 0xFF00FFF0
+|-
+| 1
+| PCH-2000 and later
+| 0x0007000A
+| 0xFF00FFF0
+|}
+
+== DMA descriptor ==
+{| class='wikitable'
+|-
+! Offset
+! Size
+! Description
+|-
+| 0x0
+| 4
+| Data physical address, 4 byte aligned
+|-
+| 0x4
+| 4
+| Physical address of the next descriptor
+|-
+| 0x8
+| 4
+| Control
+|}
+
+Control:
+{| class="wikitable" border="1"
+!  Bit(s)
+!  Description
+|-
+| 0-15
+| Length in 32 bit words
+|-
+| 16-18
+| Burst: 7 when the length is a multiple of 64 bytes, 5 of 32, 3 of 16, else 0
+|-
+| 30
+| Another descriptor follows, clear on the last one
+|-
+| 31
+| Valid
+|}
+
+The first descriptor is written straight into the channel registers, its next field pointing at the second one in memory. Keep the data 64 byte aligned so the burst modes apply and the data cache lines are not shared, moving any unaligned head or tail through a bounce buffer.
+
+== Sequencer instructions ==
+The encoding is not documented. This is how the known programs read, every program checks out with it.
+
+{| class="wikitable" border="1"
+!  Words
+!  Description
+|-
+| 0x0000 + code
+| Halt with the code
+|-
+| 0x02nn
+| Delay nn ticks
+|-
+| 0x03nn
+| Wait for the events nn (0x01, 0x08 and 0x0B are used)
+|-
+| 0x2721, tpc
+| Run the TPC, data from the command port
+|-
+| 0x24A1, tpc
+| Run the TPC, the received byte goes to internal register 0xB4 (GET_INT in serial mode)
+|-
+| 0x27A2, tpc
+| Run the TPC, received data goes to DMA channel 1
+|-
+| 0x27A4, tpc
+| Run the TPC, sent data comes from DMA channel 1
+|-
+| 0x3421, tpc, d0, d1, d2, d3
+| Run the TPC with inline data, high byte first
+|-
+| 0x4400, n
+| Load the counter (internal register 0x60) with n
+|-
+| 0x4600, value, 0x62rr
+| Write value to internal register rr
+|-
+| 0x4700, code
+| Set the code for the result register
+|-
+| 0x84rr, value
+| Decrement internal register rr and compare it with value
+|-
+| 0x89rr, value, mask
+| Test internal register rr: equal when (reg & ~mask) == (value & ~mask), so the bits set in mask are ignored
+|-
+| 0x8Arr, value, mask
+| The same test, as the init program uses it
+|-
+| 0xA080 + offset
+| Branch if equal, offset is 7 bit signed from this instruction
+|-
+| 0xA180 + offset
+| Branch if not equal
+|-
+| 0xA280 + offset
+| Branch
+|-
+| 0xE000
+| At address 1 of the init program, meaning unknown
+|}
+
+A tpc word is the TPC code << 12, bit 11 for a sequenced TPC, and the data size. For example 0x9807 is EX_SET_CMD with 7 bytes, 0x2A00 READ_LONG_DATA with 512 and 0x7001 GET_INT with 1.
+
+Internal registers:
+{| class="wikitable" border="1"
+!  Register
+!  Description
+|-
+| 0x00
+| Value read by the last test
+|-
+| 0x60
+| Counter, the sector count of 0x10
+|-
+| 0xA9
+| Media status, read at 0x28
+|-
+| 0xB4
+| INT from GET_INT (serial)
+|-
+| 0xB8
+| INT lines (parallel)
+|}
+
+== Programs ==
+The programs are the ones [https://github.com/TheOfficialFloW/dejavu dejavu] loads. Every error path ends at address 1, which stops the program.
+
+=== Sector read (parallel) ===
+59 instructions.
+<pre>
+ 0  A282                 go to 2
+ 1  0301                 end of every error path
+ 2  2721 9807            EX_SET_CMD, 7 bytes from the command port
+ 4  0308                 wait
+ 5  89B8 FFBE FFBE       INT ERR or CMDNK
+ 8  A194                 set, go to 28
+ 9  8900 FF5F FF5F       INT BREQ or CED
+12  A0AC                 neither, go to 56
+13  27A2 2A00            READ_LONG_DATA, 512 bytes to DMA
+15  0308                 wait
+16  89B8 FFBF FFBF       INT ERR
+19  A190                 set, go to 35
+20  8900 FF5F FF5F       INT BREQ or CED
+23  A0A1                 neither, go to 56
+24  8460 0000            one sector less
+26  A1F3                 back to 13 while some are left
+27  0000                 halt, done
+28  8900 0000 FFFE       INT CMDNK
+31  A084                 clear, go to 35
+32  4700 0001 A2DF       code 1, go to 1
+35  (bytes left out)   EX_SET_CMD STOP
+41  0308                 wait
+42  89B8 0080 FF7E       INT CED without CMDNK
+45  A184                 no, go to 49
+46  4700 000B A2D1       code 11, go to 1
+49  8900 0000 FFFE       INT CMDNK
+52  A184                 set, go to 56
+53  4700 0004 A2CA       code 4, go to 1
+56  4700 0003 A2C7       code 3, go to 1
+</pre>
+
+=== Sector write (parallel) ===
+52 instructions.
+<pre>
+ 0  A282                 go to 2
+ 1  0301                 end of every error path
+ 2  2721 9807            EX_SET_CMD, 7 bytes from the command port
+ 4  030B                 wait
+ 5  89B8 FFBE FFBE       INT ERR or CMDNK
+ 8  A194                 set, go to 28
+ 9  8900 FF5F FF5F       INT BREQ or CED
+12  A0A5                 neither, go to 49
+13  27A4 DA00            WRITE_LONG_DATA, 512 bytes from DMA
+15  030B                 wait
+16  8460 0000            one sector less
+18  A1F3                 back to 5 while some are left
+19  89B8 FFBE FFBE       INT ERR or CMDNK
+22  A186                 set, go to 28
+23  8900 FF5F FF5F       INT BREQ or CED
+26  A097                 neither, go to 49
+27  0000                 halt, done
+28  8900 0040 FFBE       INT ERR without CMDNK
+31  A184                 no, go to 35
+32  4700 0003 A2DF       code 3, go to 1
+35  8900 0041 FFBE       INT ERR and CMDNK
+38  A184                 no, go to 42
+39  4700 000A A2D8       code 10, go to 1
+42  8900 0000 FFFE       INT CMDNK
+45  A084                 clear, go to 49
+46  4700 0001 A2D1       code 1, go to 1
+49  4700 0004 A2CE       code 4, go to 1
+</pre>
+
+=== Init (serial) ===
+36 instructions, run with mode 0x60 and System control bit 13 cleared. It waits for the card to finish its power up and records whether it is writable.
+<pre>
+ 0  A282                 go to 2
+ 1  E000                 unknown
+ 2  4700 0000            code 0
+ 4  4400 03E8            counter = 1000
+ 6  0204                 delay
+ 7  24A1 7001            GET_INT, 1 byte
+ 9  8AB4 8000 7FFF       INT CED
+12  A085                 set, go to 17
+13  8460 0000            one try less
+15  A094                 none left, go to 35
+16  A2F6                 back to 6
+17  24A1 7001            GET_INT, 1 byte
+19  8AB4 4000 BFFF       INT ERR
+22  A085                 set, go to 27
+23  4600 0100 62A9       media status = 0x0100
+26  0000                 halt, done
+27  8A00 0100 FEFF       INT CMDNK
+30  A185                 clear, go to 35
+31  4600 0000 62A9       media status = 0
+34  A2F8                 go to 26
+35  0005                 halt with code 5
+</pre>
+
+=== Halt codes ===
+{| class="wikitable" border="1"
+!  Code
+!  Program
+!  Meaning
+|-
+| 1
+| read, write
+| The card did not accept the command (CMDNK)
+|-
+| 3
+| read
+| The card raised neither BREQ nor CED, or CMDNK after STOP
+|-
+| 3
+| write
+| ERR without CMDNK
+|-
+| 4
+| read
+| STOP went through without CED
+|-
+| 4
+| write
+| The card raised neither BREQ nor CED
+|-
+| 5
+| init
+| No CED after 1000 tries, or ERR without CMDNK
+|-
+| 10
+| write
+| ERR and CMDNK, the card is write protected
+|-
+| 11
+| read
+| ERR during the transfer, the card stopped after STOP
+|}
+
+== Sector transfer ==
+With the card on a parallel bus:
+# Acknowledge a stale done bit in 0x00.
+# Write 0 to 0x02, then the read or write program through 0x20.
+# Write the sector count to 0x10 and the mode (0xE0 read, 0x90 write) to 0x00. Clear bits 20 and 21 of 0x0C.
+# Write the 7 EX_SET_CMD bytes to 0x24: 0x20 (READ_DATA) or 0x21 (WRITE_DATA), the count high and low bytes, then the sector, big endian. The count is 16 bit like data_count in Linux drivers/memstick/core/mspro_block.c. dejavu always writes 0 for the high byte. A read of 256 sectors in one command, high byte 1, returns the same data as the FIFO (tested on hardware).
+# Write the first descriptor to DMA channel 1 (0x90, 0x94, 0x98).
+# Write 0 to 0x02 and set bit 0 of 0x00.
+# Wait for bit 2 of 0x00 (or the interrupt), then acknowledge it with bit 3. Allow up to 20 seconds. To give up, clear bit 0 and wait for done again, or reset the sequencer.
+# Check the result as in [[#Sequencer result|Sequencer result]], then write 0 to 0x88 and 0x98.
+
+A single TPC through the host controller: acknowledge the status by writing it back, write the TPC command to 0x30, move the data through 0x34 two words at a time whenever status bit 14 is set, then wait for status bit 12 (ready), 8 (timeout) or 9 (CRC error). With System control bit 14 set, test the bits saved from every status read of this TPC, as in [[#Status|Status]].

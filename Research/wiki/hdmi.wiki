@@ -1,0 +1,366 @@
+<!-- henkaku wiki, page "HDMI", revision 22014 of 2026-12-19, fetched 2026-12-22 with the owner's permission. Reference only; the running firmware wins. 1 strings of bytes were left out. -->
+
+The HDMI output of the PlayStation TV. DSI head 1 of the SoC ([[DSI Registers|SceDsi1Reg]], three lanes) feeds an Analog Devices ADV7533 MIPI DSI to HDMI transmitter, which drives the HDMI connector. The SoC controls the ADV7533 over I2C bus 1.
+
+The ADV7533 shares most of its HDMI registers with the ADV7511, so the register names and bit fields below follow the Analog Devices ADV7511 and ADV7533 programming guides and the [https://github.com/torvalds/linux/tree/master/drivers/gpu/drm/bridge/adv7511 Linux adv7511 driver]. The infoframe layouts are from CEA-861 and the HDCP behaviour from HDCP 1.4. Everything marked tested was checked on a PSTV with two TVs: a large one, and a small MAXZEN J32SK06 (EDID name SKYWORTH-TV) whose EDID declares neither Deep Color nor a selectable RGB range.
+
+== Connections ==
+{| class='wikitable'
+|-
+! Item
+! Value
+! Description
+|-
+| I2C bus
+| 1
+| Bus 1 of the SoC I2C controller.
+|-
+| Main map
+| 0x7A
+| 8-bit I2C address, fixed.
+|-
+| CEC and DSI map
+| 0x7C
+| Set by writing the address to main 0xE1.
+|-
+| Packet map
+| 0x70
+| Set by writing the address to main 0x45. Holds the SPD infoframe and the other packets.
+|-
+| EDID map
+| 0x7E
+| Set by main 0x43. This is the value it reads under the system software.
+|-
+| GPIO
+| Bus 0, port 15
+| Set to output and driven low before the bridge is used.
+|-
+| Syscon
+| Command 0x886
+| HDMI CDC HPD, sent with a one byte parameter of 1.
+|-
+| CEC clock
+| 0xE31031D0
+| Pervasive base clock word, writing 1 starts the clock output to the CEC block.
+|}
+
+== Main map registers ==
+Only the registers that matter for the bring-up are listed.
+
+{| class='wikitable'
+|-
+! Offset
+! Name
+! Description
+|-
+| 0x17
+| Video input config
+| bits[6:5]: vsync and hsync polarity, left 0 for DSI as in the Linux driver. bit[1]: aspect of the input, 0 = 4:3, 1 = 16:9. It picks the VIC of the SD modes: 480p is sent as VIC 2 or 3 and 576p as VIC 17 or 18. 720p, 1080i and 1080p keep their VIC (tested on hardware).
+|-
+| 0x3D
+| VIC sent
+| The VIC put in the AVI infoframe, the detected one unless main 0x3C overrides it.
+|-
+| 0x3E
+| VIC detected
+| bits[7:2]: the CEA video format the chip measured on its input. Reads 0x10 (VIC 4) for 720p (tested on hardware).
+|-
+| 0x40
+| Packet enable 0
+| bit[7]: GC packet. bit[6]: SPD infoframe.
+|-
+| 0x41
+| Power
+| bit[6]: power down. The chip is powered down when a bare-metal payload starts (tested on hardware).
+|-
+| 0x42
+| Status
+| bit[6]: hot plug detect. bit[5]: Rx sense, the TV loads the TMDS lines.
+|-
+| 0x43
+| EDID map address
+| 0x7E. The chip keeps the EDID segment it read in the EDID map, 256 bytes: offset 0 is the even block, offset 0x80 the odd one.
+|-
+| 0x44
+| Packet enable 1
+| bit[4]: AVI infoframe.
+|-
+| 0x45
+| Packet map address
+|
+|-
+| 0x4A
+| Infoframe update
+| bits[3:2]: low refresh rate, 0 = above 30 Hz, 1 = 24 Hz, 2 = 25 Hz, 3 = 30 Hz, as in the Linux driver. 1080p at 30, 25 and 24 Hz are detected as VIC 34, 33 and 32 with these set (tested on hardware).
+|-
+| 0x4B
+| GC byte 0
+| bit[7]: clear AVMUTE. bit[6]: set AVMUTE.
+|-
+| 0x4C
+| GC byte 1
+| bits[3:0]: color depth sent in the GC packet. 0 = not indicated, 4 = 24 bits per pixel.
+|-
+| 0x52-0x54
+| AVI header
+| Version (2), length (13) and checksum.
+|-
+| 0x55-0x5F
+| AVI data bytes
+| The chip computes the checksum, 0x54 reads 0 (tested on hardware). 0x55 is PB1, bits[1:0] scan information: 1 = overscan, 2 = underscan. Neither changes the overscan of the small TV, which crops about 16 pixels on each side in 720p whatever the value. The IT content bit (PB3 bit 7), the content types graphics and game (PB5 bits[5:4]) and an SPD source type of PC do not change it either. Only the overscan setting in the menu of the TV does: with it off, the whole 1280x720 picture shows (tested on hardware). 0x56 is PB2, bits[5:4] picture aspect ratio (1 = 4:3, 2 = 16:9) and bits[3:0] active format (8 = same as the picture). It does not follow main 0x17 bit 1, both have to be written. 0x57 is PB3, bits[3:2] RGB quantization range: 0 = default, 1 = limited, 2 = full.
+|-
+| 0x96
+| Interrupt 0
+| Write 1 to clear. bit[2]: EDID ready. bit[1]: HDCP authenticated.
+|-
+| 0x97
+| Interrupt 1
+| Write 1 to clear. bit[7]: HDCP error. bit[6]: BKSV flag, the TV answered the HDCP handshake.
+|-
+| 0x9E
+| PLL status
+| bit[4]: PLL locked.
+|-
+| 0xAF
+| HDCP and HDMI config
+| bit[7]: HDCP enable. bit[4]: frame encryption. bit[1]: HDMI mode (0 = DVI). Bit 2 reads 1.
+|-
+| 0xB8
+| HDCP status
+| Reads 0x40 while the link is authenticated and encrypted and 0 after a failure (tested on hardware).
+|-
+| 0xC8
+| HDCP controller
+| bits[7:4]: error code, 2 = Ri mismatch. bits[3:0]: state, 2 = idle, 4 = HDCP enabled.
+|-
+| 0xC4
+| EDID segment
+| Writing another segment reads it from the TV. Writing the same one again does not (tested on hardware).
+|-
+| 0xC9
+| EDID control
+| bit[4]: a rising edge reads the current segment again. A segment takes about 70 ms and raises interrupt 0 bit 2 (tested on hardware).
+|-
+| 0xD5
+| Black image
+| bit[0]: send a black image.
+|-
+| 0xD6
+| Power 2
+| bits[7:6]: hot plug detect source.
+|-
+| 0xE1
+| CEC map address
+|
+|-
+| 0xE4
+| V1P2
+| bits[7:6]: enable the 1.2 V supply.
+|}
+
+== CEC and DSI map registers ==
+{| class='wikitable'
+|-
+! Offset
+! Name
+! Description
+|-
+| 0x03
+| HDMI enable
+| 0x89 enables the HDMI output.
+|-
+| 0x16
+| DSI clock divider
+| bits[6:3]: 4 for three lanes.
+|-
+| 0x1C
+| DSI lanes
+| bits[6:4]: number of lanes, 3 on the PSTV.
+|-
+| 0x25
+| DSI video format
+| bit[7]: the DSI stream is interlaced. Reads 0x12 after reset. With bit 7 clear the chip does not take a 1080i stream: main 0x3E keeps the VIC of the previous mode and main 0x3D sends it. With 0x92 it detects VIC 5 (1080i60) or VIC 20 (1080i50) within a second and sends that VIC, with the timing generator off and no manual VIC in main 0x3C (tested on hardware). The system software writes 0x92 for VICs 5 and 20 and 0x12 for every other mode.
+|-
+| 0x26
+| Timing generator control
+| 0x3C under the system software.
+|-
+| 0x27
+| Internal timing generator
+| 0x0B turns it off, the chip then takes the sync from the DSI stream. Writing 0xCB, 0x8B, 0xCB starts it with the timings below, as the Linux driver does. 0xD0 under the system software. Tested on hardware with the timings of each mode: 480p, 576p, 720p at 50 and 60 Hz and 1080p at 24, 50 and 60 Hz all show, HDCP stays encrypted (main 0xB8 = 0x40) and main 0x3E reads the VIC of the mode. A wrong horizontal total breaks the HDCP link check (main 0xC8 = 0x23, Ri mismatch), and the link stays down until a new handshake, even after the right timings are back.
+|-
+| 0x28-0x37
+| Timings
+| 12-bit values, the high 8 bits first and the low 4 bits in bits[7:4] of the next byte: horizontal total, hsync, front porch, back porch, then vertical total, vsync, front porch, back porch. For 720p: <code>(bytes left out)</code> (1650, 40, 110, 220, 750, 5, 5, 20).
+|-
+| 0x55
+| Test mode
+| bit[7]: test pattern, cleared for normal output. The pattern only shows with the internal timing generator on (tested on hardware): CEC 0x16 = 0, the 720p timings in 0x28-0x37, then CEC 0x27 = 0xCB, 0x8B, 0xCB. With the sync taken from the DSI stream (CEC 0x27 = 0x0B), setting bit 7 gives a black screen, even with HDCP.
+|-
+| 0x56
+| Status
+| Changes on its own. Reads 0xEC or 0x0C, and a written value does not stay (tested on hardware).
+|}
+
+== Bring-up ==
+The sequence of [https://github.com/xerpi/vita-libbaremetal vita-libbaremetal], tested on hardware on both TVs in 720p (VIC 4) with HDCP:
+
+# Start DSI head 1, see [[DSI Registers]].
+# Start the CEC clock, send syscon command 0x886 with 1, and drive GPIO 0 port 15 low.
+# Set the CEC map address (main 0xE1 = 0x7C) and the packet map address (main 0x45 = 0x70).
+# Power up: clear main 0x41 bit 6, set main 0xD6 bits[7:6] to 1.
+# Write the fixed values of the Linux driver: main 0x16 = 0x20, 0x9A = 0xE0, 0xBA = 0x70, 0xDE = 0x82, 0xE4 = 0x40, 0xE5 = 0x80 and CEC 0x15 = 0xD0, 0x17 = 0xD0, 0x24 = 0x20, 0x57 = 0x11, 0x05 = 0xC8.
+# EDID map address: main 0x43 = 0x7E.
+# Lanes and clock: CEC 0x1C = 0x30, CEC 0x16 = 0x20. For a progressive mode, the internal timing generator on, as in the Linux driver: the timings of the mode in CEC 0x28-0x37, then CEC 0x27 = 0xCB, 0x8B, 0xCB. Interlaced modes keep it off (CEC 0x27 = 0x0B). Both give the same picture on the small TV in 720p (tested on hardware). For an interlaced mode set CEC 0x25 bit 7, and clear it for a progressive one. Set main 0x4A bits[3:2] for the modes of 30 Hz and less. 1080i60 and 1080i50 then show on the small TV with the generator off and the IFTU scanning out by field, see [[IFTU Registers]] (tested on hardware).
+# Packets and mode: GC packet on (main 0x40 = 0x80), main 0x49 = 0, HDMI mode (main 0xAF bit 1), GC color depth 0, aspect ratio 4:3 for 480p and 576p and 16:9 for the HD modes (main 0x17 bit 1 and AVI PB2), RGB quantization default, SPD infoframe.
+# Main 0xE4 bits[7:6] set, CEC 0x55 bit 7 cleared, CEC 0x03 = 0x89.
+# Wait for Rx sense (main 0x42 bit 5), then PLL lock (main 0x9E bit 4), then 700 ms, see [[#HDCP]].
+# HDCP, see below. Up to three handshakes before giving up, since a retail unit shows nothing without it.
+# Start the IFTU bus of the head, see [[IFTU Registers]].
+
+== HDCP ==
+The handshake that works on both TVs (tested on hardware):
+
+# Clear main 0xAF bits 7 and 4 and acknowledge main 0x96 bit 1 and 0x97 bits 7:6, so nothing is left from an earlier attempt.
+# Set AVMUTE (main 0x4B bits[7:6] = 01).
+# Set HDCP enable (main 0xAF bit 7) with frame encryption still off.
+# Wait for the BKSV flag (main 0x97 bit 6) and acknowledge it. A TV in standby never sends it.
+# Wait for HDCP authenticated (main 0x96 bit 1) and acknowledge it.
+# Clear AVMUTE (main 0x4B bits[7:6] = 10), then set frame encryption (main 0xAF bit 4).
+
+During the waits, main 0x97 bit 7 means the handshake failed. Clearing main 0xAF bits 7 and 4 then stops HDCP, but on a retail PSTV the TV only shows a black image without encryption, see [[#Unencrypted output]].
+
+What the small TV did with other sequences (tested on hardware):
+
+* Writing main 0xAF = 0x96 (HDCP and encryption together) right after CEC 0x03: the handshake passed, the TV showed noise for about 2 s and then a black screen. At that point main 0xC8 read 0x23 (Ri mismatch), main 0xB8 0x00 and main 0x97 0xC0. HDCP 1.4 checks Ri every 128 frames, which is 2.1 s at 60 Hz, so the very first link check failed. The large TV showed a picture with this sequence.
+* The same with AVMUTE cleared, with the internal timing generator on, or without audio packets: the same failure.
+* The handshake above started as soon as the PLL locked, without the 700 ms: the same failure.
+* The handshake above after the 700 ms: a picture right away, main 0xC8 = 0x04, 0xB8 = 0x40 and 0x97 = 0 for the whole test.
+* Restarting the handshake later, after the first one failed: a picture.
+
+== Unencrypted output ==
+On a retail PSTV the HDMI output only carries a picture while the frames are HDCP encrypted, that is while main 0xB8 reads 0x40. In every other state the image on the TV is black. This also holds for the test pattern of the ADV7533 itself, so it is not caused by the pixels the SoC sends over DSI. The system software always enables HDCP for the same reason, and capture devices without HDCP get a black image from it.
+
+Results on the small TV (tested on hardware). Every unencrypted case was held for 8 s or more, the plain HDMI case for 45 s:
+
+{| class='wikitable'
+|-
+! Source
+! Main 0xAF
+! Main 0xB8
+! Picture
+|-
+| A Raspberry Pi 5 desktop, which has no HDCP
+| n/a
+| n/a
+| Shown
+|-
+| Framebuffer, HDCP authenticated and encrypted
+| 0x96
+| 0x40
+| Shown
+|-
+| ADV7533 test pattern, HDCP authenticated and encrypted
+| 0x96
+| 0x40
+| Shown
+|-
+| Framebuffer, HDCP never started
+| 0x06
+| 0x00
+| Black
+|-
+| Framebuffer, DVI mode, HDCP never started
+| 0x04
+| 0x00
+| Black
+|-
+| Framebuffer, HDCP authenticated, frame encryption off
+| 0x86
+| 0x00
+| Black
+|-
+| Framebuffer, HDCP stopped after it was encrypted
+| 0x06
+| 0x00
+| Black
+|-
+| Framebuffer, frame encryption on without HDCP enable
+| 0x16
+| 0x00
+| Black
+|-
+| ADV7533 test pattern, HDCP stopped after it was encrypted
+| 0x06
+| 0x00
+| Black
+|}
+
+Other unencrypted variants that also stayed black (tested on hardware):
+
+* The values of the system software in the main map: audio (main 0x01-0x03 = 0x00, 0x2D, 0x80, 0x0A = 0x50, 0x0B = 0xCE, 0x0C = 0xB8, 0x15 = 0x20), main 0x17 bit 1, main 0x49 = 0xFC, VIC 4 in main 0x3C, AVI PB2 = 0x28 and a written AVI checksum.
+* AVMUTE set for 300 ms and cleared again.
+* The values of the system software in the CEC map: 0x26 = 0x3C, 0xBC = 0xF4, 0xBE = 0x21, 0xDA = 0x14, and the internal timing generator on with CEC 0x27 = 0xD0.
+* The output powered down (main 0x41 bit 6) for 5 s and brought up again.
+* With main 0xD6 bits[7:6] = 3 (hot plug detect forced high), the HDMI cable pulled and plugged in again. Main 0x42 showed the Rx sense going away and coming back, and the image stayed black.
+* Waiting up to 45 s.
+
+A diff of the full main and CEC maps against the system software found no other difference that could explain it. According to [https://x.com/Mathieulh/status/1692986230361801072 Mathieulh], the ADV7533 of the PSTV has a one-time programmable setting that keeps HDCP from being disabled, and a part from a devkit, or the same part sourced elsewhere, does not have it. That matches the results above: no register write gives unencrypted video, and the only ways around it are another ADV7533 or an external device that removes HDCP.
+
+== EDID ==
+The chip reads EDID segment 0 from the TV by itself once it is powered up with the TV plugged in, so blocks 0 and 1 are in the EDID map right after the bring-up (tested on hardware). To read a segment: clear interrupt 0 bit 2, write the segment to main 0xC4 or, when it is already the current one, pulse main 0xC9 bit 4, then wait for interrupt 0 bit 2 and read the EDID map. This follows the Linux driver, which waits up to 200 ms. A block past the count in byte 126 of block 0 is not reported as an error, it reads as whatever the TV returns. The reads do not disturb HDCP, the link stays encrypted (tested on hardware). The small TV declares VICs 16 (native), 1 to 7, 32 and 34, and an HDMI vendor block.
+
+== Infoframes ==
+* '''AVI''': PB3 has to match the range of the pixels the IFTU sends. The color conversion of the IFTU planes is a programmable matrix, see [[IFTU Registers]]: an identity matrix keeps the framebuffer at full range, and a full to limited matrix (vita-libbaremetal uses it on the HDMI bus) scales it to limited range. CEA-861 lets the source send a range other than the default of the video format (limited for the CE formats such as 720p) only when the EDID of the TV allows it to be selected. So full range output takes an identity matrix and PB3 = full, for such a TV only. Sending full range (PB3 = 0x08) for limited pixels makes a TV that follows it show grey blacks and dim whites.
+* '''GC''': HDMI 1.4 lets the source put a color depth in the GC packet only for a TV that declares Deep Color. Main 0x4C bits[3:0] = 0 leaves it unindicated.
+* '''SPD''': written to the packet map at offset 0: type 0x83, version 1, length 25, checksum, 8 bytes of vendor name, 16 bytes of product name and the source type (0x08 = game). Main 0x40 bit 6 sends it. Once it got an SPD with source type game, the large TV showed the product name, an HD mark and "Game master: auto". Without it, it showed none of them (tested on hardware). The small TV ignores it.
+
+== Values under the system software ==
+Read from the running system software in 720p with a kernel module (tested on hardware). The main differences from the bring-up above:
+
+{| class='wikitable'
+|-
+! Register
+! Large TV
+! Small TV
+|-
+| Main 0x15, 0x16, 0x17
+| 0x20, 0x00, 0x02
+| Same
+|-
+| Main 0x18-0x2F (CSC)
+| 0x18 = 0xA8, 0x22 = 0x08, 0x2C = 0x08, the rest 0 (CSC on, identity)
+| Same
+|-
+| Main 0x3B, 0x3C
+| 0xC0, 0x04 (manual pixel repetition, VIC 4)
+| Same
+|-
+| Main 0x49
+| 0xFC
+| Same
+|-
+| Main 0x4B, 0x4C
+| 0x80 (AVMUTE cleared), 0x00 (color depth not indicated)
+| Same
+|-
+| Main 0x56, 0x57 (AVI PB2, PB3)
+| 0x28, 0x08 (full range)
+| 0x28, 0x00 (default range)
+|-
+| Main 0xAF
+| 0x96
+| 0x96
+|-
+| Main 0xE7
+| 0x20
+| 0x20
+|-
+| CEC 0x26, 0x27
+| 0x3C, 0xD0 (internal timing generator on)
+| Same
+|-
+| Packet map SPD
+| Vendor SCEI, product PS TV, source type 0x08, checksum byte 0
+| Same
+|}
