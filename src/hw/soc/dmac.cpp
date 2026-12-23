@@ -19,6 +19,11 @@ constexpr Addr kNothing = 0x1D000000;              // reads as zero, takes anyth
 // Every sound is taken for two channels of 16 bits, 48,000 times a second (docs/STANDINS.md).
 constexpr Picoseconds kSoundByte = 1'000'000'000'000 / (48'000 * 4);
 
+// Of the ciphers and hashes: bits 0-2 which, 3-5 how, 7-9 the key, 10 and 11 which piece of a hash.
+constexpr std::uint32_t kWhich = 7, kHow = 0x38, kExternalKey = 0x80, kHmac = 0x20;
+constexpr std::uint32_t kFirst = 0x400, kMiddle = 0xC00, kLast = 0x800, kPiece = 0xC00;
+constexpr std::uint32_t kOnePlace = 0x10000000;    // of a hash's length: its result goes to one place
+
 bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000); }
 }  // namespace
 
@@ -69,6 +74,12 @@ void Dmac::stop(const Tag& tag, const char* why) {
 
 bool Dmac::run(Channel& channel, const Tag& tag) {
     const std::uint32_t what = tag.command & ~kIgnored;
+    if (keys && !(what & ~(kWhich | kHow | 0x380 | kPiece))) {
+        if ((what & kWhich) == 1 || (what & kWhich) == 2)
+            return cipher(channel, tag) && done(channel, tag);
+        if ((what & kWhich) == 3)
+            return hash(channel, tag) && done(channel, tag);
+    }
     if (tag.length & ~kLength)
         return stop(tag, "addresses that wrap are not modelled"), false;
     Bytes data(tag.length);
@@ -81,10 +92,77 @@ bool Dmac::run(Channel& channel, const Tag& tag) {
     } else if (what == 0x04 && random_) {
         data = random_->bytes(tag.length);
     } else {
-        return stop(tag, "only a copy, a fill and random numbers are modelled"), false;
+        return stop(tag, "only a copy, a fill, random numbers, AES, SHA-1 and SHA-256 are modelled"), false;
     }
-    if (!bus_.write_block(tag.dst, data))
+    return put(tag, tag.dst, data) && done(channel, tag);
+}
+
+bool Dmac::put(const Tag& tag, Addr at, ByteSpan data) {
+    if (!bus_.write_block(at, data))
         return stop(tag, "its target is not all memory"), false;
+    return true;
+}
+
+// The key of the size that the command names; empty if there is none.
+ByteSpan Dmac::key(const Channel& channel, const Tag& tag) const {
+    const ByteSpan all = tag.command & kExternalKey ? ByteSpan(channel.external_key) : keys->key(tag.key);
+    return all.first(std::min<std::size_t>(all.size(), 8 + (tag.command >> 8 & 3) * 8));
+}
+
+bool Dmac::cipher(const Channel& channel, const Tag& tag) {
+    const std::uint32_t how = tag.command & kHow;
+    const bool encrypt = (tag.command & kWhich) == 1;
+    const ByteSpan with = key(channel, tag);
+    if ((how && how != 0x08) || (tag.command & kPiece))
+        return stop(tag, "of AES, only blocks by themselves and chained blocks are modelled"), false;
+    if (with.size() < 16)
+        return stop(tag, "a key slot that was never filled, or a key of 64 bits"), false;
+    if (!tag.length || tag.length % 16 || (tag.length & ~kLength))
+        return stop(tag, "AES of something that is not whole blocks"), false;
+    Bytes data(tag.length), chain(16);
+    if (!bus_.read_block(tag.src, data) || (how && !bus_.read_block(tag.iv, chain)))
+        return stop(tag, "its source is not all memory"), false;
+    if (!how)
+        return put(tag, tag.dst, encrypt ? aes_ecb_encrypt(with, data) : aes_ecb_decrypt(with, data));
+    const Bytes out = encrypt ? aes_cbc_encrypt(with, chain, data) : aes_cbc_decrypt(with, chain, data);
+    // What the next piece is chained to
+    return put(tag, tag.dst, out) && put(tag, tag.iv, ByteSpan(encrypt ? out : data).last(16));
+}
+
+// Between two pieces the state of the hash is in memory: eight words and the length.
+bool Dmac::hash(const Channel& channel, const Tag& tag) {
+    const std::uint32_t how = tag.command & kHow, piece = tag.command & kPiece, length = tag.length & kLength;
+    const bool hmac = how & kHmac, goes_on = piece == kFirst || piece == kMiddle;
+    const HashKind kind = how & 0x10 ? HashKind::Sha256 : HashKind::Sha1;
+    if (how & 0x08)
+        return stop(tag, "SHA-224 and AES-CMAC are not modelled"), false;
+    if (!length || (tag.length & ~kLength & ~kOnePlace) || (goes_on && length % 64))
+        return stop(tag, "a hash of nothing, or a piece that is not whole blocks"), false;
+    const ByteSpan with = hmac ? key(channel, tag) : ByteSpan();
+    if (hmac && with.empty())
+        return stop(tag, "a key slot that was never filled"), false;
+    Bytes data(length), kept(40);
+    if (!bus_.read_block(tag.src, data) || (piece && !bus_.read_block(tag.iv, kept)))
+        return stop(tag, "its source is not all memory"), false;
+    HashState state = hmac ? hmac_begin(kind, with) : hash_begin(kind);
+    if (piece == kMiddle || piece == kLast) {
+        for (unsigned n = 0; n < 8; n++)
+            state.words[n] = rd32(kept, 4 * n);
+        state.bytes = rd64(kept, 32);
+        if (state.bytes % 64)
+            return stop(tag, "a hash goes on from the middle of a block"), false;
+    }
+    if (!goes_on)
+        return put(tag, tag.dst, hmac ? hmac_end(kind, state, with, data) : hash_end(kind, state, data));
+    hash_blocks(kind, state, data);
+    for (unsigned n = 0; n < 8; n++)
+        wr32(kept, 4 * n, state.words[n]);
+    wr32(kept, 32, static_cast<std::uint32_t>(state.bytes));
+    wr32(kept, 36, static_cast<std::uint32_t>(state.bytes >> 32));
+    return put(tag, tag.iv, kept);
+}
+
+bool Dmac::done(Channel& channel, const Tag& tag) {
     if (tag.command & kInterrupt)
         channel.interrupt |= 1;
     return true;
@@ -225,7 +303,9 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         gates_[(offset - 0x900) / 8] = value;
         return;
     } else if (random_ && offset >= 0x200 && offset < 0x300 && !(offset & 0x40)) {
-        return;  // keys, for the operations that are not modelled
+        for (unsigned n = 0; n < 4; n++)
+            channels_[(offset - 0x200) / 0x80].external_key[offset % 0x80 + n] = static_cast<std::uint8_t>(value >> 8 * n);
+        return;
     }
     throw UnmappedOffset(name(), offset);
 }

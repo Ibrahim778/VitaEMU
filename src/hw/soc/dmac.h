@@ -1,11 +1,14 @@
 // The ARM's DMA controllers: copy, fill, and for controller 5 random numbers. An operation
-// is one set of registers, or a chain of tags in memory; it is done as it is started, unless
+// is one set of registers, or a chain of tags in memory; controller 5 also has ciphers and
+// hashes. An operation is done as it is started, unless
 // a sound device asks for each piece: that one takes the time the sound takes.
 // docs/hardware/dmac.md.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -14,6 +17,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "crypto/crypto.h"
+#include "hw/soc/dma_keyring.h"
 
 namespace vitaemu {
 
@@ -25,6 +29,8 @@ public:
     Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
          Random* random = nullptr);
     ~Dmac() override;
+
+    std::shared_ptr<const DmaKeyring> keys;                       // of the controller with ciphers: number 5
 
     std::function<void(unsigned line, bool level)> on_interrupt;  // 0 is the controller's first
     std::function<void()> on_alarm_set;                           // an event was scheduled
@@ -44,8 +50,14 @@ private:
         std::uint32_t coherency = 0, iv_coherency = 0, fill = 0, current = 0, interrupt = 0;
         std::uint64_t event = 0;               // not 0: busy, with a tag that takes its time
         Picoseconds ends = 0;                  // when that one is done
+        std::array<std::uint8_t, 0x40> external_key{};
     };
     bool run(Channel& channel, const Tag& tag);
+    bool cipher(const Channel& channel, const Tag& tag);
+    bool hash(const Channel& channel, const Tag& tag);
+    ByteSpan key(const Channel& channel, const Tag& tag) const;
+    bool put(const Tag& tag, Addr at, ByteSpan data);
+    bool done(Channel& channel, const Tag& tag);
     bool paced(const Tag& tag);
     bool sound(const Tag& tag);
     void start(Channel& channel, const Tag& tag);

@@ -74,11 +74,7 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     bus.map_device(cmepmap::spi0, 0x100, spi_);
     bus.map_device(cmepmap::ddrc, 0x10000, ddrc_);
     bus.map_device(cmepmap::bignum, 0x1000, bignum_);
-    std::map<Addr, RegisterList::Kind> slot;
-    for (Addr o = 0x360; o < 0x380; o += 4)
-        slot[o] = RegisterList::Kind::WriteOnly;
-    dmac5_slot_ = std::make_shared<RegisterList>("dmac 5 keyring", std::move(slot));
-    bus.map_device(cmepmap::dmac5_keyring, 0x1000, dmac5_slot_);
+    bus.map_device(cmepmap::dmac5_keyring, 0x1000, dma_keyring);
     diag.mask_range(cmepmap::bignum, 0x800);  // operands and results
     diag.mask_range(cmepmap::bignum + 0x808, 4);  // exponent words: a private key, in a signing operation
     diag.mask_range(cmepmap::spi0, 8);  // the FIFOs carry syscon payloads
@@ -141,7 +137,7 @@ void CmepMachine::power_on() {
     status_block_->reset();
     emmc_engine_->reset();
     bigmac_->reset();
-    dmac5_slot_->reset();
+    dma_keyring->reset();
     pervasive_->reset();
     for (auto& g : gpios_)
         g->reset();

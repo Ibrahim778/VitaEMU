@@ -29,9 +29,6 @@ void map_settings_blocks(Bus& bus) {
     // never has anything on its way (0x208, 0x20C).
     map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
         {0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
-    // DMA controller 5's keyring: its key slots are not here, only which of them the
-    // non-secure world may use.
-    map(cmepmap::dmac5_keyring, "dmac 5 keyring", {{0x400, W}, {0x404, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
@@ -218,9 +215,12 @@ void VitaMachine::map_lowio() {
     cmep.pervasive().venezia = venezia;
     cmep.pervasive().on_venezia_reset = [venezia = venezia.get()](bool held) { venezia->hold(held); };
     i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
+    arm_bus.map_device(cmepmap::dmac5_keyring, 0x1000, cmep.dma_keyring->arm_side());
     static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
     for (unsigned n = 0; n < std::size(kDmac); n++) {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
+        if (n == 5)
+            dmac->keys = cmep.dma_keyring;
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);

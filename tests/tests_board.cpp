@@ -8,6 +8,7 @@
 #include "hw/board/oled_panel.h"
 #include "hw/board/touch_panel.h"
 #include "hw/register_list.h"
+#include "hw/soc/dma_keyring.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/i2c.h"
 #include "hw/soc/spi_master.h"
@@ -269,6 +270,88 @@ void dmac_copies_and_fills() {
     CHECK((other.word(0x1000'0000) | other.word(0x1000'0004)) != 0 && !other.diag.stopped());
 }
 
+// Published examples: FIPS 197, SP 800-38A's counter form of it, FIPS 180, RFC 2202 and RFC 4231.
+void dmac_ciphers_and_hashes() {
+    constexpr Addr kIn = 0x1000'0000, kOut = 0x1000'0400, kState = 0x1000'0800;
+    const auto put = [](Dma& d, Addr at, const Bytes& bytes) { CHECK(d.bus.write_block(at, bytes)); };
+    const auto get = [](Dma& d, Addr at, std::size_t size) {
+        Bytes out(size);
+        CHECK(d.bus.read_block(at, out));
+        return out;
+    };
+    const auto text = [](const char* t) { return Bytes(t, t + std::strlen(t)); };
+    const auto run = [&](Dma& d, std::uint32_t command, std::uint32_t length, std::uint32_t slot = 0) {
+        for (const auto& [at, value] : {std::pair{0x00u, kIn}, {0x04u, kOut}, {0x08u, length}, {0x0Cu, command | 0x0F00'3000}, {0x10u, slot}, {0x14u, kState}, {0x1Cu, 1u}})
+            d.dmac.write(at, 4, value);
+        const bool said = !d.line.empty() && d.line.back().second;
+        d.dmac.write(0x28, 4, 1);
+        return said && !d.diag.stopped();
+    };
+    const auto external = [](Dma& d, const Bytes& key) {
+        for (std::uint32_t at = 0; at < 0x40; at += 4)
+            d.dmac.write(0x200 + at, 4, at < key.size() ? rd32(key, at) : 0);
+    };
+    const Bytes key = hex("000102030405060708090a0b0c0d0e0f"), plain = hex("00112233445566778899aabbccddeeff");
+    const Bytes cipher = hex("69c4e0d86a7b0430d8cdb78070b4c55a");
+    Dma d(5);
+    const auto keys = std::make_shared<DmaKeyring>();
+    d.dmac.keys = keys;
+    external(d, key);
+    put(d, kIn, plain);
+    CHECK(run(d, 0x181, 16) && get(d, kOut, 16) == cipher);  // the controller's own key
+    for (unsigned n = 0; n < 4; n++)
+        keys->write(0x1D * 0x20 + 4 * n, 4, rd32(key, 4 * n));
+    put(d, kIn, cipher);
+    CHECK(run(d, 0x102, 16, 0x1D) && get(d, kOut, 16) == plain);  // a slot's
+    // Chained blocks leave the last block of cipher text behind, so that the next piece goes on.
+    Bytes two(plain);
+    two.insert(two.end(), key.begin(), key.end());
+    put(d, kIn, two);
+    put(d, kState, Bytes(16, 0));
+    CHECK(run(d, 0x189, 32));
+    const Bytes both = get(d, kOut, 32);
+    CHECK(both == aes_cbc_encrypt(key, Bytes(16, 0), two) && get(d, kState, 16) == Bytes(both.begin() + 16, both.end()));
+    put(d, kIn, both);
+    put(d, kState, Bytes(16, 0));
+    CHECK(run(d, 0x18A, 16) && get(d, kOut, 16) == plain && get(d, kState, 16) == Bytes(both.begin(), both.begin() + 16));
+    // Hashes; the length has a bit that says that they all go to one place.
+    constexpr std::uint32_t kOnePlace = 0x1000'0000;
+    put(d, kIn, text("abc"));
+    CHECK(run(d, 0x03, 3 | kOnePlace) && get(d, kOut, 20) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
+    CHECK(run(d, 0x13, 3 | kOnePlace) && get(d, kOut, 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    external(d, Bytes(20, 0x0B));
+    put(d, kIn, text("Hi There"));
+    CHECK(run(d, 0x3A3, 8 | kOnePlace) && get(d, kOut, 20) == hex("b617318655057264e28bc0b6fb378c8ef146be00"));
+    CHECK(run(d, 0x3B3, 8 | kOnePlace) && get(d, kOut, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+    // In pieces, with what is between them in memory: the same as in one
+    Bytes longer(300);
+    for (std::size_t n = 0; n < longer.size(); n++)
+        longer[n] = static_cast<std::uint8_t>(n * 7);
+    for (const std::uint32_t what : {0x03u, 0x13u, 0x3A3u, 0x3B3u}) {
+        put(d, kIn, longer);
+        CHECK(run(d, what, 300 | kOnePlace));
+        const Bytes whole = get(d, kOut, 32);
+        put(d, kOut, Bytes(32, 0));
+        put(d, kState, Bytes(40, 0xEE));
+        CHECK(run(d, what | 0x400, 64 | kOnePlace) && get(d, kOut, 32) == Bytes(32, 0));
+        put(d, kIn, Bytes(longer.begin() + 64, longer.begin() + 192));
+        CHECK(run(d, what | 0xC00, 128 | kOnePlace));
+        put(d, kIn, Bytes(longer.begin() + 192, longer.end()));
+        CHECK(run(d, what | 0x800, 108 | kOnePlace));
+        const std::size_t size = what & 0x10 ? 32 : 20;
+        CHECK(get(d, kOut, size) == Bytes(whole.begin(), whole.begin() + size));
+    }
+    // What is not modelled, or makes no sense: DES, SHA-224, half a block, part of a block with
+    // more to come, a slot with nothing in it, a result that goes into a slot
+    for (const auto& [command, length, slot] : {std::tuple{0x1C1u, 16u, 0u}, {0x0Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
+        Dma bad(5);
+        bad.dmac.keys = keys;
+        CHECK(!run(bad, command, length, slot) && bad.diag.stopped());
+    }
+    Dma plain_one(2);
+    CHECK(!run(plain_one, 0x181, 16));  // a controller without ciphers
+}
+
 void dmac_paces_sound() {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
@@ -321,6 +404,7 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["touch_panel_registers"] = touch_panel_registers;
     tests["audio_codec_registers"] = audio_codec_registers;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
+    tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["dmac_paces_sound"] = dmac_paces_sound;
     tests["register_list_starts"] = register_list_starts;
 }

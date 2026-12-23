@@ -109,16 +109,22 @@ tag.
 
 ## What the emulator has
 
-Bigmac, and `Dmac` for controllers 0 to 6: copy, fill and, on controller 5, random numbers,
-one at a time or in a chain, with their interrupts (`docs/STANDINS.md`, 108). They are done as
-they are started. Ciphers and hashes, addresses that wrap and anything else stop the run, with
-the command in the message; so does an address that is not memory.
+Bigmac, and `Dmac` for controllers 0 to 6: copy and fill, one at a time or in a chain, with
+their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, AES in
+blocks by themselves and chained blocks, SHA-1, SHA-256 and the HMACs of both. All are done as
+they are started. The other ciphers and hashes, addresses that wrap and anything else stop the
+run, with the command in the message; so does an address that is not memory.
+
+A key is the controller's own (`0x80`), or a slot's; one that was never filled stops the run.
+The length of a hash has bit 28 set, for a result that goes to one place. Chained blocks leave
+the last block of cipher text at the IV. A hash in pieces keeps eight words and a length of 64
+bits there, 40 bytes; how the hardware writes them is not known (`docs/STANDINS.md`, 114).
 
 A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
 its time ([audio.md](audio.md)).
 
-Of controller 5's keyring there are `+0x400` and `+0x404` for the ARM, and slot 0x1B for the
-Cmep. What is written to a key slot, and controller 5's own key registers, are never shown in a
+Controller 5's keyring is on both buses: the Cmep's side has the 32 slots, and the ARM's
+`+0x400`, `+0x404` and the slots that `+0x400` opens. Nothing of it can be read. What is written to a key slot, and controller 5's own key registers, are never shown in a
 trace.
 
-Tested by `dmac_copies_and_fills`, `dmac_keyring_masked` and `dmac_paces_sound`.
+Tested by `dmac_copies_and_fills`, `dmac_ciphers_and_hashes`, `vita_machine_dmac_keyring_masked` and `dmac_paces_sound`.

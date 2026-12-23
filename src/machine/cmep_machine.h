@@ -26,7 +26,7 @@
 #include "hw/syscon/syscon_model.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
-#include "hw/register_list.h"
+#include "hw/soc/dma_keyring.h"
 
 namespace vitaemu {
 
@@ -82,6 +82,7 @@ public:
     Diagnostics diag;
     MepCpu cpu;
     Keyring keyring;
+    const std::shared_ptr<DmaKeyring> dma_keyring = std::make_shared<DmaKeyring>();  // of DMA controller 5
 
     Uart& uart(unsigned port) { return *uarts_.at(port); }
     Gpio& gpio(unsigned port) { return *gpios_.at(port); }
@@ -162,7 +163,6 @@ private:
     std::shared_ptr<Spi> spi_;
     std::shared_ptr<Ddrc> ddrc_;
     std::shared_ptr<Bignum> bignum_;
-    std::shared_ptr<RegisterList> dmac5_slot_;  // the one slot the Cmep is known to fill
     std::optional<SysconInputs> syscon_inputs_;
     std::unique_ptr<SysconModel> syscon_;
     std::vector<std::pair<unsigned, unsigned>> voltages_;

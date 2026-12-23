@@ -3053,7 +3053,8 @@ void vita_machine_dmac_keyring_masked() {
     for (const std::string& line : lines)
         CHECK(line.find("<masked>") != std::string::npos && line.find("5ec4e7") == std::string::npos);
     std::uint32_t v = 0;
-    CHECK(!m.cmep.bus.read(0xE04E0360, 4, v) && !m.cmep.bus.write(0xE04E0340, 4, 0) && !m.cmep.bus.write(0xE04E0380, 4, 0));
+    CHECK(!m.cmep.bus.read(0xE04E0360, 4, v) && m.cmep.bus.write(0xE04E0340, 4, 0) && m.cmep.dma_keyring->key(0x1B).size() == 0x20 && m.cmep.dma_keyring->key(0x1C).empty());
+    CHECK(m.arm_bus.write(0xE04E0400, 4, 1) && m.arm_bus.write(0xE04E0000, 4, 0) && !m.arm_bus.write(0xE04E0020, 4, 0));
     CHECK(!m.arm_bus.write(0xE04E0360, 4, 0) && !m.arm_bus.read(0xE04E0360, 4, v) && !m.cmep.bus.write(0xE04E0400, 4, 0));
     // Every slot is hidden, whoever gets to write it one day.
     CHECK(m.cmep.diag.masked(0xE04E0000) && m.cmep.diag.masked(0xE04E03FC) && !m.cmep.diag.masked(0xE04E0400));

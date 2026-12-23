@@ -6,6 +6,7 @@
 
 #include <string>
 
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS  // the state of a hash between its blocks
 #include <mbedtls/aes.h>
 #include <mbedtls/bignum.h>
 #include <mbedtls/cipher.h>
@@ -152,6 +153,75 @@ Bytes sha1(ByteSpan data) {
     if (mbedtls_sha1(data.data(), data.size(), out.data()) != 0)
         throw std::runtime_error("SHA-1 failed");
     return out;
+}
+
+namespace {
+// Goes on from `state` with `data`. With `end`, gives the digest; without, `state` is moved on.
+template <class Context>
+Bytes hash_on(Context& ctx, HashState& state, ByteSpan data, bool end, int (*update)(Context*, const unsigned char*, std::size_t),
+              int (*finish)(Context*, unsigned char*)) {
+    std::copy_n(state.words.begin(), std::size(ctx.state), ctx.state);
+    ctx.total[0] = static_cast<std::uint32_t>(state.bytes);
+    ctx.total[1] = static_cast<std::uint32_t>(state.bytes >> 32);
+    if (update(&ctx, data.data(), data.size()) != 0)
+        throw std::runtime_error("a hash failed");
+    Bytes digest(end ? 4 * std::size(ctx.state) : 0);
+    std::copy_n(ctx.state, std::size(ctx.state), state.words.begin());
+    state.bytes += data.size();
+    if (end && finish(&ctx, digest.data()) != 0)
+        throw std::runtime_error("a hash failed");
+    return digest;
+}
+
+Bytes hash_on(HashKind kind, HashState& state, ByteSpan data, bool end) {
+    if (state.bytes % 64 || (!end && data.size() % 64))
+        throw std::invalid_argument("a hash is kept between whole blocks only");
+    if (kind == HashKind::Sha1) {
+        mbedtls_sha1_context ctx;
+        mbedtls_sha1_init(&ctx);
+        return hash_on<mbedtls_sha1_context>(ctx, state, data, end, mbedtls_sha1_update, mbedtls_sha1_finish);
+    }
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    return hash_on<mbedtls_sha256_context>(ctx, state, data, end, mbedtls_sha256_update, mbedtls_sha256_finish);
+}
+
+Bytes hmac_block(ByteSpan key, std::uint8_t with) {
+    if (key.size() > 64)
+        throw std::invalid_argument("an HMAC key of more than a block");
+    Bytes block(64, with);
+    for (std::size_t i = 0; i < key.size(); i++)
+        block[i] ^= key[i];
+    return block;
+}
+}  // namespace
+
+HashState hash_begin(HashKind kind) {
+    HashState state;
+    if (kind == HashKind::Sha1)
+        state.words = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
+    else
+        state.words = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
+    return state;
+}
+
+HashState hmac_begin(HashKind kind, ByteSpan key) {
+    HashState state = hash_begin(kind);
+    hash_blocks(kind, state, hmac_block(key, 0x36));
+    return state;
+}
+
+void hash_blocks(HashKind kind, HashState& state, ByteSpan blocks) { hash_on(kind, state, blocks, false); }
+
+Bytes hash_end(HashKind kind, const HashState& state, ByteSpan rest) {
+    HashState last = state;
+    return hash_on(kind, last, rest, true);
+}
+
+Bytes hmac_end(HashKind kind, const HashState& state, ByteSpan key, ByteSpan rest) {
+    HashState outer = hash_begin(kind);
+    hash_blocks(kind, outer, hmac_block(key, 0x5C));
+    return hash_end(kind, outer, hash_end(kind, state, rest));
 }
 
 Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
