@@ -92,7 +92,7 @@ neither side is refused a register only the other is known to use.
 | `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
 | `0x3004`, `0x0140` | the ARM cores' clock and its divider: storage. The cores do not change their speed |
 | `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |
-| `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it before the logo once the syscon has a battery to report, which only moves when the motion driver starts |
+| `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it as its motion driver starts; with a battery to report that is before the logo |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |
 | `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |
 | `0x10F34`, `0x10F44`, `0x10F54` | what happened on the memory card and the USB ports: nothing |
