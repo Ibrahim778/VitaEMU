@@ -185,7 +185,7 @@ void iftu_quick_planes() {
     for (const auto& [format, target] : kFormats)
         for (const std::uint32_t way : {0u, 2u, 4u})  // 0: not blended
             for (const std::uint32_t own : {0u, 1u})
-                for (const bool both : {false, true}) {
+                for (const unsigned both : {1u, 2u, 3u}) {  // which planes show
                     Picture pictures[2];
                     for (const std::uint32_t cut : {0u, 1u}) {
                         set_bank(head, 0x200, kRam, 32, 15);
@@ -197,7 +197,8 @@ void iftu_quick_planes() {
                             head.write(plane + 0x264, 4, cut);
                             head.write(plane + 0x254, 4, 8);
                         }
-                        head.write(0x124C, 4, !both);
+                        head.write(0x024C, 4, !(both & 1));
+                        head.write(0x124C, 4, !(both & 2));
                         head.write(0x2004, 4, way != 0);
                         head.write(0x2020, 4, way);
                         head.write(0x10A0, 4, own);

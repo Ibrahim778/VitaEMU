@@ -140,7 +140,7 @@ public:
     // The rules. The processor that runs next is the one whose own time is smallest
     // (when they are equal the Cmep, then the core with the lowest number); it runs for
     // its slice, or for what is left of max_instructions, or until it sleeps or stops.
-    // An ARM core's slice is 8 instructions while another core is awake too, so that
+    // An ARM core's slice is short while another core is awake too, so that
     // cores working together stay as close as they do on hardware (the secure kernel boot
     // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is 256 instructions while the Cmep is awake,
     // so that what it sees of the Cmep does not depend on the options, and
@@ -219,6 +219,7 @@ private:
     void on_arm_post();
     std::uint64_t instructions(unsigned processor);
     std::uint64_t slice(unsigned processor) const;
+    std::uint64_t close(unsigned processor) const;
     std::uint64_t until_event(unsigned processor) const;  // in its instructions, at least 1
     void map_timers();
     void map_lowio();
@@ -258,7 +259,7 @@ private:
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock
-    Picoseconds close_until_ = 0;         // the ARM cores take short turns until then
+    Picoseconds close_until_ = 0;         // the ARM cores stay close to each other until then
     Picoseconds arm_instruction_;         // changes with the clock the guest selects
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::shared_ptr<Sgx> gpu_;

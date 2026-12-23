@@ -222,7 +222,10 @@ bool IftuHead::picture(Picture& out) {
         return std::min(1023u, (above * share + under * (255 - alpha) + 127) / 255);
     };
 
-    if (a.shows(planes_[0].bank) && a.words(bus_, planes_[0].bank, out.pixels) &&
+    const bool a_shows = a.shows(planes_[0].bank);
+    if (!a_shows)
+        out.pixels.assign(std::size_t{screen.width} * screen.height, 0);
+    if ((!a_shows || a.words(bus_, planes_[0].bank, out.pixels)) && !out.pixels.empty() &&
         (!b_shows || ((!blend || way == kOver || way == kOverMultiplied) && b.words(bus_, planes_[1].bank, above_) && above_.size() == out.pixels.size()))) {
         out.width = screen.width;
         out.height = screen.height;
@@ -242,7 +245,7 @@ bool IftuHead::picture(Picture& out) {
         return true;
     }
 
-    if (a.shows(planes_[0].bank)) {
+    if (a_shows) {
         if (!plane(0, shown))
             return false;
     } else {

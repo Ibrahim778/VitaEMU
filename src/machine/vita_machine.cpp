@@ -77,9 +77,9 @@ Random seeded(std::uint64_t seed) {
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
 constexpr unsigned kWordTimerInterrupt = 128, kLongTimerInterrupt = 136;  // of the first of each
 constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
-// The slice of ARM cores that are awake together, and for how many instructions, after an
-// event was sent. The firmware's meeting of four cores needs it: the last to come sets a
-// counter back that the others wait for, and must not be back there before they looked.
+// How far an ARM core may get ahead of another that is awake, and for how many instructions,
+// after an event was sent. The firmware's meeting of four cores needs it: the last to come sets
+// a counter back that the others wait for, and none may be back there before all have looked.
 constexpr std::uint64_t kClose = 8, kCloseFor = 64;
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr std::uint64_t kVeneziaSlice = 64;        // of each of its cores
@@ -483,6 +483,16 @@ std::uint64_t VitaMachine::instructions(unsigned processor) {
     return processor == kCmep ? cmep.cpu.instructions() : processor == kVenezia ? venezia_->instructions() : processor == kVip ? vip_->instructions() : cores_[processor - kArm0]->instructions();
 }
 
+// Not much further than the one that is behind.
+std::uint64_t VitaMachine::close(unsigned processor) const {
+    Picoseconds first = UINT64_MAX;
+    for (unsigned p = kArm0; p < kArmEnd; p++)
+        if (p != processor && !asleep_[p])
+            first = std::min(first, time_[p]);
+    const std::uint64_t behind = first > time_[processor] ? (first - time_[processor]) / arm_instruction_ : 0;
+    return std::min(std::min(behind, options_.arm_together) + kClose, std::max(options_.arm_together, kClose));
+}
+
 std::uint64_t VitaMachine::slice(unsigned processor) const {
     if (processor == kCmep)
         return options_.cmep_slice;
@@ -490,7 +500,7 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return kVeneziaSlice;
     for (unsigned p = kArm0; p < kArmEnd; p++)
         if (p != processor && !asleep_[p])
-            return time_[processor] < close_until_ ? kClose : options_.arm_together;
+            return time_[processor] < close_until_ ? close(processor) : options_.arm_together;
     return awake(kCmep) || awake(kVenezia) || awake(kVip) || frame_open_ ? kSharedSlice : options_.arm_slice;
 }
 
