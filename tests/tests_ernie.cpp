@@ -1013,13 +1013,18 @@ struct Soc {
     bool done = false;
     Picoseconds longest = 0;
 
-    explicit Soc(ErnieConfig config) : rig(std::move(config)) {
+    // `held`: the buttons down from `pressed` on.
+    explicit Soc(ErnieConfig config, std::uint32_t held = 0, Picoseconds pressed = 0) : rig(std::move(config)) {
+        if (held) {
+            rig.until(pressed);
+            rig.board.set_controls({.buttons = held});
+        }
         rig.board.on_byte([this](std::uint8_t b) {
             rx.push_back(b);
             return rx.size() <= tx.size() ? tx[rx.size() - 1] : std::uint8_t{0xFF};
         });
         rig.board.on_frame_done([this](bool level) { done = level; });
-        while (!rig.board.link_open() && rig.board.now() < 2500 * kMs && rig.board.step()) {
+        while (!rig.board.link_open() && rig.board.now() < pressed + 2500 * kMs && rig.board.step()) {
         }
         must_run(rig, rig.board.now() + 40 * kMs);
         CHECK(rig.board.link_open());
@@ -1147,6 +1152,27 @@ void ernie_real_commands() {
     CHECK(soc.longest < 5 * kMs);
 }
 
+// Power with others held says why the console starts: 0xB is the kernel's sign to look at
+// the buttons for the safe mode.
+void ernie_real_start_buttons() {
+    using namespace button;
+    const struct {
+        std::uint32_t held;
+        std::uint8_t why;
+        std::uint8_t keys[2];  // a button that is down is a 0
+    } starts[] = {{power, 0x14, {0xFF, 0xBF}}, {power | r, 0x14, {0xFF, 0xBB}}, {power | ps, 0x0B, {0xFF, 0xAF}}, {power | ps | r | square, 0x0B, {0x7F, 0xAB}}};
+    // From the start on, and by a hand on a console that is off.
+    for (const Picoseconds pressed : {0 * kMs, 1000 * kMs})
+        for (const auto& s : starts) {
+            Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0), s.held, pressed);
+            CHECK(soc.good(0x0010)[0] == s.why);
+            soc.long_frames();
+            soc.handshake(real_keys().keyset(0xB), 0xB);
+            const Bytes keys = soc.good(0x0100);
+            CHECK(keys[0] == s.keys[0] && keys[1] == s.keys[1]);
+        }
+}
+
 // The buttons, the sticks and a finger, as the SoC's drivers ask for them.
 void ernie_real_controls() {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -1256,6 +1282,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
+    tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
     tests["ernie_real_too_early"] = ernie_real_too_early;
     tests["ernie_real_sealed"] = ernie_real_sealed;
 }
