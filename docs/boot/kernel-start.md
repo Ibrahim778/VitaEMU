@@ -39,10 +39,14 @@ firmware here; **psp2** and **wiki** are those sources' claims.
 
    The right-hand column names only the blocks that were new here. Which module makes an
    access is read from its place between two reports.
-6. **Where the consoles part (seen).** The default one is a development kit and goes on to
-   the kit's debug modules. The `--dip 32` one skips them and begins to use
-   threads: `0x87` goes into the VFP interrupt registers' `+0x000` (by psp2 the thread
-   manager's doing, when it switches threads), and core 3 sets long timer 5's limit.
+6. **Where the consoles part (seen).** The default one is a development kit in development mode and goes on to the
+   kit's debug modules: `SceSDbgSdio` and `SceDeci4pSDfMgr` talk to the communication processor over the debug SDIO
+   blocks ([debug-sdio.md](../hardware/debug-sdio.md)), which answers that no PC is there. `SceSDfMgr` reads the
+   interrupt controller's set-pending registers ([arm-mpcore.md](../hardware/arm-mpcore.md)). Later in the list
+   `ScePamgr` starts the performance monitor's timebase ([interconnect.md](../hardware/interconnect.md)) and the DTrace
+   driver the global timer. The `--dip 32` one is in release mode: it skips all of them and begins to use threads:
+   `0x87` goes into the VFP interrupt registers' `+0x000` (by psp2 the thread manager's doing, when it switches
+   threads), and core 3 sets long timer 5's limit.
 7. **Threads (seen).** The thread manager's alarm is long timer 5 with a limit and
    interrupt 141. From here on the cores wait for interrupts most of the time.
 8. **The drivers (seen).** `psp2bootconfig` starts the device modules: `lowio`, `syscon`
@@ -67,25 +71,23 @@ firmware here; **psp2** and **wiki** are those sources' claims.
 
 | Console | What happens |
 |---|---|
-| as generated | the run stops at a read of `0xE5800040` by core 0, after 125,456,783 instructions of all processors (28,268,582 on the Cmep, 97,188,201 on the ARM cores): a block only development kits have |
+| as generated | the home screen, marked as a kit in development mode, after the date has been entered: 3,653,217,988 instructions of all processors (74,987,276 on the Cmep, 3,578,230,712 on the ARM cores) for 15 emulated seconds |
 | `--dip 32` | logo, then the shell's own start. How far it gets is in the [README](../../README.md) |
 
-On the first console the serial port says so: a line for `psp2bootconfig` and one for each
-of the 13. The other prints nothing, and is known to have started them by the writes in
+On the first console the serial port says so: a line for `psp2bootconfig`, one for each
+of the 13 and one for each module after them. The other prints nothing, and is known to have started them by the writes in
 the table above and the `0x87`, which come in that order.
-
-The stop is the emulator's limit, not the kernel's: it does nothing with the block that a
-real console would refuse.
 
 **An activation is missing.** The console is a development kit, and the shell asks the kernel
 whether the kit is activated. The answer needs the time from the kit's communication
-processor, which is not modelled: the shell then says in a corner of its screens that a
+processor. The one here has no clock of the kit's to give (a fixed date): the shell then says in a corner of its screens that a
 battery is flat. It goes on all the same.
 
 Tests, all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_365`:
 
-- `kernel_starts`: the card gets no command but those above, the fourteen names in order,
-  the stop. The text of the lines is the firmware's and is not in the test.
+- `kernel_starts`: the card gets no command but those above, single-block reads, write-protection queries and writes (it gets as far as the
+  partitions), the fourteen names in order and then the kit's first two, and the run goes to a set time on the
+  machine's clock, 0.45 s. The text of the lines is the firmware's and is not in the test.
 - `kernel_starts_silent`: the same commands, no character sent, the four writes in order.
 - `kernel_shows_logo`: the picture on the panel, by its digest, for a quarter of a second.
 - `skbl_repeatable`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`, compared by
