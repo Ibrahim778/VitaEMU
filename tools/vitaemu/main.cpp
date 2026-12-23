@@ -197,6 +197,11 @@ int run(const Options& options) {
     const MachineKeys keys = machine_keys_from(page);
     if (syscon_firmware)
         request.syscon = ernie_config_for(console, page);
+    try {
+        request.psp_keys = KeyStore::load_sceutils_dir(keys_at.string());
+    } catch (const std::runtime_error&) {
+        // No sceutils files there: nothing but the PSP side's crypto engine would miss them.
+    }
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);

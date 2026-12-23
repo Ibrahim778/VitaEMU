@@ -243,6 +243,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         machine_stage0(on->cmep, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
         on->first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
         on->cmep.attach_emmc(storage);
+        if (request.psp_keys)
+            on->psp().set_keys(*request.psp_keys, console.fingerprint());
         if (syscon)
             on->attach_ernie(std::move(syscon));
         else if (request.syscon)

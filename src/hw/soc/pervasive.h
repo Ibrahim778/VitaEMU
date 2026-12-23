@@ -15,6 +15,10 @@ namespace vitaemu {
 class Pervasive : public Device {  // 0xE3100000, size 0x11000
 public:
     static constexpr Addr kRevision = 0x0000, kCacheStatus = 0x0004, kArmReset = 0x1000, kCmepClock = 0x3040;
+    // The PSP side's core: the flag beside its reset, its reset, its clock gate, its two
+    // clocks on, and the clock it shares with the GPU's crossbar (0: 333 MHz, 2: 222).
+    static constexpr Addr kPspHold = 0x02FC, kPspReset = 0x1020, kPspGate = 0x2020, kPspClockOn = 0x30A0,
+                          kPspBusClockOn = 0x30C0, kCompatClock = 0x30C4;
 
     // cache_status is what +0x0004 reads: bit 1 says the level 2 cache is defective.
     Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status = 0);
@@ -35,6 +39,8 @@ public:
     std::shared_ptr<Device> vip, vip_locks;
     std::function<void(bool held)> on_vip_reset;
     std::function<void(unsigned level)> on_vip_clock;
+    // One of the PSP's words was written, or this device was reset.
+    std::function<void()> on_psp;
 
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);

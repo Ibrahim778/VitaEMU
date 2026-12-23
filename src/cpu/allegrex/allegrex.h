@@ -85,6 +85,10 @@ public:
     std::uint64_t instructions() const { return instructions_; }
     std::uint64_t cycles() const { return time_; }  // since the start, slept ones included
     bool sleeping() const { return sleeping_; }
+    // Halted, and nothing of its own will end that: only a line can.
+    bool stays_asleep() const {
+        return sleeping_ && !(cop0[c0::cause] & cop0[c0::status] & c0cause::ip) && !(cop0[c0::status] & c0cause::timer);
+    }
 
     std::uint32_t read_cop0(unsigned reg);
     void write_cop0(unsigned reg, std::uint32_t value);

@@ -27,7 +27,6 @@ void map_settings_blocks(Bus& bus) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
     };
     constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
-    map(0xE8000000, "sonyregbus", {{0x10, W}});
     // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
     // never has anything on its way (0x208, 0x20C).
     map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
@@ -78,6 +77,9 @@ constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is 
 constexpr std::uint64_t kTogether = 8;            // the slice of ARM cores that are awake together
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr std::uint64_t kVeneziaSlice = 64;        // of each of its cores
+constexpr std::uint64_t kPspSlice = 256;
+constexpr unsigned kPspInterrupt = 64;             // of line 0 from the PSP
+constexpr unsigned kPspArmLines = 16;              // from 80 the numbers are Venezia's
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 constexpr Picoseconds kVeneziaInstruction = kSecond / Venezia::kClockHz;
 constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
@@ -148,6 +150,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     map_lowio();
     map_display();
     map_gpu();
+    map_psp();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -328,6 +331,58 @@ void VitaMachine::map_gpu() {
     arm_bus.map_device(armmap::gpu, 0x20000, gpu);
 }
 
+// The PSP side: src/hw/psp. Its video RAM is the compatibility RAM; its banks and its
+// LCD DMA reach into the video memory and the DRAM.
+void VitaMachine::map_psp() {
+    kermit_ = std::make_unique<Kermit>(scheduler, cmep.diag, compat_ram_,
+                                       std::vector<PspBus::Memory>{{armmap::video_ram, video_ram_}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}});
+    arm_bus.map_device(armmap::sonyregbus, 0x1000, kermit_->arm_regbus());
+    arm_bus.map_device(armmap::grab, 0x1000, kermit_->arm_grab());
+    arm_bus.map_device(armmap::psp_lines, 0x1000, kermit_->arm_lines());
+    arm_bus.map_device(armmap::psp_lcd_dma, 0x1000, kermit_->lcd_dma());
+    arm_bus.map_device(armmap::psp_sram, 0x1000, kermit_->arm_sram());
+    // The secure module that puts the boot program there runs on the Cmep.
+    cmep.bus.map_device(armmap::sonyregbus, 0x1000, kermit_->arm_regbus());
+    cmep.bus.map_device(armmap::psp_sram, 0x1000, kermit_->arm_sram());
+    // What is in the SRAM and in the core's scratchpad is Sony's boot program.
+    cmep.diag.mask_range(armmap::psp_sram, pspmap::sram_size);
+    cmep.diag.mask_range(pspmap::sram, pspmap::sram_size);
+    cmep.diag.mask_range(pspmap::scratchpad, pspmap::scratchpad_size);
+    cmep.diag.name_processor(kPsp0, "psp");
+    kermit_->on_arm_interrupt = [this](unsigned line) {
+        if (line >= kPspArmLines)
+            return cmep.diag.stop("unknown line", "the PSP raised line " + std::to_string(line) +
+                                                      " to the ARM, whose interrupt would be one of Venezia's");
+        gic_->set_line(kPspInterrupt + line, true);  // a pulse
+        gic_->set_line(kPspInterrupt + line, false);
+    };
+    kermit_->on_work = [this] { wake_ends_slice(); };
+    cmep.pervasive().on_psp = [this] { on_psp_words(); };
+    on_psp_words();
+}
+
+void VitaMachine::on_psp_words() {
+    const Pervasive& p = cmep.pervasive();
+    const bool held = p.peek(Pervasive::kPspReset) & 1;
+    const bool still = (p.peek(Pervasive::kPspHold) & 1) || (p.peek(Pervasive::kPspGate) & 3) != 3 ||
+                       !(p.peek(Pervasive::kPspClockOn) & 1) || !(p.peek(Pervasive::kPspBusClockOn) & 1);
+    const bool was = kermit_->running();
+    if (!held) {  // while it is held the GPU's drivers may do with the clock what they like
+        const std::uint32_t select = p.peek(Pervasive::kCompatClock);
+        if (select != 0 && select != 2)
+            return cmep.diag.stop("unknown clock setting",
+                                  "the compatibility clock register holds " + std::to_string(select));
+        kermit_->set_compat_clock(select ? 222'000'000 : Kermit::kCompatHz);
+    }
+    kermit_->set_hold(still);
+    kermit_->set_reset(held);
+    if (!was && kermit_->running()) {
+        psp_started_ = true;
+        asleep_[kPsp] = false;
+        time_[kPsp] = std::max(time_[kPsp], now());
+    }
+}
+
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }
 
 void VitaMachine::attach_ernie(ErnieConfig config) { attach_ernie(std::make_unique<ErnieBoard>(std::move(config), cmep.diag)); }
@@ -430,6 +485,8 @@ void VitaMachine::finish_frame() {
 }
 
 std::uint64_t VitaMachine::instructions(unsigned processor) {
+    if (processor == kPsp)
+        return kermit_->cpu().instructions();
     return processor == kCmep ? cmep.cpu.instructions() : processor == kVenezia ? venezia_->instructions() : processor == kVip ? vip_->instructions() : cores_[processor - kArm0]->instructions();
 }
 
@@ -438,10 +495,12 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return options_.cmep_slice;
     if (processor == kVenezia || processor == kVip)
         return kVeneziaSlice;
+    if (processor == kPsp)
+        return kPspSlice;
     for (unsigned p = kArm0; p < kArmEnd; p++)
         if (p != processor && !asleep_[p])
             return kTogether;
-    return awake(kCmep) || awake(kVenezia) || awake(kVip) || frame_open_ ? kSharedSlice : options_.arm_slice;
+    return awake(kCmep) || awake(kVenezia) || awake(kVip) || awake(kPsp) || frame_open_ ? kSharedSlice : options_.arm_slice;
 }
 
 std::uint64_t VitaMachine::until_event(unsigned processor) const {
@@ -454,6 +513,7 @@ std::uint64_t VitaMachine::until_event(unsigned processor) const {
     const Picoseconds each = processor == kCmep      ? kSecond / std::max<std::uint64_t>(cmep.cpu.clock_hz(), 1)
                              : processor == kVenezia ? kVeneziaInstruction
                              : processor == kVip     ? std::max<Picoseconds>(vip_instruction_, 1)
+                             : processor == kPsp     ? kermit_->cycle_time()
                                                      : options_.arm_ps_per_instruction;
     return (at - time_[processor] + each - 1) / each;
 }
@@ -473,6 +533,8 @@ void VitaMachine::deliver_event() {
 Picoseconds VitaMachine::now() {
     if (running_ == kNobody)
         return scheduler.now();
+    if (running_ == kPsp)
+        return kermit_->now();
     std::uint64_t remainder = cmep_remainder_;
     return time_[running_] + elapsed(running_, instructions(running_) - slice_start_, remainder);
 }
@@ -561,7 +623,7 @@ void VitaMachine::annotate(MachineEvent& event) {
     if (running_ == kNobody) {
         event.time = scheduler.now();  // the host did it: the Cmep's count stands, as before
     } else {
-        event.source = running_ == kCmep ? "cmep" : running_ == kVenezia ? "venezia" : running_ == kVip ? "vip" : "arm" + std::to_string(running_ - kArm0);
+        event.source = running_ == kCmep ? "cmep" : running_ == kVenezia ? "venezia" : running_ == kVip ? "vip" : running_ == kPsp ? "psp" : "arm" + std::to_string(running_ - kArm0);
         event.instruction = instructions(running_);
         event.time = now();
     }
@@ -609,18 +671,25 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
     running_ = processor;
     sev_ = false;
     slice_start_ = instructions(processor);
-    cmep.diag.select_processor(processor == kVenezia ? kVenezia0 : processor == kVip ? kVip0 : processor);
+    cmep.diag.select_processor(processor == kVenezia ? kVenezia0 : processor == kVip ? kVip0 : processor == kPsp ? kPsp0 : processor);
     for (unsigned p = 0; p < kArmEnd; p++)
         cmep.diag.set_processor_running(p, awake(p));
+    cmep.diag.set_processor_running(kPsp0, awake(kPsp));
     RunResult result;
+    Picoseconds psp_time = 0;  // its cycles are not all the same length
     try {
-        result = processor == kCmep ? cmep.cpu.run(count) : processor == kVenezia ? venezia_->run(count) : processor == kVip ? vip_->run(count) : cores_[processor - kArm0]->run(count);
+        if (processor == kPsp) {
+            const Kermit::Slice ran = kermit_->run_core(time_[kPsp], count);
+            result = {ran.cycles, ran.reason};
+            psp_time = ran.time;
+        } else
+            result = processor == kCmep ? cmep.cpu.run(count) : processor == kVenezia ? venezia_->run(count) : processor == kVip ? vip_->run(count) : cores_[processor - kArm0]->run(count);
     } catch (...) {
         running_ = kNobody;
         cmep.diag.select_processor(0);
         throw;
     }
-    time_[processor] += elapsed(processor, result.cycles, cmep_remainder_);
+    time_[processor] += processor == kPsp ? psp_time : elapsed(processor, result.cycles, cmep_remainder_);
     work_.turns[processor]++;
     work_.instructions[processor] += result.cycles;
     deliver_event();
@@ -711,7 +780,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 run_syscon(frame_open_ ? time_[p] : time_[p] - time_[p] % kIdleSyscon);
             if (cmep.diag.stopped() || powered_off_)
                 break;
-            if (asleep_[p] && (p == kCmep ? cmep.cpu.stays_asleep() : p == kVenezia ? venezia_->stays_asleep() : p == kVip ? vip_->stays_asleep() : cores_[p - kArm0]->stays_asleep()))
+            if (asleep_[p] && (p == kCmep ? cmep.cpu.stays_asleep() : p == kVenezia ? venezia_->stays_asleep() : p == kVip ? vip_->stays_asleep() : p == kPsp ? kermit_->stays_asleep() : cores_[p - kArm0]->stays_asleep()))
                 continue;
             const RunResult result = run_slice(p, std::min({slice(p), until_event(p), max_instructions - done}));
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
@@ -752,19 +821,30 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
 
 std::vector<ByteSpan> VitaMachine::memory() const {
     const auto bytes = [](const Ram& ram) { return ram.bytes(); };
-    return {bytes(*cmep.secure_ram0()), bytes(*cmep.secure_ram1()), bytes(*cmep.dram()), bytes(*dram2_), bytes(*compat_ram_), bytes(*video_ram_)};
+    std::vector<ByteSpan> out = {bytes(*cmep.secure_ram0()), bytes(*cmep.secure_ram1()), bytes(*cmep.dram()), bytes(*dram2_), bytes(*compat_ram_), bytes(*video_ram_)};
+    if (psp_started_) {  // until then it holds nothing that a run could differ in
+        out.push_back(bytes(*kermit_->bus().sram()));
+        out.push_back(bytes(*kermit_->bus().scratchpad()));
+    }
+    return out;
 }
 
 std::string VitaMachine::where() const {
+    std::string psp;
+    if (kermit_->running()) {
+        char at[32];
+        std::snprintf(at, sizeof at, ", the PSP's core at %08x", static_cast<unsigned>(kermit_->cpu().pc()));
+        psp = at;
+    }
     if (!released_)
-        return "the ARM cores are in reset";
+        return "the ARM cores are in reset" + psp;
     std::string out;
     for (unsigned n = 0; n < cores_.size(); n++) {
         char at[16];
         std::snprintf(at, sizeof at, "%08x", static_cast<unsigned>(cores_[n]->pc()));
         out += (n ? ", core " : "core ") + std::to_string(n) + (cores_[n]->halted() ? " asleep at " : " at ") + at;
     }
-    return out;
+    return out + psp;
 }
 
 std::string VitaMachine::digest() const {

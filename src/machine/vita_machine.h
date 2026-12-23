@@ -19,6 +19,7 @@
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
+#include "hw/psp/kermit.h"
 #include "hw/gpu/sgx.h"
 #include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
@@ -48,6 +49,9 @@ inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
 inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
+// The PSP side's words, its lines and its picture's DMA, and the SRAM it starts from.
+inline constexpr Addr sonyregbus = 0xE8000000, grab = 0xE8300000, psp_lines = 0xE5070000, psp_lcd_dma = 0xE5071000,
+                      psp_sram = 0xE8100000;
 }
 
 class VitaMachine {
@@ -106,9 +110,9 @@ public:
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
-    // Cmep, the four cores, Venezia and the VIP, and how often and how long every processor slept.
+    // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
     struct Work {
-        std::array<std::uint64_t, 7> turns = {}, instructions = {};
+        std::array<std::uint64_t, 8> turns = {}, instructions = {};
         std::uint64_t sleeps = 0;
         Picoseconds slept = 0;
     };
@@ -119,6 +123,8 @@ public:
     // Everything in memory, for comparing two runs.
     std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
+    // The PSP side. Its core is off until pervasive lets its reset go.
+    Kermit& psp() { return *kermit_; }
     ErnieBoard* ernie() { return ernie_.get(); }
 
     enum class End {
@@ -184,9 +190,9 @@ public:
 
 private:
     // Venezia's eight cores have one turn together, and so have the VIP's two.
-    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kProcessors = 7, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores;  // for diagnostics, where each core counts
-    static_assert(kVip0 + Vip::kCores == Diagnostics::kProcessors);
+    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kPsp = 7, kProcessors = 8, kNobody = kProcessors };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores, kPsp0 = kVip0 + Vip::kCores;  // for diagnostics, where each core counts
+    static_assert(kPsp0 + 1 == Diagnostics::kProcessors);
     static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
@@ -204,6 +210,7 @@ private:
         case kCmep: return cmep_state_ == CmepState::Running;
         case kVenezia: return !venezia_->held();
         case kVip: return !vip_->held() && vip_instruction_ != 0;
+        case kPsp: return kermit_->running();
         default: return released_;
         }
     }
@@ -221,6 +228,8 @@ private:
     void map_display();
     void map_gpu();
     void map_vip();
+    void map_psp();
+    void on_psp_words();  // pervasive's words for the PSP's core
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
@@ -253,6 +262,8 @@ private:
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock
+    std::unique_ptr<Kermit> kermit_;
+    bool psp_started_ = false;            // its core has been let go at least once
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;

@@ -279,6 +279,9 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
     };
     bus_.add_device(pspmap::ge, 0x1000, std::make_shared<GeRegisters>(*this));
     bus_.add_device(pspmap::ge_edram, 0x1000, ge_->edram_control());
+    kirk_ = std::make_shared<Kirk>(
+        bus_.bus(), [this](bool level) { interrupts_->set(pspirq::kirk, level); }, KeyStore{}, Bytes{}, diag);
+    bus_.add_device(pspmap::kirk, Kirk::kSize, kirk_);
     update_clock();
 }
 
@@ -292,6 +295,7 @@ void Kermit::arm_raise(unsigned line) {
         return;
     pending_ |= 1u << line;
     update_lines();
+    work();
 }
 
 void Kermit::psp_raise(unsigned line) {
@@ -312,9 +316,20 @@ void Kermit::set_reset(bool held) {
     start_if_let_go();
 }
 
+void Kermit::work() {
+    if (on_work && running())
+        on_work();
+}
+
 void Kermit::set_hold(bool held) {
+    if (held == hold_)
+        return;
     hold_ = held;
     start_if_let_go();
+    if (running()) {
+        accounted_ = scheduler_.now();  // a core that stood still counted nothing
+        work();
+    }
 }
 
 void Kermit::start_if_let_go() {
@@ -323,6 +338,8 @@ void Kermit::start_if_let_go() {
     cpu_->reset();
     cpu_->set_irq(0, interrupts_->output());
     fresh_ = false;
+    accounted_ = scheduler_.now();
+    work();
 }
 
 void Kermit::set_compat_clock(std::uint64_t hz) {
@@ -360,20 +377,45 @@ std::uint64_t Kermit::at(Picoseconds when, std::function<void()> fn) {
     return id;
 }
 
+void Kermit::catch_up(Picoseconds to) {
+    if (to <= accounted_)
+        return;
+    // In two parts, so that a long sleep does not overflow.
+    const Picoseconds idle = to - accounted_, ms = kPsPerSecond / 1000;
+    const std::uint64_t per_ms = cpu_->clock_hz() / 1000;
+    cpu_->pass(idle / ms * per_ms + idle % ms * per_ms / ms);
+    accounted_ = to;
+}
+
+Kermit::Slice Kermit::run_core(Picoseconds from, std::uint64_t max_cycles) {
+    const Picoseconds start = std::max(from, scheduler_.now());
+    if (!running())
+        return {0, start - from, StopReason::Sleep};
+    catch_up(start);
+    slice_from_ = start;
+    slice_cycles_ = cpu_->cycles();
+    in_slice_ = true;
+    RunResult result;
+    try {
+        result = cpu_->run(max_cycles);
+    } catch (...) {
+        in_slice_ = false;
+        throw;
+    }
+    accounted_ = now();
+    in_slice_ = false;
+    return {result.cycles, accounted_ - from, result.reason};
+}
+
 void Kermit::run(Picoseconds time) {
     const Picoseconds end = scheduler_.now() + time;
     while (scheduler_.now() < end && !diag_.stopped()) {
         Picoseconds slice = std::min({end - scheduler_.now(), scheduler_.until_next_event(), kLongestSlice});
-        if (slice && running()) {
+        if (slice && running() && !cpu_->stays_asleep()) {
             const std::uint64_t cycles = (slice * cpu_->clock_hz() + kPsPerSecond - 1) / kPsPerSecond;
-            slice_from_ = scheduler_.now();
-            slice_cycles_ = cpu_->cycles();
-            in_slice_ = true;
-            const RunResult result = cpu_->run(cycles);
-            if (result.reason == StopReason::Sleep)
-                cpu_->pass(cycles - result.cycles);
-            slice = now() - scheduler_.now();
-            in_slice_ = false;
+            const Slice ran = run_core(scheduler_.now(), cycles);
+            if (ran.reason != StopReason::Sleep)
+                slice = ran.time;
         }
         scheduler_.advance(slice);
     }

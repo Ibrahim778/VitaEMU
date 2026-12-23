@@ -32,6 +32,9 @@ public:
     // so that the same console gives the same run.
     Kirk(Bus& memory, std::function<void(bool level)> interrupt, KeyStore keys, Bytes console_seed, Diagnostics& diag);
 
+    // Other keys and another console, from the next command on.
+    void set_keys(KeyStore keys, Bytes console_seed);
+
     const char* name() const override { return "KIRK"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;

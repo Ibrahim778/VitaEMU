@@ -36,6 +36,9 @@ struct RunRequest {
     bool arm_fresh = false;
     // The syscon's own firmware (ernie_config_for). Without it, the model answers.
     std::optional<ErnieConfig> syscon;
+    // The key files' keys, for the PSP side's crypto engine. Without them a command of it
+    // that needs a key stops the run with the key's name.
+    std::optional<KeyStore> psp_keys;
     std::function<void(const std::string& line)> out;  // every line of the report
     // The panel. A new picture begins: is it wanted; here it is; and does the user want
     // the run to end.

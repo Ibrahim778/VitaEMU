@@ -82,7 +82,7 @@ public:
     // instructions reported from then on are that processor's. 0 is the processor of a
     // machine with only one, and the one selected to begin with. std::out_of_range for
     // an index of kProcessors or more.
-    static constexpr unsigned kProcessors = 16;  // the Cmep, four ARM cores, the syscon, Venezia's eight, the VIP's two
+    static constexpr unsigned kProcessors = 17;  // the Cmep, four ARM cores, the syscon, Venezia's eight, the VIP's two, the PSP's
     static constexpr std::uint64_t kPollGap = 256;
     static constexpr unsigned kPatience = 4;
     void select_processor(unsigned index) {
