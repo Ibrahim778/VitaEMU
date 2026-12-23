@@ -55,7 +55,7 @@ void surroundings(State& s) {
         c.refgt[list][cell] = ref > (field && !s.field_mb ? 1 : 0) && !(m->direct >> quarter & 1);
         if (m && field != s.field_mb) {
             if (s.field_mb) {
-                y >>= 1;
+                y /= 2;  // toward zero
                 dy >>= 1;
                 ref = ref < 0 ? ref : ref * 2;
             } else {
