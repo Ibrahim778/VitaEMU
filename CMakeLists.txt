@@ -345,7 +345,7 @@ foreach(t
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
-        gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
+        gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_memory gpu_usse_textures gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_picture_unknown_words gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
