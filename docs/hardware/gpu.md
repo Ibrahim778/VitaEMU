@@ -68,7 +68,8 @@ A stream of words, by the top four bits of each:
 The fourth word of a draw, if it is not 0, is how many indices there are: they are gone through
 again and again until the count is reached, and each time makes a copy of the shape. The PDS
 program that loads a vertex goes by the vertex's number, or, with bit 17 of `67800070`, by the
-copy's.
+copy's. That instruction multiplies 16 bits of the number by the stride. For numbers of 32 bits
+three more follow: `67810030` (the upper half), `F7301030` (moved up by 16) and `47606070` (added).
 
 A block of state is a word that says which words follow: depth and stencil (0-5), the programs of
 the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has (10, 14), the

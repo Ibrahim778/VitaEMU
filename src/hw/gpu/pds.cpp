@@ -34,6 +34,13 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             by_copy = code >> 17 & 1;
             const std::uint32_t stream = code >> 9 & 15;
             stride = bank1(stream / 2)[stream & 1];
+            // The products are of 16 bits of the number. For numbers of 32 bits the upper half
+            // is multiplied too, moved up and added; the number here is always the whole one.
+            if (memory.word(at + data * 16 + 4 * n + 4) == (code ^ 0x0001'0040)) {
+                for (const std::uint32_t next : {code ^ 0x0001'0040, 0xF730'1030u, 0x4760'6070u})
+                    if (const std::uint32_t word = memory.word(at + data * 16 + 4 * ++n); word != next)
+                        throw GpuUnknown("PDS instruction " + hex(word));
+            }
             continue;
         }
         if ((code & 0xFF03'FFFF) == 0x2F01'81A3) {  // an attribute, from there

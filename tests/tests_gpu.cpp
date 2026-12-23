@@ -165,7 +165,12 @@ void gpu_pds() {
     program = read_pds(view, vertex.at, vertex.size);
     CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 && program.loads[0].reg == 4);
 
-    for (const Words& bad : {Words{0x9000'0000}, Words{0x0700'0009}, Words{0x0704'0103}, Words{0x0700'0004}}) {
+    // The same for numbers of 32 bits, in two halves
+    const auto wide = w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x6781'0230, 0xF730'1030, 0x4760'6070, 0x2F01'81A3});
+    program = read_pds(view, wide.at, wide.size);
+    CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 && !program.loads[0].by_copy);
+
+    for (const Words& bad : {Words{0x6780'0070, 0x6781'0030, 0x2F01'81A3}, Words{0x6780'0070, 0x6781'0230}, Words{0x6781'0030}, Words{0x9000'0000}, Words{0x0700'0009}, Words{0x0704'0103}, Words{0x0700'0004}}) {
         const auto unknown = w.small({0, 0, 0, 0}, bad);
         CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));
     }
