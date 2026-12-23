@@ -1,0 +1,33 @@
+// The interrupt controller of the syscon's chip: requests, masks and levels for the
+// vectors 0x04 to 0x62, and the edges of the pins INTP0 to INTP5.
+#pragma once
+
+#include <cstdint>
+#include <functional>
+
+#include "cpu/rl78/k0r.h"
+#include "hw/syscon/k0r_registers.h"
+
+namespace vitaemu {
+
+class K0rInterruptUnit : public K0rInterruptController {
+public:
+    // hold: called when IF, MK or PR is written, which puts off interrupts for one
+    // instruction (K0rCpu::hold_interrupts).
+    K0rInterruptUnit(K0rRegisters& registers, std::function<void()> hold);
+
+    void request(std::uint16_t vector);          // std::logic_error for a vector it does not have
+    void pin_edge(unsigned intp, bool rising);   // requests it if EGP0 or EGN0 asks for this edge
+
+    bool pending() const override;
+    std::optional<K0rInterrupt> highest() const override;
+    void accept(std::uint16_t vector) override;
+
+private:
+    std::uint16_t waiting(unsigned word) const;
+    static unsigned bit_of(std::uint16_t vector);
+
+    K0rRegisters& registers_;
+};
+
+}  // namespace vitaemu
