@@ -4,6 +4,24 @@ Date: 2026-12-22. Status: draft for approval.
 
 Parent: `2026-12-21-vitaemu-design.md` (milestone 4 row; open question 6).
 
+## Corrected for stage 2 (2026-12-22)
+
+SKBL was traced from 0x83 to 0x88 with a throwaway four-core program before stage 2
+was planned. It showed these parts of the approved design to be wrong or missing; the
+sections named below now say what was found.
+
+- **Time and interleaving.** One slice length for everything does not work. Cores that
+  are awake together now run one instruction at a time; the slice setting is for a
+  core that is awake alone.
+- **Non-goals, The serial banner.** The console as generated has no communication
+  processor, so SKBL turns its default switches on: it is the default console that
+  prints the banner and takes the development-kit branches, and `--dip 32` that does not.
+- **Patches to Unicorn, Code rewritten behind a core's back.** Added: each core's own
+  number, the fixed bits of SCTLR, two preload-engine registers, and translation-table
+  maintenance broadcast to the other cores. A core's own write through the scratch
+  buffer's other address is not handled by Unicorn.
+- **Devices.** The list now matches the trace.
+
 ## Intent
 
 After second_loader releases the ARM, the four Cortex-A9 cores run Sony's own kernel
@@ -43,9 +61,9 @@ Everything else in this document is the author's call unless marked otherwise.
 - Anything after 0xA9: loading `psp2bootconfig.skprx`, the eMMC from the ARM side,
   secure modules, the kernel.
 - Speed tuning, threads, save states.
-- The devkit-only branches of the loaders (debug bus, second LPDDR2, ARM debugger),
-  beyond what the generated console's parameters make the loaders take. A branch the
-  run does not take is not modelled.
+- Branches of the loaders that neither test console takes. The default console takes
+  the development-kit branches of SKBL (debug bus, second LPDDR2 controller), so those
+  are modelled; the `--dip 32` console takes the release ones.
 - An ARM interpreter of our own.
 
 ## Anti-goals
@@ -72,8 +90,9 @@ unverified until the firmware runs.
   on and wakes them.
 - **To 0x83, core 0 only.** GPIO and progress codes, the pervasive revision words, the
   KBL parameter block, DIP switches, then the serial port. The UART is programmed and
-  a banner printed **only if a debug DIP switch is set**; with release-style boot flags
-  0x82 and 0x83 appear and no character is sent.
+  a banner printed **only if a debug DIP switch is set**. On a console with no
+  communication processor SKBL sets such switches itself. Without one, 0x82 and 0x83
+  appear and no character is sent.
 - **0x83 to 0x88, all cores.** Clocks, resets and gates, timers, bus firewalls; then
   page tables, MMU on, the L2 cache controller, caches on. About ten "barriers"
   line the four cores up between steps; every barrier waits for all four.
@@ -139,17 +158,20 @@ without touching devices or the scheduler.
 
 ### Patches to Unicorn
 
-One flag, "system mode", set once per instance, and four entry points:
+One flag, "system mode", set once per instance with the core's number, and these:
 
 | Addition | Effect |
 |---|---|
 | system mode | guest exceptions are delivered to the guest's vectors as upstream QEMU does; the CPU starts in the secure world; an undefined instruction is the guest's, not a host error |
 | set line | raise or lower IRQ or FIQ, level-sensitive |
 | halted | whether the core is waiting in `wfi`/`wfe` |
-| event | wake a core waiting in `wfe` (for `sev` from another core) |
-| cache-maintenance hook | a callback when the guest runs an instruction-cache or branch-predictor invalidate, with its kind and address |
+| core number | MPIDR reads `0x80000000` plus the core's number; without it every core takes itself for core 0 |
+| event | an event register per core: `wfe` sleeps unless it is set, `sev` sets it on every core and wakes the sleepers |
+| maintenance hook | reports the guest's instruction-cache and translation-table invalidates, with kind and address. Branch-predictor invalidates alone do not make new code visible on hardware and stay no-ops |
+| SCTLR's fixed bits | `0x00C50078` read as one whatever is written, as on a Cortex-A9. QEMU stores what was written, and with bit 23 clear it walks the page tables in the format before ARMv6: a good 64 KiB page then faults a quarter of the way in |
+| preload engine | the one operation and the one status register SKBL uses |
 
-`wfe`/`sev` across instances and the cache hook were not in the spike; stage 2
+`wfe`/`sev` across instances and the maintenance hook were not in the spike; stage 2
 proves them.
 
 ### `ArmCore`
@@ -178,15 +200,20 @@ correctly replaced. "Correctly" is the architecture's rule: after writing code, 
 guest invalidates the instruction cache, and on a multi-core system uses the
 inner-shareable forms or tells the other cores.
 
-- A core's own writes are handled by Unicorn already.
-- The cache-maintenance hook drops translations: on the executing core for the local
-  forms, on all cores for the inner-shareable forms, for the address range or for
-  everything, as the instruction says.
-- Writes from outside any core (a device doing DMA, stage 0, a loader in the host)
-  go through one bus function that drops the affected translations on every core.
+- A core's own write is handled by Unicorn when it uses the address the code was run
+  at. A write through the scratch buffer's other address (0 and `0x1F000000` are one
+  memory) is not, and neither is a write by another core, the Cmep or a device.
+- The maintenance hook drops translations: on the executing core for the local forms,
+  on all cores for the inner-shareable forms, for the line or for everything, as the
+  instruction says. Lines are dropped by physical address, at both of the scratch
+  buffer's addresses.
+- The same hook sends inner-shareable translation-table invalidates to every core.
+  QEMU's own broadcast reaches only the instance that ran the instruction.
+- Writes from outside any core need nothing more: the guest has to invalidate after
+  them on hardware too. A core leaving reset starts with no translations.
 - Detection. A stale translation does not announce itself, so there is a checking
-  mode (`--arm-fresh`): every core drops all its translations at the start of every
-  slice. Since only one core runs at a time, a core in that mode always executes
+  mode (`--arm-fresh`): every core drops all its translations, of code and of
+  addresses, at the start of every slice. Since only one core runs at a time, a core in that mode always executes
   what is in memory. The run's digest (below) must be identical with and without
   the mode; stage 2's acceptance includes that comparison, and it is repeated in
   stages 3 and 4. A difference means the firmware relies on something the rule above
@@ -210,11 +237,20 @@ inner-shareable forms or tells the other cores.
 - The scheduler's clock is the only clock. Each core advances it by a fixed time per
   instruction (a profile value; the real ratio between Cmep and ARM speeds is a
   STANDINS row).
-- The machine always runs the processor furthest behind, for a slice. The slice
-  length is a setting per processor kind. For the ARM cores the candidates are 1, 16, 256 and
-  4096 instructions. Stage 2 runs its acceptance at each; the default is the largest
-  candidate that passes with every smaller one passing too (4096 if all do). A
-  candidate that fails is a finding, written down with where it failed.
+- The machine always runs the processor furthest behind, for a slice.
+- **ARM cores that are awake together run one instruction at a time.** SKBL's barrier
+  needs it: the core that finds everyone arrived puts the count back to four and goes
+  on, and the others must see the four before anybody counts down for the next barrier,
+  some thirty instructions later. The trace swept slices 1 to 64: every one up to 30
+  passed, 31 failed, 32 passed, most from 40 to 60 failed, and everything tried above
+  64 failed. A passing length above 30 is luck, which the anti-goals rule out. One
+  instruction costs nothing measurable here (the boot to 0x88 took the same time at 1
+  and at 16), because cores are rarely awake together.
+- **A core that is awake alone runs for the slice setting**, a number per processor
+  kind. Nothing another core does can depend on it, except through `sev`, which ends
+  the slice; a core it wakes goes on from the time of the `sev`. Stage 2 runs its
+  acceptance at 1, 16, 256 and 4096 and the digest must be the same at all four. The
+  default stays 256.
 - A core asleep in `wfi` or `wfe` costs no host time: its clock follows the machine's
   until a line or event wakes it.
 - The same inputs and settings give the same interleaving. A test runs the boot
@@ -239,12 +275,13 @@ modelling only the offsets the loaders touch, everything else a stop:
 |---|---|---|
 | SCU | `0x1A000000` | storage |
 | Interrupt controller, CPU interfaces and distributor | `0x1A000100`, `0x1A001000` | GICv1 with security extensions: banked secure and non-secure views, groups, priorities, targets, SGIs; drives each core's IRQ and FIQ |
-| PL310 | `0x1A002000` | r3p1-50rel0 register model: ID, control, auxiliary, latencies, prefetch, invalidate and clean operations that complete at once |
+| PL310 | `0x1A002000` | r3p1-50rel0 register model: ID, control, auxiliary, latencies, prefetch, power, and the sync, clean-line and invalidate-by-way operations, which complete at once |
 | Pervasive | `0xE3100000`-`0xE3110000` | the ARM-side offsets added to the existing model, including the self-clearing and write-one-to-clear bits the loaders poll |
 | GPIO 0 | `0xE20A0000` | `+0x10` added |
 | UART 0, 1 | `0xE2030000`+ | status must report idle (0x200) as well as ready |
-| Timers | `0xE20B6000`, `0xE20BE000` | long timer 5 free-running on the scheduler's clock; word timer 7 as far as it is touched |
-| LPDDR2 I/O, SonyRegbus, GRAB, EMC, interconnect controls, LPDDR0 firewall, DMAC resets and the DMAC5 keyring words | various | storage with the read-backs the loaders check; the firewall takes 64-bit accesses |
+| Timers | `0xE20B6000`, `0xE20BE000` | long timer 5: set up before 0x88 and not read (stage 2: reading the count stops the run); free-running on the reading processor's time from the stage that first reads it. Word timer 7 as far as it is touched |
+| LPDDR2 controllers | `0xE6000000`, `0xE5880000` | the existing controller, and a second of the same kind for the development-kit branch; a second DRAM bank at `0x80000000` |
+| SonyRegbus, GRAB, interconnect controls and firewalls, and from stage 3 EMC, DMAC resets and the DMAC5 keyring words | various | storage with the read-backs the loaders check; the 64-bit accesses arrive as two of 32 bits |
 | Mailbox, Cmep controller | `0xE0000000`, `0xE0010000` | ARM-side access to the existing mailbox; the reset register |
 
 **Mailbox, ARM side.** SKBL writes the command area's address to `+0x10` and then
@@ -264,15 +301,15 @@ complete with the kernel's own code is the one kept, and the row is rewritten.
   the last code this build is known to reach, which each stage raises.
 - `--trace` gains `arm` (exceptions, world switches, sleeps and wakes per core) and
   `irq`. `--arm-script` and the stand-in are removed in stage 3.
-- `--arm-slice <n>` overrides the ARM slice length; `--arm-fresh` turns on the
+- `--arm-slice <n>` overrides the slice of an ARM core that is awake alone; `--arm-fresh` turns on the
   checking mode for stale translations.
 
 ### The serial banner
 
-The generated console keeps the boot flags and DIP switches it has. If they are
-release-style, the real loaders print nothing, and that is the correct result.
-`vitaemu-fw console new` gains `--dip <n>` (repeatable) to set DIP switches, so a
-console with the debug port on can be made; the acceptance tests use one of each.
+A console as generated has no communication processor, and SKBL then turns its default
+switches on, the debug serial port among them: it prints the banner. A console made with
+`vitaemu-fw console new --dip 32` has a switch set, SKBL keeps the switches it finds, and
+it prints nothing. The acceptance tests use one of each.
 
 ## Stages
 
@@ -282,7 +319,7 @@ firmware inputs, and predicts where the real loaders stop before running them.
 | Stage | Result | Acceptance on the real 3.65 firmware |
 |---|---|---|
 | 1 | Unicorn in the build with the system-mode patches; `ArmCore`; the ARM address space; `VitaMachine` with the Cmep and core 0 on the scheduler; the devices needed to 0x83 | From `vitaemu run`: second_loader's codes, then 0x81, 0x82, 0x83 from core 0. With a debug-port console the banner is on the UART; with a release-style one it is not. Only core 0 is released in this stage: cores 1-3 are held in reset by the machine, a scaffold listed in STANDINS and removed in stage 2 (in the real sequence they wait at the first barrier, which comes after 0x83) |
-| 2 | Four cores released together; `wfe`/`sev`; the cache-maintenance rule and its checking mode; MMU and caches; PL310; the rest of the pervasive, timer and firewall devices; the slice setting | 0x88 reached with all four cores past every barrier; repeatable (the digest test); the same digest with `--arm-fresh`; the slice candidates run as described under "Time and interleaving" |
+| 2 | Four cores released together; `wfe`/`sev`; the cache-maintenance rule and its checking mode; MMU and caches; PL310; the rest of the pervasive, timer and firewall devices; cores awake together in step | 0x88 shown by all four cores, on both test consoles; repeatable (the digest test); the same digest with `--arm-fresh` and at slices of 1, 16, 256 and 4096 |
 | 3 | Interrupt controller; Cmep reset register and ARM-side mailbox; SKBL's handshake with the real secure_kernel; the stand-in deleted | 0x89 reached; the Cmep reports 0x101 and 0x102 and answers `0x80A01` and `0x80901` with success; all four cores are in the non-secure world |
 | 4 | Non-secure views; monitor calls; whatever NSKBL adds | 0xA9 reached; README and the parent design updated: milestone 4 complete |
 
@@ -294,8 +331,8 @@ then 0xA9") is met by stage 1 on a debug-port console and stage 4.
 1. **Thumb-2, VFP/NEON and the MMU in Unicorn's system mode** were not in the spike.
    Stage 1 begins by extending the spike's checks to them, inside the test suite,
    before any device work.
-2. **Barriers and interleaving** (stage 2). Mitigation: slice 1 is always available;
-   the default is found by measurement.
+2. **Barriers and interleaving** (stage 2). Settled by the rule under "Time and
+   interleaving"; a deadlock shows as every processor asleep, never as a hang.
 3. **Cross-core stale code** (stage 2), as above.
 4. **Hardware the loaded TrustZone modules touch** was not traced in the research.
    Stage 3's plan starts with that trace.
