@@ -1573,6 +1573,19 @@ void arm_strex_same_register() {
 
 // The registers a boot loader writes that the architecture leaves to the processor,
 // and the ID registers it reads. Each is written and read back in secure supervisor mode.
+// The domain register answers at two more places, as the kernel's code for a sleep has it.
+void arm_domain_register_aliases() {
+    Rig rig;
+    rig.load(0, {
+                    movw(0, 0x5555), movt(0, 0x1545), mcr(15, 0, 0, 3, 0, 1),  // written at one of them
+                    mrc(15, 0, 1, 3, 0, 0), mrc(15, 0, 2, 3, 0, 2),
+                    movw(0, 0x0001), mcr(15, 0, 0, 3, 0, 2), mrc(15, 0, 3, 3, 0, 0),
+                    b(0x20, 0x20),
+                });
+    CHECK(rig.core.run(8).reason == StopReason::Budget && !rig.diag.stopped());
+    CHECK(rig.core.reg(1) == 0x1545'5555 && rig.core.reg(2) == 0x1545'5555 && rig.core.reg(3) == 1);
+}
+
 void arm_impdef_registers() {
     struct Reg {
         const char* name;
@@ -2293,6 +2306,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_mmu_large_page"] = arm_mmu_large_page;
     tests["arm_preload_engine_idle"] = arm_preload_engine_idle;
     tests["arm_impdef_registers"] = arm_impdef_registers;
+    tests["arm_domain_register_aliases"] = arm_domain_register_aliases;
     tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
     tests["arm_exception_storm_ends"] = arm_exception_storm_ends;
     tests["arm_unmodelled_sysreg_stops"] = arm_unmodelled_sysreg_stops;

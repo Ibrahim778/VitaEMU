@@ -8,7 +8,7 @@ namespace vitaemu {
 namespace {
 // Banks of 0x4000 bytes: every core at once, what the cores share, then each core's own.
 constexpr Addr kBankSize = 0x4000, kFirstCore = 2;
-constexpr Addr kClockStatus = 0x010, kClearStatus2 = 0x114, kStatus2 = 0x118, kEnable2 = 0x110;
+constexpr Addr kClocks = 0x008, kClockStatus = 0x010, kClearStatus2 = 0x114, kStatus2 = 0x118, kEnable2 = 0x110;
 constexpr Addr kStatus = 0x12C, kEnable = 0x130, kClear = 0x134;
 constexpr std::uint32_t kTold = 0x4000, kMaster = 0x80000000;  // of the status: the microkernel's own event
 constexpr Addr kTasks0 = 0xB10, kTasks1 = 0xB1C, kTimer = 0x144;
@@ -72,7 +72,7 @@ std::uint32_t Sgx::read(Addr offset, unsigned size) {
         throw UnmappedOffset(name(), offset);
     const Addr bank = offset / kBankSize;
     // No clock is on while nothing is being done, and nothing takes any time here.
-    if (offset == kSharedClocks || offset == kSharedClocks2 || (bank >= kFirstCore && bank < kFirstCore + 4 && offset % kBankSize == kClockStatus))
+    if (offset == kSharedClocks || offset == kSharedClocks2 || (bank >= kFirstCore && bank < kFirstCore + 4 && (offset % kBankSize == kClockStatus || offset % kBankSize == kClocks)))
         return 0;
     // What the microkernel last did, which the driver watches to tell that it is alive: it
     // looks at least at its timer, a thousand times a second.

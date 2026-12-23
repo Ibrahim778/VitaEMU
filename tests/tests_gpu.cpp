@@ -1020,6 +1020,8 @@ void gpu_microkernel() {
     gpu.write(0xC84, 4, kDirectory);
     gpu.write(0xA68, 4, program);
     CHECK(gpu.read(0xB10, 4) == 0);
+    for (Addr core = 1; core < 6; core++)
+        CHECK(gpu.read(core * 0x4000 + 8, 4) == 0);  // no clock is on, asked before the power goes
     gpu.write(0x8AC0, 4, 1);
     now = 5'000'000'000;
     CHECK(memory.word(host) == 1 && gpu.read(0xB10, 4) == 5 && !diag.stopped());

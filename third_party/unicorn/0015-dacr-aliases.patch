@@ -1,0 +1,25 @@
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -554,6 +554,22 @@ static const ARMCPRegInfo not_v8_cp_reginfo[] = {
+       .writefn = dacr_write, .raw_writefn = raw_write,
+       .bank_fieldoffsets = { offsetoflow32(CPUARMState, cp15.dacr_s),
+                              offsetoflow32(CPUARMState, cp15.dacr_ns) } },
++    /*
++     * VitaEMU: the same register at two more places, where the console's kernel
++     * keeps it over a sleep. Everywhere else under c3 is still unmodelled.
++     */
++    { .name = "VITA_DACR1", .cp = 15, .opc1 = 0, .crn = 3, .crm = 0, .opc2 = 1,
++      .type = ARM_CP_ALIAS | ARM_CP_OVERRIDE,
++      .access = PL1_RW, .accessfn = access_tvm_trvm,
++      .writefn = dacr_write, .raw_writefn = raw_write,
++      .bank_fieldoffsets = { offsetoflow32(CPUARMState, cp15.dacr_s),
++                             offsetoflow32(CPUARMState, cp15.dacr_ns) } },
++    { .name = "VITA_DACR2", .cp = 15, .opc1 = 0, .crn = 3, .crm = 0, .opc2 = 2,
++      .type = ARM_CP_ALIAS | ARM_CP_OVERRIDE,
++      .access = PL1_RW, .accessfn = access_tvm_trvm,
++      .writefn = dacr_write, .raw_writefn = raw_write,
++      .bank_fieldoffsets = { offsetoflow32(CPUARMState, cp15.dacr_s),
++                             offsetoflow32(CPUARMState, cp15.dacr_ns) } },
+     /* ARMv7 allocates a range of implementation defined TLB LOCKDOWN regs.
+      * For v6 and v5, these mappings are overly broad.
+      */

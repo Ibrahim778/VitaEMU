@@ -338,7 +338,7 @@ foreach(t
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
-        arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
+        arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
         arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code

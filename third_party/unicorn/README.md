@@ -272,6 +272,14 @@ is twice as large; an invalidation of one page empties all of it. Six in ten of 
 
 - `qemu/include/exec/tb-hash.h`, `qemu/include/hw/core/cpu.h`, `qemu/accel/tcg/translate-all.c`.
 
+### 0015-dacr-aliases.patch
+
+The domain access control register at `p15, 0, c3, c0` with opcode 1 and 2 as well: the kernel
+keeps it through the second and sets it through the first when the console sleeps and wakes. The
+rest of `c3` still stops the run. Tested by `arm_domain_register_aliases`.
+
+- `qemu/target/arm/helper.c`: `not_v8_cp_reginfo`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
