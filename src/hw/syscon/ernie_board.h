@@ -9,6 +9,7 @@
 #include "common/bytes.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/board/battery.h"
 #include "hw/board/controls.h"
 #include "hw/board/touch_panel.h"
 
@@ -18,6 +19,7 @@ struct ErnieConfig {
     Bytes flash;               // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
     Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
     bool power_button = true;  // held from the start until 20 ms after the link opens; false: never pressed
+    Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
 };
 
 class ErnieBoard {
@@ -58,6 +60,8 @@ public:
     // What the user holds from now on. The button that switched the console on is let go by
     // itself (ErnieConfig::power_button), whatever this says before then.
     void set_controls(const Controls& controls);
+    // The battery and the charger from now on. The firmware looks at them when it next does.
+    void set_battery(const Battery& battery);
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

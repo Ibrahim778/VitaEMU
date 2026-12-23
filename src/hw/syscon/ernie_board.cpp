@@ -16,6 +16,7 @@
 #include "hw/syscon/k0r_serial.h"
 #include "hw/syscon/k0r_timers.h"
 #include "hw/syscon/nvs_journal.h"
+#include "hw/syscon/power_chips.h"
 
 namespace vitaemu {
 namespace {
@@ -25,6 +26,9 @@ constexpr unsigned kNoPort = 10, kPorts = 16;
 constexpr unsigned kRequestPort = 1, kRequestBit = 6, kRequestPin = 5;  // P1.6 is INTP5
 constexpr unsigned kButtonPort = 4, kButtonBit = 6, kButtonPin = 1;  // P4.6 is INTP1 too
 constexpr unsigned kPsPin = 13;  // P11.5 is INTP13
+// The 3G modem's status line. No modem is powered, so it is low; high, the firmware waits
+// 9 s at a switch-off for it to drop. docs/hardware/board-power.md.
+constexpr unsigned kModemPort = 12, kModemBit = 6;
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
 constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
@@ -100,6 +104,8 @@ struct ErnieBoard::Parts {
     K0rTimers timers{registers, interrupts, scheduler, diag};
     K0rRtc rtc{registers, interrupts, scheduler, diag};
     K0rI2c i2c{registers, interrupts, scheduler, diag};
+    PowerController power_controller;
+    BatteryChip battery_chip;
     K0rHostLink host{ram, registers, interrupts, scheduler, diag};
     K0rSerial touch_link{registers, interrupts, scheduler, diag};
     K0rAdc adc{registers, interrupts, scheduler};
@@ -130,6 +136,9 @@ struct ErnieBoard::Parts {
         for (unsigned axis = 0; axis < controls.sticks.size(); axis++)
             adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
         cpu.set_interrupts(&interrupts);
+        battery_chip.set_battery(config.battery);
+        i2c.attach(0xD0, power_controller);
+        i2c.attach(0xA4, battery_chip);
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
         touch_link.on_byte = [this](std::uint8_t sent) {
             const std::uint8_t a = touch[0].exchange(sent), b = touch[1].exchange(sent);
@@ -139,6 +148,7 @@ struct ErnieBoard::Parts {
         bus.map_device(kRomSize, 2, std::make_shared<RomSize>());
         bus.set_observer(&diag);
         pins[kRequestPort] &= ~(1u << kRequestBit);  // no frame is asked for
+        pins[kModemPort] &= ~(1u << kModemBit);
         if (config.power_button) {
             held = true;
             pins[kButtonPort] &= ~(1u << kButtonBit);
@@ -305,6 +315,7 @@ void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done
 void ErnieBoard::on_soc(std::function<void(bool)> line) { parts_->on_soc = std::move(line); }
 void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
+void ErnieBoard::set_battery(const Battery& battery) { parts_->battery_chip.set_battery(battery); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }
