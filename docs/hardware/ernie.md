@@ -197,7 +197,7 @@ from the SoC on 3.60.
 | 0x481 | 1 | extra UART flag |
 | 0x483 | 1 | safe mode flags; `0xFF` normal |
 | 0x484 | 1 | factory diagnostic result |
-| 0x486 | 1 | memory card emulation flag |
+| 0x486 | 1 | bit 0 clear: `ux0` is a partition of the eMMC, not a card in the slot (`vitaemu-fw console card`) |
 | 0x487 | 1 | unknown, read by second_loader |
 | 0x4A0 | 1 | update mode; `0xFF` none |
 | 0x4A4 | 4 | system language |

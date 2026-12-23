@@ -222,7 +222,7 @@ foreach(t
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults
-        console_create console_save_load console_dip_switches console_install_version
+        console_create console_save_load console_dip_switches console_memory_card console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
         slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365

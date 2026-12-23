@@ -117,6 +117,7 @@ this page, it is a bug.
 | 112 | A texture's smaller copies: bit 9 of the first word mixes the two nearest, the bias counts eighths from 31, the longer of the two slopes gives the level, and a level that a program names has no bias added. A count of copies of 15 means none | How the hardware chooses among the copies. Their order and places are certain: the firmware's own pictures show them | `src/hw/gpu/texture.cpp`; `docs/hardware/gpu.md` | A reading of a console |
 | 113 | With four samples a pixel, the pixel program runs with the values of the pixel's middle, once for all samples or once for each; the mean of four bytes is rounded to the nearest | Which parts of a program run for each sample on the hardware, and how it rounds. The places of the samples come from the command itself | `src/hw/gpu/renderer.cpp`; `docs/hardware/gpu.md` | A reading of a console |
 | 114 | Between two pieces of a hash of DMA controller 5, memory has its eight words and its length in bytes, 64 bits, each with the least significant byte first. The driver only hands them back | How the hardware writes them | `src/hw/soc/dmac.cpp`; `docs/hardware/dmac.md` | A program that reads or makes them itself |
+| 115 | `vitaemu-fw console card on` makes a PDEL-1000 keep its memory card in a partition of its eMMC. Without it the slot is empty | A board with built-in storage, or a card with a certificate signed by Sony | `src/console/console.cpp`; `docs/hardware/ernie.md` | Firmware that compares the setting with the board |
 
 ## Proven against Sony's files
 

@@ -76,6 +76,7 @@ Console Console::create(Random& random) {
     c.nvs_[0x480] = 1;  // bit 0 set: no QA token stored, so the loader skips its QA token check
     // 0x481 stays 0xFF: the loader does not ask the syscon to power the debug UART.
     // 0x4A0 stays 0xFF: no update in progress; it becomes the boot loader's first boot flag.
+    // 0x486 stays 0xFF: no memory card (set_memory_card).
     c.nvs_[0x4C4] = 0;
     c.scratchpad_.assign(kScratchpadSize, 0);  // on a devkit: every DIP switch off (set_dip_switch)
 
@@ -114,6 +115,10 @@ void Console::set_installed_version(std::uint32_t fw, const SmiKeys& keys) {
     idstorage_.set_leaf(kSmiLeaf, build_smi_leaf(fw, slot(0x213), keys, smi_key_));
     installed_version_ = fw;
 }
+
+void Console::set_memory_card(bool on) { nvs_.at(0x486) = on ? 0xFE : 0xFF; }
+
+bool Console::memory_card() const { return !(nvs_.at(0x486) & 1); }
 
 bool Console::dip_switch(unsigned n) const {
     if (n > 255)

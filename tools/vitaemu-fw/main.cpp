@@ -40,6 +40,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...\n"
+        "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
@@ -55,6 +56,8 @@ void usage(std::FILE* to) {
         "             part prints nothing (second_loader still sends its one warning line).\n"
         "             Switches 96-127 cannot be set: they are the ASLR seed, which\n"
         "             second_loader draws itself.\n"
+        "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
+        "             which install lays out and formats either way.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
         "             --overlay writes only a file for later changes; the storage itself is\n"
         "             rebuilt from the PUP on each run.\n"
@@ -218,6 +221,16 @@ int console_new(const std::string& dir, const Options& options, const std::vecto
     return 0;
 }
 
+int console_card(const std::string& dir, const std::string& what) {
+    if (what != "on" && what != "off")
+        throw UsageError("console card takes on or off; \"" + what + "\" is neither");
+    Console console = Console::load(dir);
+    console.set_memory_card(what == "on");
+    console.save_state(dir);
+    std::printf("the memory card of %s is %s\n", dir.c_str(), what.c_str());
+    return 0;
+}
+
 int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
     const bool to_image = options.count("image") != 0, to_overlay = options.count("overlay") != 0;
     if (to_image == to_overlay)
@@ -369,6 +382,8 @@ int main(int argc, char** argv) {
             return syscon(positional[1], keys_dir);
         if (command == "console" && positional.size() == 3 && positional[1] == "new")
             return console_new(positional[2], options, dips);
+        if (command == "console" && positional.size() == 4 && positional[1] == "card")
+            return console_card(positional[2], positional[3]);
         if (command == "install" && positional.size() == 2)
             return install(positional[1], options, keys_dir);
         if (command == "stage0" && positional.size() == 1)

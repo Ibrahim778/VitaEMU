@@ -666,6 +666,20 @@ void console_create() {
 
 // DIP switches are bits of the syscon's scratchpad, where second_loader reads them
 // (docs/boot/kbl-param.md).
+void console_memory_card() {
+    const fs::path dir = scratch_dir("console_memory_card");
+    Random random = Random::from_seed(hex("0c"));
+    Console c = Console::create(random);
+    CHECK(!c.memory_card() && c.nvs()[0x486] == 0xFF);
+    c.set_memory_card(true);
+    CHECK(c.memory_card() && c.nvs()[0x486] == 0xFE);
+    c.save(dir);
+    c = Console::load(dir);
+    CHECK(c.memory_card());
+    c.set_memory_card(false);
+    CHECK(!c.memory_card() && c.nvs()[0x486] == 0xFF);
+}
+
 void console_dip_switches() {
     const fs::path dir = scratch_dir("console_dip_switches");
     Console c = console_a();
@@ -1642,6 +1656,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["idstorage_defaults"] = idstorage_defaults;
     tests["console_create"] = console_create;
     tests["console_save_load"] = console_save_load;
+    tests["console_memory_card"] = console_memory_card;
     tests["console_dip_switches"] = console_dip_switches;
     tests["console_install_version"] = console_install_version;
     tests["personalise_roundtrip"] = personalise_roundtrip;

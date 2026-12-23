@@ -57,6 +57,10 @@ public:
     void set_dip_switch(unsigned n, bool on);
     static void check_dip_switch_can_be_set(unsigned n);  // throws what set_dip_switch would
     bool dip_switch(unsigned n) const;
+    // The memory card that is a partition of the eMMC (bit 0 of the syscon's setting 0x486,
+    // clear when it is used). Without it ux0 is a card in the slot, and there is none.
+    void set_memory_card(bool on);
+    bool memory_card() const;
     const RsaPrivateKey& smi_key() const { return smi_key_; }
     // 16 bytes each, fixed when the console is created.
     Bytes ps_code() const;

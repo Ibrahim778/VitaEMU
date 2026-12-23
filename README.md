@@ -64,6 +64,7 @@ vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
+vitaemu-fw console card <console-dir> on|off
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
@@ -135,6 +136,10 @@ vitaemu-fw console new D:\vita\console1
 vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
 vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out second_loader.bin
 ```
+
+`console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
+as the consoles with built-in storage have. Photos and Music need one. A card for the slot is
+not emulated: a real one holds a certificate that Sony signed.
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):
