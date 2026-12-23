@@ -290,3 +290,25 @@ VitaEMU is licensed under the GNU General Public License, version 2 only: see
 GPL-2.0 and is linked into the programs. Code ported from other projects and what is
 fetched at build time are listed, with their licences, in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Reference material
+
+The PS Vita:
+
+- [HENkaku wiki](https://wiki.henkaku.xyz/vita/Main_Page): the console's hardware, boot chain and kernel.
+- [PS Vita Developer wiki](https://www.psdevwiki.com/vita/): boards, chips and keys.
+- [psp2](https://github.com/shoui520/psp2): an AI-assisted reconstruction of the firmware's source.
+- [sceutils](https://github.com/TeamMolecule/sceutils): unpacks and decrypts firmware.
+- [mepulator](https://github.com/ProximaV/mepulator): an emulator of the security processor, and [rl78prox](https://github.com/ProximaV/rl78prox): the syscon's processor for IDA Pro.
+- [zeliboba](https://github.com/emu-russia/zeliboba) and [Vita3K](https://github.com/Vita3K/Vita3K): other PS Vita emulators.
+- [vita-headers](https://github.com/vitasdk/vita-headers) and the [VitaSDK documentation](https://docs.vitasdk.org/): the system's functions and types.
+
+Processors and formats:
+
+- Arm: [Cortex-A9](https://support.arm.com/documentation/100511/latest/), [Cortex-A9 MPCore](https://support.arm.com/documentation/100486/latest/) and [L2C-310 cache controller](https://support.arm.com/documentation/ddi0246/latest/) reference manuals.
+- Renesas: [78K0R instruction manual](https://www.renesas.com/en/document/mas/78k0r-microcontrollers-instructions), for the syscon.
+- [GNU binutils and GDB](https://sourceware.org/binutils/): descriptions of the MeP and RL78 instruction sets.
+- [ITU-T H.264](https://www.itu.int/rec/T-REC-H.264): the video standard.
+- [Unicorn](https://github.com/unicorn-engine/unicorn) and [QEMU](https://www.qemu.org/docs/master/): the translator that runs the ARM cores.
+
+What each part of VitaEMU was built from is named in its page under [docs/hardware](docs/hardware) and [docs/boot](docs/boot).
