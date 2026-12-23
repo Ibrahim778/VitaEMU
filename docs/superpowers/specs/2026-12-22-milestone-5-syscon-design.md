@@ -304,6 +304,11 @@ key's headings. `docs/boot/kbl-param.md`: the fields that change.
 
 ## Stages
 
+> **Changed in stage 3's plan** (`../plans/2026-12-23-milestone-5-stage-3-ernie-board.md`), after
+> measuring: a first start writes 28 records behind the console's NVS, a second start nothing; the link
+> opens at 1745 ms; the A/D converter and the other serial ports stop the run when used; DMA and serial
+> transfers belong to stage 4; `0xFF`, the chip's reset, ends the run.
+
 A plan for each. Each ends with the suite green with and without firmware, and writes down
 beforehand where the real firmware is expected to get.
 
@@ -311,7 +316,7 @@ beforehand where the real firmware is expected to get.
 |---|---|---|
 | 1 | key by name, package, checksum, flash image | `vitaemu-fw syscon <PUP>` lists the four packages as good; the image's vectors all point into present blocks |
 | 2 | the interpreter, every instruction tested | the real image runs from its reset vector to the first register nobody modelled. Measured later: that is 3 instructions, so stage 2's plan adds a run in step with the trial, from reset to the handshakes |
-| 3 | the board: registers, flash library, journal, kept RAM, button | alone, with the button up: off, idle, no flash write, two runs the same. Button held: link open, near 1.8 s |
+| 3 | the board: registers, flash library, journal, kept RAM, button | alone, with the button up: off, idle, no flash write at a second start, two runs the same. Button held: link open, near 1.8 s |
 | 4 | the link, with a test program as the SoC | versions, wake factor `14 FF`, both handshakes, NVS, scratchpad, a sealed read and a sealed write read back from the journal |
 | 5 | the sixth processor, `Spi`, `Gpio`, install, `--syscon` | both consoles reach today's end with either syscon; same digest at slices 1, 16, 256, 4096 and `--arm-fresh` |
 

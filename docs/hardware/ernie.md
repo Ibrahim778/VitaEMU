@@ -15,8 +15,7 @@ only from update packages. The firmware detects its board from the hardware info
 
 The 78K0R is a processor of 16 bits with 8-bit registers in four banks, 256 KiB of flash and
 12 KiB of RAM. [k0r.md](k0r.md) has its rules; `src/cpu/rl78` runs it, checked on the real
-firmware. The chip's devices are not modelled yet, so the firmware stops at the first
-register it writes, `0xFFFA0`, after three instructions.
+firmware. The rest of the chip and what is around it is under "The board" below.
 
 ## The update package and the flash
 
@@ -46,6 +45,54 @@ The flash of a 78K0R board is 256 KiB. On `0x00416000`, the board VitaEMU emulat
 | `0x3C000`-`0x3FFFF` | non-volatile storage. Not in the update either |
 
 Erased is `0xFF` ([STANDINS](../STANDINS.md), 83).
+
+## The board
+
+`ErnieBoard` (`src/hw/syscon/ernie_board.h`) runs the 3.65 firmware by itself. It has the
+registers that firmware touches and no others: anything else stops the run. The table of
+them is in the plan of milestone 5, stage 3. What it does with them:
+
+- **Pins.** P4.6 is the power button, low when pressed, and also INTP1. P9.5 switches the
+  board's power on, P5.6 opens the link to the SoC, P1.7 rises soon after. Every other input reads high.
+- **The chip's timers.** TM10 ticks every 4.000 ms (vector `0x56`) and drives everything. TM02 and
+  TM03 count once, for short waits. The RTC interrupts every half second (vector `0x36`).
+- **I2C.** With nobody there the firmware tries addresses `0xD0` and `0xA4` 26 times in the first
+  0.2 s, and `0xD0` three times more at power-on, and goes on.
+- **Start with the button held**, at 8 MHz: board power on at 1741 ms, link open at 1745 ms, P1.7 at
+  1769 ms. With the button up none of these comes; it sleeps between ticks, and in 6 s runs 1.6 million instructions.
+
+### The flash library
+
+The firmware calls `0xEFFF8` in the mask ROM with the command in register C of bank 3 and gets the
+status in B. A mailbox at `0xF0800` holds the address (3 bytes), the count, and the address of the
+data in RAM. `FLPMC` has to be `0x1D`; it takes a value only after `0xA5` in `PFCMD`, as value,
+complement, value.
+
+| Command | Does | Status |
+|---|---|---|
+| 0, 2 | start | 0 |
+| 3 | erases a block | 0 |
+| 6 | verifies a block | 0 |
+| 8 | blank check | 0, or `0x1B` |
+| `0x17` | writes up to 64 words of 4 bytes | 0 |
+
+### The NVS journal
+
+16 blocks from `0x3C000`. The NVS is 124 records of 32 bytes: `nvs.bin`'s `0xB60` bytes, then `0x420` more.
+
+| Blocks | Contents |
+|---|---|
+| 0-3, data | `0x55555500` (block 0) or `0x55555555`, a word of ones, 31 records, and 2 at `+0x3E8` |
+| 4-7 | erased |
+| 8-15, changes | `0xAAAAAAAA`, a word of ones, 25 entries of 40 bytes: record number, `FFFF`, 32 bytes, `0xFF00FFFF` once written. The last one counts |
+
+With an erased area the firmware makes the same 16 blocks itself. At a first start it writes its own 64 bytes
+at `0xF40` in 28 records; at a second start it writes nothing.
+
+### The kept RAM
+
+At `0xFD900`: `0xA55A`, a checksum (`0xFFFF` less the sum of the `0xFC` bytes from 4), the cause of the last
+reset, clock and alarm, and the scratchpad from `0x0E`.
 
 ## Packets
 

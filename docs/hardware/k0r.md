@@ -99,6 +99,11 @@ part of this: it is a `K0rInterruptController`, which the chip's model provides.
 The report has the address of the instruction and that of the data. It never has the opcode
 or a value: with the real firmware these would be parts of it.
 
+## Code in the mask ROM
+
+`set_rom_call` puts host code at one address outside the flash: reaching it runs the function and
+returns to the caller, in no time. The board uses it for the flash library ([ernie.md](ernie.md)).
+
 ## What it was checked against
 
 - **The tables.** The manual's table 5-5 (operands, length, both clocks) was read by a script and

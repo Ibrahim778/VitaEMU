@@ -80,7 +80,7 @@ reads give what was written, nothing else happens.
 | Serial start and stop, `2` | `SS0` F0122, `ST0` F0124, `ST1` F0164, `SS2` F0212, `ST2` F0214: read 0 |
 | Serial data, `2`, secret | `SDR00` FFF10, `SDR02` FFF44, `SDR20` FFF4C, `SDR21` FFF4E: a word write sets the speed; a byte access stops the run |
 | Flash control | `BECTL` FFFBE (stored), `PFCMD` FFFC0, `FLPMC` FFFC4; the library's mailbox `FSLADDR` F0800 (`2`), F0802, F0803, `FSLPTR` F0804 (`2`), F0806 |
-| Mask ROM | `0xEFFD0` (`2`), read only: 4 x the number of blocks, `0x400` |
+| Mask ROM | `0xEFFD0` (`2`, its bytes too), read only: 4 x the number of blocks, `0x400` |
 
 **Rules.**
 
@@ -172,7 +172,7 @@ record number (2 bytes), `FFFF`, 32 bytes, `0xFF00FFFF` once written. The last w
 the order of blocks and entries. Everything else is `FF`. Kept RAM: word `0xA55A`; word `0xFFFF` minus the sum
 of the `0xFC` bytes from 4; then 10 zero bytes (reset cause, clock, alarm, 1 of padding); the scratchpad from `0x0E`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 `nvs_journal_layout`: for a ramp of `0xB60` bytes: size, the marks and header bytes at their offsets; byte
 `0x3E0` of the NVS is at `0x408`; NVS `0xB60` to `0xF7F` is `FF`; blocks 4-7 are all `FF`. Sizes `0xB5F` and `0xB61`:
@@ -185,11 +185,11 @@ written mark is ignored. A journal with block 2 erased, or with block 9 marked a
 `kept_ram_layout`: magic, the scratchpad at `0x0E`, and the check sum computed in the test over bytes 4 to `0xFF`.
 Size `0xFF`: `FormatError`.
 
-- [ ] **Step 2:** `bt.sh nvs_journal_layout nvs_journal_reads_back kept_ram_layout`. Expected: compile error, no
+- [x] **Step 2:** `bt.sh nvs_journal_layout nvs_journal_reads_back kept_ram_layout`. Expected: compile error, no
   header.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `Syscon: the NVS journal and the kept RAM`
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `Syscon: the NVS journal and the kept RAM`
 
 ---
 
@@ -229,7 +229,7 @@ public:
 };
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 `k0r_register_table`: a word register written whole, then its high byte alone: the hook sees each new word once, with
 the old one;
@@ -247,10 +247,10 @@ writing is a request. Every write to `IF`, `MK`, `PR` calls `hold` once; reads d
 `k0r_pin_edges`: INTP1 with `EGN0` bit 1: falling requests `0x0A`, rising nothing; with `EGP0` bit 1 the reverse; with
 neither, nothing.
 
-- [ ] **Step 2:** `bt.sh` with the three. Expected: compile error.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4:** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `Syscon: the table of registers and the interrupt unit`
+- [x] **Step 2:** `bt.sh` with the three. Expected: compile error.
+- [x] **Step 3: Implement.**
+- [x] **Step 4:** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `Syscon: the table of registers and the interrupt unit`
 
 ---
 
@@ -264,7 +264,7 @@ neither, nothing.
   built from
   `(K0rRegisters&, K0rInterruptUnit&, Scheduler&, Diagnostics&)`, with no other public function.
 
-- [ ] **Step 1: Write the failing tests.** A rig with a bus, the table, the unit and a scheduler; no processor.
+- [x] **Step 1: Write the failing tests.** A rig with a bus, the table, the unit and a scheduler; no processor.
 
 `k0r_timer_repeats`: `TPS1 = F0`, `TMR10 = 0`, `TDR10 = 7D00`, `TS1 = 1`: no request after 32,000 clocks, one after
 32,001, the next
@@ -290,10 +290,10 @@ D0`: `0x2A` after 171 clocks, `IICS` is
 stops. The sink of
 `Channel::Syscon` got `I2C: no device at 0xD0`: an address, no data.
 
-- [ ] **Step 2:** `bt.sh` with the six. Expected: compile error.
-- [ ] **Step 3: Implement.** Each start keeps the scheduler's id and cancels the one before.
-- [ ] **Step 4:** the same command. Expected: PASS.
-- [ ] **Step 5: Commit** `Syscon: timers, the clock's interrupt, and I2C without devices`
+- [x] **Step 2:** `bt.sh` with the six. Expected: compile error.
+- [x] **Step 3: Implement.** Each start keeps the scheduler's id and cancels the one before.
+- [x] **Step 4:** the same command. Expected: PASS.
+- [x] **Step 5: Commit** `Syscon: timers, the clock's interrupt, and I2C without devices`
 
 ---
 
@@ -316,7 +316,7 @@ public:
 };
 ```
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 `k0r_rom_call`: a program calls `0xEFFF8` with `CALL !!addr20`; the function sees PC `0xEFFF8` and changes a register;
 the
@@ -337,11 +337,11 @@ block number and nothing of the data.
 `flash_mode_sequence`: `A5`, `1D`, `E2`, `1D` sets `FLPMC` to `1D`. Without `A5`, or with a wrong complement: the run
 stops.
 
-- [ ] **Step 2:** `bt.sh` with the four. Expected: compile error.
-- [ ] **Step 3: Implement.** A write or an erase is told to `Channel::Syscon` as `flash: 8 bytes written in block 248`
+- [x] **Step 2:** `bt.sh` with the four. Expected: compile error.
+- [x] **Step 3: Implement.** A write or an erase is told to `Channel::Syscon` as `flash: 8 bytes written in block 248`
   or `flash: block 248 erased`.
-- [ ] **Step 4:** the same command, then all `k0r_` tests. Expected: PASS.
-- [ ] **Step 5: Commit** `Syscon: the mask ROM's flash library`
+- [x] **Step 4:** the same command, then all `k0r_` tests. Expected: PASS.
+- [x] **Step 5: Commit** `Syscon: the mask ROM's flash library`
 
 ---
 
@@ -384,7 +384,7 @@ executed` for `FF` in a block that is all `FF`; `syscon asleep` when it sleeps, 
 come.
 Changes of P9.5, P5.6 and the button are told to `Channel::Syscon` with their time.
 
-- [ ] **Step 1: Write the failing tests.** Programs are made of bytes, as in `tests_k0r.cpp`, in a flash with a
+- [x] **Step 1: Write the failing tests.** Programs are made of bytes, as in `tests_k0r.cpp`, in a flash with a
   journal.
 
 `ernie_ports`: undriven inputs read 1; an output reads its latch; `P4` with the button up reads bit 6 as 1, held as 0;
@@ -416,12 +416,12 @@ that was written: the program writes `5A` and the test looks for it.
 
 `ernie_kept_ram`: `0xFD900` holds `make_kept_ram`'s bytes and every other RAM byte is 0 before the first step.
 
-- [ ] **Step 2:** `bt.sh` with the eight. Expected: compile error.
-- [ ] **Step 3: Implement.** `step`: `cpu.run(1)`, then the scheduler moves by its clocks. If the chip sleeps and
+- [x] **Step 2:** `bt.sh` with the eight. Expected: compile error.
+- [x] **Step 3: Implement.** `step`: `cpu.run(1)`, then the scheduler moves by its clocks. If the chip sleeps and
   nothing is pending
   after that, the scheduler moves to its next event. A register sees the time at which its instruction began.
-- [ ] **Step 4:** the same command, then the suite without firmware. Expected: PASS.
-- [ ] **Step 5: Commit** `Syscon: the board`
+- [x] **Step 4:** the same command, then the suite without firmware. Expected: PASS.
+- [x] **Step 5: Commit** `Syscon: the board`
 
 ---
 
@@ -433,7 +433,7 @@ design.
 **Interfaces:** Consumes `ErnieBoard`; the image as in `k0r_real_start`. The tests' NVS is a ramp, their scratchpad
 too.
 
-- [ ] **Step 1: Write the tests** (they need `VITAEMU_FW_365` and `VITAEMU_KEYS`; skip without). Written down
+- [x] **Step 1: Write the tests** (they need `VITAEMU_FW_365` and `VITAEMU_KEYS`; skip without). Written down
   beforehand:
 
 `ernie_real_button_up`, 6 s: P9.5 and P5.6 are never high; the last second has fewer than 500,000 instructions; at the
@@ -453,10 +453,10 @@ compared, not printed.)
 `ernie_real_journal`: 4.5 s with an erased journal area, and with `make_nvs_journal` of `0xB60` times `FF`: all 16
 blocks equal.
 
-- [ ] **Step 2:** `bt.sh` with the four. Expected: PASS. A stop is looked up by its address, in the trial and in psp2;
+- [x] **Step 2:** `bt.sh` with the four. Expected: PASS. A stop is looked up by its address, in the trial and in psp2;
   a register missing in the table
   gets a row, a test and a sentence here.
-- [ ] **Step 3: Against the trial, by hand.** `$S/syscon-trial/rtc4.py up|release 6000 rtc one zero` with a journal of
+- [x] **Step 3: Against the trial, by hand.** `$S/syscon-trial/rtc4.py up|release 6000 rtc one zero` with a journal of
   ones gives: button up 1,592,859
   instructions; held: P9.5 at 1733.14 ms, P5.6 at 1736.43, P1.7 at 1760.22; interrupts `0x2A` 26 and 29, `0x32` 1 and
   2, `0x36` 11, `0x56`
@@ -464,7 +464,7 @@ blocks equal.
   the same interrupt counts. The
   known differences are the length of an I2C stop (19 clocks here, 80 there) and `TS`, `SS`, `TT`, `ST` reading 0.
   Anything else is explained or fixed.
-- [ ] **Step 4: Documents.** `ernie.md`: the chip's parts and registers, the journal, the kept RAM, the power-on with
+- [x] **Step 4: Documents.** `ernie.md`: the chip's parts and registers, the journal, the kept RAM, the power-on with
   its times, the flash library;
   its sentence that the firmware stops at `0xFFFA0` goes. `k0r.md`: the ROM call. The design: the six changes above,
   each marked "changed in stage
@@ -479,8 +479,8 @@ blocks equal.
   | 88 | Pins nobody drives read high. A conversion of the A/D converter, or a byte sent on a serial port, stops the run | What is on the board |
   | 89 | The journal and the kept RAM are made from `nvs.bin` and the scratchpad. The last `0x420` bytes of the NVS are erased, and the firmware fills in 64 of them at every start. What it writes is lost at the end | The console's own |
 
-- [ ] **Step 5:** Debug and Release build; `full.sh`; the suite without firmware. Expected: all PASS.
-- [ ] **Step 6: Commit** `Syscon: the real firmware powers its board on`
+- [x] **Step 5:** Debug and Release build; `full.sh`; the suite without firmware. Expected: all PASS.
+- [x] **Step 6: Commit** `Syscon: the real firmware powers its board on`
 
 Then the final review of the branch, in the session, against the Review Focus. The merge is the user's word.
 
@@ -489,3 +489,9 @@ Then the final review of the branch, in the session, against the Review Focus. T
 No link, so nothing talks to the syscon: stage 4. Nothing in `vitaemu` changes: a run still uses `SysconModel` until
 stage 5, which
 also brings "power off" when P9.5 falls and the 5 s limit for a link that never opens.
+
+## What came out
+
+Built 2026-12-23. The numbers above are the trial's, which counted one clock for most instructions. With the
+manual's times: button up 1,593,327 instructions in 6 s; held: P9.5 at 1741.38 ms, P5.6 at 1745.45, P1.7 at
+1768.57. The events are the same: 26 and 29 I2C transfers to the same addresses, 84 writes of flash.
