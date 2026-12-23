@@ -1,0 +1,98 @@
+// The shader processor of the GPU: programs of 64-bit instructions over registers of 32
+// bits, which hold one 32-bit value, two 16-bit floats or four bytes. A program is decoded
+// once, then run for up to 64 vertices or pixels at a time. docs/hardware/gpu.md.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "hw/gpu/gpu_memory.h"
+#include "hw/gpu/texture.h"
+
+namespace vitaemu {
+
+// Where the code of the GPU is: an address of a program names one of these and an offset.
+using CodeBases = std::array<std::uint32_t, 16>;
+
+struct UsseOperand {
+    enum class Bank : std::uint8_t { Temporary, Output, Primary, Secondary, Internal, Constant, Immediate };
+    Bank bank = Bank::Temporary;
+    std::uint8_t reg = 0;                              // counts 32-bit registers; internal ones have four channels
+    std::array<std::uint8_t, 4> swizzle{0, 1, 2, 3};  // for each channel: 0-3 a channel of the source, then 0, 1, 2 and 0.5
+    bool negate = false, absolute = false;
+    std::uint32_t value = 0;                           // of an immediate
+};
+
+enum class UsseFormat : std::uint8_t { U8, S8, O8, U16, S16, F16, F32, C10 };
+
+struct UsseInstruction {
+    enum class Operation : std::uint8_t {
+        Mad, Mul, Add, Fraction, SlopeX, SlopeY, Min, Max, Dot, Move, Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, Blend, Texture
+    };
+    Operation operation;
+    UsseFormat from = UsseFormat::F32, to = UsseFormat::F32;
+    std::uint8_t mask = 15;    // the channels of the target that are written
+    std::uint8_t repeat = 1;   // once for each of as many registers
+    std::uint8_t channels = 4; // that a dot product sums
+    bool normalize = false;
+    UsseOperand target;
+    std::array<UsseOperand, 3> source;
+    // A blend: what each side's colour and alpha are multiplied by, and how the sides meet.
+    struct Factor {
+        enum class Of : std::uint8_t { Zero, FirstColour, SecondColour, FirstAlpha, SecondAlpha, Saturated } of = Of::Zero;
+        bool inverted = false;
+    };
+    std::array<Factor, 2> colour, alpha;
+    std::uint8_t colour_meets = 0, alpha_meets = 0;  // add, subtract, the smaller, the larger
+};
+
+struct UsseProgram {
+    std::vector<UsseInstruction> instructions;
+    unsigned temporaries = 0;  // how many it uses
+    unsigned textures = 0;     // how many of its instructions read one
+};
+
+// Throws GpuUnknown for an instruction that is not known, GpuFault for code that is not there.
+// A secondary program computes what stays the same for all pixels: what it calls primary
+// registers are the secondary ones.
+UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary);
+std::uint32_t usse_address(const CodeBases& bases, std::uint32_t program);
+
+// 16-bit floats, in the low or the high half of each word.
+void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count);
+std::uint32_t to_half(float value);
+void to_halves(const float* values, std::uint32_t* out, unsigned count);  // in the low half
+float from_half(std::uint32_t half);
+
+class UsseMachine {
+public:
+    static constexpr unsigned kLanes = 64;  // of pixels: two lines of 32
+    static constexpr unsigned kRegisters = 128 + 20;  // room for what starts at the last one
+    using Register = std::array<std::uint32_t, kLanes>;
+    using Uniforms = std::array<std::uint32_t, kRegisters>;
+
+    alignas(32) std::array<Register, kRegisters> temporary{}, primary{};
+    alignas(32) std::array<Register, kRegisters> output{};
+
+    // textures is what each instruction that reads one reads, in their order.
+    void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes);
+
+private:
+    using Values = std::array<float, kLanes>;
+    void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
+    void store(const UsseOperand& operand, UsseFormat format, unsigned mask);
+    const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
+    std::uint32_t* target(const UsseOperand& operand, unsigned offset);
+    void pack(const UsseInstruction& op);
+    void bits(const UsseInstruction& op);
+    void blend(const UsseInstruction& op);
+    void texture(const UsseInstruction& op, const Texture& from);
+
+    alignas(32) std::array<std::array<Values, 4>, 4> internal_{};
+    alignas(32) std::array<Values, 4> result_{};
+    Uniforms* secondary_ = nullptr;
+    unsigned lanes_ = 0;
+};
+
+}  // namespace vitaemu

@@ -1,0 +1,82 @@
+#include "hw/gpu/pds.h"
+
+#include <cstdio>
+
+namespace vitaemu {
+
+namespace {
+constexpr std::uint32_t kHalt = 0xAF00'0000;
+constexpr unsigned kIterate = 2, kLoad = 3, kTexture = 4, kShader = 5, kState = 6;  // where a move sends its words
+
+std::string hex(std::uint32_t v) {
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
+    return text;
+}
+}  // namespace
+
+PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
+    // The data are two banks: words 0 and 1 of every four, and words 2 and 3.
+    std::vector<std::uint32_t> words(data * 4 + 4);
+    memory.read(at, words.data(), data * 16);
+    const auto bank0 = [&](std::uint32_t n) { return n < data ? &words[4 * n] : throw GpuUnknown("a PDS program that reads past its data"); };
+    const auto bank1 = [&](std::uint32_t n) { return bank0(n) + 2; };
+
+    PdsProgram program;
+    std::uint32_t stride = 0;  // of the vertex stream whose place was computed last
+    constexpr unsigned kLongest = 256;
+    for (unsigned n = 0; n < kLongest; n++) {
+        const std::uint32_t code = memory.word(at + data * 16 + 4 * n);
+        if (code == kHalt)
+            return program;
+        if ((code & 0xFFFF'E1FF) == 0x6780'0070) {  // the vertex's number times the stream's stride
+            const std::uint32_t stream = code >> 9 & 15;
+            stride = bank1(stream / 2)[stream & 1];
+            continue;
+        }
+        if ((code & 0xFF03'FFFF) == 0x2F01'81A3) {  // an attribute, from there
+            const std::uint32_t* const from = bank0(code >> 18 & 63);
+            program.loads.push_back({from[0], (from[1] & 0xFF) + 1, from[1] >> 8 & 0xFF, stride});
+            continue;
+        }
+        if (code >> 27)
+            throw GpuUnknown("PDS instruction " + hex(code));
+        // Two words of each bank are at hand; four fields choose among them.
+        const auto from = [&](std::uint32_t which) { return (which & 2 ? bank1(code >> 12 & 63) : bank0(code >> 18 & 63))[which & 1]; };
+        const auto moved = [&](unsigned word) { return from(code >> (10 - 2 * word) & 3); };
+        switch (code & 15) {
+        case kIterate:
+            // Only the first of the four words counts; the bits that would choose the others
+            // say how it is wanted.
+            program.inputs.push_back({moved(0), (code & 0x40) != 0, (code & 0x10) != 0, false, false, {}});
+            break;
+        case kLoad:
+            if (moved(1) >> 16)
+                throw GpuUnknown("a PDS load of " + hex(moved(1)));
+            program.loads.push_back({moved(0), (moved(1) & 0xFF) + 1, moved(1) >> 8 & 0xFF, 0});
+            break;
+        case kTexture: {
+            PdsInput* const input = program.inputs.empty() ? nullptr : &program.inputs.back();
+            if (!input || input->textured)
+                throw GpuUnknown("a texture that is read without a place");
+            input->textured = true;
+            input->halves = (code & 0x20) != 0;
+            if (code & 0xFD0)
+                throw GpuUnknown("PDS instruction " + hex(code));
+            input->texture = {from(0), from(1), from(2), from(3)};
+            break;
+        }
+        case kShader:
+            program.shader = moved(0);
+            program.has_shader = true;
+            break;
+        case kState:
+            break;  // the tiles that the end of a scene concerns
+        default:
+            throw GpuUnknown("PDS instruction " + hex(code));
+        }
+    }
+    throw GpuUnknown("a PDS program without an end");
+}
+
+}  // namespace vitaemu

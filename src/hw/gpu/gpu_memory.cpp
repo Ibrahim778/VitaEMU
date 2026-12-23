@@ -74,4 +74,47 @@ void GpuMemory::set_word(std::uint32_t at, std::uint32_t value) {
     write(at, bytes, 4);
 }
 
+std::uint8_t* GpuView::page(std::uint32_t at) {
+    auto& table = pages_[at >> 22];
+    if (!table)
+        table = std::make_unique<std::array<std::uint8_t*, 1024>>();
+    std::uint8_t*& page = (*table)[at >> 12 & 1023];
+    if (!page) {
+        const std::optional<Addr> where = memory_.physical(at & ~(kPage - 1));
+        page = where ? bus_.ram(*where, kPage) : nullptr;
+        if (!page) {
+            char text[80];
+            std::snprintf(text, sizeof text, "it needs 0x%08x, which %s", static_cast<unsigned>(at), where ? "is no memory" : "has no page");
+            throw GpuFault(text);
+        }
+    }
+    return page;
+}
+
+void GpuView::read(std::uint32_t at, void* out, std::size_t size) {
+    for (std::size_t done = 0; done < size;) {
+        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % kPage;
+        const std::size_t length = std::min<std::size_t>(size - done, kPage - inside);
+        std::memcpy(static_cast<std::uint8_t*>(out) + done, page(here) + inside, length);
+        done += length;
+    }
+}
+
+bool GpuView::same(std::uint32_t at, const void* data, std::size_t size) {
+    for (std::size_t done = 0; done < size;) {
+        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % kPage;
+        const std::size_t length = std::min<std::size_t>(size - done, kPage - inside);
+        if (std::memcmp(static_cast<const std::uint8_t*>(data) + done, page(here) + inside, length))
+            return false;
+        done += length;
+    }
+    return true;
+}
+
+std::uint32_t GpuView::word(std::uint32_t at) {
+    std::uint8_t bytes[4];
+    read(at, bytes, 4);
+    return little(bytes);
+}
+
 }  // namespace vitaemu

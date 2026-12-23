@@ -13,7 +13,7 @@ constexpr Addr kStatus = 0x12C, kEnable = 0x130, kClear = 0x134;
 constexpr std::uint32_t kTold = 0x4000, kMaster = 0x80000000;  // of the status: the microkernel's own event
 constexpr Addr kTasks0 = 0xB10, kTasks1 = 0xB1C, kTimer = 0x144;
 constexpr Addr kEventProgram = 0xA68, kStart = 0x8AC0, kKick = 0x8AC8;
-constexpr Addr kBank0 = 0xC78, kDirectory0 = 0xC84, kDirectory1 = 0xC38;
+constexpr Addr kBank0 = 0xC78, kDirectory0 = 0xC84, kDirectory1 = 0xC38, kCodeBase = 0xA0C;
 constexpr Addr kSharedClocks = 0x4008, kSharedClocks2 = 0x4024;
 // The control block, and what it points at.
 constexpr Addr kHost = 0x04, kRing = 0x08, kCommands = 0xB4;
@@ -36,8 +36,11 @@ constexpr Addr kShared[] = {0x4000, 0x4004, 0x4020, 0x4080, 0x4144, 0x414C, 0x48
 constexpr Addr kEachCore[] = {0x090, 0x094, 0x098, 0x09C, 0xA58, 0xA68, 0xA6C, 0xA70, 0xBA0};
 }  // namespace
 
-Sgx::Sgx(Bus& bus, Diagnostics& diag, std::function<Picoseconds()> now) : bus_(bus), diag_(diag), now_(std::move(now)), queues_(bus) {
+Sgx::Sgx(Bus& bus, Diagnostics& diag, std::function<Picoseconds()> now) : bus_(bus), diag_(diag), now_(std::move(now)), queues_(bus), renderer_(bus) {
     queues_.on_done = [this] { tell_host(); };
+    queues_.on_geometry = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { renderer_.geometry(memory.directory(), command, code_bases()); };
+    queues_.on_scene = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { renderer_.scene(memory.directory(), command, code_bases()); };
+    queues_.on_transfer = [](GpuMemory&, const std::vector<std::uint32_t>&) { throw GpuUnknown("a copy of a picture"); };
     reset();
 }
 
@@ -52,6 +55,7 @@ void Sgx::reset() {
             regs_[core * kBankSize + at] = 0;
     regs_[kStatus] = regs_[kStatus2] = 0;
     queues_.reset();
+    renderer_.reset();
     running_ = false;
     control_ = 0;
 }
@@ -118,6 +122,13 @@ GpuMemory Sgx::microkernel_memory() {
     return {bus_, reg(directory ? kDirectory1 + 4 * (directory - 1) : kDirectory0)};
 }
 
+CodeBases Sgx::code_bases() {
+    CodeBases bases;  // each with what kind of task uses it, above the address
+    for (Addr n = 0; n < bases.size(); n++)
+        bases[n] = (reg(kCodeBase + 4 * n) & 0x03FF'FFFF) << 6;
+    return bases;
+}
+
 void Sgx::start() {
     // The first event runs the program of the events, and what that program gives to its
     // task is where the control block is.
@@ -150,8 +161,10 @@ void Sgx::kick() {
                 return;
             memory.set_word(ring + 4, (next + 1) & 0xFF);
         }
+    } catch (const GpuUnknown& unknown) {
+        diag_.stop("gpu", unknown.what());
     } catch (const GpuFault& fault) {
-        diag_.stop("gpu", std::string("its microkernel: ") + fault.what());
+        diag_.stop("gpu", fault.what());
     }
 }
 

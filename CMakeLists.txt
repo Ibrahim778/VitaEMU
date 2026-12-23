@@ -140,6 +140,12 @@ add_library(vitaemu_ernie STATIC
     src/hw/venezia/venezia_model.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
+    src/hw/gpu/pds.cpp
+    src/hw/gpu/renderer.cpp
+    src/hw/gpu/texture.cpp
+    src/hw/gpu/usse.cpp
+    src/hw/gpu/usse_decode.cpp
+    src/hw/gpu/workers.cpp
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)
@@ -194,7 +200,8 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
-    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp)
+    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
+    tests/tests_gpu.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
@@ -257,6 +264,8 @@ foreach(t
         arm_code_dropped_on_invalidate arm_code_dropped_through_alias arm_code_dropped_in_own_block
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
+        gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend gpu_usse_unknown
+        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_picture gpu_picture_interpolates gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers

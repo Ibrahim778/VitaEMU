@@ -1,0 +1,505 @@
+// The GPU: its memory, textures, small programs, shaders and pictures. docs/hardware/gpu.md.
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+#include "hw/gpu/gpu_memory.h"
+#include "hw/gpu/pds.h"
+#include "hw/gpu/renderer.h"
+#include "hw/gpu/texture.h"
+#include "hw/gpu/usse.h"
+#include "hw/gpu/workers.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+
+namespace {
+using Words = std::vector<std::uint32_t>;
+
+constexpr Addr kDram = 0x4000'0000;
+constexpr std::uint32_t kGpu = 0x6000'0000;     // where the GPU sees the memory from kData on
+constexpr Addr kData = kDram + 0x10'0000, kDirectory = kDram, kTable = kDram + 0x1000;
+constexpr std::uint32_t kCode = kGpu + 0x1'0000;  // every code base
+
+std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
+
+struct World {
+    Bus bus;
+    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x50'0000);
+    CodeBases bases{};
+    std::uint32_t free = kGpu + 0x2'0000, code = kCode;
+
+    World() {
+        bus.map_ram(kDram, ram, 0, 0x50'0000, "dram");
+        bus.write(kDirectory + 4 * (kGpu >> 22), 4, kTable | 1);  // pages of 4 KiB
+        for (Addr n = 0; n < 1024; n++)
+            bus.write(kTable + 4 * n, 4, (kData + n * 0x1000) | 1);
+        bases.fill(kCode);
+    }
+    GpuView view() { return GpuView(bus, kDirectory); }
+    GpuMemory memory() { return GpuMemory(bus, kDirectory); }
+    std::uint32_t put(const Words& words, std::uint32_t align = 16) {
+        free = (free + align - 1) & ~(align - 1);
+        const std::uint32_t at = free;
+        memory().write(at, words.data(), words.size() * 4);
+        free += static_cast<std::uint32_t>(words.size()) * 4;
+        return at;
+    }
+    // Instructions, each as {high, low}; gives the name that a PDS program calls them by.
+    std::uint32_t shader(const std::vector<std::array<std::uint32_t, 2>>& instructions) {
+        const std::uint32_t name = (code - kCode) << 1;
+        for (const auto& [high, low] : instructions) {
+            const std::uint32_t words[2] = {low, high};
+            memory().write(code, words, 8);
+            code += 8;
+        }
+        return name;
+    }
+    // Data (in groups of four words) and code of a PDS program: its address, and its data's size.
+    struct Small {
+        std::uint32_t at, size;
+    };
+    Small small(Words data, const Words& program) {
+        data.resize((data.size() + 3) / 4 * 4);
+        const std::uint32_t size = static_cast<std::uint32_t>(data.size() / 4);
+        data.insert(data.end(), program.begin(), program.end());
+        data.push_back(0xAF00'0000);
+        return {put(data), size};
+    }
+};
+
+constexpr std::array<std::uint32_t, 2> kStart{0xFA44'0700, 0}, kEmitVertex{0xFB27'5000, 0xA020'0000}, kEnd{0xF804'0140, 0};
+
+void gpu_view() {
+    World w;
+    GpuView view = w.view();
+    const Words words{1, 2, 3, 4};
+    w.memory().write(kGpu + 0x1FF8, words.data(), 16);  // over the end of a page
+    CHECK((view.words<4>(kGpu + 0x1FF8) == std::array<std::uint32_t, 4>{1, 2, 3, 4}));
+    CHECK(view.same(kGpu + 0x1FF8, words.data(), 16));
+    w.bus.write(kData + 0x2004, 4, 5);
+    CHECK(!view.same(kGpu + 0x1FF8, words.data(), 16) && view.word(kGpu + 0x2004) == 5);
+    CHECK(throws<GpuFault>([&] { view.word(0x7000'0000); }));
+    CHECK(w.bus.ram(kDram, 0x50'0000) && !w.bus.ram(kDram, 0x50'0001) && !w.bus.ram(0, 4));
+}
+
+void gpu_half_floats() {
+    // Every one of them, by itself (never the host's own instructions) and in groups (which may).
+    std::vector<std::uint32_t> all(65536), back(65536);
+    std::vector<float> values(65536);
+    for (std::uint32_t n = 0; n < 65536; n++)
+        all[n] = n << 16 | (n ^ 0xFFFF);
+    from_halves(all.data(), 1, values.data(), 65536);
+    to_halves(values.data(), back.data(), 65536);
+    for (std::uint32_t n = 0; n < 65536; n++) {
+        const bool nan = (n & 0x7C00) == 0x7C00 && (n & 0x3FF);
+        CHECK(bits(from_half(n)) == bits(values[n]));
+        CHECK(to_half(values[n]) == back[n]);
+        CHECK(nan ? std::isnan(values[n]) : back[n] == n);
+    }
+    CHECK(from_half(0x3C00) == 1.0f && from_half(0xC000) == -2.0f && from_half(1) == 1.0f / 16777216.0f);
+    // Between two of them: the nearest, or the even one; and what is too large or too small.
+    std::vector<float> between;
+    for (std::uint32_t n = 0; n < 0x7C00; n++) {
+        const float a = from_half(n), b = n == 0x7BFF ? 65536.0f : from_half(n + 1), middle = (a + b) / 2;
+        between.insert(between.end(), {middle, std::nextafter(middle, 0.0f), std::nextafter(middle, 1e9f)});
+    }
+    between.insert(between.end(), {65519.0f, 65520.0f, 1e9f, 1e-9f, -1e-9f, 0.0f, -0.0f, INFINITY});
+    std::vector<std::uint32_t> out(between.size());
+    to_halves(between.data(), out.data(), static_cast<unsigned>(between.size()));
+    for (std::size_t n = 0; n < between.size(); n++)
+        CHECK(to_half(between[n]) == out[n]);
+    for (std::uint32_t n = 0; n < 0x7C00; n++)
+        CHECK(out[3 * n] == n + (n & 1) && out[3 * n + 1] == n && out[3 * n + 2] == n + 1);
+}
+
+void gpu_workers() {
+    for (const unsigned count : {1u, 4u}) {
+        Workers workers(count);
+        CHECK(workers.count() == count);
+        for (const std::size_t jobs : {std::size_t{0}, std::size_t{1}, std::size_t{1000}}) {
+            std::vector<std::atomic<int>> done(jobs);
+            workers.run(jobs, [&](unsigned worker, std::size_t n) {
+                CHECK(worker < count);
+                done[n]++;
+            });
+            for (const auto& times : done)
+                CHECK(times == 1);
+        }
+        // The first that failed, whichever failed first.
+        std::string what;
+        try {
+            workers.run(500, [](unsigned, std::size_t n) {
+                if (n >= 100)
+                    throw std::runtime_error(std::to_string(n));
+            });
+        } catch (const std::runtime_error& e) {
+            what = e.what();
+        }
+        CHECK(what == "100");
+        workers.run(3, [](unsigned, std::size_t) {});  // still works
+    }
+}
+
+void gpu_pds() {
+    World w;
+    // A load and a shader; then what fetches for a pixel.
+    const auto once = w.small({kGpu, 0x0203, 0, 0, 0x1230, 2, 0, 0}, {0x0700'0103, 0x0704'0185});
+    GpuView view = w.view();
+    PdsProgram program = read_pds(view, once.at, once.size);
+    CHECK(program.loads.size() == 1 && program.loads[0].at == kGpu && program.loads[0].words == 4 && program.loads[0].reg == 2);
+    CHECK(program.has_shader && program.shader == 0x1230 && program.inputs.empty());
+
+    const auto pixel = w.small({0x0E40'0900, 0, 0, 0, 1, 2, 3, 4}, {0x0700'0012, 0x0704'1024, 0x0700'0185});
+    program = read_pds(view, pixel.at, pixel.size);
+    CHECK(program.inputs.size() == 1 && program.inputs[0].iterator == 0x0E40'0900 && program.inputs[0].iterated && !program.inputs[0].wide);
+    CHECK(program.inputs[0].textured && program.inputs[0].halves && (program.inputs[0].texture == TextureWords{1, 2, 3, 4}));
+
+    const auto vertex = w.small({kGpu + 8, 0x0402, 12, 20}, {0x6780'0270, 0x2F01'81A3});
+    program = read_pds(view, vertex.at, vertex.size);
+    CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 && program.loads[0].reg == 4);
+
+    for (const Words& bad : {Words{0x9000'0000}, Words{0x0700'0009}, Words{0x0704'0103}, Words{0x0700'0004}}) {
+        const auto unknown = w.small({0, 0, 0, 0}, bad);
+        CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));
+    }
+}
+
+// Runs one instruction with the given primary registers for one lane; gives the output registers.
+struct Lab {
+    World w;
+    UsseMachine machine;
+    UsseMachine::Uniforms uniforms{};
+    void run(std::vector<std::array<std::uint32_t, 2>> instructions, const Words& primary, unsigned lanes = 1) {
+        instructions.insert(instructions.begin(), kStart);
+        instructions.push_back(kEnd);
+        GpuView view = w.view();
+        const UsseProgram program = read_usse(view, w.bases, w.shader(instructions), false);
+        for (std::size_t n = 0; n < primary.size(); n++)
+            machine.primary[n].fill(primary[n]);
+        machine.run(program, uniforms, {}, lanes);
+    }
+    std::uint32_t out(unsigned n) const { return machine.output[n][0]; }
+};
+
+void gpu_usse_arithmetic() {
+    Lab lab;
+    const Words in{bits(1.0f), bits(2.0f), bits(3.0f), bits(4.0f), bits(-5.0f), bits(6.0f), bits(7.0f), bits(8.0f)};
+    // o0.xyzw = pa0.xyzw
+    lab.run({{0x3800'0521, 0x8F00'0000}}, in);
+    CHECK(lab.out(0) == in[0] && lab.out(3) == in[3]);
+    // o4.xy = pa0.xy * pa4.xy + pa2.xy (all three in order)
+    lab.run({{0x0020'9184 | 0x0000'0001, 2u << 30 | 2u << 28 | 2u << 22 | 0u << 12 | 2u << 6 | 1u}}, in);
+    CHECK(lab.out(4) == bits(1.0f * -5.0f + 3.0f) && lab.out(5) == bits(2.0f * 6.0f + 4.0f));
+    // o0.xyzw = pa0.xyzw op pa4.xyzw, for add, multiply, minimum, maximum; the first has 3 bits for each channel
+    const std::uint32_t high = 0x0800'0000 | 4u << 12 | 15u << 7 | 1u << 2 | 1u, low = 2u << 30 | 2u << 28 | 1u << 18 | 2u;
+    const std::uint32_t w3 = 1u << 21 | 1u << 18;  // the fourth of the first operand is w
+    const auto each = [&](std::uint32_t operation, float (*f)(float, float)) {
+        lab.run({{high | w3, low | operation << 12}}, in);
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(lab.out(n) == bits(f(std::bit_cast<float>(in[n]), std::bit_cast<float>(in[4 + n]))));
+    };
+    each(0, [](float a, float b) { return a * b; });
+    each(1, [](float a, float b) { return a + b; });
+    each(5, [](float a, float b) { return a < b ? a : b; });
+    each(6, [](float a, float b) { return a > b ? a : b; });
+    lab.run({{high | w3, low | 7u << 12}}, in);
+    CHECK(lab.out(0) == bits(-5.0f + 12.0f + 21.0f + 32.0f) && lab.out(3) == lab.out(0));
+    // The same with 16-bit floats, and |a| and -a
+    const Words halves{0x4000'3C00, 0x4400'4200, 0x4600'C500, 0x4800'4700};  // 1 2 3 4, -5 6 7 8
+    lab.run({{0x1000'0000 | (high & 0x07FF'FFFF) | w3 | 1u << 5, (low & ~2u) | 1u | 1u << 12}}, halves);
+    CHECK(lab.out(0) == (0x4400u << 16 | 0xC600) && lab.out(1) == (0x4400u << 16 | 0x4400));
+}
+
+void gpu_usse_slopes() {
+    Lab lab;
+    std::vector<std::array<std::uint32_t, 2>> program{kStart};
+    const std::uint32_t high = 0x0800'0000 | 4u << 12 | 1u << 7 | 1u;
+    program.push_back({high, 2u << 30 | 2u << 28 | 3u << 12});              // o0.x: how pa0.x changes across
+    program.push_back({high, 2u << 30 | 2u << 28 | 4u << 12 | 1u << 22});   // o2.x: and down
+    program.push_back(kEnd);
+    GpuView view = lab.w.view();
+    const UsseProgram decoded = read_usse(view, lab.w.bases, lab.w.shader(program), false);
+    for (unsigned n = 0; n < 64; n++)
+        lab.machine.primary[0][n] = bits(static_cast<float>(n % 32) * 3.0f + static_cast<float>(n / 32) * 5.0f);
+    lab.machine.run(decoded, lab.uniforms, {}, 64);
+    for (unsigned n = 0; n < 64; n++)
+        CHECK(lab.machine.output[0][n] == bits(3.0f) && lab.machine.output[2][n] == bits(5.0f));
+}
+
+void gpu_usse_pack_and_bits() {
+    Lab lab;
+    // Four 16-bit floats to bytes: held between 0 and 1, to the nearest
+    lab.run({{0x40A4'0A3D, 0xA01D'8000}}, {0x3800'3C00, 0x4000'BC00});
+    CHECK(lab.out(0) == 0xFF00'80FF);
+    // A colour made of an immediate: 0xFF turned left by 24
+    lab.run({{0x5001'0609, 2u << 28 | 1u << 14 | 0x7F}}, {});
+    CHECK(lab.out(0) == 0xFF00'0000);
+    // Its opposite, and with a register
+    lab.run({{0x5001'0E01, 2u << 30 | 2u << 28 | 1u << 14 | 0x7F}}, {0x1234'5678});
+    CHECK(lab.out(0) == 0x0034'5678);
+}
+
+void gpu_usse_blend() {
+    // o0 = pa0 * its alpha + o0 * the rest; the alphas add up without that
+    Lab lab;
+    lab.machine.output[0].fill(0xFF00'80FF);
+    lab.run({{0x8080'8ADD, 0x9000'0000}}, {0x80FF'0000});
+    const auto over = [](unsigned above, unsigned below) { return (above * 0x80 + below * 0x7F + 127) / 255; };
+    CHECK(lab.out(0) == (over(0, 0xFF) | over(0, 0x80) << 8 | over(0xFF, 0) << 16 | 0xFFu << 24));
+    // Only some channels: red and blue of pa0
+    lab.machine.output[0].fill(0x1111'1111);
+    lab.run({{0x90B0'0601 | 10u << 11, 2u << 30 | 2u << 28}}, {0xFFEE'DDCC});
+    CHECK(lab.out(0) == 0x11EE'11CC);
+}
+
+void gpu_usse_unknown() {
+    Lab lab;
+    for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3900'0521, 0x8F00'0000},
+                                                   {0x3800'0721, 0x8F00'0000}, {0x0120'9185, 0}, {0xFB27'5000, 0}})
+        CHECK(throws<GpuUnknown>([&] { lab.run({bad}, {}); }));
+    // No end
+    GpuView view = lab.w.view();
+    const std::uint32_t name = lab.w.shader(std::vector<std::array<std::uint32_t, 2>>(5000, {0xF800'0140, 0}));
+    CHECK(throws<GpuUnknown>([&] { read_usse(view, lab.w.bases, name, false); }));
+}
+
+// The words of a texture: its type, format, size, address and the order of its channels.
+TextureWords texture_words(std::uint32_t type, std::uint32_t format, unsigned width, unsigned height, std::uint32_t at, std::uint32_t swizzle = 0) {
+    const std::uint32_t size = type == 0 ? static_cast<std::uint32_t>(std::countr_zero(width)) << 16 | static_cast<std::uint32_t>(std::countr_zero(height))
+                                         : (width - 1) << 12 | (height - 1);
+    return {format & 0x80 ? 0x8000'0000 : 0, type << 29 | (format & 0x1F) << 24 | size, at, 0x8000'0000 | swizzle << 28};
+}
+
+void gpu_texture_layouts() {
+    World w;
+    GpuView view = w.view();
+    TextureCache cache;
+    Words pixels(64 * 64);
+    for (std::uint32_t n = 0; n < pixels.size(); n++)
+        pixels[n] = 0xFF00'0000 | n;
+    const std::uint32_t at = w.put(pixels);
+    const Texture& linear = cache.get(view, texture_words(3, 0x0C, 60, 10, at));  // lines of 64
+    CHECK(linear.width == 60 && linear.height == 10 && linear.pixel(5, 3) == pixels[3 * 64 + 5]);
+    const Texture& tiled = cache.get(view, texture_words(4, 0x0C, 64, 64, at));
+    CHECK(tiled.pixel(33, 34) == pixels[3 * 1024 + 2 * 32 + 1]);
+    const Texture& swizzled = cache.get(view, texture_words(0, 0x0C, 16, 4, at));
+    CHECK(swizzled.width == 16 && swizzled.height == 4);
+    CHECK(swizzled.pixel(0, 1) == pixels[1] && swizzled.pixel(1, 0) == pixels[2] && swizzled.pixel(2, 3) == pixels[13] && swizzled.pixel(4, 0) == pixels[16]);
+    // The same words give the same texture until the memory changes, which is looked at once a scene.
+    w.memory().set_word(at + 4, 7);
+    CHECK(cache.get(view, texture_words(3, 0x0C, 60, 10, at)).pixel(1, 0) == pixels[1]);
+    cache.next_scene();
+    CHECK(cache.get(view, texture_words(3, 0x0C, 60, 10, at)).pixel(1, 0) == 7);
+}
+
+void gpu_texture_formats() {
+    World w;
+    GpuView view = w.view();
+    const auto first = [&](std::uint32_t format, std::uint32_t swizzle, const Words& data) {
+        TextureCache cache;
+        return cache.get(view, texture_words(3, format, 8, 4, w.put(data), swizzle)).pixel(0, 0);
+    };
+    Words data(64, 0);
+    data[0] = 0x4433'2211;
+    CHECK(first(0x0C, 0, data) == 0x4433'2211 && first(0x0C, 1, data) == 0x4411'2233 && first(0x0C, 4, data) == 0xFF33'2211);
+    CHECK(first(0x00, 7, data) == 0x11FF'FFFF && first(0x00, 3, data) == 0x1111'1111 && first(0x07, 2, data) == 0x2211'1111);
+    data[0] = 0xF81F;
+    CHECK(first(0x05, 0, data) == 0xFFFF'00FF);
+    data[0] = 0x4321;
+    CHECK(first(0x02, 0, data) == 0x4433'2211);
+    // A block of 4 x 4: red and blue, and two between them
+    data[0] = 0x001F'F800;
+    data[1] = 0xE4;  // the first four pixels take one each
+    TextureCache cache;
+    const Texture& t = cache.get(view, texture_words(3, 0x85, 8, 4, w.put(data)));
+    CHECK(t.pixel(0, 0) == 0xFF00'00FF && t.pixel(1, 0) == 0xFFFF'0000 && t.pixel(2, 0) == 0xFF55'00AA && t.pixel(3, 0) == 0xFFAA'0055);
+    CHECK(throws<GpuUnknown>([&] { first(0x1E, 0, data); }));
+}
+
+void gpu_texture_sampling() {
+    Texture t;
+    t.width = t.height = 2;
+    t.pixels = {0, 255, 255, 0};  // red, in a chequered pattern
+    float out[4][64];
+    const float u[4] = {0.25f, 0.75f, 0.5f, 1.25f}, v[4] = {0.25f, 0.25f, 0.5f, 0.25f};
+    t.sample(u, v, nullptr, out, 4);
+    CHECK(out[0][0] == 0.0f && out[0][1] == 1.0f && out[0][2] == 0.0f && out[0][3] == 0.0f);
+    t.smooth_large = true;
+    t.u = Texture::Outside::Clamp;
+    t.sample(u, v, nullptr, out, 4);
+    CHECK(out[0][0] == 0.0f && out[0][1] == 1.0f && std::fabs(out[0][2] - 0.5f) < 1e-6f && out[0][3] == 1.0f);
+}
+
+// A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
+struct Scene : World {
+    static constexpr unsigned kWidth = 80, kHeight = 48;
+    Renderer renderer{bus};
+    std::uint32_t picture = put(Words(kWidth * kHeight, 0x1234'5678), 4096);
+    std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
+    std::uint32_t cull = 0;
+    std::array<std::uint32_t, 2> clip{0, 0};
+    Words stream;
+
+    void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
+        // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
+        const auto nothing = small({}, {});
+        const std::uint32_t shade = shader({kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}});
+        const auto pixel = small({0x0ED0'A00F, 0, 0, 0, shade, 0, 0, 0}, {0x0700'0052, 0x0704'0185});
+        const std::uint32_t block = put({1u << 0 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 10 | 1u << 12 | 1u << 14, front, nothing.at >> 4 | nothing.size << 27, 0,
+                                         pixel.at >> 4 | pixel.size << 27, clip[0], clip[1], bits(kWidth / 2.0f), bits(kWidth / 2.0f), bits(kHeight / 2.0f),
+                                         bits(kHeight / -2.0f), bits(0.5f), bits(0.5f), 8u << 24 | 0x1800, cull, 0});
+        const auto state = small({block, 15, 0, 0}, {0x0700'0103});
+        stream.insert(stream.end(), {0x4000'0000 | state.at >> 4, state.size << 27 | 0x2000});
+        // For the vertices: their eight registers as they are
+        const std::uint32_t copy = shader({kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex});
+        const auto fetch = small({put(vertices), 7, 32, 0, copy, 0, 0, 0}, {0x6780'0070, 0x2F01'81A3, 0x0304'0185});
+        stream.insert(stream.end(), {0x81C0'0000 | shape << 26 | static_cast<std::uint32_t>(indices.size()), put(indices), 0x0100'0000, 0, fetch.at >> 4, 0x100 | fetch.size});
+    }
+    std::uint32_t at(unsigned x, unsigned y) { return memory().word(picture + 4 * (y * kWidth + x)); }
+    Renderer::Command command() {
+        stream.push_back(0xC000'0000);
+        const std::uint32_t black = shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
+        const auto nothing = small({}, {}), background = small({black, 0, 0, 0}, {0x0700'0185});
+        const std::array<std::uint32_t, 6> surface{0x1'0000, picture, kWidth / 2 - 1, 0, 0, (kWidth - 1) | (kHeight - 1) << 12};
+        std::vector<std::array<std::uint32_t, 2>> end{kStart};
+        for (std::uint32_t n = 0; n < 6; n++)
+            end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});
+        end.push_back({0xFB24'0000, 0x0120'0082});
+        Words details(48, 0);
+        details[32] = bits(1.0f);
+        details[39] = put({shader(end), 0, 0, 0});
+        details[40] = 1;
+        Renderer::Command c{};
+        c[1] = 3;
+        c[2] = nothing.at >> 4 | nothing.size << 27;
+        c[4] = background.at >> 4 | background.size << 27;
+        c[16] = put(details);
+        c[19] = 1;
+        c[148] = put(stream);
+        c[160] = (kWidth - 1) | (kHeight - 1) << 12;
+        stream.clear();
+        return c;
+    }
+    void render() {
+        const Renderer::Command c = command();
+        renderer.geometry(kDirectory, c, bases);
+        renderer.scene(kDirectory, c, bases);
+    }
+};
+
+Words corner(float x, float y, float z, float w, float r, float g, float b, float a) {
+    return {bits(x), bits(y), bits(z), bits(w), bits(r), bits(g), bits(b), bits(a)};
+}
+Words corners(std::initializer_list<Words> all) {
+    Words out;
+    for (const Words& v : all)
+        out.insert(out.end(), v.begin(), v.end());
+    return out;
+}
+// A rectangle over part of the screen, all of one colour and depth.
+Words sheet(float left, float bottom, float right, float top, float z, float r, float g, float b, float a) {
+    return corners({corner(left, bottom, z, 1, r, g, b, a), corner(right, bottom, z, 1, r, g, b, a), corner(left, top, z, 1, r, g, b, a), corner(right, top, z, 1, r, g, b, a)});
+}
+
+void gpu_picture() {
+    Scene s;
+    s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // the left half red, as a strip
+    s.draw(sheet(0, 0, 1, 1, 0, 0, 0, 1, 0.5f), {0, 1, 2, 2, 1, 3});  // the upper right quarter blue, by half
+    s.render();
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++) {
+            const std::uint32_t p = s.at(x, y);
+            CHECK(p == (x < 40 ? 0xFF00'00FF : y < 24 ? 0xFF80'0000 : 0xFF00'0000));  // each pixel once, up to its edge
+        }
+    CHECK(s.memory().word(s.picture + 4 * s.kWidth * s.kHeight) != 0xFF00'0000);
+    // Nothing is left of it for the next scene
+    s.render();
+    CHECK(s.at(0, 0) == 0xFF00'0000);
+}
+
+void gpu_picture_interpolates() {
+    // Red grows from left to right: evenly on a flat sheet, and not on one that leads away
+    for (const float far : {1.0f, 3.0f}) {
+        Scene s;
+        s.draw(corners({corner(-1, -1, 0, 1, 0, 0, 0, 1), corner(far, -far, 0, far, 1, 0, 0, 1), corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(far, far, 0, far, 1, 0, 0, 1)}), {0, 1, 2, 2, 1, 3});
+        s.render();
+        for (unsigned x = 0; x < s.kWidth; x += 7) {
+            const float across = (static_cast<float>(x) + 0.5f) / s.kWidth, value = across / far / ((1 - across) + across / far);
+            const int red = static_cast<int>(s.at(x, 20) & 0xFF);
+            CHECK(std::abs(red - static_cast<int>(std::lround(value * 255))) <= 1);
+        }
+    }
+}
+
+void gpu_picture_depth_and_clip() {
+    Scene s;
+    s.front = 0x0040'0000;  // nearer passes, and is kept
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 3}, 3);   // behind it
+    s.draw(sheet(-1, -1, 0, 1, -0.5f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);  // before it, on the left
+    s.clip = {0x8000'0000 | 2u << 16 | 2, 1u << 16 | 1};              // only the third tile of the second row
+    s.front = 0x01C0'0000 | 0x10'0000;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 1, 2, 3}, 3);
+    s.cull = 1;
+    s.clip = {0, 0};
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 1, 2}, 0);  // turns away or not, by the order of its corners
+    s.cull = 2;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 2, 1}, 0);
+    s.render();
+    CHECK(s.at(10, 47) == s.at(10, 40));
+    CHECK(s.at(70, 40) == 0xFFFF'FFFF && s.at(39, 0) == 0xFFFF'0000 && s.at(40, 0) == 0xFF00'00FF && s.at(63, 10) == 0xFF00'00FF);
+}
+
+void gpu_picture_behind_the_eye() {
+    // One corner is behind the eye: from the two others the triangle widens downwards without end.
+    Scene s;
+    s.draw(corners({corner(-1, 0, 0, 1, 1, 0, 0, 1), corner(1, 0, 0, 1, 1, 0, 0, 1), corner(0, -1, 0, -0.5f, 1, 0, 0, 1)}), {0, 1, 2});
+    s.render();
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++)
+            CHECK(s.at(x, y) == (y < s.kHeight / 2 ? 0xFF00'0000 : 0xFF00'00FF));
+}
+
+void gpu_picture_unknown() {
+    for (const std::uint32_t front : {0x00C0'0800u, 0x00C0'4000u, 0x00C0'8000u, 0x06C0'0000u}) {
+        Scene s;
+        s.front = front;
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    }
+    Scene s;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 1);  // lines
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    Scene other;
+    Renderer::Command c = other.command();
+    c[142] = 2;
+    other.renderer.geometry(kDirectory, c, other.bases);
+    CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
+    c[19] = 9;
+    CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
+}
+}  // namespace
+
+void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["gpu_view"] = gpu_view;
+    tests["gpu_half_floats"] = gpu_half_floats;
+    tests["gpu_workers"] = gpu_workers;
+    tests["gpu_pds"] = gpu_pds;
+    tests["gpu_usse_arithmetic"] = gpu_usse_arithmetic;
+    tests["gpu_usse_slopes"] = gpu_usse_slopes;
+    tests["gpu_usse_pack_and_bits"] = gpu_usse_pack_and_bits;
+    tests["gpu_usse_blend"] = gpu_usse_blend;
+    tests["gpu_usse_unknown"] = gpu_usse_unknown;
+    tests["gpu_texture_layouts"] = gpu_texture_layouts;
+    tests["gpu_texture_formats"] = gpu_texture_formats;
+    tests["gpu_texture_sampling"] = gpu_texture_sampling;
+    tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
+    tests["gpu_picture_depth_and_clip"] = gpu_picture_depth_and_clip;
+    tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;
+    tests["gpu_picture_unknown"] = gpu_picture_unknown;
+}

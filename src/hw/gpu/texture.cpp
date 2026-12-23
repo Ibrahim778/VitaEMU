@@ -1,0 +1,367 @@
+#include "hw/gpu/texture.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+
+namespace vitaemu {
+
+namespace {
+std::string hex(std::uint32_t v) {
+    char text[16];
+    std::snprintf(text, sizeof text, "0x%x", static_cast<unsigned>(v));
+    return text;
+}
+
+enum class Layout { Swizzled = 0, Linear = 3, Tiled = 4, Strided = 6 };
+enum Format : std::uint32_t {
+    kU8 = 0x00, kU4444 = 0x02, kU1555 = 0x04, kU565 = 0x05, kU8U8 = 0x07, kU8888 = 0x0C,
+    kBc1 = 0x85, kBc2 = 0x86, kBc3 = 0x87, kP4 = 0x94, kP8 = 0x95, kU888 = 0x98,
+};
+
+struct Shape {
+    Layout layout;
+    std::uint32_t format, swizzle, at, palette;
+    unsigned width, height, stride;  // stride in pixels, or in blocks of 4 x 4
+    unsigned bits;                   // of a pixel, or of a block
+    bool blocks;
+    std::size_t size;
+};
+
+unsigned bits_of(std::uint32_t format) {
+    switch (format) {
+    case kP4:
+        return 4;
+    case kU8:
+    case kP8:
+        return 8;
+    case kU4444:
+    case kU1555:
+    case kU565:
+    case kU8U8:
+        return 16;
+    case kU888:
+        return 24;
+    case kU8888:
+        return 32;
+    case kBc1:
+        return 64;
+    case kBc2:
+    case kBc3:
+        return 128;
+    default:
+        throw GpuUnknown("a texture of format " + hex(format));
+    }
+}
+
+// The place of x and y with their bits taken in turns, y first, for as long as both have some.
+std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
+    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
+    std::size_t at = 0;
+    for (unsigned n = 0; n < shared; n++)
+        at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
+    return at | static_cast<std::size_t>((width > height ? x : y) >> shared) << (2 * shared);
+}
+
+std::size_t place(const Shape& s, unsigned x, unsigned y, unsigned width, unsigned height) {
+    switch (s.layout) {
+    case Layout::Swizzled:
+        return swizzled(x, y, width, height);
+    case Layout::Tiled:
+        return (std::size_t{x / 32} + std::size_t{y / 32} * ((width + 31) / 32)) * 1024 + (y % 32) * 32 + x % 32;
+    default:
+        return std::size_t{y} * s.stride + x;
+    }
+}
+
+std::uint32_t rgba(unsigned r, unsigned g, unsigned b, unsigned a) { return r | g << 8 | b << 16 | a << 24; }
+unsigned wider(unsigned value, unsigned bits) {  // to 8 bits
+    return bits == 1 ? value * 255 : bits == 4 ? value * 17 : bits == 5 ? value << 3 | value >> 2 : value << 2 | value >> 4;
+}
+
+// Four channels, the lowest first, as the swizzle orders them.
+std::uint32_t four(std::uint32_t swizzle, const unsigned (&c)[4]) {
+    switch (swizzle) {
+    case 0:
+        return rgba(c[0], c[1], c[2], c[3]);
+    case 1:
+        return rgba(c[2], c[1], c[0], c[3]);
+    case 2:
+        return rgba(c[3], c[2], c[1], c[0]);
+    case 3:
+        return rgba(c[1], c[2], c[3], c[0]);
+    case 4:
+        return rgba(c[0], c[1], c[2], 255);
+    case 5:
+        return rgba(c[2], c[1], c[0], 255);
+    case 6:
+        return rgba(c[3], c[2], c[1], 255);
+    default:
+        return rgba(c[1], c[2], c[3], 255);
+    }
+}
+
+std::uint32_t colour(std::uint32_t format, std::uint32_t swizzle, std::uint32_t raw) {
+    switch (format) {
+    case kU8888:
+        return four(swizzle, {raw & 255, raw >> 8 & 255, raw >> 16 & 255, raw >> 24});
+    case kU4444:
+        return four(swizzle, {wider(raw & 15, 4), wider(raw >> 4 & 15, 4), wider(raw >> 8 & 15, 4), wider(raw >> 12 & 15, 4)});
+    case kU1555:
+        if (swizzle == 2 || swizzle == 3 || swizzle > 5)  // the single bit is the lowest one
+            return four(swizzle, {wider(raw & 1, 1), wider(raw >> 1 & 31, 5), wider(raw >> 6 & 31, 5), wider(raw >> 11 & 31, 5)});
+        return four(swizzle, {wider(raw & 31, 5), wider(raw >> 5 & 31, 5), wider(raw >> 10 & 31, 5), wider(raw >> 15 & 1, 1)});
+    case kU565:
+        return four(swizzle == 0 ? 4 : 5, {wider(raw & 31, 5), wider(raw >> 5 & 63, 6), wider(raw >> 11 & 31, 5), 255});
+    case kU888:
+        return four(swizzle == 0 ? 4 : 5, {raw & 255, raw >> 8 & 255, raw >> 16 & 255, 255});
+    case kU8: {
+        const unsigned v = raw & 255;
+        switch (swizzle) {
+        case 0:
+        case 1:
+            return rgba(v, 0, 0, 0);
+        case 2:
+            return rgba(v, 255, 255, 255);
+        case 3:
+            return rgba(v, v, v, v);
+        case 4:
+            return rgba(v, v, v, 0);
+        case 5:
+            return rgba(v, v, v, 255);
+        case 6:
+            return rgba(0, 0, 0, v);
+        default:
+            return rgba(255, 255, 255, v);
+        }
+    }
+    default: {  // kU8U8
+        const unsigned r = raw & 255, g = raw >> 8 & 255;
+        switch (swizzle) {
+        case 0:
+        case 1:
+            return rgba(r, g, 0, 0);
+        case 2:
+            return rgba(r, r, r, g);
+        case 3:
+            return rgba(g, g, g, r);
+        case 4:
+            return rgba(r, g, r, g);
+        case 5:
+            return rgba(g, r, 0, 0);
+        default:
+            throw GpuUnknown("the order " + std::to_string(swizzle) + " of a texture's two channels");
+        }
+    }
+    }
+}
+
+std::uint32_t little(const std::uint8_t* b, unsigned bytes) {
+    std::uint32_t v = 0;
+    for (unsigned n = 0; n < bytes; n++)
+        v |= static_cast<std::uint32_t>(b[n]) << (8 * n);
+    return v;
+}
+
+// A block of 4 x 4 pixels: two colours and what lies between them, and a pick for every pixel.
+void block(std::uint32_t format, const std::uint8_t* from, std::uint32_t (&out)[16]) {
+    const std::uint8_t* colours = format == kBc1 ? from : from + 8;
+    const std::uint32_t c0 = little(colours, 2), c1 = little(colours + 2, 2), picks = little(colours + 4, 4);
+    int c[4][3] = {{static_cast<int>(wider(c0 >> 11, 5)), static_cast<int>(wider(c0 >> 5 & 63, 6)), static_cast<int>(wider(c0 & 31, 5))},
+                   {static_cast<int>(wider(c1 >> 11, 5)), static_cast<int>(wider(c1 >> 5 & 63, 6)), static_cast<int>(wider(c1 & 31, 5))}, {}, {}};
+    const bool three = format == kBc1 && c0 <= c1;
+    for (unsigned n = 0; n < 3; n++) {
+        c[2][n] = three ? (c[0][n] + c[1][n]) / 2 : (2 * c[0][n] + c[1][n]) / 3;
+        c[3][n] = three ? 0 : (c[0][n] + 2 * c[1][n]) / 3;
+    }
+    unsigned alphas[8] = {from[0], from[1]};
+    for (unsigned n = 1; n < 7; n++)
+        alphas[n + 1] = alphas[0] > alphas[1] ? ((7 - n) * alphas[0] + n * alphas[1]) / 7
+                        : n < 5               ? ((5 - n) * alphas[0] + n * alphas[1]) / 5
+                        : n == 5              ? 0
+                                              : 255;
+    std::uint64_t alpha_picks = little(from + 2, 4) | static_cast<std::uint64_t>(little(from + 6, 2)) << 32;
+    for (unsigned n = 0; n < 16; n++) {
+        const unsigned pick = picks >> (2 * n) & 3;
+        unsigned alpha = three && pick == 3 ? 0 : 255;
+        if (format == kBc2)
+            alpha = (from[n / 2] >> (n % 2 * 4) & 15) * 17;
+        else if (format == kBc3)
+            alpha = alphas[alpha_picks >> (3 * n) & 7];
+        out[n] = rgba(static_cast<unsigned>(c[pick][0]), static_cast<unsigned>(c[pick][1]), static_cast<unsigned>(c[pick][2]), alpha);
+    }
+}
+
+Texture::Outside outside(std::uint32_t mode) {
+    if (mode > 3)
+        throw GpuUnknown("a texture with a border");
+    return static_cast<Texture::Outside>(mode);
+}
+
+Shape shape_of(const TextureWords& w) {
+    Shape s{};
+    const std::uint32_t type = w[1] >> 29;
+    if (type != 0 && type != 3 && type != 4 && type != 6)
+        throw GpuUnknown("a texture of type " + std::to_string(type));
+    s.layout = static_cast<Layout>(type);
+    s.format = (w[1] >> 24 & 0x1F) | (w[0] & 0x8000'0000 ? 0x80 : 0);
+    s.swizzle = w[3] >> 28 & 7;
+    s.at = w[2] & ~3u;
+    s.palette = (w[3] & 0x03FF'FFFF) << 6;
+    s.width = type == 0 ? 1u << (w[1] >> 16 & 15) : (w[1] >> 12 & 0xFFF) + 1;
+    s.height = type == 0 ? 1u << (w[1] & 15) : (w[1] & 0xFFF) + 1;
+    s.bits = bits_of(s.format);
+    s.blocks = s.format >= kBc1 && s.format <= kBc3;
+    if (!(w[3] & 0x8000'0000))
+        throw GpuUnknown("a texture whose addresses count pixels");
+    if (w[0] & 0x1800'0000)
+        throw GpuUnknown("a texture with gamma");
+    if (type != 6 && (w[0] & 0x001E'0000))
+        throw GpuUnknown("a texture with smaller copies of itself");
+    const unsigned across = s.blocks ? (s.width + 3) / 4 : s.width, down = s.blocks ? (s.height + 3) / 4 : s.height;
+    s.stride = s.blocks ? across : (across + 7) & ~7u;
+    if (type == 6)
+        s.stride = (((w[0] >> 9 & 7) | (w[0] >> 14 & 0x1FF8) | (w[0] & 6) << 12) + 1) * 32 / s.bits;
+    if (type == 4)
+        s.size = std::size_t{(across + 31) / 32} * ((down + 31) / 32) * 1024;
+    else
+        s.size = type == 0 ? std::size_t{across} * down : std::size_t{s.stride} * down;
+    s.size = (s.size * s.bits + 7) / 8;
+    return s;
+}
+
+void take_apart(const Shape& s, const std::vector<std::uint8_t>& stored, const std::vector<std::uint8_t>& palette, Texture& t) {
+    t.pixels.resize(std::size_t{t.width} * t.height);
+    if (s.blocks) {
+        const unsigned across = (s.width + 3) / 4, down = (s.height + 3) / 4;
+        for (unsigned by = 0; by < down; by++)
+            for (unsigned bx = 0; bx < across; bx++) {
+                std::uint32_t out[16];
+                block(s.format, stored.data() + place(s, bx, by, across, down) * (s.bits / 8), out);
+                for (unsigned y = 0; y < 4 && by * 4 + y < t.height; y++)
+                    for (unsigned x = 0; x < 4 && bx * 4 + x < t.width; x++)
+                        t.pixels[std::size_t{by * 4 + y} * t.width + bx * 4 + x] = s.swizzle & 1 ? out[y * 4 + x] | 0xFF00'0000 : out[y * 4 + x];
+            }
+        return;
+    }
+    std::array<std::uint32_t, 256> colours{};
+    for (std::size_t n = 0; n < palette.size() / 4; n++)
+        colours[n] = colour(kU8888, s.swizzle, little(palette.data() + 4 * n, 4));
+    const bool plain = s.format == kU8888 && s.swizzle == 0;
+    std::uint32_t* out = t.pixels.data();
+    for (unsigned y = 0; y < t.height; y++)
+        for (unsigned x = 0; x < t.width; x++) {
+            const std::size_t at = place(s, x, y, s.width, s.height);
+            if (s.format == kP4)
+                *out++ = colours[stored[at / 2] >> (at % 2 * 4) & 15];
+            else if (s.format == kP8)
+                *out++ = colours[stored[at]];
+            else {
+                const std::uint32_t raw = little(stored.data() + at * (s.bits / 8), s.bits / 8);
+                *out++ = plain ? raw : colour(s.format, s.swizzle, raw);
+            }
+        }
+}
+
+int inside(int at, int size, Texture::Outside mode) {
+    switch (mode) {
+    case Texture::Outside::Repeat:
+        at %= size;
+        return at < 0 ? at + size : at;
+    case Texture::Outside::Mirror:
+        at %= 2 * size;
+        at = at < 0 ? at + 2 * size : at;
+        return at < size ? at : 2 * size - 1 - at;
+    case Texture::Outside::MirrorOnce:
+        at = at < 0 ? -1 - at : at;
+        break;
+    case Texture::Outside::Clamp:
+        break;
+    }
+    return std::clamp(at, 0, size - 1);
+}
+
+// Far enough out for every texture, near enough for an int; not a number is 0.
+float held(float v) { return v > -1e6f ? (v < 1e6f ? v : 1e6f) : (v <= -1e6f ? -1e6f : 0.0f); }
+}  // namespace
+
+void Texture::sample(const float* at_u, const float* at_v, const bool* small, float (*out)[64], unsigned count) const {
+    const int w = static_cast<int>(width), h = static_cast<int>(height);
+    const float fw = static_cast<float>(width), fh = static_cast<float>(height);
+    for (unsigned n = 0; n < count; n++) {
+        const float x = held(at_u[n] * fw), y = held(at_v[n] * fh);
+        if (!(small && small[n] ? smooth_small : smooth_large)) {
+            const std::uint32_t p = pixels[static_cast<std::size_t>(inside(static_cast<int>(std::floor(y)), h, v)) * width +
+                                           static_cast<std::size_t>(inside(static_cast<int>(std::floor(x)), w, u))];
+            for (unsigned c = 0; c < 4; c++)
+                out[c][n] = static_cast<float>(p >> (8 * c) & 255) * (1.0f / 255.0f);
+            continue;
+        }
+        const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f), fx = x - 0.5f - left, fy = y - 0.5f - top;
+        const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
+        const std::uint32_t* const row0 = pixels.data() + static_cast<std::size_t>(inside(y0, h, v)) * width;
+        const std::uint32_t* const row1 = pixels.data() + static_cast<std::size_t>(inside(y0 + 1, h, v)) * width;
+        const int xa = inside(x0, w, u), xb = inside(x0 + 1, w, u);
+        const std::uint32_t p00 = row0[xa], p10 = row0[xb], p01 = row1[xa], p11 = row1[xb];
+        for (unsigned c = 0; c < 4; c++) {
+            const float a = static_cast<float>(p00 >> (8 * c) & 255), b = static_cast<float>(p10 >> (8 * c) & 255);
+            const float d = static_cast<float>(p01 >> (8 * c) & 255), e = static_cast<float>(p11 >> (8 * c) & 255);
+            const float upper = a + (b - a) * fx, lower = d + (e - d) * fx;
+            out[c][n] = (upper + (lower - upper) * fy) * (1.0f / 255.0f);
+        }
+    }
+}
+
+const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
+    const Shape s = shape_of(words);
+    const std::size_t colours = s.format == kP4 ? 64 : s.format == kP8 ? 1024 : 0;
+    const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words; });
+    if (found != kept_.end()) {
+        if (!found->unused)
+            return found->texture;  // already used by this scene, whose memory does not change
+        if (memory.same(s.at, found->stored.data(), s.size) && memory.same(s.palette, found->palette.data(), colours)) {
+            found->unused = 0;
+            return found->texture;
+        }
+        kept_.erase(found);
+    }
+    Kept& k = kept_.emplace_back();
+    k.words = words;
+    Texture& t = k.texture;
+    t.width = s.width;
+    t.height = s.height;
+    if (s.layout != Layout::Strided) {
+        t.u = outside(words[0] >> 6 & 7);
+        t.v = outside(words[0] >> 3 & 7);
+        t.smooth_small = words[0] >> 10 & 1;
+    } else {
+        t.u = t.v = Texture::Outside::Clamp;
+        t.smooth_small = words[0] >> 12 & 1;
+    }
+    t.smooth_large = words[0] >> 12 & 1;
+    if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1)) {
+        kept_.pop_back();
+        throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
+    }
+    try {
+        k.stored.resize(s.size);
+        memory.read(s.at, k.stored.data(), s.size);
+        k.palette.resize(colours);
+        memory.read(s.palette, k.palette.data(), colours);
+        take_apart(s, k.stored, k.palette, t);
+    } catch (...) {
+        kept_.pop_back();
+        throw;
+    }
+    return t;
+}
+
+void TextureCache::next_scene() {
+    constexpr unsigned kScenes = 120;
+    for (Kept& k : kept_)
+        k.unused++;
+    kept_.remove_if([](const Kept& k) { return k.unused > kScenes; });
+}
+
+}  // namespace vitaemu

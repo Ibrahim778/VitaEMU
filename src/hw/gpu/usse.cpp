@@ -1,0 +1,451 @@
+#include "hw/gpu/usse.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <immintrin.h>
+#include <intrin.h>
+#define VITAEMU_F16C 1
+#endif
+
+namespace vitaemu {
+
+namespace {
+using Operation = UsseInstruction::Operation;
+using Bank = UsseOperand::Bank;
+
+// What the numbers of the constants stand for: a 32-bit float takes its first part from the
+// first word and its second part from the second; four 16-bit floats are both words.
+constexpr std::uint32_t kConstants[64][2] = {
+    {0x00000000, 0x00000000}, {0x00000000, 0x3f800000}, {0x3f800000, 0x00000000}, {0x3f800000, 0x3f800000}, {0x40000000, 0x40800000},
+    {0x41000000, 0x41800000}, {0x42000000, 0x42800000}, {0x43000000, 0x43800000}, {0x44000000, 0x44800000}, {0x45000000, 0x45800000},
+    {0x46000000, 0x46800000}, {0x47000000, 0x47800000}, {0x3f000000, 0x3e800000}, {0x3e000000, 0x3d800000}, {0x3d000000, 0x3c800000},
+    {0x3c000000, 0x3b800000}, {0x3b000000, 0x3a800000}, {0x3a000000, 0x39800000}, {0x39000000, 0x38800000}, {0x38000000, 0x37800000},
+    {0x402df854, 0x3ebc5ab2}, {0x3fb504f3, 0x3f3504f3}, {0x40490fdb, 0x3fc90fdb}, {0x3f490fdb, 0x3ec90fdb}, {0x40c90fdb, 0x41490fdb},
+    {0x41c90fdb, 0x00000000}, {0x37800000, 0x38000000}, {0x37800080, 0x38000100}, {0x35d00d01, 0x37b60b61}, {0x39888889, 0x3b2aaaab},
+    {0x3caaaaab, 0x3e000000}, {0x3f000000, 0x3f800000}, {0x00000000, 0x3c000000}, {0x00000000, 0x00000000}, {0x3c003c00, 0x3c003c00},
+    {0x44004000, 0x4c004800}, {0x54005000, 0x5c005800}, {0x64006000, 0x6c006800}, {0x74007000, 0x00007800}, {0x34003800, 0x2c003000},
+    {0x24002800, 0x1c002000}, {0x14001800, 0x0c001000}, {0x04000800, 0x00000000}, {0x35e2416f, 0x00000000}, {0x39a83da8, 0x00000000},
+    {0x3e484248, 0x36483a48}, {0x4a484648, 0x00004e48}, {0x00000000, 0x00000000}, {0x00000000, 0x19550c44}, {0x30002555, 0x3c003800},
+    {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000},
+    {0x00000000, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000},
+    {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}};
+
+#if VITAEMU_F16C
+const bool kConverts = [] {  // the processor has instructions for 16-bit floats, and the system keeps their registers
+    int info[4];
+    __cpuid(info, 1);
+    const int needed = 1 << 29 | 1 << 28 | 1 << 27;
+    return (info[2] & needed) == needed && (_xgetbv(0) & 6) == 6;
+}();
+#endif
+
+// What a format's whole numbers go up to.
+float largest(UsseFormat format) {
+    switch (format) {
+    case UsseFormat::U8:
+        return 255.0f;
+    case UsseFormat::S8:
+        return 127.0f;
+    case UsseFormat::U16:
+        return 65535.0f;
+    case UsseFormat::S16:
+        return 32767.0f;
+    default:
+        return 1.0f;
+    }
+}
+bool whole(UsseFormat format) { return format != UsseFormat::F16 && format != UsseFormat::F32; }
+bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16; }
+unsigned width_of(UsseFormat format) { return format == UsseFormat::U8 || format == UsseFormat::S8 ? 8 : format == UsseFormat::F32 ? 32 : 16; }
+}  // namespace
+
+float from_half(std::uint32_t half) {
+    const std::uint32_t sign = (half & 0x8000) << 16, exponent = half >> 10 & 31, fraction = half & 1023;
+    if (exponent == 31)
+        return std::bit_cast<float>(sign | 0x7F80'0000 | fraction << 13 | (fraction ? 0x0040'0000 : 0));
+    if (exponent == 0) {
+        const float small = static_cast<float>(fraction) * (1.0f / 16777216.0f);
+        return sign ? -small : small;
+    }
+    return std::bit_cast<float>(sign | (exponent + 112) << 23 | fraction << 13);
+}
+
+std::uint32_t to_half(float value) {  // to the nearest, and to the even one of two
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value), sign = bits >> 16 & 0x8000, rest = bits & 0x7FFF'FFFF;
+    if (rest > 0x7F80'0000)
+        return sign | 0x7E00 | (rest >> 13 & 0x1FF);
+    if (rest >= 0x477F'F000)
+        return sign | 0x7C00;
+    const auto round = [](std::uint32_t v, unsigned shift) {
+        const std::uint32_t half = 1u << (shift - 1), kept = v >> shift, lost = v & ((1u << shift) - 1);
+        return kept + (lost > half || (lost == half && (kept & 1)));
+    };
+    if (rest >= 0x3880'0000)
+        return sign | round(rest - 0x3800'0000, 13);
+    const std::uint32_t exponent = rest >> 23;
+    if (exponent < 102)
+        return sign;
+    return sign | round((rest & 0x7F'FFFF) | 0x80'0000, 126 - exponent);
+}
+
+void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
+    unsigned n = 0;
+#if VITAEMU_F16C
+    if (kConverts) {
+        const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
+        for (; n + 8 <= count; n += 8) {
+            const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
+            const __m128i b = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n + 4)), shift), low);
+            _mm256_storeu_ps(out + n, _mm256_cvtph_ps(_mm_packus_epi32(a, b)));
+        }
+        _mm256_zeroupper();
+    }
+#endif
+    for (; n < count; n++)
+        out[n] = from_half(words[n] >> (half ? 16 : 0) & 0xFFFF);
+}
+
+void to_halves(const float* values, std::uint32_t* out, unsigned count) {
+    unsigned n = 0;
+#if VITAEMU_F16C
+    if (kConverts) {
+        for (; n + 8 <= count; n += 8) {
+            const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n + 4), _mm_unpackhi_epi16(halves, _mm_setzero_si128()));
+        }
+        _mm256_zeroupper();
+    }
+#endif
+    for (; n < count; n++)
+        out[n] = to_half(values[n]);
+}
+
+const std::uint32_t* UsseMachine::words(const UsseOperand& o, unsigned offset, Register& scratch) const {
+    const unsigned reg = o.reg + offset;
+    std::uint32_t same = 0;
+    switch (o.bank) {
+    case Bank::Temporary:
+        return temporary[reg].data();
+    case Bank::Primary:
+        return primary[reg].data();
+    case Bank::Output:
+        return output[reg].data();
+    case Bank::Secondary:
+        same = (*secondary_)[reg];
+        break;
+    case Bank::Constant:
+        same = kConstants[o.reg & 63][offset & 1];
+        break;
+    case Bank::Immediate:
+        same = o.value;
+        break;
+    case Bank::Internal:
+        for (unsigned n = 0; n < lanes_; n++)
+            scratch[n] = std::bit_cast<std::uint32_t>(internal_[o.reg][offset & 3][n]);
+        return scratch.data();
+    }
+    std::fill_n(scratch.data(), lanes_, same);
+    return scratch.data();
+}
+
+std::uint32_t* UsseMachine::target(const UsseOperand& o, unsigned offset) {
+    const unsigned reg = o.reg + offset;
+    switch (o.bank) {
+    case Bank::Primary:
+        return primary[reg].data();
+    case Bank::Output:
+        return output[reg].data();
+    case Bank::Secondary:
+        return &(*secondary_)[reg];  // only a program that runs once writes there
+    default:
+        return temporary[reg].data();
+    }
+}
+
+void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel, float* out) const {
+    const unsigned from = o.swizzle[channel];
+    if (from >= 4) {
+        static constexpr float kFixed[4] = {0.0f, 1.0f, 2.0f, 0.5f};
+        std::fill_n(out, lanes_, kFixed[from - 4]);
+    } else if (o.bank == Bank::Internal) {
+        std::copy_n(internal_[o.reg][from].data(), lanes_, out);
+    } else {
+        alignas(32) Register scratch;
+        const unsigned width = width_of(format), each = 32 / width;
+        const std::uint32_t* const in = words(o, from / each, scratch);
+        const unsigned shift = from % each * width;
+        if (format == UsseFormat::F32)
+            std::memcpy(out, in, lanes_ * sizeof(float));
+        else if (format == UsseFormat::F16)
+            from_halves(in, from & 1, out, lanes_);
+        else if (is_signed(format))
+            for (unsigned n = 0; n < lanes_; n++)
+                out[n] = static_cast<float>(static_cast<std::int32_t>(in[n] << (32 - width - shift)) >> (32 - width));
+        else
+            for (unsigned n = 0; n < lanes_; n++)
+                out[n] = static_cast<float>(static_cast<std::int32_t>(in[n] >> shift & ((1u << width) - 1)));
+    }
+    if (o.absolute)
+        for (unsigned n = 0; n < lanes_; n++)
+            out[n] = std::fabs(out[n]);
+    if (o.negate)
+        for (unsigned n = 0; n < lanes_; n++)
+            out[n] = -out[n];
+}
+
+// The results so far, as numbers of the target's format.
+void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask) {
+    const unsigned width = width_of(format), each = 32 / width;
+    for (unsigned c = 0; c < 4; c++) {
+        if (!(mask >> c & 1))
+            continue;
+        const float* const from = result_[c].data();
+        if (o.bank == Bank::Internal) {
+            std::copy_n(from, lanes_, internal_[o.reg][c].data());
+            continue;
+        }
+        std::uint32_t* const to = target(o, c / each);
+        if (format == UsseFormat::F32) {
+            std::memcpy(to, from, lanes_ * sizeof(float));
+            continue;
+        }
+        alignas(32) Register raw;
+        const std::uint32_t all = (1u << width) - 1;
+        const unsigned shift = c % each * width;
+        if (format == UsseFormat::F16)
+            to_halves(from, raw.data(), lanes_);
+        else
+            for (unsigned n = 0; n < lanes_; n++)
+                raw[n] = static_cast<std::uint32_t>(static_cast<std::int32_t>(from[n])) & all;
+        for (unsigned n = 0; n < lanes_; n++)
+            to[n] = (to[n] & ~(all << shift)) | raw[n] << shift;
+    }
+}
+
+void UsseMachine::pack(const UsseInstruction& op) {
+    const float up = whole(op.from) && op.normalize ? 1.0f / largest(op.from) : 1.0f;
+    const float down = whole(op.to) && op.normalize ? largest(op.to) : 1.0f;
+    const float most = largest(op.to), least = is_signed(op.to) ? -most : 0.0f, scale = up * down;
+    for (unsigned c = 0; c < 4; c++) {
+        if (!(op.mask >> c & 1))
+            continue;
+        float* const v = result_[c].data();
+        if (op.from == UsseFormat::F32) {
+            UsseOperand part = op.source[op.source[0].swizzle[c] >> 1];
+            part.swizzle[c] = part.swizzle[c] & 1;
+            load(part, op.from, c, v);
+        } else {
+            load(op.source[0], op.from, c, v);
+        }
+        if (scale != 1.0f)
+            for (unsigned n = 0; n < lanes_; n++)
+                v[n] *= scale;
+        if (whole(op.to))
+            for (unsigned n = 0; n < lanes_; n++) {
+                const float held = v[n] > least ? (v[n] < most ? v[n] : most) : least;  // not a number is the least
+                v[n] = static_cast<float>(static_cast<std::int32_t>(held + (held < 0 ? -0.5f : 0.5f)));
+            }
+    }
+    store(op.target, op.to, op.mask);
+}
+
+void UsseMachine::bits(const UsseInstruction& op) {
+    alignas(32) Register a, b, out;
+    for (unsigned r = 0; r < op.repeat; r++) {
+        const std::uint32_t* const x = words(op.source[0], r, a);
+        const std::uint32_t* const y = words(op.source[1], op.source[1].bank == Bank::Immediate ? 0 : r, b);
+        for (unsigned n = 0; n < lanes_; n++) {
+            const std::uint32_t v = x[n], w = y[n], by = w & 31;
+            switch (op.operation) {
+            case Operation::And:
+                out[n] = v & w;
+                break;
+            case Operation::Or:
+                out[n] = v | w;
+                break;
+            case Operation::Xor:
+                out[n] = v ^ w;
+                break;
+            case Operation::ShiftLeft:
+                out[n] = v << by;
+                break;
+            case Operation::RotateLeft:
+                out[n] = std::rotl(v, static_cast<int>(by));
+                break;
+            case Operation::ShiftRight:
+                out[n] = v >> by;
+                break;
+            default:
+                out[n] = static_cast<std::uint32_t>(static_cast<std::int32_t>(v) >> by);
+                break;
+            }
+        }
+        if (op.target.bank == Bank::Internal)
+            for (unsigned n = 0; n < lanes_; n++)
+                internal_[op.target.reg][r & 3][n] = std::bit_cast<float>(out[n]);
+        else
+            std::copy_n(out.data(), lanes_, target(op.target, r));
+    }
+}
+
+void UsseMachine::blend(const UsseInstruction& op) {
+    using Of = UsseInstruction::Factor::Of;
+    const auto meet = [](std::int32_t a, std::int32_t fa, std::int32_t b, std::int32_t fb, unsigned how) -> std::int32_t {
+        const auto times = [](std::int32_t v, std::int32_t f) { return v * f; };
+        switch (how) {
+        case 0:
+            return std::min((times(a, fa) + times(b, fb) + 127) / 255, 255);
+        case 1:
+            return std::max((times(a, fa) - times(b, fb) + 127) / 255, 0);
+        case 2:
+            return std::min(a, b);
+        default:
+            return std::max(a, b);
+        }
+    };
+    for (unsigned r = 0; r < op.repeat; r++) {
+        alignas(32) Register a, b;
+        const std::uint32_t* const x = words(op.source[0], r, a);
+        const std::uint32_t* const y = words(op.source[1], r, b);
+        std::uint32_t* const to = target(op.target, r);
+        for (unsigned n = 0; n < lanes_; n++) {
+            const std::uint32_t first = x[n], second = y[n];
+            const auto factor = [&](const UsseInstruction::Factor& f, unsigned c) {
+                const std::uint32_t v = f.of == Of::FirstColour    ? first >> (8 * c) & 255
+                                        : f.of == Of::SecondColour ? second >> (8 * c) & 255
+                                        : f.of == Of::FirstAlpha   ? first >> 24
+                                        : f.of == Of::SecondAlpha  ? second >> 24
+                                                                   : 0;
+                return static_cast<std::int32_t>(f.inverted ? 255 - v : v);
+            };
+            std::uint32_t out = to[n];
+            for (unsigned c = 0; c < 4; c++) {
+                if (!(op.mask >> c & 1))
+                    continue;
+                const auto& factors = c == 3 ? op.alpha : op.colour;
+                const std::int32_t v = meet(static_cast<std::int32_t>(first >> (8 * c) & 255), factor(factors[0], c),
+                                            static_cast<std::int32_t>(second >> (8 * c) & 255), factor(factors[1], c), c == 3 ? op.alpha_meets : op.colour_meets);
+                out = (out & ~(255u << (8 * c))) | static_cast<std::uint32_t>(v) << (8 * c);
+            }
+            to[n] = out;
+        }
+    }
+}
+
+void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
+    alignas(32) Values u, v;
+    load(op.source[0], UsseFormat::F32, 0, u.data());
+    load(op.source[0], UsseFormat::F32, 1, v.data());
+    bool small[kLanes] = {};
+    if (from.smooth_small != from.smooth_large && lanes_ == kLanes)
+        for (unsigned n = 0; n < kLanes; n++) {
+            const float across = (u[n | 1] - u[n & ~1u]) * static_cast<float>(from.width), down = (v[n | 32] - v[n & ~32u]) * static_cast<float>(from.height);
+            small[n] = std::fabs(across) > 1.0f || std::fabs(down) > 1.0f;
+        }
+    alignas(32) float out[4][64];
+    from.sample(u.data(), v.data(), small, out, lanes_);
+    const float scale = whole(op.to) ? 255.0f : 1.0f;
+    for (unsigned c = 0; c < 4; c++)
+        for (unsigned n = 0; n < lanes_; n++)
+            result_[c][n] = out[c][n] * scale + (whole(op.to) ? 0.5f : 0.0f);
+    store(op.target, op.to, 15);
+}
+
+void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes) {
+    secondary_ = &secondary;
+    lanes_ = lanes;
+    for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
+        temporary[n].fill(0);
+    for (auto& reg : internal_)
+        for (Values& channel : reg)
+            channel.fill(0.0f);
+    unsigned texture_number = 0;
+    alignas(32) Values a, b, c;
+    for (const UsseInstruction& op : program.instructions) {
+        switch (op.operation) {
+        case Operation::Pack:
+            pack(op);
+            continue;
+        case Operation::Blend:
+            blend(op);
+            continue;
+        case Operation::Texture:
+            texture(op, *textures[texture_number++]);
+            continue;
+        case Operation::And:
+        case Operation::Or:
+        case Operation::Xor:
+        case Operation::ShiftLeft:
+        case Operation::RotateLeft:
+        case Operation::ShiftRight:
+        case Operation::ShiftRightSigned:
+            bits(op);
+            continue;
+        case Operation::Dot: {
+            Values sum;
+            sum.fill(0.0f);
+            for (unsigned channel = 0; channel < op.channels; channel++) {
+                load(op.source[0], op.from, channel, a.data());
+                load(op.source[1], op.from, channel, b.data());
+                for (unsigned n = 0; n < lanes; n++)
+                    sum[n] += a[n] * b[n];
+            }
+            result_.fill(sum);
+            store(op.target, op.to, op.mask);
+            continue;
+        }
+        default:
+            break;
+        }
+        for (unsigned channel = 0; channel < 4; channel++) {
+            if (!(op.mask >> channel & 1))
+                continue;
+            float* const out = result_[channel].data();
+            load(op.source[0], op.from, channel, a.data());
+            if (op.operation != Operation::Move && op.operation != Operation::SlopeX && op.operation != Operation::SlopeY)
+                load(op.source[1], op.from, channel, b.data());
+            switch (op.operation) {
+            case Operation::Mad:
+                load(op.source[2], op.from, channel, c.data());
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n] * b[n] + c[n];
+                break;
+            case Operation::Mul:
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n] * b[n];
+                break;
+            case Operation::Add:
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n] + b[n];
+                break;
+            case Operation::Min:
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n] < b[n] ? a[n] : b[n];
+                break;
+            case Operation::Max:
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n] > b[n] ? a[n] : b[n];
+                break;
+            case Operation::SlopeX:  // between the pixels of each group of 2 x 2
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n | 1] - a[n & ~1u];
+                break;
+            case Operation::SlopeY:
+                for (unsigned n = 0; n < lanes; n++)
+                    out[n] = a[n | 32] - a[n & ~32u];
+                break;
+            default:
+                std::copy_n(a.data(), lanes, out);
+                break;
+            }
+        }
+        store(op.target, op.to, op.mask);
+    }
+}
+
+}  // namespace vitaemu

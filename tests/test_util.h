@@ -79,3 +79,4 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests);
 void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests);
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
+void register_gpu_tests(std::map<std::string, std::function<void()>>& tests);

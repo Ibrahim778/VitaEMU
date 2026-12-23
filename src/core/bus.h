@@ -61,6 +61,9 @@ public:
     // RAM only, within one mapping: for loaders and for devices that do DMA.
     bool read_block(Addr addr, std::span<std::uint8_t> out) const;
     bool write_block(Addr addr, ByteSpan data);
+    // The bytes themselves, for what reads or writes too much to copy it; nullptr if the
+    // range is not RAM within one mapping.
+    std::uint8_t* ram(Addr addr, std::size_t size);
 
     const char* region_name(Addr addr) const;  // "unmapped" if none
 

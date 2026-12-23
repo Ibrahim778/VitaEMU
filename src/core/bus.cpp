@@ -103,6 +103,11 @@ bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault) 
     return false;
 }
 
+std::uint8_t* Bus::ram(Addr addr, std::size_t size) {
+    const Region* r = find(addr, size);
+    return r && r->ram ? r->ram->bytes().data() + r->ram_offset + (addr - r->base) : nullptr;
+}
+
 bool Bus::read_block(Addr addr, std::span<std::uint8_t> out) const {
     if (out.empty())
         return true;

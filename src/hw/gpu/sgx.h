@@ -14,6 +14,7 @@
 #include "core/scheduler.h"
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
+#include "hw/gpu/renderer.h"
 
 namespace vitaemu {
 
@@ -37,12 +38,14 @@ private:
     void tell_host();
     void update();
     GpuMemory microkernel_memory();
+    CodeBases code_bases();
     std::uint32_t& reg(Addr offset);
 
     Bus& bus_;
     Diagnostics& diag_;
     std::function<Picoseconds()> now_;
     GpuQueues queues_;
+    Renderer renderer_;
     std::map<Addr, std::uint32_t> regs_;
     bool running_ = false;
     std::uint32_t control_ = 0;  // where the block that the driver made for the microkernel is
