@@ -1,6 +1,7 @@
 #include "firmware/keys_page.h"
 
 #include <cctype>
+#include <cstdio>
 #include <vector>
 
 #include "common/io.h"
@@ -173,6 +174,32 @@ Bytes labelled_line(const Sections& sections, const std::string& name, const std
     return {};
 }
 
+// The value of a line "name: value" or "name : value".
+Bytes named_value(const Sections& sections, const std::string& section, const std::string& name) {
+    if (const auto* blocks = find(sections, section))
+        for (const Block& block : *blocks)
+            for (const Line& line : block.lines) {
+                const std::string& text = line.label;
+                if (text.compare(0, name.size(), name) != 0)
+                    continue;
+                const std::size_t colon = text.find_first_not_of(' ', name.size());
+                if (colon != std::string::npos && text[colon] == ':')
+                    return parse_line(std::string_view(text).substr(colon + 1)).hex;
+            }
+    return {};
+}
+
+// The families of boards that share a syscon update key, as the page's headings name them.
+constexpr const char* kSysconFamilies[] = {"0x10/0x30/0x31/0x40/0x41", "0x60"};
+
+const char* syscon_family(std::uint32_t hardware_info) {
+    switch (hardware_info >> 16) {
+    case 0x10: case 0x30: case 0x31: case 0x40: case 0x41: return kSysconFamilies[0];
+    case 0x60: return kSysconFamilies[1];
+    default: return nullptr;
+    }
+}
+
 Bytes block_after(const Sections& sections, const std::string& name, const std::string& intro) {
     if (const auto* blocks = find(sections, name))
         for (const Block& block : *blocks)
@@ -276,6 +303,12 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
     };
     page.keyset_b_ = keyset('B');
     page.keyset_f_ = keyset('F');
+
+    for (const std::string family : kSysconFamilies) {
+        const std::string section = "Ernie Update AES128CBC Key " + family + " (PHAT)";
+        add("syscon update key (" + family + ")", section, 16, named_value(sections, section, "key"));
+        add("syscon update IV (" + family + ")", section, 16, named_value(sections, section, "iv"));
+    }
     return page;
 }
 
@@ -336,6 +369,17 @@ const SysconKeyset& KeysPage::keyset(unsigned id) const {
     if (id == 0xF)
         return keyset_f_;
     throw std::out_of_range("syscon keyset out of range");
+}
+
+KeyIv KeysPage::syscon_update_key(std::uint32_t hardware_info) const {
+    const char* family = syscon_family(hardware_info);
+    if (!family) {
+        char board[16];
+        std::snprintf(board, sizeof board, "0x%08x", hardware_info);
+        throw KeyError(std::string("keys page: no heading is known for the syscon update key of board ") + board);
+    }
+    const std::string of = std::string(" (") + family + ")";
+    return {get("syscon update key" + of), get("syscon update IV" + of)};
 }
 
 }  // namespace vitaemu

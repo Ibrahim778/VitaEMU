@@ -34,6 +34,7 @@ Sources:
 | Slots 0x204, 0x212, 0x214, 0x216 | second_loader: certificates, SNVS keys | sample values | yes |
 | Slots 0x600-0x602, 0x606, 0x607 | identity | sample values | yes |
 | Syscon handshake keysets 0xB and 0xF | second_loader and the syscon model | "Ernie Handshake Keysets" | no |
+| Syscon update key and IV | the syscon's firmware (milestone 5) | "Ernie Update AES128CBC Key", one for each family of boards | no |
 | SMI seeds and IVs | second_loader (in its own image) | "SMI (Slot 0x213)" | no |
 
 The items marked "no" are the same on every console, so stage 0 can do everything
@@ -60,6 +61,7 @@ Exact heading text on the Keys page, by item:
 | SMI modulus | `SMI Modulus` |
 | SMI seeds and IVs | `SMI (Slot 0x213)`: six lines, label after the value (`Seed First Derivation SMI`, `IV First Derivation SMI`, `IV First Decryption SMI`, then the three `Second` ones) |
 | Handshake keysets | `Keyset 0xB (command 0xA0)` and `Keyset 0xF (command 0xD0)`, sub-headings `SharedKey_x_A`, `SharedKey_x_B`, `SharedKey_F_Master`, `SharedData_x` |
+| Syscon update key and IV | `Ernie Update AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)` (our board is a 0x41) and `Ernie Update AES128CBC Key 0x60 (PHAT)`: a line `key: ...` and a line `iv : ...`. The headings that say `Ernie Updater` are other keys |
 
 "First" is the outer layer and "Second" the inner one in `idstorage.md`'s terms.
 

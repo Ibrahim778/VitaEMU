@@ -27,6 +27,9 @@ Bytes aes_cmac(ByteSpan key, ByteSpan data);
 Bytes aes_xts128_encrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data);
 Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data);
 
+// SHA-1 digest, 20 bytes. Only for formats that ask for it.
+Bytes sha1(ByteSpan data);
+
 // SHA-256 digest, 32 bytes.
 Bytes sha256(ByteSpan data);
 Bytes hmac_sha256(ByteSpan key, ByteSpan data);

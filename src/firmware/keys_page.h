@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "common/bytes.h"
+#include "firmware/keys.h"
 
 namespace vitaemu {
 
@@ -51,6 +52,10 @@ public:
     const Bytes& smi_inner_key_iv() const;
     const Bytes& smi_inner_iv() const;
     const SysconKeyset& keyset(unsigned id) const;  // 0xB or 0xF
+    // The key and IV a syscon update for this board is encrypted with. `hardware_info` as in
+    // the package, e.g. 0x00416000. Throws KeyError when the page lacks it, or when this
+    // project knows no heading for the board.
+    KeyIv syscon_update_key(std::uint32_t hardware_info) const;
 
 private:
     struct Item {

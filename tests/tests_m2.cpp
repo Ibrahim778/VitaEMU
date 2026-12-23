@@ -58,6 +58,13 @@ void aes_ecb() {
 }
 
 // RFC 4231 test case 2.
+// FIPS 180's examples.
+void sha1_vectors() {
+    CHECK(sha1(text("abc")) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
+    CHECK(sha1({}) == hex("da39a3ee5e6b4b0d3255bfef95601890afd80709"));
+    CHECK(sha1(Bytes(1000000, 'a')) == hex("34aa973cd4c4daa4f61eeb2bdbad27316534016f"));
+}
+
 void hmac_sha256_vector() {
     CHECK(hmac_sha256(text("Jefe"), text("what do ya want for nothing?")) ==
           hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
@@ -189,21 +196,48 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     section("SharedKey_F_B", pre(hex_text(ramp(16, 0xF1), false) + " (2F6C)"), 5);
     section("SharedKey_F_Master", pre(hex_text(ramp(16, 0xF2), false) + " (2F7C)"), 5);
     section("SharedData_F", pre(hex_text(ramp(16, 0xF3), false) + " (2F3C)"), 5);
+    // "Updater" is something else than "Update".
+    const auto update_key = [&](const std::string& heading, std::uint8_t key, std::uint8_t iv) {
+        section(heading, pre("key: " + hex_text(ramp(16, key), false) + "\niv : " + hex_text(ramp(16, iv), false)), 3);
+    };
+    update_key("Ernie Updater AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x11, 0x12);
+    update_key("Ernie Update AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)", 0x13, 0x14);
+    update_key("Ernie Update AES128CBC Key 0x60 (PHAT)", 0x15, 0x16);
     // A later section that reuses a heading must not replace the first.
     page += "== Static Keyslot 0x605 (OTP, ALL Types) ==\n<pre>00</pre>\n";
     return page;
 }
 
-void keys_page_parse() {
-    std::string text = synthetic_keys_page();
-    // Windows line ends must not matter.
+// The same page with Windows line ends, which must not matter.
+std::string with_crlf(const std::string& text) {
     std::string crlf;
     for (char c : text) {
         if (c == '\n')
             crlf += '\r';
         crlf += c;
     }
-    for (const std::string& source : {text, crlf}) {
+    return crlf;
+}
+
+void keys_page_syscon_update() {
+    const std::string text = synthetic_keys_page();
+    for (const std::string& source : {text, with_crlf(text)}) {
+        const KeysPage page = KeysPage::parse(source);
+        for (std::uint32_t board : {0x00102603u, 0x00301000u, 0x00311000u, 0x00401000u, 0x00415200u, 0x00416000u}) {
+            const KeyIv k = page.syscon_update_key(board);
+            CHECK(k.key == ramp(16, 0x13) && k.iv == ramp(16, 0x14));
+        }
+        CHECK(page.syscon_update_key(0x00601000).key == ramp(16, 0x15));
+        CHECK(page.syscon_update_key(0x00601000).iv == ramp(16, 0x16));
+        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00703030); }));  // PS TV: no heading known here
+        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00823000); }));  // slim
+        CHECK(throws<KeyError>([&] { page.syscon_update_key(0x01416000); }));  // the top byte counts too
+    }
+}
+
+void keys_page_parse() {
+    const std::string text = synthetic_keys_page();
+    for (const std::string& source : {text, with_crlf(text)}) {
         const KeysPage page = KeysPage::parse(source);
         CHECK(page.common_slot(0, 0x208) == ramp(32, 0x08));
         CHECK(page.common_slot(1, 0x20D) == ramp(32, 0x4D));
@@ -281,6 +315,19 @@ void keys_page_errors() {
     const KeysPage longer = KeysPage::parse(text);
     const std::string wrong = message([&] { longer.seed_slot8(); });
     CHECK(wrong.find("seed for slot 8") != std::string::npos && !has_hex_run(wrong));
+    // The syscon's update keys: each on its own, and "Updater" does not stand in for "Update".
+    const std::string update = "Ernie Update AES128CBC Key 0x10/0x30/0x31/0x40/0x41 (PHAT)";
+    const KeysPage without = KeysPage::parse(synthetic_keys_page(update));
+    const std::string no_update = message([&] { without.syscon_update_key(0x00416000); });
+    CHECK(no_update.find("syscon update key") != std::string::npos && no_update.find(update) != std::string::npos);
+    CHECK(!has_hex_run(no_update) && without.syscon_update_key(0x00601000).key == ramp(16, 0x15));
+    std::string cut = synthetic_keys_page();
+    const std::string update_heading = "=== " + update + " ===\n\n<pre>\nkey: ";
+    const std::size_t digits = cut.find(update_heading);
+    CHECK(digits != std::string::npos);
+    cut.erase(digits + update_heading.size(), 2);
+    const std::string short_key = message([&] { KeysPage::parse(cut).syscon_update_key(0x00416000); });
+    CHECK(!short_key.empty() && !has_hex_run(short_key));
     CHECK(message([] { KeysPage::load(fs::temp_directory_path() / "vitaemu-no-such-keys-page.txt"); })
               .find("cannot read") != std::string::npos);
 }
@@ -310,6 +357,9 @@ void keys_page_real() {
     CHECK(page.smi_inner_key_iv().size() == 16 && page.smi_inner_iv().size() == 16);
     CHECK(page.keyset(0xB).key_a.size() == 16 && page.keyset(0xB).key_b.size() == 16);
     CHECK(page.keyset(0xF).key_a.size() == 16 && page.keyset(0xF).master.size() == 16);
+    const KeyIv ours = page.syscon_update_key(0x00416000), other = page.syscon_update_key(0x00601000);
+    CHECK(ours.key.size() == 16 && ours.iv.size() == 16 && other.key.size() == 16 && other.iv.size() == 16);
+    CHECK(ours.key != other.key);
 }
 
 // ---------------------------------------------------------------- storage
@@ -1450,7 +1500,9 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["hmac_sha256"] = hmac_sha256_vector;
     tests["random_seeded"] = random_seeded;
     tests["rsa_roundtrip"] = rsa_roundtrip;
+    tests["sha1_vectors"] = sha1_vectors;
     tests["keys_page_parse"] = keys_page_parse;
+    tests["keys_page_syscon_update"] = keys_page_syscon_update;
     tests["keys_page_errors"] = keys_page_errors;
     tests["keys_page_real"] = keys_page_real;
     tests["blockdev_memory"] = blockdev_memory;

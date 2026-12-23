@@ -173,7 +173,7 @@ foreach(t
         unpack_failures unpack_join
         golden_365 golden_400
         aes_ecb hmac_sha256 random_seeded rsa_roundtrip
-        keys_page_parse keys_page_errors keys_page_real
+        sha1_vectors keys_page_parse keys_page_syscon_update keys_page_errors keys_page_real
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults

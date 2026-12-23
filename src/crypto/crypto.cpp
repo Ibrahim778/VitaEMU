@@ -15,6 +15,7 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
+#include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
 #include <miniz.h>
 
@@ -144,6 +145,13 @@ Bytes aes_xts128_encrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16
 }
 Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data) {
     return aes_xts128(data_key, tweak_key, tweak16, data, false);
+}
+
+Bytes sha1(ByteSpan data) {
+    Bytes out(20);
+    if (mbedtls_sha1(data.data(), data.size(), out.data()) != 0)
+        throw std::runtime_error("SHA-1 failed");
+    return out;
 }
 
 Bytes hmac_sha256(ByteSpan key, ByteSpan data) {
