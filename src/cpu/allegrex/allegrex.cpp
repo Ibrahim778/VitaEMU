@@ -31,6 +31,7 @@ void Allegrex::reset() {
     std::fill(std::begin(cop0), std::end(cop0), 0u);
     std::fill(std::begin(ctrl0), std::end(ctrl0), 0u);
     hi = lo = fcr31 = 0;
+    vfpu.reset();
     ic = true;
     cop0[c0::status] = c0status::erl;
     cop0[c0::config] = kConfig;

@@ -1,4 +1,5 @@
-// X(name, mask, match, what does it): the Allegrex's instructions without the VFPU.
+// X(name, mask, match, what does it): the Allegrex's instructions without the VFPU
+// (vfpu_table has those).
 // MIPS II with branch-likely, and the Allegrex's own encodings (its clz, clo, madd, msub,
 // max and min are not MIPS32's). Fields that must be zero are part of the mask.
 

@@ -192,6 +192,38 @@ public:
     void cvt_s_w(int fd, int fs) { word(r(0x11, 0x14, 0, fs, fd, 0x20)); }
     void c_s(int cond, int fs, int ft) { fpu_s(0x30 | cond, 0, fs, ft); }
 
+    // VFPU. A register is named by a number: bits 0-1 the column, 2-4 the matrix, 5-6 the row
+    // (of a single); in a vector's or matrix's name bit 5 turns rows and columns.
+    static int S(int m, int c, int r) { return r << 5 | m << 2 | c; }
+    static int C(int m, int c) { return m << 2 | c; }       // column c, from row 0
+    static int R(int m, int r) { return 32 | m << 2 | r; }  // row r, from column 0
+    static int M(int m) { return m << 2; }
+    static int E(int m) { return 32 | m << 2; }  // the same matrix, transposed
+    static std::uint32_t sized(unsigned size) { return ((size - 1) & 1) << 7 | ((size - 1) >> 1 & 1) << 15; }
+    // Three operands, two, one. `top` is the instruction's fixed part.
+    void v3(std::uint32_t top, unsigned size, int vd, int vs, int vt) { word(top | sized(size) | vt << 16 | vs << 8 | vd); }
+    void v2(std::uint32_t top, unsigned size, int vd, int vs) { word(top | sized(size) | vs << 8 | vd); }
+    void v1(std::uint32_t top, unsigned size, int vd) { word(top | sized(size) | vd); }
+    void mfv(int rt, int reg) { word(0x48600000u | rt << 16 | reg); }  // reg 128 and up: control
+    void mtv(int rt, int reg) { word(0x48E00000u | rt << 16 | reg); }
+    void bvf(int bit, const std::string& t) { fix(t); word(0x49000000u | bit << 18); }
+    void bvt(int bit, const std::string& t) { fix(t); word(0x49010000u | bit << 18); }
+    void bvfl(int bit, const std::string& t) { fix(t); word(0x49020000u | bit << 18); }
+    void bvtl(int bit, const std::string& t) { fix(t); word(0x49030000u | bit << 18); }
+    void lv_s(int vt, int off, int rs) { word(i(0x32, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void sv_s(int vt, int off, int rs) { word(i(0x3A, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void lv_q(int vt, int off, int rs) { word(i(0x36, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void sv_q(int vt, int off, int rs) { word(i(0x3E, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void lvl_q(int vt, int off, int rs) { word(i(0x35, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void lvr_q(int vt, int off, int rs) { word(i(0x35, rs, vt & 31, (off & ~3) | 2 | vt >> 5)); }
+    void svl_q(int vt, int off, int rs) { word(i(0x3D, rs, vt & 31, (off & ~3) | vt >> 5)); }
+    void svr_q(int vt, int off, int rs) { word(i(0x3D, rs, vt & 31, (off & ~3) | 2 | vt >> 5)); }
+    void vpfxs(std::uint32_t p) { word(0xDC000000 | p); }
+    void vpfxt(std::uint32_t p) { word(0xDD000000 | p); }
+    void vpfxd(std::uint32_t p) { word(0xDE000000 | p); }
+    void viim(int vd, int imm) { word(0xDF000000u | vd << 16 | (imm & 0xFFFF)); }
+    void vfim(int vd, int half) { word(0xDF800000u | vd << 16 | (half & 0xFFFF)); }
+
     // Resolves the labels and returns the bytes.
     Bytes bytes() const {
         std::vector<std::uint32_t> out = words_;

@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/allegrex/vfpu.h"
 
 namespace vitaemu {
 
@@ -61,6 +62,7 @@ public:
     std::uint32_t cop0[32] = {};  // raw; read_cop0 and write_cop0 are what mfc0 and mtc0 do
     std::uint32_t ctrl0[32] = {};  // cfc0 and ctc0: plain words the kernel keeps things in
     bool ic = true;               // the interrupt switch of mfic and mtic
+    VfpuState vfpu;
 
     RunResult run(std::uint64_t max_cycles) override;
     // Lines 0 to 5 are IP2 to IP7 of Cause; the core's timer shares IP7.
@@ -90,6 +92,7 @@ public:
 
 private:
     friend struct AllegrexOps;
+    friend struct VfpuOps;
 
     using Exec = void (*)(Allegrex&, std::uint32_t);
     struct Slot {

@@ -525,11 +525,16 @@ struct AllegrexOps {
 #undef RD
 
 std::span<const AllegrexInsn> allegrex_table() {
-    static const std::vector<AllegrexInsn> table = {
+    static const std::vector<AllegrexInsn> table = [] {
+        std::vector<AllegrexInsn> rows = {
 #define X(name, mask, match, does) {mask, match, name, &AllegrexOps::does},
 #include "allegrex_insn.inc"
 #undef X
-    };
+        };
+        const std::span<const AllegrexInsn> vector_unit = vfpu_table();
+        rows.insert(rows.end(), vector_unit.begin(), vector_unit.end());
+        return rows;
+    }();
     return table;
 }
 
