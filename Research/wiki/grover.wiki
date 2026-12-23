@@ -228,7 +228,7 @@ Next, Miniboot performs an integrity check on itself by calculates a "CRC32"(not
 
 Miniboot then reads a certain amount of bytes (this information is stored in the blob) from eMMC starting from the last sector that was read (e.g. offset 0x1000 in partition 1) into a part of DRAM (physical address 0x31F01000). This block's "CRC32" is calculated and compared to the expected value in the blob, then decrypted using the same AES-CBC routine. ERK and RIV come from the blob too. Afterwards, the blob is cleared and Miniboots hands execution to stage2.
 
-NOTE: for the eMMC dump studied, the seed that must be read from GPIO for decryption to succeed is 0x5A, yielding <code>ERK=0x41065F68</code> and <code>RIV=0x1FB7C28B</code>. The resulting blob instructs to load 0x5532C bytes from eMMC and decrypt them with <code>ERK=0xDED7C26C</code> and <code>RIV=0x3D0E58A3</code>.
+NOTE: for the eMMC dump studied, the seed that must be read from GPIO for decryption to succeed is (left out), yielding <code>ERK=(left out: see the wiki)</code> and <code>RIV=(left out: see the wiki)</code>. The resulting blob instructs to load 0x5532C bytes from eMMC and decrypt them with <code>ERK=(left out: see the wiki)</code> and <code>RIV=(left out: see the wiki)</code>.
 
 === stage2 ===
 This part seems to be called NBL (NAND Boot Loader?) and seems to be partially based on [https://github.com/freebsd/freebsd-src/tree/release/7.2.0/lib/libstand FreeBSD's libstand].
