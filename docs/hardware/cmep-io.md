@@ -37,8 +37,8 @@ and the report names the address.
 | `0xE3100000` | pervasive |
 | `0xE6000000` | DDR controller (`docs/hardware/ddrc.md`) |
 
-Not built yet: the DMAC, SD host controllers and SPI ports other than the two above,
-and everything on the ARM side.
+Not built yet: the DMAC, and SD host controllers and SPI ports other than the two above.
+What the ARM has on its bus: `docs/hardware/interconnect.md`.
 
 ### Mailbox
 
@@ -51,19 +51,21 @@ second_loader by. secure_kernel uses the low 16 bits for a message code (`0x101`
 `0x102`, an answer of 1 or `0x80xx`) and the high 16 bits for flags (`0x00010000` a
 module exited, `0x00020000` panic, `0x00040000` a log line is ready); after writing
 either half it waits until that half reads 0, so the ARM acknowledges by clearing it.
-The model's `arm_clear` is the ARM's side of that.
+On the ARM's bus the same word is at the same address, and a write there clears the
+bits that are ones.
 
 `+0x10` is the word the ARM leaves for the Cmep: one register. first_loader, on its
 second run, waits for bit 0 and takes the word, bits 1:0 cleared, as the address of the image to load.
 secure_kernel reads a request word there (bit 0 valid, bits 15:8 the request, bits
 23:16 the size of its arguments) and clears it by writing `0xFFFFFFFF`: bits written
-as 1 are cleared. The Cmep's interrupt channel 8 is high while bit 0 is set. A word
-posted before the last one was taken replaces it; the ARM stand-in never does that (it
-stops instead if the kernel sleeps with part of the word still there).
+as 1 are cleared. The Cmep's interrupt channel 8 is high while bit 0 is set. A write
+from the ARM's side sets the bits that are ones and leaves the rest: SKBL writes the
+shared buffer's address first and then 1, and secure_kernel takes both from one read
+(tried on the real 3.65 pair: with a write that replaces the word it never answers).
 
 `+0x40` takes secure_kernel's write of `0xFFFFFFFF` at start and does nothing with it;
 what the register is, is not known, so any other value written there, and any read,
-stops the run. Offsets other than these three are not modelled (the ARM's second
+stops the run. The ARM's side has no `+0x40`. Offsets other than these three are not modelled (the ARM's second
 request word and interrupt channel 9 among them, which nothing run so far uses).
 
 A Cmep reset clears `+0x00` and its history and leaves `+0x10` alone: the ARM posts
@@ -75,6 +77,14 @@ Read-only. second_loader requires `(value & 5) == 5` with bit 3 clear; stage 0 s
 secure_kernel requires exactly `0x80000005`, which stage 0 sets on the second load
 (after a Cmep reset); the meaning of bit 31 as "second start" is this project's
 reading of those two checks (`docs/STANDINS.md`, 46). A Cmep reset clears the word.
+
+The ARM has this address too (`src/hw/soc/cmep_control.cpp`). `+0x00`, which the Cmep
+does not have, is the Cmep's reset: 1 holds it, 0 lets it go, it reads back, and any
+other value stops the run. `+0x04` is the boot status, read-only: once the Cmep has
+been let go its boot ROM waits for an image's address, and the word reads `0x80000005`.
+SKBL reads it once there. What the ROM does then is host code (`VitaMachine::first_loader`,
+`docs/boot/stage0.md`): it answers 1 in the mailbox for an image it takes and 2 for one
+it refuses.
 
 ### Status block (`0xE0020000`)
 

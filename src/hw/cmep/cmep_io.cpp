@@ -33,7 +33,7 @@ void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     if (offset != 0)
         throw UnmappedOffset(name(), offset);
-    to_arm_ = value;
+    set_to_arm(value);
     wrote_release_ = wrote_release_ || (value & 0x604) == 0x604;
     wrote_hold_ = wrote_hold_ || (value & 0x608) == 0x608;
     if (writes_.size() < 64)
@@ -47,10 +47,50 @@ void Mailbox::set_from_arm(std::uint32_t value) {
         on_request_line(after);
 }
 
-void Mailbox::arm_post(std::uint32_t value) { set_from_arm(value); }
+void Mailbox::set_to_arm(std::uint32_t value) {
+    const bool before = to_arm_ != 0, after = value != 0;
+    to_arm_ = value;
+    if (before != after && on_message_line)
+        on_message_line(after);
+}
+
+namespace {
+class ArmSide : public Device {
+public:
+    explicit ArmSide(Mailbox& mailbox) : mailbox_(mailbox) {}
+    const char* name() const override { return "mailbox"; }
+    std::uint32_t read(Addr offset, unsigned size) override {
+        need_word(name(), offset, size);
+        if (offset == 0x00)
+            return mailbox_.to_arm();
+        if (offset == 0x10)
+            return mailbox_.from_arm();
+        throw UnmappedOffset(name(), offset);
+    }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        need_word(name(), offset, size);
+        if (offset == 0x00) {
+            mailbox_.arm_clear(value);
+        } else if (offset == 0x10) {
+            mailbox_.arm_post(value);
+            if (mailbox_.on_arm_post)
+                mailbox_.on_arm_post();
+        } else {
+            throw UnmappedOffset(name(), offset);
+        }
+    }
+
+private:
+    Mailbox& mailbox_;
+};
+}  // namespace
+
+std::shared_ptr<Device> Mailbox::arm_side() { return std::make_shared<ArmSide>(*this); }
+
+void Mailbox::arm_post(std::uint32_t value) { set_from_arm(from_arm_ | value); }
 
 void Mailbox::cmep_reset() {
-    to_arm_ = 0;
+    set_to_arm(0);
     writes_.clear();
     wrote_release_ = wrote_hold_ = false;
 }

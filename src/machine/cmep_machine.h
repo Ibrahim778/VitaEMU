@@ -91,6 +91,7 @@ public:
     std::shared_ptr<Ram> secure_ram0() const { return secure_ram0_; }  // the scratch buffer
     std::shared_ptr<Ram> dram() const { return dram_; }
     Mailbox& mailbox() { return *mailbox_; }
+    const Mailbox& mailbox() const { return *mailbox_; }
     BootStatus& boot_status() { return *boot_status_; }
     StatusBlock& status_block() { return *status_block_; }
     EmmcEngine& emmc_engine() { return *emmc_engine_; }
@@ -134,9 +135,10 @@ public:
     // the Cmep's mailbox word). Memory, keyring contents, the ARM's mailbox word and
     // every other part of the system keep their state.
     void cmep_reset();
+    // Lists an event, as this machine does for its own. For VitaMachine.
+    void event(const std::string& kind, const std::string& text);
 
 private:
-    void event(const std::string& kind, const std::string& text);
 
     Random random_;
     std::vector<MachineEvent> events_;

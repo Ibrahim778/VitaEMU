@@ -183,6 +183,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
     VitaMachine vm(options);
     CmepMachine& machine = vm.cmep;
     machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
+    vm.first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
     machine.attach_emmc(storage);
     machine.attach_syscon(syscon_inputs_for(console, keys));
     say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
@@ -235,7 +236,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
     }
     // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the
     // mailbox word to release the ARM, or 0x608 to hold it. Failure anywhere wins.
-    const bool released = machine.mailbox().wrote_release(), held = machine.mailbox().wrote_hold();
+    const bool released = vm.second_loader_released(), held = vm.second_loader_held();
     // A stop after the last code this build is known to reach is where the model ends,
     // not a failure of the run.
     const bool beyond = !request.until && !held && reached_last_known;

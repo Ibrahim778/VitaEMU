@@ -14,6 +14,7 @@
 #include "hw/arm/scu.h"
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
+#include "hw/soc/cmep_control.h"
 #include "hw/soc/gpio.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
@@ -893,10 +894,12 @@ void mailbox_arm_words() {
     // A word without the valid bit is held but asks for nothing.
     m.arm_post(0x1F850000);
     CHECK(m.read(0x10, 4) == 0x1F850000 && line.size() == 2);
-    // A second post before the first is taken replaces it: there is one register.
-    m.arm_post(0x00000101);
+    // A second post before the first is taken adds to it: SKBL writes an address and
+    // then the valid bit, and secure_kernel reads the two together.
+    m.arm_post(0x00000001);
+    CHECK(m.read(0x10, 4) == 0x1F850001 && line == (std::vector<bool>{true, false, true}));
     m.arm_post(0x00000501);
-    CHECK(m.read(0x10, 4) == 0x00000501 && line == (std::vector<bool>{true, false, true}));
+    CHECK(m.read(0x10, 4) == 0x1F850501 && line.size() == 3);
     // +0x40: the kernel writes ones there at boot. Nothing else is known of it.
     m.write(0x40, 4, 0xFFFFFFFF);
     CHECK(throws<UnmappedOffset>([&] { m.write(0x40, 4, 0x1); }));
@@ -904,6 +907,69 @@ void mailbox_arm_words() {
     // Reset: both words empty, the line low.
     m.reset();
     CHECK(m.read(0x00, 4) == 0 && m.read(0x10, 4) == 0 && line.back() == false);
+}
+
+// The same two words as the ARM's bus has them.
+void mailbox_arm_side() {
+    Mailbox m;
+    const std::shared_ptr<Device> arm = m.arm_side();
+    std::vector<bool> message, request;
+    int posts = 0;
+    m.on_message_line = [&](bool level) { message.push_back(level); };
+    m.on_request_line = [&](bool level) { request.push_back(level); };
+    m.on_arm_post = [&] { posts++; };
+    CHECK(arm->read(0x00, 4) == 0 && arm->read(0x10, 4) == 0);
+    // The Cmep's word: the message line is high while it holds anything. The ARM clears
+    // the bits it writes as ones.
+    m.write(0x00, 4, 0x00040101);
+    CHECK(arm->read(0x00, 4) == 0x00040101 && message == std::vector<bool>{true});
+    arm->write(0x00, 4, 0x0000FFFF);
+    CHECK(m.to_arm() == 0x00040000 && m.writes().size() == 1 && message.size() == 1);
+    arm->write(0x00, 4, 0x00040000);
+    CHECK(m.to_arm() == 0 && message == (std::vector<bool>{true, false}));
+    m.set_to_arm(1);
+    m.cmep_reset();
+    CHECK(message == (std::vector<bool>{true, false, true, false}));
+    // Its own word: a write sets bits.
+    CHECK(posts == 0 && request.empty());
+    arm->write(0x10, 4, 0x40128000);
+    CHECK(posts == 1 && request.empty() && m.read(0x10, 4) == 0x40128000);
+    arm->write(0x10, 4, 1);
+    CHECK(posts == 2 && request == std::vector<bool>{true} && arm->read(0x10, 4) == 0x40128001);
+    m.write(0x10, 4, 0xFFFFFFFF);
+    CHECK(arm->read(0x10, 4) == 0 && posts == 2);
+    // Nothing else is known on this side.
+    for (Addr o : {0x04u, 0x14u, 0x40u}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)arm->read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { arm->write(o, 4, 0xFFFFFFFF); }));
+    }
+    CHECK(throws<UnmappedOffset>([&] { (void)arm->read(0, 2); }));
+    CHECK(throws<UnmappedOffset>([&] { arm->write(0x10, 1, 1); }));
+}
+
+// 0xE0010000 from the ARM's side: the Cmep's reset and its boot status.
+void cmep_control_registers() {
+    Diagnostics diag;
+    std::uint32_t status = 5;
+    CmepControl c(diag, [&] { return status; });
+    std::vector<bool> held;
+    c.on_reset = [&](bool level) { held.push_back(level); };
+    CHECK(c.read(0, 4) == 0 && c.read(4, 4) == 5);
+    c.write(0, 4, 0);  // not held: nothing to let go
+    CHECK(held.empty());
+    c.write(0, 4, 1);
+    CHECK(c.read(0, 4) == 1 && held == std::vector<bool>{true});
+    c.write(0, 4, 0);
+    CHECK(c.read(0, 4) == 0 && held == (std::vector<bool>{true, false}));
+    status = 0x80000005;
+    CHECK(c.read(4, 4) == 0x80000005);
+    CHECK(throws<UnmappedOffset>([&] { c.write(4, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)c.read(8, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)c.read(0, 1); }));
+    CHECK(!diag.stopped());
+    c.write(0, 4, 3);
+    CHECK(diag.stopped() && diag.report().kind == "unknown reset setting" && held.size() == 2);
+    CHECK(diag.report().detail.find("0x00000003") != std::string::npos);
 }
 
 void cmep_io_words() {
@@ -1373,6 +1439,8 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["uart_text"] = uart_text;
     tests["cmep_io_words"] = cmep_io_words;
     tests["mailbox_arm_words"] = mailbox_arm_words;
+    tests["mailbox_arm_side"] = mailbox_arm_side;
+    tests["cmep_control_registers"] = cmep_control_registers;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@
 #include "cpu/arm/arm_core.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
+#include "hw/soc/cmep_control.h"
 #include "machine/cmep_machine.h"
 
 namespace vitaemu {
@@ -23,6 +25,7 @@ namespace vitaemu {
 namespace armmap {
 inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // secure_ram0, 0x8000 bytes
 inline constexpr Addr dram = 0x40000000;
+inline constexpr Addr mailbox = 0xE0000000, cmep_control = 0xE0010000;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
@@ -46,6 +49,16 @@ public:
     // The reset register went from the hold value to 0, and has not been given the
     // hold value since. Until then no core runs. All four start, and stop, together.
     bool arm_released() const { return released_; }
+
+    // What the Cmep's boot ROM does with an image the ARM has posted, after the ARM has
+    // reset the Cmep: machine_stage0_reload with the console's keys. If it throws
+    // FormatError or Stage0Error the image is refused. Without one, an image posted
+    // stops the run.
+    std::function<void(CmepMachine&)> first_loader;
+    // second_loader's last word (Mailbox::wrote_release, wrote_hold), also after the
+    // ARM has reset the Cmep and the mailbox has forgotten it.
+    bool second_loader_released() const { return verdict_ ? verdict_->released : cmep.mailbox().wrote_release(); }
+    bool second_loader_held() const { return verdict_ ? verdict_->held : cmep.mailbox().wrote_hold(); }
 
     enum class End {
         Budget,   // ran the instructions it was given
@@ -80,6 +93,13 @@ public:
     // What a core invalidates for all of them (ArmCore::on_shared_maintenance) is
     // dropped on the others at once.
     //
+    // An access of an ARM core's that gives another processor something to do ends that
+    // core's slice, so the other goes on from the time of the access.
+    //
+    // The Cmep runs from the start. The ARM can reset it (CmepControl): held, it runs
+    // nothing; let go, its boot ROM waits for an address in the mailbox with bit 0 set,
+    // and what the ROM does with the image there (first_loader) takes no time.
+    //
     // What a slice hides: `until` and a write of the reset register take effect when
     // the slice of the processor that caused them ends. When the code asked for and a
     // diagnostic stop fall in the same slice, the answer is Stopped; events() has the code.
@@ -107,7 +127,13 @@ private:
 
     void annotate(MachineEvent& event);
     void apply_reset_write(Picoseconds at);
-    bool runnable(unsigned processor) const { return processor == kCmep || released_; }
+    bool runnable(unsigned processor) const { return processor == kCmep ? cmep_state_ == CmepState::Running : released_; }
+    bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
+    // The time of the processor that is running, as it has it; between slices, the clock.
+    Picoseconds now();
+    void wake_ends_slice();
+    void on_cmep_reset(bool held);
+    void on_arm_post();
     std::uint64_t instructions(unsigned processor);
     std::uint64_t slice(unsigned processor) const;
     void deliver_event();
@@ -115,6 +141,11 @@ private:
     RunResult run_slice(unsigned processor, std::uint64_t count);
     void advance_clock();
     End run_loop(std::uint64_t max_instructions);
+
+    struct Verdict {
+        bool released = false, held = false;
+    };
+    std::optional<Verdict> verdict_;      // from when the ARM first resets the Cmep
 
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
@@ -128,6 +159,9 @@ private:
     unsigned running_ = kNobody;          // whose slice it is
     std::uint64_t slice_start_ = 0;       // that processor's instruction count when the slice began
 
+    // Held: in reset, or its boot ROM has given up. Waiting: let go, and its boot ROM
+    // polls the mailbox for an image's address. In neither does it run an instruction.
+    enum class CmepState { Running, Held, Waiting } cmep_state_ = CmepState::Running;
     bool released_ = false;
     std::uint32_t reset_word_ = 0;        // what the reset register last held
     ResetWrite reset_write_ = ResetWrite::None;  // written since it was last acted on

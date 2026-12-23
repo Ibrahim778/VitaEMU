@@ -2,17 +2,18 @@
 // status block and the eMMC engine's registers. docs/hardware/cmep-io.md.
 #pragma once
 
-#include <functional>
-#include <vector>
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <vector>
 
 #include "core/device.h"
 
 namespace vitaemu {
 
-// 0xE0000000. The Cmep-to-ARM word (+0x00), the ARM-to-Cmep word (+0x10), which
-// drives the Cmep's interrupt 8, and a write-only register at +0x40.
+// 0xE0000000, as the Cmep has it. The Cmep-to-ARM word (+0x00), the ARM-to-Cmep word
+// (+0x10), which drives the Cmep's interrupt 8, and a write-only register at +0x40.
 class Mailbox : public Device {
 public:
     const char* name() const override { return "mailbox"; }
@@ -23,8 +24,9 @@ public:
     // +0x00, Cmep to ARM. The Cmep writes and reads it; the ARM side clears what it
     // has taken.
     std::uint32_t to_arm() const { return to_arm_; }
-    void set_to_arm(std::uint32_t value) { to_arm_ = value; }  // the boot ROM's word (stage 0)
-    void arm_clear(std::uint32_t bits) { to_arm_ &= ~bits; }
+    void set_to_arm(std::uint32_t value);  // the boot ROM's word (stage 0)
+    void arm_clear(std::uint32_t bits) { set_to_arm(to_arm_ & ~bits); }
+    std::function<void(bool)> on_message_line;  // high while the word is not 0
     // What the program wrote, in order (the first 64 writes since reset).
     const std::vector<std::uint32_t>& writes() const { return writes_; }
     // Over every write since reset, kept or not: did one carry all of these bits?
@@ -33,11 +35,17 @@ public:
     // A Cmep reset: the Cmep's own word and its history go, the ARM's word stays.
     void cmep_reset();
 
-    // +0x10, ARM to Cmep: one register. The Cmep clears bits by writing them as ones.
-    // Bit 0 says the word is a request; the request line (interrupt 8) follows it.
+    // +0x10, ARM to Cmep: one register. The ARM's writes set bits, and the Cmep clears
+    // bits by writing them as ones. Bit 0 says the word is a request; the request line
+    // (interrupt 8) follows it.
     void arm_post(std::uint32_t value);
     std::uint32_t from_arm() const { return from_arm_; }
     std::function<void(bool)> on_request_line;
+
+    // The two words on the ARM's bus: reads as they are; a write to +0x00 is arm_clear,
+    // one to +0x10 arm_post. Nothing else is there. It must not outlive the mailbox.
+    std::shared_ptr<Device> arm_side();
+    std::function<void()> on_arm_post;  // after each write of the ARM's to +0x10
 
 private:
     void set_from_arm(std::uint32_t value);
@@ -54,6 +62,7 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void set(std::uint32_t value) { value_ = value; }
+    std::uint32_t value() const { return value_; }
 
 private:
     std::uint32_t value_ = 0;

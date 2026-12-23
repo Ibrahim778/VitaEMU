@@ -243,11 +243,12 @@ void machine_cmep_reset() {
     // It is recorded, after what came before.
     CHECK(m.events().size() == events_before + 1 && m.events().back().kind == "cmep reset");
     CHECK(!m.diag.stopped());
-    // A pending request from the ARM is still pending for whoever runs next.
+    // A pending request from the ARM, its bits added to what is there, is still pending
+    // for whoever runs next.
     m.mailbox().arm_post(0x101);
     m.cmep_reset();
     load_int8_guest(m, true);
-    CHECK(m.run(100) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 1 && m.cpu.gpr[5] == 0x101);
+    CHECK(m.run(100) == CmepMachine::End::Waiting && m.cpu.gpr[9] == 1 && m.cpu.gpr[5] == 0x1F850101);
 }
 
 // ---------------------------------------------------------------- key policy
@@ -2068,14 +2069,19 @@ void vita_machine_memory_map() {
     CHECK(m.cmep.secure_ram0()->bytes().size() == cmepmap::secure_ram0_size && m.cmep.dram()->bytes().size() == 0x100000);
     // Nothing else of the Cmep's is on the ARM's bus, and nothing reads where nothing is.
     for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
-                   cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::mailbox, cmepmap::boot_status,
-                   cmepmap::status_block, cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
+                   cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::status_block,
+                   cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
                    cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum, Addr{0x1A000100},
                    Addr{0x1A001000}, Addr{0x1C000000}})
         CHECK(!m.arm_bus.read(a, 4, v));
     // The ARM's own devices; the Cmep does not see them.
     CHECK(m.arm_bus.read(armmap::scu, 4, v) && m.arm_bus.read(armmap::pl310 + 0x100, 4, v));
     CHECK(!m.cmep.bus.read(armmap::scu, 4, v) && !m.cmep.bus.read(armmap::pl310 + 0x100, 4, v));
+    // The mailbox and the boot status, each side with its own view.
+    CHECK(m.arm_bus.write(armmap::mailbox + 0x10, 4, 0x1F850000) && m.cmep.bus.read(cmepmap::mailbox + 0x10, 4, v) && v == 0x1F850000);
+    m.cmep.boot_status().set(5);
+    CHECK(m.arm_bus.read(armmap::cmep_control + 4, 4, v) && v == 5 && m.arm_bus.read(armmap::cmep_control, 4, v) && v == 0);
+    CHECK(!m.cmep.bus.read(cmepmap::boot_status, 4, v));
     // The shared devices are the same objects on both buses.
     CHECK(m.arm_bus.read(armmap::pervasive, 4, v) && v == 0x42);
     CHECK(m.arm_bus.write(armmap::uart0 + 0x70, 4, 'A') && m.cmep.bus.write(cmepmap::uart0 + 0x70, 4, 'B'));
@@ -2411,15 +2417,15 @@ void vita_machine_unmodelled_register_stops() {
     CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100310") != std::string::npos);
     CHECK(m.core(0).pc() == arm::kPark + 8 && m.core(0).instructions() == 6);
     CHECK(m.run(10000) == VitaMachine::End::Stopped && m.core(0).instructions() == 6);
-    // The Cmep's part of the map is not the ARM's: the mailbox is not there yet.
+    // The Cmep's part of the map is not the ARM's: its status block, say.
     VitaMachine other(small());
     arm::Prog q = arm::park_other_cores();
-    q.li(0, cmepmap::mailbox);
+    q.li(0, cmepmap::status_block);
     q.op(arm::str(1, 0, 0x10));          // kPark + 8
     load_arm(other, q);
     start_releasing_cmep(other);
     CHECK(other.run(10000) == VitaMachine::End::Stopped && other.cmep.diag.report().kind == "bus fault");
-    CHECK(other.cmep.diag.report().pc == arm::kPark + 8 && lower(other.cmep.diag.report().detail).find("e0000010") != std::string::npos);
+    CHECK(other.cmep.diag.report().pc == arm::kPark + 8 && lower(other.cmep.diag.report().detail).find("e0020010") != std::string::npos);
 }
 
 // Review Focus 4: a wait that never ends is found on the processor that waits, and only
@@ -2682,6 +2688,178 @@ void tell(arm::Prog& p, unsigned rn, std::uint32_t value) {
     p.op(arm::kDsb);
     p.op(arm::kSev);
 }
+
+// ---- the ARM and the Cmep together
+
+// The whole machine as the made-up second loader leaves it, with a program for the ARM
+// in the scratch buffer. The kernel image is at kFakeImageAt.
+struct WithKernel {
+    MachineKeys keys = fake_machine_keys();
+    Bytes body;
+    Installed in;
+    VitaMachine m;
+    explicit WithKernel(const MachineOptions& options, FakeKernel kind = FakeKernel::Good)
+        : body(loader_with_kernel(fake_kernel(kind), keys)), in(&body), m(options) {
+        const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
+        machine_stage0(m.cmep, Stage0Inputs{in.console, keys, sl, false});
+        m.first_loader = [this](CmepMachine& c) { machine_stage0_reload(c, keys); };
+        CHECK(m.run(1000) == VitaMachine::End::Asleep && m.cmep.mailbox().wrote_release());
+    }
+    void release(const arm::Prog& p) {
+        load_arm(m, p);
+        CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
+        CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0));
+    }
+};
+constexpr Addr kTaken = 0x40002000;  // where these programs keep what they read, in order
+
+// Core 0 alone from here: r0 = the Cmep controller, r1 = the mailbox, r5 = kTaken.
+arm::Prog handshake_prologue() {
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, armmap::cmep_control);
+    p.li(1, armmap::mailbox);
+    p.li(5, kTaken);
+    return p;
+}
+void keep(arm::Prog& p, unsigned rt) { p.op(0xE4850004u | (rt << 12)); }  // str rt, [r5], #4
+void reset_cmep(arm::Prog& p) {
+    p.op(arm::mov_imm(2, 1));
+    p.op(arm::str(2, 0, 0));
+    p.op(arm::mov_imm(2, 0));
+    p.op(arm::str(2, 0, 0));
+}
+void post(arm::Prog& p, std::uint32_t word) {
+    p.li(2, word);
+    p.op(arm::str(2, 1, 0x10));
+}
+// Waits for a word from the Cmep, keeps it and acknowledges it.
+void take(arm::Prog& p) {
+    const std::uint32_t look = p.here();
+    p.op(arm::ldr(3, 1, 0));
+    p.op(arm::cmp_imm(3, 0));
+    p.beq(look);
+    keep(p, 3);
+    p.op(arm::str(3, 1, 0));
+}
+
+// The ARM starts a kernel on the Cmep the way SKBL does: reset, image address, the
+// kernel's two reports with the shared buffer's address between them in two writes, a
+// request and its answer. The same whatever the slice.
+void vita_machine_cmep_handshake() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        WithKernel w(o);
+        VitaMachine& m = w.m;
+        const std::uint64_t before = m.cmep.cpu.instructions();
+        arm::Prog p = handshake_prologue();
+        reset_cmep(p);
+        p.op(arm::ldr(2, 0, 0));
+        keep(p, 2);
+        p.op(arm::ldr(2, 0, 4));
+        keep(p, 2);
+        compute(p, 5000);                // until the address is posted the Cmep has nothing to run
+        const std::uint32_t posting = p.here();
+        post(p, kFakeImageAt | 1);
+        take(p);                         // 1
+        take(p);                         // 0x101
+        post(p, 0x40080000);
+        p.op(arm::mov_imm(2, 1));
+        p.op(arm::str(2, 1, 0x10));
+        take(p);                         // 0x102
+        compute(p, 3000);                // long enough for the kernel to be asleep
+        post(p, 0x00080901);
+        take(p);                         // the answer
+        p.li(9, armmap::gpio0);
+        p.li(10, 0x00330000);
+        p.op(arm::str(10, 9, 8));
+        p.op(arm::kWfi);
+        put_word(m, 0x40080000, 0x40090000);
+        put_word(m, 0x40080004, 0x1000);
+        w.release(p);
+        // Held or waiting, the Cmep runs nothing.
+        while (m.core(0).instructions() < 4 + posting / 4 - 4 + 2 * 4998 && !m.cmep.diag.stopped())
+            m.run(1);
+        CHECK(m.cmep.cpu.instructions() == before);
+        CHECK(m.run(10'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        const std::vector<std::uint32_t> expected = {0, 0x80000005, 1, 0x101, 0x102, 1};
+        for (std::size_t i = 0; i < expected.size(); i++)
+            CHECK(word_at(m, kTaken + static_cast<Addr>(4 * i)) == expected[i]);
+        CHECK(m.cmep.cpu.gpr[9] == 1 && m.cmep.cpu.gpr[6] == 0x40080000 && m.cmep.cpu.gpr[5] == 0x00080901);
+        CHECK(m.cmep.cpu.sleeping() && m.cmep.mailbox().from_arm() == 0 && m.cmep.mailbox().to_arm() == 0);
+        // What second_loader said is not lost with the reset.
+        CHECK(m.second_loader_released() && !m.second_loader_held());
+        std::string seen = m.digest();
+        CHECK(seen.find("arm0 0x33 ") == 0);
+        seen += std::to_string(m.core(0).instructions()) + " " + std::to_string(m.cmep.cpu.instructions());
+        if (first.empty())
+            first = seen;
+        CHECK(seen == first);
+    }
+}
+
+// An address with no loader image: first_loader's word 2 for the ARM and a line that
+// says why. With no first_loader given, a stop.
+void vita_machine_cmep_image_refused() {
+    arm::Prog p = handshake_prologue();
+    reset_cmep(p);
+    post(p, 0x40300001);
+    take(p);
+    p.op(arm::kWfi);
+    {
+        WithKernel w(small());
+        VitaMachine& m = w.m;
+        const std::uint64_t before = m.cmep.cpu.instructions();
+        w.release(p);
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(word_at(m, kTaken) == 2 && m.cmep.cpu.instructions() == before);
+        std::vector<std::string> said;
+        for (const MachineEvent& e : m.cmep.events())
+            if (e.kind == "first loader")
+                said.push_back(e.text);
+        CHECK(said.size() == 1 && said[0].find("refused") == 0 && said[0].find("0x40300000") != std::string::npos);
+    }
+    {
+        WithKernel w(small());
+        w.m.first_loader = nullptr;
+        w.release(p);
+        CHECK(w.m.run(100'000) == VitaMachine::End::Stopped);
+        CHECK(w.m.cmep.diag.report().kind == "no first loader");
+    }
+    {
+        // Let go with nothing posted: the Cmep waits, and the ARM is told of its own wait.
+        WithKernel w(small());
+        arm::Prog q = handshake_prologue();
+        reset_cmep(q);
+        take(q);
+        w.release(q);
+        w.m.cmep.diag.set_stuck_window(20'000);
+        CHECK(w.m.run(1'000'000) == VitaMachine::End::Stopped);
+        CHECK(w.m.cmep.diag.report().kind == "stuck wait");
+        CHECK(w.m.cmep.diag.report().detail.find("core 0") != std::string::npos);
+    }
+    {
+        // Posted while the Cmep is still held: taken when it is let go.
+        WithKernel w(small());
+        arm::Prog q = handshake_prologue();
+        q.op(arm::mov_imm(2, 1));
+        q.op(arm::str(2, 0, 0));
+        post(q, kFakeImageAt | 1);
+        q.op(arm::ldr(2, 1, 0));
+        keep(q, 2);
+        q.op(arm::mov_imm(2, 0));
+        q.op(arm::str(2, 0, 0));
+        take(q);
+        take(q);
+        q.op(arm::kWfi);
+        w.release(q);
+        CHECK(w.m.run(100'000) == VitaMachine::End::Budget && !w.m.cmep.diag.stopped());  // the kernel waits for a buffer
+        CHECK(word_at(w.m, kTaken) == 0 && word_at(w.m, kTaken + 4) == 1 && word_at(w.m, kTaken + 8) == 0x101);
+    }
+}
+
+// ---- four cores together
 
 void vita_machine_four_cores_start() {
     VitaMachine m(small());
@@ -3534,6 +3712,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_progress_from_arm"] = vita_machine_progress_from_arm;
     tests["vita_machine_interleave_repeatable"] = vita_machine_interleave_repeatable;
     tests["vita_machine_slice_with_cmep_awake"] = vita_machine_slice_with_cmep_awake;
+    tests["vita_machine_cmep_handshake"] = vita_machine_cmep_handshake;
+    tests["vita_machine_cmep_image_refused"] = vita_machine_cmep_image_refused;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

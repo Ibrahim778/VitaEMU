@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "boot/loader_image.h"
+#include "common/bytes.h"
 #include "hw/register_list.h"
 
 namespace vitaemu {
@@ -42,8 +44,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
 
     // The ARM's address space: the scratch buffer twice, DRAM and a second bank of it,
     // its own devices, and the objects the Cmep's bus has for GPIO 0, the UARTs,
-    // pervasive and the first DDR controller. Nothing else: the interrupt controller,
-    // the mailbox and the Cmep controller word join in stage 3.
+    // pervasive and the first DDR controller.
     const std::shared_ptr<Ram> scratch = cmep.secure_ram0(), dram = cmep.dram();
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
@@ -60,6 +61,11 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
     arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x10}, "ddrc 1"));
+    arm_bus.map_device(armmap::mailbox, 0x50, cmep.mailbox().arm_side());
+    cmep.mailbox().on_arm_post = [this] { on_arm_post(); };
+    const auto control = std::make_shared<CmepControl>(cmep.diag, [this] { return cmep.boot_status().value(); });
+    control->on_reset = [this](bool held) { on_cmep_reset(held); };
+    arm_bus.map_device(armmap::cmep_control, 0x10, control);
     map_settings_blocks(arm_bus);
     arm_bus.set_observer(&cmep.diag);
 
@@ -94,7 +100,7 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
     for (unsigned p = kArm0; p < kProcessors; p++)
         if (p != processor && !asleep_[p])
             return 1;
-    return asleep_[kCmep] ? options_.arm_slice : kSharedSlice;
+    return awake(kCmep) ? kSharedSlice : options_.arm_slice;
 }
 
 // After a sev, with nobody running. The core that ran it has set its own register.
@@ -107,6 +113,69 @@ void VitaMachine::deliver_event() {
             asleep_[p] = false;
             time_[p] = std::max(time_[p], time_[sender]);
         }
+}
+
+Picoseconds VitaMachine::now() {
+    if (running_ == kNobody)
+        return scheduler.now();
+    std::uint64_t remainder = cmep_remainder_;
+    return time_[running_] + elapsed(running_, instructions(running_) - slice_start_, remainder);
+}
+
+void VitaMachine::wake_ends_slice() {
+    if (running_ != kNobody && running_ != kCmep)
+        cores_[running_ - kArm0]->end_run();
+}
+
+void VitaMachine::on_cmep_reset(bool held) {
+    if (held) {
+        if (!verdict_)
+            verdict_ = Verdict{cmep.mailbox().wrote_release(), cmep.mailbox().wrote_hold()};
+        cmep_state_ = CmepState::Held;
+        asleep_[kCmep] = false;
+        cmep.cmep_reset();
+        return;
+    }
+    cmep_state_ = CmepState::Waiting;
+    cmep.boot_status().set(0x80000005);
+    on_arm_post();  // an address may be there already
+}
+
+// The ARM has written its mailbox word, or let the Cmep go.
+void VitaMachine::on_arm_post() {
+    if (cmep_state_ == CmepState::Running) {
+        if (asleep_[kCmep])
+            wake_ends_slice();
+        return;
+    }
+    if (cmep_state_ == CmepState::Held || !(cmep.mailbox().from_arm() & 1))
+        return;
+    if (!first_loader) {
+        cmep.diag.stop("no first loader", "the ARM posted an image for the Cmep, and this machine was given "
+                                          "nothing that does what the Cmep's boot ROM does with it");
+        return;
+    }
+    // What the ROM says of an image it refuses is 2; then it does nothing until the next
+    // reset (docs/boot/secure-kernel.md).
+    const auto refused = [this](const std::exception& e) {
+        cmep_state_ = CmepState::Held;
+        cmep.mailbox().set_to_arm(2);
+        cmep.event("first loader", std::string("refused the image: ") + e.what());
+    };
+    try {
+        first_loader(cmep);
+    } catch (const FormatError& e) {
+        refused(e);
+        return;
+    } catch (const Stage0Error& e) {
+        refused(e);
+        return;
+    }
+    cmep.event("first loader", "loaded the image the ARM posted");
+    cmep_state_ = CmepState::Running;
+    asleep_[kCmep] = false;
+    time_[kCmep] = std::max(time_[kCmep], now());
+    wake_ends_slice();
 }
 
 // The one place a processor's instructions become time. An ARM instruction takes
@@ -135,8 +204,7 @@ void VitaMachine::annotate(MachineEvent& event) {
     } else {
         event.source = running_ == kCmep ? "cmep" : "arm" + std::to_string(running_ - kArm0);
         event.instruction = instructions(running_);
-        std::uint64_t remainder = cmep_remainder_;
-        event.time = time_[running_] + elapsed(running_, event.instruction - slice_start_, remainder);
+        event.time = now();
     }
     if (event.kind == "progress") {
         const unsigned code = static_cast<unsigned>(std::stoul(event.text, nullptr, 16));
@@ -183,7 +251,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
     slice_start_ = instructions(processor);
     cmep.diag.select_processor(processor);
     for (unsigned p = 0; p < kProcessors; p++)
-        cmep.diag.set_processor_running(p, runnable(p) && !asleep_[p]);
+        cmep.diag.set_processor_running(p, awake(p));
     RunResult result;
     try {
         result = processor == kCmep ? cmep.cpu.run(count) : cores_[processor - kArm0]->run(count);
