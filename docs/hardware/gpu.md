@@ -222,6 +222,56 @@ large ones. A border (modes 4 to 7) lies before the pixels: the corners of 13 si
 edges (below, left, right, above) of every size from 1 up. Mode 5 goes all the way into it, mode 7
 half, 4 and 6 leave it out.
 
+## Reading a texture from a program
+
+A fetch for every pixel (PDS): bits 9:8 of the iterator's word say how the coordinates are
+taken, 1 as they are, 2 the first two divided by the fourth, 3 as a direction into a cube map.
+The instruction that fetches has in bits 5:4 what is given (0 the texel as stored, 2 16-bit
+floats, 3 32-bit ones) and in bit 6 that the program asked for fewer than four channels: then as
+many as the registers hold and the texture has. The registers it takes can be more than it fills.
+
+Instruction `1C`: bits 43:42 the coordinates (one, two, or a direction), 41:40 the level (by the
+neighbouring pixels, the same with a bias added, given, or by slopes: of a cube map three values
+across at the operand and three down four registers on), 47:46 what is given, as above, and bit
+51 that fewer than four channels were asked for: as many as the texture has. Projection is the
+program's own division.
+
+As stored is a texel's channels in the order the swizzle gives them, each at its width, the first
+in the lowest bits: bytes, 16-bit whole numbers and floats, 32-bit values with every bit. What
+is taken apart into bytes (4 to 6 bit channels, blocks, palettes) is given as those bytes.
+
+A cube map's level is from how the place in the pixel's own face changes (the quotient rule on
+the direction and its differences).
+
+## Fixed point, local memory, byte tests
+
+10-bit fixed point (lowp) is signed, 1.0 is 255, and reaches from -512 to 511. Three channels
+are in a register from bits 0, 10 and 20, the fourth in bits 0 to 9 of the next. Only packs to
+and from floats are known.
+
+`1D` and `1E` with bit 10 of the upper word work on the memory that is each instance's own: a
+base, and a register with the offset in its low half and the size of one instance's part in the
+high half. It is kept in the machine for one run; reading what was not written stops.
+
+A test of bytes (unit 2, operation 8) compares one byte with another, without a sign.
+
+## Colour surfaces
+
+The first word that the end of a tile gives: enabled (bit 16), the format (bits 31:28 and
+24:23), the swizzle (21:20) and the layout (27:26: linear, tiled, swizzled). Then the address,
+the stride in pairs of pixels less one, the least x and y with the logarithms of the size in
+tiles of 16 above them, and the greatest x and y. Nothing outside the least and greatest is
+written.
+
+A pixel is the first bytes of its output registers: of 8, 16 or 32 bits a channel, one to four
+channels, in the order of the swizzle. Formats that are converted (packed ones, `F11F11F10`, a
+register of another format than the surface's), gamma, dither and the downscale stop. A tiled
+surface is tiles of 32 x 32 along its stride; a swizzled one takes the bits of x and y in turns
+and must be written whole. The mean of samples is known for bytes and for four 16-bit floats.
+
+Samples: two lie one above the other, four in two columns and two rows. A state that leaves out
+the viewport gives positions on the screen; only a w of 1 is known.
+
 ## Drawing
 
 Corners are transformed as the geometry comes. When the scene is complete, up to eight host
@@ -229,12 +279,11 @@ threads draw tiles of 32 x 32 pixels, each from the background program to the la
 write them to memory. The tiles do not share anything, so the picture does not depend on the
 threads. Pixels are shaded 64 at once.
 
-Drawn so: colour of 32 or 64 bits, one or four samples a pixel, depth and stencil that live for
-one scene.
+Drawn so: colour as below, one, two or four samples a pixel.
 
 Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
 samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
-middle, `0xEAA26E26` for four. Bit 22 of the instruction that ends the program for the end of a
+middle, `0xEAA26E26` for four. `0x40000000` in word 142 is two samples. Bit 22 of the instruction that ends the program for the end of a
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each.

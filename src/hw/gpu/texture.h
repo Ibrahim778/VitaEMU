@@ -47,9 +47,24 @@ struct Texture {
     std::vector<Texture> rim;  // one, if any: the picture with its border of one pixel around it
     std::vector<Texture> sides;  // a cube map: the faces 1 to 5 (-x, +y, -y, +z, -z); this is face 0 (+x)
 
+    // How a program is given what is read: as it is stored, or as 16-bit or 32-bit floats.
+    enum class As : std::uint8_t { Stored, Half = 2, Float = 3 };
+    // How one channel is stored, where that is not a byte of 0 to 1. None: not in a form that
+    // can be given as stored.
+    enum class Raw : std::uint8_t { Byte, Unsigned, Signed, Half, Word, None };
+    Raw raw = Raw::Byte;
+    std::uint8_t raw_bits = 8;
+    float raw_scale = 1.0f;     // what a value of 1 is stored as
+    std::uint8_t channels = 4;  // that a query of fewer than four gets
+    // Sampled values as the registers that hold them: the first `values` channels as floats, or
+    // the texel as stored. Gives how many registers.
+    unsigned registers(As as, unsigned values, const float (*from)[64], std::uint32_t (*out)[64], unsigned count) const;
+
     // Cube maps: the face that the direction points at, and the place in it
     static void cube_place(float x, float y, float z, unsigned& face, float& u, float& v);
     const Texture& face(unsigned n) const { return n ? sides[n - 1] : *this; }
+    // The level for a direction that moves so far to the next pixel and to the next line
+    float cube_level(const float (&d)[3], const float (&across)[3], const float (&down)[3]) const;
     // As sample(), by directions; the levels, if any, are those of the face that is hit.
     void sample_cube(const float* x, const float* y, const float* z, const float* levels, float (*out)[64], unsigned count) const;
 
@@ -85,6 +100,9 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
 }  // namespace texture_blocks
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.
+// Where in a swizzled picture of width x height (powers of 2) the element (x, y) is.
+std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height);
+
 class TextureCache {
 public:
     const Texture& get(GpuView& memory, const TextureWords& words);

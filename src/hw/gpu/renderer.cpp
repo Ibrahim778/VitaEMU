@@ -21,7 +21,8 @@ namespace vitaemu {
 namespace {
 // A geometry command, in words, and the details of its picture, which it points at.
 constexpr unsigned kFlags = 1, kBackground = 2, kDetails = 16, kTarget = 19, kSamples = 142, kStream = 148, kScreen = 160, kPlaces = 165;
-constexpr std::uint32_t kFirst = 1, kFourSamples = 0xC000'0000, kMiddle = 0x88;
+// Samples: a bit for twice as many across, one for twice as many down.
+constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000, kMiddle = 0x88;
 constexpr unsigned kVisibilityAt = 0, kDepthBase = 5, kDepthControl = 27, kDepthAt = 28, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40, kConversions = 52;
 constexpr std::uint32_t kMaskStart = 0x100;    // of the word that has the stencil's start
 constexpr std::uint32_t kDepthKept = 6;        // of the depth control: read before the scene, written after it
@@ -33,7 +34,8 @@ constexpr std::uint32_t kStencilTest = 0x100, kTwoSided = 0x800, kVisibility = 0
                         kDepthStays = 0x10'0000, kNoShader = 0x20'0000;
 constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
 constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;   // of the bias word: an index, then units and slope
-constexpr std::uint32_t kCullKnown = 0x3 | 0x8000;  // which side is culled, and the least w
+constexpr std::uint32_t kNoViewport = 0x1'0000;     // of the cull word: the vertices are on the screen already
+constexpr std::uint32_t kCullKnown = 0x3 | 0x8000 | kNoViewport;  // which side is culled, and the least w
 constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
@@ -70,7 +72,11 @@ struct Renderer::Shading {
         UsseFormat format = UsseFormat::F32;  // and how: bytes, 16-bit or 32-bit floats
         const Texture* texture = nullptr;
         int place = -1;             // of the texture; -1: the pixel's own place on the screen
-        UsseFormat texture_format = UsseFormat::U8;
+        unsigned divisor = 0;       // of its coordinates: which of them they are divided by, if any
+        bool cube = false;
+        Texture::As as = Texture::As::Stored;
+        unsigned values = 4;        // of the texel that are wanted
+        unsigned registers = 0;     // that it takes
     };
     bool shades = true;
     bool late = false;          // the program says which pixels stay, or how deep they are
@@ -95,17 +101,17 @@ struct Renderer::Triangle {
 
 struct Renderer::Picture {
     unsigned width, height;
-    bool written = false;           // the picture goes to memory
-    std::uint32_t at = 0, swizzle = 0;
-    unsigned stride = 0;            // bytes
-    unsigned pixel = 4;             // bytes of one: 4 of 8 bits, or 4 floats of 16
+    unsigned pixel = 4;             // bytes of one
     unsigned samples = 1;           // of a pixel; memory gets their mean
+    // How much finer than the pixels the samples lie
+    unsigned fine_x() const { return samples == 4 ? 2 : 1; }
+    unsigned fine_y() const { return samples > 1 ? 2 : 1; }
     std::array<int, 4> sample_x{}, sample_y{};  // where they are, in sixteenths of the pixel
-    std::vector<std::uint8_t*> pages;
     float depth = 1;
     std::uint32_t stencil = 0;
     bool mask = true;               // where nothing says otherwise
     bool masked = false;            // some pixel may be masked
+    ColourSurface colour;
     DepthSurface surface;
     Addr directory = 0;
     bool reads_memory = false;
@@ -459,7 +465,9 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             // Two bits only say that nothing follows: 25 no value, 11 no texture.
             const std::uint32_t value = it >> 12 & 15, sampled = it & 15, top = it >> 16;
             const bool iterated = value != 15, colour = value == 0xA || value == 0xB;
-            if (input.textured != (sampled != 15) || (it & 0x7F0) != (input.textured ? 0x100u : 0u) || (iterated ? (top & 0xCD2F) != 0x0C00 : top != 0))
+            // How the texture's coordinates are taken: 1 as they are, 2 divided by the fourth, 3 as a direction.
+            const std::uint32_t taken = it >> 8 & 3;
+            if (input.textured != (sampled != 15) || (it & 0x4F0) || input.textured != (taken != 0) || (iterated ? (top & 0xCD2F) != 0x0C00 : top != 0))
                 throw GpuUnknown("an interpolation " + hex(it));
             if (iterated) {
                 i.channels = (it >> 22 & 3) + 1;
@@ -487,14 +495,29 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             if (input.textured) {
                 unsigned given = 0;
                 varying(sampled, i.place, given);
+                i.cube = taken == 3;
+                i.divisor = taken == 2 ? 3 : 0;
+                if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
+                    throw GpuUnknown("an interpolation " + hex(it) + " of " + std::to_string(given) + " coordinates");
             }
         }
         if (input.textured) {
             i.texture = &textures_.get(memory, input.texture);
-            static constexpr unsigned kRegistersOf[4] = {1, 0, 2, 4};
-            if (input.texture_registers != kRegistersOf[input.format])
+            if (input.format == 1)
+                throw GpuUnknown("a texture of format 1");
+            i.as = static_cast<Texture::As>(input.format);
+            i.registers = input.texture_registers;
+            // A query of fewer than four channels: as many as the registers hold and the texture has.
+            unsigned needed;
+            if (i.as == Texture::As::Stored) {
+                needed = i.texture->raw == Texture::Raw::Byte || i.texture->raw == Texture::Raw::None ? 1 : (i.texture->channels * i.texture->raw_bits + 31) / 32;
+            } else {
+                const unsigned holds = i.registers * (i.as == Texture::As::Half ? 2 : 1);
+                i.values = input.partial ? std::min<unsigned>(holds, i.texture->channels) : 4;
+                needed = i.as == Texture::As::Half ? (i.values + 1) / 2 : i.values;
+            }
+            if (needed > i.registers)
                 throw GpuUnknown("a texture of format " + std::to_string(input.format) + " for " + std::to_string(input.texture_registers) + " registers");
-            i.texture_format = input.format == 0 ? UsseFormat::U8 : input.format == 2 ? UsseFormat::F16 : UsseFormat::F32;
         }
         out.inputs.push_back(i);
     }
@@ -510,6 +533,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
     std::vector<std::size_t>& corners = corners_left_;
     places.resize(std::size_t{stride} * 3);
     corners.assign({0, stride, std::size_t{stride} * 2});
+    const bool placed = state.cull & kNoViewport;
     for (unsigned n = 0; n < 3; n++) {
         const float* const v = &draw.vertices[std::size_t{draw.triangles[3 * number + n]} * stride];
         float* const c = &places[std::size_t{n} * stride];
@@ -517,6 +541,12 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
         c[0] = v[0] * vp[1] + v[3] * vp[0];
         c[1] = v[1] * vp[3] + v[3] * vp[2];
         c[2] = v[2] * vp[5] + v[3] * vp[4];
+        if (placed) {
+            // Whether it is divided by w first is not known; with a w of 1 it makes no difference.
+            if (v[3] != 1.0f || !(v[0] >= -1024 && v[0] <= 7167 && v[1] >= -1024 && v[1] <= 7167))
+                throw GpuUnknown("a vertex on the screen already, outside the guard band or with a w that is not 1");
+            c[0] = v[0], c[1] = v[1], c[2] = v[2];
+        }
         for (unsigned k = 0; k < 4; k++)
             if (!std::isfinite(c[k]))
                 return;
@@ -543,11 +573,13 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
         }
         corners.swap(kept);
     };
-    cut_if([&](const float* c) { return c[3] - least; });
-    cut_if([&](const float* c) { return c[0] + kGuard * c[3]; });
-    cut_if([&](const float* c) { return kGuard * c[3] - c[0]; });
-    cut_if([&](const float* c) { return c[1] + kGuard * c[3]; });
-    cut_if([&](const float* c) { return kGuard * c[3] - c[1]; });
+    if (!placed) {  // without the viewport nothing is clipped
+        cut_if([&](const float* c) { return c[3] - least; });
+        cut_if([&](const float* c) { return c[0] + kGuard * c[3]; });
+        cut_if([&](const float* c) { return kGuard * c[3] - c[0]; });
+        cut_if([&](const float* c) { return c[1] + kGuard * c[3]; });
+        cut_if([&](const float* c) { return kGuard * c[3] - c[1]; });
+    }
 
     for (std::size_t fan = 1; fan + 1 < corners.size(); fan++) {
         const float* c[3] = {&places[corners[0]], &places[corners[fan]], &places[corners[fan + 1]]};
@@ -640,9 +672,9 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     picture.stencil = details[kStencilStart] & 0xFF;
     picture.mask = details[kStencilStart] & kMaskStart;
     picture.directory = directory;
-    if (command[kSamples] && command[kSamples] != kFourSamples)
+    if (command[kSamples] && command[kSamples] != kTwoSamples && command[kSamples] != kFourSamples)
         throw GpuUnknown("a picture with " + hex(command[kSamples]) + " for its samples");
-    picture.samples = command[kSamples] ? 4 : 1;
+    picture.samples = !command[kSamples] ? 1 : command[kSamples] == kTwoSamples ? 2 : 4;
     if (picture.samples == 1 && command[kPlaces] != kMiddle)
         throw GpuUnknown("a sample at " + hex(command[kPlaces]));
     for (unsigned n = 0; n < picture.samples; n++) {
@@ -667,29 +699,16 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         // It gives the mean of a pixel's samples; nobody has asked for the samples themselves.
         if (memory.words<2>(at + 8) != std::array<std::uint32_t, 2>{picture.samples == 1 ? 0x0120'0082u : 0x0160'0082u, 0xFB24'0000})
             throw GpuUnknown("how the program for the end of a tile ends");
-        constexpr std::uint32_t kEnabled = 0x1'0000, kFourHalves = 0x0100'0000;
-        picture.written = surface[0] & kEnabled;
-        picture.pixel = surface[0] & kFourHalves ? 8 : 4;
-        if (surface[0] & ~(kEnabled | kFourHalves | 0x0030'0000u) || surface[3])
-            throw GpuUnknown("a picture of format " + hex(surface[0]));
-        if (surface[4] & 0x00FF'FFFF)  // the least x and y; above them, the size's logarithm in tiles of 16
-            throw GpuUnknown("a picture that starts at " + hex(surface[4]));
-        picture.swizzle = surface[0] >> 20 & 3;
-        picture.at = surface[1];
-        picture.stride = (surface[2] + 1) * 2 * picture.pixel;
-        picture.width = std::min(picture.width, (surface[5] & 0xFFF) + 1);
-        picture.height = std::min(picture.height, (surface[5] >> 12 & 0xFFF) + 1);
-        if (picture.written)
-            for (std::uint32_t page = picture.at / GpuView::kPage;
-                 page <= (picture.at + picture.stride * (picture.height - 1) + picture.width * picture.pixel - 1) / GpuView::kPage; page++)
-                picture.pages.push_back(memory.page(page * GpuView::kPage));
+        picture.colour.set_up(memory, surface, picture.width, picture.height);
+        picture.pixel = picture.colour.bytes();
+        if (picture.samples > 1 && picture.colour.written() && !picture.colour.has_mean())
+            throw GpuUnknown("the mean of samples of a picture of format " + hex(surface[0]));
     }
 
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
         throw GpuUnknown("a depth surface from " + hex(details[kDepthBase]));
-    const unsigned fine = picture.samples == 4 ? 2 : 1;
     picture.surface.set_up(memory, details[kDepthControl], {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
-                           picture.width * fine, picture.height * fine);
+                           picture.width * picture.fine_x(), picture.height * picture.fine_y());
     picture.masked = !picture.mask || picture.surface.keeps_mask();
 
     picture.background = shading(memory, bases, {command[kBackground], command[kBackground + 1], command[kBackground + 2]}, nullptr);
@@ -796,8 +815,7 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
     Picture& picture = job->picture;
     // Every place that the picture is drawn to, or read from while it is drawn
     const auto for_places = [&](auto&& work) {
-        for (std::uint8_t*& page : picture.pages)
-            work(page);
+        picture.colour.for_pages(work);
         picture.surface.for_pages(work);
         for (Job::Counter& counter : job->counters)
             if (counter.at)
@@ -925,7 +943,7 @@ void Renderer::Tile::shade(const Shading& shading, const Triangle* t, unsigned t
 
 void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, unsigned tile_y, unsigned line, const Sample& there) {
     // Two lines of the tile at once, so that every pixel has its neighbours.
-    alignas(32) float px[kLanes], py[kLanes], w[kLanes], place[2][kLanes], texels[4][kLanes], value[kLanes];
+    alignas(32) float px[kLanes], py[kLanes], w[kLanes], place[3][kLanes], texels[4][kLanes], value[kLanes];
     for (unsigned n = 0; n < kLanes; n++) {
         px[n] = static_cast<float>(tile_x * kTile + n % kTile) + 0.5f;
         py[n] = static_cast<float>(tile_y * kTile + line + n / kTile) + 0.5f;
@@ -993,21 +1011,34 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
                 const unsigned x = std::min(tile_x * kTile + n % kTile, texture.width - 1), y = std::min(tile_y * kTile + line + n / kTile, texture.height - 1);
                 texture.pixel(x, y, n, texels);
             }
-            for (unsigned c = 0; c < 4; c++)
-                give(c, i.texture_format, texels[c]);
-            reg += registers_of(4, i.texture_format);
-            continue;
+        } else {
+            interpolate(i.place, place[0]);
+            interpolate(i.place + 1, place[1]);
+            if (i.cube)
+                interpolate(i.place + 2, place[2]);
+            if (i.divisor) {
+                interpolate(i.place + static_cast<int>(i.divisor), value);
+                for (unsigned c = 0; c < 2; c++)
+                    for (unsigned n = 0; n < kLanes; n++)
+                        place[c][n] /= value[n];
+            }
+            float levels[kLanes];
+            const bool asks = texture.asks_level();
+            if (i.cube) {
+                if (asks)
+                    cube_levels_of(texture, place[0], place[1], place[2], levels);
+                texture.sample_cube(place[0], place[1], place[2], asks ? levels : nullptr, texels, kLanes);
+            } else {
+                if (asks)
+                    levels_of(texture, place[0], place[1], levels);
+                texture.sample(place[0], place[1], asks ? levels : nullptr, texels, kLanes);
+            }
         }
-        interpolate(i.place, place[0]);
-        interpolate(i.place + 1, place[1]);
-        float levels[kLanes];
-        const bool asks = texture.asks_level();
-        if (asks)
-            levels_of(texture, place[0], place[1], levels);
-        texture.sample(place[0], place[1], asks ? levels : nullptr, texels, kLanes);
-        for (unsigned c = 0; c < 4; c++)
-            give(c, i.texture_format, texels[c]);
-        reg += registers_of(4, i.texture_format);
+        alignas(32) std::uint32_t given[4][kLanes];
+        const unsigned count = texture.registers(i.as, i.values, texels, given, kLanes);
+        for (unsigned r = 0; r < count; r++)
+            std::memcpy(machine.primary[reg + r].data(), given[r], sizeof given[r]);
+        reg += i.registers;
     }
     for (unsigned o = 0; o < words; o++)
         std::copy_n(&there.colour[(o * kTile + line) * kTile], kLanes, machine.output[o].data());
@@ -1065,7 +1096,7 @@ std::uint32_t mean(const std::array<std::uint32_t, 4>& of, bool halves) {
 }  // namespace
 
 void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_y, Tile& tile) const {
-    tile.words = picture.pixel / 4;
+    tile.words = picture.pixel > 4 ? 2 : 1;
     tile.samples = picture.samples;
     for (unsigned k = 0; k < picture.samples; k++) {
         tile.sample[k].colour.fill(0);
@@ -1078,14 +1109,14 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
     if (picture.reads_memory || picture.background.reads_memory)
         tile.view.emplace(bus_, picture.directory);
     // The samples of the tile's pixels, and where the surface in memory has them.
-    const unsigned fine = picture.samples == 4 ? 2 : 1;
     const unsigned wide = std::min(kTile, picture.width - tile_x * kTile), high = std::min(kTile, picture.height - tile_y * kTile);
     const auto for_samples = [&](auto&& work) {
         for (unsigned k = 0; k < picture.samples; k++) {
-            const unsigned right = fine > 1 && picture.sample_x[k] >= kFine / 2, lower = fine > 1 && picture.sample_y[k] >= kFine / 2;
+            const unsigned fine_x = picture.fine_x(), fine_y = picture.fine_y();
+            const unsigned right = fine_x > 1 && picture.sample_x[k] >= kFine / 2, lower = fine_y > 1 && picture.sample_y[k] >= kFine / 2;
             for (unsigned y = 0; y < high; y++)
                 for (unsigned x = 0; x < wide; x++)
-                    work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine + right, (tile_y * kTile + y) * fine + lower);
+                    work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine_x + right, (tile_y * kTile + y) * fine_y + lower);
         }
     };
     if (picture.surface.loads())
@@ -1216,37 +1247,19 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
 
     if (picture.surface.stores())
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) { picture.surface.store(x, y, {s.depth[at], s.stencil[at], s.mask[at]}); });
-    if (!picture.written)
+    if (!picture.colour.written())
         return;
-    for (unsigned y = 0; y < high; y++) {
-        std::uint32_t* pixels = &tile.sample[0].colour[y * kTile];
-        if (picture.samples > 1)
+    if (picture.samples > 1)
+        for (unsigned y = 0; y < high; y++)
             for (unsigned o = 0; o < tile.words; o++)
                 for (unsigned x = 0; x < wide; x++) {
                     const std::size_t at = std::size_t{o * kTile + y} * kTile + x;
-                    pixels[o * kTile * kTile + x] = mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[2].colour[at], tile.sample[3].colour[at]}, picture.pixel == 8);
+                    // Of two samples, each counts twice
+                    const unsigned third = picture.samples == 4 ? 2 : 0, fourth = picture.samples == 4 ? 3 : 1;
+                    tile.sample[0].colour[at] =
+                        mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[third].colour[at], tile.sample[fourth].colour[at]}, picture.pixel == 8);
                 }
-        std::uint32_t both[2 * kTile];
-        if (picture.pixel == 8) {
-            for (unsigned x = 0; x < wide; x++) {
-                const std::uint32_t first = pixels[x], second = pixels[kTile * kTile + x], r = first & 0xFFFF, b = second & 0xFFFF;
-                const std::uint32_t g = first & 0xFFFF'0000, a = second & 0xFFFF'0000;
-                both[2 * x] = picture.swizzle == 0 ? first : picture.swizzle == 1 ? b | g : picture.swizzle == 2 ? a >> 16 | b << 16 : a >> 16 | r << 16;
-                both[2 * x + 1] = picture.swizzle == 0 ? second : picture.swizzle == 1 ? r | a : picture.swizzle == 2 ? g >> 16 | r << 16 : g >> 16 | b << 16;
-            }
-            pixels = both;
-        } else if (picture.swizzle)
-            for (unsigned x = 0; x < wide; x++) {
-                const std::uint32_t p = pixels[x], r = p & 255, g = p >> 8 & 255, b = p >> 16 & 255, a = p >> 24;
-                pixels[x] = picture.swizzle == 1 ? b | g << 8 | r << 16 | a << 24 : picture.swizzle == 2 ? a | b << 8 | g << 16 | r << 24 : a | r << 8 | g << 16 | b << 24;
-            }
-        const std::uint32_t from = picture.at % GpuView::kPage + (tile_y * kTile + y) * picture.stride + tile_x * kTile * picture.pixel;
-        for (std::uint32_t done = 0; done < wide * picture.pixel;) {
-            const std::uint32_t at = from + done, inside = at % GpuView::kPage, length = std::min(wide * picture.pixel - done, GpuView::kPage - inside);
-            std::memcpy(picture.pages[at / GpuView::kPage] + inside, reinterpret_cast<const std::uint8_t*>(pixels) + done, length);
-            done += length;
-        }
-    }
+    picture.colour.store(tile.sample[0].colour.data(), tile_x, tile_y);
 }
 
 }  // namespace vitaemu
