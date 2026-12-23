@@ -17,6 +17,9 @@
 #include "firmware/keys_page.h"
 #include "firmware/syscon_update.h"
 #include "hw/syscon/ernie_board.h"
+#include "hw/syscon/k0r_adc.h"
+#include "hw/syscon/k0r_multiplier.h"
+#include "hw/syscon/k0r_serial.h"
 #include "hw/syscon/flash_library.h"
 #include "hw/syscon/k0r_host_link.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
@@ -355,6 +358,68 @@ void k0r_i2c_nobody() {
     CHECK(other.stopped_at("IICCTL0"));
 }
 
+void k0r_adc() {
+    DeviceRig rig;
+    K0rAdc adc(rig.registers, rig.unit, rig.scheduler);
+    adc.set_level(11, 0x3FF);
+    adc.set_level(12, 0x123);
+    rig.w(0xFFF31, 11);
+    rig.w(0xFFF30, 0x81);
+    CHECK(rig.count(0x34, 263) == 0 && rig.count(0x34, 1) == 1 && rig.r(0xFFF1E, 2) == 0xFFC0);
+    rig.w(0xFFF31, 12);
+    CHECK(rig.count(0x34, 264) == 1 && rig.r(0xFFF1E, 2) == 0x123 << 6 && rig.count(0x34, 528) == 2);
+    rig.w(0xFFF30, 0x01);
+    CHECK(rig.count(0x34, 10'000) == 0 && !rig.diag.stopped());
+    CHECK(throws<std::logic_error>([&] { adc.set_level(16, 0); }) && throws<std::logic_error>([&] { adc.set_level(0, 0x400); }));
+    rig.w(0xFFF31, 3);
+    rig.w(0xFFF30, 0x81);
+    CHECK(rig.stopped_at("ADS"));
+}
+
+void k0r_multiplier() {
+    ChipRig rig;
+    K0rMultiplier multiplier(rig.registers);
+    rig.w(0xFFFF0, 0x1234, 2);
+    rig.w(0xFFFF2, 0xABCD, 2);
+    CHECK((rig.r(0xFFFF4, 2) << 16 | rig.r(0xFFFF6, 2)) == 0x1234u * 0xABCDu);
+    rig.w(0xF00E8, 0x80);
+    rig.w(0xFFFF0, 0x5678, 2);  // 0x12345678 by 0x10003
+    rig.w(0xFFFF2, 0x1234, 2);
+    rig.w(0xFFFF4, 1, 2);
+    rig.w(0xFFFF6, 3, 2);
+    rig.w(0xF00E8, 0x81);
+    CHECK(rig.r(0xF00E8) == 0x80 && !rig.diag.stopped());
+    CHECK((rig.r(0xFFFF2, 2) << 16 | rig.r(0xFFFF0, 2)) == 0x12345678u / 0x10003);
+    CHECK((rig.r(0xF00E2, 2) << 16 | rig.r(0xF00E0, 2)) == 0x12345678u % 0x10003);
+    rig.w(0xFFFF4, 0, 2);
+    rig.w(0xFFFF6, 0, 2);
+    rig.w(0xF00E8, 0x81);
+    CHECK(rig.diag.stopped());
+}
+
+void k0r_serial() {
+    DeviceRig rig;
+    rig.registers.add(0xF0126, {.name = "SPS0", .size = 2});  // the unit's own: K0rHostLink has it
+    K0rSerial serial(rig.registers, rig.unit, rig.scheduler, rig.diag);
+    Bytes sent;
+    serial.on_byte = [&](std::uint8_t b) {
+        sent.push_back(b);
+        return static_cast<std::uint8_t>(0xA5);
+    };
+    rig.w(0xF0114, 0x0020, 2);
+    rig.w(0xF011C, 0xC007, 2);
+    rig.w(0xFFF44, 3 << 9, 2);
+    serial.enable(true);
+    rig.w(0xFFF44, 0x3C);
+    CHECK(rig.r(0xF0104, 2) == 0x40);
+    CHECK(rig.count(0x24, 63) == 0 && rig.count(0x24, 1) == 1);  // eight bits of 2 * 4 clocks
+    CHECK(sent == Bytes{0x3C} && rig.r(0xF0104, 2) == 0x20 && rig.r(0xFFF44) == 0xA5 && rig.r(0xF0104, 2) == 0);
+    CHECK(!rig.diag.stopped());
+    serial.enable(false);
+    rig.w(0xFFF44, 0x3C);
+    CHECK(rig.stopped_at("SDR02"));
+}
+
 // --- the link's serial channel and DMA -------------------------------------------------
 
 struct LinkRig : ChipRig {
@@ -687,10 +752,10 @@ void ernie_stops() {
     stopped("ED0020", "erased flash executed", 0x2000);
     stopped("61ED", "syscon asleep", 0x1002);
     stopped(mov("10", "5A"), "unsupported register use", 0x1000);  // a byte to send
-    stopped(mov("44", "5A"), "unmapped access", 0x1000);
+    stopped(mov("44", "5A"), "unsupported register use", 0x1000);
     CHECK(stopped("CB105A5A" + mov("0A", "00"), "unmapped access", 0x1004).find("fff10") != std::string::npos);
     CHECK(stopped(mov("50", "5A"), "unsupported register use", 0x1000).find("IICA") != std::string::npos);
-    CHECK(stopped(mov("30", "83"), "unsupported register use", 0x1000).find("ADM") != std::string::npos);
+    CHECK(stopped(mov("30", "80"), "unsupported register use", 0x1000).find("ADM") != std::string::npos);
     stopped("8F0005", "unmapped access", 0x1000);
     stopped("410E118FD2FF", "unmapped access", 0x1002);  // the mask ROM, behind the one word we know
 }
@@ -1123,6 +1188,9 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_timer_stop_and_restart"] = k0r_timer_stop_and_restart;
     tests["k0r_timer_refusals"] = k0r_timer_refusals;
     tests["k0r_rtc"] = k0r_rtc;
+    tests["k0r_adc"] = k0r_adc;
+    tests["k0r_multiplier"] = k0r_multiplier;
+    tests["k0r_serial"] = k0r_serial;
     tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
     tests["flash_library_commands"] = flash_library_commands;
     tests["flash_library_refusals"] = flash_library_refusals;

@@ -37,7 +37,8 @@ and the report names the address.
 | `0xE3100000` | pervasive |
 | `0xE6000000` | DDR controller (`docs/hardware/ddrc.md`) |
 
-Not built yet: the DMAC, and SD host controllers and SPI ports other than the two above.
+Not built, because no Cmep program was seen to use them: the DMAC, and SD host controllers and
+SPI ports other than the two above.
 What the ARM has on its bus: `docs/hardware/interconnect.md`.
 
 ### Mailbox
@@ -129,8 +130,8 @@ storage. What the engine does to data is not established.
 | `+0x04`, `+0x34` | pin levels: outputs as driven, inputs as supplied |
 | `+0x08`, `+0x0C` | set, clear (write-only) |
 | `+0x10` | enable. Port 0 only: storage, with no effect on the pins. Not modelled on port 1 |
-| `+0x14`, `+0x18` | interrupt mode, two bits a pin |
-| `+0x1C`-`+0x2C` | five interrupt masks: storage |
+| `+0x14`, `+0x18` | interrupt mode, two bits a pin: 2 a rising edge, 3 a falling one |
+| `+0x1C`-`+0x2C` | five interrupt masks, for the ARM ([lowio-blocks.md](lowio-blocks.md)) |
 | `+0x38`-`+0x48` | five latched status words: write ones to clear |
 
 Port 0 pin 7 is driven high by second_loader at its start. Bits 16-23 of port 0 are a

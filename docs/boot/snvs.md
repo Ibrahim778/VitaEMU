@@ -8,7 +8,7 @@ syscon's side and `Research/m3-second-loader-hardware.md` for the transport.
 
 SNVS is addressed in 32-byte sectors; sector `n` is at byte `n * 0x20` of the syscon's
 NVS. Sector 0 is the management sector; sectors 1 to 31 hold data. second_loader reads
-sectors 0, 1 and 21.
+sectors 0, 1 and 21; the updater and the shell read 1 to 4.
 
 Every sector is stored encrypted with XTS-AES-128: one 32-byte unit per sector, tweak =
 the sector number shifted left by one, as a 128-bit little-endian value. Data key: the
@@ -42,6 +42,20 @@ active os0 bank (0 or 1) as the current version and the word indexed by the fact
 index (0 to 3) as the factory version. `0xDEADBEEF` means "unset" and is treated as the
 loader's own version. Any other current version that is not the loader's own stops the
 boot with `0x800F0037`.
+
+## Sectors 2 to 20, package versions
+
+Little-endian words, `0xDEADBEEF` for "not set", like sector 1. The shell shows an error at its
+start if it finds no version there.
+
+| Sector | Word | Package |
+|---|---|---|
+| 1 | 0, 1; 2, 3 | the boot loaders, a word for each bank; os0, the same |
+| 2 | 0, 1, 2, 3 | vs0, the syscon, the motion sensor, the communication processor |
+| 3 | 0, 1; 2; 3 | the touch panels; sa0; pd0 |
+
+`vitaemu-fw install` writes those of the packages it installs, from their headers
+(`docs/STANDINS.md`, 7). A console from an earlier version of the tool must be installed again.
 
 ## Transport
 

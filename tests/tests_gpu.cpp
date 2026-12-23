@@ -7,8 +7,10 @@
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
+#include "hw/gpu/gpu_queues.h"
 #include "hw/gpu/pds.h"
 #include "hw/gpu/renderer.h"
+#include "hw/gpu/sgx.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
 #include "hw/gpu/workers.h"
@@ -482,10 +484,87 @@ void gpu_picture_unknown() {
     c[19] = 9;
     CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
 }
+// The registers, and the commands that the driver gives to the program that does not run here.
+void gpu_microkernel() {
+    World w;
+    Diagnostics diag;
+    Picoseconds now = 0;
+    Sgx gpu(w.bus, diag, [&] { return now; });
+    bool line = false;
+    gpu.on_interrupt = [&](bool level) { line = level; };
+    GpuMemory memory = w.memory();
+    const std::uint32_t host = w.put(Words(16)), ring = w.put(Words(2)), commands = w.put(Words(8 * 256));
+    const std::uint32_t control = w.put(Words(64)), program = w.put({0, 0, 0, 0, control});
+    memory.set_word(control + 0x04, host);
+    memory.set_word(control + 0x08, ring);
+    memory.set_word(control + 0xB4, commands);
+    gpu.write(0xC84, 4, kDirectory);
+    gpu.write(0xA68, 4, program);
+    CHECK(gpu.read(0xB10, 4) == 0);
+    gpu.write(0x8AC0, 4, 1);
+    now = 5'000'000'000;
+    CHECK(memory.word(host) == 1 && gpu.read(0xB10, 4) == 5 && !diag.stopped());
+    // Two commands: to forget a context, and to go idle
+    memory.set_word(commands, 0x113);
+    memory.set_word(commands + 32, 0x08A);
+    memory.set_word(commands + 32 + 12, 2);
+    memory.set_word(ring, 2);
+    gpu.write(0x8AC8, 4, 1);
+    CHECK(memory.word(ring + 4) == 2 && memory.word(host + 8) == 1 && memory.word(host + 4) == 4 && !diag.stopped() && !line);
+    CHECK(throws<UnmappedOffset>([&] { (void)gpu.read(0x018, 4); }) && throws<UnmappedOffset>([&] { gpu.write(0xC84, 2, 0); }));
+    memory.set_word(commands + 64, 0x7);
+    memory.set_word(ring, 3);
+    gpu.write(0x8AC8, 4, 1);
+    CHECK(diag.stopped() && diag.report().kind == "gpu" && memory.word(ring + 4) == 2);
+}
+
+// A scene waits for what it reads, and the next scene of its target waits for it.
+void gpu_queue_order() {
+    World w;
+    GpuMemory memory = w.memory();
+    GpuQueues queues(w.bus);
+    std::vector<std::string> done;
+    queues.on_geometry = [&](GpuMemory&, const GpuQueues::Geometry& c) { done.push_back("geometry " + std::to_string(c[148])); };
+    queues.on_scene = [&](GpuMemory&, const GpuQueues::Geometry& c) { done.push_back("scene " + std::to_string(c[148])); };
+    const std::uint32_t pointers = w.put(Words(2)), ring = w.put(Words(2 * 256)), context = w.put({0, 0, static_cast<std::uint32_t>(kDirectory), ring, pointers});
+    const std::uint32_t source = w.put(Words(2)), status = w.put(Words(1)), target = w.put(Words(33)), targets = w.put(Words(4)), lock = w.put({1});
+    Words details(66);
+    details[65] = lock;
+    const std::uint32_t details_at = w.put(details);
+    memory.set_word(target + 4 * 31, status);
+    memory.set_word(target + 4 * 32, 0x10);  // no scene is under way
+    for (std::uint32_t n = 0; n < 2; n++) {
+        Words c(256);
+        c[0] = 1024;       // bytes
+        c[1] = 1 | 2;      // the first of its scene, and the last
+        c[16] = details_at;
+        c[18] = targets;
+        c[19] = target;
+        c[22] = 1;
+        c[148] = n;
+        if (n == 0) {      // reads what has been written once
+            c[33] = 1;
+            c[34] = 0;
+            c[36] = 1;
+            c[37] = source;
+        }
+        memory.write(ring + 1024 * n, c.data(), 1024);
+        queues.geometry(memory, context);
+    }
+    queues.run();
+    CHECK((done == std::vector<std::string>{"geometry 0"}) && memory.word(lock) == 1);
+    memory.set_word(source, 1);
+    queues.run();
+    CHECK((done == std::vector<std::string>{"geometry 0", "scene 0", "geometry 1", "scene 1"}));
+    CHECK(memory.word(pointers + 4) == 2048 && memory.word(lock) == 0 && memory.word(status) == 1 && memory.word(target + 4 * 32) == 0x10);
+}
+
 }  // namespace
 
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_view"] = gpu_view;
+    tests["gpu_microkernel"] = gpu_microkernel;
+    tests["gpu_queue_order"] = gpu_queue_order;
     tests["gpu_half_floats"] = gpu_half_floats;
     tests["gpu_workers"] = gpu_workers;
     tests["gpu_pds"] = gpu_pds;

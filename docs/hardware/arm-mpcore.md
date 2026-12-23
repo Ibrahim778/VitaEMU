@@ -82,14 +82,14 @@ A setting of a secure interrupt reads 0 in the non-secure view and cannot be cha
 there. A priority `p` of a non-secure interrupt reads `p << 1` there, and `v` written
 there is `0x80 | v >> 1`: SKBL writes its non-secure priorities in that form itself.
 
-Shared interrupts (32-255) are inputs that count while they are high; there are no
-edge-triggered ones, and nothing private to a core (16-31) has a device behind it. A
+Shared interrupts (32-255) are inputs that count while they are high, or, if the upper of an
+interrupt's two bits at `+0xC00` is set, from a rising edge until a core takes them
+(`docs/STANDINS.md`, 100). Nothing private to a core (16-31) has a device behind it. A
 line is taken once by whichever of its targets comes first, and is pending again if it
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
 
-Not there, so a stop: the pending, active and trigger registers (`+0x200`, `+0x300`,
-`+0xC00`), the identification words, halfword accesses, and anything else. Ending an
+Not there, so a stop: the pending and active registers (`+0x200`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
 interrupt that is not the last one the core took, and target filter 3, stop the run
 too: the architecture does not say what they do.
 

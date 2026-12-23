@@ -17,6 +17,7 @@
 #include "firmware/slsk.h"
 #include "storage/block_device.h"
 #include "storage/emmc_layout.h"
+#include "storage/volume_format.h"
 #include "test_firmware.h"
 #include "test_util.h"
 
@@ -1203,6 +1204,95 @@ void install_refuses_unknown_loader() {
     fs::remove_all(dir);
 }
 
+// An empty FAT16 volume, read back the way a driver does.
+void volume_fat16() {
+    struct {
+        std::uint32_t sectors, cluster;
+    } const sizes[] = {{0x10000, 8}, {0x8001, 8}, {0x80000, 8}, {0x100000, 16}};
+    for (const auto& size : sizes) {
+        MemoryBlockDevice dev(0x800 + size.sectors + 1);
+        dev.write_bytes(0x800 + size.sectors, Bytes(512, 0x77));
+        format_fat16(dev, 0x800, size.sectors, 0x12345678);
+        const Bytes boot = dev.read_bytes(0x800 * 512, 512);
+        CHECK(rd16(boot, 0x1FE) == 0xAA55 && rd16(boot, 0x0B) == 512 && boot[0x0D] == size.cluster);
+        CHECK(std::string(boot.begin() + 0x36, boot.begin() + 0x3E) == "FAT16   " && rd32(boot, 0x27) == 0x12345678);
+        CHECK((rd16(boot, 0x13) != 0 ? rd16(boot, 0x13) : rd32(boot, 0x20)) == size.sectors);
+        CHECK((rd16(boot, 0x13) != 0) != (rd32(boot, 0x20) != 0) && rd32(boot, 0x1C) == 0x800);
+        const std::uint32_t reserved = rd16(boot, 0x0E), fats = boot[0x10], fat = rd16(boot, 0x16);
+        const std::uint32_t data = reserved + fats * fat + rd16(boot, 0x11) * 32 / 512;
+        const std::uint32_t clusters = (size.sectors - data) / size.cluster;
+        CHECK(clusters >= 4085 && clusters < 65525 && fat * 256 >= clusters + 2);
+        for (std::uint32_t copy = 0; copy < fats; copy++) {
+            const Bytes table = dev.read_bytes((0x800ull + reserved + copy * fat) * 512, fat * 512ull);
+            CHECK(rd32(table, 0) == 0xFFFFFFF8);  // no cluster is in use
+            CHECK(std::all_of(table.begin() + 4, table.end(), [](std::uint8_t b) { return b == 0; }));
+        }
+        const Bytes root = dev.read_bytes((0x800ull + reserved + fats * fat) * 512, rd16(boot, 0x11) * 32);
+        CHECK(root == Bytes(root.size(), 0));
+        CHECK(dev.read_bytes((0x800ull + size.sectors) * 512, 512) == Bytes(512, 0x77));
+    }
+    MemoryBlockDevice dev(0x800000);
+    CHECK(throws<std::invalid_argument>([&] { format_fat16(dev, 0, 0x2000, 1); }));
+    CHECK(throws<std::invalid_argument>([&] { format_fat16(dev, 0, 0x800000, 1); }));  // 4 GiB
+}
+
+// An empty exFAT volume, read back by following its own records.
+void volume_exfat() {
+    for (const std::uint32_t sectors : {0x4000u, 0x80000u, 0x100001u, 0x2000000u}) {
+        MemoryBlockDevice dev(0x800ull + sectors + 1);
+        dev.write_bytes(0x800ull + sectors, Bytes(512, 0x77));
+        format_exfat(dev, 0x800, sectors, 0x12345678);
+        const auto at = [&](std::uint64_t sector, std::uint64_t bytes) {
+            return dev.read_bytes((0x800 + sector) * 512, bytes);
+        };
+        const Bytes boot = at(0, 12 * 512);
+        CHECK(boot == at(12, 12 * 512));  // the spare copy
+        CHECK(std::string(boot.begin() + 3, boot.begin() + 11) == "EXFAT   " && rd16(boot, 0x1FE) == 0xAA55);
+        CHECK(std::all_of(boot.begin() + 11, boot.begin() + 64, [](std::uint8_t b) { return b == 0; }));
+        CHECK(rd64(boot, 0x40) == 0x800 && rd64(boot, 0x48) == sectors && rd32(boot, 0x64) == 0x12345678);
+        CHECK(rd16(boot, 0x68) == 0x100 && rd16(boot, 0x6A) == 0 && boot[0x6C] == 9 && boot[0x6E] == 1);
+        std::uint32_t sum = 0;
+        for (std::size_t i = 0; i < 11 * 512; i++)
+            if (i != 106 && i != 107 && i != 112)
+                sum = (sum << 31 | sum >> 1) + boot[i];
+        for (std::size_t i = 11 * 512; i < 12 * 512; i += 4)
+            CHECK(rd32(boot, i) == sum);
+
+        const std::uint32_t fat_at = rd32(boot, 0x50), fat_length = rd32(boot, 0x54), heap = rd32(boot, 0x58);
+        const std::uint32_t clusters = rd32(boot, 0x5C), per_cluster = 1u << boot[0x6D];
+        CHECK(fat_at >= 24 && fat_at + fat_length <= heap && fat_length * 128 >= clusters + 2);
+        CHECK(heap + std::uint64_t{clusters} * per_cluster <= sectors);
+        const Bytes fat = at(fat_at, fat_length * 512ull);
+        CHECK(rd32(fat, 0) == 0xFFFFFFF8 && rd32(fat, 4) == 0xFFFFFFFF);
+        std::uint32_t reached = 0;
+        const auto chain = [&](std::uint32_t cluster) {
+            Bytes data;
+            for (std::uint32_t c = cluster; c != 0xFFFFFFFF && reached < 1000; c = rd32(fat, c * 4ull), reached++) {
+                const Bytes part = at(heap + std::uint64_t{c - 2} * per_cluster, per_cluster * 512ull);
+                data.insert(data.end(), part.begin(), part.end());
+            }
+            return data;
+        };
+        const Bytes root = chain(rd32(boot, 0x60));
+        CHECK(root[0] == 0x81 && root[0x20] == 0x82);
+        CHECK(std::all_of(root.begin() + 0x40, root.end(), [](std::uint8_t b) { return b == 0; }));
+        const Bytes bitmap = chain(rd32(root, 0x14)), upcase = chain(rd32(root, 0x34));
+        CHECK(rd64(root, 0x18) == (clusters + 7) / 8 && bitmap.size() >= rd64(root, 0x18));
+        // Exactly the clusters those three chains hold are in use.
+        for (std::uint32_t c = 0; c < bitmap.size() * 8 && c < 4096; c++)
+            CHECK(((bitmap[c / 8] >> (c % 8) & 1) != 0) == (c < reached));
+        std::uint32_t upcase_sum = 0;
+        for (std::size_t i = 0; i < rd64(root, 0x38); i++)
+            upcase_sum = (upcase_sum << 31 | upcase_sum >> 1) + upcase[i];
+        CHECK(rd32(root, 0x24) == upcase_sum && rd16(upcase, 'a' * 2) == 'A' && rd16(upcase, '{' * 2) == '{');
+        // Two bytes a character for 128 of them, and then a run over all the rest.
+        CHECK(rd64(root, 0x38) == 260 && rd16(upcase, 256) == 0xFFFF && 128 + rd16(upcase, 258) == 0x10000);
+        CHECK(at(sectors, 512) == Bytes(512, 0x77));
+    }
+    MemoryBlockDevice dev(0x4000);
+    CHECK(throws<std::invalid_argument>([&] { format_exfat(dev, 0, 0x3FFF, 1); }));
+}
+
 void install_synthetic() {
     const LoaderKeys k = fake_loader_keys();
     const SmiKeys smi = fake_smi_keys();
@@ -1227,7 +1317,18 @@ void install_synthetic() {
     CHECK(boot.size == 0x2000);
     // Sized by what the volume declares, not by the image's length.
     CHECK(os.size == 0x3000 && mb.find(PartCode::Vs0, false)->size == 0x20000);
-    CHECK(mb.find(PartCode::Ux0, false)->type == PartType::ExFat && mb.find(PartCode::Pd0, false)->size == 0x8000);
+    CHECK(mb.find(PartCode::Ux0, false)->type == PartType::ExFat && mb.find(PartCode::Pd0, false)->size == 0x98000);
+    // What a factory formats is formatted: small ones as FAT16, those with large files as exFAT.
+    for (const PartCode code : {PartCode::Vd0, PartCode::Tm0, PartCode::Ud0}) {
+        const Bytes volume = partition_bytes(dev, *mb.find(code, false), 512);
+        CHECK(mb.find(code, false)->type == PartType::Fat16 && rd32(volume, 0x1C) == mb.find(code, false)->offset);
+        CHECK(std::string(volume.begin() + 0x36, volume.begin() + 0x3E) == "FAT16   ");
+    }
+    for (const PartCode code : {PartCode::Ur0, PartCode::Ux0, PartCode::Pd0}) {
+        const Bytes volume = partition_bytes(dev, *mb.find(code, false), 512);
+        CHECK(mb.find(code, false)->type == PartType::ExFat && rd64(volume, 0x48) == mb.find(code, false)->size);
+        CHECK(std::string(volume.begin() + 3, volume.begin() + 11) == "EXFAT   ");
+    }
 
     CHECK(partition_bytes(dev, *mb.find(PartCode::IdStorage, false), kIdStorageSize) == console.idstorage().bytes());
     CHECK(partition_bytes(dev, os, fw.os0.size()) == fw.os0 && partition_bytes(dev, os2, fw.os0.size()) == fw.os0);
@@ -1550,6 +1651,8 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["loader_real_365"] = loader_real_365;
     tests["slb2_replace"] = slb2_replace_test;
     tests["unpack_memory_matches_disk"] = unpack_memory_matches_disk;
+    tests["volume_fat16"] = volume_fat16;
+    tests["volume_exfat"] = volume_exfat;
     tests["install_synthetic"] = install_synthetic;
     tests["install_refuses_unknown_loader"] = install_refuses_unknown_loader;
     tests["install_errors"] = install_errors;

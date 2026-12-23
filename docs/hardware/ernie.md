@@ -102,6 +102,14 @@ no slice length changes what anybody sees (`VitaMachine::run_syscon`). SPI 0 giv
 the request and pin 4 the inverted P5.7. Its instructions do not count towards `--max-instructions`, and its register
 accesses are not in the trace. What it writes to its NVS is lost at the end of the run.
 
+## What is around it
+
+- **A/D converter**, `K0rAdc`: 10 bits, 264 clocks for each conversion, then interrupt vector
+  `0x34`, over and over. Channel 11 is the multi connector, and the sticks are four more
+  (`docs/STANDINS.md`, 104). A channel with nothing on it stops the run.
+- **Multiplier and divider**, `K0rMultiplier`: at once (105).
+- **Serial channel 2**, `K0rSerial`: the touch panels ([touch.md](touch.md)).
+
 ## The link
 
 The syscon clocks the link. The SoC raises P1.6 (INTP5) to ask for a frame and lowers it afterwards; P5.7 is low

@@ -20,7 +20,7 @@ namespace vitaemu {
 struct InstallResult {
     MasterBlock layout;
     std::vector<std::string> log;
-    Bytes content_digest;  // SHA-256 over everything written: identifies this storage
+    Bytes content_digest;  // SHA-256 over what was written (a formatted partition by its table entry)
 };
 
 // The size of device this firmware needs, in sectors.

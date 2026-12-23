@@ -109,10 +109,16 @@ tag.
 
 ## What the emulator has
 
-Bigmac, and of the others only what the boot loaders and the kernel set up: `+0x100` and `+0x104` of
-controllers 0-3, 5 and 6 (3 and 0), `+0x800 +0x804 +0x924 +0x92C +0x934 +0x93C` of
-controller 4 and the kernel's `+0x904 +0x90C +0x914 +0x91C` there (the interrupt gates'
-enable masks: `0xFFFF`, 0, 0, 0; no interrupt is ever raised), and of controller 5's keyring `+0x400 +0x404` for the ARM and slot 0x1B
-for the Cmep. All of them keep what is written and stop the run when read; nothing else
-exists, so an operation started on any of them stops the run. What is written to a key
-slot is never shown in a trace.
+Bigmac, and `Dmac` for controllers 0 to 6: copy, fill and, on controller 5, random numbers,
+one at a time or in a chain, with their interrupts (`docs/STANDINS.md`, 108). They are done as
+they are started. Ciphers and hashes, addresses that wrap and anything else stop the run, with
+the command in the message; so does an address that is not memory.
+
+A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
+its time ([audio.md](audio.md)).
+
+Of controller 5's keyring there are `+0x400` and `+0x404` for the ARM, and slot 0x1B for the
+Cmep. What is written to a key slot, and controller 5's own key registers, are never shown in a
+trace.
+
+Tested by `dmac_copies_and_fills`, `dmac_keyring_masked` and `dmac_paces_sound`.

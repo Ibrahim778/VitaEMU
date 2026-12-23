@@ -9,10 +9,11 @@ namespace vitaemu {
 namespace {
 
 constexpr Addr kStart = 0x000, kState = 0x004, kStatus = 0x040, kEnable = 0x050, kPath = 0x058, kBackground = 0x080,
-               kAlpha = 0x08C, kField = 0x090, kMatrixOn = 0x100, kMatrix = 0x130, kFilter = 0x180;
+               kAlpha = 0x08C, kField = 0x090, kOwnAlpha = 0x0A0, kMatrixOn = 0x100, kMatrix = 0x130, kFilter = 0x180;
 constexpr std::uint32_t kFrame = 1;  // of the status: which bit it is is not known (docs/STANDINS.md, 99)
 constexpr Addr kSelect[2] = {0x10, 0x18};
 constexpr Addr kBlend = 0x20;
+constexpr std::uint32_t kOver = 4, kOverMultiplied = 2;
 
 Addr bank_at(unsigned bank) { return 0x200 + 0x100 * bank; }
 
@@ -29,7 +30,7 @@ bool IftuEngine::has(Addr o) {
                (o >= 0x60 && o <= 0x6C) || (o >= 0x80 && o <= 0x88) || (o >= 0xA0 && o <= 0xA8) || o == 0xB4 || o == 0xB8 ||
                (o >= 0xC0 && o <= 0xD4);
     }
-    return o == kEnable || o == kPath || (o >= kBackground && o <= kField) || o == 0x0A0 || (o >= kMatrixOn && o <= 0x168) ||
+    return o == kEnable || o == kPath || (o >= kBackground && o <= kField) || o == kOwnAlpha || (o >= kMatrixOn && o <= 0x168) ||
            o == kFilter;
 }
 
@@ -186,14 +187,17 @@ bool IftuHead::picture(Picture& out) {
             return false;
         if (above.size() != shown.size())
             return stop(1, "planes of two sizes"), false;
+        // Plane B over A (docs/STANDINS.md, 99). Its alpha is each pixel's own, or the
+        // register's; it has yet to multiply B's colours, or has already.
         const bool blend = control_[1] & 1;
-        if (blend && control_[kBlend / 4] != 4)
+        const std::uint32_t way = control_[kBlend / 4], own = planes_[1].engine.at(kOwnAlpha) & 1, all = planes_[1].engine.at(kAlpha) & 0xFF;
+        if (blend && way != kOver && way != kOverMultiplied)
             return stop(1, "a way of blending that is not modelled"), false;
-        // Plane B over A, by its own alpha (docs/STANDINS.md, 99).
         for (std::size_t i = 0; i < shown.size(); i++) {
-            const unsigned alpha = blend ? above[i].alpha : 255;
+            const unsigned alpha = !blend ? 255 : own ? above[i].alpha : all;
+            const unsigned share = way == kOverMultiplied ? 255 : alpha;
             for (unsigned k = 0; k < 3; k++)
-                shown[i].c[k] = static_cast<std::uint16_t>((above[i].c[k] * alpha + shown[i].c[k] * (255 - alpha) + 127) / 255);
+                shown[i].c[k] = static_cast<std::uint16_t>(std::min(1023u, (above[i].c[k] * share + shown[i].c[k] * (255 - alpha) + 127) / 255));
         }
     }
     out.width = screen.width;

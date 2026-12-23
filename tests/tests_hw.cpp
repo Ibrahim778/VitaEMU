@@ -736,7 +736,7 @@ void pervasive_readback() {
         CHECK(p.read(o, 4) == 1);
     }
     // Nothing else is there: a register nobody listed stops the run.
-    for (Addr o : {Addr{0x8}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20AC}, Addr{0x3044}, Addr{0x4018},
+    for (Addr o : {Addr{0x8}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x211C}, Addr{0x3048}, Addr{0x4018},
                    Addr{0xC4}, Addr{0x5020}, Addr{0x10C04}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
@@ -805,7 +805,7 @@ void gpio_pins() {
     for (Addr o = 0x38; o <= 0x48; o += 4)
         g.write(o, 4, g.read(o, 4));
     for (Addr o = 0x14; o <= 0x2C; o += 4)
-        CHECK(g.read(o, 4) == 0);
+        CHECK(g.read(o, 4) == (o < 0x1C ? 0 : ~0u));  // every interrupt is masked
     // Pin 7: output, set, read back.
     g.write(0x00, 4, g.read(0x00, 4) | 0x80);
     g.write(0x08, 4, 0x80);
@@ -1151,8 +1151,9 @@ void soc_timer_counts() {
     CHECK(rig.count() == 0x700000000);
     CHECK(rig.alarms == 0 && rig.scheduler.until_next_event() == UINT64_MAX && rig.line.empty());
     // What nobody has read, and what it does not have.
-    for (Addr o : {0x08u, 0x0Cu, 0x10u, 0x14u, 0x18u, 0x1Cu, 0x20u})
+    for (Addr o : {0x10u, 0x14u, 0x20u})
         CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
+    CHECK(t.read(0x1C, 4) == kLongRun && t.read(0x08, 4) == 0xFFFFFFFF && t.read(0x0C, 4) == 0xFFFFFFFF && t.read(0x18, 4) == 0);
     CHECK(throws<UnmappedOffset>([&] { t.write(0x20, 4, 0); }) && throws<UnmappedOffset>([&] { t.write(0x02, 4, 0); }));
     CHECK(throws<UnmappedOffset>([&] { (void)t.read(0, 2); }) && throws<UnmappedOffset>([&] { t.write(0x1C, 1, 0); }));
     t.reset();
@@ -1164,8 +1165,9 @@ void soc_timer_counts() {
     word.w(0x08, kWordRun);
     word.scheduler.advance(3 * kUs);
     CHECK(word.t.read(0x04, 4) == 1 && word.line.empty());
-    for (Addr o : {0x00u, 0x08u, 0x0Cu, 0x10u, 0x14u, 0x18u})
+    for (Addr o : {0x0Cu, 0x10u, 0x18u})
         CHECK(throws<UnmappedOffset>([&] { (void)word.t.read(o, 4); }));
+    CHECK(word.t.read(0x00, 4) == 0xFFFFFFFF && word.t.read(0x08, 4) == kWordRun);
     for (Addr o : {0x10u, 0x18u, 0x1Cu})
         CHECK(throws<UnmappedOffset>([&] { word.t.write(o, 4, 0); }));
     word.w(0x08, 0);
@@ -1230,6 +1232,47 @@ void soc_timer_interrupts() {
     CHECK(frame.t.read(0x04, 4) == 27 * 2 && !frame.diag.stopped());
 }
 
+// The ways the kernel's own timers go: again from 0 at the limit, and full.
+void soc_timer_modes() {
+    TimerRig again(SocTimer::Kind::Word);
+    again.w(0x00, 100);
+    again.w(0x08, 0x2F30001D);  // 48 MHz by 48: a count each microsecond
+    again.scheduler.advance(100 * kUs - 1);
+    CHECK(again.line.empty() && again.t.read(0x04, 4) == 99);
+    again.scheduler.advance(1);
+    CHECK(again.line.size() == 1 && again.t.read(0x04, 4) == 0 && again.t.read(0x14, 4) != 0);
+    again.w(0x14, 3);
+    again.scheduler.advance(150 * kUs);
+    CHECK(again.line.size() == 3 && again.t.read(0x04, 4) == 50 && !again.diag.stopped());
+
+    TimerRig full(SocTimer::Kind::Word);
+    full.w(0x04, 0xFFFFFFF6);
+    full.w(0x08, 0x2F300003);
+    full.scheduler.advance(10 * kUs - 1);
+    CHECK(full.line.empty());
+    full.scheduler.advance(1);
+    CHECK(full.line.size() == 1 && full.t.read(0x04, 4) == 0 && !full.diag.stopped());
+}
+
+// A pin's interrupt: on its edge, through the mask, and away once it is cleared.
+void gpio_interrupts() {
+    Events ev;
+    Gpio g(0, ev.sink());
+    std::vector<std::pair<unsigned, bool>> lines;
+    g.on_interrupt = [&](unsigned word, bool level) { lines.emplace_back(word, level); };
+    g.write(0x14, 4, 2u << (2 * 4));  // pin 4: a rising edge
+    g.set_input(4, true);
+    CHECK(lines.empty());
+    g.write(0x20, 4, ~0x10u);
+    CHECK((lines == std::vector<std::pair<unsigned, bool>>{{1, true}}));
+    g.write(0x3C, 4, 0x10);
+    CHECK(lines.size() == 2 && lines[1] == std::make_pair(1u, false));
+    g.set_input(4, false);
+    CHECK(lines.size() == 2);
+    g.set_input(4, true);
+    CHECK(lines.size() == 3 && lines[2].second);
+}
+
 void soc_timer_unknown_settings() {
     const auto stops = [](SocTimer::Kind kind, const std::function<void(TimerRig&)>& f) {
         TimerRig rig(kind);
@@ -1241,7 +1284,9 @@ void soc_timer_unknown_settings() {
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, kLongRun); r.w(0x00, 0); }));
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x10, 1); }));
     CHECK(stops(Long, [](TimerRig& r) { r.w(0x18, 4); }));
-    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 5); }));  // one of the two bits of the limit
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 0x00400001); }));  // a clock that is not known
+    CHECK(!stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));  // counts, and never interrupts
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kWordRun); r.w(0x04, 0); }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x0C, 1); }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kFrameRun); }));  // repeats, with a limit of 0
@@ -1487,7 +1532,7 @@ void pl310_registers() {
         l2.write(o, 4, 0xFFFF);
         CHECK(l2.read(o, 4) == 0);
     }
-    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7BC}, Addr{0x7F0}, Addr{0xF40}, Addr{0xFFC}}) {
+    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7BC}, Addr{0x7F4}, Addr{0xF40}, Addr{0xFFC}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)l2.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { l2.write(o, 4, 0); }));
     }
@@ -1555,7 +1600,7 @@ void pervasive_skbl_registers() {
     Diagnostics diag;
     Events ev;
     Pervasive p(diag, ev.sink(), 0x42);
-    for (Addr o : {Addr{0x2F0}, Addr{0x300}, Addr{0x304}, Addr{0x308}, Addr{0x3124}, Addr{0x31A4}}) {
+    for (Addr o : {Addr{0x2F0}, Addr{0x300}, Addr{0x304}, Addr{0x308}, Addr{0x10F40}, Addr{0x10F50}}) {
         CHECK(p.read(o, 4) == 0);
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
         CHECK(!p.poke(o, 1));
@@ -1673,7 +1718,7 @@ void pervasive_storage_controllers() {
         p.reset();
         CHECK(p.read(o, 4) == 0);
     }
-    for (Addr o : {0x0118u, 0x10ACu, 0x20ACu}) {
+    for (Addr o : {0x0118u, 0x111Cu, 0x211Cu}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
     }
@@ -1744,6 +1789,8 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["cmep_control_registers"] = cmep_control_registers;
     tests["soc_timer_counts"] = soc_timer_counts;
     tests["soc_timer_interrupts"] = soc_timer_interrupts;
+    tests["soc_timer_modes"] = soc_timer_modes;
+    tests["gpio_interrupts"] = gpio_interrupts;
     tests["soc_timer_unknown_settings"] = soc_timer_unknown_settings;
     tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;

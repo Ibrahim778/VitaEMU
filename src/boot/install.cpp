@@ -6,6 +6,7 @@
 #include "crypto/crypto.h"
 #include "firmware/slb2.h"
 #include "firmware/syscon_update.h"
+#include "storage/volume_format.h"
 
 namespace vitaemu {
 
@@ -44,6 +45,7 @@ std::uint32_t partition_sectors(const PupImages& pup, const char* name, std::uin
 }
 
 // The partitions of an installed console, in order. The first of each pair is the active one.
+// Types and sizes of those no package fills are a PCH-2000's (Research/wiki/emmc.wiki).
 std::vector<LayoutRequest> layout_requests(const PupImages& pup) {
     const Bytes* slb2 = image_of(pup, "boot_slb2");
     const std::uint32_t boot = std::max(kSlb2Sectors, slb2 ? sectors_for(slb2->size()) : 0);
@@ -57,11 +59,11 @@ std::vector<LayoutRequest> layout_requests(const PupImages& pup) {
         {PartCode::Vs0, PartType::Fat16, false, partition_sectors(pup, "vs0", 256 * kMiB)},
         {PartCode::Vd0, PartType::Fat16, false, 32 * kMiB},
         {PartCode::Tm0, PartType::Fat16, false, 32 * kMiB},
-        {PartCode::Ur0, PartType::Fat16, false, 256 * kMiB},
-        {PartCode::Ux0, PartType::ExFat, false, 256 * kMiB},
+        {PartCode::Ur0, PartType::ExFat, false, 1536 * kMiB},
+        {PartCode::Ux0, PartType::ExFat, false, 992 * kMiB},
         {PartCode::Ud0, PartType::Fat16, false, 256 * kMiB},
         {PartCode::Sa0, PartType::Fat16, false, partition_sectors(pup, "sa0", 96 * kMiB)},
-        {PartCode::Pd0, PartType::Fat16, false, partition_sectors(pup, "pd0", 16 * kMiB)},
+        {PartCode::Pd0, PartType::ExFat, false, partition_sectors(pup, "pd0", 304 * kMiB)},
     };
 }
 
@@ -173,13 +175,25 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     for (const auto& part : system) {
         const Bytes* image = image_of(pup, part.name);
         if (!image) {
-            result.log.push_back(std::string(part.name) + ": not in this update, left blank");
+            if (part.code != PartCode::Pd0)
+                result.log.push_back(std::string(part.name) + ": not in this update, left blank");
             continue;
         }
         for (const Partition& p : mb.partitions)
             if (p.code == part.code)
                 put(p.offset, *image);
     }
+    // The partitions no package fills are formatted where the console is made.
+    const auto format = [&](PartCode code) {
+        const Partition& p = *mb.find(code, false);
+        const std::uint32_t serial = 0x56454D00u | static_cast<std::uint32_t>(code);
+        (p.type == PartType::ExFat ? format_exfat : format_fat16)(dev, p.offset, p.size, serial);
+        result.log.push_back(std::string(part_name(code)) + ": formatted, empty");
+    };
+    for (const PartCode code : {PartCode::Vd0, PartCode::Tm0, PartCode::Ur0, PartCode::Ux0, PartCode::Ud0})
+        format(code);
+    if (!image_of(pup, "pd0"))
+        format(PartCode::Pd0);
     put(0, mb.serialise());
     result.content_digest = sha256(digests);
     result.log.push_back("partitions:");

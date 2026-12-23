@@ -121,7 +121,7 @@ void gic_registers() {
         CHECK(stops([&] { (void)g.c(o); }));
     for (Addr o : {0x20u, 0xFCu, Addr{ICCIAR}, Addr{ICCRPR}, Addr{ICCHPIR}})
         CHECK(stops([&] { g.c(o, 0); }));
-    for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x200u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC00u, Addr{ICDSGIR}, 0xFE0u})
+    for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x200u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC40u, Addr{ICDSGIR}, 0xFE0u})
         CHECK(stops([&] { (void)g.d(o); }));
     for (Addr o : {Addr{ICDICTR}, 0x200u, 0x280u, 0xC00u})
         CHECK(stops([&] { g.d(o, 0); }));
@@ -267,6 +267,28 @@ void gic_delivery() {
     g.c(ICCEOIR, 60);
     CHECK(g.irq[0] && g.c(ICCIAR) == 50);
     CHECK(!g.diag.stopped());
+}
+
+// An interrupt that counts by its edge is remembered when the line has gone low again.
+void gic_edges() {
+    Rig g;
+    g.start();
+    g.give(200, 0x80, 1);
+    g.on(0, true).d(0xC00 + 4 * (200 / 16), 2u << (2 * (200 % 16)));
+    CHECK(g.d(0xC00 + 4 * (200 / 16)) >> (2 * (200 % 16)) == (0x55555555u >> (2 * (200 % 16)) | 2));
+    CHECK(g.d(0xC00) == 0xAAAAAAAA);
+    g.gic.set_line(200, true);
+    g.gic.set_line(200, false);
+    CHECK(g.irq[0]);
+    g.on(0, false);
+    CHECK((g.c(ICCIAR) & 0x3FF) == 200 && !g.irq[0]);
+    g.c(ICCEOIR, 200);
+    CHECK(!g.irq[0]);
+    // A line that stays high is one edge.
+    g.gic.set_line(200, true);
+    CHECK((g.c(ICCIAR) & 0x3FF) == 200);
+    g.c(ICCEOIR, 200);
+    CHECK(!g.irq[0]);
 }
 
 void gic_preemption() {
@@ -430,6 +452,7 @@ void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gic_unaligned"] = gic_unaligned;
     tests["gic_views"] = gic_views;
     tests["gic_delivery"] = gic_delivery;
+    tests["gic_edges"] = gic_edges;
     tests["gic_preemption"] = gic_preemption;
     tests["gic_sgi"] = gic_sgi;
     tests["gic_special_ids"] = gic_special_ids;

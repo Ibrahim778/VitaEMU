@@ -178,8 +178,8 @@ void emmc_card_unknown_stops() {
         CHECK(rig.diag.report().detail.find(text) != std::string::npos);
         CHECK(r.data.empty());
     };
-    stops(24, 0, true, "CMD24");                                  // a write
-    stops(25, 0, true, "CMD25");
+    stops(24, static_cast<std::uint32_t>(kSectors), true, "past the end");
+    stops(25, 0, true, "CMD25");                                  // an open-ended write
     stops(5, 0, true, "CMD5");                                    // sleep
     stops(55, 0, true, "CMD55");
     stops(17, static_cast<std::uint32_t>(kSectors), true, "past the end");
@@ -208,7 +208,10 @@ struct HostRig {
     EmmcCard card{dev, diag};
     std::shared_ptr<Sdif> host = std::make_shared<Sdif>(bus, diag);
 
+    std::vector<bool> line;
+
     explicit HostRig(bool with_card = true) {
+        host->on_interrupt = [this](bool level) { line.push_back(level); };
         bus.map_ram(kRam, ram, 0, 0x20000, "ram");
         bus.map_device(kHost, 0x100, host);
         bus.set_observer(&diag);
@@ -216,6 +219,8 @@ struct HostRig {
             host->attach(&card);
         for (std::uint64_t lba = 0; lba < 16; lba++)
             dev.write(lba, 1, sector_pattern(lba));
+        w(0x34, 2, 0xFFFF);  // every status shows
+        w(0x36, 2, 0xFFFF);
     }
     std::uint32_t r(Addr o, unsigned size) {
         std::uint32_t v = 0;
@@ -426,6 +431,72 @@ void sdif_adma_read() {
     CHECK(!rig.diag.stopped());
 }
 
+// Data for the card, both ways it can go, and the interrupt that says so.
+void sdif_writes() {
+    HostRig rig;
+    rig.select();
+    rig.w(0x38, 2, 0x0013);
+    CHECK(rig.line.empty());
+    // By ADMA2: two sectors, after their count
+    CHECK(rig.bus.write_block(kRam + 0x1000, sector_pattern(100)) && rig.bus.write_block(kRam + 0x1200, sector_pattern(101)));
+    rig.cmd(23, 2, 0x1A);
+    CHECK(rig.line == std::vector<bool>{true});
+    rig.ack();
+    CHECK(rig.line.size() == 2 && !rig.line[1]);
+    rig.descriptor(kRam + 0x400, 0, kRam + 0x1000, 0x400, 0x23);
+    rig.w(0x28, 1, 0x10);
+    rig.w(0x04, 2, 0x200);
+    rig.w(0x06, 2, 2);
+    rig.w(0x58, 4, kRam + 0x400);
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0x23);
+    rig.w(0x0E, 2, 25 << 8 | 0x3A);
+    CHECK(rig.r(0x30, 2) == 0x0003);
+    Bytes seen(1024), both = sector_pattern(100);
+    const Bytes second = sector_pattern(101);
+    both.insert(both.end(), second.begin(), second.end());
+    rig.dev.read(9, 2, seen);
+    CHECK(seen == both);
+    rig.ack();
+    // By the data register: one sector
+    rig.w(0x28, 1, 0);
+    rig.w(0x06, 2, 1);
+    rig.w(0x08, 4, 3);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(rig.r(0x30, 2) == 0x0011 && (rig.r(0x24, 4) & 0x400));
+    rig.ack();
+    const Bytes data = sector_pattern(77);
+    for (std::size_t n = 0; n < 512; n += 4) {
+        CHECK(rig.r(0x30, 2) == 0);
+        rig.w(0x20, 4, data[n] | data[n + 1] << 8 | data[n + 2] << 16 | static_cast<std::uint32_t>(data[n + 3]) << 24);
+    }
+    CHECK(rig.r(0x30, 2) == 0x0002 && !(rig.r(0x24, 4) & 0x400));
+    seen.resize(512);
+    rig.dev.read(3, 1, seen);
+    CHECK(seen == data && !rig.bus.write(kHost + 0x20, 4, 0) && !rig.diag.stopped());
+    // A status that is not enabled does not show.
+    rig.ack();
+    rig.w(0x34, 2, 0);
+    CHECK(rig.cmd(13, 0x10000, 0x1A) == 0);
+    // Which groups are protected: none
+    CardRig card;
+    card.select();
+    CHECK(card.ok(30, 0).data == Bytes(4, 0));
+}
+
+void scratch_block_device() {
+    const auto base = std::make_shared<MemoryBlockDevice>(8);
+    base->write(2, 1, sector_pattern(2));
+    ScratchBlockDevice scratch(base);
+    scratch.write(3, 1, sector_pattern(30));
+    Bytes seen(1024), kept(512);
+    scratch.read(2, 2, seen);
+    CHECK(Bytes(seen.begin(), seen.begin() + 512) == sector_pattern(2) && Bytes(seen.begin() + 512, seen.end()) == sector_pattern(30));
+    base->read(3, 1, kept);
+    CHECK(kept == Bytes(512, 0) && scratch.changed_sectors() == 1 && scratch.sector_count() == 8);
+}
+
 void sdif_adma_bad_table() {
     const auto stops = [](const char* text, auto&& prepare, std::uint32_t count) {
         HostRig rig;
@@ -491,15 +562,15 @@ void sdif_unknown_register_stops() {
     faults(0x0E, 1, true);
     faults(0x2C, 1, true);
     {
-        // What is not modelled stops, naming it: a data write, SDMA.
+        // What is not modelled stops, naming it: a write that the host takes for a read, SDMA.
         HostRig rig;
         rig.select();
         rig.w(0x04, 2, 0x200);
         rig.w(0x06, 2, 1);
         rig.w(0x08, 4, 5);
-        rig.w(0x0C, 2, 0x02);  // direction: to the card
+        rig.w(0x0C, 2, 0x12);  // direction: from the card
         rig.w(0x0E, 2, 24 << 8 | 0x3A);
-        CHECK(rig.diag.stopped());
+        CHECK(rig.diag.stopped() && rig.diag.report().detail.find("the way the data goes") != std::string::npos);
     }
     {
         HostRig rig;
@@ -527,6 +598,8 @@ void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tes
     tests["sdif_command_status_bits"] = sdif_command_status_bits;
     tests["sdif_pio_read"] = sdif_pio_read;
     tests["sdif_adma_read"] = sdif_adma_read;
+    tests["sdif_writes"] = sdif_writes;
+    tests["scratch_block_device"] = scratch_block_device;
     tests["sdif_adma_bad_table"] = sdif_adma_bad_table;
     tests["sdif_unknown_register_stops"] = sdif_unknown_register_stops;
 }

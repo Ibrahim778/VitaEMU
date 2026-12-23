@@ -72,8 +72,8 @@ the registers are for is psp2's account or not known. Tested by
 | `0x1000` + `0x24 0x28 0x40 0x48 0x154 0x158 0x164 0x170 0x174` | resets: storage |
 | `0x2000` + the same | gates: storage. SKBL sets each and reads it back |
 | `0x1050`-`0x1068`, `0x2050`-`0x2068` | resets and gates of the seven DMA controllers, after `0x88`: storage |
-| `0x02F0`, `0x0300`, `0x0304`, `0x0308`, `0x3124`, `0x31A4` | read 0; a write stops the run (`docs/STANDINS.md`, 68) |
-| `0x005C`, `0x0060` | writing 1 starts a bus operation. It is finished at once: the register reads 0, and bit 3 (`0x5C`) or bit 4 (`0x60`) of `0x00C0` is set, which SKBL waits for and then clears by writing it back. Any other value stops the run (`docs/STANDINS.md`, 69) |
+| `0x02F0`, `0x0300`, `0x0304`, `0x0308` | read 0; a write stops the run (`docs/STANDINS.md`, 68) |
+| `0x0054`, `0x0058`, `0x005C`, `0x0060` | writing 1 starts a bus operation. It is finished at once: the register reads 0, and bit 1, 2, 3 or 4 of `0x00C0` is set, which SKBL waits for and then clears by writing it back. Any other value stops the run (`docs/STANDINS.md`, 69) |
 
 SKBL reads the reset word `0x1154` again after `0x85`: with 0 there it programs the
 debug-bus firewall and sets the second DDR controller's access up. On the console with
@@ -81,3 +81,20 @@ default DIP switches it also starts that controller ([ddrc.md](ddrc.md)).
 
 The Cmep and the ARM reach one and the same block. The model does not tell them apart:
 neither side is refused a register only the other is known to use.
+
+## What the kernel's drivers use
+
+| Offset | Behaviour |
+|---|---|
+| `0x1030` | reset of Venezia: bit 0 let go starts it ([venezia.md](venezia.md)) |
+| `0x6000`-`0x6FFF` | Venezia's doorbells |
+| `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
+| `0x3004`, `0x0140` | the ARM cores' clock and its divider: storage. The cores do not change their speed |
+| `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |
+| `0x3100`-`0x31C8` | the pixel clocks: storage |
+| `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |
+| `0x10F34`, `0x10F44`, `0x10F54` | what happened on the memory card and the USB ports: nothing |
+| `0x10F40`, `0x10F50` | what is plugged in: nothing |
+| `0x1000` + n, `0x2000` + n | resets and gates of those blocks: storage |
+
+`docs/STANDINS.md`, 95 and 109. Tested by `pervasive_live` and `pervasive_readback`.

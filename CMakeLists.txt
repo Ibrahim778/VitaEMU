@@ -92,7 +92,8 @@ target_link_libraries(vitaemu_firmware PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_storage STATIC
     src/storage/block_device.cpp
-    src/storage/emmc_layout.cpp)
+    src/storage/emmc_layout.cpp
+    src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
 add_library(vitaemu_console STATIC
@@ -201,7 +202,9 @@ enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
-    tests/tests_gpu.cpp)
+    tests/tests_gpu.cpp
+    tests/tests_board.cpp
+    tests/tests_display.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
@@ -220,7 +223,7 @@ foreach(t
         idstorage_table smi_roundtrip idstorage_defaults
         console_create console_save_load console_dip_switches console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
-        slb2_replace unpack_memory_matches_disk install_synthetic install_errors install_is_safe
+        slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
         image_constants_lookup image_constants_unknown image_constants_real_365
         aes_cmac_vectors aes_xts_vectors
@@ -265,7 +268,10 @@ foreach(t
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_picture gpu_picture_interpolates gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown
+        gpu_texture_layouts gpu_texture_formats gpu_texture_sampling gpu_picture gpu_picture_interpolates gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_paces_sound register_list_starts
+        png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_calls
+        sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers

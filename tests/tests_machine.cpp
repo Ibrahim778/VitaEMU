@@ -1735,11 +1735,13 @@ void vita_machine_memory_map() {
     CHECK(m.cmep.secure_ram0()->bytes().size() == cmepmap::secure_ram0_size && m.cmep.dram()->bytes().size() == 0x100000);
     // Nothing else of the Cmep's is on the ARM's bus, and nothing reads where nothing is.
     for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
-                   cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::status_block,
+                   armmap::dram + 0x100000, cmepmap::status_block,
                    cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
-                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum,
-                   armmap::compat_ram + armmap::compat_ram_size})
+                   cmepmap::bignum, armmap::compat_ram + armmap::compat_ram_size})
         CHECK(!m.arm_bus.read(a, 4, v));
+    // The Cmep's second secure RAM is what the ARM starts Venezia from.
+    CHECK(m.arm_bus.write(armmap::venezia_ram + 0x10, 4, 0x7E9E71A0));
+    CHECK(m.cmep.bus.read(cmepmap::secure_ram1 + 0x10, 4, v) && v == 0x7E9E71A0);
     // The compatibility processor's memory is the ARM's alone.
     CHECK(armmap::compat_ram == 0x1C000000 && armmap::compat_ram_size == 0x200000);
     CHECK(m.arm_bus.write(0x1C1FFFFC, 4, 0xC0DE1C1F) && m.arm_bus.read(0x1C1FFFFC, 4, v) && v == 0xC0DE1C1F);
@@ -1818,6 +1820,9 @@ void emit_read_of_sector_5(arm::Prog& p, Addr target) {
         p.op(arm::str(5, 4, 8 * i + 4));
     }
     p.li(0, armmap::sdif0);
+    p.li(1, 0xFFFF);
+    p.op(strh_r0(1, 0x34));             // every status shows
+    p.op(strh_r0(1, 0x36));
     sd_command(p, 0, 0, 0, 0x00);
     sd_command(p, 1, 0x40000080, 0, 0x02);
     sd_command(p, 2, 0, 0, 0x09);
@@ -1882,7 +1887,7 @@ void vita_machine_arm_reads_emmc() {
     CHECK(m.arm_bus.read(armmap::sdif0 + 0x24, 4, v) && v != 0x00020000);
     for (Addr base : {armmap::sdif1, armmap::sdif2}) {
         CHECK(m.arm_bus.read(base + 0x24, 4, v) && v == 0x00020000);
-        CHECK(m.arm_bus.write(base + 0x0E, 2, 0) && m.arm_bus.read(base + 0x30, 2, v) && v == 0x8000);
+        CHECK(m.arm_bus.write(base + 0x36, 2, 0xFFFF) && m.arm_bus.write(base + 0x0E, 2, 0) && m.arm_bus.read(base + 0x30, 2, v) && v == 0x8000);
         CHECK(!m.arm_bus.read(base + 0x40, 4, v) && !m.cmep.bus.read(base + 0x24, 4, v));
     }
 }
@@ -3340,7 +3345,6 @@ void vita_machine_tlb_broadcast() {
 // The blocks the kernel's core modules set up and leave alone, page by page.
 void vita_machine_set_up_blocks() {
     VitaMachine m(small());
-    std::uint32_t v = 0;
     const auto takes = [&](Addr at, std::uint32_t value) {
         CHECK(m.arm_bus.write(at, 4, value) && !m.cmep.diag.stopped());
         CHECK(!m.cmep.bus.write(at, 4, value));
@@ -3363,7 +3367,7 @@ void vita_machine_set_up_blocks() {
     takes(0xE0400904, 0xFFFF);
     for (Addr at : {0xE040090Cu, 0xE0400914u, 0xE040091Cu})
         takes(at, 0);
-    for (Addr at : {armmap::vfp_interrupts + 0x200, armmap::vfp_interrupts + 0x4000, Addr{0xE0400900}, Addr{0xE0400000},
+    for (Addr at : {armmap::vfp_interrupts + 0x200, armmap::vfp_interrupts + 0x4000,
                     Addr{0xE20B0000}, Addr{0xE20BF000}, armmap::word_timer0 + 0x10, armmap::word_timer0 + 0x18})
         CHECK(!m.arm_bus.write(at, 4, 0));
 }

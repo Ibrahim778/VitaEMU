@@ -1,0 +1,114 @@
+# The GPU
+
+A PowerVR SGX543MP4+: four shader cores and what cuts a picture into tiles, at `0xE8400000`
+(size `0x20000`), interrupt 52. A program of Sony's, the **microkernel**, runs on the cores and
+takes commands from the driver. **VitaEMU does not run it.** `Sgx` and `GpuQueues` take the
+commands as it would (`STANDINS.md`, 103), and `Renderer` does the drawing on the host
+(`STANDINS.md`, 106).
+
+Sources: runs of the 3.65 firmware, and how its driver and graphics library build their
+commands. What is not listed here is not known, and stops the run.
+
+## Registers
+
+Banks of `0x4000` bytes: every core at once, what they share, then each core's own.
+
+| Offset | |
+|---|---|
+| `0x12C`, `0x130`, `0x134` | events, interrupts on, clear. `0x4000`: the microkernel has done something |
+| `0x110`, `0x114`, `0x118` | the same for a second set: on, clear, events |
+| `0x144` | a timer |
+| `0xA0C + 4n` | sixteen places where programs are; bits 25:0 are the address over 64 |
+| `0xA68` | the program of the events |
+| `0xC78`, `0xC84`, `0xC38 + 4n` | which page directory the microkernel uses, and the directories |
+| `0x8AC0`, `0x8AC8` | writing 1 starts the microkernel; tells it of a command |
+
+The rest keep what the driver writes.
+
+## Memory
+
+A directory of 1,024 entries, 4 MiB each: bit 0 valid, bits 3:1 the size of its pages (4 KiB to
+4 MiB in steps of four), and where the table of pages is. An entry of that table: bit 0 valid,
+and the page.
+
+## Commands
+
+The word at `+0x10` of the event program is the address of the control block. In it: at `+4`
+where the microkernel leaves its state for the driver, at `+8` a ring of 256 commands (written,
+read), at `+0xB4` the commands, 32 bytes each. The first word is where the microkernel's code
+for it is:
+
+| Command | |
+|---|---|
+| `0x08A` | power: off, idle, on |
+| `0x0A1` | hold a context, or let it go on |
+| `0x0F6` | one more piece of geometry in a render context's ring |
+| `0x0C1` | one more copy in a transfer context's ring |
+| `0x113` | forget a context or a render target |
+| `0x130` | look at the rings again |
+| `0x151` | what the microkernel was built for |
+
+A command in a ring waits until the counters it names have the values it names. When it is done
+they are counted up, its status words are written, and the driver gets an interrupt. The last
+piece of geometry of a scene is followed by the picture.
+
+**Copies** (`0x0C1`) are not drawn: none has been seen, and one stops the run.
+
+## Geometry
+
+A stream of words, by the top four bits of each:
+
+| | |
+|---|---|
+| `0`-`3` | goes on at that address over 4 |
+| `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices |
+| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 3 a strip, 4 a fan), the indices, and the PDS program that loads a vertex |
+| `C` | ends |
+
+A block of state is a word that says which words follow: depth and stencil (0-5), the programs of
+the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has (10, 14), the
+least *w* (11), culling (12).
+
+Of the depth word: bits 24:22 the test (1 nearer, 2 the same, 4 farther, and their sums), bit 20
+the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass.
+
+## Programs
+
+**PDS** programs copy: memory to registers for a vertex or for constants, interpolated values
+and textures for a pixel, and then they start a USSE program. Their data come first, in two
+banks of two words in turns.
+
+**USSE** instructions are 64 bits, by the top five:
+
+| | |
+|---|---|
+| `00`, `03` | multiply and add; `03` also dot products, with the internal registers |
+| `01`, `02` | multiply, add, least, greatest, slopes, dot product: 32-bit and 16-bit floats |
+| `07` | move |
+| `08` | convert between formats |
+| `0A`-`0D` | and, or, xor, shifts |
+| `10`, `12` | blend four bytes with four |
+| `1C` | read a texture |
+| `1F` | phases, waits, the end |
+
+A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
+in groups `03`, `07`, `08`, `0A`-`0D`, `10` and `12`. Blending is done by the pixel program
+itself, which finds the colour that is there in its first output register.
+
+## Textures
+
+Four words: filters and what is outside, layout, format and size, address, palette and the order
+of the channels. Layouts: swizzled (x and y bits in turns, y first), linear, tiles of 32 x 32,
+and linear with a length of its own. Formats: 8, 16, 24 and 32 bits of whole numbers, palettes of
+16 and 256, and BC1 to BC3.
+
+## Drawing
+
+Corners are transformed as the geometry comes. When the scene is complete, up to eight host
+threads draw tiles of 32 x 32 pixels, each from the background program to the last triangle, and
+write them to memory. The tiles do not share anything, so the picture does not depend on the
+threads. Pixels are shaded 64 at once.
+
+Drawn so: colour of 32 bits, one sample a pixel, depth and stencil that live for one scene.
+
+Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`.

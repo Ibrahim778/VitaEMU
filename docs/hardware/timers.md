@@ -17,15 +17,24 @@ fields of the control word and the clocks from the wiki, the names psp2's.
 | control | `+0x1C` | `+0x08` | bit 0 runs, bits 23:20 the clock, bits 31:24 the divider less one |
 | not known | `+0x10`, `+0x14` | `+0x0C` | the kernel clears them |
 
-Reading a limit, a status or a control word stops the run: nobody has done it.
+Everything reads back.
 
 ## Control words
 
-Only these are taken (`docs/STANDINS.md`, 93). Another stops the run.
+| Bits | |
+|---|---|
+| 0 | runs |
+| 1 | a word timer interrupts when it is full |
+| 2, 3 | together: interrupts at the limit |
+| 4 | starts again from 0 at the limit |
+| 5-7 | not known |
+| 16-31 | the clock, and the divider less one |
+
+The kernel's timer module uses them so (`docs/STANDINS.md`, 93). A word that runs a timer in
+another way stops the run.
 
 | Word | Counts | Who |
 |---|---|---|
-| 0 | stopped | the kernel's timer module, which clears all but long timer 5 |
 | `0x2F345008`, `0x2F34500D` | stopped; 1 MHz | long timer 5, the system's clock |
 | `0xDD00000D` | 1 MHz | word timer 7, a sleep in the secure world |
 | `0x00200000`, `0x0020001D` | stopped; 27 MHz, starts again from 0 at the limit | word timer 0, 450,450 counts: 59.94 Hz |
@@ -48,5 +57,5 @@ that did it: so it comes at the same instruction whatever the slices are.
 A program that waits for the count to change is not reported as a stuck wait; one that
 waits on a stopped timer is.
 
-Tested by `soc_timer_counts`, `soc_timer_interrupts`, `soc_timer_unknown_settings`,
+Tested by `soc_timer_counts`, `soc_timer_modes`, `soc_timer_interrupts`, `soc_timer_unknown_settings`,
 `vita_machine_timer`, `vita_machine_alarm` and `vita_machine_set_up_blocks`.

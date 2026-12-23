@@ -200,6 +200,21 @@ void leaf_section_roundtrip() {
     CHECK(!verify_leaf_section(ByteSpan(section).first(0xFF), a, ka));
 }
 
+// The versions of what went onto storage are where the updater keeps them.
+void snvs_package_versions() {
+    Console console = m3_console_a();
+    seal_console_data(console, fake_seeds(), 0x03650000, {{0x0A, 0x03650001}, {0x17, 0x01000010}});
+    const DerivedConsoleKeys k = derive_console_keys(console, fake_seeds());
+    const auto word = [&](std::uint32_t sector, std::size_t n) {
+        return rd32(open_snvs_sector(sector, ByteSpan(console.nvs()).subspan(sector * kSnvsSectorSize, kSnvsSectorSize), k), 4 * n);
+    };
+    constexpr std::uint32_t kUnset = 0xDEADBEEF;
+    CHECK(word(1, 0) == 0x03650000 && word(1, 3) == 0x03650000 && word(1, 4) == kUnset);
+    CHECK(word(2, 0) == 0x03650001 && word(2, 1) == kUnset);
+    CHECK(word(3, 0) == kUnset && word(3, 2) == 0x01000010 && word(3, 3) == kUnset);
+    CHECK(word(4, 0) == kUnset && word(20, 7) == kUnset);
+}
+
 void snvs_seal_open() {
     const DerivedConsoleKeys k = derive_console_keys(m3_console_a(), fake_seeds());
     const Bytes plain = ramp3(32, 0x21);
@@ -746,6 +761,7 @@ void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["aes_xts_vectors"] = aes_xts_vectors;
     tests["console_keys_derive"] = console_keys_derive;
     tests["leaf_section_roundtrip"] = leaf_section_roundtrip;
+    tests["snvs_package_versions"] = snvs_package_versions;
     tests["snvs_seal_open"] = snvs_seal_open;
     tests["console_format2"] = console_format2;
     tests["console_format1_refused"] = console_format1_refused;

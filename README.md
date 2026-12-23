@@ -82,6 +82,8 @@ it against its own checksum. It writes nothing, and nothing runs that firmware y
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
+            [--syscon firmware|model] [--window] [--picture <file>]
+            [--seconds <n>] [--keep-writes]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -108,7 +110,13 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--syscon firmware` (the default) runs the system controller's own firmware, on an emulated
   78K0R. The console needs `syscon_update.bin`, which `install` puts there; a console installed
   before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
-- `--max-instructions <n>` is the limit for all processors together.
+- `--window` shows the panel's picture as it changes. Closing the window ends the run.
+- `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
+- `--seconds <n>` ends the run after so many seconds on the machine's own clock.
+- `--keep-writes` puts what the console writes to its storage into the image or the overlay.
+  Without it the writes last as long as the run.
+- `--max-instructions <n>` is the limit for all processors together. With `--window` or
+  `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
   `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
   changes of world, sleep and wake. `irq` is what the interrupt controller does:
@@ -153,8 +161,8 @@ one and install again. `install` works only with a `second_loader` build it know
 that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:
-idstorage, two boot partitions, two os0, vs0, sa0, and blank user partitions (about
-1.2 GiB, stored sparse). With `--overlay` no image is written: the storage is rebuilt
+idstorage, two boot partitions, two os0, vs0, sa0, and the user partitions, formatted and
+empty (3.5 GiB, of which about 240 MiB take up space). With `--overlay` no image is written: the storage is rebuilt
 from the PUP each time and only later changes go to the overlay file, which is tied to
 that PUP and console.
 
@@ -177,7 +185,7 @@ sa0 and idstorage match what was installed.
 | `SLB2_dec/` | `second_loader.bin` and `secure_kernel.bin` (from the `.enc` images), and the segments of `kernel_boot_loader.self` and `prog_rvk.srvk` |
 
 Not done yet: converting SELFs to ELFs, unpacking ARZL data, extracting the FAT images
-to files, formatting the blank partitions, applying the `vs0_tarpatch` and `vs0_chmod`
+to files, applying the `vs0_tarpatch` and `vs0_chmod`
 packages, and installing firmware for the other chips on the board (those packages are
 listed as skipped).
 
