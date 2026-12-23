@@ -141,6 +141,9 @@ add_library(vitaemu_ernie STATIC
     src/hw/board/touch_panel.cpp
     src/hw/board/audio_codec.cpp
     src/hw/venezia/venezia.cpp
+    src/hw/venezia/video_unit.cpp
+    src/hw/venezia/avc_slice.cpp
+    src/hw/venezia/m4v_unit.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
@@ -212,7 +215,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_m4v.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
@@ -282,6 +285,7 @@ foreach(t
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
+        m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
