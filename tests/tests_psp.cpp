@@ -181,11 +181,9 @@ void psp_refusals() {
         Rig rig;
         CHECK(rig.stops([&] { rig.pw(w.at, w.value); }, w.about));
     }
-    for (const Addr at : {pspmap::ge, pspmap::kirk}) {  // not built here
-        Rig rig;
-        std::uint32_t v = 0;
-        CHECK(!rig.kermit.bus().bus().read(at, 4, v));
-    }
+    Rig rig;  // KIRK is not built
+    std::uint32_t v = 0;
+    CHECK(!rig.kermit.bus().bus().read(pspmap::kirk, 4, v));
 }
 
 void psp_system() {

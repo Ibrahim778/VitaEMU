@@ -200,6 +200,30 @@ private:
     std::array<std::uint32_t, 2> stop_ = {};
 };
 
+// ---------------------------------------------------------------- the graphics engine
+
+// Its registers. What the engine will not guess at is a named stop of the run, as for any
+// other device; it says so by an exception of its own, which must not go further than here.
+class Kermit::GeRegisters : public Device {
+public:
+    explicit GeRegisters(Kermit& k) : k_(k) {}
+    const char* name() const override { return "GE"; }
+
+    std::uint32_t read(Addr offset, unsigned size) override { return k_.ge_->read(offset, size); }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        try {
+            k_.ge_->write(offset, size, value);
+        } catch (const GeUnknown& e) {
+            k_.diag_.stop("graphics engine", e.what());
+            throw UnmappedOffset("GE", offset);
+        }
+    }
+    void reset() override { k_.ge_->reset(); }
+
+private:
+    Kermit& k_;
+};
+
 // ---------------------------------------------------------------- the whole
 
 Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram,
@@ -247,6 +271,14 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
                     std::make_shared<PspDmac>(dma_engine_, *interrupts_, pspirq::dmac1, "PSP DMA 1", diag));
     bus_.add_device(pspmap::memory_control, 0x44, std::make_shared<PspMemoryControl>());
     bus_.add_device(pspmap::lcdc, 0x204, lcdc_);
+    ge_ = std::make_unique<Ge>(bus_.bus(), scheduler_, [this] { return now(); });
+    ge_->on_interrupt = [this](bool level) { interrupts_->set(pspirq::ge, level); };
+    ge_->on_alarm_set = [this] {
+        if (in_slice_)
+            cpu_->end_run();  // the slice was measured without it
+    };
+    bus_.add_device(pspmap::ge, 0x1000, std::make_shared<GeRegisters>(*this));
+    bus_.add_device(pspmap::ge_edram, 0x1000, ge_->edram_control());
     update_clock();
 }
 

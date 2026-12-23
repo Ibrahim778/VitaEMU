@@ -1,9 +1,7 @@
 // Kermit: the PSP inside the Vita as one part of the machine. It owns the Allegrex, its
-// address space and its devices, and what the ARM has of it: the lines both ways, the SRAM
-// they share, the bank and access words, the LCD DMA, and power, reset and clock.
-//
-// The graphics engine joins through bus().add_device (pspmap::ge, pspmap::ge_edram),
-// interrupts().set(pspirq::ge, ...), bus().ram() for memory, and this as its PspClock.
+// address space, its devices and the graphics engine, and what the ARM has of it: the lines
+// both ways, the SRAM they share, the bank and access words, the LCD DMA, and power, reset
+// and clock. Core, devices and graphics engine share one clock.
 #pragma once
 
 #include <array>
@@ -17,6 +15,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "cpu/allegrex/allegrex.h"
+#include "hw/psp/ge.h"
 #include "hw/psp/psp_bus.h"
 #include "hw/psp/psp_display.h"
 #include "hw/psp/psp_dma.h"
@@ -38,6 +37,7 @@ public:
     Allegrex& cpu() { return *cpu_; }
     PspBus& bus() { return bus_; }
     PspInterrupts& interrupts() { return *interrupts_; }
+    Ge& ge() { return *ge_; }
 
     // ---- the ARM's side
     std::shared_ptr<Device> arm_lines() { return arm_lines_; }      // 0xE5070000
@@ -67,6 +67,7 @@ private:
     class ArmSram;
     class ArmRegbus;
     class ArmGrab;
+    class GeRegisters;
 
     void start_if_let_go();
     void update_clock();
@@ -78,6 +79,7 @@ private:
     Diagnostics& diag_;
     PspBus bus_;
     std::unique_ptr<Allegrex> cpu_;
+    std::unique_ptr<Ge> ge_;
     PspDmaEngine dma_engine_;
 
     std::shared_ptr<PspInterrupts> interrupts_;

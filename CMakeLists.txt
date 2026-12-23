@@ -138,7 +138,7 @@ add_library(vitaemu_psp STATIC
     src/hw/psp/psp_dma.cpp
     src/hw/psp/psp_display.cpp
     src/hw/psp/kermit.cpp)
-target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_hw)
+target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_hw)
 
 add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r.cpp
