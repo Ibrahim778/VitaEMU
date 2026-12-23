@@ -55,6 +55,8 @@ Each on this Unicorn in system mode, by the test named:
 | The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
 | A 64 KiB page is one page from end to end, also when SCTLR was written without its fixed bits | `arm_mmu_large_page` |
 | `ldrex`/`strex`/`clrex` | `arm_ldrex_strex` |
+| Code changed behind the core's back is run after ICIALLU, ICIALLUIS or ICIMVAU, through either address of RAM mapped twice, and in the middle of a run | `arm_code_dropped_on_invalidate`, `arm_code_dropped_through_alias`, `arm_code_dropped_in_own_block` |
+| What is invalidated for every core is reported | `arm_shared_maintenance_reported` |
 | A prefetch abort from the guest's own page tables goes to the guest, with IFSR and IFAR | `arm_exception_storm_ends` |
 | A guest with no usable exception handler ends by its instruction count, by a fetch fault, or by the exception-loop stop below, never a hang | `arm_exception_storm_ends` |
 
@@ -99,11 +101,10 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | NSACR | `p15, 0, c1, c1, 2` | Storage (QEMU); its cp10/cp11 bits gate the non-secure CPACR | no |
 | CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
 
-Cache, branch-predictor and TLB maintenance (`arm_cache_ops_accepted`): ICIALLU,
-BPIALL, DCISW, DCCSW, DCCISW and the other `c7` operations in the table below are
-accepted and do nothing, because the model has no caches. TLBIALL and the other `c8` operations flush
-the translator's own address-translation cache. None of them drops translated code:
-that is the cache-maintenance hook of stage 2.
+Branch-predictor and data cache maintenance (`arm_cache_ops_accepted`) is accepted and
+does nothing, because the model has neither. Instruction cache and TLB maintenance is
+real, because the translator keeps both translated code and address translations; see
+"Maintenance" below.
 
 ### Coordinates QEMU would accept through a wildcard
 
@@ -118,8 +119,9 @@ this table, which are the ones the processor defines. Tested by
 |---|---|---|
 | `p15, 0, c3, c0, 0` | DACR | The register (banked) |
 | `p15, 0, c10, c0, 0` | TLB lockdown register | Storage (patch 0004 replaces QEMU's, which ignored a write and left a read's destination register unchanged). Nothing is locked down |
-| `p15, 0, c7, c1, 0` and `6` | ICIALLUIS, BPIALLIS | Nothing |
-| `p15, 0, c7, c5, 0`, `1`, `6`, `7` | ICIALLU, ICIMVAU, BPIALL, BPIMVA | Nothing |
+| `p15, 0, c7, c1, 0` | ICIALLUIS | Drops translated code, on every core |
+| `p15, 0, c7, c5, 0` and `1` | ICIALLU, ICIMVAU | Drops translated code: all of it on this core; one line on every core |
+| `p15, 0, c7, c1, 6`, `p15, 0, c7, c5, 6` and `7` | BPIALLIS, BPIALL, BPIMVA | Nothing |
 | `p15, 0, c7, c5, 4` | ISB | Nothing |
 | `p15, 0, c7, c6, 1` and `2` | DCIMVAC, DCISW | Nothing |
 | `p15, 0, c7, c8, 0..7` | ATS1CPR, ATS1CPW, ATS1CUR, ATS1CUW, ATS12NSOPR/PW/UR/UW | The translation, result in PAR (`p15, 0, c7, c4, 0`) |
@@ -132,9 +134,9 @@ this table, which are the ones the processor defines. Tested by
 | `p15, 0, c0, c0, <opc2 with no register of its own>` | The architecture returns MIDR there | Reads as MIDR |
 | `p15, 0, c0, c3..c7, <any opc2>` | Reserved ID space, which the architecture defines to read as zero | Reads as zero |
 
-"Nothing" is right for the cache and barrier operations as far as a single core's view
-of memory goes, because the model has no caches and runs one instruction at a time;
-what they must do to translated code is stage 2's hook (stand-in 51).
+"Nothing" is right for the data cache, branch predictor and barrier operations: every
+core and device sees one memory with no caches in front of it, and the cores run in
+turns on one host thread (stand-in 51).
 
 **Every other coordinate in those ranges stops the run**: `Diagnostics` kind
 `unmodelled system register`, with the core, read or write, the coordinates and the pc
@@ -168,6 +170,29 @@ register without the guest's access checks, for tests and the debugger. For a ba
 register `secure_bank` picks the world's copy. Coordinates with no register, a
 write-only operation, a register the model ignores, or one that would stop a guest as
 unmodelled give `std::logic_error`, never a zero. `ArmCore::secure()` is "SCR.NS clear, or Monitor mode".
+
+## Maintenance
+
+A core keeps the code it has translated until something drops it: its own write to the
+address it ran the code at, or the guest's instruction cache maintenance.
+
+| Operation | `p15, 0,` | On this core | Told to the others |
+|---|---|---|---|
+| ICIALLU | `c7, c5, 0` | all code dropped | no |
+| ICIALLUIS | `c7, c1, 0` | all code dropped | yes |
+| ICIMVAU | `c7, c5, 1` | the line's code dropped | yes, the line |
+| TLBIALLIS, TLBIMVAIS, TLBIASIDIS, TLBIMVAAIS | `c8, c3, 0`..`3` | translations dropped (one page's, or all) | yes: they drop all of theirs |
+| The TLB operations for one core | `c8, c5`..`c7` | translations dropped | no |
+
+The line of ICIMVAU is a physical address, found with the guest's page tables when the
+instruction runs. If there is no translation, all code goes and the guest takes no
+exception (hardware may give one). A line is dropped at every address `map_ram` gave the
+same memory, and dropping it drops every translated block that touches it (stand-in 63).
+
+`ArmCore::on_shared_maintenance` is told what the other cores must drop, before this
+core runs its next instruction, and `ArmCore::apply` drops it on them.
+`ArmCore::set_fresh` is the check for what this misses: every run then starts with
+nothing kept.
 
 ## Sleep
 
@@ -212,12 +237,6 @@ receiver comes out of `run`.
 
 ## Not modelled yet
 
-- **Cache-maintenance effects on translated code**, and the hook that reports them
-  (stage 2). Code that the core overwrites at the address it ran it at is retranslated
-  by Unicorn. Code changed any other way is not noticed, and the core goes on running
-  the old instructions: a write by another processor, a device or the host, and the
-  core's own write through the scratch buffer's other address (0 and `0x1F000000` are
-  one memory). Stand-in 63.
 - **The private timers, the watchdog, the global timer, the SCU and the interrupt
   controller.** They are devices in the private memory region, not part of the core.
 - **The performance counters' counts.** PMCR is there; nothing has looked at what the

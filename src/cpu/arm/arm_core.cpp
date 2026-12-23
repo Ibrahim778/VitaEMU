@@ -24,6 +24,7 @@ constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrFiq = 0x40, kCpsrIrq = 0x80, kCp
 // be real (an abort, then an interrupt at its vector); a guest whose vector cannot be
 // fetched through its own page tables takes them for ever.
 constexpr unsigned kExceptionLoop = 16;
+constexpr std::uint32_t kLineMask = ~31u;  // an instruction cache line is 32 bytes
 
 std::string hex8(std::uint32_t value) {
     char buf[16];
@@ -72,6 +73,14 @@ struct ArmCore::Impl {
     enum class Asleep { No, Interrupt, Event } asleep = Asleep::No;
     bool event = false;  // signalled from outside, not yet given to Unicorn's event register
     bool line[2] = {};
+    bool fresh = false;   // set_fresh
+    // Maintenance the guest did in the run in progress, dealt with once Unicorn has
+    // returned: translated code cannot be dropped while it is running.
+    struct Operation {
+        ArmMaintenance what;
+        bool here = false, shared = false;  // to be dropped on this core; to be told to the others
+    };
+    std::vector<Operation> operations;
     std::uint64_t instructions = 0;
 
     // The run in progress, or the last one.
@@ -80,7 +89,7 @@ struct ArmCore::Impl {
     std::uint64_t reported = 0;  // how many Diagnostics has been told about
     std::uint32_t insn_pc = 0;   // the instruction being executed
     bool over_budget = false;    // the count was reached and a stop requested
-    bool recheck = false;        // a line was raised from inside the run: stop, and start again
+    bool recheck = false;        // a line was raised or something invalidated from inside the run: stop, and start again
     bool interrupted = false;    // an interrupt was taken since the last instruction was announced,
     std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
     unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
@@ -211,6 +220,24 @@ struct ArmCore::Impl {
             s.cut();
             return;
         }
+        if (kind == UC_VITA_TRACE_CODE || kind == UC_VITA_TRACE_TRANSLATIONS) {
+            if (s.dead)
+                return;
+            Operation op;
+            if (kind == UC_VITA_TRACE_CODE) {
+                op.here = true;
+                op.shared = c != 0;
+                if (a)
+                    op.what.line = b;
+            } else {
+                op.what.what = ArmMaintenance::What::Translations;
+                op.shared = true;
+            }
+            s.operations.push_back(op);
+            s.recheck = true;
+            uc_emu_stop(s.uc);
+            return;
+        }
         if (kind == UC_VITA_TRACE_SEV) {
             if (s.dead)
                 return;
@@ -258,6 +285,42 @@ struct ArmCore::Impl {
             }
             s.die();
         }
+    }
+
+    void drop(const ArmMaintenance& m) {
+        if (m.what == ArmMaintenance::What::Translations) {
+            must(uc_vita_drop(uc, UC_VITA_DROP_TRANSLATIONS, 0), "drop translations");
+        } else if (!m.line) {
+            must(uc_vita_drop(uc, UC_VITA_DROP_CODE, 0), "drop code");
+        } else {
+            // The same memory may be mapped at several addresses, and Unicorn keeps
+            // the code it translated from each of them apart.
+            const Addr at = *m.line & kLineMask;
+            const std::uint8_t* host = nullptr;
+            for (const RamRange& r : ram)
+                if (at >= r.base && at - r.base < r.size)
+                    host = r.host + (at - r.base);
+            for (const RamRange& r : ram)
+                if (host && host >= r.host && host < r.host + r.size)
+                    must(uc_vita_drop(uc, UC_VITA_DROP_LINE, r.base + static_cast<Addr>(host - r.host)), "drop line");
+        }
+    }
+
+    // Between two instructions, with Unicorn not running.
+    void do_operations() {
+        const std::vector<Operation> now = std::move(operations);
+        operations.clear();
+        for (const Operation& op : now)
+            if (op.here)
+                drop(op.what);
+        for (const Operation& op : now)
+            if (op.shared && owner->on_shared_maintenance && !thrown) {
+                try {
+                    owner->on_shared_maintenance(op.what);
+                } catch (...) {
+                    thrown = std::current_exception();
+                }
+            }
     }
 
     // How Unicorn stops, which the code below depends on. A stop request is honoured
@@ -400,6 +463,10 @@ struct ArmCore::Impl {
         if (!gaps_mapped)
             map_gaps();
         has_run = true;
+        if (fresh) {
+            drop({ArmMaintenance::What::Code, {}});
+            drop({ArmMaintenance::What::Translations, {}});
+        }
 
         budget = max_instructions;
         started = reported = 0;
@@ -434,8 +501,9 @@ struct ArmCore::Impl {
                 // what tells is where the interrupt was taken.
                 --started;
             }
-            // A stop that was only for a line raised during the run: Unicorn looks at
-            // its interrupt inputs when it starts, so start it again. The interrupt is
+            do_operations();
+            // A stop that was only for a line raised or an invalidate done during the
+            // run: Unicorn looks at its interrupt inputs when it starts, so start it again. The interrupt is
             // then taken before the instruction after the one that raised the line.
             if (recheck && !over_budget && !sent_event && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
@@ -520,6 +588,12 @@ std::uint64_t ArmCore::instructions() const {
     const Impl& s = *impl_;
     return s.instructions + (s.running && s.started ? s.started - 1 : 0);
 }
+void ArmCore::apply(const ArmMaintenance& maintenance) {
+    if (impl_->running)
+        throw std::logic_error("ArmCore::apply from inside its own run");
+    impl_->drop(maintenance);
+}
+void ArmCore::set_fresh(bool on) { impl_->fresh = on; }
 void ArmCore::signal_event() { impl_->event = true; }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }

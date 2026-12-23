@@ -1,0 +1,263 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 566fd69e..11e7ae28 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -286,6 +286,7 @@ struct uc_struct {
+     uc_err (*vita_sysreg_read)(struct uc_struct *uc, int cp, int opc1, int crn,
+                                int crm, int opc2, int secure,
+                                uint32_t *value);
++    void (*vita_drop_line)(struct uc_struct *uc, uint32_t line);
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index eeb3cce3..c32a63dd 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1117,6 +1117,27 @@ uc_err uc_vita_halted(uc_engine *uc, int *halted);
+ UNICORN_EXPORT
+ uc_err uc_vita_set_event(uc_engine *uc, int set);
+ 
++/* What uc_vita_drop() drops. */
++typedef enum uc_vita_drop_what {
++    UC_VITA_DROP_CODE = 0, /* all translated code */
++    UC_VITA_DROP_LINE = 1, /* the translated code of one 32-byte line */
++    UC_VITA_DROP_TRANSLATIONS = 2, /* all address translations */
++} uc_vita_drop_what;
++
++/*
++ VitaEMU: drop what an ARM instance remembers of the guest's memory. Not from
++ inside uc_emu_start().
++
++ @uc: handle returned by uc_open()
++ @line: for UC_VITA_DROP_LINE, a physical address in the line. RAM mapped at
++   two addresses is two lines.
++
++ @return UC_ERR_OK on success, UC_ERR_ARG for an unknown what, UC_ERR_ARCH
++   for an architecture other than ARM.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line);
++
+ /*
+  VitaEMU: read a 32-bit system register of an ARM instance by its coprocessor
+  coordinates (mrc p<cp>, <opc1>, rt, c<crn>, c<crm>, <opc2>), without the
+@@ -1158,6 +1179,14 @@ typedef enum uc_vita_trace_kind {
+     /* The guest is executing sev. This CPU's own event register is set
+        already; setting the others' is the callback's business. */
+     UC_VITA_TRACE_SEV = 3,
++    /* The guest is invalidating instructions. Nothing has been dropped: the
++       callback is expected to stop the run and call uc_vita_drop().
++       a: 1 one 32-byte line, 0 everything. b: the line's physical address.
++       c: 1 if the operation is for every core, 0 if for this one. */
++    UC_VITA_TRACE_CODE = 4,
++    /* The guest has invalidated address translations for every core. This
++       CPU's are dropped already. */
++    UC_VITA_TRACE_TRANSLATIONS = 5,
+ } uc_vita_trace_kind;
+ 
+ typedef void (*uc_vita_trace_t)(uc_engine *uc, uc_vita_trace_kind kind,
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index b605e088..617028f1 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -284,6 +284,20 @@ static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     raw_write(env, ri, value);
+ }
+ 
++/*
++ * VitaEMU: each core is an instance of its own, so "all CPUs" in the four
++ * functions below is this one. The host passes it on to the others.
++ */
++static void vita_note_shared_tlb(CPUARMState *env)
++{
++    struct uc_struct *uc = env->uc;
++
++    if (uc->vita_system && uc->vita_trace) {
++        uc->vita_trace(uc, UC_VITA_TRACE_TRANSLATIONS, 0, 0, 0,
++                       uc->vita_trace_user);
++    }
++}
++
+ /* IS variants of TLB operations must affect all cores */
+ static void tlbiall_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                              uint64_t value)
+@@ -291,6 +305,7 @@ static void tlbiall_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     CPUState *cs = env_cpu(env);
+ 
+     tlb_flush_all_cpus_synced(cs);
++    vita_note_shared_tlb(env);
+ }
+ 
+ static void tlbiasid_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -299,6 +314,7 @@ static void tlbiasid_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     CPUState *cs = env_cpu(env);
+ 
+     tlb_flush_all_cpus_synced(cs);
++    vita_note_shared_tlb(env);
+ }
+ 
+ static void tlbimva_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -308,6 +324,7 @@ static void tlbimva_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     CPUState *cs = env_cpu(env);
+ 
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
++    vita_note_shared_tlb(env);
+ }
+ 
+ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -317,6 +334,7 @@ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     CPUState *cs = env_cpu(env);
+ 
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
++    vita_note_shared_tlb(env);
+ }
+ 
+ /*
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index fc58c015..ef24953e 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -7,6 +7,7 @@
+ #include "sysemu/cpus.h"
+ #include "sysemu/tcg.h"
+ #include "cpu.h"
++#include "exec/ram_addr.h"
+ #include "uc_priv.h"
+ #include "unicorn_common.h"
+ #include "unicorn.h"
+@@ -770,6 +771,50 @@ static uc_err uc_arm_context_restore(struct uc_struct *uc, uc_context *context)
+     return UC_ERR_OK;
+ }
+ 
++/*
++ * VitaEMU: instruction cache maintenance. The model has no caches, but the
++ * translated code is one: it has to go when the guest says so.
++ */
++static void vita_note_code(CPUARMState *env, bool one_line, uint32_t line,
++                           bool shared)
++{
++    struct uc_struct *uc = env->uc;
++
++    if (uc->vita_trace) {
++        uc->vita_trace(uc, UC_VITA_TRACE_CODE, one_line, line, shared,
++                       uc->vita_trace_user);
++    }
++}
++
++static void vita_iciallu_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                               uint64_t value)
++{
++    vita_note_code(env, false, 0, false);
++}
++
++static void vita_icialluis_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                                 uint64_t value)
++{
++    vita_note_code(env, false, 0, true);
++}
++
++static void vita_icimvau_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                               uint64_t value)
++{
++    MemTxAttrs attrs;
++    uint32_t va = (uint32_t)value & ~31u;
++    hwaddr page = arm_cpu_get_phys_page_attrs_debug(env_cpu(env), va & ~0xfffu,
++                                                    &attrs);
++
++    if (page == (hwaddr)-1) {
++        /* no translation: everything, which includes the line */
++        vita_note_code(env, false, 0, true);
++    } else {
++        vita_note_code(env, true, ((uint32_t)page & ~0xfffu) | (va & 0xfff),
++                       true);
++    }
++}
++
+ /*
+  * VitaEMU: registers of the Cortex-A9 that the model has as constants, or not
+  * at all, and that boot code writes and reads back. Each is plain storage, at
+@@ -814,6 +859,16 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+     { .name = "VITA_JOSCR", .cp = 14, .crn = 1, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+       .fieldoffset = offsetof(CPUARMState, vita.joscr) },
++    /* Instruction cache maintenance: no-ops in the model */
++    { .name = "VITA_ICIALLU", .cp = 15, .crn = 7, .crm = 5, .opc1 = 0,
++      .opc2 = 0, .access = PL1_W, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++      .writefn = vita_iciallu_write },
++    { .name = "VITA_ICIALLUIS", .cp = 15, .crn = 7, .crm = 1, .opc1 = 0,
++      .opc2 = 0, .access = PL1_W, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++      .writefn = vita_icialluis_write },
++    { .name = "VITA_ICIMVAU", .cp = 15, .crn = 7, .crm = 5, .opc1 = 0,
++      .opc2 = 1, .access = PL1_W, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++      .writefn = vita_icimvau_write },
+     REGINFO_SENTINEL
+ };
+ 
+@@ -879,6 +934,19 @@ static uc_err arm_vita_sysreg_read(struct uc_struct *uc, int cp, int opc1,
+     return UC_ERR_OK;
+ }
+ 
++/* VitaEMU: drop the translated code of the 32 bytes at a physical address. */
++static void arm_vita_drop_line(struct uc_struct *uc, uint32_t line)
++{
++    MemoryRegion *mr = uc->memory_mapping(uc, line);
++    ram_addr_t start;
++
++    if (!mr || !mr->ram) {
++        return; /* no code comes from there */
++    }
++    start = memory_region_get_ram_addr(mr) + ((line & ~31u) - mr->addr);
++    tb_invalidate_phys_range(uc, start, start + 32);
++}
++
+ /* VitaEMU: line 0 is IRQ, anything else FIQ; level-sensitive. */
+ static void arm_vita_set_line(struct uc_struct *uc, int line, int level)
+ {
+@@ -897,6 +965,7 @@ void uc_init(struct uc_struct *uc)
+     uc->vita_enter_system = arm_vita_enter_system;
+     uc->vita_set_line = arm_vita_set_line;
+     uc->vita_sysreg_read = arm_vita_sysreg_read;
++    uc->vita_drop_line = arm_vita_drop_line;
+     uc->reg_read = reg_read;
+     uc->reg_write = reg_write;
+     uc->reg_reset = reg_reset;
+diff --git a/uc.c b/uc.c
+index ee7de503..4d8a820d 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3121,6 +3121,34 @@ uc_err uc_vita_set_event(uc_engine *uc, int set)
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line)
++{
++    uc_err err = UC_ERR_OK;
++
++    UC_INIT(uc);
++    if (!uc->vita_drop_line) {
++        restore_jit_state(uc);
++        return UC_ERR_ARCH;
++    }
++    switch (what) {
++    case UC_VITA_DROP_CODE:
++        uc->tb_flush(uc);
++        break;
++    case UC_VITA_DROP_LINE:
++        uc->vita_drop_line(uc, line);
++        break;
++    case UC_VITA_DROP_TRANSLATIONS:
++        uc->tcg_flush_tlb(uc);
++        break;
++    default:
++        err = UC_ERR_ARG;
++        break;
++    }
++    restore_jit_state(uc);
++    return err;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
+                            int opc2, int secure, uint32_t *value)

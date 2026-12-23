@@ -5,6 +5,7 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1472,6 +1473,226 @@ void arm_cache_ops_accepted() {
     CHECK(rig.core.reg(2) == 4 && rig.core.reg(3) == 0x100 && rig.core.reg(0) == 0xC0001FE0);
 }
 
+constexpr std::uint32_t bl(std::uint32_t at, std::uint32_t to) { return b(at, to) | 0x01000000u; }
+constexpr std::uint32_t kIciallu = mcr(15, 0, 1, 7, 5, 0), kIcialluis = mcr(15, 0, 1, 7, 1, 0);
+constexpr std::uint32_t kIcimvau = mcr(15, 0, 1, 7, 5, 1);  // the address is in r1
+constexpr std::uint32_t kNopArm = 0xE320F000u;
+
+// A program that calls a routine at 0x9000, does one maintenance operation and calls it
+// again. The routine is replaced between the two by the host, which the translator
+// does not see. Returns what the second call gave: 1 the old routine, 2 the new one.
+std::uint32_t second_call(std::uint32_t operation, std::uint32_t r1) {
+    Rig rig;
+    rig.load(0, {
+                    bl(0, 0x9000),      // 0: bl 0x9000
+                    operation,          // 4: the operation
+                    bl(8, 0x9000),      // 8: bl 0x9000
+                    b(0xC, 0xC),        // C: b .
+                });
+    rig.load(0x9000, {mov_imm(0, 1), bx(14)});
+    rig.core.set_reg(1, r1);
+    CHECK(rig.core.run(3).cycles == 3 && rig.core.reg(0) == 1 && rig.core.pc() == 4);
+    rig.load(0x9000, {mov_imm(0, 2)});
+    const RunResult r = rig.core.run(5);
+    CHECK(r.cycles == 5 && r.reason == StopReason::Budget && rig.core.pc() == 0xC && !rig.diag.stopped());
+    return rig.core.reg(0);
+}
+
+// Code changed behind the core's back is run once the guest invalidates it, and not before.
+void arm_code_dropped_on_invalidate() {
+    CHECK(second_call(kNopArm, 0) == 1);  // without this the rest would show nothing
+    CHECK(second_call(kIciallu, 0) == 2);
+    CHECK(second_call(kIcialluis, 0) == 2);
+    CHECK(second_call(kIcimvau, 0x9000) == 2);
+    CHECK(second_call(kIcimvau, 0x9007) == 2);  // any address in the line
+    CHECK(second_call(kIcimvau, 0xA000) == 1);  // another page
+}
+
+// RAM that the core sees at two addresses: the scratch buffer is at 0 and 0x1F000000.
+constexpr std::uint32_t kAlias = 0x1F000000;
+void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }
+
+// Code rewritten and invalidated through one address is new at the other too.
+void arm_code_dropped_through_alias() {
+    Rig rig;
+    map_alias(rig);
+    rig.load(0, {
+                    bl(0, 0x9000),      // 00: bl 0x9000
+                    str(2, 1, 0),       // 04: str r2, [r1]             (the routine, at its other address)
+                    kIcimvau,           // 08: mcr p15, 0, r1, c7, c5, 1
+                    bl(0xC, 0x9000),    // 0C: bl 0x9000
+                    b(0x10, 0x10),      // 10: b .
+                });
+    rig.load(0x9000, {mov_imm(0, 1), bx(14)});
+    rig.core.set_reg(1, kAlias + 0x9000);
+    rig.core.set_reg(2, mov_imm(0, 2));
+    CHECK(rig.core.run(3).cycles == 3 && rig.core.reg(0) == 1);
+    CHECK(rig.core.run(5).cycles == 5 && rig.core.pc() == 0x10 && rig.core.reg(0) == 2);
+}
+
+// The same without a pause anywhere: the operation is in the middle of a run, and the
+// run goes on with the new code and an exact count.
+void arm_code_dropped_in_own_block() {
+    for (const std::uint32_t operation : {kIcimvau, kIciallu, kIcialluis}) {
+        Rig rig;
+        map_alias(rig);
+        rig.load(0, {
+                        bl(0, 0x9000),      // 00: bl 0x9000
+                        str(2, 1, 0),       // 04: str r2, [r1]
+                        operation,          // 08: the operation
+                        add_imm(3, 3, 1),   // 0C: add r3, r3, #1
+                        bl(0x10, 0x9000),   // 10: bl 0x9000
+                        kWfi,               // 14: wfi
+                    });
+        rig.load(0x9000, {mov_imm(0, 1), bx(14)});
+        rig.core.set_reg(1, kAlias + 0x9000);
+        rig.core.set_reg(2, mov_imm(0, 2));
+        const RunResult r = rig.core.run(100);
+        CHECK(r.reason == StopReason::Sleep && r.cycles == 3 + 2 + 1 + 3 + 1 && rig.core.instructions() == r.cycles);
+        CHECK(rig.core.reg(0) == 2 && rig.core.reg(3) == 1 && !rig.diag.stopped());
+    }
+    // In a Thumb IT block, which the translator runs as one piece.
+    Rig rig;
+    map_alias(rig);
+    rig.load(0x100, {
+                        thumb(0x4280, 0xBF04),      // 100: cmp r0, r0; itt eq
+                        thumb(0xEE07, 0x1F35),      // 104: mcreq p15, 0, r1, c7, c5, 1
+                        thumb(0x3301, 0x3301),      // 108: addeq r3, #1; adds r3, #1
+                        thumb(0xE7FE, 0xBF00),      // 10C: b .
+                    });
+    rig.core.set_reg(1, kAlias + 0x9000);
+    rig.core.set_reg(15, 0x101);
+    const RunResult r = rig.core.run(20);
+    CHECK(r.cycles == 20 && r.reason == StopReason::Budget && rig.core.pc() == 0x10C && rig.core.reg(3) == 2);
+}
+
+// What a core tells the others about, and what it keeps to itself.
+void arm_shared_maintenance_reported() {
+    using What = ArmMaintenance::What;
+    struct Case {
+        const char* name;
+        std::uint32_t operation;
+        bool reported;
+        What what;
+        std::optional<Addr> line;
+    };
+    const Case cases[] = {
+        {"ICIALLU", kIciallu, false, What::Code, {}},
+        {"ICIALLUIS", kIcialluis, true, What::Code, {}},
+        {"ICIMVAU", kIcimvau, true, What::Code, Addr{0x9020}},
+        {"TLBIALLIS", mcr(15, 0, 1, 8, 3, 0), true, What::Translations, {}},
+        {"TLBIMVAIS", mcr(15, 0, 1, 8, 3, 1), true, What::Translations, {}},
+        {"TLBIASIDIS", mcr(15, 0, 1, 8, 3, 2), true, What::Translations, {}},
+        {"TLBIMVAAIS", mcr(15, 0, 1, 8, 3, 3), true, What::Translations, {}},
+        {"ITLBIALL", mcr(15, 0, 1, 8, 5, 0), false, What::Translations, {}},
+        {"DTLBIMVA", mcr(15, 0, 1, 8, 6, 1), false, What::Translations, {}},
+        {"TLBIALL", mcr(15, 0, 1, 8, 7, 0), false, What::Translations, {}},
+        {"TLBIMVAA", mcr(15, 0, 1, 8, 7, 3), false, What::Translations, {}},
+        {"BPIALL", mcr(15, 0, 1, 7, 5, 6), false, What::Code, {}},
+        {"BPIALLIS", mcr(15, 0, 1, 7, 1, 6), false, What::Code, {}},
+        {"DCCMVAC", mcr(15, 0, 1, 7, 10, 1), false, What::Code, {}},
+        {"DCCIMVAC", mcr(15, 0, 1, 7, 14, 1), false, What::Code, {}},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        rig.load(0, {c.operation, add_imm(3, 3, 1), b(8, 8)});
+        rig.core.set_reg(1, 0x9034);
+        std::vector<ArmMaintenance> told;
+        std::uint32_t r3 = 99;
+        rig.core.on_shared_maintenance = [&](const ArmMaintenance& m) {
+            told.push_back(m);
+            r3 = rig.core.reg(3);
+        };
+        const RunResult r = rig.core.run(10);
+        const bool right = c.reported ? told.size() == 1 && told[0].what == c.what && told[0].line == c.line && r3 == 0 : told.empty();
+        if (!right || r.cycles != 10 || rig.core.reg(3) != 1 || rig.diag.stopped())
+            throw TestFailure(std::string(c.name) + ": told " + std::to_string(told.size()) + " times");
+    }
+
+    // Two cores on one RAM: what one invalidates, the other drops.
+    for (const std::uint32_t operation : {kIcimvau, kIcialluis}) {
+        Rig rig;
+        ArmCore other(1, rig.bus, rig.diag);
+        other.map_ram(0, rig.ram->bytes().data(), kRamSize);
+        rig.core.on_shared_maintenance = [&](const ArmMaintenance& m) { other.apply(m); };
+        rig.load(0, {bl(0, 0x9000), b(4, 0)});
+        rig.load(0x100, {operation, b(0x104, 0x104)});
+        rig.load(0x9000, {mov_imm(0, 1), bx(14)});
+        CHECK(other.run(8).cycles == 8 && other.reg(0) == 1);
+        rig.load(0x9000, {mov_imm(0, 2)});
+        CHECK(other.run(4).cycles == 4 && other.reg(0) == 1);  // nobody has told it yet
+        rig.core.set_reg(1, 0x9000);
+        rig.core.set_reg(15, 0x100);
+        CHECK(rig.core.run(1).cycles == 1);
+        CHECK(other.run(4).cycles == 4 && other.reg(0) == 2);
+    }
+
+    // The line is a physical address, found with the guest's own page tables; when
+    // there is no translation everything goes, and the guest takes no exception.
+    Rig rig;
+    rig.load(0x8000, {0x00000402});     // 0x000xxxxx -> 0x000xxxxx: section, PL1 read/write, accessed
+    rig.load(0xA000, {0x00000402});     // 0x800xxxxx -> 0x000xxxxx
+    rig.load(0, {
+                    movw(0, 0x8000),            // 00: movw r0, #0x8000
+                    mcr(15, 0, 0, 2, 0, 0),     // 04: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                    mov_imm(0, 1),              // 08: mov r0, #1
+                    mcr(15, 0, 0, 3, 0, 0),     // 0C: mcr p15, 0, r0, c3, c0, 0   (DACR)
+                    movt(0, 0x2000),            // 10: movt r0, #0x2000
+                    mcr(15, 0, 0, 1, 0, 0),     // 14: mcr p15, 0, r0, c1, c0, 0   (SCTLR: AFE, M)
+                    kIcimvau,                   // 18: mcr p15, 0, r1, c7, c5, 1
+                    movt(1, 0x9000),            // 1C: movt r1, #0x9000            (not mapped)
+                    kIcimvau,                   // 20: mcr p15, 0, r1, c7, c5, 1
+                    b(0x24, 0x24),              // 24: b .
+                });
+    rig.core.set_reg(1, 0x80009044);
+    std::vector<ArmMaintenance> told;
+    rig.core.on_shared_maintenance = [&](const ArmMaintenance& m) { told.push_back(m); };
+    CHECK(rig.core.run(20).cycles == 20 && rig.core.pc() == 0x24 && !rig.traced("exception"));
+    CHECK(told.size() == 2 && told[0].line == Addr{0x9040} && !told[1].line);
+
+    // What the receiver throws comes out of run.
+    Rig bad;
+    bad.load(0, {kIcialluis, b(4, 4)});
+    bad.core.on_shared_maintenance = [](const ArmMaintenance&) { throw std::runtime_error("receiver"); };
+    CHECK(throws<std::runtime_error>([&] { bad.core.run(5); }));
+}
+
+// The checking mode: nothing translated is kept from one run to the next.
+void arm_fresh_mode() {
+    for (const bool fresh : {false, true}) {
+        Rig rig;
+        rig.core.set_fresh(fresh);
+        rig.load(0, {bl(0, 0x9000), b(4, 0)});
+        rig.load(0x9000, {mov_imm(0, 1), bx(14)});
+        CHECK(rig.core.run(4).cycles == 4 && rig.core.reg(0) == 1);
+        rig.load(0x9000, {mov_imm(0, 2)});
+        CHECK(rig.core.run(4).cycles == 4 && rig.core.reg(0) == (fresh ? 2u : 1u));
+
+        // A page-table entry changed by the host, with no TLB invalidate.
+        Rig map;
+        map.core.set_fresh(fresh);
+        map.load(0x8000, {0x00000402, 0x0000C001});     // 0x000xxxxx: section; 0x001xxxxx: page table at 0xC000
+        map.load(0xC000, {0x00009012});                 // 0x00100xxx -> 0x00009xxx: small page
+        map.load(0x9000, {0x1111});
+        map.load(0xA000, {0x2222});
+        map.load(0, {
+                        movw(0, 0x8000),            // 00: movw r0, #0x8000
+                        mcr(15, 0, 0, 2, 0, 0),     // 04: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                        mov_imm(0, 1),              // 08: mov r0, #1
+                        mcr(15, 0, 0, 3, 0, 0),     // 0C: mcr p15, 0, r0, c3, c0, 0   (DACR)
+                        movt(0, 0x2000),            // 10: movt r0, #0x2000
+                        mcr(15, 0, 0, 1, 0, 0),     // 14: mcr p15, 0, r0, c1, c0, 0   (SCTLR: AFE, M)
+                        ldr(2, 1, 0),               // 18: ldr r2, [r1]
+                        ldr(3, 1, 0),               // 1C: ldr r3, [r1]
+                        b(0x20, 0x20),              // 20: b .
+                    });
+        map.core.set_reg(1, 0x00100000);
+        CHECK(map.core.run(7).cycles == 7 && map.core.reg(2) == 0x1111);
+        map.load(0xC000, {0x0000A012});
+        CHECK(map.core.run(1).cycles == 1 && map.core.reg(3) == (fresh ? 0x2222u : 0x1111u));
+    }
+}
+
 // Coordinates the translator's ARM model would accept only because of a catch-all
 // definition, and that a Cortex-A9 does not define (or that are not modelled): an
 // access stops the run for a person to look at. Nothing is ignored or read as zero
@@ -1693,6 +1914,11 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_sev_reported"] = arm_sev_reported;
     tests["arm_wfe_encodings"] = arm_wfe_encodings;
     tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
+    tests["arm_code_dropped_on_invalidate"] = arm_code_dropped_on_invalidate;
+    tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
+    tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
+    tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;
+    tests["arm_fresh_mode"] = arm_fresh_mode;
     tests["arm_core_number"] = arm_core_number;
     tests["arm_sctlr_fixed_bits"] = arm_sctlr_fixed_bits;
     tests["arm_mmu_large_page"] = arm_mmu_large_page;

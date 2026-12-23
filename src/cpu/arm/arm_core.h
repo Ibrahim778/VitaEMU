@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "core/bus.h"
@@ -16,6 +17,12 @@
 namespace vitaemu {
 
 enum class ArmLine { Irq, Fiq };
+
+// Something a guest invalidates: translated code, or address translations.
+struct ArmMaintenance {
+    enum class What { Code, Translations } what = What::Code;
+    std::optional<Addr> line;  // Code only: physical address of a 32-byte line; none: everything
+};
 
 class ArmCore : public Cpu {
 public:
@@ -73,6 +80,18 @@ public:
     // accessing), it counts the instructions before the one making the access.
     std::uint64_t instructions() const;
     unsigned index() const;
+
+    // Drops it on this core. More than was asked for may go. Not from inside this core's
+    // own run.
+    void apply(const ArmMaintenance& maintenance);
+    // The guest invalidated something for every core. This core has dealt with its own
+    // copy. Called from inside run, between two instructions; the same rule as for
+    // on_trace: no call back into this core's run or reset.
+    std::function<void(const ArmMaintenance&)> on_shared_maintenance;
+    // Checking mode: every run starts with no translated code and no address translations.
+    // Slow. A guest that runs differently with it depends on something the core did not
+    // drop.
+    void set_fresh(bool on);
 
     bool halted() const;  // asleep at a wfi or a wfe, until a run finds what wakes it: see run
     bool secure() const;  // in the secure world: SCR.NS clear, or Monitor mode

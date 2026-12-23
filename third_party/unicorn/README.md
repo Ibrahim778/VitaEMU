@@ -157,6 +157,31 @@ Files changed:
 - `qemu/target/arm/translate.c`: `trans_NOP`, where the generated decoders send `sev`,
   recognises its three encodings.
 
+### 0007-maintenance.patch
+
+QEMU's Cortex-A9 has no caches, so instruction cache maintenance is a no-op, and QEMU
+notices changed code by watching the core's own writes. That is not enough here: a
+core's RAM is also written by other cores, by the Cmep, by devices and through a second
+address.
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_drop(uc_engine*, uc_vita_drop_what what, uint32_t line)` | Drops all translated code, the code of one 32-byte line at a physical address, or all address translations. Not while the instance is running. |
+
+In system mode ICIALLU, ICIALLUIS and ICIMVAU call the trace callback with
+`UC_VITA_TRACE_CODE` (everything or a line, and whether it is for every core), and drop
+nothing themselves: code cannot be dropped while it runs. ICIMVAU's address is
+translated with the guest's own tables; if that gives nothing, everything is reported.
+The inner-shareable TLB operations do their work on this instance, as before, and then
+call it with `UC_VITA_TRACE_TRANSLATIONS`.
+
+Files changed:
+
+- `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the function and the two kinds.
+- `qemu/target/arm/unicorn_arm.c`: the three operations, in `vita_a9_cp_reginfo`; the
+  line drop (`tb_invalidate_phys_range`, which takes QEMU's own RAM addresses).
+- `qemu/target/arm/helper.c`: the four inner-shareable TLB operations.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
