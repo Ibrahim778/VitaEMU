@@ -5,6 +5,9 @@
 #include <deque>
 #include <stdexcept>
 #include <string>
+#include <utility>
+
+#include "cpu/rl78/k0r.h"
 
 namespace vitaemu {
 namespace {
@@ -23,6 +26,9 @@ constexpr const char* kBit[] = {"0", "1", "2", "3", "4", "5", "6", "7"};
 constexpr const char* kCount[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"};
 constexpr const char* kEven[] = {"0", "2", "4", "6", "8", "A", "C", "E"};
 
+constexpr std::uint8_t kXbcReg[] = {0, 3, 2};  // of kXBC
+constexpr std::uint8_t kCy = 0x01, kZ = 0x40;
+
 struct Family {
     K0rMap map;
     unsigned first, step, count;
@@ -33,10 +39,66 @@ struct Family {
 
 }  // namespace
 
+#define A r(c, 1)
+#define X r(c, 0)
+#define B r(c, 3)
+#define C r(c, 2)
+#define AX rp(c, 0)
+// Which register, pair or bit the opcode names, by where its number is.
+#define LOW (c.op_ & 7u)
+#define PAIR (c.op_ >> 1 & 3u)
+#define ROW (c.op_ >> 4 & 3u)
+#define BIT (c.op_ >> 4 & 7u)
+
+// What the bodies in k0r_insn.inc use. `c` is the processor.
 struct K0rOps {
+    using u8 = std::uint8_t;
+    using u16 = std::uint16_t;
+    using u32 = std::uint32_t;
+
+    static u8& r(K0rCpu& c, unsigned n) { return c.ram_[c.bank_ + n]; }
+    static u16 rp(K0rCpu& c, unsigned n) { return static_cast<u16>(r(c, 2 * n) | r(c, 2 * n + 1) << 8); }
+    static void set_rp(K0rCpu& c, unsigned n, unsigned value) {
+        r(c, 2 * n) = static_cast<u8>(value);
+        r(c, 2 * n + 1) = static_cast<u8>(value >> 8);
+    }
+    static u8 imm8(K0rCpu& c) { return c.fetch(); }
+    static u16 imm16(K0rCpu& c) {
+        const u8 low = c.fetch();
+        return static_cast<u16>(low | c.fetch() << 8);
+    }
+    static void flag(K0rCpu& c, u8 mask, bool on) { c.psw_ = static_cast<u8>(on ? c.psw_ | mask : c.psw_ & ~mask); }
+
+    // Where the operand is. Each takes the bytes of its own from the code.
+    static u32 sfr(K0rCpu& c) { return 0xFFF00 + imm8(c); }
+    static u32 saddr(K0rCpu& c) {
+        const u8 low = imm8(c);
+        return (low < 0x20 ? 0xFFF00 : 0xFFE00) + low;
+    }
+    static u32 addr16(K0rCpu& c) { return c.data_address(imm16(c), 0); }
+    static u32 de(K0rCpu& c) { return c.data_address(rp(c, 2), 0); }
+    static u32 de_byte(K0rCpu& c) { return c.data_address(rp(c, 2), imm8(c)); }
+    static u32 hl(K0rCpu& c) { return c.data_address(rp(c, 3), 0); }
+    static u32 hl_byte(K0rCpu& c) { return c.data_address(rp(c, 3), imm8(c)); }
+    static u32 hl_b(K0rCpu& c) { return c.data_address(rp(c, 3), r(c, 3)); }
+    static u32 hl_c(K0rCpu& c) { return c.data_address(rp(c, 3), r(c, 2)); }
+    static u32 word_b(K0rCpu& c) { return c.data_address(imm16(c), r(c, 3)); }
+    static u32 word_c(K0rCpu& c) { return c.data_address(imm16(c), r(c, 2)); }
+    static u32 word_bc(K0rCpu& c) { return c.data_address(imm16(c), rp(c, 1)); }
+    static u32 sp_byte(K0rCpu& c) { return c.data_address(c.sp_, imm8(c)); }
+
+    static void store_imm8(K0rCpu& c, u32 addr) { c.write8(addr, imm8(c)); }
+    static void store_imm16(K0rCpu& c, u32 addr) { c.write16(addr, imm16(c)); }
+    static void exchange(K0rCpu& c, u32 addr) {
+        const u8 old = c.read8(addr);
+        c.write8(addr, A);
+        A = old;
+    }
+
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \
-    {K0rMap::map, first, step, count, text, names, {nullptr, length, clocks, flash_clocks, es, nullptr}},
+    {K0rMap::map, first, step, count, text, names,                                       \
+     {nullptr, length, clocks, flash_clocks, es, sizeof(#__VA_ARGS__) > 1 ? +[]([[maybe_unused]] K0rCpu& c) { __VA_ARGS__ } : nullptr}},
         static const Family table[] = {
 #include "cpu/rl78/k0r_insn.inc"
         };
@@ -44,6 +106,16 @@ struct K0rOps {
         return table;
     }
 };
+
+#undef A
+#undef X
+#undef B
+#undef C
+#undef AX
+#undef LOW
+#undef PAIR
+#undef ROW
+#undef BIT
 
 namespace {
 

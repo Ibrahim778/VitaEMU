@@ -5,7 +5,7 @@
 #include <string>
 
 #include "cpu/rl78/k0r_table.h"
-#include "test_util.h"
+#include "k0r_case.h"
 
 using namespace vitaemu;
 
@@ -84,9 +84,273 @@ void k0r_table_rows() {
     }
 }
 
+// Offsets are relative to `base`; what is written stays.
+struct Registers : Device {
+    K0rRig& rig;
+    std::uint32_t base;
+    Registers(K0rRig& r, std::uint32_t b) : rig(r), base(b) {}
+    const char* name() const override { return "registers"; }
+    std::uint32_t read(Addr offset, unsigned size) override {
+        rig.log.push_back({base + offset, size, false});
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < size; ++i)
+            value |= static_cast<std::uint32_t>(rig.regs[base + offset + i]) << 8 * i;
+        return value;
+    }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        rig.log.push_back({base + offset, size, true});
+        for (unsigned i = 0; i < size; ++i)
+            rig.regs[base + offset + i] = static_cast<std::uint8_t>(value >> 8 * i);
+    }
+};
+
+}  // namespace
+
+K0rRig::K0rRig() {
+    bus.map_device(0xF0000, 0x100, std::make_shared<Registers>(*this, 0xF0000));
+    bus.map_device(0xFFF10, 0xF0, std::make_shared<Registers>(*this, 0xFFF10));
+    cpu.reset();
+}
+
+std::uint8_t& K0rRig::at(std::uint32_t addr) {
+    if (addr < K0rCpu::kFlashSize)
+        return flash[addr];
+    if (addr >= K0rCpu::kRamBase && addr < K0rCpu::kRamBase + K0rCpu::kRamSize)
+        return ram[addr - K0rCpu::kRamBase];
+    return regs[addr];
+}
+
+RunResult K0rRig::step(const char* bytes) {
+    code(0x02000, hex(bytes));
+    cpu.set_pc(0x02000);
+    return cpu.run(1);
+}
+
+namespace {
+
+enum class Variant { Plain, FlagsSet, Prefix };
+
+void run_variant(const K0rCase& c, Variant variant, bool skipped) {
+    const auto fail = [&](const std::string& what) {
+        const char* names[] = {"", " (flags set)", " (ES:)"};
+        throw TestFailure(c.text + names[static_cast<int>(variant)] + (skipped ? " (skipped)" : "") + ": " + what);
+    };
+    K0rRig rig;
+    K0rState s;
+    s.r = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    s.psw = variant == Variant::FlagsSet ? 0x57 : 0x06;
+    s.es = 0x0F;
+    s.sp = 0xFE00;
+    c.before(s);
+    std::uint32_t start = 0x02000;
+    rig.code(start, c.code);
+    if (variant == Variant::Prefix)
+        rig.flash[--start] = 0x11;
+    if (skipped) {  // SKC, with CY set
+        rig.flash[--start] = 0xC8;
+        rig.flash[--start] = 0x61;
+        s.cy(true);
+    }
+    for (std::size_t i = 0; i < rig.ram.size(); ++i)
+        rig.ram[i] = static_cast<std::uint8_t>(13 * i + 7);
+    const auto store = [](K0rRig& to, const K0rState& from) {
+        for (const auto& [addr, value] : from.mem)
+            to.at(addr) = value;
+        for (unsigned n = 0; n < 8; ++n)
+            to.at(0xFFEF8 + n) = from.r[n];
+    };
+    store(rig, s);
+    rig.cpu.set_psw(s.psw);
+    rig.cpu.set_es(s.es);
+    rig.cpu.set_cs(s.cs);
+    rig.cpu.set_sp(s.sp);
+    rig.cpu.set_pc(start);
+
+    K0rState want = s;
+    want.pc = 0x02000 + static_cast<std::uint32_t>(c.code.size());
+    if (!skipped)
+        c.after(want);
+    K0rRig expected;
+    expected.ram = rig.ram;
+    expected.regs = rig.regs;
+    store(expected, want);
+    const std::uint64_t clocks = (skipped ? 2 : c.clocks) + (variant == Variant::Prefix ? 1 : 0);
+
+    const RunResult result = rig.cpu.run(1);
+    if (rig.diag.stopped())
+        fail("stopped: " + rig.diag.report().kind + ", " + rig.diag.report().detail);
+    if (result.reason != StopReason::Budget)
+        fail("did not end by the budget");
+    if (result.cycles != clocks)
+        fail(std::to_string(result.cycles) + " clocks, not " + std::to_string(clocks));
+    if (rig.cpu.pc() != want.pc)
+        fail("pc " + std::to_string(rig.cpu.pc()) + ", not " + std::to_string(want.pc));
+    if (rig.cpu.psw() != want.psw)
+        fail("PSW " + std::to_string(rig.cpu.psw()) + ", not " + std::to_string(want.psw));
+    if (rig.cpu.sp() != want.sp || rig.cpu.es() != want.es || rig.cpu.cs() != want.cs)
+        fail("SP, ES or CS");
+    for (std::size_t i = 0; i < rig.ram.size(); ++i)
+        if (rig.ram[i] != expected.ram[i])
+            fail("RAM at " + std::to_string(K0rCpu::kRamBase + i) + " is " + std::to_string(rig.ram[i]) + ", not " +
+                 std::to_string(expected.ram[i]));
+    for (const auto& [addr, value] : expected.regs)
+        if (rig.regs[addr] != value)
+            fail("device register");
+    if (rig.cpu.instructions() != 1)
+        fail("more than one instruction");
+}
+
+}  // namespace
+
+void run_case(const K0rCase& c) {
+    const std::uint8_t first = c.code.at(0);
+    const K0rInsn* insn = first == 0x61   ? k0r_decode(K0rMap::After61, c.code.at(1))
+                          : first == 0x71 ? k0r_decode(K0rMap::After71, c.code.at(1))
+                          : first == 0x31 ? k0r_decode(K0rMap::After31, c.code.at(1))
+                                          : k0r_decode(K0rMap::First, first);
+    if (!insn || insn->text != c.text || insn->length != c.code.size())
+        throw TestFailure("the table has " + std::string(insn ? insn->text : "nothing") + " for the case " + c.text);
+    run_variant(c, Variant::Plain, false);
+    if (c.keeps_flags)
+        run_variant(c, Variant::FlagsSet, false);
+    if (insn->es)
+        run_variant(c, Variant::Prefix, false);
+}
+
+namespace {
+
+void run_cases(const std::vector<K0rCase>& cases) {
+    for (const K0rCase& c : cases)
+        run_case(c);
+    std::printf("%zu cases\n", cases.size());
+}
+
+void k0r_transfers() { run_cases(transfer_cases()); }
+
+void k0r_reset() {
+    K0rRig rig;
+    rig.flash[0] = 0x45;
+    rig.flash[1] = 0x23;
+    rig.cpu.set_psw(0xFF);
+    rig.cpu.set_sp(0xFE00);
+    rig.cpu.set_es(1);
+    rig.cpu.set_cs(1);
+    rig.cpu.reset();
+    CHECK(rig.cpu.pc() == 0x2345 && rig.cpu.psw() == 0x06 && rig.cpu.sp() == 0);
+    CHECK(rig.cpu.es() == 0x0F && rig.cpu.cs() == 0 && rig.cpu.pmc() == 0);
+    CHECK(rig.cpu.cycles() == 0 && rig.cpu.instructions() == 0 && !rig.cpu.sleeping() && !rig.cpu.reset_requested());
+    // The banks: 3 is lowest, and the selected one is what the program sees.
+    for (unsigned bank = 0; bank < 4; ++bank)
+        rig.at(0xFFEF8 - 8 * bank + 1) = static_cast<std::uint8_t>(0xA0 + bank);
+    for (unsigned bank = 0; bank < 4; ++bank) {
+        rig.cpu.set_psw(static_cast<std::uint8_t>((bank & 1) << 3 | (bank & 2) << 4));
+        CHECK(rig.cpu.reg(1) == 0xA0 + bank);
+    }
+    Bytes ram(16);
+    CHECK(throws<std::logic_error>([&] { K0rCpu bad(rig.flash, ram, rig.bus, rig.diag); }));
+    CHECK(throws<std::logic_error>([&] { K0rCpu bad(ByteSpan(rig.flash).first(0x20000), rig.ram, rig.bus, rig.diag); }));
+}
+
+void k0r_addresses() {
+    {
+        K0rRig rig;  // MOV A, !1234H in the mirror
+        rig.flash[0x01234] = 0x5A;
+        rig.flash[0x11234] = 0xA5;
+        CHECK(rig.step("8F3412").cycles == 4 && rig.cpu.reg(1) == 0x5A);
+        rig.step("CEFE01");
+        CHECK(rig.cpu.pmc() == 1);
+        CHECK(rig.step("8F3412").cycles == 4 && rig.cpu.reg(1) == 0xA5);
+    }
+    {
+        K0rRig rig;  // ES: reaches all of the flash, and carries into the next 64 KiB
+        rig.flash[0x18000] = 0x5A;
+        rig.flash[0x10000] = 0xA5;
+        rig.cpu.set_es(1);
+        rig.rp(3, 0x8000);
+        CHECK(rig.step("118B").cycles == 5 && rig.cpu.reg(1) == 0x5A);
+        rig.cpu.set_es(0);
+        rig.rp(3, 0xFFFF);
+        CHECK(rig.step("118C01").cycles == 5 && rig.cpu.reg(1) == 0xA5);
+        CHECK(rig.step("8C01").reason == StopReason::Fault);
+        CHECK(rig.diag.report().kind == "address out of range" && rig.diag.report().pc == 0x02000);
+    }
+    {
+        K0rRig rig;
+        rig.rp(3, 0xFFFF);
+        CHECK(rig.step("118C01").reason == StopReason::Fault);
+        CHECK(rig.diag.report().kind == "address out of range");
+    }
+    {
+        K0rRig rig;  // a register through its own address
+        rig.cpu.set_reg(1, 0x5A);
+        rig.step("9DF9");
+        CHECK(rig.cpu.reg(1) == 0x5A);
+        rig.step("CDF977");
+        CHECK(rig.cpu.reg(1) == 0x77);
+    }
+    {
+        K0rRig rig;  // one access of the instruction's size
+        rig.step("8E46");
+        rig.step("AE46");
+        rig.step("BE46");
+        rig.step("BF1000");
+        const std::vector<K0rAccess> want = {{0xFFF46, 1, false}, {0xFFF46, 2, false}, {0xFFF46, 2, true}, {0xF0010, 2, true}};
+        CHECK(rig.log == want);
+    }
+}
+
+void k0r_stops() {
+    const auto stops = [](const char* code, const char* kind, const std::function<void(K0rRig&)>& before = nullptr) {
+        K0rRig rig;
+        rig.cpu.set_sp(0xFE00);
+        rig.rp(3, 0x3000);
+        if (before)
+            before(rig);
+        const RunResult result = rig.step(code);
+        const StopReport& report = rig.diag.report();
+        if (result.reason != StopReason::Fault || report.kind != kind || report.pc != 0x02000 || rig.cpu.pc() != 0x02000)
+            throw TestFailure(std::string(code) + ": " + report.kind + ", " + report.detail);
+        CHECK(rig.cpu.run(100).reason == StopReason::Fault);
+        for (std::size_t i = 0; code[i]; i += 2)  // the report does not say what the flash holds
+            CHECK((report.kind + report.detail).find(std::string(code + i, 2) + " ") == std::string::npos);
+        std::printf("%s: %s\n", report.kind.c_str(), report.detail.c_str());
+    };
+    stops("6119", "unknown instruction");
+    stops("3107", "unknown instruction");
+    stops("21", "unknown instruction");
+    stops("1161C8", "unknown instruction");
+    stops("1100", "unknown instruction");
+    stops("8E00", "unmapped access");
+    stops("AEFC", "unmapped access");
+    stops("AF01FE", "unaligned access");
+    stops("9F0020", "write to flash");
+    stops("119B", "write to flash", [](K0rRig& rig) { rig.cpu.set_es(0); });
+    stops("61AC", "write to flash");
+    stops("C1", "stack outside RAM", [](K0rRig& rig) { rig.cpu.set_sp(0xCF00); });
+    stops("C0", "stack outside RAM", [](K0rRig& rig) { rig.cpu.set_sp(0xFF00); });
+    stops("8804", "unsupported instruction", [](K0rRig& rig) { rig.cpu.set_sp(0x3000); });
+    stops("61FD", "unsupported instruction");
+    // A failed read is not followed by a write.
+    K0rRig rig;
+    rig.step("61AB00");
+    CHECK(rig.diag.stopped() && rig.log.empty());
+    K0rRig past;
+    past.cpu.set_pc(0x40000);
+    CHECK(past.cpu.run(1).reason == StopReason::Fault);
+    CHECK(past.diag.report().kind == "execution outside the flash" && past.diag.report().pc == 0x40000);
+    K0rRig edge;  // its operand is behind the flash
+    edge.flash[0x3FFFF] = 0x51;
+    edge.cpu.set_pc(0x3FFFF);
+    CHECK(edge.cpu.run(1).reason == StopReason::Fault && edge.diag.report().pc == 0x3FFFF);
+}
+
 }  // namespace
 
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_table_counts"] = k0r_table_counts;
     tests["k0r_table_rows"] = k0r_table_rows;
+    tests["k0r_reset"] = k0r_reset;
+    tests["k0r_transfers"] = k0r_transfers;
+    tests["k0r_addresses"] = k0r_addresses;
+    tests["k0r_stops"] = k0r_stops;
 }
