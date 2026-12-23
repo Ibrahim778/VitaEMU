@@ -7,7 +7,9 @@ builds it for ARM only as a static library, and before building runs `apply.cmak
 which puts the checkout back to that commit and applies every `*.patch` in this
 directory in name order (`git apply`). Running it again gives the same tree.
 
-Unicorn is GPL-2.0, and so are these patches.
+Unicorn is GPL-2.0, and so are these patches. The files they change were changed for
+VitaEMU on 2026-12-22; "Files changed" under each patch lists them, and the changes in
+the source are marked `VitaEMU`.
 
 Only `src/cpu/arm` includes `<unicorn/unicorn.h>`, and nothing outside the patches uses
 Unicorn's private headers: what VitaEMU needs beyond the stock API is added by a patch
@@ -94,10 +96,10 @@ Files changed:
 - `include/uc_priv.h`: the entry point for the register read, the callback, and the
   world last reported.
 - `uc.c`: the two public functions.
-- `qemu/target/arm/unicorn_arm.c`: the register read; the three registers
+- `qemu/target/arm/unicorn_arm.c`: the register read; the four registers
   (`vita_a9_cp_reginfo`, defined with `ARM_CP_OVERRIDE` so that they replace the
   model's); the cache geometry.
-- `qemu/target/arm/cpu.h`: storage for the three registers in `CPUARMState`. It is
+- `qemu/target/arm/cpu.h`: storage for the four registers in `CPUARMState`. It is
   placed after the vector registers on purpose. Generated code loads those with
   instructions that need 16-byte alignment, `QEMU_ALIGNED` is empty when Unicorn is
   built with MSVC, and so their alignment is whatever the offsets before them give:

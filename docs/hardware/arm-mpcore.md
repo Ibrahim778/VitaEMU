@@ -11,8 +11,8 @@ reconstruction of SKBL's reset code ("the source says"; nothing here was read fr
 console). An offset that is not listed does not exist in the model: touching it stops
 the run. All accesses are 32 bits.
 
-A later task maps these devices into the ARM's address space; the classes are built
-and tested on their own (`scu_registers`, `pl310_control_only` in `tests/tests_hw.cpp`).
+`VitaMachine` maps these devices into the ARM's address space; the classes are also
+tested on their own (`scu_registers`, `pl310_control_only` in `tests/tests_hw.cpp`).
 
 ## Snoop control unit (`Scu`, `0x1A000000`, size `0x100`)
 

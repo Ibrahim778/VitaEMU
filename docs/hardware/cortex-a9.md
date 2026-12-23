@@ -123,6 +123,8 @@ this table, which are the ones the processor defines. Tested by
 | `p15, 0, c7, c10, 4` and `5` | DSB, DMB | Nothing |
 | `p15, 0, c7, c11, 1` | DCCMVAU | Nothing |
 | `p15, 0, c7, c14, 1` and `2` | DCCIMVAC, DCCISW | Nothing |
+| `p15, 0, c7, c0, 4` | The wait-for-interrupt of processors before ARMv7 | Nothing: QEMU defines it exactly, as a no-op, so it is not one of the wildcard's and does not stop |
+| `p15, 0, c7, c13, 1` | Prefetch by address on processors before ARMv7 | Nothing, for the same reason |
 | `p15, 0, c0, c0, <opc2 with no register of its own>` | The architecture returns MIDR there | Reads as MIDR |
 | `p15, 0, c0, c3..c7, <any opc2>` | Reserved ID space, which the architecture defines to read as zero | Reads as zero |
 
@@ -197,8 +199,11 @@ receiver comes out of `run`.
   architecture permits (a `wfe` may wake at any time). There is no event register and
   no way to send an event from another core. Stage 2.
 - **Cache-maintenance effects on translated code**, and the hook that reports them
-  (stage 2). Code that the core itself overwrites is retranslated by Unicorn; code
-  changed from outside the core (another core, a device, the host) is not noticed.
+  (stage 2). Code that the core overwrites at the address it ran it at is retranslated
+  by Unicorn. Code changed any other way is not noticed, and the core goes on running
+  the old instructions: a write by another processor, a device or the host, and the
+  core's own write through the scratch buffer's other address (0 and `0x1F000000` are
+  one memory). Stand-in 63.
 - **The private timers, the watchdog, the global timer, the SCU and the interrupt
   controller.** They are devices in the private memory region, not part of the core.
 - **The performance counters' counts.** PMCR is there; nothing has looked at what the

@@ -100,7 +100,7 @@ code before it:
 | `A` `C` `D` `E` | the eMMC is initialised (SD host controller 0); the syscon answers version, hardware info, build date and wake-up reason over SPI 0; the boot parameters in slot 0x501 are accepted |
 | `T` | DRAM is initialised through the DDR controller and the KBL parameter block cleared |
 | `U` | the SMI leaf of idstorage is decrypted, its RSA signature checked on the big-number unit, and the minimum firmware version written to slot 0x50F |
-| `_` | the syscon handshake with keyset 0xB, with the console's PsCode and OpenPSID read from idstorage and checked along the way. One warning follows on the UART (`1 5f: 800f0016`): the voltage calibration words are empty, so the loader sets no rail voltages |
+| `_` | the syscon handshake with keyset 0xB, with the console's PsCode and OpenPSID read from idstorage and checked along the way. One warning line follows on UART 1: the voltage calibration words are empty, so the loader sets no rail voltages |
 | `V` `M` | clocks are set up and NVS words read from the syscon |
 | `Q` | the handshake with keyset 0xF opens a session; the sealed management sector is read through it, opened and checked (a failure here is reported with code `M`, the last one shown) |
 | `W` `X` | the DIP switches and the QA flags are read |

@@ -66,7 +66,8 @@ public:
     // instruction being run.
     //
     // What a slice hides: `until` and a write of the reset register take effect when
-    // the slice of the processor that caused them ends.
+    // the slice of the processor that caused them ends. When the code asked for and a
+    // diagnostic stop fall in the same slice, the answer is Stopped; events() has the code.
     End run(std::uint64_t max_instructions, std::optional<unsigned> until = std::nullopt);
 
     // One line for each progress code shown since construction: the processor that

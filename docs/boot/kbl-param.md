@@ -77,7 +77,8 @@ Where second_loader gets them (psp2 `security/second_loader`: `boot.c`, `qaf.c`,
 In the emulator a console's switches are bits of its `scratchpad.bin`, at those
 places: `Console::set_dip_switch`, `vitaemu-fw console new --dip <n>`. Switches 96-127
 are refused, because what is put there is not what the boot loaders see. Switches
-0-95 can be set, and mean a CP is present: see the forcing rule below.
+0-95 can be set. Setting any of 32-63 makes word 1 non-zero, which the boot loader
+takes to mean that a CP is present: see the forcing rule below.
 
 | Word | Switches | Contents |
 |---|---|---|

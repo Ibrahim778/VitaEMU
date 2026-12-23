@@ -96,7 +96,7 @@ access, and row 15 is absent: 106146 instructions to `0x83`.
 25 instructions after `0x83` core 0 reads pervasive `+0x000` and `+0x004` again and
 then `+0x300`, which the emulator does not model. The run stops there with the guest's
 address (`0x40038034`). In psp2 these three reads begin the next phase (the pervasive
-set-up, below), so it belongs to the next stage; `vitaemu run` reports the stop as
+set-up, below), so that register belongs to the next stage; `vitaemu run` reports the stop as
 "stopped beyond what this build models" and exits 0.
 
 Because the two are so close, a run with `--until 0x83` at the default ARM slice
@@ -167,8 +167,8 @@ was printed.
 ## What runs today
 
 `vitaemu run` executes second_loader on the security processor and then the 3.65
-SKBL on ARM core 0, both unmodified, to progress code `0x83`, and stops at the next
-phase's first register. On the generated console in a debug build:
+SKBL on ARM core 0, both unmodified, to progress code `0x83`, and stops at the
+first register of the next phase that the emulator does not model. On the generated console in a debug build:
 
 | Code | Core 0 instructions | Machine time |
 |---|---|---|
@@ -219,9 +219,9 @@ firmware.
    `0x40200100`.
 2. `0x84` to `0x87`, all cores with barriers: a few CP14 and CP15 registers, a
    barrier, then `0x85`; core 0 builds page tables in secure DRAM from `0x40100000`,
-   maps the device windows and sets up the bus firewall; every core loads its translation registers; core 0 sets
-   up and enables the level 2 cache (PL310); every core turns on its MMU and caches
-   and sets its vector bases.
+   maps the device windows and sets up the bus firewall; every core loads its
+   translation registers; core 0 sets up and enables the level 2 cache (PL310); every
+   core turns on its MMU and caches and sets its vector bases.
 3. The system memory manager starts. `0x88`: the module manager and exception
    manager start; the interrupt controller is configured with FIQ and IRQ unmasked;
    the DMA controllers are reset and the keyring's non-secure access words written.

@@ -4,6 +4,14 @@
 file(GLOB patches "${CMAKE_CURRENT_LIST_DIR}/*.patch")
 list(SORT patches)
 
+# The reset below throws away uncommitted changes in whatever repository holds the current
+# directory, and git looks upwards for one. So this runs only at the root of a Unicorn
+# checkout, never in VitaEMU's own tree.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git" OR
+   NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/unicorn/unicorn.h")
+    message(FATAL_ERROR "unicorn patches: ${CMAKE_CURRENT_SOURCE_DIR} is not the root of a Unicorn checkout")
+endif()
+
 find_package(Git REQUIRED)
 
 function(run_git)

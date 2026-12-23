@@ -91,7 +91,7 @@ struct Skbl {
         return true;
     }
     // The run ended at the one place this build is known to end after 0x83: core 0
-    // reads pervasive +0x300, the first access of the next phase, which is not modelled.
+    // reads pervasive +0x300, the first register of the next phase that is not modelled.
     bool stopped_beyond_83() {
         if (!vm.cmep.diag.stopped())
             return false;
@@ -163,7 +163,7 @@ void skbl_reaches_83() {
     }
     CHECK(core.instructions() == 1 && core.pc() == entry && !vm.cmep.diag.stopped());
 
-    // On to 0x83. The code and the first access of the next phase are 25 instructions
+    // On to 0x83. The code and the first access that is not modelled are 25 instructions
     // apart, so at the default slice both happen in one turn of core 0, and a run that
     // has stopped says so before it says what it reached (skbl_repeatable runs it at a
     // slice of 1, where 0x83 ends the run). When that register is modelled this is

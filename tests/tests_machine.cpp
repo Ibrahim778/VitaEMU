@@ -1026,10 +1026,13 @@ void print_stop(CmepMachine& m) {
 
 using testfw::RealFirmware;
 
+// Serial text is the firmware's own output, so it appears here as its SHA-256.
 std::vector<std::string> event_texts(CmepMachine& m) {
     std::vector<std::string> texts;
-    for (const MachineEvent& e : m.events())
-        texts.push_back(e.kind + " " + e.text);
+    for (const MachineEvent& e : m.events()) {
+        const ByteSpan text(reinterpret_cast<const std::uint8_t*>(e.text.data()), e.text.size());
+        texts.push_back(e.kind + " " + (e.kind == "uart" ? hex_of(sha256(text)) : e.text));
+    }
     return texts;
 }
 
@@ -1650,7 +1653,7 @@ void second_loader_reaches_success() {
     // loader's own warning that the voltage calibration words are empty (step '_').
     const std::vector<std::string> expected = {
         "progress 0x41", "progress 0x43", "progress 0x44", "progress 0x45", "progress 0x54", "progress 0x55", "progress 0x5f",
-        "uart 1 5f: 800f0016", "progress 0x56", "progress 0x4d", "progress 0x51", "progress 0x57", "progress 0x58", "progress 0x46",
+        "uart 55fe130d15d915a262809f2fc31aa8120e7d60d3d5ba4f6d1f6c90cb2d10d4fb", "progress 0x56", "progress 0x4d", "progress 0x51", "progress 0x57", "progress 0x58", "progress 0x46",
         "progress 0x47", "progress 0x49", "progress 0x59", "progress 0x4e", "progress 0x5e", "progress 0x5a", "progress 0x60",
         "progress 0x4c", "arm reset 0x0001000f", "progress 0x50", "progress 0x40", "arm reset 0x00000000"};
     CHECK(event_texts(m) == expected);
