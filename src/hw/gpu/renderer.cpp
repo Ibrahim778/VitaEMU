@@ -18,7 +18,8 @@ namespace vitaemu {
 namespace {
 // A geometry command, in words, and the details of its picture, which it points at.
 constexpr unsigned kFlags = 1, kBackground = 2, kDetails = 16, kTarget = 19, kSamples = 142, kStream = 148, kScreen = 160, kPlaces = 165;
-constexpr std::uint32_t kFirst = 1, kFourSamples = 0xC000'0000, kMiddle = 0x88;
+// Samples: a bit for twice as many across, one for twice as many down.
+constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000, kMiddle = 0x88;
 constexpr unsigned kVisibilityAt = 0, kDepthBase = 5, kDepthControl = 27, kDepthAt = 28, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40, kConversions = 52;
 constexpr std::uint32_t kMaskStart = 0x100;    // of the word that has the stencil's start
 constexpr std::uint32_t kDepthKept = 6;        // of the depth control: read before the scene, written after it
@@ -30,7 +31,8 @@ constexpr std::uint32_t kStencilTest = 0x100, kTwoSided = 0x800, kVisibility = 0
                         kDepthStays = 0x10'0000, kNoShader = 0x20'0000;
 constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
 constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;   // of the bias word: an index, then units and slope
-constexpr std::uint32_t kCullKnown = 0x3 | 0x8000;  // which side is culled, and the least w
+constexpr std::uint32_t kNoViewport = 0x1'0000;     // of the cull word: the vertices are on the screen already
+constexpr std::uint32_t kCullKnown = 0x3 | 0x8000 | kNoViewport;  // which side is culled, and the least w
 constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
@@ -101,6 +103,9 @@ struct Renderer::Picture {
     unsigned stride = 0;            // bytes
     unsigned pixel = 4;             // bytes of one: 4 of 8 bits, or 4 floats of 16
     unsigned samples = 1;           // of a pixel; memory gets their mean
+    // How much finer than the pixels the samples lie
+    unsigned fine_x() const { return samples == 4 ? 2 : 1; }
+    unsigned fine_y() const { return samples > 1 ? 2 : 1; }
     std::array<int, 4> sample_x{}, sample_y{};  // where they are, in sixteenths of the pixel
     std::vector<std::uint8_t*> pages;
     float depth = 1;
@@ -484,6 +489,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::
     const State& state = draw.state;
     const unsigned stride = draw.stride;
     const auto& vp = state.viewport;
+    const bool placed = state.cull & kNoViewport;
     std::vector<std::vector<float>> corners;
     for (unsigned n = 0; n < 3; n++) {
         const float* const v = &draw.vertices[std::size_t{draw.triangles[3 * number + n]} * stride];
@@ -491,6 +497,12 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::
         c[0] = v[0] * vp[1] + v[3] * vp[0];
         c[1] = v[1] * vp[3] + v[3] * vp[2];
         c[2] = v[2] * vp[5] + v[3] * vp[4];
+        if (placed) {
+            // Whether it is divided by w first is not known; with a w of 1 it makes no difference.
+            if (v[3] != 1.0f || !(v[0] >= -1024 && v[0] <= 7167 && v[1] >= -1024 && v[1] <= 7167))
+                throw GpuUnknown("a vertex on the screen already, outside the guard band or with a w that is not 1");
+            c[0] = v[0], c[1] = v[1], c[2] = v[2];
+        }
         for (unsigned k = 0; k < 4; k++)
             if (!std::isfinite(c[k]))
                 return;
@@ -517,11 +529,14 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::
         if (out_of(inside))
             cut(inside);
     };
+    // Without the viewport nothing is clipped.
+    if (!placed) {
     cut_if([&](const std::vector<float>& c) { return c[3] - least; });
     cut_if([&](const std::vector<float>& c) { return c[0] + kGuard * c[3]; });
     cut_if([&](const std::vector<float>& c) { return kGuard * c[3] - c[0]; });
     cut_if([&](const std::vector<float>& c) { return c[1] + kGuard * c[3]; });
     cut_if([&](const std::vector<float>& c) { return kGuard * c[3] - c[1]; });
+    }
 
     for (std::size_t fan = 1; fan + 1 < corners.size(); fan++) {
         const std::vector<float>* c[3] = {&corners[0], &corners[fan], &corners[fan + 1]};
@@ -611,9 +626,9 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     picture.stencil = details[kStencilStart] & 0xFF;
     picture.mask = details[kStencilStart] & kMaskStart;
     picture.directory = directory;
-    if (command[kSamples] && command[kSamples] != kFourSamples)
+    if (command[kSamples] && command[kSamples] != kTwoSamples && command[kSamples] != kFourSamples)
         throw GpuUnknown("a picture with " + hex(command[kSamples]) + " for its samples");
-    picture.samples = command[kSamples] ? 4 : 1;
+    picture.samples = !command[kSamples] ? 1 : command[kSamples] == kTwoSamples ? 2 : 4;
     if (picture.samples == 1 && command[kPlaces] != kMiddle)
         throw GpuUnknown("a sample at " + hex(command[kPlaces]));
     for (unsigned n = 0; n < picture.samples; n++) {
@@ -658,9 +673,8 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
 
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
         throw GpuUnknown("a depth surface from " + hex(details[kDepthBase]));
-    const unsigned fine = picture.samples == 4 ? 2 : 1;
     picture.surface.set_up(memory, details[kDepthControl], {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
-                           picture.width * fine, picture.height * fine);
+                           picture.width * picture.fine_x(), picture.height * picture.fine_y());
     picture.masked = !picture.mask || picture.surface.keeps_mask();
 
     picture.background = shading(memory, bases, {command[kBackground], command[kBackground + 1], command[kBackground + 2]}, nullptr);
@@ -937,14 +951,14 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
     if (picture.reads_memory || picture.background.reads_memory)
         tile.view.emplace(bus_, picture.directory);
     // The samples of the tile's pixels, and where the surface in memory has them.
-    const unsigned fine = picture.samples == 4 ? 2 : 1;
     const unsigned wide = std::min(kTile, picture.width - tile_x * kTile), high = std::min(kTile, picture.height - tile_y * kTile);
     const auto for_samples = [&](auto&& work) {
         for (unsigned k = 0; k < picture.samples; k++) {
-            const unsigned right = fine > 1 && picture.sample_x[k] >= kFine / 2, lower = fine > 1 && picture.sample_y[k] >= kFine / 2;
+            const unsigned fine_x = picture.fine_x(), fine_y = picture.fine_y();
+            const unsigned right = fine_x > 1 && picture.sample_x[k] >= kFine / 2, lower = fine_y > 1 && picture.sample_y[k] >= kFine / 2;
             for (unsigned y = 0; y < high; y++)
                 for (unsigned x = 0; x < wide; x++)
-                    work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine + right, (tile_y * kTile + y) * fine + lower);
+                    work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine_x + right, (tile_y * kTile + y) * fine_y + lower);
         }
     };
     if (picture.surface.loads())
@@ -1080,7 +1094,9 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
             for (unsigned o = 0; o < tile.words; o++)
                 for (unsigned x = 0; x < wide; x++) {
                     const std::size_t at = std::size_t{o * kTile + y} * kTile + x;
-                    pixels[o * kTile * kTile + x] = mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[2].colour[at], tile.sample[3].colour[at]}, picture.pixel == 8);
+                    // Of two samples, each counts twice
+                    const unsigned third = picture.samples == 4 ? 2 : 0, fourth = picture.samples == 4 ? 3 : 1;
+                    pixels[o * kTile * kTile + x] = mean({tile.sample[0].colour[at], tile.sample[1].colour[at], tile.sample[third].colour[at], tile.sample[fourth].colour[at]}, picture.pixel == 8);
                 }
         std::uint32_t both[2 * kTile];
         if (picture.pixel == 8) {

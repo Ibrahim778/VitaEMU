@@ -317,6 +317,56 @@ void gpu_picture_mask_and_visibility() {
     CHECK(s.memory().word(counts + 4 * 7) == 5 + 40 * 48 && s.memory().word(counts) == 5);
 }
 
+// Two samples, one above the other: an edge between their places.
+void gpu_picture_two_samples() {
+    Scene s;
+    s.samples = 0x4000'0000, s.places = 0xC448, s.mean = 0x40'0000;  // at (8, 4) and (8, 12) sixteenths
+    s.draw(sheet(-1, -1, 1, 1.0f - 10.5f / 24.0f, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // from the middle of line 10 down
+    s.render();
+    CHECK(s.at(20, 9) == 0xFF00'0000 && s.at(20, 10) == 0xFF00'0080 && s.at(20, 11) == 0xFF00'00FF);
+}
+
+// Positions that are on the screen already.
+void gpu_picture_no_viewport() {
+    Scene s;
+    s.cull = 0x1'0000;
+    s.draw(sheet(10, 8, 30, 20, 0, 0, 1, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(10, 8) == 0xFF00'FF00 && s.at(29, 19) == 0xFF00'FF00);
+    CHECK(s.at(9, 8) == 0xFF00'0000 && s.at(10, 7) == 0xFF00'0000 && s.at(30, 19) == 0xFF00'0000 && s.at(29, 20) == 0xFF00'0000);
+    Scene far;
+    far.cull = 0x1'0000;
+    far.draw(sheet(10, 8, 8000, 20, 0, 0, 1, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { far.render(); }));
+}
+
+// A pixel program that reads memory; a counter that is set, not added to; and a list that the
+// stream goes to and that goes back.
+void gpu_picture_memory_set_and_link() {
+    Scene s;
+    const std::uint32_t colour = s.put({0, 0xFF33'2211});
+    const std::uint32_t counts = s.put(Words(32, 5), 16);
+    // r0 = the address; pa4 and pa5 = the words there; o0 and o1 = pa4 and pa5
+    s.pixels = {kStart,
+                {0xFCA0'0000 | (colour >> 21 & 31) << 4 | (colour >> 26) << 12, colour & 0x1F'FFFF},
+                op(0x1D, {{53, 1}, {49, 1}, {48, 1}, {39, 1}, {30, kImmediate}, {28, kImmediate}, {21, 4}, {7, 1}}),
+                show(0, 4), kEnd};
+    s.outputs = 8u << 24 | 0x1800;
+    s.state_words = {{1, 7}};
+    s.front = 0x00C0'0000 | 0x10'0000 | 0x4000 | 0x4'0000;
+    s.detail_words = {{0, counts}};
+    s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+    // The drawing is in a list of its own, which the stream goes to and which goes back
+    const std::uint32_t main = s.put({0, 0xC000'0000});
+    Words list = s.stream;
+    list.push_back((main + 4) >> 2);
+    s.memory().write(main, std::array<std::uint32_t, 1>{s.put(list) >> 2}.data(), 4);
+    s.command_words = {{148, main}};
+    s.render();
+    CHECK(s.at(40, 20) == 0xFF33'2211);
+    CHECK(s.memory().word(counts + 4 * 7) == 1 && s.memory().word(counts) == 5);
+}
+
 // Textures that the program which fetches for the pixels reads: the coordinates as they are,
 // divided by the fourth, or as a direction; and what of the texel it gives.
 void gpu_picture_texture_fetch() {
@@ -411,5 +461,8 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
+    tests["gpu_picture_two_samples"] = gpu_picture_two_samples;
+    tests["gpu_picture_no_viewport"] = gpu_picture_no_viewport;
+    tests["gpu_picture_memory_set_and_link"] = gpu_picture_memory_set_and_link;
     tests["gpu_picture_two_sides_and_bias"] = gpu_picture_two_sides_and_bias;
 }
