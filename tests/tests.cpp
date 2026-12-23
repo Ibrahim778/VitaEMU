@@ -724,6 +724,7 @@ int main(int argc, char** argv) {
     register_ernie_tests(all);
     register_gpu_tests(all);
     register_gpu_transfer_tests(all);
+    register_gpu_texture_tests(all);
     register_board_tests(all);
     register_display_tests(all);
     register_venezia_tests(all);

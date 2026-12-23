@@ -160,21 +160,43 @@ a conversion that repeats, are known.
 
 Four words: filters and what is outside, layout, format and size, address, palette and the order
 of the channels. Layouts: swizzled (x and y bits in turns, y first), linear, tiles of 32 x 32,
-and linear with a length of its own. Formats: 8, 16, 24 and 32 bits of whole numbers, palettes of
-16 and 256, BC1 to BC3, and Y, Cb and Cr in three planes (one Cb and one Cr for four pixels).
+linear with a length of its own, and cube maps. A swizzled texture of any size is placed as in the
+powers of 2 that hold it. Formats: all of the library's but ETC1, which it refuses at its level.
 
-The last are turned into red, green and blue with one of the two conversions of the scene, which
-bit 1 of the order chooses; bit 0 puts Cr first. A conversion is six words of the render details,
-two numbers to a word: what Y, Cb and Cr each add to red, green and blue (12 bits, 512 is 1), then
-what is added to each (13 bits, 2 is one step of 255). The words are at 52 and 56, their last two
-at 60 and 62, and 61 and 63.
+The top bit of the fourth word says that whole numbers are read as 0 to 1 (signed: -1 to 1, the
+least one too); without it they are read as they are. 2-10-10-10 is always 0 to 1. Bits 28:27 of
+the first word turn channels from sRGB (8-bit kinds only): 1 red, or red, green and blue; 3 red
+and green of two channels. Alpha stays. 32-bit integers and floats come as their bits and cannot
+be mixed; X8U24 with its first order gives the 24 bits of depth as an integer, else 0 to 1.
 
-A texture can have smaller copies of itself: bits 20:17 of the first word are how many. They
-follow the picture without a gap, each half as wide and high as the one before (the pictures in
-the firmware's own files prove the order). Bit 9 mixes the two nearest ones; without it the
-nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being nothing. The level
-is the logarithm of the longer of the ways, in pixels of the texture, to the next pixel and to
-the next line. Copies of tiled textures, and of sizes that are not powers of 2, stop.
+PVRT and PVRT II (`texture_blocks.cpp`) give what the SDK's `psp2pvrt -d` gives: each colour is
+widened to 8 bits from the bits it has, mixed in full and cut off; at 2 bits a pixel the picks
+between are the mean of the picks around, not of their weights. PVRT II's second bit, taken from
+the upper left of the four blocks around a pixel, turns the mixing off; the pixel then has its own
+block's colours, or (with the first bit) one of a palette of the four blocks'.
+
+Y, Cb and Cr are turned into red, green and blue with one of the two conversions of the scene: in
+three planes (bit 0 of the order puts Cr first, bit 1 chooses), in two planes (bit 0 clear: Cr in
+the first byte of each pair) or two pixels in four bytes (orders 0 to 3, bit 2 chooses). A
+conversion is six words of the render details, two numbers to a word: what Y, Cb and Cr each add
+to red, green and blue (12 bits, 512 is 1), then what is added to each (13 bits, 2 is one step of
+255). The words are at 52 and 56, their last two at 60 and 62, and 61 and 63. Planes are spaced as
+for powers of 2 unless the texture was made with a count of no copies (15).
+
+A texture can have smaller copies of itself: bits 20:17 of the first word are how many more (15:
+made with none at all). Swizzled, they follow the picture without a gap, each half as wide and
+high as the one before (the pictures in the firmware's own files prove the order); linear and
+tiled ones are spaced as for the powers of 2 that hold the picture. Bit 9 mixes the two nearest
+ones; without it the nearest one is read. Bits 26:21 are added to the level, in eighths, 31 being
+nothing. The level is the logarithm of the longer of the ways, in pixels of the texture, to the
+next pixel and to the next line. A least level is in bits 27:26 of the fourth word and, its high
+half, bits 1:0 of the address.
+
+A cube map has its faces one behind the other: +x, -x, +y, -y, +z, -z, laid out as in Direct3D.
+With a count of copies each face has room for all of them down to 1 x 1, rounded up to 2 KiB for
+large ones. A border (modes 4 to 7) lies before the pixels: the corners of 13 sizes, then the four
+edges (below, left, right, above) of every size from 1 up. Mode 5 goes all the way into it, mode 7
+half, 4 and 6 leave it out.
 
 ## Drawing
 
@@ -193,4 +215,4 @@ tile gives memory the mean of the samples. Each sample has its own depth, stenci
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each.
 
-Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`.
+Tested by the `gpu_*` tests in `tests/tests_gpu.cpp` and `tests/tests_gpu_textures.cpp`.
