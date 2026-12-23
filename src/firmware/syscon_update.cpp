@@ -110,4 +110,25 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
     return update;
 }
 
+Bytes syscon_flash_image(const SysconUpdate& update) {
+    constexpr std::uint32_t kInfo = 0xF00;  // the board, then the version
+    Bytes flash(kSysconFlashSize, 0xFF);
+    for (const auto& [number, data] : update.blocks) {
+        if (number >= kSysconFlashSize / kSysconBlockSize || data.size() != kSysconBlockSize)
+            bad("block " + hex(number) + " does not fit a flash of 256 KiB");
+        std::copy(data.begin(), data.end(), flash.begin() + static_cast<std::ptrdiff_t>(number * kSysconBlockSize));
+    }
+    for (std::uint32_t needed : {0u, kInfo / static_cast<std::uint32_t>(kSysconBlockSize)})
+        if (!update.blocks.count(needed))
+            bad("block " + hex(needed) + " is missing");
+    if (rd32(flash, kInfo) != update.header.hardware_info)
+        bad("the firmware is for board " + hex(rd32(flash, kInfo)) + ", the package for " + hex(update.header.hardware_info));
+    if (rd32(flash, kInfo + 4) != update.header.version)
+        bad("the firmware has version " + hex(rd32(flash, kInfo + 4)) + ", the package " + hex(update.header.version));
+    const std::uint16_t reset = rd16(flash, 0);
+    if (!update.blocks.count(reset / static_cast<std::uint32_t>(kSysconBlockSize)))
+        bad("the reset vector " + hex(reset, 4) + " points at nothing the package holds");
+    return flash;
+}
+
 }  // namespace vitaemu

@@ -13,6 +13,35 @@ Renesas RL78/G13 (R5F1ZCRK, 384 KiB code flash at 0, 8 KiB data flash at `0xF100
 1 KiB erase blocks) on slim consoles. A 78K0R/Kx3-L variant with 2 KiB blocks is known
 only from update packages. The firmware detects its board from the hardware info.
 
+## The update package and the flash
+
+An update holds the syscon's firmware for each board as an SPKG of type 8 (sceutils calls
+them `pervasive8`). Inside, seen in all four of 3.65 and named by the wiki's "Syscon
+Update" page, is a run of packets: type (1 byte), offset of the data (1), size of the data
+(2, **high byte first**), then little-endian fields.
+
+| Type | Contents | Length |
+|---|---|---|
+| `0x01` | `+4` firmware version, `+8` hardware info | `0x10` |
+| `0x02` | `+4` 0, `+8` firmware type: 1, which the wiki gives as 78K0R/Kx3 | `0x10` |
+| `0x10` | `+4` block number, `+8` data size again (`0x400`), data at `+0x10` | `0x410` |
+| `0x20` | `+4` SHA-1 | `0x18`, the end |
+
+They come in this order. Only the blocks' data is encrypted: AES-128-CBC in one chain over
+all blocks in the order of the file ([key-material.md](../boot/key-material.md)). The
+SHA-1 is of the same bytes decrypted. `src/firmware/syscon_update.h` reads it.
+
+The flash of a 78K0R board is 256 KiB. On `0x00416000`, the board VitaEMU emulates:
+
+| Flash | Contents |
+|---|---|
+| `0x00000`-`0x00FFF`, `0x0C000`-`0x2EFFF`, `0x3B800`-`0x3BBFF` | from the update. The vectors are at 0, the hardware info and the version at `0xF00` |
+| `0x01000`-`0x0BFFF` | the resident updater. No update holds it: left erased |
+| `0x2F000`-`0x3B7FF`, `0x3BC00`-`0x3BFFF` | not in the update: left erased |
+| `0x3C000`-`0x3FFFF` | non-volatile storage. Not in the update either |
+
+Erased is `0xFF` ([STANDINS](../STANDINS.md), 83). Nothing runs this image yet.
+
 ## Packets
 
 Request: 2-byte command, length byte, payload, checksum. Response: 2-byte status,

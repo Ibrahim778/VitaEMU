@@ -11,6 +11,8 @@
 namespace vitaemu {
 
 inline constexpr std::size_t kSysconBlockSize = 0x400;
+inline constexpr std::size_t kSysconFlashSize = 0x40000;   // 256 KiB: the 78K0R boards
+inline constexpr std::uint32_t kSysconBoard = 0x00416000;  // the board VitaEMU emulates
 
 struct SysconUpdateHeader {
     std::uint32_t version = 0;        // e.g. 0x0100060D
@@ -30,5 +32,11 @@ SysconUpdateHeader syscon_update_header(ByteSpan package);
 // laid out as a package, KeyError when the checksum does not match (the wrong key, or
 // damage).
 SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key);
+
+// The chip's whole flash with these blocks in place and 0xFF, erased, everywhere else
+// (docs/STANDINS.md, 83). Throws FormatError when a block lies outside it, when the board
+// and version stored at 0xF00 are not the package's, or when the reset vector does not
+// point into a block that is there.
+Bytes syscon_flash_image(const SysconUpdate& update);
 
 }  // namespace vitaemu

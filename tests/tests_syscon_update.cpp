@@ -212,10 +212,34 @@ void syscon_update_bad_layout() {
     CHECK(syscon_update_header(cut(0x500)).version == 0x01020304);
 }
 
+void syscon_flash_image_built() {
+    const SysconUpdate u = decrypt_syscon_update(made_package(made_update()), made_key());
+    const Bytes image = syscon_flash_image(u);
+    CHECK(image.size() == 0x40000);
+    for (std::uint32_t b = 0; b < 0x100; b++) {
+        const Bytes got(image.begin() + b * 0x400, image.begin() + (b + 1) * 0x400);
+        CHECK(got == (u.blocks.count(b) ? u.blocks.at(b) : Bytes(0x400, 0xFF)));
+    }
+    const auto refused = [&](const std::function<void(SysconUpdate&)>& change, const char* why) {
+        SysconUpdate changed = u;
+        change(changed);
+        CHECK(said<FormatError>([&] { (void)syscon_flash_image(changed); }).find(why) != std::string::npos);
+    };
+    refused([](SysconUpdate& c) { c.blocks[0x100] = Bytes(0x400); }, "block 0x00000100");
+    refused([](SysconUpdate& c) { c.blocks[0xFFFFFFFF] = Bytes(0x400); }, "block 0xffffffff");
+    refused([](SysconUpdate& c) { c.blocks.erase(0); }, "block 0x00000000");
+    refused([](SysconUpdate& c) { c.blocks.erase(3); }, "block 0x00000003");
+    refused([](SysconUpdate& c) { c.header.version++; }, "version");
+    refused([](SysconUpdate& c) { c.header.hardware_info = 0x00415200; }, "board");
+    refused([](SysconUpdate& c) { wr16(c.blocks[0], 0, 0x1000); }, "reset vector 0x1000");
+    refused([](SysconUpdate& c) { wr16(c.blocks[0], 0, 0xFFFF); }, "reset vector 0xffff");
+}
+
 }  // namespace
 
 void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["syscon_update_decrypts"] = syscon_update_decrypts;
     tests["syscon_update_wrong_key"] = syscon_update_wrong_key;
     tests["syscon_update_bad_layout"] = syscon_update_bad_layout;
+    tests["syscon_flash_image_built"] = syscon_flash_image_built;
 }
