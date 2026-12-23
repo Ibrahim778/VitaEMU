@@ -35,8 +35,9 @@ void gpu_picture_copies() {
     s.render();
     CHECK(s.at(5, 5) == 0xFF80'7F00 && s.at(60, 5) == 0xFF00'0000);
     s.draw(left, {0, 1, 2, 3}, 3);
-    s.repeat(left, Words(8, bits(1.0f)), 4);
-    CHECK(throws<GpuUnknown>([&] { s.render(); }));  // copies of a strip
+    s.repeat(left, Words(8, bits(1.0f)), 4);  // copies of a strip, each a strip of its own
+    s.render();
+    CHECK(s.at(5, 5) == 0xFFFF'FFFF && s.at(35, 40) == 0xFFFF'FFFF && s.at(60, 5) == 0xFF00'0000);
 }
 
 void gpu_picture_samples() {
@@ -202,7 +203,7 @@ void gpu_picture_unknown_words() {
     };
     CHECK(!stops({}, {}, {}));
     CHECK(!stops({{1, 0xFFF}, {9, 0}, {13, 0}}, {}, {}));  // the index of visibility alone is no bias
-    CHECK(stops({{1, 0x0001'0000}}, {}, {}) && stops({{1, 0x0020'0000}}, {}, {}));  // a depth bias
+    CHECK(stops({{1, 0x0400'0000}}, {}, {}));  // above the depth bias
     CHECK(stops({{9, 1}}, {}, {}) && stops({{13, 1}}, {}, {}));
     CHECK(stops({{7, 0}}, {}, {}));  // one word in place of the two of the region
     CHECK(stops({}, {}, {}, 1));
@@ -216,7 +217,7 @@ void gpu_picture_unknown_words() {
 }
 
 void gpu_picture_unknown() {
-    for (const std::uint32_t front : {0x00C0'0800u, 0x00C0'4000u, 0x00C0'8000u, 0x06C0'0000u}) {
+    for (const std::uint32_t front : {0x00C0'8000u, 0x00C0'0400u, 0x08C0'0000u, 0x0CC0'0000u}) {  // lines, passes 4 and 6
         Scene s;
         s.front = front;
         s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
@@ -234,6 +235,97 @@ void gpu_picture_unknown() {
     CHECK(throws<GpuUnknown>([&] { other.renderer.scene(kDirectory, c, other.bases); }));
 }
 
+// What a pixel program says: pa0.x is the pixel's colour 0, red first.
+void gpu_picture_discard_and_depth_replace() {
+    // Kill: the pixels are not drawn and their depth stays as it was.
+    Scene s;
+    s.front = 0x00C0'0000 | 2u << 25;  // nearer or as near; the depth is written
+    const auto plain = s.pixels;
+    s.pixels = {kStart, {0xF930'0006, 0xF000'0000}};  // kill
+    s.draw(sheet(-1, -1, 1, 1, 0.0f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF00'0000);
+    s.pixels = {kStart, {0xF930'0006, 0xF000'0000}};
+    s.draw(sheet(-1, -1, 1, 1, -0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);  // all killed: hides nothing
+    s.pixels = plain;
+    s.front = 0x00C0'0000;
+    s.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFFFF'0000);
+}
+
+// A scene cut in two by the depth that is stored after the first and loaded before the second
+// shows what the whole does.
+void gpu_picture_depth_in_memory() {
+    struct Case {
+        std::uint32_t format, planes, tiled;  // of the control word: its type, what is kept, its layout
+        std::uint32_t samples;
+    };
+    const Case cases[] = {{0, 2, 0, 0}, {0, 2, 1, 0}, {0, 3, 0, 0}, {1, 3, 1, 0}, {2, 2, 0, 0}, {0, 6, 1, 0}, {0, 2, 1, 0xC000'0000}};
+    for (const Case& c : cases) {
+        Scene s;
+        const std::uint32_t depth = s.put(Words(96 * 64 * 4, 0), 4096), stencil = s.put(Words(96 * 64, 0), 4096);
+        const std::uint32_t stride = (c.samples ? 160 : 96) / 32 - 1;
+        const std::uint32_t kept = 0x10'0000 | stride << 3 | c.tiled << 12 | c.tiled << 16 | c.planes << 13 | c.planes << 17 | c.format << 21 | c.format << 24;
+        if (c.samples) {
+            s.samples = c.samples;
+            s.places = 0xEAA6'2E62;
+            s.mean = 0x40'0000;
+        }
+        s.front = 0x00C0'0000;  // the depth is written
+        const Words first = sheet(-1, -1, 0.5f, 1, 0.25f, 1, 0, 0, 1), second = sheet(-0.5f, -1, 1, 1, 0.5f, 0, 0, 1, 1);
+        s.draw(first, {0, 1, 2, 3}, 3);
+        s.detail_words = {{27, kept | 4}, {28, depth}, {29, depth}, {30, stencil}, {31, stencil}};
+        s.render();
+        s.draw(second, {0, 1, 2, 3}, 3);
+        s.detail_words[27] = kept | 2;
+        s.render();
+        CHECK(s.at(30, 10) == 0xFF00'0000);  // the red of the first scene is not kept, its depth is
+        CHECK(s.at(70, 10) == 0xFFFF'0000);
+        CHECK(s.at(30, 40) == 0xFF00'0000 && s.at(65, 40) == 0xFFFF'0000);
+    }
+}
+
+void gpu_picture_mask_and_visibility() {
+    Scene s;
+    // Mask: cleared everywhere, set in the left half, then a sheet over all.
+    s.state_words = {{2, 0}};
+    s.front = 0x00C0'0000 | 0x10'0000 | 3u << 25;
+    s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.state_words = {{2, 1u << 25}};
+    s.draw(sheet(-1, -1, 0, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+    const std::uint32_t counts = s.put(Words(32, 5), 16);
+    s.state_words = {{1, 7}};
+    s.front = 0x00C0'0000 | 0x10'0000 | 0x4000;  // counted into counter 7
+    s.detail_words = {{0, counts}};
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(60, 5) == 0xFF00'0000);
+    CHECK(s.memory().word(counts + 4 * 7) == 5 + 40 * 48 && s.memory().word(counts) == 5);
+}
+
+void gpu_picture_two_sides_and_bias() {
+    // Two-sided: the two windings go by their own words.
+    Scene s;
+    s.front = 0x00C0'0000 | 0x10'0000 | 0x800;
+    s.state_words = {{3, 0x0000'0000 | 0x10'0000}};  // back faces never pass
+    s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), {0, 1, 2}, 0);
+    s.draw(sheet(0, -1, 1, 1, 0, 1, 0, 0, 1), {0, 2, 1}, 0);
+    s.render();
+    CHECK((s.at(5, 40) == 0xFF00'00FF) != (s.at(45, 40) == 0xFF00'00FF));
+    // Bias: at the same depth a later sheet that must be nearer passes only with units below zero.
+    for (const std::uint32_t bias : {0u, 31u << 16}) {
+        Scene b;
+        b.front = 0x00C0'0000;
+        b.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        b.front = 0x0040'0000;  // nearer passes
+        b.state_words = {{1, bias}};
+        b.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
+        b.render();
+        CHECK(b.at(5, 5) == (bias ? 0xFFFF'0000 : 0xFF00'00FF));
+    }
+}
+
 }  // namespace
 
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -247,4 +339,8 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;
     tests["gpu_picture_unknown"] = gpu_picture_unknown;
     tests["gpu_picture_unknown_words"] = gpu_picture_unknown_words;
+    tests["gpu_picture_discard_and_depth_replace"] = gpu_picture_discard_and_depth_replace;
+    tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
+    tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
+    tests["gpu_picture_two_sides_and_bias"] = gpu_picture_two_sides_and_bias;
 }

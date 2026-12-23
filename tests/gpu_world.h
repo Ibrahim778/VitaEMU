@@ -148,6 +148,7 @@ struct Scene : World {
         details[9] = 0xE9;
         details[21] = details[22] = 0x1E3C'E508;
         details[32] = bits(1.0f);
+        details[33] = 0x300;  // the mask and no stencil
         details[35] = 0x188;
         details[36] = places;
         details[38] = 0x10;

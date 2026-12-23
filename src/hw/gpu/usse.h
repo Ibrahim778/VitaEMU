@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <vector>
 
@@ -35,6 +36,7 @@ struct UsseInstruction {
         CompareMask,                        // the same test, written as all ones or none
         Select,                             // the second or the third of whole numbers, element by element
         Kill,                               // the pixels that reach it are not drawn
+        Depth,                              // the depth of the pixel is the first source
         Mad32, Mad16,                       // of whole numbers: a * b + c, of one half of b, or of halves
         Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
         Load,                               // words of memory: where, and offset
@@ -109,6 +111,12 @@ public:
     // textures is what each instruction that reads one reads, in their order; memory is for loads.
     void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr);
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
+    // The depth that the last run gave a pixel in place of its own, if it did.
+    bool replaced(unsigned lane, float& depth) const {
+        if (deep_[lane])
+            depth = std::bit_cast<float>(depth_[lane]);
+        return deep_[lane] != 0;
+    }
 
 private:
     using Values = std::array<float, kLanes>;
@@ -137,7 +145,7 @@ private:
     alignas(32) Results result_{}, held_{};
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
     std::array<Register, 4> predicate_{};
-    Register killed_{};
+    Register killed_{}, deep_{}, depth_{};
     bool all_ = true;
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;

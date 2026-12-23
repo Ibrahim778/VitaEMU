@@ -729,6 +729,17 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 out.instructions.push_back(i);
                 continue;
             }
+            if ((d.high & ~0x0008'0604u) == 0xFB30'0000 && (d.low & ~0x001F'C000u) == 0xF000'0000) {  // depthf
+                const std::uint32_t how = d.h(10, 9);  // none, p0, p1
+                if (how == 3)
+                    d.unknown();
+                i.operation = Operation::Depth;
+                i.when = static_cast<std::int8_t>(static_cast<int>(how) - 1);
+                i.from = UsseFormat::F32;
+                i.source[0] = d.first_source(d.h(19), d.h(2), d.l(20, 14), false, true);
+                out.instructions.push_back(i);
+                continue;
+            }
             if ((d.high & 0xFFB0'000C) == 0xFCA0'0000) {  // 32 bits of a number into a register
                 d.when(i, d.h(11, 9), 4);
                 i.operation = Operation::Move;

@@ -770,6 +770,14 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
         return mad_short(op);
     case Operation::Load:
         return load_memory(op);
+    case Operation::Depth: {
+        alignas(32) Register scratch;
+        put(depth_.data(), words(op.source[0], 0, scratch));
+        for (unsigned n = 0; n < lanes_; n++)
+            if (all_ || active_[n])
+                deep_[n] = ~0u;
+        return;
+    }
     case Operation::Mad32:
     case Operation::Mad16:
         return mad_whole(op);
@@ -826,6 +834,7 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     all_ = true;
     pending_ = nullptr;
     killed_.fill(0);
+    deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         temporary[n].fill(0);
     for (auto& reg : internal_)
