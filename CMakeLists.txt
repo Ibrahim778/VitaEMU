@@ -124,6 +124,10 @@ add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r_table.cpp)
 target_link_libraries(vitaemu_k0r PUBLIC vitaemu_core)
 
+add_library(vitaemu_ernie STATIC
+    src/hw/syscon/nvs_journal.cpp)
+target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
+
 # The only code that includes <unicorn/unicorn.h>.
 add_library(vitaemu_arm STATIC
     src/cpu/arm/arm_core.cpp)
@@ -167,8 +171,8 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
-    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r)
+    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -216,6 +220,7 @@ foreach(t
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops
+        nvs_journal_layout nvs_journal_reads_back kept_ram_layout
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon

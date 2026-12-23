@@ -1,0 +1,31 @@
+// The syscon's non-volatile storage as its firmware keeps it: a journal in the flash,
+// and the part of the RAM that lives through a reset. docs/hardware/ernie.md, "The NVS
+// journal" and "The kept RAM".
+#pragma once
+
+#include <cstdint>
+
+#include "common/bytes.h"
+
+namespace vitaemu {
+
+inline constexpr std::uint32_t kNvsJournalBase = 0x3C000;  // 16 blocks of 1 KiB
+inline constexpr std::size_t kNvsJournalSize = 0x4000;
+inline constexpr std::size_t kNvsStoreSize = 0xF80;  // 124 records: nvs.bin's 0xB60 bytes and what is behind them
+inline constexpr std::size_t kNvsRecordSize = 0x20;
+inline constexpr std::uint32_t kKeptRamBase = 0xFD900;
+
+// The journal of a chip whose storage holds these 0xB60 bytes, and FF behind them.
+// Throws FormatError for another size.
+Bytes make_nvs_journal(ByteSpan nvs);
+
+// The kNvsStoreSize bytes a journal holds: the last record written, else the data block's.
+// Throws FormatError for anything but a journal of make_nvs_journal that the firmware has
+// added records to; one whose data it has moved to other blocks is refused too.
+Bytes read_nvs_journal(ByteSpan journal);
+
+// What the chip keeps at kKeptRamBase, with its mark and checksum: no reset cause, clock
+// and alarm at 0, and the scratchpad's 0x100 bytes. Throws FormatError for another size.
+Bytes make_kept_ram(ByteSpan scratchpad);
+
+}  // namespace vitaemu
