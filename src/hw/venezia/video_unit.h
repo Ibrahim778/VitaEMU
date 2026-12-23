@@ -9,6 +9,7 @@
 #include "core/bus.h"
 #include "core/device.h"
 #include "hw/venezia/avc_slice.h"
+#include "hw/venezia/m4v_unit.h"
 
 namespace vitaemu {
 
@@ -26,6 +27,7 @@ private:
 
     void load(Addr descriptor);
     void run(std::uint32_t count);
+    void run_m4v(std::uint32_t count);
     AvcSlice::Tables tables(unsigned row);
     void done();
 
@@ -34,6 +36,7 @@ private:
     std::array<std::uint32_t, kRegisters> reg_ = {};
     std::vector<std::uint8_t> stream_;
     AvcSlice slice_;
+    M4vUnit m4v_;
     bool begins_ = false;  // a slice, with the next skip
 };
 

@@ -39,7 +39,7 @@ into eleven tables, a run of macroblocks at a time.
 |---|---|
 | `00` | 1 resets |
 | `03` | the version of the firmware's encoder; nothing reads it |
-| `04` | what for: `F0000` H.264 |
+| `04` | what for: `F0000` H.264, `F0001` MPEG-4 |
 | `07` | command, below |
 | `08` | its argument |
 | `0A` | how a run ended: 0 all done and the slice goes on, 1 the slice ended before, 3 it ended with the last one, 129 the stream is broken |
@@ -70,6 +70,24 @@ The tables, each filled without gaps from its start in every row:
 | 5, 6, 7 | coefficients of luma, Cb, Cr: 16 of 16 bits for each block that has some, in their places in the block; chroma's DC takes four, as sent. An intra 16x16's DC and chroma's have room as soon as other blocks of the same component follow |
 | 8, 9, 10 | the samples of a macroblock without compression |
 
+### MPEG-4
+
+`src/hw/venezia/m4v_unit.{h,cpp}`. The loads, skips and runs are the same; a run ends with the video
+packet. Four registers of its own:
+
+| Number | What |
+|---|---|
+| `C0` | bit 0 the short header (H.263), bit 8 no resynchronisation markers, the quantiser at bit 16 |
+| `C1` | bit 0 a P picture, the DC threshold at bit 8, the vectors' range (fcode) at bit 16 |
+| `C2` | the picture's width in macroblocks, the packet's first column at bit 8, its row at 16 |
+| `C3` | 0 |
+
+Tables 0 to 4 are a record of 8 bytes for each macroblock (type, quantiser's change, AC prediction, 0,
+which blocks have something, which have more than a DC, which a DC, 0), vectors' differences, and the
+coefficients of Y, Cb and Cr in raster order: 64 of a block, or 4 when there is only a DC. The DC is
+the difference that was sent, though its prediction chooses the scan. The firmware reads streams with
+data partitions itself.
+
 ## What comes out
 
 The decoder's pictures lie macroblock by macroblock: 256 bytes of luma for each, row by row, and apart
@@ -82,5 +100,10 @@ that Windows' encoder made: Baseline, Main with B pictures, and both kinds of ar
 and without B pictures. The firmware decodes all 120 pictures, and every byte is the same as from
 Windows' decoder.
 
-Not tried: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
+MPEG-4, with streams a script made: I and P pictures, 4 vectors, half pixels, all escapes, changes of the
+quantiser, packets, H.263 with and without groups of blocks, and an I picture with data partitions, 30
+pictures each. They are within 61 to 68 dB of the script's own reconstruction, whose inverse transform
+rounds otherwise. Not tried: the other quantiser with its matrices, fcodes above 2.
+
+Not tried in H.264: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
 errors.

@@ -127,6 +127,8 @@ this page, it is a bug.
 | 122 | The bit reader of Venezia's cores says 2 after a single zero byte | Its state there; the firmware looks only for a start code and for zeros | `src/cpu/mep/bit_reader.cpp`; `docs/hardware/venezia-video.md` | A program that looks at it |
 | 123 | Venezia's macroblock unit does each command at once, tells all cores with interrupt 21, and gives 1 as its reason | How long it takes, whom it tells and what the reason says; the firmware keeps the reason and does not look at it | `src/hw/venezia/video_unit.cpp`; `docs/hardware/venezia-video.md` | A program whose result depends on it |
 | 124 | Where a stream is broken, the unit stops before the macroblock that it cannot read and says 129. A level or a code that the standard does not allow is broken | Which faults the hardware notices, and where it stops | `src/hw/venezia/avc_slice.cpp`; `docs/hardware/venezia-video.md` | A damaged stream decoded by a console |
+| 125 | In MPEG-4 mode the macroblock unit needs no enable, reads zeros behind the data it was given, and ends a run at a packet's stuffing | What the unit asks for and where it stops. The firmware leaves out a last byte of zeros, and skips the stuffing itself | `src/hw/venezia/m4v_unit.cpp`; `docs/hardware/venezia-video.md` | A stream that a console decodes otherwise |
+| 126 | In MPEG-4 mode the code of an intra DC is chosen by the quantiser before the macroblock's change, but by its own in the picture's first macroblock | The standard's rule for the first macroblock of a later packet; the firmware's own parser does the same | `src/hw/venezia/m4v_unit.cpp` | A stream of another encoder with packets, a threshold and a change there |
 
 ## Proven against Sony's files
 
