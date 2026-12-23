@@ -81,6 +81,7 @@ void register_syscon_update_tests(std::map<std::string, std::function<void()>>& 
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests);
+void register_gpu_transfer_tests(std::map<std::string, std::function<void()>>& tests);
 void register_board_tests(std::map<std::string, std::function<void()>>& tests);
 void register_display_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_tests(std::map<std::string, std::function<void()>>& tests);
@@ -88,6 +89,7 @@ void register_avcenc_tests(std::map<std::string, std::function<void()>>& tests);
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests);
 void register_video_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_bits_tests(std::map<std::string, std::function<void()>>& tests);
+void register_h264_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_devkit_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m4v_tests(std::map<std::string, std::function<void()>>& tests);
