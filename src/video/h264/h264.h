@@ -113,6 +113,12 @@ public:
     SliceResult decode_slice();  // every macroblock left
     // Filters the edges of the macroblocks this slice decoded, after all of them.
     void deblock();
+    // For each macroblock decoded since the last call: copies its samples from the current picture
+    // into `out`, then filters its edges there (disable_deblocking_filter_idc 1: only copies).
+    // `out` has the current picture's size and is other memory; what earlier slices left in it
+    // stays, and the filter changes it over slice edges as idc 0 says. The current picture stays
+    // unfiltered, for intra prediction. The same planes as deblock(), without waiting.
+    void deblock_into(Picture& out);
 
     unsigned decoded() const;  // good macroblocks of this slice
     bool ended() const;        // the data said that the slice is over
