@@ -52,7 +52,33 @@ A command in a ring waits until the counters it names have the values it names. 
 they are counted up, its status words are written, and the driver gets an interrupt. The last
 piece of geometry of a scene is followed by the picture.
 
-**Copies** (`0x0C1`) are not drawn: none has been seen, and one stops the run.
+The copies, fills and halvings of `0x0C1` are done by `transfer.cpp`: see Transfers.
+
+## Transfers
+
+The words that libgxm's three calls make, for the 2D engine (PTLA); they were seen from no run
+yet. At most 26. A colour key comes first: `2`, the value, the mask. Then:
+
+| | |
+|---|---|
+| copy, halving | source, address, position (top byte `0x10`), size; destination, address; control, position, size |
+| fill | source, address; destination, address (the same surface); control, colour, position, size |
+
+A surface word: top byte `0x40` for the source, `0x50` for the destination; bits 23:22 the
+layout (0 linear, 1 tiled, 2 swizzled), bits 20:16 the format, bits 15:0 the stride in bytes,
+signed. A position and a size are x, or the width, in bits 25:13 and y, or the height, in bits
+12:0. The control word is `0x60000000`, plus `0x10` fill, `0x20` a colour key, `0x100` with it
+to pass what matches (else it is rejected), `0x80` halve.
+
+Row y of a linear surface is at address + y * stride. Colours go through 8 bits: fewer are
+widened by repeating them, more are cut to the top ones. A key is matched against the source
+widened so, and ANDed with the mask before it is compared; with Y, Cb and Cr against the pair of
+pixels as the destination has it; with 10 bits on both sides against the pixel as it is. Y, Cb
+and Cr change only their order. The colour of a fill is red, green, blue and alpha from the
+lowest byte, or Cr, Cb, Y and alpha, or, for 10 bits, the pixel itself.
+
+The sizes, places, layouts and formats that the library refuses stop the run, and so do swizzled
+Y, Cb and Cr. Tested by the `gpu_transfer_*` tests in `tests/tests_gpu_transfer.cpp`.
 
 ## Geometry
 

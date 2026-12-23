@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <string>
 
+#include "hw/gpu/transfer.h"
+
 namespace vitaemu {
 
 namespace {
@@ -40,7 +42,10 @@ Sgx::Sgx(Bus& bus, Diagnostics& diag, std::function<Picoseconds()> now) : bus_(b
     queues_.on_done = [this] { tell_host(); };
     queues_.on_geometry = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { renderer_.geometry(memory.directory(), command, code_bases()); };
     queues_.on_scene = [this](GpuMemory& memory, const GpuQueues::Geometry& command) { renderer_.scene(memory.directory(), command, code_bases()); };
-    queues_.on_transfer = [](GpuMemory&, const std::vector<std::uint32_t>&) { throw GpuUnknown("a copy of a picture"); };
+    queues_.on_transfer = [this](GpuMemory& memory, const std::vector<std::uint32_t>& words) {
+        GpuView view(bus_, memory.directory());
+        transfer(view, words);
+    };
     reset();
 }
 
