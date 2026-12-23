@@ -48,6 +48,7 @@ public:
     RunResult run(std::uint64_t count);
     bool stays_asleep() const;
     std::uint64_t instructions() const { return instructions_; }
+    std::uint32_t pc(unsigned core) const;
 
     // Eight words, 1000 apart, that one of the ARM and the cores can have: who reads 0 has it, and
     // gives it back by writing 0.

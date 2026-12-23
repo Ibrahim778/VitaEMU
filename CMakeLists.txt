@@ -166,7 +166,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)
-target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
+target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r PRIVATE vitaemu_h264)
 
 # The software H.264 decoder behind the VIP's units. It knows nothing of them.
 add_library(vitaemu_h264 STATIC

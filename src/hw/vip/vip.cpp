@@ -242,6 +242,8 @@ RunResult Vip::run(std::uint64_t count) {
     return {done, reason};
 }
 
+std::uint32_t Vip::pc(unsigned core) const { return running_ ? (*running_)[core]->cpu.pc() : 0; }
+
 bool Vip::stays_asleep() const {
     return !running_ || std::all_of(running_->begin(), running_->end(), [](const auto& core) { return core->cpu.stays_asleep(); });
 }

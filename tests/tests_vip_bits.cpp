@@ -194,13 +194,12 @@ void vip_scanner() {
         s.put(0x10, {5, 0, 0, 1, 0x67, 9, 0, 0, 0, 0, 1, 1, 7});
         CHECK(s.run(0x30, 0x10, 0x1d) == 0x21 && s.at() == 0x14);
         CHECK(s.run(0x30, 0x15, 0x1d) == 0x11 && s.at() == 0x19);
-        // The core takes the fourth zero itself: the 01 after it still ends a start code.
-        s.scanner.write(0x9003, 0x1a);
-        s.scanner.write(0x9001, 1);
-        CHECK(s.scanner.read(0x9010) == 0x21 && s.at() == 0x1b);
-        // And it takes the 01 after three zeros: a header of 01 is not another one.
-        CHECK(s.run(0x30, 0x1c, 0x1d) == 1 && s.at() == 0x1d);
-        CHECK(s.finishes == 4);
+        // Nothing of a find is held: fw1 goes back and scans the same zeros again.
+        CHECK(s.scanner.read(0x9011) == 0x10);
+        CHECK(s.run(0x30, 0x17, 0x1d) == 0x11 && s.at() == 0x1a);
+        CHECK(s.run(0x30, 0x18, 0x1d) == 0x21 && s.at() == 0x1b);
+        CHECK(s.run(0x30, 0x1b, 0x1d) == 1 && s.at() == 0x1d);  // a header of 01 is not another code
+        CHECK(s.finishes == 5);
     }
     {
         Scan s;  // a code across two ranges, the second elsewhere in the window, saved and put back

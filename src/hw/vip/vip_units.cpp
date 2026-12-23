@@ -280,7 +280,7 @@ void VipUnits::make_lists() {
                     wanted = predicted > number ? predicted - most : predicted;
                 }
                 const auto same = [&](const Entry& e) {
-                    return (e.number >> 31) == (idc == 2) && ((e.number ^ wanted) & 0x3'FFFF) == 0;
+                    return (e.number >> 31) == (idc == 2 ? 1u : 0u) && ((e.number ^ wanted) & 0x3'FFFF) == 0;
                 };
                 const auto found = std::find_if(entries.begin(), entries.begin() + count, same);
                 if (found == entries.begin() + count)
