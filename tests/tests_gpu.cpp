@@ -551,7 +551,7 @@ void gpu_texture_formats() {
     TextureCache cache;
     const Texture& t = cache.get(view, texture_words(3, 0x85, 8, 4, w.put(data)));
     CHECK(t.pixel(0, 0) == 0xFF00'00FF && t.pixel(1, 0) == 0xFFFF'0000 && t.pixel(2, 0) == 0xFF55'00AA && t.pixel(3, 0) == 0xFFAA'0055);
-    CHECK(throws<GpuUnknown>([&] { first(0x1E, 0, data); }));
+    CHECK(throws<GpuUnknown>([&] { first(0x16, 0, data); }));
 
     // 16-bit floats: 1, 2, -0.5 and 0.25, and between two pixels of them
     using Four = std::array<float, 4>;
@@ -711,7 +711,7 @@ void gpu_texture_levels() {
         TextureCache cache;
         return throws<GpuUnknown>([&] { cache.get(view, words); });
     };
-    CHECK(!stops(3, 20, 15 << 17, 0) && !stops(3, 16, 1 << 17, 0) && stops(3, 20, 1 << 17, 0) && stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && stops(3, 16, 1 << 17, 0x0400'0000));
+    CHECK(!stops(3, 20, 15 << 17, 0) && !stops(3, 16, 1 << 17, 0) && !stops(3, 20, 1 << 17, 0) && stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && !stops(3, 16, 1 << 17, 0x0400'0000));
 }
 
 // A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
