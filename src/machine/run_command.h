@@ -11,7 +11,6 @@
 
 #include "console/console.h"
 #include "core/diagnostics.h"
-#include "machine/arm_standin.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
 
@@ -22,16 +21,12 @@ struct RunRequest {
     std::vector<Channel> trace;       // channels to print as they happen
     bool swap_smi_modulus = true;     // STANDINS 6
     MachineOptions machine;
-    // After second_loader's success, go on with the ARM stand-in: reset the Cmep, have
-    // secure_kernel loaded, and send it one request (docs/boot/secure-kernel.md).
-    bool arm_script = false;
-    ArmScript script;
     // End the run when this progress code is shown; the exit status then says only
-    // whether it was. Not with arm_script (std::invalid_argument).
+    // whether it was.
     std::optional<unsigned> until;
-    // In place of MachineOptions::arm_slice; at least 1. Not with arm_script.
+    // In place of MachineOptions::arm_slice; at least 1.
     std::optional<std::uint64_t> arm_slice;
-    // MachineOptions::arm_fresh: a check, and slow. Not with arm_script.
+    // MachineOptions::arm_fresh: a check, and slow.
     bool arm_fresh = false;
     std::function<void(const std::string& line)> out;  // every line of the report
 };
@@ -52,17 +47,14 @@ unsigned parse_progress_code(const std::string& text);
 SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys);
 
 // Returns the process exit status.
-// - Without arm_script: the whole machine runs (VitaMachine) until a diagnostic stop,
-//   max_instructions, every processor asleep, or `until`. Each event line of the
-//   report begins with the processor it came from ("cmep: ", "arm0: "); the last line
-//   says how the run ended. With `until`: 0 if that code was shown, else 1. Without:
-//   0 if core 0 showed kLastKnownProgress and second_loader did not write its failure
-//   word, else 1; a stop after kLastKnownProgress is printed as information.
-// - With arm_script: the Cmep alone, as before there was an ARM core. 0 when
-//   second_loader reported success and secure_kernel then started, answered the
-//   stand-in's request with success and sleeps waiting for more; 1 otherwise.
-// Throws what stage 0 throws, and std::invalid_argument for `until`, `arm_slice` or
-// `arm_fresh` with arm_script, or an arm_slice of 0, before anything runs.
+// The machine runs (VitaMachine) until a diagnostic stop, max_instructions, every
+// processor asleep, or `until`. Each event line of the report begins with the processor
+// it came from ("cmep: ", "arm0: "); the last line says how the run ended. With `until`:
+// 0 if that code was shown, else 1. Without: 0 if core 0 showed kLastKnownProgress and
+// second_loader did not write its failure word, else 1; a stop after kLastKnownProgress
+// is printed as information.
+// Throws what stage 0 throws, and std::invalid_argument for an arm_slice of 0, before
+// anything runs.
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request);
 
 }  // namespace vitaemu

@@ -37,7 +37,7 @@ void usage() {
         "usage:\n"
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
-        "              [--until <code>] [--arm-slice <n>] [--arm-fresh] [--arm-script]\n"
+        "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -48,17 +48,12 @@ void usage() {
         "       reach, and second_loader did not report failure.\n"
         "--until <code> ends the run when any processor shows that progress code (0x82, or\n"
         "       130); exit status 0 then means it was shown, whatever else happened.\n"
-        "--arm-slice <n> is how many instructions an ARM core that is the only one awake runs\n"
-        "       before the Cmep has its turn (default 256). Cores that are awake together\n"
-        "       always run one instruction each in turn.\n"
+        "--arm-slice <n> is how many instructions an ARM core runs at a time while no other\n"
+        "       processor is awake (default 256). Beside the Cmep a lone core always runs 256,\n"
+        "       and cores that are awake together one each in turn.\n"
         "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
         "       A check, and slow: a run that goes differently with it depends on something\n"
         "       the guest did not invalidate.\n"
-        "--arm-script stops at second_loader's success instead and goes on with a stand-in\n"
-        "       for the ARM: it resets the security processor, has secure_kernel loaded, and\n"
-        "       sends it one request. Exit status 0 then means secure_kernel started, answered\n"
-        "       with success and waits for more. Not with --until, --arm-slice or\n"
-        "       --arm-fresh.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -81,7 +76,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-script", false}, {"arm-fresh", false},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -125,10 +120,7 @@ RunRequest request_from(const Options& options) {
     }
     if (const auto it = options.find("max-instructions"); it != options.end())
         request.max_instructions = instruction_count("--max-instructions", it->second, true);
-    request.arm_script = options.count("arm-script") != 0;
     if (const auto it = options.find("until"); it != options.end()) {
-        if (request.arm_script)
-            throw UsageError("--until cannot be used with --arm-script");
         try {
             request.until = parse_progress_code(it->second);
         } catch (const std::invalid_argument& e) {
@@ -136,13 +128,9 @@ RunRequest request_from(const Options& options) {
         }
     }
     if (const auto it = options.find("arm-slice"); it != options.end()) {
-        if (request.arm_script)
-            throw UsageError("--arm-slice cannot be used with --arm-script");
         request.arm_slice = instruction_count("--arm-slice", it->second, false);
     }
     request.arm_fresh = options.count("arm-fresh") != 0;
-    if (request.arm_fresh && request.arm_script)
-        throw UsageError("--arm-fresh cannot be used with --arm-script");
     return request;
 }
 

@@ -79,98 +79,9 @@ SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) 
     return in;
 }
 
-namespace {
-
-// second_loader and then the ARM stand-in, on the Cmep's machine alone: the run as it
-// was before there was an ARM core. Removed in stage 3.
-int run_with_standin(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
-    const auto say = [&](const std::string& line) {
-        if (request.out)
-            request.out(line);
-    };
-    const LoadedLoader loader = run_stage0(storage, console, keys.loader);
-    CmepMachine machine(request.machine);
-    machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
-    machine.attach_emmc(storage);
-    machine.attach_syscon(syscon_inputs_for(console, keys));
-    say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
-        " bytes at 00040000");
-
-    machine.diag.set_sink([&](const std::string& line) { say("  " + line); });
-    for (Channel channel : request.trace)
-        machine.diag.enable(channel, true);
-    // Events are always shown; with their trace channel on they arrive through the sink.
-    const auto traced = [&](Channel c) {
-        for (Channel t : request.trace)
-            if (t == c)
-                return true;
-        return false;
-    };
-    machine.on_event = [&](const MachineEvent& e) {
-        if (!traced(e.kind == "uart" ? Channel::Uart : Channel::Event))
-            say(e.kind + ": " + e.text);
-    };
-
-    const CmepMachine::End end = machine.run(request.max_instructions);
-    const std::string count = std::to_string(machine.cpu.instructions()) + " instructions";
-    switch (end) {
-    case CmepMachine::End::Budget:
-        say("still running after " + count + " (pc " + hex32(machine.cpu.pc()) + "); raise --max-instructions to go on");
-        return 1;
-    case CmepMachine::End::Waiting:
-    case CmepMachine::End::Idle: {
-        const std::uint32_t word = machine.mailbox().to_arm();
-        say("idle after " + count + ": the processor sleeps " +
-            (end == CmepMachine::End::Waiting ? "with an interrupt enabled" : "and nothing can wake it") + " (pc " +
-            hex32(machine.cpu.pc()) + ", mailbox word " + hex32(word) + ")");
-        // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the
-        // word to release the ARM, or 0x608 to hold it. Failure anywhere wins.
-        const bool released = machine.mailbox().wrote_release(), held = machine.mailbox().wrote_hold();
-        if (held) {
-            say("the loader reported failure");
-            return 1;
-        }
-        if (!released) {
-            say("the loader went to sleep without reporting success or failure");
-            return 1;
-        }
-        say("second_loader reported success: the ARM is released to run the kernel boot loader");
-        // What the ARM does next, by a stand-in: the kernel boot loader itself does not run yet.
-        ArmStandIn arm(machine, keys, request.script);
-        arm.on_step = [&](const std::string& line) { say("arm stand-in: " + line); };
-        const std::uint64_t used = machine.cpu.instructions();
-        const ArmStandIn::Result result =
-            arm.run(request.max_instructions > used ? request.max_instructions - used : 0);
-        if (!result.failure.empty()) {
-            say("the ARM stand-in's script did not finish: " + result.failure +
-                (result.out_of_instructions ? "; raise --max-instructions to go on" : ""));
-            if (result.end == CmepMachine::End::Stopped)
-                break;
-            return 1;
-        }
-        if (result.reply != 1) {
-            say("secure_kernel refused the request");
-            return 1;
-        }
-        say("secure_kernel started, answered a request and sleeps waiting for the next (" +
-            std::to_string(machine.cpu.instructions()) + " instructions in all)");
-        return result.ok() ? 0 : 1;
-    }
-    case CmepMachine::End::Stopped:
-        break;
-    }
-    const StopReport& report = machine.diag.report();
-    say("stopped after " + std::to_string(machine.cpu.instructions()) + " instructions: " + report.kind + " at pc " + hex32(report.pc) + ": " + report.detail);
-    if (!report.recent.empty()) {
-        say("last device accesses:");
-        for (const MmioRecord& record : report.recent)
-            say("  " + machine.diag.describe(record));
-    }
-    return 1;
-}
-
-// The whole machine: second_loader on the Cmep and, once it lets them go, the ARM.
-int run_machine(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
+int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
+    if (request.arm_slice && *request.arm_slice == 0)
+        throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {
         if (request.out)
             request.out(line);
@@ -294,24 +205,6 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
     }
     say("did not reach " + target + ": " + how + "; " + last_code);
     return 1;
-}
-
-}  // namespace
-
-int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
-    if (request.arm_script) {
-        // The stand-in is not an ARM core: it shows no progress codes and runs in no slices.
-        if (request.until)
-            throw std::invalid_argument("--until cannot be used with --arm-script: the stand-in shows no progress codes");
-        if (request.arm_slice)
-            throw std::invalid_argument("--arm-slice cannot be used with --arm-script: the stand-in is not an ARM core");
-        if (request.arm_fresh)
-            throw std::invalid_argument("--arm-fresh cannot be used with --arm-script: the stand-in is not an ARM core");
-        return run_with_standin(storage, console, keys, request);
-    }
-    if (request.arm_slice && *request.arm_slice == 0)
-        throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
-    return run_machine(storage, console, keys, request);
 }
 
 }  // namespace vitaemu

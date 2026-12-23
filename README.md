@@ -75,7 +75,7 @@ vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file
 ```
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
-            [--until <code>] [--arm-slice <n>] [--arm-fresh] [--arm-script]
+            [--until <code>] [--arm-slice <n>] [--arm-fresh]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -92,9 +92,10 @@ reported as information ("stopped beyond what this build models"). Anything else
 
 - `--until <code>` ends the run when any processor shows that progress code (`0x82`, or `130`).
   Exit status 0 then means only that the code was shown.
-- `--arm-slice <n>` is how many instructions an ARM core that is the only one awake
-  runs before the security processor has its turn (default 256). Cores that are awake
-  together always run one instruction each in turn.
+- `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
+  processor is awake (default 256). Beside the security processor a lone core always
+  runs 256 at a time, and cores that are awake together one each in turn. The result of
+  a run must not depend on it.
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
   something the guest did not invalidate.
@@ -105,10 +106,6 @@ reported as information ("stopped beyond what this build models"). Anything else
   interrupts sent, taken and ended, and the cores' lines. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
-- `--arm-script` stops at `second_loader`'s success instead (the ARM core does not
-  run) and goes on with the ARM stand-in; exit status 0 then means `secure_kernel`
-  started, answered the stand-in's request with success and went back to sleep. Not
-  with `--until`, `--arm-slice` or `--arm-fresh`.
 
 ### An emulated console
 

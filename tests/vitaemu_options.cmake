@@ -10,7 +10,7 @@ foreach(case
         "--arm-slice;0"
         "--arm-slice"
         "--trace;mmio,keys"
-        "--arm-fresh;--arm-script")
+        "--arm-script")
     list(GET case 0 option)
     execute_process(COMMAND "${VITAEMU}" run --console no-such-console ${case}
                     RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 20)
