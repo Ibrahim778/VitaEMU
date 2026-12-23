@@ -714,6 +714,7 @@ int main(int argc, char** argv) {
     register_display_tests(all);
     register_venezia_tests(all);
     register_video_tests(all);
+    register_vip_bits_tests(all);
     register_ivc2_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
