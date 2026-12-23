@@ -263,6 +263,15 @@ change can be seen by the guest.
 - `qemu/accel/tcg/cputlb.c`: `vita_protect_code`, `notdirty_write`, `load_helper`, `store_helper`.
 - `qemu/accel/tcg/translate-all.c`: `VitaPage`, `vita_drop_changed`, `vita_page_add`.
 
+### 0014-jump-cache.patch
+
+The table that finds translated code by virtual address had 64 places for the code of any one
+page. A run of a few instructions can begin at any of them, so one look in five found another
+block there and went on to the slow table. The hash now spreads code over the whole table, which
+is twice as large; an invalidation of one page empties all of it. Six in ten of those misses are gone.
+
+- `qemu/include/exec/tb-hash.h`, `qemu/include/hw/core/cpu.h`, `qemu/accel/tcg/translate-all.c`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

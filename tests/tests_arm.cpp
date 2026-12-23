@@ -1779,6 +1779,35 @@ void arm_code_of_each_memory() {
     CHECK(rig.core.pc() == 0x28 && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
 }
 
+// A page of code that is given other memory: the invalidation of that one page is enough.
+void arm_code_of_remapped_page() {
+    Rig rig;
+    rig.load(0x4000, {0xC02, 0x5001});  // the first megabyte at itself; the second in pages
+    rig.load(0x5000, {0x6012});         // 0x00100xxx -> 0x00006xxx
+    rig.load(0x6000, {mov_imm(5, 1), bx(14)});
+    rig.load(0x9000, {mov_imm(5, 2), bx(14)});
+    rig.load(0, {
+                    mcr(15, 0, 0, 2, 0, 0),  // 00: TTBR0 from r0
+                    mcr(15, 0, 1, 3, 0, 0),  // 04: DACR from r1
+                    mrc(15, 0, 2, 1, 0, 0),  // 08
+                    orr_imm(2, 2, 1),        // 0C: M
+                    mcr(15, 0, 2, 1, 0, 0),  // 10: SCTLR
+                    bl(0x14, 0x10'0000),     // 14
+                    add_imm(6, 5, 0),        // 18: add r6, r5, #0
+                    str(3, 7, 0),            // 1C: 0x00100xxx -> 0x00009xxx
+                    mcr(15, 0, 8, 8, 7, 1),  // 20: TLBIMVA from r8
+                    bl(0x24, 0x10'0000),     // 24
+                    b(0x28, 0x28),           // 28
+                });
+    rig.core.set_reg(0, 0x4000);
+    rig.core.set_reg(1, 1);
+    rig.core.set_reg(3, 0x9012);
+    rig.core.set_reg(7, 0x5000);
+    rig.core.set_reg(8, 0x10'0000);
+    rig.core.run(20);
+    CHECK(rig.core.pc() == 0x28 && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
+}
+
 // Two blocks of one page, made before and after the host changed what both cover, and then
 // the change is undone: each is compared with what it was made from, not the page alone.
 void arm_code_dropped_when_mixed() {
@@ -2254,6 +2283,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_code_of_each_memory"] = arm_code_of_each_memory;
     tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
     tests["arm_code_dropped_when_mixed"] = arm_code_dropped_when_mixed;
+    tests["arm_code_of_remapped_page"] = arm_code_of_remapped_page;
     tests["arm_stores_to_code"] = arm_stores_to_code;
     tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
     tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;

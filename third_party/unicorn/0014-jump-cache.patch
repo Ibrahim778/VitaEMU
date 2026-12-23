@@ -1,0 +1,62 @@
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 75e5f0d6..95d42abb 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -2338,25 +2338,10 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+     cpu_loop_exit_noexc(cpu);
+ }
+ 
+-static void tb_jmp_cache_clear_page(CPUState *cpu, target_ulong page_addr)
+-{
+-    unsigned int i, i0 = tb_jmp_cache_hash_page(cpu->uc, page_addr);
+-
+-    for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
+-        cpu->tb_jmp_cache[i0 + i] = NULL;
+-    }
+-}
+-
+ void tb_flush_jmp_cache(CPUState *cpu, target_ulong addr)
+ {
+-#ifdef TARGET_ARM
+-    struct uc_struct *uc = cpu->uc;
+-#endif
+-
+-    /* Discard jump cache entries for any tb which might potentially
+-       overlap the flushed page.  */
+-    tb_jmp_cache_clear_page(cpu, addr - TARGET_PAGE_SIZE);
+-    tb_jmp_cache_clear_page(cpu, addr);
++    /* VitaEMU: the code of a page is anywhere in the table */
++    cpu_tb_jmp_cache_clear(cpu);
+ }
+ 
+ /* This is a wrapper for common code that can not use CONFIG_SOFTMMU */
+diff --git a/qemu/include/exec/tb-hash.h b/qemu/include/exec/tb-hash.h
+index 27dd0418..28502e16 100644
+--- a/qemu/include/exec/tb-hash.h
++++ b/qemu/include/exec/tb-hash.h
+@@ -41,10 +41,8 @@ static inline unsigned int tb_jmp_cache_hash_page(struct uc_struct *uc, target_u
+ 
+ static inline unsigned int tb_jmp_cache_hash_func(struct uc_struct *uc, target_ulong pc)
+ {
+-    target_ulong tmp;
+-    tmp = pc ^ (pc >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS));
+-    return (((tmp >> (TARGET_PAGE_BITS - TB_JMP_PAGE_BITS)) & TB_JMP_PAGE_MASK)
+-           | (tmp & TB_JMP_ADDR_MASK));
++    /* VitaEMU: over the whole table, and not 64 places for the code of a page */
++    return ((uint32_t)pc * 0x9E3779B1u) >> (32 - TB_JMP_CACHE_BITS);
+ }
+ 
+ static inline
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index a73efeb7..1a8191e9 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -170,7 +170,7 @@ struct CPUWatchpoint {
+     QTAILQ_ENTRY(CPUWatchpoint) entry;
+ };
+ 
+-#define TB_JMP_CACHE_BITS 12
++#define TB_JMP_CACHE_BITS 13
+ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+ 
+ /* work queue */
