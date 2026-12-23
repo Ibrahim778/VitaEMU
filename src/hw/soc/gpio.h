@@ -22,6 +22,9 @@ public:
     // A line driven from outside. An edge latches the pin's status bits when the pin's
     // interrupt mode asks for it: 2 rising, 3 falling.
     void set_input(unsigned pin, bool level);
+    // The port's five interrupts, one for each status word: high while a bit is set there
+    // whose mask bit is not.
+    std::function<void(unsigned word, bool level)> on_interrupt;
     // Called when an output pin changes.
     std::function<void(unsigned pin, bool level)> on_output;
 
@@ -31,6 +34,7 @@ public:
 private:
     std::uint32_t levels() const { return (outputs_ & direction_) | (inputs_ & ~direction_); }
     void drive(std::uint32_t new_outputs);
+    void lines();
 
     unsigned port_;
     EventSink events_;
@@ -38,6 +42,7 @@ private:
     std::uint32_t enable_ = 0;  // +0x10, port 0 only: storage
     std::array<std::uint32_t, 2> int_mode_{};
     std::array<std::uint32_t, 5> int_mask_{}, status_{};
+    unsigned lines_ = 0;
 };
 
 }  // namespace vitaemu

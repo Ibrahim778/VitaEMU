@@ -9,15 +9,27 @@ namespace {
 constexpr std::uint32_t kProgressMask = 0x00FF0000;  // port 0, bits 16-23: the progress display
 }
 
-Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(events)) {}
+Gpio::Gpio(unsigned port, EventSink events) : port_(port), events_(std::move(events)) { int_mask_.fill(~0u); }
 
 void Gpio::reset() {
     direction_ = outputs_ = 0;
     enable_ = 0;
     inputs_ = 0;  // whoever drives a line drives it again after a reset
     int_mode_.fill(0);
-    int_mask_.fill(0);
+    int_mask_.fill(~0u);  // everything masked (docs/STANDINS.md, 94)
     status_.fill(0);
+    lines();
+}
+
+void Gpio::lines() {
+    for (unsigned word = 0; word < status_.size(); word++) {
+        const bool level = (status_[word] & ~int_mask_[word]) != 0;
+        if (level == ((lines_ >> word & 1) != 0))
+            continue;
+        lines_ ^= 1u << word;
+        if (on_interrupt)
+            on_interrupt(word, level);
+    }
 }
 
 void Gpio::drive(std::uint32_t new_outputs) {
@@ -43,6 +55,7 @@ void Gpio::set_input(unsigned pin, bool level) {
     if (mode == (level ? 2u : 3u))
         for (std::uint32_t& status : status_)
             status |= bit;
+    lines();
 }
 
 std::uint32_t Gpio::read(Addr offset, unsigned size) {
@@ -91,8 +104,10 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
         int_mode_[(offset - 0x14) / 4] = value;
     } else if (offset >= 0x1C && offset <= 0x2C) {
         int_mask_[(offset - 0x1C) / 4] = value;
+        lines();
     } else if (offset >= 0x38 && offset <= 0x48) {
         status_[(offset - 0x38) / 4] &= ~value;
+        lines();
     } else {
         throw UnmappedOffset(name(), offset);
     }

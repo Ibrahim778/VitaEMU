@@ -22,6 +22,7 @@ public:
     // The other end: takes the byte sent and gives the one received, at the end of the
     // byte. Without it a transfer stops the run.
     std::function<std::uint8_t(std::uint8_t)> on_byte;
+    std::function<void(bool on)> on_channel2;  // it is started or stopped: the registers are shared
 
 private:
     static constexpr std::uint16_t kEndOfByte = 0x1E, kDmaDone[2] = {0x1A, 0x1C};

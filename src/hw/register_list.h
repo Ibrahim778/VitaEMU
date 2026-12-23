@@ -13,8 +13,10 @@ namespace vitaemu {
 class RegisterList : public Device {
 public:
     // ReadWrite gives back what was written (0 at first). WriteOnly keeps it for peek,
-    // and reading it stops the run: nobody has seen what it reads as.
-    enum class Kind { ReadWrite, WriteOnly };
+    // and reading it stops the run: nobody has seen what it reads as. ReadZero reads 0 and
+    // writing it stops the run. Starts takes a write that starts something, which is over
+    // at once: it reads 0.
+    enum class Kind { ReadWrite, WriteOnly, ReadZero, Starts };
 
     // `name` is kept as it is given: a literal.
     RegisterList(const char* name, std::map<Addr, Kind> registers);
@@ -24,7 +26,7 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
-    // What was last written, of either kind; 0 if nothing was.
+    // What was last written, of any kind; 0 if nothing was.
     std::uint32_t peek(Addr offset) const;
 
 private:

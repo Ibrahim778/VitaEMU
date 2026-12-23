@@ -17,7 +17,14 @@
 #include "hw/arm/gic.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
+#include "hw/board/audio_codec.h"
+#include "hw/gpu/sgx.h"
+#include "hw/venezia/venezia_model.h"
+#include "hw/board/oled_panel.h"
+#include "hw/display/dsi.h"
+#include "hw/display/iftu.h"
 #include "hw/soc/cmep_control.h"
+#include "hw/soc/i2c.h"
 #include "hw/syscon/ernie_board.h"
 #include "machine/cmep_machine.h"
 
@@ -31,7 +38,10 @@ inline constexpr Addr mailbox = 0xE0000000, cmep_control = 0xE0010000;
 inline constexpr Addr gic_cpu = 0x1A000100, gic_distributor = 0x1A001000;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
+inline constexpr Addr video_ram = 0x20000000, video_ram_size = 0x8000000;  // 128 MiB, beside the GPU
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
+inline constexpr Addr venezia_ram = 0x1F840000;  // the Cmep's second secure RAM: one memory
+inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000, dsi0 = 0xE5050000, gpu = 0xE8400000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
@@ -78,6 +88,11 @@ public:
     // the slices of another. Its instructions do not count against max_instructions. When
     // it closes the link the SoC has no power, and the run stops.
     void attach_ernie(ErnieConfig config);
+
+    // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
+    bool picture(Picture& out);
+    std::function<void()> on_picture;  // the next one begins, about 60 times a second
+    void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
     ErnieBoard* ernie() { return ernie_.get(); }
 
     enum class End {
@@ -86,6 +101,7 @@ public:
                   // the syscon, between two frames, wakes nobody
         Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
         Reached,  // the progress code asked for was shown
+        Ended,    // end_run was called
     };
     // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
     // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
@@ -164,6 +180,9 @@ private:
     std::uint64_t slice(unsigned processor) const;
     std::uint64_t until_event(unsigned processor) const;  // in its instructions, at least 1
     void map_timers();
+    void map_lowio();
+    void map_display();
+    void map_gpu();
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
@@ -183,12 +202,18 @@ private:
     Picoseconds ernie_start_ = 0;         // its time when the machine's was 0
     bool ernie_ready_ = false;            // the link has been opened
     bool frame_open_ = false;             // asked for, and not over
+    std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
 
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
     std::unique_ptr<Gic> gic_;
-    std::shared_ptr<Ram> dram2_, compat_ram_;
+    std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;
+    Random random_;                       // DMA controller 5's
+    std::array<std::shared_ptr<I2c>, 2> i2c_;
+    std::shared_ptr<OledPanel> oled_;
+    std::array<std::shared_ptr<IftuHead>, 2> iftu_;
+    std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time
@@ -206,6 +231,7 @@ private:
     bool sev_ = false;                    // the slice that is ending ended with a sev
     std::optional<unsigned> until_;
     bool reached_ = false;
+    bool ended_ = false;
     std::vector<Progress> progress_;
 };
 

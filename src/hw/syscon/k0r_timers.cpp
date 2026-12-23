@@ -13,9 +13,17 @@ K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Sche
     : registers_(registers),
       interrupts_(interrupts),
       scheduler_(scheduler),
-      channels_{{2, 0xF0184, 0xF0194, 0xFFF64, 0xF01B6, 0x30}, {3, 0xF0186, 0xF0196, 0xFFF66, 0xF01B6, 0x32}, {0, 0xF01C0, 0xF01C8, 0xFFF70, 0xF01DE, 0x56}} {
-    static constexpr const char* kNames[3][3] = {{"TCR02", "TMR02", "TDR02"}, {"TCR03", "TMR03", "TDR03"}, {"TCR10", "TMR10", "TDR10"}};
-    for (unsigned i = 0; i < 3; ++i) {
+      channels_{{0, 0xF01C0, 0xF01C8, 0xFFF70, 0xF01DE, 0x56},
+                {1, 0xF0182, 0xF0192, 0xFFF1A, 0xF01B6, 0x2E},
+                {2, 0xF0184, 0xF0194, 0xFFF64, 0xF01B6, 0x30},
+                {3, 0xF0186, 0xF0196, 0xFFF66, 0xF01B6, 0x32},
+                {4, 0xF0188, 0xF0198, 0xFFF68, 0xF01B6, 0x42}} {
+    static constexpr const char* kNames[kChannels][3] = {{"TCR10", "TMR10", "TDR10"},
+                                                         {"TCR01", "TMR01", "TDR01"},
+                                                         {"TCR02", "TMR02", "TDR02"},
+                                                         {"TCR03", "TMR03", "TDR03"},
+                                                         {"TCR04", "TMR04", "TDR04"}};
+    for (unsigned i = 0; i < kChannels; ++i) {
         Channel& c = channels_[i];
         registers_.add(c.tcr, {.name = kNames[i][0], .size = 2, .reset = 0xFFFF, .read = [this, &c] {
                                    if (!c.event)
@@ -39,8 +47,8 @@ K0rTimers::K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Sche
 
 K0rTimers::Channel* K0rTimers::channel(unsigned unit, unsigned number) {
     if (unit)
-        return number ? nullptr : &channels_[2];
-    return number == 2 || number == 3 ? &channels_[number - 2] : nullptr;
+        return number ? nullptr : &channels_[0];
+    return number && number < kChannels ? &channels_[number] : nullptr;
 }
 
 void K0rTimers::for_each(std::uint32_t address, unsigned unit, std::uint16_t bits, void (K0rTimers::*what)(Channel&)) {

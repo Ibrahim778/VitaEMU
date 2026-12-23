@@ -10,7 +10,7 @@ namespace {
 constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
                ICCABPR = 0x1C;
 constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDIPR = 0x400,
-               ICDIPTR = 0x800, ICDSGIR = 0xF00;
+               ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
 
 // ICCICR in the secure view.
 constexpr std::uint32_t kEnableSecure = 1, kEnableNonsecure = 2, kAckControl = 4, kFiqEnable = 8, kOnePoint = 0x10;
@@ -62,6 +62,8 @@ void Gic::reset() {
     active_.fill(0);
     priority_.fill(0);
     target_.fill(0);
+    edge_.fill(0);
+    latched_.fill(0);
     for (Core& c : cores_) {
         const bool irq = c.line[0], fiq = c.line[1];
         c = Core{};
@@ -81,6 +83,8 @@ void Gic::set_line(unsigned id, bool level) {
     if (((level_[id / 32] & bit) != 0) == level)
         return;
     level_[id / 32] ^= bit;
+    if (level && (edge_[id / 32] & bit))
+        latched_[id / 32] |= bit;
     update();
 }
 
@@ -95,7 +99,7 @@ void Gic::say(const std::string& what) const {
 Gic::Best Gic::best(unsigned core) {
     Best best;
     for (unsigned w = 0; w < kWords; w++) {
-        std::uint32_t pending = level_[w];
+        std::uint32_t pending = (level_[w] & ~edge_[w]) | latched_[w];
         if (w == 0)
             for (unsigned id = 0; id < 16; id++)
                 pending |= cores_[core].sent[id] ? 1u << id : 0;
@@ -164,6 +168,7 @@ std::uint32_t Gic::acknowledge(unsigned core, bool secure) {
         return answer;
     if (b.id < 16)
         c.sent[b.id] = static_cast<std::uint8_t>(c.sent[b.id] & ~(1u << b.source));
+    latched_[b.id / 32] &= ~(1u << (b.id % 32));
     active(core, b.id / 32) |= 1u << (b.id % 32);
     c.running.push_back(Active{b.id, b.source, b.priority});
     say("core " + std::to_string(core) + ": takes " + name_of(b.id, b.source));
@@ -293,6 +298,18 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
         return secure ? control_ : control_ >> 1;
     if (offset == ICDICTR)
         return kType;
+    if (within(ICDICFR, 8 * kWords)) {
+        // Two bits for each: the upper, that it is an edge that counts, and the lower, that
+        // one core takes it. Those below 32 are as they are.
+        const unsigned first = (offset - ICDICFR) * 4;
+        if (first < 32)
+            return first ? 0x7DC00000 : 0xAAAAAAAA;
+        std::uint32_t out = 0;
+        for (unsigned n = 0; n < 16; n++)
+            if (secure || nonsecure(core, first + n))
+                out |= (edge_[first / 32] >> (first % 32 + n) & 1 ? 3u : 1u) << (2 * n);
+        return out;
+    }
     const unsigned word = (offset & 0x7F) / 4;
     if (within(ICDISR, 4 * kWords))
         return secure ? group(core, word) : 0;
@@ -324,6 +341,17 @@ void Gic::dist_write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset("interrupt distributor", offset);
     if (offset == ICDSGIR) {
         send(core, secure, value);
+        return;
+    }
+    if (within(ICDICFR + 8, 8 * kWords - 8)) {
+        const unsigned first = (offset - ICDICFR) * 4;
+        for (unsigned n = 0; n < 16; n++)
+            if (secure || nonsecure(core, first + n)) {
+                const std::uint32_t bit = 1u << (first % 32 + n);
+                edge_[first / 32] = value >> (2 * n + 1) & 1 ? edge_[first / 32] | bit : edge_[first / 32] & ~bit;
+                latched_[first / 32] &= ~bit | edge_[first / 32];
+            }
+        update();
         return;
     }
     const unsigned word = (offset & 0x7F) / 4;

@@ -20,7 +20,8 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     bus.map_ram(cmepmap::cache_tags, std::make_shared<Ram>(cmepmap::cache_tags_size), 0, cmepmap::cache_tags_size, "cache tags");
     secure_ram0_ = std::make_shared<Ram>(cmepmap::secure_ram0_size);
     bus.map_ram(cmepmap::secure_ram0, secure_ram0_, 0, cmepmap::secure_ram0_size, "secure sram 0");
-    bus.map_ram(cmepmap::secure_ram1, std::make_shared<Ram>(cmepmap::secure_ram1_size), 0, cmepmap::secure_ram1_size, "secure sram 1");
+    secure_ram1_ = std::make_shared<Ram>(cmepmap::secure_ram1_size);
+    bus.map_ram(cmepmap::secure_ram1, secure_ram1_, 0, cmepmap::secure_ram1_size, "secure sram 1");
     dram_ = std::make_shared<Ram>(options.dram_bytes);
     bus.map_ram(cmepmap::dram, dram_, 0, options.dram_bytes, "dram");
 
@@ -48,8 +49,11 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
     // Pin 4 is the syscon's "busy": high while it works, falling when the answer is there.
     spi_->on_ready = [this](bool level) { gpios_[0]->set_input(4, !level); };
     gpios_[0]->on_output = [this](unsigned pin, bool level) {
-        if (pin != 3)
+        if (pin != 3) {
+            if (on_board_pin)
+                on_board_pin(pin, level);
             return;
+        }
         if (on_syscon_request)
             on_syscon_request(level);
         else

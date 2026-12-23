@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 
 #include "core/device.h"
 #include "core/diagnostics.h"
@@ -25,6 +26,10 @@ public:
 
     // Called with the Cmep's clock in MHz when the guest changes it.
     std::function<void(unsigned mhz)> on_cmep_clock;
+
+    // Venezia: who is behind its doorbells (0x6000-0x6FFF), and its reset line.
+    std::shared_ptr<Device> venezia;
+    std::function<void(bool held)> on_venezia_reset;
 
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);

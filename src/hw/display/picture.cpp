@@ -1,0 +1,168 @@
+#include "hw/display/picture.h"
+
+#include "common/bytes.h"
+
+namespace vitaemu {
+
+namespace {
+
+constexpr unsigned kLargest = 4096;  // of a side
+
+struct Packed {
+    std::uint32_t format;
+    unsigned bytes;
+    unsigned shift[3], bits[3], alpha_shift, alpha_bits;
+};
+constexpr Packed kPacked[] = {
+    {0x0001, 2, {0, 5, 11}, {5, 6, 5}, 0, 0},      {0x0002, 2, {11, 5, 0}, {5, 6, 5}, 0, 0},
+    {0x0004, 2, {0, 5, 10}, {5, 5, 5}, 15, 1},     {0x0008, 2, {10, 5, 0}, {5, 5, 5}, 15, 1},
+    {0x0010, 4, {0, 8, 16}, {8, 8, 8}, 24, 8},     {0x0020, 4, {16, 8, 0}, {8, 8, 8}, 24, 8},
+    {0x0040, 4, {0, 10, 20}, {10, 10, 10}, 30, 2}, {0x0080, 4, {20, 10, 0}, {10, 10, 10}, 30, 2},
+    {0x1000, 4, {16, 8, 0}, {8, 8, 8}, 24, 8},     {0x2000, 4, {0, 8, 16}, {8, 8, 8}, 24, 8},
+    {0x4000, 4, {20, 10, 0}, {10, 10, 10}, 30, 2}, {0x8000, 4, {0, 10, 20}, {10, 10, 10}, 30, 2},
+};
+constexpr std::uint32_t kPlanes = 0x100, kNv12 = 0x10000, k420 = 0x20000, k420Too = 0x80020000, k422 = 0x200000;
+
+const Packed* packed(std::uint32_t format) {
+    for (const Packed& p : kPacked)
+        if (p.format == format)
+            return &p;
+    return nullptr;
+}
+
+// n bits to `to` bits: the top ones again below, so that all ones stay all ones.
+std::uint32_t widen(std::uint32_t v, unsigned bits, unsigned to) {
+    if (bits == 0)
+        return (1u << to) - 1;
+    std::uint32_t out = 0;
+    int shift = static_cast<int>(to) - static_cast<int>(bits);
+    for (; shift > 0; shift -= static_cast<int>(bits))
+        out |= v << shift;
+    return out | v >> -shift;
+}
+
+// Of the planes behind the first: how many pixels one of theirs stands for.
+struct Chroma {
+    unsigned across = 0, down = 0, planes = 0;
+};
+bool chroma_of(std::uint32_t format, Chroma& c) {
+    switch (format) {
+    case kPlanes: c = {1, 1, 2}; return true;
+    case kNv12: c = {2, 2, 1}; return true;
+    case k420: case k420Too: c = {2, 2, 2}; return true;
+    case k422: c = {2, 1, 2}; return true;
+    default: return false;
+    }
+}
+
+bool fits(const Surface& s) { return s.width && s.height && s.width <= kLargest && s.height <= kLargest; }
+
+}  // namespace
+
+PixelKind kind_of(std::uint32_t format) {
+    Chroma c;
+    if (packed(format))
+        return format < 0x1000 ? PixelKind::Plain : PixelKind::Converted;
+    return format == kPlanes ? PixelKind::Plain : chroma_of(format, c) ? PixelKind::Converted : PixelKind::Unknown;
+}
+
+bool load_surface(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
+    if (!fits(from))
+        return false;
+    const std::size_t width = from.width;
+    to.resize(width * from.height);
+    Bytes row;
+    if (const Packed* p = packed(from.format)) {
+        row.resize(width * p->bytes);
+        for (unsigned y = 0; y < from.height; y++) {
+            if (!bus.read_block(from.at[0] + static_cast<Addr>(y * (row.size() + from.padding)), row))
+                return false;
+            for (std::size_t x = 0; x < width; x++) {
+                const std::uint32_t v = p->bytes == 4 ? rd32(row, 4 * x) : row[2 * x] | std::uint32_t{row[2 * x + 1]} << 8;
+                Pixel& out = to[y * width + x];
+                for (unsigned i = 0; i < 3; i++)
+                    out.c[i] = static_cast<std::uint16_t>(widen(v >> p->shift[i] & ((1u << p->bits[i]) - 1), p->bits[i], 10));
+                out.alpha = static_cast<std::uint16_t>(widen(v >> p->alpha_shift & ((1u << p->alpha_bits) - 1), p->alpha_bits, 8));
+            }
+        }
+        return true;
+    }
+    Chroma c;
+    if (!chroma_of(from.format, c))
+        return false;
+    row.resize(width);
+    for (unsigned y = 0; y < from.height; y++) {
+        if (!bus.read_block(from.at[0] + static_cast<Addr>(y * (width + from.padding)), row))
+            return false;
+        for (std::size_t x = 0; x < width; x++) {
+            to[y * width + x].c[0] = static_cast<std::uint16_t>(widen(row[x], 8, 10));
+            to[y * width + x].alpha = 255;
+        }
+    }
+    const bool together = c.planes == 1;  // both in one plane, in turn
+    row.resize(width / c.across * (together ? 2 : 1));
+    for (unsigned i = 0; i < 2; i++)
+        for (unsigned y = 0; y < from.height; y++) {
+            const Addr at = from.at[together ? 1 : 1 + i] + static_cast<Addr>(y / c.down * (row.size() + from.chroma_padding));
+            if (y % c.down == 0 && !bus.read_block(at, row))
+                return false;
+            for (std::size_t x = 0; x < width; x++) {
+                const std::size_t n = std::min(x / c.across, width / c.across - 1);
+                to[y * width + x].c[1 + i] = static_cast<std::uint16_t>(widen(row[together ? 2 * n + i : n], 8, 10));
+            }
+        }
+    return true;
+}
+
+bool store_surface(Bus& bus, const Surface& to, const std::vector<Pixel>& from) {
+    if (!fits(to) || from.size() != std::size_t{to.width} * to.height)
+        return false;
+    const std::size_t width = to.width;
+    Bytes row;
+    if (const Packed* p = packed(to.format)) {
+        row.resize(width * p->bytes);
+        for (unsigned y = 0; y < to.height; y++) {
+            for (std::size_t x = 0; x < width; x++) {
+                const Pixel& in = from[y * width + x];
+                std::uint32_t v = p->alpha_bits ? std::uint32_t{in.alpha} >> (8 - p->alpha_bits) << p->alpha_shift : 0;
+                for (unsigned i = 0; i < 3; i++)
+                    v |= std::uint32_t{in.c[i]} >> (10 - p->bits[i]) << p->shift[i];
+                for (unsigned b = 0; b < p->bytes; b++)
+                    row[p->bytes * x + b] = static_cast<std::uint8_t>(v >> 8 * b);
+            }
+            if (!bus.write_block(to.at[0] + static_cast<Addr>(y * (row.size() + to.padding)), row))
+                return false;
+        }
+        return true;
+    }
+    Chroma c;
+    if (!chroma_of(to.format, c))
+        return false;
+    row.resize(width);
+    for (unsigned y = 0; y < to.height; y++) {
+        for (std::size_t x = 0; x < width; x++)
+            row[x] = static_cast<std::uint8_t>(from[y * width + x].c[0] >> 2);
+        if (!bus.write_block(to.at[0] + static_cast<Addr>(y * (width + to.padding)), row))
+            return false;
+    }
+    const bool together = c.planes == 1;
+    const std::size_t across = width / c.across;
+    row.resize(across * (together ? 2 : 1));
+    for (unsigned plane = 0; plane < c.planes; plane++)
+        for (unsigned y = 0; y < to.height / c.down; y++) {
+            for (std::size_t n = 0; n < row.size(); n++) {
+                const unsigned i = together ? static_cast<unsigned>(n & 1) : plane;
+                const std::size_t x = (together ? n / 2 : n) * c.across;
+                unsigned sum = 0;
+                for (unsigned dy = 0; dy < c.down; dy++)
+                    for (unsigned dx = 0; dx < c.across; dx++)
+                        sum += from[(y * c.down + dy) * width + x + dx].c[1 + i];
+                row[n] = static_cast<std::uint8_t>(sum / (c.across * c.down) >> 2);
+            }
+            if (!bus.write_block(to.at[1 + plane] + static_cast<Addr>(y * (row.size() + to.chroma_padding)), row))
+                return false;
+        }
+    return true;
+}
+
+}  // namespace vitaemu

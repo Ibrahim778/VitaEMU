@@ -6,13 +6,11 @@
 
 namespace vitaemu {
 
-// Bits 31:24 the divider less one, 23:20 the clock, bit 0 "run". The rest is not
-// understood, so only the words that were seen are taken (docs/STANDINS.md, 93).
-struct SocTimer::Setting {
-    std::uint32_t control;
-    std::uint32_t mhz;  // counts in a microsecond
-    bool run, repeats;
-};
+// Bits 31:24 the divider less one, 23:20 the clock, 10:8 a second choice of clock 2.
+// Of the low byte: bit 0 runs, 1 interrupts when a word timer's 32 bits are full, 2 and 3
+// with the limit, 4 starts again from 0 there. That is how the kernel's timer module uses
+// them; which of 2 and 3 does what is not known (docs/STANDINS.md, 93).
+constexpr std::uint32_t kRun = 1, kFull = 2, kLimit = 0x0C, kAgain = 0x10, kModes = 0x1F;
 
 namespace {
 
@@ -31,15 +29,15 @@ std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
 
 }  // namespace
 
-const SocTimer::Setting* SocTimer::setting(std::uint32_t control) {
-    static constexpr Setting kKnown[] = {
-        {0, 1, false, false},
-        {0x2F345008, 1, false, false}, {0x2F34500D, 1, true, false},   // 48 MHz / 48
-        {0xDD00000D, 1, true, false},                                  // 222 MHz / 222
-        {0x00200000, 27, false, false}, {0x0020001D, 27, true, true},
-    };
-    const auto at = std::find_if(std::begin(kKnown), std::end(kKnown), [&](const Setting& s) { return s.control == control; });
-    return at == std::end(kKnown) ? nullptr : at;
+// Megahertz of the clock a control word chooses; 0: it does not tick, or is not modelled.
+static std::uint32_t clock_of(std::uint32_t control) {
+    switch (control >> 20 & 0xF) {
+    case 0: return 222;
+    case 1: return 37;
+    case 2: return (control >> 8 & 7) == 0 ? 27 : 0;
+    case 3: return 48;
+    default: return 0;
+    }
 }
 
 SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
@@ -50,7 +48,8 @@ SocTimer::~SocTimer() { scheduler_.cancel(event_); }
 void SocTimer::reset() {
     scheduler_.cancel(event_);
     event_ = 0;
-    running_ = nullptr;
+    running_ = false;
+    control_ = 0;
     start_ = rounds_ = limit_ = 0;
     set_status(0);
 }
@@ -61,17 +60,17 @@ std::uint64_t SocTimer::count() const {
     const Picoseconds now = running_ ? now_() : 0;
     if (!running_ || now <= started_)
         return start_;
-    const std::uint64_t whole = start_ + (now - started_) / kMicrosecond * running_->mhz +
-                                (now - started_) % kMicrosecond * running_->mhz / kMicrosecond;
-    if (running_->repeats && limit_)
+    const std::uint64_t ticks = (now - started_) / kMicrosecond * mhz_ + (now - started_) % kMicrosecond * mhz_ / kMicrosecond;
+    const std::uint64_t whole = start_ + ticks / divider_;
+    if ((control_ & kAgain) && limit_)
         return whole % limit_;
     return kind_ == Kind::Word ? whole & 0xFFFFFFFF : whole;
 }
 
 // The first moment at which this many counts have passed since started_.
 Picoseconds SocTimer::time_of(std::uint64_t ticks) const {
-    const std::uint32_t mhz = running_->mhz;
-    return started_ + ticks / mhz * kMicrosecond + (ticks % mhz * kMicrosecond + mhz - 1) / mhz;
+    ticks *= divider_;
+    return started_ + ticks / mhz_ * kMicrosecond + (ticks % mhz_ * kMicrosecond + mhz_ - 1) / mhz_;
 }
 
 void SocTimer::settle() {
@@ -87,10 +86,14 @@ void SocTimer::arrange() {
     if (!running_)
         return;
     std::uint64_t ticks;
-    if (running_->repeats) {
+    if (control_ & kAgain) {
         if (!limit_)
             return unknown("started to repeat with a limit of 0");
         ticks = (rounds_ + 1) * limit_ - start_;  // back at 0
+    } else if (control_ & kFull) {
+        ticks = (rounds_ + 1) * (std::uint64_t{1} << 32) - start_;
+    } else if (!(control_ & kLimit)) {
+        return;
     } else {
         // One count after the limit (docs/STANDINS.md, 92). All ones, or a limit that has
         // passed: nothing.
@@ -98,9 +101,9 @@ void SocTimer::arrange() {
         if (limit_ == none || count() > limit_)
             return;
         ticks = limit_ - start_ + 1;
-        if (ticks > UINT64_MAX / 2 / kMicrosecond)
-            return;  // months away
     }
+    if (ticks > UINT64_MAX / 2 / kMicrosecond / divider_)
+        return;  // months away
     const Picoseconds at = time_of(ticks);
     event_ = scheduler_.schedule(at > scheduler_.now() ? at - scheduler_.now() : 0, [this] { matched(); });
 }
@@ -108,7 +111,7 @@ void SocTimer::arrange() {
 void SocTimer::matched() {
     event_ = 0;
     set_status(kStatusBits);
-    if (running_ && running_->repeats) {
+    if (running_ && (control_ & (kAgain | kFull))) {
         rounds_++;
         arrange();
     }
@@ -128,7 +131,15 @@ std::uint32_t SocTimer::read(Addr offset, unsigned size) {
         return static_cast<std::uint32_t>(offset ? count() >> 32 : count());
     if (size == 4 && kind_ == Kind::Word && offset == 0x04)
         return static_cast<std::uint32_t>(count());
-    throw UnmappedOffset(name(), offset);  // nobody has read the others
+    if (size == 4 && offset == (kind_ == Kind::Long ? 0x1Cu : 0x08u))
+        return control_;
+    if (size == 4 && offset == (kind_ == Kind::Long ? 0x18u : 0x14u))
+        return status_;
+    if (size == 4 && offset == (kind_ == Kind::Long ? 0x08u : 0x00u))
+        return static_cast<std::uint32_t>(limit_);
+    if (size == 4 && kind_ == Kind::Long && offset == 0x0C)
+        return static_cast<std::uint32_t>(limit_ >> 32);
+    throw UnmappedOffset(name(), offset);
 }
 
 void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
@@ -152,7 +163,7 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     case Register::Limit:
     case Register::LimitHigh:
-        if (running_ && running_->repeats)
+        if (running_ && (control_ & kAgain))
             settle();
         limit_ = with_word(limit_, which == Register::LimitHigh, value);
         break;
@@ -164,13 +175,17 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
             set_status(0);
         return;
     case Register::Control: {
-        const Setting* next = setting(value);
-        if (!next)
+        const std::uint32_t mode = value & 0xFF;
+        if ((mode & ~kModes) || (mode & kLimit) == 4 || ((mode & kFull) && (kind_ == Kind::Long || (mode & kLimit))) ||
+            ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value)))
             return unknown("control written with " + hex(value));
-        if (next == running_)
+        if (value == control_)
             return;
         settle();
-        running_ = next->run ? next : nullptr;
+        control_ = value;
+        running_ = value & kRun;
+        mhz_ = clock_of(value);
+        divider_ = (value >> 24) + 1;
         started_ = now_();
         break;
     }

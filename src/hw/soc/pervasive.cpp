@@ -18,23 +18,30 @@ Pervasive::Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision
 }
 
 namespace {
-// Bus operations: 1 written to one of the first two starts it, and it is over when its
-// bit in the status word is set. Writing ones to the status word clears those bits. Bit
-// 0 is set from the start; what sets it is not known.
-constexpr Addr kBusOperationA = 0x5C, kBusOperationB = 0x60, kBusStatus = 0xC0;
-constexpr std::uint32_t kStatusAtReset = 1, kStatusA = 8, kStatusB = 0x10;
+// Bus operations: 1 written to one of the four words (the GPU's, Venezia's, the PSP's RAM
+// and its bus) starts it, and it is over when its bit in the status word is set. Writing
+// ones to the status word clears those bits. Bit 0 is set from the start; what sets it is
+// not known.
+constexpr Addr kBusOperations = 0x54, kBusStatus = 0xC0;
+constexpr std::uint32_t kStatusAtReset = 1;
+constexpr bool is_bus_operation(Addr o) { return o >= kBusOperations && o < kBusOperations + 0x10 && !(o & 3); }
+constexpr std::uint32_t bus_status_bit(Addr o) { return 2u << (o - kBusOperations) / 4; }
 }  // namespace
 
 void Pervasive::reset() {
     regs_.clear();
     bus_status_ = kStatusAtReset;
+    if (venezia)
+        venezia->reset();
 }
 
 namespace {
 // Words SKBL reads, that read 0 here and are not known to be written (STANDINS).
 bool is_zero(Addr o) {
     switch (o) {
-    case 0x02F0: case 0x0300: case 0x0304: case 0x0308: case 0x3124: case 0x31A4:
+    case 0x02F0: case 0x0300: case 0x0304: case 0x0308:
+    // No memory card (0x10F40), nothing on a USB port (0x10F50).
+    case 0x10F40: case 0x10F50:
         return true;
     default:
         return false;
@@ -51,8 +58,20 @@ bool is_skbl_block(Addr o) {
         return false;
     }
 }
+// The same for the blocks the kernel starts.
+bool is_kernel_block(Addr o) {
+    return (o >= 0x070 && o <= 0x0F0 && o != 0x078 && o != 0x07C && o != 0x09C && !(o >= 0x0B4 && o <= 0x0BC) && o != 0x0EC)
+           || (o >= 0x100 && o <= 0x114) || o == 0x010 || o == 0x030 || o == 0x034 || (o >= 0x178 && o <= 0x180);
+}
+// Words that say which of the USB ports did something, or of the memory card: nothing
+// does. Ones written clear them.
+bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44 || o == 0x10F54; }
+constexpr Addr kUsbReady = 0x10F30, kUsbGate = 0x2090;
+constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
 // Voltage calibration words (sl/pervasive_clk.c): read-only.
-bool is_calibration(Addr o) { return !(o & 3) && ((o >= 0x4000 && o <= 0x4014) || (o >= 0x40A4 && o <= 0x40AC)); }
+bool is_calibration(Addr o) {
+    return !(o & 3) && ((o >= 0x4000 && o <= 0x4014) || (o >= 0x4040 && o <= 0x404C) || (o >= 0x4060 && o <= 0x406C) || (o >= 0x40A4 && o <= 0x40AC));
+}
 }  // namespace
 
 // The registers the loaders are known to use (docs/hardware/pervasive.md). Each is
@@ -69,17 +88,28 @@ bool Pervasive::is_storage(Addr o) {
     case 0x3010: case 0x3094: case 0x30C0: case 0x30C4:                            // clocks
     case 0x10FC0:
     // NSKBL, for the SD controllers: a setting each for two of them, resets, clock gates.
-    case 0x0110: case 0x0114: case 0x10A4: case 0x10A8: case 0x20A4: case 0x20A8:
+    case 0x0110: case 0x0114:
+    // The kernel: the camera's, by the wiki; the memory stick controller's clock.
+    case 0x0144: case 0x30B0:
+    // The clock of the ARM cores and its divider, which do not change how fast they run here.
+    case 0x3004: case 0x0140:
+    // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
+    case 0x0034: case 0x0038: case 0x0084: case 0x0088: case 0x008C: case 0x017C: case 0x0190: case 0x10F58:
+    case 0x3020: case 0x3030: case 0x3044: case 0x3060: case 0x3064: case 0x3068: case 0x3070: case 0x30A4:
+    case 0x31D0: case 0x31E0: case 0x31F0: case 0x3210: case 0x3214:
         return true;
     default:
         break;
     }
     if (o & 3)
         return false;
-    if ((o >= 0x1000 && o < 0x3000) && is_skbl_block(o & 0xFFF))
+    if ((o >= 0x10300 && o <= 0x10310) || o == 0x10380 || (o >= 0x10390 && o <= 0x103BC) || o == 0x10400 || o == 0x10E08 || o == 0x10E44)
+        return true;  // Venezia's windows on the memory, its interrupts and its start
+    if ((o >= 0x1000 && o < 0x3000) && (is_skbl_block(o & 0xFFF) || is_kernel_block(o & 0xFFF)))
         return true;
     return (o >= 0x1120 && o <= 0x113C)     // UART resets
            || (o >= 0x2120 && o <= 0x213C)  // UART gates
+           || (o >= 0x3100 && o <= 0x31C8)  // the pixel clocks of the two displays
            || (o >= 0x5000 && o <= 0x501C); // UART clock generators
 }
 
@@ -96,6 +126,8 @@ std::uint32_t Pervasive::peek(Addr offset) const {
 }
 
 std::uint32_t Pervasive::read(Addr offset, unsigned size) {
+    if (venezia && offset - kVeneziaDoorbells < 0x1000)
+        return venezia->read(offset - kVeneziaDoorbells, size);
     if (size != 4)
         throw UnmappedOffset(name(), offset);
     if (offset == kRevision)
@@ -104,8 +136,14 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
         return cache_status_;  // read-only, like the revision
     if (offset == kBusStatus)
         return bus_status_;
-    if (offset == kBusOperationA || offset == kBusOperationB || is_zero(offset))
+    if (is_bus_operation(offset) || is_zero(offset) || is_quiet_state(offset))
         return 0;
+    if (offset == kUsbReady) {  // a port is ready once its clock runs
+        std::uint32_t ports = 0;
+        for (unsigned n = 0; n < 3; n++)
+            ports |= (peek(kUsbGate + 4 * n) != 0) << n;
+        return ports;
+    }
     if (is_calibration(offset))
         return 0;  // not calibrated: the loader then leaves the rails alone (STANDINS)
     if (!is_storage(offset))
@@ -114,17 +152,21 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
 }
 
 void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
+    if (venezia && offset - kVeneziaDoorbells < 0x1000)
+        return venezia->write(offset - kVeneziaDoorbells, size, value);
     if (size == 4 && offset == kBusStatus) {
         bus_status_ &= ~value;
         return;
     }
-    if (size == 4 && (offset == kBusOperationA || offset == kBusOperationB)) {
+    if (size == 4 && is_quiet_state(offset))
+        return;
+    if (size == 4 && is_bus_operation(offset)) {
         if (value != 1) {
-            diag_.stop("unknown bus operation", std::string(offset == kBusOperationA ? "0x5c" : "0x60") +
-                                                    " of pervasive written with " + hex32(value) + ": only 1 is modelled");
+            diag_.stop("unknown bus operation", hex32(static_cast<std::uint32_t>(offset)) + " of pervasive written with " + hex32(value) +
+                                                    ": only 1 is modelled");
             return;
         }
-        bus_status_ |= offset == kBusOperationA ? kStatusA : kStatusB;  // done as it starts
+        bus_status_ |= bus_status_bit(offset);  // done as it starts
         return;
     }
     if (size != 4 || !is_storage(offset))
@@ -145,6 +187,8 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     }
     regs_[offset] = value;
+    if (offset == kVeneziaReset && on_venezia_reset)
+        on_venezia_reset(value & 1);
     if (offset == kArmReset && events_)
         events_("arm reset", hex32(value));
 }

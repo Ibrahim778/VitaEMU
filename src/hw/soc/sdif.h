@@ -1,11 +1,14 @@
-// The SD host controller (SDIF) in front of the eMMC, to the extent second_loader
-// drives it: commands and responses, PIO reads, ADMA2 reads, status bits that are
-// cleared by writing ones. Everything finishes at once. docs/hardware/sdif-emmc.md.
+// The SD host controller (SDIF) in front of the eMMC, to the extent the loaders and the
+// kernel drive it: commands and responses, data both ways by PIO and ADMA2, status bits
+// that are cleared by writing ones, and an interrupt. Everything finishes at once. docs/hardware/sdif-emmc.md.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <utility>
+#include <vector>
 
 #include "core/bus.h"
 #include "core/device.h"
@@ -19,6 +22,7 @@ public:
     // `name` is a literal: there are three of these.
     Sdif(Bus& bus, Diagnostics& diag, const char* name = "sdif0");
     void attach(EmmcCard* card) { card_ = card; }
+    std::function<void(bool)> on_interrupt;
 
     const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -29,8 +33,11 @@ public:
 
 private:
     void run_command(std::uint16_t command);
-    bool adma_deliver(const Bytes& data);
-    void fail(std::uint16_t error_bits);
+    using Parts = std::vector<std::pair<Addr, std::size_t>>;
+    bool adma_parts(std::size_t size, Parts& parts);
+    void raise(std::uint16_t normal, std::uint16_t errors = 0);
+    void line();
+    void access(Addr offset, unsigned size, std::uint32_t value);
 
     Bus& bus_;
     Diagnostics& diag_;
@@ -46,6 +53,9 @@ private:
     std::array<std::uint16_t, 4> enables_{};  // 0x34, 0x36, 0x38, 0x3A
     std::deque<std::uint8_t> fifo_;           // PIO data the guest has yet to read
     std::size_t fifo_block_left_ = 0;         // bytes of the present block still in it
+    Bytes outgoing_;                          // PIO data for the card
+    std::size_t outgoing_wanted_ = 0;         // all of it
+    bool level_ = false;
     std::uint64_t commands_ = 0;
 };
 

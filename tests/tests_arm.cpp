@@ -1415,6 +1415,25 @@ void arm_ldrex_strex() {
     CHECK(rig.mode() == kSvcMode && !rig.diag.stopped());
 }
 
+// strex with one register for the data and the status: unpredictable by the architecture,
+// and on the Cortex-A9 the data is stored first. The console's kernel has it.
+void arm_strex_same_register() {
+    Rig rig;
+    rig.load(0x9000, {0x1234});
+    rig.load(0, {
+                    movw(1, 0x9000),    // 00: movw r1, #0x9000
+                    mov_imm(0, 0x5A),   // 04: mov r0, #0x5A
+                    0xE1912F9Fu,        // 08: ldrex r2, [r1]
+                    0xE1810F90u,        // 0C: strex r0, r0, [r1]   (succeeds: r0 = 0)
+                    mov_imm(4, 0xA5),   // 10: mov r4, #0xA5
+                    0xE1814F94u,        // 14: strex r4, r4, [r1]   (fails: r4 = 1)
+                    b(0x18, 0x18),      // 18: b .
+                });
+    const RunResult r = rig.core.run(6);
+    CHECK(r.cycles == 6 && rig.core.pc() == 0x18 && !rig.diag.stopped());
+    CHECK(rig.core.reg(0) == 0 && rig.core.reg(4) == 1 && rig.mem32(0x9000) == 0x5A);
+}
+
 // The registers a boot loader writes that the architecture leaves to the processor,
 // and the ID registers it reads. Each is written and read back in secure supervisor mode.
 void arm_impdef_registers() {
@@ -1976,6 +1995,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
     tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
     tests["arm_ldrex_strex"] = arm_ldrex_strex;
+    tests["arm_strex_same_register"] = arm_strex_same_register;
     tests["arm_wfe_event_register"] = arm_wfe_event_register;
     tests["arm_sev_reported"] = arm_sev_reported;
     tests["arm_wfe_encodings"] = arm_wfe_encodings;

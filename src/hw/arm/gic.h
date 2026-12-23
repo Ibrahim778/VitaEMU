@@ -91,7 +91,7 @@ private:
 
     Diagnostics& diag_;
     std::uint32_t control_ = 0;  // bit 0: secure interrupts forwarded; bit 1: non-secure ones
-    std::array<std::uint32_t, kWords> enabled_{}, group_{}, active_{}, level_{};  // word 0 not used
+    std::array<std::uint32_t, kWords> enabled_{}, group_{}, active_{}, level_{}, edge_{}, latched_{};  // word 0 not used
     std::array<std::uint8_t, kInterrupts> priority_{}, target_{};
     std::array<Core, kCores> cores_;
 

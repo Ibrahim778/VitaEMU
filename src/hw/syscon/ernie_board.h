@@ -9,6 +9,7 @@
 #include "common/bytes.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/board/touch_panel.h"
 
 namespace vitaemu {
 
@@ -49,6 +50,8 @@ public:
     void on_byte(std::function<std::uint8_t(std::uint8_t from_syscon)> other_end);
     void on_frame_done(std::function<void(bool level)> line);
     void on_link(std::function<void(bool open)> line);  // P5.6
+
+    TouchPanel& touch(unsigned panel);  // 0 the front, 1 the back
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

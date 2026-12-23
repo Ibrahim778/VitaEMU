@@ -27,6 +27,7 @@ bool is_operation(Addr o) {
     case 0x770:  // invalidate a line by physical address
     case 0x77C:  // invalidate by way
     case 0x7B0:  // clean a line by physical address
+    case 0x7F0:  // clean and invalidate a line by physical address
     case 0x7FC:  // clean and invalidate by way
         return true;
     default:

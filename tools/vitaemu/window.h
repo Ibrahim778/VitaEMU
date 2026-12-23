@@ -1,0 +1,19 @@
+// A window with the panel's picture in it, on a thread of its own.
+#pragma once
+
+#include <memory>
+
+#include "hw/display/picture.h"
+
+class Window {
+public:
+    Window();   // throws std::runtime_error if there cannot be one
+    ~Window();  // closes it
+    void show(const vitaemu::Picture& picture);
+    bool wants_more() const;  // open, and the last picture has been up for 1/60 of a second
+    bool closed() const;      // by the user
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};

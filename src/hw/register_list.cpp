@@ -15,13 +15,16 @@ RegisterList::Kind RegisterList::kind(Addr offset, unsigned size) const {
 }
 
 std::uint32_t RegisterList::read(Addr offset, unsigned size) {
-    if (kind(offset, size) == Kind::WriteOnly)
-        throw UnmappedOffset(name_, offset);
-    return peek(offset);
+    switch (kind(offset, size)) {
+    case Kind::WriteOnly: throw UnmappedOffset(name_, offset);
+    case Kind::ReadZero: case Kind::Starts: return 0;
+    default: return peek(offset);
+    }
 }
 
 void RegisterList::write(Addr offset, unsigned size, std::uint32_t value) {
-    kind(offset, size);
+    if (kind(offset, size) == Kind::ReadZero)
+        throw UnmappedOffset(name_, offset);
     values_[offset] = value;
 }
 

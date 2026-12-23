@@ -61,12 +61,14 @@ EmmcCard::EmmcCard(BlockDevice& device, Diagnostics& diag) : device_(device), di
     ext_csd_[192] = 5;  // EXT_CSD_REV: 4.41
     ext_csd_[194] = 2;  // CSD_STRUCTURE
     ext_csd_[196] = 3;  // CARD_TYPE: 26 and 52 MHz
+    ext_csd_[224] = 1;  // HC_ERASE_GRP_SIZE: 512 KiB
+    ext_csd_[221] = 8;  // HC_WP_GRP_SIZE: 8 of those, 4 MiB
 }
 
 void EmmcCard::power_on() {
     state_ = State::Idle;
     rca_ = 0;
-    block_count_ = 0;
+    block_count_ = write_count_ = 0;
     ext_csd_[175] = ext_csd_[183] = ext_csd_[185] = 0;
 }
 
@@ -78,6 +80,16 @@ std::uint32_t EmmcCard::status() const {
 bool EmmcCard::stop(unsigned index, const std::string& why) {
     diag_.stop("emmc card", "CMD" + std::to_string(index) + ": " + why);
     return false;
+}
+
+void EmmcCard::take(ByteSpan data) {
+    if (!write_count_ || data.size() != std::size_t{write_count_} * kSectorSize) {
+        diag_.stop("emmc card", "data the card did not ask for");
+        return;
+    }
+    device_.write(write_at_, write_count_, data);
+    write_count_ = 0;
+    diag_.payload(Channel::Emmc, "emmc data to the card", data.size());
 }
 
 bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
@@ -98,6 +110,16 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         r1();
         reply.data = std::move(data);
         diag_.payload(Channel::Emmc, "emmc data", reply.data.size());
+        return true;
+    };
+    const auto write = [&](std::uint32_t lba, std::uint32_t count) {
+        if (std::uint64_t{lba} + count > device_.sector_count())
+            return stop(index, "a write of " + std::to_string(count) + " sectors at sector " + std::to_string(lba) +
+                                   " runs past the end of the device");
+        r1();
+        write_at_ = lba;
+        write_count_ = count;
+        reply.wants = std::size_t{count} * kSectorSize;
         return true;
     };
 
@@ -152,7 +174,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return false;
 
     // Everything else needs the card selected.
-    static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23};
+    static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
     bool modelled = false;
     for (unsigned k : known)
         modelled = modelled || k == index;
@@ -191,6 +213,19 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         block_count_ = 0;
         return read(argument, count);
     }
+    case 24:  // WRITE_BLOCK
+        return write(argument, 1);
+    case 25: {  // WRITE_MULTIPLE_BLOCK, after CMD23
+        if (block_count_ == 0)
+            return stop(index, "a write with no block count set first is not modelled");
+        const std::uint32_t count = block_count_;
+        block_count_ = 0;
+        return write(argument, count);
+    }
+    case 30:  // SEND_WRITE_PROT: a bit for each of 32 groups. None is protected.
+        r1();
+        reply.data.assign(4, 0);
+        return true;
     case 23:  // SET_BLOCK_COUNT
         if ((argument & 0xFFFF) == 0 || (argument >> 16) != 0)
             return stop(index, "a block count of " + hex32(argument));

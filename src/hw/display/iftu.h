@@ -1,0 +1,93 @@
+// The IFTUs: engines that fetch a picture from memory, scale and convert it. Two planes
+// each feed the built-in panel and HDMI; a fifth engine writes to memory again.
+// docs/hardware/display.md.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "core/bus.h"
+#include "core/device.h"
+#include "core/diagnostics.h"
+#include "hw/display/picture.h"
+
+namespace vitaemu {
+
+// The registers of one engine, and what they ask for.
+class IftuEngine {
+public:
+    static bool has(Addr offset);       // a register that keeps what is written
+    std::uint32_t& at(Addr offset) { return regs_[offset / 4]; }
+    std::uint32_t at(Addr offset) const { return regs_[offset / 4]; }
+    void clear() { regs_.fill(0); }
+
+    bool shows(unsigned bank) const;    // the bank is not switched off
+    Surface source(unsigned bank) const;
+    Surface target(unsigned bank) const;
+    // The target's pixels: the source scaled, placed on the background, and through the
+    // matrix when the formats are of two kinds. Null, or why it cannot be done.
+    const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out) const;
+
+private:
+    std::array<std::uint32_t, 0x100> regs_{};
+};
+
+// The planes of one output and what puts them together.
+class IftuHead : public Device {  // 0xE5020000, 0xE5030000; size 0x3000
+public:
+    IftuHead(unsigned head, Bus& bus, Diagnostics& diag);
+
+    std::function<void(unsigned plane, bool level)> on_interrupt;
+    std::function<bool()> scanning;     // a picture is on its way out
+
+    void fetch();                       // a new picture begins: the chosen banks are taken
+    // What is shown now, from the memory as it is. Nothing: false.
+    bool picture(Picture& out);
+
+    const char* name() const override { return name_.c_str(); }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+private:
+    void line(unsigned plane);
+    void stop(unsigned plane, const char* why);
+
+    const std::string name_;
+    Bus& bus_;
+    Diagnostics& diag_;
+    struct Plane {
+        IftuEngine engine;
+        unsigned bank = 0;              // the one being shown
+        std::uint32_t status = 0;
+        bool level = false;
+    };
+    std::array<Plane, 2> planes_;
+    std::array<std::uint32_t, 9> control_{};
+};
+
+class IftuConverter : public Device {  // 0xE5040000, size 0x1000
+public:
+    IftuConverter(Bus& bus, Diagnostics& diag) : bus_(bus), diag_(diag) {}
+
+    std::function<void(bool)> on_interrupt;
+
+    const char* name() const override { return "iftu 2"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+private:
+    void line();
+
+    Bus& bus_;
+    Diagnostics& diag_;
+    IftuEngine engine_;
+    std::uint32_t status_ = 0;
+    bool level_ = false;
+};
+
+}  // namespace vitaemu

@@ -161,6 +161,20 @@ void FileBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in)
 
 // ---------------------------------------------------------------- overlay
 
+void ScratchBlockDevice::read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
+    base_->read(lba, count, out);
+    for (auto it = changed_.lower_bound(lba); it != changed_.end() && it->first < lba + count; ++it)
+        std::copy(it->second.begin(), it->second.end(), out.begin() + static_cast<std::ptrdiff_t>((it->first - lba) * kSectorSize));
+}
+
+void ScratchBlockDevice::write(std::uint64_t lba, std::uint32_t count, ByteSpan in) {
+    check_range(lba, count, in.size());
+    for (std::uint32_t i = 0; i < count; i++) {
+        const ByteSpan sector = in.subspan(i * kSectorSize, kSectorSize);
+        changed_[lba + i].assign(sector.begin(), sector.end());
+    }
+}
+
 OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,
                                        ByteSpan fingerprint)
     : base_(std::move(base)) {

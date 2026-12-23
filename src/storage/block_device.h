@@ -64,6 +64,20 @@ private:
     bool writable_ = false;
 };
 
+// A base that stays as it is: what is written is kept in memory and gone with this.
+class ScratchBlockDevice final : public BlockDevice {
+public:
+    explicit ScratchBlockDevice(std::shared_ptr<BlockDevice> base) : base_(std::move(base)) {}
+    std::uint64_t sector_count() const override { return base_->sector_count(); }
+    void read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) override;
+    void write(std::uint64_t lba, std::uint32_t count, ByteSpan in) override;
+    std::size_t changed_sectors() const { return changed_.size(); }
+
+private:
+    std::shared_ptr<BlockDevice> base_;
+    std::map<std::uint64_t, Bytes> changed_;
+};
+
 // A read-only base with the changed sectors kept in a file of their own. The file
 // records which base it belongs to (a 32-byte fingerprint the caller supplies) and is
 // refused over any other.

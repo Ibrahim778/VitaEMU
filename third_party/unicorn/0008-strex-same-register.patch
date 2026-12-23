@@ -1,0 +1,16 @@
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 4313ada..f8db69a 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -9364,7 +9364,10 @@ static bool op_strex(DisasContext *s, arg_STREX *a, MemOp mop, bool rel)
+ 
+     /* We UNDEF for these UNPREDICTABLE cases.  */
+     if (a->rd == 15 || a->rn == 15 || a->rt == 15
+-        || a->rd == a->rn || a->rd == a->rt
++        || a->rd == a->rn
++        /* VitaEMU: the Cortex-A9 stores the data, then writes the status
++           over it, and its compilers rely on that. */
++        || (!s->uc->vita_system && a->rd == a->rt)
+         || (!v8a && s->thumb && (a->rd == 13 || a->rt == 13))
+         || (mop == MO_64
+             && (a->rt2 == 15

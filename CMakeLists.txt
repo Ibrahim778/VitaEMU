@@ -71,7 +71,8 @@ else()
 endif()
 
 add_library(vitaemu_common STATIC
-    src/common/io.cpp)
+    src/common/io.cpp
+    src/common/png.cpp)
 target_include_directories(vitaemu_common PUBLIC src)
 
 add_library(vitaemu_crypto STATIC
@@ -131,6 +132,14 @@ add_library(vitaemu_ernie STATIC
     src/hw/syscon/k0r_timers.cpp
     src/hw/syscon/k0r_i2c.cpp
     src/hw/syscon/k0r_host_link.cpp
+    src/hw/syscon/k0r_adc.cpp
+    src/hw/syscon/k0r_multiplier.cpp
+    src/hw/syscon/k0r_serial.cpp
+    src/hw/board/touch_panel.cpp
+    src/hw/board/audio_codec.cpp
+    src/hw/venezia/venezia_model.cpp
+    src/hw/gpu/gpu_memory.cpp
+    src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)
 target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
@@ -151,6 +160,13 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/spi.cpp
     src/hw/soc/cmep_control.cpp
     src/hw/soc/soc_timer.cpp
+    src/hw/soc/i2c.cpp
+    src/hw/display/picture.cpp
+    src/hw/display/iftu.cpp
+    src/hw/display/dsi.cpp
+    src/hw/soc/spi_master.cpp
+    src/hw/board/oled_panel.cpp
+    src/hw/soc/dmac.cpp
     src/hw/cmep/bignum.cpp
     src/hw/soc/ddrc.cpp
     src/hw/emmc/card.cpp
@@ -168,7 +184,7 @@ add_library(vitaemu_machine STATIC
     src/machine/run_command.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie)
 
-add_executable(vitaemu tools/vitaemu/main.cpp)
+add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/window.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine)
 
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
@@ -234,7 +250,7 @@ foreach(t
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
-        arm_mmu_short_descriptors arm_ldrex_strex arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
+        arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
         arm_code_dropped_on_invalidate arm_code_dropped_through_alias arm_code_dropped_in_own_block

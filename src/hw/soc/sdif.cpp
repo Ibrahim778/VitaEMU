@@ -10,7 +10,8 @@ namespace vitaemu {
 namespace {
 
 // Normal status bits.
-constexpr std::uint16_t kCommandComplete = 0x0001, kTransferComplete = 0x0002, kBufferReadReady = 0x0020;
+constexpr std::uint16_t kCommandComplete = 0x0001, kTransferComplete = 0x0002, kBufferWriteReady = 0x0010,
+                        kBufferReadReady = 0x0020;
 constexpr std::uint16_t kErrorSummary = 0x8000;
 // Error status bits.
 constexpr std::uint16_t kCommandTimeout = 0x0001;
@@ -35,6 +36,22 @@ void Sdif::reset() {
     enables_.fill(0);
     fifo_.clear();
     fifo_block_left_ = 0;
+    outgoing_.clear();
+    outgoing_wanted_ = 0;
+    line();
+}
+
+// A status bit appears only if it is enabled; the line needs the other enable as well.
+void Sdif::raise(std::uint16_t normal, std::uint16_t errors) {
+    normal_status_ |= normal & enables_[0];
+    error_status_ |= errors & enables_[1];
+    line();
+}
+
+void Sdif::line() {
+    const bool level = (normal_status_ & enables_[2]) || (error_status_ & enables_[3]);
+    if (level != std::exchange(level_, level) && on_interrupt)
+        on_interrupt(level);
 }
 
 std::uint32_t Sdif::read(Addr offset, unsigned size) {
@@ -62,14 +79,14 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
         fifo_block_left_ -= size < fifo_block_left_ ? size : fifo_block_left_;
         if (fifo_block_left_ == 0) {
             if (fifo_.empty()) {
-                normal_status_ |= kTransferComplete;
+                raise(kTransferComplete);
             } else {
                 const std::size_t block = block_size_ & 0xFFF;
                 fifo_block_left_ = fifo_.size() < block ? fifo_.size() : block;
-                normal_status_ |= kBufferReadReady;
+                raise(kBufferReadReady);
             }
         }
-        return 0 == size ? 0 : value;
+        return value;
     }
     case 0x24: {
         need(4);
@@ -79,6 +96,8 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
             state |= 0x00050000;
         if (!fifo_.empty())
             state |= 0x00000800;
+        if (outgoing_wanted_)
+            state |= 0x00000400;  // buffer write enable
         return state;
     }
     case 0x28: need(1); return host_control_;
@@ -98,6 +117,11 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
 }
 
 void Sdif::write(Addr offset, unsigned size, std::uint32_t value) {
+    access(offset, size, value);
+    line();
+}
+
+void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
     const auto need = [&](unsigned want) {
         if (size != want)
             throw UnmappedOffset(name(), offset);
@@ -108,6 +132,21 @@ void Sdif::write(Addr offset, unsigned size, std::uint32_t value) {
     case 0x08: need(4); argument_ = value; break;
     case 0x0C: need(2); transfer_mode_ = static_cast<std::uint16_t>(value); break;
     case 0x0E: need(2); run_command(static_cast<std::uint16_t>(value)); break;
+    case 0x20: {
+        if (outgoing_.size() + size > outgoing_wanted_)
+            throw UnmappedOffset(name(), offset);  // nobody wants it: a guest error
+        for (unsigned i = 0; i < size; i++)
+            outgoing_.push_back(static_cast<std::uint8_t>(value >> 8 * i));
+        const std::size_t block = block_size_ & 0xFFF;
+        if (outgoing_.size() == outgoing_wanted_) {
+            outgoing_wanted_ = 0;
+            card_->take(std::exchange(outgoing_, {}));
+            raise(kTransferComplete);
+        } else if (outgoing_.size() % block == 0) {
+            raise(kBufferWriteReady);
+        }
+        break;
+    }
     case 0x28: need(1); host_control_ = static_cast<std::uint8_t>(value); break;
     case 0x29: need(1); power_ = static_cast<std::uint8_t>(value); break;
     case 0x2C:
@@ -123,6 +162,8 @@ void Sdif::write(Addr offset, unsigned size, std::uint32_t value) {
         } else if (value & 6) {
             fifo_.clear();  // the command or data line
             fifo_block_left_ = 0;
+            outgoing_.clear();
+            outgoing_wanted_ = 0;
         }
         break;
     case 0x30: need(2); normal_status_ &= static_cast<std::uint16_t>(~value); break;
@@ -137,10 +178,6 @@ void Sdif::write(Addr offset, unsigned size, std::uint32_t value) {
     }
 }
 
-void Sdif::fail(std::uint16_t error_bits) {
-    error_status_ |= error_bits;
-}
-
 void Sdif::run_command(std::uint16_t command) {
     commands_++;
     const unsigned index = command >> 8;
@@ -148,10 +185,12 @@ void Sdif::run_command(std::uint16_t command) {
     const bool data_present = (command & 0x20) != 0;
     fifo_.clear();
     fifo_block_left_ = 0;
+    outgoing_.clear();
+    outgoing_wanted_ = 0;
 
     EmmcCard::Reply reply;
     if (!card_ || !card_->command(index, argument_, reply)) {
-        fail(kCommandTimeout);  // nobody answered
+        raise(0, kCommandTimeout);  // nobody answered
         return;
     }
 
@@ -174,20 +213,22 @@ void Sdif::run_command(std::uint16_t command) {
     if (response_type == 3)
         raised |= kTransferComplete;  // the busy signal has ended
 
-    if (data_present != !reply.data.empty()) {
+    const bool to_card = reply.wants != 0;
+    const std::size_t size = to_card ? reply.wants : reply.data.size();
+    if (data_present != (size != 0)) {
         diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about whether data follows");
         return;
     }
     if (data_present) {
-        if (!(transfer_mode_ & 0x10)) {
-            diag_.stop("sdif", "CMD" + std::to_string(index) + ": data towards the card is not modelled");
+        if (to_card != !(transfer_mode_ & 0x10)) {
+            diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about the way the data goes");
             return;
         }
         const std::size_t block = block_size_ & 0xFFF;
         const std::size_t blocks = (transfer_mode_ & 0x02) ? block_count_ : 1;
-        if (block * blocks != reply.data.size()) {
+        if (block * blocks != size) {
             diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host expects " + std::to_string(block * blocks) +
-                                   " bytes, a different size from the card's " + std::to_string(reply.data.size()));
+                                   " bytes, a different size from the card's " + std::to_string(size));
             return;
         }
         if (transfer_mode_ & 0x01) {
@@ -195,25 +236,41 @@ void Sdif::run_command(std::uint16_t command) {
                 diag_.stop("sdif", "CMD" + std::to_string(index) + ": DMA other than 32-bit ADMA2 is not modelled");
                 return;
             }
-            if (!adma_deliver(reply.data))
+            Parts parts;
+            if (!adma_parts(size, parts))
                 return;
+            Bytes& data = reply.data;
+            data.resize(size);
+            std::size_t offset = 0;
+            for (const auto& [at, take] : parts) {
+                const std::span<std::uint8_t> part(data.data() + offset, take);
+                if (!(to_card ? bus_.read_block(at, part) : bus_.write_block(at, part))) {
+                    diag_.stop("sdif", "an ADMA2 target at " + hex32(at) + " crosses out of its memory");
+                    return;
+                }
+                offset += take;
+            }
+            if (to_card)
+                card_->take(data);
             raised |= kTransferComplete;
+        } else if (to_card) {
+            outgoing_wanted_ = size;
+            raised |= kBufferWriteReady;
         } else {
             fifo_.assign(reply.data.begin(), reply.data.end());
             fifo_block_left_ = block;
             raised |= kBufferReadReady;
         }
     }
-    normal_status_ |= raised;
+    raise(raised);
 }
 
-// Walks the ADMA2 descriptor table and puts the data where it says. Everything is
-// checked before the first byte is written.
-bool Sdif::adma_deliver(const Bytes& data) {
-    std::vector<std::pair<Addr, std::size_t>> parts;
+// Walks the ADMA2 descriptor table: where `size` bytes are, or go. Everything is checked
+// before the first byte moves.
+bool Sdif::adma_parts(std::size_t size, Parts& parts) {
     std::size_t covered = 0;
     Addr at = adma_address_;
-    while (covered < data.size()) {
+    while (covered < size) {
         std::uint8_t d[8];
         if (!bus_.read_block(at, d)) {
             diag_.stop("sdif", "the ADMA2 table at " + hex32(at) + " is not in memory");
@@ -229,7 +286,7 @@ bool Sdif::adma_deliver(const Bytes& data) {
         if (length == 0)
             length = 0x10000;
         const Addr target = d[4] | d[5] << 8 | d[6] << 16 | static_cast<Addr>(d[7]) << 24;
-        const std::size_t take = length < data.size() - covered ? length : data.size() - covered;
+        const std::size_t take = length < size - covered ? length : size - covered;
         std::uint8_t probe[1];
         const std::uint64_t last = std::uint64_t{target} + take - 1;
         if (last > 0xFFFFFFFFu || !bus_.read_block(target, probe) || !bus_.read_block(static_cast<Addr>(last), probe)) {
@@ -239,20 +296,12 @@ bool Sdif::adma_deliver(const Bytes& data) {
         }
         parts.emplace_back(target, take);
         covered += take;
-        if ((attr & 0x02) && covered < data.size()) {
+        if ((attr & 0x02) && covered < size) {
             diag_.stop("sdif", "the ADMA2 table is shorter than the transfer: it ends after " + std::to_string(covered) +
-                                   " of " + std::to_string(data.size()) + " bytes");
+                                   " of " + std::to_string(size) + " bytes");
             return false;
         }
         at += 8;
-    }
-    std::size_t offset = 0;
-    for (const auto& [target, take] : parts) {
-        if (!bus_.write_block(target, ByteSpan(data.data() + offset, take))) {
-            diag_.stop("sdif", "an ADMA2 target at " + hex32(target) + " crosses out of its memory");
-            return false;
-        }
-        offset += take;
     }
     return true;
 }

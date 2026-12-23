@@ -89,10 +89,12 @@ public:
     // The same objects, for a second address space to map (VitaMachine's ARM bus).
     std::shared_ptr<Uart> uart_ptr(unsigned port) const { return uarts_.at(port); }
     std::shared_ptr<Gpio> gpio_ptr(unsigned port) const { return gpios_.at(port); }
+    std::shared_ptr<Spi> spi_ptr() const { return spi_; }
     std::shared_ptr<Pervasive> pervasive_ptr() const { return pervasive_; }
     std::shared_ptr<Ddrc> ddrc_ptr() const { return ddrc_; }
     std::shared_ptr<Sdif> sdif_ptr() const { return sdif_; }
     std::shared_ptr<Ram> secure_ram0() const { return secure_ram0_; }  // the scratch buffer
+    std::shared_ptr<Ram> secure_ram1() const { return secure_ram1_; }  // Venezia's, once the ARM runs
     std::shared_ptr<Ram> dram() const { return dram_; }
     Mailbox& mailbox() { return *mailbox_; }
     const Mailbox& mailbox() const { return *mailbox_; }
@@ -116,6 +118,7 @@ public:
     // Another syscon in place of the model (VitaMachine::attach_ernie): told of every
     // change of the request line, it works SPI 0 and pin 4 itself.
     std::function<void(bool level)> on_syscon_request;
+    std::function<void(unsigned pin, bool level)> on_board_pin;  // GPIO 0's other outputs
     // Rail voltages the program asked the syscon for, in order: rail, code.
     const std::vector<std::pair<unsigned, unsigned>>& voltages() const { return voltages_; }
 
@@ -149,7 +152,7 @@ private:
 
     Random random_;
     std::vector<MachineEvent> events_;
-    std::shared_ptr<Ram> secure_ram0_, dram_;
+    std::shared_ptr<Ram> secure_ram0_, secure_ram1_, dram_;
     std::shared_ptr<Mailbox> mailbox_;
     std::shared_ptr<BootStatus> boot_status_;
     std::shared_ptr<StatusBlock> status_block_;

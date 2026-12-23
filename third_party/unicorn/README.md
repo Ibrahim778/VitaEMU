@@ -182,6 +182,15 @@ Files changed:
   line drop (`tb_invalidate_phys_range`, which takes QEMU's own RAM addresses).
 - `qemu/target/arm/helper.c`: the four inner-shareable TLB operations.
 
+### 0008-strex-same-register.patch
+
+`strex r12, r12, [r3]`, with one register for the data and the status, is unpredictable
+by the architecture, and QEMU makes it an undefined instruction. The Cortex-A9 stores
+the data and then writes the status over it, and the kernel of the console has such
+instructions. In system mode this does the same, for every width of `strex`.
+
+- `qemu/target/arm/translate.c`: `op_strex`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

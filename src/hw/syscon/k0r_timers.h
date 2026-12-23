@@ -35,7 +35,8 @@ private:
     K0rRegisters& registers_;
     K0rInterruptUnit& interrupts_;
     Scheduler& scheduler_;
-    Channel channels_[3];
+    static constexpr unsigned kChannels = 5;
+    Channel channels_[kChannels];  // channel 0 of unit 1, then 1 to 4 of unit 0
 };
 
 // The real-time clock. Only its interrupt is modelled: it does not keep the time.

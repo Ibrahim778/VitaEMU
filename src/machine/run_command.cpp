@@ -5,6 +5,8 @@
 #include <stdexcept>
 
 #include "boot/install.h"
+#include "common/io.h"
+#include "common/png.h"
 #include "firmware/syscon_update.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
@@ -141,6 +143,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                                  (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
         };
 
+    vm.on_picture = [&] {
+        if (request.quit && request.quit())
+            vm.end_run();
+        Picture picture;
+        if (request.show && (!request.picture_wanted || request.picture_wanted()) && vm.picture(picture))
+            request.show(picture);
+    };
+
+    bool time_is_up = false;
+    if (request.time_limit)
+        vm.scheduler.schedule(*request.time_limit, [&] {
+            time_is_up = true;
+            vm.end_run();
+        });
     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
 
     const std::uint64_t on_cmep = machine.cpu.instructions();
@@ -179,6 +195,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say("still running after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + "); raise --max-instructions to go on");
         how = "still running at the instruction limit";
         break;
+    case VitaMachine::End::Ended:
+        say(std::string(time_is_up ? "still running at the time limit" : "ended by the user") + " after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + ")");
+        how = time_is_up ? "still running at the time limit" : "the user ended the run";
+        break;
     case VitaMachine::End::Asleep:
         say("every processor is asleep after " + count + " (" + where + ", mailbox word " +
             hex32(machine.mailbox().to_arm()) + "); " + vm.where());
@@ -197,6 +217,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         how = beyond ? "then it stopped, beyond what this build models" : "the run stopped";
         break;
     }
+    }
+    if (request.picture_file) {
+        Picture picture;
+        if (vm.picture(picture)) {
+            write_file(*request.picture_file, png_file(picture.width, picture.height, picture.pixels));
+            say("the panel's picture is in " + request.picture_file->string());
+        } else {
+            say("the panel shows nothing: no picture was written");
+        }
     }
     if (released && !held)
         say("second_loader reported success: the ARM is released to run the kernel boot loader");

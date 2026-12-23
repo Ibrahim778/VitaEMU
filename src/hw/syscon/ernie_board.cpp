@@ -7,10 +7,13 @@
 #include "core/bus.h"
 #include "cpu/rl78/k0r.h"
 #include "hw/syscon/flash_library.h"
+#include "hw/syscon/k0r_adc.h"
 #include "hw/syscon/k0r_host_link.h"
 #include "hw/syscon/k0r_i2c.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
+#include "hw/syscon/k0r_multiplier.h"
 #include "hw/syscon/k0r_registers.h"
+#include "hw/syscon/k0r_serial.h"
 #include "hw/syscon/k0r_timers.h"
 #include "hw/syscon/nvs_journal.h"
 
@@ -51,14 +54,13 @@ constexpr Stored kStored[] = {
     {0xF0035, "PU5", 1, 0},      {0xF0038, "PU8", 1, 0},      {0xF0039, "PU9", 1, 0},      {0xF003B, "PU11", 1, 0},
     {0xF0017, "ADPC", 1, 0},     {0xF0060, "NFEN0", 1, 0},    {0xFFFA5, "CKS0", 1, 0},     {0xFFFA0, "CMC", 1, 0},
     {kCsc, "CSC", 1, 0xC0},      {kOsts, "OSTS", 1, 7},       {0xF00F3, "OSMC", 1, 0},     {0xF00F0, "PER0", 1, 0},
-    {0xF00F1, "PER1", 1, 0},     {0xF0114, "SMR02", 2, 0},    
-    {0xF011C, "SCR02", 2, 0},    {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
+    {0xF00F1, "PER1", 1, 0},     {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
     {0xF016A, "SOE1", 2, 0},     {0xF0204, "SIR20", 2, 0},    {0xF0206, "SIR21", 2, 0},    {0xF0208, "SMR20", 2, 0},
     {0xF020A, "SMR21", 2, 0},    {0xF020C, "SCR20", 2, 0},    {0xF020E, "SCR21", 2, 0},    {0xF0216, "SPS2", 2, 0},
     {0xF0218, "SO2", 2, 0},      {0xF021A, "SOE2", 2, 0},     {0xF0220, "SOL2", 2, 0},
 };
 constexpr Stored kReadZero[] = {{0xF0164, "ST1", 2, 0}, {0xF0212, "SS2", 2, 0}, {0xF0214, "ST2", 2, 0}};
-constexpr Stored kSerialData[] = {{0xFFF44, "SDR02", 2, 0}, {0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2, 0}};
+constexpr Stored kSerialData[] = {{0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2, 0}};
 constexpr const char* kPortNames[kPorts] = {"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "", "P11", "P12", "P13", "P14", "P15"};
 constexpr const char* kModeNames[kPorts] = {"PM0", "PM1", "PM2", "PM3", "PM4", "PM5", "PM6", "PM7", "PM8", "PM9", "", "PM11", "PM12", "PM13", "PM14", "PM15"};
 
@@ -87,6 +89,10 @@ struct ErnieBoard::Parts {
     K0rRtc rtc{registers, interrupts, scheduler, diag};
     K0rI2c i2c{registers, interrupts, scheduler, diag};
     K0rHostLink host{ram, registers, interrupts, scheduler, diag};
+    K0rSerial touch_link{registers, interrupts, scheduler, diag};
+    K0rAdc adc{registers, interrupts, scheduler};
+    K0rMultiplier multiplier{registers};
+    TouchPanel touch[2]{{0, diag}, {1, diag}};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
     bool power = false, link = false, held = false, done = false;
@@ -107,11 +113,15 @@ struct ErnieBoard::Parts {
             diag.mask_range(s.address, s.size);
         }
         diag.mask_range(0xFFF50, 1);
-        registers.add(0xFFF30, {.name = "ADM", .write = [this](std::uint16_t value, std::uint16_t) {
-                                    if (value & 0x80)
-                                        registers.unsupported(0xFFF30, "nothing is connected to the A/D converter");
-                                }});
+        adc.set_level(11, 0x3FF);  // the multi connector, with nothing in it
+        for (unsigned axis = 12; axis < 16; axis++)
+            adc.set_level(axis, 0x200);  // the sticks, let go
         cpu.set_interrupts(&interrupts);
+        host.on_channel2 = [this](bool on) { touch_link.enable(on); };
+        touch_link.on_byte = [this](std::uint8_t sent) {
+            const std::uint8_t a = touch[0].exchange(sent), b = touch[1].exchange(sent);
+            return static_cast<std::uint8_t>(a & b);  // one that is not selected leaves the line high
+        };
         registers.map(bus);
         bus.map_device(kRomSize, 2, std::make_shared<RomSize>());
         bus.set_observer(&diag);
@@ -147,6 +157,8 @@ struct ErnieBoard::Parts {
     }
 
     void outputs_changed() {
+        for (unsigned n = 0; n < 2; n++)  // P0.1 the front one, P0.0 the back one, low
+            touch[n].select(!(registers.value(kMode) & 2u >> n) && !(registers.value(kPort) & 2u >> n));
         if (drives_high(9, 5) != power) {
             power = !power;
             say(power ? "board power on" : "board power off");
@@ -243,6 +255,7 @@ void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { 
 void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }
 void ErnieBoard::on_link(std::function<void(bool)> line) { parts_->on_link = std::move(line); }
 void ErnieBoard::request(bool level) { parts_->request(level); }
+TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }
 

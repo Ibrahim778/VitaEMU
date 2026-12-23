@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -12,6 +13,7 @@
 #include "console/console.h"
 #include "core/diagnostics.h"
 #include "firmware/keys_page.h"
+#include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
@@ -20,6 +22,7 @@ namespace vitaemu {
 
 struct RunRequest {
     std::uint64_t max_instructions = 2'000'000'000;
+    std::optional<Picoseconds> time_limit;  // on the machine's clock
     std::vector<Channel> trace;       // channels to print as they happen
     bool swap_smi_modulus = true;     // STANDINS 6
     MachineOptions machine;
@@ -33,6 +36,13 @@ struct RunRequest {
     // The syscon's own firmware (ernie_config_for). Without it, the model answers.
     std::optional<ErnieConfig> syscon;
     std::function<void(const std::string& line)> out;  // every line of the report
+    // The panel. A new picture begins: is it wanted; here it is; and does the user want
+    // the run to end.
+    std::function<bool()> picture_wanted;
+    std::function<void(const Picture&)> show;
+    std::function<bool()> quit;
+    // Where the last picture goes when the run is over, as a PNG file.
+    std::optional<std::filesystem::path> picture_file;
 };
 
 // The last progress code ARM core 0 is known to reach in this build on the real

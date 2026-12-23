@@ -9,7 +9,9 @@
 #include "boot/loader_image.h"
 #include "common/bytes.h"
 #include "hw/register_list.h"
+#include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
+#include "hw/soc/spi_master.h"
 
 namespace vitaemu {
 
@@ -23,15 +25,12 @@ void map_settings_blocks(Bus& bus) {
     };
     constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
     map(0xE8000000, "sonyregbus", {{0x10, W}});
-    map(0xE8301000, "grab", {{0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
-    // The DMA controllers, set up and not used. Controller 5's keyring: its key slots are
-    // not here, only which of them the non-secure world may use.
-    static constexpr std::pair<Addr, const char*> kDmac[] = {
-        {0xE3000000, "dmac 0"}, {0xE3010000, "dmac 1"}, {0xE5000000, "dmac 2"},
-        {0xE5010000, "dmac 3"}, {0xE0410000, "dmac 5"}, {0xE50C0000, "dmac 6"}};
-    for (const auto& [base, name] : kDmac)
-        map(base, name, {{0x100, W}, {0x104, W}});
-    map(0xE0400000, "dmac 4", {{0x800, W}, {0x804, W}, {0x904, W}, {0x90C, W}, {0x914, W}, {0x91C, W}, {0x924, W}, {0x92C, W}, {0x934, W}, {0x93C, W}});
+    // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
+    // never has anything on its way (0x208, 0x20C).
+    map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
+        {0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
+    // DMA controller 5's keyring: its key slots are not here, only which of them the
+    // non-secure world may use.
     map(cmepmap::dmac5_keyring, "dmac 5 keyring", {{0x400, W}, {0x404, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
@@ -41,8 +40,36 @@ void map_settings_blocks(Bus& bus) {
     static constexpr const char* kVfp[] = {"vfp interrupts 0", "vfp interrupts 1", "vfp interrupts 2", "vfp interrupts 3"};
     for (Addr n = 0; n < 4; n++)
         map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], {{0x000, W}, {0x100, W}});
+    // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
+    constexpr Kind Zero = Kind::ReadZero;
+    map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
+    // The audio blocks: docs/hardware/audio.md. They play nothing.
+    const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last) {
+        for (Addr at = first; at <= last; at += 4)
+            registers.emplace(at, Kind::ReadWrite);
+        return registers;
+    };
+    static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4", "", "i2s 7"};
+    for (Addr n = 0; n < 8; n++)
+        if (n != 6)
+            map(0xE0420000 + 0x10000 * n, kI2s[n], {{0x04, RW}, {0x10, RW}, {0x14, Zero}, {0x18, RW}, {0x20, RW}, {0x24, RW}, {0xF8, RW}});
+    static constexpr const char* kMixer[] = {"audio mixer 0", "audio mixer 1", "audio mixer 2"};
+    for (Addr n = 0; n < 3; n++)
+        map(0xE04A0000 + 0x10000 * n, kMixer[n], range({{0x00, RW}, {0x84, Zero}}, 0x80, 0x9C));
+    map(0xE04D0000, "s/pdif", {{0x00, RW}, {0x1C, RW}});
+    map(0xE04D2000, "s/pdif, transmitter", {{0x00, RW}});
+    map(0xE04D3000, "s/pdif, clock", range({{0x00, RW}}, 0x200, 0x248));
+    map(0xE04DC000, "audio clocks", range({{0x00, RW}, {0x100, RW}}, 0x08, 0x4C));
+    map(0xE8200000, "video memory controller", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x0C, RW}, {0x10, RW}, {0x14, RW}, {0x18, RW},
+        {0x1C, RW}, {0x24, Kind::Starts}, {0x28, RW}, {0x2C, RW}, {0x38, RW}, {0x3C, RW},
+        {0x230, RW}, {0x234, RW}, {0x238, RW}, {0x23C, RW}, {0x240, RW}, {0x244, RW}});
     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
     map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
+}
+
+Random seeded(std::uint64_t seed) {
+    const std::string text = "dmac 5 " + std::to_string(seed);
+    return Random::from_seed(Bytes(text.begin(), text.end()));
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
@@ -54,7 +81,8 @@ constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behi
 constexpr Picoseconds kLinkPatience = 5 * kSecond;  // the syscon opens its link after 1.75 s
 }  // namespace
 
-VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options_(options) {
+VitaMachine::VitaMachine(const MachineOptions& options)
+    : cmep(options), options_(options), random_(seeded(options.seed)) {
     if (options.arm_slice == 0 || options.cmep_slice == 0 || options.arm_ps_per_instruction == 0)
         throw std::invalid_argument("VitaMachine: a slice and the ARM instruction time must not be 0");
 
@@ -69,6 +97,10 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     compat_ram_ = std::make_shared<Ram>(armmap::compat_ram_size);
     arm_bus.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
+    video_ram_ = std::make_shared<Ram>(armmap::video_ram_size);
+    arm_bus.map_ram(armmap::video_ram, video_ram_, 0, armmap::video_ram_size, "video ram");
+    const std::shared_ptr<Ram> venezia_ram = cmep.secure_ram1();
+    arm_bus.map_ram(armmap::venezia_ram, venezia_ram, 0, venezia_ram->bytes().size(), "venezia ram");
     scu_ = std::make_shared<Scu>();
     pl310_ = std::make_shared<Pl310>();
     gic_ = std::make_unique<Gic>(cmep.diag);
@@ -83,8 +115,12 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     // The eMMC's controller goes on writing through the Cmep's bus. The other two, for the
     // game card and the Wi-Fi chip, have nothing in them.
     arm_bus.map_device(armmap::sdif0, 0x100, cmep.sdif_ptr());
-    arm_bus.map_device(armmap::sdif1, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif1"));
-    arm_bus.map_device(armmap::sdif2, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif2"));
+    const std::shared_ptr<Sdif> sdif[] = {cmep.sdif_ptr(), std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif1"),
+                                          std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif2")};
+    for (unsigned n = 0; n < 3; n++)
+        sdif[n]->on_interrupt = [this, n](bool level) { gic_->set_line(220 + n, level); };
+    arm_bus.map_device(armmap::sdif1, 0x100, sdif[1]);
+    arm_bus.map_device(armmap::sdif2, 0x100, sdif[2]);
     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
     // An access is the running core's, with the view of the world it is in; the host's
@@ -104,6 +140,9 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_device(armmap::cmep_control, 0x10, control);
     map_settings_blocks(arm_bus);
     map_timers();
+    map_lowio();
+    map_display();
+    map_gpu();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -114,6 +153,8 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
         cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
         cores_[n]->map_ram(armmap::compat_ram, compat_ram_->bytes().data(), compat_ram_->bytes().size());
+        cores_[n]->map_ram(armmap::video_ram, video_ram_->bytes().data(), video_ram_->bytes().size());
+        cores_[n]->map_ram(armmap::venezia_ram, venezia_ram->bytes().data(), venezia_ram->bytes().size());
         cores_[n]->set_fresh(options.arm_fresh);
         cores_[n]->on_sev = [this] { sev_ = true; };
         cores_[n]->on_shared_maintenance = [this, n](const ArmMaintenance& what) {
@@ -148,6 +189,75 @@ void VitaMachine::map_timers() {
         add(SocTimer::Kind::Word, "word timer ", n, armmap::word_timer0, kWordTimerInterrupt);
 }
 
+void VitaMachine::map_lowio() {
+    const auto line = [this](unsigned interrupt) { return [this, interrupt](bool level) { gic_->set_line(interrupt, level); }; };
+    static constexpr unsigned kGpioInterrupt[2][5] = {{248, 249, 250, 251, 252}, {253, 254, 49, 50, 51}};
+    for (unsigned port = 0; port < 2; port++)
+        cmep.gpio(port).on_interrupt = [this, port](unsigned word, bool level) { gic_->set_line(kGpioInterrupt[port][word], level); };
+    arm_bus.map_device(armmap::gpio1, 0x100, cmep.gpio_ptr(1));
+    arm_bus.map_device(armmap::spi0, 0x100, cmep.spi_ptr());
+    // Which interrupt controller 1 has is not known, and nobody asks for it.
+    const auto motion_spi = std::make_shared<SpiMaster>(1, 8, cmep.diag), panel_spi = std::make_shared<SpiMaster>(2, 16, cmep.diag);
+    panel_spi->on_interrupt = line(234);
+    oled_ = std::make_shared<OledPanel>(cmep.diag);
+    panel_spi->attach(oled_);
+    cmep.on_board_pin = [this](unsigned pin, bool level) {
+        if (pin == 0)
+            oled_->power(level);
+    };
+    arm_bus.map_device(armmap::spi0 + 0x10000, 0x100, motion_spi);
+    arm_bus.map_device(armmap::spi0 + 0x20000, 0x100, panel_spi);
+    for (unsigned n = 0; n < i2c_.size(); n++) {
+        i2c_[n] = std::make_shared<I2c>(n, cmep.diag);
+        i2c_[n]->on_interrupt = line(142 + n);
+        arm_bus.map_device(armmap::i2c0 + 0x10000 * n, 0x1000, i2c_[n]);
+    }
+    const auto venezia = std::make_shared<VeneziaModel>(arm_bus, armmap::venezia_ram, cmep.diag);
+    venezia->on_interrupt = [this](unsigned slot, bool level) { gic_->set_line(slot < 16 ? 80 + slot : 56 + slot - 16, level); };
+    cmep.pervasive().venezia = venezia;
+    cmep.pervasive().on_venezia_reset = [venezia = venezia.get()](bool held) { venezia->hold(held); };
+    i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
+    static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
+    for (unsigned n = 0; n < std::size(kDmac); n++) {
+        const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, n == 5 ? &random_ : nullptr);
+        dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
+        arm_bus.map_device(kDmac[n], 0x1000, dmac);
+    }
+}
+
+void VitaMachine::map_display() {
+    // The panel's picture is 1050 by 594 clocks of 37.385 MHz, of which three counts of a
+    // line are one: 59.9 pictures a second. Nothing is connected to HDMI.
+    constexpr Picoseconds kPanelClock = 8916;
+    static constexpr unsigned kDsiInterrupt[2] = {213, 210}, kIftuInterrupt[2] = {204, 206};
+    for (unsigned head = 0; head < 2; head++) {
+        iftu_[head] = std::make_shared<IftuHead>(head, arm_bus, cmep.diag);
+        dsi_[head] = std::make_shared<Dsi>(head, head ? 0 : kPanelClock, cmep.diag, scheduler, [this] { return now(); });
+        iftu_[head]->on_interrupt = [this, head](unsigned plane, bool level) { gic_->set_line(kIftuInterrupt[head] + plane, level); };
+        iftu_[head]->scanning = [dsi = dsi_[head].get()] { return dsi->scanning(); };
+        dsi_[head]->on_interrupt = [this, head](bool level) { gic_->set_line(kDsiInterrupt[head], level); };
+        dsi_[head]->on_fetch = [this, head] {
+            iftu_[head]->fetch();
+            if (head == 0 && on_picture)
+                on_picture();
+        };
+        dsi_[head]->on_alarm_set = [this] { wake_ends_slice(); };
+        arm_bus.map_device(armmap::iftu0 + 0x10000 * head, 0x3000, iftu_[head]);
+        arm_bus.map_device(armmap::dsi0 + 0x10000 * head, 0x1000, dsi_[head]);
+    }
+    const auto converter = std::make_shared<IftuConverter>(arm_bus, cmep.diag);
+    converter->on_interrupt = [this](bool level) { gic_->set_line(255, level); };
+    arm_bus.map_device(armmap::iftu0 + 0x20000, 0x1000, converter);
+}
+
+void VitaMachine::map_gpu() {
+    const auto gpu = std::make_shared<Sgx>(arm_bus, cmep.diag, [this] { return now(); });
+    gpu->on_interrupt = [this](bool level) { gic_->set_line(52, level); };
+    arm_bus.map_device(armmap::gpu, 0x20000, gpu);
+}
+
+bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }
+
 void VitaMachine::attach_ernie(ErnieConfig config) {
     if (ernie_)
         throw std::logic_error("VitaMachine: there is a syscon already");
@@ -164,6 +274,8 @@ void VitaMachine::attach_ernie(ErnieConfig config) {
     });
     ernie_->on_frame_done([this](bool done) {
         frame_open_ = frame_open_ && !done;
+        if (done)
+            ernie_told_ = ernie_->instructions();
         cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
     });
     ernie_->on_link([this](bool open) {
@@ -421,7 +533,7 @@ void VitaMachine::advance_clock() {
 
 VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<unsigned> until) {
     until_ = until;
-    reached_ = false;
+    reached_ = ended_ = false;
     // The host may have put a value there without a write (stage 0 does).
     reset_word_ = cmep.pervasive().peek(Pervasive::kArmReset);
     End end = End::Stopped;
@@ -446,6 +558,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             return End::Stopped;
         if (reached_)
             return End::Reached;
+        if (ended_)
+            return End::Ended;
         if (done >= max_instructions)
             return End::Budget;
 
@@ -526,7 +640,7 @@ std::string VitaMachine::digest() const {
         out += p.source + " " + code + " " + std::to_string(p.instruction) + " " + std::to_string(p.time) + "\n";
     }
     if (ernie_)
-        out += "syscon " + std::to_string(ernie_->instructions()) + "\n";
+        out += "syscon " + std::to_string(ernie_told_) + "\n";
     return out;
 }
 

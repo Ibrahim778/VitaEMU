@@ -33,9 +33,6 @@ public:
     void reset() override;
 
 private:
-    struct Setting;  // what a control word means
-    static const Setting* setting(std::uint32_t control);
-
     std::uint64_t count() const;
     Picoseconds time_of(std::uint64_t ticks) const;
     void settle();      // the count so far becomes the start of what follows
@@ -50,7 +47,9 @@ private:
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;
 
-    const Setting* running_ = nullptr;
+    std::uint32_t control_ = 0;
+    bool running_ = false;
+    std::uint32_t mhz_ = 0, divider_ = 1;  // of its clock, while it runs
     std::uint64_t start_ = 0;        // the count at started_, or while it stands still
     std::uint64_t rounds_ = 0;       // of one that repeats, since started_
     Picoseconds started_ = 0;

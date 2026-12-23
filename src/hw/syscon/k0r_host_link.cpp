@@ -24,12 +24,15 @@ K0rHostLink::K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K
     registers_.add(kScr, {.name = "SCR00", .size = 2});
     registers_.add(kSps, {.name = "SPS0", .size = 2});
     const auto zero = [] { return std::uint16_t{0}; };
-    // Channel 2 is set up and started too; a byte for it stops the run (ernie_board.cpp).
     registers_.add(kSs, {.name = "SS0", .size = 2, .read = zero, .write = [this](std::uint16_t bits, std::uint16_t) {
                              if (bits & 1)
                                  on_ = true;
+                             if (bits & 4 && on_channel2)
+                                 on_channel2(true);
                          }});
     registers_.add(kSt, {.name = "ST0", .size = 2, .read = zero, .write = [this](std::uint16_t bits, std::uint16_t) {
+                             if (bits & 4 && on_channel2)
+                                 on_channel2(false);
                              if (!(bits & 1))
                                  return;
                              on_ = busy_ = false;

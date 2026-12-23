@@ -27,6 +27,8 @@
 #include "firmware/keys_page.h"
 #include "machine/run_command.h"
 
+#include "window.h"
+
 using namespace vitaemu;
 
 namespace {
@@ -38,7 +40,8 @@ void usage() {
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
-        "              [--syscon firmware|model]\n"
+        "              [--syscon firmware|model] [--window] [--picture <file>]\n"
+        "              [--seconds <n>] [--keep-writes]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -58,8 +61,14 @@ void usage() {
         "--syscon says who answers as the power and settings chip: firmware (the default) runs\n"
         "       the chip's own firmware, which `vitaemu-fw install` puts into the console's\n"
         "       directory; model is a quicker stand-in, and works for older consoles.\n"
+        "--seconds ends the run after so many seconds on the machine's own clock.\n"
+        "--window shows the panel's picture as it changes. Closing the window ends the run, and\n"
+        "       without --max-instructions nothing else limits it.\n"
+        "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
+        "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
+        "       Without it the writes last as long as the run.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
         "       syscon, event, arm, irq, separated by commas. arm is what a core does:\n"
         "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
@@ -80,7 +89,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"syscon", true},
+    {"syscon", true}, {"picture", true}, {"seconds", true}, {"keep-writes", false}, {"window", false},
     {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
 };
 
@@ -108,7 +117,7 @@ std::uint64_t instruction_count(const std::string& option, const std::string& te
     const unsigned long long n = std::strtoull(text.c_str(), &end, hex ? 0 : 10);
     // strtoull takes a sign and leading spaces, and makes a huge number of -1.
     if (text.empty() || text[0] < '0' || text[0] > '9' || *end != 0 || n == 0 || errno != 0)
-        throw UsageError(option + " takes a number of instructions, at least 1");
+        throw UsageError(option + " takes a whole number, at least 1");
     return n;
 }
 
@@ -135,6 +144,17 @@ RunRequest request_from(const Options& options) {
     if (const auto it = options.find("arm-slice"); it != options.end()) {
         request.arm_slice = instruction_count("--arm-slice", it->second, false);
     }
+    if (const auto it = options.find("seconds"); it != options.end()) {
+        const std::uint64_t seconds = instruction_count("--seconds", it->second, false);
+        if (seconds > 86400)
+            throw UsageError("--seconds takes at most a day");
+        request.time_limit = seconds * 1'000'000'000'000;
+        request.max_instructions = UINT64_MAX;
+    }
+    if (options.count("window") && !options.count("max-instructions"))
+        request.max_instructions = UINT64_MAX;
+    if (const auto it = options.find("picture"); it != options.end())
+        request.picture_file = it->second;
     request.arm_fresh = options.count("arm-fresh") != 0;
     return request;
 }
@@ -158,7 +178,7 @@ int run(const Options& options) {
 
     std::shared_ptr<BlockDevice> storage;
     if (options.count("image") && !options.count("pup") && !options.count("overlay")) {
-        storage = FileBlockDevice::open(options.at("image"), false);
+        storage = FileBlockDevice::open(options.at("image"), options.count("keep-writes") != 0);
     } else if (options.count("pup") && options.count("overlay") && !options.count("image")) {
         std::vector<std::string> warnings;
         const PupImages pup = unpack_pup_to_memory(options.at("pup"), KeyStore::load_sceutils_dir(keys_at.string(), &warnings));
@@ -180,6 +200,15 @@ int run(const Options& options) {
         storage = std::make_shared<OverlayBlockDevice>(base, options.at("overlay"), base_fingerprint(installed, console));
     } else {
         throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
+    }
+    if (!options.count("keep-writes"))
+        storage = std::make_shared<ScratchBlockDevice>(storage);
+    std::unique_ptr<Window> window;
+    if (options.count("window")) {
+        window = std::make_unique<Window>();
+        request.picture_wanted = [&window] { return window->wants_more(); };
+        request.show = [&window](const Picture& picture) { window->show(picture); };
+        request.quit = [&window] { return window->closed(); };
     }
     return run_second_loader(*storage, console, keys, request);
 }
