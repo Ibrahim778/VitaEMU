@@ -264,6 +264,12 @@ add_library(vitaemu_machine STATIC
     src/machine/run_command.cpp src/machine/input_script.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie)
 
+# The PC's end of the emulated USB cable.
+add_library(vitaemu_usb_host STATIC
+    src/host/usb/usb_host.cpp
+    src/host/usb/mtp_pipe.cpp)
+target_link_libraries(vitaemu_usb_host PUBLIC vitaemu_core)
+
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
 
@@ -288,8 +294,9 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
-    tests/tests_psp_bench.cpp tests/tests_h264.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264)
+    tests/tests_psp_bench.cpp tests/tests_h264.cpp
+    tests/tests_usb_host.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264 vitaemu_usb_host)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -397,7 +404,8 @@ foreach(t
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_entropy_macroblocks h264_intra_modes
-        h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices)
+        h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
+        usb_host_enumerates usb_host_nak usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
