@@ -1,0 +1,86 @@
+# Venezia's video hardware
+
+Venezia's firmware decodes H.264 (Baseline and Main) and MPEG-4, and encodes H.264. It has help from
+an instruction that reads bits, and from a unit that takes macroblocks apart. The kernel gives H.264
+to the VIP, another processor, unless a program asks for this one.
+
+Sources: what the firmware of 3.65 does with both. The codes and tables of the streams are the
+standards' (ITU-T H.264).
+
+## The bit reader
+
+`src/cpu/mep/bit_reader.{h,cpp}`: the core's instruction `1111 nnnn mmmm 0000` with 16 more bits.
+
+| Second half | What |
+|---|---|
+| `1000` | `Rn` = the next `Rm` bits, which stay |
+| `2000` | `Rn` bits go; `Rn` = how many more are wanted |
+| `3000` | the byte in `Rm` comes in; `Rn` = how many are wanted still |
+| `8010 + r`, `9010 + r` | register *r* to `Rn`, and from it |
+
+Registers: 0 control (1: the byte 3 after two zeros is dropped; 2: start codes are found too), 1 the
+word of the next 32 bits, 2 and 3 bits beyond the word and their number, 4 how many bits came in, 5
+what the last bytes were (1 nothing special, 3 zeros, 0 a start code; the program writes 4 at the
+end), 6 kept.
+
+Every core has one of its own. H.264's arithmetic code (CABAC) is decoded by the program with this
+instruction alone.
+
+A second set of codes (`0000`, `0001`, `4000`, `8000 + r`, `9000 + r`) belongs to the encoder: not
+modelled.
+
+## The macroblock unit
+
+`src/hw/venezia/video_unit.{h,cpp}`, `avc_slice.{h,cpp}`: `0x004F5000`, registers of 32 bits, by number.
+It reads a slice of H.264 that is coded with variable length codes (CAVLC) and writes what it finds
+into eleven tables, a run of macroblocks at a time.
+
+| Number | What |
+|---|---|
+| `00` | 1 resets |
+| `03` | the version of the firmware's encoder; nothing reads it |
+| `04` | what for: `F0000` H.264 |
+| `07` | command, below |
+| `08` | its argument |
+| `0A` | how a run ended: 0 all done and the slice goes on, 1 the slice ended before, 3 it ended with the last one, 129 the stream is broken |
+| `0B` | how many macroblocks of the run were not done |
+| `0D` | bits read; 0 is written |
+| `14` | why the interrupt; 0 is written, and it goes away |
+| `40` | macroblocks from the first of the run to the end of its row |
+| `42 + 2i`, `43 + 2i` | table *i*, and its bytes for a row of macroblocks |
+| `80` | 1: on |
+| `83` | the picture: its width in macroblocks less 1 at bit 8, whole frames at bit 24, bit 0 the direct mode's 8x8 |
+| `84` | bit 8: the 8x8 transform. The firmware refuses the High profile, so it is never set; it stops the run |
+| `85` | the slice: its type at bit 24 (0 P, 1 B, 2 I), how many reference pictures each list has, less 1 and at most 2, at bits 8 and 0 |
+| `86` | the slice's first column, at bit 16 |
+
+Commands: 6 loads the stream that a chain of descriptors at `08` names (the next one, flags: 2 the last,
+address, bytes); `n - 1` at bit 8 skips *n* bits; 16 runs as many macroblocks as `08` says. After
+each of them interrupt 21 comes. The skip starts a byte early: *n* is 8 and the bit offset.
+
+The tables, each filled without gaps from its start in every row:
+
+| Table | For each macroblock |
+|---|---|
+| 0 | 16 bytes: skipped, type (intra types follow the 5 of a P or the 23 of a B slice), coded block pattern, 0, four types of the quarters, quantiser's change, 0, 0, 0, and 32 flags for the blocks that have coefficients: 16 of luma, 4 of Cb from bit 16, 4 of Cr from 20, and the DC of each from 24 |
+| 1 | 16 bytes for 4x4 intra prediction: -1 as predicted, or the mode that was sent |
+| 2 | a byte for an intra one: the prediction of Cb and Cr |
+| 3 | 8 bytes where any reference index was sent, four for each list; the others are left as they were |
+| 4 | the differences of the vectors, x and y of 16 bits, in the order of the stream |
+| 5, 6, 7 | coefficients of luma, Cb, Cr: 16 of 16 bits for each block that has some, in their places in the block; chroma's DC takes four, as sent. An intra 16x16's DC and chroma's have room as soon as other blocks of the same component follow |
+| 8, 9, 10 | the samples of a macroblock without compression |
+
+## What comes out
+
+The decoder's pictures lie macroblock by macroblock: 256 bytes of luma for each, row by row, and apart
+from them 64 bytes of Cb and 64 of Cr for each.
+
+## Checked
+
+Tested by the `video_` and `bit_reader_` tests. By hand with four streams of 320x240, 30 pictures each,
+that Windows' encoder made: Baseline, Main with B pictures, and both kinds of arithmetic coding, with
+and without B pictures. The firmware decodes all 120 pictures, and every byte is the same as from
+Windows' decoder.
+
+Not tried: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
+errors.

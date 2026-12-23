@@ -6,7 +6,7 @@
 namespace vitaemu {
 namespace {
 // Registers, by word.
-constexpr unsigned kReset = 0x00, kThird = 0x03, kMode = 0x04, kCommand = 0x07, kArgument = 0x08, kRunStatus = 0x0A,
+constexpr unsigned kReset = 0x00, kVersion = 0x03, kMode = 0x04, kCommand = 0x07, kArgument = 0x08, kRunStatus = 0x0A,
                    kRemaining = 0x0B, kBits = 0x0D, kInterrupt = 0x14, kRowLeft = 0x40, kTables = 0x42, kEnable = 0x80,
                    kPicture = 0x83, kTransform = 0x84, kSlice = 0x85, kColumn = 0x86;
 constexpr std::uint32_t kModeAvc = 0xF'0000;
@@ -40,10 +40,6 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
         if (value != 1)
             break;
         return reset();
-    case kThird:
-        if (value != 0)
-            break;
-        return;
     case kMode:
         if (value != kModeAvc)
             break;
@@ -66,6 +62,7 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
         if (r == kInterrupt)
             interrupt_(false);
         return;
+    case kVersion:  // of the firmware's encoder; nothing reads it
     case kArgument:
     case kRowLeft:
     case kPicture:

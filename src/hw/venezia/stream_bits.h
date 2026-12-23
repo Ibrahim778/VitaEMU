@@ -54,7 +54,7 @@ public:
         skip(count);
         return value;
     }
-    void align() { skip(-at_ & 7); }
+    void align() { skip((8 - at_ % 8) % 8); }
     unsigned zeros(unsigned most) {  // zeros up to a one, and that one
         unsigned n = 0;
         while (!read(1))

@@ -70,8 +70,12 @@ ends one bundle after the one that `$rpe` names, as it does with instructions.
   same for words without the doubling. For halfwords the description takes away the sign with it, which
   its name does not say; nothing asks for these, and they stop the run.
 
-Any other combination of bits stops the run, as do the addresses that wrap round and the core's DSP
-instructions (`1111 nnnn mmmm 0000`), which no program has needed yet.
+- **Counting flags** (operation 10, `p` 0C). The name says a sum by the flags. The video decoder clears a
+  register, compares two sums with 2 and with 32, uses this after it and adds the halves; the standard
+  wants 0, 1 or 2 there. So each byte whose flag is set goes up by one. `STANDINS.md`, 121.
+
+Any other combination of bits stops the run, as do the addresses that wrap round. The core's DSP
+instruction (`1111 nnnn mmmm 0000`) is in [venezia-video.md](venezia-video.md).
 
 The branches of the core on the flags, `bcpeq` and `bcpne`, look at the first flag only. The
 description compares all of them with the instruction's number, which is 0 in all 35 places; but there

@@ -123,6 +123,10 @@ this page, it is a bug.
 | 118 | Textures of Y, Cb and Cr are converted before the filter mixes pixels, and four pixels share one Cb and Cr without a blend | Where the hardware converts, and how it spreads the colours | `src/hw/gpu/texture.cpp`; `docs/hardware/gpu.md` | A reading of a console |
 | 119 | Four operations of Venezia's vector unit that no description has are byte shuffles, steered by control registers 8 to 11 | What the hardware does with them | `src/cpu/mep/ivc2.cpp`; `docs/hardware/ivc2.md`. All of the firmware's about 450 uses fit | A decoded picture or sound compared with a console's |
 | 120 | The vector unit's fractions are doubled products with a sign, limited where they do not fit. Its accumulator sums set a flag where they overflow and wrap | The hardware's rules; the published program contradicts itself | `src/cpu/mep/ivc2.cpp`; `docs/hardware/ivc2.md` | As for 119 |
+| 121 | An operation of Venezia's vector unit counts flags: each byte whose flag is set goes up by one | What the hardware does with it | `src/cpu/mep/ivc2.cpp`; `docs/hardware/ivc2.md`. Decoded H.264 is right to the byte with it | A second use that does not fit |
+| 122 | The bit reader of Venezia's cores says 2 after a single zero byte | Its state there; the firmware looks only for a start code and for zeros | `src/cpu/mep/bit_reader.cpp`; `docs/hardware/venezia-video.md` | A program that looks at it |
+| 123 | Venezia's macroblock unit does each command at once, tells all cores with interrupt 21, and gives 1 as its reason | How long it takes, whom it tells and what the reason says; the firmware keeps the reason and does not look at it | `src/hw/venezia/video_unit.cpp`; `docs/hardware/venezia-video.md` | A program whose result depends on it |
+| 124 | Where a stream is broken, the unit stops before the macroblock that it cannot read and says 129. A level or a code that the standard does not allow is broken | Which faults the hardware notices, and where it stops | `src/hw/venezia/avc_slice.cpp`; `docs/hardware/venezia-video.md` | A damaged stream decoded by a console |
 
 ## Proven against Sony's files
 

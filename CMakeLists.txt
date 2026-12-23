@@ -141,6 +141,8 @@ add_library(vitaemu_ernie STATIC
     src/hw/board/touch_panel.cpp
     src/hw/board/audio_codec.cpp
     src/hw/venezia/venezia.cpp
+    src/hw/venezia/video_unit.cpp
+    src/hw/venezia/avc_slice.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
@@ -212,7 +214,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
 
 foreach(t
@@ -280,6 +282,7 @@ foreach(t
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
+        video_intra video_between video_bits video_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions

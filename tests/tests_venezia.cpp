@@ -135,7 +135,7 @@ void venezia_stops() {
         return m->diag.report().detail;
     };
     // Where nothing is known to be: the core that asked is named.
-    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'5000); a.lw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'6000); a.lw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x6000'0000); a.lw(r2, r1); }).empty());
     // A lock is not made taken by a write, and there are sixteen; the timer is not set.
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D000); a.movi8(r2, 1); a.sw(r2, r1); }).empty());

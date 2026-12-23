@@ -30,7 +30,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
 | `0x004F0000` | the level 2 cache's controller: address, command (`+0x04`, starts), busy (`+0x0C`) |
 | `0x004F1000 + 0x20n` | calls between the cores, below |
-| `0x004F5000` | accelerators for pictures and video: not modelled |
+| `0x004F5000` | the unit that takes video apart, with interrupt 21 ([venezia-video.md](venezia-video.md)); its encoder's neighbours at `0x004E8000` are not modelled |
 | `0x18000000`-`0xBFFFFFFF` | physical memory as it is |
 | `0xC0000000`, `0xF0000000` | the four public and the four uncached windows |
 | `0xE3106000` | the doorbells: what the ARM rings is cleared here, and the other way |
