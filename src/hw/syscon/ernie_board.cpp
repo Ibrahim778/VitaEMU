@@ -1,0 +1,214 @@
+#include "hw/syscon/ernie_board.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+
+#include "core/bus.h"
+#include "cpu/rl78/k0r.h"
+#include "hw/syscon/flash_library.h"
+#include "hw/syscon/k0r_i2c.h"
+#include "hw/syscon/k0r_interrupt_unit.h"
+#include "hw/syscon/k0r_registers.h"
+#include "hw/syscon/k0r_timers.h"
+#include "hw/syscon/nvs_journal.h"
+
+namespace vitaemu {
+namespace {
+
+constexpr std::uint32_t kPort = 0xFFF00, kMode = 0xFFF20;
+constexpr unsigned kNoPort = 10, kPorts = 16;
+constexpr unsigned kButtonPort = 4, kButtonBit = 6, kButtonPin = 1;  // P4.6 is INTP1 too
+constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
+constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
+constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
+
+bool all_erased(ByteSpan data) {
+    return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
+}
+
+struct RomSize : Device {
+    const char* name() const override { return "syscon mask ROM"; }
+    std::uint32_t read(Addr offset, unsigned size) override {
+        if (offset + size > 2)
+            throw UnmappedOffset(name(), offset);
+        return 4 * K0rCpu::kFlashSize / FlashLibrary::kBlockSize >> 8 * offset & (size == 1 ? 0xFF : 0xFFFF);
+    }
+    void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
+};
+
+struct Stored {
+    std::uint32_t address;
+    const char* name;
+    unsigned size;
+    std::uint16_t reset;
+};
+
+// Settings that nothing in the model follows. docs/STANDINS.md rows 85 and 88.
+constexpr Stored kStored[] = {
+    {0xF0035, "PU5", 1, 0},      {0xF0038, "PU8", 1, 0},      {0xF0039, "PU9", 1, 0},      {0xF003B, "PU11", 1, 0},
+    {0xF0017, "ADPC", 1, 0},     {0xF0060, "NFEN0", 1, 0},    {0xFFFA5, "CKS0", 1, 0},     {0xFFFA0, "CMC", 1, 0},
+    {kCsc, "CSC", 1, 0xC0},      {kOsts, "OSTS", 1, 7},       {0xF00F3, "OSMC", 1, 0},     {0xF00F0, "PER0", 1, 0},
+    {0xF00F1, "PER1", 1, 0},     {0xF0110, "SMR00", 2, 0},    {0xF0114, "SMR02", 2, 0},    {0xF0118, "SCR00", 2, 0},
+    {0xF011C, "SCR02", 2, 0},    {0xF0126, "SPS0", 2, 0},     {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
+    {0xF016A, "SOE1", 2, 0},     {0xF0204, "SIR20", 2, 0},    {0xF0206, "SIR21", 2, 0},    {0xF0208, "SMR20", 2, 0},
+    {0xF020A, "SMR21", 2, 0},    {0xF020C, "SCR20", 2, 0},    {0xF020E, "SCR21", 2, 0},    {0xF0216, "SPS2", 2, 0},
+    {0xF0218, "SO2", 2, 0},      {0xF021A, "SOE2", 2, 0},     {0xF0220, "SOL2", 2, 0},
+};
+constexpr Stored kReadZero[] = {{0xF0122, "SS0", 2, 0}, {0xF0124, "ST0", 2, 0}, {0xF0164, "ST1", 2, 0}, {0xF0212, "SS2", 2, 0}, {0xF0214, "ST2", 2, 0}};
+constexpr Stored kSerialData[] = {{0xFFF10, "SDR00", 2, 0}, {0xFFF44, "SDR02", 2, 0}, {0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2, 0}};
+constexpr const char* kPortNames[kPorts] = {"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "", "P11", "P12", "P13", "P14", "P15"};
+constexpr const char* kModeNames[kPorts] = {"PM0", "PM1", "PM2", "PM3", "PM4", "PM5", "PM6", "PM7", "PM8", "PM9", "", "PM11", "PM12", "PM13", "PM14", "PM15"};
+
+ErnieConfig checked(ErnieConfig config) {
+    if (config.flash.size() != K0rCpu::kFlashSize)
+        throw FormatError("the syscon's flash has " + std::to_string(config.flash.size()) + " bytes, not 262144");
+    const ByteSpan journal = sub(config.flash, kNvsJournalBase, kNvsJournalSize);
+    if (!all_erased(journal))
+        (void)read_nvs_journal(journal);
+    (void)make_kept_ram(config.scratchpad);
+    return config;
+}
+
+}  // namespace
+
+struct ErnieBoard::Parts {
+    Diagnostics& diag;
+    ErnieConfig config;
+    Bytes ram = Bytes(K0rCpu::kRamSize);
+    Scheduler scheduler;
+    K0rRegisters registers{diag};
+    Bus bus;
+    K0rCpu cpu{config.flash, ram, bus, diag};
+    K0rInterruptUnit interrupts{registers, [this] { cpu.hold_interrupts(); }};
+    K0rTimers timers{registers, interrupts, scheduler, diag};
+    K0rRtc rtc{registers, interrupts, scheduler, diag};
+    K0rI2c i2c{registers, interrupts, scheduler, diag};
+    FlashLibrary library{config.flash, ram, registers, cpu, diag};
+    std::uint8_t pins[kPorts];  // what an input reads
+    bool power = false, link = false, held = false;
+
+    Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
+        std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
+        const Bytes kept = make_kept_ram(config.scratchpad);
+        std::copy(kept.begin(), kept.end(), ram.begin() + (kKeptRamBase - K0rCpu::kRamBase));
+        add_ports();
+        add_clock();
+        for (const Stored& s : kStored)
+            registers.add(s.address, {.name = s.name, .size = s.size, .reset = s.reset});
+        for (const Stored& s : kReadZero)
+            registers.add(s.address, {.name = s.name, .size = s.size, .read = [] { return std::uint16_t{0}; }});
+        for (const Stored& s : kSerialData) {
+            registers.add(s.address, {.name = s.name, .size = s.size, .whole = true});
+            diag.mask_range(s.address, s.size);
+        }
+        diag.mask_range(0xFFF50, 1);
+        registers.add(0xFFF30, {.name = "ADM", .write = [this](std::uint16_t value, std::uint16_t) {
+                                    if (value & 0x80)
+                                        registers.unsupported(0xFFF30, "nothing is connected to the A/D converter");
+                                }});
+        cpu.set_interrupts(&interrupts);
+        registers.map(bus);
+        bus.map_device(kRomSize, 2, std::make_shared<RomSize>());
+        bus.set_observer(&diag);
+        if (config.power_button) {
+            held = true;
+            pins[kButtonPort] &= ~(1u << kButtonBit);
+            say("power button pressed");
+        }
+    }
+
+    void say(const char* what) {
+        char text[80];
+        std::snprintf(text, sizeof text, "%s at %llu us", what, static_cast<unsigned long long>(scheduler.now() / 1'000'000));
+        diag.event(Channel::Syscon, text);
+    }
+
+    bool drives_high(unsigned port, unsigned bit) const {
+        return registers.value(kPort + port) & ~registers.value(kMode + port) & 1u << bit;
+    }
+
+    void add_ports() {
+        const auto changed = [this](std::uint16_t, std::uint16_t) { outputs_changed(); };
+        for (unsigned n = 0; n < kPorts; ++n) {
+            if (n == kNoPort)
+                continue;
+            registers.add(kPort + n, {.name = kPortNames[n], .read = [this, n] {
+                                          const unsigned mode = registers.value(kMode + n);
+                                          return static_cast<std::uint16_t>((registers.value(kPort + n) & ~mode) | (pins[n] & mode));
+                                      }, .write = changed});
+            registers.add(kMode + n, {.name = kModeNames[n], .reset = 0xFF, .write = changed});
+        }
+    }
+
+    void outputs_changed() {
+        if (drives_high(9, 5) != power) {
+            power = !power;
+            say(power ? "board power on" : "board power off");
+        }
+        if (drives_high(5, 6) != link) {
+            link = !link;
+            say(link ? "link open" : "link closed");
+            if (link && held) {
+                held = false;
+                scheduler.schedule(kHeldAfterLink, [this] {
+                    pins[kButtonPort] |= 1u << kButtonBit;
+                    say("power button released");
+                    interrupts.pin_edge(kButtonPin, true);
+                });
+            }
+        }
+    }
+
+    void add_clock() {
+        registers.add(0xFFFA2, {.name = "OSTC", .read = [this] {
+                                    const unsigned steps = (registers.value(kOsts) & 7) + 1;
+                                    return static_cast<std::uint16_t>(registers.value(kCsc) & 0x80 ? 0 : 0xFF00 >> steps & 0xFF);
+                                }, .write = [this](std::uint16_t, std::uint16_t) { registers.unsupported(0xFFFA2, "it is a status and cannot be written"); }});
+        // Bits 7 and 5 say which clock runs, 6 and 4 which one was asked for.
+        registers.add(kCkc, {.name = "CKC", .reset = 9, .read = [this] {
+                                 const unsigned v = registers.value(kCkc);
+                                 return static_cast<std::uint16_t>((v & ~0xA0u) | (v & 0x50) << 1);
+                             }});
+        registers.add(0xFFFA8, {.name = "RESF", .write = [this](std::uint16_t, std::uint16_t) {
+                                    registers.unsupported(0xFFFA8, "it is a status and cannot be written");
+                                }});
+    }
+
+    bool step() {
+        if (diag.stopped())
+            return false;
+        if (cpu.sleeping() && !interrupts.pending()) {
+            const Picoseconds next = scheduler.until_next_event();
+            if (next == UINT64_MAX) {
+                diag.stop("syscon asleep", cpu.pc(), "it halted, and nothing is left that could wake it");
+                return false;
+            }
+            scheduler.advance(next);
+            return !diag.stopped();
+        }
+        const RunResult result = cpu.run(1);
+        if (result.reason == StopReason::Requested) {
+            const std::uint32_t block = cpu.pc() / FlashLibrary::kBlockSize;
+            const bool blank = all_erased(sub(config.flash, block * FlashLibrary::kBlockSize, FlashLibrary::kBlockSize));
+            diag.stop(blank ? "erased flash executed" : "syscon reset", cpu.pc(), "in block " + std::to_string(block));
+        }
+        if (diag.stopped())
+            return false;
+        scheduler.advance(result.cycles * kK0rClock);
+        return !diag.stopped();
+    }
+};
+
+ErnieBoard::ErnieBoard(ErnieConfig config, Diagnostics& diagnostics) : parts_(std::make_unique<Parts>(std::move(config), diagnostics)) {}
+ErnieBoard::~ErnieBoard() = default;
+
+bool ErnieBoard::step() { return parts_->step(); }
+Picoseconds ErnieBoard::now() const { return parts_->scheduler.now(); }
+std::uint64_t ErnieBoard::instructions() const { return parts_->cpu.instructions(); }
+bool ErnieBoard::sleeping() const { return parts_->cpu.sleeping(); }
+bool ErnieBoard::drives_high(unsigned port, unsigned bit) const { return parts_->drives_high(port, bit); }
+ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
+ByteSpan ErnieBoard::ram() const { return parts_->ram; }
+
+}  // namespace vitaemu
