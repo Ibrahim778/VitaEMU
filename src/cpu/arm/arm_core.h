@@ -68,8 +68,9 @@ public:
     // this core's run (by a device the core is writing to).
     void set_irq(unsigned line, bool level) override;
     // Sets the event register: what a sev on any core does to this one. A core asleep at
-    // a wfe goes on at its next run, and the register is clear again.
-    void signal_event();
+    // a wfe goes on at its next run, and the register is clear again. Returns whether it
+    // is asleep at one.
+    bool signal_event();
     void reset() override;                             // secure SVC, ARM state, pc 0
     std::uint32_t pc() const override;
     std::uint32_t reg(unsigned n) const;  // r0-r15, as the current mode sees them

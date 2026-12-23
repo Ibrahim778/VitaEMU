@@ -25,7 +25,7 @@ This page has two kinds of statement and keeps them apart:
 second_loader decrypts the SELF's loads, writes the hold value `0x0001000F` to the ARM
 reset register (pervasive `+0x1000`), shows `@`, and writes 0 to the register. Core 0
 then starts at address 0 in secure Supervisor mode, ARM state, with the MMU off.
-(Cores 1-3 are held in reset in this stage: [STANDINS](../STANDINS.md), 59.)
+(All four start together: [STANDINS](../STANDINS.md), 59.)
 
 The SELF has four loads, not three:
 

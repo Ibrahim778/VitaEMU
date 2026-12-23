@@ -202,6 +202,8 @@ foreach(t
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side
+        vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
+        vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_clock vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep

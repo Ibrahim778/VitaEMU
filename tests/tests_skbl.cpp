@@ -171,10 +171,11 @@ void skbl_reaches_83() {
     CHECK(vm.run(kLimit, 0x83) == VitaMachine::End::Stopped && s.stopped_beyond_83());
     CHECK(s.codes_since_release() == kSkblCodes && s.only_arm0_since_release());
     // Still in the secure world, in System mode. Why is psp2's account: its reset code
-    // ends in System mode and calls the C code from there. Cores 1-3 are held in reset.
+    // ends in System mode and calls the C code from there. Cores 1-3 run as well,
+    // and have shown nothing yet.
     CHECK(core.secure() && (core.cpsr() & 0x1F) == 0x1F);
     for (unsigned n = 1; n < 4; n++)
-        CHECK(vm.core(n).instructions() == 0);
+        CHECK(vm.core(n).instructions() > 0 && vm.core(n).secure());
 
     // The banner: on UART 1 and nowhere else, six lines, each ended by CR LF and
     // otherwise printable ASCII. The lengths are the format's; the first line is the

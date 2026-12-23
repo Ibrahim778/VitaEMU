@@ -594,7 +594,10 @@ void ArmCore::apply(const ArmMaintenance& maintenance) {
     impl_->drop(maintenance);
 }
 void ArmCore::set_fresh(bool on) { impl_->fresh = on; }
-void ArmCore::signal_event() { impl_->event = true; }
+bool ArmCore::signal_event() {
+    impl_->event = true;
+    return impl_->asleep == Impl::Asleep::Event;
+}
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }
 std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const {

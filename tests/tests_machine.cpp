@@ -1970,7 +1970,30 @@ constexpr std::uint32_t str(unsigned rt, unsigned rn, std::uint32_t imm12) {
 constexpr std::uint32_t branch(std::uint32_t cond, std::uint32_t at, std::uint32_t to) {
     return (cond << 28) | 0x0A000000u | (((to - at - 8) >> 2) & 0xFFFFFF);
 }
+constexpr std::uint32_t ands_imm(unsigned rd, unsigned rn, std::uint32_t imm8) {
+    return 0xE2100000u | (rn << 16) | (rd << 12) | imm8;
+}
+constexpr std::uint32_t orr_imm(unsigned rd, unsigned rn, std::uint32_t imm8) {
+    return 0xE3800000u | (rn << 16) | (rd << 12) | imm8;
+}
+constexpr std::uint32_t cmp_imm(unsigned rn, std::uint32_t imm8) { return 0xE3500000u | (rn << 16) | imm8; }
+constexpr std::uint32_t add_lsl(unsigned rd, unsigned rn, unsigned rm, unsigned shift) {
+    return 0xE0800000u | (rn << 16) | (rd << 12) | (shift << 7) | rm;
+}
+constexpr std::uint32_t ldrex(unsigned rt, unsigned rn) { return 0xE1900F9Fu | (rn << 16) | (rt << 12); }
+constexpr std::uint32_t strex(unsigned rd, unsigned rt, unsigned rn) { return 0xE1800F90u | (rn << 16) | (rd << 12) | rt; }
+constexpr std::uint32_t mcr15(unsigned rt, unsigned crn, unsigned crm, unsigned opc2) {
+    return 0xEE000F10u | (crn << 16) | (rt << 12) | (opc2 << 5) | crm;
+}
+constexpr std::uint32_t mrc15(unsigned rt, unsigned crn, unsigned crm, unsigned opc2) {
+    return mcr15(rt, crn, crm, opc2) | 0x00100000u;
+}
+constexpr std::uint32_t blx(unsigned rm) { return 0xE12FFF30u | rm; }
+constexpr std::uint32_t kBxLr = 0xE12FFF1Eu;
+constexpr std::uint32_t kWfe = 0xE320F002u, kSev = 0xE320F004u, kNop = 0xE320F000u;
+constexpr std::uint32_t kDsb = 0xF57FF04Fu, kIsb = 0xF57FF06Fu;
 constexpr std::uint32_t kWfi = 0xE320F003u;
+constexpr std::uint32_t kWfiNe = 0x1320F003u;
 constexpr std::uint32_t kMrsR1Cpsr = 0xE10F1000u;  // mrs r1, cpsr
 constexpr std::uint32_t kMovR2Pc = 0xE1A0200Fu;    // mov r2, pc
 constexpr std::uint32_t kEq = 0, kNe = 1, kAlways = 14;
@@ -1989,6 +2012,20 @@ struct Prog {
     void beq(std::uint32_t to) { op(branch(kEq, here(), to)); }
     void spin() { b(here()); }
 };
+
+// The start of a program for core 0 alone: all four cores leave reset at address 0, and
+// this sends the other three to sleep for good. r12 is used. Core 0 runs all four
+// instructions, each of the others three.
+constexpr std::uint32_t kPark = 16;           // its length: the program proper starts here
+constexpr std::uint64_t kParkInstructions = 4;
+Prog park_other_cores() {
+    Prog p;
+    p.op(mrc15(12, 0, 0, 5));    // r12 = MPIDR
+    p.op(ands_imm(12, 12, 3));
+    p.op(kWfiNe);                // 8
+    p.bne(8);
+    return p;
+}
 }  // namespace arm
 
 // Into the scratch buffer, through the Cmep's side of it.
@@ -2050,14 +2087,14 @@ void vita_machine_memory_map() {
     CHECK(!m.cmep.diag.stopped());
 
     // And what a core reads is what the bus says.
-    arm::Prog p;
-    p.b(0x20);                     // over the word at 0x10
+    arm::Prog p = arm::park_other_cores();
+    p.b(0x20);                     // over the word at 0x14
     while (p.here() < 0x20)
         p.op(0);
-    p.op(arm::movw(0, 0x10));      // r0 = 0x10
-    p.op(arm::ldr(1, 0, 0));       // r1 = [0x10]
+    p.op(arm::movw(0, 0x14));      // r0 = 0x14
+    p.op(arm::ldr(1, 0, 0));       // r1 = [0x14]
     p.li(2, armmap::scratch_alias);
-    p.op(arm::ldr(3, 2, 0x10));    // r3 = [0x1F000010]
+    p.op(arm::ldr(3, 2, 0x14));    // r3 = [0x1F000014]
     p.li(4, armmap::dram);
     p.op(arm::ldr(5, 4, 0x20));    // r5 = [0x40000020]
     p.li(6, armmap::uart0);
@@ -2065,7 +2102,7 @@ void vita_machine_memory_map() {
     p.op(arm::str(7, 6, 0x70));    // a character on UART 0
     p.op(arm::kWfi);
     load_arm(m, p);
-    CHECK(m.cmep.bus.write(0x1F000010, 4, 0xCAFE0010));
+    CHECK(m.cmep.bus.write(0x1F000014, 4, 0xCAFE0010));
     start_releasing_cmep(m);
     CHECK(m.run(10000) == VitaMachine::End::Asleep);
     CHECK(m.core(0).reg(1) == 0xCAFE0010 && m.core(0).reg(3) == 0xCAFE0010 && m.core(0).reg(5) == 0xD00D0020);
@@ -2075,10 +2112,10 @@ void vita_machine_memory_map() {
 
 // Review Focus 3: nothing of the ARM runs before the reset register lets it go.
 void vita_machine_arm_held_until_release() {
-    arm::Prog p;
-    p.op(arm::kMrsR1Cpsr);          // 0: r1 = cpsr
-    p.op(arm::kMovR2Pc);            // 4: r2 = 0xC
-    p.op(arm::add_imm(3, 3, 1));    // 8: r3 counts the times the core came through here
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::kMrsR1Cpsr);          // kPark: r1 = cpsr
+    p.op(arm::kMovR2Pc);            // r2 = kPark + 0xC
+    p.op(arm::add_imm(3, 3, 1));    // r3 counts the times the core came through here
     p.op(arm::kWfi);
     {
         // Code at 0 and a Cmep that never writes the register.
@@ -2109,24 +2146,25 @@ void vita_machine_arm_held_until_release() {
     CHECK(m.run(1000) == VitaMachine::End::Asleep && m.arm_released());
     CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
     // From pc 0, in secure SVC with interrupts masked.
-    CHECK(m.core(0).instructions() == 4 && m.core(0).reg(2) == 0xC && m.core(0).reg(3) == 1);
+    const std::uint64_t once = arm::kParkInstructions + 4;
+    CHECK(m.core(0).instructions() == once && m.core(0).reg(2) == arm::kPark + 0xC && m.core(0).reg(3) == 1);
     CHECK((m.core(0).reg(1) & 0x1F) == 0x13 && (m.core(0).reg(1) & 0xC0) == 0xC0 && m.core(0).secure());
     for (unsigned n = 1; n < 4; n++)
-        CHECK(m.core(n).instructions() == 0 && m.core(n).pc() == 0);
+        CHECK(m.core(n).instructions() == 3 && m.core(n).halted());
     CHECK(m.cmep.events().size() == 2 && m.cmep.events()[0].kind == "arm reset" && m.cmep.events()[0].source == "cmep");
     CHECK(m.cmep.events()[1].text == "0x00000000" && m.cmep.events()[1].instruction == kReleaseInstructions - 1);
     // The hold word puts core 0 back in reset; the next release starts it at 0 again.
     CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
-    CHECK(m.run(1000) == VitaMachine::End::Asleep && !m.arm_released() && m.core(0).instructions() == 4);
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && !m.arm_released() && m.core(0).instructions() == once);
     CHECK(m.core(0).pc() == 0 && m.core(0).reg(3) == 0 && !m.core(0).halted());  // as reset leaves it
     m.core(0).set_irq(0, true);  // a line does not wake a core in reset
-    CHECK(m.run(1000) == VitaMachine::End::Asleep && m.core(0).instructions() == 4);
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && m.core(0).instructions() == once);
     m.core(0).set_irq(0, false);
     CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0));
     CHECK(m.run(1000) == VitaMachine::End::Asleep && m.arm_released());
-    CHECK(m.core(0).instructions() == 8 && m.core(0).reg(3) == 1 && m.core(0).reg(2) == 0xC);
+    CHECK(m.core(0).instructions() == 2 * once && m.core(0).reg(3) == 1 && m.core(0).reg(2) == arm::kPark + 0xC);
     for (unsigned n = 1; n < 4; n++)
-        CHECK(m.core(n).instructions() == 0);
+        CHECK(m.core(n).instructions() == 6);
     CHECK(!m.cmep.diag.stopped());
 }
 
@@ -2142,16 +2180,16 @@ void vita_machine_progress_from_arm() {
         MachineOptions o = small();
         o.arm_slice = slice;
         VitaMachine m(o);
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, armmap::gpio0);
         p.li(1, 0x00810000);
-        p.op(arm::str(1, 0, 8));         // 0x10: code 0x81
+        p.op(arm::str(1, 0, 8));         // code 0x81
         p.li(2, 3000);
         const std::uint32_t loop = p.here();
         p.op(arm::subs_imm(2, 2, 1));
         p.bne(loop);
         p.li(1, 0x00830000);
-        p.op(arm::str(1, 0, 8));         // code 0x83, after 4 + 1 + 2 + 6000 + 2 instructions
+        p.op(arm::str(1, 0, 8));         // code 0x83, after kPark, 4 + 1 + 2 + 6000 + 2 instructions
         p.spin();
         load_arm(m, p);
         start_releasing_cmep(m);
@@ -2165,10 +2203,10 @@ void vita_machine_progress_from_arm() {
         const MachineEvent* second = find_progress(m, "0x83");
         CHECK(first && second && first->source == "arm0" && second->source == "arm0");
         // The count is the core's own, at the instruction that wrote: whatever the slice.
-        CHECK(first->instruction == 4 && second->instruction == 6009);
+        CHECK(first->instruction == 8 && second->instruction == 6013);
         CHECK(second->time - first->time == 6005 * o.arm_ps_per_instruction);
         // Within one slice of the write (a slice may run four instructions over).
-        CHECK(m.core(0).instructions() > 6009 && m.core(0).instructions() <= 6009 + slice + 4);
+        CHECK(m.core(0).instructions() > 6013 && m.core(0).instructions() <= 6013 + slice + 4);
         // Asked again, it waits for the code to be shown again.
         CHECK(m.run(2000, 0x83) == VitaMachine::End::Budget);
         CHECK(!m.cmep.diag.stopped());
@@ -2189,7 +2227,7 @@ TwoPrograms run_two_programs(std::uint64_t arm_slice, std::uint64_t cmep_slice) 
     o.arm_slice = arm_slice;
     o.cmep_slice = cmep_slice;
     VitaMachine m(o);
-    arm::Prog p;
+    arm::Prog p = arm::park_other_cores();
     p.li(0, armmap::gpio0);
     p.li(2, 20000);
     const std::uint32_t first = p.here();
@@ -2246,7 +2284,7 @@ void vita_machine_interleave_repeatable() {
     CHECK(a.cmep_events.size() == 4 && a.arm_events.size() == 2);
     // One line for each code: who showed it, the code, its own count, the clock.
     CHECK(std::count(a.digest.begin(), a.digest.end(), '\n') == 4);
-    for (const char* line : {"cmep 0x41 ", "cmep 0x43 ", "arm0 0x81 60006 ", "arm0 0x83 81011 "})
+    for (const char* line : {"cmep 0x41 ", "cmep 0x43 ", "arm0 0x81 60010 ", "arm0 0x83 81015 "})
         CHECK(a.digest.find(line) != std::string::npos);
     // A different slice is a different interleaving, and neither program can tell.
     const std::vector<std::pair<std::uint64_t, std::uint64_t>> slices = {{1, 1000}, {16, 1000}, {4096, 1000}, {256, 1}, {1, 1}};
@@ -2263,7 +2301,7 @@ void vita_machine_clock() {
         MachineOptions o = small();
         o.arm_ps_per_instruction = ps;
         VitaMachine m(o);
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, 500'000);
         const std::uint32_t loop = p.here();
         p.op(arm::subs_imm(0, 0, 1));
@@ -2279,12 +2317,12 @@ void vita_machine_clock() {
         // Part of the way: the clock is where the ARM is, to within a slice.
         CHECK(m.run(400'000) == VitaMachine::End::Budget);
         CHECK(m.scheduler.now() - start == m.core(0).instructions() * ps);
-        CHECK(m.core(0).instructions() >= 400'000 && m.core(0).instructions() <= 400'000 + 4);
+        CHECK(m.core(0).instructions() >= 400'000 - 9 && m.core(0).instructions() <= 400'000 - 9 + 4);  // 9: the others
         CHECK(m.run(5'000'000) == VitaMachine::End::Asleep);
-        CHECK(m.core(0).instructions() == 1'000'003 && m.cmep.cpu.instructions() == 8);
-        CHECK(m.scheduler.now() - start == 1'000'003 * ps);
+        CHECK(m.core(0).instructions() == 1'000'007 && m.cmep.cpu.instructions() == 8);
+        CHECK(m.scheduler.now() - start == 1'000'007 * ps);
         // Asleep, the clock stands.
-        CHECK(m.run(1000) == VitaMachine::End::Asleep && m.scheduler.now() - start == 1'000'003 * ps);
+        CHECK(m.run(1000) == VitaMachine::End::Asleep && m.scheduler.now() - start == 1'000'007 * ps);
     }
     // A faster Cmep clock is less time for each of its instructions.
     VitaMachine m(small());
@@ -2309,27 +2347,27 @@ void vita_machine_clock() {
 // Review Focus 1: an offset nobody modelled stops the ARM as it stops the Cmep.
 void vita_machine_unmodelled_register_stops() {
     VitaMachine m(small());
-    arm::Prog p;
+    arm::Prog p = arm::park_other_cores();
     p.li(0, armmap::pervasive + 0x300);
-    p.op(arm::ldr(1, 0, 0));             // 8
+    p.op(arm::ldr(1, 0, 0));             // kPark + 8
     p.op(arm::kWfi);
     load_arm(m, p);
     start_releasing_cmep(m);
     CHECK(m.run(10000) == VitaMachine::End::Stopped);
     const StopReport& r = m.cmep.diag.report();
-    CHECK(r.kind == "bus fault" && r.pc == 8);
+    CHECK(r.kind == "bus fault" && r.pc == arm::kPark + 8);
     CHECK(r.detail.find("core 0") != std::string::npos && lower(r.detail).find("e3100300") != std::string::npos);
-    CHECK(m.core(0).pc() == 8 && m.core(0).instructions() == 2);
-    CHECK(m.run(10000) == VitaMachine::End::Stopped && m.core(0).instructions() == 2);
+    CHECK(m.core(0).pc() == arm::kPark + 8 && m.core(0).instructions() == 6);
+    CHECK(m.run(10000) == VitaMachine::End::Stopped && m.core(0).instructions() == 6);
     // The Cmep's part of the map is not the ARM's: the mailbox is not there yet.
     VitaMachine other(small());
-    arm::Prog q;
+    arm::Prog q = arm::park_other_cores();
     q.li(0, cmepmap::mailbox);
-    q.op(arm::str(1, 0, 0x10));          // 8
+    q.op(arm::str(1, 0, 0x10));          // kPark + 8
     load_arm(other, q);
     start_releasing_cmep(other);
     CHECK(other.run(10000) == VitaMachine::End::Stopped && other.cmep.diag.report().kind == "bus fault");
-    CHECK(other.cmep.diag.report().pc == 8 && lower(other.cmep.diag.report().detail).find("e0000010") != std::string::npos);
+    CHECK(other.cmep.diag.report().pc == arm::kPark + 8 && lower(other.cmep.diag.report().detail).find("e0000010") != std::string::npos);
 }
 
 // Review Focus 4: a wait that never ends is found on the processor that waits, and only
@@ -2338,24 +2376,24 @@ void vita_machine_arm_stuck_wait() {
     static constexpr std::uint64_t window = 30000;
     // ARM: polls pervasive +0x30 for bit 0, then r5 = 9 and sleeps.
     const auto arm_poll = [] {
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, armmap::pervasive + 0x30);
-        p.op(arm::ldr(1, 0, 0));         // 8: the word
+        p.op(arm::ldr(1, 0, 0));         // kPark + 8: the word
         p.op(arm::tst_imm(1, 1));
-        p.beq(8);
+        p.beq(arm::kPark + 8);
         p.op(arm::mov_imm(5, 9));
         p.op(arm::kWfi);
         return p;
     };
     // ARM: reads three registers and writes one, for ever.
     const auto arm_busy = [] {
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, armmap::gpio0);
-        p.op(arm::ldr(1, 0, 0));         // 8
+        p.op(arm::ldr(1, 0, 0));         // kPark + 8
         p.op(arm::ldr(1, 0, 0x34));
         p.op(arm::ldr(1, 0, 0x10));
         p.op(arm::str(1, 0, 0x0C));
-        p.b(8);
+        p.b(arm::kPark + 8);
         return p;
     };
     // Cmep, after the release (r1 = pervasive): polls pervasive +0x44 for bit 0.
@@ -2378,7 +2416,8 @@ void vita_machine_arm_stuck_wait() {
         CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
         CHECK(r.kind == "stuck wait" && r.detail.find(waits + ": ") == 0);
-        CHECK(r.detail.ends_with("; " + busy + " was busy all along"));
+        if (!r.detail.ends_with("; " + busy + " was busy all along"))
+            throw TestFailure(waits + " after " + std::to_string(waited()) + ": " + r.detail);
         CHECK(waited() >= Diagnostics::kPatience * window && waited() < Diagnostics::kPatience * window + 3000);
     };
     {
@@ -2389,7 +2428,7 @@ void vita_machine_arm_stuck_wait() {
         start_releasing_cmep(m);
         CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
-        CHECK(r.kind == "stuck wait" && r.pc == 8);
+        CHECK(r.kind == "stuck wait" && r.pc == arm::kPark + 8);
         CHECK(r.detail.find("core 0: ") == 0 && lower(r.detail).find("e3100030") != std::string::npos);
         CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
     }
@@ -2405,14 +2444,14 @@ void vita_machine_arm_stuck_wait() {
         start(m.cmep, a);
         CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
-        CHECK(r.kind == "stuck wait" && r.pc == 8 && r.detail.find("core 0: ") == 0);
+        CHECK(r.kind == "stuck wait" && r.pc == arm::kPark + 8 && r.detail.find("core 0: ") == 0);
         CHECK(m.core(0).instructions() >= window && m.core(0).instructions() < window + 1000);
     }
     {
         // The Cmep waits and the ARM sleeps: the Cmep's wait, reported as it always was.
         VitaMachine m(small());
         m.cmep.diag.set_stuck_window(window);
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.op(arm::kWfi);
         load_arm(m, p);
         Asm a(cmepmap::sram);
@@ -2496,38 +2535,38 @@ void vita_machine_arm_stuck_wait() {
     {
         // A stop a device raises during an ARM slice says which core.
         VitaMachine m(small());
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, armmap::pervasive + 0x1000);
         p.li(1, 0x00010000);
-        p.op(arm::str(1, 0, 0));         // 0x10: a reset word nobody modelled
+        p.op(arm::str(1, 0, 0));         // kPark + 0x10: a reset word nobody modelled
         p.op(arm::kWfi);
         load_arm(m, p);
         start_releasing_cmep(m);
         CHECK(m.run(10000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
-        CHECK(r.kind == "unknown reset setting" && r.pc == 0x10 && r.detail.find("core 0: ") == 0);
-        CHECK(m.core(0).pc() == 0x10 && m.core(0).instructions() == 4);
+        CHECK(r.kind == "unknown reset setting" && r.pc == arm::kPark + 0x10 && r.detail.find("core 0: ") == 0);
+        CHECK(m.core(0).pc() == arm::kPark + 0x10 && m.core(0).instructions() == 8);
     }
 }
 
 void vita_machine_all_asleep() {
     VitaMachine m(small());
-    arm::Prog p;
+    arm::Prog p = arm::park_other_cores();
     p.op(arm::kWfi);
     p.op(arm::mov_imm(5, 7));
     p.spin();
     load_arm(m, p);
     start_releasing_cmep(m);
     CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
-    CHECK(m.core(0).halted() && m.cmep.cpu.sleeping() && m.core(0).instructions() == 1);
+    CHECK(m.core(0).halted() && m.cmep.cpu.sleeping() && m.core(0).instructions() == 5);
     CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
     const Picoseconds slept = m.scheduler.now();
-    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && m.core(0).instructions() == 1 && m.scheduler.now() == slept);
+    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && m.core(0).instructions() == 5 && m.scheduler.now() == slept);
     // Something on the clock can still wake a core: then the machine is not asleep, and
     // the time to the event passes without an instruction.
     m.scheduler.schedule(5'000'000, [&] { m.core(0).set_irq(0, true); });
     CHECK(m.run(1000) == VitaMachine::End::Budget);
-    CHECK(m.core(0).reg(5) == 7 && m.core(0).instructions() >= 1001 && m.scheduler.now() >= slept + 5'000'000);
+    CHECK(m.core(0).reg(5) == 7 && m.core(0).instructions() >= 1005 && m.scheduler.now() >= slept + 5'000'000);
     CHECK(m.cmep.cpu.instructions() == kReleaseInstructions + 1);
     // A Cmep that never sleeps keeps the machine awake.
     VitaMachine awake(small());
@@ -2539,7 +2578,356 @@ void vita_machine_all_asleep() {
     a.bra("spin");
     start(awake.cmep, a);
     CHECK(awake.run(20000) == VitaMachine::End::Budget && awake.core(0).halted());
-    CHECK(awake.cmep.cpu.instructions() == 19999 && awake.core(0).instructions() == 1);
+    CHECK(awake.cmep.cpu.instructions() == 20000 - 14 && awake.core(0).instructions() == 5);
+}
+
+// ---- four cores
+
+// What the memory a released core sees holds at `at`.
+std::uint32_t word_at(VitaMachine& m, Addr at) {
+    std::uint32_t v = 0;
+    CHECK(m.arm_bus.read(at, 4, v));
+    return v;
+}
+void put_word(VitaMachine& m, Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); }
+
+// r12 = the core's number, r11 = 0x40001000 + 4 * the number.
+arm::Prog per_core_prologue() {
+    arm::Prog p;
+    p.op(arm::mrc15(12, 0, 0, 5));
+    p.op(arm::ands_imm(12, 12, 3));
+    p.li(11, 0x40001000);
+    p.op(arm::add_lsl(11, 11, 12, 2));
+    return p;
+}
+// Shows progress code `base` + the core's number. Uses r9 and r10.
+void show_code_and_number(arm::Prog& p, unsigned base) {
+    p.li(9, armmap::gpio0);
+    p.op(arm::add_imm(10, 12, base));
+    p.op(0xE1A0A80Au);               // mov r10, r10, lsl #16
+    p.op(arm::str(10, 9, 8));
+}
+// `count` times two instructions that do nothing but take time. Uses r8.
+void compute(arm::Prog& p, std::uint32_t count) {
+    p.li(8, count);
+    const std::uint32_t loop = p.here();
+    p.op(arm::subs_imm(8, 8, 1));
+    p.bne(loop);
+}
+// Waits until the word at [rn] is `value`, asleep in between. Uses r4.
+void wait_for(arm::Prog& p, unsigned rn, std::uint32_t value) {
+    const std::uint32_t look = p.here();
+    p.op(arm::ldr(4, rn, 0));
+    p.op(arm::cmp_imm(4, value));
+    p.beq(p.here() + 12);
+    p.op(arm::kWfe);
+    p.b(look);
+}
+// Puts `value` in the word at [rn] and tells the others. Uses r4.
+void tell(arm::Prog& p, unsigned rn, std::uint32_t value) {
+    p.op(arm::mov_imm(4, value));
+    p.op(arm::str(4, rn, 0));
+    p.op(arm::kDsb);
+    p.op(arm::kSev);
+}
+
+void vita_machine_four_cores_start() {
+    VitaMachine m(small());
+    arm::Prog p = per_core_prologue();
+    p.op(arm::mrc15(0, 0, 0, 5));
+    p.op(arm::str(0, 11, 0));
+    p.spin();
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(5) == VitaMachine::End::Budget && !m.arm_released());
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(m.core(n).instructions() == 0 && word_at(m, 0x40001000 + 4 * n) == 0);
+    CHECK(m.run(1000) == VitaMachine::End::Budget && m.arm_released() && !m.cmep.diag.stopped());
+    std::uint64_t ran[4];
+    for (unsigned n = 0; n < 4; n++) {
+        CHECK(word_at(m, 0x40001000 + 4 * n) == 0x80000000u + n);
+        ran[n] = m.core(n).instructions();
+        CHECK(ran[n] >= ran[0] - 1 && ran[n] <= ran[0] && ran[n] > 240);  // in step
+    }
+    // Held again, none runs; let go again, all start over.
+    CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && !m.arm_released());
+    for (unsigned n = 0; n < 4; n++) {
+        CHECK(m.core(n).instructions() == ran[n] && m.core(n).pc() == 0);
+        put_word(m, 0x40001000 + 4 * n, 0);
+    }
+    CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0));
+    CHECK(m.run(1000) == VitaMachine::End::Budget && m.arm_released());
+    for (unsigned n = 0; n < 4; n++)
+        CHECK(word_at(m, 0x40001000 + 4 * n) == 0x80000000u + n);
+}
+
+void vita_machine_sev_wakes() {
+    for (const bool sev_first : {false, true})
+        for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+            MachineOptions o = small();
+            o.arm_slice = slice;
+            VitaMachine m(o);
+            arm::Prog p = per_core_prologue();
+            p.op(arm::cmp_imm(12, 0));
+            const std::uint32_t to_sleeper = p.here();
+            p.op(0);                                  // bne: the sleepers' part
+            if (!sev_first)
+                compute(p, 250);
+            show_code_and_number(p, 0x10);
+            p.op(arm::kSev);
+            p.op(arm::kWfi);
+            p.words[to_sleeper / 4] = arm::branch(arm::kNe, to_sleeper, p.here());
+            if (sev_first)
+                compute(p, 250);
+            p.op(arm::kWfe);
+            show_code_and_number(p, 0x10);
+            p.op(arm::mov_imm(0, 1));
+            p.op(arm::str(0, 11, 0));
+            p.op(arm::kWfi);
+            load_arm(m, p);
+            start_releasing_cmep(m);
+            CHECK(m.run(100'000, 0x10) == VitaMachine::End::Reached);
+            for (unsigned n = 1; n < 4; n++)
+                CHECK(word_at(m, 0x40001000 + 4 * n) == 0 && m.core(n).halted() == !sev_first);
+            CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+            const MachineEvent* const sent = find_progress(m, "0x10");
+            for (unsigned n = 1; n < 4; n++) {
+                CHECK(word_at(m, 0x40001000 + 4 * n) == 1);
+                const MachineEvent* const woke = find_progress(m, "0x1" + std::to_string(n));
+                CHECK(sent && woke && woke->source == "arm" + std::to_string(n));
+                // The sev is the instruction after the code; a woken core runs four more
+                // before the one that shows its own.
+                if (!sev_first)
+                    CHECK(woke->time == sent->time + (2 + 4) * o.arm_ps_per_instruction);
+            }
+        }
+}
+
+// A barrier as boot code writes it: the last of four to arrive sets the count back and
+// signals, the others sleep until they see it. It works because the cores keep step:
+// one that ran far ahead would count down again before a slow one had seen the four.
+void vita_machine_barrier() {
+    constexpr Addr count = 0x40002000, counters = 0x40002100, lock = 0x40002200;
+    std::string first;
+    for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p = per_core_prologue();
+        p.li(0, count);
+        p.li(1, counters);
+        p.op(arm::add_lsl(1, 1, 12, 2));
+        p.li(6, lock);
+        p.op(arm::mov_imm(2, 200));
+        p.op(arm::mov_imm(3, 0));
+        const std::uint32_t again = p.here();
+        p.op(arm::ldrex(4, 0));
+        p.op(arm::subs_imm(4, 4, 1));
+        p.op(arm::strex(5, 4, 0));
+        p.op(arm::cmp_imm(5, 0));
+        p.bne(again);
+        p.op(arm::cmp_imm(4, 0));
+        const std::uint32_t to_last = p.here();
+        p.op(0);                                      // beq last
+        const std::uint32_t wait = p.here();
+        p.op(arm::kWfe);
+        p.op(arm::ldr(4, 0, 0));
+        p.op(arm::cmp_imm(4, 4));
+        p.bne(wait);
+        const std::uint32_t to_done = p.here();
+        p.op(0);                                      // b done
+        p.words[to_last / 4] = arm::branch(arm::kEq, to_last, p.here());
+        tell(p, 0, 4);
+        p.words[to_done / 4] = arm::branch(arm::kAlways, to_done, p.here());
+        p.op(arm::add_imm(3, 3, 1));                  // eight instructions to the next one
+        p.op(arm::str(3, 1, 0));
+        for (int i = 0; i < 4; i++)
+            p.op(arm::kNop);
+        p.op(arm::subs_imm(2, 2, 1));
+        p.bne(again);
+        // The same four on one counter, behind a spinlock.
+        p.op(arm::mov_imm(2, 200));
+        const std::uint32_t take = p.here();
+        p.op(arm::ldrex(4, 6));
+        p.op(arm::cmp_imm(4, 0));
+        p.bne(take);
+        p.op(arm::mov_imm(4, 1));
+        p.op(arm::strex(5, 4, 6));
+        p.op(arm::cmp_imm(5, 0));
+        p.bne(take);
+        p.op(arm::ldr(4, 6, 4));
+        p.op(arm::add_imm(4, 4, 1));
+        p.op(arm::str(4, 6, 4));
+        p.op(arm::mov_imm(4, 0));
+        p.op(arm::str(4, 6, 0));
+        p.op(arm::subs_imm(2, 2, 1));
+        p.bne(take);
+        show_code_and_number(p, 0x50);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        put_word(m, count, 4);
+        start_releasing_cmep(m);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(word_at(m, counters + 4 * n) == 200);
+        CHECK(word_at(m, count) == 4 && word_at(m, lock + 4) == 800);
+        const std::string digest = m.digest();
+        CHECK(std::count(digest.begin(), digest.end(), '\n') == 4);
+        if (first.empty())
+            first = digest;
+        CHECK(digest == first);
+    }
+}
+
+// Review Focus 2: nobody left to send the event.
+void vita_machine_deadlock_reported() {
+    VitaMachine m(small());
+    CHECK(m.where() == "the ARM cores are in reset");
+    arm::Prog p = per_core_prologue();       // 5 instructions
+    p.op(arm::add_lsl(15, 15, 12, 3));       // 0x14: to 0x1C + 8 * the number
+    p.op(arm::kNop);
+    for (int n = 0; n < 4; n++) {
+        p.op(arm::kWfe);
+        p.spin();
+    }
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.where() == "core 0 asleep at 00000020, core 1 asleep at 00000028, core 2 asleep at 00000030, "
+                       "core 3 asleep at 00000038");
+    // One that is not asleep is not called so.
+    m.core(2).signal_event();
+    CHECK(m.run(100) == VitaMachine::End::Budget);
+    CHECK(m.where().find("core 1 asleep at 00000028, core 2 at 00000030, core 3 asleep") != std::string::npos);
+}
+
+// Review Focus 4: code one core has run and another replaces.
+void vita_machine_code_rewritten() {
+    enum class Invalidate { All, Line, Nothing };
+    // The routine at `run_at`, written again through `write_at`; the second result.
+    const auto second_result = [](Addr run_at, Addr write_at, Invalidate how, bool fresh) {
+        MachineOptions o = small();
+        o.arm_fresh = fresh;
+        VitaMachine m(o);
+        arm::Prog p = per_core_prologue();
+        p.li(0, 0x40001100);                          // the flag
+        p.li(1, run_at);
+        p.li(2, write_at);
+        p.op(arm::cmp_imm(12, 1));
+        const std::uint32_t to_runner = p.here();
+        p.op(0);                                      // beq: core 1's part
+        p.op(arm::cmp_imm(12, 0));
+        p.op(arm::kWfiNe);
+        p.bne(p.here() - 4);
+        wait_for(p, 0, 1);                            // core 0
+        p.li(3, arm::mov_imm(5, 2));
+        p.op(arm::str(3, 2, 0));
+        p.op(arm::kDsb);
+        if (how == Invalidate::All)
+            p.op(arm::mcr15(3, 7, 1, 0));             // ICIALLUIS
+        else if (how == Invalidate::Line)
+            p.op(arm::mcr15(2, 7, 5, 1));             // ICIMVAU
+        tell(p, 0, 2);
+        p.op(arm::kWfi);
+        p.words[to_runner / 4] = arm::branch(arm::kEq, to_runner, p.here());
+        p.op(arm::blx(1));                            // core 1
+        p.op(arm::str(5, 11, 0x40));
+        tell(p, 0, 1);
+        wait_for(p, 0, 2);
+        p.op(arm::kIsb);
+        p.op(arm::blx(1));
+        p.op(arm::str(5, 11, 0x80));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        put_word(m, run_at, arm::mov_imm(5, 1));
+        put_word(m, run_at + 4, arm::kBxLr);
+        start_releasing_cmep(m);
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(word_at(m, 0x40001044) == 1);
+        return word_at(m, 0x40001084);
+    };
+    const std::pair<Addr, Addr> places[] = {{0x40003000, 0x40003000}, {0x1000, 0x1F001000}, {0x1F001000, 0x1000}};
+    for (const auto& [run_at, write_at] : places) {
+        CHECK(second_result(run_at, write_at, Invalidate::All, false) == 2);
+        CHECK(second_result(run_at, write_at, Invalidate::Line, false) == 2);
+        // Forgotten: the core goes on with what it has, and arm_fresh shows it.
+        CHECK(second_result(run_at, write_at, Invalidate::Nothing, false) == 1);
+        CHECK(second_result(run_at, write_at, Invalidate::Nothing, true) == 2);
+    }
+}
+
+void vita_machine_tlb_broadcast() {
+    constexpr Addr l1 = 0x40004000, l2 = 0x40008000, page_a = 0x40010000, page_b = 0x40011000, va = 0x60000000;
+    // TLB invalidate by address, for every core or for the one that does it.
+    const auto second_result = [](bool everywhere) {
+        VitaMachine m(small());
+        for (const Addr section : {0x00000000u, 0x40000000u})
+            put_word(m, l1 + 4 * (section >> 20), section | 0xC02);   // identity, read and write
+        put_word(m, l1 + 4 * (va >> 20), l2 | 0x01);
+        put_word(m, l2, page_a | 0x32);
+        put_word(m, page_a, 0xAAAA);
+        put_word(m, page_b, 0xBBBB);
+        arm::Prog p = per_core_prologue();
+        p.op(arm::cmp_imm(12, 2));
+        p.words.push_back(arm::branch(11, p.here(), p.here() + 12));  // blt: cores 0 and 1 go on
+        p.op(arm::kWfi);
+        p.b(p.here() - 4);
+        p.li(0, l1);
+        p.op(arm::mcr15(0, 2, 0, 0));                 // TTBR0
+        p.op(arm::mov_imm(0, 1));
+        p.op(arm::mcr15(0, 3, 0, 0));                 // DACR: domain 0 a client
+        p.op(arm::mrc15(0, 1, 0, 0));
+        p.op(arm::orr_imm(0, 0, 1));
+        p.op(arm::mcr15(0, 1, 0, 0));                 // SCTLR.M
+        p.op(arm::kIsb);
+        p.li(0, 0x40001100);
+        p.li(1, va);
+        p.li(2, l2);
+        p.op(arm::cmp_imm(12, 1));
+        const std::uint32_t to_reader = p.here();
+        p.op(0);                                      // beq: core 1's part
+        wait_for(p, 0, 1);                            // core 0
+        p.li(3, page_b | 0x32);
+        p.op(arm::str(3, 2, 0));
+        p.op(arm::kDsb);
+        p.op(arm::mcr15(1, 8, everywhere ? 3 : 7, 1)); // TLBIMVAIS or TLBIMVA
+        tell(p, 0, 2);
+        p.op(arm::kWfi);
+        p.words[to_reader / 4] = arm::branch(arm::kEq, to_reader, p.here());
+        p.op(arm::ldr(5, 1, 0));                      // core 1
+        p.op(arm::str(5, 11, 0x40));
+        tell(p, 0, 1);
+        wait_for(p, 0, 2);
+        p.op(arm::ldr(5, 1, 0));
+        p.op(arm::str(5, 11, 0x80));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(word_at(m, 0x40001044) == 0xAAAA);
+        return word_at(m, 0x40001084);
+    };
+    CHECK(second_result(true) == 0xBBBB);
+    CHECK(second_result(false) == 0xAAAA);
+}
+
+// Something on the clock that comes back for ever and wakes nobody.
+void vita_machine_repeating_event_ends() {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(1000) == VitaMachine::End::Asleep);
+    std::uint64_t fired = 0;
+    std::function<void()> again = [&] {
+        if (++fired < 50'000)  // or a run that never returns would not fail but hang
+            m.scheduler.schedule(1000, again);
+    };
+    m.scheduler.schedule(1000, again);
+    CHECK(m.run(1000) == VitaMachine::End::Budget);
+    CHECK(fired >= 999 && fired <= 1001);
 }
 
 // ---------------------------------------------------------------- the run command
@@ -2558,7 +2946,7 @@ void emit_arm_program(Asm& a, const arm::Prog& program) {
 // (an index into codes, or -1) puts some thousands of instructions before that code,
 // so that it falls in a later slice than the one before it.
 arm::Prog arm_progress_program(const std::vector<unsigned>& codes, int pause_before = -1) {
-    arm::Prog p;
+    arm::Prog p = arm::park_other_cores();
     p.li(0, armmap::gpio0);
     for (std::size_t i = 0; i < codes.size(); i++) {
         if (static_cast<int>(i) == pause_before) {
@@ -2654,6 +3042,8 @@ void run_command_tests(bool exit_status_only) {
         CHECK(c40 > 0 && c40 < a81 && a81 < a82 && a82 < a83);
         CHECK(ok.count("progress: ") == 4 && !ok.has("arm0: progress: 0x40") && !ok.has("cmep: progress: 0x8"));
         CHECK(ok.has(success) && ok.has("mailbox word 00000700"));
+        // Asleep: where each core is, for the case that they should not be.
+        CHECK(ok.has("core 0 asleep at ") && ok.has(", core 3 asleep at 0000000c"));
         CHECK(ok.lines.back().find("reached 0x83") == 0 && ok.lines.back().find("asleep") != std::string::npos);
 
         // The ARM stops showing codes at 0x82: not as far as this build gets.
@@ -2771,7 +3161,7 @@ void run_command_tests(bool exit_status_only) {
     }
     {
         // Text from the ARM on the same port is the ARM's.
-        arm::Prog p;
+        arm::Prog p = arm::park_other_cores();
         p.li(0, armmap::uart0);
         for (char c : std::string("yo\n")) {
             p.op(arm::mov_imm(1, static_cast<std::uint32_t>(c)));
@@ -2907,14 +3297,14 @@ void run_command_arm_trace() {
     };
     const Asm sleeper = loader_releasing(with_marker(arm_progress_program({0x81, 0x82, 0x83})));
     const Ran plain = run_made_up_loader(sleeper);
-    CHECK(plain.status == 0 && !plain.has("leaves reset") && !plain.has("sleep: wfi"));
+    CHECK(plain.status == 0 && !plain.has("leave reset") && !plain.has("sleep: wfi"));
 
     const Ran r = run_made_up_loader(sleeper, [](RunRequest& q) { q.trace = parse_trace_channels("arm"); });
-    CHECK(r.status == 0 && r.lines.size() == plain.lines.size() + 2);
-    const int out = r.index_of("  arm0: leaves reset"), first = r.index_of("arm0: progress: 0x81"),
+    CHECK(r.status == 0 && r.lines.size() == plain.lines.size() + 5);  // the release and four wfi
+    const int out = r.index_of("  arm: the four cores leave reset"), first = r.index_of("arm0: progress: 0x81"),
               last = r.index_of("arm0: progress: 0x83"), wfi = r.index_of("  arm0: sleep: wfi at ");
     CHECK(out > 0 && out < first && first < last && last < wfi);
-    CHECK(r.count("leaves reset") == 1 && r.count("sleep: wfi") == 1 && !r.has("core 0: "));
+    CHECK(r.count("leave reset") == 1 && r.count("sleep: wfi") == 4 && r.count("arm3: sleep: wfi") == 1 && !r.has("core 0: "));
     // An exception is told too: svc goes to the vector at 8, inside the same program.
     arm::Prog p = arm_progress_program({0x81});
     p.words.back() = 0xEF000000;  // svc 0 in place of the wfi
@@ -2922,7 +3312,7 @@ void run_command_arm_trace() {
         q.trace = parse_trace_channels("arm");
         q.max_instructions = 3000;
     });
-    CHECK(svc.has("  arm0: exception: ") && svc.count("leaves reset") == 1);
+    CHECK(svc.has("  arm0: exception: ") && svc.count("leave reset") == 1);
     for (const Ran* result : {&r, &svc})
         for (const std::string& line : result->lines)
             CHECK(lower(line).find("cafef00d") == std::string::npos);
@@ -2958,6 +3348,13 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
+    tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
+    tests["vita_machine_barrier"] = vita_machine_barrier;
+    tests["vita_machine_deadlock_reported"] = vita_machine_deadlock_reported;
+    tests["vita_machine_code_rewritten"] = vita_machine_code_rewritten;
+    tests["vita_machine_tlb_broadcast"] = vita_machine_tlb_broadcast;
+    tests["vita_machine_repeating_event_ends"] = vita_machine_repeating_event_ends;
     tests["vita_machine_arm_held_until_release"] = vita_machine_arm_held_until_release;
     tests["vita_machine_progress_from_arm"] = vita_machine_progress_from_arm;
     tests["vita_machine_interleave_repeatable"] = vita_machine_interleave_repeatable;

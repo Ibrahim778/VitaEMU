@@ -42,7 +42,7 @@ public:
     Pl310& pl310() { return *pl310_; }
 
     // The reset register went from the hold value to 0, and has not been given the
-    // hold value since. Until then no core runs. Cores 1-3 never run in this stage.
+    // hold value since. Until then no core runs. All four start, and stop, together.
     bool arm_released() const { return released_; }
 
     enum class End {
@@ -55,15 +55,26 @@ public:
     // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
     //
     // The rules. The processor that runs next is the one whose own time is smallest
-    // (the Cmep when they are equal); it runs for its slice, or for what is left of
-    // max_instructions, or until it sleeps or stops. An ARM slice can end up to four
-    // instructions late (ArmCore::run), so the total can pass max_instructions by that.
+    // (when they are equal the Cmep, then the core with the lowest number); it runs for
+    // its slice, or for what is left of max_instructions, or until it sleeps or stops.
+    // An ARM core's slice is one instruction while another core is awake too, so that
+    // cores working together stay in step as they do on hardware (boot code depends on
+    // it), and options.arm_slice when it is the only one. An ARM slice can end up to
+    // four instructions late (ArmCore::run), so the total can pass max_instructions by
+    // that.
     // A processor's time advances by what it ran. One that is asleep, or an ARM core in
     // reset, has the machine's time, and is looked at again before each slice of
     // another. `scheduler` is advanced to the smallest time of the processors that are
     // awake (when none is, to the largest), firing what falls due. With every processor
     // asleep and something scheduled, the clock goes to that event without an
-    // instruction being run.
+    // instruction being run; an event that wakes nobody counts as one instruction of
+    // max_instructions, so one that comes back for ever does not keep `run` from
+    // returning.
+    //
+    // A sev ends the slice and sets the event register of every core at once. A core
+    // asleep at a wfe goes on from its own time or that of the sev, whichever is later.
+    // What a core invalidates for all of them (ArmCore::on_shared_maintenance) is
+    // dropped on the others at once.
     //
     // What a slice hides: `until` and a write of the reset register take effect when
     // the slice of the processor that caused them ends. When the code asked for and a
@@ -76,8 +87,12 @@ public:
     // settings give the same text.
     std::string digest() const;
 
+    // Where the ARM cores are, for a message: "core 0 asleep at 40036d7c, core 1 at ...".
+    std::string where() const;
+
 private:
-    enum : unsigned { kCmep = 0, kArm0 = 1, kProcessors = 2, kNobody = kProcessors };
+    enum : unsigned { kCmep = 0, kArm0 = 1, kProcessors = 5, kNobody = kProcessors };
+    static_assert(kProcessors == Diagnostics::kProcessors);
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
         std::string source;
@@ -90,6 +105,8 @@ private:
     void apply_reset_write(Picoseconds at);
     bool runnable(unsigned processor) const { return processor == kCmep || released_; }
     std::uint64_t instructions(unsigned processor);
+    std::uint64_t slice(unsigned processor) const;
+    void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
     void advance_clock();
@@ -109,6 +126,7 @@ private:
     bool released_ = false;
     std::uint32_t reset_word_ = 0;        // what the reset register last held
     ResetWrite reset_write_ = ResetWrite::None;  // written since it was last acted on
+    bool sev_ = false;                    // the slice that is ending ended with a sev
     std::optional<unsigned> until_;
     bool reached_ = false;
     std::vector<Progress> progress_;

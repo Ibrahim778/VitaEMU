@@ -212,12 +212,14 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
 
     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
 
-    const std::uint64_t on_cmep = machine.cpu.instructions(), on_arm = vm.core(0).instructions();
+    const std::uint64_t on_cmep = machine.cpu.instructions();
+    std::uint64_t on_arm = 0;
+    for (unsigned n = 0; n < 4; n++)
+        on_arm += vm.core(n).instructions();
     std::string count = std::to_string(on_cmep + on_arm) + " instructions";
     std::string where = "cmep pc " + hex32(machine.cpu.pc());
     if (vm.arm_released() || on_arm != 0) {
-        count += " (" + std::to_string(on_cmep) + " on the Cmep, " + std::to_string(on_arm) + " on ARM core 0)";
-        where += ", arm0 pc " + hex32(vm.core(0).pc());
+        count += " (" + std::to_string(on_cmep) + " on the Cmep, " + std::to_string(on_arm) + " on the ARM cores)";
     }
     // The progress codes shown, by whichever processor.
     bool reached_last_known = false, reached_until = false;
@@ -243,12 +245,12 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
         how = "the run ended there";
         break;
     case VitaMachine::End::Budget:
-        say("still running after " + count + " (" + where + "); raise --max-instructions to go on");
+        say("still running after " + count + " (" + where + (on_arm ? ", " + vm.where() : "") + "); raise --max-instructions to go on");
         how = "still running at the instruction limit";
         break;
     case VitaMachine::End::Asleep:
         say("every processor is asleep after " + count + " (" + where + ", mailbox word " +
-            hex32(machine.mailbox().to_arm()) + ")");
+            hex32(machine.mailbox().to_arm()) + "); " + vm.where());
         how = "every processor is asleep";
         break;
     case VitaMachine::End::Stopped: {

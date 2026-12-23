@@ -673,7 +673,8 @@ void diag_busy_between_looks() {
         d.note_instructions(3);
         d.select_processor(1);
         d.on_access(0x100, 0xE3100030, 4, false, 0);
-        d.note_instructions(100);
+        for (int i = 0; i < 4; i++)  // it looks more than once in a turn of its own
+            d.note_instructions(25);
     }
     CHECK(d.stopped() && waited >= 4000 && waited <= 4100);
     CHECK(d.report().detail.ends_with("; core 1 was busy all along"));

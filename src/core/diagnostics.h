@@ -123,6 +123,7 @@ private:
         bool running = false;
         std::uint64_t instructions = 0;  // in this wait, with nobody busy to excuse it
         std::uint64_t excused = 0;       // in this wait, before that
+        unsigned excuse = 0;             // the busy one, while excused is not 0
         std::uint64_t restarts = 0;      // how often it has made progress, ever
         std::uint64_t seen[kProcessors] = {};  // the others' restarts when it last looked
         unsigned addresses = 0;  // 0, 1 or 2

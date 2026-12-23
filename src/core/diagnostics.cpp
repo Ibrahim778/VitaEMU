@@ -171,8 +171,8 @@ void Diagnostics::note_instructions(std::uint64_t count) {
         restart_window();  // the reads stopped: it is computing, not waiting
         return;
     }
-    const Window* const busy = busy_other();
-    if (busy) {
+    if (const Window* const busy = busy_other()) {
+        w.excuse = static_cast<unsigned>(busy - windows_.data());
         // Whatever it waits for may be on its way, for a while.
         w.excused += w.instructions + count;
         w.instructions = 0;
@@ -194,8 +194,10 @@ void Diagnostics::note_instructions(std::uint64_t count) {
     if (w.addresses == 2)
         detail += " and " + name(w.key[1]);
     detail += " for " + std::to_string(waited) + " instructions; whatever it is waiting for never happens";
-    if (busy)
-        detail += "; " + (busy->name.empty() ? "another processor" : busy->name) + " was busy all along";
+    if (w.instructions < stuck_window_) {
+        const std::string& busy = windows_[w.excuse].name;
+        detail += "; " + (busy.empty() ? "another processor" : busy) + " was busy all along";
+    }
     stop("stuck wait", w.pc, detail);
 }
 

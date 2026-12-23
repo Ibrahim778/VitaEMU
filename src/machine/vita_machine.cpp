@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <utility>
 
 namespace vitaemu {
 
@@ -38,7 +39,14 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
-        cmep.diag.name_processor(1 + n, "core " + std::to_string(n));
+        cores_[n]->set_fresh(options.arm_fresh);
+        cores_[n]->on_sev = [this] { sev_ = true; };
+        cores_[n]->on_shared_maintenance = [this, n](const ArmMaintenance& what) {
+            for (unsigned other = 0; other < cores_.size(); other++)
+                if (other != n)
+                    cores_[other]->apply(what);
+        };
+        cmep.diag.name_processor(kArm0 + n, "core " + std::to_string(n));
     }
     cmep.annotate = [this](MachineEvent& event) { annotate(event); };
 }
@@ -47,6 +55,27 @@ ArmCore& VitaMachine::core(unsigned n) { return *cores_.at(n); }
 
 std::uint64_t VitaMachine::instructions(unsigned processor) {
     return processor == kCmep ? cmep.cpu.instructions() : cores_[processor - kArm0]->instructions();
+}
+
+std::uint64_t VitaMachine::slice(unsigned processor) const {
+    if (processor == kCmep)
+        return options_.cmep_slice;
+    for (unsigned p = kArm0; p < kProcessors; p++)
+        if (p != processor && !asleep_[p])
+            return 1;
+    return options_.arm_slice;
+}
+
+// After a sev, with nobody running. The core that ran it has set its own register.
+void VitaMachine::deliver_event() {
+    if (!std::exchange(sev_, false))
+        return;
+    const unsigned sender = running_;
+    for (unsigned p = kArm0; p < kProcessors; p++)
+        if (p != sender && cores_[p - kArm0]->signal_event() && asleep_[p]) {
+            asleep_[p] = false;
+            time_[p] = std::max(time_[p], time_[sender]);
+        }
 }
 
 // The one place a processor's instructions become time. An ARM instruction takes
@@ -98,24 +127,28 @@ void VitaMachine::annotate(MachineEvent& event) {
     }
 }
 
-// One write holds or releases all four cores (docs/STANDINS.md); only core 0 is run in
-// this stage, so only it has anything to lose. The reset makes the core anew: held, it
-// shows its reset state; released, what it executes is what is in memory now.
+// One write holds or releases all four cores (docs/STANDINS.md). The reset makes them
+// anew: held, they show their reset state; released, what they execute is what is in
+// memory now.
 void VitaMachine::apply_reset_write(Picoseconds at) {
     const ResetWrite write = reset_write_;
     reset_write_ = ResetWrite::None;
     if (write == ResetWrite::None)
         return;
     released_ = write == ResetWrite::Release;
-    asleep_[kArm0] = false;
-    cores_[0]->reset();
-    cmep.diag.event(Channel::Arm, released_ ? "arm0: leaves reset, at pc 00000000" : "arm0: held in reset");
-    if (released_)
-        time_[kArm0] = std::max(time_[kArm0], at);
+    for (unsigned p = kArm0; p < kProcessors; p++) {
+        asleep_[p] = false;
+        cores_[p - kArm0]->reset();
+        if (released_)
+            time_[p] = std::max(time_[p], at);
+    }
+    cmep.diag.event(Channel::Arm, released_ ? "arm: the four cores leave reset, at pc 00000000"
+                                            : "arm: the four cores are held in reset");
 }
 
 RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
     running_ = processor;
+    sev_ = false;
     slice_start_ = instructions(processor);
     cmep.diag.select_processor(processor);
     for (unsigned p = 0; p < kProcessors; p++)
@@ -129,6 +162,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
         throw;
     }
     time_[processor] += elapsed(processor, result.cycles, cmep_remainder_);
+    deliver_event();
     running_ = kNobody;
     cmep.diag.select_processor(0);
     return result;
@@ -168,6 +202,7 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
 
 VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
     std::uint64_t done = 0;
+    bool ticked = false;  // nothing has run since the clock went to an event
     apply_reset_write(scheduler.now());  // written by the host since the last run
     for (;;) {
         if (cmep.diag.stopped())
@@ -182,7 +217,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             if (asleep_[p])
                 time_[p] = std::max(time_[p], scheduler.now());
         // Smallest time first; at equal times one that is asleep is looked at before
-        // one that is awake (or it would never be), and the Cmep before the ARM.
+        // one that is awake (or it would never be), and then the lowest number.
         unsigned order[kProcessors];
         for (unsigned p = 0; p < kProcessors; p++)
             order[p] = p;
@@ -194,8 +229,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         for (unsigned p : order) {
             if (!runnable(p))
                 continue;
-            const std::uint64_t slice = p == kCmep ? options_.cmep_slice : options_.arm_slice;
-            const RunResult result = run_slice(p, std::min(slice, max_instructions - done));
+            const RunResult result = run_slice(p, std::min(slice(p), max_instructions - done));
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 continue;
@@ -209,17 +243,33 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             break;
         }
         if (ran) {
+            ticked = false;
             advance_clock();
             continue;
         }
         if (cmep.diag.stopped())
             return End::Stopped;
-        // Everything is asleep. Only something due on the clock can change that.
+        // Everything is asleep. Only something due on the clock can change that; the
+        // last such thing has not, and costs an instruction.
+        if (std::exchange(ticked, true) && ++done >= max_instructions)
+            return End::Budget;
         const Picoseconds next = scheduler.until_next_event();
         if (next == UINT64_MAX)
             return End::Asleep;
         scheduler.advance(next);
     }
+}
+
+std::string VitaMachine::where() const {
+    if (!released_)
+        return "the ARM cores are in reset";
+    std::string out;
+    for (unsigned n = 0; n < cores_.size(); n++) {
+        char at[16];
+        std::snprintf(at, sizeof at, "%08x", static_cast<unsigned>(cores_[n]->pc()));
+        out += (n ? ", core " : "core ") + std::to_string(n) + (cores_[n]->halted() ? " asleep at " : " at ") + at;
+    }
+    return out;
 }
 
 std::string VitaMachine::digest() const {
