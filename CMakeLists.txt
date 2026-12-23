@@ -144,6 +144,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/venezia/venezia.cpp
     src/hw/venezia/video_unit.cpp
     src/hw/venezia/avc_slice.cpp
+    src/hw/vip/vip_bits.cpp
     src/hw/vip/vip_scanner.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
