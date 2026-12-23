@@ -133,6 +133,9 @@ pages, which only work on a Cortex-A9 whose SCTLR bits that always read as one d
 ([cortex-a9.md](../hardware/cortex-a9.md)). Core 0 gives the preload engine one
 command and reads that it is idle.
 
+From psp2, not checked here: after showing `0x84`, on a cold boot, core 0 copies the
+parameter block to `0x40200100`, where NSKBL reads it.
+
 The barrier depends on the cores keeping step: the core that finds everyone arrived
 puts the count back and goes on, and the others must see it before anyone counts down
 for the next one, some thirty instructions later. A machine that runs a core for more

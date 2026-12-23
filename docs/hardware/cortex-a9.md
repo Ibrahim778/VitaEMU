@@ -49,7 +49,7 @@ Each on this Unicorn in system mode, by the test named:
 | IRQ and FIQ as levels, masked by I and F, taken before the next instruction, taken again while held; FIQ to Monitor mode with SCR.FIQ | `arm_lines_and_sleep` |
 | A line raised by a device during the core's own run is taken before the instruction after the write | `arm_lines_and_sleep` |
 | `wfi` sleeps and a line wakes it, with exact instruction counts on both sides | `arm_lines_and_sleep`, `arm_runs_counted` |
-| `wfe`, `sev` and the event register, in every encoding, conditional ones too | `arm_wfe_event_register`, `arm_sev_reported`, `arm_wfe_encodings`, `arm_wfe_interrupts` |
+| `wfe`, `sev` and the event register, in every encoding, conditional ones too | `arm_wfe_event_register`, `arm_sev_reported`, `arm_wfe_encodings`, `arm_events_in_it_block`, `arm_wfe_interrupts` |
 | Thumb-2 reached by `blx`: `movw`/`movt`, `ldrd`/`strd`, IT blocks, `cbz` | `arm_thumb2_vfp_neon` |
 | VFP and NEON after CPACR and FPEXC.EN; undefined before | `arm_thumb2_vfp_neon` |
 | The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
@@ -195,6 +195,9 @@ core runs its next instruction, and `ArmCore::apply` drops it on them.
 nothing kept.
 
 ## Sleep
+
+A conditional instruction whose condition fails is counted in ARM state, and not in a
+Thumb IT block, where the translator jumps over it.
 
 `wfi` ends the run with `StopReason::Sleep`; the `wfi` is counted. `ArmCore::halted()`
 is then true, and every later `run` returns `{0, Sleep}` until one finds IRQ or FIQ

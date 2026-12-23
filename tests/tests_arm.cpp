@@ -1007,6 +1007,31 @@ void arm_wfe_encodings() {
     }
 }
 
+// The two in the middle of a Thumb IT block: the run ends right after them, and goes on
+// with what is left of the block. (An instruction of the block that is skipped is not
+// counted.)
+void arm_events_in_it_block() {
+    for (const bool sev : {true, false}) {
+        Rig rig;
+        rig.load(0x100, {
+                            thumb(0x4280, 0xBF06),                      // 100: cmp r0, r0; itte eq
+                            thumb(sev ? 0xBF40 : 0xBF20, 0x3101),       // 104: seveq or wfeeq; addeq r1, #1
+                            thumb(0x3201, 0x3301),                      // 108: addne r2, #1; adds r3, #1
+                            thumb(0xE7FE, 0xBF00),                      // 10C: b .
+                        });
+        rig.core.set_reg(15, 0x101);
+        unsigned told = 0;
+        rig.core.on_sev = [&] { ++told; };
+        RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 3 && r.reason == (sev ? StopReason::Budget : StopReason::Sleep));
+        CHECK(told == (sev ? 1u : 0u) && rig.core.pc() == 0x106 && rig.core.reg(1) == 0);
+        rig.core.signal_event();
+        r = rig.core.run(2);
+        CHECK(r.cycles == 2 && r.reason == StopReason::Budget && rig.core.pc() == 0x10C);
+        CHECK(rig.core.reg(1) == 1 && rig.core.reg(2) == 0 && rig.core.reg(3) == 1);
+    }
+}
+
 // An interrupt line ends a wfe only when the guest would take the interrupt.
 void arm_wfe_interrupts() {
     for (unsigned line = 0; line < 2; line++) {
@@ -1913,6 +1938,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_wfe_event_register"] = arm_wfe_event_register;
     tests["arm_sev_reported"] = arm_sev_reported;
     tests["arm_wfe_encodings"] = arm_wfe_encodings;
+    tests["arm_events_in_it_block"] = arm_events_in_it_block;
     tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
     tests["arm_code_dropped_on_invalidate"] = arm_code_dropped_on_invalidate;
     tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
