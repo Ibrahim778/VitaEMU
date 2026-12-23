@@ -1,7 +1,7 @@
 # Milestone 4 stage 4 research (2026-12-22)
 
 Labels: **seen** = in the stage 2 or stage 3 traces in this folder (or the caller's probe observation);
-**psp2** = the reconstruction, not confirmed by a run; **wiki** = `wiki-physical-memory.wiki`; **guess** = my inference.
+**psp2** = the reconstruction, not confirmed by a run; **wiki** = `wiki/physical-memory.wiki`; **guess** = my inference.
 Nothing was run or built. `P` = `.superpowers/refs/psp2/sys/internal`, `K` = `P/kernel/src`, `BOOT` = `K/kernel_boot_loader/skbl/boot.c`.
 
 ## Summary
@@ -19,9 +19,11 @@ Nothing was run or built. `P` = `.superpowers/refs/psp2/sys/internal`, `K` = `P/
 - **Seen.** One 32-bit read by core 0 at progress `0xA7`, pc `0x5100D258`, then the stop. Matching it to that loop is a **guess**
   (not disassembled), but address, width and phase fit.
 - **Selector (psp2).** DIP switch 210 (`SCE_DIPSW_ENABLE_TOOL_PHYMEMPART`, `P/include/kernel/sysmem/dipsw.h:62`).
-  SKBL sets it for product code `0x0101`: from the default switches when word 1 is zero, and again in its reconfiguration
-  when switch 159 is on (`BOOT:451`, `:466-512`; `docs/boot/kbl-param.md`). With 159 off (the `--dip 32` console) it is
-  cleared. The boot parameters' DRAM size is **not** the selector; I found no kernel or boot loader reader of it.
+  It is among the default switches SKBL adds for product code `0x0101` with word 1 zero (`BOOT:451`,
+  `docs/boot/kbl-param.md`). Then, if product code `& 0xFEFF` is 1 and switch 203 is off, SKBL decides it again
+  (`BOOT:466-512`): cleared if switch 159 is off (the `--dip 32` console); with 159 on, set or cleared by the SoC
+  revision word (`BOOT:481-491`; the model's `0x42` sets it). Neither the DDR part nor the boot parameters' DRAM size
+  is consulted; I found no kernel or boot loader reader of that size.
 - **Range expected (psp2).** With 210 on, NSKBL describes main memory as `0x40200000` + `0x3FE00000`, up to `0x7FFFFFFF`
   (`BOOT:1074-1075`), else up to `0x5FFFFFFF`. A tool partition is `0x70000000-0x77FFFFFF` (`phymem.c:2598`) and the
   table is its last MiB; NSKBL asserts that the allocator returns exactly that address (`phymem.c:2631`).
@@ -36,14 +38,18 @@ Nothing was run or built. `P` = `.superpowers/refs/psp2/sys/internal`, `K` = `P/
   SKBL programs `0xE5880000`, and points the LPDDR1 firewall at `0xE5880000`'s registers and the LPDDR0 firewall at
   `0xE6000000`'s. **psp2**: SKBL writes one test word to `0x80000000` (`BOOT:427`); NSKBL lists `0x80000000` as a third
   memory area on every console, so that entry proves nothing about size (`BOOT:1080-1081`).
+- **Second controller's size.** **Seen**: SKBL drives two channels only (commands at `+0x8000` and `+0x8008`, both
+  ready in the status). Its configuration word and the one timing word that tells the geometries apart match the
+  second_loader table entry for density 5 on two channels (**psp2** `security/second_loader/ddrc.c:40-190`, `:281-300`),
+  except for one digit of the configuration word: that is 2 x 256 MiB = **512 MiB** (**guess** from the match).
 - **wiki** contradicts itself: one table gives `0x60000000` 1 GiB, another 512 MiB; the controller rows call each a
   256 MiB bank with a question mark. The 512 MiB-each reading agrees with psp2; the other figures do not.
 
-### The emulated console is inconsistent today
+### The size the emulated console reports does not match its layout
 
 - The model DRAM part (mode register 8 = `0x10`) is 512 MiB, so second_loader reports `0x20000000` in KBL Param +0x64
-  (**psp2** `security/second_loader/kbl_param.c:121-125`; the value itself is not seen), yet the firmware takes the 1 GiB
-  layout from the switch. `kbl-param.md` gives `0x40000000` for a kit.
+  (**psp2** `security/second_loader/kbl_param.c:121-125`; the value itself is not seen), while the kernel takes the 1 GiB
+  layout from the switch, without looking at that value. `kbl-param.md` gives `0x40000000` for a kit.
 - The trace cannot tell the real size: the size it shows is whatever the model answers. A kit of 1 GiB would be vendor 1,
   density 5 on four channels, which second_loader accepts (**psp2** `security/second_loader/ddrc.c:281-295`).
 - **Decision to make.**
@@ -59,6 +65,8 @@ Nothing was run or built. `P` = `.superpowers/refs/psp2/sys/internal`, `K` = `P/
   (`P/include/driver/pervasive_regs.h:170`, `:220`). Plain write followed by a barrier, no read-back
   (`P/driver/src/lowio/pervasive_clock.c:443`). `0x200` matches **seen**. What value 2 in that field selects: not found
   (bus width or signalling is a guess).
+- The path is taken because bits 8-16 of the SoC revision are zero (`sdif.c:419-421`); other revisions set the SDIF
+  mode word instead.
 - The function is `_sceSdifReset(port 0, flags 3)` (`P/driver/src/sdif/sdif.c:409`). Order, **psp2**, matching the probe
   (**seen**):
   1. write `+0x110`;
@@ -108,13 +116,14 @@ core 0's `+0x110` is **seen**, but nothing in the source forces that order, so t
 
 ## E. Monitor calls and the interrupt controller
 
+The calls are **seen** (the secure side's GIC priority mask going `0x78` then `0xF8`; cores 1-3 make none); matching
+them to the numbers and purposes is **psp2**.
+
 | r12 | From | Trace bucket | Core | Purpose (psp2) | State |
 |---|---|---|---|---|---|
 | `0x103` | NSKBL early | `0xA1` | 0 | unmap the boot loader | **seen**, both consoles |
 | `0x101` | interrupt manager | `0xA8` | 0 | hand over shared memory (`K/intrmgr/intrmgr.c:1037`) | **seen**, `--dip 32` only |
 | `0x13C` | SDIF reset, argument 3 | `0xA9` | 0 | run a secure_kernel service (`P/driver/src/smsc_proxy/smsc_proxy.c:867`) | **seen**, `--dip 32`; returns |
-
-The evidence for each is the secure side's GIC priority mask going `0x78` then `0xF8`. Cores 1-3 make none.
 
 - GIC, non-secure (**seen**): CPU interface control 0 then 1, distributor control 0 then 1, type read, clear-enable
   all, on every core. The model has banked views (`src/hw/arm/gic.cpp`, tests `gic_views`, `gic_sgi`). Nothing missing
@@ -122,6 +131,9 @@ The evidence for each is the secure side's GIC priority mask going `0x78` then `
 - Not exercised by real firmware yet: an interrupt taken in the non-secure world (NSKBL unmasks IRQs), FIQ from
   non-secure to Monitor, an SGI (SGI 4 is registered for the secure world's replies, `smsc_proxy.c:375`, but no
   software-generated interrupt register is written in either trace). NSKBL's SDIF build polls and registers no handlers.
+- The exception and interrupt entry code also uses CP14 (TEEHBR, DBGDSCR, breakpoint and watchpoint registers:
+  `K/excpmgr/excpmgr_initial.S:86-124`, `K/intrmgr/intrmgr_asm.S:444-693`). It runs only when something is taken.
+  `cortex-a9.md` lists no debug register, so treat the debug ones as untested.
 
 ## psp2 and the traces
 
@@ -139,9 +151,9 @@ Stage 4:
 | Tests and docs | the three "stops at `0x77F00000`" expectations change (`skbl_reaches_a7`, `run_command_real_to_a7`, `kernel-boot-loader.md`) |
 
 STANDINS row 71 (second bank, `0x80000000`, 16 MiB): the address stands; no change needed for stage 4. Before `0xA9`
-only SKBL's one word is expected there (**psp2**); NSKBL only keeps bitmaps and mappings for it. The size is still a
-stand-in: **wiki** and `K/sysmem/phymem_low.c:550` and on suggest 512 MiB (**wiki** adds a further disabled 512 MiB at
-`0xA0000000`). Worth adding to the row's text.
+only SKBL's one word is expected there (**psp2**); NSKBL only keeps bitmaps and mappings for it. The 16 MiB is still a
+stand-in, and the row's text should say the sources put the bank at 512 MiB: the controller settings above, **psp2**
+`K/sysmem/phymem_low.c:550` and on, and **wiki** (which adds a further, disabled 512 MiB at `0xA0000000`).
 
 Next milestone:
 
@@ -159,7 +171,7 @@ SDIF DMA resolves through the Cmep's bus: fine for DRAM buffers, not for ARM-onl
 1. Default console with main DRAM at 1 GiB (RAM mapping only): expect `0xA9` on all four cores, then `+0x110`. Note any
    other stop, and that writes end at `0x77F7FFFF`.
 2. Selector check on today's build: `--dip 32 --dip 159` should stop at `0x77F00000`; `--dip 32 --dip 210` should not
-   (SKBL clears 210 with 159 off).
+   (SKBL clears 210 with 159 off), while `--dip 32 --dip 203 --dip 210` should (210 alone, not decided again).
 3. Only for option 2: mode register 8 changed to density 5. Does second_loader still reach the release, with any
    unmodelled DDR offset? Then KBL Param +0x64 = `0x40000000`, and run 1 again.
 4. Optional, next milestone: `--dip 32` with `+0x110` as storage and `Sdif` on the ARM's bus, to find the next stop.
@@ -168,6 +180,6 @@ SDIF DMA resolves through the Cmep's bus: fine for DRAM buffers, not for ARM-onl
 
 - The meaning of pervasive `+0x110` value `0x200`.
 - Which branch writes `+0x114` / `+0x118` on these consoles.
-- Hardware evidence for the second bank's size; whether any controller setting encodes a size.
+- Hardware evidence (a mode register read) for the second bank's size: SKBL never asks the part.
 - Anything that reads KBL Param +0x64 in the boot loaders or the memory manager.
 - The instruction at pc `0x5100D258`.
