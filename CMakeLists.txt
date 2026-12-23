@@ -81,6 +81,7 @@ target_link_libraries(vitaemu_crypto PUBLIC vitaemu_common PRIVATE mbedcrypto mi
 add_library(vitaemu_firmware STATIC
     src/firmware/keys.cpp
     src/firmware/keys_page.cpp
+    src/firmware/syscon_update.cpp
     src/firmware/pup.cpp
     src/firmware/sce.cpp
     src/firmware/slb2.cpp
@@ -161,7 +162,7 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
-    tests/tests_arm.cpp tests/tests_skbl.cpp)
+    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm)
 
 foreach(t
@@ -174,6 +175,7 @@ foreach(t
         golden_365 golden_400
         aes_ecb hmac_sha256 random_seeded rsa_roundtrip
         sha1_vectors keys_page_parse keys_page_syscon_update keys_page_errors keys_page_real
+        syscon_update_decrypts syscon_update_wrong_key syscon_update_bad_layout
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults

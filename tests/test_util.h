@@ -76,3 +76,4 @@ void register_syscon_tests(std::map<std::string, std::function<void()>>& tests);
 void register_secure_tests(std::map<std::string, std::function<void()>>& tests);
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests);
 void register_skbl_tests(std::map<std::string, std::function<void()>>& tests);
+void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests);
