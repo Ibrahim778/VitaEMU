@@ -1,6 +1,6 @@
 # Milestone 5: the syscon's own firmware
 
-Date: 2026-12-22. Status: draft, waiting for approval.
+Date: 2026-12-22. Status: approved 2026-12-22.
 
 Parent: `2026-12-21-vitaemu-design.md`, milestone 5. Evidence: `Research/m5-syscon-research.md`,
 and a throwaway trial made for this design (below).

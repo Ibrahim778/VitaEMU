@@ -15,8 +15,8 @@ now throws away. One new command of `vitaemu-fw` shows the result.
 
 **Tech Stack:** C++20, MSVC, mbedTLS (already linked), the existing `KeysPage`, `KeyStore`, `Pup`.
 
-**Spec:** `docs/superpowers/specs/2026-12-22-milestone-5-syscon-design.md` (waiting for
-approval). Format: `Research/wiki/syscon-update.wiki`. Evidence:
+**Spec:** `docs/superpowers/specs/2026-12-22-milestone-5-syscon-design.md` (approved
+2026-12-22). Format: `Research/wiki/syscon-update.wiki`. Evidence:
 `Research/m5-syscon-research.md`.
 
 Helper scripts, in the session's scratchpad `$S`: `bt.sh <test>...` builds Debug and runs the named
