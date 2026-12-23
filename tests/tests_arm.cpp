@@ -1269,6 +1269,84 @@ void arm_thumb2_vfp_neon() {
 
 // The MMU with short descriptors: the address space split between TTBR0 and TTBR1,
 // the simplified access model (AFE), domains as clients.
+// Going from one address space, or one set of domain rights, to another and back: each
+// has its own translations, an invalidation reaches those that are not current, and so
+// does the first translation of code in a page that another space could write freely.
+void arm_address_spaces_kept() {
+    Rig rig;
+    for (const std::uint32_t l1 : {0x4000u, 0x8000u}) {
+        rig.load(l1, {0x00000402,                          // 0x000xxxxx: itself, domain 0
+                      l1 == 0x4000 ? 0xC021u : 0xC421u});  // 0x001xxxxx: pages, domain 1
+    }
+    rig.load(0xC000, {0x0000D812, 0x0000F812});  // the first space's pages, not global
+    rig.load(0xC400, {0x0000E812, 0x0000F812});  // the second's
+    rig.load(0xD000, {0xAAAA});
+    rig.load(0xE000, {0xBBBB});
+    rig.load(0xF080, {mov_imm(9, 1), bx(14)});
+    rig.load(0, {b(0, 0x100), b(4, 4), b(8, 8), b(0xC, 0xC), b(0x10, 0x80)});
+    rig.load(0x80, {add_imm(10, 10, 1), kSubsPcLr4});  // a data abort: counted, and the instruction skipped
+    std::vector<std::uint32_t> p;
+    const auto op = [&](std::uint32_t word) { p.push_back(word); };
+    const auto space = [&](std::uint32_t asid) {
+        op(movw(0, asid == 1 ? 0x4000 : 0x8000));
+        op(mcr(15, 0, 0, 2, 0, 0));   // TTBR0
+        op(movw(0, asid));
+        op(mcr(15, 0, 0, 13, 0, 1));  // CONTEXTIDR
+    };
+    const auto rights = [&](std::uint32_t dacr) {
+        op(movw(0, dacr));
+        op(mcr(15, 0, 0, 3, 0, 0));
+    };
+    op(movw(13, 0xB000));
+    rights(5);
+    space(1);
+    op(mrc(15, 0, 0, 1, 0, 0));
+    op(orr_imm(0, 0, 1));             // M
+    op(orr_imm(0, 0, 0x202));         // AFE
+    op(mcr(15, 0, 0, 1, 0, 0));
+    op(movw(1, 0));
+    op(movt(1, 0x0010));              // r1 = 0x00100000
+    op(movw(7, 0x1080));
+    op(movt(7, 0x0010));              // r7 = 0x00101080, the routine
+    op(ldr(4, 1, 0));                 // the first space
+    op(ldr(8, 7, 0));
+    op(str(8, 7, 0));                 // its page of the routine can be written
+    space(2);
+    op(ldr(5, 1, 0));                 // the second
+    op(0xE12FFF37);                   // blx r7
+    op(add_imm(11, 9, 0));
+    space(1);
+    op(ldr(6, 1, 0));                 // the first again
+    op(movw(8, 0x9002));
+    op(movt(8, 0xE3A0));              // mov r9, #2
+    op(str(8, 7, 0));
+    space(2);
+    op(0xE12FFF37);                   // blx r7: the new routine
+    op(movw(2, 0xC000));
+    op(movw(3, 0xE812));
+    op(str(3, 2, 0));                 // the first space's page is now the second's
+    op(movw(0, 0x0001));
+    op(movt(0, 0x0010));
+    op(mcr(15, 0, 0, 8, 7, 1));       // TLBIMVA: 0x00100000 of space 1
+    space(1);
+    op(ldr(12, 1, 0));
+    rights(1);                        // domain 1: no access
+    op(ldr(2, 1, 0));
+    rights(5);
+    op(ldr(3, 1, 0));
+    rights(1);
+    op(ldr(2, 1, 0));
+    op(b(static_cast<std::uint32_t>(0x100 + 4 * p.size()), static_cast<std::uint32_t>(0x100 + 4 * p.size())));
+    for (std::size_t i = 0; i < p.size(); i++)
+        rig.load(static_cast<std::uint32_t>(0x100 + 4 * i), {p[i]});
+    CHECK(rig.core.run(200).reason == StopReason::Budget && !rig.diag.stopped());
+    CHECK(rig.core.pc() == 0x100 + 4 * (p.size() - 1));
+    CHECK(rig.core.reg(4) == 0xAAAA && rig.core.reg(5) == 0xBBBB && rig.core.reg(6) == 0xAAAA);
+    CHECK(rig.core.reg(11) == 1 && rig.core.reg(9) == 2);
+    CHECK(rig.core.reg(12) == 0xBBBB);
+    CHECK(rig.core.reg(3) == 0xBBBB && rig.core.reg(10) == 2);
+}
+
 void arm_mmu_short_descriptors() {
     Rig rig;
     // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).
@@ -2091,6 +2169,7 @@ void arm_exception_storm_ends() {
 
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
+    tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;

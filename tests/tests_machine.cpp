@@ -3281,8 +3281,10 @@ void vita_machine_code_rewritten() {
     for (const auto& [run_at, write_at] : places) {
         CHECK(second_result(run_at, write_at, Invalidate::All, false) == 2);
         CHECK(second_result(run_at, write_at, Invalidate::Line, false) == 2);
-        // Forgotten: the core goes on with what it has, and arm_fresh shows it.
-        CHECK(second_result(run_at, write_at, Invalidate::Nothing, false) == 1);
+        // Forgotten: the core may go on with what it has (1), or translate again for the
+        // end of a count (2). arm_fresh always shows it.
+        const std::uint32_t forgotten = second_result(run_at, write_at, Invalidate::Nothing, false);
+        CHECK(forgotten == 1 || forgotten == 2);
         CHECK(second_result(run_at, write_at, Invalidate::Nothing, true) == 2);
     }
 }

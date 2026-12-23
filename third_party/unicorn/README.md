@@ -212,6 +212,38 @@ Now the numbers go on behind the highest one. Tested by `arm_code_of_each_memory
 
 - `qemu/exec.c`: `find_ram_offset_last`.
 
+### 0011-counted-runs.patch
+
+A run of so many instructions, with no hook called for each of them. This is QEMU's own
+counting (icount), which Unicorn had taken out: a block takes all its instructions off the
+count when it begins, and does not begin when there are not enough of them left. The rest of a
+count is run by a shorter form of the block, made and kept beside the whole one. So a run ends
+after exactly the instructions asked for, inside a Thumb IT block too.
+
+- `uc_vita_run(uc, count, left)` runs, and says how many of the count are left;
+  `uc_vita_progress(uc, left, pc)` says the same in the middle of a run, for the instruction
+  that is accessing memory; `uc_vita_abandon(uc)` gives that instruction up, not counted.
+- An instruction that reaches a device is remembered by its address and gets a block of its
+  own, so that the device sees the right time, and a stop it asks for takes effect right after
+  the instruction. The first time, the block it is in is left and begun again at it.
+- The trace callback of 0004 gives the address of the instruction with each event.
+
+### 0012-kept-translations.patch
+
+Address translations, and the table that finds translated code by virtual address, are kept for
+16 address spaces of a core. QEMU emptied both with every write of DACR, and of CONTEXTIDR when
+the value changed; the Vita's kernel writes them several hundred thousand times a second. A space
+is what the short-descriptor walk depends on and changes without an invalidation: DACR, the ASID,
+TTBR0 and TTBR1, of both worlds. Any invalidation, and any write of a register that made QEMU
+empty the tables, drops all that is kept for spaces that are not current. The rest of CONTEXTIDR
+(the name of a thread) no longer empties anything.
+
+- `qemu/accel/tcg/cputlb.c`: `vita_space_enter`, `vita_space_free`, `vita_space_code_gone`;
+  a page whose code is translated is protected in every space (`tlb_reset_dirty`).
+- `qemu/target/arm/helper.c`: `vita_enter_space`, after the writes of those registers.
+- `qemu/target/arm/cpu.h`: the vector registers are aligned to 16 bytes with MSVC too, where
+  `QEMU_ALIGNED` is empty; they were so only by chance.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
