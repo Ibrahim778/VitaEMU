@@ -3,8 +3,28 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-**Status.** The firmware boots from the first loader to the home screen, which answers to touch
-and buttons, and the Settings application starts from there. The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+<p align="center">
+  <img src="docs/images/home-1.png" width="49%" alt="The home screen, first page: Browser, Trophies, Friends, Messages, Party and Parental Controls">
+  <img src="docs/images/home-2.png" width="49%" alt="The home screen, second page: Videos, Music, Photos, Email, Calendar, Content Manager, near and Settings">
+</p>
+
+The firmware's own shell, drawn by the emulated GPU. [More pictures](#pictures) are below.
+
+## Status
+
+The firmware boots from the first loader to the home screen, which answers to touch and buttons.
+Its own applications start from there: Settings, Browser, Trophies, Videos, Music, Photos with the
+cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tried yet.
+
+**What does not work yet**
+
+- **Speed.** A boot takes about 15 times as long as on the console, so expect minutes to the home screen.
+- **Video in the Videos application.** The chip it uses for that, the VIP, is being built.
+- **Network**, and a memory card in the slot (a card inside the console's own storage works).
+- **A development kit's debug hardware.** Until it is there, a console needs the DIP switches
+  shown under [Quick start](#quick-start).
+
+The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:
 
 | | What runs | More |
@@ -17,19 +37,50 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 
 One part is a *model*: the GPU's microkernel, whose commands are answered as it would, without
 running it. The GPU's shader programs are run for what they are, in software. Venezia, the media
-processor, runs its own firmware on eight MeP cores, but its accelerators for pictures and video
-are missing. There is no network yet,
-and a boot takes about 15 times as long as on the console.
+processor, runs its own firmware on eight MeP cores with their vector unit
+([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, and H.264
+decoding work on it. The cameras see a test card.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.
 
+This repository holds no Sony code, firmware or keys. You supply an update package (PUP): the
+3.65 one for development kits ("TOOL"), the only one `install` knows so far. You also supply
+a directory of key files (below). An emulated console is generated, not a copy of a
+real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
+
+## Quick start
+
+[Build](#build) it, put your [key files](#key-files) in a directory, then in PowerShell, from
+`build\Release`:
+
+```powershell
+$env:VITAEMU_KEYS = "D:\vita\keys"
+.\vitaemu-fw console new D:\vita\console1 --dip 32 --dip 197 --dip 203
+.\vitaemu-fw console card D:\vita\console1 on
+.\vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
+.\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
+```
+
+The first start asks for the date: click OK, and the home screen follows. Click a bubble to open
+it. Without the three switches the run stops early or prints nothing; [An emulated
+console](#an-emulated-console) says what they do. Add `--keep-writes` to keep what the console saves.
+
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.
 
-This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
-and a directory of key files (below). An emulated console is generated, not a copy of a
-real one; [docs/STANDINS.md](docs/STANDINS.md) lists every place that matters.
+## Pictures
+
+What the panel showed, from the emulator's own picture files. The red line at the bottom is the
+firmware's own complaint: the console's backup battery is not emulated.
+
+| | |
+|---|---|
+| ![The date page](docs/images/first-start.png) The first start | ![The live area of Settings](docs/images/live-area.png) An application's live area |
+| ![Settings](docs/images/settings.png) Settings | ![Trophies](docs/images/trophies.png) Trophies |
+| ![Videos](docs/images/videos.png) Videos | ![Music](docs/images/music.png) Music |
+| ![Browser](docs/images/browser.png) Browser | ![Content Manager](docs/images/content-manager.png) Content Manager |
+| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | |
 
 ## Key files
 
@@ -73,7 +124,8 @@ vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file
 ```
 
 `syscon` lists the firmware an update has for the system controller of each board and checks
-it against its own checksum. It writes nothing, and nothing runs that firmware yet.
+it against its own checksum. It writes nothing. `install` puts the one for the console's board
+into the console's directory, and `vitaemu run` runs it.
 
 ## vitaemu
 
@@ -89,7 +141,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
 checked, decrypted and in memory; the keyring filled and locked) and runs until the
 program stops, sleeps for good, or touches hardware the emulator does not have. When
 `second_loader` releases the ARM, its four cores start and all processors run on one
-clock. UART text and progress codes are printed as they happen, each with the
+clock. The run goes on through the kernel and the shell for as long as you let it. UART text and progress codes are printed as they happen, each with the
 processor it came from (`cmep:`, `arm0:` to `arm3:`), then why the run ended and, after a stop,
 the last device accesses before it. The last line says how far the run got.
 
@@ -137,7 +189,7 @@ reported as information ("stopped beyond what this build models"). Anything else
 ### An emulated console
 
 ```powershell
-vitaemu-fw console new D:\vita\console1
+vitaemu-fw console new D:\vita\console1 --dip 32 --dip 197 --dip 203
 vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
 vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out second_loader.bin
 ```
@@ -223,6 +275,16 @@ skipped otherwise:
 - `VITAEMU_KEYS`: the key directory above
 - `VITAEMU_FW_365`: a folder holding `PSP2UPDAT.PUP` and its sceutils output (`PUP`, `PUP_dec`, `SLB2`, `SLB2_dec`, `tools_py3`)
 - `VITAEMU_FW_400`: a folder holding a raw `slb2` image with `extracted\slb2`, `decrypted\slb2` and `tools_py3`
+
+## Documents
+
+- [docs/STANDINS.md](docs/STANDINS.md): every assumption, model and generated value, and what would replace it.
+- [docs/boot](docs/boot) and [docs/hardware](docs/hardware): what each stage of the boot and each chip does.
+- [docs/superpowers](docs/superpowers): the designs and plans, a pair for each stage.
+- [Research](Research): notes, and pages of the henkaku wiki, included with its owner's permission.
+
+VitaEMU is not connected with Sony. PlayStation and PS Vita are trademarks of Sony Interactive
+Entertainment; the pictures above show its firmware running.
 
 ## Licence
 
