@@ -9,7 +9,12 @@ This page has two kinds of statement and keeps them apart:
 
 - **Seen**: what the emulator observed when it ran Sony's 3.65 SKBL, unmodified, on
   ARM core 0. This covers the reset vector to progress code `0x83`. The tests in
-  `tests/tests_skbl.cpp` pin it.
+  `tests/tests_skbl.cpp` (listed under "What runs today") pin the state at release,
+  the loads, the progress codes, the mode at `0x83`, the banner's shape, the silent
+  console, where the run stops (a bus fault on a read of pervasive `+0x300`) and
+  repeatability. They do not assert
+  the table of device accesses, the instruction counts themselves, the
+  25-instruction gap or the stop's `pc`: those come from traces and runs.
 - **From psp2, not yet run**: what the reconstruction of the firmware's source
   (`psp2`, AI-assisted) says about the rest, to `0xA9`. Nothing of it has been
   executed here. Where the firmware and psp2 disagree the firmware wins, and the
@@ -24,6 +29,8 @@ then starts at address 0 in secure Supervisor mode, ARM state, with the MMU off.
 
 The SELF has four loads, not three:
 
+What each load holds is psp2's reading; the sizes and addresses are the SELF's.
+
 | Load | Size | Where the ARM finds it |
 |---|---|---|
 | vector page, address 0 | 192 bytes | address 0, which is the scratch buffer at `0x1F000000` |
@@ -31,12 +38,13 @@ The SELF has four loads, not three:
 | SKBL data, `0x40057400` | 224 bytes | DRAM |
 | the NSKBL archive, `0x50000000` | 97804 bytes | DRAM |
 
-second_loader puts a load whose address is below `0x8000` into the scratch buffer at
-`0x1F000000` plus that address. At the moment of release the 192 bytes at
-`0x1F000000`, and at ARM address 0, equal that load byte for byte. The emulator maps
-the scratch buffer at both addresses (STANDINS 58); what does so on hardware is not
-known. second_loader's KBL parameter block ([kbl-param.md](kbl-param.md)) is in the
-same buffer at `0x1F000100`, which the ARM reads at `0x100`.
+At the moment of release the 192 bytes at `0x1F000000`, and at ARM address 0, equal
+the load whose address is 0, byte for byte. psp2 has this as a rule for any load that
+lies below `0x8000`: second_loader puts it into the scratch buffer at `0x1F000000`
+plus its address. Only address 0 has been seen. The emulator maps the scratch buffer
+at both addresses (STANDINS 58); what does so on hardware is not known.
+second_loader's KBL parameter block ([kbl-param.md](kbl-param.md)) is in the same
+buffer at `0x1F000100`, which is ARM address `0x100`; psp2's SKBL reads it there.
 
 The instruction at address 0 is a jump: after one instruction core 0 is at
 `0x40020000`, the ELF's entry point. psp2 says the page is eight such vectors followed
@@ -46,7 +54,9 @@ by SKBL's default DIP switch words at `+0x80`; only the reset vector has been ex
 
 Every device access core 0 made, in order, on a console as `vitaemu-fw console new`
 generates it. Nothing else was touched: no mailbox, no Cmep device, no interrupt, no
-exception. 110566 instructions run before the write that shows `0x83`.
+exception. 110566 instructions run before the write that shows `0x83`. The accesses
+and values are the trace's. What the registers are and what the accesses are for comes
+from psp2 and the pages in `docs/hardware`.
 
 | # | Device | Accesses | What it is |
 |---|---|---|---|
@@ -64,16 +74,18 @@ exception. 110566 instructions run before the write that shows `0x83`.
 | 12 | UART 1 | write `+0x20` = 3, `+0x10` = 1, `+0x30` = 0, `+0x60` = `0x300`, `+0x40` = 0, `+0x50` = `0x77E`, `+0x64` = `0x10001`, `+0x04` = 1 | mode, control, flow control, FIFO, interrupts, FIFO reset, on |
 | 13 | UART 1 | read `+0x28` until bit `0x200` | wait for the transmitter to be idle |
 | 14 | GPIO 0 | write `+0x0C` = `0x7D0000`, `+0x08` = `0x820000` | **progress `0x82`** (79674 instructions) |
-| 15 | UART 1 | for each character: read `+0x28` until `0x100`, write `+0x70`, read `+0x28` until `0x200`. A line feed is sent as CR then LF, each with its own wait for `0x100`, and one wait for idle after both | the banner: 232 bytes, 459 status reads (each wait is satisfied by its first read: STANDINS 55) |
+| 15 | UART 1 | for each character: read `+0x28` until `0x100`, write `+0x70`, read `+0x28` until `0x200`. A line feed is sent as CR then LF, each with its own wait for `0x100`, and one wait for idle after both | the banner: 232 bytes, 458 status reads (each wait is satisfied by its first read: STANDINS 55) |
 | 16 | GPIO 0 | write `+0x0C` = `0x7C0000`, `+0x08` = `0x830000` | **progress `0x83`** (110566 instructions) |
 
-Between rows 2 and 3, and rows 6 and 7, SKBL works in memory only: it copies its
-boot save area, clears its `.bss`, copies the parameter block from `0x100` and decides
-which DIP switches are on. Before row 1 it sets up the processor: the system
-registers it writes are listed in [cortex-a9.md](../hardware/cortex-a9.md).
+The trace shows no memory work and no system register writes; what follows is from
+psp2. Between rows 2 and 3 SKBL copies its boot save area; between rows 5 and 6 it
+clears its `.bss`; between rows 6 and 7 it copies the parameter block from `0x100` and
+decides which DIP switches are on. Before row 1 it sets up the processor. How the
+emulator treats the implementation-defined and auxiliary registers a boot loader
+writes is in [cortex-a9.md](../hardware/cortex-a9.md).
 
-At `0x83` core 0 is in the secure world in System mode: the reset code gives each
-mode its stack and calls the C code from the last one it visits.
+At `0x83` core 0 is in the secure world in System mode. The reason is psp2's: the
+reset code gives each mode its stack and calls the C code from the last one it visits.
 
 On the console that prints nothing (below) rows 1-14 and 16 are the same, access for
 access, and row 15 is absent: 106146 instructions to `0x83`.
@@ -82,9 +94,9 @@ access, and row 15 is absent: 106146 instructions to `0x83`.
 
 25 instructions after `0x83` core 0 reads pervasive `+0x000` and `+0x004` again and
 then `+0x300`, which the emulator does not model. The run stops there with the guest's
-address (`0x40038034`). That read is the first access of the next phase and belongs to
-the next stage; `vitaemu run` reports it as "stopped beyond what this build models"
-and exits 0.
+address (`0x40038034`). In psp2 that read opens the next phase (the pervasive set-up,
+below), so it belongs to the next stage; `vitaemu run` reports it as "stopped beyond
+what this build models" and exits 0.
 
 Because the two are so close, a run with `--until 0x83` at the default ARM slice
 (256 instructions) shows `0x83` and the stop in the same turn of core 0; with
@@ -109,8 +121,6 @@ the low-level I/O driver's `pervasive.c`). Compared with the table above:
   calls are compiled under a macro named for NSKBL, and SKBL's build sets that macro
   as well. The firmware agrees with the build, not with the macro's name: SKBL makes
   those accesses (rows 7-9).
-- **The task's working assumption that SKBL is in Supervisor mode at `0x83`** was
-  wrong; psp2's reset code ends in System mode and so does the firmware.
 
 No difference between the firmware and psp2 was found in this span.
 
@@ -194,11 +204,11 @@ firmware.
 **Three things that shape the later stages:**
 
 - All four cores are needed. Every barrier between steps waits for four arrivals, so
-  the boot cannot pass `0x85` with core 0 alone.
+  the boot cannot reach `0x85` with core 0 alone.
 - secure_kernel is started by SKBL between `0x88` and `0x89`, by polling the mailbox.
   Nothing touches the Cmep before `0x83` or between `0xA1` and `0xA9`.
-- No storage, syscon or timer interrupt is used before `0xA9`; every device wait is a
-  poll.
+- No storage or syscon access is made before `0xA9`, and every device wait is a poll.
+  That no interrupt is taken before `0xA9` is inferred from the source, not proven.
 
 **SKBL, `0x83` to the hand-over:**
 
@@ -207,14 +217,14 @@ firmware.
    I/O configuration; the compatibility RAM and register bus powered up, with
    bus-idle polls; boot-device gate and reset; access modes; a long timer started;
    the parameter block copied to `0x40200100`.
-2. `0x85` to `0x87`, all cores with barriers: a few CP14 and CP15 registers; core 0
-   builds page tables in secure DRAM from `0x40100000`, maps the device windows and
-   sets up the bus firewall; every core loads its translation registers; core 0 sets
+2. `0x84` to `0x87`, all cores with barriers: a few CP14 and CP15 registers, a
+   barrier, then `0x85`; core 0 builds page tables in secure DRAM from `0x40100000`,
+   maps the device windows and sets up the bus firewall; every core loads its translation registers; core 0 sets
    up and enables the level 2 cache (PL310); every core turns on its MMU and caches
    and sets its vector bases.
-3. `0x88`: the system memory manager, module manager and exception manager start;
-   the interrupt controller is configured with FIQ and IRQ unmasked; the DMA
-   controllers are reset and the keyring's non-secure access words written.
+3. The system memory manager starts. `0x88`: the module manager and exception
+   manager start; the interrupt controller is configured with FIQ and IRQ unmasked;
+   the DMA controllers are reset and the keyring's non-secure access words written.
 4. The TrustZone modules are unpacked into the compatibility RAM at `0x1C000000` and
    started. One of them runs the Cmep handshake: reset the Cmep, give it
    `secure_kernel.enp`'s address, wait for `0x101` and `0x102`, send the commands
@@ -231,7 +241,7 @@ firmware.
    under the same switch test as `0x82`, with no UART register programmed; prints;
    `0xA3`; pervasive set-up; `0xA4`.
 2. All cores: `0xA5`, page tables from `0x40200000`, MMU on, `0xA6`, `0xA7`.
-3. `0xA8`: system memory manager, module manager, exception manager, the non-secure
+3. System memory manager. `0xA8`: module manager, exception manager, the non-secure
    view of the interrupt controller with a monitor call handing over a shared block.
 4. `0xA9`, then the kernel's modules are read from the eMMC (the first storage access
    from the ARM side).

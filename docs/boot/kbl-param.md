@@ -121,7 +121,9 @@ whatever the words hold.) A generated console has product code `0x0101` and no C
 this applies to it: the 3.65 SKBL prints its banner on UART 1 whether or not switch
 197 was set with `--dip`. A switch in 32-63 makes word 1 non-zero and the defaults
 are then not applied: a console made with `--dip 32` and nothing else runs to 0x83
-with no banner (seen on 3.65), which is how to make a console that boots silently.
+with no banner (seen on 3.65), which is how to make a console on which SKBL prints
+nothing (second_loader still sends its one warning line, before it reads the
+switches).
 
 ## QA flags
 

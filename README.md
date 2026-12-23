@@ -132,7 +132,8 @@ switches are bits of `scratchpad.bin`, where `second_loader` reads them
 that word is the ASLR seed, which the loader draws itself. A console with no switch
 in 32-63 looks to the boot loader like a development kit whose switches were never
 written, and it turns its default switches on, the serial banner among them;
-`--dip 32` alone makes a console that boots silently.
+`--dip 32` alone makes a console on which the secure kernel boot loader prints
+nothing; second_loader still sends its one warning line.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows
