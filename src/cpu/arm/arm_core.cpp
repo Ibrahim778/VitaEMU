@@ -83,20 +83,14 @@ struct ArmCore::Impl {
     std::vector<Operation> operations;
     std::uint64_t instructions = 0;
 
-    // The run in progress, or the last one.
+    // The run in progress, or the last one. Unicorn counts the instructions.
     std::uint64_t budget = 0;
-    std::uint64_t started = 0;   // instructions begun; the code hook counts them
-    std::uint64_t reported = 0;  // how many Diagnostics has been told about
-    std::uint32_t insn_pc = 0;   // the instruction being executed
-    bool over_budget = false;    // the count was reached and a stop requested
-    bool recheck = false;        // a line was raised or something invalidated from inside the run: stop, and start again
-    bool interrupted = false;    // an interrupt was taken since the last instruction was announced,
-    std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
-    unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
+    std::uint64_t reported = 0;    // how many Diagnostics has been told about
+    unsigned exceptions = 0;       // exceptions taken in a row, with no instruction between them,
+    std::uint64_t exceptions_at = 0;  // ... when so many instructions had begun
     bool ended = false;          // a device asked for the run to end (end_run)
     bool sent_event = false;     // the guest ran sev: a stop was requested, for the host to pass it on
-    bool dead = false;           // the run cannot go on: nothing more counts or reaches the bus
-    bool cut_short = false;      // ... because of something the instruction at insn_pc did (a device access, a register)
+    bool dead = false;           // the run cannot go on: nothing more reaches the bus
     bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
     std::uint32_t fetch_pc = 0;
     std::exception_ptr thrown;   // an exception from a device, held until Unicorn has returned
@@ -115,7 +109,6 @@ struct ArmCore::Impl {
             must(uc_ctl_exits_enable(uc), "exits");
             must(uc_vita_set_trace(uc, &on_cpu_event, this), "trace");
             uc_hook hook = 0;
-            must(uc_hook_add(uc, &hook, UC_HOOK_CODE, reinterpret_cast<void*>(&on_instruction), this, 1, 0), "code hook");
             must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
                              reinterpret_cast<void*>(&on_bad_fetch), this, 1, 0),
                  "fetch hook");
@@ -179,6 +172,19 @@ struct ArmCore::Impl {
         return (sysreg(15, 0, 1, 1, 0, true) & 1) == 0 || (read_reg(UC_ARM_REG_CPSR) & kCpsrMode) == kModeMonitor;
     }
 
+    // Where the run is: how many instructions have begun, with the one that is making an
+    // access or taking an exception, and where that one is.
+    struct Progress {
+        std::uint64_t started;
+        std::uint32_t pc;
+    };
+    Progress progress() const {
+        std::uint64_t left = 0;
+        std::uint32_t pc = 0;
+        must(uc_vita_progress(uc, &left, &pc), "progress");
+        return {budget - left, pc};
+    }
+
     // Tells on_trace, with the core's number in front. It is called from inside a run,
     // under Unicorn's frames, so what the receiver throws is held until Unicorn returns.
     void say(const std::string& what) {
@@ -199,10 +205,6 @@ struct ArmCore::Impl {
     // when it has changed world.
     static void on_cpu_event(uc_engine*, uc_vita_trace_kind kind, std::uint32_t a, std::uint32_t b, std::uint32_t c, void* user) {
         Impl& s = *static_cast<Impl*>(user);
-        if (kind == UC_VITA_TRACE_EXCEPTION && (a == 5 || a == 6)) {
-            s.interrupted = true;
-            s.interrupted_pc = b;
-        }
         if (kind == UC_VITA_TRACE_UNMODELLED) {
             // A register the model would take only through a catch-all definition. The
             // access has not been done; the run ends on this instruction, as it does
@@ -210,7 +212,7 @@ struct ArmCore::Impl {
             if (s.dead)
                 return;
             try {
-                s.diag.stop("unmodelled system register", s.insn_pc,
+                s.diag.stop("unmodelled system register", c,
                             "core " + std::to_string(s.index) + ": " + (b ? "read" : "write") + " of p" +
                                 std::to_string(a >> 16) + ", " + std::to_string((a >> 12) & 0xF) + ", c" +
                                 std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) + ", " +
@@ -235,7 +237,6 @@ struct ArmCore::Impl {
                 op.shared = true;
             }
             s.operations.push_back(op);
-            s.recheck = true;
             uc_emu_stop(s.uc);
             return;
         }
@@ -255,26 +256,30 @@ struct ArmCore::Impl {
             return;
         }
         if (kind == UC_VITA_TRACE_WORLD) {
-            s.say(std::string(a ? "secure" : "non-secure") + " world, from " + hex8(s.insn_pc));
+            s.say(std::string(a ? "secure" : "non-secure") + " world, from " + hex8(b));
             return;
         }
         if (s.dead)
             return;
-        // The instruction that caused it is the one last announced; an interrupt and a
-        // failed fetch belong to no instruction that ran, and Unicorn's pc says where.
+        // b is the instruction that caused it, or, for an interrupt and a failed fetch,
+        // the one that did not run.
         std::string what;
         switch (a) {
-        case 1: what = "undefined instruction at " + hex8(s.insn_pc); break;
-        case 2: what = "svc at " + hex8(s.insn_pc); break;
+        case 1: what = "undefined instruction at " + hex8(b); break;
+        case 2: what = "svc at " + hex8(b); break;
         case 3: what = "prefetch abort at " + hex8(b) + ", address " + hex8(c); break;
-        case 4: what = "data abort at " + hex8(s.insn_pc) + ", address " + hex8(c); break;
+        case 4: what = "data abort at " + hex8(b) + ", address " + hex8(c); break;
         case 5: what = "IRQ at " + hex8(b); break;
         case 6: what = "FIQ at " + hex8(b); break;
-        case 7: what = "bkpt at " + hex8(s.insn_pc); break;
-        case 13: what = "smc at " + hex8(s.insn_pc); break;
+        case 7: what = "bkpt at " + hex8(b); break;
+        case 13: what = "smc at " + hex8(b); break;
         default: what = "number " + std::to_string(a) + " at " + hex8(b); break;
         }
         s.say("exception: " + what);
+        if (const std::uint64_t started = s.progress().started; started != s.exceptions_at) {
+            s.exceptions_at = started;
+            s.exceptions = 0;
+        }
         if (++s.exceptions >= kExceptionLoop && !s.dead) {
             // Nothing is counted while this goes on, so the instruction limit cannot end it.
             try {
@@ -326,41 +331,16 @@ struct ArmCore::Impl {
             }
     }
 
-    // How Unicorn stops, which the code below depends on. A stop request is honoured
-    // before the next instruction, or right after the memory access during which it was
-    // made: that instruction is then abandoned half done, with the program counter on
-    // it. The exception is a Thumb `it` with its block, which Unicorn runs as one
-    // piece: there it cancels the request each time it announces an instruction, and
-    // the request has to be made again until the block is over.
+    // A stop asked for from inside a run holds before the next instruction.
     void die() {
         dead = true;
         uc_emu_stop(uc);
     }
-    // A stop from inside a device access.
+    // A stop because of something the instruction in progress did (a device access, a
+    // register): it is given up, does not count, and the program counter stays on it.
     void cut() {
-        cut_short = true;
-        die();
-    }
-
-    // Unicorn calls this before each instruction, with its own program counter already
-    // on it. An instruction announced past the count is counted all the same, because
-    // inside an IT block it will run; run() takes the last one back if the stop held.
-    static void on_instruction(uc_engine*, std::uint64_t address, std::uint32_t, void* user) {
-        Impl& s = *static_cast<Impl*>(user);
-        if (s.dead) {
-            uc_emu_stop(s.uc);
-            return;
-        }
-        if (s.started >= s.budget) {
-            s.over_budget = true;
-            uc_emu_stop(s.uc);
-        } else if (s.recheck) {
-            uc_emu_stop(s.uc);
-        }
-        ++s.started;
-        s.insn_pc = static_cast<std::uint32_t>(address);
-        s.interrupted = false;
-        s.exceptions = 0;
+        dead = true;
+        uc_vita_abandon(uc);
     }
 
     void fault(const BusFault& f, std::uint32_t at) {
@@ -372,25 +352,27 @@ struct ArmCore::Impl {
 
     // Before a device access: the instructions completed so far are counted, so the
     // access is seen in its place, and the bus and the report learn where the core is.
-    void before_access() {
-        const std::uint64_t completed = started ? started - 1 : 0;  // all but the one making the access
+    std::uint32_t before_access() {
+        const Progress at = progress();
+        const std::uint64_t completed = at.started ? at.started - 1 : 0;  // all but the one making the access
         if (completed > reported) {
             diag.note_instructions(completed - reported);
             reported = completed;
         }
-        bus.set_pc(insn_pc);
-        diag.set_pc(insn_pc);
+        bus.set_pc(at.pc);
+        diag.set_pc(at.pc);
+        return at.pc;
     }
 
     std::uint32_t bus_read(Addr addr, unsigned size) {
         std::uint32_t value = 0;
         if (dead)
-            return value;  // the run has stopped; Unicorn is finishing an instruction or an IT block
+            return value;
         try {
-            before_access();
+            const std::uint32_t at = before_access();
             BusFault f;
             if (!diag.stopped() && !bus.read(addr, size, value, &f))
-                fault(f, insn_pc);
+                fault(f, at);
             if (diag.stopped())  // the fault, a device that stops the run itself, or a stuck wait
                 cut();
         } catch (...) {
@@ -404,10 +386,10 @@ struct ArmCore::Impl {
         if (dead)
             return;
         try {
-            before_access();
+            const std::uint32_t at = before_access();
             BusFault f;
             if (!diag.stopped() && !bus.write(addr, size, value, &f))
-                fault(f, insn_pc);
+                fault(f, at);
             if (diag.stopped())  // the fault, a device that stops the run itself, or a stuck wait
                 cut();
         } catch (...) {
@@ -472,47 +454,29 @@ struct ArmCore::Impl {
         }
 
         budget = max_instructions;
-        started = reported = 0;
-        over_budget = dead = cut_short = bad_fetch = interrupted = sent_event = ended = false;
+        reported = 0;
+        dead = bad_fetch = sent_event = ended = false;
         exceptions = 0;
         thrown = nullptr;
 
         uc_err err = UC_ERR_OK;
         int halted = 0;
+        std::uint64_t left = max_instructions;
         for (;;) {
-            recheck = false;
-            // Writing the program counter with bit 0 clear would force ARM state.
-            const std::uint32_t thumb = (read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u;
             running = true;
-            err = uc_emu_start(uc, read_reg(UC_ARM_REG_PC) | thumb, 0, 0, 0);
+            err = uc_vita_run(uc, left, &left);
             running = false;
             must(uc_vita_halted(uc, &halted), "halted");
-
-            if (cut_short || bad_fetch) {
-                // An instruction stopped in a device access is not counted. Either way the
-                // program counter is left on the instruction that could not be done.
-                if (cut_short && started)
-                    --started;
-                const std::uint32_t at = cut_short ? insn_pc : fetch_pc;
-                write_reg(UC_ARM_REG_PC, at | ((read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u));
-            } else if ((over_budget || recheck) && started &&
-                       (interrupted ? interrupted_pc : read_reg(UC_ARM_REG_PC)) == insn_pc) {
-                // The stop held where it was asked for: that instruction did not run. (Asked
-                // for inside an IT block it is cancelled, and asked for again at the next
-                // instruction, so it never holds anywhere else.) Unicorn takes a pending
-                // interrupt on its way out, and then the program counter is the vector:
-                // what tells is where the interrupt was taken.
-                --started;
-            }
+            if (bad_fetch)  // the program counter is left on what could not be fetched
+                write_reg(UC_ARM_REG_PC, fetch_pc | ((read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u));
+            const bool maintained = !operations.empty();
             do_operations();
-            // A stop that was only for a line raised or an invalidate done during the
-            // run: Unicorn looks at its interrupt inputs when it starts, so start it again. The interrupt is
-            // then taken before the instruction after the one that raised the line.
-            if (recheck && !over_budget && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
+            // A stop that was only for something the guest invalidated: go on.
+            if (maintained && left && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
             break;
         }
-        const std::uint64_t done = started;
+        const std::uint64_t done = max_instructions - left;
         instructions += done;
         if (done > reported)
             diag.note_instructions(done - reported);
@@ -528,10 +492,10 @@ struct ArmCore::Impl {
             // The core ran wfi or wfe (perhaps as the last instruction of the count).
             // Unicorn forgets the halt when it is started again, so it is remembered here.
             asleep = halted == 2 ? Asleep::Event : Asleep::Interrupt;
-            say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(insn_pc));
+            say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc));
             return RunResult{done, StopReason::Sleep};
         }
-        if (over_budget || sent_event || ended)
+        if (!left || sent_event || ended)
             return RunResult{done, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
@@ -566,10 +530,6 @@ void ArmCore::set_irq(unsigned line, bool level) {
         throw std::logic_error("ArmCore::set_irq: line is 0 (IRQ) or 1 (FIQ)");
     impl_->line[line] = level;
     must(uc_vita_set_line(impl_->uc, static_cast<int>(line), level ? 1 : 0), "interrupt line");
-    // Raised from inside this core's run (by a device it is writing to): Unicorn would
-    // not look before the end of the translated block it is in.
-    if (level && impl_->running)
-        impl_->recheck = true;
 }
 
 // A cold reset. Unicorn has no reset of its own, so the instance is made again: its
@@ -589,7 +549,8 @@ std::uint32_t ArmCore::cpsr() const { return impl_->read_reg(UC_ARM_REG_CPSR); }
 // completed: it is the last one begun.
 std::uint64_t ArmCore::instructions() const {
     const Impl& s = *impl_;
-    return s.instructions + (s.running && s.started ? s.started - 1 : 0);
+    const std::uint64_t started = s.running ? s.progress().started : 0;
+    return s.instructions + (started ? started - 1 : 0);
 }
 void ArmCore::apply(const ArmMaintenance& maintenance) {
     if (impl_->running)
@@ -604,9 +565,8 @@ bool ArmCore::signal_event() {
 void ArmCore::end_run() {
     if (!impl_->running)
         throw std::logic_error("ArmCore::end_run outside a run");
-    // Not a stop request now: made during a memory access it would leave the instruction
-    // half done. The next instruction to be announced makes it, as for a line raised.
-    impl_->ended = impl_->recheck = true;
+    impl_->ended = true;
+    must(uc_emu_stop(impl_->uc), "stop");
 }
 bool ArmCore::stays_asleep() const {
     return impl_->asleep != Impl::Asleep::No && !impl_->line[0] && !impl_->line[1] && !(impl_->asleep == Impl::Asleep::Event && impl_->event);

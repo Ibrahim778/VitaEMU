@@ -196,8 +196,7 @@ nothing kept.
 
 ## Sleep
 
-A conditional instruction whose condition fails is counted in ARM state, and not in a
-Thumb IT block, where the translator jumps over it.
+A conditional instruction whose condition fails is counted like any other.
 
 `wfi` ends the run with `StopReason::Sleep`; the `wfi` is counted. `ArmCore::halted()`
 is then true, and every later `run` returns `{0, Sleep}` until one finds IRQ or FIQ

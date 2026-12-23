@@ -245,8 +245,7 @@ void arm_runs_counted() {
     CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && stepped.core.reg(0) == 1 && stepped.core.instructions() == 2);
 }
 
-// Thumb state: a run does not end inside an IT block, so it can go a little past its
-// count; the count it reports is still what ran.
+// Thumb state: a run can end inside an IT block, and the next goes on in it.
 void arm_thumb_it_block_counts() {
     const std::initializer_list<std::uint32_t> program = {
         thumb(0x2000,   // 100: movs r0, #0
@@ -264,8 +263,12 @@ void arm_thumb_it_block_counts() {
     RunResult r = rig.core.run(2);
     CHECK(r.cycles == 2 && r.reason == StopReason::Budget);
     CHECK(rig.core.pc() == 0x104 && (rig.core.cpsr() & 0x20) && rig.core.reg(1) == 0);
-    r = rig.core.run(1);  // the it and both instructions of its block
-    CHECK(r.cycles == 3 && r.reason == StopReason::Budget);
+    r = rig.core.run(1);  // the it
+    CHECK(r.cycles == 1 && r.reason == StopReason::Budget && rig.core.pc() == 0x106 && rig.core.reg(1) == 0);
+    r = rig.core.run(1);
+    CHECK(r.cycles == 1 && r.reason == StopReason::Budget && rig.core.pc() == 0x108 && rig.core.reg(1) == 1);
+    r = rig.core.run(1);
+    CHECK(r.cycles == 1 && r.reason == StopReason::Budget);
     CHECK(rig.core.pc() == 0x10A && rig.core.reg(1) == 2 && rig.core.instructions() == 5);
     r = rig.core.run(2);
     CHECK(r.cycles == 2 && r.reason == StopReason::Budget);
@@ -281,6 +284,63 @@ void arm_thumb_it_block_counts() {
     CHECK(r.cycles == rig.core.instructions() && r.reason == StopReason::Budget);
     CHECK(whole.core.pc() == rig.core.pc() && whole.core.reg(1) == rig.core.reg(1) &&
           whole.core.reg(2) == rig.core.reg(2) && whole.core.reg(2) > 5);
+}
+
+// Whatever the lengths of the runs, the same happens after the same number of
+// instructions: accesses to a device in the middle of straight code and inside an IT
+// block, an interrupt that one of them raises, aborts, undefined instructions and svc.
+void arm_counts_at_any_length() {
+    const auto what = [](std::uint64_t length) {
+        Rig rig;
+        rig.load(0, {b(0, 0x100), kMovsPcLr, kMovsPcLr, b(0xC, 0xC), kSubsPcLr4, b(0x14, 0x14), b(0x18, 0x80)});
+        rig.load(0x80, {mov_imm(9, 0x99), str(9, 1, 0x10), kSubsPcLr4});  // the interrupt: tells the device
+        rig.load(0x100, {
+                            movw(1, 0), movt(1, 0xE000),                        // the device
+                            movw(5, 0x2001), movw(7, 0x201),
+                            mrc(15, 0, 0, 1, 0, 0), orr_imm(0, 0, 2), mcr(15, 0, 0, 1, 0, 0),  // SCTLR.A
+                            kCpsieI,
+                            add_imm(2, 2, 1),       // 120
+                            str(2, 1, 0x10),        // 124: a device
+                            add_imm(3, 3, 1),       // 128
+                            ldr(4, 5, 0),           // 12C: not aligned: a data abort
+                            add_imm(3, 3, 1),       // 130
+                            kUdf,                   // 134
+                            ldrb(6, 1, 0x21),       // 138: a device
+                            kSvc,                   // 13C
+                            0xE12FFF37,             // 140: blx r7
+                            add_imm(3, 3, 1),       // 144
+                            b(0x148, 0x120),        // 148
+                        });
+        rig.load(0x200, {
+                            thumb(0x4292, 0xBF0C),  // 200: cmp r2, r2; ite eq
+                            thumb(0x610A, 0x3301),  // 204: streq r2, [r1, #0x10]; addne r3, #1
+                            thumb(0x4770, 0xBF00),  // 208: bx lr
+                        });
+        std::vector<std::string> events;
+        const auto note = [&](const std::string& event) { events.push_back(std::to_string(rig.core.instructions()) + " " + event); };
+        rig.core.on_trace = note;
+        rig.dev->on_write = [&] {
+            const std::uint32_t value = rig.dev->calls.back().value;
+            note("device " + std::to_string(value) + " from " + std::to_string(rig.diag.pc()));
+            if (value == 0x99)
+                rig.core.set_irq(0, false);
+            else if (value % 3 == 0)
+                rig.core.set_irq(0, true);
+        };
+        for (std::uint64_t left = 900; left;) {
+            const RunResult r = rig.core.run(std::min(length, left));
+            CHECK(r.reason == StopReason::Budget && r.cycles == std::min(length, left));
+            left -= r.cycles;
+        }
+        for (unsigned n = 0; n < 16; n++)
+            note(std::to_string(rig.core.reg(n)));
+        return events;
+    };
+    const std::vector<std::string> whole = what(900);
+    CHECK(whole.size() > 200);
+    for (const std::uint64_t length : {1, 2, 3, 5, 8, 13, 64, 257})
+        if (what(length) != whole)
+            throw TestFailure("not the same in runs of " + std::to_string(length));
 }
 
 // A Thumb block that ends inside an IT block (a conditional return) and goes on in ARM
@@ -439,8 +499,8 @@ void arm_end_run() {
         rig.core.set_reg(15, 0x101);
         rig.dev->on_write = [&] { rig.core.end_run(); };
         const RunResult r = rig.core.run(100);
-        CHECK(r.cycles == 4 && r.reason == StopReason::Budget && rig.dev->calls.size() == 1);
-        CHECK(rig.core.pc() == 0x108 && rig.core.reg(1) == 1 && rig.core.reg(3) == 0);
+        CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.dev->calls.size() == 1);
+        CHECK(rig.core.pc() == 0x106 && rig.core.reg(1) == 0 && rig.core.reg(3) == 0);
     }
 }
 
@@ -1048,8 +1108,7 @@ void arm_wfe_encodings() {
 }
 
 // The two in the middle of a Thumb IT block: the run ends right after them, and goes on
-// with what is left of the block. (An instruction of the block that is skipped is not
-// counted.)
+// with what is left of the block. An instruction of the block that is skipped counts.
 void arm_events_in_it_block() {
     for (const bool sev : {true, false}) {
         Rig rig;
@@ -1066,8 +1125,8 @@ void arm_events_in_it_block() {
         CHECK(r.cycles == 3 && r.reason == (sev ? StopReason::Budget : StopReason::Sleep));
         CHECK(told == (sev ? 1u : 0u) && rig.core.pc() == 0x106 && rig.core.reg(1) == 0);
         rig.core.signal_event();
-        r = rig.core.run(2);
-        CHECK(r.cycles == 2 && r.reason == StopReason::Budget && rig.core.pc() == 0x10C);
+        r = rig.core.run(3);
+        CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.core.pc() == 0x10C);
         CHECK(rig.core.reg(1) == 1 && rig.core.reg(2) == 0 && rig.core.reg(3) == 1);
     }
 }
@@ -2032,6 +2091,7 @@ void arm_exception_storm_ends() {
 
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
+    tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
     tests["arm_shares_ram"] = arm_shares_ram;

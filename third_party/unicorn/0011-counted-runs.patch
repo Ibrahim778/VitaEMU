@@ -1,0 +1,797 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 79548bf..fa94126 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -293,6 +293,14 @@ struct uc_struct {
+     bool vita_secure; /* the world last reported through vita_trace */
+     bool vita_event; /* the event register: set by sev, used up by wfe */
+     bool vita_in_wfe; /* the last halt was a wfe, not a wfi */
++    /* VitaEMU: runs that are counted; see uc_vita_run() */
++    void (*vita_run)(struct uc_struct *uc, uint64_t count);
++    uint64_t (*vita_left)(struct uc_struct *uc);
++    bool vita_undone;  /* the instruction in progress was taken off the count */
++    bool vita_abandon; /* uc_vita_abandon() was called from an access */
++    uintptr_t vita_ra; /* the host address that last wrote the CPSR or a register */
++    uint32_t vita_pc;  /* of the instruction that an exception or a halt is by */
++    uint8_t vita_io[1 << 13]; /* a bit for each instruction that reached a device */
+ 
+     uc_write_mem_t write_mem;
+     uc_read_mem_t read_mem;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 46bba10..5a6b305 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1159,6 +1159,33 @@ UNICORN_EXPORT
+ uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
+                            int opc2, int secure, uint32_t *value);
+ 
++/*
++ VitaEMU: run so many instructions, in system mode, from where the CPU is. It
++ returns earlier for uc_emu_stop() and when the CPU halts. The instructions are
++ counted exactly: one that takes an exception counts, and one that could not be
++ fetched or was given up (uc_vita_abandon()) does not. A stop asked for from
++ inside a device access or a trace callback holds before the next instruction.
++
++ @left: how many were not run
++*/
++UNICORN_EXPORT
++uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left);
++
++/*
++ VitaEMU: for a device access or a trace callback: how many instructions are left
++ behind the one in progress, and where that one is (after a halt: which it was).
++*/
++UNICORN_EXPORT
++uc_err uc_vita_progress(uc_engine *uc, uint64_t *left, uint32_t *pc);
++
++/*
++ VitaEMU: for a device access, or an unmodelled register: give up the instruction
++ in progress. The run ends with the program counter on it. What it already did is
++ not undone.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_abandon(uc_engine *uc);
++
+ /* What a uc_vita_trace_t callback is told about. */
+ typedef enum uc_vita_trace_kind {
+     /* The CPU is about to take an exception to the guest's vectors.
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index b691eec..7a1dc49 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -90,7 +90,7 @@ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+                     break;
+                 default:
+                     // If we receive a quit request, users has sync-ed PC themselves.
+-                    if (!cpu->uc->quit_request) {
++                    if (!cpu->uc->quit_request || cpu->uc->vita_system) {
+                         if (cc->synchronize_from_tb) {
+                             cc->synchronize_from_tb(cpu, last_tb);
+                         } else {
+@@ -112,7 +112,7 @@ static void cpu_exec_nocache(CPUState *cpu, int max_cycles,
+                              TranslationBlock *orig_tb, bool ignore_icount)
+ {
+     TranslationBlock *tb;
+-    uint32_t cflags = curr_cflags() | CF_NOCACHE;
++    uint32_t cflags = curr_cflags(cpu->uc) | CF_NOCACHE;
+ 
+     if (ignore_icount) {
+         cflags &= ~CF_USE_ICOUNT;
+@@ -262,7 +262,8 @@ static inline TranslationBlock *tb_find(CPUState *cpu,
+         tb = tb_gen_code(cpu, pc, cs_base, flags, cf_mask);
+         mmap_unlock();
+         /* We add the TB in the virtual pc hash table for the fast lookup */
+-        cpu->tb_jmp_cache[tb_jmp_cache_hash_func(cpu->uc, pc)] = tb;
++        cpu->tb_jmp_cache[tb_jmp_cache_hash_func(cpu->uc, pc) ^
++                          (cf_mask & CF_COUNT_MASK & TB_JMP_ADDR_MASK)] = tb;
+ 
+         if (uc->last_tb) {
+             UC_TB_COPY(&cur_tb, tb);
+@@ -352,6 +353,11 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+             return true;
+         }
+         CPUClass *cc = CPU_GET_CLASS(cpu);
++        if (uc->vita_undone) {
++            /* It was taken off the count to restore its state, but it ran */
++            uc->vita_undone = false;
++            cpu_neg(cpu)->icount_decr.u16.low--;
++        }
+         cc->do_interrupt(cpu);
+         cpu->exception_index = -1;
+         return false;
+@@ -510,7 +516,9 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
+     }
+ 
+     /* Finally, check if we need to exit to the main loop.  */
+-    if (unlikely(cpu->exit_request)) {
++    if (unlikely(cpu->exit_request) ||
++        (cpu->uc->vita_system &&
++         cpu_neg(cpu)->icount_decr.u16.low + cpu->icount_extra == 0)) {
+         cpu->exit_request = 0;
+         if (cpu->exception_index == -1) {
+             cpu->exception_index = EXCP_INTERRUPT;
+@@ -551,6 +559,22 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
+     }
+ 
+     /* Instruction counter expired.  */
++    if (cpu->uc->vita_system) {
++        /*
++         * VitaEMU: what is left is in two parts, because the low one has only 16
++         * bits. If it is less than this block, the next is a shorter form of it,
++         * which is kept like any other.
++         */
++        int64_t left = insns_left + cpu->icount_extra;
++
++        insns_left = (int32_t)MIN(0xffff, left);
++        cpu_neg(cpu)->icount_decr.u16.low = insns_left;
++        cpu->icount_extra = left - insns_left;
++        if (insns_left > 0 && insns_left < tb->icount) {
++            cpu->cflags_next_tb = curr_cflags(cpu->uc) | insns_left;
++        }
++        return;
++    }
+     /* Refill decrementer and continue execution.  */
+     insns_left = MIN(0xffff, cpu->icount_budget);
+     cpu_neg(cpu)->icount_decr.u16.low = insns_left;
+@@ -621,7 +645,7 @@ int cpu_exec(struct uc_struct *uc, CPUState *cpu)
+                have CF_INVALID set, -1 is a convenient invalid value that
+                does not require tcg headers for cpu_common_reset.  */
+             if (cflags == -1) {
+-                cflags = curr_cflags();
++                cflags = curr_cflags(uc);
+             } else {
+                 cpu->cflags_next_tb = -1;
+             }
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index 3d0bebd..d731187 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1013,6 +1013,30 @@ static void tlb_fill(CPUState *cpu, target_ulong addr, int size,
+ #endif
+ }
+ 
++/* VitaEMU: the access asked for its instruction to be given up: uc_vita_abandon() */
++static inline void vita_after_access(CPUState *cpu, uintptr_t retaddr)
++{
++    struct uc_struct *uc = cpu->uc;
++
++    if (unlikely(uc->vita_abandon)) {
++        uc->vita_abandon = false;
++        cpu_restore_state(cpu, retaddr, true);
++        uc->vita_undone = false; /* it does not count */
++        cpu->exception_index = EXCP_INTERRUPT;
++        cpu_loop_exit(cpu);
++    }
++}
++
++/* VitaEMU: the block of an access stored the program counter: see translator_loop() */
++static inline uint32_t vita_pc_here(CPUArchState *env)
++{
++#ifdef TARGET_ARM
++    return env->regs[15];
++#else
++    return 0;
++#endif
++}
++
+ static uint64_t io_readx(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
+                          int mmu_idx, target_ulong addr, uintptr_t retaddr,
+                          MMUAccessType access_type, MemOp op)
+@@ -1033,7 +1057,9 @@ static uint64_t io_readx(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
+         cpu_io_recompile(cpu, retaddr);
+     }
+ 
++    uc->vita_pc = vita_pc_here(env);
+     r = memory_region_dispatch_read(uc, mr, mr_offset, &val, op, iotlbentry->attrs);
++    vita_after_access(cpu, retaddr);
+     if (r != MEMTX_OK) {
+ #if 0
+         hwaddr physaddr = mr_offset +
+@@ -1067,7 +1093,9 @@ static void io_writex(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
+     }
+     cpu->mem_io_pc = retaddr;
+ 
++    uc->vita_pc = vita_pc_here(env);
+     r = memory_region_dispatch_write(uc, mr, mr_offset, val, op, iotlbentry->attrs);
++    vita_after_access(cpu, retaddr);
+     if (r != MEMTX_OK) {
+ #if 0
+         hwaddr physaddr = mr_offset +
+diff --git a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+index 777287a..96c9a31 100644
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -153,7 +153,7 @@ void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+     uint32_t flags;
+     struct uc_struct *uc = (struct uc_struct *)cpu->uc;
+ 
+-    tb = tb_lookup__cpu_state(cpu, &pc, &cs_base, &flags, curr_cflags());
++    tb = tb_lookup__cpu_state(cpu, &pc, &cs_base, &flags, curr_cflags(uc));
+     if (tb == NULL) {
+         return uc->tcg_ctx->code_gen_epilogue;
+     }
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index d4a254e..0bbf65f 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -317,6 +317,40 @@ static int cpu_restore_state_from_tb(CPUState *cpu, TranslationBlock *tb,
+     return 0;
+ }
+ 
++/*
++ * VitaEMU: the address of the guest instruction whose code this host address is in,
++ * or of the one in the program counter.
++ */
++uint32_t vita_pc_of(CPUState *cpu, uintptr_t host_pc)
++{
++    TranslationBlock *tb = tcg_tb_lookup(cpu->uc->tcg_ctx, host_pc);
++    CPUArchState *env = cpu->env_ptr;
++    target_ulong pc, cs_base, at;
++    uint32_t flags;
++    uintptr_t host;
++    uint8_t *p;
++    int i, j;
++
++    cpu_get_tb_cpu_state(env, &pc, &cs_base, &flags);
++    if (!tb) {
++        return (uint32_t)pc;
++    }
++    at = tb->pc;
++    p = (uint8_t *)tb->tc.ptr + tb->tc.size;
++    host = (uintptr_t)tb->tc.ptr;
++    for (i = 0; i < tb->icount; i++) {
++        at += decode_sleb128(&p);
++        for (j = 1; j < TARGET_INSN_START_WORDS; ++j) {
++            decode_sleb128(&p);
++        }
++        host += decode_sleb128(&p);
++        if (host > host_pc - GETPC_ADJ) {
++            break;
++        }
++    }
++    return (uint32_t)at;
++}
++
+ bool cpu_restore_state(CPUState *cpu, uintptr_t host_pc, bool will_exit)
+ {
+     TCGContext *tcg_ctx = cpu->uc->tcg_ctx;
+@@ -344,6 +378,7 @@ bool cpu_restore_state(CPUState *cpu, uintptr_t host_pc, bool will_exit)
+         tb = tcg_tb_lookup(tcg_ctx, host_pc);
+         if (tb) {
+             cpu_restore_state_from_tb(cpu, tb, host_pc, will_exit);
++            uc->vita_undone |= will_exit;
+             if (tb_cflags(tb) & CF_NOCACHE) {
+                 /* one-shot translation, invalidate it immediately */
+                 tb_phys_invalidate(tcg_ctx, tb, -1);
+@@ -1190,7 +1225,7 @@ static uc_err uc_gen_tb(struct uc_struct *uc, uint64_t addr, uc_tb *out_tb)
+     uint32_t cflags = cpu->cflags_next_tb;
+ 
+     if (cflags == -1) {
+-        cflags = curr_cflags();
++        cflags = curr_cflags(uc);
+     }
+ 
+     cpu_get_tb_cpu_state(env, &pc, &cs_base, &flags);
+@@ -2004,7 +2039,7 @@ tb_invalidate_phys_page_range__locked(struct uc_struct *uc, struct page_collecti
+     if (current_tb_modified) {
+         page_collection_unlock(pages);
+         /* Force execution of one insn next time.  */
+-        cpu->cflags_next_tb = 1 | curr_cflags();
++        cpu->cflags_next_tb = 1 | curr_cflags(uc);
+         mmap_unlock();
+         cpu_loop_exit_noexc(cpu);
+     }
+@@ -2158,6 +2193,21 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+     }
+     cpu_restore_state_from_tb(cpu, tb, retaddr, true);
+ 
++    if (cpu->uc->vita_system) {
++        /*
++         * VitaEMU: remember the instruction, and translate this block again: it
++         * then ends in front of it, and the instruction has a block of its own,
++         * which may do the access.
++         */
++        target_ulong pc, cs_base;
++        uint32_t flags;
++
++        cpu_get_tb_cpu_state(cpu->env_ptr, &pc, &cs_base, &flags);
++        cpu->uc->vita_io[(pc >> 4) & 0x1fff] |= 1 << ((pc >> 1) & 7);
++        tb_phys_invalidate(tcg_ctx, tb, -1);
++        cpu_loop_exit_noexc(cpu);
++    }
++
+     /* On MIPS and SH, delay slot instructions can only be restarted if
+        they were already the first instruction in the TB.  If this is not
+        the first instruction in a TB then re-execute the preceding
+@@ -2182,7 +2232,7 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+ #endif
+ 
+     /* Generate a new TB executing the I/O insn.  */
+-    cpu->cflags_next_tb = curr_cflags() | CF_LAST_IO | n;
++    cpu->cflags_next_tb = curr_cflags(cpu->uc) | CF_LAST_IO | n;
+ 
+     if (tb_cflags(tb) & CF_NOCACHE) {
+         if (tb->orig_tb) {
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index 72f21c4..2ad37a4 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -91,11 +91,21 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+ 
+     tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
+ 
++    const bool vita_io = uc->vita_system && vita_io_at(uc, db->pc_first);
++    if (vita_io) {
++        db->max_insns = 1;
++    }
++
+     while (true) {
+         db->num_insns++;
+ 
+         ops->insn_start(db, cpu);
+         tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
++        if (vita_io) {
++            /* VitaEMU: the access may be done, and who does it asks where it is from */
++            ops->pc_sync(db, cpu);
++            gen_io_start(tcg_ctx);
++        }
+ 
+         /* Pass breakpoint hits to target for further processing */
+         if (!db->singlestep_enabled
+@@ -130,6 +140,12 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+             break;
+         }
+ 
++        /* VitaEMU: the next one is to be alone in a block */
++        if (uc->vita_system && vita_io_at(uc, db->pc_next)) {
++            db->is_jmp = DISAS_TOO_MANY;
++            break;
++        }
++
+         /* Stop translation if the output buffer is full,
+            or we have executed all of the allowed instructions.  */
+         if (tcg_op_buf_full(tcg_ctx) || db->num_insns >= db->max_insns) {
+diff --git a/qemu/arm.h b/qemu/arm.h
+index 6f9a484..b7ea574 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1748,6 +1748,9 @@
+ #define helper_wfi helper_wfi_arm
+ #define helper_wfe helper_wfe_arm
+ #define helper_vita_sev helper_vita_sev_arm
++#define vita_run vita_run_arm
++#define vita_left vita_left_arm
++#define vita_pc_of vita_pc_of_arm
+ #define helper_yield helper_yield_arm
+ #define helper_exception_internal helper_exception_internal_arm
+ #define helper_exception_with_syndrome helper_exception_with_syndrome_arm
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 6fc8310..83fb5cd 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -379,11 +379,19 @@ static inline uint32_t tb_cflags(const TranslationBlock *tb)
+ }
+ 
+ /* current cflags for hashing/comparison */
+-static inline uint32_t curr_cflags(void)
++static inline uint32_t curr_cflags(struct uc_struct *uc)
+ {
+-    return 0;
++    /* VitaEMU: in system mode the instructions of a block are counted at its start */
++    return uc->vita_system ? CF_USE_ICOUNT : 0;
+ }
+ 
++/* VitaEMU: instructions that reach a device are the only ones of their block */
++static inline bool vita_io_at(struct uc_struct *uc, target_ulong pc)
++{
++    return uc->vita_io[(pc >> 4) & 0x1fff] >> ((pc >> 1) & 7) & 1;
++}
++uint32_t vita_pc_of(CPUState *cpu, uintptr_t host_pc);
++
+ /* TranslationBlock invalidate API */
+ void tb_invalidate_phys_addr(AddressSpace *as, hwaddr addr, MemTxAttrs attrs);
+ void tb_flush(CPUState *cpu);
+diff --git a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+index 8b484cb..0d5390e 100644
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -30,8 +30,39 @@ static inline void gen_io_end(TCGContext *tcg_ctx)
+     tcg_temp_free_i32(tcg_ctx, tmp);
+ }
+ 
++/*
++ * VitaEMU: as upstream QEMU does with -icount: the block takes all its instructions
++ * off the count at once, and does not start if there are not so many left, or if
++ * the high half was made negative to stop it.
++ */
++static inline void gen_vita_start(TCGContext *tcg_ctx)
++{
++    TCGv_i32 count = tcg_temp_local_new_i32(tcg_ctx);
++    TCGv_i32 imm = tcg_temp_new_i32(tcg_ctx);
++
++    tcg_ctx->vita_exit_label = gen_new_label(tcg_ctx);
++    tcg_gen_ld_i32(tcg_ctx, count, tcg_ctx->cpu_env,
++                   offsetof(ArchCPU, neg.icount_decr.u32) -
++                   offsetof(ArchCPU, env));
++    /* The number of instructions is put in by gen_tb_end */
++    tcg_gen_movi_i32(tcg_ctx, imm, 0x7eadbeef);
++    tcg_ctx->icount_start_insn = tcg_last_op(tcg_ctx);
++    tcg_gen_sub_i32(tcg_ctx, count, count, imm);
++    tcg_temp_free_i32(tcg_ctx, imm);
++    tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_LT, count, 0, tcg_ctx->vita_exit_label);
++    tcg_gen_st16_i32(tcg_ctx, count, tcg_ctx->cpu_env,
++                     offsetof(ArchCPU, neg.icount_decr.u16.low) -
++                     offsetof(ArchCPU, env));
++    gen_io_end(tcg_ctx);
++    tcg_temp_free_i32(tcg_ctx, count);
++}
++
+ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
+ {
++    if (tb_cflags(tb) & CF_USE_ICOUNT) {
++        gen_vita_start(tcg_ctx);
++        return;
++    }
+     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+     // Unicorn:
+@@ -55,6 +86,7 @@ static inline void gen_tb_end(TCGContext *tcg_ctx, TranslationBlock *tb, int num
+         /* Update the num_insn immediate parameter now that we know
+          * the actual insn count.  */
+         tcg_set_insn_param(tcg_ctx->icount_start_insn, 1, num_insns);
++        gen_set_label(tcg_ctx, tcg_ctx->vita_exit_label);
+     }
+ 
+     tcg_gen_exit_tb(tcg_ctx, tb, TB_EXIT_REQUESTED);
+diff --git a/qemu/include/exec/tb-lookup.h b/qemu/include/exec/tb-lookup.h
+index 685217d..8555a9c 100644
+--- a/qemu/include/exec/tb-lookup.h
++++ b/qemu/include/exec/tb-lookup.h
+@@ -26,7 +26,8 @@ tb_lookup__cpu_state(CPUState *cpu, target_ulong *pc, target_ulong *cs_base,
+     uint32_t hash;
+ 
+     cpu_get_tb_cpu_state(env, pc, cs_base, flags);
+-    hash = tb_jmp_cache_hash_func(env->uc, *pc);
++    /* VitaEMU: shorter forms of a block (for the end of a count) have places of their own */
++    hash = tb_jmp_cache_hash_func(env->uc, *pc) ^ (cf_mask & CF_COUNT_MASK & TB_JMP_ADDR_MASK);
+     tb = cpu->tb_jmp_cache[hash];
+ 
+     cf_mask &= ~CF_CLUSTER_MASK;
+diff --git a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+index bbeb4b9..faf3d79 100644
+--- a/qemu/include/tcg/tcg.h
++++ b/qemu/include/tcg/tcg.h
+@@ -690,6 +690,7 @@ struct TCGContext {
+     TBContext tb_ctx;
+     /* qemu/include/exec/gen-icount.h */
+     TCGOp *icount_start_insn;
++    TCGLabel *vita_exit_label; /* where a block goes that may not start */
+     /* qemu/tcg/tcg.c */
+     GHashTable *helper_table;
+     GHashTable *custom_helper_infos; // To support inline hooks.
+diff --git a/qemu/softmmu/cpus.c b/qemu/softmmu/cpus.c
+index afb8bbe..c580635 100644
+--- a/qemu/softmmu/cpus.c
++++ b/qemu/softmmu/cpus.c
+@@ -230,6 +230,41 @@ void resume_all_vcpus(struct uc_struct* uc)
+     cpu->created = false;
+ }
+ 
++uint64_t vita_left(struct uc_struct *uc);
++
++/* VitaEMU: see uc_vita_run() */
++void vita_run(struct uc_struct *uc, uint64_t count)
++{
++    CPUState *cpu = uc->cpu;
++    int r;
++
++    cpu->halted = 0;
++    cpu->exit_request = 0;
++    cpu->exception_index = -1;
++    cpu_resume(cpu);
++    cpu->created = true;
++    cpu->icount_decr_ptr->u16.low = (uint16_t)MIN(0xffff, count);
++    cpu->icount_extra = count - cpu->icount_decr_ptr->u16.low;
++    uc->vita_undone = false;
++    uc->vita_abandon = false;
++    do {
++        uc->quit_request = false;
++        uc->size_recur_mem = 0;
++        r = cpu_exec(uc, cpu);
++    } while (!uc->stop_request && !uc->invalid_error && r != EXCP_HLT &&
++             vita_left(uc));
++    uc->exit_request = 0;
++    cpu->exit_request = 0;
++    cpu->icount_decr_ptr->u16.high = 0;
++    cpu->tcg_exit_req = 0;
++    cpu->created = false;
++}
++
++uint64_t vita_left(struct uc_struct *uc)
++{
++    return uc->cpu->icount_decr_ptr->u16.low + uc->cpu->icount_extra;
++}
++
+ void vm_start(struct uc_struct* uc)
+ {
+     resume_all_vcpus(uc);
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index 617028f..d73f052 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -1708,7 +1708,9 @@ static void vita_note_world(CPUARMState *env)
+     if (secure != uc->vita_secure) {
+         uc->vita_secure = secure;
+         if (uc->vita_trace) {
+-            uc->vita_trace(uc, UC_VITA_TRACE_WORLD, secure, 0, 0,
++            uc->vita_trace(uc, UC_VITA_TRACE_WORLD, secure,
++                           uc->vita_ra ? vita_pc_of(env_cpu(env), uc->vita_ra)
++                                       : uc->vita_pc, 0,
+                            uc->vita_trace_user);
+         }
+     }
+@@ -9007,9 +9009,17 @@ void arm_cpu_do_interrupt(CPUState *cs)
+     arm_call_pre_el_change_hook(cpu);
+ 
+     assert(!excp_is_internal(cs->exception_index));
++    /* The instruction that takes it: after svc and smc the counter is behind them */
++    cs->uc->vita_ra = 0;
++    cs->uc->vita_pc = env->regs[15];
++    if (cs->exception_index == EXCP_SWI) {
++        cs->uc->vita_pc -= env->thumb ? 2 : 4;
++    } else if (cs->exception_index == EXCP_SMC) {
++        cs->uc->vita_pc -= 4;
++    }
+     if (cs->uc->vita_system && cs->uc->vita_trace) {
+         cs->uc->vita_trace(cs->uc, UC_VITA_TRACE_EXCEPTION,
+-                           cs->exception_index, env->regs[15],
++                           cs->exception_index, cs->uc->vita_pc,
+                            env->exception.vaddress, cs->uc->vita_trace_user);
+     }
+     if (arm_el_is_aa64(env, new_el)) {
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index 4d8c2cc..f822f4d 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -304,6 +304,7 @@ void HELPER(wfi)(CPUARMState *env, uint32_t insn_len)
+     }
+ 
+     env->uc->vita_in_wfe = false;
++    env->uc->vita_pc = vita_pc_of(cs, GETPC());
+     cs->exception_index = EXCP_HLT;
+     cs->halted = 1;
+     cpu_loop_exit(cs);
+@@ -332,6 +333,7 @@ void HELPER(wfe)(CPUARMState *env)
+             CPUState *cs = env_cpu(env);
+ 
+             env->uc->vita_in_wfe = true;
++            env->uc->vita_pc = vita_pc_of(cs, GETPC());
+             cs->exception_index = EXCP_HLT;
+             cs->halted = 1;
+             cpu_loop_exit(cs);
+@@ -425,6 +427,7 @@ uint32_t HELPER(cpsr_read)(CPUARMState *env)
+ 
+ void HELPER(cpsr_write)(CPUARMState *env, uint32_t val, uint32_t mask)
+ {
++    env->uc->vita_ra = GETPC();
+     cpsr_write(env, val, mask, CPSRWriteByInstr);
+     /* TODO: Not all cpsr bits are relevant to hflags.  */
+     arm_rebuild_hflags(env);
+@@ -435,6 +438,7 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+ {
+     uint32_t mask;
+ 
++    env->uc->vita_ra = GETPC();
+     arm_call_pre_el_change_hook(env_archcpu(env));
+ 
+     mask = aarch32_cpsr_valid_mask(env->features, &env_archcpu(env)->isar);
+@@ -498,8 +502,8 @@ uint32_t HELPER(get_r13_banked)(CPUARMState *env, uint32_t mode)
+         /* SRS instruction is UNPREDICTABLE from System mode; we UNDEF.
+          * Other UNPREDICTABLE and UNDEF cases were caught at translate time.
+          */
+-        raise_exception(env, EXCP_UDEF, syn_uncategorized(),
+-                        exception_target_el(env));
++        raise_exception_ra(env, EXCP_UDEF, syn_uncategorized(),
++                           exception_target_el(env), GETPC());
+     }
+ 
+     if ((env->uncached_cpsr & CPSR_M) == mode) {
+@@ -510,7 +514,7 @@ uint32_t HELPER(get_r13_banked)(CPUARMState *env, uint32_t mode)
+ }
+ 
+ static void msr_mrs_banked_exc_checks(CPUARMState *env, uint32_t tgtmode,
+-                                      uint32_t regno)
++                                      uint32_t regno, uintptr_t ra)
+ {
+     /* Raise an exception if the requested access is one of the UNPREDICTABLE
+      * cases; otherwise return. This broadly corresponds to the pseudocode
+@@ -564,14 +568,14 @@ static void msr_mrs_banked_exc_checks(CPUARMState *env, uint32_t tgtmode,
+     return;
+ 
+ undef:
+-    raise_exception(env, EXCP_UDEF, syn_uncategorized(),
+-                    exception_target_el(env));
++    raise_exception_ra(env, EXCP_UDEF, syn_uncategorized(),
++                       exception_target_el(env), ra);
+ }
+ 
+ void HELPER(msr_banked)(CPUARMState *env, uint32_t value, uint32_t tgtmode,
+                         uint32_t regno)
+ {
+-    msr_mrs_banked_exc_checks(env, tgtmode, regno);
++    msr_mrs_banked_exc_checks(env, tgtmode, regno, GETPC());
+ 
+     if (regno >= 8 && regno <= 12) {
+         switch (tgtmode) {
+@@ -607,7 +611,7 @@ void HELPER(msr_banked)(CPUARMState *env, uint32_t value, uint32_t tgtmode,
+ 
+ uint32_t HELPER(mrs_banked)(CPUARMState *env, uint32_t tgtmode, uint32_t regno)
+ {
+-    msr_mrs_banked_exc_checks(env, tgtmode, regno);
++    msr_mrs_banked_exc_checks(env, tgtmode, regno, GETPC());
+ 
+     if (regno >= 8 && regno <= 12) {
+         switch (tgtmode) {
+@@ -652,19 +656,28 @@ void HELPER(access_check_cp_reg)(CPUARMState *env, void *rip, uint32_t syndrome,
+         struct uc_struct *uc = env->uc;
+ 
+         if (!uc->vita_trace) {
+-            raise_exception(env, EXCP_UDEF, syndrome,
+-                            exception_target_el(env));
++            raise_exception_ra(env, EXCP_UDEF, syndrome,
++                               exception_target_el(env), GETPC());
+         }
+         uc->vita_trace(uc, UC_VITA_TRACE_UNMODELLED,
+                        ri->cp << 16 | ri->opc1 << 12 | ri->crn << 8 |
+                            ri->crm << 4 | ri->opc2,
+-                       isread, 0, uc->vita_trace_user);
++                       isread, env->regs[15], uc->vita_trace_user);
++        if (uc->vita_abandon) {
++            CPUState *cs = env_cpu(env);
++
++            uc->vita_abandon = false;
++            cpu_restore_state(cs, GETPC(), true);
++            uc->vita_undone = false; /* it does not count */
++            cs->exception_index = EXCP_INTERRUPT;
++            cpu_loop_exit(cs);
++        }
+         return;
+     }
+ 
+     if (arm_feature(env, ARM_FEATURE_XSCALE) && ri->cp < 14
+         && extract32(env->cp15.c15_cpar, ri->cp, 1) == 0) {
+-        raise_exception(env, EXCP_UDEF, syndrome, exception_target_el(env));
++        raise_exception_ra(env, EXCP_UDEF, syndrome, exception_target_el(env), GETPC());
+     }
+ 
+     /*
+@@ -739,13 +752,14 @@ void HELPER(access_check_cp_reg)(CPUARMState *env, void *rip, uint32_t syndrome,
+     }
+ 
+ exept:
+-    raise_exception(env, EXCP_UDEF, syndrome, target_el);
++    raise_exception_ra(env, EXCP_UDEF, syndrome, target_el, GETPC());
+ }
+ 
+ void HELPER(set_cp_reg)(CPUARMState *env, void *rip, uint32_t value)
+ {
+     const ARMCPRegInfo *ri = rip;
+ 
++    env->uc->vita_ra = GETPC();
+     if (ri->type & ARM_CP_IO) {
+         ri->writefn(env, ri, value);
+     } else {
+@@ -771,6 +785,7 @@ void HELPER(set_cp_reg64)(CPUARMState *env, void *rip, uint64_t value)
+ {
+     const ARMCPRegInfo *ri = rip;
+ 
++    env->uc->vita_ra = GETPC();
+     if (ri->type & ARM_CP_IO) {
+         ri->writefn(env, ri, value);
+     } else {
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index ef24953..99cb48c 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -954,6 +954,7 @@ static void arm_vita_set_line(struct uc_struct *uc, int line, int level)
+     int mask = line ? CPU_INTERRUPT_FIQ : CPU_INTERRUPT_HARD;
+     if (level) {
+         cpu_interrupt(cs, mask);
++        cs->icount_decr_ptr->u16.high = -1; /* looked at before the next block */
+     } else {
+         cpu_reset_interrupt(cs, mask);
+     }
+diff --git a/qemu/tcg/tcg-op.c b/qemu/tcg/tcg-op.c
+index d0223ea..82d84ba 100644
+--- a/qemu/tcg/tcg-op.c
++++ b/qemu/tcg/tcg-op.c
+@@ -2858,6 +2858,10 @@ void check_exit_request(TCGContext *tcg_ctx)
+     if (tcg_ctx->uc->no_exit_request) {
+         return;
+     }
++    // VitaEMU: blocks are counted, and look for an exit when they start
++    if (tcg_ctx->uc->vita_system) {
++        return;
++    }
+ 
+     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+diff --git a/qemu/unicorn_common.h b/qemu/unicorn_common.h
+index 6bcfd32..8acbbda 100644
+--- a/qemu/unicorn_common.h
++++ b/qemu/unicorn_common.h
+@@ -11,6 +11,8 @@
+ // codes for unicorns purposes.
+ 
+ void vm_start(struct uc_struct*);
++void vita_run(struct uc_struct *, uint64_t count);
++uint64_t vita_left(struct uc_struct *);
+ void tcg_exec_init(struct uc_struct *uc, uint32_t tb_size);
+ bool unicorn_fill_tlb(CPUState *cs, vaddr address, int size,
+                       MMUAccessType rw, int mmu_idx,
+@@ -194,6 +196,8 @@ static inline void uc_common_init(struct uc_struct* uc)
+     uc->tcg_exec_init = tcg_exec_init;
+     uc->cpu_exec_init_all = cpu_exec_init_all;
+     uc->vm_start = vm_start;
++    uc->vita_run = vita_run;
++    uc->vita_left = vita_left;
+     uc->memory_map = memory_map;
+     uc->memory_map_ptr = memory_map_ptr;
+     uc->memory_unmap = memory_unmap;
+diff --git a/uc.c b/uc.c
+index 29fabe2..631140b 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3152,6 +3152,52 @@ uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line)
+     return err;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left)
++{
++    uc_err err;
++
++    UC_INIT(uc);
++    if (!uc->vita_run || !uc->vita_system || uc->nested_level || !left) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    uc->invalid_error = UC_ERR_OK;
++    uc->emulation_done = false;
++    uc->size_recur_mem = 0;
++    uc->timed_out = false;
++    uc->first_tb = true;
++    uc->skip_sync_pc_on_exit = false;
++    uc->stop_request = false;
++    uc->nested_level = 1;
++    uc->vita_run(uc, count);
++    uc->nested_level = 0;
++    uc->emulation_done = true;
++    *left = uc->vita_left(uc);
++    restore_jit_state(uc);
++    err = uc->invalid_error;
++    uc->invalid_error = UC_ERR_OK;
++    return err;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_progress(uc_engine *uc, uint64_t *left, uint32_t *pc)
++{
++    if (!uc->vita_left || !left || !pc) {
++        return UC_ERR_ARG;
++    }
++    *left = uc->vita_left(uc);
++    *pc = uc->vita_pc;
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_abandon(uc_engine *uc)
++{
++    uc->vita_abandon = true;
++    return uc_emu_stop(uc);
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
+                            int opc2, int secure, uint32_t *value)

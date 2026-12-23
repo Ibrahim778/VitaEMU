@@ -37,8 +37,8 @@ public:
     // if the range overlaps an earlier one, or after the first run.
     void map_ram(Addr base, std::uint8_t* host, std::size_t size);
 
-    // cycles = instructions executed: max_instructions, or up to four more when the
-    // count ends on a Thumb `it` or inside its block, which is run as one piece.
+    // cycles = instructions executed: max_instructions, or fewer. A conditional one
+    // that is skipped counts.
     // An access the bus does not answer stops the run through Diagnostics ("bus
     // fault"). Code is only ever fetched from RAM given to map_ram. When a run stops
     // during a device access (a bus fault, or the device stopping the run), that
@@ -94,8 +94,8 @@ public:
     // drop.
     void set_fresh(bool on);
 
-    // For a device this core is accessing: the run ends after the current instruction (or
-    // the IT block it is in), with Budget. std::logic_error when the core is not running.
+    // For a device this core is accessing: the run ends after the current instruction,
+    // with Budget. std::logic_error when the core is not running.
     void end_run();
 
     bool stays_asleep() const;  // it is asleep, and `run` would find nothing that ends that

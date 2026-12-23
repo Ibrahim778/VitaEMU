@@ -1,0 +1,429 @@
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index d731187..e3e8d68 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -237,6 +237,119 @@ static void tlb_mmu_init(CPUTLBDesc *desc, CPUTLBDescFast *fast, int64_t now)
+     tlb_mmu_flush_locked(desc, fast);
+ }
+ 
++/* VitaEMU: see vita_space_enter in exec-all.h */
++#define VITA_SPACES 16
++
++typedef struct VitaSpace {
++    CPUTLBDescFast f[NB_MMU_MODES]; /* while the space is not current */
++    CPUTLBDesc d[NB_MMU_MODES];
++    uint16_t dirty;                 /* while the space is not current */
++    bool valid;
++    bool code_gone;                 /* jmp holds blocks that no longer exist */
++    uint32_t key[VITA_SPACE_KEY];
++    uint64_t turn;                  /* when it was last entered */
++    TranslationBlock *jmp[TB_JMP_CACHE_SIZE];
++} VitaSpace;
++
++static void vita_space_drop_others(CPUState *cpu)
++{
++    int i;
++
++    for (i = 0; i < VITA_SPACES; i++) {
++        if (&cpu->vita_spaces[i] != cpu->vita_space) {
++            cpu->vita_spaces[i].valid = false;
++        }
++    }
++}
++
++void vita_space_code_gone(CPUState *cpu)
++{
++    int i;
++
++    for (i = 0; i < VITA_SPACES; i++) {
++        if (&cpu->vita_spaces[i] != cpu->vita_space) {
++            cpu->vita_spaces[i].code_gone = true;
++        }
++    }
++    cpu_tb_jmp_cache_clear(cpu);
++}
++
++void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
++{
++    CPUArchState *env = cpu->env_ptr;
++    CPUTLB *tlb = env_tlb(env);
++    VitaSpace *from = cpu->vita_space, *to = NULL;
++    uint16_t work;
++    int i;
++
++    if (!memcmp(from->key, key, sizeof(from->key))) {
++        return;
++    }
++    for (i = 0; i < VITA_SPACES; i++) {
++        VitaSpace *space = &cpu->vita_spaces[i];
++        if (space == from) {
++            continue;
++        }
++        if (space->valid && !memcmp(space->key, key, sizeof(space->key))) {
++            to = space;
++            break;
++        }
++        /* otherwise one with nothing to keep, or the one not used for longest */
++        if (!to || (to->valid && (!space->valid || space->turn < to->turn))) {
++            to = space;
++        }
++    }
++
++    memcpy(from->f, tlb->f, sizeof(from->f));
++    from->dirty = tlb->c.dirty;
++    memcpy(tlb->f, to->f, sizeof(to->f));
++    tlb->c.dirty = to->dirty;
++    tlb->d = to->d;
++    cpu->tb_jmp_cache = to->jmp;
++    cpu->vita_space = to;
++    to->turn = ++cpu->vita_space_turns;
++
++    if (i == VITA_SPACES) { /* a new space */
++        memcpy(to->key, key, sizeof(to->key));
++        to->valid = true;
++        for (work = tlb->c.dirty; work != 0; work &= work - 1) {
++            tlb_flush_one_mmuidx_locked(env, ctz32(work), get_clock_realtime());
++        }
++        tlb->c.dirty = 0;
++        to->code_gone = true;
++    } else {
++        /* A table grows only when it is emptied, and here nothing else empties it. */
++        for (work = tlb->c.dirty; work != 0; work &= work - 1) {
++            int mmu_idx = ctz32(work);
++            if (tlb->d[mmu_idx].n_used_entries * 100 / tlb_n_entries(&tlb->f[mmu_idx]) > 70) {
++                tlb_flush_one_mmuidx_locked(env, mmu_idx, get_clock_realtime());
++            }
++        }
++    }
++    if (to->code_gone) {
++        cpu_tb_jmp_cache_clear(cpu);
++        to->code_gone = false;
++    }
++}
++
++void vita_space_free(CPUState *cpu)
++{
++    CPUArchState *env = cpu->env_ptr;
++    int i, mmu_idx;
++
++    memcpy(cpu->vita_space->f, env_tlb(env)->f, sizeof(cpu->vita_space->f));
++    for (i = 0; i < VITA_SPACES; i++) {
++        for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
++            g_free(cpu->vita_spaces[i].f[mmu_idx].table);
++            g_free(cpu->vita_spaces[i].d[mmu_idx].iotlb);
++        }
++    }
++    g_free(cpu->vita_spaces);
++    cpu->vita_spaces = cpu->vita_space = NULL;
++    cpu->tb_jmp_cache = NULL;
++    env_tlb(env)->d = NULL;
++}
++
+ static inline void tlb_n_used_entries_inc(CPUArchState *env, uintptr_t mmu_idx)
+ {
+     env_tlb(env)->d[mmu_idx].n_used_entries++;
+@@ -251,14 +364,22 @@ void tlb_init(CPUState *cpu)
+ {
+     CPUArchState *env = cpu->env_ptr;
+     int64_t now = get_clock_realtime();
+-    int i;
++    int i, space;
+ 
+     /* All tlbs are initialized flushed. */
+     env_tlb(env)->c.dirty = 0;
+ 
+-    for (i = 0; i < NB_MMU_MODES; i++) {
+-        tlb_mmu_init(&env_tlb(env)->d[i], &env_tlb(env)->f[i], now);
++    cpu->vita_spaces = g_new0(VitaSpace, VITA_SPACES);
++    for (space = 0; space < VITA_SPACES; space++) {
++        for (i = 0; i < NB_MMU_MODES; i++) {
++            tlb_mmu_init(&cpu->vita_spaces[space].d[i], &cpu->vita_spaces[space].f[i], now);
++        }
+     }
++    cpu->vita_space = &cpu->vita_spaces[0];
++    cpu->vita_space->valid = true;
++    memcpy(env_tlb(env)->f, cpu->vita_space->f, sizeof(cpu->vita_space->f));
++    env_tlb(env)->d = cpu->vita_space->d;
++    cpu->tb_jmp_cache = cpu->vita_space->jmp;
+ }
+ 
+ /* flush_all_helper: run fn across all cpus
+@@ -301,6 +422,7 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+     }
+ 
+     cpu_tb_jmp_cache_clear(cpu);
++    vita_space_drop_others(cpu);
+ 
+     if (to_clean == ALL_MMUIDX_BITS) {
+         env_tlb(env)->c.full_flush_count = env_tlb(env)->c.full_flush_count + 1;
+@@ -435,6 +557,7 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+     }
+ 
+     tb_flush_jmp_cache(cpu, addr);
++    vita_space_drop_others(cpu);
+ }
+ 
+ /**
+@@ -701,19 +824,26 @@ void tlb_reset_dirty(CPUState *cpu, ram_addr_t start1, ram_addr_t length)
+ 
+     int mmu_idx;
+ 
+-    env = cpu->env_ptr;
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+-        unsigned int i;
+-        unsigned int n = tlb_n_entries(&env_tlb(env)->f[mmu_idx]);
+-
+-        for (i = 0; i < n; i++) {
+-            tlb_reset_dirty_range_locked(uc, &env_tlb(env)->f[mmu_idx].table[i],
+-                                         start1, length);
+-        }
++    int space;
+ 
+-        for (i = 0; i < CPU_VTLB_SIZE; i++) {
+-            tlb_reset_dirty_range_locked(uc, &env_tlb(env)->d[mmu_idx].vtable[i],
+-                                         start1, length);
++    env = cpu->env_ptr;
++    for (space = 0; space < VITA_SPACES; space++) {
++        VitaSpace *kept = &cpu->vita_spaces[space];
++        bool current = kept == cpu->vita_space;
++        CPUTLBDescFast *f = current ? env_tlb(env)->f : kept->f;
++        uint16_t work = current ? env_tlb(env)->c.dirty : kept->valid ? kept->dirty : 0;
++
++        for (; work != 0; work &= work - 1) {
++            unsigned int i, n;
++
++            mmu_idx = ctz32(work);
++            n = tlb_n_entries(&f[mmu_idx]);
++            for (i = 0; i < n; i++) {
++                tlb_reset_dirty_range_locked(uc, &f[mmu_idx].table[i], start1, length);
++            }
++            for (i = 0; i < CPU_VTLB_SIZE; i++) {
++                tlb_reset_dirty_range_locked(uc, &kept->d[mmu_idx].vtable[i], start1, length);
++            }
+         }
+     }
+ }
+@@ -725,19 +855,26 @@ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong l
+ 
+     int mmu_idx;
+ 
+-    env = cpu->env_ptr;
+-    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+-        unsigned int i;
+-        unsigned int n = tlb_n_entries(&env_tlb(env)->f[mmu_idx]);
+-
+-        for (i = 0; i < n; i++) {
+-            tlb_reset_dirty_range_by_vaddr_locked(uc, &env_tlb(env)->f[mmu_idx].table[i],
+-                                                  start1, length);
+-        }
++    int space;
+ 
+-        for (i = 0; i < CPU_VTLB_SIZE; i++) {
+-            tlb_reset_dirty_range_by_vaddr_locked(uc, &env_tlb(env)->d[mmu_idx].vtable[i],
+-                                                  start1, length);
++    env = cpu->env_ptr;
++    for (space = 0; space < VITA_SPACES; space++) {
++        VitaSpace *kept = &cpu->vita_spaces[space];
++        bool current = kept == cpu->vita_space;
++        CPUTLBDescFast *f = current ? env_tlb(env)->f : kept->f;
++        uint16_t work = current ? env_tlb(env)->c.dirty : kept->valid ? kept->dirty : 0;
++
++        for (; work != 0; work &= work - 1) {
++            unsigned int i, n;
++
++            mmu_idx = ctz32(work);
++            n = tlb_n_entries(&f[mmu_idx]);
++            for (i = 0; i < n; i++) {
++                tlb_reset_dirty_range_by_vaddr_locked(uc, &f[mmu_idx].table[i], start1, length);
++            }
++            for (i = 0; i < CPU_VTLB_SIZE; i++) {
++                tlb_reset_dirty_range_by_vaddr_locked(uc, &kept->d[mmu_idx].vtable[i], start1, length);
++            }
+         }
+     }
+ }
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 0bbf65f..8e5ac0c 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -1436,7 +1436,7 @@ static void do_tb_flush(CPUState *cpu, run_on_cpu_data tb_flush_count)
+         cpu_tb_jmp_cache_clear(cpu);
+     }
+ #else
+-    cpu_tb_jmp_cache_clear(cpu);
++    vita_space_code_gone(cpu);
+ #endif
+ 
+     qht_reset_size(cpu->uc, &cpu->uc->tcg_ctx->tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
+diff --git a/qemu/arm.h b/qemu/arm.h
+index b7ea574..be3142c 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1748,6 +1748,9 @@
+ #define helper_wfi helper_wfi_arm
+ #define helper_wfe helper_wfe_arm
+ #define helper_vita_sev helper_vita_sev_arm
++#define vita_space_enter vita_space_enter_arm
++#define vita_space_free vita_space_free_arm
++#define vita_space_code_gone vita_space_code_gone_arm
+ #define vita_run vita_run_arm
+ #define vita_left vita_left_arm
+ #define vita_pc_of vita_pc_of_arm
+diff --git a/qemu/include/exec/cpu-defs.h b/qemu/include/exec/cpu-defs.h
+index 5c11015..a3dc724 100644
+--- a/qemu/include/exec/cpu-defs.h
++++ b/qemu/include/exec/cpu-defs.h
+@@ -210,7 +210,7 @@ typedef struct CPUTLBCommon {
+ 
+ typedef struct CPUTLB {
+     CPUTLBCommon c;
+-    CPUTLBDesc d[NB_MMU_MODES];
++    CPUTLBDesc *d; /* VitaEMU: NB_MMU_MODES of them, in the space that is current */
+     CPUTLBDescFast f[NB_MMU_MODES];
+ } CPUTLB;
+ 
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 83fb5cd..9bb4028 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -476,6 +476,17 @@ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, target_ulong addr,
+                                         void **hostp);
+ 
+ void tlb_reset_dirty(CPUState *cpu, ram_addr_t start1, ram_addr_t length);
++/*
++ * VitaEMU: translations are kept for several address spaces, so that going from one
++ * to another and back does not lose them. The key is what the target's translations
++ * depend on and changes without an invalidation. Every invalidation drops what is
++ * kept for the spaces that are not current.
++ */
++#define VITA_SPACE_KEY 8
++void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY]);
++void vita_space_free(CPUState *cpu);
++/* the translated code is gone: no space may go on finding it */
++void vita_space_code_gone(CPUState *cpu);
+ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong length);
+ void tlb_set_dirty(CPUState *cpu, target_ulong vaddr);
+ 
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index e01ff76..a73efeb 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -283,7 +283,11 @@ struct CPUState {
+     IcountDecr *icount_decr_ptr;
+ 
+     /* Accessed in parallel; all accesses must be atomic */
+-    struct TranslationBlock *tb_jmp_cache[TB_JMP_CACHE_SIZE];
++    /* VitaEMU: TB_JMP_CACHE_SIZE of them, in the space that is current */
++    struct TranslationBlock **tb_jmp_cache;
++    /* VitaEMU: the address spaces whose translations are kept (accel/tcg/cputlb.c) */
++    struct VitaSpace *vita_spaces, *vita_space;
++    uint64_t vita_space_turns;
+ 
+     QTAILQ_ENTRY(CPUState) node;
+ 
+diff --git a/qemu/target/arm/cpu.h b/qemu/target/arm/cpu.h
+index c3581a3..99ed1e0 100644
+--- a/qemu/target/arm/cpu.h
++++ b/qemu/target/arm/cpu.h
+@@ -180,7 +180,8 @@ typedef struct {
+ #endif
+ 
+ typedef struct ARMVectorReg {
+-    uint64_t d[2 * ARM_MAX_VQ] QEMU_ALIGNED(16);
++    /* VitaEMU: QEMU_ALIGNED is empty for MSVC, and the code made for vectors needs this */
++    QEMU_ALIGN(16, uint64_t d[2 * ARM_MAX_VQ]);
+ } ARMVectorReg;
+ 
+ #ifdef TARGET_AARCH64
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index d73f052..ea7dea8 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -247,12 +247,27 @@ static CPAccessResult access_ttlb(CPUARMState *env, const ARMCPRegInfo *ri,
+     return CP_ACCESS_OK;
+ }
+ 
+-static void dacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++/*
++ * VitaEMU: goes to the translations of the domain rights, address space and first
++ * tables that the registers of both worlds now name. The rest of CONTEXTIDR is the
++ * name of a thread and changes no translation.
++ */
++static void vita_enter_space(CPUARMState *env)
+ {
+-    ARMCPU *cpu = env_archcpu(env);
++    const uint32_t key[VITA_SPACE_KEY] = {
++        env->cp15.dacr_s, env->cp15.dacr_ns,
++        env->cp15.contextidr_s & 0xff, env->cp15.contextidr_ns & 0xff,
++        env->cp15.ttbr0_s, env->cp15.ttbr0_ns,
++        env->cp15.ttbr1_s, env->cp15.ttbr1_ns,
++    };
++
++    vita_space_enter(env_cpu(env), key);
++}
+ 
++static void dacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
+     raw_write(env, ri, value);
+-    tlb_flush(CPU(cpu)); /* Flush TLB as domain not tracked in TLB */
++    vita_enter_space(env);
+ }
+ 
+ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+@@ -271,17 +286,8 @@ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                              uint64_t value)
+ {
+-    ARMCPU *cpu = env_archcpu(env);
+-
+-    if (raw_read(env, ri) != value && !arm_feature(env, ARM_FEATURE_PMSA)
+-        && !extended_addresses_enabled(env)) {
+-        /* For VMSA (when not using the LPAE long descriptor page table
+-         * format) this register includes the ASID, so do a TLB flush.
+-         * For PMSA it is purely a process ID and no action is needed.
+-         */
+-        tlb_flush(CPU(cpu));
+-    }
+     raw_write(env, ri, value);
++    vita_enter_space(env);
+ }
+ 
+ /*
+@@ -3633,6 +3639,7 @@ static void vmsa_ttbr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+         tlb_flush(CPU(cpu));
+     }
+     raw_write(env, ri, value);
++    vita_enter_space(env);
+ }
+ 
+ static void vmsa_tcr_ttbr_el2_write(CPUARMState *env, const ARMCPRegInfo *ri,
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index 99cb48c..bc71f6b 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -31,24 +31,14 @@ static uint64_t arm_get_pc(struct uc_struct *uc)
+ 
+ static void arm_release(void *ctx)
+ {
+-    int i;
+     TCGContext *tcg_ctx = (TCGContext *)ctx;
+     ARMCPU *cpu = (ARMCPU *)tcg_ctx->uc->cpu;
+-    CPUTLBDesc *d = cpu->neg.tlb.d;
+-    CPUTLBDescFast *f = cpu->neg.tlb.f;
+-    CPUTLBDesc *desc;
+-    CPUTLBDescFast *fast;
+     ARMELChangeHook *entry, *next;
+     CPUARMState *env = &cpu->env;
+     uint32_t nr;
+ 
+     release_common(ctx);
+-    for (i = 0; i < NB_MMU_MODES; i++) {
+-        desc = &(d[i]);
+-        fast = &(f[i]);
+-        g_free(desc->iotlb);
+-        g_free(fast->table);
+-    }
++    vita_space_free(tcg_ctx->uc->cpu);
+ 
+     QLIST_FOREACH_SAFE(entry, &cpu->pre_el_change_hooks, node, next)
+     {
