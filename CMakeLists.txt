@@ -125,6 +125,22 @@ add_library(vitaemu_mep STATIC
     src/cpu/mep/mep_control_bus.cpp)
 target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
 
+add_library(vitaemu_allegrex STATIC
+    src/cpu/allegrex/allegrex.cpp
+    src/cpu/allegrex/allegrex_decode.cpp
+    src/cpu/allegrex/vfpu.cpp)
+target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core)
+
+# The PSP inside the Vita, around that core.
+add_library(vitaemu_psp STATIC
+    src/hw/psp/psp_bus.cpp
+    src/hw/psp/psp_system.cpp
+    src/hw/psp/psp_dma.cpp
+    src/hw/psp/psp_display.cpp
+    src/hw/psp/kermit.cpp
+    src/hw/psp/psp_bench.cpp)
+target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_hw)
+
 add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r.cpp
     src/cpu/rl78/k0r_table.cpp)
@@ -222,6 +238,14 @@ add_library(vitaemu_hw STATIC
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
+add_library(vitaemu_ge STATIC
+    src/hw/psp/ge.cpp
+    src/hw/psp/ge_vertex.cpp
+    src/hw/psp/ge_draw.cpp
+    src/hw/psp/ge_texture.cpp)
+# Workers is built with the SGX, RegisterList with the other devices.
+target_link_libraries(vitaemu_ge PUBLIC vitaemu_core vitaemu_ernie vitaemu_hw)
+
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
@@ -231,6 +255,11 @@ target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm 
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
+
+# The bench for the PSP hardware: our own programs only; the window is vitaemu's.
+add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
+target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp)
 
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
@@ -242,8 +271,13 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie)
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp
+    tests/tests_allegrex.cpp
+    tests/tests_vfpu.cpp
+    tests/tests_psp.cpp
+    tests/tests_ge.cpp
+    tests/tests_psp_bench.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -312,6 +346,17 @@ foreach(t
         png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
+        allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
+        allegrex_unknown_stops allegrex_fpu_arithmetic allegrex_fpu_rounding allegrex_fpu_convert allegrex_fpu_compare allegrex_fpu_exceptions
+        allegrex_cop0 allegrex_exceptions allegrex_exception_delay_slot allegrex_privileges allegrex_interrupts allegrex_timer allegrex_reset_nmi
+        allegrex_code_cache allegrex_same_run
+        vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
+        vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
+        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_dma psp_display psp_in_step
+        psp_picture_to_arm
+        psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
+        ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
+        ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes

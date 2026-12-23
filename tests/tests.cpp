@@ -698,6 +698,11 @@ int main(int argc, char** argv) {
     register_m2_tests(all);
     register_m3_tests(all);
     register_mep_tests(all);
+    register_allegrex_tests(all);
+    register_vfpu_tests(all);
+    register_psp_tests(all);
+    register_psp_bench_tests(all);
+    register_ge_tests(all);
     register_hw_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);

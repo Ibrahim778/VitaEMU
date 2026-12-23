@@ -155,8 +155,8 @@ The PSP's display is brought in step with the Vita's by line 10: the PSP switche
 
 ### Interrupts of the PSP
 
-15-18 timers, 19 the core's own Count/Compare, 21 DMACplus, 22-23 DMA, 24 KIRK, 25 GE, 30 vertical blank, 31 the lines from the ARM (`include/interruptman.h`). Controller: pending at +0x00, +0x10, +0x20 and enabled at +0x08, +0x18, +0x28; interrupts 62-65 sit in split bit fields of the
-second and third pair (`start.S`:110-215). Which bits of the third pair are what is to be read again when it is built.
+15-18 timers, 19 the core's own Count/Compare, 21 DMACplus, 22-23 DMA, 24 KIRK, 25 GE, 30 vertical blank, 31 the lines from the ARM (`include/interruptman.h`). Controller: pending at +0x00, +0x10, +0x20 and enabled at +0x08, +0x18, +0x28; the third pair holds four
+sources the second leaves out: its bits 0-1 are interrupts 38-39, its bits 2-3 are 46-47, and those bits are zero in the second word (`start.S`:110-320, 742-756, 1293-1357).
 
 ### GE registers
 
