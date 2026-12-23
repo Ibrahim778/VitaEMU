@@ -94,9 +94,9 @@ struct K0rOps {
     static void store_imm8(K0rCpu& c, u32 addr) { c.write8(addr, imm8(c)); }
     static void store_imm16(K0rCpu& c, u32 addr) { c.write16(addr, imm16(c)); }
     static void exchange(K0rCpu& c, u32 addr) {
-        const u8 old = c.read8(addr);
-        c.write8(addr, A);
-        A = old;
+        const u8 a = A;
+        A = c.read8(addr);
+        c.write8(addr, a);  // last: into PSW, it changes the bank
     }
 
     static u8 add(K0rCpu& c, unsigned a, unsigned b, unsigned carry) {

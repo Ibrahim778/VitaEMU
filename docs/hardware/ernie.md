@@ -13,6 +13,11 @@ Renesas RL78/G13 (R5F1ZCRK, 384 KiB code flash at 0, 8 KiB data flash at `0xF100
 1 KiB erase blocks) on slim consoles. A 78K0R/Kx3-L variant with 2 KiB blocks is known
 only from update packages. The firmware detects its board from the hardware info.
 
+The 78K0R is a processor of 16 bits with 8-bit registers in four banks, 256 KiB of flash and
+12 KiB of RAM. [k0r.md](k0r.md) has its rules; `src/cpu/rl78` runs it, checked on the real
+firmware. The chip's devices are not modelled yet, so the firmware stops at the first
+register it writes, `0xFFFA0`, after three instructions.
+
 ## The update package and the flash
 
 An update holds the syscon's firmware for each board as an SPKG of type 8 (sceutils calls
@@ -40,7 +45,7 @@ The flash of a 78K0R board is 256 KiB. On `0x00416000`, the board VitaEMU emulat
 | `0x2F000`-`0x3B7FF`, `0x3BC00`-`0x3BFFF` | not in the update: left erased |
 | `0x3C000`-`0x3FFFF` | non-volatile storage. Not in the update either |
 
-Erased is `0xFF` ([STANDINS](../STANDINS.md), 83). Nothing runs this image yet.
+Erased is `0xFF` ([STANDINS](../STANDINS.md), 83).
 
 ## Packets
 

@@ -2,11 +2,16 @@
 // Registered from tests.cpp through register_k0r_tests.
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <set>
 #include <string>
 
 #include "cpu/rl78/k0r_table.h"
+#include "firmware/installer.h"
+#include "firmware/keys.h"
+#include "firmware/keys_page.h"
+#include "firmware/syscon_update.h"
 #include "k0r_case.h"
 
 using namespace vitaemu;
@@ -579,6 +584,13 @@ void k0r_brk_and_ff() {
     CHECK(!rig.diag.stopped() && rig.cpu.run(10).reason == StopReason::Requested);
     rig.cpu.reset();
     CHECK(!rig.cpu.reset_requested());
+
+    // Passed over by a skip it did not run: no reset, but nothing to skip either.
+    K0rRig skipped;
+    skipped.cpu.set_psw(0x07);
+    r = skipped.step("61C8FF");
+    CHECK(r.reason == StopReason::Fault && !skipped.cpu.reset_requested());
+    CHECK(skipped.diag.report().kind == "unknown instruction" && skipped.diag.report().pc == 0x02002);
 }
 
 void k0r_same_in_slices() {
@@ -630,6 +642,30 @@ void k0r_same_in_slices() {
                 static_cast<unsigned long long>(whole.cycles));
 }
 
+// The first instructions of the real firmware, up to the first register it writes. What
+// the stop says is an address, and nothing the flash holds.
+void k0r_real_start() {
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+    const KeysPage page = KeysPage::load(keys / "keys_page.txt");
+    const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
+    for (const Bytes& package : pup.syscon_updates) {
+        const std::uint32_t board = syscon_update_header(package).hardware_info;
+        if (board != kSysconBoard)
+            continue;
+        const Bytes image = syscon_flash_image(decrypt_syscon_update(package, page.syscon_update_key(board)));
+        Bytes ram(K0rCpu::kRamSize);
+        Bus bus;
+        Diagnostics diag;
+        K0rCpu cpu(image, ram, bus, diag);
+        CHECK(cpu.run(1000).reason == StopReason::Fault);
+        const StopReport& report = diag.report();
+        CHECK(report.kind == "unmapped access" && report.detail == "write of size 1 at 0xFFFA0");
+        CHECK(report.pc == 0x1061F && cpu.pc() == 0x1061F && cpu.sp() == 0xFE1C && cpu.instructions() == 3);
+        return;
+    }
+    CHECK(false);
+}
+
 }  // namespace
 
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -648,6 +684,7 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_halt"] = k0r_halt;
     tests["k0r_brk_and_ff"] = k0r_brk_and_ff;
     tests["k0r_same_in_slices"] = k0r_same_in_slices;
+    tests["k0r_real_start"] = k0r_real_start;
     tests["k0r_register_devices"] = k0r_register_devices;
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;

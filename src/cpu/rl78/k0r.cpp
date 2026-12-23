@@ -174,6 +174,9 @@ void K0rCpu::skip(bool when) {
     if (const K0rInsn* insn = decode(prefix)) {
         next_ = at + insn->length + prefix;
         extra_clocks_ += 1 + prefix;
+    } else if (reset_requested_) {  // FF, which nobody ran: what the chip does is not known
+        reset_requested_ = false;
+        fail("unknown instruction", "there is nothing that could be skipped");
     }
 }
 

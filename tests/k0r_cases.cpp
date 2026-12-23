@@ -202,6 +202,8 @@ std::vector<K0rCase> transfer_cases() {
     l.add("MOV sfr, #byte", hex("CEFA81"), none, [](State& s) { s.psw = 0x81; }, 3);
     l.add("MOV sfr, A", hex("9EFA"), [](State& s) { s.a = 0x40; }, [](State& s) { s.psw = 0x40; }, 3);
     l.add("MOV A, sfr", hex("8EFA"), [](State& s) { s.psw = 0xC7; }, [](State& s) { s.a = 0xC7; });
+    // PSW changes the bank, and what it was goes into A of the old one.
+    l.add("XCH A, sfr", hex("61ABFA"), [](State& s) { s.a = 0x2E; }, [](State& s) { s.a = 0x06; s.psw = 0x2E; }, 4);
     l.keep("MOVW sfrp, #word", hex("CBF801FE"), [](State& s) { s.sp = 0xFD00; }, [](State& s) { s.sp = 0xFE00; });
     l.keep("MOVW sfrp, AX", hex("BEF8"), [](State& s) { s.rp(0, 0xFD47); }, [](State& s) { s.sp = 0xFD46; });
     l.keep("MOVW AX, sfrp", hex("AEF8"), [](State& s) { s.sp = 0xFD46; }, [](State& s) { s.rp(0, 0xFD46); });
