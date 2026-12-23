@@ -506,7 +506,7 @@ void kernel_starts_silent() {
                 seen.push_back(w);
     });
     s.vm.cmep.diag.enable(Channel::Mmio, true);
-    s.to_the_stop("unknown timer setting", "core 3: long timer 5: offset 0x00000008 written while it runs");
+    s.to_the_stop("bus fault", "core 0: read of 4 bytes at e0100000");
     only_reads(commands);
     CHECK(seen == wanted);
     CHECK(ddrc1 == 0);

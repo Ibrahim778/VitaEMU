@@ -2679,14 +2679,16 @@ void pad_to(arm::Prog& p, std::uint32_t at) {
 // The start of a program with an IRQ handler: r12 = the core's number, r0 = the
 // distributor, r1 = the CPU interface, and cores 2 and 3 asleep for good. The handler
 // takes the interrupt (r7), ends it, counts it (r6), shows 0x20 + the core's number and
-// returns.
-arm::Prog with_irq_handler() {
+// returns. `calm`: what else it does before it ends the interrupt.
+arm::Prog with_irq_handler(const std::function<void(arm::Prog&)>& calm = {}) {
     arm::Prog p;
     p.b(0x60);
     pad_to(p, 0x18);
     p.b(0x20);
     pad_to(p, 0x20);
     p.op(arm::ldr(7, 1, 0x0C));
+    if (calm)
+        calm(p);
     p.op(arm::str(7, 1, 0x10));
     p.op(arm::add_imm(6, 6, 1));
     show_code_and_number(p, 0x20);
@@ -2915,6 +2917,62 @@ void vita_machine_gic_worlds() {
     // A reset of the cores is one of the controller too.
     CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
     CHECK(m.run(1000) == VitaMachine::End::Asleep && word_at(m, armmap::gic_cpu) == 0);
+}
+
+// A timer's interrupt comes at one place in the program, whatever the slices are: while
+// core 0 computes, and while it sleeps.
+void vita_machine_alarm() {
+    for (const bool asleep : {false, true}) {
+        std::string first;
+        for (const std::uint64_t slice : {1u, 16u, 256u, 4096u, 65536u}) {
+            MachineOptions o = small();
+            o.arm_slice = slice;
+            VitaMachine m(o);
+            arm::Prog p = with_irq_handler([](arm::Prog& h) {
+                h.op(arm::ldr(3, 5, 0));                // the count
+                h.op(arm::str(4, 5, 0x18));              // the status
+            });
+            p.op(arm::cmp_imm(12, 0));
+            const std::uint32_t others = p.here();
+            p.op(0);                                     // bne: core 1 sleeps
+            p.li(5, 0xE20B6000);
+            p.op(arm::mov_imm(4, 2));
+            p.li(2, 0xFFFFFFFF);
+            p.op(arm::str(2, 5, 0x08));
+            p.op(arm::str(2, 5, 0x0C));
+            p.li(2, 0x2F34500D);
+            p.op(arm::str(2, 5, 0x1C));
+            p.li(2, 1u << (141 - 128));                  // interrupt 141 on, for core 0
+            p.op(arm::str(2, 0, 0x110));
+            p.op(arm::mov_imm(2, 1));
+            p.op(arm::ldr(3, 0, 0x88C));
+            p.op(arm::add_lsl(3, 3, 2, 8));
+            p.op(arm::str(3, 0, 0x88C));
+            p.op(0xF1080080u);                           // cpsie i
+            p.op(arm::mov_imm(2, 50));
+            p.op(arm::str(2, 5, 0x08));                  // low half first, as the kernel does
+            p.op(arm::mov_imm(2, 0));
+            p.op(arm::str(2, 5, 0x0C));
+            if (asleep)
+                p.op(arm::kWfi);
+            else
+                compute(p, 40'000);
+            show_code_and_number(p, 0x30);
+            p.words[others / 4] = arm::branch(arm::kNe, others, p.here());
+            p.op(arm::kWfi);
+            load_arm(m, p);
+            start_releasing_cmep(m);
+            CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+            CHECK(m.core(0).reg(6) == 1 && m.core(0).reg(7) == 141 && m.core(0).reg(3) == 51);
+            CHECK(m.scheduler.until_next_event() == UINT64_MAX);
+            const MachineEvent* const taken = find_progress(m, "0x20");
+            const MachineEvent* const after = find_progress(m, "0x30");
+            CHECK(taken && after && taken->time < after->time);
+            if (first.empty())
+                first = m.digest();
+            CHECK(m.digest() == first);
+        }
+    }
 }
 
 // The timer counts the time of the core that reads it.
@@ -3284,7 +3342,7 @@ void vita_machine_set_up_blocks() {
     VitaMachine m(small());
     std::uint32_t v = 0;
     const auto takes = [&](Addr at, std::uint32_t value) {
-        CHECK(m.arm_bus.write(at, 4, value) && !m.cmep.diag.stopped() && !m.arm_bus.read(at, 4, v));
+        CHECK(m.arm_bus.write(at, 4, value) && !m.cmep.diag.stopped());
         CHECK(!m.cmep.bus.write(at, 4, value));
     };
     static_assert(armmap::long_timer0 == 0xE20B1000 && armmap::word_timer0 == 0xE20B7000 && armmap::vfp_interrupts == 0xE3320000);
@@ -3293,7 +3351,7 @@ void vita_machine_set_up_blocks() {
             takes(armmap::long_timer0 + 0x1000 * n + o, 0);
         takes(armmap::long_timer0 + 0x1000 * n + 0x18, 3);
     }
-    for (Addr n = 0; n < 7; n++) {
+    for (Addr n = 0; n < 8; n++) {
         for (Addr o : {0x00u, 0x04u, 0x08u, 0x0Cu})
             takes(armmap::word_timer0 + 0x1000 * n + o, 0);
         takes(armmap::word_timer0 + 0x1000 * n + 0x14, 3);
@@ -3306,7 +3364,7 @@ void vita_machine_set_up_blocks() {
     for (Addr at : {0xE040090Cu, 0xE0400914u, 0xE040091Cu})
         takes(at, 0);
     for (Addr at : {armmap::vfp_interrupts + 0x200, armmap::vfp_interrupts + 0x4000, Addr{0xE0400900}, Addr{0xE0400000},
-                    Addr{0xE20B0000}, Addr{0xE20BE000}, Addr{0xE20BF000}, armmap::word_timer0 + 0x10, armmap::word_timer0 + 0x18})
+                    Addr{0xE20B0000}, Addr{0xE20BF000}, armmap::word_timer0 + 0x10, armmap::word_timer0 + 0x18})
         CHECK(!m.arm_bus.write(at, 4, 0));
 }
 
@@ -3869,6 +3927,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
     tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
     tests["vita_machine_timer"] = vita_machine_timer;
+    tests["vita_machine_alarm"] = vita_machine_alarm;
     tests["vita_machine_dmac_keyring_masked"] = vita_machine_dmac_keyring_masked;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;

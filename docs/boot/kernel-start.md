@@ -53,7 +53,7 @@ firmware here; **psp2** and **wiki** are those sources' claims.
 | Console | The run stops at | Instructions, all processors | Cmep | ARM |
 |---|---|---|---|---|
 | as generated | a read of `0xE5800040` by core 0: a block only development kits have | 125,456,783 | 28,268,582 | 97,188,201 |
-| `--dip 32` | "unknown timer setting": core 3 writes the limit of long timer 5 while it runs | 121,080,968 | 28,082,595 | 92,998,373 |
+| `--dip 32` | a read of `0xE0100000` by core 0: GPIO port 1, by the kernel's `lowio` | see `docs/hardware/timers.md`: its threads run, and no alarm has gone off yet | | |
 
 On the first console the serial port says so: a line for `psp2bootconfig` and one for each
 of the 13. The other prints nothing, and is known to have started them by the writes in

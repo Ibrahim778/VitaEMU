@@ -150,8 +150,7 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/sdif.cpp
     src/hw/soc/spi.cpp
     src/hw/soc/cmep_control.cpp
-    src/hw/soc/idle_timer.cpp
-    src/hw/soc/long_timer.cpp
+    src/hw/soc/soc_timer.cpp
     src/hw/cmep/bignum.cpp
     src/hw/soc/ddrc.cpp
     src/hw/emmc/card.cpp
@@ -220,7 +219,7 @@ foreach(t
         pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
-        mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers long_timer_counts idle_timer_only_clears bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
+        mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers soc_timer_counts soc_timer_interrupts soc_timer_unknown_settings vita_machine_alarm bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state
         run_command_arm_fresh run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked

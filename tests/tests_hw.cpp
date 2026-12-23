@@ -17,9 +17,8 @@
 #include "hw/cmep/cmep_io.h"
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/gpio.h"
-#include "hw/soc/idle_timer.h"
-#include "hw/soc/long_timer.h"
 #include "hw/soc/pervasive.h"
+#include "hw/soc/soc_timer.h"
 #include "hw/soc/uart.h"
 #include "hw/cmep/keyring.h"
 #include "test_util.h"
@@ -1096,92 +1095,159 @@ void cmep_control_registers() {
     CHECK(diag.report().detail.find("0x00000003") != std::string::npos);
 }
 
-// The timers the kernel clears at start and does not run.
-void idle_timer_only_clears() {
-    Diagnostics fine;
-    IdleTimer t("word timer 3", fine, {0x00, 0x1C}, 0x18);
-    CHECK(std::string(t.name()) == "word timer 3");
-    t.write(0x00, 4, 0);
-    t.write(0x1C, 4, 0);
-    t.write(0x18, 4, 3);
-    for (Addr o : {0x00u, 0x18u, 0x1Cu, 0x04u})
-        CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
-    CHECK(throws<UnmappedOffset>([&] { t.write(0x04, 4, 0); }));
-    CHECK(throws<UnmappedOffset>([&] { t.write(0x00, 1, 0); }));
-    CHECK(throws<UnmappedOffset>([&] { t.write(0x18, 2, 3); }));
-    CHECK(!fine.stopped());
-    // What somebody asks of it beyond that is named.
-    for (const auto& [offset, value] : std::vector<std::pair<Addr, std::uint32_t>>{{0x1C, 0x2F34500D}, {0x18, 0}, {0x18, 1}, {0x00, 3}}) {
-        Diagnostics diag;
-        IdleTimer started("word timer 3", diag, {0x00, 0x1C}, 0x18);
-        started.write(offset, 4, value);
-        CHECK(diag.stopped() && diag.report().kind == "unknown timer setting");
-        char want[64];
-        std::snprintf(want, sizeof want, "word timer 3: offset 0x%08x written with 0x%08x", static_cast<unsigned>(offset), static_cast<unsigned>(value));
-        CHECK(diag.report().detail.find(want) != std::string::npos);
-    }
-}
+constexpr Picoseconds kUs = 1'000'000;
 
-void long_timer_counts() {
-    constexpr std::uint32_t kStop = 0x2F345008, kRun = 0x2F34500D;
-    constexpr Picoseconds us = 1'000'000;
+struct TimerRig {
     Diagnostics diag;
-    Picoseconds now = 5 * us + 7;
-    LongTimer t("long timer 5", diag, [&] { return now; });
-    CHECK(std::string(t.name()) == "long timer 5" && t.read(0, 4) == 0 && t.read(4, 4) == 0);
-    const auto limit = [&](std::uint32_t low, std::uint32_t high) {
-        t.write(8, 4, low);
-        t.write(0xC, 4, high);
-    };
-    t.write(0x1C, 4, kStop);
-    t.write(0, 4, 0xFFFFFFFE);
-    t.write(4, 4, 6);
-    limit(0xFFFFFFFF, 0xFFFFFFFF);
-    now += 100 * us;
-    CHECK(t.read(0, 4) == 0xFFFFFFFE && t.read(4, 4) == 6);  // stopped: it stands
-    t.write(0x1C, 4, kRun);
-    now += us - 1;
-    CHECK(t.read(0, 4) == 0xFFFFFFFE);
-    now += 1;
-    CHECK(t.read(0, 4) == 0xFFFFFFFF && t.read(4, 4) == 6);
-    now += us;
-    CHECK(t.read(0, 4) == 0 && t.read(4, 4) == 7);           // into the high word
-    // Started again while it runs: it goes on.
-    t.write(0x1C, 4, kRun);
-    now += 10 * us;
-    CHECK(t.read(0, 4) == 10);
-    t.write(0x1C, 4, kStop);
-    now += 10 * us;
-    CHECK(t.read(0, 4) == 10 && t.read(4, 4) == 7);
+    Scheduler scheduler;
+    Picoseconds ahead = 0;  // of the scheduler's clock: where the processor that asks is
+    SocTimer t;
+    std::vector<std::pair<Picoseconds, bool>> line;
+    int alarms = 0;
+    explicit TimerRig(SocTimer::Kind kind) : t(kind == SocTimer::Kind::Long ? "long timer 5" : "word timer 7", kind, diag, scheduler, [this] { return scheduler.now() + ahead; }) {
+        t.on_interrupt = [this](bool level) { line.emplace_back(scheduler.now(), level); };
+        t.on_alarm_set = [this] { alarms++; };
+    }
+    void w(Addr offset, std::uint32_t value) { t.write(offset, 4, value); }
+    void limit(std::uint64_t value) {
+        w(0x08, static_cast<std::uint32_t>(value));
+        w(0x0C, static_cast<std::uint32_t>(value >> 32));
+    }
+    std::uint64_t count() { return std::uint64_t{t.read(4, 4)} << 32 | t.read(0, 4); }
+};
+constexpr std::uint32_t kLongStop = 0x2F345008, kLongRun = 0x2F34500D, kWordRun = 0xDD00000D, kFrameStop = 0x00200000, kFrameRun = 0x0020001D;
+
+void soc_timer_counts() {
+    TimerRig rig(SocTimer::Kind::Long);
+    SocTimer& t = rig.t;
+    CHECK(std::string(t.name()) == "long timer 5" && rig.count() == 0);
+    rig.scheduler.advance(5 * kUs + 7);
+    rig.w(0x1C, kLongStop);
+    rig.w(0, 0xFFFFFFFE);
+    rig.w(4, 6);
+    rig.limit(~std::uint64_t{0});
+    rig.scheduler.advance(100 * kUs);
+    CHECK(rig.count() == 0x6FFFFFFFE);  // stopped: it stands
+    rig.w(0x1C, kLongRun);
+    rig.scheduler.advance(kUs - 1);
+    CHECK(rig.count() == 0x6FFFFFFFE);
+    rig.scheduler.advance(1);
+    CHECK(rig.count() == 0x6FFFFFFFF);
+    // Started again, or given a limit, in the middle of a count: not a moment is lost.
+    for (int i = 0; i < 10; ++i) {
+        rig.scheduler.advance(kUs / 10);
+        rig.w(0x1C, kLongRun);
+        rig.w(0x08, 0xFFFFFFFF);
+    }
+    CHECK(rig.count() == 0x700000000);  // into the high word
+    rig.w(0x1C, kLongStop);
+    rig.scheduler.advance(10 * kUs);
+    CHECK(rig.count() == 0x700000000);
     // Another processor may be a little behind the one that started it: no count yet,
     // not an enormous one.
-    t.write(0x1C, 4, kRun);
-    now -= 3 * us;
-    CHECK(t.read(0, 4) == 10 && t.read(4, 4) == 7);
-    // What nobody has seen it read as, and what it does not have.
+    rig.ahead = 3 * kUs;
+    rig.w(0x1C, kLongRun);
+    rig.ahead = 0;
+    CHECK(rig.count() == 0x700000000);
+    CHECK(rig.alarms == 0 && rig.scheduler.until_next_event() == UINT64_MAX && rig.line.empty());
+    // What nobody has read, and what it does not have.
     for (Addr o : {0x08u, 0x0Cu, 0x10u, 0x14u, 0x18u, 0x1Cu, 0x20u})
         CHECK(throws<UnmappedOffset>([&] { (void)t.read(o, 4); }));
-    for (Addr o : {0x10u, 0x14u, 0x18u, 0x20u})
-        CHECK(throws<UnmappedOffset>([&] { t.write(o, 4, 0); }));
+    CHECK(throws<UnmappedOffset>([&] { t.write(0x20, 4, 0); }) && throws<UnmappedOffset>([&] { t.write(0x02, 4, 0); }));
     CHECK(throws<UnmappedOffset>([&] { (void)t.read(0, 2); }) && throws<UnmappedOffset>([&] { t.write(0x1C, 1, 0); }));
-    CHECK(!diag.stopped());
     t.reset();
-    CHECK(t.read(0, 4) == 0 && t.read(4, 4) == 0);
-    // Settings that are not modelled stop the run.
-    const auto stops = [&](const std::function<void(LongTimer&)>& f) {
-        Diagnostics d;
-        LongTimer u("long timer 5", d, [&] { return now; });
-        u.write(8, 4, 0xFFFFFFFF);
-        u.write(0xC, 4, 0xFFFFFFFF);
-        CHECK(!d.stopped());
-        f(u);
-        return d.stopped() && d.report().kind == "unknown timer setting" && d.report().detail.find("long timer 5") == 0;
+    CHECK(rig.count() == 0 && !rig.diag.stopped());
+
+    TimerRig word(SocTimer::Kind::Word);
+    word.w(0x00, 0xFFFFFFFF);
+    word.w(0x04, 0xFFFFFFFE);
+    word.w(0x08, kWordRun);
+    word.scheduler.advance(3 * kUs);
+    CHECK(word.t.read(0x04, 4) == 1 && word.line.empty());
+    for (Addr o : {0x00u, 0x08u, 0x0Cu, 0x10u, 0x14u, 0x18u})
+        CHECK(throws<UnmappedOffset>([&] { (void)word.t.read(o, 4); }));
+    for (Addr o : {0x10u, 0x18u, 0x1Cu})
+        CHECK(throws<UnmappedOffset>([&] { word.t.write(o, 4, 0); }));
+    word.w(0x08, 0);
+    word.w(0x08, kFrameRun);  // 27 counts in a microsecond
+    word.scheduler.advance(kUs);
+    CHECK(word.t.read(0x04, 4) == 28 && !word.diag.stopped());
+}
+
+void soc_timer_interrupts() {
+    TimerRig rig(SocTimer::Kind::Long);
+    rig.limit(~std::uint64_t{0});
+    rig.w(0x1C, kLongRun);
+    rig.scheduler.advance(10 * kUs + 5);
+    // One count after the limit; the limit is taken while it counts, half by half.
+    rig.limit(100);
+    CHECK(rig.alarms > 0 && rig.scheduler.until_next_event() == 91 * kUs - 5);
+    rig.scheduler.advance(200 * kUs);
+    CHECK(rig.line == (std::vector<std::pair<Picoseconds, bool>>{{101 * kUs, true}}));
+    // The status stays until bit 1 is written; that lowers the line and is no new alarm.
+    rig.w(0x18, 1);
+    CHECK(rig.line.size() == 1);
+    rig.w(0x18, 2);
+    CHECK(rig.line.size() == 2 && !rig.line[1].second && rig.scheduler.until_next_event() == UINT64_MAX);
+    // A limit in the past: nothing. One that is changed before it is due counts alone.
+    rig.limit(150);
+    CHECK(rig.scheduler.until_next_event() == UINT64_MAX);
+    rig.limit(300);
+    rig.limit(400);
+    rig.scheduler.advance(150 * kUs);
+    CHECK(rig.line.size() == 2);
+    // Stopped, it is not due.
+    rig.w(0x1C, kLongStop);
+    rig.scheduler.advance(1000 * kUs);
+    CHECK(rig.line.size() == 2 && rig.count() == 360);
+    rig.w(0x1C, kLongRun);
+    rig.ahead = 0;
+    rig.scheduler.advance(41 * kUs);
+    CHECK(rig.line.size() == 3 && rig.line[2].second);
+    rig.t.reset();
+    CHECK(rig.line.size() == 4 && !rig.line[3].second);
+
+    // Set by a processor that is ahead of the clock.
+    TimerRig ahead(SocTimer::Kind::Word);
+    ahead.ahead = 500;
+    ahead.w(0x00, 200'000);
+    ahead.w(0x04, 0);
+    ahead.w(0x08, kWordRun);
+    ahead.scheduler.advance(kUs * 300'000);
+    CHECK(ahead.line == (std::vector<std::pair<Picoseconds, bool>>{{200'001 * kUs + 500, true}}));
+
+    // The one that repeats: 450450 counts of 27 MHz are 16683333 and a third nanoseconds, and
+    // the third is not lost.
+    TimerRig frame(SocTimer::Kind::Word);
+    frame.w(0x08, kFrameStop);
+    frame.w(0x00, 450'450);
+    frame.w(0x08, kFrameRun);
+    for (int i = 0; i < 3; ++i) {
+        frame.scheduler.advance(16'684 * kUs);
+        frame.w(0x14, 3);
+    }
+    CHECK(frame.line.size() == 6 && frame.line[0].first == 16'683'333'334 && frame.line[4].first == 50'050'000'000);
+    CHECK(frame.t.read(0x04, 4) == 27 * 2 && !frame.diag.stopped());
+}
+
+void soc_timer_unknown_settings() {
+    const auto stops = [](SocTimer::Kind kind, const std::function<void(TimerRig&)>& f) {
+        TimerRig rig(kind);
+        f(rig);
+        return rig.diag.stopped() && rig.diag.report().kind == "unknown timer setting" && rig.diag.report().detail.find(rig.t.name()) == 0;
     };
-    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, 0); }));
-    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, 0x2F34500F); }));
-    CHECK(stops([&](LongTimer& u) { u.write(8, 4, 1000); u.write(0x1C, 4, kRun); }));
-    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, kRun); u.write(0, 4, 0); }));
-    CHECK(stops([&](LongTimer& u) { u.write(0x1C, 4, kRun); u.write(0xC, 4, 1); }));
+    constexpr auto Long = SocTimer::Kind::Long, Word = SocTimer::Kind::Word;
+    CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, 0x2F34500F); }));
+    CHECK(stops(Long, [](TimerRig& r) { r.w(0x1C, kLongRun); r.w(0x00, 0); }));
+    CHECK(stops(Long, [](TimerRig& r) { r.w(0x10, 1); }));
+    CHECK(stops(Long, [](TimerRig& r) { r.w(0x18, 4); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kWordRun); r.w(0x04, 0); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x0C, 1); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kFrameRun); }));  // repeats, with a limit of 0
+    // What the kernel clears at its start is taken.
+    CHECK(!stops(Long, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}) r.w(o, 0); r.w(0x18, 3); }));
+    CHECK(!stops(Word, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C}) r.w(o, 0); r.w(0x14, 3); }));
 }
 
 void cmep_io_words() {
@@ -1676,8 +1742,9 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mailbox_unused_words"] = mailbox_unused_words;
     tests["mailbox_arm_side"] = mailbox_arm_side;
     tests["cmep_control_registers"] = cmep_control_registers;
-    tests["idle_timer_only_clears"] = idle_timer_only_clears;
-    tests["long_timer_counts"] = long_timer_counts;
+    tests["soc_timer_counts"] = soc_timer_counts;
+    tests["soc_timer_interrupts"] = soc_timer_interrupts;
+    tests["soc_timer_unknown_settings"] = soc_timer_unknown_settings;
     tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;

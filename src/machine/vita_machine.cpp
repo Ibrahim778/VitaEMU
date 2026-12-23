@@ -9,8 +9,7 @@
 #include "boot/loader_image.h"
 #include "common/bytes.h"
 #include "hw/register_list.h"
-#include "hw/soc/idle_timer.h"
-#include "hw/soc/long_timer.h"
+#include "hw/soc/soc_timer.h"
 
 namespace vitaemu {
 
@@ -46,27 +45,12 @@ void map_settings_blocks(Bus& bus) {
     map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
 }
 
-// The timers the kernel clears and nobody has run: docs/hardware/timers.md.
-void map_idle_timers(Bus& bus, Diagnostics& diag) {
-    static constexpr const char* kLong[] = {"long timer 0", "long timer 1", "long timer 2", "long timer 3", "long timer 4"};
-    static constexpr const char* kWord[] = {"word timer 0", "word timer 1", "word timer 2", "word timer 3",
-                                            "word timer 4", "word timer 5", "word timer 6"};
-    Addr at = armmap::long_timer0;
-    for (const char* name : kLong) {
-        bus.map_device(at, 0x1000, std::make_shared<IdleTimer>(name, diag, std::vector<Addr>{0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}, Addr{0x18}));
-        at += 0x1000;
-    }
-    at = armmap::word_timer0;
-    for (const char* name : kWord) {
-        bus.map_device(at, 0x1000, std::make_shared<IdleTimer>(name, diag, std::vector<Addr>{0x00, 0x04, 0x08, 0x0C}, Addr{0x14}));
-        at += 0x1000;
-    }
-}
-
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
+constexpr unsigned kWordTimerInterrupt = 128, kLongTimerInterrupt = 136;  // of the first of each
 constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
+constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
 constexpr Picoseconds kLinkPatience = 5 * kSecond;  // the syscon opens its link after 1.75 s
 }  // namespace
 
@@ -119,8 +103,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     control->on_reset = [this](bool held) { on_cmep_reset(held); };
     arm_bus.map_device(armmap::cmep_control, 0x10, control);
     map_settings_blocks(arm_bus);
-    map_idle_timers(arm_bus, cmep.diag);
-    arm_bus.map_device(armmap::long_timer5, 0x1000, std::make_shared<LongTimer>("long timer 5", cmep.diag, [this] { return now(); }));
+    map_timers();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -151,6 +134,19 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
 }
 
 ArmCore& VitaMachine::core(unsigned n) { return *cores_.at(n); }
+
+void VitaMachine::map_timers() {
+    const auto add = [this](SocTimer::Kind kind, const char* name, unsigned n, Addr first, unsigned interrupt) {
+        const auto timer = std::make_shared<SocTimer>(name + std::to_string(n), kind, cmep.diag, scheduler, [this] { return now(); });
+        timer->on_interrupt = [this, line = interrupt + n](bool level) { gic_->set_line(line, level); };
+        timer->on_alarm_set = [this] { wake_ends_slice(); };
+        arm_bus.map_device(first + 0x1000 * n, 0x1000, timer);
+    };
+    for (unsigned n = 0; n < 6; n++)
+        add(SocTimer::Kind::Long, "long timer ", n, armmap::long_timer0, kLongTimerInterrupt);
+    for (unsigned n = 0; n < 8; n++)
+        add(SocTimer::Kind::Word, "word timer ", n, armmap::word_timer0, kWordTimerInterrupt);
+}
 
 void VitaMachine::attach_ernie(ErnieConfig config) {
     if (ernie_)
@@ -228,7 +224,18 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
     for (unsigned p = kArm0; p < kProcessors; p++)
         if (p != processor && !asleep_[p])
             return 1;
-    return awake(kCmep) ? kSharedSlice : options_.arm_slice;
+    return awake(kCmep) || frame_open_ ? kSharedSlice : options_.arm_slice;
+}
+
+std::uint64_t VitaMachine::until_event(unsigned processor) const {
+    const Picoseconds next = scheduler.until_next_event();
+    if (next == UINT64_MAX)
+        return UINT64_MAX;
+    const Picoseconds at = scheduler.now() + next;
+    if (at <= time_[processor])
+        return 1;
+    const Picoseconds each = processor == kCmep ? kSecond / std::max<std::uint64_t>(cmep.cpu.clock_hz(), 1) : options_.arm_ps_per_instruction;
+    return (at - time_[processor] + each - 1) / each;
 }
 
 // After a sev, with nobody running. The core that ran it has set its own register.
@@ -459,10 +466,12 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         for (unsigned p : order) {
             if (!runnable(p))
                 continue;
-            run_syscon(time_[p]);
+            // Between two frames nobody sees the syscon, unless it takes the power away.
+            if (ernie_ && (frame_open_ || ernie_->now() - ernie_start_ + kIdleSyscon <= time_[p]))
+                run_syscon(frame_open_ ? time_[p] : time_[p] - time_[p] % kIdleSyscon);
             if (cmep.diag.stopped())
                 break;
-            const RunResult result = run_slice(p, std::min(slice(p), max_instructions - done));
+            const RunResult result = run_slice(p, std::min({slice(p), until_event(p), max_instructions - done}));
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 continue;
@@ -517,7 +526,7 @@ std::string VitaMachine::digest() const {
         out += p.source + " " + code + " " + std::to_string(p.instruction) + " " + std::to_string(p.time) + "\n";
     }
     if (ernie_)
-        out += "syscon " + std::to_string(ernie_->instructions()) + " " + std::to_string(ernie_->now()) + "\n";
+        out += "syscon " + std::to_string(ernie_->instructions()) + "\n";
     return out;
 }
 

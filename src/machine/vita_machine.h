@@ -34,7 +34,7 @@ inline constexpr Addr dram2 = 0x80000000;            // a second bank, on develo
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
-inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each
+inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
 inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 }
@@ -47,8 +47,8 @@ public:
     VitaMachine& operator=(const VitaMachine&) = delete;
 
     CmepMachine cmep;                 // everything that existed before, unchanged
+    Scheduler scheduler;              // before the bus, whose devices have events in it
     Bus arm_bus;
-    Scheduler scheduler;
     ArmCore& core(unsigned n);        // 0-3; std::out_of_range above
     Scu& scu() { return *scu_; }
     Pl310& pl310() { return *pl310_; }
@@ -121,6 +121,10 @@ public:
     // nothing; let go, its boot ROM waits for an address in the mailbox with bit 0 set,
     // and what the ROM does with the image there (first_loader) takes no time.
     //
+    // A slice also ends at the next thing due on the clock, for every processor, and when
+    // a core has set a timer: so an interrupt comes at one place in the program whatever
+    // the slices are. Beside an open frame of the syscon's a core runs 256 at a time.
+    //
     // What a slice hides: `until` and a write of the reset register take effect when
     // the slice of the processor that caused them ends. When the code asked for and a
     // diagnostic stop fall in the same slice, the answer is Stopped; events() has the code.
@@ -158,6 +162,8 @@ private:
     void on_arm_post();
     std::uint64_t instructions(unsigned processor);
     std::uint64_t slice(unsigned processor) const;
+    std::uint64_t until_event(unsigned processor) const;  // in its instructions, at least 1
+    void map_timers();
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
