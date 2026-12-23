@@ -641,6 +641,17 @@ void deblocking() {
     CHECK(f.luma(15, 0) == 128 && f.luma(16, 0) == 104);
 }
 
+// The starting values of the contexts are the standard's: a sum over all of them, taken when
+// the frame ones decoded as Windows' decoder does and the others agreed with a second copy.
+void cabac_tables() {
+    std::uint32_t sum = 2166136261u;
+    for (const auto& model : h::kCabacStart)
+        for (const auto& context : model)
+            for (std::int8_t v : context)
+                sum = (sum ^ static_cast<std::uint8_t>(v)) * 16777619u;
+    CHECK(sum == 1764976192u);
+}
+
 void broken_slices() {
     Frame f(3, 2, 1, 7);
     Writer w;
@@ -670,10 +681,6 @@ void broken_slices() {
     s = setup(out);
     s.field = true;
     CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
-    s = setup(out, h::SliceType::P);
-    s.cabac = s.transform_8x8 = true;
-    s.cabac_init_idc = 1;
-    CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
 }
 
 }  // namespace
@@ -682,6 +689,7 @@ void register_h264_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["h264_transforms"] = transforms;
     tests["h264_cavlc_round_trip"] = cavlc_round_trip;
     tests["h264_cabac_engine"] = cabac_engine;
+    tests["h264_cabac_tables"] = cabac_tables;
     tests["h264_entropy_macroblocks"] = entropy_macroblocks;
     tests["h264_intra_modes"] = intra_modes;
     tests["h264_sub_pixels"] = sub_pixels;
