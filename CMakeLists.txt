@@ -314,7 +314,7 @@ foreach(t
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9
-        h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_entropy_macroblocks h264_intra_modes
+        h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)

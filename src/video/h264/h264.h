@@ -1,5 +1,5 @@
 // A software H.264 decoder of slice data (ITU-T H.264): High profile, 4:2:0, 8 bit, frames and
-// fields.
+// fields, macroblock pairs.
 // Parameter sets, slice headers, the picture buffer, reference lists and output order are the
 // caller's: it gives each slice what those said.
 #pragma once
