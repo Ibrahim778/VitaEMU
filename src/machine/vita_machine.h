@@ -14,6 +14,7 @@
 #include "core/bus.h"
 #include "core/scheduler.h"
 #include "cpu/arm/arm_core.h"
+#include "hw/arm/gic.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/soc/cmep_control.h"
@@ -26,6 +27,7 @@ namespace armmap {
 inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // secure_ram0, 0x8000 bytes
 inline constexpr Addr dram = 0x40000000;
 inline constexpr Addr mailbox = 0xE0000000, cmep_control = 0xE0010000;
+inline constexpr Addr gic_cpu = 0x1A000100, gic_distributor = 0x1A001000;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
@@ -45,6 +47,7 @@ public:
     ArmCore& core(unsigned n);        // 0-3; std::out_of_range above
     Scu& scu() { return *scu_; }
     Pl310& pl310() { return *pl310_; }
+    Gic& gic() { return *gic_; }
 
     // The reset register went from the hold value to 0, and has not been given the
     // hold value since. Until then no core runs. All four start, and stop, together.
@@ -150,6 +153,7 @@ private:
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
+    std::unique_ptr<Gic> gic_;
     std::shared_ptr<Ram> dram2_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 

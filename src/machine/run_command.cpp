@@ -26,7 +26,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
     static const std::pair<const char*, Channel> names[] = {
         {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
         {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
-        {"arm", Channel::Arm},
+        {"arm", Channel::Arm},     {"irq", Channel::Irq},
     };
     std::vector<Channel> out;
     std::size_t start = 0;
@@ -44,7 +44,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
             }
         if (!found)
             throw std::invalid_argument("unknown trace channel \"" + name +
-                                        "\": use mmio, uart, mailbox, emmc, syscon, event or arm");
+                                        "\": use mmio, uart, mailbox, emmc, syscon, event, arm or irq");
     }
     return out;
 }

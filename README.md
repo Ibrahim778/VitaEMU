@@ -100,8 +100,9 @@ reported as information ("stopped beyond what this build models"). Anything else
   something the guest did not invalidate.
 - `--max-instructions <n>` is the limit for all processors together.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
-  separated by commas. `arm` is what a core does: leaving reset, exceptions, changes
-  of world, sleep and wake. Values read from or written to key registers, and the
+  `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
+  changes of world, sleep and wake. `irq` is what the interrupt controller does:
+  interrupts sent, taken and ended, and the cores' lines. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
 - `--arm-script` stops at `second_loader`'s success instead (the ARM core does not

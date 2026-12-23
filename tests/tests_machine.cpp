@@ -2071,8 +2071,7 @@ void vita_machine_memory_map() {
     for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
                    cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::status_block,
                    cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
-                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum, Addr{0x1A000100},
-                   Addr{0x1A001000}, Addr{0x1C000000}})
+                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum, Addr{0x1C000000}})
         CHECK(!m.arm_bus.read(a, 4, v));
     // The ARM's own devices; the Cmep does not see them.
     CHECK(m.arm_bus.read(armmap::scu, 4, v) && m.arm_bus.read(armmap::pl310 + 0x100, 4, v));
@@ -2859,6 +2858,187 @@ void vita_machine_cmep_image_refused() {
     }
 }
 
+// ---- interrupts
+
+constexpr std::uint32_t kReturnFromInterrupt = 0xE25EF004u;  // subs pc, lr, #4
+// Fills with zeros up to `at`.
+void pad_to(arm::Prog& p, std::uint32_t at) {
+    CHECK(p.here() <= at);
+    while (p.here() < at)
+        p.op(0);
+}
+// The start of a program with an IRQ handler: r12 = the core's number, r0 = the
+// distributor, r1 = the CPU interface, and cores 2 and 3 asleep for good. The handler
+// takes the interrupt (r7), ends it, counts it (r6), shows 0x20 + the core's number and
+// returns.
+arm::Prog with_irq_handler() {
+    arm::Prog p;
+    p.b(0x60);
+    pad_to(p, 0x18);
+    p.b(0x20);
+    pad_to(p, 0x20);
+    p.op(arm::ldr(7, 1, 0x0C));
+    p.op(arm::str(7, 1, 0x10));
+    p.op(arm::add_imm(6, 6, 1));
+    show_code_and_number(p, 0x20);
+    p.op(kReturnFromInterrupt);
+    pad_to(p, 0x60);
+    p.op(arm::mrc15(12, 0, 0, 5));
+    p.op(arm::ands_imm(12, 12, 3));
+    p.li(0, armmap::gic_distributor);
+    p.li(1, armmap::gic_cpu);
+    p.op(arm::cmp_imm(12, 2));
+    const std::uint32_t past = p.here();
+    p.op(0x3A000000u | ((8 - 8) / 4 + 1));      // bcc over the next two
+    p.op(arm::kWfi);
+    p.b(past + 4);
+    p.op(arm::mov_imm(2, 0xF8));
+    p.op(arm::str(2, 1, 4));                     // the priority mask
+    p.op(arm::mov_imm(2, 1));
+    p.op(arm::str(2, 1, 0));
+    p.op(arm::str(2, 0, 0));
+    return p;
+}
+
+// Core 0 interrupts core 1, which sleeps in a wfi.
+void vita_machine_sgi_wakes() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        std::vector<std::string> lines;
+        m.cmep.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
+        m.cmep.diag.enable(Channel::Irq, true);
+        arm::Prog p = with_irq_handler();
+        p.op(arm::cmp_imm(12, 0));
+        const std::uint32_t to_sleeper = p.here();
+        p.op(0);                                 // bne: core 1's part
+        compute(p, 700);
+        show_code_and_number(p, 0x10);
+        p.li(2, 0x00020005);
+        p.op(arm::str(2, 0, 0xF00));
+        p.op(arm::add_imm(3, 3, 1));
+        compute(p, 700);
+        p.op(arm::kWfi);
+        p.words[to_sleeper / 4] = arm::branch(arm::kNe, to_sleeper, p.here());
+        p.op(0xF1080080u);                       // cpsie i
+        p.op(arm::kWfi);
+        show_code_and_number(p, 0x30);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.core(1).reg(6) == 1 && m.core(1).reg(7) == 5 && m.core(0).reg(6) == 0);
+        CHECK(std::count(lines.begin(), lines.end(), "irq: core 1: takes interrupt 5 from core 0") == 1);
+        CHECK(std::count(lines.begin(), lines.end(), "irq: core 1: ends interrupt 5 from core 0") == 1);
+        const MachineEvent* const sent = find_progress(m, "0x10");
+        const MachineEvent* const taken = find_progress(m, "0x21");
+        const MachineEvent* const after = find_progress(m, "0x31");
+        CHECK(sent && taken && after && taken->time < after->time);
+        // The code, two for the word, the request; then the vector, three in the handler
+        // and four that show the code, the fifth being the one that does.
+        CHECK(taken->time == sent->time + (3 + 1 + 3 + 5) * o.arm_ps_per_instruction);
+        if (first.empty())
+            first = m.digest();
+        CHECK(m.digest() == first);
+    }
+}
+
+// A word from the Cmep is interrupt 200: here a secure one, taken as an FIQ by the
+// monitor, the way SKBL sets it up.
+void vita_machine_mailbox_interrupt() {
+    VitaMachine m(small());
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, armmap::gic_distributor);
+    p.li(1, armmap::gic_cpu);
+    p.li(3, 0x1000);
+    p.op(arm::mcr15(3, 12, 0, 1));               // MVBAR
+    p.op(arm::mov_imm(3, 4));
+    p.op(arm::mcr15(3, 1, 1, 0));                // SCR.FIQ
+    p.op(arm::mov_imm(2, 0xF8));
+    p.op(arm::str(2, 1, 4));
+    p.op(arm::mov_imm(2, 9));
+    p.op(arm::str(2, 1, 0));
+    p.op(arm::mov_imm(2, 1));
+    p.op(arm::str(2, 0, 0));
+    p.op(0xE5C02000u | 0x8C8);                   // strb r2, [r0, #0x8C8]: core 0
+    p.li(2, 0x100);
+    p.op(arm::str(2, 0, 0x118));
+    p.op(0xF1080040u);                           // cpsie f
+    p.op(arm::kWfi);
+    p.op(arm::mov_imm(9, 1));
+    p.op(arm::kWfi);
+    pad_to(p, 0x101C);
+    p.op(0xE10F6000u);                           // mrs r6, cpsr
+    p.op(arm::ldr(7, 1, 0x0C));
+    p.li(4, armmap::mailbox);
+    p.op(arm::ldr(5, 4, 0));
+    p.op(arm::str(5, 4, 0));
+    p.op(arm::str(7, 1, 0x10));
+    p.op(arm::add_imm(10, 10, 1));
+    p.op(kReturnFromInterrupt);
+    load_arm(m, p);
+    Asm a(cmepmap::sram);
+    emit_release(a);
+    a.movu16(r3, 3000);
+    a.label("wait");
+    a.addi(r3, -1);
+    a.bnez(r3, "wait");
+    a.li(r4, cmepmap::mailbox);
+    a.li(r5, 0x101);
+    a.sw(r5, r4);
+    a.sleep();
+    start(m.cmep, a);
+    CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.core(0).reg(7) == 200 && m.core(0).reg(5) == 0x101 && (m.core(0).reg(6) & 0x1F) == 0x16);
+    CHECK(m.core(0).reg(10) == 1 && m.core(0).reg(9) == 1 && m.cmep.mailbox().to_arm() == 0);
+}
+
+// Two cores, one in each world, read the same addresses at the same time.
+void vita_machine_gic_worlds() {
+    VitaMachine m(small());
+    arm::Prog p = per_core_prologue();
+    p.op(arm::add_lsl(11, 11, 12, 4));           // r11 = 0x40001000 + 20 * the number
+    p.li(0, armmap::gic_distributor);
+    p.li(1, armmap::gic_cpu);
+    p.op(arm::mov_imm(2, 0xF8));
+    p.op(arm::str(2, 1, 4));
+    p.op(arm::mov_imm(2, 0xB));
+    p.op(arm::str(2, 1, 0));
+    p.li(2, 0xFFFFFFFF);
+    p.op(arm::str(2, 0, 0x80));
+    p.op(arm::cmp_imm(12, 1));
+    p.bne(0x200);
+    p.op(0xF1020016u);                           // cps #0x16: Monitor
+    p.op(arm::mov_imm(2, 1));
+    p.op(arm::mcr15(2, 1, 1, 0));                // SCR.NS
+    p.op(arm::mov_imm(2, 0xD3));
+    p.op(0xE16FF002u);                           // msr spsr_cxsf, r2
+    p.li(14, 0x200);
+    p.op(0xE1B0F00Eu);                           // movs pc, lr
+    pad_to(p, 0x200);
+    unsigned at = 0;
+    for (const auto& [base, offset] : {std::pair<unsigned, unsigned>{1, 0x00}, {1, 0x04}, {0, 0x80}, {0, 0x100}}) {
+        p.op(arm::ldr(3, base, offset));
+        p.op(arm::str(3, 11, at));
+        at += 4;
+    }
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.core(0).secure() && !m.core(1).secure());
+    const auto seen = [&](unsigned core, unsigned n) { return word_at(m, 0x40001000 + 20 * core + 4 * n); };
+    CHECK(seen(0, 0) == 0xB && seen(0, 1) == 0xF8 && seen(0, 2) == 0xF800FFFF && seen(0, 3) == 0xFFFF);
+    CHECK(seen(1, 0) == 1 && seen(1, 1) == 0xF0 && seen(1, 2) == 0 && seen(1, 3) == 0xFFFF);
+    // The host's own reads are core 0's, secure.
+    CHECK(word_at(m, armmap::gic_cpu) == 0xB);
+    // A reset of the cores is one of the controller too.
+    CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
+    CHECK(m.run(1000) == VitaMachine::End::Asleep && word_at(m, armmap::gic_cpu) == 0);
+}
+
 // ---- four cores together
 
 void vita_machine_four_cores_start() {
@@ -3499,6 +3679,7 @@ void run_command_tests(bool exit_status_only) {
     }
     CHECK(parse_trace_channels("").empty() && parse_trace_channels("event,,mmio").size() == 2);
     CHECK(parse_trace_channels("arm") == std::vector<Channel>{Channel::Arm});
+    CHECK(parse_trace_channels("irq") == std::vector<Channel>{Channel::Irq});
     CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
     // With the swap asked for and no modulus in the image, nothing runs.
     {
@@ -3714,6 +3895,9 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_slice_with_cmep_awake"] = vita_machine_slice_with_cmep_awake;
     tests["vita_machine_cmep_handshake"] = vita_machine_cmep_handshake;
     tests["vita_machine_cmep_image_refused"] = vita_machine_cmep_image_refused;
+    tests["vita_machine_sgi_wakes"] = vita_machine_sgi_wakes;
+    tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
+    tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

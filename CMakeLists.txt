@@ -210,7 +210,8 @@ foreach(t
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
-        vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused vita_machine_unmodelled_register_stops
+        vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
+        vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_gic_worlds vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_reaches_88 skbl_silent_88 skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_88)

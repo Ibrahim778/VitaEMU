@@ -42,7 +42,7 @@ struct RunRequest {
 inline constexpr unsigned kLastKnownProgress = 0x88;
 
 // Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
-// separated by commas. Throws std::invalid_argument naming an unknown one.
+// irq, separated by commas. Throws std::invalid_argument naming an unknown one.
 std::vector<Channel> parse_trace_channels(const std::string& list);
 // A progress code as --until takes it: one byte, in decimal or in hex with 0x in front.
 // Throws std::invalid_argument for anything else.

@@ -17,8 +17,8 @@
 
 namespace vitaemu {
 
-enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event, Arm };
-inline constexpr int kChannels = 7;
+enum class Channel { Mmio, Uart, Mailbox, Emmc, Syscon, Event, Arm, Irq };
+inline constexpr int kChannels = 8;
 
 struct MmioRecord {
     std::uint32_t pc = 0;

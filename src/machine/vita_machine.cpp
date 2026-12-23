@@ -34,6 +34,7 @@ void map_settings_blocks(Bus& bus) {
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
+constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
 }  // namespace
@@ -53,6 +54,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     scu_ = std::make_shared<Scu>();
     pl310_ = std::make_shared<Pl310>();
+    gic_ = std::make_unique<Gic>(cmep.diag);
     arm_bus.map_device(armmap::scu, 0x100, scu_);
     arm_bus.map_device(armmap::pl310, 0x1000, pl310_);
     arm_bus.map_device(armmap::gpio0, 0x100, cmep.gpio_ptr(0));
@@ -61,6 +63,17 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
     arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x10}, "ddrc 1"));
+    arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
+    arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
+    // An access is the running core's, with the view of the world it is in; the host's
+    // own are core 0's, secure.
+    gic_->who = [this] {
+        const bool arm = running_ != kNobody && running_ != kCmep;
+        const unsigned core = arm ? running_ - kArm0 : 0;
+        return Gic::Who{core, !arm || cores_[core]->secure()};
+    };
+    gic_->on_trace = [this](const std::string& what) { cmep.diag.event(Channel::Irq, "irq: " + what); };
+    cmep.mailbox().on_message_line = [this](bool level) { gic_->set_line(kMailboxInterrupt, level); };
     arm_bus.map_device(armmap::mailbox, 0x50, cmep.mailbox().arm_side());
     cmep.mailbox().on_arm_post = [this] { on_arm_post(); };
     const auto control = std::make_shared<CmepControl>(cmep.diag, [this] { return cmep.boot_status().value(); });
@@ -85,6 +98,13 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         };
         cmep.diag.name_processor(kArm0 + n, "core " + std::to_string(n));
     }
+    // Another core's line, raised by the one that is running: that one's slice ends, so
+    // the other sees the line when it was raised.
+    gic_->on_line = [this](unsigned core, ArmLine line, bool level) {
+        cores_[core]->set_irq(line == ArmLine::Irq ? 0 : 1, level);
+        if (level && running_ != kArm0 + core)
+            wake_ends_slice();
+    };
     cmep.annotate = [this](MachineEvent& event) { annotate(event); };
 }
 
@@ -226,15 +246,16 @@ void VitaMachine::annotate(MachineEvent& event) {
     }
 }
 
-// One write holds or releases all four cores (docs/STANDINS.md). The reset makes them
-// anew: held, they show their reset state; released, what they execute is what is in
-// memory now.
+// One write holds or releases all four cores (docs/STANDINS.md), their interrupt
+// controller with them. The reset makes them anew: held, they show their reset state;
+// released, what they execute is what is in memory now.
 void VitaMachine::apply_reset_write(Picoseconds at) {
     const ResetWrite write = reset_write_;
     reset_write_ = ResetWrite::None;
     if (write == ResetWrite::None)
         return;
     released_ = write == ResetWrite::Release;
+    gic_->reset();
     for (unsigned p = kArm0; p < kProcessors; p++) {
         asleep_[p] = false;
         cores_[p - kArm0]->reset();

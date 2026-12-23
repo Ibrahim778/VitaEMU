@@ -62,9 +62,10 @@ void usage() {
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
-        "       syscon, event, arm, separated by commas. arm is what a core does: leaving\n"
-        "       reset, exceptions, changes of world, sleep and wake. Key material is never\n"
-        "       printed.\n"
+        "       syscon, event, arm, irq, separated by commas. arm is what a core does:\n"
+        "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
+        "       interrupt controller does: interrupts sent, taken and ended, and the cores'\n"
+        "       lines. Key material is never printed.\n"
         "--keys names the directory with the sceutils key files and keys_page.txt.\n"
         "       Without it, VITAEMU_KEYS is used.\n",
         kLastKnownProgress);

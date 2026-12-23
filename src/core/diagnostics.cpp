@@ -4,7 +4,7 @@
 
 namespace vitaemu {
 
-static_assert(kChannels == static_cast<int>(Channel::Arm) + 1);  // Arm is the last one
+static_assert(kChannels == static_cast<int>(Channel::Irq) + 1);  // Irq is the last one
 
 namespace {
 
