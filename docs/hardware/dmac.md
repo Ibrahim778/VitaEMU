@@ -69,7 +69,8 @@ keys of 0x20 bytes, write-only, at 0x200 and 0x280.
 
 ## DMAC5 keyring, `0xE04E0000`
 
-32 slots of 0x40 bytes from offset 0. Offset 0x400: bit n lets the non-secure world
+32 slots of 0x20 bytes from offset 0 (the source says 0x40; the 3.65 `secure_kernel`
+writes slot 0x1B at `+0x360`, and 32 of them end where the settings begin). Offset 0x400: bit n lets the non-secure world
 access slot n (secure-only register; `0x200000FF` at boot, so slots 0-7 and 0x1D).
 Offset 0x404: unknown, `0xFFFFFFFF` at boot, perhaps enabling DMAC5's use of each slot.
 
@@ -105,3 +106,12 @@ next tag. The next-tag value `0xFFFFFFFF` ends the chain.
 An interrupt is raised when a command with `0x1000` completes, or on an error. On an
 error the aborted bit and a cause bit are set in `stat`, and `current tag` names the
 tag.
+
+## What the emulator has
+
+Bigmac, and of the others only what the boot loaders set up: `+0x100` and `+0x104` of
+controllers 0-3, 5 and 6 (3 and 0), `+0x800 +0x804 +0x924 +0x92C +0x934 +0x93C` of
+controller 4, and of controller 5's keyring `+0x400 +0x404` for the ARM and slot 0x1B
+for the Cmep. All of them keep what is written and stop the run when read; nothing else
+exists, so an operation started on any of them stops the run. What is written to a key
+slot is never shown in a trace.

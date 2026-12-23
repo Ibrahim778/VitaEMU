@@ -23,13 +23,22 @@ void map_settings_blocks(Bus& bus) {
     };
     constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
     map(0xE8000000, "sonyregbus", {{0x10, W}});
-    map(0xE8301000, "grab", {{0x210, W}});
+    map(0xE8301000, "grab", {{0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
+    // The DMA controllers, set up and not used. Controller 5's keyring: its key slots are
+    // not here, only which of them the non-secure world may use.
+    static constexpr std::pair<Addr, const char*> kDmac[] = {
+        {0xE3000000, "dmac 0"}, {0xE3010000, "dmac 1"}, {0xE5000000, "dmac 2"},
+        {0xE5010000, "dmac 3"}, {0xE0410000, "dmac 5"}, {0xE50C0000, "dmac 6"}};
+    for (const auto& [base, name] : kDmac)
+        map(base, name, {{0x100, W}, {0x104, W}});
+    map(0xE0400000, "dmac 4", {{0x800, W}, {0x804, W}, {0x924, W}, {0x92C, W}, {0x934, W}, {0x93C, W}});
+    map(cmepmap::dmac5_keyring, "dmac 5 keyring", {{0x400, W}, {0x404, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
-    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}});
+    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
 }
 
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
@@ -51,6 +60,8 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
     dram2_ = std::make_shared<Ram>(options.dram2_bytes);
     arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
+    compat_ram_ = std::make_shared<Ram>(armmap::compat_ram_size);
+    arm_bus.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
     scu_ = std::make_shared<Scu>();
     pl310_ = std::make_shared<Pl310>();
     gic_ = std::make_unique<Gic>(cmep.diag);
@@ -89,6 +100,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
         cores_[n]->map_ram(armmap::dram2, dram2_->bytes().data(), dram2_->bytes().size());
+        cores_[n]->map_ram(armmap::compat_ram, compat_ram_->bytes().data(), compat_ram_->bytes().size());
         cores_[n]->set_fresh(options.arm_fresh);
         cores_[n]->on_sev = [this] { sev_ = true; };
         cores_[n]->on_shared_maintenance = [this, n](const ArmMaintenance& what) {

@@ -26,6 +26,7 @@
 #include "hw/syscon/syscon_model.h"
 #include "hw/soc/pervasive.h"
 #include "hw/soc/uart.h"
+#include "hw/register_list.h"
 
 namespace vitaemu {
 
@@ -44,6 +45,7 @@ inline constexpr unsigned uart_ports = 7;
 inline constexpr Addr spi0 = 0xE0A00000;
 inline constexpr Addr ddrc = 0xE6000000;
 inline constexpr Addr bignum = 0xE0040000;
+inline constexpr Addr dmac5_keyring = 0xE04E0000;  // 32 slots of 0x20 bytes, then two settings
 }  // namespace cmepmap
 
 struct MachineOptions {
@@ -152,6 +154,7 @@ private:
     std::shared_ptr<Spi> spi_;
     std::shared_ptr<Ddrc> ddrc_;
     std::shared_ptr<Bignum> bignum_;
+    std::shared_ptr<RegisterList> dmac5_slot_;  // the one slot the Cmep is known to fill
     std::optional<SysconInputs> syscon_inputs_;
     std::unique_ptr<SysconModel> syscon_;
     std::vector<std::pair<unsigned, unsigned>> voltages_;

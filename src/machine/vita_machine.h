@@ -33,6 +33,7 @@ inline constexpr Addr dram2 = 0x80000000;            // a second bank, on develo
 inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
 inline constexpr Addr long_timer5 = 0xE20B6000;
+inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 }
 
 class VitaMachine {
@@ -155,7 +156,7 @@ private:
     std::shared_ptr<Scu> scu_;
     std::shared_ptr<Pl310> pl310_;
     std::unique_ptr<Gic> gic_;
-    std::shared_ptr<Ram> dram2_;
+    std::shared_ptr<Ram> dram2_, compat_ram_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time

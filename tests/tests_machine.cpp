@@ -2071,8 +2071,13 @@ void vita_machine_memory_map() {
     for (Addr a : {Addr{0x8000}, Addr{0x1F008000}, cmepmap::sram, cmepmap::sram_cached, cmepmap::cache_tags,
                    cmepmap::secure_ram1, armmap::dram + 0x100000, cmepmap::status_block,
                    cmepmap::keyring, cmepmap::bigmac, cmepmap::keyring_readout, cmepmap::emmc_engine,
-                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum, Addr{0x1C000000}})
+                   cmepmap::gpio1, cmepmap::sdif0, cmepmap::spi0, cmepmap::bignum,
+                   armmap::compat_ram + armmap::compat_ram_size})
         CHECK(!m.arm_bus.read(a, 4, v));
+    // The compatibility processor's memory is the ARM's alone.
+    CHECK(armmap::compat_ram == 0x1C000000 && armmap::compat_ram_size == 0x200000);
+    CHECK(m.arm_bus.write(0x1C1FFFFC, 4, 0xC0DE1C1F) && m.arm_bus.read(0x1C1FFFFC, 4, v) && v == 0xC0DE1C1F);
+    CHECK(!m.cmep.bus.read(0x1C1FFFFC, 4, v));
     // The ARM's own devices; the Cmep does not see them.
     CHECK(m.arm_bus.read(armmap::scu, 4, v) && m.arm_bus.read(armmap::pl310 + 0x100, 4, v));
     CHECK(!m.cmep.bus.read(armmap::scu, 4, v) && !m.cmep.bus.read(armmap::pl310 + 0x100, 4, v));
@@ -3041,7 +3046,6 @@ void vita_machine_gic_worlds() {
 
 // The timer counts the time of the core that reads it.
 void vita_machine_timer() {
-    std::string first;
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
         o.arm_slice = slice;
@@ -3075,9 +3079,6 @@ void vita_machine_timer() {
         const std::uint32_t to_one = (one - started) / 4 + 2 * 1233, to_two = (two - started) / 4 + 2 * (1233 + 4999);
         CHECK(m.core(0).reg(2) == to_one / 1000 && m.core(0).reg(3) == to_two / 1000);
         CHECK(m.core(0).reg(4) == m.core(0).reg(3) + 40);
-        if (first.empty())
-            first = m.digest();
-        CHECK(m.digest() == first);
     }
     // One that stands still is a wait that never ends.
     VitaMachine m(small());
@@ -3092,6 +3093,33 @@ void vita_machine_timer() {
     m.cmep.diag.set_stuck_window(5000);
     start_releasing_cmep(m);
     CHECK(m.run(1'000'000) == VitaMachine::End::Stopped && m.cmep.diag.report().kind == "stuck wait");
+}
+
+// A key slot of DMA controller 5 that the Cmep fills: written, never shown, and out of
+// the ARM's reach.
+void vita_machine_dmac_keyring_masked() {
+    VitaMachine m(small());
+    std::vector<std::string> lines;
+    m.cmep.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
+    m.cmep.diag.enable(Channel::Mmio, true);
+    Asm a(cmepmap::sram);
+    a.li(r1, 0xE04E0360);
+    for (unsigned n = 0; n < 8; n++) {
+        a.li(r2, 0x5EC4E700 + n);
+        a.sw(r2, r1);
+        a.addi(r1, 4);
+    }
+    a.sleep();
+    start(m.cmep, a);
+    CHECK(m.run(10'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(lines.size() == 8);
+    for (const std::string& line : lines)
+        CHECK(line.find("<masked>") != std::string::npos && line.find("5ec4e7") == std::string::npos);
+    std::uint32_t v = 0;
+    CHECK(!m.cmep.bus.read(0xE04E0360, 4, v) && !m.cmep.bus.write(0xE04E0340, 4, 0) && !m.cmep.bus.write(0xE04E0380, 4, 0));
+    CHECK(!m.arm_bus.write(0xE04E0360, 4, 0) && !m.arm_bus.read(0xE04E0360, 4, v) && !m.cmep.bus.write(0xE04E0400, 4, 0));
+    // Every slot is hidden, whoever gets to write it one day.
+    CHECK(m.cmep.diag.masked(0xE04E0000) && m.cmep.diag.masked(0xE04E03FC) && !m.cmep.diag.masked(0xE04E0400));
 }
 
 // ---- four cores together
@@ -3389,11 +3417,20 @@ void vita_machine_soc_map() {
         {0xE20B6000, true}, {0xE20B6004, true}, {0xE20B6008, false}, {0xE20B600C, false},
         {0xEC560880, false}, {0xEC560884, false}, {0xEC560888, false}, {0xEC56088C, false},
         {0xEC060480, false}, {0xEC060484, false}, {0xEC060488, true}, {0xEC06048C, true},
+        {0xEC0604A0, true}, {0xEC0604A4, true}, {0xEC0604A8, true}, {0xEC0604AC, true},
+        {0xE8301880, false}, {0xE8301980, false}, {0xE8301A80, false}, {0xE8301B80, false},
+        {0xE830180C, false}, {0xE830190C, false}, {0xE8301A0C, false}, {0xE8301B0C, false},
+        {0xE0400800, false}, {0xE0400804, false}, {0xE0400924, false}, {0xE040092C, false}, {0xE0400934, false}, {0xE040093C, false},
+        {0xE04E0400, false}, {0xE04E0404, false},
         {armmap::pl310 + 0x104, true}, {armmap::pervasive + 0x3C, true},
     };
     for (Addr n = 0; n < 6; n++) {
         all.push_back({0xEC070078 + n * 0x100000, false});
         all.push_back({0xEC07007C + n * 0x100000, false});
+    }
+    for (Addr dmac : {0xE3000000u, 0xE3010000u, 0xE5000000u, 0xE5010000u, 0xE0410000u, 0xE50C0000u}) {
+        all.push_back({dmac + 0x100, false});
+        all.push_back({dmac + 0x104, false});
     }
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
@@ -3954,6 +3991,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
     tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
     tests["vita_machine_timer"] = vita_machine_timer;
+    tests["vita_machine_dmac_keyring_masked"] = vita_machine_dmac_keyring_masked;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

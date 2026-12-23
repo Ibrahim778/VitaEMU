@@ -92,6 +92,13 @@ void Bigmac::write(Addr offset, unsigned size, std::uint32_t value) {
         default: throw UnmappedOffset(name(), offset);
         }
     }
+    if (offset == 0x104) {
+        // A bit for each channel, before and after secure_kernel uses them: what a write
+        // does is not known, and it does nothing here (docs/STANDINS.md, 75).
+        if (value > 3)
+            diag_.stop("unknown bigmac setting", "+0x104 written with " + hex32(value) + ": it has a bit for each of two channels");
+        return;
+    }
     for (unsigned c = 0; c < 2; c++) {
         const Addr base = 0x200 + 0x80 * c;
         if (offset >= base && offset < base + 0x40) {

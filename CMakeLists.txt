@@ -190,7 +190,7 @@ foreach(t
         pervasive_readback pervasive_live gpio_pins uart_text cmep_io_words
         key_policy_commands_order swap_smi_modulus_cases machine_memory_map machine_guest_sequence
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
-        mailbox_arm_words mailbox_arm_side cmep_control_registers long_timer_counts machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
+        mailbox_arm_words mailbox_arm_side cmep_control_registers long_timer_counts bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state arm_standin_synthetic arm_standin_absent_stops
         run_command_arm_script run_command_arm_fresh run_command_counts_core_0 secure_kernel_boots_and_answers secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
@@ -212,7 +212,7 @@ foreach(t
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
-        vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_gic_worlds vita_machine_timer vita_machine_unmodelled_register_stops
+        vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_reaches_88 skbl_silent_88 skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_88)

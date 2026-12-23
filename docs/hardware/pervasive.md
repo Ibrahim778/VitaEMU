@@ -70,6 +70,7 @@ the registers are for is psp2's account or not known. Tested by
 | `0x3010`, `0x3094`, `0x30C0`, `0x30C4`, `0x10FC0` | storage; the `0x3000` ones are clock settings |
 | `0x1000` + `0x24 0x28 0x40 0x48 0x154 0x158 0x164 0x170 0x174` | resets: storage |
 | `0x2000` + the same | gates: storage. SKBL sets each and reads it back |
+| `0x1050`-`0x1068`, `0x2050`-`0x2068` | resets and gates of the seven DMA controllers, after `0x88`: storage |
 | `0x02F0`, `0x0300`, `0x0304`, `0x0308`, `0x3124`, `0x31A4` | read 0; a write stops the run (`docs/STANDINS.md`, 68) |
 | `0x005C`, `0x0060` | writing 1 starts a bus operation. It is finished at once: the register reads 0, and bit 3 (`0x5C`) or bit 4 (`0x60`) of `0x00C0` is set, which SKBL waits for and then clears by writing it back. Any other value stops the run (`docs/STANDINS.md`, 69) |
 

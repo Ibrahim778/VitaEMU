@@ -104,7 +104,9 @@ Two channels, at `+0x00` and `+0x80`:
 | `+0x3C` | a random word on every read |
 
 `+0x200` and `+0x280` hold each channel's external key (0x40 bytes, write-only).
-`+0x104`, `+0x108`, `+0x118` and `+0x11C` read 0. Any other offset stops the run.
+`+0x104`, `+0x108`, `+0x118` and `+0x11C` read 0. `secure_kernel` writes 0, 1 and 3 to
+`+0x104` around its use of the channels: a value of two bits is taken and does nothing,
+any other stops the run (`docs/STANDINS.md`, 75). Any other offset stops the run.
 
 The function word is decoded by field:
 

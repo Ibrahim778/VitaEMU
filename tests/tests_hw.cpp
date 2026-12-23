@@ -268,6 +268,20 @@ void bigmac_memset_copy() {
     CHECK(!rig.diag.stopped());
 }
 
+// Secure_kernel writes a bit for each channel to the word that says which are busy.
+void bigmac_channel_word() {
+    BigmacRig rig;
+    for (std::uint32_t v : {3u, 1u, 0u, 2u}) {
+        rig.w(0x104, v);
+        CHECK(rig.r(0x104) == 0 && !rig.diag.stopped());
+    }
+    rig.w(0x34, 0x55);
+    CHECK(rig.op(0x208C, 0, kRam, 8) == 0 && rig.get(kRam, 8) == Bytes(8, 0x55));
+    rig.w(0x104, 4);
+    CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac setting");
+    CHECK(rig.diag.report().detail.find("0x00000004") != std::string::npos);
+}
+
 void bigmac_aes_vectors() {
     const Bytes pt = hex("00112233445566778899aabbccddeeff");
     const struct {
@@ -1264,12 +1278,13 @@ void pl310_registers() {
         l2.write(o, 4, 0x5A000000 | o);
         CHECK(l2.read(o, 4) == (0x5A000000 | o));
     }
-    // Sync, invalidate a line, invalidate by way: done as soon as they are asked for.
-    for (Addr o : {Addr{0x730}, Addr{0x770}, Addr{0x77C}}) {
+    // Sync, invalidate a line, invalidate by way, clean a line, clean and invalidate by
+    // way: done as soon as they are asked for.
+    for (Addr o : {Addr{0x730}, Addr{0x770}, Addr{0x77C}, Addr{0x7B0}, Addr{0x7FC}}) {
         l2.write(o, 4, 0xFFFF);
         CHECK(l2.read(o, 4) == 0);
     }
-    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7B0}, Addr{0x7FC}, Addr{0xF40}, Addr{0xFFC}}) {
+    for (Addr o : {Addr{0x004}, Addr{0x0FC}, Addr{0x110}, Addr{0x734}, Addr{0x7BC}, Addr{0x7F0}, Addr{0xF40}, Addr{0xFFC}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)l2.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { l2.write(o, 4, 0); }));
     }
@@ -1344,9 +1359,9 @@ void pervasive_skbl_registers() {
     }
     std::vector<Addr> storage = {0x3C, 0x40, 0x48, 0xB0, 0xB4, 0x2F8, 0x3010, 0x3094, 0x30C0, 0x30C4, 0x10FC0};
     for (Addr base : {Addr{0x1000}, Addr{0x2000}})
-        for (Addr o : {0x24, 0x28, 0x40, 0x48, 0x154, 0x158, 0x164, 0x170, 0x174})
+        for (Addr o : {0x24, 0x28, 0x40, 0x48, 0x50, 0x54, 0x58, 0x5C, 0x60, 0x64, 0x68, 0x154, 0x158, 0x164, 0x170, 0x174})
             storage.push_back(base + o);
-    CHECK(storage.size() == 29);
+    CHECK(storage.size() == 43);
     for (Addr o : storage) {
         CHECK(p.read(o, 4) == 0);
         p.write(o, 4, 0xA5A50000 | o);
@@ -1505,6 +1520,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mailbox_arm_side"] = mailbox_arm_side;
     tests["cmep_control_registers"] = cmep_control_registers;
     tests["long_timer_counts"] = long_timer_counts;
+    tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;
