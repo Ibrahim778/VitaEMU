@@ -19,7 +19,7 @@ namespace vitaemu {
 namespace {
 
 constexpr std::uint64_t kPage = 0x1000, kSpaceEnd = 0x1'0000'0000ull;
-constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrMode = 0x1F, kModeMonitor = 0x16;
+constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrFiq = 0x40, kCpsrIrq = 0x80, kCpsrMode = 0x1F, kModeMonitor = 0x16;
 // Exceptions taken one after another with no instruction run between them. A few can
 // be real (an abort, then an interrupt at its vector); a guest whose vector cannot be
 // fetched through its own page tables takes them for ever.
@@ -67,7 +67,10 @@ struct ArmCore::Impl {
     bool gaps_mapped = false;
     bool has_run = false;
     bool running = false;
-    bool asleep = false;  // stopped at a wfi; an interrupt line wakes it
+    // Stopped at a wfi, which an interrupt line ends, or at a wfe, which an event or an
+    // unmasked line ends.
+    enum class Asleep { No, Interrupt, Event } asleep = Asleep::No;
+    bool event = false;  // signalled from outside, not yet given to Unicorn's event register
     bool line[2] = {};
     std::uint64_t instructions = 0;
 
@@ -81,6 +84,7 @@ struct ArmCore::Impl {
     bool interrupted = false;    // an interrupt was taken since the last instruction was announced,
     std::uint32_t interrupted_pc = 0;  // ... and this is the instruction it was taken in front of
     unsigned exceptions = 0;     // exceptions taken since the last instruction was announced
+    bool sent_event = false;     // the guest ran sev: a stop was requested, for the host to pass it on
     bool dead = false;           // the run cannot go on: nothing more counts or reaches the bus
     bool cut_short = false;      // ... because of something the instruction at insn_pc did (a device access, a register)
     bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
@@ -122,7 +126,8 @@ struct ArmCore::Impl {
         uc = nullptr;
         gaps.clear();
         gaps_mapped = false;
-        asleep = false;
+        asleep = Asleep::No;
+        event = false;
     }
 
     // Everything between the RAM ranges becomes a region whose accesses call back here.
@@ -204,6 +209,21 @@ struct ArmCore::Impl {
                 s.thrown = std::current_exception();
             }
             s.cut();
+            return;
+        }
+        if (kind == UC_VITA_TRACE_SEV) {
+            if (s.dead)
+                return;
+            s.sent_event = true;
+            uc_emu_stop(s.uc);
+            if (s.owner->on_sev) {
+                try {
+                    s.owner->on_sev();
+                } catch (...) {
+                    s.thrown = std::current_exception();
+                    s.die();
+                }
+            }
             return;
         }
         if (kind == UC_VITA_TRACE_WORLD) {
@@ -362,11 +382,20 @@ struct ArmCore::Impl {
             return RunResult{0, StopReason::Fault};
         if (max_instructions == 0)
             return RunResult{0, StopReason::Budget};
-        if (asleep) {
-            if (!line[0] && !line[1])
+        if (asleep != Asleep::No) {
+            const std::uint32_t masks = asleep == Asleep::Event ? read_reg(UC_ARM_REG_CPSR) : 0;
+            const bool irq = line[0] && !(masks & kCpsrIrq), fiq = line[1] && !(masks & kCpsrFiq);
+            const bool by_event = asleep == Asleep::Event && event;
+            if (!irq && !fiq && !by_event)
                 return RunResult{0, StopReason::Sleep};
-            asleep = false;
-            say("wake: " + std::string(line[1] ? "FIQ" : "IRQ") + " line high");
+            asleep = Asleep::No;
+            if (by_event)
+                event = false;  // what the wfe was waiting for
+            say(by_event ? "wake: event" : "wake: " + std::string(fiq ? "FIQ" : "IRQ") + " line high");
+        }
+        if (event) {
+            event = false;
+            must(uc_vita_set_event(uc, 1), "event");
         }
         if (!gaps_mapped)
             map_gaps();
@@ -374,7 +403,7 @@ struct ArmCore::Impl {
 
         budget = max_instructions;
         started = reported = 0;
-        over_budget = dead = cut_short = bad_fetch = interrupted = false;
+        over_budget = dead = cut_short = bad_fetch = interrupted = sent_event = false;
         exceptions = 0;
         thrown = nullptr;
 
@@ -408,7 +437,7 @@ struct ArmCore::Impl {
             // A stop that was only for a line raised during the run: Unicorn looks at
             // its interrupt inputs when it starts, so start it again. The interrupt is
             // then taken before the instruction after the one that raised the line.
-            if (recheck && !over_budget && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
+            if (recheck && !over_budget && !sent_event && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
             break;
         }
@@ -425,13 +454,13 @@ struct ArmCore::Impl {
         if (diag.stopped())
             return RunResult{done, StopReason::Fault};
         if (halted) {
-            // The core ran wfi (perhaps as the last instruction of the count). Unicorn
-            // forgets the halt when it is started again, so it is remembered here.
-            asleep = true;
-            say("sleep: wfi at " + hex8(insn_pc));
+            // The core ran wfi or wfe (perhaps as the last instruction of the count).
+            // Unicorn forgets the halt when it is started again, so it is remembered here.
+            asleep = halted == 2 ? Asleep::Event : Asleep::Interrupt;
+            say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(insn_pc));
             return RunResult{done, StopReason::Sleep};
         }
-        if (over_budget)
+        if (over_budget || sent_event)
             return RunResult{done, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
@@ -491,7 +520,8 @@ std::uint64_t ArmCore::instructions() const {
     const Impl& s = *impl_;
     return s.instructions + (s.running && s.started ? s.started - 1 : 0);
 }
-bool ArmCore::halted() const { return impl_->asleep; }
+void ArmCore::signal_event() { impl_->event = true; }
+bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }
 std::uint32_t ArmCore::sysreg(unsigned cp, unsigned opc1, unsigned crn, unsigned crm, unsigned opc2, bool secure_bank) const {
     return impl_->sysreg(cp, opc1, crn, crm, opc2, secure_bank);

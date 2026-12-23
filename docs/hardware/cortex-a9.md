@@ -49,6 +49,7 @@ Each on this Unicorn in system mode, by the test named:
 | IRQ and FIQ as levels, masked by I and F, taken before the next instruction, taken again while held; FIQ to Monitor mode with SCR.FIQ | `arm_lines_and_sleep` |
 | A line raised by a device during the core's own run is taken before the instruction after the write | `arm_lines_and_sleep` |
 | `wfi` sleeps and a line wakes it, with exact instruction counts on both sides | `arm_lines_and_sleep`, `arm_runs_counted` |
+| `wfe`, `sev` and the event register, in every encoding, conditional ones too | `arm_wfe_event_register`, `arm_sev_reported`, `arm_wfe_encodings`, `arm_wfe_interrupts` |
 | Thumb-2 reached by `blx`: `movw`/`movt`, `ldrd`/`strd`, IT blocks, `cbz` | `arm_thumb2_vfp_neon` |
 | VFP and NEON after CPACR and FPEXC.EN; undefined before | `arm_thumb2_vfp_neon` |
 | The MMU with short descriptors: sections and small pages, TTBCR.N = 2, AFE, domains as clients; translation fault to the guest with DFSR and DFAR; ATS1CPR and PAR; a device reached through a virtual address | `arm_mmu_short_descriptors` |
@@ -179,6 +180,18 @@ The lines are levels looked at when the core is run. A line raised and lowered a
 between two runs is never seen and wakes nothing; `halted()` stays true until a run
 has actually found a line high. Both are pinned by `arm_lines_and_sleep`.
 
+`wfe` looks at the event register first. If it is set, the `wfe` clears it and the core
+goes on. If not, the run ends with `Sleep` in the same way, until a run finds the
+register set by `signal_event()`, or a line high that CPSR.I or CPSR.F does not mask. A
+masked line does not end a `wfe`, and an event does not end a `wfi`.
+
+`sev` sets the core's own event register, calls `ArmCore::on_sev` and ends the run, so
+that whoever runs the cores can call `signal_event()` on the others before any of them
+goes on. The register is one bit: two events before a `wfe` are one. `reset` clears it
+(the architecture leaves its value after a reset open). Nothing else sets it here
+(stand-in 52): the architecture also lists an exception return, a debug event and
+sources of the implementation's own.
+
 ## Exception loops
 
 If the guest turns the MMU on with its vectors unmapped, the fetch of the abort vector
@@ -199,9 +212,6 @@ receiver comes out of `run`.
 
 ## Not modelled yet
 
-- **`wfe` and `sev`.** `wfe` does not sleep: it is executed as a no-op, which the
-  architecture permits (a `wfe` may wake at any time). There is no event register and
-  no way to send an event from another core. Stage 2.
 - **Cache-maintenance effects on translated code**, and the hook that reports them
   (stage 2). Code that the core overwrites at the address it ran it at is retranslated
   by Unicorn. Code changed any other way is not noticed, and the core goes on running

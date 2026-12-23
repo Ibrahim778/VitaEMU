@@ -132,6 +132,31 @@ Files changed:
 - `qemu/target/arm/unicorn_arm.c`: `ARMCPU.mp_affinity` from it; the two registers.
 - `qemu/target/arm/helper.c`: `sctlr_write`.
 
+### 0006-events.patch
+
+Stock Unicorn runs `wfe` as a yield (it never sleeps) and `sev` as a hint it does not
+know.
+
+| Function | What it does |
+|---|---|
+| `uc_err uc_vita_set_event(uc_engine*, int set)` | Sets or clears the event register. |
+| `uc_err uc_vita_halted(uc_engine*, int *halted)` | As in patch 0003, but tells the two sleeps apart: 1 for `wfi`, 2 for `wfe`. |
+
+In system mode a `wfe` that finds the event register set clears it and goes on; one that
+finds it clear halts, which ends the run. `sev` sets the register and calls the trace
+callback with `UC_VITA_TRACE_SEV`; the translated block ends there, so that a stop
+requested by the callback holds before the next instruction.
+
+Files changed:
+
+- `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the functions, the trace
+  kind, the register and which instruction halted. They are in `struct uc_struct`, not
+  in `CPUARMState`: generated code does not touch them.
+- `qemu/target/arm/op_helper.c`, `helper.h`, `qemu/arm.h`, `qemu/aarch64.h`: `wfe`, and a
+  helper for `sev`.
+- `qemu/target/arm/translate.c`: `trans_NOP`, where the generated decoders send `sev`,
+  recognises its three encodings.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

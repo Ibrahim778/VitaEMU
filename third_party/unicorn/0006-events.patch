@@ -1,0 +1,201 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index d7d96863..566fd69e 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -289,6 +289,8 @@ struct uc_struct {
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
++    bool vita_event; /* the event register: set by sev, used up by wfe */
++    bool vita_in_wfe; /* the last halt was a wfe, not a wfi */
+ 
+     uc_write_mem_t write_mem;
+     uc_read_mem_t read_mem;
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 7645b621..eeb3cce3 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1091,18 +1091,32 @@ UNICORN_EXPORT
+ uc_err uc_vita_set_line(uc_engine *uc, int line, int level);
+ 
+ /*
+- VitaEMU: whether the CPU is halted, waiting for an interrupt (it executed
+- wfi). Meaningful right after uc_emu_start() returns: a halt ends the run, and
+- the next uc_emu_start() clears it.
++ VitaEMU: whether the CPU is halted, and by what. Meaningful right after
++ uc_emu_start() returns: a halt ends the run, and the next uc_emu_start()
++ clears it.
+ 
+  @uc: handle returned by uc_open()
+- @halted: set to 1 if the CPU is halted, 0 if not
++ @halted: set to 0 if the CPU is not halted, 1 if it is waiting for an
++   interrupt (it executed wfi), 2 if it is waiting for an event (it executed
++   wfe with the event register clear)
+ 
+  @return UC_ERR_OK on success, UC_ERR_ARG if halted is NULL.
+ */
+ UNICORN_EXPORT
+ uc_err uc_vita_halted(uc_engine *uc, int *halted);
+ 
++/*
++ VitaEMU: the event register of an ARM instance in system mode, which a sev on
++ any core sets and a wfe clears (a wfe that finds it set does not halt).
++
++ @uc: handle returned by uc_open()
++ @set: 1 to set it, 0 to clear it
++
++ @return UC_ERR_OK on success.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_set_event(uc_engine *uc, int set);
++
+ /*
+  VitaEMU: read a 32-bit system register of an ARM instance by its coprocessor
+  coordinates (mrc p<cp>, <opc1>, rt, c<crn>, c<crm>, <opc2>), without the
+@@ -1141,6 +1155,9 @@ typedef enum uc_vita_trace_kind {
+        a: cp << 16 | opc1 << 12 | crn << 8 | crm << 4 | opc2. b: 1 read,
+        0 write. */
+     UC_VITA_TRACE_UNMODELLED = 2,
++    /* The guest is executing sev. This CPU's own event register is set
++       already; setting the others' is the callback's business. */
++    UC_VITA_TRACE_SEV = 3,
+ } uc_vita_trace_kind;
+ 
+ typedef void (*uc_vita_trace_t)(uc_engine *uc, uc_vita_trace_kind kind,
+diff --git a/qemu/aarch64.h b/qemu/aarch64.h
+index ad096574..5a39b0c8 100644
+--- a/qemu/aarch64.h
++++ b/qemu/aarch64.h
+@@ -1821,6 +1821,7 @@
+ #define helper_setend helper_setend_aarch64
+ #define helper_wfi helper_wfi_aarch64
+ #define helper_wfe helper_wfe_aarch64
++#define helper_vita_sev helper_vita_sev_aarch64
+ #define helper_yield helper_yield_aarch64
+ #define helper_exception_internal helper_exception_internal_aarch64
+ #define helper_exception_with_syndrome helper_exception_with_syndrome_aarch64
+diff --git a/qemu/arm.h b/qemu/arm.h
+index cd81f540..6f9a4845 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1747,6 +1747,7 @@
+ #define helper_setend helper_setend_arm
+ #define helper_wfi helper_wfi_arm
+ #define helper_wfe helper_wfe_arm
++#define helper_vita_sev helper_vita_sev_arm
+ #define helper_yield helper_yield_arm
+ #define helper_exception_internal helper_exception_internal_arm
+ #define helper_exception_with_syndrome helper_exception_with_syndrome_arm
+diff --git a/qemu/target/arm/helper.h b/qemu/target/arm/helper.h
+index 616d032c..cf630213 100644
+--- a/qemu/target/arm/helper.h
++++ b/qemu/target/arm/helper.h
+@@ -53,6 +53,7 @@ DEF_HELPER_2(exception_bkpt_insn, void, env, i32)
+ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_1(wfe, void, env)
++DEF_HELPER_1(vita_sev, void, env)
+ DEF_HELPER_1(yield, void, env)
+ DEF_HELPER_1(pre_hvc, void, env)
+ DEF_HELPER_2(pre_smc, void, env, i32)
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index 38214c32..4d8c2cc7 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -303,13 +303,41 @@ void HELPER(wfi)(CPUARMState *env, uint32_t insn_len)
+                         target_el);
+     }
+ 
++    env->uc->vita_in_wfe = false;
+     cs->exception_index = EXCP_HLT;
+     cs->halted = 1;
+     cpu_loop_exit(cs);
+ }
+ 
++/* VitaEMU: system mode's sev. */
++void HELPER(vita_sev)(CPUARMState *env)
++{
++    struct uc_struct *uc = env->uc;
++
++    uc->vita_event = true;
++    if (uc->vita_trace) {
++        uc->vita_trace(uc, UC_VITA_TRACE_SEV, 0, 0, 0, uc->vita_trace_user);
++    }
++}
++
+ void HELPER(wfe)(CPUARMState *env)
+ {
++    if (env->uc->vita_system) {
++        /*
++         * VitaEMU: there is an event register, and whoever runs this CPU
++         * knows when to start it again. An interrupt that is pending and not
++         * masked would have been taken before this instruction.
++         */
++        if (!env->uc->vita_event) {
++            CPUState *cs = env_cpu(env);
++
++            env->uc->vita_in_wfe = true;
++            cs->exception_index = EXCP_HLT;
++            cs->halted = 1;
++            cpu_loop_exit(cs);
++        }
++        env->uc->vita_event = false;
++    }
+     /* This is a hint instruction that is semantically different
+      * from YIELD even though we currently implement it identically.
+      * Don't actually halt the CPU, just yield back to top
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index ea489f71..4313adaf 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -8577,8 +8577,28 @@ static bool trans_WFI(DisasContext *s, arg_WFI *a)
+     return true;
+ }
+ 
++/* VitaEMU: the encodings of sev, one for each instruction set. */
++static bool vita_insn_is_sev(DisasContext *s)
++{
++    if (!s->thumb) {
++        return (s->insn & 0x0fffffff) == 0x0320f004;
++    }
++    return s->insn == 0xbf40 || s->insn == 0xf3af8004;
++}
++
+ static bool trans_NOP(DisasContext *s, arg_NOP *a)
+ {
++    if (s->uc->vita_system && vita_insn_is_sev(s)) {
++        /*
++         * The decoder has no pattern for sev and takes it for a hint it does
++         * not know. The block ends here, so that a stop asked for by the
++         * callback holds before the next instruction.
++         */
++        TCGContext *tcg_ctx = s->uc->tcg_ctx;
++
++        gen_helper_vita_sev(tcg_ctx, tcg_ctx->cpu_env);
++        s->base.is_jmp = DISAS_UPDATE;
++    }
+     return true;
+ }
+ 
+diff --git a/uc.c b/uc.c
+index 58973a3b..ee7de503 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3107,7 +3107,16 @@ uc_err uc_vita_halted(uc_engine *uc, int *halted)
+         restore_jit_state(uc);
+         return UC_ERR_ARG;
+     }
+-    *halted = uc->cpu->halted ? 1 : 0;
++    *halted = !uc->cpu->halted ? 0 : uc->vita_in_wfe ? 2 : 1;
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_set_event(uc_engine *uc, int set)
++{
++    UC_INIT(uc);
++    uc->vita_event = set != 0;
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }

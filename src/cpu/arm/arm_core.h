@@ -52,12 +52,17 @@ public:
     // After wfi the result is Sleep (the wfi is counted), and stays Sleep, with nothing
     // run, until a run finds an interrupt line high, masked or not. The lines are
     // looked at when the core is run, not when they change: one raised and lowered
-    // again between two runs wakes nothing. wfe does not sleep.
+    // again between two runs wakes nothing. wfe does the same unless the event register
+    // is set, which it then clears instead; that sleep ends at a run that finds the
+    // register set (see signal_event) or a line high that CPSR does not mask.
     RunResult run(std::uint64_t max_instructions) override;
     // 0 = IRQ, 1 = FIQ. Level-sensitive: a line held high is taken whenever the guest
     // has it unmasked, before the next instruction, also when it is raised from inside
     // this core's run (by a device the core is writing to).
     void set_irq(unsigned line, bool level) override;
+    // Sets the event register: what a sev on any core does to this one. A core asleep at
+    // a wfe goes on at its next run, and the register is clear again.
+    void signal_event();
     void reset() override;                             // secure SVC, ARM state, pc 0
     std::uint32_t pc() const override;
     std::uint32_t reg(unsigned n) const;  // r0-r15, as the current mode sees them
@@ -69,7 +74,7 @@ public:
     std::uint64_t instructions() const;
     unsigned index() const;
 
-    bool halted() const;  // asleep at a wfi, until a run finds a line high: see run
+    bool halted() const;  // asleep at a wfi or a wfe, until a run finds what wakes it: see run
     bool secure() const;  // in the secure world: SCR.NS clear, or Monitor mode
     // A system register by its coprocessor coordinates (mrc pCP, OPC1, rt, cCRN, cCRM,
     // OPC2). `secure_bank` picks the world's copy of a banked register; for one that is
@@ -79,6 +84,10 @@ public:
     // Told, in words, when the core takes an exception, changes world, falls asleep or
     // wakes. Called from inside run; it must not call back into this core's run or reset.
     std::function<void(const std::string& what)> on_trace;
+    // Called from inside run when the guest runs sev, which has already set this core's
+    // own event register. The run ends after the sev (Budget). The same rule as for
+    // on_trace: no call back into this core's run or reset.
+    std::function<void()> on_sev;
 
 private:
     struct Impl;

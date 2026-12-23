@@ -850,17 +850,196 @@ void arm_lines_and_sleep() {
         CHECK(r.cycles == 1 && cut.core.pc() == 0x500 && cut.mode() == kIrq && cut.core.reg(14) == 0x114 && cut.core.reg(0) == 0);
         CHECK(cut.dev->calls.size() == 1 && cut.core.instructions() == 6);
     }
+}
+
+constexpr std::uint32_t kWfe = 0xE320F002u, kSev = 0xE320F004u;
+
+// wfe and the event register: a set register is used up and the core goes on; a clear
+// one puts it to sleep until the register is set.
+void arm_wfe_event_register() {
+    const std::initializer_list<std::uint32_t> program = {
+        kWfe,               // 00: wfe
+        add_imm(0, 0, 1),   // 04: add r0, r0, #1
+        kWfe,               // 08: wfe
+        add_imm(0, 0, 1),   // 0C: add r0, r0, #1
+        b(0x10, 0x10),      // 10: b .
+    };
     {
-        // wfe does not put the core to sleep (events between cores are not modelled
-        // yet): it goes on, which the architecture allows a wfe to do at any time.
         Rig rig;
-        rig.load(0, {
-                        0xE320F002u,        // 00: wfe
-                        add_imm(0, 0, 1),   // 04: add r0, r0, #1
-                        b(8, 8),            // 08: b .
+        rig.load(0, program);
+        RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 1 && r.reason == StopReason::Sleep && rig.core.halted() && rig.core.pc() == 4);
+        CHECK(rig.traced("sleep: wfe at 00000000") && !rig.traced("wake"));
+        for (int i = 0; i < 3; i++) {
+            r = rig.core.run(100);
+            CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && rig.core.halted() && rig.core.reg(0) == 0);
+        }
+        rig.core.signal_event();
+        r = rig.core.run(1);
+        CHECK(r.cycles == 1 && r.reason == StopReason::Budget && rig.core.reg(0) == 1 && !rig.core.halted());
+        CHECK(rig.traced("wake: event"));
+        r = rig.core.run(100);  // the register was used up: the second wfe sleeps
+        CHECK(r.cycles == 1 && r.reason == StopReason::Sleep && rig.core.reg(0) == 1 && rig.core.instructions() == 3);
+    }
+    {
+        // Signalled before it gets there, and twice: one wfe goes on, the next sleeps.
+        Rig rig;
+        rig.load(0, program);
+        rig.core.signal_event();
+        rig.core.signal_event();
+        const RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 3 && r.reason == StopReason::Sleep && rig.core.reg(0) == 1 && rig.core.pc() == 0xC);
+    }
+    {
+        // Reset forgets it, and wakes the core.
+        Rig rig;
+        rig.load(0, program);
+        rig.core.signal_event();
+        rig.core.reset();
+        RunResult r = rig.core.run(100);
+        CHECK(r.cycles == 1 && r.reason == StopReason::Sleep);
+        rig.core.reset();
+        CHECK(!rig.core.halted() && rig.core.pc() == 0);
+        // An event does not wake a wfi, and is still there for the wfe after it.
+        Rig wfi;
+        wfi.load(0, {
+                        kWfi,               // 0: wfi
+                        kWfe,               // 4: wfe
+                        b(8, 8),            // 8: b .
                     });
-        const RunResult r = rig.core.run(3);
-        CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.core.reg(0) == 1 && !rig.core.halted());
+        CHECK(wfi.core.run(5).reason == StopReason::Sleep);
+        wfi.core.signal_event();
+        r = wfi.core.run(5);
+        CHECK(r.cycles == 0 && r.reason == StopReason::Sleep);
+        wfi.core.set_irq(0, true);  // masked: it wakes the wfi all the same
+        r = wfi.core.run(2);
+        CHECK(r.cycles == 2 && r.reason == StopReason::Budget && wfi.core.pc() == 8);
+    }
+}
+
+// sev tells the host, once, and ends the run so that the host can wake other cores.
+void arm_sev_reported() {
+    Rig rig;
+    rig.load(0, {
+                    kSev,               // 00: sev
+                    add_imm(0, 0, 1),   // 04: add r0, r0, #1
+                    add_imm(0, 0, 1),   // 08: add r0, r0, #1
+                    b(0xC, 0xC),        // 0C: b .
+                });
+    unsigned told = 0;
+    rig.core.on_sev = [&] { ++told; };
+    RunResult r = rig.core.run(3);
+    CHECK(r.cycles == 1 && r.reason == StopReason::Budget && told == 1 && rig.core.pc() == 4 && rig.core.reg(0) == 0);
+    r = rig.core.run(3);
+    CHECK(r.cycles == 3 && told == 1 && rig.core.reg(0) == 2 && rig.core.instructions() == 4);
+
+    // A core's own sev sets its own register; nobody has to be listening.
+    Rig own;
+    own.load(0, {
+                    kSev,               // 00: sev
+                    kWfe,               // 04: wfe
+                    add_imm(0, 0, 1),   // 08: add r0, r0, #1
+                    b(0xC, 0),          // 0C: b 0
+                });
+    for (int i = 0; i < 40; i++)
+        CHECK(own.core.run(1).reason == StopReason::Budget);
+    CHECK(own.core.instructions() == 40 && own.core.reg(0) == 10);
+    for (int i = 0; i < 10; i++)
+        CHECK(own.core.run(100).reason == StopReason::Budget);  // each ends at the sev
+    CHECK(own.core.instructions() == 40 + 1 + 9 * 4);
+
+    // What the receiver throws comes out of run.
+    Rig bad;
+    bad.load(0, {kSev, b(4, 4)});
+    bad.core.on_sev = [] { throw std::runtime_error("receiver"); };
+    CHECK(throws<std::runtime_error>([&] { bad.core.run(5); }));
+}
+
+// Every encoding of the two, conditional ones among them.
+void arm_wfe_encodings() {
+    struct Case {
+        const char* what;
+        bool thumb;
+        std::uint32_t setup, first, second;  // three words at 0x100: setup, then the instruction
+        std::uint64_t before;                // instructions up to and including the wfe or sev
+        bool sleeps, sev;
+    };
+    const std::uint32_t kCmpEq = 0xE1500000u;               // cmp r0, r0
+    const std::uint32_t kCmpNe = 0xE3500001u;               // cmp r0, #1   (r0 is 0)
+    const std::uint32_t kNop = 0xE320F000u;
+    const std::uint32_t t_eq = thumb(0x4280, 0xBF00);       // cmp r0, r0; nop
+    const std::uint32_t t_ne = thumb(0x2801, 0xBF00);       // cmp r0, #1; nop
+    const Case cases[] = {
+        {"wfe", false, kNop, kWfe, kNop, 2, true, false},
+        {"sev", false, kNop, kSev, kNop, 2, false, true},
+        {"wfene, not taken", false, kCmpEq, 0x1320F002u, kNop, 2, false, false},
+        {"wfene, taken", false, kCmpNe, 0x1320F002u, kNop, 2, true, false},
+        {"sevne, not taken", false, kCmpEq, 0x1320F004u, kNop, 2, false, false},
+        {"sevne, taken", false, kCmpNe, 0x1320F004u, kNop, 2, false, true},
+        {"thumb wfe", true, t_eq, thumb(0xBF20, 0xBF00), thumb(0xBF00, 0xBF00), 3, true, false},
+        {"thumb sev", true, t_eq, thumb(0xBF40, 0xBF00), thumb(0xBF00, 0xBF00), 3, false, true},
+        {"wfe.w", true, t_eq, thumb(0xF3AF, 0x8002), thumb(0xBF00, 0xBF00), 3, true, false},
+        {"sev.w", true, t_eq, thumb(0xF3AF, 0x8004), thumb(0xBF00, 0xBF00), 3, false, true},
+        {"it ne; wfene, not taken", true, t_eq, thumb(0xBF18, 0xBF20), thumb(0xBF00, 0xBF00), 4, false, false},
+        {"it ne; wfene, taken", true, t_ne, thumb(0xBF18, 0xBF20), thumb(0xBF00, 0xBF00), 4, true, false},
+        {"it ne; sevne, not taken", true, t_eq, thumb(0xBF18, 0xBF40), thumb(0xBF00, 0xBF00), 4, false, false},
+        {"it ne; sevne, taken", true, t_ne, thumb(0xBF18, 0xBF40), thumb(0xBF00, 0xBF00), 4, false, true},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        rig.load(0x100, {c.setup, c.first, c.second, c.second, c.second, c.second});
+        rig.core.set_reg(15, 0x100 | (c.thumb ? 1 : 0));
+        unsigned told = 0;
+        rig.core.on_sev = [&] { ++told; };
+        const RunResult r = rig.core.run(c.before + 1);
+        const bool ends = c.sleeps || c.sev;
+        if (r.reason != (c.sleeps ? StopReason::Sleep : StopReason::Budget) || r.cycles != c.before + (ends ? 0 : 1) ||
+            told != (c.sev ? 1u : 0u) || rig.core.halted() != c.sleeps || rig.traced("exception"))
+            throw TestFailure(std::string(c.what) + ": ran " + std::to_string(r.cycles) + ", told " + std::to_string(told));
+        // Woken, it goes on after the instruction.
+        if (!ends)
+            continue;
+        rig.core.signal_event();
+        const RunResult on = rig.core.run(2);
+        if (on.cycles != 2 || on.reason != StopReason::Budget || rig.core.halted())
+            throw TestFailure(std::string(c.what) + ": did not go on");
+    }
+}
+
+// An interrupt line ends a wfe only when the guest would take the interrupt.
+void arm_wfe_interrupts() {
+    for (unsigned line = 0; line < 2; line++) {
+        const std::uint32_t vector = line ? 0x1C : 0x18, mode = line ? kFiq : kIrq;
+        for (const bool masked : {true, false}) {
+            Rig rig;
+            for (std::uint32_t at = 0; at < 0x20; at += 4)
+                rig.load(at, {b(at, at == 0 ? 0x100 : at)});
+            rig.load(0x100, {
+                                masked ? mov_imm(1, 0) : line ? kCpsieF : kCpsieI,  // 100: mov r1, #0 or cpsie
+                                kWfe,                                               // 104: wfe
+                                add_imm(0, 0, 1),                                   // 108: add r0, r0, #1
+                                b(0x10C, 0x10C),                                    // 10C: b .
+                            });
+            RunResult r = rig.core.run(100);
+            CHECK(r.cycles == 3 && r.reason == StopReason::Sleep);
+            rig.core.set_irq(line, true);
+            r = rig.core.run(1);
+            if (masked) {
+                CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && rig.core.halted());
+                rig.core.signal_event();  // the event still does
+                r = rig.core.run(1);
+                CHECK(r.cycles == 1 && rig.core.pc() == 0x10C && rig.core.reg(0) == 1 && rig.mode() == kSvcMode);
+            } else {
+                CHECK(r.cycles == 1 && r.reason == StopReason::Budget && rig.mode() == mode);
+                CHECK(rig.core.pc() == vector && rig.core.reg(14) == 0x10C && rig.core.reg(0) == 0);
+            }
+            // The other line, masked, does not wake it either: a wfe with a line already high sleeps.
+            Rig early;
+            early.load(0, {kWfe, b(4, 4)});
+            early.core.set_irq(line, true);
+            r = early.core.run(5);
+            CHECK(r.cycles == 1 && r.reason == StopReason::Sleep && early.core.halted());
+        }
     }
 }
 
@@ -1510,6 +1689,10 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
     tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
     tests["arm_ldrex_strex"] = arm_ldrex_strex;
+    tests["arm_wfe_event_register"] = arm_wfe_event_register;
+    tests["arm_sev_reported"] = arm_sev_reported;
+    tests["arm_wfe_encodings"] = arm_wfe_encodings;
+    tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
     tests["arm_core_number"] = arm_core_number;
     tests["arm_sctlr_fixed_bits"] = arm_sctlr_fixed_bits;
     tests["arm_mmu_large_page"] = arm_mmu_large_page;
