@@ -243,6 +243,18 @@ is taken apart into bytes (4 to 6 bit channels, blocks, palettes) is given as th
 A cube map's level is from how the place in the pixel's own face changes (the quotient rule on
 the direction and its differences).
 
+## Fixed point, local memory, byte tests
+
+10-bit fixed point (lowp) is signed, 1.0 is 255, and reaches from -512 to 511. Three channels
+are in a register from bits 0, 10 and 20, the fourth in bits 0 to 9 of the next. Only packs to
+and from floats are known.
+
+`1D` and `1E` with bit 10 of the upper word work on the memory that is each instance's own: a
+base, and a register with the offset in its low half and the size of one instance's part in the
+high half. It is kept in the machine for one run; reading what was not written stops.
+
+A test of bytes (unit 2, operation 8) compares one byte with another, without a sign.
+
 ## Drawing
 
 Corners are transformed as the geometry comes. When the scene is complete, up to eight host

@@ -379,6 +379,9 @@ struct Decoder {
                                              Alu::Product, Alu::Sum, Alu::Sum, Alu::Difference, Alu::Difference};
             i.from = kTypes[operation - 6];
             i.alu = kAlu[operation - 6];
+        } else if (unit == 2 && operation == 8) {  // of bytes: the one a compiler compares booleans with
+            i.from = UsseFormat::U8;
+            i.alu = Alu::Difference;
         } else if (unit == 3 && (operation <= 5 || operation == 7)) {
             static constexpr Alu kAlu[8] = {Alu::And, Alu::Or, Alu::Xor, Alu::ShiftLeft, Alu::ShiftRight, Alu::RotateLeft, Alu::First, Alu::ShiftRightSigned};
             i.from = UsseFormat::U32;

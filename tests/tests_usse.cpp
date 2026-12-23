@@ -654,6 +654,26 @@ void gpu_usse_local_memory() {
     CHECK(throws<GpuUnknown>([&] { run({kStart, set(0, 0x0008'0008), value, kStore, kEnd}, 1); }));
 }
 
+// A compiler's cmp.ne.u8 p0, pa10.x, sa85.x, and the same for "lower": one byte against another.
+void gpu_usse_byte_tests() {
+    Lab lab;
+    // o0 is left at 0 unless p0 holds, then a number is put there
+    const auto holds = [&](std::uint32_t high, std::uint32_t x, std::uint32_t y) {
+        GpuView view = lab.w.view();
+        lab.machine.primary[10].fill(x);
+        lab.uniforms[85] = y;
+        lab.machine.temporary[0].fill(0);
+        constexpr std::array<std::uint32_t, 2> kSet = {0xFCA0'0200, 1};  // p0 mov.u32 r0, 1
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader({kStart, {high, 0xB00A'0555}, kSet, kEnd}), false), lab.uniforms, {}, 1);
+        return lab.machine.temporary[0][0] == 1;
+    };
+    constexpr std::uint32_t kDiffers = 0x4808'0281, kLower = 0x4808'0681;
+    CHECK(holds(kDiffers, 1, 0));
+    CHECK(!holds(kDiffers, 0xFFFF'FF00, 0x0000'0000));  // only the lowest byte counts
+    CHECK(holds(kLower, 1, 0x80));                      // and it has no sign
+    CHECK(!holds(kLower, 0x80, 1));
+}
+
 void gpu_usse_unknown() {
     Lab lab;
     for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3F00'0521, 0x8F00'0000},
@@ -687,5 +707,6 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_texture_forms"] = gpu_usse_texture_forms;
     tests["gpu_usse_fixed_point"] = gpu_usse_fixed_point;
     tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
+    tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }
