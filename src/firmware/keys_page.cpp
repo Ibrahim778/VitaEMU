@@ -371,6 +371,8 @@ const SysconKeyset& KeysPage::keyset(unsigned id) const {
     throw std::out_of_range("syscon keyset out of range");
 }
 
+bool KeysPage::knows_syscon_board(std::uint32_t hardware_info) { return syscon_family(hardware_info) != nullptr; }
+
 KeyIv KeysPage::syscon_update_key(std::uint32_t hardware_info) const {
     const char* family = syscon_family(hardware_info);
     if (!family) {

@@ -232,6 +232,8 @@ void keys_page_syscon_update() {
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00703030); }));  // PS TV: no heading known here
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x00823000); }));  // slim
         CHECK(throws<KeyError>([&] { page.syscon_update_key(0x01416000); }));  // the top byte counts too
+        CHECK(KeysPage::knows_syscon_board(0x00416000) && KeysPage::knows_syscon_board(0x00601000));
+        CHECK(!KeysPage::knows_syscon_board(0x00703030) && !KeysPage::knows_syscon_board(0x01416000));
     }
 }
 
@@ -1136,12 +1138,30 @@ void unpack_memory_matches_disk() {
     CHECK(mem.images.at("vs0") == read_file(dir / "out" / "PUP_dec" / "vs0.bin"));
     CHECK(mem.images.at("os0") == read_file(dir / "out" / "PUP_dec" / "os0.bin"));
     CHECK(mem.images.at("boot_slb2") == read_file(dir / "out" / "PUP_dec" / "boot_slb2-00.bin"));
-    CHECK(mem.skipped.size() == 2);
+    CHECK(mem.skipped.size() == 2 && mem.syscon_updates.empty());
     CHECK(std::find(mem.skipped.begin(), mem.skipped.end(), "vs0_tarpatch") != mem.skipped.end());
     // A package with no key is reported and the rest still come through.
     KeyStore none;
     const PupImages failed = unpack_pup_to_memory(dir / "test.pup", none);
     CHECK(failed.images.empty() && failed.report.failures.size() == 4);
+    fs::remove_all(dir);
+}
+
+// The syscon's packages, one for each board: kept apart, and still not for the storage.
+void unpack_syscon_updates() {
+    const fs::path dir = scratch_dir("unpack_syscon_updates");
+    const Bytes first(700, 0x51), second(900, 0x52);
+    write_file(dir / "test.pup", tu_pup({
+                                     {0x301, tu_spkg(first, 0x08, 1, 1)},
+                                     {0x302, tu_spkg(Bytes(500, 0xA0), 0x01, 1, 1)},  // os0
+                                     {0x303, tu_spkg(second, 0x08, 1, 1)},
+                                 }));
+    const PupImages mem = unpack_pup_to_memory(dir / "test.pup", tu_keys());
+    CHECK(mem.report.failures.empty() && mem.images.size() == 1);
+    CHECK(mem.syscon_updates == (std::vector<Bytes>{first, second}));
+    CHECK(std::count(mem.skipped.begin(), mem.skipped.end(), "pervasive8") == 1);
+    const PupImages failed = unpack_pup_to_memory(dir / "test.pup", KeyStore{});
+    CHECK(failed.syscon_updates.empty() && failed.report.failures.size() == 3);
     fs::remove_all(dir);
 }
 
@@ -1501,6 +1521,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["random_seeded"] = random_seeded;
     tests["rsa_roundtrip"] = rsa_roundtrip;
     tests["sha1_vectors"] = sha1_vectors;
+    tests["unpack_syscon_updates"] = unpack_syscon_updates;
     tests["keys_page_parse"] = keys_page_parse;
     tests["keys_page_syscon_update"] = keys_page_syscon_update;
     tests["keys_page_errors"] = keys_page_errors;

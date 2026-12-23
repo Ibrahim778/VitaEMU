@@ -175,7 +175,7 @@ foreach(t
         golden_365 golden_400
         aes_ecb hmac_sha256 random_seeded rsa_roundtrip
         sha1_vectors keys_page_parse keys_page_syscon_update keys_page_errors keys_page_real
-        syscon_update_decrypts syscon_update_wrong_key syscon_update_bad_layout syscon_flash_image_built
+        syscon_update_decrypts syscon_update_wrong_key syscon_update_bad_layout syscon_flash_image_built syscon_update_real unpack_syscon_updates
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults

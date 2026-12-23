@@ -23,6 +23,8 @@
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
 #include "firmware/pup.h"
+#include "firmware/sce.h"
+#include "firmware/syscon_update.h"
 
 using namespace vitaemu;
 
@@ -34,11 +36,14 @@ void usage() {
         "  vitaemu-fw info    <PSP2UPDAT.PUP>\n"
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
+        "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
         "\n"
+        "syscon       lists the syscon firmware the update has for each board and checks it\n"
+        "             against its own checksum. It writes nothing.\n"
         "console new  creates an emulated console: its own keys, idstorage and syscon storage.\n"
         "             --seed makes the result reproducible; use it for tests only.\n"
         "             --dip <n> turns DIP switch n (0-255) on, and may be given several times.\n"
@@ -55,7 +60,7 @@ void usage() {
         "             ROM would; --out saves the loader's code.\n"
         "\n"
         "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
-        "and, for install and stage0, keys_page.txt: the wikitext of\n"
+        "and, for syscon, install and stage0, keys_page.txt: the wikitext of\n"
         "https://www.psdevwiki.com/vita/edit/Keys. Without --keys, VITAEMU_KEYS is used.\n",
         stderr);
 }
@@ -117,6 +122,38 @@ PupImages unpack_for_install(const std::string& pup_path, const std::string& key
         throw std::runtime_error("the update could not be unpacked completely");
     }
     return pup;
+}
+
+// The syscon firmware in an update, a line for each board. Status 0 when there is some and
+// every package whose board has a known key is good.
+int syscon(const std::string& pup_path, const std::string& keys_option) {
+    const KeysPage page = load_keys_page(keys_option);
+    const PupImages pup = unpack_for_install(pup_path, keys_option);
+    int status = 0;
+    if (pup.syscon_updates.empty()) {
+        std::fprintf(stderr, "error: this update has no syscon firmware\n");
+        status = 1;
+    }
+    for (const Bytes& package : pup.syscon_updates) {
+        try {
+            const SysconUpdateHeader h = syscon_update_header(package);
+            std::printf("board 0x%08X  version 0x%08X  ", h.hardware_info, h.version);
+            if (!KeysPage::knows_syscon_board(h.hardware_info)) {
+                std::printf("not checked: no update key is known for this board\n");
+                continue;
+            }
+            const SysconUpdate update = decrypt_syscon_update(package, page.syscon_update_key(h.hardware_info));
+            (void)syscon_flash_image(update);  // checks the reset vector, and the board and version inside
+            std::printf("%zu blocks  checksum good\n", update.blocks.size());
+        } catch (const std::exception& e) {
+            std::printf("not good\n");
+            std::fprintf(stderr, "error: %s\n", e.what());
+            if (dynamic_cast<const KeyError*>(&e))
+                std::fprintf(stderr, "look at the board's \"Ernie Update AES128CBC Key\" section in keys_page.txt\n");
+            status = 1;
+        }
+    }
+    return status;
 }
 
 struct Base {
@@ -321,6 +358,8 @@ int main(int argc, char** argv) {
             return print_report(unpack_pup(positional[1], positional[2], load_keys(keys_dir)));
         if (command == "slb2" && positional.size() == 3)
             return print_report(unpack_slb2(positional[1], positional[2], load_keys(keys_dir)));
+        if (command == "syscon" && positional.size() == 2)
+            return syscon(positional[1], keys_dir);
         if (command == "console" && positional.size() == 3 && positional[1] == "new")
             return console_new(positional[2], options, dips);
         if (command == "install" && positional.size() == 2)

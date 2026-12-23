@@ -66,11 +66,15 @@ Unicorn, which takes a few minutes.
 vitaemu-fw info    <PSP2UPDAT.PUP>
 vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
+vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
+
+`syscon` lists the firmware an update has for the system controller of each board and checks
+it against its own checksum. It writes nothing, and nothing runs that firmware yet.
 
 ## vitaemu
 

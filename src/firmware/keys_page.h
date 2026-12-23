@@ -56,6 +56,8 @@ public:
     // the package, e.g. 0x00416000. Throws KeyError when the page lacks it, or when this
     // project knows no heading for the board.
     KeyIv syscon_update_key(std::uint32_t hardware_info) const;
+    // Whether this project knows a heading for the board, whatever the page holds.
+    static bool knows_syscon_board(std::uint32_t hardware_info);
 
 private:
     struct Item {

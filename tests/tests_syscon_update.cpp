@@ -1,6 +1,7 @@
 // The syscon's firmware as an update carries it: the package, and the flash image it
 // makes. The packages here are made up, under made-up keys.
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <string>
@@ -9,7 +10,9 @@
 
 #include "common/bytes.h"
 #include "crypto/crypto.h"
+#include "firmware/installer.h"
 #include "firmware/keys.h"
+#include "firmware/keys_page.h"
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
 
@@ -235,6 +238,37 @@ void syscon_flash_image_built() {
     refused([](SysconUpdate& c) { wr16(c.blocks[0], 0, 0xFFFF); }, "reset vector 0xffff");
 }
 
+// The 3.65 update: numbers and sizes only, never contents.
+void syscon_update_real() {
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+    const KeysPage page = KeysPage::load(keys / "keys_page.txt");
+    const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
+    CHECK(pup.report.failures.empty());
+    struct Row {
+        std::uint32_t board, version;
+        std::size_t blocks;
+        bool operator==(const Row&) const = default;
+    };
+    std::vector<Row> seen;
+    for (const Bytes& package : pup.syscon_updates) {
+        const SysconUpdateHeader h = syscon_update_header(package);
+        const SysconUpdate u = decrypt_syscon_update(package, page.syscon_update_key(h.hardware_info));
+        std::printf("  board 0x%08x version 0x%08x blocks %zu\n", h.hardware_info, h.version, u.blocks.size());
+        seen.push_back({h.hardware_info, h.version, u.blocks.size()});
+        const Bytes image = syscon_flash_image(u);
+        CHECK(h.firmware_type == 1 && image.size() == kSysconFlashSize);
+        if (h.hardware_info != kSysconBoard)
+            continue;
+        for (std::uint32_t b = 0; b < 0x100; b++)
+            CHECK((u.blocks.count(b) == 1) == (b <= 0x03 || (b >= 0x30 && b <= 0xBB) || b == 0xEE));
+        for (std::size_t n = 0; n < 64; n++)
+            CHECK(u.blocks.count(rd16(image, 2 * n) / 0x400u) == 1);
+        CHECK(rd16(image, 0) >= 0xC000);
+    }
+    CHECK(seen == (std::vector<Row>{{0x00102603, 0x01000306, 146}, {0x00415200, 0x0100060D, 145},
+                                    {0x00416000, 0x0100060D, 145}, {0x00601000, 0x0100060B, 144}}));
+}
+
 }  // namespace
 
 void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -242,4 +276,5 @@ void register_syscon_update_tests(std::map<std::string, std::function<void()>>& 
     tests["syscon_update_wrong_key"] = syscon_update_wrong_key;
     tests["syscon_update_bad_layout"] = syscon_update_bad_layout;
     tests["syscon_flash_image_built"] = syscon_flash_image_built;
+    tests["syscon_update_real"] = syscon_update_real;
 }

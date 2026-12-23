@@ -220,11 +220,17 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             if (!wanted) {
                 if (std::find(out.skipped.begin(), out.skipped.end(), kind) == out.skipped.end())
                     out.skipped.push_back(kind);
-                continue;
+                if (kind != "pervasive8")
+                    continue;
             }
-            for (SceSegment& segment : sce_decrypt(data, keys))
-                if (segment.index == 2)  // the payload
+            for (SceSegment& segment : sce_decrypt(data, keys)) {
+                if (segment.index != 2)  // the payload
+                    continue;
+                if (wanted)
                     groups[kind].push_back({info.total_parts > 1 ? info.part_index : 1, std::move(segment.data)});
+                else
+                    out.syscon_updates.push_back(std::move(segment.data));
+            }
         } catch (const std::exception& e) {
             out.report.failures.push_back("package " + entry.name + ": " + e.what());
         }
