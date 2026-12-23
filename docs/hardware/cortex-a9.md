@@ -241,8 +241,8 @@ receiver comes out of `run`.
 ## VFP interrupt registers (`0xE3320000`, a page for each core)
 
 A block beside the cores, not part of them: the number of the page is the number of the
-core. The kernel's exception manager writes 1 to `+0x100` of each page and its thread
-manager `0x87` to `+0x000`. By psp2 and the wiki they concern the exceptions of the
+core. The kernel's exception manager writes 1 to `+0x100` of each page. `0x87` in `+0x000` comes
+after the core modules, on the way to threads. By psp2 and the wiki they concern the exceptions of the
 floating-point unit: which of them raise an interrupt, and its acknowledgement. Both take
 any value and do nothing: no floating-point exception is trapped here. A read stops the
 run (`docs/STANDINS.md`, 80). Tested by `vita_machine_set_up_blocks`.

@@ -252,7 +252,9 @@ was printed.
 ## What runs today
 
 `vitaemu run` executes second_loader on the security processor, then the 3.65 SKBL and
-NSKBL on the four ARM cores, all unmodified, to progress code `0xA9`. The machine time is that of the console as generated.
+NSKBL on the four ARM cores, all unmodified, to progress code `0xA9`, the last there is.
+What follows it is in [kernel-start.md](kernel-start.md). The machine time is that of the
+console as generated.
 
 | Code | Core 0 instructions | Core 0 with `--dip 32` | Machine time |
 |---|---|---|---|
@@ -300,8 +302,9 @@ Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_
   same boot once more, at other ARM slices, and with the cores forgetting translated code
   and addresses before every turn. Each checks what `kernel_starts` does about `0xA9`,
   and leaves the digest of its run (each core's instruction count and the clock at every
-  code).
-- `skbl_same_run`: those digests and `kernel_starts`'s are one and the same. ctest runs the
+  code and at the end). All but `skbl_slice_1` go on to where the first one ends.
+- `skbl_same_run`: those digests and `kernel_starts`'s are one and the same, `skbl_slice_1`'s
+  up to `0xA9`. ctest runs the
   others first; on its own it is skipped.
 - `run_command_real_to_a9`: the command's report and exit status, with and without
   `--until 0xa9`.
@@ -313,7 +316,5 @@ runs each part checks it against the firmware.
 
 - The monitor call between `0xA8` and `0xA9` hands the secure world a block of shared
   memory. The run shows the call, not what it means.
-- After `0xA9` the kernel's modules are read from the eMMC, the first storage access
-  from the ARM side.
 - SKBL's last barrier runs from code copied into the scratch buffer, which is then
   cleared; the vector page and the parameter block at `0x1F000100` go with it.

@@ -20,11 +20,13 @@ then start at the reset vector and run Sony's secure kernel boot loader, unmodif
 in step. It prints its banner on the emulated UART, resets the security processor, has
 it load Sony's `secure_kernel`, exchanges the first requests with it
 ([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What runs today") and hands
-over to the non-secure world, where the next loader runs to progress code `0xA9`. The
-run stops right after, where the ARM turns to the SD host controllers for the eMMC,
-which are not modelled on its side yet
+over to the non-secure world, where the next loader runs to progress code `0xA9`
 ([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
-today"). A console installed with an
+today"). It then reads the kernel's modules from the emulated eMMC, has each decrypted by
+the security processor, and starts the kernel's 13 core modules. The run stops after
+them: on a console as generated in a development kit's debug hardware, on one made with
+`--dip 32` at the timer the kernel's threads need
+([docs/boot/kernel-start.md](docs/boot/kernel-start.md)). A console installed with an
 earlier version of this tool must be installed again (the idstorage SMI leaf was
 sealed wrongly before milestone 3 stage 3).
 

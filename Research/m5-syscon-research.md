@@ -53,7 +53,7 @@ sceutils is a misnomer. Files: `F:\Vita\sceutils-master\3.65-TOOL\PUP\pervasive8
 | -03 | 149,816 | 0x0100060B | 0x00601000 (IRS-1001) | 0x000-0x003, 0x030-0x0BA, 0x0EE |
 
 **Form.** Two layers. The SPKG layer is already removed in `PUP_dec`. Inside, each 1 KiB block is still encrypted
-with AES-128-CBC (firmware type 1 = 78K0R/Kx3), and the file ends with one checksum packet, a SHA-1 over all
+with AES-128-CBC (firmware type 1 = 78K0R/Kx3 by the wiki; read in the headers of all four 3.65-TOOL packages: type 1, blocks of 0x400 bytes), and the file ends with one checksum packet, a SHA-1 over all
 decrypted blocks [wiki `W/syscon-update.wiki`; psp2 `E/updater/command.c:1-10`]. The inner key is per board family:
 one for 0x10/0x30/0x31/0x40/0x41 (ours), others for 0x60, 0x70/0x72, 0x80/0x82 [psp2 `E/updater/command.c`].
 psp2's comment says the PS Dev Wiki publishes it as "Ernie Update AES128CBC Key"; whether the user's own key file has it I did not check. **Our key reader does not read it today**; it knows

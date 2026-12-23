@@ -1,6 +1,6 @@
 # The eMMC from the ARM, and the kernel's 13 core modules
 
-Date: 2026-12-22. Status: approved 2026-12-22.
+Date: 2026-12-22. Status: approved and built 2026-12-22.
 
 Parent: `2026-12-21-vitaemu-design.md`. This is the storage part of its milestone 6, done
 before milestone 5 (the syscon chip). Evidence: `Research/m5-emmc-from-the-arm.md` (what the

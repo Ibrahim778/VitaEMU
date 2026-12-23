@@ -35,6 +35,15 @@ using testfw::RealFirmware;
 
 namespace {
 
+// Where this build ends on the console as generated: a development kit's debug hardware.
+struct KnownEnd {
+    const char *kind, *detail;
+};
+constexpr KnownEnd kDefaultEnd = {"bus fault", "core 0: read of 4 bytes at e5800040"};
+// The kernel's core modules in its own order, and before them the one that starts them.
+const std::vector<std::string> kModules = {
+    "ScePsp2BootConfig", "SceSysmem", "SceExcpmgr", "SceKernelIntrMgr", "SceKernelBusError", "SceSystimer", "SceSblACMgr",
+    "SceKernelThreadMgr", "SceKernelDmacMgr", "SceSblSmschedProxy", "SceSblAuthMgr", "SceProcessmgr", "SceIofilemgr", "SceKernelModulemgr"};
 constexpr std::size_t kCodesToA9 = 18 + 3 * 10;  // progress codes, core 0's and the others'
 constexpr std::uint64_t kLimit = 200'000'000;  // about three times what a whole run takes
 
@@ -382,9 +391,9 @@ void skbl_starts_secure_kernel() {
     CHECK(status == 0x10000003);
 }
 
-// Tests that boot the default console to the end leave the digest of the run (every code
-// any processor showed, at which instruction and when) for skbl_same_run to compare, so
-// that each boots once. ctest names the directory; a test run by hand has none, and then
+// Tests that boot the default console leave the digest of the run (every code any
+// processor showed, at which instruction and when, and the same of the end) for
+// skbl_same_run to compare, so that each boots once. ctest names the directory; a test run by hand has none, and then
 // checks only its own run.
 fs_path digest_file(const std::string& test) {
     const char* dir = std::getenv("VITAEMU_DIGEST_DIR");
@@ -395,19 +404,31 @@ void forget_digest(const std::string& test) {
     if (const fs_path file = digest_file(test); !file.empty())
         std::filesystem::remove(file);
 }
-void keep_digest(const std::string& test, const VitaMachine& vm) {
+constexpr const char* kEndMark = "end: ";
+void keep_digest(const std::string& test, VitaMachine& vm) {
     const fs_path file = digest_file(test);
     if (file.empty())
         return;
     std::ofstream out(file, std::ios::binary);
     out << vm.digest();
+    // Where a run that went on to the stop ended, to the instruction.
+    if (vm.cmep.diag.stopped()) {
+        const StopReport& r = vm.cmep.diag.report();
+        out << kEndMark << r.kind << ": " << r.detail << "\n";
+        out << "cmep " << vm.cmep.cpu.instructions() << "\n";
+        for (unsigned n = 0; n < 4; n++)
+            out << "arm" << n << " " << vm.core(n).instructions() << "\n";
+        out << "clock " << vm.scheduler.now() << "\n";
+    }
     out.close();
     CHECK(out.good());
 }
-void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {}) {
+void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {}, bool whole = true) {
     forget_digest(test);
     Skbl s(real, options);
     s.to_a9();
+    if (whole)
+        s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
     keep_digest(test, s.vm);
 }
 
@@ -450,13 +471,9 @@ void kernel_starts() {
     s.to_a9();
     std::map<unsigned, unsigned> commands;
     note_card_commands(s, commands);
-    s.to_the_stop("bus fault", "core 0: read of 4 bytes at e5800040");
+    s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
     only_reads(commands);
-    // The kernel's own list of core modules, all of them, and the one that starts them.
-    CHECK(s.modules_started() ==
-          (std::vector<std::string>{"ScePsp2BootConfig", "SceSysmem", "SceExcpmgr", "SceKernelIntrMgr", "SceKernelBusError",
-                                    "SceSystimer", "SceSblACMgr", "SceKernelThreadMgr", "SceKernelDmacMgr", "SceSblSmschedProxy",
-                                    "SceSblAuthMgr", "SceProcessmgr", "SceIofilemgr", "SceKernelModulemgr"}));
+    CHECK(s.modules_started() == kModules);
     // By now the non-secure world's loader has said something too, on the same port.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
@@ -521,7 +538,8 @@ void skbl_slice(std::uint64_t slice) {
     MachineOptions options;
     CHECK(options.arm_slice != slice);
     options.arm_slice = slice;
-    boot_for_digest("skbl_slice_" + std::to_string(slice), real, options);
+    // One instruction at a time takes minutes from 0xA9 on: that run ends there.
+    boot_for_digest("skbl_slice_" + std::to_string(slice), real, options, slice != 1);
 }
 void skbl_fresh() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
@@ -546,9 +564,13 @@ void skbl_same_run() {
         return digest;
     };
     const std::string reference = digest_of("kernel_starts");
-    CHECK(reference.find("arm0 0xa9 ") != std::string::npos);
+    const std::size_t end = reference.find(kEndMark);
+    CHECK(end != std::string::npos);
+    const std::string codes = reference.substr(0, end);
+    for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
+        CHECK(codes.find(std::string(who) + " 0xa9 ") != std::string::npos);
     for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
-        if (digest_of(test) != reference)
+        if (digest_of(test) != (std::string(test) == "skbl_slice_1" ? codes : reference))
             throw TestFailure(std::string(test) + " did not run as kernel_starts did: compare their files in " +
                               digest_file(test).parent_path().string());
 }
@@ -595,6 +617,11 @@ void run_command_real_to_a9() {
     for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
         CHECK(starting(whole, std::string(who) + ": progress: 0xa9") == 1);
     CHECK(starting(whole, "stopped beyond what this build models: bus fault at pc ") == 1);
+    CHECK(std::count_if(whole.begin(), whole.end(), [](const std::string& line) { return line.find("stopped beyond") == 0 && line.find(kDefaultEnd.detail) != std::string::npos; }) == 1);
+    std::size_t next = 0;  // the modules' lines, in order
+    for (const std::string& line : whole)
+        next += next < kModules.size() && line.find("arm0: uart: [" + kModules[next] + " ") == 0 && line.find(" OK") != std::string::npos;
+    CHECK(next == kModules.size());
     CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") < whole.size());
     CHECK(whole.back() == "reached 0xa9, the last progress code this build is known to reach: then it stopped, beyond what this build models");
     std::printf("  report lines: %zu with --until 0xa9, %zu without\n", to_a9.size(), whole.size());

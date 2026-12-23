@@ -237,7 +237,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a9
+set_tests_properties(kernel_starts kernel_starts_silent skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a9
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)
