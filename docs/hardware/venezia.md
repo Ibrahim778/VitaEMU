@@ -13,7 +13,7 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 - Shared RAM: 128 KiB at `0x1F840000`. The first word is a state: the ARM writes 1 before it lets the
   cores go, the firmware 8 when it is ready; `0x10000` is "powered down", `0x80000` "back again".
 - Doorbells: pervasive `+0x6000`. `+0x110 + 4n` rings slot *n* there, `+0x010 + 4n` is the ring back,
-  whose ones the ARM clears. Interrupts 80-95 for slots 0-15; 56 and 57 for the VIP's.
+  whose ones the ARM clears. Interrupts 80-95 for slots 0-15. What would be slots 16 and 17 is the VIP's ([vip.md](vip.md)).
 - A slot is 0x100 bytes from `+0x400` of the RAM: command (`+0x00`: the call's number, and `0x10000`
   to be told when it is done), a number that counts up (`+0x04`), arguments (from `+0x08`), result
   (`+0x18`), state (`+0x1C`: 1 begun, 2 done, 3 and a ring back when somebody waits).

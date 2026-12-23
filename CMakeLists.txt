@@ -309,7 +309,7 @@ foreach(t
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
-        png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
+        png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
@@ -323,7 +323,7 @@ foreach(t
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_set_up_blocks vita_machine_memory_map vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep

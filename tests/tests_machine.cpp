@@ -1789,6 +1789,81 @@ void vita_machine_memory_map() {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// The VIP as its driver starts it: image, memory, clock and gate, and the reset let go. Two of
+// the mailbox's words are its own, whatever happens to Venezia.
+void vita_machine_vip() {
+    constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000, kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
+    const auto timed = [&](std::uint32_t level) {
+        VitaMachine m(small());
+        std::uint32_t v = 0;
+        const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
+        const auto get = [&](Addr at) { CHECK(m.arm_bus.read(at, 4, v)); return v; };
+        Asm a(0x0080'0000);
+        a.ldc(r1, c_id); a.srli(r1, 16);
+        a.li(r2, 0xE310'8000 + 0x2004); a.lw(r3, r2);          // lock 2, which the ARM has
+        a.li(r4, armmap::dram + 0x104); a.mov(r5, r1); a.slli(r5, 3); a.add3(r4, r4, r5); a.sw(r3, r4);
+        a.li(r6, 10000); a.label("wait"); a.addi(r6, -1); a.nop(); a.nop(); a.bnei(r6, 0, "wait");
+        a.li(r2, 0xE310'6054); a.mov(r5, r1); a.slli(r5, 2); a.sub(r2, r5); a.movi8(r3, 4); a.sw(r3, r2);
+        a.halt();
+        const Bytes code = a.bytes();
+        Bytes turned((code.size() + 7) & ~std::size_t{7});
+        for (std::size_t i = 0; i < code.size(); i++)
+            turned[i ^ 6] = code[i];
+        CHECK(m.arm_bus.write_block(kImage, turned));
+        arm::Prog p = arm::park_other_cores();
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+
+        CHECK(get(kLock + 0x2000) == 0 && get(kLock + 0x2000) == 1);
+        put(armmap::pervasive + 0x2034, 1);
+        put(armmap::pervasive + 0x180, 0);
+        put(kTwo + 0x100, kImage);
+        for (const Addr o : {0x110, 0x114, 0x118, 0x11C, 0x120, 0x200, 0x204, 0x208, 0x20C, 0x210, 0xF60, 0xF64, 0xF68, 0xF6C, 0xF70}) {
+            put(kTwo + o, 0x4000'0000);
+            CHECK(get(kTwo + o) == 0x4000'0000);
+        }
+        for (Addr o = 0x248; o < 0x26C; o += 4)
+            CHECK(get(kTwo + o) == 0);  // nothing was refused
+        put(armmap::pervasive + 0x3030, level);
+        put(armmap::pervasive + 0x1034, 1);
+        put(armmap::pervasive + 0x1034, 0);
+        CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        const Picoseconds took = m.scheduler.now();
+        CHECK(get(armmap::dram + 0x100) == 1 && get(armmap::dram + 0x108) == 1);
+        // Which interrupt core 0 would take: 56 and 57 are for it, and it hides none.
+        put(armmap::gic_distributor + 0x838, 0x0101);
+        put(armmap::gic_distributor + 0x104, 3u << 24);
+        put(armmap::gic_distributor, 1);
+        put(armmap::gic_cpu + 4, 0xF0);
+        put(armmap::gic_cpu, 1);
+        const auto taken = [&] {
+            const std::uint32_t id = get(armmap::gic_cpu + 0xC);
+            put(armmap::gic_cpu + 0x10, id);
+            return id;
+        };
+        CHECK(get(kMail + 0x50) == 4 && get(kMail + 0x54) == 4 && taken() == 56);
+        put(armmap::pervasive + 0x1030, 1);                     // Venezia's reset is not theirs
+        CHECK(get(kMail + 0x54) == 4);
+        put(kMail + 0xD0, 4);
+        CHECK(get(kMail + 0x50) == 0 && taken() == 57);
+        put(armmap::pervasive + 0x1034, 1);
+        CHECK(get(kMail + 0x54) == 0 && taken() == 1023);
+        put(kLock + 0x2000, 0);
+        CHECK(get(kLock + 0x2000) == 0);
+        return took;
+    };
+    // 40,000 instructions at 222 MHz and at 55: 180 and 727 microseconds.
+    const Picoseconds fast = timed(6), slow = timed(2);
+    CHECK(fast > 170'000'000 && fast < 200'000'000);
+    CHECK(slow > 3 * fast && slow < 5 * fast);
+
+    // A level that is none, with the cores let go.
+    VitaMachine m(small());
+    CHECK(m.arm_bus.write(kTwo + 0x100, 4, kImage) && m.arm_bus.write(armmap::pervasive + 0x3030, 4, 7) && m.arm_bus.write(armmap::pervasive + 0x1034, 4, 0));
+    CHECK(m.cmep.diag.stopped());
+}
+
 // ---- the eMMC from the ARM
 
 std::uint32_t word_at(VitaMachine& m, Addr at);
@@ -3970,6 +4045,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_vip"] = vita_machine_vip;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;

@@ -1,0 +1,91 @@
+# The VIP
+
+The decoder of H.264 video: two Toshiba MeP cores, **PU0** and **PU1**, and the units they drive.
+The ARM's kernel loads a firmware for them, and VitaEMU runs that firmware (`src/hw/vip/`). Everything
+here was seen in what the firmware of 3.65 and the ARM's driver do; there is no description of the
+hardware. The image holds a second firmware in its other half, which nothing was seen to use.
+
+PU0 takes the stream apart: start codes, parameter sets, slice headers. PU1 decodes: it gives the
+picture units one macroblock at a time and moves what they made to memory. VitaEMU has the units as
+one H.264 decoder of its own (`src/hw/venezia/`, shared with Venezia's).
+
+## Byte order
+
+The cores count bytes from the other end on a bus of 64 bits. An access of `size` bytes at `a` is a
+little-endian one at `a ^ (8 - size)`, in memory and in registers. A word that a core writes at `...0`
+is at `...4` for the ARM. Bytes that the ARM wrote in a row are turned round when a core reads them, so
+PU0 has 0x1600-0x19FF of its bank 1 a second time, 0x400 higher, with each 8 bytes reversed.
+
+## From the ARM
+
+| Address | What |
+|---|---|
+| pervasive `+0x1034`, `+0x2034` | reset (bit 0 let go starts both cores) and clock gate |
+| `+0x3030` | the clock's level: 0 none, 1-6 for 41, 55, 83, 111, 166, 222 MHz |
+| `+0x6050`, `+0x6054` | what each core says; ones stay until the ARM writes them at `+0x60D0`, `+0x60D4`. Interrupts 56 and 57 |
+| `+0x6150`, `+0x6154` | what the ARM says to each core: its interrupt 1 |
+| `+0x8000 + 0x1000n` | eight locks: who reads 0 has it, writing 0 gives it back. The cores use the word 4 higher |
+| `+0x10100` | where the image is |
+| `+0x10110`, `+0x10114` | where the work memory's two spaces begin: space 1, space 0 |
+| `+0x10118`-`+0x10120`, `+0x10200`-`+0x10210`, `+0x180` | controls, a window, two ranges, access to the registers: storage |
+| `+0x10248`-`+0x10268` | what was refused: nothing |
+| `+0x10F60`, `+0x10F64` | where the memory of the pictures begins for the IFTUs: space 1, space 0 |
+
+Everything else goes through shared memory, which the cores poll.
+
+## From the cores
+
+| Address | What |
+|---|---|
+| `0x00000000`, `0x00800000` | the image: its first 0x3000 bytes, all of it |
+| `0x00200000` | bank 0, 16 KB: code, and the vectors (`0x00200030 + 4n`, one for each interrupt) |
+| `0x00600000` | bank 1, 64 KB: PU0's stream buffers; the RAM of PU1's units |
+| `0x40000000` and up | memory as it is; the mailbox and the locks |
+
+`$id` is the core's number at bit 16. Fw1's cores never sleep: with nothing to do they count down in a
+loop, which is done in one step here.
+
+**Work memory** is addressed by columns: bits 19-28 are the column of 8 bytes, bits 3-18 the line of
+8 KB, bits 29-31 the space. So `linear = (a >> 16 & 0x1FF8) | (a << 10 & 0x1FFFE000) | (a & 7)`.
+
+**A picture** has 4 columns of 8 bytes and 12 lines for each macroblock: columns 0 and 2 are the left
+and right half of the even lines, 1 and 3 of the odd ones, and the lines are Y, CbCr, Y. It begins 8
+columns in and 2 lines down (`+0x400010`); the firmware repeats the edges around it. For the IFTUs, whose
+format this is `0x80140000`, the address has the line's low twelve bits at 3-14, the column at 15-24 and
+the line's high four at 25-28.
+
+## Registers on the control bus
+
+Both cores: interrupts 0000-0007, the DMA 1000-1006 (a second request can wait behind the first; forms
+with columns, fills and lists), a timer 4000-4004, some words that are only kept.
+
+| PU0 | What |
+|---|---|
+| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, copies, stops after a count. The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
+| 7001-7021 | the bitstream unit: bits, Exp-Golomb codes, parameter sets and slice headers to words at bank 1 + 0x800, slice data through a buffer of two halves to memory. Interrupts 5, 6, 7, 9, 10 |
+
+| PU1 | What |
+|---|---|
+| 5000 | prediction |
+| 6000-601A | the slots where macroblocks wait for the DMA |
+| 6200 | a divider |
+| 7000 | slice, and one macroblock at each command |
+| 7100, 7200, 7300 | transform, a count of macroblocks done, motion |
+| 7400 | deblocking |
+| 7500 | channels: the addresses of what goes to memory for a macroblock |
+| 7600, 7700 | reference lists, weights |
+
+## How the units are made here
+
+- The decoder decodes from the slice's data as PU1 gives it, and reports one macroblock at a time.
+- References are read from memory as a slice begins; they may have been written by anybody.
+- Each finished macroblock is put in its slot, from where the firmware moves it to memory. What the
+  firmware moves there from elsewhere goes back into the decoder's picture: it hides errors this way.
+- Fields and MBAFF stop the run with a plain reason.
+- What PU0 and PU1 hand each other for the arithmetic code, the weights and the motion is our own
+  form: both ends of it are ours.
+
+`docs/STANDINS.md`, 131-145. Tested by `vip_*`, `mep_swapped_lanes`, `mep_own_vectors`,
+`picture_from_the_vip`, `vita_machine_vip`. On a bench with the real firmware, 150 pictures of 5 streams
+(Baseline, Main with CABAC and B pictures, High) and 60 of a 720p film are equal to those of
+Windows' decoder to the bit.

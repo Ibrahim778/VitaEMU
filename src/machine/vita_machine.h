@@ -15,6 +15,7 @@
 #include "core/scheduler.h"
 #include "cpu/arm/arm_core.h"
 #include "hw/arm/gic.h"
+#include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
@@ -161,10 +162,10 @@ public:
     std::string where() const;
 
 private:
-    // Venezia's eight cores have one turn together.
-    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kProcessors = 6, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6;  // for diagnostics, where each core counts
-    static_assert(kVenezia0 + Venezia::kCores == Diagnostics::kProcessors);
+    // Venezia's eight cores have one turn together, and so have the VIP's two.
+    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kProcessors = 7, kNobody = kProcessors };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores;  // for diagnostics, where each core counts
+    static_assert(kVip0 + Vip::kCores == Diagnostics::kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
@@ -177,7 +178,12 @@ private:
     void annotate(MachineEvent& event);
     void apply_reset_write(Picoseconds at);
     bool runnable(unsigned processor) const {
-        return processor == kCmep ? cmep_state_ == CmepState::Running : processor == kVenezia ? !venezia_->held() : released_;
+        switch (processor) {
+        case kCmep: return cmep_state_ == CmepState::Running;
+        case kVenezia: return !venezia_->held();
+        case kVip: return !vip_->held() && vip_instruction_ != 0;
+        default: return released_;
+        }
     }
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.
@@ -192,6 +198,7 @@ private:
     void map_lowio();
     void map_display();
     void map_gpu();
+    void map_vip();
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
@@ -222,6 +229,8 @@ private:
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::shared_ptr<Venezia> venezia_;
+    std::shared_ptr<Vip> vip_;
+    Picoseconds vip_instruction_ = 0;     // 0: it has no clock
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;

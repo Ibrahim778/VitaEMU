@@ -87,7 +87,8 @@ neither side is refused a register only the other is known to use.
 | Offset | Behaviour |
 |---|---|
 | `0x1030` | reset of Venezia: bit 0 let go starts it ([venezia.md](venezia.md)) |
-| `0x6000`-`0x6FFF` | Venezia's doorbells |
+| `0x1034`, `0x3030`, `0x8000`-`0xFFFF`, `0x10100`-`0x10268`, `0x10F60`-`0x10F70` | the VIP's reset, clock, locks and windows ([vip.md](vip.md)) |
+| `0x6000`-`0x6FFF` | Venezia's doorbells; six words of them are the VIP's |
 | `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
 | `0x3004`, `0x0140` | the ARM cores' clock and its divider: storage. The cores do not change their speed |
 | `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |

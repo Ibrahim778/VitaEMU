@@ -25,7 +25,7 @@ class MepCpu;
 
 class Venezia : public Device {
 public:
-    static constexpr unsigned kCores = 8, kSlots = 18;
+    static constexpr unsigned kCores = 8, kSlots = 16;
     static constexpr std::uint64_t kClockHz = 266'700'000;
     struct Memory {
         Addr base = 0;

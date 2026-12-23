@@ -33,6 +33,10 @@ void Pervasive::reset() {
     bus_status_ = kStatusAtReset;
     if (venezia)
         venezia->reset();
+    if (vip)
+        vip->reset();
+    if (vip_locks)
+        vip_locks->reset();
 }
 
 namespace {
@@ -68,6 +72,10 @@ bool is_kernel_block(Addr o) {
 bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44 || o == 0x10F54; }
 constexpr Addr kUsbReady = 0x10F30, kUsbGate = 0x2090;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
+constexpr Addr kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
+constexpr unsigned kVipLevels = 6;
+// From its cores, taken, to its cores: a word each. The rest of the page is Venezia's.
+bool is_vip_mail(Addr o) { return o >= 0x6050 && o < 0x6158 && ((o - 0x6050) & 0x7F) < 8; }
 // Voltage calibration words (sl/pervasive_clk.c): read-only.
 bool is_calibration(Addr o) {
     return !(o & 3) && ((o >= 0x4000 && o <= 0x4014) || (o >= 0x4040 && o <= 0x404C) || (o >= 0x4060 && o <= 0x406C) || (o >= 0x40A4 && o <= 0x40AC));
@@ -94,6 +102,7 @@ bool Pervasive::is_storage(Addr o) {
     // The clock of the ARM cores and its divider, which do not change how fast they run here.
     case 0x3004: case 0x0140:
     // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
+    // (0x0180: the access to the VIP's registers.)
     case 0x0034: case 0x0038: case 0x0084: case 0x0088: case 0x008C: case 0x017C: case 0x0190: case 0x10F58:
     case 0x3020: case 0x3030: case 0x3044: case 0x3060: case 0x3064: case 0x3068: case 0x3070: case 0x30A4:
     case 0x31D0: case 0x31E0: case 0x31F0: case 0x3210: case 0x3214:
@@ -105,6 +114,10 @@ bool Pervasive::is_storage(Addr o) {
         return false;
     if ((o >= 0x10300 && o <= 0x10310) || o == 0x10380 || (o >= 0x10390 && o <= 0x103BC) || o == 0x10400 || o == 0x10E08 || o == 0x10E44)
         return true;  // Venezia's windows on the memory, its interrupts and its start
+    // The VIP: its image and memory, a window and two ranges, what was refused (nothing is),
+    // and where the IFTUs find its pictures.
+    if (o == 0x10100 || (o >= 0x10110 && o <= 0x10120) || (o >= 0x10200 && o <= 0x10210) || (o >= 0x10248 && o <= 0x10268) || (o >= 0x10F60 && o <= 0x10F70))
+        return true;
     if ((o >= 0x1000 && o < 0x3000) && (is_skbl_block(o & 0xFFF) || is_kernel_block(o & 0xFFF)))
         return true;
     return (o >= 0x1120 && o <= 0x113C)     // UART resets
@@ -126,6 +139,10 @@ std::uint32_t Pervasive::peek(Addr offset) const {
 }
 
 std::uint32_t Pervasive::read(Addr offset, unsigned size) {
+    if (vip && is_vip_mail(offset))
+        return vip->read(offset - kVeneziaDoorbells, size);
+    if (vip_locks && offset >= kLocks && offset < kLocksEnd)
+        return vip_locks->read(offset - kLocks, size);
     if (venezia && offset - kVeneziaDoorbells < 0x1000)
         return venezia->read(offset - kVeneziaDoorbells, size);
     if (size != 4)
@@ -152,6 +169,10 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
 }
 
 void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
+    if (vip && is_vip_mail(offset))
+        return vip->write(offset - kVeneziaDoorbells, size, value);
+    if (vip_locks && offset >= kLocks && offset < kLocksEnd)
+        return vip_locks->write(offset - kLocks, size, value);
     if (venezia && offset - kVeneziaDoorbells < 0x1000)
         return venezia->write(offset - kVeneziaDoorbells, size, value);
     if (size == 4 && offset == kBusStatus) {
@@ -186,7 +207,13 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
             on_cmep_clock(mhz);
         return;
     }
+    if (offset == kVipClock && value > kVipLevels)
+        return diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
     regs_[offset] = value;
+    if (offset == kVipReset && on_vip_reset)
+        on_vip_reset(value & 1);
+    if (offset == kVipClock && on_vip_clock)
+        on_vip_clock(value);
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
     if (offset == kArmReset && events_)
