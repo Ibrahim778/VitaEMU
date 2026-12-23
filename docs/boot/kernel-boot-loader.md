@@ -164,9 +164,6 @@ line lengths and the SHA-256 of the first line. psp2 has further lines at a high
 debug level (chip revision, ASLR seed, memory, wake-up factor, hardware info); none
 was printed.
 
-This is the reverse of what the milestone's design assumed (a debug-port console made
-with `--dip`, a silent one by default).
-
 ## What runs today
 
 `vitaemu run` executes second_loader on the security processor and then the 3.65
@@ -217,8 +214,9 @@ firmware.
 1. `0x83` to `0x84`, core 0: pervasive set-up (hardware info and PLL configuration
    reads at `+0x300` onward, the GPU clock); timer gate and reset; memory controller
    I/O configuration; the compatibility RAM and register bus powered up, with
-   bus-idle polls; boot-device gate and reset; access modes; a long timer started;
-   the parameter block copied to `0x40200100`.
+   bus-idle polls; boot-device gate and reset; access modes; a long timer started.
+   After showing `0x84`, on a cold boot, it copies the parameter block to
+   `0x40200100`.
 2. `0x84` to `0x87`, all cores with barriers: a few CP14 and CP15 registers, a
    barrier, then `0x85`; core 0 builds page tables in secure DRAM from `0x40100000`,
    maps the device windows and sets up the bus firewall; every core loads its translation registers; core 0 sets
