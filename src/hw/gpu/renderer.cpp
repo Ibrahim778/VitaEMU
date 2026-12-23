@@ -7,9 +7,9 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <numeric>
 #include <optional>
 #include <thread>
-#include <unordered_map>
 #include <utility>
 
 #include "core/ram_gate.h"
@@ -90,7 +90,7 @@ struct Renderer::Triangle {
     float x0, y0;                   // where the planes start
     bool flat;                      // the same w everywhere
     float w[3], z[3];               // 1 / w and z: at the start, and per pixel across and down
-    std::vector<float> values;      // the same three for whatever is interpolated, over w
+    std::size_t values;             // in the picture's: the same three for whatever is interpolated, over w
 };
 
 struct Renderer::Picture {
@@ -113,7 +113,9 @@ struct Renderer::Picture {
     Shading background;
     std::vector<Shading> shadings;
     std::vector<Triangle> triangles;
-    std::vector<std::vector<std::uint32_t>> bins;
+    std::vector<float> values;
+    // The triangles of each tile, in order: those of tile n from starts[n] up to starts[n + 1]
+    std::vector<std::uint32_t> binned, starts;
 };
 
 // A picture, and all that it needs until it is drawn.
@@ -147,6 +149,7 @@ struct Renderer::Tile {
     alignas(32) std::array<Covered, kSamples> covered;
     unsigned words = 1;    // of a pixel
     unsigned samples = 1;  // that are used
+    const float* values = nullptr;  // of the picture's triangles
 
     // Two lines of pixels, where they are covered; after is called for each sample once the
     // program has run for it, and may take pixels away.
@@ -346,17 +349,26 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     struct Number {
         std::uint32_t vertex, copy;
     };
-    std::unordered_map<std::uint64_t, std::uint32_t> known;
+    // For each number one more than the place of its vertex, or 0. Those of the copies before are
+    // not above where the copy at hand began.
+    known_.clear();
     std::vector<Number> numbers;
     std::vector<std::uint32_t> order(count);
+    std::uint32_t began = 0;
     for (unsigned all = 0; all < count; all++) {
         const unsigned n = all % each;
         const Number number{wide ? static_cast<std::uint32_t>(raw[4 * n]) | raw[4 * n + 1] << 8 | raw[4 * n + 2] << 16
                                  : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8), all / each};
-        const auto [found, fresh] = known.try_emplace(std::uint64_t{number.copy} << 32 | number.vertex, static_cast<std::uint32_t>(numbers.size()));
-        if (fresh)
+        if (n == 0)
+            began = static_cast<std::uint32_t>(numbers.size());
+        if (number.vertex >= known_.size())
+            known_.resize(number.vertex + 1);
+        std::uint32_t& found = known_[number.vertex];  // one more than its place
+        if (found <= began) {
             numbers.push_back(number);
-        order[all] = found->second;
+            found = static_cast<std::uint32_t>(numbers.size());
+        }
+        order[all] = found - 1;
     }
 
     const PdsProgram fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
@@ -489,15 +501,19 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     return out;
 }
 
-void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::vector<Triangle>& out) const {
+void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Picture& picture) {
     // Corners on the screen, still times w; what lies behind the eye or far outside is cut off.
     const State& state = draw.state;
     const unsigned stride = draw.stride;
     const auto& vp = state.viewport;
-    std::vector<std::vector<float>> corners;
+    std::vector<float>& places = corners_;  // where all the corners are that there have been
+    std::vector<std::size_t>& corners = corners_left_;
+    places.resize(std::size_t{stride} * 3);
+    corners.assign({0, stride, std::size_t{stride} * 2});
     for (unsigned n = 0; n < 3; n++) {
         const float* const v = &draw.vertices[std::size_t{draw.triangles[3 * number + n]} * stride];
-        std::vector<float>& c = corners.emplace_back(v, v + stride);
+        float* const c = &places[std::size_t{n} * stride];
+        std::copy_n(v, stride, c);
         c[0] = v[0] * vp[1] + v[3] * vp[0];
         c[1] = v[1] * vp[3] + v[3] * vp[2];
         c[2] = v[2] * vp[5] + v[3] * vp[4];
@@ -506,40 +522,40 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::
                 return;
     }
     const float least = state.cull & 0x8000 && state.least_w > 0 ? state.least_w : 1e-6f;
-    const auto cut = [&](auto&& inside) {
-        std::vector<std::vector<float>> kept;
+    const auto cut_if = [&](auto&& inside) {
+        if (std::none_of(corners.begin(), corners.end(), [&](std::size_t c) { return inside(&places[c]) < 0; }))
+            return;
+        std::vector<std::size_t>& kept = corners_kept_;
+        kept.clear();
         for (std::size_t n = 0; n < corners.size(); n++) {
-            const std::vector<float>&a = corners[n], &b = corners[(n + 1) % corners.size()];
-            const float da = inside(a), db = inside(b);
+            const std::size_t a = corners[n], b = corners[(n + 1) % corners.size()];
+            const float da = inside(&places[a]), db = inside(&places[b]);
             if (da >= 0)
                 kept.push_back(a);
             if ((da >= 0) != (db >= 0)) {
-                std::vector<float>& c = kept.emplace_back(stride);
+                const std::size_t c = places.size();
+                kept.push_back(c);
+                places.resize(c + stride);
                 const float t = da / (da - db);
                 for (unsigned k = 0; k < stride; k++)
-                    c[k] = a[k] + (b[k] - a[k]) * t;
+                    places[c + k] = places[a + k] + (places[b + k] - places[a + k]) * t;
             }
         }
-        corners = std::move(kept);
+        corners.swap(kept);
     };
-    const auto out_of = [&](auto&& inside) { return std::any_of(corners.begin(), corners.end(), [&](const auto& c) { return inside(c) < 0; }); };
-    const auto cut_if = [&](auto&& inside) {
-        if (out_of(inside))
-            cut(inside);
-    };
-    cut_if([&](const std::vector<float>& c) { return c[3] - least; });
-    cut_if([&](const std::vector<float>& c) { return c[0] + kGuard * c[3]; });
-    cut_if([&](const std::vector<float>& c) { return kGuard * c[3] - c[0]; });
-    cut_if([&](const std::vector<float>& c) { return c[1] + kGuard * c[3]; });
-    cut_if([&](const std::vector<float>& c) { return kGuard * c[3] - c[1]; });
+    cut_if([&](const float* c) { return c[3] - least; });
+    cut_if([&](const float* c) { return c[0] + kGuard * c[3]; });
+    cut_if([&](const float* c) { return kGuard * c[3] - c[0]; });
+    cut_if([&](const float* c) { return c[1] + kGuard * c[3]; });
+    cut_if([&](const float* c) { return kGuard * c[3] - c[1]; });
 
     for (std::size_t fan = 1; fan + 1 < corners.size(); fan++) {
-        const std::vector<float>* c[3] = {&corners[0], &corners[fan], &corners[fan + 1]};
+        const float* c[3] = {&places[corners[0]], &places[corners[fan]], &places[corners[fan + 1]]};
         Triangle t{};
         int x[3], y[3];
         for (unsigned n = 0; n < 3; n++) {
-            x[n] = static_cast<int>(std::lround((*c[n])[0] / (*c[n])[3] * kFine));
-            y[n] = static_cast<int>(std::lround((*c[n])[1] / (*c[n])[3] * kFine));
+            x[n] = static_cast<int>(std::lround(c[n][0] / c[n][3] * kFine));
+            y[n] = static_cast<int>(std::lround(c[n][1] / c[n][3] * kFine));
         }
         const std::int64_t area = std::int64_t{x[1] - x[0]} * (y[2] - y[0]) - std::int64_t{x[2] - x[0]} * (y[1] - y[0]);
         const unsigned culled = state.cull & 3;
@@ -578,21 +594,23 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, std::
         };
         double over[3];
         for (unsigned n = 0; n < 3; n++)
-            over[n] = 1.0 / (*c[n])[3];
+            over[n] = 1.0 / c[n][3];
         plane(over[0], over[1], over[2], t.w);
-        plane((*c[0])[2] * over[0], (*c[1])[2] * over[1], (*c[2])[2] * over[2], t.z);
+        plane(c[0][2] * over[0], c[1][2] * over[1], c[2][2] * over[2], t.z);
         // A bias: so many of the least steps of depth, and so much of the steeper slope.
         const auto signed_five = [](std::uint32_t v) { return static_cast<float>(static_cast<int>(v & 31) - static_cast<int>(v & 16) * 2); };
         t.z[0] += signed_five(bias >> 16) * depth_step + signed_five(bias >> 21) * std::max(std::abs(t.z[1]), std::abs(t.z[2]));
-        t.flat = (*c[0])[3] == (*c[1])[3] && (*c[0])[3] == (*c[2])[3];
-        t.values.resize(std::size_t{stride - 4} * 3);
+        t.flat = c[0][3] == c[1][3] && c[0][3] == c[2][3];
+        t.values = picture.values.size();
+        picture.values.resize(t.values + std::size_t{stride - 4} * 3);
+        float* const values = picture.values.data() + t.values;
         for (unsigned k = 4; k < stride; k++) {
             if (t.flat)
-                plane((*c[0])[k], (*c[1])[k], (*c[2])[k], &t.values[(k - 4) * 3]);
+                plane(c[0][k], c[1][k], c[2][k], &values[(k - 4) * 3]);
             else
-                plane((*c[0])[k] * over[0], (*c[1])[k] * over[1], (*c[2])[k] * over[2], &t.values[(k - 4) * 3]);
+                plane(c[0][k] * over[0], c[1][k] * over[1], c[2][k] * over[2], &values[(k - 4) * 3]);
         }
-        out.push_back(std::move(t));
+        picture.triangles.push_back(t);
     }
 }
 
@@ -677,7 +695,6 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     picture.background = shading(memory, bases, {command[kBackground], command[kBackground + 1], command[kBackground + 2]}, nullptr);
     picture.shadings.reserve(target.draws.size());
     const unsigned across = (picture.width + kTile - 1) / kTile, down = (picture.height + kTile - 1) / kTile;
-    picture.bins.resize(std::size_t{across} * down);
     job->none.shades = false;
     for (const Draw& draw : target.draws) {
         const State& state = draw.state;
@@ -689,7 +706,7 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
         const Shading* shaded = nullptr;
         for (unsigned n = 0; n < draw.triangles.size() / 3; n++) {
             const std::size_t first = picture.triangles.size();
-            set_up(draw, n, picture.surface.step(), picture.triangles);
+            set_up(draw, n, picture.surface.step(), picture);
             for (std::size_t k = first; k < picture.triangles.size(); k++) {
                 Triangle& t = picture.triangles[k];
                 const std::uint32_t pass = t.front >> 25 & 7;
@@ -725,12 +742,23 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
                     t.right = std::min(t.right, static_cast<int>(((state.clip[0] & 0xFF) + 1) * kTile) - 1);
                     t.bottom = std::min(t.bottom, static_cast<int>(((state.clip[1] & 0xFF) + 1) * kTile) - 1);
                 }
-                for (int y = t.top / 32; y <= t.bottom / 32 && t.top <= t.bottom; y++)
-                    for (int x = t.left / 32; x <= t.right / 32 && t.left <= t.right; x++)
-                        picture.bins[static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x)].push_back(static_cast<std::uint32_t>(k));
             }
         }
     }
+    // Counted, then put in place
+    const auto tiles_of = [&](const Triangle& t, auto&& work) {
+        for (int y = t.top / 32; y <= t.bottom / 32 && t.top <= t.bottom; y++)
+            for (int x = t.left / 32; x <= t.right / 32 && t.left <= t.right; x++)
+                work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
+    };
+    picture.starts.assign(std::size_t{across} * down + 1, 0);
+    for (const Triangle& t : picture.triangles)
+        tiles_of(t, [&](std::size_t tile) { picture.starts[tile + 1]++; });
+    std::partial_sum(picture.starts.begin(), picture.starts.end(), picture.starts.begin());
+    picture.binned.resize(picture.starts.back());
+    std::vector<std::uint32_t> next = picture.starts;
+    for (std::size_t k = 0; k < picture.triangles.size(); k++)
+        tiles_of(picture.triangles[k], [&](std::size_t tile) { picture.binned[next[tile]++] = static_cast<std::uint32_t>(k); });
     // Visibility goes to the first core's table.
     for (std::uint32_t n = 0; n < job->counters.size(); n++)
         if (Job::Counter& counter = job->counters[n]; counter.used) {
@@ -747,7 +775,7 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
 void Renderer::draw_picture(Job& job) {
     const Picture& picture = job.picture;
     const unsigned across = (picture.width + kTile - 1) / kTile;
-    workers_->run(picture.bins.size(), [&](unsigned worker, std::size_t n) {
+    workers_->run(picture.starts.size() - 1, [&](unsigned worker, std::size_t n) {
         draw_tile(picture, static_cast<unsigned>(n % across), static_cast<unsigned>(n / across), *tiles_[worker]);
     });
     for (std::size_t n = 0; n < job.counts.size(); n++)
@@ -917,7 +945,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
                 to[n] = from ? static_cast<float>(tile_y * kTile + line + n / kTile) + 0.5f : static_cast<float>(tile_x * kTile + n % kTile) + 0.5f;
             return;
         }
-        const float* const p = &t->values[static_cast<std::size_t>(from - 4) * 3];
+        const float* const p = values + t->values + static_cast<std::size_t>(from - 4) * 3;
         for (unsigned n = 0; n < kLanes; n++)
             to[n] = p[0] + p[1] * px[n] + p[2] * py[n];
         if (!t->flat)
@@ -1072,7 +1100,10 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         tile.shade(picture.background, nullptr, tile_x, tile_y, line);
 
     const int left = static_cast<int>(tile_x * kTile), top = static_cast<int>(tile_y * kTile);
-    for (const std::uint32_t number : picture.bins[std::size_t{tile_y} * ((picture.width + kTile - 1) / kTile) + tile_x]) {
+    const std::size_t here = std::size_t{tile_y} * ((picture.width + kTile - 1) / kTile) + tile_x;
+    tile.values = picture.values.data();
+    for (std::uint32_t at = picture.starts[here]; at < picture.starts[here + 1]; at++) {
+        const std::uint32_t number = picture.binned[at];
         const Triangle& t = picture.triangles[number];
         // Each side: its value at the samples of the tile's first pixel, and per pixel across and down.
         std::int64_t start[Tile::kSamples][3], across[3], down[3];

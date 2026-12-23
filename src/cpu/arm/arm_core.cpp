@@ -67,6 +67,7 @@ struct ArmCore::Impl {
     std::deque<Gap> gaps;       // Unicorn holds pointers to these
     bool gaps_mapped = false;
     bool has_run = false;
+    bool whole_stretches = false;  // see run_whole_stretches()
     bool running = false;
     // Stopped at a wfi, which an interrupt line ends, or at a wfe, which an event or an
     // unmasked line ends.
@@ -108,6 +109,7 @@ struct ArmCore::Impl {
             // No stop address: a run ends by its count, a sleep or a stop from here.
             must(uc_ctl_exits_enable(uc), "exits");
             must(uc_vita_set_trace(uc, &on_cpu_event, this), "trace");
+            must(uc_vita_whole_blocks(uc, whole_stretches), "whole blocks");
             uc_hook hook = 0;
             must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
                              reinterpret_cast<void*>(&on_bad_fetch), this, 1, 0),
@@ -495,7 +497,7 @@ struct ArmCore::Impl {
             say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc));
             return RunResult{done, StopReason::Sleep};
         }
-        if (!left || sent_event || ended)
+        if (!left || sent_event || ended || (whole_stretches && done))
             return RunResult{done, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
@@ -506,6 +508,11 @@ struct ArmCore::Impl {
 
 ArmCore::ArmCore(unsigned index, Bus& bus, Diagnostics& diag) : impl_(std::make_unique<Impl>(this, index, bus, diag)) {}
 ArmCore::~ArmCore() = default;
+
+void ArmCore::run_whole_stretches(bool on) {
+    impl_->whole_stretches = on;
+    must(uc_vita_whole_blocks(impl_->uc, on), "whole blocks");
+}
 
 void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
     Impl& s = *impl_;

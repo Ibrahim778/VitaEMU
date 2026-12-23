@@ -63,6 +63,10 @@ public:
     // is set, which it then clears instead; that sleep ends at a run that finds the
     // register set (see signal_event) or a line high that CPSR does not mask.
     RunResult run(std::uint64_t max_instructions) override;
+    // Whether run() may stop with Budget before max_instructions, but not before the first: when
+    // the instructions up to the next branch are more than are left. Off at first. The translator
+    // makes a copy of each such stretch for every place where a run ends in its middle.
+    void run_whole_stretches(bool on);
     // 0 = IRQ, 1 = FIQ. Level-sensitive: a line held high is taken whenever the guest
     // has it unmasked, before the next instruction, also when it is raised from inside
     // this core's run (by a device the core is writing to).

@@ -163,6 +163,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     cmep.diag.name_processor(kCmep, "cmep");
     for (unsigned n = 0; n < cores_.size(); n++) {
         cores_[n] = std::make_unique<ArmCore>(n, arm_bus, cmep.diag);
+        cores_[n]->run_whole_stretches(true);
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());

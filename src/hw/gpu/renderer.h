@@ -83,7 +83,7 @@ private:
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms);
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of);
     // depth_step: the unit of a depth bias
-    void set_up(const Draw& draw, unsigned number, float depth_step, std::vector<Triangle>& out) const;
+    void set_up(const Draw& draw, unsigned number, float depth_step, Picture& picture);
     void draw_picture(Job& job);
     void hand_over(std::unique_ptr<Job> job);
     void wait_for(std::uint64_t picture);
@@ -96,6 +96,9 @@ private:
     std::unique_ptr<UsseMachine> machine_;  // for vertices and what is the same for all pixels
     std::unique_ptr<Workers> workers_;
     std::vector<std::unique_ptr<Tile>> tiles_;  // one for each worker
+    std::vector<std::uint32_t> known_;           // of draw
+    std::vector<float> corners_;                 // of set_up: their values, and where those that are left and kept start
+    std::vector<std::size_t> corners_left_, corners_kept_;
 
     // The pictures that are drawn apart, numbered from 1 on.
     bool apart_ = false;

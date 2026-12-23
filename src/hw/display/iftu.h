@@ -38,6 +38,13 @@ public:
     const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const;
 
 private:
+    // What converts from one kind of format to the other. Null, or why it cannot be done.
+    struct Matrix {
+        std::int32_t m[9], add[3], high[3], low[3];
+        bool nothing;  // it changes nothing, as most
+    };
+    const char* matrix(Matrix& k) const;
+
     std::array<std::uint32_t, 0x100> regs_{};
 };
 

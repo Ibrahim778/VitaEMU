@@ -175,7 +175,14 @@ void iftu_quick_planes() {
     for (unsigned i = 0; i < 2048; i++)
         s.bus.write(kRam + 4 * i, 4, i % 7 == 0 ? i << 8 : i % 7 == 1 ? 0xFF000000 | i : v = v * 1664525 + 1013904223);
     head.write(0x2000, 4, 1);
-    for (const std::uint32_t format : {0x10u, 0x20u})
+    for (const Addr plane : {0x0000u, 0x1000u}) {  // a matrix of ones, for targets of the other kind
+        for (const Addr one : {0x138u, 0x148u, 0x158u})
+            head.write(plane + one, 4, 0x200);
+        head.write(plane + 0x15C, 4, 0x3FF);
+        head.write(plane + 0x164, 4, 0x3FF);
+    }
+    constexpr std::uint32_t kFormats[][2] = {{0x10, 0x10}, {0x20, 0x10}, {0x10, 0x2000}, {0x20, 0x2000}};
+    for (const auto& [format, target] : kFormats)
         for (const std::uint32_t way : {0u, 2u, 4u})  // 0: not blended
             for (const std::uint32_t own : {0u, 1u})
                 for (const bool both : {false, true}) {
@@ -185,6 +192,7 @@ void iftu_quick_planes() {
                         set_bank(head, 0x1200, kRam + 0x1000, 32, 15);
                         for (const Addr plane : {0x0000u, 0x1000u}) {
                             head.write(plane + 0x240, 4, format);
+                            head.write(plane + 0x2A0, 4, target);
                             head.write(plane + 0x248, 4, 15 + cut);
                             head.write(plane + 0x264, 4, cut);
                             head.write(plane + 0x254, 4, 8);

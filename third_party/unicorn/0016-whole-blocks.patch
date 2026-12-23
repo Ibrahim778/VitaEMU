@@ -1,0 +1,89 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index ea547630..92b97982 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -299,6 +299,9 @@ struct uc_struct {
+     /* VitaEMU: runs that are counted; see uc_vita_run() */
+     void (*vita_run)(struct uc_struct *uc, uint64_t count);
+     uint64_t (*vita_left)(struct uc_struct *uc);
++    bool vita_whole_blocks; /* see uc_vita_whole_blocks() */
++    bool vita_short;        /* the run ends before a block that does not fit */
++    uint64_t vita_count;    /* of the run */
+     bool vita_undone;  /* the instruction in progress was taken off the count */
+     bool vita_abandon; /* uc_vita_abandon() was called from an access */
+     uintptr_t vita_ra; /* the host address that last wrote the CPSR or a register */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 5a6b305a..a07fac69 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1171,6 +1171,14 @@ uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
+ UNICORN_EXPORT
+ uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left);
+ 
++/*
++ VitaEMU: whether uc_vita_run() may return with fewer instructions than count left
++ to do, when the next block of translated code has more than those. It does at least
++ one, so the first block of a run may still be cut short. Off at first.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_whole_blocks(uc_engine *uc, bool on);
++
+ /*
+  VitaEMU: for a device access or a trace callback: how many instructions are left
+  behind the one in progress, and where that one is (after a halt: which it was).
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index 7a1dc491..aa95cf24 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -571,6 +571,11 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
+         cpu_neg(cpu)->icount_decr.u16.low = insns_left;
+         cpu->icount_extra = left - insns_left;
+         if (insns_left > 0 && insns_left < tb->icount) {
++            if (cpu->uc->vita_whole_blocks && left < cpu->uc->vita_count) {
++                cpu->uc->vita_short = true;
++                cpu->exit_request = 1;
++                return;
++            }
+             cpu->cflags_next_tb = curr_cflags(cpu->uc) | insns_left;
+         }
+         return;
+diff --git a/qemu/softmmu/cpus.c b/qemu/softmmu/cpus.c
+index c5806354..a6e526fc 100644
+--- a/qemu/softmmu/cpus.c
++++ b/qemu/softmmu/cpus.c
+@@ -247,12 +247,14 @@ void vita_run(struct uc_struct *uc, uint64_t count)
+     cpu->icount_extra = count - cpu->icount_decr_ptr->u16.low;
+     uc->vita_undone = false;
+     uc->vita_abandon = false;
++    uc->vita_count = count;
++    uc->vita_short = false;
+     do {
+         uc->quit_request = false;
+         uc->size_recur_mem = 0;
+         r = cpu_exec(uc, cpu);
+     } while (!uc->stop_request && !uc->invalid_error && r != EXCP_HLT &&
+-             vita_left(uc));
++             vita_left(uc) && !uc->vita_short);
+     uc->exit_request = 0;
+     cpu->exit_request = 0;
+     cpu->icount_decr_ptr->u16.high = 0;
+diff --git a/uc.c b/uc.c
+index 631140be..e36f4e4c 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3180,6 +3180,15 @@ uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left)
+     return err;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_vita_whole_blocks(uc_engine *uc, bool on)
++{
++    UC_INIT(uc);
++    uc->vita_whole_blocks = on;
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
+ UNICORN_EXPORT
+ uc_err uc_vita_progress(uc_engine *uc, uint64_t *left, uint32_t *pc)
+ {

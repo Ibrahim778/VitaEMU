@@ -286,6 +286,24 @@ void arm_thumb_it_block_counts() {
           whole.core.reg(2) == rig.core.reg(2) && whole.core.reg(2) > 5);
 }
 
+// A run of whole stretches stops before a stretch that has more instructions than are left,
+// but does at least one; the rest of the count is done by the next run.
+void arm_runs_whole_stretches() {
+    Rig rig;
+    rig.load(0, {add_imm(0, 0, 1), add_imm(1, 1, 1), add_imm(2, 2, 1), add_imm(3, 3, 1), b(0x10, 0)});  // five at a time
+    CHECK(rig.core.run(12).cycles == 12 && rig.core.pc() == 8);
+    rig.core.run_whole_stretches(true);
+    RunResult r = rig.core.run(3);  // to the end of what was cut short
+    CHECK(r.reason == StopReason::Budget && r.cycles == 3 && rig.core.pc() == 0);
+    r = rig.core.run(12);
+    CHECK(r.reason == StopReason::Budget && r.cycles == 10 && rig.core.pc() == 0);
+    r = rig.core.run(2);  // the first may be cut short
+    CHECK(r.reason == StopReason::Budget && r.cycles == 2 && rig.core.pc() == 8);
+    CHECK(rig.core.instructions() == 27 && rig.core.reg(0) == 6 && rig.core.reg(3) == 5);
+    rig.core.reset();
+    CHECK(rig.core.run(12).cycles == 10);  // a reset does not change it
+}
+
 // Whatever the lengths of the runs, the same happens after the same number of
 // instructions: accesses to a device in the middle of straight code and inside an IT
 // block, an interrupt that one of them raises, aborts, undefined instructions and svc.
@@ -2272,6 +2290,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
     tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
+    tests["arm_runs_whole_stretches"] = arm_runs_whole_stretches;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
     tests["arm_shares_ram"] = arm_shares_ram;
