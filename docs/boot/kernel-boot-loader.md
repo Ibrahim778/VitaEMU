@@ -295,11 +295,13 @@ Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_
   order, the monitor calls, every core in the non-secure world at the end, the interrupt
   controller on for both worlds and idle, where the run stops, and that only the first
   console touches the second DDR controller.
-- `skbl_repeatable`: two runs give the same digest (each core's instruction count and
-  the clock at every code).
-- `skbl_slice_1`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`: the digest is the
-  same at other ARM slices, and when the cores forget translated code and addresses
-  before every turn.
+- `skbl_repeatable`, `skbl_slice_1`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`: the
+  same boot once more, at other ARM slices, and with the cores forgetting translated code
+  and addresses before every turn. Each checks what `skbl_reaches_a9` does about the end,
+  and leaves the digest of its run (each core's instruction count and the clock at every
+  code).
+- `skbl_same_run`: those digests and `skbl_reaches_a9`'s are one and the same. ctest runs the
+  others first; on its own it is skipped.
 - `run_command_real_to_a9`: the command's report and exit status, with and without
   `--until 0xa9`.
 

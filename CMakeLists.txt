@@ -50,7 +50,18 @@ FetchContent_Declare(unicorn
     PATCH_COMMAND ${CMAKE_COMMAND} -DPATCHES=${unicorn_patches_hash}
                   -P ${CMAKE_SOURCE_DIR}/third_party/unicorn/apply.cmake)
 
+# Other people's code is optimised in the Debug build too: the tests that boot the real
+# firmware spend much of their time in it. Ours is not, and keeps its run-time checks.
+if(MSVC)
+    set(our_c_flags_debug "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/Od" "/O2" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/Ob0" "/Ob2" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+endif()
 FetchContent_MakeAvailable(mbedtls miniz unicorn)
+if(MSVC)
+    set(CMAKE_C_FLAGS_DEBUG "${our_c_flags_debug}")
+endif()
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8)
@@ -215,7 +226,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel skbl_reaches_a9 skbl_silent_a9 skbl_repeatable
-        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a9)
+        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_same_run run_command_real_to_a9)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
@@ -224,6 +235,13 @@ endforeach()
 add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
-# These run the real firmware two or three times over.
+# These run the real firmware slowly, or more than once.
 set_tests_properties(skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a9
                      PROPERTIES TIMEOUT 900)
+# Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
+set(digest_tests skbl_reaches_a9 skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/digests)
+set_tests_properties(${digest_tests} PROPERTIES FIXTURES_SETUP skbl_digests)
+set_tests_properties(skbl_same_run PROPERTIES FIXTURES_REQUIRED skbl_digests)
+set_tests_properties(${digest_tests} skbl_same_run
+                     PROPERTIES ENVIRONMENT VITAEMU_DIGEST_DIR=${CMAKE_BINARY_DIR}/digests)

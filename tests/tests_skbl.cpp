@@ -8,8 +8,11 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -346,11 +349,41 @@ void skbl_starts_secure_kernel() {
     CHECK(status == 0x10000003);
 }
 
+// Tests that boot the default console to the end leave the digest of the run (every code
+// any processor showed, at which instruction and when) for skbl_same_run to compare, so
+// that each boots once. ctest names the directory; a test run by hand has none, and then
+// checks only its own run.
+fs_path digest_file(const std::string& test) {
+    const char* dir = std::getenv("VITAEMU_DIGEST_DIR");
+    return dir && *dir ? fs_path(dir) / (test + ".txt") : fs_path();
+}
+// Before the boot, so that a run that fails leaves none behind.
+void forget_digest(const std::string& test) {
+    if (const fs_path file = digest_file(test); !file.empty())
+        std::filesystem::remove(file);
+}
+void keep_digest(const std::string& test, const VitaMachine& vm) {
+    const fs_path file = digest_file(test);
+    if (file.empty())
+        return;
+    std::ofstream out(file, std::ios::binary);
+    out << vm.digest();
+    out.close();
+    CHECK(out.good());
+}
+void boot_for_digest(const std::string& test, RealFirmware& real, const MachineOptions& options = {}) {
+    forget_digest(test);
+    Skbl s(real, options);
+    s.to_the_end();
+    keep_digest(test, s.vm);
+}
+
 // To where this build ends, on the console as generated: a development kit's branches.
 void skbl_reaches_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
+    forget_digest("skbl_reaches_a9");
     Skbl s(real);
     unsigned ddrc1 = 0;
     count_ddrc1(s, ddrc1);
@@ -364,6 +397,7 @@ void skbl_reaches_a9() {
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
     std::printf("%s", s.vm.digest().c_str());  // codes, instruction counts and times: nothing of the firmware's
+    keep_digest("skbl_reaches_a9", s.vm);
 }
 
 // The same with DIP switch 32: a released console's branches, and no text.
@@ -382,19 +416,13 @@ void skbl_silent_a9() {
     std::printf("%s", s.vm.digest().c_str());
 }
 
-// The digest of a run to where this build ends: every code any processor showed.
-std::string digest_at_the_end(RealFirmware& real, const MachineOptions& options = {}) {
-    Skbl s(real, options);
-    s.to_the_end();
-    return s.vm.digest();
-}
-
-// The same console and settings give the same run, to the instruction.
+// The same console and settings give the same run, to the instruction: this one and
+// skbl_reaches_a9's.
 void skbl_repeatable() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
-    CHECK(digest_at_the_end(real) == digest_at_the_end(real));
+    boot_for_digest("skbl_repeatable", real);
     // --until acts when the slice ends. At a slice of one instruction that is the one
     // that showed the code.
     MachineOptions options;
@@ -408,22 +436,43 @@ void skbl_repeatable() {
 // No setting of the emulator's own changes the run: not how long a core that is awake
 // alone runs before the machine looks up from it, and not whether translated code and
 // addresses are kept from one turn to the next. Tests of their own, to run side by side.
-void same_run_with(const MachineOptions& options) {
+void skbl_slice(std::uint64_t slice) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
-    CHECK(digest_at_the_end(real, options) == digest_at_the_end(real));
-}
-void skbl_slice(std::uint64_t slice) {
     MachineOptions options;
     CHECK(options.arm_slice != slice);
     options.arm_slice = slice;
-    same_run_with(options);
+    boot_for_digest("skbl_slice_" + std::to_string(slice), real, options);
 }
 void skbl_fresh() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
     MachineOptions options;
     options.arm_fresh = true;
-    same_run_with(options);
+    boot_for_digest("skbl_fresh", real, options);
+}
+
+// The runs of the tests above were one and the same. ctest runs those first.
+void skbl_same_run() {
+    (void)env_or_skip("VITAEMU_FW_365");
+    (void)env_or_skip("VITAEMU_KEYS");
+    (void)env_or_skip("VITAEMU_DIGEST_DIR");
+    const auto digest_of = [](const std::string& test) {
+        const fs_path file = digest_file(test);
+        std::ifstream in(file, std::ios::binary);
+        const std::string digest((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (digest.empty())
+            throw TestFailure(test + " left no digest in " + file.string());
+        return digest;
+    };
+    const std::string reference = digest_of("skbl_reaches_a9");
+    CHECK(reference.find("arm0 0xa9 ") != std::string::npos);
+    for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
+        if (digest_of(test) != reference)
+            throw TestFailure(std::string(test) + " did not run as skbl_reaches_a9 did: compare their files in " +
+                              digest_file(test).parent_path().string());
 }
 
 // The command a person runs, on the real firmware: to 0xA9 with --until, and without
@@ -486,5 +535,6 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
     tests["skbl_fresh"] = skbl_fresh;
+    tests["skbl_same_run"] = skbl_same_run;
     tests["run_command_real_to_a9"] = run_command_real_to_a9;
 }
