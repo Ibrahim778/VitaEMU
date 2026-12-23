@@ -1779,6 +1779,65 @@ void arm_code_of_each_memory() {
     CHECK(rig.core.pc() == 0x28 && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
 }
 
+// Two blocks of one page, made before and after the host changed what both cover, and then
+// the change is undone: each is compared with what it was made from, not the page alone.
+void arm_code_dropped_when_mixed() {
+    Rig rig;
+    rig.load(0, {
+                    bl(0, 0x9004),   // 00: bl 0x9004
+                    bl(4, 0x9000),   // 04: bl 0x9000
+                    kIciallu,        // 08
+                    bl(0xC, 0x9000), // 0C: bl 0x9000
+                    add_imm(5, 0, 0), // 10: add r5, r0, #0
+                    bl(0x14, 0x9004), // 14: bl 0x9004
+                    b(0x18, 0x18),   // 18: b .
+                });
+    rig.load(0x9000, {kNopArm, mov_imm(0, 1), bx(14)});
+    CHECK(rig.core.run(3).cycles == 3 && rig.core.reg(0) == 1 && rig.core.pc() == 4);
+    rig.load(0x9004, {mov_imm(0, 2)});
+    CHECK(rig.core.run(4).cycles == 4 && rig.core.reg(0) == 2 && rig.core.pc() == 8);
+    rig.load(0x9004, {mov_imm(0, 1)});
+    CHECK(rig.core.run(1 + 4 + 1 + 3).cycles == 9 && rig.core.pc() == 0x18 && !rig.diag.stopped());
+    CHECK(rig.core.reg(5) == 1 && rig.core.reg(0) == 1);
+}
+
+// A core's own stores to a page: fast while it has no code, seen by the translator at once
+// when it has, and in every address space whose translations are kept.
+void arm_stores_to_code() {
+    Rig rig;
+    const std::uint32_t asid = mcr(15, 0, 4, 13, 0, 1);  // CONTEXTIDR from r4
+    rig.load(0x4000, {0xC02});                            // the first megabyte at itself
+    rig.load(0, {
+                    mcr(15, 0, 0, 2, 0, 0),   // 00: TTBR0 from r0
+                    mcr(15, 0, 1, 3, 0, 0),   // 04: DACR from r1
+                    mrc(15, 0, 2, 1, 0, 0),   // 08
+                    orr_imm(2, 2, 1),         // 0C: M
+                    mcr(15, 0, 2, 1, 0, 0),   // 10: SCTLR
+                    mov_imm(4, 1), asid,      // 14: the first address space
+                    str(6, 3, 0x100),         // 1C: a store to the page while it has no code
+                    str(7, 3, 0),             // 20: the routine: 1
+                    mov_imm(4, 2), asid,      // 24: the second address space
+                    bl(0x2C, 0x9000),         // 2C: runs it
+                    kNopArm,                  // 30
+                    mov_imm(4, 1), asid,      // 34: back in the first
+                    str(8, 3, 0),             // 3C: the routine: 2
+                    bl(0x40, 0x9000),         // 40: runs that
+                    str(7, 3, 0),             // 44: 1 again
+                    mov_imm(4, 2), asid,      // 48
+                    bl(0x50, 0x9000),         // 50
+                    b(0x54, 0x54),            // 54
+                });
+    // The routine adds 1 or 16 to r5; its first instruction is what the program stores.
+    rig.load(0x9004, {add_imm(5, 0, 0), bx(14)});
+    rig.core.set_reg(0, 0x4000);
+    rig.core.set_reg(1, 1);
+    rig.core.set_reg(3, 0x9000);
+    rig.core.set_reg(7, add_imm(0, 5, 1));
+    rig.core.set_reg(8, add_imm(0, 5, 16));
+    rig.core.run(22 + 3 * 3);
+    CHECK(!rig.diag.stopped() && rig.core.pc() == 0x54 && rig.core.reg(5) == 1 + 16 + 1);
+}
+
 // RAM that the core sees at two addresses: the scratch buffer is at 0 and 0x1F000000.
 constexpr std::uint32_t kAlias = 0x1F000000;
 void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }
@@ -2194,6 +2253,8 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_code_dropped_across_pages"] = arm_code_dropped_across_pages;
     tests["arm_code_of_each_memory"] = arm_code_of_each_memory;
     tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
+    tests["arm_code_dropped_when_mixed"] = arm_code_dropped_when_mixed;
+    tests["arm_stores_to_code"] = arm_stores_to_code;
     tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
     tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;
     tests["arm_fresh_mode"] = arm_fresh_mode;

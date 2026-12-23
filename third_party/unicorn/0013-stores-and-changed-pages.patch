@@ -1,0 +1,285 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index fa941268..ea547630 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -288,6 +288,9 @@ struct uc_struct {
+                                uint32_t *value);
+     void (*vita_drop_line)(struct uc_struct *uc, uint32_t line);
+     void (*vita_drop_changed)(struct uc_struct *uc);
++    void **vita_pages; /* the pages that have had code: VitaPage */
++    uint32_t vita_pages_used, vita_pages_size;
++    bool vita_loose; /* there may be a block that is on no page */
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index e3e8d68f..be04e0a0 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1351,6 +1351,36 @@ tb_page_addr_t get_page_addr_code(CPUArchState *env, target_ulong addr)
+     return get_page_addr_code_hostp(env, addr, NULL);
+ }
+ 
++void vita_protect_code(CPUState *cpu, ram_addr_t page)
++{
++    struct uc_struct *uc = cpu->uc;
++    CPUArchState *env = cpu->env_ptr;
++    int space;
++
++    for (space = 0; space < VITA_SPACES; space++) {
++        VitaSpace *kept = &cpu->vita_spaces[space];
++        bool current = kept == cpu->vita_space;
++        CPUTLBDescFast *f = current ? env_tlb(env)->f : kept->f;
++        uint16_t work = current ? env_tlb(env)->c.dirty : kept->valid ? kept->dirty : 0;
++
++        for (; work != 0; work &= work - 1) {
++            int mmu_idx = ctz32(work);
++            CPUTLBDesc *d = &kept->d[mmu_idx];
++            size_t i, n = tlb_n_entries(&f[mmu_idx]);
++
++            for (i = 0; i < n + CPU_VTLB_SIZE; i++) {
++                CPUTLBEntry *e = i < n ? &f[mmu_idx].table[i] : &d->vtable[i - n];
++                CPUIOTLBEntry *io = i < n ? &d->iotlb[i] : &d->viotlb[i - n];
++
++                if (!(e->addr_write & (TLB_INVALID_MASK | TLB_MMIO | TLB_DISCARD_WRITE | TLB_NOTDIRTY)) &&
++                    (ram_addr_t)(io->addr + (e->addr_write & TARGET_PAGE_MASK)) == page) {
++                    e->addr_write |= TLB_NOTDIRTY;
++                }
++            }
++        }
++    }
++}
++
+ static void notdirty_write(CPUState *cpu, vaddr mem_vaddr, unsigned size,
+                            CPUIOTLBEntry *iotlbentry, uintptr_t retaddr,
+                            CPUTLBEntry *tlbe)
+@@ -1359,7 +1389,22 @@ static void notdirty_write(CPUState *cpu, vaddr mem_vaddr, unsigned size,
+     struct uc_struct *uc = cpu->uc;
+ #endif
+     ram_addr_t ram_addr = mem_vaddr + iotlbentry->addr;
+-    MemoryRegion *mr = cpu->uc->memory_mapping(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK));
++    MemoryRegion *mr;
++
++    if (cpu->uc->vita_system) {
++        if (vita_page_has_code(cpu->uc, ram_addr)) {
++            struct page_collection *pages
++                = page_collection_lock(cpu->uc, ram_addr, ram_addr + size);
++            tb_invalidate_phys_page_fast(cpu->uc, pages, ram_addr, size, retaddr);
++            page_collection_unlock(pages);
++            if (vita_page_has_code(cpu->uc, ram_addr)) {
++                return;
++            }
++        }
++        tlb_set_dirty1_locked(tlbe, mem_vaddr & TARGET_PAGE_MASK);
++        return;
++    }
++    mr = cpu->uc->memory_mapping(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK));
+ 
+     if (mr && (mr->perms & UC_PROT_EXEC) != 0) {
+         struct page_collection *pages
+@@ -1718,6 +1763,9 @@ load_helper(CPUArchState *env, target_ulong addr, TCGMemOpIdx oi,
+     }
+ 
+     paddr = entry->paddr | (addr & ~TARGET_PAGE_MASK);
++    if (uc->vita_system && !code_read) {
++        goto vita_mapped; /* VitaEMU: as in store_helper */
++    }
+     mr = uc->memory_mapping(uc, paddr);
+ 
+     // memory might be still unmapped while reading or fetching
+@@ -1934,6 +1982,7 @@ load_helper(CPUArchState *env, target_ulong addr, TCGMemOpIdx oi,
+         }
+     }
+ 
++vita_mapped:
+     /* Handle anything that isn't just a straight memory access.  */
+     if (unlikely(tlb_addr & ~TARGET_PAGE_MASK)) {
+         CPUIOTLBEntry *iotlbentry;
+@@ -2355,6 +2404,11 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+         tlb_addr = tlb_addr_write(entry) & ~TLB_INVALID_MASK;
+     }
+ 
++    if (uc->vita_system) {
++        /* VitaEMU: there are no hooks, and memory or a device everywhere */
++        goto vita_mapped;
++    }
++
+     // Load the latest memory mapping.
+     paddr = entry->paddr | (addr & ~TARGET_PAGE_MASK);
+     mr = uc->memory_mapping(uc, paddr);
+@@ -2490,6 +2544,7 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+         tlb_addr = tlb_addr_write(entry);
+     }
+ 
++vita_mapped:
+     /* Handle anything that isn't just a straight memory access.  */
+     if (unlikely(tlb_addr & ~TARGET_PAGE_MASK)) {
+         CPUIOTLBEntry *iotlbentry;
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 8e5ac0cd..75e5f0d6 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -82,8 +82,20 @@ typedef struct PageDesc {
+        of lookups we do to a given page to use a bitmap */
+     unsigned long *code_bitmap;
+     unsigned int code_write_count;
++    struct VitaPage *vita; /* VitaEMU: kept once there has been code */
+ } PageDesc;
+ 
++/*
++ * VitaEMU: what a page with code held when all its blocks were known to be what
++ * it says: see vita_drop_changed.
++ */
++typedef struct VitaPage {
++    PageDesc *page;
++    const uint8_t *host;
++    bool mixed; /* it has blocks that are to be looked at one by one */
++    uint8_t held[]; /* TARGET_PAGE_SIZE bytes */
++} VitaPage;
++
+ /**
+  * struct page_entry - page descriptor entry
+  * @pd:     pointer to the &struct PageDesc of the page this entry represents
+@@ -1178,7 +1190,68 @@ static gboolean vita_drop_if_changed(gpointer key, gpointer value, gpointer data
+ 
+ static void vita_drop_changed(struct uc_struct *uc)
+ {
+-    tcg_tb_foreach(uc->tcg_ctx, vita_drop_if_changed, uc);
++    uint32_t i;
++
++    if (uc->vita_loose) { /* a block that is on no page */
++        uc->vita_loose = false;
++        tcg_tb_foreach(uc->tcg_ctx, vita_drop_if_changed, uc);
++    }
++    for (i = 0; i < uc->vita_pages_used; i++) {
++        VitaPage *v = uc->vita_pages[i];
++        uintptr_t next = v->page->first_tb;
++
++        if (!next || (!v->mixed && !memcmp(v->held, v->host, TARGET_PAGE_SIZE))) {
++            continue;
++        }
++        while (next) {
++            TranslationBlock *tb = (TranslationBlock *)(next & ~(uintptr_t)1);
++
++            next = tb->page_next[next & 1];
++            vita_drop_if_changed(NULL, tb, uc);
++        }
++        memcpy(v->held, v->host, TARGET_PAGE_SIZE);
++        v->mixed = false;
++    }
++}
++
++/* VitaEMU: the block has been put on this page, as the first one or beside others */
++static void vita_page_add(struct uc_struct *uc, PageDesc *p, TranslationBlock *tb, unsigned int n, bool first)
++{
++    VitaPage *v = p->vita;
++    uint32_t from = n ? 0 : tb->pc & ~TARGET_PAGE_MASK;
++    uint32_t size = n ? ((tb->pc + tb->size) & ~TARGET_PAGE_MASK) : MIN(tb->size, TARGET_PAGE_SIZE - from);
++
++    if (!tb->vita_source) {
++        if (v) {
++            v->mixed = true;
++        } else {
++            uc->vita_loose = true;
++        }
++        return;
++    }
++    if (!v) {
++        v = p->vita = g_malloc0(sizeof(*v) + TARGET_PAGE_SIZE);
++        v->page = p;
++        if (uc->vita_pages_used == uc->vita_pages_size) {
++            uc->vita_pages_size = uc->vita_pages_size ? 2 * uc->vita_pages_size : 256;
++            uc->vita_pages = g_realloc(uc->vita_pages, uc->vita_pages_size * sizeof(*uc->vita_pages));
++        }
++        uc->vita_pages[uc->vita_pages_used++] = v;
++    }
++    if (first) {
++        v->host = tb->vita_host[n] - from;
++        memcpy(v->held, v->host, TARGET_PAGE_SIZE);
++        v->mixed = false;
++    } else if (memcmp(v->held + from, v->host + from, size)) {
++        v->mixed = true;
++    }
++}
++
++bool vita_page_has_code(struct uc_struct *uc, ram_addr_t at)
++{
++    PageDesc *p = page_find(uc, at >> TARGET_PAGE_BITS);
++
++    return p && p->first_tb;
+ }
+ 
+ static void uc_invalidate_tb(struct uc_struct *uc, uint64_t start_addr, size_t len) 
+@@ -1342,6 +1415,12 @@ void tb_cleanup(struct uc_struct *uc)
+     void **p;
+ 
+     if (uc) {
++        for (i = 0; i < uc->vita_pages_used; i++) {
++            g_free(uc->vita_pages[i]);
++        }
++        g_free(uc->vita_pages);
++        uc->vita_pages = NULL;
++        uc->vita_pages_used = uc->vita_pages_size = 0;
+         if (uc->l1_map) {
+             x = uc->v_l2_levels;
+             if (x <= 0) {
+@@ -1679,6 +1758,12 @@ static inline void tb_page_add(struct uc_struct *uc, PageDesc *p, TranslationBlo
+     if (!page_already_protected) {
+         tlb_protect_code(uc, page_addr);
+     }
++    if (uc->vita_system) {
++        vita_page_add(uc, p, tb, n, !page_already_protected);
++        if (!page_already_protected) {
++            vita_protect_code(uc->cpu, page_addr);
++        }
++    }
+ }
+ 
+ /* add a new TB and link it to the physical page tables. phys_page2 is
+@@ -1707,6 +1792,7 @@ tb_link_page(struct uc_struct *uc, TranslationBlock *tb, tb_page_addr_t phys_pc,
+          * except fill in the page_addr[] fields.
+          */
+         assert(tb->cflags & CF_NOCACHE);
++        uc->vita_loose = true;
+         tb->page_addr[0] = tb->page_addr[1] = -1;
+         return tb;
+     }
+@@ -1919,7 +2005,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
+     }
+ 
+     /* Undoes tlb_set_dirty in notdirty_write. */
+-    if (!uc_mem_hook_installed(cpu->uc, tb->pc)) {
++    if (!cpu->uc->vita_system && !uc_mem_hook_installed(cpu->uc, tb->pc)) {
+         tlb_reset_dirty_by_vaddr(cpu, pc & TARGET_PAGE_MASK,
+                                 (pc & ~TARGET_PAGE_MASK) + tb->size);
+     }
+diff --git a/qemu/arm.h b/qemu/arm.h
+index be3142c4..d0ad36e0 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1754,6 +1754,8 @@
+ #define vita_run vita_run_arm
+ #define vita_left vita_left_arm
+ #define vita_pc_of vita_pc_of_arm
++#define vita_protect_code vita_protect_code_arm
++#define vita_page_has_code vita_page_has_code_arm
+ #define helper_yield helper_yield_arm
+ #define helper_exception_internal helper_exception_internal_arm
+ #define helper_exception_with_syndrome helper_exception_with_syndrome_arm
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 9bb4028a..4570c966 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -489,6 +489,12 @@ void vita_space_free(CPUState *cpu);
+ void vita_space_code_gone(CPUState *cpu);
+ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong length);
+ void tlb_set_dirty(CPUState *cpu, target_ulong vaddr);
++/*
++ * VitaEMU: writes to a page of RAM take the slow way only while it has translated
++ * code. From here on it has: no translation of its address may go on past that.
++ */
++void vita_protect_code(CPUState *cpu, ram_addr_t page);
++bool vita_page_has_code(struct uc_struct *uc, ram_addr_t at);
+ 
+ /* exec.c */
+ void tb_flush_jmp_cache(CPUState *cpu, target_ulong addr);
