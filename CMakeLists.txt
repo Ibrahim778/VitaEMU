@@ -157,6 +157,22 @@ add_library(vitaemu_ernie STATIC
     src/hw/syscon/ernie_board.cpp)
 target_link_libraries(vitaemu_ernie PUBLIC vitaemu_k0r)
 
+# The software H.264 decoder behind the VIP's units. It knows nothing of them.
+add_library(vitaemu_h264 STATIC
+    src/video/h264/cabac.cpp
+    src/video/h264/cabac_tables.cpp
+    src/video/h264/cavlc.cpp
+    src/video/h264/deblock.cpp
+    src/video/h264/decoder.cpp
+    src/video/h264/inter.cpp
+    src/video/h264/intra.cpp
+    src/video/h264/motion.cpp
+    src/video/h264/parse.cpp
+    src/video/h264/tables.cpp
+    src/video/h264/transform.cpp)
+# The CAVLC codes it shares with Venezia's macroblock unit are there.
+target_link_libraries(vitaemu_h264 PUBLIC vitaemu_common PRIVATE vitaemu_ernie)
+
 # The only code that includes <unicorn/unicorn.h>.
 add_library(vitaemu_arm STATIC
     src/cpu/arm/arm_core.cpp)
