@@ -15,6 +15,14 @@
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
+
 using namespace vitaemu;
 namespace fs = std::filesystem;
 
@@ -346,6 +354,40 @@ struct CountingDevice : Device {
         calls.push_back({offset, size, true, value});
     }
 };
+
+#ifdef _WIN32
+// How much of the PC's memory this process holds.
+std::size_t working_set() {
+    PROCESS_MEMORY_COUNTERS counters{};
+    CHECK(K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof counters));
+    return counters.WorkingSetSize;
+}
+#endif
+
+// A gigabyte the guest never touches is not taken from the PC.
+void ram_costs_what_it_uses() {
+    Ram three(3);
+    CHECK(three.bytes().size() == 3 && three.bytes()[0] == 0 && three.bytes()[2] == 0);
+    // More than any PC has: an error that says what was wanted.
+    std::string said;
+    try {
+        Ram huge(std::size_t{1} << 46);
+    } catch (const std::runtime_error& e) {
+        said = e.what();
+    } catch (const std::exception& e) {
+        said = std::string("not the error wanted: ") + e.what();
+    }
+    std::printf("  %s\n", said.c_str());
+    CHECK(said == "cannot get 67108864 MiB of memory for the emulated console");
+    CHECK(throws<std::logic_error>([] { Ram none(0); }));
+#ifdef _WIN32
+    const std::size_t before = working_set();
+    Ram big(0x40000000);
+    big.bytes()[0x3FFFFFFF] = 7;
+    CHECK(big.bytes()[0x3FFFFFFF] == 7 && big.bytes()[0x20000000] == 0 && big.bytes()[0] == 0);
+    CHECK(working_set() < before + 0x1000000);
+#endif
+}
 
 void bus_ram_alias() {
     Bus bus;
@@ -709,6 +751,7 @@ void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["console_format1_refused"] = console_format1_refused;
     tests["install_unknown_loader"] = install_unknown_loader;
     tests["console_data_real_365"] = console_data_real_365;
+    tests["ram_costs_what_it_uses"] = ram_costs_what_it_uses;
     tests["bus_ram_alias"] = bus_ram_alias;
     tests["bus_device"] = bus_device;
     tests["bus_unmapped"] = bus_unmapped;

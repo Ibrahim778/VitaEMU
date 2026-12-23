@@ -21,15 +21,22 @@ struct BusFault {
     Access access = Access::Read;
 };
 
-// Storage that can be mapped at several addresses, and later into several spaces.
+// Zero-filled storage that can be mapped at several addresses and into several spaces.
+// The host gives a page when it is first touched. The constructor throws
+// std::runtime_error if the host cannot promise that much, std::logic_error for a size
+// of 0.
 class Ram {
 public:
-    explicit Ram(std::size_t size) : bytes_(size, 0) {}
-    Bytes& bytes() { return bytes_; }
-    const Bytes& bytes() const { return bytes_; }
+    explicit Ram(std::size_t size);
+    ~Ram();
+    Ram(const Ram&) = delete;
+    Ram& operator=(const Ram&) = delete;
+    std::span<std::uint8_t> bytes() { return {data_, size_}; }
+    ByteSpan bytes() const { return {data_, size_}; }
 
 private:
-    Bytes bytes_;
+    std::uint8_t* data_;
+    std::size_t size_;
 };
 
 // Sees every device access that succeeded. pc is whatever set_pc last gave the bus.

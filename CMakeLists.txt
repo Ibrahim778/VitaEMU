@@ -96,6 +96,7 @@ target_link_libraries(vitaemu_boot PUBLIC vitaemu_firmware vitaemu_storage vitae
 
 add_library(vitaemu_core STATIC
     src/core/bus.cpp
+    src/core/ram.cpp
     src/core/scheduler.cpp
     src/core/diagnostics.cpp)
 target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
@@ -172,7 +173,7 @@ foreach(t
         aes_cmac_vectors aes_xts_vectors
         console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
         install_unknown_loader console_data_real_365
-        bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
+        ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle
         install_refuses_unknown_loader
         keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets

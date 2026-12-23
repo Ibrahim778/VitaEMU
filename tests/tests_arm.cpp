@@ -339,7 +339,7 @@ void arm_shares_ram() {
     RunResult r = rig.core.run(4);
     CHECK(r.cycles == 4 && r.reason == StopReason::Budget);
     // What the core stored is in the Ram the bus maps.
-    const Bytes& bytes = rig.ram->bytes();
+    const ByteSpan bytes = rig.ram->bytes();
     CHECK(bytes[0x8000] == 0x78 && bytes[0x8001] == 0x56 && bytes[0x8002] == 0x34 && bytes[0x8003] == 0x12);
     CHECK(rig.mem32(0x8000) == 0x12345678);
     // What the host writes through the bus is what the core then loads.
