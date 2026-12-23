@@ -89,7 +89,10 @@ line is taken once by whichever of its targets comes first, and is pending again
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
 
-Not there, so a stop: the pending and active registers (`+0x200`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
+The set-pending registers (`+0x200`) read what is waiting, enabled and targeted or not: in the non-secure view,
+its own interrupts only. `SceSDfMgr` reads them.
+
+Not there, so a stop: writes to them, the clear-pending and active registers (`+0x280`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
 interrupt that is not the last one the core took, and target filter 3, stop the run
 too: the architecture does not say what they do.
 
