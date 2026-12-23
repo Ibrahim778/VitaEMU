@@ -56,7 +56,7 @@ the boot code before `0x83` and are not modelled.
 | `+0xF60` | prefetch control | `0x21000000` | storage |
 | `+0xF80` | power control | 2 | storage |
 | `+0x730` | cache sync | writes 0, then reads until bit 0 is 0 | no effect; reads 0 |
-| `+0x770` | invalidate a line by physical address | many, after `0x87` | no effect; reads 0 |
+| `+0x770` | invalidate a line by physical address | 1152 lines, after `0x87` | no effect; reads 0 |
 | `+0x77C` | invalidate by way | writes `0xFFFF`, then reads until it is 0 | no effect; reads 0 |
 
 The names are the PL310 technical reference manual's. The model has no level 2 cache:

@@ -337,9 +337,12 @@ then 0xA9") is met by stage 1 on a debug-port console and stage 4.
 4. **Hardware the loaded TrustZone modules touch** was not traced in the research.
    Stage 3's plan starts with that trace.
 5. **psp2 being wrong.** Every stage predicts its stop; a different stop is a finding.
-6. **Speed at small slices.** At slice 1 the ARM runs at a few million instructions
-   per second in all. The boot to 0xA9 may then take minutes. Acceptable for this
-   milestone; measured and written down in stage 2.
+6. **Speed at small slices.** Measured in stage 2 on a Release build, for the span from
+   the release to core 0's 0x88 (615,000 ARM instructions): 0.13 s at the default slice
+   of 256, 0.46 s at a slice of 1, 1.8 s with `--arm-fresh`. second_loader before it
+   takes 0.6 s. At a slice of 1 that is 1.3 million instructions a second, so a later
+   stage that runs a few hundred million of them would take minutes there; the default
+   has no such trouble as long as the cores are rarely awake together.
 
 ## Left to the builder
 

@@ -39,7 +39,7 @@ struct RunRequest {
 // The last progress code ARM core 0 is known to reach in this build on the real
 // firmware (the others show the same ones, some earlier): without `until`, a run in
 // which core 0 does not show it has failed. Each stage raises it.
-inline constexpr unsigned kLastKnownProgress = 0x83;
+inline constexpr unsigned kLastKnownProgress = 0x88;
 
 // Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
 // separated by commas. Throws std::invalid_argument naming an unknown one.

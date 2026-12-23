@@ -8,13 +8,12 @@ which it carries as a compressed archive.
 This page has two kinds of statement and keeps them apart:
 
 - **Seen**: what the emulator observed when it ran Sony's 3.65 SKBL, unmodified, on
-  ARM core 0. This covers the reset vector to progress code `0x83`. The tests in
-  `tests/tests_skbl.cpp` (listed under "What runs today") pin the state at release,
-  the loads, the progress codes, the mode at `0x83`, the banner's shape, the silent
-  console, where the run stops (a bus fault on a read of pervasive `+0x300`) and
-  repeatability. They do not assert
-  the table of device accesses, the instruction counts themselves, the
-  25-instruction gap or the stop's `pc`: those come from traces and runs.
+  the four ARM cores. This covers the reset vector to progress code `0x88`. The tests
+  in `tests/tests_skbl.cpp` (listed under "What runs today") pin the state at release,
+  the loads, each core's progress codes, the mode at `0x83`, the MMU and caches at
+  `0x88`, the banner's shape, the silent console, where the run stops and
+  repeatability. They do not assert the tables of device accesses, the instruction
+  counts themselves or the stop's `pc`: those come from traces and runs.
 - **From psp2, not yet run**: what the reconstruction of the firmware's source
   (`psp2`, AI-assisted) says about the rest, to `0xA9`. Nothing of it has been
   executed here. Where the firmware and psp2 disagree the firmware wins, and the
@@ -52,7 +51,7 @@ by SKBL's default DIP switch words at `+0x80`; only the reset vector has been ex
 
 ## SKBL from reset to 0x83 (seen)
 
-Every device access core 0 made, in order, on a console as `vitaemu-fw console new`
+Every device access core 0 made, in order (cores 1-3 make one each before `0x85`, row 1's), on a console as `vitaemu-fw console new`
 generates it. Nothing else was touched: no mailbox, no Cmep device, no interrupt, no
 exception. 110566 instructions run before the write that shows `0x83`. The accesses
 and values are the trace's. What the registers are and what the accesses are for comes
@@ -91,21 +90,63 @@ reset code ends in System mode and calls the C code from there.
 On the console that prints nothing (below) rows 1-14 and 16 are the same, access for
 access, and row 15 is absent: 106146 instructions to `0x83`.
 
-### What comes next (seen as far as the stop)
+## SKBL from 0x83 to 0x88 (seen)
 
-25 instructions after `0x83` core 0 reads pervasive `+0x000` and `+0x004` again and
-then `+0x300`, which the emulator does not model. The run stops there with the guest's
-address (`0x40038034`). In psp2 these three reads begin the next phase (the pervasive
-set-up, below), so that register belongs to the next stage; `vitaemu run` reports the stop as
-"stopped beyond what this build models" and exits 0.
+The order, addresses and values are a trace's, on both kinds of console; the names and
+purposes are psp2's and those of the pages in `docs/hardware`. "DK" marks what SKBL
+does only on the console as generated, whose default DIP switches make it take a
+development kit's branches; the `--dip 32` console skips it. "Gate" is a word at
+pervasive `+0x2000`, "reset" one at `+0x1000`: each is read, written and read back.
 
-Because the two are so close, a run with `--until 0x83` at the default ARM slice
-(256 instructions) shows `0x83` and the stop in the same turn of core 0; with
-`--arm-slice 1` it ends at `0x83` with nothing stopped.
+| # | Device | Accesses by core 0 | What it is |
+|---|---|---|---|
+| 1 | pervasive | read `+0x000`, `+0x004`, `+0x300`, `+0x304`, `+0x308`, `+0x31A4`, `+0x3124`; write `+0x3010` = `0x30003` | revision, hardware words, clock settings |
+| 2 | pervasive | gate `0x170` = 1, reset `0x170` = 0 | timers |
+| 3 | DDR controller 0 | write `+0x90` = `0x07000001`, `+0x94` = `0x00EC0004` | I/O settings |
+| 4 | pervasive | write `+0x30C4` = 0; `+0x2F8` and reset `0x28` = 1, gate `0x28` = 1, `+0x3C` = 0; **operation `+0x5C`** and its wait; gate `0x28` = 0, reset `0x28` = 0, `+0x2F8` = 0, gate `0x28` = 1 | the compatibility RAM is powered up |
+| 5 | pervasive | write `+0x40` = 0; **operation `+0x60`** and its wait; `+0x30C0` = 0; gate `0x24` = 1, reset `0x24` = 0 | the register bus is powered up |
+| 6 | SonyRegbus | write `+0x10` = `0xA` | |
+| 7 | pervasive | gate `0x158` = 1, reset `0x158` = 0; read `+0x2F0` | |
+| 8 | pervasive, DK | gates `0x154` and `0x174` = 1, `0x48` = 3, `0x40` = 1 and their resets = 0; gate `0x00` gains `0xE00000`; gate `0x04` = 1, reset 0; `+0x3094` = 1; `+0x48` = 0; gate `0x164` = 1, reset 0 | debug bus and other development blocks |
+| 9 | DDR controller 1, DK | its settings, a 1 to each of two command registers, status until `0x11`, mode register 2 of both channels | the second bank of memory ([ddrc.md](../hardware/ddrc.md)) |
+| 10 | GRAB, DK | write `+0x210` = 1 | |
+| 11 | pervasive | write `+0xB0` = `0x1F3DA`, `+0xB4` = `0xFF`, `+0x10FC0` = `0x7FFFF` | access modes |
+| 12 | long timer 5 | control, count 0, limit all ones, control again | started; not read before `0x88` |
+| 13 | GPIO 0 | | **progress `0x84`** (111653 instructions) |
+| 14 | GPIO 0 | | **progress `0x85`** (111915), from every core |
+| 15 | pervasive | read reset `0x154` | 0: the next two rows follow ([STANDINS](../STANDINS.md), 68) |
+| 16 | interconnect 5, LPDDR1 firewall | the pairs in [interconnect.md](../hardware/interconnect.md) | the debug bus's firewall |
+| 17 | interconnect 3, 0, 1, 2, 4, LPDDR0 firewall | the same page; the last pair is read back | the bus firewalls |
+| 18 | PL310 | twice: sync and wait, control = 0, read the ID, prefetch, auxiliary control, power, latencies. DK: bit 20 added to the auxiliary control. Then invalidate all ways and wait, control = 1 | level 2 cache set up and switched on ([arm-mpcore.md](../hardware/arm-mpcore.md)) |
+| 19 | GPIO 0 | | **progress `0x86`** (175010), then **`0x87`** (175033), from every core |
+| 20 | PL310 | 1152 lines invalidated by address, in `0x40125000`-`0x4012FFFF`; two syncs | |
+| 21 | GPIO 0 | | **progress `0x88`** (403903), from every core |
+
+The counts are core 0's on the console as generated. The other cores show `0x85` to
+`0x88` and nothing before; each code is shown by all four within a few instructions of
+each other, because a barrier comes before each. Cores 1-3 sleep in `wfe` between the
+barriers: they have run about 27000 instructions each when core 0 has run 403903.
+
+At `0x88` all four are in the secure world with the MMU and both level 1 caches on. The
+translation tables are SKBL's own, with short descriptors; among them are 64 KiB large
+pages, which only work on a Cortex-A9 whose SCTLR bits that always read as one do so
+([cortex-a9.md](../hardware/cortex-a9.md)). Core 0 gives the preload engine one
+command and reads that it is idle.
+
+The barrier depends on the cores keeping step: the core that finds everyone arrived
+puts the count back and goes on, and the others must see it before anyone counts down
+for the next one, some thirty instructions later. A machine that runs a core for more
+than that before its neighbours loses the boot in one of these barriers.
+
+### What comes next (the stop)
+
+After `0x88` core 0 writes to `0x1A000100` (at `pc` `0x40026AF2`), the ARM's interrupt
+controller, which the emulator does not model. The run stops there; `vitaemu run` reports it as "stopped
+beyond what this build models" and exits 0. Stage 3 of milestone 4 starts from it.
 
 ## Where the run differed from psp2
 
-A prediction of the access sequence was written from psp2 before the run was traced
+**To `0x83`.** A prediction of the access sequence was written from psp2 before the run was traced
 (SKBL's `reset.S` and `boot.c`, the system memory manager's `led.c` and `serial.c`,
 the low-level I/O driver's `pervasive.c`). Compared with the table above:
 
@@ -124,6 +165,11 @@ the low-level I/O driver's `pervasive.c`). Compared with the table above:
   those accesses (rows 7-9).
 
 No difference between the firmware and psp2 was found in this span.
+
+**From `0x83` to `0x88`.** One difference was found: the DDR controller's `+0x94` gets
+`0x00EC0004` where psp2 has `0x00EC0604`. psp2 was read beside the trace here, without
+a prediction written first, so this comparison is weaker than the one above; the memory
+work between the accesses was not compared.
 
 ## The banner rule
 
@@ -167,15 +213,20 @@ was printed.
 ## What runs today
 
 `vitaemu run` executes second_loader on the security processor and then the 3.65
-SKBL on ARM core 0, both unmodified, to progress code `0x83`, and stops at the
-first register of the next phase that the emulator does not model. On the generated console in a debug build:
+SKBL on the four ARM cores, both unmodified, to progress code `0x88`, and stops at the
+interrupt controller, which the emulator does not model. On the generated console:
 
-| Code | Core 0 instructions | Machine time |
-|---|---|---|
-| released | 0 | 267.995 ms |
-| `0x81` | 6493 | 268.002 ms |
-| `0x82` | 79674 | 268.075 ms |
-| `0x83` | 110566 | 268.106 ms |
+| Code | Core 0 instructions | Core 0 with `--dip 32` | Machine time |
+|---|---|---|---|
+| released | 0 | 0 | 267.995 ms |
+| `0x81` | 6493 | 6493 | 268.002 ms |
+| `0x82` | 79674 | 79684 | 268.075 ms |
+| `0x83` | 110566 | 106146 | 268.106 ms |
+| `0x84` | 111653 | 106794 | 268.107 ms |
+| `0x85` | 111915 | 107056 | 268.108 ms |
+| `0x86` | 175010 | 170139 | 268.171 ms |
+| `0x87` | 175033 | 170162 | 268.171 ms |
+| `0x88` | 403903 | 395489 | 268.428 ms |
 
 The security processor has run about 25.2 million instructions by the release and
 sleeps from then on. Machine time is the emulator's own clock (STANDINS 60), not a
@@ -184,54 +235,49 @@ measurement of a console.
 Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_365`):
 
 - `skbl_reaches_83`: the four loads, the vector page at address 0, the first
-  instruction, the three codes from core 0, the mode, cores 1-3 idle, the banner's
-  shape.
+  instruction, the three codes from core 0 and none from the others, the mode, the
+  banner's shape.
 - `skbl_silent_console`: the `--dip 32` console reaches `0x83` and no UART sends a
   byte after the release.
-- `skbl_repeatable`: two runs give the same digest; at an ARM slice of 1 the three
-  codes come at the same instruction counts.
-- `run_command_real_to_83`: the command's report and exit status, with and without
-  `--until 0x83`.
+- `skbl_reaches_88`, `skbl_silent_88`: each core's codes in order to `0x88`, MMU and
+  caches on, where the run stops, and that only the first console touches the second
+  DDR controller.
+- `skbl_repeatable`: two runs give the same digest (each core's instruction count and
+  the clock at every code).
+- `skbl_slice_1`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`: the digest is the
+  same at other ARM slices, and when the cores forget translated code and addresses
+  before every turn.
+- `run_command_real_to_88`: the command's report and exit status, with and without
+  `--until 0x88`.
 
 ## The rest of the way to 0xA9 (from psp2, not yet run)
 
 Everything in this section is the reconstruction's account, condensed. None of it has
-been executed by the emulator, and the stage that runs each part checks it against the
-firmware.
+been executed by the emulator beyond the write to the interrupt controller that ends
+the run, and the stage that runs each part checks it against the firmware.
 
 **Three things that shape the later stages:**
 
-- All four cores are needed. Every barrier between steps waits for four arrivals, so
-  the boot cannot reach `0x85` with core 0 alone.
+- All four cores are needed: every barrier between steps waits for four arrivals (seen
+  to `0x88`).
 - secure_kernel is started by SKBL between `0x88` and `0x89`, by polling the mailbox.
   Nothing touches the Cmep before `0x83` or between `0xA1` and `0xA9`.
 - No storage or syscon access is made from the ARM side before `0xA9`, and every
   device wait is a poll.
   That no interrupt is taken before `0xA9` is inferred from the source, not proven.
 
-**SKBL, `0x83` to the hand-over:**
+**SKBL, `0x88` to the hand-over:**
 
-1. `0x83` to `0x84`, core 0: pervasive set-up (hardware info and PLL configuration
-   reads at `+0x300` onward, the GPU clock); timer gate and reset; memory controller
-   I/O configuration; the compatibility RAM and register bus powered up, with
-   bus-idle polls; boot-device gate and reset; access modes; a long timer started.
-   After showing `0x84`, on a cold boot, it copies the parameter block to
-   `0x40200100`.
-2. `0x84` to `0x87`, all cores with barriers: a few CP14 and CP15 registers, a
-   barrier, then `0x85`; core 0 builds page tables in secure DRAM from `0x40100000`,
-   maps the device windows and sets up the bus firewall; every core loads its
-   translation registers; core 0 sets up and enables the level 2 cache (PL310); every
-   core turns on its MMU and caches and sets its vector bases.
-3. The system memory manager starts. `0x88`: the module manager and exception
-   manager start; the interrupt controller is configured with FIQ and IRQ unmasked;
-   the DMA controllers are reset and the keyring's non-secure access words written.
-4. The TrustZone modules are unpacked into the compatibility RAM at `0x1C000000` and
+1. After `0x88` the module manager and exception manager start; the interrupt
+   controller is configured with FIQ and IRQ unmasked; the DMA controllers are reset
+   and the keyring's non-secure access words written.
+2. The TrustZone modules are unpacked into the compatibility RAM at `0x1C000000` and
    started. One of them runs the Cmep handshake: reset the Cmep, give it
    `secure_kernel.enp`'s address, wait for `0x101` and `0x102`, send the commands
    `0x80A01` and `0x80901`, then `0x1001`.
-5. The cores line up through code copied into the scratch buffer, which is then
+3. The cores line up through code copied into the scratch buffer, which is then
    cleared (the vector page and the parameter block at `0x1F000100` go with it).
-6. Core 0 unpacks NSKBL to `0x51000000`. `0x89`. Each core enters the non-secure
+4. Core 0 unpacks NSKBL to `0x51000000`. `0x89`. Each core enters the non-secure
    world at that address.
 
 **NSKBL, `0xA1` to `0xA9`:**

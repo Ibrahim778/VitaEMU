@@ -1,5 +1,5 @@
-// Sony's secure kernel boot loader (SKBL) of 3.65 on ARM core 0, from the reset vector
-// to progress code 0x83: docs/boot/kernel-boot-loader.md.
+// Sony's secure kernel boot loader (SKBL) of 3.65 on the four ARM cores, from the reset
+// vector to progress code 0x88: docs/boot/kernel-boot-loader.md.
 //
 // The loader's serial text is firmware output: these tests pin it by length and
 // SHA-256 and never print it.
@@ -30,7 +30,7 @@ using testfw::RealFirmware;
 
 namespace {
 
-constexpr std::uint64_t kLimit = 200'000'000;  // about eight times what a run to 0x83 takes
+constexpr std::uint64_t kLimit = 200'000'000;  // about eight times what a run to 0x88 takes
 
 std::string hex_of(ByteSpan s) {
     static const char digits[] = "0123456789abcdef";
@@ -92,6 +92,35 @@ struct Skbl {
     }
     // Runs until core 0 shows 0x83, and no further than its turn goes.
     bool reaches_83() { return vm.run(kLimit, 0x83) == VitaMachine::End::Reached && !vm.cmep.diag.stopped(); }
+    // Runs to the one place this build is known to end after 0x88: core 0 turns to the
+    // interrupt controller, which is not modelled.
+    bool stopped_beyond_88() {
+        if (vm.run(kLimit) != VitaMachine::End::Stopped)
+            return false;
+        const StopReport& r = vm.cmep.diag.report();
+        return r.kind == "bus fault" && r.detail.find("core 0: write of 4 bytes at 1a000100") == 0 &&
+               vm.core(0).instructions() > arm_event(0x88).instruction;
+    }
+    // The codes one processor has shown since the release, in order.
+    std::vector<unsigned> codes_of(const std::string& source) {
+        std::vector<unsigned> out;
+        for (const auto& [who, code] : codes_since_release())
+            if (who == source)
+                out.push_back(code);
+        return out;
+    }
+    // What every run to stopped_beyond_88 has to show, whatever the console.
+    void check_at_88() {
+        CHECK(codes_of("arm0") == (std::vector<unsigned>{0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88}));
+        for (const char* other : {"arm1", "arm2", "arm3"})
+            CHECK(codes_of(other) == (std::vector<unsigned>{0x85, 0x86, 0x87, 0x88}));
+        CHECK(codes_since_release().size() == 20);  // and nobody else showed one
+        for (unsigned n = 0; n < 4; n++) {
+            const std::uint32_t sctlr = vm.core(n).sysreg(15, 0, 1, 0, 0, true);
+            CHECK(vm.core(n).secure() && (sctlr & 0x1005) == 0x1005);  // MMU, data and instruction caches
+        }
+        CHECK((vm.pl310().read(0x100, 4) & 1) == 1);
+    }
 };
 
 const std::vector<std::pair<std::string, unsigned>> kSkblCodes = {{"arm0", 0x81}, {"arm0", 0x82}, {"arm0", 0x83}};
@@ -211,41 +240,95 @@ void skbl_silent_console() {
                 static_cast<unsigned long long>(s.arm_event(0x83).instruction));
 }
 
-// The same console and settings give the same run, and what core 0 does up to 0x83
-// does not depend on how often the machine looks up from it.
+// How many of the machine's device accesses went to the second DDR controller, counted
+// from the trace: the size, then the address. (SKBL also writes the address, as a value,
+// to a bus firewall, on every console.)
+void count_ddrc1(Skbl& s, unsigned& count) {
+    s.vm.cmep.diag.set_sink([&count](const std::string& line) { count += line.find("32 e588") != std::string::npos; });
+    s.vm.cmep.diag.enable(Channel::Mmio, true);
+}
+
+// On to 0x88 on the console as generated: SKBL takes a development kit's branches.
+void skbl_reaches_88() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    Skbl s(real);
+    unsigned ddrc1 = 0;
+    count_ddrc1(s, ddrc1);
+    CHECK(s.stopped_beyond_88());
+    s.check_at_88();
+    CHECK(ddrc1 > 0);
+    // The banner is all there is on the serial ports, as at 0x83.
+    for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+        CHECK(s.sent_since_release(port).size() == (port == 1 ? 232u : 0u));
+    std::printf("%s", s.vm.digest().c_str());  // codes, instruction counts and times: nothing of the firmware's
+}
+
+// The same with DIP switch 32: a released console's branches, and no text.
+void skbl_silent_88() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    unsigned ddrc1 = 0;
+    count_ddrc1(s, ddrc1);
+    CHECK(s.stopped_beyond_88());
+    s.check_at_88();
+    CHECK(ddrc1 == 0);
+    for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+        CHECK(s.sent_since_release(port).empty());
+    std::printf("%s", s.vm.digest().c_str());
+}
+
+// The digest of a run to where this build ends.
+std::string digest_at_88(RealFirmware& real, const MachineOptions& options = {}) {
+    Skbl s(real, options);
+    CHECK(s.stopped_beyond_88());
+    s.check_at_88();
+    return s.vm.digest();
+}
+
+// The same console and settings give the same run, to the instruction.
 void skbl_repeatable() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
-    std::string digests[2];
-    std::uint64_t counts[3] = {};
-    for (std::string& digest : digests) {
-        Skbl s(real);
-        CHECK(s.reaches_83());
-        digest = s.vm.digest();
-        for (unsigned i = 0; i < 3; i++)
-            counts[i] = s.arm_event(0x81 + i).instruction;
-    }
-    CHECK(!digests[0].empty() && digests[0] == digests[1]);
-    std::printf("%s", digests[0].c_str());  // codes, instruction counts and times: nothing of the firmware's
-    CHECK(digests[0].find("\narm0 0x83 " + std::to_string(counts[2]) + " ") != std::string::npos);
-
-    // One instruction at a time.
+    CHECK(digest_at_88(real) == digest_at_88(real));
+    // --until acts when the slice ends. At a slice of one instruction that is the one
+    // that showed the code.
     MachineOptions options;
     options.arm_slice = 1;
     Skbl s(real, options);
     CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes);
-    for (unsigned i = 0; i < 3; i++)
-        CHECK(s.arm_event(0x81 + i).instruction == counts[i]);
-    // --until acts when the slice of one instruction ends: the one that showed the code.
-    CHECK(s.vm.core(0).instructions() == counts[2] + 1);
-    std::printf("  the digest at a slice of 1 is %s\n", s.vm.digest() == digests[0] ? "the same" : "different");
+    CHECK(s.vm.core(0).instructions() == s.arm_event(0x83).instruction + 1);
 }
 
-// The command a person runs, on the real firmware: to 0x83 with --until, and without
+// No setting of the emulator's own changes the run: not how long a core that is awake
+// alone runs before the machine looks up from it, and not whether translated code and
+// addresses are kept from one turn to the next. Tests of their own, to run side by side.
+void same_run_with(const MachineOptions& options) {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    CHECK(digest_at_88(real, options) == digest_at_88(real));
+}
+void skbl_slice(std::uint64_t slice) {
+    MachineOptions options;
+    CHECK(options.arm_slice != slice);
+    options.arm_slice = slice;
+    same_run_with(options);
+}
+void skbl_fresh() {
+    MachineOptions options;
+    options.arm_fresh = true;
+    same_run_with(options);
+}
+
+// The command a person runs, on the real firmware: to 0x88 with --until, and without
 // it to where this build ends.
-void run_command_real_to_83() {
+void run_command_real_to_88() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -256,30 +339,34 @@ void run_command_real_to_83() {
         request.out = [&](const std::string& line) { lines.push_back(line); };
         return run_second_loader(real.dev, real.console, real.keys, request);
     };
+    // Where a line is; the end if there is none.
     const auto index_of = [](const std::vector<std::string>& lines, const std::string& line) {
-        return std::find(lines.begin(), lines.end(), line) - lines.begin();
+        return static_cast<std::size_t>(std::find(lines.begin(), lines.end(), line) - lines.begin());
     };
     const auto starting = [](const std::vector<std::string>& lines, const std::string& prefix) {
         return std::count_if(lines.begin(), lines.end(), [&](const std::string& line) { return line.find(prefix) == 0; });
     };
 
-    std::vector<std::string> to83;
-    CHECK(run(0x83, to83) == 0 && !to83.empty());
-    const auto end = static_cast<std::ptrdiff_t>(to83.size());
-    const auto c40 = index_of(to83, "cmep: progress: 0x40"), a81 = index_of(to83, "arm0: progress: 0x81"),
-               a82 = index_of(to83, "arm0: progress: 0x82"), a83 = index_of(to83, "arm0: progress: 0x83");
-    CHECK(c40 < a81 && a81 < a82 && a82 < a83 && a83 < end);
-    CHECK(starting(to83, "arm0: progress: ") == 3 && starting(to83, "arm0: uart: ") == 6);
-    CHECK(to83.back().find("0x83 appeared: ") == 0);
+    std::vector<std::string> to88;
+    CHECK(run(0x88, to88) == 0 && !to88.empty());
+    std::size_t last = index_of(to88, "cmep: progress: 0x40");
+    for (const char* code : {"0x81", "0x82", "0x83", "0x84", "0x85", "0x86", "0x87"}) {
+        const std::size_t at = index_of(to88, std::string("arm0: progress: ") + code);
+        CHECK(last < at && at < to88.size());
+        last = at;
+    }
+    CHECK(starting(to88, "arm0: uart: ") == 6);
+    CHECK(starting(to88, "stopped beyond what this build models") == 0);
+    CHECK(to88.back().find("0x88 appeared: ") == 0);
 
     std::vector<std::string> whole;
     CHECK(run(std::nullopt, whole) == 0 && !whole.empty());
-    CHECK(index_of(whole, "arm0: progress: 0x83") < static_cast<std::ptrdiff_t>(whole.size()));
+    for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
+        CHECK(starting(whole, std::string(who) + ": progress: 0x88") == 1);
     CHECK(starting(whole, "stopped beyond what this build models: bus fault at pc ") == 1);
-    CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") <
-          static_cast<std::ptrdiff_t>(whole.size()));
-    CHECK(whole.back() == "reached 0x83, the last progress code this build is known to reach: then it stopped, beyond what this build models");
-    std::printf("  report lines: %zu with --until 0x83, %zu without\n", to83.size(), whole.size());
+    CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") < whole.size());
+    CHECK(whole.back() == "reached 0x88, the last progress code this build is known to reach: then it stopped, beyond what this build models");
+    std::printf("  report lines: %zu with --until 0x88, %zu without\n", to88.size(), whole.size());
 }
 
 }  // namespace
@@ -288,5 +375,11 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_reaches_83"] = skbl_reaches_83;
     tests["skbl_silent_console"] = skbl_silent_console;
     tests["skbl_repeatable"] = skbl_repeatable;
-    tests["run_command_real_to_83"] = run_command_real_to_83;
+    tests["skbl_reaches_88"] = skbl_reaches_88;
+    tests["skbl_silent_88"] = skbl_silent_88;
+    tests["skbl_slice_1"] = [] { skbl_slice(1); };
+    tests["skbl_slice_16"] = [] { skbl_slice(16); };
+    tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
+    tests["skbl_fresh"] = skbl_fresh;
+    tests["run_command_real_to_88"] = run_command_real_to_88;
 }
