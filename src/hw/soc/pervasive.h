@@ -35,6 +35,7 @@ public:
     std::shared_ptr<Device> vip, vip_locks;
     std::function<void(bool held)> on_vip_reset;
     std::function<void(unsigned level)> on_vip_clock;
+    std::function<void(unsigned hz)> on_arm_clock;
 
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);

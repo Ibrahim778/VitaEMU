@@ -77,7 +77,10 @@ Random seeded(std::uint64_t seed) {
 constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all four cores held
 constexpr unsigned kWordTimerInterrupt = 128, kLongTimerInterrupt = 136;  // of the first of each
 constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
-constexpr std::uint64_t kTogether = 8;            // the slice of ARM cores that are awake together
+// The slice of ARM cores that are awake together, and for how many instructions, after an
+// event was sent. The firmware's meeting of four cores needs it: the last to come sets a
+// counter back that the others wait for, and must not be back there before they looked.
+constexpr std::uint64_t kClose = 8, kCloseFor = 64;
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr std::uint64_t kVeneziaSlice = 64;        // of each of its cores
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
@@ -93,7 +96,7 @@ constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};  // of the first channel
 }  // namespace
 
 VitaMachine::VitaMachine(const MachineOptions& options)
-    : cmep(options), options_(options), random_(seeded(options.seed)) {
+    : cmep(options), options_(options), random_(seeded(options.seed)), arm_instruction_(options.arm_ps_per_instruction) {
     if (options.arm_slice == 0 || options.cmep_slice == 0 || options.arm_ps_per_instruction == 0)
         throw std::invalid_argument("VitaMachine: a slice and the ARM instruction time must not be 0");
 
@@ -330,6 +333,14 @@ void VitaMachine::map_vip() {
         asleep_[kVip] = false;
         time_[kVip] = now();
     };
+    p.on_arm_clock = [this](unsigned hz) {
+        if (is_arm(running_)) {  // what it has run so far took the old time
+            time_[running_] = now();
+            slice_start_ = instructions(running_);
+            wake_ends_slice();
+        }
+        arm_instruction_ = kSecond / hz;
+    };
     p.on_vip_clock = [this](unsigned level) {
         vip_instruction_ = level ? kSecond / (kVipMhz[level] * 1'000'000) : 0;
         time_[kVip] = std::max(time_[kVip], now());
@@ -475,7 +486,7 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return kVeneziaSlice;
     for (unsigned p = kArm0; p < kArmEnd; p++)
         if (p != processor && !asleep_[p])
-            return kTogether;
+            return time_[processor] < close_until_ ? kClose : options_.arm_together;
     return awake(kCmep) || awake(kVenezia) || awake(kVip) || frame_open_ ? kSharedSlice : options_.arm_slice;
 }
 
@@ -489,7 +500,7 @@ std::uint64_t VitaMachine::until_event(unsigned processor) const {
     const Picoseconds each = processor == kCmep      ? kSecond / std::max<std::uint64_t>(cmep.cpu.clock_hz(), 1)
                              : processor == kVenezia ? kVeneziaInstruction
                              : processor == kVip     ? std::max<Picoseconds>(vip_instruction_, 1)
-                                                     : options_.arm_ps_per_instruction;
+                                                     : arm_instruction_;
     return (at - time_[processor] + each - 1) / each;
 }
 
@@ -498,6 +509,7 @@ void VitaMachine::deliver_event() {
     if (!std::exchange(sev_, false))
         return;
     const unsigned sender = running_;
+    close_until_ = time_[sender] + kCloseFor * arm_instruction_;
     for (unsigned p = kArm0; p < kArmEnd; p++)
         if (p != sender && cores_[p - kArm0]->signal_event() && asleep_[p]) {
             asleep_[p] = false;
@@ -581,7 +593,7 @@ Picoseconds VitaMachine::elapsed(unsigned processor, std::uint64_t count, std::u
     if (processor == kVip)
         return count * vip_instruction_;
     if (processor != kCmep)
-        return count * options_.arm_ps_per_instruction;
+        return count * arm_instruction_;
     const std::uint64_t hz = cmep.cpu.clock_hz();
     if (hz == 0)
         throw std::logic_error("VitaMachine: the Cmep's clock rate is 0");
@@ -655,7 +667,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
         cmep.diag.select_processor(0);
         throw;
     }
-    time_[processor] += elapsed(processor, result.cycles, cmep_remainder_);
+    time_[processor] += elapsed(processor, is_arm(processor) ? instructions(processor) - slice_start_ : result.cycles, cmep_remainder_);
     work_.turns[processor]++;
     work_.instructions[processor] += result.cycles;
     deliver_event();

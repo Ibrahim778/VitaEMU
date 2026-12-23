@@ -33,7 +33,8 @@ be mistaken for one that reads zero.
 | `0x2120`-`0x213C` | gate: UART 0-7 | |
 | `0x2160` | gate: DDR | |
 | `0x2180` | unnamed | ARM clock sequence |
-| `0x3000` | ARM clock | |
+| `0x3000` | ARM clock | 1: 41, 3: 83, 4: 111, 5: 166, 6: 222, 7: 333, 14: 444 MHz. The kernel starts with 7. Any other value stops the run |
+| `0x3004` | its divider, d | the cores run at (16 − d)/16 of that. 8, half, when the console has nothing to do. Over 15 stops the run |
 | `0x3040` | Cmep clock | The low digit selects the frequency the MeP timer counts at: 4 is 56 MHz, 6 is 111 MHz. Any other value stops the run |
 | `0x3050` | bus clock | |
 | `0x3090` | DRAM clock | |
@@ -90,7 +91,7 @@ neither side is refused a register only the other is known to use.
 | `0x1034`, `0x3030`, `0x8000`-`0xFFFF`, `0x10100`-`0x10268`, `0x10F60`-`0x10F70` | the VIP's reset, clock, locks and windows ([vip.md](vip.md)) |
 | `0x6000`-`0x6FFF` | Venezia's doorbells; six words of them are the VIP's |
 | `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
-| `0x3004`, `0x0140` | the ARM cores' clock and its divider: storage. The cores do not change their speed |
+| `0x0140` | storage |
 | `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |
 | `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |

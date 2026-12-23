@@ -1,7 +1,5 @@
 #include "hw/soc/pervasive.h"
 
-#include <cstdio>
-
 namespace vitaemu {
 
 namespace {
@@ -72,8 +70,21 @@ bool is_kernel_block(Addr o) {
 bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44 || o == 0x10F54; }
 constexpr Addr kUsbReady = 0x10F30, kUsbGate = 0x2090;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
-constexpr Addr kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
+constexpr Addr kArmClock = 0x3000, kArmDivider = 0x3004, kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
 constexpr unsigned kVipLevels = 6;
+// What the ARM's clock register selects, in MHz; 0: not known.
+constexpr unsigned arm_mhz(std::uint32_t selector) {
+    switch (selector) {
+    case 1: return 41;
+    case 3: return 83;
+    case 4: return 111;
+    case 5: return 166;
+    case 6: return 222;
+    case 7: return 333;
+    case 14: return 444;
+    default: return 0;
+    }
+}
 // From its cores, taken, to its cores: a word each. The rest of the page is Venezia's.
 bool is_vip_mail(Addr o) { return o >= 0x6050 && o < 0x6158 && ((o - 0x6050) & 0x7F) < 8; }
 // Voltage calibration words (sl/pervasive_clk.c): read-only.
@@ -100,7 +111,7 @@ bool Pervasive::is_storage(Addr o) {
     case 0x0110: case 0x0114:
     // The kernel: the camera's, by the wiki; the memory stick controller's clock.
     case 0x0144: case 0x30B0:
-    // The clock of the ARM cores and its divider, which do not change how fast they run here.
+    // The divider of the ARM cores' clock.
     case 0x3004: case 0x0140:
     // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
     // (0x0180: the access to the VIP's registers.)
@@ -207,6 +218,14 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         if (on_cmep_clock)
             on_cmep_clock(mhz);
         return;
+    }
+    if ((offset == kArmClock || offset == kArmDivider) && on_arm_clock) {
+        const unsigned mhz = arm_mhz(offset == kArmClock ? value : regs_[kArmClock]);
+        const std::uint32_t divider = offset == kArmDivider ? value : regs_[kArmDivider];
+        if (!mhz || divider > 15)
+            return diag_.stop("unknown clock setting", "the ARM's clock register " + hex32(offset) + " written with " + hex32(value));
+        regs_[offset] = value;
+        return on_arm_clock(mhz * (16 - divider) * 62'500);
     }
     if (offset == kVipClock && value > kVipLevels)
         return diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));

@@ -3214,7 +3214,7 @@ void vita_machine_four_cores_start() {
     for (unsigned n = 0; n < 4; n++) {
         CHECK(word_at(m, 0x40001000 + 4 * n) == 0x80000000u + n);
         ran[n] = m.core(n).instructions();
-        CHECK(ran[n] + 8 >= ran[0] && ran[n] <= ran[0] + 8 && ran[n] > 240);  // in step
+        CHECK(ran[n] + 64 >= ran[0] && ran[n] <= ran[0] + 64 && ran[n] > 180);  // in step
     }
     // Held again, none runs; let go again, all start over.
     CHECK(m.cmep.bus.write(cmepmap::pervasive + 0x1000, 4, 0x0001000F));
@@ -3344,6 +3344,108 @@ void vita_machine_barrier() {
         if (first.empty())
             first = digest;
         CHECK(digest == first);
+    }
+}
+
+// The firmware's meeting of the four cores: whoever comes first waits for the count to
+// be 0 and sets it to 4 again, which the others wait for. One that is there again before
+// they have looked leaves them asleep for good.
+void vita_machine_meeting() {
+    constexpr Addr count = 0x40002000, counters = 0x40002100;
+    for (const std::uint64_t together : {8u, 64u, 1000u}) {
+        MachineOptions o = small();
+        o.arm_together = together;
+        VitaMachine m(o);
+        arm::Prog p = per_core_prologue();
+        p.li(0, count);
+        p.li(1, counters);
+        p.op(arm::add_lsl(1, 1, 12, 2));
+        p.op(arm::mov_imm(2, 200));
+        p.op(arm::mov_imm(3, 0));
+        const std::uint32_t again = p.here();
+        p.op(arm::ldrex(6, 0));
+        p.op(arm::subs_imm(4, 6, 1));
+        p.op(arm::strex(5, 4, 0));
+        p.op(arm::cmp_imm(5, 0));
+        p.bne(again);
+        p.op(arm::kDsb);
+        p.op(arm::kSev);
+        p.op(arm::cmp_imm(6, 4));
+        const std::uint32_t to_others = p.here();
+        p.op(0);  // bne others
+        const std::uint32_t first = p.here();
+        p.op(arm::ldr(4, 0, 0));
+        p.op(arm::cmp_imm(4, 0));
+        const std::uint32_t to_all = p.here();
+        p.op(0);  // beq all
+        p.op(arm::kWfe);
+        p.op(arm::branch(arm::kAlways, p.here(), first));
+        p.words[to_all / 4] = arm::branch(arm::kEq, to_all, p.here());
+        tell(p, 0, 4);
+        const std::uint32_t to_done = p.here();
+        p.op(0);  // b done
+        p.words[to_others / 4] = arm::branch(arm::kNe, to_others, p.here());
+        const std::uint32_t others = p.here();
+        p.op(arm::ldr(4, 0, 0));
+        p.op(arm::cmp_imm(4, 4));
+        const std::uint32_t to_met = p.here();
+        p.op(0);  // beq done
+        p.op(arm::kWfe);
+        p.op(arm::branch(arm::kAlways, p.here(), others));
+        p.words[to_done / 4] = arm::branch(arm::kAlways, to_done, p.here());
+        p.words[to_met / 4] = arm::branch(arm::kEq, to_met, p.here());
+        p.op(arm::add_imm(3, 3, 1));
+        p.op(arm::str(3, 1, 0));
+        for (int i = 0; i < 20; i++)
+            p.op(arm::kNop);
+        p.op(arm::subs_imm(2, 2, 1));
+        p.bne(again);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        put_word(m, count, 4);
+        start_releasing_cmep(m);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(word_at(m, counters + 4 * n) == 200);
+    }
+}
+
+// The guest's choice of clock, and its divider, from inside a slice.
+void vita_machine_arm_clock() {
+    const auto time_of = [](std::uint32_t selector, std::uint32_t divider, std::uint64_t slice) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p = per_core_prologue();
+        p.op(arm::cmp_imm(12, 0));
+        p.bne(p.here() + 8);
+        const std::uint32_t skip = p.here();
+        p.op(0);  // b over the spin of the other three
+        p.op(arm::kWfi);
+        p.words[skip / 4 - 1] = arm::branch(arm::kNe, skip - 4, p.here() - 4);
+        p.words[skip / 4] = arm::branch(arm::kAlways, skip, p.here());
+        p.li(0, 0xE3103000);
+        p.li(1, selector);
+        p.li(2, divider);
+        p.op(arm::str(1, 0, 0));
+        p.op(arm::str(2, 0, 4));
+        for (int i = 0; i < 1000; i++)
+            p.op(arm::kNop);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        const VitaMachine::End end = m.run(1'000'000);
+        if (m.cmep.diag.stopped())
+            return Picoseconds{0};
+        CHECK(end == VitaMachine::End::Asleep);
+        return m.scheduler.now();
+    };
+    for (const std::uint64_t slice : {7u, 256u}) {
+        const Picoseconds fast = time_of(14, 0, slice), slow = time_of(7, 0, slice), half = time_of(7, 8, slice);
+        CHECK(slow - fast > 1000 * (3003 - 2252) && slow - fast < 1010 * (3003 - 2252));
+        CHECK(half - slow > 1000 * 3003 && half - slow < 1010 * 3003);
+        CHECK(half == time_of(7, 8, 1000));
+        CHECK(time_of(2, 0, slice) == 0 && time_of(7, 16, slice) == 0);  // nobody knows these
     }
 }
 
@@ -4116,6 +4218,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
     tests["vita_machine_barrier"] = vita_machine_barrier;
+    tests["vita_machine_meeting"] = vita_machine_meeting;
+    tests["vita_machine_arm_clock"] = vita_machine_arm_clock;
     tests["vita_machine_deadlock_reported"] = vita_machine_deadlock_reported;
     tests["vita_machine_code_rewritten"] = vita_machine_code_rewritten;
     tests["vita_machine_tlb_broadcast"] = vita_machine_tlb_broadcast;

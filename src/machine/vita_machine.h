@@ -258,6 +258,8 @@ private:
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock
+    Picoseconds close_until_ = 0;         // the ARM cores take short turns until then
+    Picoseconds arm_instruction_;         // changes with the clock the guest selects
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::shared_ptr<DebugSdio>, 2> debug_sdio_;

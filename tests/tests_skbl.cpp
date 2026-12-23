@@ -39,7 +39,7 @@ namespace {
 // end at a set time on the machine's clock, after the kit's debug modules have met the
 // communication processor and started the blocks that only they use. A stop of the
 // test's own, so that the digest of a run says where every processor was.
-constexpr Picoseconds kEndAt = 450'000'000'000;
+constexpr Picoseconds kEndAt = 700'000'000'000;
 constexpr const char *kEndKind = "end of the test", *kEndDetail = "the set time";
 // The kernel's core modules in its own order, and before them the one that starts them.
 const std::vector<std::string> kModules = {
