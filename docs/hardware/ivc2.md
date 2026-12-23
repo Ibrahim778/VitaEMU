@@ -4,7 +4,8 @@
 
 Sources: the processor description that Toshiba's port of the GNU tools has of it (read for what the
 instructions are and do; none of its code is here), checked against the 14,054 bundles of Venezia's
-firmware of 3.65, all of which decode. Where the two leave something open it says so below.
+firmware of 3.65 that following its calls finds, all of which decode; the parts of the sound decoders
+that are reached through pointers it does not find. Where the two leave something open it says so below.
 
 ## Registers
 
@@ -32,7 +33,7 @@ VitaEMU brings all of them into 28 bits, highest first: immediate (8), operation
 | 05-07, 09-0B | elements of `p` and `q` in turn, from the upper and the lower halves |
 | 08, 0C, 0D | `q` moved up some bytes and filled from the top of `p` |
 | 10 | one operand (`p` says which): copies, magnitudes, leading zeros, sums of pairs, one element everywhere, widening |
-| 11 | control registers 0, 1 and 15 to and from a register |
+| 11 | control registers 0, 1, 15 and 8 to 11 to and from a register |
 | 12, 13 | comparisons into the flags; alone, "and" what is there, "or" it |
 | 14 | three operands (the immediate says which): sums, differences, averages, distances, logic, shuffles, narrowing, largest, smallest, shifts |
 | 15 | shifts by an immediate, and clipping to a number of bits |
@@ -61,10 +62,13 @@ ends one bundle after the one that `$rpe` names, as it does with instructions.
 
 - **The four shuffles** (operation 14, immediate 28-2B). The firmware loads control registers 8 to 11
   with constants whose digits are byte numbers, and then uses these: digit *i* chooses result byte *i*
-  out of `p` (0-7) and `q` (8-15). Every use fits. `STANDINS.md`, 119.
+  out of `p` (0-7) and `q` (8-15). Every use fits. `STANDINS.md`, 119. Operation 11 reaches these four
+  as it does 0, 1 and 15: MP3's decoder does that.
 - **Fractions** (1E with immediate 2 or 3). The description's program compares and limits these as if
   they had no sign, which cannot be meant. Here they are what the names say: the product doubled, the
-  square of the most negative number limited, and sums limited. `STANDINS.md`, 120.
+  square of the most negative number limited, and sums limited. `STANDINS.md`, 120. Immediate 1 is the
+  same for words without the doubling. For halfwords the description takes away the sign with it, which
+  its name does not say; nothing asks for these, and they stop the run.
 
 Any other combination of bits stops the run, as do the addresses that wrap round and the core's DSP
 instructions (`1111 nnnn mmmm 0000`), which no program has needed yet.
@@ -74,7 +78,13 @@ description compares all of them with the instruction's number, which is 0 in al
 the flags come from comparing words of which only the first is meant, and what is in the second is left
 over from before.
 
+The accesses that step their address afterwards (`lmcpa` and the like) have ten bits for the step. The
+upper two are inverted when bit 7 is set, so that a program with the eight bits of older cores means
+the same: `0F8` is -8, `380` is +128.
+
 Tested by the `ivc2_` tests, and by hand with pictures: a JPEG picture that the firmware makes is as
 good as one that another encoder makes with the same tables (27.29 and 27.30 dB against the original,
 9,001 and 9,024 bytes), and what it makes out of five kinds of JPEG picture (4:2:0, 4:2:2, 4:4:4,
-progressive, grey) is within 4 levels of what another decoder does.
+progressive, grey) is within 4 levels of what another decoder does. Six seconds of a tune that another
+encoder made into MP3 (192 kbit/s) and AAC (128 kbit/s), decoded by the firmware, are 39.8 and 41.4 dB
+from the original, with no frame lost.

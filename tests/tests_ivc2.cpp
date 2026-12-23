@@ -185,6 +185,12 @@ void ivc2_shuffles() {
     CHECK(u.of(0x28, 0x14, q, p) == p && u.of(0x2A, 0x14, q, p) == q);
     CHECK(u.of(0x29, 0x14, q, p) == 0x0605040316151413);
     CHECK(u.of(0x2B, 0x14, q, p) == 0x0017001700170017);
+    // Their control registers, set from one of the unit's own registers and read back.
+    u.reg[4] = 0x99999999'01234567;
+    u.go(Slot::P0Short, op28(0, 0x11, 4, 0x1A, 0));
+    u.go(Slot::P1, op28(0, 0x11, 0, 0x0A, 5));
+    CHECK(u.control[10] == 0x01234567 && u.reg[5] == 0x01234567 && u.of(0x2A, 0x14, q, p) == 0x0001020304050607);
+    CHECK(!u.knows(Slot::P1, op28(0, 0x11, 4, 0x1C, 0)) && !u.knows(Slot::P1, op28(0, 0x11, 0, 0x04, 5)));
 }
 
 void ivc2_accumulators() {
@@ -266,6 +272,28 @@ void ivc2_products() {
     CHECK(u.set1_is({0, 0x20000000, 0xFFFFFFFF, 0x7FFFFFFF}) && (u.control[Ivc2::kCofa1] & 0xF) == 0xC);
     u.acc(3, 0x1E, 0x17, 0x7FFFFFFF'40000000, 0x7FFFFFFF'40000000);
     CHECK(u.set1_is({0, 0x40000000, 0xFFFFFFFF, 0x7FFFFFFF}));
+    u.control[Ivc2::kCofa1] = 0;
+    u.acc(3, 0x1E, 0x1F, 0x80000000'40000000, 0x7FFFFFFF'40000000);  // taken away: limited above
+    CHECK(u.set1_is({0, 0x20000000, 0xFFFFFFFF, 0x7FFFFFFF}) && (u.control[Ivc2::kCofa1] & 0xFF) == 0xC);
+    for (int i = 0; i < 2; i++)
+        u.acc(3, 0x1E, 0x1E, 0x7FFFFFFF'00000001, 0x7FFFFFFF'00000001);  // the upper four, down to the lowest
+    CHECK(u.control[Ivc2::kAcc1 + 4] == 11 && u.control[Ivc2::kAcc1 + 5] == 0);
+    CHECK(u.control[Ivc2::kAcc1 + 6] == 0 && u.control[Ivc2::kAcc1 + 7] == 0x80000000);
+    // the same without doubling
+    u.acc(0, 0x1E, 0x0F, 3, 0x40000000);
+    u.acc(1, 0x1E, 0x17, 0x80000000'00000001, 0x80000000'FFFFFFFF);
+    u.acc(1, 0x1E, 0x17, 0x80000000'00000001, 0x80000000'FFFFFFFF);
+    CHECK(u.set1_is({0xBFFFFFFE, 0, 0xFFFFFFFF, 0x7FFFFFFF}));
+    u.acc(1, 0x1E, 0x1F, 0x80000000'00000001, 0x80000000'FFFFFFFF);
+    CHECK(u.set1_is({0xBFFFFFFF, 0, 0xFFFFFFFF, 0x3FFFFFFF}));
+    // and halfwords, doubled and limited to 32 bits
+    u.acc(2, 0x1E, 0x0B, 0x4000'8000'0001'0002, 0x4000'8000'0001'0003);
+    CHECK(u.set1_is({12, 2, 0x7FFFFFFF, 0x20000000}));
+    u.control[Ivc2::kCofa1] = 0;
+    u.acc(3, 0x1E, 0x13, 0x4000'0001'0001'FFFF, 0x4000'0001'0001'0003);
+    CHECK(u.set1_is({6, 4, 0x7FFFFFFF, 0x40000000}) && (u.control[Ivc2::kCofa1] & 0xFF) == 4);
+    u.acc(3, 0x1E, 0x1B, 0x4000'0001'0001'FFFF, 0x4000'0001'0001'0003);
+    CHECK(u.set1_is({12, 2, 0x7FFFFFFD, 0x20000000}));
     // with a constant: bytes of a funnel, sums of two registers
     u.acc(0xFB, 0x1C, 0x04, 0x0807060504030201, 0x1817161514131211);  // unsigned bytes from 4 up, times -5
     CHECK(u.set1_is({u32(-5 * 0x15), u32(-5 * 0x16), u32(-5 * 0x17), u32(-5 * 0x18), u32(-5 * 1), u32(-5 * 2), u32(-5 * 3), u32(-5 * 4)}));
@@ -467,7 +495,7 @@ void ivc2_memory() {
     a.w(0x334B);                  // lmcp c3,(r4), whose low bits are ignored
     a.w2(0xF44D, 0xFFF4);         // lwcp c4,-12(r4)
     a.w2(0xF555, 0x4002);         // lbcpa c5,(r5+),2
-    a.w2(0xF655, 0xD3FE);         // lhucpa c6,(r5+),-2
+    a.w2(0xF655, 0xD0FE);         // lhucpa c6,(r5+),-2
     a.w2(0xF756, 0x5006);         // lhcp c7,6(r5)
     a.w2(0xF856, 0xC007);         // lbucp c8,7(r5)
     a.w(0x3162);                  // smcpi c1,(r6+)
@@ -485,6 +513,24 @@ void ivc2_memory() {
     CHECK(vr[4] == 0x44332280 && vr[5] == 0xFFFFFFFFFFFFFF80 && vr[6] == 0x4433 && vr[7] == 0xFFFFFFFFFFFF8877 && vr[8] == 0x88);
     CHECK(rig.mem32(kData + 0x100) == 0x44332280 && rig.mem32(kData + 0x104) == 0x88772280);
     CHECK(rig.mem32(kData + 0x108) == 0x00002280);
+
+    // The step after an access: ten bits, the upper two inverted when bit 7 is set.
+    const auto step = [](u32 field) {
+        Rig r;
+        Asm b(kMain);
+        b.w2(0xF145, 0x7000 | field);  // lmcpa c1,(r4+),step
+        b.label("end");
+        b.bra("end");
+        r.load(b, kMain);
+        r.cpu.gpr[4] = kData;
+        r.cpu.run(4);
+        CHECK(!r.diag.stopped());
+        return static_cast<std::int32_t>(r.cpu.gpr[4] - kData);
+    };
+    CHECK(step(0x008) == 8 && step(0x078) == 0x78 && step(0x100) == 0x100 && step(0x178) == 0x178);
+    CHECK(step(0x380) == 0x80 && step(0x3F8) == 0xF8 && step(0x280) == 0x180);
+    CHECK(step(0x0F8) == -8 && step(0x080) == -0x80 && step(0x300) == -0x100 && step(0x200) == -0x200);
+    CHECK(step(0x180) == -0x180);
 
     // Branches on the first of the flags.
     const auto taken = [](u32 kind, u32 flags) {

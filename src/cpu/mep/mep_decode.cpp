@@ -64,7 +64,9 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
 #define BIT3 (1u << ((op >> 8) & 7))
 #define DISP17 sext(ext << 1, 17)
 #define TARGET24 (ext << 8 | ((op >> 4) & 0x7F) << 1)
-#define DISP10 sext(ext, 10)
+// The upper two of the ten bits are inverted when bit 7 is set, so that the eight bits of
+// older cores mean the same.
+#define DISP10 sext(ext & 0x80 ? ext ^ 0x300 : ext, 10)
 #define DISP12 sext(ext, 12)
 #define VN c.vector.reg[(op >> 8) & 15]
 #define VFLAGS c.vector.control[Ivc2::kCc]

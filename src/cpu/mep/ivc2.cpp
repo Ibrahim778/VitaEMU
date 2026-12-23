@@ -501,8 +501,9 @@ bool from_accumulators(Work& w, unsigned q_number, unsigned p, u64 q) {
 }
 
 // op 0x1E: products into accumulator set 1, which kind in the immediate field: 0 plain,
-// 2 and 3 doubled and limited (fractions). Kinds 1 and the rest of 3 are described in a
-// way that contradicts itself, nothing seen uses them, and they count as reserved.
+// 2 and 3 doubled and limited (fractions), 1 limited but not doubled. Halfwords of kind 1
+// are described in a way that contradicts itself, nothing seen uses them, and they count
+// as reserved.
 bool products(Work& w, unsigned kind, u64 q, u64 p) {
     const unsigned which = w.o, type = which & 3;
     const auto product = [](s64 a, s64 b) { return a * b; };
@@ -510,6 +511,17 @@ bool products(Work& w, unsigned kind, u64 q, u64 p) {
     if (which < 0x0C || !(which & 4)) {  // eight bytes or four halfwords
         if (kind == 2 && (which == 0x0A || which == 0x0B)) {
             w.into_acc(type, q, p, false, [](s64 a, s64 b) { return clamp_to<s32>(2 * a * b); });
+            return true;
+        }
+        if (kind == 3 && (which & 0x16) == 0x12) {
+            for (int i = 0; i < 4; i++) {
+                const int at = type == 2 ? i + 4 : i;
+                const s64 v = clamp_to<s32>(2 * s64{lane<s16>(q, i)} * lane<s16>(p, i)), before = static_cast<s32>(w.acc(at));
+                const s64 after = which & 8 ? before - v : before + v;
+                if (clamp_to<s32>(after) != after)
+                    w.overflow |= 1u << at;
+                w.set_acc(at, clamp_to<s32>(after));
+            }
             return true;
         }
         if (kind != 0)
@@ -536,14 +548,14 @@ bool products(Work& w, unsigned kind, u64 q, u64 p) {
     // 0x0C.. set, 0x14.. add, 0x1C.. subtract.
     const unsigned what = which >> 3;
     const bool with_sign = which & 2;
-    if (kind != 0 && !(with_sign && ((kind == 2 && what == 1) || (kind == 3 && what == 2))))
+    if (kind != 0 && !(with_sign && kind <= 3 && (kind == 2) == (what == 1)))
         return false;
     for (int i = 0; i < 2; i++) {
         const int at = (which & 1 ? 0 : 4) + 2 * i;
         const u32 a = lane<u32>(q, i), b = lane<u32>(p, i);
         u64 v = with_sign ? static_cast<u64>(s64{static_cast<s32>(a)} * static_cast<s32>(b)) : u64{a} * b;
         bool limited = false;
-        if (kind != 0) {
+        if (kind >= 2) {
             limited = a == 0x80000000 && b == 0x80000000;
             v = limited ? 0x7FFFFFFF'FFFFFFFF : v << 1;
         }
@@ -554,7 +566,7 @@ bool products(Work& w, unsigned kind, u64 q, u64 p) {
             v = after;
             if (with_sign && crossed >> 63) {
                 limited = true;
-                if (kind == 3)
+                if (kind != 0)
                     v = before >> 63 ? 0x80000000'00000000 : 0x7FFFFFFF'FFFFFFFF;
             }
         }
@@ -646,10 +658,13 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
         break;
     }
     case 0x11: {
-        const unsigned which = pn & 15, n = which == 0 ? kCsar0 : which == 1 ? kCc : kCsar1;
-        known = !imm && (which < 2 || which == 15) && (pn & 16 ? o : qn) == 0;
+        // The description has only 0, 1 and 15 here. Venezia's MP3 decoder sets the shuffles'
+        // registers this way too.
+        const unsigned n = pn & 15;
+        const bool shuffle = n >= kShuffle0 && n < kShuffle0 + 4;
+        known = !imm && (n == kCsar0 || n == kCc || n == kCsar1 || shuffle) && (pn & 16 ? o : qn) == 0;
         if (pn & 16)
-            out.set_control(n, static_cast<u32>(q) & (n == kCc ? 0xFF : 7));
+            out.set_control(n, static_cast<u32>(q) & (shuffle ? 0xFFFFFFFF : n == kCc ? 0xFF : 7));
         else
             w.result(control[n]);
         break;
