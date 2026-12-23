@@ -134,7 +134,8 @@ target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core)
 # The PSP inside the Vita, around that core.
 add_library(vitaemu_psp STATIC
     src/hw/psp/psp_bus.cpp
-    src/hw/psp/psp_system.cpp)
+    src/hw/psp/psp_system.cpp
+    src/hw/psp/psp_dma.cpp)
 target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_hw)
 
 add_library(vitaemu_k0r STATIC
