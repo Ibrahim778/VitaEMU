@@ -264,7 +264,7 @@ foreach(t
         arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
-        arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_dropped_through_alias arm_code_dropped_in_own_block
+        arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend

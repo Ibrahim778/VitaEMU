@@ -1609,6 +1609,39 @@ void arm_code_dropped_across_pages() {
     }
 }
 
+// Two memories in turn at one virtual address: each runs its own code, although nothing
+// invalidates the instruction cache, which goes by physical addresses. (The translator
+// numbers the memories; those that came after a larger one once shared their numbers.)
+void arm_code_of_each_memory() {
+    Rig rig;
+    constexpr std::uint32_t kFirst = 0x0200'0000, kSecond = 0x0300'0000, kSection = 0xC02;
+    std::vector<std::uint8_t> first(0x20'0000), second(0x10'0000);
+    const std::uint32_t one[2] = {mov_imm(5, 1), bx(14)}, two[2] = {mov_imm(5, 2), bx(14)};
+    std::memcpy(first.data(), one, sizeof one);
+    std::memcpy(second.data(), two, sizeof two);
+    rig.core.map_ram(kFirst, first.data(), static_cast<std::uint32_t>(first.size()));
+    rig.core.map_ram(kSecond, second.data(), static_cast<std::uint32_t>(second.size()));
+    rig.load(0x4000, {kSection, kFirst | kSection});  // 0x000xxxxx: the scratch buffer; 0x001xxxxx: the first memory
+    rig.load(0, {
+                    mcr(15, 0, 0, 2, 0, 0),  // 00: mcr p15, 0, r0, c2, c0, 0   (TTBR0)
+                    mcr(15, 0, 1, 3, 0, 0),  // 04: mcr p15, 0, r1, c3, c0, 0   (DACR)
+                    mrc(15, 0, 2, 1, 0, 0),  // 08: mrc p15, 0, r2, c1, c0, 0
+                    orr_imm(2, 2, 1),        // 0C: orr r2, r2, #1              (M)
+                    mcr(15, 0, 2, 1, 0, 0),  // 10: mcr p15, 0, r2, c1, c0, 0   (SCTLR)
+                    bl(0x14, 0x10'0000),     // 14: bl 0x100000
+                    add_imm(6, 5, 0),        // 18: add r6, r5, #0
+                    str(3, 0, 4),            // 1C: str r3, [r0, #4]            (0x001xxxxx: the second memory)
+                    mcr(15, 0, 0, 8, 7, 0),  // 20: mcr p15, 0, r0, c8, c7, 0   (TLBIALL)
+                    bl(0x24, 0x10'0000),     // 24: bl 0x100000
+                    b(0x28, 0x28),           // 28: b .
+                });
+    rig.core.set_reg(0, 0x4000);
+    rig.core.set_reg(1, 1);
+    rig.core.set_reg(3, kSecond | kSection);
+    rig.core.run(20);
+    CHECK(rig.core.pc() == 0x28 && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
+}
+
 // RAM that the core sees at two addresses: the scratch buffer is at 0 and 0x1F000000.
 constexpr std::uint32_t kAlias = 0x1F000000;
 void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }
@@ -2020,6 +2053,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
     tests["arm_code_dropped_on_invalidate"] = arm_code_dropped_on_invalidate;
     tests["arm_code_dropped_across_pages"] = arm_code_dropped_across_pages;
+    tests["arm_code_of_each_memory"] = arm_code_of_each_memory;
     tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
     tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
     tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;

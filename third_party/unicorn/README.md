@@ -202,6 +202,16 @@ the block, and drops those that differ. The guest cannot tell this from dropping
 - `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the kind.
 - `qemu/include/exec/exec-all.h`, `qemu/accel/tcg/translate-all.c`: the copy and the comparison.
 
+### 0010-ram-offsets.patch
+
+Unicorn numbers the bytes of all mapped memories one after the other, and knows translated
+code by these numbers. It gave a new memory the numbers behind the last one of its list, which
+goes by size: after a large memory had been mapped, those that followed shared its numbers, and
+the code of one ran in place of another's when both were at the same virtual address in turn.
+Now the numbers go on behind the highest one. Tested by `arm_code_of_each_memory`.
+
+- `qemu/exec.c`: `find_ram_offset_last`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
