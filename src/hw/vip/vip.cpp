@@ -260,7 +260,7 @@ std::uint32_t Vip::read(Addr offset, unsigned size) {
 
 void Vip::write(Addr offset, unsigned size, std::uint32_t value) {
     for (unsigned core = 0; core < kCores && size == 4; core++) {
-        if (offset == kTaken + 4 * core)
+        if (offset == kTaken + 4 * core || offset == kFrom + 4 * core)  // ones clear in both
             return set_from(core, from_[core] & ~value);
         if (offset == kTo + 4 * core) {
             if (!running_)

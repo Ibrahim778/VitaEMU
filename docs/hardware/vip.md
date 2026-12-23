@@ -22,7 +22,7 @@ PU0 has 0x1600-0x19FF of its bank 1 a second time, 0x400 higher, with each 8 byt
 |---|---|
 | pervasive `+0x1034`, `+0x2034` | reset (bit 0 let go starts both cores) and clock gate |
 | `+0x3030` | the clock's level: 0 none, 1-6 for 41, 55, 83, 111, 166, 222 MHz |
-| `+0x6050`, `+0x6054` | what each core says; ones stay until the ARM writes them at `+0x60D0`, `+0x60D4`. Interrupts 56 and 57 |
+| `+0x6050`, `+0x6054` | what each core says; ones stay until the ARM writes them at `+0x60D0`, `+0x60D4`, or here. Interrupts 56 and 57 |
 | `+0x6150`, `+0x6154` | what the ARM says to each core: its interrupt 1 |
 | `+0x8000 + 0x1000n` | eight locks: who reads 0 has it, writing 0 gives it back. The cores use the word 4 higher |
 | `+0x10100` | where the image is |

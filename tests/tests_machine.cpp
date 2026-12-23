@@ -1803,7 +1803,7 @@ void vita_machine_vip() {
         a.li(r2, 0xE310'8000 + 0x2004); a.lw(r3, r2);          // lock 2, which the ARM has
         a.li(r4, armmap::dram + 0x104); a.mov(r5, r1); a.slli(r5, 3); a.add3(r4, r4, r5); a.sw(r3, r4);
         a.li(r6, 10000); a.label("wait"); a.addi(r6, -1); a.nop(); a.nop(); a.bnei(r6, 0, "wait");
-        a.li(r2, 0xE310'6054); a.mov(r5, r1); a.slli(r5, 2); a.sub(r2, r5); a.movi8(r3, 4); a.sw(r3, r2);
+        a.li(r2, 0xE310'6054); a.mov(r5, r1); a.slli(r5, 2); a.sub(r2, r5); a.movi8(r3, 12); a.sw(r3, r2);
         a.halt();
         const Bytes code = a.bytes();
         Bytes turned((code.size() + 7) & ~std::size_t{7});
@@ -1842,10 +1842,12 @@ void vita_machine_vip() {
             put(armmap::gic_cpu + 0x10, id);
             return id;
         };
-        CHECK(get(kMail + 0x50) == 4 && get(kMail + 0x54) == 4 && taken() == 56);
+        CHECK(get(kMail + 0x50) == 12 && get(kMail + 0x54) == 12 && taken() == 56);
         put(armmap::pervasive + 0x1030, 1);                     // Venezia's reset is not theirs
-        CHECK(get(kMail + 0x54) == 4);
+        CHECK(get(kMail + 0x54) == 12);
         put(kMail + 0xD0, 4);
+        CHECK(get(kMail + 0x50) == 8 && taken() == 56);
+        put(kMail + 0x50, ~0u);  // as the kernel does before it starts them
         CHECK(get(kMail + 0x50) == 0 && taken() == 57);
         put(armmap::pervasive + 0x1034, 1);
         CHECK(get(kMail + 0x54) == 0 && taken() == 1023);
