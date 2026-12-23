@@ -236,6 +236,10 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
     s.done = true;
     require(!setup.field, "field pictures are not decoded yet");
     require(!setup.mbaff, "macroblock adaptive frame and field coding is not decoded yet");
+    // The starting states of the 8x8 residual's contexts for this cabac_init_idc disagree with
+    // Windows' decoder and have not been worked out: no picture rather than a wrong one.
+    require(!(setup.cabac && setup.transform_8x8 && setup.type != SliceType::I && setup.cabac_init_idc == 1),
+            "cabac_init_idc 1 with the 8x8 transform is not decoded yet");
     require(setup.width && setup.height && setup.width <= 1055 && setup.height <= 1055, "no such picture size");
     require(setup.current && setup.current->luma && setup.current->cb && setup.current->cr, "no picture to decode into");
     require(setup.first_macroblock < setup.width * setup.height, "the first macroblock is outside the picture");

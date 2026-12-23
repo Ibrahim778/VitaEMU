@@ -670,6 +670,10 @@ void broken_slices() {
     s = setup(out);
     s.field = true;
     CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
+    s = setup(out, h::SliceType::P);
+    s.cabac = s.transform_8x8 = true;
+    s.cabac_init_idc = 1;
+    CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
 }
 
 }  // namespace
