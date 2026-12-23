@@ -12,7 +12,9 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
+#include "hw/syscon/k0r_i2c.h"
 #include "hw/syscon/k0r_registers.h"
+#include "hw/syscon/k0r_timers.h"
 #include "hw/syscon/nvs_journal.h"
 #include "test_util.h"
 
@@ -205,6 +207,140 @@ void k0r_pin_edges() {
     CHECK(rig.requested(0x0A) && rig.requested(0x12));
 }
 
+// --- timers and I2C --------------------------------------------------------------------
+
+struct DeviceRig : ChipRig {
+    K0rTimers timers{registers, unit, scheduler, diag};
+    K0rRtc rtc{registers, unit, scheduler, diag};
+    K0rI2c i2c{registers, unit, scheduler, diag};
+
+    // Moves on by this many clocks and says how often the vector was requested.
+    int count(std::uint16_t vector, std::uint64_t clocks) {
+        int n = 0;
+        const Picoseconds end = scheduler.now() + clocks * kK0rClock;
+        while (scheduler.now() < end) {
+            const Picoseconds next = scheduler.until_next_event();
+            scheduler.advance(std::min(next, end - scheduler.now()));
+            n += requested(vector);
+            unit.accept(vector);
+        }
+        return n;
+    }
+    bool stopped_at(const char* name) { return diag.stopped() && diag.report().detail.rfind(std::string(name) + ": ", 0) == 0; }
+};
+
+void k0r_timer_repeats() {
+    DeviceRig rig;
+    rig.w(0xF01DE, 0xF0, 2);
+    rig.w(0xF01C8, 0, 2);
+    rig.w(0xFFF70, 0x7D00, 2);
+    rig.w(0xF01DA, 1, 2);
+    CHECK(rig.r(0xF01DA, 2) == 0 && rig.r(0xF01C0, 2) == 0x7D00);
+    CHECK(rig.count(0x56, 100) == 0 && rig.r(0xF01C0, 2) == 0x7C9C);
+    CHECK(rig.count(0x56, 31'900) == 0);
+    CHECK(rig.count(0x56, 1) == 1);
+    CHECK(rig.count(0x56, 32'000) == 0 && rig.count(0x56, 1) == 1);
+    CHECK(rig.count(0x56, 32'001 * 10) == 10 && !rig.diag.stopped());
+}
+
+void k0r_timer_counts_once() {
+    DeviceRig rig;
+    rig.w(0xF01B6, 0x80, 2);
+    rig.w(0xF0196, 0x8008, 2);
+    rig.w(0xFFF66, 0, 2);
+    rig.w(0xF01B2, 8, 2);
+    CHECK(rig.count(0x32, 255) == 0 && rig.count(0x32, 1) == 1 && rig.count(0x32, 1'000'000) == 0);
+    rig.w(0xFFF66, 9, 2);
+    rig.w(0xF01B2, 8, 2);
+    CHECK(rig.count(0x32, 2'559) == 0 && rig.count(0x32, 1) == 1 && rig.count(0x32, 1'000'000) == 0);
+}
+
+void k0r_timer_stop_and_restart() {
+    DeviceRig rig;
+    rig.w(0xF0196, 8, 2);
+    rig.w(0xFFF66, 99, 2);
+    rig.w(0xF01B2, 8, 2);
+    CHECK(rig.count(0x32, 50) == 0);
+    rig.w(0xF01B4, 8, 2);
+    CHECK(rig.count(0x32, 10'000) == 0);
+    rig.w(0xF01B2, 8, 2);
+    CHECK(rig.count(0x32, 50) == 0);
+    rig.w(0xF01B2, 8, 2);
+    CHECK(rig.count(0x32, 99) == 0 && rig.count(0x32, 1) == 1 && rig.count(0x32, 10'000) == 0);
+
+    rig.w(0xFFF64, 99, 2);  // TM02 repeats
+    rig.w(0xF01B2, 4, 2);
+    CHECK(rig.count(0x30, 50) == 0);
+    rig.w(0xFFF64, 9, 2);
+    CHECK(rig.count(0x30, 49) == 0 && rig.count(0x30, 1) == 1 && rig.count(0x30, 100) == 10);
+}
+
+void k0r_timer_refusals() {
+    {
+        DeviceRig rig;
+        rig.w(0xF01B2, 1, 2);
+        CHECK(rig.stopped_at("TS0"));
+    }
+    {
+        DeviceRig rig;
+        rig.w(0xF0196, 4, 2);
+        rig.w(0xF01B2, 8, 2);
+        CHECK(rig.stopped_at("TMR03"));
+    }
+    {
+        DeviceRig rig;
+        rig.w(0xF0194, 0x8001, 2);
+        CHECK(!rig.diag.stopped());
+        rig.w(0xF01B2, 4, 2);
+        CHECK(rig.stopped_at("TMR02"));
+    }
+}
+
+void k0r_rtc() {
+    DeviceRig rig;
+    rig.w(0xFFF9D, 0x09);
+    CHECK(rig.count(0x36, 8'000'000) == 0);
+    rig.w(0xFFF9D, 0x89);
+    CHECK(rig.count(0x36, 3'999'999) == 0 && rig.count(0x36, 1) == 1);
+    rig.w(0xFFF9D, 0x89);  // again: it goes on as it was
+    CHECK(rig.count(0x36, 12'000'000) == 3);
+    rig.w(0xFFF9D, 0x09);
+    CHECK(rig.count(0x36, 8'000'000) == 0);
+    rig.w(0xFFF92, 0);
+    CHECK(!rig.readable(0xFFF92) && !rig.diag.stopped());
+    rig.w(0xFFF9E, 1);
+    CHECK(rig.r(0xFFF9E) == 3);
+    rig.w(0xFFF9D, 0x8A);
+    CHECK(rig.stopped_at("RTCC0"));
+}
+
+void k0r_i2c_nobody() {
+    DeviceRig rig;
+    const auto start = [&](unsigned address) {
+        rig.w(0xF0230, 0x8C);
+        rig.w(0xF0230, 0x8E);
+        rig.w(0xFFF50, address);
+    };
+    rig.w(0xF0232, 0x0B);
+    rig.w(0xF0233, 0x08);
+    rig.w(0xF0230, 0x9C);
+    rig.w(0xF0230, 0x9D);
+    CHECK(rig.count(0x2A, 18) == 0 && rig.count(0x2A, 1) == 1);
+    start(0xD0);
+    CHECK(rig.count(0x2A, 170) == 0 && rig.count(0x2A, 1) == 1 && rig.r(0xFFF51) == 0x88);
+    CHECK(!rig.trace.empty() && rig.trace.back().find("I2C: no device at 0xD0") != std::string::npos);
+    rig.w(0xF0230, 0x8D);
+    CHECK(rig.count(0x2A, 10'000) == 0 && rig.r(0xF0230) == 0x8C && rig.r(0xFFF51) == 0);
+    start(0xD1);
+    CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF51) == 0x80 && !rig.diag.stopped());
+    CHECK(!rig.readable(0xFFF50));
+    rig.w(0xFFF50, 0x5A);
+    CHECK(rig.stopped_at("IICA") && rig.diag.report().detail.find("5A") == std::string::npos);
+    DeviceRig other;
+    other.w(0xF0230, 0xAC);
+    CHECK(other.stopped_at("IICCTL0"));
+}
+
 }  // namespace
 
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -214,4 +350,10 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_register_table"] = k0r_register_table;
     tests["k0r_interrupt_registers"] = k0r_interrupt_registers;
     tests["k0r_pin_edges"] = k0r_pin_edges;
+    tests["k0r_timer_repeats"] = k0r_timer_repeats;
+    tests["k0r_timer_counts_once"] = k0r_timer_counts_once;
+    tests["k0r_timer_stop_and_restart"] = k0r_timer_stop_and_restart;
+    tests["k0r_timer_refusals"] = k0r_timer_refusals;
+    tests["k0r_rtc"] = k0r_rtc;
+    tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
 }
