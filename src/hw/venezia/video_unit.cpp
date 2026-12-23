@@ -14,6 +14,7 @@ constexpr std::uint32_t kLoad = 6, kRun = 16;
 constexpr std::uint32_t kLastDescriptor = 2;
 constexpr std::uint32_t kGoesOn = 0, kEndedWithin = 1, kEndedAtLast = 3, kBroken = 129;
 constexpr std::size_t kMostStream = 0x40'0000;
+constexpr unsigned kMostDescriptors = 0x1'0000;  // a chain that bites its tail
 }  // namespace
 
 void VideoUnit::reset() {
@@ -101,14 +102,14 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
 
 void VideoUnit::load(Addr descriptor) {
     stream_.clear();
-    for (bool last = false; !last;) {
+    for (unsigned n = 0, last = 0; !last; n++) {
         std::uint32_t word[4] = {};  // the next one's address, flags, where, how much
         for (unsigned i = 0; i < 4; i++)
             if (!bus_.read(descriptor + 4 * i, 4, word[i]))
                 throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
         const std::size_t had = stream_.size();
         const std::uint8_t* from = word[3] <= kMostStream - had ? bus_.ram(word[2], word[3]) : nullptr;
-        if (!from || (word[1] & ~kLastDescriptor))
+        if (!from || (word[1] & ~kLastDescriptor) || n >= kMostDescriptors)
             throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
         stream_.insert(stream_.end(), from, from + word[3]);
         last = word[1] == kLastDescriptor;

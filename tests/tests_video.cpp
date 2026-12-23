@@ -229,6 +229,8 @@ void video_stops() {
     u.put(Unit::kDescriptors, {0, 2, 0x1000, 16});
     u.set(0x08, Unit::kDescriptors);
     CHECK(u.refuses(0x07, 6) && u.interrupts == 0);  // no stream there
+    u.put(Unit::kDescriptors, {Unit::kDescriptors, 0, Unit::kDescriptors, 0});
+    CHECK(u.refuses(0x07, 6));  // a chain without an end
 }
 }  // namespace
 

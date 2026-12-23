@@ -93,6 +93,7 @@ target_link_libraries(vitaemu_firmware PUBLIC vitaemu_common vitaemu_crypto)
 add_library(vitaemu_storage STATIC
     src/storage/block_device.cpp
     src/storage/emmc_layout.cpp
+    src/storage/exfat_volume.cpp
     src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
@@ -233,7 +234,7 @@ foreach(t
         idstorage_table smi_roundtrip idstorage_defaults
         console_create console_save_load console_dip_switches console_memory_card console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
-        slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat install_synthetic install_errors install_is_safe
+        slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat volume_files install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
         image_constants_lookup image_constants_unknown image_constants_real_365
         aes_cmac_vectors aes_xts_vectors

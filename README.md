@@ -67,6 +67,7 @@ vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
+vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
 ```
@@ -144,6 +145,9 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 `console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
 as the consoles with built-in storage have. Photos and Music need one. A card for the slot is
 not emulated: a real one holds a certificate that Sony signed.
+
+`vitaemu-fw put holiday.mp4 video/holiday.mp4 --image D:\vita\emmc.img` copies a file onto that card,
+while the console is not running. Pictures go to `picture/`, music to `music/`.
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):

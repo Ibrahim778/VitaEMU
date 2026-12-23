@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "firmware/pup.h"
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
+#include "storage/exfat_volume.h"
 
 using namespace vitaemu;
 
@@ -44,6 +46,8 @@ void usage(std::FILE* to) {
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
+        "  vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
+        "                     [--keys <dir>]\n"
         "\n"
         "syscon       lists the syscon firmware the update has for each board and checks it\n"
         "             against its own checksum. It writes nothing.\n"
@@ -63,6 +67,9 @@ void usage(std::FILE* to) {
         "             rebuilt from the PUP on each run.\n"
         "stage0       reads the loader from that storage and checks it as the console's boot\n"
         "             ROM would; --out saves the loader's code.\n"
+        "put          copies a file onto the memory card (console card on): <path> is where it\n"
+        "             goes, as video/holiday.mp4, music/song.mp3 or picture/beach.jpg. The\n"
+        "             console must not be running.\n"
         "\n"
         "--keys names a directory holding the sceutils key files (keys_external.py and so on)\n"
         "and, for syscon, install and stage0, keys_page.txt: the wikitext of\n"
@@ -273,6 +280,42 @@ int install(const std::string& pup_path, const Options& options, const std::stri
     return 0;
 }
 
+// A console's storage, for reading or for changes.
+std::shared_ptr<BlockDevice> open_storage(const Options& options, const std::string& keys_option, bool writable) {
+    if (options.count("image") && !options.count("pup"))
+        return FileBlockDevice::open(options.at("image"), writable);
+    if (options.count("pup") && options.count("overlay") && !options.count("image")) {
+        const Console console = Console::load(need(options, "console"));
+        const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
+        if (console.installed_version() != pup.version)
+            throw std::runtime_error("this console does not have that firmware installed; run install first");
+        std::error_code ec;
+        if (!std::filesystem::exists(options.at("overlay"), ec))
+            throw std::runtime_error("no overlay file " + options.at("overlay") + "; install with --overlay creates it");
+        const Base base = build_base(pup, console, loader_keys_from(load_keys_page(keys_option)), false);
+        return std::make_shared<OverlayBlockDevice>(base.device, options.at("overlay"), base.fingerprint);
+    }
+    throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
+}
+
+int put_file(const std::string& file, const std::string& path, const Options& options, const std::string& keys_option) {
+    const Bytes data = read_file(file);
+    const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, true);
+    const MasterBlock layout = MasterBlock::parse(dev->read_bytes(0, kSectorSize));
+    const Partition* card = layout.find(PartCode::Ux0, false);
+    if (!card)
+        card = layout.find(PartCode::Ux0, true);
+    if (!card)
+        throw std::runtime_error("this storage has no memory card; run install again");
+    const std::time_t now = std::time(nullptr);
+    const std::tm t = *std::localtime(&now);
+    ExFatVolume volume(*dev, card->offset);
+    volume.add_file(path, data, exfat_time(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec));
+    std::printf("%s: %zu bytes on the memory card, %llu MiB left\n", path.c_str(), data.size(),
+                static_cast<unsigned long long>(volume.free_bytes() >> 20));
+    return 0;
+}
+
 int stage0(const Options& options, const std::string& keys_option) {
     const Console console = Console::load(need(options, "console"));
     const LoaderKeys keys = loader_keys_from(load_keys_page(keys_option));
@@ -286,22 +329,7 @@ int stage0(const Options& options, const std::string& keys_option) {
             throw std::runtime_error("--loader is second_loader or secure_kernel");
     }
 
-    std::shared_ptr<BlockDevice> dev;
-    if (options.count("image") && !options.count("pup")) {
-        dev = FileBlockDevice::open(options.at("image"), false);
-    } else if (options.count("pup") && options.count("overlay") && !options.count("image")) {
-        const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
-        if (console.installed_version() != pup.version)
-            throw std::runtime_error("this console does not have that firmware installed; run install first");
-        std::error_code ec;
-        if (!std::filesystem::exists(options.at("overlay"), ec))
-            throw std::runtime_error("no overlay file " + options.at("overlay") + "; install with --overlay creates it");
-        const Base base = build_base(pup, console, keys, false);
-        dev = std::make_shared<OverlayBlockDevice>(base.device, options.at("overlay"), base.fingerprint);
-    } else {
-        throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
-    }
-
+    const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, false);
     const LoadedLoader loader = run_stage0(*dev, console, keys, which);
     std::printf("%s: all first-loader checks passed\n", name.c_str());
     std::printf("  code: %zu bytes\n", loader.body.size());
@@ -386,6 +414,8 @@ int main(int argc, char** argv) {
             return console_card(positional[2], positional[3]);
         if (command == "install" && positional.size() == 2)
             return install(positional[1], options, keys_dir);
+        if (command == "put" && positional.size() == 3)
+            return put_file(positional[1], positional[2], options, keys_dir);
         if (command == "stage0" && positional.size() == 1)
             return stage0(options, keys_dir);
         usage(stderr);
