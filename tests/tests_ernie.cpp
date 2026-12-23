@@ -25,6 +25,7 @@
 #include "hw/syscon/k0r_host_link.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
 #include "hw/syscon/k0r_i2c.h"
+#include "hw/syscon/power_chips.h"
 #include "hw/syscon/k0r_registers.h"
 #include "hw/syscon/k0r_timers.h"
 #include "hw/syscon/nvs_journal.h"
@@ -357,12 +358,98 @@ void k0r_i2c_nobody() {
     CHECK(rig.count(0x2A, 10'000) == 0 && rig.r(0xF0230) == 0x8C && rig.r(0xFFF51) == 0);
     start(0xD1);
     CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF51) == 0x80 && !rig.diag.stopped());
-    CHECK(!rig.readable(0xFFF50));
     rig.w(0xFFF50, 0x5A);
     CHECK(rig.stopped_at("IICA") && rig.diag.report().detail.find("5A") == std::string::npos);
     DeviceRig other;
     other.w(0xF0230, 0xAC);
     CHECK(other.stopped_at("IICCTL0"));
+}
+
+// What a chip sees of its master's transfers.
+struct Heard : I2cDevice {
+    std::string log;
+    std::uint8_t next = 0x51;
+    void start(bool read) override { log += read ? "R " : "W "; }
+    void write(std::uint8_t b) override { log += std::to_string(b) + " "; }
+    std::uint8_t read() override {
+        log += "r ";
+        return next++;
+    }
+    void stop() override { log += "."; }
+};
+
+// A register written, then two bytes read after a repeated start, as the firmware does.
+void k0r_i2c_transfer() {
+    DeviceRig rig;
+    Heard chip;
+    rig.i2c.attach(0xD0, chip);
+    rig.w(0xF0232, 0x0B);
+    rig.w(0xF0233, 0x08);
+    rig.w(0xF0230, 0x8C);  // on, the ninth clock waits, acknowledges
+    rig.w(0xF0230, 0x8E);
+    rig.w(0xFFF50, 0xD0);
+    CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF51) == 0x8C);
+    rig.w(0xFFF50, 0x20);
+    CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF51) == 0x8C);
+    rig.w(0xF0230, 0x8E);
+    rig.w(0xFFF50, 0xD1);
+    CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF51) == 0x84);
+    rig.w(0xF0230, 0x84);  // the eighth clock waits
+    rig.w(0xF0230, 0xA4);
+    CHECK(rig.r(0xF0230) == 0x84);  // the order to go on does not stay
+    CHECK(rig.count(0x2A, 151) == 0 && rig.count(0x2A, 1) == 1 && rig.r(0xFFF50) == 0x51);
+    rig.w(0xF0230, 0xA4);  // acknowledge, and the next byte
+    CHECK(rig.count(0x2A, 171) == 1 && rig.r(0xFFF50) == 0x52);
+    rig.w(0xF0230, 0x88);  // no acknowledge: the last one
+    rig.w(0xF0230, 0xA8);
+    CHECK(rig.count(0x2A, 19) == 1);
+    rig.w(0xF0230, 0x89);
+    CHECK(chip.log == "W 32 R r r ." && rig.r(0xFFF51) == 0 && !rig.diag.stopped());
+}
+
+// The chips by themselves, as their bus would use them.
+void power_chips() {
+    const auto write = [](I2cDevice& chip, const Bytes& bytes) {
+        chip.start(false);
+        for (const std::uint8_t b : bytes)
+            chip.write(b);
+        chip.stop();
+    };
+    const auto read = [](I2cDevice& chip, std::uint8_t number) {
+        chip.start(false);
+        chip.write(number);
+        chip.start(true);
+        const unsigned a = chip.read(), b = chip.read();
+        chip.stop();
+        return std::make_pair(a, b);
+    };
+    PowerController controller;
+    write(controller, {0xA0, 0x12, 0x34, 0x81, 0x56, 0x78});  // two registers in one go
+    CHECK(controller.value(0xA0) == 0x1234 && controller.value(0x81) == 0x5678);
+    CHECK(read(controller, 0xA0) == std::make_pair(0x12u, 0x34u));
+    CHECK(throws<UnmappedOffset>([&] { write(controller, {0x33, 0, 0}); }));
+    CHECK(throws<UnmappedOffset>([&] { write(controller, {0xD0, 0, 0}); }));
+    CHECK(throws<UnmappedOffset>([&] { write(controller, {0xA0, 0}); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)read(controller, 0x33); }));
+
+    BatteryChip chip;
+    write(chip, {0xA5, 0xC0, 0x00});
+    CHECK(read(chip, 0xA5) == std::make_pair(0xC0u, 0u));
+    Battery battery;
+    battery.percent = 50, battery.charger = true;
+    chip.set_battery(battery);
+    CHECK(read(chip, 0x10) == std::make_pair(1105u & 0xFF, 1105u >> 8));
+    CHECK(read(chip, 0xA1).first == 0x07);
+    write(chip, {0xA3, 0x00, 0x80});  // the battery's charge switched off
+    CHECK(read(chip, 0xA1).first == 0x03);
+    write(chip, {0xA3, 0x40, 0x00});  // the adapter's on
+    CHECK(read(chip, 0xA1) == std::make_pair(0x07u, 0x20u));
+    write(chip, {0x00, 0x01, 0x00});
+    CHECK(read(chip, 0x00) == std::make_pair(0x20u, 0x05u));
+    CHECK(throws<UnmappedOffset>([&] { (void)read(chip, 0x99); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)read(chip, 0xA9); }));
+    CHECK(throws<UnmappedOffset>([&] { write(chip, {0xA1, 0, 0}); }));
+    CHECK(throws<UnmappedOffset>([&] { write(chip, {0x00, 0x99, 0x00}); }));
 }
 
 void k0r_adc() {
@@ -1201,7 +1288,7 @@ void ernie_real_start_buttons() {
 }
 
 // What the kernel's last message does: a restart puts the SoC into reset for 15 ms, "off"
-// until somebody presses the button.
+// switches the board's power off until somebody presses the button.
 void ernie_real_restart() {
     for (const bool restart : {true, false}) {
         Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -1217,21 +1304,65 @@ void ernie_real_restart() {
             CHECK(!soc.rig.diag.stopped());
             return b.soc_on() == on;
         };
+        const Picoseconds asked = b.now();
         CHECK(soc_goes(false, 1'000 * kMs));
-        // Without a power chip on I2C the firmware is busy with "off" for 9 s, and sees no button.
-        CHECK(soc_goes(true, 10'000 * kMs) == restart);
-        if (!restart) {
+        std::printf("reset %.1f ms after the command\n", (b.now() - asked) / 1e9);
+        if (restart) {
+            CHECK(soc_goes(true, 1'000 * kMs));
+            std::printf("on again %.1f ms after the command, P9.5 %d\n", (b.now() - asked) / 1e9, b.board_power());
+        } else {
+            // The power controller takes its switch-off at once, and the button works soon after.
+            while (b.board_power() && b.now() < asked + 1'000 * kMs && b.step()) {
+            }
+            std::printf("P9.5 low %.1f ms after the command\n", (b.now() - asked) / 1e9);
+            CHECK(!b.board_power());
+            must_run(soc.rig, b.now() + 1'000 * kMs);
+            CHECK(!b.soc_on() && !b.board_power());
             b.set_controls({.buttons = button::power});
             const Picoseconds pressed = b.now();
             CHECK(soc_goes(true, 5'000 * kMs));
             std::printf("on %.2f s after the button\n", (b.now() - pressed) / 1e12);
             b.set_controls({});
         }
-        must_run(soc.rig, b.now() + 40 * kMs);
+        must_run(soc.rig, b.now() + 100 * kMs);
         soc.long_frames();
         soc.handshake(real_keys().keyset(0xB), 0xB);
         CHECK(soc.good(0x0100).size() == 4);
     }
+}
+
+// The battery commands of the kernel's driver, and a change at run time.
+void ernie_real_battery() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    must_run(soc.rig, soc.rig.board.now() + 100 * kMs);
+    const auto word = [](unsigned v) { return Bytes{static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8)}; };
+    const auto read = [&](std::uint16_t command) { return soc.good(command); };
+    CHECK(read(0x0800) == (Bytes{0x40, 0}));  // a battery, and no charger
+    CHECK(read(0x0900) == word(1768) && read(0x0901) == word(3950));
+    CHECK(read(0x0981) == word(2981) && read(0x098B) == word(2981));  // tenths of a kelvin
+    CHECK(read(0x0982) == word(2210) && read(0x098A) == word(2210));
+    CHECK(read(0x0983) == word(0x10000 - 250) && read(0x0984) == word(1768 * 60 / 250));
+    CHECK(read(0x0985) == (Bytes{100, 1}) && read(0x098C) == word(30));
+    CHECK(read(0x0980).size() == 6);
+    CHECK(read(0x0880).size() == 2 && read(0x0881).size() == 2);  // the chips' versions
+
+    // The firmware asks again every few seconds.
+    const auto after = [&](const Battery& battery) {
+        soc.rig.board.set_battery(battery);
+        must_run(soc.rig, soc.rig.board.now() + 6000 * kMs);
+    };
+    Battery next;
+    next.percent = 42, next.charger = true, next.milliamps = 1200, next.millivolts = 3800, next.temperature = 310;
+    after(next);
+    CHECK(read(0x0800) == (Bytes{0xE0, 0}));  // on the adapter, a battery, charging
+    CHECK(read(0x0900) == word(928) && read(0x0901) == word(3800) && read(0x0983) == word(1200) && read(0x0981) == word(3041));
+    next.percent = 100, next.milliamps = 0;
+    after(next);
+    CHECK(read(0x0800) == (Bytes{0x60, 0}) && read(0x0900) == word(2210));  // full: no longer charging
+    after(Battery{});
+    CHECK(read(0x0800) == (Bytes{0x40, 0}));
 }
 
 // The buttons, the sticks and a finger, as the SoC's drivers ask for them.
@@ -1320,6 +1451,8 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_multiplier"] = k0r_multiplier;
     tests["k0r_serial"] = k0r_serial;
     tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
+    tests["k0r_i2c_transfer"] = k0r_i2c_transfer;
+    tests["power_chips"] = power_chips;
     tests["flash_library_commands"] = flash_library_commands;
     tests["flash_library_refusals"] = flash_library_refusals;
     tests["flash_mode_sequence"] = flash_mode_sequence;
@@ -1342,6 +1475,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_power"] = ernie_machine_power;
     tests["ernie_machine_restart"] = ernie_machine_restart;
     tests["ernie_machine_frame"] = ernie_machine_frame;
+    tests["ernie_real_battery"] = ernie_real_battery;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
     tests["ernie_real_restart"] = ernie_real_restart;
