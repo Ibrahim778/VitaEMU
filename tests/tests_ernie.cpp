@@ -24,6 +24,8 @@
 #include "hw/syscon/k0r_registers.h"
 #include "hw/syscon/k0r_timers.h"
 #include "hw/syscon/nvs_journal.h"
+#include "machine/vita_machine.h"
+#include "mep_asm.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -707,6 +709,98 @@ void ernie_link_lines() {
     CHECK(rig.ram(0xFFE21) == 0xFF && rig.ram(0xFFE20) == 2 && !rig.diag.stopped());
 }
 
+// --- in the machine ----------------------------------------------------------------------
+
+// A machine whose Cmep sleeps, with this syscon.
+std::unique_ptr<VitaMachine> machine_with(ErnieConfig config, bool cmep_sleeps = true) {
+    MachineOptions options;
+    options.dram_bytes = 0x100000;
+    auto m = std::make_unique<VitaMachine>(options);
+    m->cmep.power_on();
+    mepasm::Asm a(cmepmap::sram);
+    if (cmep_sleeps)
+        a.sleep();
+    else
+        for (int i = 0; i < 0x400; ++i)
+            a.nop();
+    CHECK(m->cmep.bus.write_block(cmepmap::sram, a.bytes()));
+    m->cmep.cpu.reset();
+    m->cmep.cpu.set_pc(cmepmap::sram);
+    m->attach_ernie(std::move(config));
+    return m;
+}
+std::string word_register(const char* low, const char* value) { return std::string("30") + value + "BF" + low + "01"; }
+const std::string kOpenLink = mov("05", "C0") + mov("25", "3F");  // P5.7 and P5.6 are outputs, high
+
+// Opens the link and answers every request with a frame of five bytes, 11 to 15.
+ErnieConfig frames() {
+    const std::string setup = kStack + mov("38", "20") + mov("E4", "7F") + mov("E5", "F7") + "717AFA" + word_register("10", "2000") +
+                              word_register("18", "87F0") + "CB100002" + movx("22", "01", "01") + "CD5011CD5112CD5213CD5314CD5415" + kOpenLink;
+    ErnieConfig config = program(setup + "61EDEFFC", {{0x12, 0x2000}, {0x1A, 0x2100}});
+    put(config.flash, 0x2000,
+        hex((mov("05", "40") + mov("BC", "80") + mov("B0", "10") + "CBB240FE" + "CBB60500" + mov("BA", "06") + mov("BD", "80") + mov("B1", "10") +
+             "CBB450FE" + "CBB80500" + mov("BB", "46") + mov("BC", "81") + mov("BD", "81") + mov("BB", "C6") + "61FC").c_str()));
+    put(config.flash, 0x2100, hex((mov("05", "C0") + "61FC").c_str()));
+    return config;
+}
+
+void ernie_machine_power() {
+    // It never opens the link: nothing else has run by then.
+    const auto dead = machine_with(program("EFFE"));
+    CHECK(dead->run(1000) == VitaMachine::End::Stopped && dead->cmep.diag.report().kind == "syscon");
+    CHECK(dead->cmep.cpu.instructions() == 0 && dead->scheduler.now() == 0);
+    // MOV B,#0; DEC B; BNZ: a count of 256 before the link opens: the machine's clock starts there.
+    const auto late = machine_with(program(kStack + "5300" "93" "DFFD" + kOpenLink + "61EDEFFC"));
+    CHECK(late->ernie() && late->ernie()->now() == 0);
+    CHECK(late->run(1000) == VitaMachine::End::Asleep && late->cmep.cpu.instructions() == 1);
+    CHECK(late->ernie()->link_open() && late->ernie()->now() > 512 * kK0rClock && late->scheduler.now() < kMs);
+    // It closes the link again: that is the end of the run, with the syscon named.
+    const auto off = machine_with(program(kStack + kOpenLink + "5300" "93" "DFFD" + mov("05", "80") + "61EDEFFC"), false);
+    CHECK(off->run(100'000) == VitaMachine::End::Stopped);
+    CHECK(off->cmep.diag.report().kind == "power off" && off->cmep.diag.report().detail.rfind("syscon: ", 0) == 0 && off->cmep.cpu.instructions() > 0);
+    CHECK(throws<std::logic_error>([&] { off->attach_ernie(program("EFFE")); }));
+}
+
+void ernie_machine_frame() {
+    const auto m = machine_with(frames());
+    CmepMachine& c = m->cmep;
+    const auto w = [&](Addr a, std::uint32_t v) { CHECK(c.bus.write(a, 4, v)); };
+    const auto r = [&](Addr a) {
+        std::uint32_t v = 0;
+        CHECK(c.bus.read(a, 4, v));
+        return v;
+    };
+    std::vector<std::string> trace;
+    c.diag.set_sink([&](const std::string& line) { trace.push_back(line); });
+    c.diag.enable(Channel::Mmio, true);
+    CHECK(m->run(100) == VitaMachine::End::Asleep);
+    w(cmepmap::gpio0 + 0x00, 1u << 3);
+    w(cmepmap::gpio0 + 0x14, 3u << 8);
+    w(cmepmap::gpio0 + 0x38, 1u << 4);
+    w(cmepmap::spi0 + 0x20, 0);
+    w(cmepmap::spi0 + 0x04, 0x0201);
+    w(cmepmap::spi0 + 0x04, 0x0403);
+    w(cmepmap::spi0 + 0x10, 1);
+    w(cmepmap::gpio0 + 0x08, 1u << 3);
+    // Not at once: a frame takes its time, and the machine's clock goes to its end.
+    const Picoseconds asked = m->scheduler.now();
+    CHECK(r(cmepmap::spi0 + 0x28) == 0 && !(r(cmepmap::gpio0 + 0x38) & 0x10));
+    CHECK(m->run(100) == VitaMachine::End::Asleep && !c.diag.stopped());
+    CHECK(m->scheduler.now() - asked >= 5 * 32 * kK0rClock && m->scheduler.now() - asked < kMs);
+    CHECK((r(cmepmap::gpio0 + 0x38) & 0x10) && r(cmepmap::spi0 + 0x2C) == 0 && r(cmepmap::spi0 + 0x28) == 3);
+    CHECK(r(cmepmap::spi0) == 0x1211 && r(cmepmap::spi0) == 0x1413 && r(cmepmap::spi0) == 0xFF15);
+    // The SoC's bytes in the syscon's RAM; the fifth is the idle line.
+    const ByteSpan ram = m->ernie()->ram();
+    CHECK(part(ram, 0xFFE40 - K0rCpu::kRamBase, 5) == (Bytes{1, 2, 3, 4, 0xFF}));
+    for (const std::string& line : trace)
+        CHECK(line.find("syscon") == std::string::npos);  // its own accesses are not the machine's
+    // With the port off there is nobody to clock bytes for.
+    w(cmepmap::gpio0 + 0x0C, 1u << 3);
+    w(cmepmap::spi0 + 0x10, 0);
+    w(cmepmap::gpio0 + 0x08, 1u << 3);
+    CHECK(m->run(100) == VitaMachine::End::Stopped && c.diag.report().kind == "syscon");
+}
+
 void ernie_bad_input() {
     const auto refused = [](const char* what, const std::function<void(ErnieConfig&)>& change) {
         ErnieConfig config = program("EFFE");
@@ -1049,6 +1143,8 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_link_dma"] = k0r_link_dma;
     tests["k0r_link_refusals"] = k0r_link_refusals;
     tests["ernie_link_lines"] = ernie_link_lines;
+    tests["ernie_machine_power"] = ernie_machine_power;
+    tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_too_early"] = ernie_real_too_early;
     tests["ernie_real_sealed"] = ernie_real_sealed;

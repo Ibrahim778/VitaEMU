@@ -105,6 +105,9 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
   something the guest did not invalidate.
+- `--syscon firmware` (the default) runs the system controller's own firmware, on an emulated
+  78K0R. The console needs `syscon_update.bin`, which `install` puts there; a console installed
+  before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
 - `--max-instructions <n>` is the limit for all processors together.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
   `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
@@ -131,6 +134,7 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 | `idstorage.bin` | the idstorage partition |
 | `nvs.bin` | the syscon's storage |
 | `scratchpad.bin` | the syscon's scratchpad |
+| `syscon_update.bin` | the syscon's firmware as the update has it, encrypted; written by `install` |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
 `--seed` makes the console reproducible, for tests. `--dip <n>` turns DIP switch `n`

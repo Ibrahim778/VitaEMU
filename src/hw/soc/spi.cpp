@@ -64,6 +64,16 @@ void Spi::write(Addr offset, unsigned size, std::uint32_t value) {
     }
 }
 
+std::uint8_t Spi::swap(std::uint8_t received) {
+    std::uint8_t out = 0xFF;
+    if (!tx_.empty()) {
+        out = tx_.front();
+        tx_.pop_front();
+    }
+    rx_.push_back(received);
+    return out;
+}
+
 void Spi::request(bool level) {
     if (level == request_)
         return;

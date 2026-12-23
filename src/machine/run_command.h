@@ -11,6 +11,8 @@
 
 #include "console/console.h"
 #include "core/diagnostics.h"
+#include "firmware/keys_page.h"
+#include "hw/syscon/ernie_board.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
 
@@ -28,6 +30,8 @@ struct RunRequest {
     std::optional<std::uint64_t> arm_slice;
     // MachineOptions::arm_fresh: a check, and slow.
     bool arm_fresh = false;
+    // The syscon's own firmware (ernie_config_for). Without it, the model answers.
+    std::optional<ErnieConfig> syscon;
     std::function<void(const std::string& line)> out;  // every line of the report
 };
 
@@ -45,6 +49,11 @@ unsigned parse_progress_code(const std::string& text);
 
 // What the syscon model needs from a console: its stores and the handshake keys.
 SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys);
+
+// The syscon chip of a console: the firmware it was installed with, decrypted in memory
+// only, its settings in the journal, its scratchpad, and the power button pressed. Throws
+// FormatError when the console has no syscon firmware, KeyError when the key does not fit.
+ErnieConfig ernie_config_for(const Console& console, const KeysPage& page);
 
 // Returns the process exit status.
 // The machine runs (VitaMachine) until a diagnostic stop, max_instructions, every

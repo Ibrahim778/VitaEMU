@@ -167,7 +167,7 @@ add_library(vitaemu_machine STATIC
     src/machine/vita_machine.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp)
-target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie)
 
 add_executable(vitaemu tools/vitaemu/main.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine)
@@ -231,7 +231,7 @@ foreach(t
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody
         flash_library_commands flash_library_refusals flash_mode_sequence
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
-        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_too_early ernie_real_sealed
+        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_frame
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
@@ -251,7 +251,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent skbl_repeatable
-        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_same_run run_command_real_to_a9)
+        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
@@ -261,7 +261,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a9
+set_tests_properties(kernel_starts kernel_starts_silent skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

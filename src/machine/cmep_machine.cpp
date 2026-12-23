@@ -45,9 +45,14 @@ CmepMachine::CmepMachine(const MachineOptions& options) : cpu(bus, diag), random
         }
         return syscon_->exchange(sent);
     };
-    spi_->on_ready = [this](bool level) { gpios_[0]->set_input(4, level); };
+    // Pin 4 is the syscon's "busy": high while it works, falling when the answer is there.
+    spi_->on_ready = [this](bool level) { gpios_[0]->set_input(4, !level); };
     gpios_[0]->on_output = [this](unsigned pin, bool level) {
-        if (pin == 3)
+        if (pin != 3)
+            return;
+        if (on_syscon_request)
+            on_syscon_request(level);
+        else
             spi_->request(level);
     };
 
@@ -102,6 +107,7 @@ void CmepMachine::attach_emmc(BlockDevice& storage) {
 void CmepMachine::attach_syscon(SysconInputs inputs) {
     syscon_inputs_ = std::move(inputs);
     build_syscon();
+    gpios_[0]->set_input(4, true);  // idle: no answer waits
 }
 
 void CmepMachine::build_syscon() {
@@ -132,6 +138,7 @@ void CmepMachine::power_on() {
     pervasive_->reset();
     for (auto& g : gpios_)
         g->reset();
+    gpios_[0]->set_input(4, true);  // the syscon's line idles high
     for (auto& u : uarts_)
         u->reset();
     events_.clear();

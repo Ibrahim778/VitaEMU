@@ -119,10 +119,12 @@ const Diagnostics::Window* Diagnostics::busy_other() {
 
 void Diagnostics::note(MmioRecord r) {
     r.processor = static_cast<std::uint8_t>(selected_);
-    if (recent_.size() == kRecent)
-        recent_.pop_front();
-    recent_.push_back(r);
-    if (sink_ && enabled_[static_cast<int>(Channel::Mmio)])
+    const bool apart = selected_ == apart_;
+    std::deque<MmioRecord>& recent = apart ? recent_apart_ : recent_;
+    if (recent.size() == kRecent)
+        recent.pop_front();
+    recent.push_back(r);
+    if (!apart && sink_ && enabled_[static_cast<int>(Channel::Mmio)])
         sink_(describe(r));
 }
 
@@ -222,7 +224,8 @@ void Diagnostics::stop(std::string kind, std::uint32_t pc, std::string detail) {
     report_.kind = std::move(kind);
     report_.pc = pc;
     report_.detail = std::move(detail);
-    report_.recent.assign(recent_.begin(), recent_.end());
+    const std::deque<MmioRecord>& recent = selected_ == apart_ ? recent_apart_ : recent_;
+    report_.recent.assign(recent.begin(), recent.end());
 }
 
 }  // namespace vitaemu

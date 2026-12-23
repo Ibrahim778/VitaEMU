@@ -65,13 +65,17 @@ struct Skbl {
     std::size_t events_at_release = 0;
     bool release_seen = false;
 
-    Skbl(RealFirmware& real, const MachineOptions& options = {})
+    // `model`: the syscon model in place of the syscon's own firmware.
+    Skbl(RealFirmware& real, const MachineOptions& options = {}, bool model = false)
         : vm(options) {
         const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
         machine_stage0(vm.cmep, Stage0Inputs{real.console, real.keys, sl, true});
         vm.first_loader = [&real](CmepMachine& c) { machine_stage0_reload(c, real.keys); };
         vm.cmep.attach_emmc(real.dev);
-        vm.cmep.attach_syscon(syscon_inputs_for(real.console, real.keys));
+        if (model)
+            vm.cmep.attach_syscon(syscon_inputs_for(real.console, real.keys));
+        else
+            vm.attach_ernie(ernie_config_for(real.console, real.page));
         vm.cmep.on_event = [this](const MachineEvent& e) {
             if (e.kind != "arm reset" || e.text != "0x00000000" || release_seen)
                 return;
@@ -550,6 +554,17 @@ void skbl_fresh() {
     boot_for_digest("skbl_fresh", real, options);
 }
 
+// The model in the syscon's place: the same codes, the same modules, the same end.
+void skbl_syscon_model() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    Skbl s(real, {}, true);
+    s.to_a9();
+    s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
+    CHECK(s.modules_started() == kModules);
+}
+
 // The runs of the tests above were one and the same. ctest runs those first.
 void skbl_same_run() {
     (void)env_or_skip("VITAEMU_FW_365");
@@ -585,6 +600,7 @@ void run_command_real_to_a9() {
         RunRequest request;
         request.max_instructions = kLimit;
         request.until = until;
+        request.syscon = ernie_config_for(real.console, real.page);
         request.out = [&](const std::string& line) { lines.push_back(line); };
         return run_second_loader(real.dev, real.console, real.keys, request);
     };
@@ -640,6 +656,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
     tests["skbl_fresh"] = skbl_fresh;
+    tests["skbl_syscon_model"] = skbl_syscon_model;
     tests["skbl_same_run"] = skbl_same_run;
     tests["run_command_real_to_a9"] = run_command_real_to_a9;
 }

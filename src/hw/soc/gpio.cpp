@@ -37,10 +37,10 @@ void Gpio::set_input(unsigned pin, bool level) {
     if (((inputs_ & bit) != 0) == level)
         return;
     inputs_ = level ? (inputs_ | bit) : (inputs_ & ~bit);
-    // Two mode bits a pin. What each non-zero mode selects is not known; any change
-    // latches (STANDINS).
+    // Two mode bits a pin: 2 latches a rising edge, 3 a falling one. 0 and 1 are levels,
+    // which latch nothing here (STANDINS).
     const std::uint32_t mode = (int_mode_[pin / 16] >> (2 * (pin % 16))) & 3;
-    if (mode != 0)
+    if (mode == (level ? 2u : 3u))
         for (std::uint32_t& status : status_)
             status |= bit;
 }

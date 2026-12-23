@@ -9,6 +9,7 @@ foreach(case
         "--until;0x1ff"
         "--arm-slice;0"
         "--arm-slice"
+        "--syscon;yes"
         "--trace;mmio,keys"
         "--arm-script")
     list(GET case 0 option)

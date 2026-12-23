@@ -31,6 +31,9 @@ public:
     // One instruction or interrupt entry; or, asleep with nothing to do, the way to the
     // next event. False once the run has stopped.
     bool step();
+    // Steps until this time, asleep to the moment itself. The last instruction may end a
+    // little later.
+    bool run_until(Picoseconds time);
     Picoseconds now() const;
     std::uint64_t instructions() const;
     bool sleeping() const;
@@ -45,6 +48,7 @@ public:
     void request(bool level);
     void on_byte(std::function<std::uint8_t(std::uint8_t from_syscon)> other_end);
     void on_frame_done(std::function<void(bool level)> line);
+    void on_link(std::function<void(bool open)> line);  // P5.6
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

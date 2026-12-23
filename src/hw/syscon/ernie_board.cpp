@@ -90,7 +90,7 @@ struct ErnieBoard::Parts {
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
     bool power = false, link = false, held = false, done = false;
-    std::function<void(bool)> on_done;
+    std::function<void(bool)> on_done, on_link;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
         std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
@@ -159,6 +159,8 @@ struct ErnieBoard::Parts {
         if (drives_high(5, 6) != link) {
             link = !link;
             say(link ? "link open" : "link closed");
+            if (on_link)
+                on_link(link);
             if (link && held) {
                 held = false;
                 scheduler.schedule(kHeldAfterLink, [this] {
@@ -193,11 +195,16 @@ struct ErnieBoard::Parts {
                                 }});
     }
 
-    bool step() {
+    // `limit`: how far it may go while it sleeps.
+    bool step(Picoseconds limit = UINT64_MAX) {
         if (diag.stopped())
             return false;
         if (cpu.sleeping() && !interrupts.pending()) {
             const Picoseconds next = scheduler.until_next_event();
+            if (limit != UINT64_MAX && (next == UINT64_MAX || limit - scheduler.now() < next)) {
+                scheduler.advance(limit - scheduler.now());
+                return true;
+            }
             if (next == UINT64_MAX) {
                 diag.stop("syscon asleep", cpu.pc(), "it halted, and nothing is left that could wake it");
                 return false;
@@ -222,12 +229,19 @@ ErnieBoard::ErnieBoard(ErnieConfig config, Diagnostics& diagnostics) : parts_(st
 ErnieBoard::~ErnieBoard() = default;
 
 bool ErnieBoard::step() { return parts_->step(); }
+bool ErnieBoard::run_until(Picoseconds time) {
+    while (now() < time)
+        if (!parts_->step(time))
+            return false;
+    return !parts_->diag.stopped();
+}
 Picoseconds ErnieBoard::now() const { return parts_->scheduler.now(); }
 std::uint64_t ErnieBoard::instructions() const { return parts_->cpu.instructions(); }
 bool ErnieBoard::sleeping() const { return parts_->cpu.sleeping(); }
 bool ErnieBoard::drives_high(unsigned port, unsigned bit) const { return parts_->drives_high(port, bit); }
 void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { parts_->host.on_byte = std::move(other_end); }
 void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }
+void ErnieBoard::on_link(std::function<void(bool)> line) { parts_->on_link = std::move(line); }
 void ErnieBoard::request(bool level) { parts_->request(level); }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }

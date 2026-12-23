@@ -112,6 +112,9 @@ public:
     // Without one a transfer finds nobody there, which stops the run.
     void attach_syscon(SysconInputs inputs);
     SysconModel* syscon() { return syscon_.get(); }
+    // Another syscon in place of the model (VitaMachine::attach_ernie): told of every
+    // change of the request line, it works SPI 0 and pin 4 itself.
+    std::function<void(bool level)> on_syscon_request;
     // Rail voltages the program asked the syscon for, in order: rail, code.
     const std::vector<std::pair<unsigned, unsigned>>& voltages() const { return voltages_; }
 

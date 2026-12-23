@@ -61,6 +61,7 @@ public:
     // For devices, which do not know where the processor is: the processor says so
     // with set_pc before each instruction, and this form uses that.
     void set_pc(std::uint32_t pc) { pc_ = pc; }
+    std::uint32_t pc() const { return pc_; }
     // In a machine with several processors the detail begins with the name of the one
     // that was running (name_processor).
     void stop(std::string kind, std::string detail);
@@ -78,7 +79,7 @@ public:
     // instructions reported from then on are that processor's. 0 is the processor of a
     // machine with only one, and the one selected to begin with. std::out_of_range for
     // an index of kProcessors or more.
-    static constexpr unsigned kProcessors = 5;  // the Cmep and four ARM cores
+    static constexpr unsigned kProcessors = 6;  // the Cmep, four ARM cores, the syscon
     static constexpr std::uint64_t kPollGap = 256;
     static constexpr unsigned kPatience = 4;
     void select_processor(unsigned index) {
@@ -86,6 +87,10 @@ public:
             throw std::out_of_range("Diagnostics::select_processor");
         selected_ = index;
     }
+    unsigned selected_processor() const { return selected_; }
+    // Leaves this processor's accesses out of the trace and out of the last accesses of a
+    // report that is not its own.
+    void set_apart(unsigned index) { apart_ = index; }
     // What a report calls it ("core 0"); nothing by default.
     void name_processor(unsigned index, std::string name) { windows_.at(index).name = std::move(name); }
     // Whether a processor is running: out of reset and not asleep. None is to begin
@@ -113,7 +118,8 @@ private:
     bool enabled_[kChannels] = {};
     std::function<void(const std::string&)> sink_;
     std::vector<std::pair<Addr, Addr>> masks_;
-    std::deque<MmioRecord> recent_;
+    std::deque<MmioRecord> recent_, recent_apart_;
+    unsigned apart_ = kProcessors;  // none
     bool stopped_ = false;
     StopReport report_;
 

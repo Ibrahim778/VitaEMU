@@ -94,6 +94,14 @@ at `0xF40` in 28 records; at a second start it writes nothing.
 At `0xFD900`: `0xA55A`, a checksum (`0xFFFF` less the sum of the `0xFC` bytes from 4), the cause of the last
 reset, clock and alarm, and the scratchpad from `0x0E`.
 
+## In the machine
+
+The syscon runs alone from its power-on until it opens the link, 1.75 s; that moment is 0 on the machine's clock.
+After that it is brought up to a processor's time before that processor's slice and before its request line changes, so
+no slice length changes what anybody sees (`VitaMachine::run_syscon`). SPI 0 gives and takes the bytes, GPIO 0 pin 3 is
+the request and pin 4 the inverted P5.7. Its instructions do not count towards `--max-instructions`, and its register
+accesses are not in the trace. What it writes to its NVS is lost at the end of the run.
+
 ## The link
 
 The syscon clocks the link. The SoC raises P1.6 (INTP5) to ask for a frame and lowers it afterwards; P5.7 is low

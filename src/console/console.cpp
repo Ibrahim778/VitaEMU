@@ -163,6 +163,8 @@ void Console::save_state(const std::filesystem::path& dir) const {
     write_file_atomic(dir / "idstorage.bin", idstorage_.bytes());
     write_file_atomic(dir / "nvs.bin", nvs_);
     write_file_atomic(dir / "scratchpad.bin", scratchpad_);
+    if (!syscon_update_.empty())
+        write_file_atomic(dir / "syscon_update.bin", syscon_update_);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08X", installed_version_);
     const std::string json = std::string("{\n") +
@@ -213,6 +215,9 @@ Console Console::load(const std::filesystem::path& dir) {
     }
     c.nvs_ = read_part(dir, "nvs.bin", kNvsSize);
     c.scratchpad_ = read_part(dir, "scratchpad.bin", kScratchpadSize);
+    std::error_code ec;
+    if (std::filesystem::exists(dir / "syscon_update.bin", ec))
+        c.syscon_update_ = read_part(dir, "syscon_update.bin", 0);
     try {
         c.smi_key_ = rsa_load_der(read_part(dir, "smi_key.der", 0));
     } catch (const FormatError& e) {

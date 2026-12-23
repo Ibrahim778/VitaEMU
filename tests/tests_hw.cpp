@@ -821,16 +821,33 @@ void gpio_pins() {
     // A set bit on an input pin drives nothing.
     g.write(0x08, 4, 0x10);
     CHECK(!g.level(4) && out.size() == 3);
-    // Input pin 4: a change latches status only once the pin has an interrupt mode.
+    // Input pin 4: an edge latches status only when the pin's interrupt mode asks for it.
     g.set_input(4, true);
     CHECK(g.read(0x04, 4) == 0x90 && g.read(0x38, 4) == 0);
     g.set_input(4, false);
     g.write(0x14, 4, 3u << 8);  // two bits a pin: pin 4, mode 3
     CHECK(g.read(0x14, 4) == 0x300);
     g.set_input(4, true);
+    CHECK(g.read(0x38, 4) == 0);  // mode 3 is the falling edge
+    g.set_input(4, false);
     for (Addr o = 0x38; o <= 0x48; o += 4)
         CHECK(g.read(o, 4) == 0x10);
-    g.set_input(4, true);  // no change, nothing new
+    for (Addr o = 0x38; o <= 0x48; o += 4)
+        g.write(o, 4, 0x10);
+    g.write(0x14, 4, 2u << 8);  // mode 2, the rising edge
+    g.set_input(4, true);
+    CHECK(g.read(0x3C, 4) == 0x10);
+    for (Addr o = 0x38; o <= 0x48; o += 4)
+        g.write(o, 4, 0x10);
+    for (std::uint32_t level_mode : {0u, 1u}) {  // levels latch nothing
+        g.write(0x14, 4, level_mode << 8);
+        g.set_input(4, false);
+        g.set_input(4, true);
+        CHECK(g.read(0x38, 4) == 0);
+    }
+    g.write(0x14, 4, 3u << 8);
+    g.set_input(4, false);
+    g.set_input(4, false);  // no change, nothing new
     g.write(0x38, 4, 0x10);
     CHECK(g.read(0x38, 4) == 0 && g.read(0x3C, 4) == 0x10);  // write one to clear, per word
     g.write(0x3C, 4, 0xFFFFFFEF);

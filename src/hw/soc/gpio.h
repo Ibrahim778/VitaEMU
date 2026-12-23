@@ -19,8 +19,8 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
-    // A line driven from outside. A change latches the pin's status bits when the pin
-    // has a non-zero interrupt mode.
+    // A line driven from outside. An edge latches the pin's status bits when the pin's
+    // interrupt mode asks for it: 2 rising, 3 falling.
     void set_input(unsigned pin, bool level);
     // Called when an output pin changes.
     std::function<void(unsigned pin, bool level)> on_output;

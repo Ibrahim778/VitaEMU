@@ -67,6 +67,7 @@ constexpr std::uint32_t kHoldValue = 0x0001000F;  // the reset register with all
 constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is not 0; the next one: its second word
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
+constexpr Picoseconds kLinkPatience = 5 * kSecond;  // the syscon opens its link after 1.75 s
 }  // namespace
 
 VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options_(options) {
@@ -150,6 +151,72 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
 }
 
 ArmCore& VitaMachine::core(unsigned n) { return *cores_.at(n); }
+
+void VitaMachine::attach_ernie(ErnieConfig config) {
+    if (ernie_)
+        throw std::logic_error("VitaMachine: there is a syscon already");
+    ernie_ = std::make_unique<ErnieBoard>(std::move(config), cmep.diag);
+    cmep.diag.name_processor(kSyscon, "syscon");
+    cmep.diag.set_apart(kSyscon);
+    cmep.on_syscon_request = [this](bool level) { on_syscon_request(level); };
+    ernie_->on_byte([this](std::uint8_t from_syscon) -> std::uint8_t {
+        if (!cmep.spi().enabled()) {
+            cmep.diag.stop("syscon", "it clocks a byte, and SPI 0 is off");
+            return 0xFF;
+        }
+        return cmep.spi().swap(from_syscon);
+    });
+    ernie_->on_frame_done([this](bool done) {
+        frame_open_ = frame_open_ && !done;
+        cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
+    });
+    ernie_->on_link([this](bool open) {
+        if (!open)
+            cmep.diag.stop("power off", "it closed its link, which takes the power from the SoC");
+    });
+    cmep.gpio(0).set_input(4, true);
+}
+
+// The syscon alone, from power-on until it opens the link. The machine's clock stands.
+void VitaMachine::power_on_syscon() {
+    ernie_ready_ = true;
+    cmep.diag.select_processor(kSyscon);
+    while (!ernie_->link_open() && ernie_->step())
+        if (ernie_->now() > kLinkPatience)
+            cmep.diag.stop("syscon", "it did not power the console on: no link to the SoC after 5 s");
+    cmep.diag.select_processor(kCmep);
+    ernie_start_ = ernie_->now();
+}
+
+// Between slices, or from inside the slice of the processor that needs it.
+void VitaMachine::run_syscon(Picoseconds until) {
+    if (!ernie_ || cmep.diag.stopped())
+        return;
+    const unsigned processor = cmep.diag.selected_processor();
+    const std::uint32_t pc = cmep.diag.pc();
+    cmep.diag.select_processor(kSyscon);
+    ernie_->run_until(ernie_start_ + until);
+    cmep.diag.select_processor(processor);
+    cmep.diag.set_pc(pc);
+}
+
+void VitaMachine::on_syscon_request(bool level) {
+    run_syscon(now());
+    frame_open_ = frame_open_ || level;
+    ernie_->request(level);
+}
+
+// Everybody sleeps, and the end of a frame may wake one of them: the clock goes to it, or
+// to what is due before.
+void VitaMachine::finish_frame() {
+    const Picoseconds start = scheduler.now(), next = scheduler.until_next_event();
+    const Picoseconds limit = start + std::min(next, kSecond);
+    while (frame_open_ && !cmep.diag.stopped() && ernie_->now() - ernie_start_ < limit)
+        run_syscon(std::min(limit, ernie_->now() - ernie_start_ + 1'000'000));
+    if (frame_open_ && next > kSecond)
+        cmep.diag.stop("syscon", "a frame that does not end");
+    scheduler.advance(std::clamp(ernie_->now() - ernie_start_, start, limit) - start);
+}
 
 std::uint64_t VitaMachine::instructions(unsigned processor) {
     return processor == kCmep ? cmep.cpu.instructions() : cores_[processor - kArm0]->instructions();
@@ -364,6 +431,8 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
 VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
     std::uint64_t done = 0;
     bool ticked = false;  // nothing has run since the clock went to an event
+    if (ernie_ && !ernie_ready_)
+        power_on_syscon();
     apply_reset_write(scheduler.now());  // written by the host since the last run
     for (;;) {
         if (cmep.diag.stopped())
@@ -390,6 +459,9 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         for (unsigned p : order) {
             if (!runnable(p))
                 continue;
+            run_syscon(time_[p]);
+            if (cmep.diag.stopped())
+                break;
             const RunResult result = run_slice(p, std::min(slice(p), max_instructions - done));
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
@@ -410,6 +482,10 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         }
         if (cmep.diag.stopped())
             return End::Stopped;
+        if (frame_open_) {
+            finish_frame();
+            continue;
+        }
         // Everything is asleep. Only something due on the clock can change that; the
         // last such thing has not, and costs an instruction.
         if (std::exchange(ticked, true) && ++done >= max_instructions)
@@ -440,6 +516,8 @@ std::string VitaMachine::digest() const {
         std::snprintf(code, sizeof code, "0x%02x", p.code);
         out += p.source + " " + code + " " + std::to_string(p.instruction) + " " + std::to_string(p.time) + "\n";
     }
+    if (ernie_)
+        out += "syscon " + std::to_string(ernie_->instructions()) + " " + std::to_string(ernie_->now()) + "\n";
     return out;
 }
 

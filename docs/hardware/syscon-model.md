@@ -23,7 +23,7 @@ The port's clock gate and reset are pervasive `0x2104` and `0x1104`.
 A transfer runs when GPIO 0 pin 3 (the request line) rises while the port is enabled:
 everything in the transmit FIFO goes to the syscon and its whole answer lands in the
 receive FIFO at once. GPIO 0 pin 4 then goes high ("answer ready") and falls when pin 3
-falls. Which edge the real line uses is not known; the GPIO model latches either.
+falls. The line is high while the syscon works and falls when the answer is there.
 
 The two FIFO registers are masked in traces and stop reports.
 

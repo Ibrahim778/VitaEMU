@@ -1294,7 +1294,10 @@ void install_is_safe() {
     const Bytes keyring = read_file(dir / "c" / "keyring.bin");
     write_file(dir / "c" / "keyring.bin", Bytes(736, 0x5A));
     write_file(dir / "c" / "smi_key.der", Bytes(10, 0x5A));
+    CHECK(!fs::exists(dir / "c" / "syscon_update.bin"));  // this update has none
+    console.syscon_update() = Bytes(100, 0x77);
     console.save_state(dir / "c");
+    CHECK(read_file(dir / "c" / "syscon_update.bin") == console.syscon_update());
     CHECK(read_file(dir / "c" / "keyring.bin") == Bytes(736, 0x5A));
     CHECK(read_file(dir / "c" / "smi_key.der") == Bytes(10, 0x5A));
     CHECK(read_file(dir / "c" / "idstorage.bin") == console.idstorage().bytes());
@@ -1302,6 +1305,7 @@ void install_is_safe() {
     write_file(dir / "c" / "keyring.bin", keyring);
     write_file(dir / "c" / "smi_key.der", console.smi_key().der);
     CHECK(Console::load(dir / "c").installed_version() == 0x03650000);
+    CHECK(Console::load(dir / "c").syscon_update() == Bytes(100, 0x77));
     for (const auto& item : fs::directory_iterator(dir / "c"))
         CHECK(item.path().extension() != ".tmp");
     CHECK(throws<FormatError>([&] { console.save_state(dir / "not-a-console"); }));

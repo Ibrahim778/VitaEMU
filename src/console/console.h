@@ -41,6 +41,11 @@ public:
     const IdStorage& idstorage() const { return idstorage_; }
     Bytes& nvs() { return nvs_; }
     const Bytes& nvs() const { return nvs_; }
+    // The syscon firmware of the update that was installed, as the update has it: its
+    // blocks are encrypted. Empty for a console installed before VitaEMU ran it, or from an
+    // update without one for this board.
+    Bytes& syscon_update() { return syscon_update_; }
+    const Bytes& syscon_update() const { return syscon_update_; }
     // The syscon's scratchpad, a store of its own beside NVS.
     Bytes& scratchpad() { return scratchpad_; }
     const Bytes& scratchpad() const { return scratchpad_; }
@@ -72,6 +77,7 @@ private:
     IdStorage idstorage_;
     Bytes nvs_;
     Bytes scratchpad_;
+    Bytes syscon_update_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
 };

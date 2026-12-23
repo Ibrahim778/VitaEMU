@@ -38,6 +38,7 @@ void usage() {
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
+        "              [--syscon firmware|model]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -54,6 +55,9 @@ void usage() {
         "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
         "       A check, and slow: a run that goes differently with it depends on something\n"
         "       the guest did not invalidate.\n"
+        "--syscon says who answers as the power and settings chip: firmware (the default) runs\n"
+        "       the chip's own firmware, which `vitaemu-fw install` puts into the console's\n"
+        "       directory; model is a quicker stand-in, and works for older consoles.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -76,6 +80,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
+    {"syscon", true},
     {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
 };
 
@@ -136,9 +141,16 @@ RunRequest request_from(const Options& options) {
 
 int run(const Options& options) {
     RunRequest request = request_from(options);
+    const auto syscon = options.find("syscon");
+    const bool syscon_firmware = syscon == options.end() || syscon->second == "firmware";
+    if (!syscon_firmware && syscon->second != "model")
+        throw UsageError("--syscon takes firmware or model");
     const Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
-    const MachineKeys keys = machine_keys_from(KeysPage::load(keys_at / "keys_page.txt"));
+    const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
+    const MachineKeys keys = machine_keys_from(page);
+    if (syscon_firmware)
+        request.syscon = ernie_config_for(console, page);
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);

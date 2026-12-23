@@ -1,9 +1,12 @@
 #include "machine/run_command.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 
 #include "boot/install.h"
+#include "firmware/syscon_update.h"
+#include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
 #include "machine/vita_machine.h"
 
@@ -79,6 +82,18 @@ SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) 
     return in;
 }
 
+ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
+    if (console.syscon_update().empty())
+        throw FormatError("this console has no syscon firmware: install its update again with vitaemu-fw install, "
+                          "or run with --syscon model");
+    ErnieConfig config;
+    config.flash = syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
+    const Bytes journal = make_nvs_journal(console.nvs());
+    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    config.scratchpad = console.scratchpad();
+    return config;
+}
+
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
@@ -96,7 +111,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
     vm.first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
     machine.attach_emmc(storage);
-    machine.attach_syscon(syscon_inputs_for(console, keys));
+    if (request.syscon)
+        vm.attach_ernie(*request.syscon);
+    else
+        machine.attach_syscon(syscon_inputs_for(console, keys));
     say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
         " bytes at 00040000");
 

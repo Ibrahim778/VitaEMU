@@ -18,6 +18,7 @@
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/soc/cmep_control.h"
+#include "hw/syscon/ernie_board.h"
 #include "machine/cmep_machine.h"
 
 namespace vitaemu {
@@ -67,9 +68,22 @@ public:
     bool second_loader_released() const { return verdict_ ? verdict_->released : cmep.mailbox().wrote_release(); }
     bool second_loader_held() const { return verdict_ ? verdict_->held : cmep.mailbox().wrote_hold(); }
 
+    // Puts the real syscon behind SPI 0 (request on GPIO 0 pin 3, "busy" on pin 4) in
+    // place of CmepMachine's model. Before the first `run`. Throws what ErnieBoard throws.
+    //
+    // The first `run` begins with it alone: from its power-on until it opens the link to
+    // the SoC, which is when the Cmep starts and the machine's clock is 0. From then on it
+    // is brought up to a processor's time before that processor's slice, and up to the
+    // moment its request line changes; so what a processor sees of it does not depend on
+    // the slices of another. Its instructions do not count against max_instructions. When
+    // it closes the link the SoC has no power, and the run stops.
+    void attach_ernie(ErnieConfig config);
+    ErnieBoard* ernie() { return ernie_.get(); }
+
     enum class End {
         Budget,   // ran the instructions it was given
-        Asleep,   // every processor that could run is asleep and nothing is due on the clock
+        Asleep,   // every processor that could run is asleep and nothing is due on the clock;
+                  // the syscon, between two frames, wakes nobody
         Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
         Reached,  // the progress code asked for was shown
     };
@@ -123,7 +137,8 @@ public:
 
 private:
     enum : unsigned { kCmep = 0, kArm0 = 1, kProcessors = 5, kNobody = kProcessors };
-    static_assert(kProcessors == Diagnostics::kProcessors);
+    static constexpr unsigned kSyscon = kProcessors;  // for diagnostics only
+    static_assert(kProcessors + 1 == Diagnostics::kProcessors);
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
         std::string source;
@@ -148,11 +163,20 @@ private:
     RunResult run_slice(unsigned processor, std::uint64_t count);
     void advance_clock();
     End run_loop(std::uint64_t max_instructions);
+    void power_on_syscon();
+    void run_syscon(Picoseconds until);   // in the machine's time
+    void finish_frame();
+    void on_syscon_request(bool level);
 
     struct Verdict {
         bool released = false, held = false;
     };
     std::optional<Verdict> verdict_;      // from when the ARM first resets the Cmep
+
+    std::unique_ptr<ErnieBoard> ernie_;
+    Picoseconds ernie_start_ = 0;         // its time when the machine's was 0
+    bool ernie_ready_ = false;            // the link has been opened
+    bool frame_open_ = false;             // asked for, and not over
 
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;

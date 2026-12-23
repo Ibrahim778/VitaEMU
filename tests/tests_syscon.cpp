@@ -338,7 +338,8 @@ void spi_transfer_on_request_line() {
         if (pin == 3)
             rig.spi.request(level);
     };
-    rig.spi.on_ready = [&](bool level) { gpio.set_input(4, level); };
+    rig.spi.on_ready = [&](bool level) { gpio.set_input(4, !level); };
+    gpio.set_input(4, true);
     gpio.write(0x0C, 4, 1u << 3);
     gpio.write(0x00, 4, 1u << 3);                          // pin 3 an output, pin 4 an input
     gpio.write(0x14, 4, 3u << 8);                          // pin 4: interrupt mode 3

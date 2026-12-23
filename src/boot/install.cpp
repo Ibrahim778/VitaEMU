@@ -5,6 +5,7 @@
 
 #include "crypto/crypto.h"
 #include "firmware/slb2.h"
+#include "firmware/syscon_update.h"
 
 namespace vitaemu {
 
@@ -82,6 +83,9 @@ std::uint32_t required_sectors(const PupImages& pup) {
 
 void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds) {
     console.set_installed_version(pup.version, keys);
+    for (const Bytes& package : pup.syscon_updates)
+        if (syscon_update_header(package).hardware_info == kSysconBoard)
+            console.syscon_update() = package;
     seal_console_data(console, seeds, pup.version);
 }
 

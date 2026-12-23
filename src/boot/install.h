@@ -27,7 +27,8 @@ struct InstallResult {
 std::uint32_t required_sectors(const PupImages& pup);
 
 // The one-time part of an installation: records the firmware version in the console
-// (SMI leaf, syscon version sector). Call before write_firmware.
+// (SMI leaf, syscon version sector) and gives it the update's syscon firmware, if there is
+// one for its board. Call before write_firmware.
 void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds);
 
 // The constants this update's second_loader derives console keys from. The loader is
