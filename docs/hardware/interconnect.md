@@ -24,3 +24,9 @@ as. RW: gives back what was written. Any other offset stops the run
 The pairs are 64-bit stores of the loader, which arrive as two writes of 32 bits.
 
 Tested by `register_list_kinds` and, from ARM code, `vita_machine_soc_map`.
+
+## The performance monitor's trace unit, `0xE50D1000`
+
+The second page of the performance monitor (psp2 `perfmon_regs.h`). A development kit starts `ScePamgr` (switch 212),
+which only sets the trace off: the two event masks (`+0x48`, `+0x50`), the control (`+0xBC`) and the two
+configurations (`+0xC0`, `+0xC4`) are storage here. Nothing is traced; every other offset, and the first page, stops.
