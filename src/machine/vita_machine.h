@@ -86,15 +86,15 @@ public:
     // Puts the real syscon behind SPI 0 (request on GPIO 0 pin 3, "busy" on pin 4) in
     // place of CmepMachine's model. Before the first `run`. Throws what ErnieBoard throws.
     //
-    // The first `run` begins with it alone: from its power-on until it opens the link to
-    // the SoC, which is when the Cmep starts and the machine's clock is 0. From then on it
+    // The first `run` begins with it alone: from its power-on until it lets the
+    // SoC go, which is when the Cmep starts and the machine's clock is 0. From then on it
     // is brought up to a processor's time before that processor's slice, and up to the
     // moment its request line changes; so what a processor sees of it does not depend on
     // the slices of another. Its instructions do not count against max_instructions. When
-    // it closes the link the SoC has no power, and the run ends with PoweredOff.
+    // it puts the SoC into reset, for a restart or to switch it off, the run ends with PoweredOff.
     void attach_ernie(ErnieConfig config);
-    // The syscon keeps its power then. `stay_off` runs it alone for so long, or until it opens
-    // the link again: true if it is open, and the SoC starts from the beginning, with nothing in
+    // The syscon goes on then. `stay_off` runs it alone for so long, or until it lets
+    // the SoC go again: true if it did, and the SoC starts from the beginning, with nothing in
     // its memory. That is another VitaMachine: it is given the board that `take_ernie` takes out
     // of this one, and must have the same MachineOptions::diagnostics.
     bool stay_off(Picoseconds time);
@@ -132,7 +132,7 @@ public:
         Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
         Reached,  // the progress code asked for was shown
         Ended,    // end_run was called
-        PoweredOff,  // the syscon closed its link; nothing here runs again
+        PoweredOff,  // the syscon put the SoC into reset; nothing here runs again
     };
     // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
     // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
@@ -243,7 +243,7 @@ private:
 
     std::unique_ptr<ErnieBoard> ernie_;
     Picoseconds ernie_start_ = 0;         // its time when the machine's was 0
-    bool ernie_ready_ = false;            // the link has been opened
+    bool ernie_ready_ = false;            // the SoC has been let go
     bool frame_open_ = false;             // asked for, and not over
     std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
 

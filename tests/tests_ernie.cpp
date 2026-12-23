@@ -791,8 +791,10 @@ void ernie_link_lines() {
 // --- in the machine ----------------------------------------------------------------------
 
 // A machine whose Cmep sleeps, with this syscon.
-std::unique_ptr<VitaMachine> machine_with(std::variant<ErnieConfig, std::unique_ptr<ErnieBoard>> syscon, bool cmep_sleeps = true, MachineOptions options = {}) {
+std::unique_ptr<VitaMachine> machine_with(std::variant<ErnieConfig, std::unique_ptr<ErnieBoard>> syscon, bool cmep_sleeps = true, MachineOptions options = {},
+                                          Picoseconds boot_rom = 0) {
     options.dram_bytes = 0x100000;
+    options.boot_rom_ps = boot_rom;
     auto m = std::make_unique<VitaMachine>(options);
     m->cmep.power_on();
     mepasm::Asm a(cmepmap::sram);
@@ -808,7 +810,7 @@ std::unique_ptr<VitaMachine> machine_with(std::variant<ErnieConfig, std::unique_
     return m;
 }
 std::string word_register(const char* low, const char* value) { return std::string("30") + value + "BF" + low + "01"; }
-const std::string kOpenLink = mov("05", "C0") + mov("25", "3F");  // P5.7 and P5.6 are outputs, high
+const std::string kOpenLink = mov("05", "C0") + mov("25", "3F") + mov("01", "80") + mov("21", "7F");  // P5.7, P5.6 and P1.7 are outputs, high
 
 // Opens the link and answers every request with a frame of five bytes, 11 to 15.
 ErnieConfig frames() {
@@ -823,17 +825,20 @@ ErnieConfig frames() {
 }
 
 void ernie_machine_power() {
-    // It never opens the link: nothing else has run by then.
+    // It never lets the SoC go: nothing else has run by then.
     const auto dead = machine_with(program("EFFE"));
     CHECK(dead->run(1000) == VitaMachine::End::Stopped && dead->cmep.diag.report().kind == "syscon");
     CHECK(dead->cmep.cpu.instructions() == 0 && dead->scheduler.now() == 0);
-    // MOV B,#0; DEC B; BNZ: a count of 256 before the link opens: the machine's clock starts there.
+    // MOV B,#0; DEC B; BNZ: a count of 256 before that: the machine's clock starts there.
     const auto late = machine_with(program(kStack + "5300" "93" "DFFD" + kOpenLink + "61EDEFFC"));
     CHECK(late->ernie() && late->ernie()->now() == 0);
     CHECK(late->run(1000) == VitaMachine::End::Asleep && late->cmep.cpu.instructions() == 1);
-    CHECK(late->ernie()->link_open() && late->ernie()->now() > 512 * kK0rClock && late->scheduler.now() < kMs);
-    // It closes the link again: that is the end of the run, and no fault.
-    const auto off = machine_with(program(kStack + kOpenLink + "5300" "93" "DFFD" + mov("05", "80") + "61EDEFFC"), false);
+    CHECK(late->ernie()->soc_on() && late->ernie()->now() > 512 * kK0rClock && late->scheduler.now() < kMs);
+    // Not before the time of the boot ROM is over.
+    const auto slow = machine_with(program(kStack + kOpenLink + "61EDEFFC"), true, {}, 3 * kMs);
+    CHECK(slow->run(1000) == VitaMachine::End::Asleep && slow->ernie()->now() >= 3 * kMs && slow->scheduler.now() < kMs);
+    // It takes it back: that is the end of the run, and no fault.
+    const auto off = machine_with(program(kStack + kOpenLink + "5300" "93" "DFFD" + mov("01", "00") + "61EDEFFC"), false);
     CHECK(off->run(100'000) == VitaMachine::End::PoweredOff && !off->cmep.diag.stopped() && off->cmep.cpu.instructions() > 0);
     CHECK(off->run(100'000) == VitaMachine::End::PoweredOff && !off->stay_off(kMs));  // and it stays off
     CHECK(throws<std::logic_error>([&] { off->attach_ernie(program("EFFE")); }));
@@ -842,14 +847,14 @@ void ernie_machine_power() {
 // The syscon keeps its power when the SoC loses it, and goes on with the machine that is
 // switched on next.
 void ernie_machine_restart() {
-    // The link opens; a count of 256; it closes; a longer count; it opens again, for good.
+    // On; a count of 256; off; a longer count; on again, for good.
     const std::string count = "5300" "93" "DFFD";
     MachineOptions options;
     options.diagnostics = std::make_shared<Diagnostics>();
-    auto first = machine_with(program(kStack + kOpenLink + count + mov("05", "80") + count + count + mov("05", "C0") + "61EDEFFC"), false, options);
+    auto first = machine_with(program(kStack + kOpenLink + count + mov("01", "00") + count + count + mov("01", "80") + "61EDEFFC"), false, options);
     CHECK(first->run(100'000) == VitaMachine::End::PoweredOff);
     const Picoseconds closed = first->ernie()->now();
-    CHECK(first->stay_off(100 * kMs) && first->ernie()->link_open());
+    CHECK(first->stay_off(100 * kMs) && first->ernie()->soc_on());
     CHECK(first->ernie()->now() > closed + 2 * 512 * kK0rClock && first->ernie()->now() < closed + kMs);
     std::unique_ptr<ErnieBoard> syscon = first->take_ernie();
     const std::uint64_t ran = syscon->instructions();
@@ -858,7 +863,7 @@ void ernie_machine_restart() {
     CHECK(syscon->run_until(syscon->now() + kMs));  // nobody is at the other end
     const auto second = machine_with(std::move(syscon), true, options);
     CHECK(second->run(100) == VitaMachine::End::Asleep && second->cmep.cpu.instructions() == 1 && second->scheduler.now() < kMs);
-    CHECK(second->ernie()->link_open() && second->ernie()->instructions() >= ran);
+    CHECK(second->ernie()->soc_on() && second->ernie()->instructions() >= ran);
 }
 
 void ernie_machine_frame() {
@@ -1195,6 +1200,40 @@ void ernie_real_start_buttons() {
         }
 }
 
+// What the kernel's last message does: a restart puts the SoC into reset for 15 ms, "off"
+// until somebody presses the button.
+void ernie_real_restart() {
+    for (const bool restart : {true, false}) {
+        Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        must_run(soc.rig, soc.rig.board.now() + 100 * kMs);
+        ErnieBoard& b = soc.rig.board;
+        soc.frame(restart ? Soc::packet(0x0801, {}) : Soc::packet(0x00C0, Bytes{0, 0, 0, 0}));  // off, and all that may wake it does
+        const auto soc_goes = [&](bool on, Picoseconds patience) {
+            const Picoseconds start = b.now();
+            while (b.soc_on() != on && b.now() < start + patience && b.step()) {
+            }
+            CHECK(!soc.rig.diag.stopped());
+            return b.soc_on() == on;
+        };
+        CHECK(soc_goes(false, 1'000 * kMs));
+        // Without a power chip on I2C the firmware is busy with "off" for 9 s, and sees no button.
+        CHECK(soc_goes(true, 10'000 * kMs) == restart);
+        if (!restart) {
+            b.set_controls({.buttons = button::power});
+            const Picoseconds pressed = b.now();
+            CHECK(soc_goes(true, 5'000 * kMs));
+            std::printf("on %.2f s after the button\n", (b.now() - pressed) / 1e12);
+            b.set_controls({});
+        }
+        must_run(soc.rig, b.now() + 40 * kMs);
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        CHECK(soc.good(0x0100).size() == 4);
+    }
+}
+
 // The buttons, the sticks and a finger, as the SoC's drivers ask for them.
 void ernie_real_controls() {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -1305,6 +1344,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
+    tests["ernie_real_restart"] = ernie_real_restart;
     tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
     tests["ernie_real_too_early"] = ernie_real_too_early;
     tests["ernie_real_sealed"] = ernie_real_sealed;

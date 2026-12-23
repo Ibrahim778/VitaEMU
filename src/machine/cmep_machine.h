@@ -60,6 +60,8 @@ struct MachineOptions {
     std::uint64_t arm_slice = 256;
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
     std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
+    // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
+    std::uint64_t boot_rom_ps = 50'000'000'000;
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
     // Where the machine reports; one of its own without this. Machines that follow each other
     // (VitaMachine::stay_off) share one, which begins anew with each.

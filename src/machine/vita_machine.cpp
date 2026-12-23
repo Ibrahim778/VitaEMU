@@ -85,7 +85,7 @@ constexpr Picoseconds kVeneziaInstruction = kSecond / Venezia::kClockHz;
 constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
-constexpr Picoseconds kLinkPatience = 5 * kSecond;  // the syscon opens its link after 1.75 s
+constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
 // The communication processor's clock when the machine's is 0: the start of 2026. A fixed
 // date, so that runs repeat (docs/STANDINS.md).
 constexpr std::uint32_t kCpDate = 1'767'225'600;
@@ -388,17 +388,15 @@ void VitaMachine::attach_ernie(std::unique_ptr<ErnieBoard> board) {
             ernie_told_ = ernie_->instructions();
         cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
     });
-    ernie_->on_link([this](bool open) {
-        powered_off_ = powered_off_ || !open;  // which takes the power from the SoC
-    });
-    cmep.gpio(0).set_input(4, true);
+    ernie_->on_soc([this](bool on) { powered_off_ = powered_off_ || !on; });
+    cmep.gpio(0).set_input(4, !ernie_->drives_high(5, 7));
 }
 
 std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
     if (ernie_) {
         ernie_->on_byte([](std::uint8_t) { return std::uint8_t{0xFF}; });
         ernie_->on_frame_done([](bool) {});
-        ernie_->on_link([](bool) {});
+        ernie_->on_soc([](bool) {});
         ernie_->request(false);
         cmep.on_syscon_request = nullptr;
     }
@@ -410,19 +408,20 @@ bool VitaMachine::stay_off(Picoseconds time) {
         throw std::logic_error("VitaMachine: it is on");
     const Picoseconds until = ernie_->now() + time;
     cmep.diag.select_processor(kSyscon);
-    while (!ernie_->link_open() && ernie_->now() < until && ernie_->step()) {
+    while (!ernie_->soc_on() && ernie_->now() < until && ernie_->step()) {
     }
     cmep.diag.select_processor(kCmep);
-    return ernie_->link_open();
+    return ernie_->soc_on();
 }
 
-// The syscon alone, from power-on until it opens the link. The machine's clock stands.
+// The syscon alone, until the SoC's first code of ours runs. The machine's clock stands.
 void VitaMachine::power_on_syscon() {
     ernie_ready_ = true;
     cmep.diag.select_processor(kSyscon);
-    while (!ernie_->link_open() && ernie_->step())
-        if (ernie_->now() > kLinkPatience)
-            cmep.diag.stop("syscon", "it did not power the console on: no link to the SoC after 5 s");
+    while (!ernie_->soc_on() && ernie_->step())
+        if (ernie_->now() > kSocPatience)
+            cmep.diag.stop("syscon", "it did not power the console on: the SoC is still in reset after 5 s");
+    ernie_->run_until(ernie_->now() + options_.boot_rom_ps);
     cmep.diag.select_processor(kCmep);
     ernie_start_ = ernie_->now();
 }

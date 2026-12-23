@@ -286,11 +286,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.measure)
             on->on_second = [&] { say(meter.second(*on, time())); };
     };
-    // The SoC has no power. True once the syscon has given it back: at once for a restart, or
+    // The SoC is in reset. True once the syscon has let it go: at once for a restart, or
     // when somebody presses the button.
     const auto stays_off = [&] {
         constexpr Picoseconds kEach = 1'000'000'000'000 / 60, kPatience = 5'000'000'000'000;
-        say("the syscon took the power from the SoC");
+        say("the syscon put the SoC into reset");
         before = time();
         for (Picoseconds off = 0;;) {
             const Picoseconds start = on->ernie()->now();
@@ -301,7 +301,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             if (diag.stopped())
                 return false;
             if (back) {
-                say("the syscon gave the SoC its power back after " + std::to_string(off / 1'000'000'000) + " ms");
+                say("the syscon let the SoC go again after " + std::to_string(off / 1'000'000'000) + " ms");
                 return true;
             }
             if (request.time_limit && before >= *request.time_limit) {
