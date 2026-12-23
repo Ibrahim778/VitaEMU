@@ -3,6 +3,9 @@
 #include <cstdio>
 
 namespace vitaemu {
+
+static_assert(kChannels == static_cast<int>(Channel::Arm) + 1);  // Arm is the last one
+
 namespace {
 
 constexpr std::size_t kRecent = 16;
@@ -42,9 +45,16 @@ std::string Diagnostics::format(const MmioRecord& r) {
     return std::string(head) + value;
 }
 
+std::string Diagnostics::describe(const MmioRecord& r) const {
+    const std::string& name = windows_.at(r.processor).name;
+    return name.empty() ? format(r) : name + ": " + format(r);
+}
+
 void Diagnostics::restart_window() {
     Window& w = windows_[selected_];
+    w.restarts++;
     w.instructions = 0;
+    w.excused = 0;
     w.addresses = 0;
     w.since_read = 0;
 }
@@ -92,22 +102,28 @@ bool Diagnostics::window_has_device() const {
 }
 
 // Some other processor is running and is not itself in a wait: it has nothing in its
-// window, or what is there is a read it has since left behind.
-bool Diagnostics::another_is_busy() const {
+// window, what is there is a read it has since left behind, or it has made progress
+// since the last time this was asked and is only just reading again.
+const Diagnostics::Window* Diagnostics::busy_other() {
+    Window& w = windows_[selected_];
+    const Window* busy = nullptr;
     for (unsigned i = 0; i < kProcessors; i++) {
         const Window& other = windows_[i];
-        if (i != selected_ && other.running && (other.addresses == 0 || other.since_read > kPollGap))
-            return true;
+        const bool progress = other.restarts != w.seen[i];
+        w.seen[i] = other.restarts;
+        if (i != selected_ && other.running && !busy && (progress || other.addresses == 0 || other.since_read > kPollGap))
+            busy = &other;
     }
-    return false;
+    return busy;
 }
 
-void Diagnostics::note(const MmioRecord& r) {
+void Diagnostics::note(MmioRecord r) {
+    r.processor = static_cast<std::uint8_t>(selected_);
     if (recent_.size() == kRecent)
         recent_.pop_front();
     recent_.push_back(r);
     if (sink_ && enabled_[static_cast<int>(Channel::Mmio)])
-        sink_(format(r));
+        sink_(describe(r));
 }
 
 void Diagnostics::record(const MmioRecord& r) {
@@ -147,7 +163,7 @@ void Diagnostics::record(const MmioRecord& r) {
 void Diagnostics::note_instructions(std::uint64_t count) {
     Window& w = windows_[selected_];
     if (w.addresses == 0) {
-        w.instructions = 0;  // nothing is being polled: a computation, not a wait
+        w.instructions = w.excused = 0;  // nothing is being polled: a computation, not a wait
         return;
     }
     w.since_read += count;
@@ -155,12 +171,16 @@ void Diagnostics::note_instructions(std::uint64_t count) {
         restart_window();  // the reads stopped: it is computing, not waiting
         return;
     }
-    if (another_is_busy()) {
-        w.instructions = 0;  // whatever it waits for may be on its way
-        return;
+    const Window* const busy = busy_other();
+    if (busy) {
+        // Whatever it waits for may be on its way, for a while.
+        w.excused += w.instructions + count;
+        w.instructions = 0;
+    } else {
+        w.instructions += count;
     }
-    w.instructions += count;
-    if (w.instructions < stuck_window_ || stopped_)
+    const std::uint64_t waited = w.excused + w.instructions;
+    if (stopped_ || (w.instructions < stuck_window_ && waited < kPatience * stuck_window_))
         return;
     const auto name = [](std::uint64_t key) {
         char buf[40];
@@ -173,7 +193,9 @@ void Diagnostics::note_instructions(std::uint64_t count) {
     std::string detail = (w.name.empty() ? std::string() : w.name + ": ") + "the program has only been reading " + name(w.key[0]);
     if (w.addresses == 2)
         detail += " and " + name(w.key[1]);
-    detail += " for " + std::to_string(w.instructions) + " instructions; whatever it is waiting for never happens";
+    detail += " for " + std::to_string(waited) + " instructions; whatever it is waiting for never happens";
+    if (busy)
+        detail += "; " + (busy->name.empty() ? "another processor" : busy->name) + " was busy all along";
     stop("stuck wait", w.pc, detail);
 }
 

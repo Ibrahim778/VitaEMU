@@ -2335,7 +2335,7 @@ void vita_machine_unmodelled_register_stops() {
 // Review Focus 4: a wait that never ends is found on the processor that waits, and only
 // when no other processor could still end it.
 void vita_machine_arm_stuck_wait() {
-    const std::uint64_t window = 30000;
+    static constexpr std::uint64_t window = 30000;
     // ARM: polls pervasive +0x30 for bit 0, then r5 = 9 and sleeps.
     const auto arm_poll = [] {
         arm::Prog p;
@@ -2367,6 +2367,19 @@ void vita_machine_arm_stuck_wait() {
         a.beqz(r4, "poll");
         a.sleep();
         return at;
+    };
+    // A wait that another processor at work excuses: not stopped for more than three
+    // windows of the one that waits, stopped after Diagnostics::kPatience of them.
+    const auto excused_for_a_while = [](VitaMachine& m, const std::function<std::uint64_t()>& waited,
+                                        const std::string& waits, const std::string& busy) {
+        while (waited() < 3 * window + 1000)
+            if (m.run(1000) != VitaMachine::End::Budget)
+                throw TestFailure(waits + " after " + std::to_string(waited()) + ": " + m.cmep.diag.report().detail);
+        CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
+        const StopReport& r = m.cmep.diag.report();
+        CHECK(r.kind == "stuck wait" && r.detail.find(waits + ": ") == 0);
+        CHECK(r.detail.ends_with("; " + busy + " was busy all along"));
+        CHECK(waited() >= Diagnostics::kPatience * window && waited() < Diagnostics::kPatience * window + 3000);
     };
     {
         // The bit never sets and the Cmep is asleep for good: nobody is left to set it.
@@ -2409,14 +2422,14 @@ void vita_machine_arm_stuck_wait() {
         CHECK(m.run(3'000'000) == VitaMachine::End::Stopped);
         const StopReport& r = m.cmep.diag.report();
         CHECK(r.kind == "stuck wait" && r.pc == poll);
-        CHECK(r.detail.find("the program has only been reading e3100044") == 0);
+        CHECK(r.detail.find("cmep: the program has only been reading e3100044") == 0);
         // Counted from when the ARM fell asleep, which is after the Cmep's second slice.
         CHECK(m.cmep.cpu.instructions() >= window && m.cmep.cpu.instructions() < window + 3000);
     }
     {
         // The ARM polls while the Cmep is busy with devices: the Cmep may yet set the bit,
-        // so this is not a stuck wait however long it lasts, and the Cmep's reads and
-        // writes are not taken for the ARM's.
+        // so this is not a stuck wait for a good while, and the Cmep's reads and writes
+        // are not taken for the ARM's.
         VitaMachine m(small());
         m.cmep.diag.set_stuck_window(window);
         load_arm(m, arm_poll());
@@ -2431,8 +2444,7 @@ void vita_machine_arm_stuck_wait() {
         a.addi(r6, 1);
         a.bra("busy");
         start(m.cmep, a);
-        CHECK(m.run(1'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
-        CHECK(m.core(0).instructions() > 20 * window && m.core(0).pc() >= 8 && m.core(0).pc() <= 0x10);
+        excused_for_a_while(m, [&] { return m.core(0).instructions(); }, "core 0", "cmep");
     }
     {
         // The Cmep looks at one register once and then computes, as it does after taking
@@ -2448,8 +2460,7 @@ void vita_machine_arm_stuck_wait() {
         a.addi(r6, 1);
         a.bra("compute");
         start(m.cmep, a);
-        CHECK(m.run(1'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
-        CHECK(m.core(0).instructions() > 20 * window && m.cmep.cpu.instructions() > window);
+        excused_for_a_while(m, [&] { return m.core(0).instructions(); }, "core 0", "cmep");
     }
     {
         // The other way round: the Cmep polls while the ARM is busy.
@@ -2460,8 +2471,7 @@ void vita_machine_arm_stuck_wait() {
         emit_release(a);
         cmep_poll(a);
         start(m.cmep, a);
-        CHECK(m.run(2'000'000) == VitaMachine::End::Budget && !m.cmep.diag.stopped());
-        CHECK(m.cmep.cpu.instructions() > 3 * window);
+        excused_for_a_while(m, [&] { return m.cmep.cpu.instructions(); }, "cmep", "core 0");
     }
     {
         // A wait the other processor ends.

@@ -28,6 +28,7 @@ struct MmioRecord {
     std::uint32_t value = 0;  // 0 when masked
     bool masked = false;
     bool control_bus = false;  // addr is a control-bus register number, not a memory address
+    std::uint8_t processor = 0;  // whose it was: Diagnostics::select_processor
 };
 
 struct StopReport {
@@ -79,6 +80,7 @@ public:
     // an index of kProcessors or more.
     static constexpr unsigned kProcessors = 5;  // the Cmep and four ARM cores
     static constexpr std::uint64_t kPollGap = 256;
+    static constexpr unsigned kPatience = 4;
     void select_processor(unsigned index) {
         if (index >= kProcessors)
             throw std::out_of_range("Diagnostics::select_processor");
@@ -90,18 +92,22 @@ public:
     // with, which is right for a machine with one processor. A wait is only called
     // stuck while no other running processor is busy: one that computes or works with
     // devices may be about to end it. A running processor is busy unless it is in a
-    // wait of its own, and it is in one only while it keeps reading: kPollGap of its
-    // instructions after its last device read it counts as computing, whatever it
-    // read before. (A poll loop reads every few instructions. One that idles longer
+    // wait of its own, and it is in one only while it keeps reading and does nothing
+    // else between two looks at it: kPollGap of its instructions after its last device
+    // read it counts as computing, whatever it read before. The excuse is good for kPatience stuck windows of the one that
+    // waits: after that its wait is reported all the same, with the name of the busy
+    // one, which may be busy with something that has nothing to do with it. (A poll loop reads every few instructions. One that idles longer
     // than that between two reads looks busy to the others, which costs the report of
     // a wait that involves both; its own wait is still found by the rules above.)
     void set_processor_running(unsigned index, bool running) { windows_.at(index).running = running; }
 
     static std::string format(const MmioRecord& record);
+    // The same with the processor's name in front, if it has one: "core 2: ...".
+    std::string describe(const MmioRecord& record) const;
 
 private:
     void record(const MmioRecord& record);
-    void note(const MmioRecord& record);  // into the recent list and the trace, nothing more
+    void note(MmioRecord record);  // into the recent list and the trace, nothing more
     void restart_window();
 
     bool enabled_[kChannels] = {};
@@ -115,7 +121,10 @@ private:
     struct Window {
         std::string name;
         bool running = false;
-        std::uint64_t instructions = 0;
+        std::uint64_t instructions = 0;  // in this wait, with nobody busy to excuse it
+        std::uint64_t excused = 0;       // in this wait, before that
+        std::uint64_t restarts = 0;      // how often it has made progress, ever
+        std::uint64_t seen[kProcessors] = {};  // the others' restarts when it last looked
         unsigned addresses = 0;  // 0, 1 or 2
         std::uint64_t key[2] = {};  // address, with bit 32 set for a control-bus register
         std::uint32_t value[2] = {};  // what each last read as
@@ -126,7 +135,7 @@ private:
     std::array<Window, kProcessors> windows_;
     unsigned selected_ = 0;
     bool window_has_device() const;
-    bool another_is_busy() const;
+    const Window* busy_other();  // some other processor that is busy, or none
     std::uint32_t pc_ = 0;
 };
 

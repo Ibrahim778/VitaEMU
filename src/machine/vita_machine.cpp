@@ -32,6 +32,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.set_observer(&cmep.diag);
 
+    cmep.diag.name_processor(kCmep, "cmep");
     for (unsigned n = 0; n < cores_.size(); n++) {
         cores_[n] = std::make_unique<ArmCore>(n, arm_bus, cmep.diag);
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());

@@ -164,7 +164,7 @@ int run_with_standin(BlockDevice& storage, const Console& console, const Machine
     if (!report.recent.empty()) {
         say("last device accesses:");
         for (const MmioRecord& record : report.recent)
-            say("  " + Diagnostics::format(record));
+            say("  " + machine.diag.describe(record));
     }
     return 1;
 }
@@ -259,7 +259,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
         if (!report.recent.empty()) {
             say("last device accesses:");
             for (const MmioRecord& record : report.recent)
-                say("  " + Diagnostics::format(record));
+                say("  " + machine.diag.describe(record));
         }
         how = beyond ? "then it stopped, beyond what this build models" : "the run stopped";
         break;

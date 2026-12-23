@@ -579,6 +579,106 @@ void diag_stuck_wait() {
     CHECK(!ends.stopped());
 }
 
+// With several processors on one list, each access says whose it was.
+void diag_accesses_name_processor() {
+    const auto access = [](Diagnostics& d) {
+        for (const unsigned processor : {0u, 1u, 3u}) {
+            d.select_processor(processor);
+            d.on_access(0x100 + processor, 0xE0000010, 4, true, 0x55);
+        }
+        d.select_processor(0);
+        d.on_control_bus(0x200, 0x404, false, 1);
+        d.stop("test", 0, "over");
+    };
+    Diagnostics d;
+    d.name_processor(0, "cmep");
+    d.name_processor(1, "core 0");
+    d.name_processor(3, "core 2");
+    std::vector<std::string> lines;
+    d.enable(Channel::Mmio, true);
+    d.set_sink([&](const std::string& line) { lines.push_back(line); });
+    access(d);
+    const std::vector<MmioRecord>& recent = d.report().recent;
+    CHECK(recent.size() == 4 && lines.size() == 4);
+    const char* const names[] = {"cmep: ", "core 0: ", "core 2: ", "cmep: "};
+    for (std::size_t i = 0; i < recent.size(); i++) {
+        CHECK(d.describe(recent[i]) == names[i] + Diagnostics::format(recent[i]));
+        CHECK(lines[i] == d.describe(recent[i]));
+    }
+    CHECK(recent[2].processor == 3);
+
+    // Nobody named: the text a machine with one processor always had.
+    Diagnostics plain;
+    access(plain);
+    for (const MmioRecord& r : plain.report().recent)
+        CHECK(plain.describe(r) == Diagnostics::format(r));
+}
+
+// Another processor at work excuses a wait, but not for ever: it may be at work on
+// something else altogether.
+void diag_stuck_wait_bounded() {
+    const auto rig = [] {
+        Diagnostics d;
+        d.set_stuck_window(1000);
+        d.name_processor(1, "core 0");
+        d.name_processor(2, "core 1");
+        d.set_processor_running(1, true);
+        d.set_processor_running(2, true);
+        return d;
+    };
+    // Processor 1 polls, one instruction at a time; processor 2 computes in between.
+    const auto poll = [](Diagnostics& d, std::uint64_t instructions) {
+        for (std::uint64_t i = 0; i < instructions && !d.stopped(); i++) {
+            d.select_processor(1);
+            if (i % 4 == 0)
+                d.on_access(0x40000100, 0xE3100030, 4, false, 0);
+            d.note_instructions(1);
+            d.select_processor(2);
+            d.note_instructions(1);
+        }
+    };
+    static_assert(Diagnostics::kPatience == 4);
+    Diagnostics d = rig();
+    poll(d, 3999);
+    CHECK(!d.stopped());
+    poll(d, 257);
+    CHECK(d.stopped() && d.report().kind == "stuck wait" && d.report().pc == 0x40000100);
+    const std::string& detail = d.report().detail;
+    CHECK(detail.find("core 0: ") == 0 && detail.find("e3100030") != std::string::npos);
+    CHECK(detail.ends_with("; core 1 was busy all along"));
+
+    // Something else done in between: a new wait.
+    Diagnostics e = rig();
+    poll(e, 3900);
+    e.select_processor(1);
+    e.on_access(0x40000200, 0xE3100034, 4, true, 1);
+    poll(e, 3900);
+    CHECK(!e.stopped());
+}
+
+// A processor that works with devices is busy also when each of its turns happens to
+// end just after a read, which alone looks like the start of a wait.
+void diag_busy_between_looks() {
+    Diagnostics d;
+    d.set_stuck_window(1000);
+    d.name_processor(2, "core 1");
+    d.set_processor_running(1, true);
+    d.set_processor_running(2, true);
+    std::uint64_t waited = 0;
+    for (; waited < 10000 && !d.stopped(); waited += 100) {
+        d.select_processor(2);
+        d.on_access(0x200, 0xE20A0000, 4, false, 0);
+        d.on_access(0x204, 0xE20A000C, 4, true, 1);
+        d.on_access(0x200, 0xE20A0000, 4, false, 0);
+        d.note_instructions(3);
+        d.select_processor(1);
+        d.on_access(0x100, 0xE3100030, 4, false, 0);
+        d.note_instructions(100);
+    }
+    CHECK(d.stopped() && waited >= 4000 && waited <= 4100);
+    CHECK(d.report().detail.ends_with("; core 1 was busy all along"));
+}
+
 void diag_stop_report() {
     Diagnostics d;
     for (std::uint32_t i = 0; i < 20; i++)
@@ -617,6 +717,9 @@ void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["diag_mask"] = diag_mask;
     tests["diag_stuck_wait"] = diag_stuck_wait;
     tests["diag_stale_read"] = diag_stale_read;
+    tests["diag_accesses_name_processor"] = diag_accesses_name_processor;
+    tests["diag_stuck_wait_bounded"] = diag_stuck_wait_bounded;
+    tests["diag_busy_between_looks"] = diag_busy_between_looks;
     tests["diag_mask_straddle"] = diag_mask_straddle;
     tests["diag_stop_report"] = diag_stop_report;
 }
