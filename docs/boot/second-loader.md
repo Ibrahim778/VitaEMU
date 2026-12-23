@@ -131,12 +131,7 @@ its banner, ORs `0x608` into the mailbox word and sleeps; the ARM stays in reset
 
 `vitaemu run` goes on into the ARM after the release, and its exit status is about the
 whole run: 0 when the last progress code the build is known to reach was shown and the
-loader never wrote the failure word (`0x608`) to the mailbox. With `--arm-script`
-there is no ARM core: after the loader's success a host-side stand-in does what the
-script says ([secure-kernel.md](secure-kernel.md)). The exit status is then 0 when the
-script finished and secure_kernel answered the request, and 1 when the script failed,
-secure_kernel refused the request, or the run did not get as far as the loader's
-success.
+loader never wrote the failure word (`0x608`) to the mailbox.
 
 ## What the emulator has to supply for this stage
 

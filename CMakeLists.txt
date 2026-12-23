@@ -213,8 +213,8 @@ foreach(t
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep
-        skbl_reaches_83 skbl_silent_console skbl_reaches_88 skbl_silent_88 skbl_repeatable
-        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_88)
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel skbl_reaches_a7 skbl_silent_a9 skbl_repeatable
+        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a7)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
@@ -224,5 +224,5 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware two or three times over.
-set_tests_properties(skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_88
+set_tests_properties(skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh run_command_real_to_a7
                      PROPERTIES TIMEOUT 900)

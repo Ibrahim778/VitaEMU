@@ -7,16 +7,16 @@ which it carries as a compressed archive.
 
 This page has two kinds of statement and keeps them apart:
 
-- **Seen**: what the emulator observed when it ran Sony's 3.65 SKBL, unmodified, on
-  the four ARM cores. This covers the reset vector to progress code `0x88`. The tests
+- **Seen**: what the emulator observed when it ran Sony's 3.65 loaders, unmodified, on
+  the four ARM cores. This covers the reset vector to progress code `0xA7`, and `0xA9` on
+  one of the two kinds of console. The tests
   in `tests/tests_skbl.cpp` (listed under "What runs today") pin the state at release,
   the loads, each core's progress codes, the mode at `0x83`, the MMU and caches at
   `0x88`, the banner's shape, the silent console, where the run stops and
   repeatability. They do not assert the tables of device accesses, the instruction
   counts themselves or the stop's `pc`: those come from traces and runs.
-- **From psp2, not yet run**: what the reconstruction of the firmware's source
-  (`psp2`, AI-assisted) says about the rest, to `0xA9`. Nothing of it has been
-  executed here. Where the firmware and psp2 disagree the firmware wins, and the
+- **From psp2**: what the reconstruction of the firmware's source (`psp2`,
+  AI-assisted) says, where the run has not confirmed it. Where the firmware and psp2 disagree the firmware wins, and the
   difference is written down in this page.
 
 ## What the ARM finds at reset (seen)
@@ -111,7 +111,7 @@ pervasive `+0x2000`, "reset" one at `+0x1000`: each is read, written and read ba
 | 9 | DDR controller 1, DK | its settings, a 1 to each of two command registers, status until `0x11`, mode register 2 of both channels | the second bank of memory ([ddrc.md](../hardware/ddrc.md)) |
 | 10 | GRAB, DK | write `+0x210` = 1 | |
 | 11 | pervasive | write `+0xB0` = `0x1F3DA`, `+0xB4` = `0xFF`, `+0x10FC0` = `0x7FFFF` | access modes |
-| 12 | long timer 5 | control, count 0, limit all ones, control again | started; not read before `0x88` ([timers.md](../hardware/timers.md)) |
+| 12 | long timer 5 | control, count 0, limit all ones, control again | started; first read after `0x88` ([timers.md](../hardware/timers.md)) |
 | 13 | GPIO 0 | | **progress `0x84`** (111653 instructions) |
 | 14 | GPIO 0 | | **progress `0x85`** (111915), from every core |
 | 15 | pervasive | read reset `0x154` | 0: the next two rows follow ([STANDINS](../STANDINS.md), 68) |
@@ -141,11 +141,38 @@ puts the count back and goes on, and the others must see it before anyone counts
 for the next one, some thirty instructions later. A machine that runs a core for more
 than that before its neighbours loses the boot in one of these barriers.
 
-### What comes next (the stop)
+## From 0x88 to 0x89 (seen)
 
-After `0x88` core 0 writes to `0x1A000100` (at `pc` `0x40026AF2`), the ARM's interrupt
-controller, which the emulator does not model. The run stops there; `vitaemu run` reports it as "stopped
-beyond what this build models" and exits 0. Stage 3 of milestone 4 starts from it.
+The same on both kinds of console. In order:
+
+| # | Who | What |
+|---|---|---|
+| 1 | every core | the interrupt controller: its own interface off and on, every interrupt disabled, all in the non-secure group except 24, priorities for the first sixteen and 33, 135 and 200, the mask at `0xF8`, FIQ for the secure group ([arm-mpcore.md](../hardware/arm-mpcore.md)) |
+| 2 | every core | resets and gates of the seven DMA controllers, then the two words that say which key slots the non-secure world may use ([dmac.md](../hardware/dmac.md)) |
+| 3 | core 0 | error settings of the DMA controllers; long timer 5 is read from here on |
+| 4 | core 0 | the TrustZone modules are unpacked into the compatibility RAM at `0x1C000000` and started |
+| 5 | core 0 | one of them resets the Cmep and starts `secure_kernel` ([secure-kernel.md](secure-kernel.md), "What runs today") |
+| 6 | GPIO 0 | **progress `0x89`**, from every core |
+
+Interrupts 33, 135 and 200 are enabled on the way, and none is taken. SKBL polls the
+mailbox; its interrupt, 200, is enabled only after the last answer has been read.
+
+## From 0x89 to 0xA9 (seen)
+
+Core 0 unpacks NSKBL to `0x51000000` and every core enters the non-secure world there.
+NSKBL begins as SKBL does: core 0 alone shows `0xA1` to `0xA4`; `0xA5`, `0xA6` and `0xA7`
+come from every core. On the console as generated it prints on UART 1; the `--dip 32`
+console is silent. Then the two part:
+
+- **The console as generated** shows `0xA7` from every core and stops: core 0 reads
+  `0x77F00000`, where the emulator has no memory.
+- **The `--dip 32` console** shows `0xA8` and `0xA9` from every core, after the
+  non-secure world has set up its view of the interrupt controller, and stops when core
+  0 writes to pervasive `+0x110`, which is not modelled.
+
+`vitaemu run` reports either as "stopped beyond what this build models" and exits 0.
+Stage 4 of milestone 4 starts from them. Both were predicted from a trace made before
+the devices were built.
 
 ## Where the run differed from psp2
 
@@ -173,6 +200,11 @@ No difference between the firmware and psp2 was found in this span.
 `0x00EC0004` where psp2 has `0x00EC0604`. psp2 was read beside the trace here, without
 a prediction written first, so this comparison is weaker than the one above; the memory
 work between the accesses was not compared.
+
+**From `0x88` on.** Again read beside the trace, not predicted from psp2. The run settled
+what the source left open: a write to the mailbox's second word by the ARM adds bits to
+it (the shared buffer's address and the 1 after it arrive as one word). With a write
+that replaces, the handshake never ends.
 
 ## The banner rule
 
@@ -215,9 +247,9 @@ was printed.
 
 ## What runs today
 
-`vitaemu run` executes second_loader on the security processor and then the 3.65
-SKBL on the four ARM cores, both unmodified, to progress code `0x88`, and stops at the
-interrupt controller, which the emulator does not model. On the generated console:
+`vitaemu run` executes second_loader on the security processor, then the 3.65 SKBL and
+NSKBL on the four ARM cores, all unmodified, to progress code `0xA7` or, with `--dip 32`,
+`0xA9`. The machine time is that of the console as generated.
 
 | Code | Core 0 instructions | Core 0 with `--dip 32` | Machine time |
 |---|---|---|---|
@@ -230,9 +262,20 @@ interrupt controller, which the emulator does not model. On the generated consol
 | `0x86` | 175010 | 170139 | 268.171 ms |
 | `0x87` | 175033 | 170162 | 268.171 ms |
 | `0x88` | 403903 | 395489 | 268.428 ms |
+| `0x89` | 34974986 | 34966550 | 303.103 ms |
+| `0xa1` | 34981324 | 34972888 | 303.110 ms |
+| `0xa2` | 36245014 | 36236594 | 304.373 ms |
+| `0xa3` | 36252646 | 36242970 | 304.381 ms |
+| `0xa4` | 36252790 | 36243114 | 304.381 ms |
+| `0xa5` | 36252912 | 36243236 | 304.381 ms |
+| `0xa6` | 36314364 | 36303345 | 304.444 ms |
+| `0xa7` | 36314387 | 36303368 | 304.444 ms |
+| `0xa8` | not shown | 37820253 | 305.977 ms (`--dip 32`) |
+| `0xa9` | not shown | 37891248 | 306.101 ms (`--dip 32`) |
 
 The security processor has run about 25.2 million instructions by the release and
-sleeps from then on. Machine time is the emulator's own clock (STANDINS 60), not a
+sleeps from then on, except while it starts `secure_kernel` and answers its requests
+(about 40 thousand more). Machine time is the emulator's own clock (STANDINS 60), not a
 measurement of a console.
 
 Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_365`):
@@ -242,61 +285,28 @@ Tests (all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_
   banner's shape.
 - `skbl_silent_console`: the `--dip 32` console reaches `0x83` and no UART sends a
   byte after the release.
-- `skbl_reaches_88`, `skbl_silent_88`: each core's codes in order to `0x88`, MMU and
-  caches on, where the run stops, and that only the first console touches the second
-  DDR controller.
+- `skbl_starts_secure_kernel`: every write either side makes to the mailbox and to the
+  Cmep's reset register between `0x88` and `0x89`, and the state `secure_kernel` is left
+  in.
+- `skbl_reaches_a7`, `skbl_silent_a9`: MMU and caches on at `0x88`; each core's codes in
+  order, every core in the non-secure world at the end, where the run stops, and that
+  only the first console touches the second DDR controller.
 - `skbl_repeatable`: two runs give the same digest (each core's instruction count and
   the clock at every code).
 - `skbl_slice_1`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`: the digest is the
   same at other ARM slices, and when the cores forget translated code and addresses
   before every turn.
-- `run_command_real_to_88`: the command's report and exit status, with and without
-  `--until 0x88`.
+- `run_command_real_to_a7`: the command's report and exit status, with and without
+  `--until 0xa7`.
 
-## The rest of the way to 0xA9 (from psp2, not yet run)
+## The rest of the way (from psp2)
 
-Everything in this section is the reconstruction's account, condensed. None of it has
-been executed by the emulator beyond the write to the interrupt controller that ends
-the run, and the stage that runs each part checks it against the firmware.
+The reconstruction's account of what the run has not shown, condensed. The stage that
+runs each part checks it against the firmware.
 
-**Three things that shape the later stages:**
-
-- All four cores are needed: every barrier between steps waits for four arrivals (seen
-  to `0x88`).
-- secure_kernel is started by SKBL between `0x88` and `0x89`, by polling the mailbox.
-  Nothing touches the Cmep before `0x83` or between `0xA1` and `0xA9`.
-- No storage or syscon access is made from the ARM side before `0xA9`, and every
-  device wait is a poll.
-  That no interrupt is taken before `0xA9` is inferred from the source, not proven.
-
-**SKBL, `0x88` to the hand-over:**
-
-1. After `0x88` the module manager and exception manager start; the interrupt
-   controller is configured with FIQ and IRQ unmasked; the DMA controllers are reset
-   and the keyring's non-secure access words written.
-2. The TrustZone modules are unpacked into the compatibility RAM at `0x1C000000` and
-   started. One of them runs the Cmep handshake: reset the Cmep, give it
-   `secure_kernel.enp`'s address, wait for `0x101` and `0x102`, send the commands
-   `0x80A01` and `0x80901`, then `0x1001`.
-3. The cores line up through code copied into the scratch buffer, which is then
-   cleared (the vector page and the parameter block at `0x1F000100` go with it).
-4. Core 0 unpacks NSKBL to `0x51000000`. `0x89`. Each core enters the non-secure
-   world at that address.
-
-**NSKBL, `0xA1` to `0xA9`:**
-
-1. The same reset code without the secure-only parts. Core 0: GPIO, `0xA1`; a monitor
-   call that unmaps the secure loader; the parameter block from `0x40200100`; `0xA2`
-   under the same switch test as `0x82`, with no UART register programmed; prints;
-   `0xA3`; pervasive set-up; `0xA4`.
-2. All cores: `0xA5`, page tables from `0x40200000`, MMU on, `0xA6`, `0xA7`.
-3. System memory manager. `0xA8`: module manager, exception manager, the non-secure
-   view of the interrupt controller with a monitor call handing over a shared block.
-4. `0xA9`, then the kernel's modules are read from the eMMC (the first storage access
-   from the ARM side).
-
-**Known gaps in the reconstruction's account** (to settle by running): whether a write
-to the mailbox's second word replaces it or ORs into it during the handshake; the
-processor and cache ID values that select errata paths; what releases cores 1-3 and
-what puts the scratch buffer at address 0; the hardware touched by the TrustZone
-modules' own start code.
+- `0xA8` on the console as generated: module manager, exception manager, the non-secure
+  view of the interrupt controller with a monitor call handing over a shared block.
+- After `0xA9` the kernel's modules are read from the eMMC, the first storage access
+  from the ARM side.
+- SKBL's last barrier runs from code copied into the scratch buffer, which is then
+  cleared; the vector page and the parameter block at `0x1F000100` go with it.

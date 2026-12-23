@@ -79,8 +79,8 @@ From a read of psp2's reconstruction of the boot loaders (it is AI-assisted
 reconstruction: every line here is "the source says" until the firmware confirms it).
 The full inventory (step sequences, two tables of every register block touched and
 what each must read back, file references, and a list of what psp2 does not settle)
-is in `.superpowers/research/m4-kbl-inventory.md`; the source it cites is in
-`.superpowers/refs/psp2`. Both are outside git. Stage 1 condenses the inventory into
+is in `Research/m4-kbl-inventory.md`; the source it cites is in
+`.superpowers/refs/psp2`, which is outside git. Stage 1 condenses the inventory into
 `docs/boot/kernel-boot-loader.md`; the Devices table below is a summary of it and is
 unverified until the firmware runs.
 
@@ -279,7 +279,7 @@ modelling only the offsets the loaders touch, everything else a stop:
 | Pervasive | `0xE3100000`-`0xE3110000` | the ARM-side offsets added to the existing model, including the self-clearing and write-one-to-clear bits the loaders poll |
 | GPIO 0 | `0xE20A0000` | `+0x10` added |
 | UART 0, 1 | `0xE2030000`+ | status must report idle (0x200) as well as ready |
-| Timers | `0xE20B6000`, `0xE20BE000` | long timer 5: set up before 0x88 and not read (stage 2: reading the count stops the run); free-running on the reading processor's time from the stage that first reads it. Word timer 7 as far as it is touched |
+| Timers | `0xE20B6000`, `0xE20BE000` | long timer 5: set up before 0x88, read after it; free-running on the reading processor's time (stage 3). Word timer 7 as far as it is touched |
 | LPDDR2 controllers | `0xE6000000`, `0xE5880000` | the existing controller, and a second of the same kind for the development-kit branch; a second DRAM bank at `0x80000000` |
 | SonyRegbus, GRAB, interconnect controls and firewalls, and from stage 3 EMC, DMAC resets and the DMAC5 keyring words | various | storage with the read-backs the loaders check; the 64-bit accesses arrive as two of 32 bits |
 | Mailbox, Cmep controller | `0xE0000000`, `0xE0010000` | ARM-side access to the existing mailbox; the reset register |
@@ -335,7 +335,8 @@ then 0xA9") is met by stage 1 on a debug-port console and stage 4.
    interleaving"; a deadlock shows as every processor asleep, never as a hang.
 3. **Cross-core stale code** (stage 2), as above.
 4. **Hardware the loaded TrustZone modules touch** was not traced in the research.
-   Stage 3's plan starts with that trace.
+   Stage 3's plan started with that trace; they touch the interrupt controller, the DMA
+   controllers' settings, a firewall and the Cmep, all modelled since.
 5. **psp2 being wrong.** Every stage predicts its stop; a different stop is a finding.
 6. **Speed at small slices.** Measured in stage 2 on a Release build, for the span from
    the release to core 0's 0x88 (615,000 ARM instructions): 0.13 s at the default slice

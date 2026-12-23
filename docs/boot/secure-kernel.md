@@ -131,36 +131,39 @@ signature algorithm must match and the section table is validated.
 
 ## What runs today
 
-`vitaemu run --arm-script` goes on from second_loader's success exit: a host-side
-stand-in for the ARM (`src/machine/arm_standin.cpp`; `docs/STANDINS.md`, 47) does what
-the kernel boot loader would do through hardware, and the unmodified 3.65
-`secure_kernel` does the rest. In order:
+`vitaemu run` starts `secure_kernel` the way a console does: the kernel boot loader on
+the ARM (SKBL, between its progress codes `0x88` and `0x89`) resets the Cmep and talks
+to it through the mailbox. Both programs are Sony's, unmodified; what the boot ROM does
+between them is stage 0's work ([stage0.md](stage0.md)). Seen, on both kinds of
+console, word for word the same:
 
 | Who | What |
 |---|---|
-| stand-in | reads the kernel image's address and size from the KBL parameter block second_loader left (`0x1F000180`, `0x1F000184`): `0x1F850000`, 33792 bytes |
-| stand-in | resets the Cmep and posts the address, bit 0 set, in `0xE0000010` |
-| stage 0 | first_loader's second load (`docs/boot/stage0.md`): the kernel at `0x40000`, mailbox word 1 |
-| stand-in | takes the 1 and clears the word |
-| kernel | clears the ARM's word, sets its keyring permissions, checks slot statuses, locks slot 0x50E, sends `0x101` |
-| stand-in | acknowledges, posts the shared buffer's address (`0x40100000`) |
-| kernel | takes it, checks the boot status, slot 0x501 and the firmware version in slot 0x50E, sets up its interrupt controller, sends `0x102`, enables interrupts and sleeps |
-| stand-in | acknowledges; once the Cmep is asleep, writes a buffer descriptor (`0x40110000`, `0x1000` bytes) to the shared buffer and posts request `0x80901` (set the debug log buffer) |
-| kernel | woken by interrupt 8, clears the request word, reads the descriptor, answers 1, sleeps again |
+| SKBL | writes 1 and then 0 to the Cmep's reset register `0xE0010000`, and reads back 0 |
+| SKBL | posts the kernel image's address, `0x1F850000`, with bit 0 set in `0xE0000010` |
+| stage 0 | first_loader's second load: the kernel at `0x40000`, mailbox word 1 |
+| kernel | clears the ARM's word, sets its keyring permissions, checks slot statuses, locks slot 0x50E |
+| SKBL | takes the 1 and clears the word |
+| kernel | sends `0x101` |
+| SKBL | takes it, posts the shared buffer's address (`0x401282C0`) and then 1, in two writes that add up to one word |
+| kernel | takes the address, checks the boot status, slot 0x501 and the firmware version in slot 0x50E, sets up its interrupt controller, sends `0x102`, enables interrupts and sleeps |
+| SKBL | takes it, posts request `0x80A01` (revocation list) |
+| kernel | woken by interrupt 8, answers 1, sleeps again |
+| SKBL | takes the answer, posts `0x80901` (trace buffer); the kernel answers 1 |
+| SKBL | takes the answer, posts `0x1001` (coredump key), waits for no answer |
+| kernel | copies slot 0x51A to the DMA controller's key slot 0x1B, sleeps |
 
-About 22 thousand instructions from the reset to the second sleep. The run ends there
-with exit status 0: the kernel asleep, interrupt channel 8 the only one enabled, both
-mailbox words empty. The kernel prints nothing after the request because the QA flag
-that enables its log is not set on a generated console.
+When the run ends the kernel is asleep, interrupt channel 8 the only one enabled, both
+mailbox words empty. The kernel prints nothing: the QA flag that enables its log is not
+set on a generated console. `skbl_starts_secure_kernel` pins the whole exchange.
 
-The stand-in looks at the mailbox every 2000 Cmep instructions, so each of the
-kernel's wait loops really waits. It ends the run with a reason, and exit status 1, if
-first_loader refuses the image, the kernel reports an error code in place of `0x101`
-or `0x102` (a firmware version in slot 0x50E that is not 3.65 gets `0x802F`), it
-raises the panic flag, sleeps without answering, or answers anything but 1.
+Two refusals are pinned with the real kernel and the ARM's side played by the test
+(`secure_kernel_refuses_wrong_state`, `secure_kernel_refuses_wrong_flags`): a firmware
+version in slot 0x50E that is not 3.65, or slot 0x502 locked before the kernel starts,
+gets `0x802F` in place of `0x102`.
 
-Not exercised: every request but `0x80901`, secure modules, system calls, the second
-request word and interrupt channel 9, suspend and resume.
+Not exercised: every other request, secure modules, system calls, the second request
+word and interrupt channel 9, suspend and resume.
 
 ## What the emulator has to supply for this stage
 
@@ -171,6 +174,5 @@ request word and interrupt channel 9, suspend and resume.
 - MeP CFG bits 3 and 4, the instruction-cache control registers, and the control-bus
   interrupt controller.
 - Bigmac with both channels, including CMAC and the random register.
-- An ARM-side actor for milestone 3: something has to post the shared buffer address
-  after message 0x101, or secure_kernel waits in state 2. Until the ARM cores exist
-  that is a test stub, recorded as a stand-in.
+- The ARM's side: something has to post the shared buffer address after message 0x101,
+  or secure_kernel waits in state 2. SKBL does it.

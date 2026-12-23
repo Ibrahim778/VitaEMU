@@ -3,7 +3,7 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 4 stage 2 (milestone 3 complete), of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+Status: milestone 4 stage 3 (milestone 3 complete), of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 and the [milestone 4 design](docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
@@ -17,16 +17,15 @@ loader into memory, and releases the ARM cores from reset:
 [docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". The
 four ARM cores (Cortex-A9, [docs/hardware/cortex-a9.md](docs/hardware/cortex-a9.md))
 then start at the reset vector and run Sony's secure kernel boot loader, unmodified and
-in step, to progress code `0x88`: its banner is on the emulated UART, and the MMU and
-caches are on. The run stops at the interrupt controller, which is the next stage's
-work ([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
-today"). With `--arm-script` a small
-host-side stand-in does the ARM's later steps instead: it resets the security processor, which then loads Sony's
-`secure_kernel`; the kernel starts, reports ready, sleeps, and answers one request
-sent by interrupt ([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What
-runs today"). A console installed with an
+in step. It prints its banner on the emulated UART, resets the security processor, has
+it load Sony's `secure_kernel`, exchanges the first requests with it
+([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What runs today") and hands
+over to the non-secure world, where the next loader runs to progress code `0xA7`. The
+run stops soon after, at hardware that is the next stage's work
+([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
+today"). A console installed with an
 earlier version of this tool must be installed again (the idstorage SMI leaf was
-sealed wrongly before stage 3).
+sealed wrongly before milestone 3 stage 3).
 
 This repository holds no Sony code, firmware or keys. You supply an update package (PUP)
 and a directory of key files (below). An emulated console is generated, not a copy of a
@@ -86,7 +85,7 @@ clock. UART text and progress codes are printed as they happen, each with the
 processor it came from (`cmep:`, `arm0:` to `arm3:`), then why the run ended and, after a stop,
 the last device accesses before it. The last line says how far the run got.
 
-Exit status 0 means ARM core 0 showed progress code `0x88`, the last one this build is
+Exit status 0 means ARM core 0 showed progress code `0xA7`, the last one this build is
 known to reach, and `second_loader` did not report failure; a stop after that code is
 reported as information ("stopped beyond what this build models"). Anything else is 1.
 
