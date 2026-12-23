@@ -49,7 +49,7 @@ Helper scripts in the scratchpad `$S`: `bt.sh <test>...`, `full.sh`. Throwaway c
 
 ## Rules the code and the tests use
 
-**Opcodes.** First map: all but `11` (prefix), `31`, `61`, `71` (other maps) and `FF`: 251. After `61`:
+**Opcodes.** First map: all but `11` (prefix), `31`, `61`, `71` (other maps), `21` and `FF`: 250. After `61`:
 227. After `71`: 243. After `31`: 191; a shift by 0 is not an instruction. `61 88` is not one either
 (the manual has no `XCH A, X` there; it is `08`).
 
@@ -133,7 +133,7 @@ const K0rInsn* k0r_decode(K0rMap map, std::uint8_t opcode);  // nullptr: no such
 
 - [ ] **Step 1: Write the failing tests.**
 
-`k0r_table_counts`: rows per map 251, 227, 243, 191; rows with `es` 79, 36, 72, 24. `nullptr` for `11`,
+`k0r_table_counts`: rows per map 250, 227, 243, 191; rows with `es` 79, 36, 72, 24. `nullptr` for `11`,
 `31`, `61`, `71`, `FF`; after `61` for `19 39 83 88 98 BA F1`; after `71` for `90 A8 F8`; after `31` for
 `06 07 0A 0F 87 F8`. Every row: length 1 to 4, `flash_clocks` 0 or above `clocks`, text not used twice.
 
