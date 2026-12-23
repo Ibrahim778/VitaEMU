@@ -525,9 +525,13 @@ struct Decoder {
         const bool wide = i.from == UsseFormat::F32;
         const Swizzle parts = {static_cast<std::uint8_t>(wide ? l(7, 7) << 1 | l(0, 0) : l(1, 0)), static_cast<std::uint8_t>(l(17, 16)),
                                static_cast<std::uint8_t>(l(15, 14)), static_cast<std::uint8_t>(l(20, 19))};
-        // Four 32-bit floats come out of two pairs of registers.
+        // Four 32-bit floats come out of two pairs of registers, or all out of one internal register.
         i.source[0] = ordered(wide ? source(h(17), l(31, 30), l(13, 8), true) : source(h(17), l(31, 30), l(13, 7), false), parts);
         i.source[1] = wide ? ordered(source(h(16), l(29, 28), l(6, 1), true), parts) : i.source[0];
+        if (i.two_sources() && i.source[1].bank == Bank::Internal)
+            for (unsigned c = 0; c < 4; c++)
+                if ((i.mask >> c & 1) && parts[c] > 1)
+                    unknown("half of a pack from an internal register");
     }
 
     void bits(UsseInstruction& i) const {

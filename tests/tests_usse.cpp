@@ -131,6 +131,12 @@ void gpu_usse_pack_and_bits() {
     lab.run({{0x40C0'1DBC, 0xAF99'8002}, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {6, 61}})}, {1, 2, 3, 4, 5, 6});
     for (unsigned n = 0; n < 4; n++)
         CHECK(lab.out(n) == n + 3);
+    // An internal register has all four channels, so the second source has none of them. The
+    // compiler puts a 0 there: pa0, pa1 = i0 as 16-bit floats, then o0, o1 = the y and w of i2
+    lab.run({{0x40C0'1DBC, 0xAF99'8002}, {0x4081'0D7E, 0x2019'BC00}}, {bits(1.0f), bits(2.0f), bits(-1.0f), bits(0.5f), 0, 0});
+    CHECK(lab.machine.primary[0][0] == 0x4000'3C00 && lab.machine.primary[1][0] == 0x3800'BC00);
+    lab.run({{0x40C0'1DBC, 0xAFD9'8002}, {0x40C1'0D8D, 0x2003'3E01}}, {bits(1.0f), bits(2.0f), bits(-1.0f), bits(0.5f), 0, 0});
+    CHECK(lab.out(0) == bits(2.0f) && lab.out(1) == bits(0.5f));
 }
 
 void gpu_usse_blend() {

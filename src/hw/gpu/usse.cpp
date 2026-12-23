@@ -247,7 +247,7 @@ void UsseMachine::pack(const UsseInstruction& op) {
         if (!(op.mask >> c & 1))
             continue;
         float* const v = result_[c].data();
-        if (op.from == UsseFormat::F32) {
+        if (op.two_sources()) {
             UsseOperand part = op.source[op.source[0].swizzle[c] >> 1];
             part.swizzle[c] = part.swizzle[c] & 1;
             load(part, op.from, c, v);

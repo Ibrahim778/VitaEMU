@@ -77,6 +77,10 @@ struct UsseInstruction {
     };
     std::array<Factor, 2> colour, alpha;
     std::uint8_t colour_meets = 0, alpha_meets = 0;  // add, subtract, the smaller, the larger
+
+    // Whether a pack finds its third and fourth channel in the second source: two registers have
+    // room for two 32-bit floats. An internal register has all four of them.
+    bool two_sources() const { return operation == Operation::Pack && from == UsseFormat::F32 && source[0].bank != UsseOperand::Bank::Internal; }
 };
 
 struct UsseProgram {
