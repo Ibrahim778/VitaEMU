@@ -219,7 +219,8 @@ void VitaMachine::map_lowio() {
     i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
     static constexpr Addr kDmac[] = {0xE3000000, 0xE3010000, 0xE5000000, 0xE5010000, 0xE0400000, armmap::dmac5, 0xE50C0000};
     for (unsigned n = 0; n < std::size(kDmac); n++) {
-        const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, n == 5 ? &random_ : nullptr);
+        const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
+        dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);
     }

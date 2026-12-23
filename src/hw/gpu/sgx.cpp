@@ -36,7 +36,10 @@ constexpr Addr kShared[] = {0x4000, 0x4004, 0x4020, 0x4080, 0x4144, 0x414C, 0x48
 constexpr Addr kEachCore[] = {0x090, 0x094, 0x098, 0x09C, 0xA58, 0xA68, 0xA6C, 0xA70, 0xBA0};
 }  // namespace
 
-Sgx::Sgx(Bus& bus, Diagnostics& diag, std::function<Picoseconds()> now) : bus_(bus), diag_(diag), now_(std::move(now)) { reset(); }
+Sgx::Sgx(Bus& bus, Diagnostics& diag, std::function<Picoseconds()> now) : bus_(bus), diag_(diag), now_(std::move(now)), queues_(bus) {
+    queues_.on_done = [this] { tell_host(); };
+    reset();
+}
 
 void Sgx::reset() {
     regs_.clear();
@@ -48,6 +51,7 @@ void Sgx::reset() {
         for (const Addr at : kEachCore)
             regs_[core * kBankSize + at] = 0;
     regs_[kStatus] = regs_[kStatus2] = 0;
+    queues_.reset();
     running_ = false;
     control_ = 0;
 }
@@ -170,7 +174,16 @@ void Sgx::command(std::uint32_t function, const std::array<std::uint32_t, 8>& wo
     case 0x113:  // forget a context or a render target: none is ever kept
         memory.set_word(host + kCleanupStatus, memory.word(host + kCleanupStatus) | 1);
         break;
-    case 0x130:  // look at the queues again: none has anything left in it
+    case 0x130:  // look at the queues again
+        queues_.run();
+        break;
+    case 0x0F6:
+        queues_.geometry(memory, words[3]);
+        queues_.run();
+        break;
+    case 0x0C1:
+        queues_.transfer(memory, words[3]);
+        queues_.run();
         break;
     case 0x151:
         misc_info(words[3]);

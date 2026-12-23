@@ -1,5 +1,6 @@
 // The ARM's DMA controllers: copy, fill, and for controller 5 random numbers. An operation
-// is one set of registers, or a chain of tags in memory; it is done as it is started.
+// is one set of registers, or a chain of tags in memory; it is done as it is started, unless
+// a sound device asks for each piece: that one takes the time the sound takes.
 // docs/hardware/dmac.md.
 #pragma once
 
@@ -11,6 +12,7 @@
 #include "core/bus.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "core/scheduler.h"
 #include "crypto/crypto.h"
 
 namespace vitaemu {
@@ -19,9 +21,13 @@ class Dmac : public Device {
 public:
     // Two channels, or sixteen: controller 4, whose interrupts are one for each four.
     // `random`: the generator of the controller that has one.
-    Dmac(unsigned number, Bus& bus, Diagnostics& diag, Random* random = nullptr);
+    // `now` is where the machine is inside its slice, which `scheduler` learns at the end.
+    Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
+         Random* random = nullptr);
+    ~Dmac() override;
 
     std::function<void(unsigned line, bool level)> on_interrupt;  // 0 is the controller's first
+    std::function<void()> on_alarm_set;                           // an event was scheduled
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -36,15 +42,23 @@ private:
     struct Channel {
         Tag tag;
         std::uint32_t coherency = 0, iv_coherency = 0, fill = 0, current = 0, interrupt = 0;
+        std::uint64_t event = 0;               // not 0: busy, with a tag that takes its time
+        Picoseconds ends = 0;                  // when that one is done
     };
     bool run(Channel& channel, const Tag& tag);
+    bool paced(const Tag& tag);
+    bool sound(const Tag& tag);
+    void start(Channel& channel, const Tag& tag);
     void chain(Channel& channel, std::uint32_t first);
+    void cancel(Channel& channel);
     void stop(const Tag& tag, const char* why);
     void lines();
 
     const std::string name_;
     Bus& bus_;
     Diagnostics& diag_;
+    Scheduler& scheduler_;
+    const std::function<Picoseconds()> now_;
     Random* random_;
     std::vector<Channel> channels_;
     const Addr common_;                        // where the registers behind the channels begin

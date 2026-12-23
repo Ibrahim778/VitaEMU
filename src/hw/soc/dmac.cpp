@@ -1,7 +1,8 @@
 #include "hw/soc/dmac.h"
 
+#include <algorithm>
 #include <cstdio>
-
+#include <utility>
 namespace vitaemu {
 
 namespace {
@@ -11,16 +12,35 @@ constexpr std::uint32_t kInterrupt = 0x1000;       // of a command: say when it 
 // command that was seen.
 constexpr std::uint32_t kIgnored = 0x0F003000;
 constexpr std::uint32_t kLength = 0x00FFFFFF;      // above it: addresses that wrap
+constexpr std::uint32_t kAsks = 0x00FFC000;        // the devices that ask for each piece: 14-18 from, 19-23 to
+constexpr std::uint32_t kWraps = 5;                // the address wraps at 16 bytes: a device's port
 constexpr unsigned kLongestChain = 65536;
+constexpr Addr kNothing = 0x1D000000;              // reads as zero, takes anything
+// Every sound is taken for two channels of 16 bits, 48,000 times a second (docs/STANDINS.md).
+constexpr Picoseconds kSoundByte = 1'000'000'000'000 / (48'000 * 4);
+
+bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000); }
 }  // namespace
 
-Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Random* random)
-    : name_("dmac " + std::to_string(number)), bus_(bus), diag_(diag), random_(random),
-      channels_(number == 4 ? 16 : 2), common_(number == 4 ? 0x800 : 0x100) {}
+Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, Random* random)
+    : name_("dmac " + std::to_string(number)), bus_(bus), diag_(diag), scheduler_(scheduler), now_(std::move(now)),
+      random_(random), channels_(number == 4 ? 16 : 2), common_(number == 4 ? 0x800 : 0x100) {}
+
+Dmac::~Dmac() {
+    for (Channel& c : channels_)
+        cancel(c);
+}
+
+void Dmac::cancel(Channel& channel) {
+    if (channel.event)
+        scheduler_.cancel(std::exchange(channel.event, 0));
+}
 
 void Dmac::reset() {
-    for (Channel& c : channels_)
+    for (Channel& c : channels_) {
+        cancel(c);
         c = Channel{};
+    }
     settings_[0] = settings_[1] = 0;
     for (std::uint32_t& g : gates_)
         g = 0;
@@ -70,6 +90,42 @@ bool Dmac::run(Channel& channel, const Tag& tag) {
     return true;
 }
 
+bool Dmac::paced(const Tag& tag) { return channels_.size() == 16 && (tag.command & kAsks); }
+
+// What the sound devices play goes nowhere, and what they record is silence.
+bool Dmac::sound(const Tag& tag) {
+    const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
+    if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) ||
+        (from && !sound_port(tag.src)) || (to && !sound_port(tag.dst)) || (!from && !to) || !length)
+        return stop(tag, "only what the sound devices ask for is modelled"), false;
+    Bytes data(length);
+    if (!from && !bus_.read_block(tag.src, data))
+        return stop(tag, "its source is not all memory"), false;
+    if (!to && !bus_.write_block(tag.dst, Bytes(length)))
+        return stop(tag, "its target is not all memory"), false;
+    return true;
+}
+
+void Dmac::start(Channel& channel, const Tag& tag) {
+    const Picoseconds from = channel.event ? channel.ends : now_(), clock = scheduler_.now();
+    channel.ends = from + (tag.length & kLength) * kSoundByte;
+    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag] {
+        if (!sound(tag))
+            return;
+        if (tag.command & kInterrupt)
+            channel.interrupt |= 1;
+        std::uint32_t next = kEnd;
+        std::uint8_t word[4];
+        // It may have been added while this one was going on.
+        if (bus_.read_block((channel.current & ~std::uint32_t{0x1F}) + 0x1C, word))
+            next = rd32(ByteSpan(word, sizeof word), 0);
+        chain(channel, next);
+        lines();
+    });
+    if (on_alarm_set)
+        on_alarm_set();
+}
+
 // Bit 0 of a tag's address is set by the driver; it looks for the address as it wrote it.
 void Dmac::chain(Channel& channel, std::uint32_t first) {
     unsigned tags = 0;
@@ -83,10 +139,13 @@ void Dmac::chain(Channel& channel, std::uint32_t first) {
         const ByteSpan bytes(raw, sizeof raw);
         tag = Tag{rd32(bytes, 0), rd32(bytes, 4), rd32(bytes, 8), rd32(bytes, 12), rd32(bytes, 16), rd32(bytes, 20), rd32(bytes, 24), rd32(bytes, 28)};
         channel.current = at;
+        if (paced(tag))
+            return start(channel, tag);
         if (!run(channel, tag))
-            return;
+            break;
         at = tag.next;
     }
+    channel.event = 0;
 }
 
 std::uint32_t Dmac::read(Addr offset, unsigned size) {
@@ -102,7 +161,7 @@ std::uint32_t Dmac::read(Addr offset, unsigned size) {
         case 0x10: return c.tag.key;
         case 0x14: return c.tag.iv;
         case 0x18: return c.tag.block;
-        case 0x1C: case 0x24: return 0;  // never busy, never failed
+        case 0x1C: case 0x24: return c.event ? 1 : 0;  // never failed
         case 0x28: return c.interrupt;
         case 0x2C: return c.coherency;
         case 0x30: return c.iv_coherency;
@@ -143,10 +202,16 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x14: c.tag.iv = value; return;
         case 0x18: c.tag.block = value; return;
         case 0x1C:
-            if (value & 1)
+            cancel(c);
+            if ((value & 1) && paced(c.tag))
+                stop(c.tag, "what a device asks for is modelled in a chain only");
+            else if (value & 1)
                 run(c, c.tag);
             return lines();
-        case 0x20: chain(c, value); return lines();
+        case 0x20:
+            cancel(c);
+            chain(c, value);
+            return lines();
         case 0x28: c.interrupt &= ~value; return lines();
         case 0x2C: c.coherency = value; return;
         case 0x30: c.iv_coherency = value; return;

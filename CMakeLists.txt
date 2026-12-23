@@ -139,6 +139,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/board/audio_codec.cpp
     src/hw/venezia/venezia_model.cpp
     src/hw/gpu/gpu_memory.cpp
+    src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
     src/hw/syscon/ernie_board.cpp)

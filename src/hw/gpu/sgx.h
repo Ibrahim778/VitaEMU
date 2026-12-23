@@ -13,6 +13,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "hw/gpu/gpu_memory.h"
+#include "hw/gpu/gpu_queues.h"
 
 namespace vitaemu {
 
@@ -41,6 +42,7 @@ private:
     Bus& bus_;
     Diagnostics& diag_;
     std::function<Picoseconds()> now_;
+    GpuQueues queues_;
     std::map<Addr, std::uint32_t> regs_;
     bool running_ = false;
     std::uint32_t control_ = 0;  // where the block that the driver made for the microkernel is

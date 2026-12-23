@@ -1,0 +1,176 @@
+#include "hw/gpu/gpu_queues.h"
+
+#include <algorithm>
+
+namespace vitaemu {
+
+namespace {
+// A context, in words: the driver's flags, its page directory, its ring and what counts it.
+constexpr unsigned kDirectory = 2, kRing = 3, kRingControl = 4;
+constexpr std::uint32_t kSuspended = 0x10;
+
+// A geometry command, in words.
+constexpr unsigned kFlags = 1, kControl = 8, kDetails = 16, kSyncList = 17, kTargets = 18, kTarget = 19, kPatches = 21;
+constexpr unsigned kReady = 22, kGeometryStatuses = 23, kSceneStatuses = 24;
+constexpr unsigned kTransferSyncs = 25;  // the transfer queue's: writes and reads, for the geometry, then for the scene
+constexpr unsigned kSources = 33, kSource = 34, kOrder = 66, kGeometryStatus = 70, kSceneStatus = 134, kPatch = 167;
+constexpr std::uint32_t kFirst = 1, kLast = 2, kResumed = 4;          // of its flags
+constexpr std::uint32_t kKeepsLocks = 0xC, kSignals = 0x200, kWaits = 0x400;  // of kControl, kControl and the flags
+// A render target, in words.
+constexpr unsigned kTargetBusy = 1, kStatusAt = 31, kStatus = 32;
+constexpr std::uint32_t kComplete = 0x10, kGeometryDone = 0x20, kSkip = 0x40;
+
+// A transfer command, in words.
+constexpr unsigned kWords = 3, kStream = 4, kTransferSources = 30, kTransferSource = 31, kDestination = 43, kForGeometry = 47, kForScene = 51,
+                   kTransferStatuses = 55, kTransferStatus = 56;
+
+// A count of finished reads or writes: how many there must have been, and where it is.
+bool reached(const GpuMemory& memory, std::uint32_t value, std::uint32_t at) { return !at || memory.word(at) == value; }
+void count(GpuMemory& memory, std::uint32_t value, std::uint32_t at) {
+    if (at)
+        memory.set_word(at, value + 1);
+}
+
+template <typename Command>
+bool all_reached(const GpuMemory& memory, const Command& command, unsigned at, unsigned pairs) {
+    for (unsigned n = 0; n < pairs; n++)
+        if (!reached(memory, command[at + 2 * n], command[at + 2 * n + 1]))
+            return false;
+    return true;
+}
+template <typename Command>
+void set_statuses(GpuMemory& memory, const Command& command, unsigned at, unsigned statuses, unsigned most) {
+    for (unsigned n = 0; n < std::min(statuses, most); n++)
+        memory.set_word(command[at + 2 * n], command[at + 2 * n + 1]);
+}
+
+void take(GpuMemory& memory, std::uint32_t context, std::uint32_t size) {
+    const std::uint32_t control = memory.word(context + 4 * kRingControl);
+    memory.set_word(control + 4, (memory.word(control + 4) + size) & 0xFFFF);
+}
+std::uint32_t next(const GpuMemory& memory, std::uint32_t context) {
+    return memory.word(context + 4 * kRing) + memory.word(memory.word(context + 4 * kRingControl) + 4);
+}
+}  // namespace
+
+void GpuQueues::reset() {
+    contexts_.clear();
+    scenes_.clear();
+}
+
+void GpuQueues::add(const GpuMemory& microkernel, std::uint32_t context, bool transfers) {
+    auto found = std::find_if(contexts_.begin(), contexts_.end(), [&](const Context& c) { return c.at == context && c.transfers == transfers; });
+    if (found == contexts_.end())
+        found = contexts_.insert(contexts_.end(), {context, microkernel.word(context + 4 * kDirectory), transfers, 0});
+    found->commands++;
+}
+void GpuQueues::geometry(const GpuMemory& microkernel, std::uint32_t context) { add(microkernel, context, false); }
+void GpuQueues::transfer(const GpuMemory& microkernel, std::uint32_t context) { add(microkernel, context, true); }
+
+void GpuQueues::run() {
+    for (bool again = true; again;) {
+        again = false;
+        for (std::size_t n = 0; n < scenes_.size(); n++)
+            if (run_scene(scenes_[n])) {
+                scenes_.erase(scenes_.begin() + static_cast<std::ptrdiff_t>(n--));
+                again = true;
+            }
+        for (Context& context : contexts_)
+            while (context.commands && (context.transfers ? run_transfer(context) : run_geometry(context))) {
+                context.commands--;
+                again = true;
+            }
+        std::erase_if(contexts_, [](const Context& c) { return !c.commands; });
+    }
+}
+
+bool GpuQueues::run_geometry(Context& context) {
+    GpuMemory memory(bus_, context.directory);
+    if (memory.word(context.at) & kSuspended)
+        return false;
+    const std::uint32_t at = next(memory, context.at);
+    Geometry c{};
+    memory.read(at, c.data(), sizeof c);
+    const std::uint32_t target = c[kTarget];
+    if (!(c[kReady] & 1) || !all_reached(memory, c, kTransferSyncs, 2) || ((c[kFlags] & kWaits) && !reached(memory, c[kOrder + 2], c[kOrder + 3])))
+        return false;
+    std::uint32_t status = memory.word(target + 4 * kStatus);
+    if (c[kFlags] & (kFirst | kResumed)) {
+        if (!(status & kComplete))
+            return false;  // the last scene of this target has no picture yet
+        status &= ~(kComplete | kGeometryDone | kSkip);
+    }
+    if (on_geometry)
+        on_geometry(memory, c);
+    memory.set_word(at + 4 * kReady, c[kReady] & ~1u);
+    for (unsigned n = 0; n < c[kPatches]; n++)
+        memory.set_word(memory.word(at + 4 * (kPatch + 2 * n)), memory.word(at + 4 * (kPatch + 2 * n + 1)));
+    count(memory, c[kTransferSyncs + 2], c[kTransferSyncs + 3]);
+    set_statuses(memory, c, kGeometryStatus, c[kGeometryStatuses], 32);
+    if (c[kFlags] & kLast) {
+        status |= kGeometryDone;
+        scenes_.push_back({context.at, context.directory, c});
+    } else {
+        memory.set_word(c[kTargets] + 4 * kTargetBusy, memory.word(c[kTargets] + 4 * kTargetBusy) + 1);
+    }
+    memory.set_word(target + 4 * kStatus, status);
+    take(memory, context.at, c[0]);
+    if (on_done)
+        on_done();
+    return true;
+}
+
+bool GpuQueues::run_scene(const Scene& scene) {
+    GpuMemory memory(bus_, scene.directory);
+    const Geometry& c = scene.command;
+    std::array<std::uint32_t, 6> target_syncs{};
+    if (c[kSyncList])
+        memory.read(c[kSyncList], target_syncs.data(), sizeof target_syncs);
+    if ((memory.word(scene.context) & kSuspended) || !all_reached(memory, target_syncs, 2, 2) || !all_reached(memory, c, kTransferSyncs + 4, 2) ||
+        !all_reached(memory, c, kSource, 2 * std::min(c[kSources], 8u)))
+        return false;
+    if (on_scene)
+        on_scene(memory, c);
+    count(memory, target_syncs[4], target_syncs[5]);
+    if (c[kControl] & kSignals)
+        count(memory, c[kOrder + 2], c[kOrder + 3]);
+    count(memory, c[kTransferSyncs + 6], c[kTransferSyncs + 7]);
+    for (unsigned n = 0; n < std::min(c[kSources], 8u); n++)
+        count(memory, c[kSource + 4 * n], c[kSource + 4 * n + 1]);
+    set_statuses(memory, c, kSceneStatus, c[kSceneStatuses], 4);
+    const std::uint32_t target = c[kTarget], status_at = memory.word(target + 4 * kStatusAt);
+    memory.set_word(status_at, memory.word(status_at) | 1);
+    memory.set_word(target + 4 * kStatus, (memory.word(target + 4 * kStatus) & ~(kGeometryDone | kSkip)) | kComplete);
+    memory.set_word(c[kTargets] + 4 * kTargetBusy, memory.word(c[kTargets] + 4 * kTargetBusy) + 1);
+    if (!(c[kControl] & kKeepsLocks))
+        memory.set_word(memory.word(c[kDetails] + 4 * 65), 0);
+    if (target_syncs[0])
+        memory.set_word(target_syncs[0], 0);
+    if (on_done)
+        on_done();
+    return true;
+}
+
+bool GpuQueues::run_transfer(Context& context) {
+    GpuMemory memory(bus_, context.directory);
+    if (memory.word(context.at) & kSuspended)
+        return false;
+    std::array<std::uint32_t, 58> c{};
+    memory.read(next(memory, context.at), c.data(), sizeof c);
+    const unsigned sources = std::min(c[kTransferSources], 3u);
+    if (!all_reached(memory, c, kTransferSource, 2 * sources) || !all_reached(memory, c, kDestination, 6))
+        return false;
+    if (on_transfer)
+        on_transfer(memory, {c.begin() + kStream, c.begin() + kStream + std::min(c[kWords], 26u)});
+    for (unsigned n = 0; n < sources; n++)
+        count(memory, c[kTransferSource + 4 * n], c[kTransferSource + 4 * n + 1]);
+    for (const unsigned at : {kDestination, kForGeometry, kForScene})
+        count(memory, c[at + 2], c[at + 3]);
+    set_statuses(memory, c, kTransferStatus, c[kTransferStatuses], 1);
+    take(memory, context.at, c[0]);
+    if (on_done)
+        on_done();
+    return true;
+}
+
+}  // namespace vitaemu
