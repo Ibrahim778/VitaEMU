@@ -38,15 +38,17 @@ Everything completes at once; the loader polls and never measures.
 ## Card
 
 Commands: 0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 16, 17, 18 (after 23), 23, in the states the
-eMMC standard allows. Anything else, a command in the wrong state, a read past the
-end, a block length other than 512, a CMD6 that is not a write of the bus-width or
-timing byte: a stop naming the command.
+eMMC standard allows. CMD5, CMD8 and CMD55 in the idle state get no answer, and the
+controller reports a time-out: with them the non-secure kernel boot loader asks for an
+SDIO or SD card before it tries an MMC one. Anything else, a command in the wrong state, a read past the
+end, a block length other than 512, a CMD6 that is not a write of byte 175 (erase group
+size), 183 (bus width) or 185 (timing): a stop naming the command.
 
 - OCR `0xC0FF8080`: powered up on the first CMD1, sector addressing.
 - CID: a made-up card ("VEMMC0").
 - CSD: structure 3, version 4, 512-byte blocks, capacity field saturated.
 - EXT_CSD: sector count at 212-215 from the storage's size, revision 5, card type 3
-  (26 and 52 MHz); bytes 183 and 185 hold what CMD6 last wrote.
+  (26 and 52 MHz); bytes 175, 183 and 185 hold what CMD6 last wrote.
 - The status word reports "ready for data" and the state the command found the card in.
 
 The card reads straight from the installed storage. Whether the real console's eMMC

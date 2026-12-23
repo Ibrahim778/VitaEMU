@@ -189,7 +189,7 @@ foreach(t
         install_refuses_unknown_loader
         keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets
         bigmac_memset_copy bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes bigmac_aes_ctr gpio_output_edge_on_direction
-        emmc_card_identification emmc_card_ext_csd emmc_card_switch_and_status emmc_card_reads emmc_card_unknown_stops
+        emmc_card_identification emmc_card_ext_csd emmc_card_not_an_sd_card emmc_card_switch_and_status emmc_card_reads emmc_card_unknown_stops
         sdif_reset_and_clock sdif_command_status_bits sdif_pio_read sdif_adma_read sdif_adma_bad_table sdif_unknown_register_stops
         syscon_packet_format syscon_version_and_info syscon_two_phase syscon_nvs_and_scratchpad_reads syscon_bad_requests
         syscon_unknown_command syscon_power_off_ends_run syscon_traces_lengths_only spi_fifo_registers spi_transfer_on_request_line
@@ -218,7 +218,7 @@ foreach(t
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
-        ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side
+        ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_memory_map vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm

@@ -108,6 +108,25 @@ void emmc_card_ext_csd() {
     CHECK(r.data[185] == 0 && r.data[183] == 0);
 }
 
+// The kernel boot loader first asks whether it has an SD or SDIO card. A card that is
+// neither says nothing, and is none the worse for it.
+void emmc_card_not_an_sd_card() {
+    CardRig rig;
+    const auto silent = [&](unsigned index, std::uint32_t arg) {
+        EmmcCard::Reply r;
+        CHECK(!rig.card.command(index, arg, r) && !rig.diag.stopped());
+        CHECK(r.kind == EmmcCard::Kind::None && r.data.empty());
+    };
+    rig.ok(0, 0);
+    silent(8, 0xAA);
+    silent(5, 0);
+    silent(55, 0);
+    CHECK(rig.card.state() == EmmcCard::State::Idle);
+    rig.select();
+    CHECK(rig.card.state() == EmmcCard::State::Transfer);
+    CHECK(rig.ok(8, 0).data.size() == 512);  // the same number, now an MMC card's EXT_CSD
+}
+
 void emmc_card_switch_and_status() {
     CardRig rig;
     rig.select();
@@ -121,6 +140,10 @@ void emmc_card_switch_and_status() {
     CHECK(r.kind == EmmcCard::Kind::R1 && (r.word & kStatusErrors) == 0);
     CHECK((r.word & 0x100) && ((r.word >> 9) & 0xF) == 4);  // ready for data, transfer state
     CHECK(rig.ok(8, 0).data[185] == 1);
+    r = rig.ok(6, 0x03AF0100);  // large erase groups
+    CHECK(r.kind == EmmcCard::Kind::R1b && rig.card.ext_csd(175) == 1 && rig.ok(8, 0).data[175] == 1);
+    rig.card.power_on();
+    CHECK(rig.card.ext_csd(175) == 0 && rig.card.ext_csd(183) == 0 && rig.card.ext_csd(185) == 0);
 }
 
 void emmc_card_reads() {
@@ -158,10 +181,11 @@ void emmc_card_unknown_stops() {
     stops(24, 0, true, "CMD24");                                  // a write
     stops(25, 0, true, "CMD25");
     stops(5, 0, true, "CMD5");                                    // sleep
+    stops(55, 0, true, "CMD55");
     stops(17, static_cast<std::uint32_t>(kSectors), true, "past the end");
     stops(18, 0, true, "CMD18");                                  // an open-ended read
     stops(16, 0x400, true, "CMD16");                              // a block length other than 512
-    stops(6, 0x03AF0100, true, "CMD6");                           // a field the loaders never switch
+    stops(6, 0x03A20100, true, "CMD6");                           // a field the loaders never switch
     stops(17, 0, false, "CMD17");                                 // before the card is selected
     stops(55, 0, true, "CMD55");
     {
@@ -327,6 +351,12 @@ void sdif_command_status_bits() {
     CHECK(empty.cmd(0, 0, 0x00) == 0x8000 && empty.r(0x32, 2) == 0x0001);
     empty.w(0x32, 2, 0x000F);
     CHECK(empty.r(0x32, 2) == 0 && empty.r(0x30, 2) == 0);
+    CHECK(empty.r(0x24, 4) == 0x00020000);  // stable, and nothing in the socket
+    // A command the card does not answer looks the same.
+    HostRig mmc;
+    CHECK(mmc.cmd(8, 0xAA, 0x1A) == 0x8000 && mmc.r(0x32, 2) == 0x0001 && !mmc.diag.stopped());
+    // There are three of these controllers.
+    CHECK(std::string(mmc.host->name()) == "sdif0" && std::string(Sdif(mmc.bus, mmc.diag, "sdif1").name()) == "sdif1");
 }
 
 void sdif_pio_read() {
@@ -489,6 +519,7 @@ void sdif_unknown_register_stops() {
 void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["emmc_card_identification"] = emmc_card_identification;
     tests["emmc_card_ext_csd"] = emmc_card_ext_csd;
+    tests["emmc_card_not_an_sd_card"] = emmc_card_not_an_sd_card;
     tests["emmc_card_switch_and_status"] = emmc_card_switch_and_status;
     tests["emmc_card_reads"] = emmc_card_reads;
     tests["emmc_card_unknown_stops"] = emmc_card_unknown_stops;

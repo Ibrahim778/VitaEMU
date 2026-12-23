@@ -14,12 +14,13 @@
 
 namespace vitaemu {
 
-class Sdif : public Device {  // 0xE0B00000, size 0x100
+class Sdif : public Device {  // 0xE0B00000 (the eMMC), 0xE0C00000, 0xE0C10000; size 0x100
 public:
-    Sdif(Bus& bus, Diagnostics& diag);
+    // `name` is a literal: there are three of these.
+    Sdif(Bus& bus, Diagnostics& diag, const char* name = "sdif0");
     void attach(EmmcCard* card) { card_ = card; }
 
-    const char* name() const override { return "sdif0"; }
+    const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
@@ -33,6 +34,7 @@ private:
 
     Bus& bus_;
     Diagnostics& diag_;
+    const char* name_;
     EmmcCard* card_ = nullptr;
 
     std::uint16_t block_size_ = 0, block_count_ = 0, transfer_mode_ = 0;

@@ -15,10 +15,11 @@ be mistaken for one that reads zero.
 | `0x0004` | cache status | Read-only. Bit 1 says the level 2 cache is defective; the ARM boot loader reads the word beside the revision and only prints a line if the bit is set. The emulator returns 0 unless the device is built with another value (`docs/STANDINS.md`, 54) |
 | `0x0030`, `0x0050`, `0x0180` | unnamed | written during ARM start and early boot |
 | `0x0044` | DDR isolation | DDR bring-up |
+| `0x0110`, `0x0114` | SDIF settings | NSKBL writes `0x200` to both after `0xA9`; what they set is not known |
 | `0x0124` | SDIF voltage | bit 0 set before the eMMC is used |
 | `0x0194` | game card | cleared after an SNVS command |
 | `0x1000` | reset: ARM | `0x0001000F` holds the cores in reset. A write is shown as the event `arm reset` |
-| `0x10A0` | reset: SDIF 0 | 0 to release |
+| `0x10A0`, `0x10A4`, `0x10A8` | reset: SDIF 0, 1, 2 | 0 to release |
 | `0x1100` | reset: GPIO | 0 to release |
 | `0x1104` | reset: SPI 0 | 0 to release |
 | `0x1120`-`0x113C` | reset: UART 0-7 | |
@@ -26,7 +27,7 @@ be mistaken for one that reads zero.
 | `0x1184` | unnamed | ARM clock sequence |
 | `0x1190` | reset: Bigmac | pulsed (1, then 0) during the SDIF reset; no effect here |
 | `0x2000` | gate: ARM | |
-| `0x20A0` | gate: SDIF 0 | 1 to clock |
+| `0x20A0`, `0x20A4`, `0x20A8` | gate: SDIF 0, 1, 2 | 1 to clock |
 | `0x2100` | gate: GPIO | 1 to clock |
 | `0x2104` | gate: SPI 0 | 1 to clock |
 | `0x2120`-`0x213C` | gate: UART 0-7 | |

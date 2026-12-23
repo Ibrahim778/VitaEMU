@@ -23,7 +23,7 @@ std::string hex32(std::uint32_t v) {
 
 }  // namespace
 
-Sdif::Sdif(Bus& bus, Diagnostics& diag) : bus_(bus), diag_(diag) {}
+Sdif::Sdif(Bus& bus, Diagnostics& diag, const char* name) : bus_(bus), diag_(diag), name_(name) {}
 
 void Sdif::reset() {
     block_size_ = block_count_ = transfer_mode_ = 0;

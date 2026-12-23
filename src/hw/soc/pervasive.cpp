@@ -68,6 +68,8 @@ bool Pervasive::is_storage(Addr o) {
     case 0x003C: case 0x0040: case 0x0048: case 0x00B0: case 0x00B4: case 0x02F8:  // misc
     case 0x3010: case 0x3094: case 0x30C0: case 0x30C4:                            // clocks
     case 0x10FC0:
+    // NSKBL, for the SD controllers: a setting each for two of them, resets, clock gates.
+    case 0x0110: case 0x0114: case 0x10A4: case 0x10A8: case 0x20A4: case 0x20A8:
         return true;
     default:
         break;

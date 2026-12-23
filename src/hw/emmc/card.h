@@ -1,4 +1,4 @@
-// An eMMC card as second_loader uses one: identification, the switch to high speed
+// An eMMC card as the loaders use one: identification, the switch to high speed
 // and an 8-bit bus, and sector reads from a BlockDevice. Writes and every command
 // outside the list are not modelled and stop the run. docs/hardware/sdif-emmc.md.
 #pragma once

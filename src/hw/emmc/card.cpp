@@ -67,7 +67,7 @@ void EmmcCard::power_on() {
     state_ = State::Idle;
     rca_ = 0;
     block_count_ = 0;
-    ext_csd_[183] = ext_csd_[185] = 0;
+    ext_csd_[175] = ext_csd_[183] = ext_csd_[185] = 0;
 }
 
 std::uint32_t EmmcCard::status() const {
@@ -146,6 +146,11 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         break;
     }
 
+    // The questions that find an SD card (CMD8, CMD55) or an SDIO card (CMD5), before the
+    // card has been told to start. This one is neither, and does not answer.
+    if (state_ == State::Idle && (index == 5 || index == 8 || index == 55))
+        return false;
+
     // Everything else needs the card selected.
     static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23};
     bool modelled = false;
@@ -159,8 +164,8 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
     switch (index) {
     case 6: {  // SWITCH: write one EXT_CSD byte
         const unsigned access = (argument >> 24) & 3, field = (argument >> 16) & 0xFF, value = (argument >> 8) & 0xFF;
-        if (access != 3 || (field != 183 && field != 185))
-            return stop(index, "a switch other than a write of the bus width or the timing (argument " + hex32(argument) + ")");
+        if (access != 3 || (field != 175 && field != 183 && field != 185))
+            return stop(index, "a switch other than a write of the erase group size, the bus width or the timing (argument " + hex32(argument) + ")");
         r1(Kind::R1b);
         ext_csd_[field] = static_cast<std::uint8_t>(value);
         return true;

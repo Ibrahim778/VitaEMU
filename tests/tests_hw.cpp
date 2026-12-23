@@ -736,7 +736,7 @@ void pervasive_readback() {
         CHECK(p.read(o, 4) == 1);
     }
     // Nothing else is there: a register nobody listed stops the run.
-    for (Addr o : {Addr{0x8}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20A4}, Addr{0x3044}, Addr{0x4018},
+    for (Addr o : {Addr{0x8}, Addr{0x200}, Addr{0x1008}, Addr{0x1140}, Addr{0x20AC}, Addr{0x3044}, Addr{0x4018},
                    Addr{0xC4}, Addr{0x5020}, Addr{0x10C04}}) {
         CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
         CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
@@ -1461,6 +1461,24 @@ void uart_idle_status() {
     CHECK(throws<UnmappedOffset>([&] { (void)u.read(0x28, 2); }));
 }
 
+// What the non-secure kernel boot loader sets for the three SD controllers.
+void pervasive_storage_controllers() {
+    Diagnostics diag;
+    Events ev;
+    Pervasive p(diag, ev.sink(), 0x42);
+    for (Addr o : {0x0110u, 0x0114u, 0x10A4u, 0x10A8u, 0x20A4u, 0x20A8u}) {
+        CHECK(p.read(o, 4) == 0);
+        p.write(o, 4, 0x200);
+        CHECK(p.read(o, 4) == 0x200);
+        p.reset();
+        CHECK(p.read(o, 4) == 0);
+    }
+    for (Addr o : {0x0118u, 0x10ACu, 0x20ACu}) {
+        CHECK(throws<UnmappedOffset>([&] { (void)p.read(o, 4); }));
+        CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
+    }
+}
+
 // What the ARM boot loader asks of pervasive before 0x83.
 void pervasive_arm_side() {
     Diagnostics diag;
@@ -1542,5 +1560,6 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ddrc_second_controller"] = ddrc_second_controller;
     tests["gpio_arm_side"] = gpio_arm_side;
     tests["uart_idle_status"] = uart_idle_status;
+    tests["pervasive_storage_controllers"] = pervasive_storage_controllers;
     tests["pervasive_arm_side"] = pervasive_arm_side;
 }
