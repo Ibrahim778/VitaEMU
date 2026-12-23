@@ -27,6 +27,9 @@ public:
     // address 0 and at high speed.
     virtual void begin_bus_reset() = 0;
     virtual void end_bus_reset() = 0;
+    // Somebody listens for frames. The host may leave them out while nobody does; on_change
+    // tells when this changes.
+    virtual bool wants_frames() const = 0;
     virtual void start_of_frame(unsigned number) = 0;  // 0 to 2047
     // A SETUP packet to endpoint 0. A device always takes one; Stall if the bus was never reset.
     virtual Answer setup(std::span<const std::uint8_t, 8> packet) = 0;
