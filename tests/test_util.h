@@ -83,6 +83,8 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_transfer_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_texture_tests(std::map<std::string, std::function<void()>>& tests);
+void register_usse_tests(std::map<std::string, std::function<void()>>& tests);
+void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests);
 void register_board_tests(std::map<std::string, std::function<void()>>& tests);
 void register_display_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_tests(std::map<std::string, std::function<void()>>& tests);

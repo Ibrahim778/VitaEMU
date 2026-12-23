@@ -60,7 +60,9 @@ float largest(UsseFormat format) {
 }
 bool whole(UsseFormat format) { return format != UsseFormat::F16 && format != UsseFormat::F32; }
 bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16; }
-unsigned width_of(UsseFormat format) { return format == UsseFormat::U8 || format == UsseFormat::S8 ? 8 : format == UsseFormat::F32 ? 32 : 16; }
+unsigned width_of(UsseFormat format) {
+    return format == UsseFormat::U8 || format == UsseFormat::S8 ? 8 : format == UsseFormat::F32 || format == UsseFormat::S32 || format == UsseFormat::U32 ? 32 : 16;
+}
 }  // namespace
 
 float from_half(std::uint32_t half) {
@@ -428,29 +430,162 @@ void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
 }
 
 namespace {
-bool holds(const UsseInstruction& op, float v) {
-    const bool sign = op.sign == 0 || (op.sign == 1 ? v < 0.0f : v > 0.0f);
-    const bool zero = op.zero == 0 || (op.zero == 1) == (v == 0.0f);
+template <class Number>
+bool holds(const UsseInstruction& op, Number v) {
+    const bool sign = op.sign == 0 || (op.sign == 1 ? v < 0 : v > 0);
+    const bool zero = op.zero == 0 || (op.zero == 1) == (v == 0);
     return op.both ? sign && zero : sign || zero;
+}
+
+// What a test of whole numbers tests. A difference is exact for 32 bits and loses what does not fit
+// in 16; everything else is cut to the size, and its sign is the highest bit that is left.
+std::int64_t whole_result(const UsseInstruction& op, std::uint32_t x, std::uint32_t y) {
+    using Alu = UsseInstruction::Alu;
+    const bool narrow = op.from == UsseFormat::S16 || op.from == UsseFormat::U16;
+    const bool unsigned32 = op.from == UsseFormat::U32;
+    const auto wide = [&](std::uint32_t v) {
+        return unsigned32 ? std::int64_t{v} : std::int64_t{static_cast<std::int32_t>(v)};
+    };
+    std::uint32_t result;
+    const std::uint32_t by = y & 31;
+    switch (op.alu) {
+    case Alu::Difference:
+        if (!narrow)
+            return wide(x) - wide(y);
+        result = x - y;
+        break;
+    case Alu::Sum:
+        result = x + y;
+        break;
+    case Alu::Product:
+        result = x * y;
+        break;
+    case Alu::And:
+        result = x & y;
+        break;
+    case Alu::Or:
+        result = x | y;
+        break;
+    case Alu::Xor:
+        result = x ^ y;
+        break;
+    case Alu::ShiftLeft:
+        result = x << by;
+        break;
+    case Alu::ShiftRight:
+        result = x >> by;
+        break;
+    case Alu::ShiftRightSigned:
+        result = static_cast<std::uint32_t>(static_cast<std::int32_t>(x) >> by);
+        break;
+    case Alu::RotateLeft:
+        result = std::rotl(x, static_cast<int>(by));
+        break;
+    default:
+        result = x;
+        break;
+    }
+    if (op.from == UsseFormat::S16)
+        return static_cast<std::int16_t>(result);
+    if (op.from == UsseFormat::U16)
+        return static_cast<std::uint16_t>(result);
+    return static_cast<std::int32_t>(result);
 }
 }  // namespace
 
-void UsseMachine::test(const UsseInstruction& op) {
-    using Compare = UsseInstruction::Compare;
-    alignas(32) Values a, b;
-    alignas(32) Register out;
-    load(op.source[0], op.from, 0, a.data());
-    if (op.compare != Compare::Alone) {
-        load(op.source[1], op.from, 0, b.data());
+void UsseMachine::judge(const UsseInstruction& op, unsigned channel, Register& out) const {
+    using Alu = UsseInstruction::Alu;
+    if (op.from == UsseFormat::F32 || op.from == UsseFormat::F16) {
+        alignas(32) Values a, b;
+        load(op.source[0], op.from, channel, a.data());
+        if (op.alu != Alu::First) {
+            load(op.source[1], op.from, channel, b.data());
+            for (unsigned n = 0; n < lanes_; n++)
+                a[n] = op.alu == Alu::Sum ? a[n] + b[n] : op.alu == Alu::Product ? a[n] * b[n] : a[n] - b[n];
+        }
         for (unsigned n = 0; n < lanes_; n++)
-            a[n] = op.compare == Compare::Sum ? a[n] + b[n] : a[n] - b[n];
+            out[n] = holds(op, a[n]) ? ~0u : 0;
+        return;
     }
-    if (op.from == UsseFormat::S16)  // 16 bits, and what does not fit is lost
-        for (unsigned n = 0; n < lanes_; n++)
-            a[n] = static_cast<float>(static_cast<std::int16_t>(static_cast<std::int32_t>(a[n])));
-    for (unsigned n = 0; n < lanes_; n++)
-        out[n] = holds(op, a[n]) ? ~0u : 0;
+    const unsigned width = width_of(op.from), per_word = 32 / width;
+    const std::uint32_t all = width == 32 ? ~0u : (1u << width) - 1;
+    alignas(32) Register scratch[2];
+    const std::uint32_t* in[2];
+    unsigned shift[2];
+    for (unsigned k = 0; k < 2; k++) {
+        const unsigned element = op.source[k].swizzle[channel];
+        in[k] = words(op.source[k], element / per_word, scratch[k]);
+        shift[k] = element % per_word * width;
+    }
+    const bool is_short = op.from == UsseFormat::S16;
+    for (unsigned n = 0; n < lanes_; n++) {
+        std::uint32_t x = in[0][n] >> shift[0] & all, y = in[1][n] >> shift[1] & all;
+        if (is_short) {
+            x = static_cast<std::uint32_t>(static_cast<std::int16_t>(x));
+            y = static_cast<std::uint32_t>(static_cast<std::int16_t>(y));
+        }
+        out[n] = holds(op, whole_result(op, x, y)) ? ~0u : 0;
+    }
+}
+
+void UsseMachine::test(const UsseInstruction& op) {
+    alignas(32) Register out;
+    judge(op, 0, out);
     put(predicate_[op.predicate].data(), out.data());
+}
+
+void UsseMachine::compare_mask(const UsseInstruction& op) {
+    alignas(32) std::array<Register, 4> met;
+    for (unsigned c = 0; c < op.channels; c++)
+        judge(op, c, met[c]);
+    if (op.packed) {
+        for (unsigned n = 0; n < lanes_; n++)
+            met[0][n] = (met[0][n] & 0xFF) | (met[1][n] & 0xFF00) | (met[2][n] & 0xFF'0000) | (met[3][n] & 0xFF00'0000);
+    }
+    // A mask of 16 bits takes half a register.
+    const bool halves = op.from == UsseFormat::F16 && !op.packed && op.target.bank != Bank::Internal;
+    for (unsigned c = 0; c < 4; c++) {
+        if (!(op.mask >> c & 1))
+            continue;
+        if (op.target.bank == Bank::Internal)
+            put(reinterpret_cast<std::uint32_t*>(internal_[op.target.reg][c].data()), met[c].data());
+        else if (halves)
+            put(target(op.target, c / 2), met[c].data(), 0xFFFFu << (c % 2 * 16));
+        else
+            put(target(op.target, c), met[c].data());
+    }
+}
+
+void UsseMachine::select(const UsseInstruction& op) {
+    // Elements of 8 or 16 bits; a 32-bit number is chosen byte by byte, which is the same unless
+    // each byte has its own test.
+    const unsigned width = op.from == UsseFormat::S16 ? 16 : 8, count = 32 / width;
+    const bool words32 = op.from == UsseFormat::S32 && !op.by_byte;
+    alignas(32) Register scratch[3], out;
+    const std::uint32_t* const test_in = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const x = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const y = words(op.source[2], 0, scratch[2]);
+    std::uint32_t bits = 0;
+    for (unsigned e = 0; e < count; e++)
+        bits |= op.mask >> e & 1 ? ((width == 16 ? 0xFFFFu : 0xFFu) << (e * width)) : 0;
+    for (unsigned n = 0; n < lanes_; n++) {
+        std::uint32_t result = 0;
+        for (unsigned e = 0; e < count; e++) {
+            const std::uint32_t element = (width == 16 ? 0xFFFFu : 0xFFu) << (e * width);
+            std::int64_t tested;
+            if (op.by_byte)
+                tested = test_in[n] >> (8 * e) & 0xFF;
+            else if (words32)
+                tested = static_cast<std::int32_t>(test_in[n]);
+            else if (width == 16)
+                tested = static_cast<std::int16_t>(test_in[n] >> (e * 16));
+            else
+                tested = test_in[n] >> (e * 8) & 0xFF;
+            result |= (holds(op, tested) ? x[n] : y[n]) & element;
+        }
+        out[n] = result;
+    }
+    put(target(op.target, 0), out.data(), bits);
 }
 
 void UsseMachine::mad_short(const UsseInstruction& op) {
@@ -469,17 +604,44 @@ void UsseMachine::mad_short(const UsseInstruction& op) {
     put(target(op.target, 0), out.data());
 }
 
+void UsseMachine::mad_whole(const UsseInstruction& op) {
+    alignas(32) Register scratch[3], out;
+    const std::uint32_t* const x = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const y = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const z = words(op.source[2], 0, scratch[2]);
+    if (op.operation == Operation::Mad32) {
+        for (unsigned n = 0; n < lanes_; n++) {
+            const std::uint32_t b = op.source[1].negate ? 0u - y[n] : y[n], c = op.source[2].negate ? 0u - z[n] : z[n];
+            out[n] = (op.high ? (x[n] >> 16) * b << 16 : (x[n] & 0xFFFF) * b) + c;
+        }
+    } else {
+        const unsigned first = op.high ? 16 : 0, second = op.second_high ? 16 : 0;
+        for (unsigned n = 0; n < lanes_; n++) {
+            std::uint32_t a = x[n] >> first & 0xFFFF, b = y[n] >> second & 0xFFFF;
+            if (op.is_signed) {
+                a = static_cast<std::uint32_t>(static_cast<std::int16_t>(a));
+                b = static_cast<std::uint32_t>(static_cast<std::int16_t>(b));
+            }
+            out[n] = a * b + z[n];
+        }
+    }
+    const UsseOperand& to = op.target;
+    put(to.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[to.reg][0].data()) : target(to, 0), out.data());
+}
+
 void UsseMachine::load_memory(const UsseInstruction& op) {
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
-    alignas(32) Register scratch;
+    alignas(32) Register scratch[3];
     std::array<Register, 16> out{};
-    const std::uint32_t* const from = words(op.source[0], 0, scratch);
+    const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const first = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const second = words(op.source[2], 0, scratch[2]);
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
         std::uint32_t loaded[16];
-        memory_->read(from[n] + op.offset, loaded, op.channels * 4u);
+        memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
         for (unsigned w = 0; w < op.channels; w++)
             out[w][n] = loaded[w];
     }
@@ -567,6 +729,8 @@ void UsseMachine::compute(const UsseInstruction& op) {
         case Operation::Choose:
             operand(1, b);
             operand(2, c);
+            if (op.by_byte)
+                load(op.source[0], UsseFormat::U8, channel, a.data());
             for (unsigned n = 0; n < lanes; n++)
                 out[n] = holds(op, a[n]) ? b[n] : c[n];
             break;
@@ -598,10 +762,25 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
         return bits(op);
     case Operation::Test:
         return test(op);
+    case Operation::CompareMask:
+        return compare_mask(op);
+    case Operation::Select:
+        return select(op);
     case Operation::MadShort:
         return mad_short(op);
     case Operation::Load:
         return load_memory(op);
+    case Operation::Depth: {
+        alignas(32) Register scratch;
+        put(depth_.data(), words(op.source[0], 0, scratch));
+        for (unsigned n = 0; n < lanes_; n++)
+            if (all_ || active_[n])
+                deep_[n] = ~0u;
+        return;
+    }
+    case Operation::Mad32:
+    case Operation::Mad16:
+        return mad_whole(op);
     default:
         break;
     }
@@ -637,7 +816,10 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
             if (here)
                 at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
         }
-        if (op.operation == Operation::Branch || !any)
+        if (op.operation == Operation::Kill)
+            for (unsigned n = 0; n < lanes_; n++)
+                killed_[n] |= active_[n];
+        if (op.operation == Operation::Branch || op.operation == Operation::Kill || !any)
             continue;
         all_ = all;
         step(op, textures);
@@ -651,6 +833,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     lanes_ = lanes;
     all_ = true;
     pending_ = nullptr;
+    killed_.fill(0);
+    deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         temporary[n].fill(0);
     for (auto& reg : internal_)

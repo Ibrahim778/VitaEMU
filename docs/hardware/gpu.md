@@ -80,6 +80,30 @@ lowest byte, or Cr, Cb, Y and alpha, or, for 10 bits, the pixel itself.
 The sizes, places, layouts and formats that the library refuses stop the run, and so do swizzled
 Y, Cb and Cr. Tested by the `gpu_transfer_*` tests in `tests/tests_gpu_transfer.cpp`.
 
+## What is checked, and what has no effect
+
+Of the words that the driver gives with a command, those that are always the same are looked at,
+and anything else stops: the flags (`0x17C00477` may be set) and the control word (`0xEFBC`) of a
+geometry command; how many sources, statuses, patches and transfer words it has (8, 32 and 4,
+12, 26); what the tiler is set up with (primitives `0x04000000`, control bits `0x02C80000` at
+most, `0xA2` for the near clip, the two sample words, nothing redirected); and of the details of a
+picture the pixel back end, the drawn-in-parts bit, the bias of the scene (`0xE9`), the two
+measures of a triangle that stands on edge, and the tiler's samples, which must be the
+picture's.
+
+Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
+side and the least *w* only; a vertex has no other values than those named below; the depth bias
+is 0 (only the visibility index shares its word); bit 10 of the depth word is 0. A picture starts
+at its corner.
+
+Read, and without any effect on a picture here: the frame and scene numbers; the size of the
+background object; how many vertex partitions and how large the split of primitives; the layout
+of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
+cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
+back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
+library always sets, and its bits for lines and for the visibility test while both are off (both
+stop); the back face's three words while drawing is one-sided.
+
 ## Geometry
 
 A stream of words, by the top four bits of each:
@@ -215,4 +239,19 @@ tile gives memory the mean of the samples. Each sample has its own depth, stenci
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each.
 
-Tested by the `gpu_*` tests in `tests/tests_gpu.cpp` and `tests/tests_gpu_textures.cpp`.
+Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp` and
+`tests/tests_gpu_textures.cpp`, and by `tests/tests_usse.cpp`.
+
+## Pass types, depth in memory and the other states of a primitive
+
+- Discard and depth replace: the pixel program runs first, then depth and stencil are tested
+  for the pixels that it did not kill, with its depth where it gave one.
+- Mask update: the covered samples take bit 25 of the stencil word as their mask, without any
+  test. A sample without a mask is not drawn.
+- Depth, stencil and mask are loaded before a tile and stored after it, as the control word
+  says (`src/hw/gpu/surface.cpp`): bit 1 load, bit 2 store, bits 3-10 the stride in 32 sample
+  tiles less one, bit 12 and 16 tiled, bits 13-15 and 17-19 the planes (stencil, depth, mask),
+  bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
+- Two-sided drawing takes the back words for faces that run with the clock. The depth bias is
+  its units in the least step of the stored depth plus its slope factor in the steeper slope.
+- Visibility counts the samples that pass, into the first core's table.

@@ -175,6 +175,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
     src/hw/gpu/renderer.cpp
+    src/hw/gpu/surface.cpp
     src/hw/gpu/texture.cpp
     src/hw/gpu/transfer.cpp
     src/hw/gpu/texture_blocks.cpp
@@ -278,7 +279,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
     tests/tests_gpu.cpp
-    tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp
+    tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
     tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_devkit.cpp
@@ -354,7 +355,10 @@ foreach(t
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick
-        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_texture_numbers gpu_texture_as_they_are gpu_texture_gamma gpu_texture_blocks gpu_texture_pvrt gpu_texture_pvrt_second gpu_texture_yuv gpu_texture_copies gpu_texture_cubes gpu_texture_borders gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
+        gpu_texture_numbers gpu_texture_as_they_are gpu_texture_gamma gpu_texture_blocks gpu_texture_pvrt gpu_texture_pvrt_second gpu_texture_yuv gpu_texture_copies gpu_texture_cubes gpu_texture_borders
+        gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
+        gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
+        gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
