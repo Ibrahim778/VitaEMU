@@ -65,6 +65,9 @@ public:
     // In a machine with several processors the detail begins with the name of the one
     // that was running (name_processor).
     void stop(std::string kind, std::string detail);
+    // For the next machine that reports here: no accesses, waits or processors from before. The
+    // sink, the channels, the masks, and a stop, if there was one, stay.
+    void begin_anew();
     bool stopped() const { return stopped_; }
     const StopReport& report() const { return report_; }
 

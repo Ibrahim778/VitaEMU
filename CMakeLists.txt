@@ -334,7 +334,7 @@ foreach(t
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody
         flash_library_commands flash_library_refusals flash_mode_sequence
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
-        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_controls ernie_real_start_buttons ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_frame
+        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_controls ernie_real_start_buttons ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
@@ -347,7 +347,7 @@ foreach(t
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers

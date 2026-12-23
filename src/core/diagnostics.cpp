@@ -24,6 +24,15 @@ void Diagnostics::set_sink(std::function<void(const std::string&)> sink) { sink_
 
 void Diagnostics::mask_range(Addr base, Addr size) { masks_.emplace_back(base, size); }
 
+void Diagnostics::begin_anew() {
+    recent_.clear();
+    recent_apart_.clear();
+    windows_ = {};
+    selected_ = 0;
+    apart_ = kProcessors;
+    pc_ = 0;
+}
+
 bool Diagnostics::masked(Addr addr, unsigned size) const {
     const std::uint64_t first = addr, end = first + (size ? size : 1);
     for (const auto& [base, length] : masks_)

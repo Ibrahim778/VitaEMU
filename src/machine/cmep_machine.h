@@ -61,6 +61,9 @@ struct MachineOptions {
     std::uint64_t cmep_slice = 1000;              // the same for the Cmep, always
     std::size_t dram2_bytes = 0x1000000;          // the second bank, at 0x80000000 for the ARM: 16 MiB
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
+    // Where the machine reports; one of its own without this. Machines that follow each other
+    // (VitaMachine::stay_off) share one, which begins anew with each.
+    std::shared_ptr<Diagnostics> diagnostics;
 };
 
 struct MachineEvent {
@@ -79,7 +82,8 @@ public:
     CmepMachine& operator=(const CmepMachine&) = delete;
 
     Bus bus;
-    Diagnostics diag;
+    const std::shared_ptr<Diagnostics> diagnostics;
+    Diagnostics& diag;
     MepCpu cpu;
     Keyring keyring;
     const std::shared_ptr<DmaKeyring> dma_keyring = std::make_shared<DmaKeyring>();  // of DMA controller 5

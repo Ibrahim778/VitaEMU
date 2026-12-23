@@ -283,9 +283,13 @@ ErnieBoard::~ErnieBoard() = default;
 
 bool ErnieBoard::step() { return parts_->step(); }
 bool ErnieBoard::run_until(Picoseconds time) {
-    while (now() < time)
+    while (now() < time) {
+        const bool open = link_open();
         if (!parts_->step(time))
             return false;
+        if (open && !link_open())
+            break;
+    }
     return !parts_->diag.stopped();
 }
 Picoseconds ErnieBoard::now() const { return parts_->scheduler.now(); }

@@ -35,6 +35,7 @@ public:
     bool step();
     // Steps until this time, asleep to the moment itself. The last instruction may end a
     // little later.
+    // It ends early where the link closes: the time of what is at the other end stops there.
     bool run_until(Picoseconds time);
     Picoseconds now() const;
     std::uint64_t instructions() const;

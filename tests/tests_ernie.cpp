@@ -6,6 +6,7 @@
 #include <memory>
 #include <numeric>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "core/bus.h"
@@ -790,8 +791,7 @@ void ernie_link_lines() {
 // --- in the machine ----------------------------------------------------------------------
 
 // A machine whose Cmep sleeps, with this syscon.
-std::unique_ptr<VitaMachine> machine_with(ErnieConfig config, bool cmep_sleeps = true) {
-    MachineOptions options;
+std::unique_ptr<VitaMachine> machine_with(std::variant<ErnieConfig, std::unique_ptr<ErnieBoard>> syscon, bool cmep_sleeps = true, MachineOptions options = {}) {
     options.dram_bytes = 0x100000;
     auto m = std::make_unique<VitaMachine>(options);
     m->cmep.power_on();
@@ -804,7 +804,7 @@ std::unique_ptr<VitaMachine> machine_with(ErnieConfig config, bool cmep_sleeps =
     CHECK(m->cmep.bus.write_block(cmepmap::sram, a.bytes()));
     m->cmep.cpu.reset();
     m->cmep.cpu.set_pc(cmepmap::sram);
-    m->attach_ernie(std::move(config));
+    std::visit([&](auto& s) { m->attach_ernie(std::move(s)); }, syscon);
     return m;
 }
 std::string word_register(const char* low, const char* value) { return std::string("30") + value + "BF" + low + "01"; }
@@ -832,11 +832,33 @@ void ernie_machine_power() {
     CHECK(late->ernie() && late->ernie()->now() == 0);
     CHECK(late->run(1000) == VitaMachine::End::Asleep && late->cmep.cpu.instructions() == 1);
     CHECK(late->ernie()->link_open() && late->ernie()->now() > 512 * kK0rClock && late->scheduler.now() < kMs);
-    // It closes the link again: that is the end of the run, with the syscon named.
+    // It closes the link again: that is the end of the run, and no fault.
     const auto off = machine_with(program(kStack + kOpenLink + "5300" "93" "DFFD" + mov("05", "80") + "61EDEFFC"), false);
-    CHECK(off->run(100'000) == VitaMachine::End::Stopped);
-    CHECK(off->cmep.diag.report().kind == "power off" && off->cmep.diag.report().detail.rfind("syscon: ", 0) == 0 && off->cmep.cpu.instructions() > 0);
+    CHECK(off->run(100'000) == VitaMachine::End::PoweredOff && !off->cmep.diag.stopped() && off->cmep.cpu.instructions() > 0);
+    CHECK(off->run(100'000) == VitaMachine::End::PoweredOff && !off->stay_off(kMs));  // and it stays off
     CHECK(throws<std::logic_error>([&] { off->attach_ernie(program("EFFE")); }));
+}
+
+// The syscon keeps its power when the SoC loses it, and goes on with the machine that is
+// switched on next.
+void ernie_machine_restart() {
+    // The link opens; a count of 256; it closes; a longer count; it opens again, for good.
+    const std::string count = "5300" "93" "DFFD";
+    MachineOptions options;
+    options.diagnostics = std::make_shared<Diagnostics>();
+    auto first = machine_with(program(kStack + kOpenLink + count + mov("05", "80") + count + count + mov("05", "C0") + "61EDEFFC"), false, options);
+    CHECK(first->run(100'000) == VitaMachine::End::PoweredOff);
+    const Picoseconds closed = first->ernie()->now();
+    CHECK(first->stay_off(100 * kMs) && first->ernie()->link_open());
+    CHECK(first->ernie()->now() > closed + 2 * 512 * kK0rClock && first->ernie()->now() < closed + kMs);
+    std::unique_ptr<ErnieBoard> syscon = first->take_ernie();
+    const std::uint64_t ran = syscon->instructions();
+    CHECK(!first->ernie() && ran > 0);
+    first.reset();
+    CHECK(syscon->run_until(syscon->now() + kMs));  // nobody is at the other end
+    const auto second = machine_with(std::move(syscon), true, options);
+    CHECK(second->run(100) == VitaMachine::End::Asleep && second->cmep.cpu.instructions() == 1 && second->scheduler.now() < kMs);
+    CHECK(second->ernie()->link_open() && second->ernie()->instructions() >= ran);
 }
 
 void ernie_machine_frame() {
@@ -1279,6 +1301,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_link_refusals"] = k0r_link_refusals;
     tests["ernie_link_lines"] = ernie_link_lines;
     tests["ernie_machine_power"] = ernie_machine_power;
+    tests["ernie_machine_restart"] = ernie_machine_restart;
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;

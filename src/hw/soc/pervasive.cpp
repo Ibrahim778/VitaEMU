@@ -86,6 +86,7 @@ bool is_calibration(Addr o) {
 // plain storage that reads back what was written; nothing else exists.
 bool Pervasive::is_storage(Addr o) {
     switch (o) {
+    case 0x0020:  // misc: bit 31, by the kernel, before the cores stop for good
     case 0x0030: case 0x0044: case 0x0050: case 0x0124: case 0x0180: case 0x0194:  // misc
     case 0x1000: case 0x1004: case 0x10A0: case 0x1100: case 0x1104: case 0x1160: case 0x1184: case 0x1190:  // resets
     case 0x2000: case 0x2004: case 0x20A0: case 0x2100: case 0x2104: case 0x2160: case 0x2180:               // gates

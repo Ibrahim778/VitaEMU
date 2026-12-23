@@ -1386,8 +1386,12 @@ void ddrc_channel_states() {
     // Resume: command 5 leads to state 4.
     d.write(0x8018, 1, 5);
     CHECK(d.read(0x8020, 4) == 0x4111);
-    // A command the loader never gives is not modelled, and the state is unchanged.
-    for (std::uint32_t command : {0u, 3u, 4u, 6u, 7u, 8u})
+    // So does 4, which the kernel gives before the console sleeps or restarts.
+    d.write(0x8010, 4, 4);
+    CHECK(d.read(0x8020, 4) == 0x4411);
+    d.write(0x8010, 4, 1);
+    // A command that nobody gives is not modelled, and the state is unchanged.
+    for (std::uint32_t command : {0u, 3u, 6u, 7u, 8u})
         CHECK(throws<UnmappedOffset>([&] { d.write(0x8000, 1, command); }));
     CHECK(d.read(0x8020, 4) == 0x4111);
     // The command registers are write-only; the status is a word.

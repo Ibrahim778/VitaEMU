@@ -61,10 +61,10 @@ void map_settings_blocks(Bus& bus) {
     map(0xE04D3000, "s/pdif, clock", range({{0x00, RW}}, 0x200, 0x248));
     map(0xE04DC000, "audio clocks", range({{0x00, RW}, {0x100, RW}}, 0x08, 0x4C));
     map(0xE8200000, "video memory controller", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x0C, RW}, {0x10, RW}, {0x14, RW}, {0x18, RW},
-        {0x1C, RW}, {0x24, Kind::Starts}, {0x28, RW}, {0x2C, RW}, {0x38, RW}, {0x3C, RW},
+        {0x1C, RW}, {0x24, Kind::Refresh}, {0x28, RW}, {0x2C, RW}, {0x38, RW}, {0x3C, RW},
         {0x230, RW}, {0x234, RW}, {0x238, RW}, {0x23C, RW}, {0x240, RW}, {0x244, RW}});
     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
-    map(0xEC060000, "lpddr0 firewall", {{0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
+    map(0xEC060000, "lpddr0 firewall", {{0x48, W}, {0x4C, W}, {0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
 }
 
 Random seeded(std::uint64_t seed) {
@@ -330,10 +330,12 @@ void VitaMachine::map_gpu() {
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }
 
-void VitaMachine::attach_ernie(ErnieConfig config) {
+void VitaMachine::attach_ernie(ErnieConfig config) { attach_ernie(std::make_unique<ErnieBoard>(std::move(config), cmep.diag)); }
+
+void VitaMachine::attach_ernie(std::unique_ptr<ErnieBoard> board) {
     if (ernie_)
         throw std::logic_error("VitaMachine: there is a syscon already");
-    ernie_ = std::make_unique<ErnieBoard>(std::move(config), cmep.diag);
+    ernie_ = std::move(board);
     cmep.diag.name_processor(kSyscon, "syscon");
     cmep.diag.set_apart(kSyscon);
     cmep.on_syscon_request = [this](bool level) { on_syscon_request(level); };
@@ -351,10 +353,31 @@ void VitaMachine::attach_ernie(ErnieConfig config) {
         cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
     });
     ernie_->on_link([this](bool open) {
-        if (!open)
-            cmep.diag.stop("power off", "it closed its link, which takes the power from the SoC");
+        powered_off_ = powered_off_ || !open;  // which takes the power from the SoC
     });
     cmep.gpio(0).set_input(4, true);
+}
+
+std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
+    if (ernie_) {
+        ernie_->on_byte([](std::uint8_t) { return std::uint8_t{0xFF}; });
+        ernie_->on_frame_done([](bool) {});
+        ernie_->on_link([](bool) {});
+        ernie_->request(false);
+        cmep.on_syscon_request = nullptr;
+    }
+    return std::move(ernie_);
+}
+
+bool VitaMachine::stay_off(Picoseconds time) {
+    if (!powered_off_)
+        throw std::logic_error("VitaMachine: it is on");
+    const Picoseconds until = ernie_->now() + time;
+    cmep.diag.select_processor(kSyscon);
+    while (!ernie_->link_open() && ernie_->now() < until && ernie_->step()) {
+    }
+    cmep.diag.select_processor(kCmep);
+    return ernie_->link_open();
 }
 
 // The syscon alone, from power-on until it opens the link. The machine's clock stands.
@@ -649,6 +672,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             return End::Stopped;
         if (reached_)
             return End::Reached;
+        if (powered_off_)
+            return End::PoweredOff;
         if (ended_)
             return End::Ended;
         if (done >= max_instructions)
@@ -684,7 +709,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             // Between two frames nobody sees the syscon, unless it takes the power away.
             if (ernie_ && (frame_open_ || ernie_->now() - ernie_start_ + kIdleSyscon <= time_[p]))
                 run_syscon(frame_open_ ? time_[p] : time_[p] - time_[p] % kIdleSyscon);
-            if (cmep.diag.stopped())
+            if (cmep.diag.stopped() || powered_off_)
                 break;
             if (asleep_[p] && (p == kCmep ? cmep.cpu.stays_asleep() : p == kVenezia ? venezia_->stays_asleep() : p == kVip ? vip_->stays_asleep() : cores_[p - kArm0]->stays_asleep()))
                 continue;
@@ -706,8 +731,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             advance_clock();
             continue;
         }
-        if (cmep.diag.stopped())
-            return End::Stopped;
+        if (cmep.diag.stopped() || powered_off_)
+            continue;
         if (frame_open_) {
             finish_frame();
             continue;

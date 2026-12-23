@@ -541,6 +541,18 @@ void dmac_paces_sound() {
     CHECK(d.diag.stopped());
 }
 
+void register_list_refreshes() {
+    RegisterList list("list", {{0x24, RegisterList::Kind::Refresh}});
+    list.write(0x24, 4, 1);
+    CHECK(list.read(0x24, 4) == 0);  // a command, over at once
+    list.write(0x24, 4, 0x10);
+    CHECK(list.read(0x24, 4) == 0x30);  // asked to refresh itself, and it does
+    list.write(0x24, 4, 0x31);
+    CHECK(list.read(0x24, 4) == 0x30);
+    list.write(0x24, 4, 0);
+    CHECK(list.read(0x24, 4) == 0);
+}
+
 void register_list_starts() {
     RegisterList list("list", {{0x00, RegisterList::Kind::Starts}});
     list.write(0x00, 4, 5);
@@ -563,4 +575,5 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["camera_port_fills_buffers"] = camera_port_fills_buffers;
     tests["dmac_paces_sound"] = dmac_paces_sound;
     tests["register_list_starts"] = register_list_starts;
+    tests["register_list_refreshes"] = register_list_refreshes;
 }

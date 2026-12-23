@@ -87,8 +87,15 @@ public:
     // is brought up to a processor's time before that processor's slice, and up to the
     // moment its request line changes; so what a processor sees of it does not depend on
     // the slices of another. Its instructions do not count against max_instructions. When
-    // it closes the link the SoC has no power, and the run stops.
+    // it closes the link the SoC has no power, and the run ends with PoweredOff.
     void attach_ernie(ErnieConfig config);
+    // The syscon keeps its power then. `stay_off` runs it alone for so long, or until it opens
+    // the link again: true if it is open, and the SoC starts from the beginning, with nothing in
+    // its memory. That is another VitaMachine: it is given the board that `take_ernie` takes out
+    // of this one, and must have the same MachineOptions::diagnostics.
+    bool stay_off(Picoseconds time);
+    std::unique_ptr<ErnieBoard> take_ernie();
+    void attach_ernie(std::unique_ptr<ErnieBoard> board);
 
     // What the user holds from this moment on (ErnieBoard::set_controls). std::logic_error
     // without attach_ernie: only the real syscon has pins.
@@ -99,9 +106,9 @@ public:
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
-    // Cmep, the four cores and Venezia, and how often and how long every processor slept.
+    // Cmep, the four cores, Venezia and the VIP, and how often and how long every processor slept.
     struct Work {
-        std::array<std::uint64_t, 6> turns = {}, instructions = {};
+        std::array<std::uint64_t, 7> turns = {}, instructions = {};
         std::uint64_t sleeps = 0;
         Picoseconds slept = 0;
     };
@@ -121,6 +128,7 @@ public:
         Stopped,  // diagnostics stopped the run: cmep.diag.report() says why
         Reached,  // the progress code asked for was shown
         Ended,    // end_run was called
+        PoweredOff,  // the syscon closed its link; nothing here runs again
     };
     // Runs until: `max_instructions` in total (Cmep + ARM), every processor asleep with
     // nothing able to wake it, a diagnostic stop, or `until` (a progress code) appears.
@@ -179,6 +187,7 @@ private:
     enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kProcessors = 7, kNobody = kProcessors };
     static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores;  // for diagnostics, where each core counts
     static_assert(kVip0 + Vip::kCores == Diagnostics::kProcessors);
+    static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
@@ -264,6 +273,7 @@ private:
     std::optional<unsigned> until_;
     bool reached_ = false;
     bool ended_ = false;
+    bool powered_off_ = false;
     std::vector<Progress> progress_;
     Work work_;
     Picoseconds next_second_ = 1'000'000'000'000;
