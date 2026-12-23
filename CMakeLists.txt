@@ -204,7 +204,7 @@ foreach(t
         arm_code_dropped_on_invalidate arm_code_dropped_through_alias arm_code_dropped_in_own_block
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
-        gic_registers gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
+        gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_deadlock_reported

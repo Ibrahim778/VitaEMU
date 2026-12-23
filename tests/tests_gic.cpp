@@ -137,6 +137,20 @@ void gic_registers() {
 }
 
 // What the non-secure world sees and can change.
+// An access that is not aligned is none of the controller's: refused, and nothing changed.
+void gic_unaligned() {
+    Rig g;
+    const auto refused = [&](Addr offset) {
+        return throws<UnmappedOffset>([&] { g.d(offset); }) && throws<UnmappedOffset>([&] { g.d(offset, 0xFFFFFFFF); });
+    };
+    CHECK(refused(ICDIPR + 0xFD) && refused(ICDIPTR + 0xFF) && refused(ICDIPR + 0x21));
+    CHECK(refused(ICDISR + 6) && refused(ICDISER + 5) && refused(ICDICER + 0x1D));
+    CHECK(g.d(ICDIPR + 0x20) == 0 && g.d(ICDIPR + 0xFC) == 0 && g.d(ICDIPTR + 0xFC) == 0);
+    CHECK(g.d(ICDISR + 4) == 0 && g.d(ICDISER + 4) == 0);
+    g.b(ICDIPR + 0xFF, 0xF8);  // a byte is aligned anywhere
+    CHECK(g.b(ICDIPR + 0xFF) == 0xF8);
+}
+
 void gic_views() {
     Rig g;
     g.start();
@@ -413,6 +427,7 @@ void gic_bad_end() {
 
 void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gic_registers"] = gic_registers;
+    tests["gic_unaligned"] = gic_unaligned;
     tests["gic_views"] = gic_views;
     tests["gic_delivery"] = gic_delivery;
     tests["gic_preemption"] = gic_preemption;

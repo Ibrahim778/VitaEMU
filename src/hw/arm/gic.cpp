@@ -270,6 +270,8 @@ void Gic::cpu_write(Addr offset, unsigned size, std::uint32_t value) {
 std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
     const auto [core, secure] = asker();
     const auto within = [&](Addr base, Addr length) { return offset >= base && offset < base + length; };
+    if (offset % size != 0)
+        throw UnmappedOffset("interrupt distributor", offset);
     // A byte or a word of the registers that have a byte for each interrupt; those the
     // asker has no business with read 0.
     if ((size == 1 || size == 4) && (within(ICDIPR, kInterrupts) || within(ICDIPTR, kInterrupts))) {
@@ -302,6 +304,8 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
 void Gic::dist_write(Addr offset, unsigned size, std::uint32_t value) {
     const auto [core, secure] = asker();
     const auto within = [&](Addr base, Addr length) { return offset >= base && offset < base + length; };
+    if (offset % size != 0)
+        throw UnmappedOffset("interrupt distributor", offset);
     if ((size == 1 || size == 4) && (within(ICDIPR, kInterrupts) || within(ICDIPTR, kInterrupts))) {
         for (unsigned n = 0; n < size; n++) {
             const unsigned id = (offset & 0xFF) + n;
