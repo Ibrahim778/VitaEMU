@@ -65,6 +65,7 @@ inline std::string env_or_skip(const char* name) {
     return value;
 }
 
+void register_psp_bench_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m3_tests(std::map<std::string, std::function<void()>>& tests);
 void register_mep_tests(std::map<std::string, std::function<void()>>& tests);

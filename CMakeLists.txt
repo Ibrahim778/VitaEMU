@@ -137,7 +137,8 @@ add_library(vitaemu_psp STATIC
     src/hw/psp/psp_system.cpp
     src/hw/psp/psp_dma.cpp
     src/hw/psp/psp_display.cpp
-    src/hw/psp/kermit.cpp)
+    src/hw/psp/kermit.cpp
+    src/hw/psp/psp_bench.cpp)
 target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_hw)
 
 add_library(vitaemu_k0r STATIC
@@ -236,6 +237,11 @@ target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
 target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
 
+# The bench for the PSP hardware: our own programs only; the window is vitaemu's.
+add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
+target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp)
+
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 
@@ -250,7 +256,8 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
-    tests/tests_ge.cpp)
+    tests/tests_ge.cpp
+    tests/tests_psp_bench.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge)
 
 foreach(t
@@ -328,6 +335,7 @@ foreach(t
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
         psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_dma psp_display psp_in_step
         psp_picture_to_arm
+        psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
