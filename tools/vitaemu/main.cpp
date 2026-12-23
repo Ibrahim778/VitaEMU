@@ -30,6 +30,7 @@
 #include "firmware/keys_page.h"
 #include "machine/run_command.h"
 
+#include "speaker.h"
 #include "window.h"
 
 using namespace vitaemu;
@@ -43,7 +44,7 @@ void usage(std::FILE* to) {
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
-        "              [--syscon firmware|model] [--window] [--picture <file>]\n"
+        "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--seconds <n>] [--input <file>] [--keep-writes]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -73,6 +74,7 @@ void usage(std::FILE* to) {
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
         "       stick left|right <x> <y>. The keys work when it is over.\n"
+        "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
@@ -98,7 +100,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"syscon", true}, {"picture", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
+    {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
     {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
 };
 
@@ -172,6 +174,8 @@ RunRequest request_from(const Options& options) {
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
         request.picture_file = it->second;
+    if (const auto it = options.find("sound"); it != options.end())
+        request.sound_file = it->second;
     request.arm_fresh = options.count("arm-fresh") != 0;
     return request;
 }
@@ -223,12 +227,15 @@ int run(const Options& options) {
     if (!options.count("keep-writes"))
         storage = std::make_shared<ScratchBlockDevice>(storage);
     std::unique_ptr<Window> window;
+    std::unique_ptr<Speaker> speaker;
     if (options.count("window")) {
         window = std::make_unique<Window>();
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
         if (syscon_firmware)
             request.controls = [&window] { return window->controls(); };
+        speaker = std::make_unique<Speaker>();
+        request.play = [&speaker](const std::vector<std::int16_t>& samples) { speaker->play(samples); };
         request.quit = [&window] { return window->closed(); };
     }
     return run_second_loader(*storage, console, keys, request);

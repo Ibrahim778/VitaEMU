@@ -1,6 +1,7 @@
 # Sound
 
-Nothing is heard. What is here lets the drivers start and keeps their threads in time.
+What memory gives the sound devices is heard: `--window` plays it, `--sound <file>` writes it to a
+WAV file. The devices themselves only let the drivers start and keep their threads in time.
 
 | Block | Address | Here |
 |---|---|---|
@@ -15,4 +16,14 @@ the command). Such a transfer takes the time that its bytes would play for: 192,
 second (`STANDINS.md`, 107). The driver adds to a chain while it runs, in the word at
 `+0x1C` of its last tag, so that word is read when a tag is done and not before.
 
-Tested by `audio_codec_registers` and `dmac_paces_sound`.
+The driver gives a mixer samples of 16 bits in two channels, 48,000 a second, at `+0x100` and
+`+0x140`; a second transfer takes the result from the mixer (`+0x240`) to the I2S port of the codec.
+`SoundTrack` takes the samples on their way from memory, at the time they play, and adds up what
+plays at once. What goes from one device to another is not counted a second time. The programs
+that the mixers run, their volumes and the codec's are not modelled (`STANDINS.md`, 107). Mixer
+2 and S/PDIF are not listened to.
+
+The machine is slower than a console. The window therefore plays each sound once it is over,
+at its right speed; the file has every sound at its place on the machine's clock.
+
+Tested by `audio_codec_registers`, `dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.

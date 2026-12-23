@@ -48,6 +48,10 @@ struct RunRequest {
     std::function<Controls()> controls;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
+    // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
+    // listens.
+    std::optional<std::filesystem::path> sound_file;
+    std::function<void(const std::vector<std::int16_t>&)> play;
 };
 
 // The last progress code ARM core 0 is known to reach in this build on the real

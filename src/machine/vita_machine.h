@@ -95,6 +95,7 @@ public:
 
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
     ErnieBoard* ernie() { return ernie_.get(); }

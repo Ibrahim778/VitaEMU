@@ -6,7 +6,9 @@
 #include "crypto/crypto.h"
 #include "hw/board/audio_codec.h"
 #include "hw/board/oled_panel.h"
+#include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
+#include "common/io.h"
 #include "hw/register_list.h"
 #include "hw/soc/dma_keyring.h"
 #include "hw/soc/dmac.h"
@@ -352,6 +354,42 @@ void dmac_ciphers_and_hashes() {
     CHECK(!run(plain_one, 0x181, 16));  // a controller without ciphers
 }
 
+Bytes frames(std::vector<std::int16_t> samples) {
+    Bytes bytes;
+    for (const std::int16_t s : samples) {
+        bytes.push_back(static_cast<std::uint8_t>(s));
+        bytes.push_back(static_cast<std::uint8_t>(s >> 8));
+    }
+    return bytes;
+}
+
+void sound_track_places_and_mixes() {
+    using Samples = std::vector<std::int16_t>;
+    constexpr Picoseconds kSecond = 1'000'000'000'000;
+    const auto at = [](std::uint64_t frame) { return frame * kSecond / 48000; };
+    SoundTrack track;
+    CHECK(track.take(at(2)) == Samples(4, 0));  // nothing played: silence, as long as it lasted
+    track.add(at(3), frames({100, -100, 200, -200}));
+    track.add(at(4), frames({30000, -30000, 5, 6}));
+    track.add(at(4), frames({30000, -30000}));
+    CHECK(track.take(at(4)) == (Samples{0, 0, 100, -100}));
+    CHECK(track.take(at(7)) == (Samples{32767, -32768, 5, 6, 0, 0}));  // as loud as can be, and no louder
+    // What comes too late for its place is heard from where the track has got to.
+    track.add(at(1), frames({7, 8}));
+    CHECK(track.take(at(8)) == (Samples{7, 8}) && track.take(at(8)).empty() && track.take(at(3)).empty());
+}
+
+void sound_file_is_wav() {
+    const std::filesystem::path path = scratch_dir("sound_file_is_wav") / "a.wav";
+    {
+        SoundFile file(path);
+        file.add({1, -1});
+        file.add({2, -2});
+    }
+    CHECK(read_file(path.string()) == hex("524946462c00000057415645666d7420100000000100020080bb000000ee02000400100064617461080000000100ffff0200feff"));
+    CHECK(throws<std::runtime_error>([&] { SoundFile(path / "no" / "such.wav"); }));
+}
+
 void dmac_paces_sound() {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
@@ -370,6 +408,16 @@ void dmac_paces_sound() {
     d.dmac.write(5 * 0x80 + 0x28, 4, 1);
     d.scheduler.advance(kMillisecond);
     CHECK(d.line.size() == 3 && d.dmac.read(5 * 0x80 + 0x24, 4) == 0 && !d.diag.stopped());
+    // It is heard, from when it began; what goes on from one device to another is not again.
+    std::vector<std::pair<Picoseconds, Bytes>> heard;
+    d.dmac.on_sound = [&](Picoseconds from, ByteSpan samples) { heard.emplace_back(from, Bytes(samples.begin(), samples.end())); };
+    d.bus.write(0x1000'0000, 4, 0x1234'5678);
+    d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0100, kPort, kAsks, 0xFFFF'FFFF);
+    d.tag(0x1000'1020, 0xE04A'0240, 0xE042'0100, 0x5500'0000 | 192, kAsks, 0xFFFF'FFFF);
+    d.dmac.write(5 * 0x80 + 0x20, 4, 0x1000'1000);
+    d.dmac.write(6 * 0x80 + 0x20, 4, 0x1000'1020);
+    d.scheduler.advance(kMillisecond);
+    CHECK(heard.size() == 1 && heard[0].first == 3 * kMillisecond && heard[0].second.size() == 192 && rd32(heard[0].second, 0) == 0x1234'5678);
     // What is recorded is silence.
     d.bus.write(0x1000'2000, 4, 7);
     d.tag(0x1000'1000, 0xE042'0000, 0x1000'2000, 0x0500'0000 | 192, 1u << 14, 0xFFFF'FFFF);
@@ -405,6 +453,8 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["audio_codec_registers"] = audio_codec_registers;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
+    tests["sound_track_places_and_mixes"] = sound_track_places_and_mixes;
+    tests["sound_file_is_wav"] = sound_file_is_wav;
     tests["dmac_paces_sound"] = dmac_paces_sound;
     tests["register_list_starts"] = register_list_starts;
 }

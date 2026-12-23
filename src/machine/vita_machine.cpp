@@ -221,6 +221,11 @@ void VitaMachine::map_lowio() {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
         if (n == 5)
             dmac->keys = cmep.dma_keyring;
+        if (n == 4)
+            dmac->on_sound = [this](Picoseconds from, ByteSpan samples) {
+                if (on_sound)
+                    on_sound(from, samples);
+            };
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);

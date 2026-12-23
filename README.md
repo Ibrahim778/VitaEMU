@@ -17,7 +17,7 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 
 Two parts are *models*: they answer as the firmware of the chip would, without running it.
 They are the GPU's microkernel and Venezia, the media processor. The GPU's shader programs
-are run for what they are, in software. There is no sound and no network yet,
+are run for what they are, in software. There is no network yet,
 and a boot takes about 15 times as long as on the console.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
@@ -79,7 +79,7 @@ it against its own checksum. It writes nothing, and nothing runs that firmware y
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
-            [--syscon firmware|model] [--window] [--picture <file>]
+            [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--seconds <n>] [--input <file>] [--keep-writes]
 ```
 
@@ -116,6 +116,9 @@ reported as information ("stopped beyond what this build models"). Anything else
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
   picture; `lift`; or `stick left` or `stick right` and two numbers from 0 to 255. `#`
   begins a comment. Example: `12000 push cross`.
+- `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
+  machine's own clock. With `--window` it is heard: each sound once it is over, at its right
+  speed, because the machine is slower than that.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.

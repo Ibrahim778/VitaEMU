@@ -34,6 +34,8 @@ public:
 
     std::function<void(unsigned line, bool level)> on_interrupt;  // 0 is the controller's first
     std::function<void()> on_alarm_set;                           // an event was scheduled
+    // What memory gave a sound device, and when it began to play; said once it is over.
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -59,7 +61,7 @@ private:
     bool put(const Tag& tag, Addr at, ByteSpan data);
     bool done(Channel& channel, const Tag& tag);
     bool paced(const Tag& tag);
-    bool sound(const Tag& tag);
+    bool sound(const Tag& tag, Picoseconds began);
     void start(Channel& channel, const Tag& tag);
     void chain(Channel& channel, std::uint32_t first);
     void cancel(Channel& channel);

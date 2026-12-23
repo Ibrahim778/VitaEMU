@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <stdexcept>
 
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
 #include "firmware/syscon_update.h"
+#include "hw/board/sound_track.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
 #include "machine/vita_machine.h"
@@ -145,9 +147,28 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
 
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
+    SoundTrack track;
+    std::unique_ptr<SoundFile> sound_file;
+    if (request.sound_file)
+        sound_file = std::make_unique<SoundFile>(*request.sound_file);
+    const auto listen = [&](Picoseconds until) {
+        if (!sound_file && !request.play)
+            return;
+        const std::vector<std::int16_t> samples = track.take(until);
+        if (sound_file)
+            sound_file->add(samples);
+        if (request.play)
+            request.play(samples);
+    };
+    if (sound_file || request.play)
+        vm.on_sound = [&](Picoseconds from, ByteSpan samples) { track.add(from, samples); };
+    // A piece is known once it is over, so the track is taken as it was this long ago.
+    constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
     std::size_t step = 0;
     Controls user;
     vm.on_picture = [&] {
+        if (vm.scheduler.now() > kLongestPiece)
+            listen(vm.scheduler.now() - kLongestPiece);
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= vm.scheduler.now())
             next = request.input[step++].controls;
@@ -169,6 +190,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             vm.end_run();
         });
     const VitaMachine::End end = vm.run(request.max_instructions, request.until);
+    listen(vm.scheduler.now());
 
     const std::uint64_t on_cmep = machine.cpu.instructions();
     std::uint64_t on_arm = 0;
@@ -229,6 +251,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         break;
     }
     }
+    if (request.sound_file)
+        say("what was played is in " + request.sound_file->string());
     if (request.picture_file) {
         Picture picture;
         if (vm.picture(picture)) {
