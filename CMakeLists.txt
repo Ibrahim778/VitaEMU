@@ -246,6 +246,11 @@ add_library(vitaemu_ge STATIC
 # Workers is built with the SGX, RegisterList with the other devices.
 target_link_libraries(vitaemu_ge PUBLIC vitaemu_core vitaemu_ernie vitaemu_hw)
 
+# The PSP side's crypto engine.
+add_library(vitaemu_kirk STATIC
+    src/hw/psp/kirk.cpp)
+target_link_libraries(vitaemu_kirk PUBLIC vitaemu_core vitaemu_crypto vitaemu_firmware)
+
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
@@ -275,9 +280,9 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
-    tests/tests_ge.cpp
+    tests/tests_ge.cpp tests/tests_kirk.cpp
     tests/tests_psp_bench.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -357,6 +362,8 @@ foreach(t
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
+        kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
+        kirk_elliptic kirk_missing_keys kirk_stops
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes

@@ -110,6 +110,18 @@ bool rsa_verify_sha256(const RsaPublicKey& key, ByteSpan digest32, ByteSpan sign
 // is zero or even.
 Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus);
 
+// A short Weierstrass curve y^2 = x^3 + ax + b over a prime field, given by its numbers
+// (there is no built-in curve). Numbers are big-endian, g is x then y. A point is x then y,
+// each half of the string.
+struct EcCurve {
+    Bytes p, a, b, n, g;
+};
+// scalar * point. Empty if the point is not on the curve or the scalar is not in [1, n).
+// Throws std::invalid_argument for numbers that are no curve.
+Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point);
+// ECDSA (FIPS 186-4) over `hash`; rs is r then s, each half.
+bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, ByteSpan rs);
+
 // zlib streams. Inflate stops at the end of the stream and ignores bytes after it;
 // a stream that is corrupt, ends early, or expands past max_output throws FormatError.
 // The default limit is far above any firmware segment and stops a crafted stream from
