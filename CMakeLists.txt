@@ -118,6 +118,7 @@ target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 add_library(vitaemu_mep STATIC
     src/cpu/mep/ivc2.cpp
     src/cpu/mep/bit_reader.cpp
+    src/cpu/mep/bin_writer.cpp
     src/cpu/mep/mep.cpp
     src/cpu/mep/mep_decode.cpp
     src/cpu/mep/mep_control_bus.cpp)
@@ -141,6 +142,8 @@ add_library(vitaemu_ernie STATIC
     src/hw/board/touch_panel.cpp
     src/hw/board/audio_codec.cpp
     src/hw/venezia/venezia.cpp
+    src/hw/venezia/cabac_unit.cpp
+    src/hw/venezia/cabac_tables.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp
