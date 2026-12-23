@@ -233,7 +233,8 @@ Shape shape_of(const TextureWords& w) {
         throw GpuUnknown("a texture whose addresses count pixels");
     if (w[0] & 0x1800'0000)
         throw GpuUnknown("a texture with gamma");
-    s.levels = type == 6 ? 1 : (w[0] >> 17 & 15) + 1;
+    const unsigned copies = w[0] >> 17 & 15;
+    s.levels = type == 6 || copies == 15 ? 1 : copies + 1;  // 15: made with a count of none at all
     if (s.levels > 1) {
         if (s.layout == Layout::Tiled || !std::has_single_bit(s.width) || !std::has_single_bit(s.height))
             throw GpuUnknown("a texture of type " + std::to_string(type) + " and " + std::to_string(s.width) + " x " + std::to_string(s.height) + " with smaller copies of itself");

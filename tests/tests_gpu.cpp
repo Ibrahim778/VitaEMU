@@ -577,7 +577,7 @@ void gpu_texture_levels() {
         TextureCache cache;
         return throws<GpuUnknown>([&] { cache.get(view, words); });
     };
-    CHECK(!stops(3, 16, 1 << 17, 0) && stops(3, 20, 1 << 17, 0) && stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && stops(3, 16, 1 << 17, 0x0400'0000));
+    CHECK(!stops(3, 20, 15 << 17, 0) && !stops(3, 16, 1 << 17, 0) && stops(3, 20, 1 << 17, 0) && stops(4, 32, 1 << 17, 0) && stops(3, 16, 5 << 17, 0) && stops(3, 16, 1 << 17, 0x0400'0000));
 }
 
 // A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
