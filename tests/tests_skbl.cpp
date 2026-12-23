@@ -35,17 +35,21 @@ using testfw::RealFirmware;
 
 namespace {
 
-// Where this build ends on the console as generated: a development kit's debug hardware.
-struct KnownEnd {
-    const char *kind, *detail;
-};
-constexpr KnownEnd kDefaultEnd = {"bus fault", "core 0: read of 4 bytes at e5800040"};
+// The console as generated goes on to the home screen, which is far for a test. Its whole runs
+// end at a set time on the machine's clock, after the kit's debug modules have met the
+// communication processor and started the blocks that only they use. A stop of the
+// test's own, so that the digest of a run says where every processor was.
+constexpr Picoseconds kEndAt = 450'000'000'000;
+constexpr const char *kEndKind = "end of the test", *kEndDetail = "the set time";
 // The kernel's core modules in its own order, and before them the one that starts them.
 const std::vector<std::string> kModules = {
     "ScePsp2BootConfig", "SceSysmem", "SceExcpmgr", "SceKernelIntrMgr", "SceKernelBusError", "SceSystimer", "SceSblACMgr",
     "SceKernelThreadMgr", "SceKernelDmacMgr", "SceSblSmschedProxy", "SceSblAuthMgr", "SceProcessmgr", "SceIofilemgr", "SceKernelModulemgr"};
+// What a development kit starts next: its debug channel to the communication processor.
+const std::vector<std::string> kKitModules = {"SceSDbgSdio", "SceDeci4pSDfMgr"};
 constexpr std::size_t kCodesToA9 = 18 + 3 * 10;  // progress codes, core 0's and the others'
-constexpr std::uint64_t kLimit = 200'000'000;  // about three times what a whole run takes
+constexpr std::uint64_t kLimit = 200'000'000;  // about three times what a run to 0xA9 takes
+constexpr std::uint64_t kWholeLimit = 2'000'000'000;  // far more than a run to kEndAt takes
 
 std::string hex_of(ByteSpan s) {
     static const char digits[] = "0123456789abcdef";
@@ -184,16 +188,22 @@ struct Skbl {
         // Secure_kernel waits for the next request.
         CHECK(vm.cmep.cpu.sleeping() && vm.cmep.cpu.can_wake());
     }
-    // Runs on from 0xA9 to the place where this build is known to end
-    // (docs/boot/kernel-boot-loader.md, "What runs today"): the stop's kind, and how its
-    // text begins. No further progress code comes.
-    void to_the_stop(const std::string& kind, const std::string& detail) {
-        const VitaMachine::End end = vm.run(kLimit);
+    // Runs on from 0xA9 to kEndAt. No further progress code comes.
+    void to_the_end() {
+        vm.scheduler.schedule(kEndAt - vm.scheduler.now(), [this] { vm.cmep.diag.stop(kEndKind, 0, kEndDetail); });  // of no processor
+        const VitaMachine::End end = vm.run(kWholeLimit);
         const StopReport& r = vm.cmep.diag.report();
         std::printf("  the end: %s: %s\n", r.kind.c_str(), r.detail.substr(0, 60).c_str());
         CHECK(end == VitaMachine::End::Stopped);
-        CHECK(r.kind == kind && r.detail.find(detail) == 0);
+        CHECK(r.kind == kEndKind && r.detail.find(kEndDetail) == 0);
         CHECK(codes_since_release().size() == kCodesToA9);
+    }
+    // Whether the modules started are the core ones and then the kit's, in that order.
+    bool kit_started() {
+        std::vector<std::string> expected = kModules;
+        expected.insert(expected.end(), kKitModules.begin(), kKitModules.end());
+        const std::vector<std::string> started = modules_started();
+        return started.size() >= expected.size() && std::equal(expected.begin(), expected.end(), started.begin());
     }
     // The names of the modules reported as started on port 1, in order. A report is a line
     // "[Name   ]:..." with " OK" in it; its text is the firmware's and is not repeated here.
@@ -432,12 +442,12 @@ void boot_for_digest(const std::string& test, RealFirmware& real, const MachineO
     Skbl s(real, options);
     s.to_a9();
     if (whole)
-        s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
+        s.to_the_end();
     keep_digest(test, s.vm);
 }
 
 // What the loader and the kernel ask the eMMC for from now on: reading, and no command
-// that writes or erases.
+// that erases. A run that gets as far as the mounting of the partitions writes blocks too.
 // `also` sees every line too.
 void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands, std::function<void(const std::string&)> also = {}) {
     s.vm.cmep.diag.set_sink([&commands, also](const std::string& line) {
@@ -449,16 +459,16 @@ void note_card_commands(Skbl& s, std::map<unsigned, unsigned>& commands, std::fu
     s.vm.cmep.diag.enable(Channel::Mmio, false);
     s.vm.cmep.diag.enable(Channel::Emmc, true);
 }
-void only_reads(const std::map<unsigned, unsigned>& commands) {
+void known_commands(const std::map<unsigned, unsigned>& commands, bool writes = false) {
     CHECK(commands.count(18) == 1);
     for (const auto& [index, count] : commands) {
         std::printf("  CMD%u: %u\n", index, count);
-        const std::vector<unsigned> known = {0, 1, 2, 3, 5, 6, 7, 8, 9, 13, 16, 18, 23, 55};
-        CHECK(std::find(known.begin(), known.end(), index) != known.end());
+        const std::vector<unsigned> known = {0, 1, 2, 3, 5, 6, 7, 8, 9, 13, 16, 17, 18, 23, 30, 55};  // 30 asks about write protection
+        CHECK(std::find(known.begin(), known.end(), index) != known.end() || (writes && (index == 24 || index == 25)));
     }
 }
 
-// To where this build ends, on the console as generated: a development kit's branches.
+// To kEndAt on the console as generated: a development kit's branches.
 void kernel_starts() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
@@ -475,9 +485,9 @@ void kernel_starts() {
     s.to_a9();
     std::map<unsigned, unsigned> commands;
     note_card_commands(s, commands);
-    s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
-    only_reads(commands);
-    CHECK(s.modules_started() == kModules);
+    s.to_the_end();
+    known_commands(commands, true);
+    CHECK(s.kit_started());
     // By now the non-secure world's loader has said something too, on the same port.
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(port == 1 ? s.sent_since_release(port).size() > 232 : s.sent_since_release(port).empty());
@@ -510,7 +520,7 @@ void kernel_starts_silent() {
     for (int i = 0; i < 100 && seen.size() < wanted.size() && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped());
-    only_reads(commands);
+    known_commands(commands);
     CHECK(seen == wanted);
     CHECK(ddrc1 == 0);
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
@@ -592,8 +602,8 @@ void skbl_syscon_model() {
     RealFirmware real(fw, key_dir);
     Skbl s(real, {}, true);
     s.to_a9();
-    s.to_the_stop(kDefaultEnd.kind, kDefaultEnd.detail);
-    CHECK(s.modules_started() == kModules);
+    s.to_the_end();
+    CHECK(s.kit_started());
 }
 
 // The runs of the tests above were one and the same. ctest runs those first.
@@ -615,21 +625,26 @@ void skbl_same_run() {
     const std::string codes = reference.substr(0, end);
     for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
         CHECK(codes.find(std::string(who) + " 0xa9 ") != std::string::npos);
+    // skbl_slice_1 ends at 0xA9, and the syscon goes on talking after it: of that run the
+    // codes are compared, not the last thing the syscon said.
+    const auto progress_of = [](const std::string& digest) { return digest.substr(0, digest.find("syscon ")); };
     for (const char* test : {"skbl_repeatable", "skbl_slice_1", "skbl_slice_16", "skbl_slice_4096", "skbl_fresh"})
-        if (digest_of(test) != (std::string(test) == "skbl_slice_1" ? codes : reference))
+        if (std::string(test) == "skbl_slice_1" ? progress_of(digest_of(test)) != progress_of(codes) : digest_of(test) != reference)
             throw TestFailure(std::string(test) + " did not run as kernel_starts did: compare their files in " +
                               digest_file(test).parent_path().string());
 }
 
 // The command a person runs, on the real firmware: to 0xA9 with --until, and without
-// it to where this build ends.
+// it to kEndAt, the time a test gives it.
 void run_command_real_to_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
     const auto run = [&](std::optional<unsigned> until, std::vector<std::string>& lines) {
         RunRequest request;
-        request.max_instructions = kLimit;
+        request.max_instructions = until ? kLimit : kWholeLimit;
+        if (!until)
+            request.time_limit = kEndAt;
         request.until = until;
         request.syscon = ernie_config_for(real.console, real.page);
         request.out = [&](const std::string& line) { lines.push_back(line); };
@@ -663,14 +678,13 @@ void run_command_real_to_a9() {
     CHECK(run(std::nullopt, whole) == 0 && !whole.empty());
     for (const char* who : {"arm0", "arm1", "arm2", "arm3"})
         CHECK(starting(whole, std::string(who) + ": progress: 0xa9") == 1);
-    CHECK(starting(whole, "stopped beyond what this build models: bus fault at pc ") == 1);
-    CHECK(std::count_if(whole.begin(), whole.end(), [](const std::string& line) { return line.find("stopped beyond") == 0 && line.find(kDefaultEnd.detail) != std::string::npos; }) == 1);
+    CHECK(starting(whole, "stopped beyond what this build models") == 0);
     std::size_t next = 0;  // the modules' lines, in order
     for (const std::string& line : whole)
         next += next < kModules.size() && line.find("arm0: uart: [" + kModules[next] + " ") == 0 && line.find(" OK") != std::string::npos;
     CHECK(next == kModules.size());
     CHECK(index_of(whole, "second_loader reported success: the ARM is released to run the kernel boot loader") < whole.size());
-    CHECK(whole.back() == "reached 0xa9, the last progress code this build is known to reach: then it stopped, beyond what this build models");
+    CHECK(whole.back() == "reached 0xa9, the last progress code this build is known to reach: still running at the time limit");
     std::printf("  report lines: %zu with --until 0xa9, %zu without\n", to_a9.size(), whole.size());
 }
 

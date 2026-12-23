@@ -3137,6 +3137,65 @@ void vita_machine_dmac_keyring_masked() {
     CHECK(m.cmep.diag.masked(0xE04E0000) && m.cmep.diag.masked(0xE04E03FC) && !m.cmep.diag.masked(0xE04E0400));
 }
 
+// The debug SDIO's functions in the machine: the CP answers on its own time, each channel
+// has its interrupt, DMA controller 6 reaches function 1, and the windows are not traced.
+void vita_machine_debug_sdio() {
+    VitaMachine m(small());
+    std::vector<std::string> lines;
+    m.cmep.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
+    m.cmep.diag.enable(Channel::Mmio, true);
+    const auto write = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
+    const auto read = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at, 4, v));
+        return v;
+    };
+    // The interrupt controller: both lines on, sent to core 0, whose view the host has.
+    write(armmap::gic_distributor, 1), write(armmap::gic_cpu, 1), write(armmap::gic_cpu + 4, 0xF0);
+    for (unsigned line : {178u, 184u}) {
+        CHECK(m.arm_bus.write(armmap::gic_distributor + 0x400 + line, 1, 0x80) && m.arm_bus.write(armmap::gic_distributor + 0x800 + line, 1, 1));
+        write(armmap::gic_distributor + 0x100 + 4 * (line / 32), 1u << line % 32);
+    }
+    // Takes the interrupt that is waiting, if one is; 1023 means none.
+    const auto taken = [&] {
+        const std::uint32_t id = read(armmap::gic_cpu + 0x0C);
+        if (id != 1023)
+            write(armmap::gic_cpu + 0x10, id);
+        return id;
+    };
+    // "Ready" on each function, core 2's channel on function 0: the answer is "down".
+    for (const auto& [base, channel, interrupt] : {std::tuple<Addr, unsigned, unsigned>{0xE5800000, 2, 178}, {0xE5810000, 0, 184}}) {
+        const Addr window = base + 0xC00 + 0x100 * channel, status = base + 0x108 + 0x10 * channel;
+        const std::uint32_t ready[6] = {0x40000016, 0x6000A000, 0x100, 0, 0x0402, 0x0100};
+        for (unsigned n = 0; n < 6; n++)
+            write(window + 0x20 + 4 * n, ready[n]);
+        write(window + 4, 0x16), write(window + 8, 2), write(base + 0x100 + 0x10 * channel, 2);
+        CHECK(read(status) == 0x40000 && taken() == 1023);
+        write(status, 0x40000);
+        m.scheduler.advance(100'000'000);
+        CHECK(read(status) == 7 && read(base + 0x800 + 0x100 * channel) == 0x14 && taken() == interrupt);
+        CHECK(read(base + 0x800 + 0x100 * channel + 0x20 + 16) == 0x100);
+        write(status, 7);
+        taken();  // the level is down; what was pending of it goes
+        CHECK(taken() == 1023);
+    }
+    // A notice of the kit's settings, by DMA.
+    const Addr source = 0x40002000;
+    const std::uint32_t notice[5] = {0x40000400, 0x0000A000, 0x2000, 0, 0x0106};
+    for (unsigned n = 0; n < 5; n++)
+        write(source + 4 * n, notice[n]);
+    write(0xE5810C00, 0), write(0xE5810C04, 0x400), write(0xE5810C08, 1), write(0xE5810100, 2);
+    write(0xE5810108, 0x20000), write(0xE5810100, 4);
+    CHECK(read(0xE5810100) == 4);
+    for (const auto& [at, value] : {std::pair{0x00u, source}, {0x04u, 0xE5810000u}, {0x08u, 0x40000400u}, {0x0Cu, 0x00101000u}, {0x18u, 0x400000u}, {0x1Cu, 1u}})
+        write(0xE50C0000 + at, value);
+    CHECK(read(0xE5810100) == 0 && !m.cmep.diag.stopped());
+    for (const std::string& line : lines)
+        if (line.find("e5800c") != std::string::npos || line.find("e5810c") != std::string::npos)
+            CHECK(line.find("<masked>") != std::string::npos);
+    CHECK(m.cmep.diag.masked(0xE5800800) && m.cmep.diag.masked(0xE5810FFF) && !m.cmep.diag.masked(0xE5810100));
+}
+
 // ---- four cores together
 
 void vita_machine_four_cores_start() {
@@ -3470,6 +3529,7 @@ void vita_machine_soc_map() {
         {0xE0400800, false}, {0xE0400804, false}, {0xE0400924, false}, {0xE040092C, false}, {0xE0400934, false}, {0xE040093C, false},
         {0xE04E0400, false}, {0xE04E0404, false},
         {armmap::pl310 + 0x104, true}, {armmap::pervasive + 0x3C, true},
+        {0xE50D1048, true}, {0xE50D1050, true}, {0xE50D10C0, true}, {0xE50D10C4, true},
     };
     for (Addr n = 0; n < 6; n++) {
         all.push_back({0xEC070078 + n * 0x100000, false});
@@ -4052,6 +4112,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
+    tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
     tests["vita_machine_barrier"] = vita_machine_barrier;

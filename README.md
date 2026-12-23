@@ -180,9 +180,10 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
-  `irq`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
+  `irq`, `cp`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
   changes of world, sleep and wake. `irq` is what the interrupt controller does:
-  interrupts sent, taken and ended, and the cores' lines. Values read from or written to key registers, and the
+  interrupts sent, taken and ended, and the cores' lines. `cp` is each packet between the
+  kit and its communication processor: link, protocol, code and size. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
 
@@ -224,9 +225,10 @@ written, and it turns its default switches on, the serial banner among them;
 `--dip 32` alone makes a console on which the secure kernel boot loader prints
 nothing; second_loader still sends its one warning line.
 
-**To get to the home screen, make the console with `--dip 32 --dip 197 --dip 203`.** With no switch the
-kernel looks for a development kit's debug hardware, which is not there yet, and the run stops. `--dip 32`
-avoids that; 197 is the loader's and the kernel's text on UART 1, and 203 keeps the loader from turning 197 off.
+**The home screen.** A console made with no switch is a development kit in development mode, and reaches the home screen
+with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
+other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--dip 32` makes a console in release mode,
+which starts none of the kit's debug modules.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows

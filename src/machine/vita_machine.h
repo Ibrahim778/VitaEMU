@@ -19,6 +19,8 @@
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
+#include "hw/devkit/cp.h"
+#include "hw/devkit/debug_sdio.h"
 #include "hw/gpu/sgx.h"
 #include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
@@ -47,6 +49,8 @@ inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE310
 inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
 inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
+// The debug SDIO's two functions: a development kit's links to its communication processor.
+inline constexpr Addr debug_sdio0 = 0xE5800000, debug_sdio1 = 0xE5810000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 }
 
@@ -221,6 +225,7 @@ private:
     void map_display();
     void map_gpu();
     void map_vip();
+    void map_devkit();
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
     RunResult run_slice(unsigned processor, std::uint64_t count);
@@ -255,6 +260,8 @@ private:
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
+    std::array<std::shared_ptr<DebugSdio>, 2> debug_sdio_;
+    std::unique_ptr<Cp> cp_;
     std::array<std::unique_ptr<ArmCore>, 4> cores_;
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time

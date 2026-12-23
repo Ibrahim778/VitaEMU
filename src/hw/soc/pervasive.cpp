@@ -54,7 +54,7 @@ bool is_zero(Addr o) {
 // Resets at 0x1000 and gates at 0x2000 of blocks SKBL starts, by their common offset.
 bool is_skbl_block(Addr o) {
     switch (o) {
-    case 0x024: case 0x028: case 0x040: case 0x048:
+    case 0x024: case 0x028: case 0x040: case 0x044: case 0x048:  // 0x044: the debug SDIO's function 1
     case 0x050: case 0x054: case 0x058: case 0x05C: case 0x060: case 0x064: case 0x068:  // the DMA controllers
     case 0x154: case 0x158: case 0x164: case 0x170: case 0x174:
         return true;

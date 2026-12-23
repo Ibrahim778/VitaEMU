@@ -11,6 +11,8 @@
 #include "hw/register_list.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/arm/global_timer.h"
+#include "hw/soc/perf_monitor.h"
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
@@ -84,6 +86,10 @@ constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
 constexpr Picoseconds kLinkPatience = 5 * kSecond;  // the syscon opens its link after 1.75 s
+// The communication processor's clock when the machine's is 0: the start of 2026. A fixed
+// date, so that runs repeat (docs/STANDINS.md).
+constexpr std::uint32_t kCpDate = 1'767'225'600;
+constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};  // of the first channel of each function
 }  // namespace
 
 VitaMachine::VitaMachine(const MachineOptions& options)
@@ -148,6 +154,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     map_lowio();
     map_display();
     map_gpu();
+    map_devkit();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -267,6 +274,13 @@ void VitaMachine::map_lowio() {
                 if (on_sound)
                     on_sound(from, samples);
             };
+        if (n == 6)
+            dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
+                if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0
+                    return false;
+                debug_sdio_[1]->fifo_write(data);
+                return true;
+            };
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);
@@ -326,6 +340,28 @@ void VitaMachine::map_gpu() {
     const auto gpu = std::make_shared<Sgx>(arm_bus, cmep.diag, [this] { return now(); });
     gpu->on_interrupt = [this](bool level) { gic_->set_line(52, level); };
     arm_bus.map_device(armmap::gpu, 0x20000, gpu);
+}
+
+// A development kit's communication processor, with no PC, at the other end of the two
+// debug SDIO functions: a channel for each core, and two.
+void VitaMachine::map_devkit() {
+    static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
+    cp_ = std::make_unique<Cp>(kCpDate, scheduler, cmep.diag, [this] { return now(); });
+    cp_->send = [this](unsigned link, unsigned channel, Bytes packet) { debug_sdio_[link]->send(channel, std::move(packet)); };
+    cp_->on_alarm_set = [this] { wake_ends_slice(); };
+    for (unsigned function = 0; function < 2; function++) {
+        const auto block = std::make_shared<DebugSdio>(function, function ? 2 : 4, cmep.diag);
+        debug_sdio_[function] = block;
+        block->on_message = [this, function](unsigned channel, const Bytes& packet) { cp_->receive(function, channel, packet); };
+        block->on_interrupt = [this, function](unsigned channel, bool level) { gic_->set_line(kDebugSdioInterrupt[function] + channel, level); };
+        arm_bus.map_device(kAt[function], DebugSdio::kSize, block);
+        // What goes through the windows has the kernel's text in it.
+        cmep.diag.mask_range(kAt[function] + 0x800, 0x800);
+    }
+    // DTrace starts the private region's global timer from 0 and reads its time from it.
+    arm_bus.map_device(0x1A000200, 0x100, std::make_shared<GlobalTimer>([this] { return now(); }));
+    // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
+    arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }

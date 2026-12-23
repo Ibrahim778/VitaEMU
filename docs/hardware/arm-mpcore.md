@@ -89,7 +89,10 @@ line is taken once by whichever of its targets comes first, and is pending again
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
 
-Not there, so a stop: the pending and active registers (`+0x200`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
+The set-pending registers (`+0x200`) read what is waiting, enabled and targeted or not: in the non-secure view,
+its own interrupts only. `SceSDfMgr` reads them.
+
+Not there, so a stop: writes to them, the clear-pending and active registers (`+0x280`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
 interrupt that is not the last one the core took, and target filter 3, stop the run
 too: the architecture does not say what they do.
 
@@ -99,6 +102,12 @@ enables 33 (the bus error module), 135 and 200 (the Cmep's mailbox word), and no
 interrupt is taken up to progress code `0xA9`. After it the kernel's loader enables 201
 (the Cmep's second word) and takes it for every answer of the module decrypter.
 `vitaemu run --trace irq` shows what happens here.
+
+## Global timer (`GlobalTimer`, `0x1A000200`, size `0x100`)
+
+A 64-bit counter all cores share. A development kit's DTrace driver writes it to 0, switches it on and takes its time
+from it, at 333 ticks every 2000 ns. Here: the counter (`+0x0`, `+0x4`, written only while off) and bit 0 of the control
+(`+0x8`). The comparator, its interrupt and the prescaler are not modelled and stop.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 

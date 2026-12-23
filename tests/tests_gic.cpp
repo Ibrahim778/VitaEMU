@@ -18,8 +18,8 @@ namespace {
 // Offsets, by the names of the GIC architecture's first version.
 constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
                ICCABPR = 0x1C;
-constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDIPR = 0x400,
-               ICDIPTR = 0x800, ICDSGIR = 0xF00;
+constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
+               ICDIPR = 0x400, ICDIPTR = 0x800, ICDSGIR = 0xF00;
 
 struct Rig {
     Diagnostics diag;
@@ -121,7 +121,7 @@ void gic_registers() {
         CHECK(stops([&] { (void)g.c(o); }));
     for (Addr o : {0x20u, 0xFCu, Addr{ICCIAR}, Addr{ICCRPR}, Addr{ICCHPIR}})
         CHECK(stops([&] { g.c(o, 0); }));
-    for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x200u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC40u, Addr{ICDSGIR}, 0xFE0u})
+    for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x220u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC40u, Addr{ICDSGIR}, 0xFE0u})
         CHECK(stops([&] { (void)g.d(o); }));
     for (Addr o : {Addr{ICDICTR}, 0x200u, 0x280u, 0xC00u})
         CHECK(stops([&] { g.d(o, 0); }));
@@ -349,6 +349,25 @@ void gic_preemption() {
     CHECK(!g.diag.stopped());
 }
 
+// The set-pending registers say what waits, whether or not it is enabled or has a target.
+void gic_pending() {
+    Rig g;
+    g.on(0, true);
+    for (unsigned w = 0; w < 8; w++)
+        CHECK(g.d(ICDISPR + 4 * w) == 0);
+    g.gic.set_line(177, true);
+    g.gic.set_line(184, true);
+    CHECK(g.d(ICDISPR + 20) == (1u << 17 | 1u << 24));
+    g.gic.set_line(177, false);
+    CHECK(g.d(ICDISPR + 20) == 1u << 24);
+    g.d(ICDSGIR, 0x02000005);  // a software interrupt to this core
+    CHECK(g.d(ICDISPR) == 1u << 5);
+    // The non-secure world sees what is its own.
+    CHECK(g.on(0, false).d(ICDISPR + 20) == 0 && g.d(ICDISPR) == 0);
+    g.on(0, true).d(ICDISR + 20, 1u << 24);
+    CHECK(g.on(0, false).d(ICDISPR + 20) == 1u << 24);
+}
+
 void gic_sgi() {
     Rig g;
     g.start();
@@ -455,6 +474,7 @@ void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gic_edges"] = gic_edges;
     tests["gic_preemption"] = gic_preemption;
     tests["gic_sgi"] = gic_sgi;
+    tests["gic_pending"] = gic_pending;
     tests["gic_special_ids"] = gic_special_ids;
     tests["gic_bad_end"] = gic_bad_end;
 }
