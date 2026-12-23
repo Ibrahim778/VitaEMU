@@ -11,6 +11,7 @@
 #include "hw/register_list.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/arm/global_timer.h"
 #include "hw/soc/perf_monitor.h"
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dmac.h"
@@ -330,6 +331,8 @@ void VitaMachine::map_devkit() {
         // What goes through the windows has the kernel's text in it.
         cmep.diag.mask_range(kAt[function] + 0x800, 0x800);
     }
+    // DTrace starts the private region's global timer from 0 and reads its time from it.
+    arm_bus.map_device(0x1A000200, 0x100, std::make_shared<GlobalTimer>([this] { return now(); }));
     // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
     arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }

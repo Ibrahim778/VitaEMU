@@ -103,6 +103,12 @@ interrupt is taken up to progress code `0xA9`. After it the kernel's loader enab
 (the Cmep's second word) and takes it for every answer of the module decrypter.
 `vitaemu run --trace irq` shows what happens here.
 
+## Global timer (`GlobalTimer`, `0x1A000200`, size `0x100`)
+
+A 64-bit counter all cores share. A development kit's DTrace driver writes it to 0, switches it on and takes its time
+from it, at 333 ticks every 2000 ns. Here: the counter (`+0x0`, `+0x4`, written only while off) and bit 0 of the control
+(`+0x8`). The comparator, its interrupt and the prescaler are not modelled and stop.
+
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 
 | Offset | Name | What SKBL does | Model |

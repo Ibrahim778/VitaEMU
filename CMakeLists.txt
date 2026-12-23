@@ -201,7 +201,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
-    src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp
+    src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
@@ -296,7 +296,7 @@ foreach(t
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
-        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase
+        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction

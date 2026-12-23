@@ -9,6 +9,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/arm/global_timer.h"
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
 #include "hw/soc/dmac.h"
@@ -441,6 +442,27 @@ void dmac_to_debug_sdio() {
 }
 
 
+// The global timer counts from what was written, while it is on: 333 ticks to 2 us.
+void global_timer_counts() {
+    Picoseconds now = 1'000'000;
+    GlobalTimer timer([&] { return now; });
+    CHECK(timer.read(8, 4) == 0 && timer.read(0, 4) == 0);
+    timer.write(0, 4, 0xFFFFFFFF);
+    timer.write(4, 4, 2);
+    now += 4'000'000;
+    CHECK(timer.read(0, 4) == 0xFFFFFFFF && timer.read(4, 4) == 2);  // off: it holds
+    timer.write(8, 4, 1);
+    now += 4'000'000;
+    CHECK(timer.read(8, 4) == 1 && timer.read(0, 4) == 665 && timer.read(4, 4) == 3);
+    CHECK(throws<UnmappedOffset>([&] { timer.write(0, 4, 0); }));
+    timer.write(8, 4, 0);
+    now += 4'000'000;
+    CHECK(timer.read(0, 4) == 665);
+    for (Addr at : {0x0Cu, 0x10u, 0x14u, 0x18u})
+        CHECK(throws<UnmappedOffset>([&] { (void)timer.read(at, 4); }));
+    CHECK(throws<UnmappedOffset>([&] { timer.write(8, 4, 3); }) && throws<UnmappedOffset>([&] { (void)timer.read(0, 2); }));
+}
+
 // The timebase counts 333 to a microsecond while its control is on, and holds while off.
 void perf_monitor_timebase() {
     Picoseconds now = 5'000'000;
@@ -485,4 +507,5 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["dmac_to_debug_sdio"] = dmac_to_debug_sdio;
     tests["perf_monitor_timebase"] = perf_monitor_timebase;
+    tests["global_timer_counts"] = global_timer_counts;
 }
