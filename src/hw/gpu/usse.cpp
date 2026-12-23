@@ -255,8 +255,16 @@ void UsseMachine::pack(const UsseInstruction& op) {
         if (scale != 1.0f)
             for (unsigned n = 0; n < lanes_; n++)
                 v[n] *= scale;
+        unsigned done = 0;
+#if VITAEMU_F16C
+        for (; whole(op.to) && done + 4 <= lanes_; done += 4) {  // the same steps as below
+            const __m128 held = _mm_min_ps(_mm_max_ps(_mm_loadu_ps(v + done), _mm_set1_ps(least)), _mm_set1_ps(most));
+            const __m128 half = _mm_or_ps(_mm_set1_ps(0.5f), _mm_and_ps(_mm_cmplt_ps(held, _mm_setzero_ps()), _mm_set1_ps(-0.0f)));
+            _mm_storeu_ps(v + done, _mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_add_ps(held, half))));
+        }
+#endif
         if (whole(op.to))
-            for (unsigned n = 0; n < lanes_; n++) {
+            for (unsigned n = done; n < lanes_; n++) {
                 const float held = v[n] > least ? (v[n] < most ? v[n] : most) : least;  // not a number is the least
                 v[n] = static_cast<float>(static_cast<std::int32_t>(held + (held < 0 ? -0.5f : 0.5f)));
             }
@@ -322,7 +330,44 @@ void UsseMachine::blend(const UsseInstruction& op) {
         std::uint32_t bits = 0;
         for (unsigned c = 0; c < 4; c++)
             bits |= op.mask >> c & 1 ? 255u << (8 * c) : 0;
-        for (unsigned n = 0; n < lanes_; n++) {
+        unsigned done = 0;
+#if VITAEMU_F16C
+        const __m128i low = _mm_set1_epi32(255), rounding = _mm_set1_epi32(127);
+        for (; done + 4 <= lanes_; done += 4) {  // four at once, by the same rules as below
+            const __m128i first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(x + done)), second = _mm_loadu_si128(reinterpret_cast<const __m128i*>(y + done));
+            __m128i out = _mm_setzero_si128();
+            for (unsigned c = 0; c < 4; c++) {
+                if (!(op.mask >> c & 1))
+                    continue;
+                const __m128i shift = _mm_cvtsi32_si128(static_cast<int>(8 * c));
+                const __m128i a_ = _mm_and_si128(_mm_srl_epi32(first, shift), low), b_ = _mm_and_si128(_mm_srl_epi32(second, shift), low);
+                const auto& factors = c == 3 ? op.alpha : op.colour;
+                const unsigned how = c == 3 ? op.alpha_meets : op.colour_meets;
+                __m128i v;
+                if (how > 1) {
+                    v = how == 2 ? _mm_min_epi16(a_, b_) : _mm_max_epi16(a_, b_);
+                } else {
+                    const auto factor = [&](const UsseInstruction::Factor& f) {
+                        const __m128i of = f.of == Of::FirstColour    ? a_
+                                           : f.of == Of::SecondColour ? b_
+                                           : f.of == Of::FirstAlpha   ? _mm_srli_epi32(first, 24)
+                                           : f.of == Of::SecondAlpha  ? _mm_srli_epi32(second, 24)
+                                                                      : _mm_setzero_si128();
+                        return f.inverted ? _mm_xor_si128(of, low) : of;
+                    };
+                    const __m128i fa = factor(factors[0]), fb = how ? _mm_sub_epi16(_mm_setzero_si128(), factor(factors[1])) : factor(factors[1]);
+                    // The sum of both products; a half more, so that the division is right for all there can be
+                    const __m128i sum = _mm_madd_epi16(_mm_or_si128(a_, _mm_slli_epi32(b_, 16)), _mm_or_si128(_mm_and_si128(fa, _mm_set1_epi32(0xFFFF)), _mm_slli_epi32(fb, 16)));
+                    const __m128 more = _mm_add_ps(_mm_cvtepi32_ps(_mm_add_epi32(sum, rounding)), _mm_set1_ps(0.5f));
+                    v = _mm_cvttps_epi32(_mm_mul_ps(more, _mm_set1_ps(1.0f / 255.0f)));
+                    v = _mm_min_epi16(_mm_andnot_si128(_mm_srai_epi32(v, 31), v), low);
+                }
+                out = _mm_or_si128(out, _mm_sll_epi32(v, shift));
+            }
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(&blended[done]), out);
+        }
+#endif
+        for (unsigned n = done; n < lanes_; n++) {
             const std::uint32_t first = x[n], second = y[n];
             const auto factor = [&](const UsseInstruction::Factor& f, unsigned c) {
                 const std::uint32_t v = f.of == Of::FirstColour    ? first >> (8 * c) & 255

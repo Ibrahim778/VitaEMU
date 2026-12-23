@@ -57,6 +57,7 @@ struct Texture {
 
 private:
     void sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const;
+    void sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const;  // the same, with AVX2
 };
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.

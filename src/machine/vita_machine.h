@@ -98,6 +98,19 @@ public:
     bool picture(Picture& out);
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
+    // What a run has cost so far, for whoever measures it: turns and instructions of the
+    // Cmep, the four cores and Venezia, and how often and how long every processor slept.
+    struct Work {
+        std::array<std::uint64_t, 6> turns = {}, instructions = {};
+        std::uint64_t sleeps = 0;
+        Picoseconds slept = 0;
+    };
+    const Work& work() const { return work_; }
+    // The clock has passed another whole second. Called between turns, and not by an event
+    // on the clock: that would end a turn, and the run would be another one.
+    std::function<void()> on_second;
+    // Everything in memory, for comparing two runs.
+    std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
     ErnieBoard* ernie() { return ernie_.get(); }
 
@@ -252,6 +265,8 @@ private:
     bool reached_ = false;
     bool ended_ = false;
     std::vector<Progress> progress_;
+    Work work_;
+    Picoseconds next_second_ = 1'000'000'000'000;
 };
 
 }  // namespace vitaemu

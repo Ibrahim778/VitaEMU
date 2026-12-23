@@ -45,7 +45,7 @@ void usage(std::FILE* to) {
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--keep-writes]\n"
+        "              [--seconds <n>] [--input <file>] [--keep-writes] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -80,6 +80,8 @@ void usage(std::FILE* to) {
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
         "       Without it the writes last as long as the run.\n"
+        "--measure says what each second on the machine's clock took to run, and at the end\n"
+        "       gives a hash of the machine's memory, to compare two runs by.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
         "       syscon, event, arm, irq, separated by commas. arm is what a core does:\n"
         "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
@@ -101,7 +103,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -176,6 +178,7 @@ RunRequest request_from(const Options& options) {
         request.picture_file = it->second;
     if (const auto it = options.find("sound"); it != options.end())
         request.sound_file = it->second;
+    request.measure = options.count("measure") != 0;
     request.arm_fresh = options.count("arm-fresh") != 0;
     return request;
 }

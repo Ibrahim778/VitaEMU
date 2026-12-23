@@ -120,8 +120,8 @@ unsigned coordinate_values(unsigned kind) {
 }
 
 Renderer::Renderer(Bus& bus) : bus_(bus), machine_(std::make_unique<UsseMachine>()) {
-    constexpr unsigned kMost = 8;
-    workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 2, 1u, kMost));
+    constexpr unsigned kMost = 24;
+    workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost));
     for (unsigned n = 0; n < workers_->count(); n++)
         tiles_.push_back(std::make_unique<Tile>());
 }
