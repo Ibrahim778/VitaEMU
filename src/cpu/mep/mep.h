@@ -8,6 +8,7 @@
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/mep/bit_reader.h"
 #include "cpu/mep/ivc2.h"
 #include "cpu/mep/mep_control_bus.h"
 
@@ -85,6 +86,7 @@ public:
     // vector unit, with its instructions, and the mode in which it runs bundles.
     bool media_core = false;
     Ivc2 vector;
+    BitReader bits;
 
 private:
     friend struct MepOps;

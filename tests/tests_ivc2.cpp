@@ -167,6 +167,12 @@ void ivc2_flags() {
     // choosing between two registers byte by byte
     u.control[Ivc2::kCc] = 0x81;
     CHECK(u.of(0, 0x04, 0x1716151413121110, 0x0706050403020100) == 0x1706050403020110);
+    // counting them, in the register itself
+    u.reg[1] = 0xFF00'0000'0000'0005;
+    u.reg[0] = 77;
+    u.go(Slot::P1, op28(0, 0x10, 1, 0x0C, 0));
+    CHECK(u.reg[1] == 0x0000'0000'0000'0006 && u.reg[0] == 77);
+    CHECK(!u.knows(Slot::P1, op28(0, 0x10, 1, 0x0C, 3)));
     // to and from a register
     u.reg[7] = 0x1FF;
     u.go(Slot::P1, op28(0, 0x11, 7, 0x11, 0));
@@ -347,6 +353,8 @@ void ivc2_slots() {
     CHECK(core(0xF857, 0xF00A, Slot::P0, 0x85u << 20 | 0xF00A0));
     CHECK(core(0xFFE7, 0x19 << 11 | 4 << 6 | 3 << 1, Slot::P1, 0xFFu << 20 | 0x16u << 15 | 4u << 10 | 1u << 8 | 0xFE));
     CHECK(core(0xFA47, 0x15 << 11 | 7 << 6 | 1 << 1, Slot::P1, op28(0x24, 0x15, 1, 0x06, 7)));
+    CHECK(core(0xF637, 3 << 11 | 2 << 6 | 2 << 1, Slot::P1, op28(0x2B, 0x14, 2, 2, 3)));  // a shuffle
+    CHECK(!core(0xFC07, 3 << 11, Slot::P1, 0));
     CHECK(!core(0xF007, 0x1F << 11, Slot::P1, 0));
 }
 
@@ -550,6 +558,96 @@ void ivc2_memory() {
     CHECK(taken(4, 0) && taken(4, 0xF0) && !taken(4, 0x0F) && !taken(5, 0) && !taken(5, 0xF0) && taken(5, 0x0F));
 }
 
+// The bit reader. Its instruction is `dsp rn, rm, code`; here it is given what rn and rm hold.
+struct Bits {
+    BitReader unit;
+    enum { kPeek = 0x1000, kSkip = 0x2000, kPush = 0x3000, kRead = 0x8010, kWrite = 0x9010 };
+    enum { kControl, kWord, kExtra, kExtraCount, kPosition, kStatus };
+    u32 op(unsigned code, u32 rn, u32 rm = 0) {
+        CHECK(unit.execute(static_cast<std::uint16_t>(code), rn, rm));
+        return rn;
+    }
+    bool refuses(unsigned code, u32 rn, u32 rm = 0) { return !unit.execute(static_cast<std::uint16_t>(code), rn, rm); }
+    u32 get(unsigned which) { return op(kRead + which, 0); }
+    void set(unsigned which, u32 value) { op(kWrite + which, value); }
+    // As a decoder begins: nothing read, 32 bits wanted. What is still wanted after `bytes`.
+    u32 begin(u32 control, std::initializer_list<unsigned> bytes) {
+        for (unsigned which : {kWord, kExtra, kExtraCount, kPosition})
+            set(which, 0);
+        set(kControl, control);
+        set(kStatus, 1);
+        u32 wanted = 32;
+        for (unsigned byte : bytes)
+            wanted = op(kPush, wanted, byte);
+        return wanted;
+    }
+};
+
+void bit_reader_moves_bits() {
+    Bits b;
+    CHECK(b.begin(0, {0x12, 0x34, 0x56, 0x78}) == 0);
+    CHECK(b.get(Bits::kWord) == 0x12345678 && b.get(Bits::kPosition) == 32);
+    CHECK(b.op(Bits::kPeek, 0, 4) == 1 && b.op(Bits::kPeek, 0, 32) == 0x12345678 && b.op(Bits::kPeek, 9, 0) == 0);
+    // Four bits used and none in reserve: four are asked for, and a byte brings four too many.
+    CHECK(b.op(Bits::kSkip, 4) == 4 && b.get(Bits::kPosition) == 32);
+    CHECK(b.op(Bits::kPush, 4, 0x9A) == 0xFFFFFFFC);
+    CHECK(b.get(Bits::kWord) == 0x23456789 && b.get(Bits::kExtra) == 0xA && b.get(Bits::kExtraCount) == 4);
+    CHECK(b.get(Bits::kPosition) == 36);
+    // Three of those are enough for the next, and the last one is not for the one after.
+    CHECK(b.op(Bits::kSkip, 3) == 0xFFFFFFFF && b.get(Bits::kWord) == 0x1A2B3C4D);
+    CHECK(b.op(Bits::kSkip, 5) == 4 && b.get(Bits::kWord) == 0x3456789A && b.get(Bits::kPosition) == 40);
+    // All of the word at once.
+    CHECK(b.begin(0, {1, 2, 3, 4}) == 0 && b.op(Bits::kSkip, 32) == 32);
+}
+
+void bit_reader_watches_zeros() {
+    Bits b;
+    // An emulation prevention byte goes away when asked, and the bits wanted stay wanted.
+    CHECK(b.begin(1, {0, 0, 3}) == 16 && b.get(Bits::kStatus) == 1 && b.get(Bits::kPosition) == 16);
+    CHECK(b.op(Bits::kPush, 16, 1) == 8 && b.get(Bits::kStatus) == 1 && b.op(Bits::kPush, 8, 0xAB) == 0);
+    CHECK(b.get(Bits::kWord) == 0x000001AB);
+    CHECK(b.begin(0, {0, 0, 3, 1}) == 0 && b.get(Bits::kWord) == 0x00000301);
+    CHECK(b.begin(1, {0, 3, 0, 3}) == 0 && b.get(Bits::kWord) == 0x00030003);  // one zero is not two
+    // Zeros counted, and the start code after them when asked.
+    CHECK(b.begin(3, {0}) == 24 && b.get(Bits::kStatus) == 2);
+    CHECK(b.begin(3, {0, 0}) == 16 && b.get(Bits::kStatus) == 3);
+    CHECK(b.begin(3, {0, 0, 0}) == 8 && b.get(Bits::kStatus) == 3);
+    CHECK(b.begin(3, {0, 0, 0, 1}) == 0 && b.get(Bits::kStatus) == 0);
+    CHECK(b.begin(1, {0, 0, 1}) == 8 && b.get(Bits::kStatus) == 1);
+    // The bit with which a program marks the end is its own.
+    b.begin(3, {0, 0});
+    b.set(Bits::kStatus, 7);
+    b.op(Bits::kPush, 16, 1);
+    CHECK(b.get(Bits::kStatus) == 4);
+}
+
+void bit_reader_instruction() {
+    CHECK(Bits().refuses(Bits::kPeek, 0, 33) && Bits().refuses(Bits::kSkip, 33) && Bits().refuses(Bits::kPush, 0));
+    CHECK(Bits().refuses(Bits::kRead + 7, 0) && Bits().refuses(Bits::kWrite + 7, 0) && Bits().refuses(0x4000, 0));
+    CHECK(Bits().refuses(Bits::kWrite + Bits::kExtraCount, 8));
+    {
+        Bits b;  // more pushed while there is a reserve: the unit's answer is not known
+        b.begin(0, {1, 2, 3, 4});
+        b.op(Bits::kPush, b.op(Bits::kSkip, 4), 5);
+        CHECK(b.refuses(Bits::kPush, 4, 6));
+    }
+    const auto run = [](bool media, u32 code, u32 r1_in, u32 r2_in, u32& r1_out) {
+        Rig rig;
+        rig.cpu.media_core = media;
+        Asm a(kMain);
+        a.w2(0xF120, code);  // dsp $1, $2, code
+        rig.load(a, kMain);
+        rig.cpu.gpr[1] = r1_in;
+        rig.cpu.gpr[2] = r2_in;
+        rig.cpu.run(1);
+        r1_out = rig.cpu.gpr[1];
+        return !rig.diag.stopped();
+    };
+    u32 out = 0;
+    CHECK(run(true, Bits::kPush, 32, 0x55, out) && out == 24);
+    CHECK(!run(true, 0x4000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
+}
+
 void ivc2_stops() {
     const auto stops = [](bool bundles, bool media, std::initializer_list<u32> words) {
         Rig rig;
@@ -585,4 +683,7 @@ void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ivc2_mode_changes"] = ivc2_mode_changes;
     tests["ivc2_memory"] = ivc2_memory;
     tests["ivc2_stops"] = ivc2_stops;
+    tests["bit_reader_moves_bits"] = bit_reader_moves_bits;
+    tests["bit_reader_watches_zeros"] = bit_reader_watches_zeros;
+    tests["bit_reader_instruction"] = bit_reader_instruction;
 }

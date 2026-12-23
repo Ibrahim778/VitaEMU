@@ -6,6 +6,7 @@
 
 #include "cpu/mep/mep.h"
 #include "hw/register_list.h"
+#include "hw/venezia/video_unit.h"
 
 namespace vitaemu {
 
@@ -20,7 +21,8 @@ constexpr Addr kWork = 0x004E'0000, kWorkSize = 0x1'0000;  // the RAM the cores 
 constexpr Addr kLocks = 0x004F'D000;
 constexpr Addr kCacheLine = 0x004B'0000, kCache = 0x004F'0000, kCalls = 0x004F'1000;
 constexpr Addr kDoorbells = 0xE310'6000;
-constexpr unsigned kDoorbellChannel = 15, kEachOtherChannel = 17;
+constexpr Addr kVideo = 0x004F'5000;
+constexpr unsigned kDoorbellChannel = 15, kEachOtherChannel = 17, kVideoChannel = 21;
 constexpr std::uint32_t kFirstId = 0x0030'0500;
 constexpr std::uint64_t kStep = 16;                        // of one core before the next one's turn
 }  // namespace
@@ -175,6 +177,11 @@ Venezia::Cores::Cores(Venezia& owner) {
         {0x00, Kind::ReadWrite}, {0x04, Kind::Starts}, {0x0C, Kind::ReadZero}, {0x10, Kind::ReadWrite}, {0x14, Kind::ReadWrite}, {0x18, Kind::ReadWrite}}));
     bus.map_device(kLocks, 0x1000, std::make_shared<Locks>(owner));
     bus.map_device(kCalls, 0x1000, std::make_shared<Calls>(*this));
+    // Whichever core has the channel enabled hears the macroblock unit.
+    bus.map_device(kVideo, 0x400, std::make_shared<VideoUnit>(bus, [this](bool level) {
+        for (auto& core : cpu)
+            core->set_irq(kVideoChannel, level);
+    }));
     bus.map_device(kDoorbells, 0x1000, std::make_shared<Bells>(owner));
     bus.set_observer(&owner.diag_);
     for (unsigned n = 0; n < kCores; n++) {

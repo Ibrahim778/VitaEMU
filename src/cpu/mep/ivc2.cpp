@@ -653,6 +653,15 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
     case 0x0D: known = !imm; w.result(funnel(q, p, control[kCsar1])); break;
     case 0x10: {
         u64 r = 0;
+        if (pn == 0x0C) {
+            // Counts the flags into the bytes of q itself (docs/STANDINS.md, 121).
+            for (int i = 0; i < 8; i++)
+                r |= u64{static_cast<u8>(lane<u8>(q, i) + (control[kCc] >> i & 1))} << (8 * i);
+            known = !imm && !o;
+            w.result(r);
+            out.reg = static_cast<int>(qn);
+            break;
+        }
         known = !imm && one_operand(pn, q, r);
         w.result(r);
         break;
@@ -776,7 +785,7 @@ bool Ivc2::from_core_form(std::uint32_t first, std::uint32_t second, Slot& slot,
             return make(0x24 + x, 0x14, q, p, o);
         return x != 5 && make(0, x == 4 ? 4 : 0x0C + (x & 1), q, p, o);
     case 0x02: return (x & 3) != 3 && make(0, 5 + x, q, p, o);
-    case 0x03: return x >= 4 && x != 6 && make(0x28 + x, 0x14, q, p, o);
+    case 0x03: return x != 6 && make(0x28 + x, 0x14, q, p, o);
     case 0x04:
     case 0x05:
     case 0x06: return x < 7 && make(0x40 + (f - 4) * 8 + x, 0x14, q, p, o);

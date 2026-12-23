@@ -652,7 +652,7 @@ void mep_fetch_fault() {
 
 void mep_decode_total() {
     const auto table = mep_table();
-    CHECK(table.size() == 171);
+    CHECK(table.size() == 172);
     std::set<const MepInsn*> reached;
     const auto matches = [&](std::uint32_t raw, bool with_second) {
         std::vector<const MepInsn*> out;

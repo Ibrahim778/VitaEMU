@@ -117,6 +117,7 @@ target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 
 add_library(vitaemu_mep STATIC
     src/cpu/mep/ivc2.cpp
+    src/cpu/mep/bit_reader.cpp
     src/cpu/mep/mep.cpp
     src/cpu/mep/mep_decode.cpp
     src/cpu/mep/mep_control_bus.cpp)
@@ -280,7 +281,7 @@ foreach(t
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts
         png_layout picture_formats iftu_planes iftu_converts dsi_timing venezia_cores venezia_locks venezia_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
-        ivc2_memory ivc2_stops
+        ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_special_ids gic_bad_end
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_skbl_registers

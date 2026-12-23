@@ -129,6 +129,9 @@ MEP_INSN(erepeat,     "1110_0000_0001_1001", "dddd_dddd_dddd_dddd",
 // ---- control
 MEP_INSN(stc,         "0111_nnnn_iiii_100I", "", c.write_ctrl(CSRN, RN);)
 MEP_INSN(ldc,         "0111_nnnn_iiii_101I", "", RN = c.read_ctrl(CSRN);)
+MEP_INSN(dsp,         "1111_nnnn_mmmm_0000", "cccc_cccc_cccc_cccc",
+         if (!c.media_core || !c.bits.execute(static_cast<std::uint16_t>(ext), RN, RM))
+             c.reserved_instruction(op, static_cast<int>(ext & 0xFFFF));)
 MEP_INSN(stcb,        "1111_nnnn_0000_0100", "aaaa_aaaa_aaaa_aaaa", c.control_bus_write(ext, RN);)
 MEP_INSN(ldcb,        "1111_nnnn_0001_0100", "aaaa_aaaa_aaaa_aaaa", RN = c.control_bus_read(ext);)
 MEP_INSN(stcb_r,      "0111_nnnn_mmmm_1100", "", c.control_bus_write(RM, RN);)
