@@ -29,14 +29,14 @@ then starts at address 0 in secure Supervisor mode, ARM state, with the MMU off.
 
 The SELF has four loads, not three:
 
-What each load holds is psp2's reading; the sizes and addresses are the SELF's.
-
 | Load | Size | Where the ARM finds it |
 |---|---|---|
 | vector page, address 0 | 192 bytes | address 0, which is the scratch buffer at `0x1F000000` |
 | SKBL code and constants, `0x40020000` | 226304 bytes | DRAM |
 | SKBL data, `0x40057400` | 224 bytes | DRAM |
 | the NSKBL archive, `0x50000000` | 97804 bytes | DRAM |
+
+What each load holds is psp2's reading; the sizes and addresses are the SELF's.
 
 At the moment of release the 192 bytes at `0x1F000000`, and at ARM address 0, equal
 the load whose address is 0, byte for byte. psp2 has this as a rule for any load that
@@ -77,15 +77,16 @@ from psp2 and the pages in `docs/hardware`.
 | 15 | UART 1 | for each character: read `+0x28` until `0x100`, write `+0x70`, read `+0x28` until `0x200`. A line feed is sent as CR then LF, each with its own wait for `0x100`, and one wait for idle after both | the banner: 232 bytes, 458 status reads (each wait is satisfied by its first read: STANDINS 55) |
 | 16 | GPIO 0 | write `+0x0C` = `0x7C0000`, `+0x08` = `0x830000` | **progress `0x83`** (110566 instructions) |
 
-The trace shows no memory work and no system register writes; what follows is from
-psp2. Between rows 2 and 3 SKBL copies its boot save area; between rows 5 and 6 it
-clears its `.bss`; between rows 6 and 7 it copies the parameter block from `0x100` and
-decides which DIP switches are on. Before row 1 it sets up the processor. How the
-emulator treats the implementation-defined and auxiliary registers a boot loader
-writes is in [cortex-a9.md](../hardware/cortex-a9.md).
+A trace of device accesses cannot show memory work or system register writes; what
+follows is from psp2. Between rows 2 and 3 SKBL copies its boot save area; between
+rows 5 and 6 it clears its `.bss`; between rows 6 and 7 it copies the parameter block
+from `0x100` and decides which DIP switches are on. It sets up the processor before
+row 1 and between rows 1 and 2. How the emulator treats the implementation-defined
+and auxiliary registers a boot loader writes is in
+[cortex-a9.md](../hardware/cortex-a9.md).
 
-At `0x83` core 0 is in the secure world in System mode. The reason is psp2's: the
-reset code gives each mode its stack and calls the C code from the last one it visits.
+At `0x83` core 0 is in the secure world in System mode. The reason is psp2's: its
+reset code ends in System mode and calls the C code from there.
 
 On the console that prints nothing (below) rows 1-14 and 16 are the same, access for
 access, and row 15 is absent: 106146 instructions to `0x83`.
@@ -94,9 +95,9 @@ access, and row 15 is absent: 106146 instructions to `0x83`.
 
 25 instructions after `0x83` core 0 reads pervasive `+0x000` and `+0x004` again and
 then `+0x300`, which the emulator does not model. The run stops there with the guest's
-address (`0x40038034`). In psp2 that read opens the next phase (the pervasive set-up,
-below), so it belongs to the next stage; `vitaemu run` reports it as "stopped beyond
-what this build models" and exits 0.
+address (`0x40038034`). In psp2 these three reads begin the next phase (the pervasive
+set-up, below), so it belongs to the next stage; `vitaemu run` reports the stop as
+"stopped beyond what this build models" and exits 0.
 
 Because the two are so close, a run with `--until 0x83` at the default ARM slice
 (256 instructions) shows `0x83` and the stop in the same turn of core 0; with
@@ -207,7 +208,8 @@ firmware.
   the boot cannot reach `0x85` with core 0 alone.
 - secure_kernel is started by SKBL between `0x88` and `0x89`, by polling the mailbox.
   Nothing touches the Cmep before `0x83` or between `0xA1` and `0xA9`.
-- No storage or syscon access is made before `0xA9`, and every device wait is a poll.
+- No storage or syscon access is made from the ARM side before `0xA9`, and every
+  device wait is a poll.
   That no interrupt is taken before `0xA9` is inferred from the source, not proven.
 
 **SKBL, `0x83` to the hand-over:**
