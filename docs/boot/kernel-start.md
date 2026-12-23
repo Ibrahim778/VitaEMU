@@ -70,5 +70,6 @@ Tests, all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_
   the stop.
 - `skbl_repeatable`, `skbl_slice_16`, `skbl_slice_4096`, `skbl_fresh`, compared by
   `skbl_same_run`: the same end to the instruction, whatever the emulator's own settings.
-  A slice of one instruction takes minutes; `skbl_slice_1` ends at `0xA9`.
+  `skbl_slice_1` ends at `0xA9`, for time: a slice of one instruction is slow in a Debug
+  build. Run by hand in Release on 2026-12-22, it reaches the same end with the same counts.
 - `run_command_real_to_a9`: what `vitaemu run` prints of it.

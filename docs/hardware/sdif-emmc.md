@@ -29,7 +29,7 @@ another width, stops the run.
 | `0x2C` | 16 | clock: stored; bit 1 (stable) follows bit 0 |
 | `0x2F` | 8 | reset: bit 0 clears every register, bits 1 and 2 drop pending data; reads 0 |
 | `0x30`, `0x32` | 16 | normal and error status; writing a one clears a bit. `0x30` bit 15 reads as "any error" |
-| `0x34`-`0x3A` | 16 | status and signal enables: stored |
+| `0x34`-`0x3A` | 16 | status and signal enables: stored, and nothing more: status is shown whatever they say, and no interrupt is ever raised, although every loader enables it (`docs/STANDINS.md`, 39) |
 | `0x58` | 32 | ADMA2 table address |
 
 Status raised by a command: bit 0 always; bit 1 as well for a response with busy and

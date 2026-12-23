@@ -538,7 +538,7 @@ void skbl_slice(std::uint64_t slice) {
     MachineOptions options;
     CHECK(options.arm_slice != slice);
     options.arm_slice = slice;
-    // One instruction at a time takes minutes from 0xA9 on: that run ends there.
+    // One instruction at a time is too slow in a Debug build to go on: that run ends at 0xA9.
     boot_for_digest("skbl_slice_" + std::to_string(slice), real, options, slice != 1);
 }
 void skbl_fresh() {
