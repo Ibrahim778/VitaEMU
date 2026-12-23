@@ -21,7 +21,7 @@ in the scratch buffer), read by both kernel boot loaders and the kernel.
 | 0x30 | 0x10 | boot flags | Ernie NVS |
 | 0x40 | 0x20 | DIP switches | CP and Ernie scratchpad |
 | 0x60 | 4 | DRAM base, `0x40000000` | |
-| 0x64 | 4 | DRAM size: `0x20000000`, or `0x40000000` on a devkit in devkit memory mode | |
+| 0x64 | 4 | DRAM size, which second_loader measures from the memory part ([ddrc.md](../hardware/ddrc.md)): `0x40000000` on the emulated console, a development kit; `0x20000000` with half the memory | |
 | 0x6C | 4 | boot type indicator 1 | |
 | 0x70 | 0x10 | OpenPSID | idstorage |
 | 0x80 | 8 | `secure_kernel.enp` address and size (optional) | |

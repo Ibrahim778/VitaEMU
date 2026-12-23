@@ -15,8 +15,8 @@ class Ddrc : public Device {  // 0xE6000000 and 0xE5880000, size 0x10000
 public:
     // The memory part's identity, read through mode registers 5 (vendor) and 8
     // (type and density). The defaults are a part the loader accepts on four channels
-    // for 512 MiB in all (docs/STANDINS.md).
-    explicit Ddrc(std::uint8_t vendor = 0x01, std::uint8_t type_density = 0x10, const char* name = "ddrc");
+    // for 1 GiB in all (docs/STANDINS.md), which MachineOptions::dram_bytes matches.
+    explicit Ddrc(std::uint8_t vendor = 0x01, std::uint8_t type_density = 0x14, const char* name = "ddrc");
 
     const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;

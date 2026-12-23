@@ -12,7 +12,7 @@ pervasive have pages of their own.
 | `0x00310000` | 64 KiB | cache tag memory, cleared by the loader |
 | `0x1F000000` | 32 KiB | secure SRAM |
 | `0x1F840000` | 128 KiB | secure SRAM |
-| `0x40000000` | 512 MiB | DRAM |
+| `0x40000000` | 1 GiB | DRAM |
 
 Anything else, including the boot ROM's address, is unmapped: an access stops the run
 and the report names the address.

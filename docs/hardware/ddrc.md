@@ -16,8 +16,11 @@ The loader accepts a part by vendor and density: vendor 1 with density code 4 on
 channels (configuration 0), density 5 on two or four channels, or vendor 3 with
 density 6. Total size is channels × (8 MiB << density code).
 
-The model's part is vendor `0x01`, mode register 8 = `0x10`: four channels of
-128 MiB, 512 MiB in all. A state change is immediate. The DRAM itself is mapped from
+The model's part is vendor `0x01`, mode register 8 = `0x14`: four channels of
+256 MiB, 1 GiB in all, and that is what is mapped (`MachineOptions::dram_bytes`).
+second_loader takes the size from the part, not from the DIP switches (seen: 512 MiB
+with `0x10`, 1 GiB with `0x14`, on both kinds of console), and leaves it in the KBL
+Param at `+0x64` and in keyring slot 0x513. A state change is immediate. The DRAM itself is mapped from
 power-on whatever the controller's state (`docs/STANDINS.md`).
 
 ## The second controller
@@ -29,7 +32,7 @@ channels 0 and 1, status `0x11`, then mode register 2 on both. It also writes `0
 which second_loader does not use on the first. The model is the same class, `Ddrc`,
 under the name `ddrc 1`, and only the ARM's bus has it. Its memory is a bank of 16 MiB
 at `0x80000000` (`MachineOptions::dram2_bytes`), there whatever the controller's state
-(`docs/STANDINS.md`, 70 and 71). SKBL never asks which part it is.
+(`docs/STANDINS.md`, 70 and 71). SKBL never asks which part it is; the model's is the same as the first's.
 
 SKBL also writes the first controller's `0x90` and `0x94`. The 3.65 loader puts
 `0x00EC0004` in `0x94`, where psp2 has `0x00EC0604`.

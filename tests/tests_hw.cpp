@@ -8,6 +8,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "crypto/crypto.h"
+#include "machine/cmep_machine.h"
 #include "hw/soc/ddrc.h"
 #include "hw/arm/pl310.h"
 #include "hw/register_list.h"
@@ -1158,10 +1159,12 @@ void ddrc_mode_registers() {
     d.write(0x8120, 4, 5);
     CHECK(d.read(0x8120, 4) == 0x0105);  // vendor 1
     d.write(0x8120, 4, 8);
-    CHECK(d.read(0x8120, 4) == 0x1008);  // S4 SDRAM, density code 4
-    // With four channels that is the loader's configuration 0 and 512 MiB (sl/ddrc.c:273-340).
+    CHECK(d.read(0x8120, 4) == 0x1408);  // S4 SDRAM, density code 5
+    // With four channels that is the loader's configuration 1 and a gigabyte
+    // (sl/ddrc.c:273-340): what the machine has.
     const std::uint32_t mr8 = d.read(0x8120, 4) >> 8;
-    CHECK((mr8 & 3) == 0 && ((mr8 & 0x3C) >> 2) == 4 && 4u * (0x800000u << ((mr8 & 0x3C) >> 2)) == 512u * 1024 * 1024);
+    CHECK((mr8 & 3) == 0 && ((mr8 & 0x3C) >> 2) == 5 && 4u * (0x800000u << ((mr8 & 0x3C) >> 2)) == 1024u * 1024 * 1024);
+    CHECK(MachineOptions{}.dram_bytes == std::size_t{4} * (0x800000u << ((mr8 & 0x3C) >> 2)));
     // Every channel answers the same.
     for (unsigned ch = 0; ch < 4; ch++) {
         d.write(0x8120 + 8 * ch, 4, 5);
@@ -1375,7 +1378,7 @@ void pervasive_skbl_registers() {
 
 // The second DDR controller, as SKBL starts it: two channels, commands of 32 bits.
 void ddrc_second_controller() {
-    Ddrc d(0x01, 0x10, "ddrc 1");
+    Ddrc d(0x01, 0x14, "ddrc 1");
     CHECK(std::string(d.name()) == "ddrc 1" && std::string(Ddrc().name()) == "ddrc");
     d.write(0x80A8, 4, 0x2475);
     CHECK(d.read(0x80A8, 4) == 0x2475);

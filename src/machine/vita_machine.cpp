@@ -72,7 +72,7 @@ VitaMachine::VitaMachine(const MachineOptions& options) : cmep(options), options
         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
-    arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x10}, "ddrc 1"));
+    arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
     // An access is the running core's, with the view of the world it is in; the host's

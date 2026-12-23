@@ -148,7 +148,7 @@ flag word once the kernel is up, useful as a check on the lock sequence.
 | 0x510 | `0x18000003` | yes | second_loader | DIP switches, 0x20 bytes, from the CP and the Ernie scratchpad (command 0x90, offset 0xE0) |
 | 0x511 | `0x18000003` | per boot | second_loader | Ernie session key, AES-128-ECB, from a handshake through command 0xD0. Zeroed for old Ernie versions. Part of SKSO |
 | 0x512 | `0x18000007` | per boot | second_loader | Ernie ticket counter: random at boot, plus one per secure Ernie command. Part of SKSO |
-| 0x513 | `0x18000003` | yes | second_loader | DRAM size: `0x20000000`, or `0x40000000` on a devkit in devkit memory mode (from the DIP switches) |
+| 0x513 | `0x18000003` | yes | second_loader | DRAM size, as measured from the memory part ([ddrc.md](ddrc.md)): `0x40000000` on the emulated console, whatever its DIP switches |
 | 0x514 | `0x18000003` | via 0x214 | second_loader | SKSO AES-256-CMAC key |
 | 0x515 | `0x18000003` | via 0x214 | second_loader | SKSO AES-128-CBC key |
 | 0x516 | `0x18000007` | no | second_loader | status word: 0 at the start of second_loader, 1 after secure_kernel exports the SKSO to physical `0x4001FF00` (command 0xF01) |

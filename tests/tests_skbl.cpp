@@ -50,10 +50,9 @@ struct Skbl {
     std::array<std::size_t, cmepmap::uart_ports> sent_at_release{};
     std::size_t events_at_release = 0;
     bool release_seen = false;
-    bool released_console;  // DIP switch 32 is on: SKBL takes the branches of a console sold to people
 
-    Skbl(RealFirmware& real, const MachineOptions& options = {}) 
-        : vm(options), released_console(real.console.dip_switch(32)) {
+    Skbl(RealFirmware& real, const MachineOptions& options = {})
+        : vm(options) {
         const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
         machine_stage0(vm.cmep, Stage0Inputs{real.console, real.keys, sl, true});
         vm.first_loader = [&real](CmepMachine& c) { machine_stage0_reload(c, real.keys); };
@@ -105,22 +104,27 @@ struct Skbl {
         }
         CHECK((vm.pl310().read(0x100, 4) & 1) == 1);
     }
-    // Runs to the place where this build is known to end: the kernel boot loader of the
-    // non-secure world turns to something that is not there. Which it is depends on the
-    // console (docs/boot/kernel-boot-loader.md, "What runs today").
+    // What second_loader measured the memory as, where it leaves it: in the block for the
+    // kernel boot loader and in the keyring.
+    void memory_is_a_gigabyte() {
+        std::uint32_t told = 0;
+        CHECK(vm.cmep.bus.read(0x1F000164, 4, told));
+        const std::uint32_t kept = rd32(vm.cmep.keyring.value(0x513), 0);
+        std::printf("  the memory's size: %08x, %08x in slot 0x513 (flags %08x)\n", told, kept, vm.cmep.keyring.flags(0x513));
+        CHECK(told == 0x40000000 && kept == 0x40000000);
+    }
+    // Runs to the place where this build is known to end, just past 0xA9: the kernel boot
+    // loader of the non-secure world turns to the SD host controllers
+    // (docs/boot/kernel-boot-loader.md, "What runs today").
     void to_the_end() {
         CHECK(vm.run(kLimit) == VitaMachine::End::Stopped);
         const StopReport& r = vm.cmep.diag.report();
         std::printf("  the end: %s\n", r.detail.substr(0, 60).c_str());
         CHECK(r.kind == "bus fault");
-        CHECK(r.detail.find(released_console ? "core 0: write of 4 bytes at e3100110" : "core 0: read of 4 bytes at 77f00000") == 0);
-        std::vector<unsigned> zero = {0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7};
-        std::vector<unsigned> others = {0x85, 0x86, 0x87, 0x88, 0x89, 0xA5, 0xA6, 0xA7};
-        if (released_console)
-            for (unsigned code : {0xA8u, 0xA9u}) {
-                zero.push_back(code);
-                others.push_back(code);
-            }
+        CHECK(r.detail.find("core 0: write of 4 bytes at e3100110") == 0);
+        const std::vector<unsigned> zero = {0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89,
+                                            0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9};
+        const std::vector<unsigned> others = {0x85, 0x86, 0x87, 0x88, 0x89, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9};
         CHECK(codes_of("arm0") == zero);
         for (const char* other : {"arm1", "arm2", "arm3"})
             CHECK(codes_of(other) == others);
@@ -204,6 +208,7 @@ void skbl_reaches_83() {
 
     CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes && s.only_arm0_since_release());
+    s.memory_is_a_gigabyte();
     // Still in the secure world, in System mode. Why is psp2's account: its reset code
     // ends in System mode and calls the C code from there. Cores 1-3 run as well,
     // and have shown nothing yet.
@@ -251,6 +256,7 @@ void skbl_silent_console() {
     Skbl s(real);
     CHECK(s.reaches_83());
     CHECK(s.release_seen && s.codes_since_release() == kSkblCodes && s.only_arm0_since_release());
+    s.memory_is_a_gigabyte();  // the hardware's, whatever the switches say
     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
         CHECK(s.sent_since_release(port).empty());
     std::printf("  core 0 ran %llu instructions, 0x83 at %llu\n", static_cast<unsigned long long>(s.vm.core(0).instructions()),
@@ -332,7 +338,7 @@ void skbl_reaches_a7() {
     std::printf("%s", s.vm.digest().c_str());  // codes, instruction counts and times: nothing of the firmware's
 }
 
-// The same with DIP switch 32: a released console's branches, no text, and two codes more.
+// The same with DIP switch 32: a released console's branches, and no text.
 void skbl_silent_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");

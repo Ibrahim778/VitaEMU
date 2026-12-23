@@ -50,7 +50,7 @@ inline constexpr Addr dmac5_keyring = 0xE04E0000;  // 32 slots of 0x20 bytes, th
 
 struct MachineOptions {
     std::uint64_t seed = 0;                    // of the hardware random number generator
-    std::size_t dram_bytes = 0x20000000;       // 512 MiB
+    std::size_t dram_bytes = 0x40000000;       // 1 GiB, a development kit's; what Ddrc's part reports
     std::uint32_t pervasive_revision = 0x42;   // a profile value (docs/STANDINS.md)
     // For VitaMachine, which runs the ARM beside the Cmep (docs/STANDINS.md):
     std::uint64_t arm_ps_per_instruction = 1000;  // the time one ARM instruction takes, in picoseconds

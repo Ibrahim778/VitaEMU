@@ -1778,6 +1778,43 @@ void vita_machine_memory_map() {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// All of a development kit's memory: one gigabyte, the same for the Cmep, its DMA and
+// the ARM, and nothing after it that is not the ARM's second bank.
+void vita_machine_whole_dram() {
+    VitaMachine m(MachineOptions{});
+    Bus& cmep = m.cmep.bus;
+    std::uint32_t v = 1;
+    CHECK(cmep.write(0x7FFFFFFC, 4, 0x7FFF1234) && m.arm_bus.read(0x7FFFFFFC, 4, v) && v == 0x7FFF1234);
+    CHECK(m.arm_bus.write(0x60000000, 4, 0x60001234) && cmep.read(0x60000000, 4, v) && v == 0x60001234);
+    CHECK(m.arm_bus.read(0x40000000, 4, v) && v == 0);  // the upper half is not the lower again
+    CHECK(!cmep.read(0x80000000, 4, v) && !cmep.write(0x80000000, 4, 1) && !cmep.read(0x7FFFFFFE, 4, v));
+    CHECK(m.arm_bus.read(armmap::dram2, 4, v) && v == 0);
+    CHECK(!m.arm_bus.read(armmap::dram2 + static_cast<Addr>(MachineOptions{}.dram2_bytes), 4, v));
+
+    // Bigmac copies from the lower half to the upper.
+    Bytes data(0x100);
+    for (std::size_t i = 0; i < data.size(); i++)
+        data[i] = static_cast<std::uint8_t>(i * 7 + 1);
+    CHECK(cmep.write_block(0x40001000, data));
+    for (const auto& [offset, value] : std::vector<std::pair<Addr, std::uint32_t>>{
+             {0x00, 0x40001000}, {0x04, 0x60001000}, {0x08, 0x100}, {0x0C, 0x2080}, {0x10, 0}, {0x14, 0}, {0x1C, 1}})
+        CHECK(cmep.write(cmepmap::bigmac + offset, 4, value));
+    CHECK(cmep.read(cmepmap::bigmac + 0x24, 4, v) && v == 0);
+    CHECK(mem(m.cmep, 0x60001000, 0x100) == data);
+
+    // And an ARM core stores where the kernel's page table for the upper half goes.
+    arm::Prog p = arm::park_other_cores();
+    p.li(4, 0x77F00000);
+    p.li(5, 0x5AFE77F0);
+    p.op(arm::str(5, 4, 0));
+    p.op(arm::ldr(6, 4, 0));
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(10000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.core(0).reg(6) == 0x5AFE77F0 && cmep.read(0x77F00000, 4, v) && v == 0x5AFE77F0);
+}
+
 // Review Focus 3: nothing of the ARM runs before the reset register lets it go.
 void vita_machine_arm_held_until_release() {
     arm::Prog p = arm::park_other_cores();
@@ -3601,6 +3638,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
