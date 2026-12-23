@@ -86,5 +86,6 @@ Tested by the `ivc2_` tests, and by hand with pictures: a JPEG picture that the 
 good as one that another encoder makes with the same tables (27.29 and 27.30 dB against the original,
 9,001 and 9,024 bytes), and what it makes out of five kinds of JPEG picture (4:2:0, 4:2:2, 4:4:4,
 progressive, grey) is within 4 levels of what another decoder does. Six seconds of a tune that another
-encoder made into MP3 (192 kbit/s) and AAC (128 kbit/s), decoded by the firmware, are 39.8 and 41.4 dB
-from the original, with no frame lost.
+encoder made into MP3 and AAC (192 kbit/s each), decoded by the firmware, are 39.8 and 41.4 dB from the
+original, with no frame lost. 6,000 frames of a system tune in ATRAC9 decode without an error; there is
+no original to compare these with.
