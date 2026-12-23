@@ -6,6 +6,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -40,6 +41,7 @@ struct UsseInstruction {
         Mad32, Mad16,                       // of whole numbers: a * b + c, of one half of b, or of halves
         Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
         Load,                               // words of memory: where, and offset
+        Store,                              // a word to the memory that is each instance's own
         Branch                              // go on at instruction `offset`
     };
     Operation operation;
@@ -67,6 +69,7 @@ struct UsseInstruction {
     enum class Detail : std::uint8_t { Neighbours, Bias, Level, Slopes } detail = Detail::Neighbours;  // whether a texture is shown smaller
     std::uint8_t dimension = 2;  // of the coordinates of a texture: 1, 2, or 3 of a cube map
     bool partial = false;        // a query of fewer than four channels
+    bool local = false;          // of a load: each instance has its own
     std::uint8_t texture = 0;  // which of those that the program reads
     std::uint32_t offset = 0;
     bool normalize = false;
@@ -136,6 +139,7 @@ private:
     void mad_short(const UsseInstruction& op);
     void mad_whole(const UsseInstruction& op);
     void load_memory(const UsseInstruction& op);
+    void local_memory(const UsseInstruction& op);
     const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);
     void pack(const UsseInstruction& op);
@@ -151,6 +155,7 @@ private:
     bool all_ = true;
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
+    std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane
     GpuView* memory_ = nullptr;
     unsigned lanes_ = 0;
 };

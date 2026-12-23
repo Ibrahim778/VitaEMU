@@ -351,7 +351,7 @@ foreach(t
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
-        gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_unknown
+        gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_local_memory gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick

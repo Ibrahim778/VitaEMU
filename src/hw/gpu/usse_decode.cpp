@@ -488,7 +488,9 @@ struct Decoder {
         only(0xEFFF'FFFF);
         when(i, h(26, 24), 4);
         const bool one = h(21);
-        if (h(11, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)))
+        // Bit 10: of the memory that is each instance's own, one word at a time.
+        i.local = h(10);
+        if (h(11) || h(9, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
             unknown("a kind of load");
         i.channels = static_cast<std::uint8_t>(h(15, 12) + 1);
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
@@ -508,6 +510,34 @@ struct Decoder {
         }
         if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal || i.source[1].bank == Bank::Internal || i.source[2].bank == Bank::Internal)
             unknown("where it loads from");
+        if (i.local)
+            local_offset(i);
+    }
+
+    // A local address is a base and, in one register, the offset (low half) and the size of
+    // each instance's part (high half).
+    void local_offset(UsseInstruction& i) const {
+        if (i.source[1].bank == Bank::Immediate)
+            std::swap(i.source[1], i.source[2]);
+        if (i.source[1].bank == Bank::Immediate || i.source[2].bank != Bank::Immediate || i.offset)
+            unknown("an offset into local memory");
+    }
+
+    void store(UsseInstruction& i) const {
+        i.operation = Operation::Store;
+        i.local = true;
+        only(0xF8A7'0404);
+        when(i, h(26, 24), 4);
+        if (!h(21) || !h(10))
+            unknown("a kind of store");
+        i.source[0] = first_source(h(18), h(2), l(20, 14), false);
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
+        i.source[2] = source(h(16), l(29, 28), l(6, 0), false);
+        if (l(27, 21) || i.source[1].bank == Bank::Immediate)
+            unknown("a kind of store");
+        for (const UsseOperand& o : i.source)
+            if (o.bank == Bank::Internal || o.bank == Bank::Constant)
+                unknown("what it stores, or where");
     }
 
     void pack(UsseInstruction& i) const {
@@ -753,7 +783,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 out.instructions.push_back(i);
                 continue;
             }
-            if ((d.high & 0xFFB0'000C) == 0xFCA0'0000) {  // 32 bits of a number into a register
+            if ((d.high & 0xFF30'000C) == 0xFC20'0000) {  // bit 23 does not show in the disassembly  // 32 bits of a number into a register
                 d.when(i, d.h(11, 9), 4);
                 i.operation = Operation::Move;
                 i.single = true;
@@ -841,6 +871,9 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 break;
             case 0x1D:
                 d.load(i);
+                break;
+            case 0x1E:
+                d.store(i);
                 break;
             case 0x10:
             case 0x12:

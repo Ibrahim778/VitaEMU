@@ -693,7 +693,38 @@ void UsseMachine::mad_whole(const UsseInstruction& op) {
     put(to.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[to.reg][0].data()) : target(to, 0), out.data());
 }
 
+// The memory that is each instance's own: what else reads it is not known, so it is kept here,
+// and reading what was not written stops.
+void UsseMachine::local_memory(const UsseInstruction& op) {
+    alignas(32) Register scratch[3];
+    const std::uint32_t* const base = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const offset = words(op.source[1], 0, scratch[1]);
+    const bool store = op.operation == UsseInstruction::Operation::Store;
+    const std::uint32_t* const value = store ? words(op.source[2], 0, scratch[2]) : nullptr;
+    Register out{};
+    for (unsigned n = 0; n < lanes_; n++) {
+        if (!all_ && !active_[n])
+            continue;
+        const std::uint32_t at = offset[n] & 0xFFFF, part = offset[n] >> 16;
+        if (at + 4 > part || at % 4 || base[n] % 4)
+            throw GpuUnknown("an address in local memory");
+        const std::uint64_t key = std::uint64_t{base[n] + at} << 8 | n;
+        if (store) {
+            local_[key] = value[n];
+            continue;
+        }
+        const auto held = local_.find(key);
+        if (held == local_.end())
+            throw GpuUnknown("local memory that is read before it is written");
+        out[n] = held->second;
+    }
+    if (!store)
+        put(target(op.target, 0), out.data());
+}
+
 void UsseMachine::load_memory(const UsseInstruction& op) {
+    if (op.local)
+        return local_memory(op);
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
     alignas(32) Register scratch[3];
@@ -834,6 +865,8 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
         return mad_short(op);
     case Operation::Load:
         return load_memory(op);
+    case Operation::Store:
+        return local_memory(op);
     case Operation::Depth: {
         alignas(32) Register scratch;
         put(depth_.data(), words(op.source[0], 0, scratch));
@@ -897,6 +930,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     lanes_ = lanes;
     all_ = true;
     pending_ = nullptr;
+    if (!local_.empty())
+        local_.clear();
     killed_.fill(0);
     deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)

@@ -627,6 +627,33 @@ void gpu_usse_fixed_point() {
     CHECK(throws<GpuUnknown>([&] { run({0x4081'0F7E, 0xA019'8000}); }));  // read without the bit of normalizing
 }
 
+// The memory that is each instance's own. The words are a compiler's: stl32 [sa8, r0], r2 and
+// ldl32 r4, [sa8, pa1].
+void gpu_usse_local_memory() {
+    Lab lab;
+    constexpr std::array<std::uint32_t, 2> kStore = {0xF0A4'0404, 0x0002'0002}, kLoad = {0xE8A5'0404, 0xA082'0080};
+    const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& code, unsigned lanes) {
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(code), false), lab.uniforms, {}, lanes, nullptr);
+    };
+    lab.uniforms[8] = 0x1000;
+    for (unsigned n = 0; n < 2; n++)
+        lab.machine.primary[1][n] = 0x0180'0008;  // 8 into a part of 0x180 bytes
+    // Temporaries start at none: so the offset is set by an instruction
+    const auto set = [](unsigned reg, std::uint32_t value) {
+        return std::array<std::uint32_t, 2>{0xFCA0'0000 | (value >> 26) << 12 | (value >> 21 & 31) << 4, (reg << 21) | (value & 0x1F'FFFF)};
+    };
+    const auto offset = set(0, 0x0180'0008);
+    auto value = set(2, 77);
+    value[0] &= ~0x0080'0000u;  // the other form of the same instruction
+    run({kStart, offset, value, kStore, kLoad, kEnd}, 2);
+    CHECK(lab.machine.temporary[4][0] == 77 && lab.machine.temporary[4][1] == 77);
+    // Each instance keeps its own: the program reads what the other program wrote nowhere
+    CHECK(throws<GpuUnknown>([&] { run({kStart, kLoad, kEnd}, 2); }));
+    // Beyond the part of an instance
+    CHECK(throws<GpuUnknown>([&] { run({kStart, set(0, 0x0008'0008), value, kStore, kEnd}, 1); }));
+}
+
 void gpu_usse_unknown() {
     Lab lab;
     for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3F00'0521, 0x8F00'0000},
@@ -659,5 +686,6 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_textures"] = gpu_usse_textures;
     tests["gpu_usse_texture_forms"] = gpu_usse_texture_forms;
     tests["gpu_usse_fixed_point"] = gpu_usse_fixed_point;
+    tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }
