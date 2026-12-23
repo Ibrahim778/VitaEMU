@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 #include "common/bytes.h"
@@ -37,6 +38,13 @@ public:
     bool drives_high(unsigned port, unsigned bit) const;  // an output whose latch is 1
     bool board_power() const { return drives_high(9, 5); }
     bool link_open() const { return drives_high(5, 6); }
+
+    // The link to the SoC. The SoC raises its request line to ask for a frame; the syscon
+    // then clocks it byte by byte: `other_end` takes the byte it sends and gives the one it
+    // receives. P5.7 is low during a frame and high at its end.
+    void request(bool level);
+    void on_byte(std::function<std::uint8_t(std::uint8_t from_syscon)> other_end);
+    void on_frame_done(std::function<void(bool level)> line);
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

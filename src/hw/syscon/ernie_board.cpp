@@ -7,6 +7,7 @@
 #include "core/bus.h"
 #include "cpu/rl78/k0r.h"
 #include "hw/syscon/flash_library.h"
+#include "hw/syscon/k0r_host_link.h"
 #include "hw/syscon/k0r_i2c.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
 #include "hw/syscon/k0r_registers.h"
@@ -18,6 +19,7 @@ namespace {
 
 constexpr std::uint32_t kPort = 0xFFF00, kMode = 0xFFF20;
 constexpr unsigned kNoPort = 10, kPorts = 16;
+constexpr unsigned kRequestPort = 1, kRequestBit = 6, kRequestPin = 5;  // P1.6 is INTP5
 constexpr unsigned kButtonPort = 4, kButtonBit = 6, kButtonPin = 1;  // P4.6 is INTP1 too
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
@@ -49,14 +51,14 @@ constexpr Stored kStored[] = {
     {0xF0035, "PU5", 1, 0},      {0xF0038, "PU8", 1, 0},      {0xF0039, "PU9", 1, 0},      {0xF003B, "PU11", 1, 0},
     {0xF0017, "ADPC", 1, 0},     {0xF0060, "NFEN0", 1, 0},    {0xFFFA5, "CKS0", 1, 0},     {0xFFFA0, "CMC", 1, 0},
     {kCsc, "CSC", 1, 0xC0},      {kOsts, "OSTS", 1, 7},       {0xF00F3, "OSMC", 1, 0},     {0xF00F0, "PER0", 1, 0},
-    {0xF00F1, "PER1", 1, 0},     {0xF0110, "SMR00", 2, 0},    {0xF0114, "SMR02", 2, 0},    {0xF0118, "SCR00", 2, 0},
-    {0xF011C, "SCR02", 2, 0},    {0xF0126, "SPS0", 2, 0},     {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
+    {0xF00F1, "PER1", 1, 0},     {0xF0114, "SMR02", 2, 0},    
+    {0xF011C, "SCR02", 2, 0},    {0xF0128, "SO0", 2, 0},      {0xF012A, "SOE0", 2, 0},
     {0xF016A, "SOE1", 2, 0},     {0xF0204, "SIR20", 2, 0},    {0xF0206, "SIR21", 2, 0},    {0xF0208, "SMR20", 2, 0},
     {0xF020A, "SMR21", 2, 0},    {0xF020C, "SCR20", 2, 0},    {0xF020E, "SCR21", 2, 0},    {0xF0216, "SPS2", 2, 0},
     {0xF0218, "SO2", 2, 0},      {0xF021A, "SOE2", 2, 0},     {0xF0220, "SOL2", 2, 0},
 };
-constexpr Stored kReadZero[] = {{0xF0122, "SS0", 2, 0}, {0xF0124, "ST0", 2, 0}, {0xF0164, "ST1", 2, 0}, {0xF0212, "SS2", 2, 0}, {0xF0214, "ST2", 2, 0}};
-constexpr Stored kSerialData[] = {{0xFFF10, "SDR00", 2, 0}, {0xFFF44, "SDR02", 2, 0}, {0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2, 0}};
+constexpr Stored kReadZero[] = {{0xF0164, "ST1", 2, 0}, {0xF0212, "SS2", 2, 0}, {0xF0214, "ST2", 2, 0}};
+constexpr Stored kSerialData[] = {{0xFFF44, "SDR02", 2, 0}, {0xFFF4C, "SDR20", 2, 0}, {0xFFF4E, "SDR21", 2, 0}};
 constexpr const char* kPortNames[kPorts] = {"P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "", "P11", "P12", "P13", "P14", "P15"};
 constexpr const char* kModeNames[kPorts] = {"PM0", "PM1", "PM2", "PM3", "PM4", "PM5", "PM6", "PM7", "PM8", "PM9", "", "PM11", "PM12", "PM13", "PM14", "PM15"};
 
@@ -84,9 +86,11 @@ struct ErnieBoard::Parts {
     K0rTimers timers{registers, interrupts, scheduler, diag};
     K0rRtc rtc{registers, interrupts, scheduler, diag};
     K0rI2c i2c{registers, interrupts, scheduler, diag};
+    K0rHostLink host{ram, registers, interrupts, scheduler, diag};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
-    bool power = false, link = false, held = false;
+    bool power = false, link = false, held = false, done = false;
+    std::function<void(bool)> on_done;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
         std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
@@ -111,6 +115,7 @@ struct ErnieBoard::Parts {
         registers.map(bus);
         bus.map_device(kRomSize, 2, std::make_shared<RomSize>());
         bus.set_observer(&diag);
+        pins[kRequestPort] &= ~(1u << kRequestBit);  // no frame is asked for
         if (config.power_button) {
             held = true;
             pins[kButtonPort] &= ~(1u << kButtonBit);
@@ -146,6 +151,11 @@ struct ErnieBoard::Parts {
             power = !power;
             say(power ? "board power on" : "board power off");
         }
+        if (drives_high(5, 7) != done) {
+            done = !done;
+            if (on_done)
+                on_done(done);
+        }
         if (drives_high(5, 6) != link) {
             link = !link;
             say(link ? "link open" : "link closed");
@@ -158,6 +168,14 @@ struct ErnieBoard::Parts {
                 });
             }
         }
+    }
+
+    void request(bool level) {
+        const std::uint8_t bit = 1u << kRequestBit;
+        if (((pins[kRequestPort] & bit) != 0) == level)
+            return;
+        pins[kRequestPort] ^= bit;
+        interrupts.pin_edge(kRequestPin, level);
     }
 
     void add_clock() {
@@ -208,6 +226,9 @@ Picoseconds ErnieBoard::now() const { return parts_->scheduler.now(); }
 std::uint64_t ErnieBoard::instructions() const { return parts_->cpu.instructions(); }
 bool ErnieBoard::sleeping() const { return parts_->cpu.sleeping(); }
 bool ErnieBoard::drives_high(unsigned port, unsigned bit) const { return parts_->drives_high(port, bit); }
+void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { parts_->host.on_byte = std::move(other_end); }
+void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }
+void ErnieBoard::request(bool level) { parts_->request(level); }
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }
 

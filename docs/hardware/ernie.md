@@ -94,6 +94,25 @@ at `0xF40` in 28 records; at a second start it writes nothing.
 At `0xFD900`: `0xA55A`, a checksum (`0xFFFF` less the sum of the `0xFC` bytes from 4), the cause of the last
 reset, clock and alarm, and the scratchpad from `0x0E`.
 
+## The link
+
+The syscon clocks the link. The SoC raises P1.6 (INTP5) to ask for a frame and lowers it afterwards; P5.7 is low
+during the frame and rises at its end. A byte takes 4 us, low bit first, and goes both ways at once.
+
+A plain frame: 2 bytes each way (the syscon sends its status, the SoC the command), then the syscon works
+the answer out and the rest passes by DMA. So the answer is in the same frame as the question. A command
+with bit 7 of its low byte set is handed to a task: the frame answers `0x80` or `0x81`, "not yet", and the SoC sends the same
+command again until the result is below `0x80`.
+
+`K0rHostLink` (`src/hw/syscon/k0r_host_link.h`) has serial channel 0 of unit 0 and the two DMA channels. DMA channel 0
+stores what comes, channel 1 sends; the end of each byte moves one more. Only the settings the firmware uses are
+modelled. SDR00's values are never shown.
+
+Result codes seen: `0x00` done, `0x14` a sealed request out of order, `0x3F` no such command, `0x80`-`0x82` not
+yet. Before the handshake with keyset `0xB` only a short list of commands is
+open. An NVS read before it closes the link: P5.6 falls after 7 ms, P1.7 after 15 ms, and P9.5 stays high. A frame
+holds `0x20` bytes until command `0x0080` with `12 00` makes it `0x80`, too short for a handshake.
+
 ## Packets
 
 Request: 2-byte command, length byte, payload, checksum. Response: 2-byte status,

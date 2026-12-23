@@ -18,6 +18,7 @@
 #include "firmware/syscon_update.h"
 #include "hw/syscon/ernie_board.h"
 #include "hw/syscon/flash_library.h"
+#include "hw/syscon/k0r_host_link.h"
 #include "hw/syscon/k0r_interrupt_unit.h"
 #include "hw/syscon/k0r_i2c.h"
 #include "hw/syscon/k0r_registers.h"
@@ -34,6 +35,10 @@ Bytes ramp(std::size_t n, unsigned first = 0) {
     for (std::size_t i = 0; i < n; ++i)
         b[i] = static_cast<std::uint8_t>(first + i + i / 251);
     return b;
+}
+Bytes part(ByteSpan data, std::size_t offset, std::size_t size) {
+    const ByteSpan s = sub(data, offset, size);
+    return Bytes(s.begin(), s.end());
 }
 bool erased(ByteSpan data) {
     return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
@@ -348,6 +353,98 @@ void k0r_i2c_nobody() {
     CHECK(other.stopped_at("IICCTL0"));
 }
 
+// --- the link's serial channel and DMA -------------------------------------------------
+
+struct LinkRig : ChipRig {
+    Bytes ram = Bytes(K0rCpu::kRamSize), sent;
+    K0rHostLink link{ram, registers, unit, scheduler, diag};
+
+    LinkRig() {
+        link.on_byte = [this](std::uint8_t b) {
+            sent.push_back(b);
+            return static_cast<std::uint8_t>(0xA0 + sent.size());
+        };
+    }
+    void open() {
+        w(0xF0110, 0x0020, 2);
+        w(0xF0118, 0xF087, 2);
+        w(0xFFF10, 0x0200, 2);
+        w(0xF0122, 1);
+    }
+    void clocks(unsigned n) { scheduler.advance(n * kK0rClock); }
+    void channel(unsigned n, unsigned address, unsigned count, unsigned mode) {
+        w(0xFFFBC + n, 0x80);
+        w(0xFFFB0 + n, 0x10);
+        w(0xFFFB2 + 2 * n, address, 2);
+        w(0xFFFB6 + 2 * n, count, 2);
+        w(0xFFFBA + n, mode);
+    }
+    bool stopped_at(const char* name) { return diag.stopped() && diag.report().detail.rfind(std::string(name) + ": ", 0) == 0; }
+};
+
+void k0r_link_byte() {
+    LinkRig rig;
+    rig.open();
+    CHECK(rig.r(0xF0100, 2) == 0);
+    rig.w(0xFFF10, 0x5A);
+    CHECK(rig.r(0xF0100, 2) == 0x40);
+    rig.clocks(31);  // a bit is 4 clocks
+    CHECK(rig.sent.empty() && !rig.requested(0x1E));
+    rig.clocks(1);
+    CHECK(rig.sent == Bytes{0x5A} && rig.requested(0x1E) && rig.r(0xF0100, 2) == 0x20);
+    CHECK(rig.r(0xFFF10) == 0xA1 && rig.r(0xF0100, 2) == 0);
+    rig.w(0xF0126, 1, 2);  // half the clock
+    rig.w(0xFFF10, 1);
+    rig.clocks(63);
+    CHECK(rig.sent.size() == 1);
+    rig.clocks(1);
+    CHECK(rig.sent.size() == 2 && !rig.diag.stopped());
+    rig.w(0xFFF10, 2);
+    rig.w(0xF0124, 1);  // stopped in the middle: the byte never ends
+    CHECK(rig.r(0xF0100, 2) == 0x20);
+    rig.clocks(1000);
+    CHECK(rig.sent.size() == 2);
+}
+
+void k0r_link_dma() {
+    LinkRig rig;
+    rig.open();
+    const Bytes out = {1, 2, 3, 4, 5};
+    std::copy(out.begin(), out.end(), rig.ram.begin() + 0x100);
+    rig.channel(0, 0xCF00 + 0x200, 5, 0x06);
+    rig.channel(1, 0xCF00 + 0x100, 5, 0x46);
+    rig.w(0xFFFBC, 0x81);
+    rig.w(0xFFFBD, 0x81);
+    rig.clocks(100);
+    CHECK(rig.sent.empty());
+    rig.w(0xFFFBB, 0xC6);
+    CHECK(rig.r(0xFFFBB) == 0x46);
+    rig.clocks(4 * 32);
+    CHECK(rig.sent.size() == 4 && rig.r(0xFFFBC) == 0x81 && rig.r(0xFFFBD) == 0x80 && rig.requested(0x1C) && !rig.requested(0x1A));
+    rig.clocks(32);
+    CHECK(rig.sent == out && rig.r(0xFFFBC) == 0x80 && rig.requested(0x1A));
+    CHECK(part(rig.ram, 0x200, 6) == (Bytes{0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0}));
+    rig.clocks(1000);
+    CHECK(rig.sent.size() == 5 && !rig.diag.stopped());
+}
+
+void k0r_link_refusals() {
+    const auto refused = [](const char* name, const std::function<void(LinkRig&)>& use) {
+        LinkRig rig;
+        use(rig);
+        const bool ok = rig.stopped_at(name);
+        return ok && rig.diag.report().detail.find("5A") == std::string::npos && rig.diag.report().detail.find("90") == std::string::npos;
+    };
+    CHECK(refused("SDR00", [](LinkRig& r) { r.w(0xFFF10, 0x5A); }));  // the channel is off
+    CHECK(refused("SDR00", [](LinkRig& r) { r.open(); r.w(0xF0118, 0xF007, 2); r.w(0xFFF10, 0x5A); }));
+    CHECK(refused("SDR00", [](LinkRig& r) { r.open(); r.w(0xFFF10, 1); r.w(0xFFF10, 0x5A); }));
+    CHECK(refused("SDR00", [](LinkRig& r) { r.open(); r.link.on_byte = nullptr; r.w(0xFFF10, 0x5A); }));
+    CHECK(refused("DMC0", [](LinkRig& r) { r.channel(0, 0xCF00, 1, 0x26); r.w(0xFFFBC, 0x81); }));
+    CHECK(refused("DMC1", [](LinkRig& r) { r.channel(1, 0xCF00, 1, 0x47); r.w(0xFFFBD, 0x81); }));
+    CHECK(refused("DRC0", [](LinkRig& r) { r.w(0xFFFBC, 0x82); }));
+    CHECK(refused("DRA1", [](LinkRig& r) { r.open(); r.channel(1, 0x1000, 1, 0x46); r.w(0xFFFBD, 0x81); r.w(0xFFFBB, 0xC6); }));
+}
+
 // --- the flash library -----------------------------------------------------------------
 
 struct FlashRig : ChipRig {
@@ -587,13 +684,27 @@ void ernie_stops() {
     stopped("00FF", "syscon reset", 0x1001);
     stopped("ED0020", "erased flash executed", 0x2000);
     stopped("61ED", "syscon asleep", 0x1002);
-    stopped(mov("10", "5A"), "unmapped access", 0x1000);           // a byte to send
+    stopped(mov("10", "5A"), "unsupported register use", 0x1000);  // a byte to send
     stopped(mov("44", "5A"), "unmapped access", 0x1000);
     CHECK(stopped("CB105A5A" + mov("0A", "00"), "unmapped access", 0x1004).find("fff10") != std::string::npos);
     CHECK(stopped(mov("50", "5A"), "unsupported register use", 0x1000).find("IICA") != std::string::npos);
     CHECK(stopped(mov("30", "83"), "unsupported register use", 0x1000).find("ADM") != std::string::npos);
     stopped("8F0005", "unmapped access", 0x1000);
     stopped("410E118FD2FF", "unmapped access", 0x1002);  // the mask ROM, behind the one word we know
+}
+
+void ernie_link_lines() {
+    // EGP0.5; then P5.7 follows P1.6, and the handler of INTP5 counts.
+    ErnieConfig config = program(kStack + mov("38", "20") + mov("E4", "7F") + mov("25", "7F") + "717AFA" + "8E019D21716C01717905EFF4", {{0x12, 0x2000}});
+    put(config.flash, 0x2000, hex("A42061FC"));
+    BoardRig rig(std::move(config));
+    std::vector<bool> done;
+    rig.board.on_frame_done([&](bool level) { done.push_back(level); });
+    rig.until(kMs);
+    CHECK(rig.ram(0xFFE21) == 0xBF && rig.ram(0xFFE20) == 0);
+    for (const bool level : {true, true, false, true})
+        rig.board.request(level), rig.until(rig.board.now() + kMs);
+    CHECK(rig.ram(0xFFE21) == 0xFF && rig.ram(0xFFE20) == 2 && !rig.diag.stopped());
 }
 
 void ernie_bad_input() {
@@ -714,6 +825,196 @@ void ernie_real_journal() {
     CHECK(journal_of(formats) == journal_of(ours));
 }
 
+// --- the link, with this test as the SoC -----------------------------------------------
+
+std::uint8_t packet_sum(ByteSpan data) { return static_cast<std::uint8_t>(~std::accumulate(data.begin(), data.end(), 0u)); }
+std::uint16_t sealed_sum(ByteSpan data) { return static_cast<std::uint16_t>(~std::accumulate(data.begin(), data.end(), 0u)); }
+
+struct Soc {
+    struct Answer {
+        std::uint8_t result = 0xFF;
+        Bytes data;
+        unsigned frames = 0;
+    };
+    BoardRig rig;
+    Bytes tx, rx;
+    bool done = false;
+    Picoseconds longest = 0;
+
+    explicit Soc(ErnieConfig config) : rig(std::move(config)) {
+        rig.board.on_byte([this](std::uint8_t b) {
+            rx.push_back(b);
+            return rx.size() <= tx.size() ? tx[rx.size() - 1] : std::uint8_t{0xFF};
+        });
+        rig.board.on_frame_done([this](bool level) { done = level; });
+        while (!rig.board.link_open() && rig.board.now() < 2500 * kMs && rig.board.step()) {
+        }
+        must_run(rig, rig.board.now() + 40 * kMs);
+        CHECK(rig.board.link_open());
+    }
+    // One frame. Its answer, with the checksum and the ending checked.
+    Answer frame(ByteSpan request) {
+        tx.assign(request.begin(), request.end());
+        rx.clear();
+        const Picoseconds start = rig.board.now();
+        rig.board.request(true);
+        while (done && rig.board.step()) {  // it starts: low
+        }
+        while (!done && rig.board.now() < start + 100 * kMs && rig.board.step()) {
+        }
+        CHECK(done && !rig.diag.stopped());
+        longest = std::max(longest, rig.board.now() - start);
+        rig.board.request(false);
+        must_run(rig, rig.board.now() + kMs / 2);
+        CHECK(rx.size() > 4 && rx[2] >= 2 && rx.size() >= rx[2] + 3u && packet_sum(ByteSpan(rx).first(rx[2] + 2)) == rx[rx[2] + 2]);
+        return {rx[3], part(rx, 4, rx[2] - 2), 1};
+    }
+    static Bytes packet(std::uint16_t command, ByteSpan payload) {
+        Bytes p = {static_cast<std::uint8_t>(command), static_cast<std::uint8_t>(command >> 8), static_cast<std::uint8_t>(payload.size() + 1)};
+        p.insert(p.end(), payload.begin(), payload.end());
+        p.push_back(packet_sum(p));
+        if (p.size() & 1)
+            p.push_back(0xFF);
+        return p;
+    }
+    Answer command(std::uint16_t number, ByteSpan payload = {}) {
+        const Bytes p = packet(number, payload);
+        for (unsigned n = 1; n < 60; ++n) {
+            Answer a = frame(p);
+            a.frames = n;
+            if (a.result < 0x80)
+                return a;
+            must_run(rig, rig.board.now() + kMs);
+        }
+        throw TestFailure("a command that is never answered");
+    }
+    Bytes good(std::uint16_t number, ByteSpan payload = {}) {
+        const Answer a = command(number, payload);
+        if (a.result != 0)
+            throw TestFailure("a command was refused");
+        return a.data;
+    }
+
+    // Up to 0x80 bytes a frame; it is 0x20 to begin with, too short for a handshake.
+    void long_frames() {
+        const Bytes setting = {0x12, 0};
+        good(0x0080, setting);
+    }
+
+    // Both sides prove themselves. Gives the session key of keyset 0xF, nothing for 0xB.
+    // Keyset 0xF ends with a phrase both sides know, and we do not: without one the syscon
+    // refuses ours and sends its own, which is what comes back then.
+    Bytes handshake(const SysconKeyset& keys, std::uint8_t slot, Bytes phrase = {}) {
+        const std::uint16_t number = slot == 0xB ? 0xA0 : 0xD0;
+        const Bytes zero(16), mine = ramp(8, 0x31);
+        const auto step = [&](std::uint8_t n, ByteSpan body, std::uint8_t status = 0) {
+            Bytes p(40);
+            p[0] = 0x30, p[1] = n, p[3] = slot;
+            std::copy(body.begin(), body.end(), p.begin() + 8);
+            const Bytes answer = good(number, p);
+            CHECK(answer.size() == 40 && answer[1] == n + 1 && answer[2] == status);
+            return part(answer, 8, 32);
+        };
+        const Bytes challenge = part(step(0, {}), 0, 8);
+        Bytes proof = mine;
+        proof.insert(proof.end(), challenge.begin(), challenge.end());
+        proof.insert(proof.end(), keys.data.begin(), keys.data.end());
+        const Bytes theirs = aes_cbc_decrypt(keys.key_b, zero, step(2, aes_cbc_encrypt(keys.key_a, zero, proof)));
+        CHECK(part(theirs, 0, 8) == challenge && part(theirs, 8, 8) == mine);
+        if (slot == 0xB)
+            return {};
+        const bool known = !phrase.empty();
+        Bytes seed = challenge, last = known ? phrase : ramp(16, 0x77);
+        seed.insert(seed.end(), mine.begin(), mine.end());
+        last.resize(32);
+        const Bytes session = aes_cbc_encrypt(keys.master, zero, seed);
+        const Bytes back = aes_cbc_decrypt(session, zero, step(4, aes_cbc_encrypt(session, zero, last), known ? 0 : 3));
+        CHECK(part(back, 16, 16) == zero && (back == last) == known);
+        return known ? session : part(back, 0, 16);
+    }
+    // A sealed read (no data) or write of 32 bytes.
+    Answer sealed(const Bytes& session, unsigned offset, unsigned sequence, ByteSpan data = {}) {
+        Bytes p(14);
+        wr16(p, 0, static_cast<std::uint16_t>(offset));
+        wr16(p, 2, 0x20);
+        wr32(p, 4, sequence);
+        p.insert(p.end(), data.begin(), data.end());
+        const std::uint16_t sum = sealed_sum(p);
+        p.push_back(static_cast<std::uint8_t>(sum)), p.push_back(static_cast<std::uint8_t>(sum >> 8));
+        Answer a = command(data.empty() ? 0xD2 : 0xD3, aes_cbc_encrypt(session, Bytes(16), p));
+        if (a.result == 0) {
+            a.data = aes_cbc_decrypt(session, Bytes(16), a.data);
+            const std::size_t end = a.data.size() - 2;
+            CHECK(rd16(a.data, 0) == offset && rd32(a.data, 4) == sequence && sealed_sum(part(a.data, 0, end)) == rd16(a.data, end));
+            a.data = part(a.data, 14, end - 14);
+        }
+        return a;
+    }
+};
+
+const KeysPage& real_keys() {
+    static const KeysPage page = KeysPage::load(std::filesystem::path(env_or_skip("VITAEMU_KEYS")) / "keys_page.txt");
+    return page;
+}
+Bytes at(unsigned offset, unsigned size = 0x20) {
+    return {static_cast<std::uint8_t>(offset), static_cast<std::uint8_t>(offset >> 8), static_cast<std::uint8_t>(size)};
+}
+
+void ernie_real_commands() {
+    const Bytes nvs = ramp(0xB60, 7), pad = ramp(0x100, 9);
+    Soc soc(real(make_nvs_journal(nvs), true));
+    CHECK(soc.good(0x0001) == (Bytes{0x0D, 0x06, 0x00, 0x01}));
+    CHECK(soc.good(0x0010) == (Bytes{0x14, 0xFF}));
+    CHECK(soc.good(0x1100) == Bytes(4, 0xFF));  // the updater we do not have
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    CHECK(soc.good(0x1082, at(0x480)) == part(nvs, 0x480, 0x20) && soc.good(0x1082, at(0xB40)) == part(nvs, 0xB40, 0x20));
+    CHECK(soc.good(0x0090, at(0xE0)) == part(pad, 0xE0, 0x20));
+    CHECK(soc.command(0x7F00).result == 0x3F);  // no such command
+    std::printf("longest frame %.0f us, %.1f ms\n", soc.longest / 1e6, soc.rig.board.now() / 1e9);
+    CHECK(soc.longest < 5 * kMs);
+}
+
+// The NVS is closed until the handshake with keyset 0xB; to one who asks before
+// it closes the link and lowers P1.7. The board keeps its power (P9.5).
+void ernie_real_too_early() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+    CHECK(soc.rig.board.board_power() && soc.frame(Soc::packet(0x1082, at(0x480))).result == 0x80);
+    must_run(soc.rig, soc.rig.board.now() + 50 * kMs);
+    CHECK(!soc.rig.board.link_open() && !soc.rig.board.drives_high(1, 7) && soc.rig.board.board_power());
+}
+
+void ernie_real_sealed() {
+    Bytes phrase;
+    {
+        Soc stranger(real(make_nvs_journal(ramp(0xB60, 7)), true));
+        stranger.long_frames();
+        stranger.handshake(real_keys().keyset(0xB), 0xB);
+        phrase = stranger.handshake(real_keys().keyset(0xF), 0xF);
+    }
+    const auto run = [&phrase] {
+        Bytes nvs = ramp(0xB60, 7);
+        Soc soc(real(make_nvs_journal(nvs), true));
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        const Bytes key = soc.handshake(real_keys().keyset(0xF), 0xF, phrase), data = ramp(0x20, 0x90);
+        CHECK(soc.sealed(key, 0x40, 1).data == part(nvs, 0x40, 0x20));
+        CHECK(soc.sealed(key, 0x60, 2, data).result == 0);
+        CHECK(soc.sealed(key, 0x60, 3).data == data);
+        CHECK(soc.sealed(key, 0x60, 9).result == 0x14);  // out of order
+        std::copy(data.begin(), data.end(), nvs.begin() + 0x60);
+        CHECK(part(read_nvs_journal(journal_of(soc.rig)), 0, 0xB60) == nvs);
+        std::size_t longest = 0;  // run of hex digits in a trace line: no contents
+        for (const std::string& line : soc.rig.trace)
+            for (std::size_t at = 0; at < line.size(); ++at)
+                longest = std::max(longest, std::min(line.find_first_not_of("0123456789abcdefABCDEF", at), line.size()) - at);
+        CHECK(longest <= 8);
+        const ByteSpan ram = soc.rig.board.ram();
+        return std::make_tuple(soc.rig.board.now(), soc.rig.board.instructions(), sha256(Bytes(ram.begin(), ram.end())));
+    };
+    CHECK(run() == run());
+}
+
 }  // namespace
 
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -744,4 +1045,11 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_button_held"] = ernie_real_button_held;
     tests["ernie_real_same_twice"] = ernie_real_same_twice;
     tests["ernie_real_journal"] = ernie_real_journal;
+    tests["k0r_link_byte"] = k0r_link_byte;
+    tests["k0r_link_dma"] = k0r_link_dma;
+    tests["k0r_link_refusals"] = k0r_link_refusals;
+    tests["ernie_link_lines"] = ernie_link_lines;
+    tests["ernie_real_commands"] = ernie_real_commands;
+    tests["ernie_real_too_early"] = ernie_real_too_early;
+    tests["ernie_real_sealed"] = ernie_real_sealed;
 }

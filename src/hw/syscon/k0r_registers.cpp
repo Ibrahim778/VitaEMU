@@ -70,6 +70,10 @@ void K0rRegisters::unsupported(std::uint32_t address, const std::string& why) {
 
 bool K0rRegisters::read(std::uint32_t address, unsigned size, std::uint32_t& value) {
     Entry* entry = find(address);
+    if (entry && size == 1 && address == entry->address && entry->reg.read_low) {
+        value = entry->reg.read_low();
+        return true;
+    }
     if (!entry || !entry->reg.readable || size > entry->reg.size || (size == 2 && address != entry->address) ||
         (entry->reg.whole && size != entry->reg.size))
         return false;
@@ -80,6 +84,10 @@ bool K0rRegisters::read(std::uint32_t address, unsigned size, std::uint32_t& val
 
 bool K0rRegisters::write(std::uint32_t address, unsigned size, std::uint32_t value) {
     Entry* entry = find(address);
+    if (entry && size == 1 && address == entry->address && entry->reg.write_low) {
+        entry->reg.write_low(static_cast<std::uint8_t>(value));
+        return true;
+    }
     if (!entry || size > entry->reg.size || (size == 2 && address != entry->address) || (entry->reg.whole && size != entry->reg.size))
         return false;
     const std::uint16_t old = entry->stored;

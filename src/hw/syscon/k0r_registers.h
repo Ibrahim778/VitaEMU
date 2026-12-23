@@ -22,6 +22,9 @@ struct K0rRegister {
     std::function<void(std::uint16_t value, std::uint16_t old)> write;
     bool readable = true;  // false: nobody has seen it read, and a read stops the run
     bool whole = false;    // only whole words: an access to one of its bytes stops the run
+    // For a `whole` word whose low byte is something else when it is accessed alone.
+    std::function<std::uint8_t()> read_low;
+    std::function<void(std::uint8_t value)> write_low;
 };
 
 class K0rRegisters {
