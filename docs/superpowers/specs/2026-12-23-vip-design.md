@@ -85,7 +85,7 @@ so bits 19-28 are the column in 8-byte units and bits 3-18 the row of 8 KB. (`F1
 | 0xE3110120, 200-210 | aperture 0x1D000000, window control, two physical ranges | D:6884-6902 |
 | 0xE3110248-26B | protection error logs | PR:409-412 |
 | 0xE3110F60-F70 | 1 MB bases by which the IFTU reads the pictures; controls 0; 0x1D000000 | D:6835-6842, 6888-6891 |
-| 0xE3108000 + 0x1000 n | eight locks; a read takes: 1 = got it; writing 0 frees | D:2817-2821, 3056-3069 |
+| 0xE3108000 + 0x1000 n | eight locks; a read takes: 0 = got it, 1 = somebody has it; writing 0 frees | D:2817-2821, 3056-3069 |
 | 0xE3106050/54, D0/D4, 150/154 | mailbox: from the cores, acknowledge, to the cores | MR:9-29 |
 
 In our tree `pervasive.cpp` already keeps 0x34, 0x180, 0x1034, 0x2034 and 0x3030. Missing: the lock page, and the

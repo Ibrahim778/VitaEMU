@@ -1,0 +1,229 @@
+#include "hw/vip/vip.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "cpu/mep/mep.h"
+#include "hw/vip/vip_control.h"
+
+namespace vitaemu {
+namespace {
+constexpr Addr kFrom = 0x50, kTaken = 0xD0, kTo = 0x150;  // a word for each core
+constexpr Addr kStart = 0, kStartSize = 0x3000, kImage = 0x0080'0000, kImageSize = 0x10'0000;
+constexpr Addr kMemory = 0x4000'0000;
+constexpr Addr kMailbox = 0xE310'6000, kLocks = 0xE310'8000, kLocksSize = 0x8000;
+constexpr std::size_t kBank0Size = 0x4000, kBank1Size = 0x1'0000;
+// The banks' sizes in KB and where the second begins, in 4 KB.
+constexpr std::uint32_t kRamConfiguration = kBank0Size / 1024 << 16 | 4 << 12 | kBank1Size / 1024;
+constexpr unsigned kMailboxInterrupt = 1;
+constexpr std::uint64_t kStep = 16;  // of one core before the other's turn
+
+class Locks : public Device {
+public:
+    const char* name() const override { return "the pervasive locks"; }
+    std::uint32_t read(Addr offset, unsigned size) override { return std::exchange(lock(offset, size), 1); }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        if (value != 0)
+            throw UnmappedOffset(name(), offset);
+        lock(offset, size) = 0;
+    }
+    void reset() override { taken_ = {}; }
+
+private:
+    std::uint32_t& lock(Addr offset, unsigned size) {
+        if (size != 4 || offset % 0x1000 != 0 || offset / 0x1000 >= taken_.size())
+            throw UnmappedOffset(name(), offset);
+        return taken_[offset / 0x1000];
+    }
+    std::array<std::uint32_t, 8> taken_ = {};
+};
+}  // namespace
+
+// The mailbox from a core's side: what it tells the ARM is added, what the ARM told it ends as
+// it writes it back.
+class Vip::Mailbox : public Device {
+public:
+    explicit Mailbox(Vip& owner) : owner_(owner) {}
+    const char* name() const override { return "the mailbox"; }
+    std::uint32_t read(Addr offset, unsigned size) override { return owner_.read(offset, size); }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        for (unsigned core = 0; core < kCores && size == 4; core++) {
+            if (offset == kFrom + 4 * core)
+                return owner_.set_from(core, owner_.from_[core] | value);
+            if (offset == kTo + 4 * core) {
+                owner_.to_[core] &= ~value;
+                return;
+            }
+        }
+        throw UnmappedOffset(name(), offset);
+    }
+
+private:
+    Vip& owner_;
+};
+
+class Vip::TurnedView : public Device {
+public:
+    explicit TurnedView(std::shared_ptr<Ram> ram) : ram_(std::move(ram)) {}
+    const char* name() const override { return "bank 1, turned round"; }
+    std::uint32_t read(Addr offset, unsigned size) override {
+        std::uint32_t value = 0;
+        for (unsigned i = 0; i < size; i++)
+            value |= static_cast<std::uint32_t>(at(offset + i)) << 8 * i;
+        return value;
+    }
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        for (unsigned i = 0; i < size; i++)
+            at(offset + i) = static_cast<std::uint8_t>(value >> 8 * i);
+    }
+
+private:
+    std::uint8_t& at(Addr offset) { return ram_->bytes()[(VipControl::kTurned + offset) ^ 7]; }
+    std::shared_ptr<Ram> ram_;
+};
+
+struct Vip::Core {
+    Core(Vip& owner, unsigned number, const VipWindows& w);
+
+    Bus bus;
+    std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(kBank0Size), bank1 = std::make_shared<Ram>(kBank1Size);
+    VipControl control;
+    MepCpu cpu;
+    std::uint64_t turn_began = 0;  // the time as its own count of instructions was 0
+};
+
+Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
+    : control(number, bus, *bank0, *bank1, w.work), cpu(bus, owner.diag_) {
+    const auto map = [&](Addr at, Addr from, std::uint64_t size, const char* what) {
+        for (const Memory& m : owner.memory_) {
+            const std::uint64_t first = std::max<std::uint64_t>(from, m.base);
+            const std::uint64_t end = std::min<std::uint64_t>(from + size, std::uint64_t{m.base} + m.ram->bytes().size());
+            if (first < end)
+                bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base), static_cast<std::size_t>(end - first), what);
+        }
+    };
+    map(kStart, w.image, kStartSize, "image");
+    map(kImage, w.image, kImageSize, "image");
+    map(kMemory, kMemory, kMailbox - kMemory, "memory");
+    bus.map_ram(VipControl::kBank0, bank0, 0, kBank0Size, "local ram");
+    if (number == 0) {
+        constexpr Addr kView = VipControl::kTurnedView, kViewEnd = kView + VipControl::kTurnedSize;
+        bus.map_ram(VipControl::kBank1, bank1, 0, kView, "local ram 1");
+        bus.map_device(VipControl::kBank1 + kView, VipControl::kTurnedSize, std::make_shared<TurnedView>(bank1));
+        bus.map_ram(VipControl::kBank1 + kViewEnd, bank1, kViewEnd, kBank1Size - kViewEnd, "local ram 1");
+    } else {
+        bus.map_ram(VipControl::kBank1, bank1, 0, kBank1Size, "local ram 1");
+    }
+    bus.map_device(kMailbox, 0x1000, std::make_shared<Mailbox>(owner));
+    bus.map_device(kLocks, kLocksSize, owner.locks_);
+    bus.set_observer(&owner.diag_);
+    control.on_interrupt = [this](unsigned n, bool level) { cpu.set_irq(n, level); };
+    control.clock = [this] { return turn_began + cpu.instructions(); };
+    cpu.swapped_lanes = cpu.own_vectors = true;
+    cpu.control_registers = &control;
+    cpu.ctrl[mepreg::id] = number << 16;
+    cpu.ctrl[mepreg::rcfg] = kRamConfiguration;
+    cpu.ctrl[mepreg::cfg] = 0;
+    cpu.set_pc(0);
+}
+
+Vip::Vip(std::vector<Memory> memory, Diagnostics& diag, unsigned first_processor)
+    : memory_(std::move(memory)), diag_(diag), first_processor_(first_processor), locks_(std::make_shared<Locks>()) {}
+
+Vip::~Vip() = default;
+
+void Vip::hold(bool held) {
+    if (held == !running_)
+        return;
+    if (held) {
+        running_.reset();
+        to_ = {};
+        for (unsigned core = 0; core < kCores; core++)
+            set_from(core, 0);
+        return;
+    }
+    const VipWindows w = windows ? windows() : VipWindows{};
+    running_ = std::make_unique<std::array<std::unique_ptr<Core>, kCores>>();
+    for (unsigned n = 0; n < kCores; n++)
+        (*running_)[n] = std::make_unique<Core>(*this, n, w);
+    diag_.event(Channel::Event, "vip: its cores start");
+    if (on_work)
+        on_work();
+}
+
+void Vip::set_from(unsigned core, std::uint32_t value) {
+    const bool was = from_[core] != 0;
+    from_[core] = value;
+    if (was != (value != 0) && on_interrupt)
+        on_interrupt(core, value != 0);
+}
+
+RunResult Vip::run(std::uint64_t count) {
+    if (!running_)
+        return {0, StopReason::Sleep};
+    const unsigned selected = diag_.selected_processor();
+    const std::uint64_t began = clock ? clock() : instructions_;
+    std::uint64_t done = 0;
+    StopReason reason = StopReason::Budget;
+    while (done < count && reason == StopReason::Budget) {
+        const std::uint64_t step = std::min(kStep, count - done);
+        std::uint64_t most = 0;
+        bool asleep = true;
+        for (unsigned n = 0; n < kCores && reason != StopReason::Fault; n++) {
+            Core& core = *(*running_)[n];
+            if (core.cpu.stays_asleep())
+                continue;
+            diag_.select_processor(first_processor_ + n);
+            diag_.set_processor_running(first_processor_ + n, true);
+            core.turn_began = began + done - core.cpu.instructions();
+            const RunResult r = core.cpu.run(step);
+            most = std::max(most, r.cycles);
+            asleep = asleep && r.reason == StopReason::Sleep;
+            if (r.reason == StopReason::Sleep)
+                diag_.set_processor_running(first_processor_ + n, false);
+            if (r.reason == StopReason::Fault)
+                reason = StopReason::Fault;
+        }
+        done += most;
+        instructions_ += most;
+        if (reason == StopReason::Budget && asleep && stays_asleep())
+            reason = StopReason::Sleep;
+    }
+    diag_.select_processor(selected);
+    return {done, reason};
+}
+
+bool Vip::stays_asleep() const {
+    return !running_ || std::all_of(running_->begin(), running_->end(), [](const auto& core) { return core->cpu.stays_asleep(); });
+}
+
+std::uint32_t Vip::read(Addr offset, unsigned size) {
+    for (unsigned core = 0; core < kCores && size == 4; core++) {
+        if (offset == kFrom + 4 * core)
+            return from_[core];
+        if (offset == kTo + 4 * core)
+            return to_[core];
+    }
+    throw UnmappedOffset(name(), offset);
+}
+
+void Vip::write(Addr offset, unsigned size, std::uint32_t value) {
+    for (unsigned core = 0; core < kCores && size == 4; core++) {
+        if (offset == kTaken + 4 * core)
+            return set_from(core, from_[core] & ~value);
+        if (offset == kTo + 4 * core) {
+            if (!running_)
+                return diag_.stop("vip", "the ARM rings a core, and nobody is there to hear it");
+            to_[core] |= value;
+            if (value) {
+                (*running_)[core]->control.raise(kMailboxInterrupt);
+                if (on_work)
+                    on_work();
+            }
+            return;
+        }
+    }
+    throw UnmappedOffset(name(), offset);
+}
+
+}  // namespace vitaemu
