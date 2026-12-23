@@ -1127,7 +1127,7 @@ void scu_registers() {
 void pl310_registers() {
     Pl310 l2;
     CHECK(std::string(l2.name()) == "pl310");
-    // Which controller it is: an r3p1 or later PL310, and read-only.
+    // Which controller it is: read-only.
     CHECK(l2.read(0x000, 4) == 0x410000C7);
     CHECK(throws<UnmappedOffset>([&] { l2.write(0x000, 4, 0); }));
     for (Addr o : {Addr{0x100}, Addr{0x104}, Addr{0x108}, Addr{0x10C}, Addr{0xF60}, Addr{0xF80}}) {

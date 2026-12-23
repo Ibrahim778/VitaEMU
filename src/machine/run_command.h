@@ -1,5 +1,5 @@
 // What `vitaemu run` does once its inputs are open: stage 0, then the machine (the
-// Cmep and, once second_loader releases it, ARM core 0) until it stops, with a report
+// Cmep and, once second_loader releases them, the ARM cores) until it stops, with a report
 // a person can read.
 #pragma once
 
@@ -31,11 +31,14 @@ struct RunRequest {
     std::optional<unsigned> until;
     // In place of MachineOptions::arm_slice; at least 1. Not with arm_script.
     std::optional<std::uint64_t> arm_slice;
+    // MachineOptions::arm_fresh: a check, and slow. Not with arm_script.
+    bool arm_fresh = false;
     std::function<void(const std::string& line)> out;  // every line of the report
 };
 
-// The last progress code this build is known to reach on the real firmware: without
-// `until`, a run that does not show it has failed. Each stage raises it.
+// The last progress code ARM core 0 is known to reach in this build on the real
+// firmware (the others show the same ones, some earlier): without `until`, a run in
+// which core 0 does not show it has failed. Each stage raises it.
 inline constexpr unsigned kLastKnownProgress = 0x83;
 
 // Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
@@ -53,13 +56,13 @@ SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys);
 //   max_instructions, every processor asleep, or `until`. Each event line of the
 //   report begins with the processor it came from ("cmep: ", "arm0: "); the last line
 //   says how the run ended. With `until`: 0 if that code was shown, else 1. Without:
-//   0 if kLastKnownProgress was shown and second_loader did not write its failure
+//   0 if core 0 showed kLastKnownProgress and second_loader did not write its failure
 //   word, else 1; a stop after kLastKnownProgress is printed as information.
 // - With arm_script: the Cmep alone, as before there was an ARM core. 0 when
 //   second_loader reported success and secure_kernel then started, answered the
 //   stand-in's request with success and sleeps waiting for more; 1 otherwise.
-// Throws what stage 0 throws, and std::invalid_argument for `until` or `arm_slice`
-// with arm_script, or an arm_slice of 0, before anything runs.
+// Throws what stage 0 throws, and std::invalid_argument for `until`, `arm_slice` or
+// `arm_fresh` with arm_script, or an arm_slice of 0, before anything runs.
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request);
 
 }  // namespace vitaemu

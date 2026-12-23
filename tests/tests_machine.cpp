@@ -3339,6 +3339,71 @@ void run_command_until() {
         CHECK(throws<std::invalid_argument>([&] { parse_progress_code(bad); }));
 }
 
+// --arm-fresh: the same run unless the guest runs code it has not invalidated.
+void run_command_arm_fresh() {
+    // A routine in the scratch buffer gives the code to show. Core 0 calls it, writes it
+    // again through the buffer's other address, forgets to invalidate, and calls again.
+    const auto program = [](bool invalidate) {
+        arm::Prog p = arm::park_other_cores();
+        const auto show = [&p] {
+            p.op(arm::blx(1));               // r5 = the code
+            p.li(0, armmap::gpio0);
+            p.op(0xE1A05805u);               // mov r5, r5, lsl #16
+            p.op(arm::str(5, 0, 8));
+        };
+        p.li(1, 0x1000);
+        p.li(2, 0x1F001000);
+        p.li(3, arm::mov_imm(5, 0x81));
+        p.op(arm::str(3, 1, 0));
+        p.li(3, arm::kBxLr);
+        p.op(arm::str(3, 1, 4));
+        show();
+        p.li(3, arm::mov_imm(5, 0x83));
+        p.op(arm::str(3, 2, 0));
+        if (invalidate)
+            p.op(arm::mcr15(3, 7, 5, 0));    // ICIALLU
+        compute(p, 1000);                    // into another turn: that is where fresh begins
+        p.li(3, 0x00020000);                 // a different code in between
+        p.li(0, armmap::gpio0);
+        p.op(arm::str(3, 0, 8));
+        show();
+        p.op(arm::kWfi);
+        return loader_releasing(p);
+    };
+    const auto fresh = [](RunRequest& r) { r.arm_fresh = true; };
+    const Ran right = run_made_up_loader(program(true)), right_fresh = run_made_up_loader(program(true), fresh);
+    CHECK(right.status == 0 && right.has("arm0: progress: 0x83") && right_fresh.lines == right.lines);
+    const Ran wrong = run_made_up_loader(program(false)), wrong_fresh = run_made_up_loader(program(false), fresh);
+    CHECK(wrong.status == 1 && !wrong.has("progress: 0x83"));
+    CHECK(wrong_fresh.status == 0 && wrong_fresh.has("arm0: progress: 0x83"));
+    // The stand-in is not an ARM core.
+    CHECK(throws<std::invalid_argument>([&] {
+        run_made_up_loader(program(true), [](RunRequest& r) {
+            r.arm_fresh = true;
+            r.arm_script = true;
+        });
+    }));
+}
+
+// The boot has got as far as a code when core 0 shows it: the others show the same ones,
+// some of them earlier.
+void run_command_counts_core_0() {
+    const auto program = [](unsigned core_0_shows) {
+        arm::Prog p = per_core_prologue();
+        p.op(arm::cmp_imm(12, 0));
+        p.li(0, armmap::gpio0);
+        p.li(1, 0x00830000);
+        p.words.push_back(arm::branch(arm::kNe, p.here(), p.here() + 12));
+        p.li(1, core_0_shows << 16);
+        p.op(arm::str(1, 0, 8));
+        p.op(arm::kWfi);
+        return loader_releasing(p);
+    };
+    const Ran others = run_made_up_loader(program(0x82));
+    CHECK(others.status == 1 && others.has("arm1: progress: 0x83") && others.lines.back().find("did not reach 0x83") == 0);
+    CHECK(run_made_up_loader(program(0x83)).status == 0);
+}
+
 // --trace arm: what the core itself does, as ArmCore tells it.
 void run_command_arm_trace() {
     // A value the program holds in a register throughout: a trace of what the core does
@@ -3395,6 +3460,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["arm_standin_synthetic"] = arm_standin_synthetic;
     tests["arm_standin_absent_stops"] = arm_standin_absent_stops;
     tests["run_command_arm_script"] = run_command_arm_script;
+    tests["run_command_arm_fresh"] = run_command_arm_fresh;
+    tests["run_command_counts_core_0"] = run_command_counts_core_0;
     tests["secure_kernel_boots_and_answers"] = secure_kernel_boots_and_answers;
     tests["secure_kernel_refuses_wrong_state"] = secure_kernel_refuses_wrong_state;
     tests["secure_kernel_refuses_wrong_flags"] = secure_kernel_refuses_wrong_flags;

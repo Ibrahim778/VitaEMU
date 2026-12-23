@@ -75,26 +75,30 @@ vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file
 ```
 vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
-            [--until <code>] [--arm-slice <n>] [--arm-script]
+            [--until <code>] [--arm-slice <n>] [--arm-fresh] [--arm-script]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
 checked, decrypted and in memory; the keyring filled and locked) and runs until the
 program stops, sleeps for good, or touches hardware the emulator does not have. When
-`second_loader` releases the ARM, core 0 starts and the two processors run on one
+`second_loader` releases the ARM, its four cores start and all processors run on one
 clock. UART text and progress codes are printed as they happen, each with the
-processor it came from (`cmep:`, `arm0:`), then why the run ended and, after a stop,
+processor it came from (`cmep:`, `arm0:` to `arm3:`), then why the run ended and, after a stop,
 the last device accesses before it. The last line says how far the run got.
 
-Exit status 0 means the run showed progress code `0x83`, the last one this build is
+Exit status 0 means ARM core 0 showed progress code `0x83`, the last one this build is
 known to reach, and `second_loader` did not report failure; a stop after that code is
 reported as information ("stopped beyond what this build models"). Anything else is 1.
 
-- `--until <code>` ends the run when that progress code is shown (`0x82`, or `130`).
+- `--until <code>` ends the run when any processor shows that progress code (`0x82`, or `130`).
   Exit status 0 then means only that the code was shown.
-- `--arm-slice <n>` is how many instructions an ARM core runs before another
-  processor has its turn (default 256). 1 is the most exact and the slowest.
-- `--max-instructions <n>` is the limit for both processors together.
+- `--arm-slice <n>` is how many instructions an ARM core that is the only one awake
+  runs before the security processor has its turn (default 256). Cores that are awake
+  together always run one instruction each in turn.
+- `--arm-fresh` makes the cores forget translated code and address translations before
+  every turn. It is a check, and slow: a run that goes differently with it depends on
+  something the guest did not invalidate.
+- `--max-instructions <n>` is the limit for all processors together.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
   separated by commas. `arm` is what a core does: leaving reset, exceptions, changes
   of world, sleep and wake. Values read from or written to key registers, and the
@@ -103,7 +107,7 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--arm-script` stops at `second_loader`'s success instead (the ARM core does not
   run) and goes on with the ARM stand-in; exit status 0 then means `secure_kernel`
   started, answered the stand-in's request with success and went back to sleep. Not
-  with `--until` or `--arm-slice`.
+  with `--until`, `--arm-slice` or `--arm-fresh`.
 
 ### An emulated console
 

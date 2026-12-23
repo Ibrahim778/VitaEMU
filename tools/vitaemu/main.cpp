@@ -1,5 +1,5 @@
 // vitaemu: runs the emulated console. So far: the security processor, from the first
-// loader's hand-over into second_loader, and ARM core 0 once second_loader lets it go.
+// loader's hand-over into second_loader, and the ARM cores once second_loader lets them go.
 #ifdef _MSC_VER
 #ifdef _MSC_VER
 #define WIN32_LEAN_AND_MEAN
@@ -9,6 +9,7 @@
 #include <crtdbg.h>
 #include <cstdlib>
 #endif
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,23 +37,28 @@ void usage() {
         "usage:\n"
         "  vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
-        "              [--until <code>] [--arm-slice <n>] [--arm-script]\n"
+        "              [--until <code>] [--arm-slice <n>] [--arm-fresh] [--arm-script]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
-        "       second_loader, goes on into ARM core 0 when second_loader releases it, and\n"
+        "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
         "       runs until a processor reaches hardware the emulator does not have yet, every\n"
         "       processor sleeps, or the instruction limit. Progress codes and serial text are\n"
-        "       printed with the processor they came from (cmep, arm0). Exit status 0 means\n"
-        "       the run showed progress code 0x%02x, the last one this build is known to reach,\n"
-        "       and second_loader did not report failure.\n"
-        "--until <code> ends the run when that progress code is shown (0x82, or 130); exit\n"
-        "       status 0 then means it was shown, whatever else happened.\n"
-        "--arm-slice <n> is how many instructions an ARM core runs before another processor\n"
-        "       has its turn (default 256; 1 is the most exact and the slowest).\n"
+        "       printed with the processor they came from (cmep, arm0 to arm3). Exit status 0\n"
+        "       means ARM core 0 showed progress code 0x%02x, the last one this build is known to\n"
+        "       reach, and second_loader did not report failure.\n"
+        "--until <code> ends the run when any processor shows that progress code (0x82, or\n"
+        "       130); exit status 0 then means it was shown, whatever else happened.\n"
+        "--arm-slice <n> is how many instructions an ARM core that is the only one awake runs\n"
+        "       before the Cmep has its turn (default 256). Cores that are awake together\n"
+        "       always run one instruction each in turn.\n"
+        "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
+        "       A check, and slow: a run that goes differently with it depends on something\n"
+        "       the guest did not invalidate.\n"
         "--arm-script stops at second_loader's success instead and goes on with a stand-in\n"
         "       for the ARM: it resets the security processor, has secure_kernel loaded, and\n"
         "       sends it one request. Exit status 0 then means secure_kernel started, answered\n"
-        "       with success and waits for more. Not with --until or --arm-slice.\n"
+        "       with success and waits for more. Not with --until, --arm-slice or\n"
+        "       --arm-fresh.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -71,6 +77,12 @@ struct UsageError : std::runtime_error {
 
 using Options = std::map<std::string, std::string>;
 
+// Every option there is, and whether it takes a value.
+const std::map<std::string, bool> kOptions = {
+    {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-script", false}, {"arm-fresh", false},
+};
+
 const std::string& need(const Options& options, const char* name) {
     const auto it = options.find(name);
     if (it == options.end())
@@ -88,20 +100,30 @@ std::string key_dir(const Options& options) {
     return dir;
 }
 
-int run(const Options& options) {
-    const Console console = Console::load(need(options, "console"));
-    const std::filesystem::path keys_at = key_dir(options);
-    const MachineKeys keys = machine_keys_from(KeysPage::load(keys_at / "keys_page.txt"));
+// A count of instructions, at least 1; in hex with 0x in front if `hex`.
+std::uint64_t instruction_count(const std::string& option, const std::string& text, bool hex) {
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long n = std::strtoull(text.c_str(), &end, hex ? 0 : 10);
+    // strtoull takes a sign and leading spaces, and makes a huge number of -1.
+    if (text.empty() || text[0] < '0' || text[0] > '9' || *end != 0 || n == 0 || errno != 0)
+        throw UsageError(option + " takes a number of instructions, at least 1");
+    return n;
+}
 
+// What the options ask of the run. Opens nothing: a mistake in them is reported before
+// anything is read or written.
+RunRequest request_from(const Options& options) {
     RunRequest request;
-    if (const auto it = options.find("trace"); it != options.end())
-        request.trace = parse_trace_channels(it->second);
-    if (const auto it = options.find("max-instructions"); it != options.end()) {
-        char* end = nullptr;
-        request.max_instructions = std::strtoull(it->second.c_str(), &end, 0);
-        if (it->second.empty() || *end != 0 || request.max_instructions == 0)
-            throw std::runtime_error("--max-instructions takes a number greater than 0");
+    if (const auto it = options.find("trace"); it != options.end()) {
+        try {
+            request.trace = parse_trace_channels(it->second);
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(std::string("--trace: ") + e.what());
+        }
     }
+    if (const auto it = options.find("max-instructions"); it != options.end())
+        request.max_instructions = instruction_count("--max-instructions", it->second, true);
     request.arm_script = options.count("arm-script") != 0;
     if (const auto it = options.find("until"); it != options.end()) {
         if (request.arm_script)
@@ -115,12 +137,19 @@ int run(const Options& options) {
     if (const auto it = options.find("arm-slice"); it != options.end()) {
         if (request.arm_script)
             throw UsageError("--arm-slice cannot be used with --arm-script");
-        char* end = nullptr;
-        const unsigned long long slice = std::strtoull(it->second.c_str(), &end, 10);
-        if (it->second.empty() || it->second[0] < '0' || it->second[0] > '9' || *end != 0 || slice == 0)
-            throw UsageError("--arm-slice takes a number of instructions, at least 1");
-        request.arm_slice = slice;
+        request.arm_slice = instruction_count("--arm-slice", it->second, false);
     }
+    request.arm_fresh = options.count("arm-fresh") != 0;
+    if (request.arm_fresh && request.arm_script)
+        throw UsageError("--arm-fresh cannot be used with --arm-script");
+    return request;
+}
+
+int run(const Options& options) {
+    RunRequest request = request_from(options);
+    const Console console = Console::load(need(options, "console"));
+    const std::filesystem::path keys_at = key_dir(options);
+    const MachineKeys keys = machine_keys_from(KeysPage::load(keys_at / "keys_page.txt"));
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);
@@ -170,9 +199,16 @@ int main(int argc, char** argv) {
     std::vector<std::string> positional;
     Options options;
     for (int i = 1; i < argc; i++) {
-        if (std::strcmp(argv[i], "--arm-script") == 0) {
-            options["arm-script"] = "";  // takes no value
-        } else if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+        if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+            const auto known = kOptions.find(argv[i] + 2);
+            if (known == kOptions.end()) {
+                std::fprintf(stderr, "error: unknown option %s\n", argv[i]);
+                return 2;
+            }
+            if (!known->second) {
+                options[known->first] = "";
+                continue;
+            }
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;

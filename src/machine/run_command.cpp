@@ -179,6 +179,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
     MachineOptions options = request.machine;
     if (request.arm_slice)
         options.arm_slice = *request.arm_slice;
+    options.arm_fresh = options.arm_fresh || request.arm_fresh;
     VitaMachine vm(options);
     CmepMachine& machine = vm.cmep;
     machine_stage0(machine, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
@@ -228,7 +229,7 @@ int run_machine(BlockDevice& storage, const Console& console, const MachineKeys&
         if (e.kind != "progress")
             continue;
         const unsigned code = static_cast<unsigned>(std::stoul(e.text, nullptr, 16));
-        reached_last_known = reached_last_known || code == kLastKnownProgress;
+        reached_last_known = reached_last_known || (code == kLastKnownProgress && e.source == "arm0");
         reached_until = reached_until || (request.until && code == *request.until);
         last_code = "the last progress code shown was " + e.text + ", by " + e.source;
     }
@@ -303,6 +304,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             throw std::invalid_argument("--until cannot be used with --arm-script: the stand-in shows no progress codes");
         if (request.arm_slice)
             throw std::invalid_argument("--arm-slice cannot be used with --arm-script: the stand-in is not an ARM core");
+        if (request.arm_fresh)
+            throw std::invalid_argument("--arm-fresh cannot be used with --arm-script: the stand-in is not an ARM core");
         return run_with_standin(storage, console, keys, request);
     }
     if (request.arm_slice && *request.arm_slice == 0)

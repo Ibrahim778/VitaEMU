@@ -189,7 +189,7 @@ foreach(t
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state arm_standin_synthetic arm_standin_absent_stops
-        run_command_arm_script secure_kernel_boots_and_answers secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
+        run_command_arm_script run_command_arm_fresh run_command_counts_core_0 secure_kernel_boots_and_answers secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
@@ -214,5 +214,9 @@ foreach(t
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+# The tool itself: what it refuses before it opens anything.
+add_test(NAME vitaemu_rejects_unknown_options
+         COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
+set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware two or three times over.
 set_tests_properties(skbl_repeatable run_command_real_to_83 PROPERTIES TIMEOUT 900)

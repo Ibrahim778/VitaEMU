@@ -1,0 +1,30 @@
+# Runs the built vitaemu with options it must refuse before it opens anything: exit
+# status 2, and a message that names the option. No firmware, keys or console needed.
+#   cmake -DVITAEMU=<path> -P vitaemu_options.cmake
+foreach(case
+        "--arm-frseh"
+        "--untill;0x83"
+        "--max-instructions;-1"
+        "--max-instructions;12x"
+        "--until;0x1ff"
+        "--arm-slice;0"
+        "--arm-slice"
+        "--trace;mmio,keys"
+        "--arm-fresh;--arm-script")
+    list(GET case 0 option)
+    execute_process(COMMAND "${VITAEMU}" run --console no-such-console ${case}
+                    RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 20)
+    if(NOT status STREQUAL "2")
+        message(SEND_ERROR "vitaemu run ${case}: exit status ${status}, not 2: ${err}")
+    endif()
+    string(FIND "${err}" "${option}" at)
+    if(at EQUAL -1)
+        message(SEND_ERROR "vitaemu run ${case}: the message does not name ${option}: ${err}")
+    endif()
+endforeach()
+# One that it knows, without a value, is not taken for a mistake: the console is.
+execute_process(COMMAND "${VITAEMU}" run --console no-such-console --arm-fresh --until 0x83
+                RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 20)
+if(NOT status STREQUAL "1")
+    message(SEND_ERROR "vitaemu run --arm-fresh: exit status ${status}, not 1: ${err}")
+endif()
