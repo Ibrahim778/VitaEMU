@@ -105,16 +105,18 @@ code before it:
 | `Q` | the handshake with keyset 0xF opens a session; the sealed management sector is read through it, opened and checked (a failure here is reported with code `M`, the last one shown) |
 | `W` `X` | the DIP switches and the QA flags are read |
 | `F` `G` `I` | steps that do nothing on a cold boot |
-| `Y` `N` | `kernel_boot_loader.self` is read from the SLB2 partition, its header signature checked, its three segments decrypted to `0x40020000`, `0x40057400` and `0x50000000` |
+| `Y` `N` | `kernel_boot_loader.self` is read from the SLB2 partition, its header signature checked, its four loads decrypted: three to their own addresses (`0x40020000`, `0x40057400`, `0x50000000`) and the 192-byte ARM vector page, whose address is 0, to the scratch buffer at `0x1F000000` |
 | `^` `Z` `` ` `` | version checks against slot 0x50F; the KBL parameter block is written |
 | `L` | the pervasive registers for the ARM are set, and the ARM reset register written `0x1000F` |
 | `P` `@` | keyring slots 0x502-0x57F are locked; the mailbox word gains `0x604`; `@` is the last code |
 
-After `@` the loader writes 0 to the ARM reset register (the ARM cores would start
-here), writes `0x700` to the mailbox and sleeps with nothing able to wake it.
+After `@` the loader writes 0 to the ARM reset register (ARM core 0 starts here:
+[kernel-boot-loader.md](kernel-boot-loader.md)), writes `0x700` to the mailbox and
+sleeps with nothing able to wake it.
 
-Left in memory for the next stage: the kernel boot loader's segments, byte for byte
-what its SELF decrypts to; the console's own `secure_kernel.enp`, still encrypted, at
+Left in memory for the next stage: the kernel boot loader's four loads, byte for byte
+what its SELF decrypts to (the vector page is what the ARM finds at address 0:
+[kernel-boot-loader.md](kernel-boot-loader.md)); the console's own `secure_kernel.enp`, still encrypted, at
 `0x1F850000`; `kprx_auth_sm.self` and `prog_rvk.srvk` from `0x40000500`, each on a
 512-byte boundary (3.65 has no `context_auth_sm.self`).
 
@@ -127,8 +129,10 @@ the sealed management sector changed, the loader stops at `M` with `800f0027`, p
 its banner, ORs `0x608` into the mailbox word and sleeps; the ARM stays in reset and
 `vitaemu run` exits 1.
 
-`vitaemu run` exits 0 only when the run ended asleep and the loader wrote the success
-word (`0x604`) and never the failure word (`0x608`) to the mailbox.
+`vitaemu run` goes on into the ARM after the release, and its exit status is about the
+whole run: 0 when the last progress code the build is known to reach was shown and the
+loader never wrote the failure word (`0x608`) to the mailbox. With `--arm-script` it
+stops at the loader's success instead ([secure-kernel.md](secure-kernel.md)).
 
 ## What the emulator has to supply for this stage
 

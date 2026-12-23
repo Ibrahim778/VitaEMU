@@ -3,7 +3,8 @@
 A hardware-level PS Vita emulator: it runs Sony's firmware on emulated chips instead of
 reimplementing the operating system. Target firmware is 3.65.
 
-Status: milestone 3 complete, of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md).
+Status: milestone 4 stage 1 (milestone 3 complete), of the [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
+and the [milestone 4 design](docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md).
 The firmware tool can unpack an update, create an emulated console, install the update
 onto it as an eMMC image, and read the first loader stage back the way the console's
 boot ROM does. `vitaemu run` then starts the emulated security processor (a Toshiba MeP
@@ -13,9 +14,14 @@ unit) and runs Sony's `second_loader` from start to finish. (One value inside it
 replaced first: [docs/STANDINS.md](docs/STANDINS.md), 6.) The loader checks the
 console's identity and sealed storage, authenticates and decrypts the kernel boot
 loader into memory, and releases the ARM cores from reset:
-[docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". Nothing
-runs on the ARM cores yet. With `--arm-script` a small host-side stand-in does the
-ARM's next steps instead: it resets the security processor, which then loads Sony's
+[docs/boot/second-loader.md](docs/boot/second-loader.md), "What runs today". ARM core
+0 (a Cortex-A9, [docs/hardware/cortex-a9.md](docs/hardware/cortex-a9.md)) then starts
+at its reset vector and runs Sony's secure kernel boot loader, unmodified, to progress
+code `0x83`, with the loader's banner on the emulated UART; the run stops at the first
+register of the loader's next phase, which is the next stage's work
+([docs/boot/kernel-boot-loader.md](docs/boot/kernel-boot-loader.md), "What runs
+today"). The other three cores are held in reset for now. With `--arm-script` a small
+host-side stand-in does the ARM's later steps instead: it resets the security processor, which then loads Sony's
 `secure_kernel`; the kernel starts, reports ready, sleeps, and answers one request
 sent by interrupt ([docs/boot/secure-kernel.md](docs/boot/secure-kernel.md), "What
 runs today"). A console installed with an

@@ -145,7 +145,7 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
-    tests/tests_arm.cpp)
+    tests/tests_arm.cpp tests/tests_skbl.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm)
 
 foreach(t
@@ -200,8 +200,11 @@ foreach(t
         scu_registers pl310_control_only gpio_arm_side uart_idle_status pervasive_arm_side
         vita_machine_memory_map vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_clock vita_machine_unmodelled_register_stops
-        vita_machine_arm_stuck_wait vita_machine_all_asleep)
+        vita_machine_arm_stuck_wait vita_machine_all_asleep
+        skbl_reaches_83 skbl_silent_console skbl_repeatable run_command_real_to_83)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+# These run the real firmware two or three times over.
+set_tests_properties(skbl_repeatable run_command_real_to_83 PROPERTIES TIMEOUT 900)

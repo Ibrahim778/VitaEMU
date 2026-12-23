@@ -1018,28 +1018,13 @@ void print_stop(CmepMachine& m) {
     std::printf("  stop: %s at pc %08x: %s\n", r.kind.c_str(), r.pc, r.detail.c_str());
     for (const MmioRecord& rec : r.recent)
         std::printf("    %s\n", Diagnostics::format(rec).c_str());
+    // Serial text is the firmware's own output: its length goes to the log, not the text.
     for (const MachineEvent& e : m.events())
-        std::printf("  event @%llu: %s %s\n", static_cast<unsigned long long>(e.instruction), e.kind.c_str(), e.text.c_str());
+        std::printf("  event @%llu: %s %s\n", static_cast<unsigned long long>(e.instruction), e.kind.c_str(),
+                    e.kind == "uart" ? ("(" + std::to_string(e.text.size()) + " characters)").c_str() : e.text.c_str());
 }
 
-// What both real-firmware tests start from: the 3.65 update installed for console A.
-struct RealFirmware {
-    KeysPage page;
-    MachineKeys keys;
-    PupImages pup;
-    Console console;
-    MemoryBlockDevice dev;
-    RealFirmware(const fs_path& fw, const fs_path& key_dir)
-        : page(KeysPage::load(key_dir / "keys_page.txt")),
-          keys(machine_keys_from(page)),
-          pup(unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(key_dir))),
-          console(testfw::console_a()),
-          dev(required_sectors(pup)) {
-        CHECK(pup.report.failures.empty() && pup.version == 0x03650000);
-        adopt_firmware(console, pup, smi_keys_from(page), console_seeds_for(pup, console, keys.loader));
-        write_firmware(pup, console, keys.loader, dev);
-    }
-};
+using testfw::RealFirmware;
 
 std::vector<std::string> event_texts(CmepMachine& m) {
     std::vector<std::string> texts;
@@ -1686,18 +1671,21 @@ void second_loader_reaches_success() {
     for (unsigned i = 0; i < phnum; i++) {
         const std::size_t ph = phdr_at + 32 * i;
         const std::uint32_t type = rd32(self, ph), paddr = rd32(self, ph + 12), filesz = rd32(self, ph + 16);
-        if (type != 1 || paddr == 0)
-            continue;  // not loaded, or the 192-byte header segment that has no address
+        if (type != 1)
+            continue;  // the ELF's own headers
         const SceSegment* seg = nullptr;
         for (const SceSegment& s : segments)
             if (s.data.size() == filesz)
                 seg = &s;
-        std::printf("  KBL: %u bytes at %08x%s\n", filesz, paddr, seg ? "" : " (no such segment in the SELF)");
+        // A load below 0x8000 goes to the scratch buffer: the ARM's vector page, which
+        // it sees at address 0 (docs/boot/kernel-boot-loader.md).
+        const std::uint32_t at = paddr < 0x8000 ? 0x1F000000 + paddr : paddr;
+        std::printf("  KBL: %u bytes for %08x, at %08x%s\n", filesz, paddr, at, seg ? "" : " (no such segment in the SELF)");
         CHECK(seg != nullptr);
-        CHECK(mem(m, paddr, filesz) == seg->data);
+        CHECK(mem(m, at, filesz) == seg->data);
         loaded += filesz;
     }
-    CHECK(loaded == 226304 + 224 + 97804);  // all three loaded segments were compared
+    CHECK(loaded == 192 + 226304 + 224 + 97804);  // all four loaded segments were compared
     // secure_kernel waits, still encrypted, where the second load will find it: the
     // copy on the eMMC, which the installer personalised for this console (so it is
     // not the update file's .enp, whose body is under another key).
@@ -1741,14 +1729,15 @@ void second_loader_reaches_success() {
     // It goes on into the ARM, whose boot loader gets to the last code this build knows.
     request.max_instructions = 200'000'000;  // about eight times what it takes
     const int status = run_second_loader(real.dev, console, keys, request);
-    for (std::size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); i++)
-        if (lines[i].find("uart: session ID") == std::string::npos)
-            std::printf("  %s\n", lines[i].c_str());
-    CHECK(status == 0 && !lines.empty() && lines.back().find("reached 0x83") == 0);
+    // The report holds the boot loader's serial text, which is not for a test log.
+    std::printf("  the command's report has %zu lines\n", lines.size());
+    char code[8];
+    std::snprintf(code, sizeof code, "0x%02x", kLastKnownProgress);
+    CHECK(status == 0 && !lines.empty() && lines.back().find(std::string("reached ") + code) == 0);
     CHECK(std::find(lines.begin(), lines.end(),
                     "second_loader reported success: the ARM is released to run the kernel boot loader") != lines.end());
     CHECK(std::find(lines.begin(), lines.end(), "cmep: progress: 0x40") != lines.end());
-    CHECK(std::find(lines.begin(), lines.end(), "arm0: progress: 0x83") != lines.end());
+    CHECK(std::find(lines.begin(), lines.end(), std::string("arm0: progress: ") + code) != lines.end());
 }
 
 
