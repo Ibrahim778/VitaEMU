@@ -385,9 +385,10 @@ void ge_shapes() {
     // A rectangle covers the pixels whose centres are inside it.
     rig.rect(1, 1, 4, 3, kWhite);
     rig.rect(5.4f, 0, 7.6f, 1, kRed);  // centres 5.5, 6.5 and 7.5
-    // Two triangles that share a side fill a square once: the side's pixels go to one of them.
-    rig.flat(kTriangles, {{kGreen, 0, 4, 0}, {kGreen, 4, 4, 0}, {kGreen, 0, 8, 0},
-                          {kBlue, 4, 4, 0}, {kBlue, 4, 8, 0}, {kBlue, 0, 8, 0}});
+    // Two triangles that share a side fill a square once: the side's pixels are the lower one's,
+    // though the upper one is drawn after it.
+    rig.flat(kTriangles, {{kBlue, 4, 4, 0}, {kBlue, 4, 8, 0}, {kBlue, 0, 8, 0},
+                          {kGreen, 0, 4, 0}, {kGreen, 4, 4, 0}, {kGreen, 0, 8, 0}});
     rig.flat(kPoints, {{kWhite, 6.5f, 5.5f, 0}});
     rig.flat(kLines, {{kWhite, 5, 7, 0}, {kWhite, 8, 7, 0}});  // the far end is left out
     rig.run();
@@ -1107,8 +1108,11 @@ void ge_render_to_texture() {
     into.cmd(c::tme, 0);
     into.rect(0, 0, 8, 1, kRed);
     into.cmd(c::tme, 1);
+    // Nothing but the vertices changes between the two, so only the engine can see that the
+    // second must read the texture again.
     into.textured(kSprites, {{0, 2, kWhite, 0, 1, 0}, {8, 3, kWhite, 8, 2, 0}});
-    into.textured(kSprites, {{0, 3, kWhite, 0, 2, 0}, {8, 4, kWhite, 8, 3, 0}});
+    into.pointer(c::vadr, into.store(std::vector<Textured>{{0, 3, kWhite, 0, 2, 0}, {8, 4, kWhite, 8, 3, 0}}));
+    into.cmd(c::prim, kSprites << 16 | 2);
     into.run();
     std::uint32_t third;
     CHECK(into.bus.read(kVram + 0x80000 + 2 * 2048 + 4, 4, third) && (third & 0xFFFFFF) == 0x0000FF);
