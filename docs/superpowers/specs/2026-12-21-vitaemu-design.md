@@ -327,7 +327,7 @@ something its debug build prints more about.
 | 2 | Console identity, eMMC image from a PUP with `.enc` personalised to `.enp`, and direct-from-PUP storage | sceutils `emmc_extract.py` parses the image and returns the partitions that went in; stage 0 turns the stored `.enp` back into the bytes of `second_loader.bin` |
 | 3 | Core, MeP, Cmep devices, eMMC, host syscon model: second_loader then secure_kernel run from stage 0 | GPO reaches 0x60, the Cmep resets into secure_kernel, and secure_kernel requests the ARM reset, with no patched guest code |
 | 4 | ARM cores, GIC, SCU, timers, PL310, pervasive, UART | GPO reaches 0x83 with the boot message on the emulated UART, then 0xA9. Done 2026-12-22 |
-| 5 | RL78 core and Ernie board | Syscon firmware answers the SoC's command channel itself |
+| 5 | 78K0R core (the RL78's predecessor, which our board has) and Ernie board | Syscon firmware answers the SoC's command channel itself |
 | 6 | SDIF, DMAC, IFTU, DSI, display window | Boot logo on screen. SDIF for the eMMC is done (2026-12-22): the ARM reads os0 and the kernel's 13 core modules start |
 | 7 | Kernel to shell | LiveArea, software-rendered until the GPU exists |
 | 8+ | Venezia, SGX543, Allegrex, devkit CP | One design each |
