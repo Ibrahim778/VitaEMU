@@ -4,7 +4,10 @@
 #include <utility>
 
 #include "cpu/mep/mep.h"
+#include "hw/vip/vip_bits.h"
 #include "hw/vip/vip_control.h"
+#include "hw/vip/vip_scanner.h"
+#include "hw/vip/vip_units.h"
 
 namespace vitaemu {
 namespace {
@@ -82,12 +85,52 @@ private:
     std::shared_ptr<Ram> ram_;
 };
 
+namespace {
+// The first core's: the start code scanner and the bitstream unit.
+class VipParser : public VipControl::Units {
+public:
+    static constexpr std::size_t kWindow = 0x2000;
+    static constexpr unsigned kBitsInterrupt = 5, kReadInterrupt = 6, kWriteInterrupt = 9, kScannerInterrupt = 12;
+
+    VipParser(Ram& bank0, Ram& bank1, Diagnostics& diag, std::function<void(unsigned)> raise)
+        : diag_(diag),
+          scanner_(bank0.bytes().subspan(kWindow, kWindow), [raise] { raise(kScannerInterrupt); }),
+          bits_(bank1.bytes(), [raise] { raise(kBitsInterrupt); }, [raise](bool written, unsigned half) { raise((written ? kWriteInterrupt : kReadInterrupt) + half); }) {}
+
+    bool read(std::uint32_t reg, std::uint32_t& value) override {
+        return told([&] { value = bits(reg) ? bits_.read(reg) : scanner_.read(reg); }, reg);
+    }
+    bool write(std::uint32_t reg, std::uint32_t value) override {
+        return told([&] { bits(reg) ? bits_.write(reg, value) : scanner_.write(reg, value); }, reg);
+    }
+    void before_sending(std::uint32_t, std::uint32_t) override {}
+
+private:
+    static bool bits(std::uint32_t reg) { return reg >> 12 == 7; }
+    template <class Action>
+    bool told(Action action, std::uint32_t reg) {
+        if (!bits(reg) && reg >> 12 != 9)
+            return false;
+        try {
+            action();
+        } catch (const std::exception& e) {
+            diag_.stop("vip", e.what());
+        }
+        return true;
+    }
+    Diagnostics& diag_;
+    VipScanner scanner_;
+    VipBits bits_;
+};
+}  // namespace
+
 struct Vip::Core {
     Core(Vip& owner, unsigned number, const VipWindows& w);
 
     Bus bus;
     std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(kBank0Size), bank1 = std::make_shared<Ram>(kBank1Size);
     VipControl control;
+    std::unique_ptr<VipControl::Units> units;
     MepCpu cpu;
     std::uint64_t turn_began = 0;  // the time as its own count of instructions was 0
 };
@@ -118,6 +161,12 @@ Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
     bus.map_device(kLocks, kLocksSize, owner.locks_);
     bus.set_observer(&owner.diag_);
     control.on_interrupt = [this](unsigned n, bool level) { cpu.set_irq(n, level); };
+    const auto raise = [this](unsigned n) { control.raise(n); };
+    if (number == 0)
+        units = std::make_unique<VipParser>(*bank0, *bank1, owner.diag_, raise);
+    else
+        units = std::make_unique<VipUnits>(bus, *bank1, w.work, owner.diag_, raise);
+    control.units = units.get();
     control.clock = [this] { return turn_began + cpu.instructions(); };
     cpu.swapped_lanes = cpu.own_vectors = true;
     cpu.control_registers = &control;

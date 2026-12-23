@@ -154,6 +154,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/venezia/cabac_tables.cpp
     src/hw/vip/vip_bits.cpp
     src/hw/vip/vip_scanner.cpp
+    src/hw/vip/vip_units.cpp
     src/hw/gpu/gpu_memory.cpp
     src/hw/gpu/gpu_queues.cpp
     src/hw/gpu/pds.cpp

@@ -122,6 +122,8 @@ bool VipControl::move(std::uint32_t external, std::uint32_t local, std::uint32_t
     // Only columns of the work memory have been seen to be stepped over.
     if (steps && columns && !(external_steps && (flags & kWorkMemory)))
         return false;
+    if (units && !from_external && bank1)
+        units->before_sending(external, local);
     for (std::uint32_t n = 0; n < pieces; n++) {
         const std::uint32_t e = external_steps ? external + n * (columns << 19) : external + n * piece;
         const std::uint32_t l = steps && !external_steps ? local : local + n * piece;

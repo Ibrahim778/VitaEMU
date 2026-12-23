@@ -15,6 +15,12 @@ namespace vitaemu {
 
 class VipControl : public MepCpu::ControlRegisters {
 public:
+    // What each core has of its own beside this.
+    struct Units : MepCpu::ControlRegisters {
+        // The DMA is about to take what is at `local` of bank 1 to `external`.
+        virtual void before_sending(std::uint32_t external, std::uint32_t local) = 0;
+    };
+
     // Local RAM as the cores have it on their bus. Part of the first core's bank 1 is there a
     // second time, 400 higher, with each 8 bytes turned round.
     static constexpr Addr kBank0 = 0x0020'0000, kBank1 = 0x0060'0000;
@@ -26,7 +32,7 @@ public:
 
     std::function<void(unsigned interrupt, bool level)> on_interrupt;
     std::function<std::uint64_t()> clock;
-    MepCpu::ControlRegisters* units = nullptr;  // asked for what is not here
+    Units* units = nullptr;  // asked for what is not here
 
     void raise(unsigned interrupt);
     bool read(std::uint32_t reg, std::uint32_t& value) override;
