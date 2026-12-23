@@ -27,7 +27,7 @@ constexpr const char* kCount[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "
 constexpr const char* kEven[] = {"0", "2", "4", "6", "8", "A", "C", "E"};
 
 constexpr std::uint8_t kXbcReg[] = {0, 3, 2};  // of kXBC
-constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40;
+constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40, kIe = 0x80;
 
 struct Family {
     K0rMap map;
@@ -207,7 +207,14 @@ struct K0rOps {
         c.push_pc(0);
         c.next_ = to;
     }
-    static void call_table(K0rCpu& c, u32 entry) { call(c, c.flash_[entry] | static_cast<u32>(c.flash_[entry + 1]) << 8); }
+    static void return_from_interrupt(K0rCpu& c) {
+        u8 psw = 0;
+        c.next_ = c.pop_pc(&psw);
+        if (c.failed_)
+            return;
+        c.set_psw(psw);
+        c.hold_ = true;
+    }
 
     static const auto& families() {
 #define K0R(map, first, step, count, text, names, length, clocks, flash_clocks, es, ...) \

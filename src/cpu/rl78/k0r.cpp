@@ -58,9 +58,9 @@ void K0rCpu::fail(const char* kind, const std::string& detail) {
 
 RunResult K0rCpu::run(std::uint64_t max_cycles) {
     const std::uint64_t start = cycles_;
-    std::uint64_t unreported = 0;
+    std::uint64_t reported = instructions_;
     StopReason reason = StopReason::Budget;
-    do {
+    for (bool first = true;; first = false) {
         if (failed_ || diag_.stopped()) {
             reason = StopReason::Fault;
             break;
@@ -69,19 +69,45 @@ RunResult K0rCpu::run(std::uint64_t max_cycles) {
             reason = StopReason::Requested;
             break;
         }
-        step();
-        if (failed_) {
-            reason = StopReason::Fault;
+        if (sleeping_) {
+            // A request that is not masked ends HALT, whether or not it can be taken.
+            if (!interrupts_ || !interrupts_->pending()) {
+                reason = StopReason::Sleep;
+                break;
+            }
+            sleeping_ = false;
+        }
+        if (!first && cycles_ - start >= max_cycles)
             break;
+        if (!take_interrupt())
+            step();
+        if (instructions_ - reported >= 64) {
+            diag_.note_instructions(instructions_ - reported);
+            reported = instructions_;
         }
-        if (++unreported == 64) {
-            diag_.note_instructions(unreported);
-            unreported = 0;
-        }
-    } while (cycles_ - start < max_cycles);
-    if (unreported)
-        diag_.note_instructions(unreported);
+    }
+    if (instructions_ != reported)
+        diag_.note_instructions(instructions_ - reported);
     return {cycles_ - start, reason};
+}
+
+bool K0rCpu::take_interrupt() {
+    if (!interrupts_ || hold_ || !(psw_ & 0x80))
+        return false;
+    const std::optional<K0rInterrupt> request = interrupts_->highest();
+    if (!request || request->level > (psw_ >> 1 & 3u))
+        return false;
+    next_ = pc_;
+    push_pc(psw_);
+    if (failed_)
+        return true;
+    interrupts_->accept(request->vector);
+    // The bank stays; only more urgent ones can interrupt the handler.
+    const unsigned isp = request->level ? request->level - 1 : 0;
+    set_psw(static_cast<std::uint8_t>((psw_ & ~0x86) | isp << 1));
+    pc_ = vector(request->vector);
+    cycles_ += 9;
+    return true;
 }
 
 void K0rCpu::step() {
@@ -95,7 +121,7 @@ void K0rCpu::step() {
     insn->exec(*this);
     if (diag_.stopped())  // by a device
         failed_ = true;
-    if (failed_)
+    if (failed_ || reset_requested_)
         return;
     unsigned clocks = insn->clocks;
     if (from_flash_) {
@@ -123,6 +149,10 @@ const K0rInsn* K0rCpu::decode(bool& prefix) {
     if (failed_)
         return nullptr;
     const K0rInsn* insn = k0r_decode(map, op_);
+    if (map == K0rMap::First && op_ == 0xFF && !prefix) {
+        reset_requested_ = true;
+        return nullptr;
+    }
     if (!insn || !insn->exec) {
         fail("unknown instruction", std::string("there is no such opcode in ") + where);
         return nullptr;

@@ -1,6 +1,8 @@
 // The 78K0R interpreter: every instruction of the manual, with flags and clocks.
 // Registered from tests.cpp through register_k0r_tests.
+#include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -409,6 +411,225 @@ void k0r_stops() {
     CHECK(edge.cpu.run(1).reason == StopReason::Fault && edge.diag.report().pc == 0x3FFFF);
 }
 
+struct Requests : K0rInterruptController {
+    struct Request {
+        std::uint16_t vector;
+        unsigned level;
+        bool masked = false;
+    };
+    std::vector<Request> waiting;
+    std::vector<std::uint16_t> accepted;
+
+    bool pending() const override {
+        return std::any_of(waiting.begin(), waiting.end(), [](const Request& r) { return !r.masked; });
+    }
+    std::optional<K0rInterrupt> highest() const override {
+        std::optional<K0rInterrupt> best;
+        for (const Request& r : waiting)
+            if (!r.masked && (!best || std::pair(r.level, r.vector) < std::pair(best->level, best->vector)))
+                best = K0rInterrupt{r.vector, r.level};
+        return best;
+    }
+    void accept(std::uint16_t vector) override {
+        accepted.push_back(vector);
+        std::erase_if(waiting, [&](const Request& r) { return r.vector == vector; });
+    }
+};
+
+// The handler of vector 0x0008 is at 0x03000, that of 0x000A at 0x03100.
+struct InterruptRig : K0rRig {
+    Requests requests;
+    InterruptRig() {
+        code(0x00008, hex("00300031"));
+        cpu.set_interrupts(&requests);
+        cpu.set_sp(0xFE00);
+        cpu.set_psw(0x86);
+        cpu.set_pc(0x02000);
+    }
+    Bytes stack() const { return Bytes(ram.begin() + (0xFDFC - 0xCF00), ram.begin() + (0xFE00 - 0xCF00)); }
+};
+
+void k0r_interrupt_entry() {
+    InterruptRig rig;
+    rig.requests.waiting = {{0x0008, 2}};
+    rig.code(0x12345, hex("00"));
+    rig.code(0x03000, hex("61DF61FC"));  // SEL RB1, RETI
+    rig.cpu.set_pc(0x12345);
+    rig.cpu.set_psw(0xD6);
+    CHECK(rig.cpu.run(1).cycles == 9);
+    CHECK(rig.cpu.pc() == 0x03000 && rig.cpu.psw() == 0x52 && rig.cpu.sp() == 0xFDFC);
+    CHECK(rig.stack() == hex("452301D6"));
+    CHECK(rig.requests.accepted == std::vector<std::uint16_t>{0x0008} && rig.cpu.instructions() == 0);
+    rig.cpu.run(1);
+    CHECK(rig.cpu.psw() == 0x5A);
+    CHECK(rig.cpu.run(1).cycles == 6);
+    CHECK(rig.cpu.pc() == 0x12345 && rig.cpu.psw() == 0xD6 && rig.cpu.sp() == 0xFE00);
+    rig.cpu.set_reg(1, 0x5A);  // bank 0 again
+    CHECK(rig.at(0xFFEF9) == 0x5A);
+
+    InterruptRig bad;  // no room for the four bytes
+    bad.requests.waiting = {{0x0008, 0}};
+    bad.cpu.set_sp(0xCF02);
+    CHECK(bad.cpu.run(1).reason == StopReason::Fault && bad.requests.accepted.empty());
+    CHECK(bad.diag.report().kind == "stack outside RAM" && bad.diag.report().pc == 0x02000);
+}
+
+void k0r_interrupt_levels() {
+    for (unsigned level = 0; level < 4; ++level)
+        for (unsigned isp = 0; isp < 4; ++isp)
+            for (const bool enabled : {true, false}) {
+                InterruptRig rig;
+                rig.requests.waiting = {{0x0008, level}};
+                rig.cpu.set_psw(static_cast<std::uint8_t>((enabled ? 0x80 : 0) | isp << 1));
+                rig.cpu.run(1);
+                const bool taken = !rig.requests.accepted.empty();
+                CHECK(taken == (enabled && level <= isp));
+                CHECK(rig.cpu.pc() == (taken ? 0x03000u : 0x02001u));
+                const unsigned next[] = {0, 0, 1, 2};
+                CHECK(!taken || rig.cpu.psw() == next[level] << 1);
+            }
+    InterruptRig rig;
+    rig.requests.waiting = {{0x0008, 2}, {0x000A, 1}};
+    rig.cpu.run(1);
+    CHECK(rig.cpu.pc() == 0x03100);
+    InterruptRig same;
+    same.requests.waiting = {{0x000A, 1}, {0x0008, 1}};
+    same.cpu.run(1);
+    CHECK(same.cpu.pc() == 0x03000);
+}
+
+void k0r_interrupt_holds() {
+    const auto instructions_before = [](const char* code, std::uint8_t psw, bool hold = false) {
+        InterruptRig rig;
+        rig.code(0x02000, hex(code));
+        rig.cpu.set_psw(psw);
+        rig.cpu.set_reg(1, 0x86);
+        const Bytes frame = hex("00210086");  // for RETI and RETB; POP PSW takes its high byte
+        std::copy(frame.begin(), frame.end(), &rig.at(0xFFE00));
+        if (std::string(code) == "61CD")
+            rig.at(0xFFE01) = 0x86;
+        rig.cpu.run(1);
+        rig.requests.waiting = {{0x0008, 0}};
+        if (hold)
+            rig.cpu.hold_interrupts();
+        std::uint64_t before = rig.cpu.instructions();
+        CHECK(before == 1);
+        for (int i = 0; i < 4 && rig.requests.accepted.empty(); ++i) {
+            before = rig.cpu.instructions();
+            CHECK(rig.cpu.run(1).reason == StopReason::Budget);
+        }
+        CHECK(!rig.requests.accepted.empty());
+        return before - 1;
+    };
+    CHECK(instructions_before("00", 0x86) == 0);
+    CHECK(instructions_before("00", 0x86, true) == 1);
+    CHECK(instructions_before("5012", 0x86) == 0);
+    const struct { const char* code; std::uint8_t psw; } holds[] = {
+        {"717AFA", 0x06}, {"CEFA86", 0x06}, {"9EFA", 0x06}, {"7179FA", 0x07}, {"717AFA", 0x86}, {"710BFA", 0x87},
+        {"3180FA10", 0x87}, {"61CD", 0x06}, {"61FC", 0x06}, {"61EC", 0x06},
+        {"61C8", 0x87}, {"61C8", 0x86}, {"61D8", 0x87}, {"61D8", 0x86}, {"61E8", 0xC6}, {"61E8", 0x86},
+        {"61F8", 0xC6}, {"61F8", 0x86}, {"61E3", 0x86}, {"61E3", 0x87}, {"61F3", 0x86}, {"61F3", 0x87}};
+    for (const auto& h : holds)
+        if (instructions_before(h.code, h.psw) != 1)
+            throw TestFailure(std::string("no hold after ") + h.code);
+    // A prefix and its instruction are one.
+    InterruptRig rig;
+    rig.code(0x02000, hex("118B"));
+    rig.cpu.set_es(0);
+    rig.rp(3, 0x3000);
+    rig.cpu.run(1);
+    CHECK(rig.cpu.pc() == 0x02002 && rig.cpu.instructions() == 1);
+}
+
+void k0r_halt() {
+    InterruptRig rig;
+    rig.code(0x02000, hex("61ED"));
+    RunResult r = rig.cpu.run(1000);
+    CHECK(r.reason == StopReason::Sleep && r.cycles == 3 && rig.cpu.sleeping() && rig.cpu.pc() == 0x02002);
+    r = rig.cpu.run(1000);
+    CHECK(r.reason == StopReason::Sleep && r.cycles == 0);
+    rig.requests.waiting = {{0x0008, 0, true}};
+    r = rig.cpu.run(1000);
+    CHECK(r.reason == StopReason::Sleep && r.cycles == 0);
+    rig.requests.waiting[0].masked = false;
+    r = rig.cpu.run(1);
+    CHECK(r.reason == StopReason::Budget && r.cycles == 9 && !rig.cpu.sleeping() && rig.cpu.pc() == 0x03000);
+    CHECK(rig.stack() == hex("02200086"));
+
+    InterruptRig off;  // IE 0: awake all the same
+    off.code(0x02000, hex("61ED"));
+    off.cpu.set_psw(0x06);
+    CHECK(off.cpu.run(1).reason == StopReason::Sleep);
+    off.requests.waiting = {{0x0008, 3}};
+    CHECK(off.cpu.run(1).reason == StopReason::Budget && off.cpu.pc() == 0x02003 && off.requests.accepted.empty());
+}
+
+void k0r_brk_and_ff() {
+    InterruptRig rig;
+    rig.code(0x0007E, hex("0040"));
+    rig.code(0x04000, hex("61EC"));
+    rig.cpu.set_psw(0xCC);
+    CHECK(rig.step("61CC").cycles == 5);
+    CHECK(rig.cpu.pc() == 0x04000 && rig.cpu.psw() == 0x4C && rig.stack() == hex("022000CC"));
+    CHECK(rig.cpu.run(1).cycles == 6);
+    CHECK(rig.cpu.pc() == 0x02002 && rig.cpu.psw() == 0xCC && rig.cpu.sp() == 0xFE00);
+
+    RunResult r = rig.step("FF");
+    CHECK(r.reason == StopReason::Requested && r.cycles == 0 && rig.cpu.pc() == 0x02000 && rig.cpu.reset_requested());
+    CHECK(!rig.diag.stopped() && rig.cpu.run(10).reason == StopReason::Requested);
+    rig.cpu.reset();
+    CHECK(!rig.cpu.reset_requested());
+}
+
+void k0r_same_in_slices() {
+    struct AtInstruction500 : Requests {
+        const K0rCpu* cpu = nullptr;
+        std::uint32_t pc = 0;
+        bool due() const { return cpu->instructions() >= 500 && accepted.empty(); }
+        bool pending() const override { return due(); }
+        std::optional<K0rInterrupt> highest() const override {
+            return due() ? std::optional(K0rInterrupt{0x0008, 1}) : std::nullopt;
+        }
+        void accept(std::uint16_t vector) override { accepted.push_back(vector); pc = cpu->pc(); }
+    };
+    struct End {
+        Bytes ram;
+        std::uint8_t psw;
+        std::uint16_t sp;
+        std::uint32_t pc, interrupted;
+        std::uint64_t instructions, cycles;
+        bool operator==(const End&) const = default;
+    };
+    const auto run = [](std::uint64_t budget) {
+        InterruptRig rig;
+        AtInstruction500 at;
+        at.cpu = &rig.cpu;
+        rig.cpu.set_interrupts(&at);
+        rig.code(0x02000, hex("717AFA36000032C800"      // EI; HL = 0; BC = 200
+                              "625007D6C1FD0032C4"   // 0x02009: A = C, X = 7, MULU, PUSH AX, CALL, POP DE
+                              "61C8A792DFF161ED"));   // SKC, INCW HL, DEC C, BNZ 0x02009, HALT
+        rig.code(0x03200, hex("170434121681D7"));     // HL += 0x1234, INC A
+        rig.code(0x03000, hex("C1A040FEC061FC"));      // counts at 0xFFE40
+        std::uint64_t cycles = 0;
+        for (;;) {
+            const RunResult r = rig.cpu.run(budget);
+            cycles += r.cycles;
+            if (r.reason != StopReason::Budget) {
+                CHECK(r.reason == StopReason::Sleep);
+                break;
+            }
+        }
+        CHECK(cycles == rig.cpu.cycles() && rig.at(0xFFE40) == 1);
+        return End{rig.ram, rig.cpu.psw(), rig.cpu.sp(), rig.cpu.pc(), at.pc, rig.cpu.instructions(), rig.cpu.cycles()};
+    };
+    const End whole = run(1'000'000);
+    CHECK(whole.instructions > 200 * 14 && whole.interrupted >= 0x02009);
+    for (const std::uint64_t budget : {1, 7, 64})
+        CHECK(run(budget) == whole);
+    std::printf("%llu instructions, %llu clocks\n", static_cast<unsigned long long>(whole.instructions),
+                static_cast<unsigned long long>(whole.cycles));
+}
+
 }  // namespace
 
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -421,6 +642,12 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_flow"] = k0r_flow;
     tests["k0r_skips"] = k0r_skips;
     tests["k0r_every_opcode_has_a_case"] = k0r_every_opcode_has_a_case;
+    tests["k0r_interrupt_entry"] = k0r_interrupt_entry;
+    tests["k0r_interrupt_levels"] = k0r_interrupt_levels;
+    tests["k0r_interrupt_holds"] = k0r_interrupt_holds;
+    tests["k0r_halt"] = k0r_halt;
+    tests["k0r_brk_and_ff"] = k0r_brk_and_ff;
+    tests["k0r_same_in_slices"] = k0r_same_in_slices;
     tests["k0r_register_devices"] = k0r_register_devices;
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;

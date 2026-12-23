@@ -43,7 +43,8 @@ public:
     K0rCpu(ByteSpan flash, std::span<std::uint8_t> ram, Bus& registers, Diagnostics& diagnostics);
 
     // Runs whole instructions until max_cycles clocks are reached: at least one, unless
-    // it is asleep. A skipped instruction belongs to the skip.
+    // it is asleep. A skipped instruction belongs to the skip; entering an interrupt
+    // stands for an instruction here, but instructions() does not count it.
     RunResult run(std::uint64_t max_cycles) override;
     void set_irq(unsigned line, bool level) override;  // std::logic_error: see set_interrupts
     void reset() override;
@@ -74,9 +75,10 @@ private:
     friend struct K0rOps;  // the bodies in k0r_insn.inc
 
     void step();
+    bool take_interrupt();
     void fail(const char* kind, const std::string& detail);
     std::uint8_t fetch();
-    // The instruction at next_, its prefix taken off. nullptr after a failure.
+    // The instruction at next_, its prefix taken off. nullptr after a failure, and for FF.
     const K0rInsn* decode(bool& prefix);
     void skip(bool when);  // SKC and the like: passes over the next instruction
 
@@ -89,6 +91,8 @@ private:
     void bus_write(std::uint32_t addr, unsigned size, std::uint32_t value);
     // Where the data is: a 16-bit base and what is added to it, in 0xF0000 or behind ES.
     std::uint32_t data_address(std::uint32_t base, std::uint32_t offset);
+
+    std::uint32_t vector(std::uint32_t entry) const { return flash_[entry] | static_cast<std::uint32_t>(flash_[entry + 1]) << 8; }
 
     void push16(std::uint16_t value);
     std::uint16_t pop16();
