@@ -10,6 +10,8 @@ running firmware disagree, the firmware wins, and `docs/` says so.
 | `m4-stage2-trace.md`, `m4-stage2-carry.md` | device accesses from `0x83` to `0x88`, and what stage 2 left for later |
 | `m4-stage3-trace-default.txt`, `m4-stage3-trace-dip32.txt` | device accesses after `0x88` on the two kinds of test console, made with the throwaway change in `m4-stage3-probe.patch` |
 | `m4-stage4-research.md` | what comes after `0xA7`: the memory at `0x77F00000`, pervasive `+0x110`, and what `0xA9` needs |
+| `m5-emmc-from-the-arm.md` | the boot past `0xA9` in a throwaway copy, up to the 13 core kernel modules; made with the change in `m5-emmc-probe.patch` |
+| `m5-syscon-research.md` | the syscon chip and its firmware: what the update holds, what is missing, the hardware it needs, and draft approaches |
 | `m6-sdif-from-psp2.md` | what NSKBL will ask of the eMMC and the SD host controllers after `0xA9`, from psp2; two things our card model would stop at |
 | `wiki/` | pages of the henkaku wiki about the hardware, the boot and the low-level drivers: 11 pasted by the project owner, the others fetched on 2026-12-22 with the wiki owner's permission. The first line of each says which and from when |
 

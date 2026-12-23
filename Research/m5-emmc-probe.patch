@@ -1,0 +1,191 @@
+--- a/src/core/bus.cpp
++++ b/src/core/bus.cpp
+@@ -1,3 +1,4 @@
++#include <cstdio>
+ #include "core/bus.h"
+ 
+ #include <algorithm>
+@@ -54,6 +55,18 @@
+     return &*it;
+ }
+ 
++bool Bus::probed(Addr a, unsigned size, bool w, std::uint32_t& v) {
++    if (a >= 0xF0000000) return false;
++    static std::map<Addr, int> seen;
++    const Addr word = a & ~3u; const unsigned sh = 8 * (a & 3);
++    const std::uint32_t mask = size == 4 ? 0xFFFFFFFFu : ((1u << (8 * size)) - 1) << sh;
++    int& n = seen[a];
++    if (w) probe[word] = (probe[word] & ~mask) | ((v << sh) & mask); else v = (probe[word] & mask) >> sh;
++    const int bit = w ? 2 : 1;
++    if (!(n & bit)) { n |= bit; std::printf("PROBE %08x %c%u %08x pc %08x\n", a, w ? 'W' : 'R', size, v, pc_); std::fflush(stdout); }
++    return true;
++}
++
+ bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault) {
+     const Region* r = (size == 1 || size == 2 || size == 4) ? find(addr, size) : nullptr;
+     if (r && r->ram) {
+@@ -74,6 +87,7 @@
+         } catch (const UnmappedOffset&) {
+         }
+     }
++    if (probing && (addr >= 0xE0000000 || (addr >> 16) == 0x1A00) && probed(addr, size, false, value)) return true;
+     if (fault)
+         *fault = BusFault{addr, size, Access::Read};
+     return false;
+@@ -98,6 +112,7 @@
+         } catch (const UnmappedOffset&) {
+         }
+     }
++    if (probing && (addr >= 0xE0000000 || (addr >> 16) == 0x1A00) && probed(addr, size, true, value)) return true;
+     if (fault)
+         *fault = BusFault{addr, size, Access::Write};
+     return false;
+--- a/src/core/bus.h
++++ b/src/core/bus.h
+@@ -2,6 +2,7 @@
+ #pragma once
+ 
+ #include <cstddef>
++#include <map>
+ #include <memory>
+ #include <span>
+ #include <vector>
+@@ -64,6 +65,8 @@
+ 
+     const char* region_name(Addr addr) const;  // "unmapped" if none
+ 
++    std::map<Addr, std::uint32_t> probe; bool probing = false;  // PROBE
++    bool probed(Addr a, unsigned size, bool write, std::uint32_t& v);
+     void set_observer(BusObserver* observer) { observer_ = observer; }
+     void set_pc(std::uint32_t pc) { pc_ = pc; }  // the CPU says where it is, for the observer
+ 
+--- a/src/hw/cmep/cmep_io.cpp
++++ b/src/hw/cmep/cmep_io.cpp
+@@ -15,6 +15,8 @@
+         return to_arm_;
+     if (offset == 0x10)
+         return from_arm_;
++    if (offset < 0x10) return up[offset / 4];
++    if (offset < 0x20) return down[(offset - 0x10) / 4];
+     throw UnmappedOffset(name(), offset);
+ }
+ 
+@@ -24,6 +26,9 @@
+         set_from_arm(from_arm_ & ~value);  // write ones to clear
+         return;
+     }
++    if (offset >= 4 && offset < 0x10) { set_up(offset / 4, value); return; }
++    if (offset > 0x10 && offset < 0x20) { set_down((offset - 0x10) / 4, down[(offset - 0x10) / 4] & ~value); return; }
++    if (offset >= 0x44 && offset < 0x50) { set_up((offset - 0x40) / 4, up[(offset - 0x40) / 4] & ~value); return; }
+     if (offset == 0x40) {
+         // secure_kernel writes all ones here once at boot. What the register is, is not
+         // known (STANDINS); any other value is something this model has not seen.
+@@ -65,6 +70,8 @@
+             return mailbox_.to_arm();
+         if (offset == 0x10)
+             return mailbox_.from_arm();
++        if (offset < 0x10) return mailbox_.up[offset / 4];
++        if (offset < 0x20) return mailbox_.down[(offset - 0x10) / 4];
+         throw UnmappedOffset(name(), offset);
+     }
+     void write(Addr offset, unsigned size, std::uint32_t value) override {
+@@ -75,6 +82,12 @@
+             mailbox_.arm_post(value);
+             if (mailbox_.on_arm_post)
+                 mailbox_.on_arm_post();
++        } else if (offset < 0x10) {
++            mailbox_.set_up(offset / 4, mailbox_.up[offset / 4] & ~value);
++        } else if (offset < 0x20) {
++            mailbox_.set_down((offset - 0x10) / 4, mailbox_.down[(offset - 0x10) / 4] | value);
++        } else if (offset >= 0x54 && offset <= 0x5C) {
++            mailbox_.set_down((offset - 0x50) / 4, mailbox_.down[(offset - 0x50) / 4] & ~value);
+         } else {
+             throw UnmappedOffset(name(), offset);
+         }
+--- a/src/hw/cmep/cmep_io.h
++++ b/src/hw/cmep/cmep_io.h
+@@ -45,6 +45,10 @@
+     // The two words on the ARM's bus: reads as they are; a write to +0x00 is arm_clear,
+     // one to +0x10 arm_post. Nothing else is there. It must not outlive the mailbox.
+     std::shared_ptr<Device> arm_side();
++    std::uint32_t up[4] = {}, down[4] = {};  // words 1-3: to the ARM, to the Cmep
++    std::function<void(unsigned, bool)> on_up, on_down;
++    void set_up(unsigned i, std::uint32_t v) { const bool b = up[i] != 0; up[i] = v; if (b != (v != 0) && on_up) on_up(i, v != 0); }
++    void set_down(unsigned i, std::uint32_t v) { const bool b = down[i] != 0; down[i] = v; if (b != (v != 0) && on_down) on_down(i, v != 0); }
+     std::function<void()> on_arm_post;  // after each write of the ARM's to +0x10
+ 
+ private:
+--- a/src/hw/emmc/card.cpp
++++ b/src/hw/emmc/card.cpp
+@@ -146,6 +146,8 @@
+         break;
+     }
+ 
++    if ((index == 8 && state_ == State::Idle) || index == 5 || index == 55)
++        return false;
+     // Everything else needs the card selected.
+     static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23};
+     bool modelled = false;
+@@ -159,7 +161,7 @@
+     switch (index) {
+     case 6: {  // SWITCH: write one EXT_CSD byte
+         const unsigned access = (argument >> 24) & 3, field = (argument >> 16) & 0xFF, value = (argument >> 8) & 0xFF;
+-        if (access != 3 || (field != 183 && field != 185))
++        if (access != 3 || (field != 183 && field != 185 && field != 175))
+             return stop(index, "a switch other than a write of the bus width or the timing (argument " + hex32(argument) + ")");
+         r1(Kind::R1b);
+         ext_csd_[field] = static_cast<std::uint8_t>(value);
+--- a/src/hw/soc/pervasive.cpp
++++ b/src/hw/soc/pervasive.cpp
+@@ -59,6 +59,7 @@
+ // plain storage that reads back what was written; nothing else exists.
+ bool Pervasive::is_storage(Addr o) {
+     switch (o) {
++    case 0x0110: case 0x0114: case 0x0118: case 0x10A4: case 0x10A8: case 0x20A4: case 0x20A8:
+     case 0x0030: case 0x0044: case 0x0050: case 0x0124: case 0x0180: case 0x0194:  // misc
+     case 0x1000: case 0x1004: case 0x10A0: case 0x1100: case 0x1104: case 0x1160: case 0x1184: case 0x1190:  // resets
+     case 0x2000: case 0x2004: case 0x20A0: case 0x2100: case 0x2104: case 0x2160: case 0x2180:               // gates
+--- a/src/machine/cmep_machine.cpp
++++ b/src/machine/cmep_machine.cpp
+@@ -52,6 +52,7 @@
+     };
+ 
+     bus.map_device(cmepmap::mailbox, 0x50, mailbox_);
++    mailbox_->on_down = [this](unsigned i, bool level) { cpu.set_irq(8 + i, level); };
+     mailbox_->on_request_line = [this](bool level) { cpu.set_irq(8, level); };
+     bus.map_device(cmepmap::boot_status, 0x10, boot_status_);
+     bus.map_device(cmepmap::status_block, 0x200, status_block_);
+--- a/src/machine/cmep_machine.h
++++ b/src/machine/cmep_machine.h
+@@ -98,6 +98,7 @@
+     StatusBlock& status_block() { return *status_block_; }
+     EmmcEngine& emmc_engine() { return *emmc_engine_; }
+     Sdif& sdif() { return *sdif_; }
++    std::shared_ptr<Sdif> sdif_ptr() { return sdif_; }
+ 
+     // Puts an eMMC card over this storage behind SDIF 0. The storage must outlive the
+     // machine. Without one the controller reports an empty socket.
+--- a/src/machine/vita_machine.cpp
++++ b/src/machine/vita_machine.cpp
+@@ -71,7 +71,11 @@
+     for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
+     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
++    arm_bus.probing = true;
+     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
++    arm_bus.map_device(0xE0B00000, 0x100, cmep.sdif_ptr());
++    arm_bus.map_device(0xE0C00000, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag));
++    arm_bus.map_device(0xE0C10000, 0x100, std::make_shared<Sdif>(arm_bus, cmep.diag));
+     arm_bus.map_device(armmap::ddrc1, 0x10000, std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
+     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
+     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
+@@ -84,7 +88,8 @@
+     };
+     gic_->on_trace = [this](const std::string& what) { cmep.diag.event(Channel::Irq, "irq: " + what); };
+     cmep.mailbox().on_message_line = [this](bool level) { gic_->set_line(kMailboxInterrupt, level); };
+-    arm_bus.map_device(armmap::mailbox, 0x50, cmep.mailbox().arm_side());
++    cmep.mailbox().on_up = [this](unsigned i, bool level) { gic_->set_line(kMailboxInterrupt + i, level); };
++    arm_bus.map_device(armmap::mailbox, 0x60, cmep.mailbox().arm_side());
+     cmep.mailbox().on_arm_post = [this] { on_arm_post(); };
+     const auto control = std::make_shared<CmepControl>(cmep.diag, [this] { return cmep.boot_status().value(); });
+     control->on_reset = [this](bool held) { on_cmep_reset(held); };
