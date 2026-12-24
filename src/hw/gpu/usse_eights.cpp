@@ -63,6 +63,10 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256 work(__m256 a, __m256 b, __m256 c) {
         out = _mm256_div_ps(_mm256_set1_ps(1.0f), a);
     else if constexpr (kOf == Operation::ReciprocalRoot)
         out = _mm256_div_ps(_mm256_set1_ps(1.0f), _mm256_sqrt_ps(a));
+    else if constexpr (kOf == Operation::Log2)
+        out = lanes::log2_eights(a);
+    else if constexpr (kOf == Operation::Exp2)
+        out = lanes::exp2_eights(a);
     else
         return a;
     // What is not a number is always the same one, whatever order the operands were in
@@ -311,6 +315,10 @@ Kernels kernels_of(Operation operation) {
         return {arithmetic<Operation::Reciprocal>, nullptr};
     case Operation::ReciprocalRoot:
         return {arithmetic<Operation::ReciprocalRoot>, nullptr};
+    case Operation::Log2:
+        return {arithmetic<Operation::Log2>, nullptr};
+    case Operation::Exp2:
+        return {arithmetic<Operation::Exp2>, nullptr};
     default:
         return {};
     }

@@ -821,11 +821,11 @@ void UsseMachine::compute(const UsseInstruction& op) {
             break;
         case Operation::Log2:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = settled(std::log2(a[n]));
+                out[n] = settled(log2_of(a[n]));
             break;
         case Operation::Exp2:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = settled(std::exp2(a[n]));
+                out[n] = settled(exp2_of(a[n]));
             break;
         case Operation::Choose:
             operand(1, b);

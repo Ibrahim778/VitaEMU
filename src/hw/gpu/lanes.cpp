@@ -1,6 +1,8 @@
 #include "hw/gpu/lanes.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 
 #include "hw/gpu/usse.h"
 
@@ -194,6 +196,40 @@ VITAEMU_AVX2 void place_eights(std::uint32_t* to, const std::uint32_t* from, uns
 }
 }  // namespace
 #endif
+
+float log2_of(float v) {
+    using namespace lanes;
+    if (!(v >= 0.0f))
+        return std::numeric_limits<float>::quiet_NaN();
+    if (v == 0.0f)
+        return -kInfinite;
+    if (v == kInfinite)
+        return v;
+    const bool small = v < 0x1p-126f;
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(small ? v * 0x1p24f : v);
+    const std::int32_t turns = static_cast<std::int32_t>(bits - kRootOfHalf) >> 23;
+    const float m = std::bit_cast<float>(bits - (static_cast<std::uint32_t>(turns) << 23)), whole = static_cast<float>(turns) - (small ? 24.0f : 0.0f);
+    const float s = (m - 1.0f) / (m + 1.0f), square = s * s;
+    float sum = kLog2[0];
+    for (unsigned n = 1; n < 5; n++)
+        sum = sum * square + kLog2[n];
+    return whole + sum * s;
+}
+
+float exp2_of(float v) {
+    using namespace lanes;
+    if (v != v)
+        return v;
+    const float held = std::max(kLeastExp2, std::min(kMostExp2, v)), whole = std::floor(held + 0.5f), f = held - whole;
+    float sum = kExp2[0];
+    for (unsigned n = 1; n < 7; n++)
+        sum = sum * f + kExp2[n];
+    sum = sum * f + 1.0f;
+    // In two steps, for what is smaller than a normal number
+    const std::int32_t turns = static_cast<std::int32_t>(whole), first = turns >> 1;
+    const auto power = [](std::int32_t n) { return std::bit_cast<float>(static_cast<std::uint32_t>(n + 127) << 23); };
+    return sum * power(first) * power(turns - first);
+}
 
 void interpolate(const float* value, const float* x, const float* y, const float* w, float* out, unsigned lanes) {
 #if VITAEMU_EIGHTS

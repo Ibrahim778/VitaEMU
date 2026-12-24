@@ -9,6 +9,7 @@
 #include <limits>
 #include <utility>
 
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/usse.h"
 
 namespace vitaemu {
@@ -272,7 +273,9 @@ std::array<float, 4> arranged(unsigned channels, std::uint32_t swizzle, const fl
     }
 }
 
-float from_srgb(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+// In 64 bits, so that the last place of the C library's power, which is not the same on every
+// processor, does not show.
+float from_srgb(float v) { return v <= 0.04045f ? v / 12.92f : static_cast<float>(std::pow((static_cast<double>(v) + 0.055) / 1.055, 2.4)); }
 
 // Whole numbers of so many bits, as 0 to 1 or -1 to 1, or as they are.
 float plain_value(std::uint32_t v, unsigned bits, bool normalize) {
@@ -863,7 +866,7 @@ float held(float v) { return v > -1e6f ? (v < 1e6f ? v : 1e6f) : (v <= -1e6f ? -
 float Texture::level(float u_across, float v_across, float u_down, float v_down) const {
     const float w = static_cast<float>(width), h = static_cast<float>(height);
     const float across = u_across * w * u_across * w + v_across * h * v_across * h, down = u_down * w * u_down * w + v_down * h * v_down * h;
-    return 0.5f * std::log2(std::max(across, down)) + bias;
+    return 0.5f * log2_of(std::max(across, down)) + bias;
 }
 
 void Texture::sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const {

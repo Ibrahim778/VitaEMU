@@ -207,7 +207,7 @@ void gpu_usse_eights_agree() {
     using Bank = UsseOperand::Bank;
     std::mt19937 random(7);
     const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
-    const float odd[] = {0.0f, -0.0f, 0.5f, -0.5f, 1.0f, 65504.0f, -3.0f, 1e20f, -1e20f, INFINITY, -INFINITY, NAN, 254.5f, 255.5f, 0.00196f, 6e-8f};
+    const float odd[] = {0.0f, -0.0f, 0.5f, -0.5f, 1.0f, 65504.0f, -3.0f, 1e20f, -1e20f, INFINITY, -INFINITY, NAN, 254.5f, -130.5f, 0.00196f, 1e-40f};
     const auto number = [&](bool half) -> std::uint32_t {
         if (below(16) == 0)  // any bits at all: other formats, and what is not a number in other ways
             return below(4) ? random() : 0x7F80'0000 | random();
@@ -308,10 +308,35 @@ void gpu_usse_eights_agree() {
     CHECK(done > 15000);
     if (eights()) {
         CHECK(taken > 10000);
-        for (const Operation o : {Operation::Mad, Operation::Mul, Operation::Add, Operation::Fraction, Operation::Min, Operation::Max, Operation::Dot, Operation::Move, Operation::Reciprocal, Operation::ReciprocalRoot,
+        for (const Operation o : {Operation::Mad, Operation::Mul, Operation::Add, Operation::Fraction, Operation::Min, Operation::Max, Operation::Dot, Operation::Move, Operation::Reciprocal, Operation::ReciprocalRoot, Operation::Log2, Operation::Exp2,
                                   Operation::Pack, Operation::Blend, Operation::And, Operation::Or, Operation::Xor, Operation::ShiftLeft, Operation::RotateLeft, Operation::ShiftRight, Operation::ShiftRightSigned})
             CHECK(of[static_cast<unsigned>(o)] > 100);
     }
+}
+
+// The logarithm and the power of 2: close to what 64 bits give, exact where that is a whole number.
+void gpu_usse_powers() {
+    const auto near = [](float got, double wanted) {
+        const float right = static_cast<float>(wanted);
+        if (got == right)
+            return true;
+        const float step = std::max(std::abs(std::nextafter(right, INFINITY) - right), 0x1p-149f);
+        return std::abs(static_cast<double>(got) - wanted) <= 3.0 * step;
+    };
+    std::mt19937 random(5);
+    for (unsigned n = 0; n < 200000; n++) {
+        const float any = std::bit_cast<float>(static_cast<std::uint32_t>(random()) & 0x7FFF'FFFF), one = 0.5f + static_cast<float>(random() % 1000001) / 1000000.0f;
+        for (const float v : {any, one})
+            if (std::isfinite(v) && v > 0)
+                CHECK(near(log2_of(v), std::log2(static_cast<double>(v))));
+        const float power = static_cast<float>(static_cast<int>(random() % 2800001) - 1500000) / 10000.0f;
+        CHECK(near(exp2_of(power), std::exp2(static_cast<double>(power))) || power >= 128.0f);
+        CHECK(power < 128.0f || exp2_of(power) == INFINITY);
+    }
+    for (int n = -149; n < 128; n++)
+        CHECK(log2_of(std::ldexp(1.0f, n)) == static_cast<float>(n) && exp2_of(static_cast<float>(n)) == std::ldexp(1.0f, n));
+    CHECK(log2_of(0.0f) == -INFINITY && log2_of(-0.0f) == -INFINITY && log2_of(INFINITY) == INFINITY && std::isnan(log2_of(-1.0f)) && std::isnan(log2_of(NAN)));
+    CHECK(exp2_of(INFINITY) == INFINITY && exp2_of(-INFINITY) == 0.0f && exp2_of(-1e30f) == 0.0f && exp2_of(1e30f) == INFINITY && std::isnan(exp2_of(NAN)));
 }
 
 // What is the same for all pixels is worked out before: the output registers are what the whole
@@ -1032,6 +1057,7 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_lanes_agree"] = gpu_usse_lanes_agree;
     tests["gpu_usse_eights_agree"] = gpu_usse_eights_agree;
     tests["gpu_usse_settled"] = gpu_usse_settled;
+    tests["gpu_usse_powers"] = gpu_usse_powers;
     tests["gpu_lanes"] = gpu_lanes;
     tests["gpu_usse_functions"] = gpu_usse_functions;
     tests["gpu_usse_repeats"] = gpu_usse_repeats;
