@@ -1,10 +1,12 @@
-// A development kit's communication processor with no PC attached: what it answers on the
-// kit's debug links, and nothing of the computer behind it.
+// A development kit's communication processor: what it answers on the kit's debug links, and
+// what it passes between them and a PC. Nothing of the computer behind it.
 // docs/superpowers/specs/2026-12-23-communication-processor-design.md.
 #pragma once
 
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <vector>
 
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
@@ -16,6 +18,16 @@ namespace vitaemu {
 struct CpClock {
     std::uint32_t seconds = 1'767'225'600;  // the start of 2026: a fixed date, so that runs repeat
     std::uint32_t difference = 0;
+};
+
+class Cp;
+// The cable from the CP to a PC. A machine has its CP attached before it runs; `detached`
+// comes while both are still there.
+class CpNetwork {
+public:
+    virtual ~CpNetwork() = default;
+    virtual void attached(Cp& cp, Scheduler& scheduler) = 0;
+    virtual void detached() = 0;
 };
 
 class Cp {
@@ -31,10 +43,35 @@ public:
     const CpClock& clock() const { return clock_; }  // when the machine's was 0, as it is set now
     std::function<void()> on_alarm_set;  // an event was scheduled
 
+    // The PC. While there is none, the kit's links are told that they are down.
+    void pc(bool there);
+    void from_pc(ByteSpan packet);             // whole; what nobody takes comes back behind an error
+    std::function<void(ByteSpan packet)> to_pc;
+    std::function<std::size_t()> waiting;      // of what `send` got, the packets the kit has not taken
+    std::size_t on_the_way() const { return scheduled_ + (waiting ? waiting() : 0); }
+
 private:
     void dcmp(unsigned link, unsigned channel, ByteSpan packet);
     void cpup(unsigned link, unsigned channel, ByteSpan packet);
     void answer(unsigned link, unsigned channel, Bytes packet);
+    void connection(unsigned link, unsigned channel, std::uint16_t node);
+    void protocol_notice(unsigned link, unsigned channel, ByteSpan packet);
+    void refuse(ByteSpan packet);
+
+    struct Link {
+        unsigned link, channel;
+        std::uint16_t node;
+        bool operator==(const Link&) const = default;
+    };
+    struct Route {
+        unsigned link, channel;
+        std::uint32_t owner;  // itself, or the protocol whose second number it is
+        Bytes notice;         // the kit's packet that said so
+    };
+    std::vector<Link> ready_;                // the links that said so
+    std::map<std::uint32_t, Route> routes_;  // by protocol
+    bool pc_ = false, pc_was_there_ = false;
+    std::size_t scheduled_ = 0;
 
     CpClock clock_;
     Scheduler& scheduler_;

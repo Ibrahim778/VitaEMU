@@ -11,7 +11,7 @@
 
 #include "core/scheduler.h"
 #include "host/usb/mtp_link.h"
-#include "host/usb/net_socket.h"
+#include "host/net/net_socket.h"
 
 namespace vitaemu {
 

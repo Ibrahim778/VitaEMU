@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,8 @@ public:
     // A device's FIFO at one address, fed by a tag whose target stays there; false: there
     // is none at this address.
     std::function<bool(Addr at, ByteSpan data)> on_fifo_write;
+    // And one that a tag empties, whose source stays there; none: as above.
+    std::function<std::optional<Bytes>(Addr at, std::size_t size)> on_fifo_read;
     // What memory gave a sound device, and when it began to play; said once it is over.
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
 
@@ -59,6 +62,7 @@ private:
     };
     bool run(Channel& channel, const Tag& tag);
     bool fifo(const Tag& tag);
+    bool from_fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
     bool hash(const Channel& channel, const Tag& tag);
     ByteSpan key(const Channel& channel, const Tag& tag) const;

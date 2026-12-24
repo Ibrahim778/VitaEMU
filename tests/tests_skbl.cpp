@@ -23,6 +23,7 @@
 #include "firmware/keys.h"
 #include "firmware/sce.h"
 #include "firmware/slb2.h"
+#include "host/kit/kit_text.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
@@ -636,6 +637,45 @@ void skbl_same_run() {
 
 // The command a person runs, on the real firmware: to 0xA9 with --until, and without
 // it to kEndAt, the time a test gives it.
+// With a PC at the communication processor the kernel's text comes out there. Only counted:
+// it is the firmware's.
+void kit_text_real_365() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    struct Pc : CpNetwork {
+        std::map<std::string, unsigned> lines;  // by who wrote them
+        unsigned machines = 0;
+        bool there = false;
+        KitText text{[this](const std::string& line) { lines[line.substr(0, line.find(']') + 1)]++; }};
+        void attached(Cp& cp, Scheduler&) override {
+            cp.to_pc = [this](ByteSpan packet) { text.packet(packet); };
+            cp.pc(true);
+            machines++, there = true;
+        }
+        void detached() override { there = false; }
+    };
+    const auto pc = std::make_shared<Pc>();
+    RunRequest request;
+    request.max_instructions = 4'000'000'000;
+    request.time_limit = 6'000'000'000'000;
+    request.syscon = ernie_config_for(real.console, real.page);
+    request.machine.cp_clock.seconds = 1'800'000'000;
+    request.kit = pc;
+    bool beyond = false, switched = false;
+    request.out = [&](const std::string& line) { beyond = beyond || line.find("stopped beyond") == 0; };
+    request.picture_wanted = [] { return false; };
+    request.show = [](const Picture&) {};
+    request.quit = [&] { return pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20; };
+    request.keep_syscon = [&](const ErnieBoard::Memory& memory) { switched = memory.scratchpad[kDipSwitchOffset + kKitPortSwitch / 8] >> (kKitPortSwitch % 8) & 1; };
+    CHECK(run_second_loader(real.dev, real.console, real.keys, request) == 0);
+    pc->text.flush();
+    for (const auto& [who, count] : pc->lines)
+        std::printf("  %s %u lines\n", who.c_str(), count);
+    CHECK(!beyond && pc->machines == 1 && !pc->there && switched);
+    CHECK(pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20);
+}
+
 void run_command_real_to_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
@@ -711,4 +751,5 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_syscon_model"] = skbl_syscon_model;
     tests["skbl_same_run"] = skbl_same_run;
     tests["run_command_real_to_a9"] = run_command_real_to_a9;
+    tests["kit_text_real_365"] = kit_text_real_365;
 }

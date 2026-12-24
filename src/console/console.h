@@ -17,6 +17,8 @@ namespace vitaemu {
 
 inline constexpr std::size_t kNvsSize = 0xB60;
 inline constexpr std::size_t kScratchpadSize = 0x100;
+// Files and programs come from the PC through the communication processor, not over USB.
+inline constexpr unsigned kKitPortSwitch = 195;
 inline constexpr std::size_t kDipSwitchOffset = 0xE0;  // 32 bytes: eight words of switches
 // Where second_loader reads the console's identity (docs/boot/idstorage.md).
 inline constexpr std::uint16_t kPsCodeLeaf = 0x44, kOpenPsIdLeaf = 0x46;
@@ -67,6 +69,7 @@ public:
     // set_dip_switch for 96-127: that word is the ASLR seed, which second_loader
     // replaces with a random number on every boot, so nothing set there would be seen.
     void set_dip_switch(unsigned n, bool on);
+    static void set_switch(Bytes& scratchpad, unsigned n, bool on);  // the same, of a copy
     static void check_dip_switch_can_be_set(unsigned n);  // throws what set_dip_switch would
     bool dip_switch(unsigned n) const;
     // What the communication processor puts there before the kit starts: the time with and

@@ -216,6 +216,13 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // The console can switch itself off and on. Each time the SoC gets its power there is a new
     // machine; what goes on is the storage, the syscon and the time.
     std::unique_ptr<VitaMachine> on;
+    struct LetGo {
+        CpNetwork* kit;
+        ~LetGo() {
+            if (kit)
+                kit->detached();
+        }
+    } let_go{request.kit.get()};  // before the machine goes, however the run ends
     Picoseconds before = 0;  // from the first start to the last one
     const auto time = [&] { return before + on->scheduler.now(); };
     std::uint64_t instructions_before = 0;
@@ -276,6 +283,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             cp_clock = on->cp_clock();
             cp_clock.seconds -= cp_ahead;
         }
+        if (request.kit)
+            request.kit->detached();
         on.reset();  // its memory, before there is another
         cp_ahead = static_cast<std::uint32_t>(before / 1'000'000'000'000);
         options.cp_clock = cp_clock;
@@ -292,12 +301,18 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
+            if (request.kit)
+                Console::set_switch(config.scratchpad, kKitPortSwitch, true);
             on->attach_ernie(std::move(config));
         } else {
             SysconInputs inputs = syscon_inputs_for(console, keys);
             Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
+            if (request.kit)
+                Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
             on->cmep.attach_syscon(std::move(inputs));
         }
+        if (request.kit)
+            on->attach_kit(*request.kit);
         if (request.usb) {
             on->attach_usb(request.usb(on->scheduler, say), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart

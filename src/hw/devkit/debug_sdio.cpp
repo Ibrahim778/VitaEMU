@@ -22,7 +22,7 @@ constexpr std::uint32_t kByDma = 0x1, kInline = 0x2;  // of a descriptor's flags
 }  // namespace
 
 DebugSdio::DebugSdio(unsigned function, unsigned channels, Diagnostics& diag)
-    : name_("debug sdio " + std::to_string(function)), channels_(channels), diag_(diag), memory_(kSize) {
+    : name_("debug sdio " + std::to_string(function)), has_fifo_(function == 1), channels_(channels), diag_(diag), memory_(kSize) {
     if (channels > channel_.size())
         throw std::out_of_range("DebugSdio: more channels than 4");
 }
@@ -115,8 +115,12 @@ void DebugSdio::mail(unsigned n, std::uint32_t bit) {
     case kSendIt:
         if (c.out != Out::Offered)
             return stop(n, "a reply, and nothing was offered");
-        if (rd32(memory_, kToKit + kWindow * n + kReply + 8) & kByDma)
-            return stop(n, "a reply that asks for DMA towards the kit, which is not modelled");
+        if (rd32(memory_, kToKit + kWindow * n + kReply + 8) & kByDma) {
+            if (!has_fifo_)
+                return stop(n, "a reply that asks for DMA, and this function has no FIFO");
+            c.out = Out::Fifo;
+            return set_status(n, c.status | kTheirData);
+        }
         c.out = Out::Pieces;
         return next_piece(n);
     case kTaken:
@@ -173,6 +177,35 @@ void DebugSdio::fifo_write(ByteSpan data) {
         if (channel_[n].in == In::Fifo && channel_[n].control == kData)
             return take(n, data.first(std::min(data.size(), channel_[n].left)));
     stop(0, "DMA into the FIFO, and no channel waits for data");
+}
+
+// The kit does not say that it is done: the message has gone with its last byte.
+std::optional<Bytes> DebugSdio::fifo_read(std::size_t size) {
+    for (unsigned n = 0; n < channels_; n++) {
+        Channel& c = channel_[n];
+        if (c.out != Out::Fifo)
+            continue;
+        const Bytes& message = c.queue.front();
+        const std::size_t there = std::min(size, message.size() - c.sent);
+        Bytes data(message.begin() + c.sent, message.begin() + c.sent + there);
+        data.resize(size);
+        c.sent += there;
+        if (c.sent == message.size()) {
+            c.queue.pop_front();
+            c.out = Out::Nothing;
+            start_next(n);
+        }
+        return data;
+    }
+    stop(0, "DMA out of the FIFO, and no channel has asked for data");
+    return std::nullopt;
+}
+
+std::size_t DebugSdio::waiting() const {
+    std::size_t all = 0;
+    for (const Channel& c : channel_)
+        all += c.queue.size();
+    return all;
 }
 
 void DebugSdio::send(unsigned channel, Bytes packet) {

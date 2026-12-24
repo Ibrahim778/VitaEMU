@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "common/bytes.h"
 
@@ -12,7 +13,7 @@ namespace vitaemu::deci4p {
 
 inline constexpr std::size_t kHeader = 16, kLargest = 0x11000;
 inline constexpr std::uint8_t kVersion = 0x40;
-inline constexpr std::uint16_t kNodeCp = 0x6000;
+inline constexpr std::uint16_t kNodeCp = 0x6000, kNodeKit = 0x8000;
 inline constexpr std::uint32_t kDcmp = 0x100, kTsmp = 0x2000, kCpup = 0x3000;
 inline constexpr std::uint32_t kKernelText = 0x90030080;  // and the three after: one for each core
 
@@ -29,5 +30,17 @@ inline Bytes packet(std::size_t size, std::uint16_t from, std::uint16_t to, std:
     wr32(p, 8, protocol_number);
     return p;
 }
+
+// Takes the first packet out of a stream that has arrived so far; none: more is to come.
+// FormatError if what stands there is no packet's beginning.
+std::optional<Bytes> take_packet(Bytes& buffer);
+
+// DCMP's notice that the kit has a protocol. The PC must start some before they answer.
+struct Notice {
+    std::uint32_t protocol;
+    bool there, started;
+};
+std::optional<Notice> notice(ByteSpan packet);  // none: another packet
+Bytes start_order(std::uint32_t protocol);      // from the PC
 
 }  // namespace vitaemu::deci4p

@@ -26,7 +26,7 @@ The switches are on because the console is in development mode, whether or not a
 | `0x800 + 0x100 n` | window from CP to kit | descriptor of 16 bytes, reply at `+0x10`, data at `+0x20` |
 | `0xC00 + 0x100 n` | window from kit to CP | the same |
 
-Offset 0 of function 1 is a FIFO, which only DMA controller 6 writes to. Anything else stops the run.
+Offset 0 of function 1 is a FIFO, which only DMA controller 6 writes to and reads from. Anything else stops the run.
 
 | Control (mail) | Meaning | Status | Meaning |
 |---|---|---|---|
@@ -51,21 +51,27 @@ A descriptor from the kit is {offset, size, flags, piece size}; flags `0x2`: the
   when the card has the descriptor's size; what the blocks have beyond it is dropped.
 - **CP to kit, inline.** {size, flags `0x2`} and data at `+0x20`, status `0x7`; the kit answers with control `0x40000`.
 - **CP to kit, longer.** Status `0x3`; the kit's reply and control `0x20000`; then data and status `0x4` for each piece,
-  answered with `0x40000`. By DMA towards the kit is not modelled (function 1, no CP without a PC sends one).
+  answered with `0x40000`.
+- **CP to kit, by DMA (function 1).** Status `0x3`; the kit's reply has flags `0x1`; control `0x20000`; status `0x4`, once.
+  A chain on DMA controller 6 whose source stays at the FIFO (length flag `0x04000000`, command `0x8000`, block of 64 bytes)
+  takes whole blocks; what the last one has beyond the message is zeroes. The kit says nothing at the end: the message
+  is over with its last byte.
 
 A packet (DECI4P: size in 24 bits, version `0x40`, source, destination, protocol, a zero word) may come from the kit in
 several transfers: the driver sends one for each range of memory, and the layer above may send header and data apart.
 The block gives the CP a packet when its header's size is reached; more than that, or no header, stops the run. Data in the
 windows is masked in traces: the kernel's text passes through them.
 
-## The CP with no PC
+## The CP
+
+Without `--kit-port` there is no PC.
 
 It speaks 0.1 ms after what it answers.
 
 | From the kit | Answer |
 |---|---|
-| DCMP (`0x100`), power kind 0 or 1, state 1 ("ready", "ready again") | connection "down", on the same link and channel |
-| DCMP, other power and protocol notices | none |
+| DCMP (`0x100`), power kind 0 or 1, state 1 ("ready", "ready again") | connection "down", or "up" with a PC, on the same link and channel |
+| DCMP, other power and protocol notices | none; it keeps which protocol is on which link |
 | DCMP echo | the echo |
 | CPUP (`0x3000`) version | protocol 1.0.7.0, firmware 1.3.0.1 (also as recovery version), board ID 4 |
 | CPUP clock, with or without the difference | the CP's time: the PC's as the run begins, or that of `--cp-time`, plus the machine's; plus the difference, if one was set |
@@ -73,7 +79,35 @@ It speaks 0.1 ms after what it answers.
 | TSMP (`0x2000`) notices (type 6): the kit's settings | none; nothing is kept |
 | The kernel's text (`0x90030080`-`0x90030083`, one for each core) | none; nobody reads it |
 
-Every other packet stops the run, naming protocol, code and size. `--trace cp` shows each packet by link, channel,
+Every other packet stops the run, naming protocol, code and size, as long as no PC has been there. `--trace cp` shows each packet by link, channel,
 protocol, code and size.
 
 The kit has no timeout: it waits for ever for a CP that does not take its mail or does not answer a CPUP request.
+
+## With a PC
+
+`vitaemu run --kit-port <n>` opens a TCP port of 127.0.0.1, where the CP's network plug would be. The stream is DECI4P packets one after
+another, their length in the header; a wrong header closes it. One PC at a time: a second connection is closed at once. The PC
+stays connected while the console restarts, and the port is silent while it sleeps or is off. The machine looks at
+the port once in each millisecond of its clock, so what a PC sends arrives when it arrives: runs with a PC are not repeatable.
+
+| Event | The CP |
+|---|---|
+| A PC comes | connection "up" on every link that said it is ready; to the PC, the kit's notices of its protocols |
+| It goes | connection "down" on the same links; what was on its way to it is dropped |
+| A packet from the kit, not CPUP | to the PC. CPUP is answered as before |
+| A DCMP echo from the PC | the echo |
+| A DCMP "start" or "stop" from the PC | to the link of the protocol it names |
+| Another packet from the PC | to the link whose notice had that protocol, or its second number |
+| A protocol that nobody has | back to the PC behind a DCMP error (type 3, code 2) |
+
+`--kit-port` puts in DIP switch 195 as well, with which the kit's file service and program loader use this link and not USB. A console in
+release mode (`console new --release`) starts none of the kit's modules, and says nothing here.
+
+The kit of firmware 3.65 announces, on function 1: `0x2000`, `0x3000`, `0x11100` (second number `0x11000`, files), `0x12000`, `0x20000`
+(debugger), `0x24000` (programs), `0x28000`, `0x29000`-`0x29003`, `0x2B000`, `0x2C000`, `0x2E000` and the programs' text
+`0x80030000`-`0x80030007`; on function 0 the kernel's text, `0x90030080`-`0x90030083`. The kernel's text begins by itself with "up"; that of programs once
+the PC has sent "start" for it.
+
+A packet of text has after its header: port (16 bits: `0x1000` a process, `0x8000` the kernel), kind (0 text, 2 a process has ended), a zero, process, thread, tag, time (64 bits),
+length, and the text. `vitaemu-kit console --port <n>` shows it, each line with who wrote it.

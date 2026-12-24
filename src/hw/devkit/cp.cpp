@@ -10,7 +10,8 @@ namespace {
 constexpr Picoseconds kSecond = 1'000'000'000'000;
 constexpr std::size_t kMessage = 4;  // DCMP's type and code, a byte each, and two of zero
 // DCMP: connections, echoes, status.
-constexpr std::uint8_t kConnect = 0, kConnectDown = 1, kEcho = 1, kEchoForTarget = 0, kEchoForHost = 1, kStatus = 2, kStatusPower = 4;
+constexpr std::uint8_t kConnect = 0, kConnectUp = 0, kConnectDown = 1, kConnectStart = 4, kConnectStop = 5, kEcho = 1, kEchoForTarget = 0, kEchoForHost = 1, kStatus = 2, kStatusProtocol = 1, kStatusSecondNumber = 2, kStatusPower = 4,
+                       kError = 3, kErrorNoProtocol = 2;
 constexpr std::size_t kEchoLeast = deci4p::kHeader + kMessage + 4 + 32;  // an ID, then at least 32 bytes
 constexpr std::uint8_t kTsmpNotice = 6;
 // CPUP: a code, two words that identify the request, then its own.
@@ -27,7 +28,9 @@ Cp::Cp(const CpClock& clock, Scheduler& scheduler, Diagnostics& diag, std::funct
 
 void Cp::answer(unsigned link, unsigned channel, Bytes packet) {
     const Picoseconds at = now_() + kAnswerAfter;
+    scheduled_++;
     scheduler_.schedule(at > scheduler_.now() ? at - scheduler_.now() : 0, [this, link, channel, packet = std::move(packet)] {
+        scheduled_--;
         if (send)
             send(link, channel, packet);
     });
@@ -35,7 +38,85 @@ void Cp::answer(unsigned link, unsigned channel, Bytes packet) {
         on_alarm_set();
 }
 
-// What is not for the CP is for the PC, and there is none. Only protocols the kit is
+// Up or down, whichever it is now.
+void Cp::connection(unsigned link, unsigned channel, std::uint16_t node) {
+    Bytes packet = deci4p::packet(deci4p::kHeader + kMessage, deci4p::kNodeCp, node, deci4p::kDcmp);
+    packet[16] = kConnect;
+    packet[17] = pc_ ? kConnectUp : kConnectDown;
+    answer(link, channel, std::move(packet));
+}
+
+void Cp::pc(bool there) {
+    if (there == pc_)
+        return;
+    pc_ = there;
+    pc_was_there_ = true;
+    for (const Link& l : ready_)
+        connection(l.link, l.channel, l.node);
+    if (there && to_pc)
+        for (const auto& [protocol, route] : routes_)
+            to_pc(route.notice);
+}
+
+void Cp::from_pc(ByteSpan packet) {
+    std::uint32_t protocol = deci4p::protocol(packet);
+    char text[96];
+    std::snprintf(text, sizeof text, "cp: from the PC: protocol 0x%08x size %u", static_cast<unsigned>(protocol),
+                  static_cast<unsigned>(packet.size()));
+    diag_.event(Channel::Cp, text);
+    Bytes out(packet.begin(), packet.end());
+    if (protocol == deci4p::kDcmp) {
+        if (packet.size() < deci4p::kHeader + kMessage)
+            return refuse(packet);
+        const std::uint8_t type = packet[16], code = packet[17];
+        if (type == kStatus)
+            return;  // of the PC's own, and nothing here waits for it
+        if (type == kEcho && code == kEchoForTarget) {
+            wr16(out, 4, deci4p::destination(packet)), wr16(out, 6, deci4p::source(packet));
+            out[17] = kEchoForHost;
+            if (to_pc)
+                to_pc(out);
+            return;
+        }
+        if (type != kConnect || (code != kConnectStart && code != kConnectStop) || packet.size() != deci4p::kHeader + kMessage + 4)
+            return refuse(packet);
+        protocol = rd32(packet, deci4p::kHeader + kMessage);
+        wr16(out, 4, deci4p::kNodeCp), wr16(out, 6, deci4p::kNodeKit);
+    }
+    const auto route = routes_.find(protocol);
+    if (route == routes_.end() || protocol == deci4p::kCpup)  // CPUP is the CP's own
+        return refuse(packet);
+    answer(route->second.link, route->second.channel, std::move(out));
+}
+
+// As the kit itself says it: the error, and behind it what nobody took.
+void Cp::refuse(ByteSpan packet) {
+    const std::size_t front = deci4p::kHeader + kMessage, kept = std::min(packet.size(), deci4p::kLargest - front);
+    Bytes error = deci4p::packet(front + kept, deci4p::destination(packet), deci4p::source(packet), deci4p::kDcmp);
+    error[16] = kError;
+    error[17] = kErrorNoProtocol;
+    std::copy(packet.begin(), packet.begin() + static_cast<std::ptrdiff_t>(kept), error.begin() + static_cast<std::ptrdiff_t>(front));
+    if (to_pc)
+        to_pc(error);
+}
+
+// Which protocols the kit speaks, and on which link.
+void Cp::protocol_notice(unsigned link, unsigned channel, ByteSpan packet) {
+    const std::uint8_t code = packet[17];
+    if (packet.size() < (code == kStatusProtocol ? 40u : 28u))
+        return;
+    const std::uint32_t protocol = rd32(packet, 20);
+    if (code == kStatusSecondNumber) {
+        routes_[rd32(packet, 24)] = {link, channel, protocol, Bytes(packet.begin(), packet.end())};
+        return;
+    }
+    if (packet[36] & 1)
+        routes_[protocol] = {link, channel, protocol, Bytes(packet.begin(), packet.end())};
+    else
+        std::erase_if(routes_, [&](const auto& r) { return r.second.owner == protocol; });
+}
+
+// What is not for the CP is for the PC. While there has been none, only protocols the kit is
 // known to send then are taken; of their packets the trace has no more than the numbers.
 void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
     const std::uint32_t protocol = deci4p::protocol(packet);
@@ -53,6 +134,10 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
         return dcmp(link, channel, packet);
     if (protocol == deci4p::kCpup)
         return cpup(link, channel, packet);
+    if (pc_ && to_pc)
+        return to_pc(packet);
+    if (pc_was_there_)
+        return;  // it was on its way when the PC went
     if (protocol == deci4p::kTsmp && typed && packet[16] == kTsmpNotice)
         return;  // the kit's settings, which this CP does not keep
     if (protocol >= deci4p::kKernelText && protocol < deci4p::kKernelText + 4)
@@ -65,13 +150,17 @@ void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
     if (packet.size() >= deci4p::kHeader + kMessage) {
         const std::uint8_t type = packet[16], code = packet[17];
         if (type == kStatus) {
-            // "Ready" and "ready again": there is no PC, so the connection is down. To
-            // all else it says of itself there is no answer.
+            if (code == kStatusProtocol || code == kStatusSecondNumber)
+                protocol_notice(link, channel, packet);
+            if (pc_ && to_pc)
+                to_pc(packet);
+            // "Ready" and "ready again" are answered with the state of the connection. To all
+            // else it says of itself there is no answer.
             if (code == kStatusPower && packet.size() >= 22 && packet[20] <= 1 && packet[21] == 1) {
-                Bytes down = deci4p::packet(deci4p::kHeader + kMessage, deci4p::kNodeCp, from, deci4p::kDcmp);
-                down[16] = kConnect;
-                down[17] = kConnectDown;
-                answer(link, channel, std::move(down));
+                const Link here{link, channel, from};
+                if (std::find(ready_.begin(), ready_.end(), here) == ready_.end())
+                    ready_.push_back(here);
+                connection(link, channel, from);
             }
             return;
         }
@@ -80,6 +169,11 @@ void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
             std::copy(packet.begin() + deci4p::kHeader, packet.end(), back.begin() + deci4p::kHeader);
             back[17] = kEchoForHost;
             return answer(link, channel, std::move(back));
+        }
+        if (pc_was_there_) {
+            if (pc_ && to_pc)
+                to_pc(packet);
+            return;
         }
     }
     diag_.stop("unknown cp message", "cp: a DCMP message of " + std::to_string(packet.size()) + " bytes that is not answered" +

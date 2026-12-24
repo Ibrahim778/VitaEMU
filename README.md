@@ -45,7 +45,8 @@ processor, runs its own firmware on eight MeP cores with their vector unit
 ([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, MPEG-4 and
 H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, runs its own firmware
 too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too.
-A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)).
+A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
+a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
 The cameras see a test card; films they take are recorded and played back.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
@@ -142,6 +143,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
+            [--kit-port <n>]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -190,6 +192,9 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--cp-time` is the time on the clock of the kit's communication processor as the run begins, in seconds since 1970;
   without it, the PC's. Two runs are alike only with the same one.
+- `--kit-port <n>` opens the network plug of the kit's communication processor as a TCP port of this PC alone, for
+  `vitaemu-kit` (below). It sets the kit's DIP switch 195, so such a run differs from one without it. A console made with
+  `--release` says nothing there.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
@@ -285,6 +290,21 @@ Not done yet: converting SELFs to ELFs, unpacking ARZL data, extracting the FAT 
 to files, applying the `vs0_tarpatch` and `vs0_chmod`
 packages, and installing firmware for the other chips on the board (those packages are
 listed as skipped).
+
+## vitaemu-kit
+
+```
+vitaemu-kit console --port <n> [--log <file>]
+vitaemu-kit run --port <n> --dir <folder> [--write] host0:/eboot.bin [arguments]
+```
+
+The PC's end of an emulated development kit: start `vitaemu run ... --kit-port 8550` in one window and `vitaemu-kit console --port 8550` in
+another. It shows what the kernel and the programs print, each line with the core or process that wrote it, and stays when the
+emulator is started again. The console has to be in development mode, as `console new` makes it. The port takes connections
+from this PC only.
+
+`run` gives the kit a folder of the PC as `host0:` and asks it to start a program there. **The kit refuses homebrew**, because it
+is not activated, and the tool says so; that check is the firmware's own and stays. Details, and the packets: [docs/kit.md](docs/kit.md).
 
 ## Tests
 

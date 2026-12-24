@@ -15,6 +15,8 @@ constexpr std::uint32_t kLength = 0x00FFFFFF;      // above it: addresses that w
 constexpr std::uint32_t kAsks = 0x00FFC000;        // the devices that ask for each piece: 14-18 from, 19-23 to
 // A tag that feeds a device's FIFO: its target stays put, and it goes in blocks of 64.
 constexpr std::uint32_t kToFifo = 0x00100000, kStays = 0x40000000, kFifoBlock = 64;
+// And one that empties it: its source stays put.
+constexpr std::uint32_t kFromFifo = 0x00008000, kSourceStays = 0x04000000;
 constexpr std::uint32_t kWraps = 5;                // the address wraps at 16 bytes: a device's port
 constexpr unsigned kLongestChain = 65536;
 constexpr Addr kNothing = 0x1D000000;              // reads as zero, takes anything
@@ -84,6 +86,8 @@ bool Dmac::run(Channel& channel, const Tag& tag) {
     }
     if (what == kToFifo && (tag.length & ~kLength) == kStays)
         return fifo(tag) && done(channel, tag);
+    if (what == kFromFifo && (tag.length & ~kLength) == kSourceStays)
+        return from_fifo(tag) && done(channel, tag);
     if (tag.length & ~kLength)
         return stop(tag, "addresses that wrap are not modelled"), false;
     Bytes data(tag.length);
@@ -111,6 +115,16 @@ bool Dmac::fifo(const Tag& tag) {
     if (!on_fifo_write || !on_fifo_write(tag.dst, data))
         return stop(tag, "no device's FIFO is at its target"), false;
     return true;
+}
+
+bool Dmac::from_fifo(const Tag& tag) {
+    const std::uint32_t length = tag.length & kLength;
+    if (tag.block != kFifoBlock || !length || length % kFifoBlock)
+        return stop(tag, "only whole blocks of 64 bytes come from a device's FIFO"), false;
+    const std::optional<Bytes> data = on_fifo_read ? on_fifo_read(tag.src, length) : std::nullopt;
+    if (!data)
+        return stop(tag, "no device's FIFO has something at its source"), false;
+    return put(tag, tag.dst, *data);
 }
 
 bool Dmac::put(const Tag& tag, Addr at, ByteSpan data) {

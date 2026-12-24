@@ -117,29 +117,35 @@ lasts as long as the run and is not kept with the console (nothing in the firmwa
 
 ## Stage 3: a PC on a TCP port; console text (about 650 lines, 350 of tests)
 
-- [ ] `KitPort`: `vitaemu run --kit-port <n>`, 127.0.0.1, one PC at a time; a second is refused. The socket's thread only fills and empties two queues; the machine looks at them between slices, and every millisecond of its own time while idle.
-- [ ] `Cp` with a PC: on arrival DCMP "up" to each link, on leaving "down". Packets for others pass both ways, by protocol and link as `DF/route.cpp` does (read it first). The CP keeps answering CPUP itself. `KitPort` closes on a bad header.
-- [ ] `DebugSdio` and `Dmac`: long messages to the kit on function 1, DMAC6 channel 1 with a fixed source (length flag 0x04000000, command 0xA000). Test `dmac_from_debug_sdio`, round trips of 0xE1, 0x1000, 0x1001 and 0x11000 bytes.
-- [ ] With the PC attached and the console asleep or stopped the port stays open and says nothing.
-- [ ] Switch 195 is put in when `--kit-port` is given, so that `loadp` and `drfp` use this link. Document that it changes the run.
-- [ ] `vitaemu-kit console`: prints the text of protocols 0x80030000 and up and of 0x90030080-83, with core or process. Escapes control bytes. `--log <file>`.
-- [ ] Tests: `kit_port_local_only`, `kit_port_connects` (a fake kit, no firmware), `kit_port_bad_packet`, `kit_tool_text`; one with firmware: the text over SDIO holds at least one line, and none is printed by the test.
+- [x] `KitPort`: `vitaemu run --kit-port <n>`, 127.0.0.1, one PC at a time; a second is refused. The socket's thread only fills and empties two queues; the machine looks at them between slices, and every millisecond of its own time while idle.
+- [x] `Cp` with a PC: on arrival DCMP "up" to each link, on leaving "down". Packets for others pass both ways, by protocol and link as `DF/route.cpp` does (read it first). The CP keeps answering CPUP itself. `KitPort` closes on a bad header.
+- [x] `DebugSdio` and `Dmac`: long messages to the kit on function 1, DMAC6 channel 1 with a fixed source (length flag 0x04000000, command 0xA000). Test `dmac_from_debug_sdio`, round trips of 0xE1, 0x1000, 0x1001 and 0x11000 bytes.
+- [x] With the PC attached and the console asleep or stopped the port stays open and says nothing.
+- [x] Switch 195 is put in when `--kit-port` is given, so that `loadp` and `drfp` use this link. Document that it changes the run.
+- [x] `vitaemu-kit console`: prints the text of protocols 0x80030000 and up and of 0x90030080-83, with core or process. Escapes control bytes. `--log <file>`.
+- [x] Tests: `kit_port_local_only`, `kit_port_connects` (a fake kit, no firmware), `kit_port_bad_packet`, `kit_tool_text`; one with firmware: the text over SDIO holds at least one line, and none is printed by the test.
 
 **Done when** a second window shows the console's text while it starts, closing it does not disturb the console, and a run without the option has the count it had before.
+
+**Done on 2026-12-23.** No thread: the port is asked without waiting, once in each millisecond of the machine. The text of programs has to be started by the PC, that of the kernel starts by itself. A kit starting up gives 120 lines in 12 seconds. A console in release mode gives none. A run without the option: 2,978,583,470 instructions, as before.
 
 ## Stage 4: start a program from the PC (about 650 lines, 350 of tests)
 
 **4a needs nothing but the packet formats. 4b needs stage 3.**
 
-- [ ] **4a, the file server** for protocol 0x11100 (and its second number 0x11000): open, close, read, write, stat, directories, create, remove, rename, truncate (`DR/dfmgr/drfp/drfp_internal.h`). Read only unless `--write` is given. Paths: no `..`, no drive, no absolute
+- [x] **4a, the file server** for protocol 0x11100 (and its second number 0x11000): open, close, read, write, stat, directories, create, remove, rename, truncate (`DR/dfmgr/drfp/drfp_internal.h`). Read only unless `--write` is given. Paths: no `..`, no drive, no absolute
   path, no link that leads out; checked after the path is resolved. Errors as 0x11000 + number. Reads in pieces of 64 KB, numbered. Tests against a fake kit: `drfp_reads`, `drfp_pieces`, `drfp_stays_inside`, `drfp_read_only`, `drfp_directories`, `drfp_unknown_code`.
-- [ ] **4a, LOADP**: spawn, kill, and the notices about processes and modules. Test `loadp_spawn_packet`: the fields, padding of arguments, the reply, an error reply.
-- [ ] **4b, first by hand:** which SELF does a kit that is not activated start from `host0:`? Try a homebrew SELF made with VitaSDK's own tools, through the application manager. Write down the kit's error if it says no. **No way around a refusal is built**: if it is one, stage 4 ends with the file
+- [x] **4a, LOADP**: spawn, kill, and the notices about processes and modules. Test `loadp_spawn_packet`: the fields, padding of arguments, the reply, an error reply.
+- [x] **4b, first by hand:** which SELF does a kit that is not activated start from `host0:`? Try a homebrew SELF made with VitaSDK's own tools, through the application manager. Write down the kit's error if it says no. **No way around a refusal is built**: if it is one, stage 4 ends with the file
   server and a clear message, and the user decides what comes next.
-- [ ] **4b:** `vitaemu-kit run --dir <directory> host0:/eboot.bin [arguments]`: connects, starts, serves files, prints the program's text, returns its exit code; Ctrl+C kills the program.
-- [ ] A page `docs/kit.md` for people who write homebrew: how to make the console, start, limits (no debugger, not Sony's tools).
+- [x] **4b:** `vitaemu-kit run --dir <directory> host0:/eboot.bin [arguments]`: connects, starts, serves files, prints the program's text, returns its exit code; Ctrl+C kills the program.
+- [x] A page `docs/kit.md` for people who write homebrew: how to make the console, start, limits (no debugger, not Sony's tools).
 
 **Done when** a homebrew program in a directory of the PC starts with one command, reads a file of its own from `host0:` and prints a line that the tool shows; or the kit's refusal is documented.
+
+**Done on 2026-12-23, with a refusal.** The kit takes the order, looks the program up on `host0:`, reads it in pieces of 64 KB, and its secure kernel then says
+0x800F0B3A: development programs only on an activated kit (loader's error 0x30019). Written down in `docs/kit.md`. Found on the way: the PC has to start the
+file service and the loader with DCMP before they answer. What comes after a start is tested against made-up packets only. What comes next is the user's decision.
 
 ## Stage 5: sleep, and the rest of the line (about 250 lines, 200 of tests)
 
