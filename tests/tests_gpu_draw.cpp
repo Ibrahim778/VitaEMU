@@ -802,28 +802,28 @@ void gpu_picture_lines() {
     CHECK(only(lit({{60.5f, 5.5f}, {10.5f, 5.5f}}), [](int x, int y) { return y == 5 && x > 10 && x <= 60; }));
     CHECK(only(lit({{7.5f, 3.5f}, {7.5f, 40.5f}}), [](int x, int y) { return x == 7 && y >= 3 && y < 40; }));
     CHECK(only(lit({{7.5f, 40.5f}, {7.5f, 3.5f}}), [](int x, int y) { return x == 7 && y > 3 && y <= 40; }));
-    CHECK(only(lit({{10, 10}, {40, 40}}), [](int x, int y) { return x == y && x >= 10 && x < 40; }));
-    CHECK(only(lit({{40, 10}, {10, 40}}), [](int x, int y) { return x + y == 49 && x >= 10 && x < 40; }));
+    CHECK(only(lit({{10.0f, 10.0f}, {40.0f, 40.0f}}), [](int x, int y) { return x == y && x >= 10 && x < 40; }));
+    CHECK(only(lit({{40.0f, 10.0f}, {10.0f, 40.0f}}), [](int x, int y) { return x + y == 49 && x >= 10 && x < 40; }));
     // Across its longer way a line has as many pixels as it is wide (of pixels right on a side,
     // those of the lower one where the line falls)
     for (const unsigned width : {2u, 3u, 16u}) {
         const int w = static_cast<int>(width), low = 20 - w / 2;
-        CHECK(only(lit({{10, 20.25f}, {60, 20.25f}}, width), [&](int x, int y) { return x >= 10 && x < 60 && y >= low && y < low + w; }));
-        CHECK(only(lit({{20.25f, 8}, {20.25f, 44}}, width), [&](int x, int y) { return y >= 8 && y < 44 && x >= low && x < low + w; }));
-        CHECK(only(lit({{20, 20}, {40, 40}}, width), [&](int x, int y) { return x >= 20 && x < 40 && y >= x - (w - 1) / 2 && y < x - (w - 1) / 2 + w; }));
+        CHECK(only(lit({{10.0f, 20.25f}, {60.0f, 20.25f}}, width), [&](int x, int y) { return x >= 10 && x < 60 && y >= low && y < low + w; }));
+        CHECK(only(lit({{20.25f, 8.0f}, {20.25f, 44.0f}}, width), [&](int x, int y) { return y >= 8 && y < 44 && x >= low && x < low + w; }));
+        CHECK(only(lit({{20.0f, 20.0f}, {40.0f, 40.0f}}, width), [&](int x, int y) { return x >= 20 && x < 40 && y >= x - (w - 1) / 2 && y < x - (w - 1) / 2 + w; }));
     }
     // No side of a line is culled
     for (const std::uint32_t cull : {1u, 2u})
         for (const bool turned : {false, true})
             CHECK(only(lit({{turned ? 30.0f : 10.0f, 5.5f}, {turned ? 10.0f : 30.0f, 5.5f}}, 1, cull), [](int x, int y) { return y == 5 && x >= 10 && x < 30; }));
     // Two lines, and an index that is left over
-    CHECK(only(lit({{10, 5.5f}, {20, 5.5f}, {30, 9.5f}, {40, 9.5f}, {50, 20}}),
+    CHECK(only(lit({{10.0f, 5.5f}, {20.0f, 5.5f}, {30.0f, 9.5f}, {40.0f, 9.5f}, {50.0f, 20.0f}}),
                [](int x, int y) { return (y == 5 && x >= 10 && x < 20) || (y == 9 && x >= 30 && x < 40); }));
     // Cut off at the screen's edges
-    CHECK(only(lit({{-100, 5.5f}, {500, 5.5f}}), [](int, int y) { return y == 5; }));
-    CHECK(only(lit({{4.5f, 100}, {4.5f, -100}}), [](int x, int) { return x == 4; }));
-    CHECK(only(lit({{-100, -50}, {-20, -50}}), [](int, int) { return false; }));
-    CHECK(only(lit({{10, 10}, {10, 10}}), [](int, int) { return false; }));
+    CHECK(only(lit({{-100.0f, 5.5f}, {500.0f, 5.5f}}), [](int, int y) { return y == 5; }));
+    CHECK(only(lit({{4.5f, 100.0f}, {4.5f, -100.0f}}), [](int x, int) { return x == 4; }));
+    CHECK(only(lit({{-100.0f, -50.0f}, {-20.0f, -50.0f}}), [](int, int) { return false; }));
+    CHECK(only(lit({{10.0f, 10.0f}, {10.0f, 10.0f}}), [](int, int) { return false; }));
 }
 
 void gpu_picture_lines_values() {

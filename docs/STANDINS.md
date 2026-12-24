@@ -223,6 +223,7 @@ this page, it is a bug.
 | 230 | A line is a parallelogram: as many pixels as its width across its longer way (x when both are alike), ends cut across that way, values the same all across. It is not antialiased, and with several samples a pixel they are tested against the same shape | The hardware's line rule | `src/hw/gpu/renderer.cpp` (`set_up`); `docs/hardware/gpu.md`; `gpu_picture_lines*` | Pictures from a console of lines at known places |
 | 231 | A line leaves out the pixel at its second end and takes the one at its first, when its last-pixel bit is off. Of a pixel middle right on a side, the usual rule for triangles decides | The end rule of the hardware | the same | The same |
 | 232 | Lines are cut at the near plane as triangles are, have no front or back and are not culled. With two sides, a depth bias or a filled last pixel they stop | What the tiler does with them | the same | The same |
+| 233 | IFTU: a source of Y, Cb and Cr (from `0x10000` on) made into RGB takes the matrix at `0x104`, its two words of offsets taken off first and no limits; all else takes the one at `0x130`. Bit 0 of `+0x100` has no effect. With all nine coefficients 0 the first way stops | The hardware's choice and arithmetic. The driver's names for the blocks, its own numbers in them and the camera's picture coming out right speak for this | `src/hw/display/iftu.cpp`; `docs/hardware/display.md`; `iftu_matrices` | A conversion on a console with known numbers in both blocks |
 
 ## Proven against Sony's files
 
