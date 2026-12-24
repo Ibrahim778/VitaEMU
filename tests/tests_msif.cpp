@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "hw/board/card_auth.h"
 #include "hw/board/memory_stick.h"
 #include "hw/soc/msif.h"
 #include "hw/soc/pervasive.h"
@@ -630,6 +631,29 @@ void memory_stick_script() {
     CHECK(Plugs(true, false, false, true).stick_at_first() && !Plugs(true, true, true).stick_at_first());
 }
 
+// The shared key derivation and media MAC a genuine Vita memory card authenticates with.
+// Reference values are from an independent implementation (Python cryptography: AES-ECB and
+// CMAC over triple-DES), so the test is not circular with our own crypto. docs/hardware/msif.md.
+void card_media_key_derivation() {
+    const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    const Bytes id = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+    const auto key = vitaemu::card_media_key(seed, id);
+    CHECK(Bytes(key.begin(), key.end()) == hex("5e18d1fef61d087ec0a33ed734a7918fc911a312ec749caf"));
+}
+
+void card_media_mac_reference() {
+    const Bytes key = hex("5e18d1fef61d087ec0a33ed734a7918fc911a312ec749caf");
+    // message 1 (40 bytes): mediaId(16) params(7) capacity(1) cardChallenge(8) hostChallenge(8)
+    const Bytes message1 = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf" "20212223242526" "1d"
+                               "1112131415161718" "0102030405060708");
+    const auto mac1 = vitaemu::card_media_mac(key, message1);
+    CHECK(Bytes(mac1.begin(), mac1.end()) == hex("d4aa8572ba6dd13c"));
+    // message 2 (16 bytes): hostChallenge(8) cardChallenge(8)
+    const Bytes message2 = hex("0102030405060708" "1112131415161718");
+    const auto mac2 = vitaemu::card_media_mac(key, message2);
+    CHECK(Bytes(mac2.begin(), mac2.end()) == hex("5eae5e0e4a19703d"));
+}
+
 }  // namespace
 
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -643,4 +667,6 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["pervasive_memory_card"] = pervasive_memory_card;
     tests["memory_stick_in_the_machine"] = memory_stick_in_the_machine;
     tests["memory_stick_script"] = memory_stick_script;
+    tests["card_media_key_derivation"] = card_media_key_derivation;
+    tests["card_media_mac_reference"] = card_media_mac_reference;
 }

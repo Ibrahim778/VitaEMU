@@ -242,6 +242,7 @@ add_library(vitaemu_hw STATIC
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
     src/hw/board/clock_generator.cpp
+    src/hw/board/card_auth.cpp
     src/hw/board/memory_stick.cpp
     src/hw/board/hdmi_monitor.cpp
     src/hw/board/hdmi_transmitter.cpp
