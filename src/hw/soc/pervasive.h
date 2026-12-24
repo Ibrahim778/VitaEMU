@@ -19,6 +19,7 @@ public:
     // clocks on, and the clock it shares with the GPU's crossbar (0: 333 MHz, 2: 222).
     static constexpr Addr kPspHold = 0x02FC, kPspReset = 0x1020, kPspGate = 0x2020, kPspClockOn = 0x30A0,
                           kPspBusClockOn = 0x30C0, kCompatClock = 0x30C4;
+    static constexpr Addr kRegbusReset = 0x1024;  // of the SonyRegbus, which holds who may reach the PSP's SRAM
 
     // cache_status is what +0x0004 reads: bit 1 says the level 2 cache is defective.
     Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status = 0);

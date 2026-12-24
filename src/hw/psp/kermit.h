@@ -48,7 +48,7 @@ public:
     Ge& ge() { return *ge_; }
     // KIRK's keys, from the user's files, and what is this console's own. Without them every
     // command that needs one stops the run with the key's name.
-    void set_keys(KeyStore keys, Bytes console_seed) { kirk_->set_keys(std::move(keys), std::move(console_seed)); }
+    void set_keys(KeyStore keys, Bytes console_seed);
 
     // ---- the ARM's side
     std::shared_ptr<Device> arm_lines() { return arm_lines_; }      // 0xE5070000
@@ -56,6 +56,7 @@ public:
     std::shared_ptr<Device> arm_sram() { return arm_sram_; }        // 0xE8100000, 4 KiB
     std::shared_ptr<Device> arm_regbus() { return arm_regbus_; }    // 0xE8000000
     std::shared_ptr<Device> arm_grab() { return arm_grab_; }        // 0xE8300000, the secure page
+    std::shared_ptr<Device> arm_grab_ports() { return arm_grab_ports_; }  // 0xE8301000, the other
     std::function<void(unsigned line)> on_arm_interrupt;            // a pulse
     std::function<void()> on_picture;                               // the LCD DMA's buffer is new
     std::function<void()> on_work;                                  // the core has been given something to do
@@ -64,7 +65,9 @@ public:
     void set_reset(bool held);  // while held, the devices are as after power-on
     void set_hold(bool held);   // the core stands still, as while its clock changes
     void set_compat_clock(std::uint64_t hz);
-    bool running() const { return !reset_ && !hold_; }
+    void set_regbus_reset(bool held);  // of the access words
+    bool running() const { return !reset_ && !hold_ && !ports_stopped_; }
+    std::function<void()> on_let_go;   // it was not running, and is
 
     // Lets `time` pass: the core and the events, on one clock. For a caller with no clock
     // of its own: the bench and the tests.
@@ -88,9 +91,10 @@ private:
     class ArmSram;
     class ArmRegbus;
     class ArmGrab;
+    class ArmGrabPorts;
     class GeRegisters;
 
-    void start_if_let_go();
+    void change(bool& what, bool to);  // one of the three that running() is made of
     void catch_up(Picoseconds to);  // time the core slept through
     void work();
     void update_clock();
@@ -112,14 +116,16 @@ private:
     std::shared_ptr<PspLcdc> lcdc_;
     std::shared_ptr<PspLcdDma> lcd_dma_;
     std::shared_ptr<Kirk> kirk_;
-    std::shared_ptr<Device> arm_lines_, arm_sram_, arm_regbus_, arm_grab_;
+    std::shared_ptr<Device> arm_lines_, arm_sram_, arm_regbus_, arm_grab_, arm_grab_ports_;
 
     // The lines, as each side left them.
     std::uint32_t pending_ = 0, enabled_ = 0, trigger_ = 0;  // the PSP's
     std::array<std::uint32_t, kLines> let_through_ = {};     // the ARM's
     std::array<std::uint32_t, 5> access_ = {};               // SonyRegbus: [1] is the SRAM's
 
-    bool reset_ = true, hold_ = false, fresh_ = true;  // fresh: the core is to start from its reset
+    bool reset_ = true, hold_ = false, ports_stopped_ = false;
+    bool fresh_ = true;  // the core is to start from its reset
+    bool regbus_reset_ = false;
     std::uint64_t compat_hz_ = kCompatHz;
     bool in_slice_ = false;
     Picoseconds slice_from_ = 0;

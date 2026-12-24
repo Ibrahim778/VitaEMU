@@ -576,6 +576,86 @@ inline Bytes console_boot() {
     return a.bytes();
 }
 
+// The PSP's end of all that the ARM's driver does, for the console's SRAM: a call (line 4) with
+// the challenge turned over at 0x800; its answer (line 7) shown as the picture and sent back
+// turned over at 0x844, and line 7 for that; the wait for the ARM's display (line 10, both
+// ways); two interrupts of the ARM's (line 17), whose word at 0x8C8 it clears; and then it
+// writes to main memory for ever, so that it is busy when it is switched off. At 0x08000104: the lines seen.
+inline Bytes driver_partner() {
+    constexpr std::uint32_t kBoot = 0xBFC00000, kHandler = kBoot + 0x500;
+    Asm a(kBoot);
+    unsigned waits = 0;
+    const auto raise = [&](unsigned line) {
+        set(a, pspmap::lines + 0x20, 1u << line);
+        set(a, pspmap::lines + 0x20, 0);
+    };
+    // Sleeps until `reg` & mask is all of the mask, or `reg` is `mask` itself.
+    const auto wait = [&](int reg, std::uint32_t mask, bool whole) {
+        const std::string n = std::to_string(waits++);
+        a.li(t2, mask);
+        a.label("wait" + n);
+        a.mtic(zero);
+        if (whole)
+            a.move(t1, reg);
+        else
+            a.and_(t1, reg, t2);
+        a.beq(t1, t2, "over" + n);
+        a.nop();
+        a.halt();
+        a.li(t0, 1);
+        a.mtic(t0);
+        a.b("wait" + n);
+        a.nop();
+        a.label("over" + n);
+        a.li(t0, 1);
+        a.mtic(t0);
+    };
+    a.li(t0, kHandler);
+    a.mtc0(t0, 25);
+    a.li(s1, 0);
+    a.li(s2, 0);
+    set(a, pspmap::lines + 0x08, 0xFFFF07F0);
+    set(a, pspmap::interrupts + 0x08, 1u << pspirq::lines);
+    a.li(t0, 0x10000401);  // coprocessor 0, IP2, interrupts on
+    a.mtc0(t0, 12);
+    a.li(t2, kBoot + 0x800);
+    a.lw(t1, 0xFC0 - 0x800, t2);
+    a.nor(t1, t1, zero);
+    a.sw(t1, 0, t2);
+    raise(4);
+    wait(s1, 1u << 4 | 1u << 7, false);
+    a.li(t2, kBoot + 0x840);
+    a.lw(s0, 0, t2);
+    a.nor(t1, s0, zero);
+    a.sw(t1, 4, t2);
+    raise(7);
+    raise(10);
+    wait(s1, 1u << 10, false);
+    wait(s2, 2, true);
+    fill(a, "screen", kPicture0, 480, s0);
+    display_on(a, kPicture0);
+    a.li(t0, kUncached | (pspmap::main + 0x100));
+    a.sw(s1, 4, t0);
+    a.label("busy");
+    a.addiu(t1, t1, 1);
+    a.b("busy");
+    a.sw(t1, 0, t0);
+    a.org(kHandler);
+    a.li(k0, kUncached | pspmap::lines);
+    a.lw(k1, 0, k0);
+    a.sw(k1, 0, k0);  // written off
+    a.or_(s1, s1, k1);
+    a.srl(k1, k1, 16);
+    a.beq(k1, zero, "out");
+    a.nop();
+    a.addiu(s2, s2, 1);
+    a.li(k0, kBoot + 0x800);
+    a.sw(zero, 0xC8, k0);
+    a.label("out");
+    a.eret();
+    return a.bytes();
+}
+
 // The four, by name.
 inline std::vector<std::pair<std::string, Bytes>> all_programs() {
     return {{"bars", colour_bars()}, {"cube", cube(false)}, {"cube-vfpu", cube(true)}, {"call-arm", call_arm()}};
