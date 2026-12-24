@@ -61,7 +61,9 @@ bool chroma_of(std::uint32_t format, Chroma& c) {
 bool load_vip_picture(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
     const std::uint32_t at = static_cast<std::uint32_t>(from.at[0]);
     const unsigned line = (at >> 3 & 0xFFF) | (at >> 25 & 0xF) << 12, column = at >> 15 & 0x3FF;
-    if ((at & 7) || from.width % 16 || from.padding || from.chroma_padding || column + from.width / 4 > 1024)
+    const bool all = from.lines == Lines::All;
+    const unsigned height = all ? from.height : from.height / 2;
+    if ((at & 7) || (!all && from.height % 2) || from.width % 16 || from.padding || from.chroma_padding || column + from.width / 4 > 1024)
         return false;
     Bytes row(std::size_t{from.width} * 2);
     for (unsigned n = 0; n < (from.height + 15) / 16 * 12; n++) {
@@ -70,18 +72,20 @@ bool load_vip_picture(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
         const bool colours = n % 3 == 1;
         const unsigned of_field = colours ? n / 3 : n / 3 * 2 + n % 3 / 2;
         for (unsigned odd = 0; odd < 2; odd++) {
-            const unsigned y = of_field * 2 + odd;
+            if (!all && odd != (from.lines == Lines::Lower ? 1u : 0u))
+                continue;
+            const unsigned y = all ? of_field * 2 + odd : of_field;  // a field has colours of its own
             for (unsigned x = 0; x < from.width; x++) {
                 const std::uint16_t v = static_cast<std::uint16_t>(widen(row[x / 8 * 16 + odd * 8 + 7 - x % 8], 8, 10));
                 if (!colours) {
-                    if (y < from.height) {
+                    if (y < height) {
                         to[std::size_t{y} * from.width + x].c[0] = v;
                         to[std::size_t{y} * from.width + x].alpha = 255;
                     }
                     continue;
                 }
                 for (unsigned k = 0; k < 4; k++)  // one for two by two pixels
-                    if (2 * y + k / 2 < from.height)
+                    if (2 * y + k / 2 < height)
                         to[(std::size_t{2} * y + k / 2) * from.width + x / 2 * 2 + k % 2].c[1 + x % 2] = v;
             }
         }
@@ -150,9 +154,11 @@ bool load_surface(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
     if (!fits(from))
         return false;
     const std::size_t width = from.width;
-    to.resize(width * from.height);
+    to.resize(width * (from.lines == Lines::All ? from.height : from.height / 2));
     if (from.format == kVipPicture)
         return load_vip_picture(bus, from, to);
+    if (from.lines != Lines::All)
+        return false;
     if (from.format == kMacroblocks)
         return load_macroblocks(bus, from, to);
     Bytes row;
