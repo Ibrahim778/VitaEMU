@@ -182,7 +182,7 @@ ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
                           "or run with --syscon model");
     ErnieConfig config;
     config.flash = syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
-    const Bytes journal = make_nvs_journal(console.nvs());
+    const Bytes journal = make_nvs_journal(console.nvs(), factory_own_nvs());
     std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
     config.scratchpad = console.scratchpad();
     return config;

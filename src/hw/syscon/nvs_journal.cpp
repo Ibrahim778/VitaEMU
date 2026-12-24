@@ -24,19 +24,35 @@ void require(ByteSpan data, std::size_t size, const char* what) {
 
 }  // namespace
 
-Bytes make_nvs_journal(ByteSpan nvs) {
+Bytes make_nvs_journal(ByteSpan nvs, ByteSpan own) {
     require(nvs, 0xB60, "the syscon's NVS");
+    if (!own.empty())
+        require(own, kNvsOwnSize, "the syscon's own NVS");
     Bytes journal(kNvsJournalSize, 0xFF);
     for (std::size_t block = 0; block < kBlocks; ++block) {
         wr32(journal, block * kBlock, mark_of(block));
         if (block < kDataBlocks)
             journal[block * kBlock + kHeader] = 2;
     }
-    for (std::size_t i = 0; i < nvs.size(); ++i) {
+    const auto put = [&](std::size_t at, ByteSpan data) {
         constexpr std::size_t kData = kRecordsOfBlock * kNvsRecordSize;
-        journal[i / kData * kBlock + kFirst + i % kData] = nvs[i];
-    }
+        for (std::size_t i = 0; i < data.size(); ++i)
+            journal[(at + i) / kData * kBlock + kFirst + (at + i) % kData] = data[i];
+    };
+    put(0, nvs);
+    put(kNvsOwn, own);
     return journal;
+}
+
+Bytes factory_own_nvs() {
+    constexpr std::size_t kCalibration = 0x30, kAxes = 4;
+    constexpr std::uint16_t kLeast = 0, kMost = 0xFFC0;  // what the converter gives at the ends of a stick's way
+    Bytes own(kNvsOwnSize, 0xFF);
+    for (std::size_t axis = 0; axis < kAxes; ++axis) {
+        wr16(own, kCalibration + axis * 4, kLeast);
+        wr16(own, kCalibration + axis * 4 + 2, kMost);
+    }
+    return own;
 }
 
 Bytes read_nvs_journal(ByteSpan journal) {

@@ -14,11 +14,15 @@ inline constexpr std::uint32_t kNvsJournalBase = 0x3C000;  // 16 blocks of 1 KiB
 inline constexpr std::size_t kNvsJournalSize = 0x4000;
 inline constexpr std::size_t kNvsStoreSize = 0xF80;  // 124 records: nvs.bin's 0xB60 bytes and what is behind them
 inline constexpr std::size_t kNvsRecordSize = 0x20;
+inline constexpr std::size_t kNvsOwn = 0xF40, kNvsOwnSize = 0x40;  // what the syscon keeps for itself
 inline constexpr std::uint32_t kKeptRamBase = 0xFD900;
 
-// The journal of a chip whose storage holds these 0xB60 bytes, and FF behind them.
-// Throws FormatError for another size.
-Bytes make_nvs_journal(ByteSpan nvs);
+// The journal of a chip whose storage holds these 0xB60 bytes, `own` (0x40 bytes, or nothing)
+// at kNvsOwn, and FF elsewhere. Throws FormatError for another size.
+Bytes make_nvs_journal(ByteSpan nvs, ByteSpan own = {});
+
+// kNvsOwn's bytes as the factory leaves them: the sticks' calibration, FF elsewhere.
+Bytes factory_own_nvs();
 
 // The kNvsStoreSize bytes a journal holds: the last record written, else the data block's.
 // Throws FormatError for anything but a journal of make_nvs_journal that the firmware has

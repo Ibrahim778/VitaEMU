@@ -71,6 +71,12 @@ void nvs_journal_layout() {
     CHECK(erased(sub(j, 0x800 + 8 + 0xB60 - 2 * 0x3E0, 0x3E0 - (0xB60 - 2 * 0x3E0))) && erased(sub(j, 0xC08, 0x3E0)));
     CHECK(throws<FormatError>([] { (void)make_nvs_journal(Bytes(0xB5F)); }));
     CHECK(throws<FormatError>([] { (void)make_nvs_journal(Bytes(0xB61)); }));
+    CHECK(throws<FormatError>([] { (void)make_nvs_journal(Bytes(0xB60), Bytes(0x3F)); }));
+    Bytes with_own = nvs;
+    with_own.resize(kNvsStoreSize, 0xFF);
+    const Bytes own = ramp(0x40, 99);
+    std::copy(own.begin(), own.end(), with_own.begin() + 0xF40);
+    CHECK(read_nvs_journal(make_nvs_journal(nvs, own)) == with_own);
 }
 
 void nvs_journal_reads_back() {
@@ -1804,7 +1810,57 @@ void ernie_real_battery() {
     CHECK(read(0x0800) == (Bytes{0x40, 0}));
 }
 
-// The buttons, the sticks and a finger, as the SoC's drivers ask for them.
+// The sticks, as the controller driver asks for them: left x and y, right x and y, 0 left or up. The chip
+// converts them only after command 0x0180. The factory's calibration is why a stick that has only been to one
+// side is in the middle again when it is let go.
+void ernie_real_sticks() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7), factory_own_nvs()), true));
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    using Sticks = std::array<std::uint8_t, 4>;
+    const auto held = [&](const Sticks& sticks, std::uint16_t command) {
+        Controls c;
+        c.sticks = sticks;
+        soc.rig.board.set_controls(c);
+        must_run(soc.rig, soc.rig.board.now() + 100 * kMs);
+        const Bytes answer = soc.good(command);
+        CHECK(answer.size() >= 8);
+        return part(answer, 4, 4);
+    };
+    const Bytes rest(4, 0x80);
+    CHECK(held({0, 255, 0, 255}, 0x0101) == rest);  // not asked to look yet
+    soc.good(0x0180, Bytes{1});
+    const Bytes calibration = soc.good(0x0182);
+    CHECK(calibration == part(factory_own_nvs(), 0x30, 16));
+    const auto near_rest = [](std::uint8_t v) { return v >= 0x7C && v <= 0x84; };
+    const Bytes right = held({255, 0x80, 0x80, 0x80}, 0x0101), let_go = held({0x80, 0x80, 0x80, 0x80}, 0x0101);
+    CHECK(right[0] == 0xFF && std::all_of(let_go.begin(), let_go.end(), near_rest));
+    for (const std::uint16_t command : {std::uint16_t{0x0101}, std::uint16_t{0x0104}}) {
+        CHECK(held({0, 0, 0, 0}, command) == Bytes(4, 0));
+        CHECK(held({255, 255, 255, 255}, command) == Bytes(4, 0xFF));
+        for (const std::uint8_t end : {std::uint8_t{0}, std::uint8_t{255}})
+            for (unsigned axis = 0; axis < 4; axis++) {
+                Sticks sticks{0x80, 0x80, 0x80, 0x80};
+                sticks[axis] = end;
+                const Bytes got = held(sticks, command);
+                for (unsigned k = 0; k < 4; k++)
+                    CHECK(k == axis ? got[k] == end : near_rest(got[k]));
+            }
+        const Bytes part_way = held({64, 200, 180, 90}, command);  // more than half way on the right side of the middle
+        CHECK(part_way[0] < 0x70 && part_way[1] > 0x90 && part_way[2] > 0x90 && part_way[3] < 0x70);
+    }
+    CHECK(soc.good(0x0182) == calibration);  // nothing wider was seen
+
+    Soc untouched(real(make_nvs_journal(ramp(0xB60, 7), factory_own_nvs()), true));
+    untouched.long_frames();
+    untouched.handshake(real_keys().keyset(0xB), 0xB);
+    untouched.good(0x0180, Bytes{1});
+    must_run(untouched.rig, untouched.rig.board.now() + 100 * kMs);
+    const Bytes answer = part(untouched.good(0x0101), 4, 4);
+    CHECK(std::all_of(answer.begin(), answer.end(), near_rest));
+}
+
+// The buttons, as the SoC's drivers ask for them.
 void ernie_real_controls() {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
@@ -1946,6 +2002,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_no_lcd_board"] = ernie_real_no_lcd_board;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
+    tests["ernie_real_sticks"] = ernie_real_sticks;
     tests["ernie_machine_sleep"] = ernie_machine_sleep;
     tests["ernie_real_restart"] = ernie_real_restart;
     tests["ernie_real_sleep"] = ernie_real_sleep;
