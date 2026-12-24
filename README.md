@@ -44,7 +44,7 @@ running it. The GPU's shader programs are run for what they are, in software. Ve
 processor, runs its own firmware on eight MeP cores with their vector unit
 ([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, MPEG-4 and
 H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, runs its own firmware
-too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)); interlaced ones stop it for now.
+too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)).
 The cameras see a test card; films they take are recorded and played back.
 

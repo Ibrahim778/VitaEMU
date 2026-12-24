@@ -54,6 +54,13 @@ private:
     bool begin_slice();
     void fill_slot();
 
+    struct Place {  // in the picture, as pack() counts
+        unsigned column, row;
+    };
+    Place place(unsigned x, unsigned y, bool pair_of_fields, unsigned block) const;
+    unsigned channel_rows() const;  // of macroblocks or pairs
+    bool decoded(unsigned number) const;
+
     bool field() const { return reg(0x7415) != 0; }
     bool mbaff() const { return reg(0x7410) != 0 && !field(); }
     std::uint32_t picture_address() const;  // of the picture being decoded

@@ -17,7 +17,9 @@ namespace {
 
 using Bytes8 = std::vector<std::uint8_t>;
 
-constexpr unsigned kWidth = 5, kHeight = 3;  // in macroblocks
+constexpr unsigned kWidth = 5, kHeight = 4;  // in macroblocks
+
+enum class Coding { Frames, Fields, Pairs };
 
 struct Bits {
     Bytes8 bytes;
@@ -60,16 +62,21 @@ void unit(Bytes8& out, std::uint8_t header, Bits b) {
 struct Film {
     Bytes8 key, repeat;     // two pictures
     Bytes8 luma, cb, cr;    // both of them
-    Film() : luma(kWidth * kHeight * 256), cb(kWidth * kHeight * 64), cr(kWidth * kHeight * 64) {
+    explicit Film(Coding coding) : luma(kWidth * kHeight * 256), cb(kWidth * kHeight * 64), cr(kWidth * kHeight * 64) {
         std::mt19937 random(12);
-        Bits delimiter, sps, pps, slice;
+        const bool interlaced = coding != Coding::Frames;
+        const unsigned pictures = coding == Coding::Fields ? 2 : 1;  // of a frame
+        Bits delimiter, sps, pps;
         delimiter.u(3, 0);
         unit(key, 0x09, delimiter);
         sps.u(24, 77 << 16 | 30);     // Main, level 3
-        sps.all({0, 0, 2, 1});        // the order of output is that of decoding; one reference
+        sps.all({0, 0, 2, 2});        // the order of output is that of decoding; two references
         sps.u(1, 0);
-        sps.all({kWidth - 1, kHeight - 1});
-        sps.u(4, 0b1100);             // frames only; no cropping, no VUI
+        sps.all({kWidth - 1, (interlaced ? kHeight / 2 : kHeight) - 1});
+        sps.u(1, !interlaced);
+        if (interlaced)
+            sps.u(1, coding == Coding::Pairs);
+        sps.u(3, 0b100);              // no cropping, no VUI
         unit(key, 0x67, sps);
         pps.all({0, 0});
         pps.u(2, 0);                  // variable length codes
@@ -78,35 +85,59 @@ struct Film {
         pps.all({0, 0, 0});
         pps.u(3, 0);
         unit(key, 0x68, pps);
-        slice.all({0, 7, 0});
-        slice.u(4, 0);
-        slice.ue(0);
-        slice.u(2, 0);
-        slice.ue(0);
-        for (unsigned mb = 0; mb < kWidth * kHeight; mb++) {
-            slice.ue(25);             // the samples as they are
-            while (slice.used % 8)
-                slice.u(1, 0);
-            const auto plane = [&](Bytes8& to, unsigned side) {
-                for (unsigned i = 0; i < side * side; i++) {
-                    const auto v = static_cast<std::uint8_t>(random() % 220 + 16);
-                    to[(mb / kWidth * side + i / side) * kWidth * side + mb % kWidth * side + i % side] = v;
-                    slice.u(8, v);
+        const auto header = [&](unsigned type, unsigned number, unsigned bottom) {
+            Bits b;
+            b.all({0, type, 0});
+            b.u(4, number);
+            if (interlaced)
+                b.u(1, coding == Coding::Fields);
+            if (coding == Coding::Fields)
+                b.u(1, bottom);
+            return b;
+        };
+        for (unsigned bottom = 0; bottom < pictures; bottom++) {
+            Bits slice = header(7, 0, bottom);
+            if (!bottom)
+                slice.ue(0);
+            slice.u(bottom ? 1 : 2, 0);
+            slice.ue(0);
+            for (unsigned mb = 0; mb < kWidth * kHeight / pictures; mb++) {
+                // Where its first line is, in macroblocks, and which lines it has.
+                unsigned x = mb % kWidth, y = mb / kWidth * 16 * pictures + bottom, step = pictures;
+                if (coding == Coding::Pairs) {
+                    const unsigned pair = mb / 2;
+                    const bool fields = pair % 3 == 1;
+                    if (mb % 2 == 0)
+                        slice.u(1, fields);
+                    x = pair % kWidth;
+                    y = pair / kWidth * 32 + mb % 2 * (fields ? 1 : 16);
+                    step = fields ? 2 : 1;
                 }
-            };
-            plane(luma, 16);
-            plane(cb, 8);
-            plane(cr, 8);
+                slice.ue(25);         // the samples as they are
+                while (slice.used % 8)
+                    slice.u(1, 0);
+                const auto plane = [&](Bytes8& to, unsigned side) {
+                    const unsigned first = y / 16 * side + y % 16;
+                    for (unsigned i = 0; i < side * side; i++) {
+                        const auto v = static_cast<std::uint8_t>(random() % 220 + 16);
+                        to[(first + i / side * step) * kWidth * side + x * side + i % side] = v;
+                        slice.u(8, v);
+                    }
+                };
+                plane(luma, 16);
+                plane(cb, 8);
+                plane(cr, 8);
+            }
+            unit(key, bottom ? 0x61 : 0x65, slice);
         }
-        unit(key, 0x65, slice);
-        Bits again;
         unit(repeat, 0x09, delimiter);
-        again.all({0, 5, 0});
-        again.u(4, 1);
-        again.u(3, 0);
-        again.ue(0);
-        again.ue(kWidth * kHeight);   // all skipped
-        unit(repeat, 0x41, again);
+        for (unsigned bottom = 0; bottom < pictures; bottom++) {
+            Bits again = header(5, 1, bottom);
+            again.u(3, 0);
+            again.ue(0);
+            again.ue(kWidth * kHeight / pictures);  // all skipped
+            unit(repeat, 0x41, again);
+        }
     }
 };
 
@@ -213,6 +244,12 @@ struct Console {
         give(0, {0x20000, 0, 0, 0});
         give(1, {0x20000, 0, 0, 0});
         CHECK(answer(0) == 0 && answer(1) == 0);
+        if (get(ring(2) + 20) != get(ring(2) + 28)) {  // a run is of one picture: the second field's
+            give(0, {0x20000, 0, 0, 0});
+            CHECK(answer(0) == 0);
+            give(1, {0x20000, 0, 0, 0});
+            CHECK(answer(1) == 0);
+        }
     }
     // The next picture's sample in its columns of eight bytes.
     std::uint8_t sample(Addr picture, unsigned column, unsigned line, unsigned x) {
@@ -221,11 +258,14 @@ struct Console {
     }
 };
 
-void vip_second_firmware() {
+// `rows`: the lines to be right; with fewer than all, the first picture's data ends early.
+void second_firmware(Coding coding, unsigned rows = kHeight * 16) {
     const auto image = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec" / "os0" / "kd" / "vipimg.elf";
     if (!std::filesystem::exists(image))
         throw TestSkip("no fs_dec/os0/kd/vipimg.elf");
-    const Film film;
+    Film film(coding);
+    if (rows < kHeight * 16)
+        film.key.resize(film.key.size() / 2);
     Console c(image);
     c.open();
     c.decode(packet(film.key, 0x9'0003, 0x9'0001));
@@ -238,11 +278,11 @@ void vip_second_firmware() {
         CHECK(c.get(frame + 16) == (kWidth * 16 << 16 | kHeight * 16));
         const Addr picture = c.get(frame + 8);
         // Lines lie by twos, luma, chroma, luma: three words of eight samples in a column for four lines.
-        for (unsigned y = 0; y < kHeight * 16; y++)
+        for (unsigned y = 0; y < rows; y++)
             for (unsigned x = 0; x < kWidth * 16; x++) {
                 const unsigned column = x / 16 * 4 + (x & 8) / 4;
                 CHECK(c.sample(picture, column + y % 2, y / 4 * 3 + y % 4 / 2 * 2, x % 8) == film.luma[y * kWidth * 16 + x]);
-                if (y < kHeight * 8)
+                if (y < rows / 2)
                     CHECK(c.sample(picture, column + y % 2, y / 2 * 3 + 1, x % 8) == (x % 2 ? film.cr : film.cb)[y * kWidth * 8 + x / 2]);
             }
     }
@@ -251,5 +291,8 @@ void vip_second_firmware() {
 }  // namespace
 
 void register_vip_firmware_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["vip_second_firmware"] = vip_second_firmware;
+    tests["vip_second_firmware"] = [] { second_firmware(Coding::Frames); };
+    tests["vip_second_firmware_fields"] = [] { second_firmware(Coding::Fields); };
+    tests["vip_second_firmware_broken"] = [] { second_firmware(Coding::Frames, 16); };
+    tests["vip_second_firmware_pairs"] = [] { second_firmware(Coding::Pairs); };
 }

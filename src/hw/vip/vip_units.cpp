@@ -34,6 +34,19 @@ constexpr unsigned kReadStreamInterrupt = 6;
 // rows above its first macroblock.
 constexpr std::uint32_t kFrameBase = 0x3FFFE8, kFieldBase = 0x3FFFB8, kBottomField = 0x8'0000, kOrigin = 0x40'0010;
 constexpr unsigned kRows = 12;  // of a macroblock, 4 columns wide
+
+// The views of a slot that macroblocks leave by, by what the picture is: which columns of the four,
+// and which rows, from the macroblock's first.
+enum Coding { kFrames, kFields, kPairs };
+struct View {
+    Coding coding;
+    std::uint32_t at;
+    unsigned columns, first;
+    int from, to;
+};
+constexpr View kSent[] = {{kFrames, 0x6400, 4, 0, 0, 12},  {kFrames, 0x6A00, 4, 0, -5, 12}, {kFields, 0x6580, 2, 0, 0, 24},   {kFields, 0x6C40, 2, 0, -11, 24},
+                          {kPairs, 0x6400, 4, 0, 0, 12},   {kPairs, 0x6700, 4, 0, 12, 24},  {kPairs, 0x7300, 4, 0, -11, 24},  {kPairs, 0x6580, 2, 0, 0, 24},
+                          {kPairs, 0x6880, 2, 1, 0, 24},   {kPairs, 0x6C40, 2, 0, -11, 24}, {kPairs, 0x70C0, 2, 1, -11, 24}};
 constexpr std::uint32_t kAddressBits = 0x1FFF'FFE0, kFieldCoded = 1u << 30, kBottomEntry = 1u << 29, kLongTerm = 1u << 31;
 
 // Registers that are kept, and nothing more is known of or done with them.
@@ -468,6 +481,8 @@ bool VipUnits::begin_slice() {
             Frame& f = reference(e);
             if (!s.field)
                 f.picture.top_order = static_cast<std::int32_t>(e.order), f.picture.bottom_order = static_cast<std::int32_t>(e.second_order);
+            else
+                (e.picture & kBottomEntry ? f.picture.bottom_order : f.picture.top_order) = static_cast<std::int32_t>(e.order);
             s.list[list][i] = {&f.picture, static_cast<std::uint8_t>(!s.field ? h264::kFrame : e.picture & kBottomEntry ? h264::kBottom : h264::kTop)};
         }
     }
@@ -507,21 +522,37 @@ void VipUnits::macroblock() {
     entropy_ = 0;
 }
 
-// The macroblock that the picture channel is at, into the slot the firmware will send it from.
+// The macroblock, or the pair, `number` of the picture channel: how its 12 rows and 2 fields lie in a
+// slot. Blocks of 12 rows follow each other: for a frame's macroblock its two fields, for a field's
+// its upper and lower half; a pair has both macroblocks so.
+VipUnits::Place VipUnits::place(unsigned x, unsigned y, bool pair_of_fields, unsigned block) const {
+    if (field())
+        return {4 * x + (reg(kPosition) >> 13 & 1), kRows * (2 * y + block)};
+    if (pair_of_fields)
+        return {4 * x + block / 2, kRows * (2 * y + block % 2)};
+    return {4 * x + block % 2, kRows * ((mbaff() ? 2 * y : y) + block / 2)};
+}
+
+unsigned VipUnits::channel_rows() const { return current_->height / (field() || mbaff() ? 2 : 1); }
+
+bool VipUnits::decoded(unsigned number) const { return mbaff() ? decoded_[2 * number] && decoded_[2 * number + 1] : decoded_[number]; }
+
+// What the picture channel is at, into the slot the firmware will send it from.
 void VipUnits::fill_slot() {
     const std::uint32_t offset = reg(kPicture + kAddress) - reg(kPicture + kBase), x = offset >> 19 >> 2;
     if (!current_ || !reg(kPicture + kStride) || (offset >> 19 & 3))
         return;
-    const std::uint32_t y = (offset & 0x7'FFFF) / reg(kPicture + kStride);
-    if (x >= current_->width || y >= current_->height || !decoded_[y * current_->width + x])
+    const std::uint32_t y = (offset & 0x7'FFFF) / reg(kPicture + kStride), number = y * current_->width + x;
+    if (x >= current_->width || y >= channel_rows() || !decoded(number))
         return;
     const std::uint32_t slot = reg(kSlot), at = kSlots + slot * kSlotSize + kSamples;
-    for (unsigned k = 0; k < 2 * kRows; k++) {
-        const unsigned column = 4 * x + (k >= kRows), row = kRows * y + k % kRows;
-        store(&ram_[at + 16 * k], pack(current_->picture, column, row));
-        store(&ram_[at + 16 * k + 8], pack(current_->picture, column + 2, row));
+    const bool pair_of_fields = mbaff() && current_->motion[2 * y * current_->width + x].field;
+    for (unsigned k = 0; k < (mbaff() ? 4 : 2) * kRows; k++) {
+        const Place p = place(x, y, pair_of_fields, k / kRows);
+        store(&ram_[at + 16 * k], pack(current_->picture, p.column, p.row + k % kRows));
+        store(&ram_[at + 16 * k + 8], pack(current_->picture, p.column + 2, p.row + k % kRows));
     }
-    filled_ = slot << 16 | (y * current_->width + x);
+    filled_ = slot << 16 | number;
 }
 
 // The firmware sends macroblocks through views of the slot that are sorted by columns and have
@@ -529,34 +560,33 @@ void VipUnits::fill_slot() {
 void VipUnits::before_sending(std::uint32_t external, std::uint32_t local) {
     if (local < kViews || local >= kViewsEnd || !reg(kPicture + kStride))
         return;
-    if (field() || mbaff())
-        return diag_.stop("vip", "fields leave the picture units, which only know frames");
     if (!current_) {
         current_ = &frame(picture_address());
         current_->raw.clear();
         decoded_.assign(std::size_t{current_->width} * current_->height, false);
     }
     const std::uint32_t offset = external - reg(kPicture + kBase), x = offset >> 19 >> 2, y = (offset & 0x7'FFFF) / reg(kPicture + kStride);
-    if (x >= current_->width || y >= current_->height)
+    if (x >= current_->width || y >= channel_rows())
         return diag_.stop("vip", "a macroblock leaves for a place outside the picture");
     const std::uint32_t slot = reg(kSlot), samples = kSlots + slot * kSlotSize + kSamples, number = y * current_->width + x;
-    const auto in_slot = [&](unsigned n, unsigned k) { return &ram_[samples + 16 * ((n & 1) * kRows + k) + (n >> 1) * 8]; };
+    const auto view = std::find_if(std::begin(kSent), std::end(kSent), [&](const View& v) { return v.coding == (field() ? kFields : mbaff() ? kPairs : kFrames) && v.at == local; });
+    if (view == std::end(kSent))
+        return diag_.stop("vip", "a macroblock leaves by a view that is not known");
     if (filled_ != (slot << 16 | number)) {  // the firmware painted this one itself
-        for (unsigned n = 0; n < 4; n++)
-            for (unsigned k = 0; k < kRows; k++)
-                unpack(current_->picture, 4 * x + n, kRows * y + k, load(in_slot(n, k)));
-        decoded_[number] = false;
-    }
-    constexpr unsigned kAbove = 5;
-    for (unsigned n = 0; n < 4; n++) {
-        for (unsigned k = 0; k < kRows; k++) {
-            const std::uint64_t bytes = load(in_slot(n, k));
-            store(&ram_[0x6A00 + n * 8 * (kAbove + kRows) + 8 * (kAbove + k)], bytes);
-            store(&ram_[0x6400 + n * 8 * kRows + 8 * k], bytes);
+        for (unsigned k = 0; k < (mbaff() ? 4 : 2) * kRows; k++) {
+            const Place p = place(x, y, view->columns == 2, k / kRows);
+            unpack(current_->picture, p.column, p.row + k % kRows, load(&ram_[samples + 16 * k]));
+            unpack(current_->picture, p.column + 2, p.row + k % kRows, load(&ram_[samples + 16 * k + 8]));
         }
-        for (unsigned k = 0; k < kAbove && y; k++)
-            store(&ram_[0x6A00 + n * 8 * (kAbove + kRows) + 8 * k], pack(current_->picture, 4 * x + n, kRows * y - kAbove + k));
+        decoded_[mbaff() ? 2 * number : number] = false;
+        filled_ = slot << 16 | number;
     }
+    const unsigned first = 4 * x + (field() ? reg(kPosition) >> 13 & 1 : view->first), top = y * reg(kPicture + kStride) / 8;
+    std::uint32_t at = local;
+    for (unsigned n = 0; n < view->columns; n++)
+        for (int k = view->from; k < view->to; k++, at += 8)
+            if (y || k >= 0)
+                store(&ram_[at], pack(current_->picture, first + n * (4 / view->columns), top + k));
 }
 
 }  // namespace vitaemu
