@@ -10,6 +10,7 @@ foreach(case
         "--arm-slice;0"
         "--arm-slice"
         "--syscon;yes"
+        "--scene;garden"
         "--trace;mmio,keys"
         "--usb-hub;--network;test;--network-adapter;realtek"
         "--arm-script")

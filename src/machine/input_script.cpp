@@ -9,6 +9,7 @@ namespace vitaemu {
 namespace {
 
 constexpr Picoseconds kMillisecond = 1'000'000'000, kShort = 100 * kMillisecond;
+constexpr unsigned kEach = 10;  // milliseconds, between the steps of a slow movement
 
 constexpr struct {
     const char* name;
@@ -42,6 +43,29 @@ std::int16_t degrees(std::istringstream& in, int limit) {
     if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos || std::stoi(digits) > limit)
         throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) + " are missing");
     return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
+}
+
+// `in 3000`, for a movement that takes so many milliseconds; 0 without it: as fast as the console turns.
+unsigned duration(std::istringstream& in) {
+    std::string word;
+    if (!(in >> word))
+        return 0;
+    if (word != "in")
+        throw std::invalid_argument("\"" + word + "\" is too much");
+    const unsigned time = number(in, 600'000);
+    if (time < kEach)
+        throw std::invalid_argument("a movement takes at least " + std::to_string(kEach) + " milliseconds");
+    return time;
+}
+
+// Half a turn either way, in tenths.
+int half_turn(int angle) { return (angle % 3600 + 5400) % 3600 - 1800; }
+
+// In steps, each its share of what is left at that moment.
+void move(std::vector<Change>& out, Picoseconds at, unsigned time, const std::function<void(Controls::Motion&, int left)>& step) {
+    const int steps = std::max(static_cast<int>(time / kEach), 1);
+    for (int n = 1; n <= steps; n++)
+        out.push_back({time ? at + n * (time * kMillisecond / steps) : at, [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
 }
 
 std::uint32_t button_named(std::istringstream& in) {
@@ -103,10 +127,15 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         out.push_back({at, [in = where == "in"](Controls& c) { c.hdmi_cable = in; }});
     } else if (what == "tilt") {
         const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
-        out.push_back({at, [pitch, roll](Controls& c) { c.motion.pitch = pitch, c.motion.roll = roll; }});
+        move(out, at, duration(in), [pitch, roll](Controls::Motion& m, int left) {
+            m.pitch = static_cast<std::int16_t>(m.pitch + (pitch - m.pitch) / left);
+            m.roll = static_cast<std::int16_t>(m.roll + (roll - m.roll) / left);
+        });
     } else if (what == "turn") {
         const std::int16_t yaw = degrees(in, 180);
-        out.push_back({at, [yaw](Controls& c) { c.motion.yaw = yaw; }});
+        move(out, at, duration(in), [yaw](Controls::Motion& m, int left) {  // the short way
+            m.yaw = left == 1 ? yaw : static_cast<std::int16_t>(half_turn(m.yaw + half_turn(yaw - m.yaw) / left));
+        });
     } else if (what == "shake" || what == "still") {
         out.push_back({at, [on = what == "shake"](Controls& c) { c.motion.shake = on; }});
     } else if (what == "stick") {

@@ -417,6 +417,10 @@ void MotionBoard::set_motion(const Controls::Motion& motion) {
     chip_->move();
     chip_->pose.set(motion);
 }
+ConsoleAxes MotionBoard::axes() {
+    chip_->move();
+    return chip_->pose.axes();
+}
 ByteSpan MotionBoard::flash() const { return chip_->flash; }
 bool MotionBoard::flash_written() const { return chip_->flash_control->written(); }
 std::uint64_t MotionBoard::instructions() const { return chip_->cpu.instructions(); }

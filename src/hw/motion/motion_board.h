@@ -14,6 +14,7 @@
 #include "core/scheduler.h"
 #include "cpu/cortexm/cortex_m3.h"
 #include "hw/board/controls.h"
+#include "hw/motion/motion_pose.h"
 #include "hw/soc/spi_master.h"
 
 namespace vitaemu {
@@ -40,6 +41,7 @@ public:
     void on_host_line(std::function<void(bool)> line);
     SpiDevice& host();  // the ARM's side of the frames; caught up by the caller
     void set_motion(const Controls::Motion& motion);
+    ConsoleAxes axes();  // how the console is held at now()
 
     ByteSpan flash() const;
     bool flash_written() const;  // since it was made

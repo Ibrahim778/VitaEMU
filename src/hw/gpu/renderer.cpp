@@ -552,7 +552,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     for (const PdsInput& input : fetch.inputs) {
         const std::uint32_t it = input.iterator;
         Shading::Input i;
-        const bool whole_screen = it == 0xF800 && input.textured && input.format <= 2;
+        const bool whole_screen = it == 0xF800 && input.textured;
         if (!whole_screen) {
             // Two bits only say that nothing follows: 25 no value, 11 no texture.
             const std::uint32_t value = it >> 12 & 15, sampled = it & 15, top = it >> 16;
@@ -599,13 +599,13 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 throw GpuUnknown("a texture of format 1");
             i.as = static_cast<Texture::As>(input.format);
             i.registers = input.texture_registers;
-            // A query of fewer than four channels: as many as the registers hold and the texture has.
+            // A query of fewer than four channels, or of what the target held: as many as the registers hold and the texture has.
             unsigned needed;
             if (i.as == Texture::As::Stored) {
                 needed = i.texture->raw == Texture::Raw::Byte || i.texture->raw == Texture::Raw::None ? 1 : (i.texture->channels * i.texture->raw_bits + 31) / 32;
             } else {
                 const unsigned holds = i.registers * (i.as == Texture::As::Half ? 2 : 1);
-                i.values = input.partial ? std::min<unsigned>(holds, i.texture->channels) : 4;
+                i.values = input.partial || whole_screen ? std::min<unsigned>(holds, i.texture->channels) : 4;
                 needed = i.as == Texture::As::Half ? (i.values + 1) / 2 : i.values;
             }
             if (needed > i.registers)

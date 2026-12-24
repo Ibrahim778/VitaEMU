@@ -1,7 +1,11 @@
 // The buses of the board and what is on them, and the DMA controllers.
 // docs/hardware/lowio-blocks.md, display.md, touch.md, audio.md, dmac.md.
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <memory>
+#include <optional>
+#include <tuple>
 #include <vector>
 
 #include "crypto/crypto.h"
@@ -10,6 +14,7 @@
 #include "hw/board/clock_generator.h"
 #include "hw/board/microphone.h"
 #include "hw/board/oled_panel.h"
+#include "hw/board/scene.h"
 #include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
 #include "common/io.h"
@@ -769,16 +774,192 @@ void camera_sensor_registers() {
     set(0x0103, {1});
     CHECK(!camera.sends());
     // It sees something that moves, and not what the other one does.
-    const CameraSensor other(false);
-    CHECK(camera.see(0, 64, 48).planes[0] != camera.see(30, 64, 48).planes[0] && camera.see(0, 64, 48).planes[0] != other.see(0, 64, 48).planes[0]);
+    CameraSensor other(false);
+    CHECK(camera.see(0, 64, 48)->planes[0] != camera.see(30, 64, 48)->planes[0] && camera.see(0, 64, 48)->planes[0] != other.see(0, 64, 48)->planes[0]);
     // White, red and black; the narrow range when Y is held to 235.
     const auto at = [&](unsigned bar) {
-        const CameraPicture p = camera.see(0, 64, 48);
+        const CameraPicture p = *camera.see(0, 64, 48);
         return std::array<int, 3>{p.planes[0][bar * 8], p.planes[1][bar * 4], p.planes[2][bar * 4]};
     };
     CHECK((at(7) == std::array<int, 3>{255, 128, 128}) && (at(2) == std::array<int, 3>{76, 85, 255}) && (at(0) == std::array<int, 3>{0, 128, 128}));
     set(0x4302, {3, 0xAC});
     CHECK((at(7) == std::array<int, 3>{235, 128, 128}) && (at(2) == std::array<int, 3>{81, 91, 240}) && (at(0) == std::array<int, 3>{16, 128, 128}));
+}
+
+void scene_directions() {
+    // Red to the east, green to the north, blue up: what is painted is what is seen.
+    const Scene room(64, [](const Vec3& d) {
+        const double most = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+        return Scene::Colour{128 + 100 * d.x / most, 128 + 100 * d.y / most, 128 + 100 * d.z / most};
+    });
+    for (const Vec3& d : {Vec3{1, 0, 0}, {-3, 0.5, 1}, {0.2, 0.7, -0.1}, {0.1, -5, 2}, {0.25, 0.5, 1}, {1, 1, -1.0001}, {-1, 0.9999, 0.3}, {1, -1, 1}}) {
+        const double most = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+        const auto seen = room.at(d);
+        // Half a point of 64 where two sides meet
+        CHECK(std::abs(seen[0] / 256.0 - 128 - 100 * d.x / most) < 1.6 && std::abs(seen[1] / 256.0 - 128 - 100 * d.y / most) < 1.6 &&
+              std::abs(seen[2] / 256.0 - 128 - 100 * d.z / most) < 1.6);
+    }
+    // Every part of the made-up room has something to know it by: in each 15 degrees there are
+    // light and dark, and no two parts are alike.
+    std::vector<std::vector<int>> parts;
+    for (int turn = 0; turn < 24; turn++) {
+        const double a = turn * 0.2617993877991494, x = std::sin(a), y = std::cos(a);
+        std::vector<int> part;
+        int low = 255, high = 0;
+        for (int i = -8; i < 8; i++)
+            for (int j = -8; j < 8; j++) {
+                const Scene::Colour c = room_colour({x + y * i / 60, y - x * i / 60, j / 60.0});
+                part.push_back(static_cast<int>(c[1]));
+                low = std::min(low, part.back()), high = std::max(high, part.back());
+            }
+        CHECK(high - low > 60);
+        for (const auto& other : parts) {
+            int apart = 0;
+            for (std::size_t i = 0; i < part.size(); i++)
+                apart += std::abs(part[i] - other[i]);
+            CHECK(apart > 10 * static_cast<int>(part.size()));
+        }
+        parts.push_back(std::move(part));
+    }
+}
+
+// A camera as the driver sets it up for 640 by 480, and 32 by 24 out of the same part.
+struct Looking {
+    CameraSensor camera;
+    ConsoleAxes held;
+    explicit Looking(bool front, Scene::Paint paint) : camera(front) {
+        camera.look_at(std::make_shared<Scene>(256, paint), [this] { return held; });
+        MotionPose pose;
+        pose.set({900, 0, 0, false});  // upright: the camera behind looks to the north
+        pose.advance(2'000'000'000'000);
+        held = pose.axes();
+        set(0x380E, {0x01, 0xFC});
+        set(0x3800, {0, 4, 0, 0, 0x02, 0x8B, 0x01, 0xE7, 0, 32, 0, 24}), set(0x3810, {0, 4, 0, 4, 0x11, 0x11});
+        set(0x3503, {7}), light(150, 16);  // by hand: as it is drawn
+        set(0x3820, {6}), set(0x3821, {static_cast<std::uint8_t>(front ? 0 : 6)});
+    }
+    void set(std::uint16_t at, std::initializer_list<std::uint8_t> values) {
+        camera.start(false), camera.write(static_cast<std::uint8_t>(at >> 8)), camera.write(static_cast<std::uint8_t>(at));
+        for (const std::uint8_t v : values)
+            camera.write(v);
+    }
+    unsigned word(std::uint16_t at) {
+        set(at, {}), camera.start(true);
+        const unsigned high = camera.read();
+        return high << 8 | camera.read();
+    }
+    void light(unsigned lines, unsigned gain) {
+        set(0x3500, {static_cast<std::uint8_t>(lines >> 12), static_cast<std::uint8_t>(lines >> 4), static_cast<std::uint8_t>(lines << 4)});
+        set(0x350A, {static_cast<std::uint8_t>(gain >> 8), static_cast<std::uint8_t>(gain)});
+    }
+    // How far to the right and up in the picture the bright spot of `spot` is, from its middle.
+    std::array<double, 2> spot(unsigned width = 32, unsigned height = 24) {
+        const CameraPicture p = *camera.see(0, width, height);
+        double sum = 0, x = 0, y = 0;
+        for (unsigned j = 0; j < height; j++)
+            for (unsigned i = 0; i < width; i++) {
+                const double v = p.planes[0][j * width + i];
+                sum += v, x += v * (i + 0.5), y += v * (j + 0.5);
+            }
+        CHECK(sum > 0);
+        return {x / sum - width / 2.0, height / 2.0 - y / sum};
+    }
+};
+
+// White round `to`, black everywhere else.
+Scene::Paint spot(Vec3 to) {
+    return [to](const Vec3& d) {
+        const double dot = d.x * to.x + d.y * to.y + d.z * to.z, all = (d.x * d.x + d.y * d.y + d.z * d.z) * (to.x * to.x + to.y * to.y + to.z * to.z);
+        const double v = dot > 0 && dot * dot > 0.995 * all ? 255 : 0;
+        return Scene::Colour{v, v, v};
+    };
+}
+
+void camera_sees_the_scene() {
+    const auto about = [](const std::array<double, 2>& at, double x, double y) { return std::abs(at[0] - x) < 0.6 && std::abs(at[1] - y) < 0.6; };
+    // A fifth to the east of north and a tenth up: 112 and 56 of the sensor's pixels, 20 to one here.
+    Looking behind(false, spot({0.2, 1, 0.1}));
+    CHECK(about(behind.spot(), 5.6, 2.8));
+    // The mirror and the flip turn it round, and together they show it upside down.
+    behind.set(0x3821, {0});
+    CHECK(about(behind.spot(), -5.6, 2.8));
+    behind.set(0x3820, {0});
+    CHECK(about(behind.spot(), -5.6, -2.8));
+    behind.set(0x3820, {6}), behind.set(0x3821, {6});
+    // Turned to the right it goes to the left. The room does not move with the console.
+    MotionPose pose;
+    pose.set({900, 0, -113, false});  // 11.3 degrees: a fifth
+    pose.advance(2'000'000'000'000);
+    behind.held = pose.axes();
+    CHECK(about(behind.spot(), 0, 2.7));
+    // Zoomed to twice its size; and with every second pixel.
+    Looking twice(false, spot({0.1, 1, 0.05}));
+    twice.set(0x3810, {0, 164, 0, 124});
+    CHECK(about(twice.spot(), 5.6, 2.8));
+    Looking coarse(false, spot({0.2, 1, 0.1}));
+    coarse.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF}), coarse.set(0x3814, {0x31, 0x31});
+    CHECK(about(coarse.spot(), 5.7, 2.6));
+    // Its edges count what is left: here 320 by 240 of the sensor's pixels are.
+    Looking coarser(false, spot({0.1, 1, 0.05}));
+    coarser.set(0x3800, {0, 4, 0, 0, 0x02, 0x93, 0x01, 0xEF}), coarser.set(0x3810, {0, 84, 0, 64, 0x31, 0x31});
+    CHECK(about(coarser.spot(), 5.9, 2.2));
+    // The one in front looks to the south, and as the driver sets it, is a mirror: what is to the
+    // user's right, in the east, is on the right.
+    Looking front(true, spot({0.2, -1, 0.1}));
+    CHECK(about(front.spot(), 5.6, 2.8));
+    front.set(0x3821, {6});
+    CHECK(about(front.spot(), -5.6, 2.8));
+    CHECK(front.camera.see(0, 32, 24)->planes[1] == Bytes(16 * 24, 128));
+    // What is not modelled is not shown: another size, half a mirror, half a flip, other increments, no window.
+    CHECK(!front.camera.see(0, 64, 48) && !front.camera.see(0, 32, 48));
+    for (const auto& [at, wrong, right] : {std::tuple{0x3821, 2, 6}, {0x3820, 4, 6}, {0x3814, 0x33, 0x11}, {0x3815, 0x31, 0x11}, {0x3811, 0xFF, 4}, {0x3812, 1, 0}}) {
+        front.set(static_cast<std::uint16_t>(at), {static_cast<std::uint8_t>(wrong)});
+        if (at == 0x3811)
+            front.set(0x3810, {1});
+        CHECK(!front.camera.see(0, 32, 24));
+        front.set(static_cast<std::uint16_t>(at), {static_cast<std::uint8_t>(right)});
+        front.set(0x3810, {0});
+        CHECK(front.camera.see(0, 32, 24));
+    }
+}
+
+void camera_exposes() {
+    const auto grey = [](double v) { return [v](const Vec3&) { return Scene::Colour{v, v, v}; }; };
+    Looking by_hand(false, grey(60));
+    const auto shown = [](Looking& l) { return static_cast<int>(l.camera.see(0, 32, 24)->planes[0][100]); };
+    CHECK(shown(by_hand) == 60);
+    by_hand.light(600, 16);  // four times the light
+    CHECK(shown(by_hand) == 120);
+    by_hand.light(150, 64);
+    CHECK(shown(by_hand) == 120);
+    by_hand.light(450, 48);
+    CHECK(shown(by_hand) == 180);
+    by_hand.light(1200, 64);
+    CHECK(shown(by_hand) == 255);
+    // By itself: to the middle of what it is content with, and it says how.
+    by_hand.set(0x3A0F, {0x56, 0x4E}), by_hand.set(0x3A18, {1, 0}), by_hand.set(0x3503, {0});
+    CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 4482 && by_hand.word(0x350A) == 16);
+    by_hand.set(0x3A0F, {0xA4, 0x9C});
+    CHECK(shown(by_hand) == 158 && by_hand.word(0x3501) == 508 * 16 && by_hand.word(0x350A) == 33);
+    // Held there it stays, whatever it is told to aim at.
+    by_hand.set(0x3503, {3}), by_hand.set(0x3A0F, {0x56, 0x4E});
+    CHECK(shown(by_hand) == 158);
+    // The gain by hand, and then the exposure
+    by_hand.set(0x3503, {2}), by_hand.light(1, 64);
+    CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 1120 && by_hand.word(0x350A) == 64);
+    by_hand.set(0x3503, {1}), by_hand.light(75, 1);
+    CHECK(shown(by_hand) == 81 && by_hand.word(0x3501) == 1200 && by_hand.word(0x350A) == 59);
+    // In the dark a picture's time is not enough, and the gain goes up to its limit.
+    Looking dark(false, grey(12));
+    dark.set(0x3A0F, {0x56, 0x4E}), dark.set(0x3A18, {1, 0}), dark.set(0x3503, {0});
+    CHECK(shown(dark) == 81 && dark.word(0x3501) == 508 * 16 && dark.word(0x350A) == 220);
+    dark.set(0x3A18, {0, 0x14});
+    CHECK(shown(dark) == 24 && dark.word(0x350A) == 0x14);
+    dark.set(0x3503, {7}), dark.light(4096 + 704, 16);  // 32 times the light
+    CHECK(shown(dark) == 67);
+    // The narrow range
+    dark.set(0x3503, {7}), dark.light(150, 16), dark.set(0x4302, {3, 0xAC});
+    CHECK(shown(dark) == 26);
 }
 
 void camera_port_fills_buffers() {
@@ -831,6 +1012,15 @@ void camera_port_fills_buffers() {
     port.write(0x24, 4, 0xFF0001);
     scheduler.advance(kFrame);
     CHECK(diag.stopped());
+    // A camera that cannot send what is asked for
+    Diagnostics other;
+    CameraPort blind(0, receiver, bus, other, scheduler);
+    blind.period = port.period;
+    blind.see = [](std::uint64_t, unsigned, unsigned) { return std::nullopt; };
+    for (const auto& [at, value] : {std::pair{0x0Cu, 0x301101u}, {0x24u, 0xFF0000u}, {0x28u, 2u}, {0x34u, 4u}, {0x3Cu, 2u}, {0x04u, 1u}})
+        blind.write(at, 4, value);
+    scheduler.advance(kFrame);
+    CHECK(other.stopped() && other.report().detail.find("another size") != std::string::npos && blind.read(0xBC, 4) == 0);
 }
 
 // The ends of a transfer of sound: they note what goes over.
@@ -956,6 +1146,9 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["sound_file_is_wav"] = sound_file_is_wav;
     tests["clock_generator_registers"] = clock_generator_registers;
     tests["camera_sensor_registers"] = camera_sensor_registers;
+    tests["scene_directions"] = scene_directions;
+    tests["camera_sees_the_scene"] = camera_sees_the_scene;
+    tests["camera_exposes"] = camera_exposes;
     tests["camera_port_fills_buffers"] = camera_port_fills_buffers;
     tests["dmac_paces_sound"] = dmac_paces_sound;
     tests["register_list_starts"] = register_list_starts;

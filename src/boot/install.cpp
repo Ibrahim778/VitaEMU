@@ -101,6 +101,12 @@ void give_motion_chip(Console& console, ByteSpan package) {
     Bytes flash = motion_flash_image(parse_motion_program(package), kMotionBoardType, console.motion_flash());
     const SensorScale scale;
     const Bytes blocks[] = {neutral_inertial_block(scale, kMotionBoardType), neutral_compass_block(scale)};
+    // Block 0 was made with the accelerometer in whole counts at first: such a one is made anew.
+    SensorScale whole = scale;
+    whole.accel_zero /= 16, whole.accel_per_g /= 16;
+    const Bytes former = neutral_inertial_block(whole, kMotionBoardType);
+    if (const auto at = flash.begin() + kMotionBlockAt[0]; std::equal(former.begin(), former.end(), at))
+        std::copy(blocks[0].begin(), blocks[0].end(), at);
     for (std::size_t n = 0; n < std::size(blocks); n++) {
         const auto at = flash.begin() + kMotionBlockAt[n];
         if (std::all_of(at, at + 0x400, [](std::uint8_t b) { return b == 0xFF; }))  // its page is erased

@@ -241,6 +241,7 @@ add_library(vitaemu_hw STATIC
     src/hw/board/hdmi_monitor.cpp
     src/hw/board/hdmi_transmitter.cpp
     src/hw/board/camera_sensor.cpp
+    src/hw/board/scene.cpp
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
     src/hw/soc/dmac.cpp
@@ -400,7 +401,7 @@ set(motion_chip_tests
 
 # Pose, sensors, calibration.
 set(motion_sensors_tests
-    motion_counts_at_rest motion_counts_turning motion_turns_there motion_yaw_short_way motion_same_in_any_slices
+    motion_counts_at_rest motion_counts_turning motion_turns_there motion_yaw_short_way motion_axes_in_the_room motion_same_in_any_slices
     motion_shakes motion_rounding_and_ends motion_compass_sequence motion_compass_without_power
     motion_compass_unknown_register motion_calibration_blocks
     )
@@ -532,6 +533,7 @@ foreach(t
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
         sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script pixel_clocks dsi_clock_of_the_mode
+        scene_directions camera_sees_the_scene camera_exposes
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
         allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store

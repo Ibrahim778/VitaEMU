@@ -862,6 +862,27 @@ void gpu_picture_texture_fetch() {
     // One channel as a 16-bit float, and two shorts made into halves (of 1 and -1)
     CHECK((draw(kLinearType, kFloat, 1, 1, {0x3F80'0000}, 1, 1, 2u << 4 | 1u << 6, 0, 0, 0, 1) & 0xFFFF) == 0x3C00);
     CHECK(draw(kLinearType, kShorts, 1, 1, {0x8001'7FFF}, 1, 1, 2u << 4 | 1u << 6, 0, 0, 0, 1) == 0xBC00'3C00);
+    // What a target held, for the pixel of the same place: as many values as it has, here two floats
+    // of 32 bits, though the program does not say that it wants fewer than four.
+    Words held(2 * Scene::kWidth * Scene::kHeight);
+    for (std::uint32_t n = 0; n < held.size(); n++)
+        held[n] = 0x3F80'0000 + n;
+    for (const unsigned value : {0u, 1u}) {
+        const auto same = [&](std::uint32_t registers, std::uint32_t fetch) {
+            Scene s;
+            s.texture = {2u << 6 | 2u << 3, kLinearType << 29 | 0x1Eu << 24 | (Scene::kWidth - 1) << 12 | (Scene::kHeight - 1), s.put(held, 4096), 0x8000'0000u};
+            s.sampling = fetch, s.iterator = 0xF800, s.iterate = 0x0700'0002 | (registers - 1) << 6;
+            // The first or the second of the two registers
+            s.pixels = {kStart, op(0x07, {{40, 5}, {35, value}, {32, 1}, {30, kPrimary}, {24, 1}}), kEnd};
+            s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+            s.render();
+            CHECK(s.at(0, 0) == held[value] && s.at(41, 20) == held[2 * (20 * Scene::kWidth + 41) + value]);
+        };
+        same(2, 3u << 4);
+        same(2, 0);
+        CHECK(throws<GpuUnknown>([&] { same(1, 0); }));
+        CHECK(throws<GpuUnknown>([&] { same(2, 1u << 4); }));
+    }
     // Too few registers, and coordinates that are not there
     CHECK(throws<GpuUnknown>([&] { draw(kLinearType, kFloat, 1, 1, {0}, 1, 1, 3u << 4, 0, 0, 0, 1); }));
     CHECK(throws<GpuUnknown>([&] { draw(kLinearType, kBytes, 2, 1, two, 0, 1, 0, 0, 0, 0, 1); }));
