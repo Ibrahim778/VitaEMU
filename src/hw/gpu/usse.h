@@ -5,6 +5,7 @@
 
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -82,10 +83,48 @@ struct UsseInstruction {
     };
     std::array<Factor, 2> colour, alpha;
     std::uint8_t colour_meets = 0, alpha_meets = 0;  // add, subtract, the smaller, the larger
+
+    // Whether a pack finds its third and fourth channel in the second source: two registers have
+    // room for two 32-bit floats. An internal register has all four of them.
+    bool two_sources() const { return operation == Operation::Pack && from == UsseFormat::F32 && source[0].bank != UsseOperand::Bank::Internal; }
+};
+
+// An instruction for eight lanes at a time: what does it, and where its numbers are, counted in
+// bytes from the start of the machine that runs it.
+struct UsseEights {
+    using Kernel = void (*)(std::byte* machine, const UsseEights& op, const std::uint32_t* active, unsigned lanes);
+    struct From {
+        std::uint32_t at = 0;
+        std::uint8_t step = 4;              // bytes from a lane to the next; 0: the same eight words for all
+        std::uint8_t half = 0;              // 0: whole words; 1, 2: 16-bit floats in the low, the high halves
+        std::uint32_t keep = ~0u, flip = 0; // the bits that stay, then those that change
+    };
+    struct To {
+        std::uint32_t at = 0;
+        std::uint8_t half = 0;              // as above; 3: this channel and the next. Of a byte, its first bit
+        std::uint8_t channel = 0;           // of those that are computed
+    };
+    Kernel kernel = nullptr;                // none: not one of those that can be done so
+    bool apart = false;                     // one of a pair: it is only computed
+    std::uint8_t computed = 0, stored = 0;
+    std::array<From, 12> from{};            // three for each channel that is computed
+    std::array<To, 4> to{};
+    std::uint32_t bits = 0;                 // that are written, of bytes
+    float scale = 1.0f;
+    std::array<std::array<UsseInstruction::Factor, 2>, 2> factors{};  // of a blend: colour, alpha
+    std::array<std::uint8_t, 2> meets{};
 };
 
 struct UsseProgram {
     std::vector<UsseInstruction> instructions;
+    std::vector<UsseEights> eights;  // one for each, or none at all
+    struct Same {                    // the same for all lanes: a secondary register, or a value
+        bool is_register;
+        std::uint32_t value;
+        bool operator==(const Same&) const = default;
+    };
+    std::vector<Same> sames;
+    bool internals = true;     // it uses the internal registers
     unsigned temporaries = 0;  // how many it uses
     unsigned textures = 0;     // how many of its instructions read one
     bool splits = false;       // it branches, or does something only for some of the lanes
@@ -114,6 +153,8 @@ public:
     alignas(32) std::array<Register, kRegisters> output{};
 
     // textures is what each instruction that reads one reads, in their order; memory is for loads.
+    // Looks up what there is of a program once it is read. A program runs without it as well.
+    static void prepare(UsseProgram& program);
     void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr);
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
     // The depth that the last run gave a pixel in place of its own, if it did.
@@ -126,8 +167,10 @@ public:
 private:
     using Values = std::array<float, kLanes>;
     using Results = std::array<Values, 4>;
-    void step(const UsseInstruction& op, const std::vector<const Texture*>& textures);
+    void step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures);
     void run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures);
+    static bool look_up(UsseProgram& program, std::size_t number, UsseEights& out);
+    static std::uint32_t same_word(const UsseOperand& operand, unsigned offset);  // of a constant
     void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
     void store(const UsseOperand& operand, UsseFormat format, unsigned mask, const Results& from);
     void put(std::uint32_t* to, const std::uint32_t* from, std::uint32_t bits = ~0u) const;
@@ -147,6 +190,8 @@ private:
     void blend(const UsseInstruction& op);
     void texture(const UsseInstruction& op, const Texture& from);
 
+    static constexpr unsigned kSames = 64;
+    alignas(32) std::array<std::array<std::uint32_t, 8>, kSames> same_{};
     alignas(32) std::array<std::array<Values, 4>, 4> internal_{};
     alignas(32) Results result_{}, held_{};
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do

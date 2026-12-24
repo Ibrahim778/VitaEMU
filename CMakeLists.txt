@@ -182,6 +182,8 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/texture_blocks.cpp
     src/hw/gpu/usse.cpp
     src/hw/gpu/usse_decode.cpp
+    src/hw/gpu/usse_eights.cpp
+    src/hw/gpu/lanes.cpp
     src/hw/gpu/workers.cpp
     src/hw/gpu/sgx.cpp
     src/hw/syscon/flash_library.cpp
@@ -353,7 +355,7 @@ foreach(t
         arm_core_number arm_sctlr_fixed_bits arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_local_memory gpu_usse_byte_tests gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_fails ram_gate_waits
+        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_lanes gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_fails ram_gate_waits
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick
         gpu_texture_numbers gpu_texture_as_they_are gpu_texture_gamma gpu_texture_blocks gpu_texture_pvrt gpu_texture_pvrt_second gpu_texture_yuv gpu_texture_copies gpu_texture_cubes gpu_texture_borders

@@ -142,9 +142,12 @@ void to_halves(const float* values, std::uint32_t* out, unsigned count) {
         out[n] = to_half(values[n]);
 }
 
+std::uint32_t UsseMachine::same_word(const UsseOperand& o, unsigned offset) {
+    return o.bank == Bank::Constant ? kConstants[o.reg & 63][offset & 1] : o.value;
+}
+
 const std::uint32_t* UsseMachine::words(const UsseOperand& o, unsigned offset, Register& scratch) const {
     const unsigned reg = o.reg + offset;
-    std::uint32_t same = 0;
     switch (o.bank) {
     case Bank::Temporary:
         return temporary[reg].data();
@@ -152,21 +155,14 @@ const std::uint32_t* UsseMachine::words(const UsseOperand& o, unsigned offset, R
         return primary[reg].data();
     case Bank::Output:
         return output[reg].data();
-    case Bank::Secondary:
-        same = (*secondary_)[reg];
-        break;
-    case Bank::Constant:
-        same = kConstants[o.reg & 63][offset & 1];
-        break;
-    case Bank::Immediate:
-        same = o.value;
-        break;
     case Bank::Internal:
         for (unsigned n = 0; n < lanes_; n++)
             scratch[n] = std::bit_cast<std::uint32_t>(internal_[o.reg][offset & 3][n]);
         return scratch.data();
+    default:
+        break;
     }
-    std::fill_n(scratch.data(), lanes_, same);
+    std::fill_n(scratch.data(), lanes_, o.bank == Bank::Secondary ? (*secondary_)[reg] : same_word(o, offset));
     return scratch.data();
 }
 
@@ -263,7 +259,7 @@ void UsseMachine::pack(const UsseInstruction& op) {
         if (!(op.mask >> c & 1))
             continue;
         float* const v = result_[c].data();
-        if (op.from == UsseFormat::F32) {
+        if (op.two_sources()) {
             UsseOperand part = op.source[op.source[0].swizzle[c] >> 1];
             part.swizzle[c] = part.swizzle[c] & 1;
             load(part, op.from, c, v);
@@ -839,7 +835,14 @@ void UsseMachine::compute(const UsseInstruction& op) {
             result_[channel] = result_[0];
 }
 
-void UsseMachine::step(const UsseInstruction& op, const std::vector<const Texture*>& textures) {
+void UsseMachine::step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures) {
+    const UsseInstruction& op = program.instructions[number];
+    const UsseEights* const eights = program.eights.empty() || !program.eights[number].kernel ? nullptr : &program.eights[number];
+    if (eights) {  // up to seven lanes more than there are, which nobody looks at
+        eights->kernel(reinterpret_cast<std::byte*>(this), *eights, all_ || eights->apart ? nullptr : active_.data(), (lanes_ + 7) & ~7u);
+        if (!eights->apart)
+            return;
+    }
     switch (op.operation) {
     case Operation::Pack:
         return pack(op);
@@ -881,9 +884,12 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
     default:
         break;
     }
-    compute(op);
+    if (!eights) {
+        compute(op);
+        if (op.with_next)
+            held_ = result_;
+    }
     if (op.with_next) {
-        held_ = result_;
         pending_ = &op;
         return;
     }
@@ -919,7 +925,7 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
         if (op.operation == Operation::Branch || op.operation == Operation::Kill || !any)
             continue;
         all_ = all;
-        step(op, textures);
+        step(program, now, textures);
     }
     throw GpuUnknown("a shader that does not come to an end");
 }
@@ -936,9 +942,12 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         temporary[n].fill(0);
-    for (auto& reg : internal_)
-        for (Values& channel : reg)
-            channel.fill(0.0f);
+    if (program.internals)
+        for (auto& reg : internal_)
+            for (Values& channel : reg)
+                channel.fill(0.0f);
+    for (std::size_t n = 0; n < program.sames.size(); n++)
+        same_[n].fill(program.sames[n].is_register ? secondary[program.sames[n].value] : program.sames[n].value);
     if (program.splits) {
         for (Register& p : predicate_)
             p.fill(0);
@@ -946,8 +955,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
         all_ = true;
         return;
     }
-    for (const UsseInstruction& op : program.instructions)
-        step(op, textures);
+    for (std::size_t n = 0; n < program.instructions.size(); n++)
+        step(program, n, textures);
 }
 
 }  // namespace vitaemu

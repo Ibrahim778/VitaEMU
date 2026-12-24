@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "core/ram_gate.h"
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/surface.h"
 #include "hw/gpu/workers.h"
 
@@ -182,7 +183,7 @@ unsigned coordinate_values(unsigned kind) {
 
 Renderer::Renderer(Bus& bus) : bus_(bus), machine_(std::make_unique<UsseMachine>()) {
     constexpr unsigned kMost = 24;
-    workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost));
+    workers_ = std::make_unique<Workers>(getenv("ONE") ? 1u : getenv("ONE") ? 1u : std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost));
     for (unsigned n = 0; n < workers_->count(); n++)
         tiles_.push_back(std::make_unique<Tile>());
 }
@@ -963,12 +964,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
                 to[n] = from ? static_cast<float>(tile_y * kTile + line + n / kTile) + 0.5f : static_cast<float>(tile_x * kTile + n % kTile) + 0.5f;
             return;
         }
-        const float* const p = values + t->values + static_cast<std::size_t>(from - 4) * 3;
-        for (unsigned n = 0; n < kLanes; n++)
-            to[n] = p[0] + p[1] * px[n] + p[2] * py[n];
-        if (!t->flat)
-            for (unsigned n = 0; n < kLanes; n++)
-                to[n] *= w[n];
+        vitaemu::interpolate(values + t->values + static_cast<std::size_t>(from - 4) * 3, px, py, t->flat ? nullptr : w, to, kLanes);
     };
     unsigned reg = 0;
     // One channel after the other, in one of the three formats
@@ -1201,6 +1197,8 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
             return some;
         };
 
+        const int from_x = std::max(t.left - left, 0), to_x = std::min(t.right - left, 31);
+        const std::uint32_t columns = from_x > to_x ? 0 : (~0u >> (31 - (to_x - from_x))) << from_x;
         const int first = std::max(t.top - top, 0) & ~1, last = std::min(t.bottom - top, 31);
         for (int line = first; line <= last; line += 2) {
             std::uint32_t any = 0;
@@ -1216,13 +1214,9 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                         std::int64_t e[3];
                         for (unsigned n = 0; n < 3; n++)
                             e[n] = start[k][n] + down[n] * (line + row);
-                        for (int x = 0; x < 32; x++) {
-                            const bool in = in_rows && x >= t.left - left && x <= t.right - left && (e[0] | e[1] | e[2]) >= 0;
-                            covered[static_cast<std::size_t>(row * 32 + x)] = in ? ~0u : 0;
-                            some |= in ? 1u : 0u;
-                            for (unsigned n = 0; n < 3; n++)
-                                e[n] += across[n];
-                        }
+                        const std::uint32_t in = in_rows ? inside_sides(e, across) & columns : 0;
+                        spread(in, &covered[static_cast<std::size_t>(row) * 32]);
+                        some |= in;
                     }
                 }
                 // A mask update sets or clears the mask, without any test.
