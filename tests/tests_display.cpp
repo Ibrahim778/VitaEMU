@@ -141,9 +141,20 @@ void set_bank(D& iftu, Addr bank, std::uint32_t at, unsigned width, unsigned hei
         iftu.write(bank + offset, 4, value);
 }
 
+// Matrices that change nothing, as the driver sets them for a panel.
+void set_ones(IftuHead& head) {
+    for (const Addr plane : {0x0000u, 0x1000u}) {
+        for (const Addr one : {0x10Cu, 0x11Cu, 0x12Cu, 0x138u, 0x148u, 0x158u})
+            head.write(plane + one, 4, 0x200);
+        head.write(plane + 0x15C, 4, 0x3FF);
+        head.write(plane + 0x164, 4, 0x3FF);
+    }
+}
+
 void iftu_planes() {
     Screen s;
     IftuHead head(0, s.bus, s.diag);
+    set_ones(head);
     std::vector<std::pair<unsigned, bool>> line;
     head.on_interrupt = [&](unsigned plane, bool level) { line.emplace_back(plane, level); };
     s.bus.write(kRam, 4, 0xFF00'00FF);
@@ -200,13 +211,8 @@ void iftu_quick_planes() {
     for (unsigned i = 0; i < 2048; i++)
         s.bus.write(kRam + 4 * i, 4, i % 7 == 0 ? i << 8 : i % 7 == 1 ? 0xFF000000 | i : v = v * 1664525 + 1013904223);
     head.write(0x2000, 4, 1);
-    for (const Addr plane : {0x0000u, 0x1000u}) {  // a matrix of ones, for targets of the other kind
-        for (const Addr one : {0x138u, 0x148u, 0x158u})
-            head.write(plane + one, 4, 0x200);
-        head.write(plane + 0x15C, 4, 0x3FF);
-        head.write(plane + 0x164, 4, 0x3FF);
-    }
-    constexpr std::uint32_t kFormats[][2] = {{0x10, 0x10}, {0x20, 0x10}, {0x10, 0x2000}, {0x20, 0x2000}};
+    set_ones(head);
+    constexpr std::uint32_t kFormats[][2] = {{0x10, 0x10}, {0x20, 0x10}, {0x10, 0x2000}, {0x20, 0x2000}, {0x1000, 0x2000}, {0x2000, 0x10}};
     for (const auto& [format, target] : kFormats)
         for (const std::uint32_t way : {0u, 2u, 4u})  // 0: not blended
             for (const std::uint32_t own : {0u, 1u})
@@ -306,9 +312,13 @@ void iftu_matrices() {
     CHECK(!s.diag.stopped());
     for (unsigned i = 0; i < 8; i++)
         CHECK(s.word(kPacked + 4 * i) == (i < 2 ? 0xFFFF'FFFF : i < 4 ? 0xFF00'00FF : i < 6 ? 0xFFFF'0000 : 0xFF00'FF00));
-    // What the picture leaves of the target is the background, which the matrix is not for
-    job(planes, {0x10, 10, 1, {kPacked, 0, 0}, 0, 0});
-    CHECK(!s.diag.stopped() && s.word(kPacked) == 0xFFFF'FFFF && s.word(kPacked + 32) == 0xFF00'0000 && s.word(kPacked + 36) == 0xFF00'0000);
+    // What the picture leaves of the target is the background, a colour of the source's kind:
+    // the JPEG driver has black as 64, 514, 514
+    for (const auto& [y, colour, wanted] : {std::array{64u, 514u, 0xFF00'0000u}, std::array{943u, 514u, 0xFFFF'FFFFu}, std::array{0u, 0u, 0xFF00'8700u}}) {
+        reg(0x80, y), reg(0x84, colour), reg(0x88, colour);
+        job(planes, {0x10, 10, 1, {kPacked, 0, 0}, 0, 0});
+        CHECK(!s.diag.stopped() && s.word(kPacked) == 0xFFFF'FFFF && s.word(kPacked + 32) == wanted && s.word(kPacked + 36) == wanted);
+    }
     // And back
     job(packed, {0x200000, 8, 1, {kBack, kBack + 0x100, kBack + 0x200}, 0, 0});
     CHECK(!s.diag.stopped());
@@ -317,10 +327,222 @@ void iftu_matrices() {
         CHECK(near(kBack + i, luma[i]));
     for (unsigned i = 0; i < 4; i++)
         CHECK(near(kBack + 0x100 + i, blue[i]) && near(kBack + 0x200 + i, red[i]));
-    // Without a matrix for a way, that way stops
+    // A matrix of nothing makes black, as was measured on a console
     matrix(0x104, {});
     job(planes, packed);
-    CHECK(s.diag.stopped());
+    CHECK(!s.diag.stopped() && s.word(kPacked) == 0xFF00'0000 && s.word(kPacked + 28) == 0xFF00'0000);
+}
+
+// Which matrix, if any: by the kinds of the two formats. 0x1000-0x8000 are packed, but of the
+// kind of Y, Cb and Cr. Halving at 0x104, a quarter at 0x130.
+void iftu_kinds() {
+    Screen s;
+    IftuConverter iftu(s.bus, s.diag);
+    for (unsigned i = 0; i < 9; i += 4)
+        iftu.write(0x10C + 4 * i, 4, 0x100), iftu.write(0x138 + 4 * i, 4, 0x80);
+    iftu.write(0x15C, 4, 0x3FF);
+    iftu.write(0x164, 4, 0x3FF);
+    iftu.write(0x8C, 4, 0xFF);
+    const auto converted = [&](std::uint32_t from, std::uint32_t to) {
+        for (const Addr at : {0x800u, 0x840u, 0x880u})
+            s.bus.write(kRam + at, 4, 0);
+        set_bank(iftu, 0x200, kRam, 2, 2);
+        for (unsigned i = 0; i < 3; i++)
+            iftu.write(0x200 + 4 * i, 4, kRam + 0x40 * i), iftu.write(0x280 + 4 * i, 4, kRam + 0x800 + 0x40 * i);
+        iftu.write(0x240, 4, from);
+        iftu.write(0x2A0, 4, to);
+        iftu.write(0x00, 4, 1);
+        CHECK(!s.diag.stopped());
+        return s.ram->bytes()[0x800];
+    };
+    for (const std::uint32_t on : {0u, 1u}) {  // the bit that is said to turn the matrices on
+        iftu.write(0x100, 4, on);
+        for (unsigned i = 0; i < 0x100; i += 4)
+            s.bus.write(kRam + i, 4, 0x8080'8080);
+        for (const std::uint32_t packed : {0x10u, 0x20u, 0x100u}) {
+            for (const std::uint32_t other : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u})
+                CHECK(converted(packed, other) == 0x20 && converted(other, packed) == 0x40);
+            CHECK(converted(packed, 0x10) == 0x80);
+        }
+        for (const std::uint32_t a : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u})
+            for (const std::uint32_t b : {0x1000u, 0x2000u, 0x10000u, 0x20000u, 0x200000u})
+                CHECK(converted(a, b) == 0x80);
+    }
+    // For a panel the driver has a matrix ready for two of one kind, which the converter does not use: that stops
+    for (const auto& [from, block] : {std::pair{0x2000u, 0x10Cu}, {0x10u, 0x138u}}) {
+        Diagnostics diag;
+        IftuHead head(0, s.bus, diag);
+        set_ones(head);
+        head.write(0x2000, 4, 1);
+        set_bank(head, 0x200, kRam, 2, 2);
+        head.write(0x240, 4, from);
+        head.write(0x2A0, 4, from);
+        Picture p;
+        CHECK(head.picture(p) && p.pixels[0] == 0xFF80'8080 && !diag.stopped());
+        head.write(block, 4, 0x1FF);
+        CHECK(!head.picture(p) && diag.stopped());
+    }
+    // The quick way for a panel takes the matrix of the source's kind too
+    {
+        Diagnostics diag;
+        IftuHead head(0, s.bus, diag);
+        set_ones(head);
+        head.write(0x2000, 4, 1);
+        set_bank(head, 0x200, kRam, 2, 2);
+        head.write(0x240, 4, 0x2000);
+        Picture p;
+        CHECK(head.picture(p) && p.pixels[0] == 0xFF80'8080);
+        for (const Addr one : {0x10Cu, 0x11Cu, 0x12Cu})
+            head.write(one, 4, 0x100);
+        CHECK(head.picture(p) && p.pixels[0] == 0xFF40'4040 && !diag.stopped());
+    }
+    // Nor does a panel take red and blue in each other's places
+    for (const std::uint32_t to : {0x10u, 0x2000u, 0x40u, 0x8000u, 0x20u, 0x80u, 0x1000u, 0x4000u, 0x1u, 0x10000u}) {
+        Diagnostics diag;
+        IftuHead head(0, s.bus, diag);
+        set_ones(head);
+        head.write(0x2000, 4, 1);
+        set_bank(head, 0x200, kRam, 2, 2);
+        head.write(0x2A0, 4, to);
+        Picture p;
+        const bool fine = to == 0x10 || to == 0x2000 || to == 0x40 || to == 0x8000;
+        CHECK(head.picture(p) == fine && diag.stopped() == !fine);
+    }
+}
+
+// Commands 5 and 13: only the upper or the lower field of a picture of the VIP, whose lines come
+// out one after another, though the registers have the height of both together.
+void iftu_fields() {
+    Screen s;
+    const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
+        const unsigned column = x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
+        CHECK(s.bus.write(kRam + (colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2) * 0x2000 + column * 8 + 7 - x % 8, 1, value));
+    };
+    for (unsigned y = 0; y < 16; y++)
+        for (unsigned x = 0; x < 16; x++)
+            put(x, y, false, y * 16 + x);
+    for (unsigned y = 0; y < 8; y++)
+        for (unsigned x = 0; x < 16; x++)
+            put(x, y, true, (x % 2 ? 0x80 : 0) + y * 8 + x / 2);
+    constexpr Addr kY = kRam + 0x1'E000, kC = kRam + 0x1'E400;
+    const auto run = [&](std::uint32_t command, std::initializer_list<std::pair<Addr, std::uint32_t>> more) {
+        Diagnostics diag;
+        IftuConverter iftu(s.bus, diag);
+        iftu.vip_memory = [](unsigned) { return kRam; };
+        const std::pair<Addr, std::uint32_t> all[] = {{0x240, kVipPicture}, {0x244, 16}, {0x248, 16}, {0x280, kY}, {0x284, kC}, {0x288, kC + 0x200},
+            {0x2A0, 0x10000}, {0x2A4, 16}, {0x2A8, 16}, {0x2C0, 0x10000}, {0x2C4, 0x10000}};
+        for (const auto& [offset, value] : all)
+            iftu.write(offset, 4, value);
+        for (const auto& [offset, value] : more)
+            iftu.write(offset, 4, value);
+        iftu.write(0, 4, command);
+        CHECK((iftu.read(0x40, 4) != 0) == !diag.stopped());
+        return !diag.stopped();
+    };
+    const auto byte = [&](Addr at) { return s.ram->bytes()[at - kRam]; };
+    for (const unsigned odd : {0u, 1u}) {
+        for (Addr at = kY; at < kY + 0x800; at += 4)
+            s.bus.write(at, 4, 0xEEEE'EEEE);
+        CHECK(run(odd ? 13 : 5, {}));
+        for (unsigned y = 0; y < 8; y++)
+            for (unsigned x = 0; x < 16; x++)
+                CHECK(byte(kY + y * 16 + x) == (2 * y + odd) * 16 + x);
+        for (unsigned y = 0; y < 4; y++)
+            for (unsigned x = 0; x < 16; x++)
+                CHECK(byte(kC + y * 16 + x) == (x % 2 ? 0x80 : 0) + (2 * y + odd) * 8 + x / 2);
+        CHECK(byte(kY + 8 * 16) == 0xEE && byte(kC + 4 * 16) == 0xEE);
+    }
+    // Half as high: of the field's lines two become one, none of the other field's
+    CHECK(run(5, {{0x2A8, 8}, {0x2C4, 0x20000}, {0x180, 1}}));
+    for (unsigned y = 0; y < 4; y++)
+        CHECK(byte(kY + y * 16) == 4 * y * 16 + 16 && byte(kY + y * 16 + 15) == 4 * y * 16 + 31);
+    // A target higher than the field has the background below, black, and nothing of what is behind it
+    CHECK(run(5, {{0x2A8, 32}, {0x180, 1}, {0x2C0, 0x10001}}) && byte(kY + 7 * 16 + 1) != 0);
+    for (unsigned x = 0; x < 16; x++)
+        CHECK(byte(kY + 8 * 16 + x) == 0 && byte(kY + 15 * 16 + x) == 0);
+    CHECK(run(1, {}) && byte(kY + 16) == 16);
+    for (const std::uint32_t command : {2u, 4u, 9u, 15u})
+        CHECK(!run(command, {}));
+    CHECK(!run(1, {{0x90, 1}}) && !run(5, {{0x90, 1}}));
+    // With no other source, and with nothing cut off or moved
+    CHECK(!run(5, {{0x240, 0x20000}, {0x200, kRam}, {0x204, kRam}, {0x208, kRam}}));
+    CHECK(!run(5, {{0x260, 2}}) && !run(5, {{0x2CC, 2}}) && !run(5, {{0x2D4, 1}}) && !run(5, {{0x2A8, 15}}));
+}
+
+// What is cut off, how large it becomes and where it goes.
+void iftu_places() {
+    Screen s;
+    const auto run = [&](std::initializer_list<std::pair<Addr, std::uint32_t>> more) {
+        Diagnostics diag;
+        IftuConverter iftu(s.bus, diag);
+        set_bank(iftu, 0x200, kRam, 4, 1);
+        iftu.write(0x280, 4, kRam + 0x100);
+        iftu.write(0x80, 4, 0x3FF);  // around it: red
+        for (const auto& [offset, value] : more)
+            iftu.write(offset, 4, value);
+        for (unsigned i = 0; i < 8; i++)
+            s.bus.write(kRam + 0x100 + 4 * i, 4, 0xEE);
+        iftu.write(0, 4, 1);
+        CHECK((iftu.read(0x40, 4) != 0) == !diag.stopped());
+        return !diag.stopped();
+    };
+    const auto shows = [&](std::initializer_list<std::uint32_t> wanted) {
+        unsigned i = 0;
+        for (const std::uint32_t w : wanted)
+            if (s.word(kRam + 0x100 + 4 * i++) != w)
+                return false;
+        return true;
+    };
+    for (unsigned i = 0; i < 4; i++) {
+        s.bus.write(kRam + 4 * i, 4, 0x40 * i);
+        s.bus.write(kRam + 0x80 + 4 * i, 4, 0x11);
+    }
+    CHECK(run({}) && shows({0, 0x40, 0x80, 0xC0}));
+    CHECK(run({{0x268, 1}, {0x26C, 1}, {0x2C8, 1}}) && shows({0xFF, 0x40, 0x80, 0xFF}));
+    CHECK(run({{0x2C8, 3}}) && shows({0xFF, 0xFF, 0xFF, 0}));
+    CHECK(!run({{0x2C8, 4}}) && !run({{0x2CC, 1}}) && !run({{0x2C8, 0xFFFF'FFF0}}));
+    // Smooth between the middles; from a place further in, in parts of 256 of a pixel
+    CHECK(run({{0x2A4, 8}, {0x2C0, 0x8000}, {0x180, 1}}) && shows({0, 0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xC0}));
+    CHECK(run({{0x2A4, 8}, {0x2C0, 0x8000}, {0x180, 1}, {0x2D0, 0x80}}) && shows({0x10, 0x30, 0x50, 0x70, 0x90, 0xB0, 0xC0, 0xFF}));
+    CHECK(run({{0x180, 1}, {0x2D0, 0x80}}) && shows({0x20, 0x60, 0xA0, 0xC0}));
+    CHECK(run({{0x2D0, 0x80}}) && shows({0, 0x40, 0x80, 0xC0}));
+    CHECK(run({{0x2D0, 0x100}}) && shows({0x40, 0x80, 0xC0, 0xFF}));
+    CHECK(run({{0x248, 2}, {0x2D4, 0x100}, {0x254, 0x70}}) && shows({0x11, 0x11, 0x11, 0x11}));  // the second row
+    CHECK(run({{0x2D4, 0x100}}) && shows({0xFF, 0xFF, 0xFF, 0xFF}));  // past the only row
+    CHECK(!run({{0x2D0, 0x10000}}) && !run({{0x2D4, 0x10000}}));
+    // Four times is the most, both ways; no scale at all writes nothing, but is done
+    CHECK(run({{0x2C0, 0x4000}, {0x2C4, 0x40000}}) && shows({0, 0, 0, 0}));
+    CHECK(!run({{0x2C0, 0x3FFF}}) && !run({{0x2C4, 0x3FFF}}) && !run({{0x2C0, 0x40001}}) && !run({{0x2C4, 0x40001}}));
+    CHECK(run({{0x2C0, 0}, {0x2C4, 0}}) && shows({0xEE, 0xEE, 0xEE, 0xEE}));
+    CHECK(!run({{0x2C0, 0}}) && !run({{0x2C4, 0}}));
+}
+
+// A value that no driver writes is not kept without a word; words that a driver leaves unset are.
+void iftu_values() {
+    Bus bus;
+    constexpr std::pair<Addr, std::uint32_t> kGood[] = {{0x50, 3}, {0x58, 0x108}, {0x80, 0x3FF}, {0x88, 0x3FF}, {0x8C, 0xFF}, {0xA0, 1}, {0x100, 1}, {0x180, 1}, {0x24C, 1},
+        {0x220, 0xFFFF'FFFF}, {0x224, 0xFFFF'FFFF}, {0x228, 0xFFFF'FFFF}, {0x208, 0xFFFF'FFFF}, {0x10C, 0xFFFF'FE00}};
+    constexpr std::pair<Addr, std::uint32_t> kBad[] = {{0x50, 4}, {0x58, 0x109}, {0x80, 0x400}, {0x84, 0x400}, {0x88, 0x400}, {0x8C, 0x100}, {0x90, 2}, {0xA0, 2}, {0x100, 2}, {0x180, 2}, {0x24C, 2}};
+    constexpr std::pair<Addr, std::uint32_t> kGoodHead[] = {{0x2000, 1}, {0x2004, 0x15}, {0x2010, 1}, {0x2014, 0}, {0x2018, 1}, {0x201C, 0}, {0x2020, 0x80}, {0x134C, 1}};
+    constexpr std::pair<Addr, std::uint32_t> kBadHead[] = {{0x90, 1}, {0x1090, 1}, {0x2000, 2}, {0x2004, 2}, {0x2004, 8}, {0x2010, 2}, {0x2014, 1}, {0x2018, 2}, {0x201C, 1}, {0x134C, 2}};
+    const auto stops = [&](bool head, const std::pair<Addr, std::uint32_t>& what) {
+        Diagnostics diag;
+        IftuHead planes(1, bus, diag);
+        IftuConverter converter(bus, diag);
+        Device& device = head ? static_cast<Device&>(planes) : converter;
+        device.write(what.first, 4, what.second);
+        CHECK(diag.stopped() || device.read(what.first, 4) == what.second);
+        return diag.stopped();
+    };
+    for (const auto& one : kGood)
+        CHECK(!stops(false, one) && !stops(true, one) && !stops(true, {one.first + 0x1000, one.second}));
+    for (const auto& one : kBad)
+        CHECK(stops(false, one) && stops(true, one) && stops(true, {one.first + 0x1000, one.second}));
+    for (const auto& one : kGoodHead)
+        CHECK(!stops(true, one));
+    for (const auto& one : kBadHead)
+        CHECK(stops(true, one));
+    CHECK(!stops(false, {0x90, 1}));  // the converter keeps it, and stops when it is started
 }
 
 void dsi_timing() {
@@ -371,5 +593,9 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["iftu_quick_planes"] = iftu_quick_planes;
     tests["iftu_converts"] = iftu_converts;
     tests["iftu_matrices"] = iftu_matrices;
+    tests["iftu_kinds"] = iftu_kinds;
+    tests["iftu_fields"] = iftu_fields;
+    tests["iftu_places"] = iftu_places;
+    tests["iftu_values"] = iftu_values;
     tests["dsi_timing"] = dsi_timing;
 }
