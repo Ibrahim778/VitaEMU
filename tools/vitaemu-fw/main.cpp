@@ -257,7 +257,7 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         std::printf("taken from the backup: ConsoleID, OpenPSID%s\n",
                     backup->qa ? ", QA token, its signature and its record in the sealed storage" : "; the kit has no QA token");
         std::printf("left out: versions, settings, serial number and activation. The keys are generated\n");
-        std::printf("this folder has your kit's identity in it: do not pass it on. It gets no --network internet\n");
+        std::printf("this folder has your kit's identity in it: do not pass it on. It gets --network internet only with --network-imported\n");
         return 0;
     }
     std::printf("it is generated, not a real console: see console.json and docs/STANDINS.md\n");

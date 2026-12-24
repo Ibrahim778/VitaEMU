@@ -81,8 +81,9 @@ Then `install` as for `console new`. The command makes a new folder and never ch
   belong to other consoles; they are not test data, and no byte of them comes into the repository.
 - **The backup is private.** It is read where it lies and never copied into the repository, logs, tests or documents. The new
   console folder holds the kit's identity: the command says so, and that it should not be passed on.
-- **No internet.** `--network internet` is refused for an imported console, so that two consoles with one identity never
-  appear on Sony's servers. `--network test` works.
+- **Internet only when told.** `--network internet` is refused for an imported console unless `--network-imported` is given
+  for that run (the owner's decision, 2026-12-24; first it was refused always). PlayStation Network's names stay refused, as for
+  every console, so that two consoles with one identity do not appear there. `--network test` works.
 - **Activation is left out.** It also needs files that are not in the backup. If its genuine QA flags make the firmware
   treat the kit as activated, that is the firmware's own decision.
 
@@ -94,7 +95,7 @@ Then `install` as for `console new`. The command makes a new folder and never ch
 | `Console` | `Console::create_from(Random&, const ConsoleBackup&)`; keeps sector 21 in a new part `qa_record.bin` |
 | `seal_console_data` | writes sector 21 if the console has one, at every installation |
 | `tools/vitaemu-fw` | the command |
-| run options | the refusal of `--network internet` |
+| run options | the refusal of `--network internet` without `--network-imported` |
 | docs | STANDINS row (generated keys behind a real identity), `docs/boot/idstorage.md`, README |
 
 ## Tests
