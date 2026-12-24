@@ -248,7 +248,7 @@ void console_format2() {
     Console c = seeded_console("m3 format2");
     const Bytes pscode = c.ps_code(), openpsid = c.open_psid();
     CHECK(pscode.size() == 16 && openpsid.size() == 16);
-    CHECK(rd16(pscode, 2) == 1 && rd16(pscode, 4) == 0x0101 && rd16(pscode, 6) == 0x0010);
+    CHECK(slice(pscode, 0, 8) == hex("0000000101010010"));  // the high byte of each field first
     CHECK(c.scratchpad().size() == 0x100);
     const ConsoleDataReport before = verify_console_data(c, fake_seeds());
     CHECK(!before.pscode_ok && !before.openpsid_ok && !before.snvs_management_ok);

@@ -86,9 +86,11 @@ Console Console::create(Random& random) {
 
     // Identity, at the places second_loader reads it. The MACs are added on install.
     Bytes leaf44(kLeafSize, 0);
-    wr16(leaf44, kPsCodeOffset + 2, 1);       // company code
-    wr16(leaf44, kPsCodeOffset + 4, 0x0101);  // product code: development kit
-    wr16(leaf44, kPsCodeOffset + 6, 0x0010);  // product sub code
+    // The high byte of each field is first: company code 1, product code 0x0101 (a development
+    // kit), product sub code 0x0010 (a PDEL-1000's board).
+    leaf44[kPsCodeOffset + 3] = 0x01;
+    leaf44[kPsCodeOffset + 4] = leaf44[kPsCodeOffset + 5] = 0x01;
+    leaf44[kPsCodeOffset + 7] = 0x10;
     c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
     Bytes leaf46(kLeafSize, 0);
     const Bytes psid = random.bytes(16);
