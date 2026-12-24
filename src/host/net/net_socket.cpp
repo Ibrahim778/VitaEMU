@@ -1,5 +1,5 @@
 // The only code that knows the platform's sockets.
-#include "host/usb/net_socket.h"
+#include "host/net/net_socket.h"
 
 #include <algorithm>
 #include <utility>

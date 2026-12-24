@@ -738,6 +738,7 @@ int main(int argc, char** argv) {
     register_ivc2_tests(all);
     register_m4v_tests(all);
     register_devkit_tests(all);
+    register_kit_tests(all);
     register_h264_tests(all);
     register_usb_udc_tests(all);
     register_usb_host_tests(all);

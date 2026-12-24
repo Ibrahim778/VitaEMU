@@ -140,9 +140,11 @@ void Console::check_dip_switch_can_be_set(unsigned n) {
                                     "replaces with a random number on every boot");
 }
 
-void Console::set_dip_switch(unsigned n, bool on) {
+void Console::set_dip_switch(unsigned n, bool on) { set_switch(scratchpad_, n, on); }
+
+void Console::set_switch(Bytes& scratchpad, unsigned n, bool on) {
     check_dip_switch_can_be_set(n);
-    std::uint8_t& byte = scratchpad_[kDipSwitchOffset + n / 8];
+    std::uint8_t& byte = scratchpad[kDipSwitchOffset + n / 8];
     const std::uint8_t bit = static_cast<std::uint8_t>(1u << (n % 8));
     byte = on ? (byte | bit) : (byte & static_cast<std::uint8_t>(~bit));
 }

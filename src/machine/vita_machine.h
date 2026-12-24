@@ -118,6 +118,10 @@ public:
     // attach_usb: there is nothing at its other end.
     void set_usb_cable(bool in);
 
+    // The cable of the kit's communication processor. Before the first `run`; its owner says
+    // CpNetwork::detached before this machine goes.
+    void attach_kit(CpNetwork& network) { network.attached(*cp_, scheduler); }
+
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound

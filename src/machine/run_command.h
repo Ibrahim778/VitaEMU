@@ -57,6 +57,9 @@ struct RunRequest {
     // plugs in; it speaks through `out`. A new one for each start of the console. Without
     // it, std::invalid_argument for an `input` that plugs the cable in.
     std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog)> usb;
+    // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
+    // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
+    std::shared_ptr<CpNetwork> kit;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever

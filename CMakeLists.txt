@@ -243,7 +243,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
     src/hw/usb/udc.cpp
-    src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
+    src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
@@ -278,19 +278,35 @@ add_library(vitaemu_usb_host STATIC
     src/host/usb/mtp_pipe.cpp)
 target_link_libraries(vitaemu_usb_host PUBLIC vitaemu_core)
 
-# The console's MTP carried to QCMA over this PC's loopback sockets.
+# This PC's loopback sockets.
+add_library(vitaemu_net STATIC
+    src/host/net/net_socket.cpp)
+target_link_libraries(vitaemu_net PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32>)
+
+# The console's MTP carried to QCMA over them.
 add_library(vitaemu_usb_bridge STATIC
-    src/host/usb/net_socket.cpp
     src/host/usb/qcma_bridge.cpp)
-target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32>)
+target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_net)
+
+# A development kit's network plug, and what the program at its other end needs.
+add_library(vitaemu_kit STATIC
+    src/host/kit/kit_files.cpp
+    src/host/kit/kit_loader.cpp
+    src/host/kit/kit_port.cpp
+    src/host/kit/kit_run.cpp
+    src/host/kit/kit_text.cpp)
+target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
 target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
 target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp)
+
+add_executable(vitaemu-kit tools/vitaemu-kit/main.cpp)
+target_link_libraries(vitaemu-kit PRIVATE vitaemu_kit)
 
 add_executable(vitaemu-fw tools/vitaemu-fw/main.cpp)
 target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
@@ -303,7 +319,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_devkit.cpp
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
@@ -311,7 +327,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_h264.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
-        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder)
+        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -400,7 +416,9 @@ foreach(t
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
         kirk_elliptic kirk_missing_keys kirk_stops
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
-        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
+        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_passes_packets
+        kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
+        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
         vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
@@ -418,7 +436,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable
-        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9
+        skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
         udc_unknown_stops udc_commands udc_enumerates udc_bulk_in udc_bulk_out udc_stall_and_reset udc_unplug
@@ -434,7 +452,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9
+set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

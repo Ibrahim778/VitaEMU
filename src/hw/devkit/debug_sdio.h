@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "core/device.h"
@@ -29,6 +30,10 @@ public:
     // What a DMA controller gives the FIFO at offset 0: whole blocks, so more than the
     // message may come.
     void fifo_write(ByteSpan data);
+    // What a DMA controller takes from it: the next `size` bytes of the message that the kit
+    // has asked for by DMA, and zeroes past its end. None, and a stop: there is no such message.
+    std::optional<Bytes> fifo_read(std::size_t size);
+    std::size_t waiting() const;  // messages the kit has not taken
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -37,7 +42,7 @@ public:
 
 private:
     enum class In { Nothing, Pieces, Fifo };          // what of the kit's message is to come
-    enum class Out { Nothing, Inline, Offered, Pieces };  // where ours is
+    enum class Out { Nothing, Inline, Offered, Pieces, Fifo };  // where ours is
     struct Channel {
         std::uint32_t status = 0, control = 0;
         bool line = false;
@@ -58,6 +63,7 @@ private:
     void stop(unsigned n, const std::string& why);
 
     const std::string name_;
+    const bool has_fifo_;
     const unsigned channels_;
     Diagnostics& diag_;
     std::array<Channel, 4> channel_;

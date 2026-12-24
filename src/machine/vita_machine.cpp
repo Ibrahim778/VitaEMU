@@ -286,6 +286,8 @@ void VitaMachine::map_lowio() {
                 debug_sdio_[1]->fifo_write(data);
                 return true;
             };
+        if (n == 6)
+            dmac->on_fifo_read = [this](Addr at, std::size_t size) { return at == armmap::debug_sdio1 ? debug_sdio_[1]->fifo_read(size) : std::nullopt; };
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);
@@ -358,13 +360,14 @@ void VitaMachine::map_gpu() {
     arm_bus.map_device(armmap::gpu, 0x20000, gpu_);
 }
 
-// A development kit's communication processor, with no PC, at the other end of the two
+// A development kit's communication processor at the other end of the two
 // debug SDIO functions: a channel for each core, and two.
 void VitaMachine::map_devkit() {
     static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
     cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); });
     cp_->send = [this](unsigned link, unsigned channel, Bytes packet) { debug_sdio_[link]->send(channel, std::move(packet)); };
     cp_->on_alarm_set = [this] { wake_ends_slice(); };
+    cp_->waiting = [this] { return debug_sdio_[0]->waiting() + debug_sdio_[1]->waiting(); };
     for (unsigned function = 0; function < 2; function++) {
         const auto block = std::make_shared<DebugSdio>(function, function ? 2 : 4, cmep.diag);
         debug_sdio_[function] = block;

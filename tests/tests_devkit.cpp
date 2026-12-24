@@ -2,7 +2,9 @@
 // (docs/hardware/debug-sdio.md). The test plays the ARM's part, register by register.
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -14,6 +16,8 @@
 #include "hw/devkit/debug_sdio.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/perf_monitor.h"
+#include "host/kit/kit_port.h"
+#include "host/kit/kit_text.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -417,6 +421,303 @@ void cp_takes_notices() {
     CHECK(stops(words(0x100, {})));
 }
 
+// ---------------------------------------------------------------- the CP with a PC
+
+// DCMP's notice about a protocol: its number, two versions, the port, and whether it is there.
+Bytes notice(std::uint32_t protocol, bool there) { return words(0x100, {2 | 1 << 8, protocol, 0x01000004, 0x00020001, 0xA000, there ? 3u : 0u}, 0xA000, 0x4000); }
+Bytes start(std::uint32_t protocol) { return words(0x100, {0 | 4 << 8, protocol}, 0x4000, 0x8000); }
+Bytes connection(bool up) { return words(0x100, {up ? 0u : 1u << 8}, 0x6000, 0xA000); }
+
+struct KitWithPc : Kit {
+    std::vector<Bytes> at_pc;
+    KitWithPc() {
+        cp.to_pc = [this](ByteSpan p) { at_pc.emplace_back(p.begin(), p.end()); };
+    }
+};
+
+void cp_says_up() {
+    KitWithPc k;
+    k.give(1, 0, power(0, 1));
+    k.give(0, 2, notice(0x90030082, true));
+    k.wait();
+    CHECK(k.sent.size() == 1 && k.sent[0].packet == connection(false) && k.at_pc.empty());
+    k.sent.clear();
+    // A PC comes: each link that was ready hears of it, and the PC of what the kit speaks.
+    k.cp.pc(true);
+    k.wait();
+    CHECK(k.sent.size() == 1 && k.sent[0].link == 1 && k.sent[0].channel == 0 && k.sent[0].packet == connection(true));
+    CHECK(k.at_pc.size() == 1 && k.at_pc[0] == notice(0x90030082, true));
+    k.sent.clear();
+    k.give(0, 1, power(1, 1));  // a link that is ready only now; the PC reads of it as well
+    k.wait();
+    CHECK(k.sent.size() == 1 && k.sent[0].link == 0 && k.sent[0].channel == 1 && k.sent[0].packet == connection(true));
+    k.sent.clear();
+    k.cp.pc(false);
+    k.wait();
+    CHECK(k.sent.size() == 2 && k.sent[0].packet == connection(false) && k.sent[1].packet == connection(false));
+    k.sent.clear();
+    k.at_pc.clear();
+    // What was on its way to the PC is no reason to stop, and nobody gets it.
+    k.give(1, 0, words(0x80030000, {1}));
+    k.give(1, 0, words(0x100, {3 | 2 << 8, 0}));
+    k.wait();
+    CHECK(k.sent.empty() && k.at_pc.empty() && !k.diag.stopped());
+}
+
+void cp_passes_packets() {
+    KitWithPc k;
+    k.give(1, 0, power(0, 1));
+    k.cp.pc(true);
+    k.give(1, 0, notice(0x24000, true));
+    k.give(1, 1, notice(0x11100, true));
+    k.give(1, 1, words(0x100, {2 | 2 << 8, 0x11100, 0x11000}, 0xA000, 0x4000));  // its second number
+    k.give(1, 0, words(0x80030000, {7, 8}));
+    k.give(1, 0, words(0x3000, {0x10, 0, 0, 0}));  // for the CP itself, still
+    k.wait();
+    CHECK(k.at_pc.size() == 4 && k.at_pc[1] == notice(0x11100, true) && k.at_pc[3] == words(0x80030000, {7, 8}));
+    CHECK(k.sent.size() == 3 && k.sent[0].packet == connection(false) && k.sent[1].packet == connection(true) && deci4p::protocol(k.sent[2].packet) == 0x3000);
+    k.sent.clear(), k.at_pc.clear();
+    // From the PC, by protocol; a start goes to the protocol it names.
+    const Bytes load = words(0x24000, {1, 2, 3}, 0x4000, 0x8000), file = words(0x11000, {4}, 0x4000, 0x8000);
+    for (const Bytes& p : {load, file, start(0x11100)})
+        k.cp.from_pc(p);
+    CHECK(k.sent.empty());  // not at once
+    k.wait();
+    CHECK(k.sent.size() == 3 && k.at_pc.empty());
+    CHECK(k.sent[0].link == 1 && k.sent[0].channel == 0 && k.sent[0].packet == load);
+    CHECK(k.sent[1].channel == 1 && k.sent[1].packet == file);
+    CHECK(k.sent[2].channel == 1 && k.sent[2].packet == words(0x100, {0 | 4 << 8, 0x11100}, 0x6000, 0x8000));
+    k.sent.clear();
+    // An echo is the CP's to answer.
+    Bytes echo = deci4p::packet(56, 0x4000, 0x6000, 0x100);
+    wr32(echo, 16, 1), wr32(echo, 20, 0x00050007);
+    k.cp.from_pc(echo);
+    CHECK(k.at_pc.size() == 1 && k.at_pc[0].size() == 56 && k.at_pc[0][17] == 1 && rd32(k.at_pc[0], 20) == 0x00050007);
+    k.at_pc.clear();
+    // What nobody takes comes back behind an error, also when the protocol has gone.
+    k.give(1, 0, notice(0x24000, false));
+    k.give(1, 0, notice(0x3000, true));  // the CP's own, which no PC may speak for it
+    k.at_pc.clear();
+    k.cp.from_pc(load);
+    k.cp.from_pc(start(0x20000));
+    k.cp.from_pc(words(0x3000, {0x10, 0, 0, 0}, 0x4000, 0x6000));
+    k.wait();
+    CHECK(k.sent.empty() && k.at_pc.size() == 3 && !k.diag.stopped());
+    const Bytes& error = k.at_pc[0];
+    CHECK(error.size() == 20 + load.size() && deci4p::size_of(error) == error.size() && deci4p::protocol(error) == 0x100);
+    CHECK(deci4p::source(error) == 0x8000 && deci4p::destination(error) == 0x4000 && error[16] == 3 && error[17] == 2);
+    CHECK(Bytes(error.begin() + 20, error.end()) == load);
+    Bytes longest = deci4p::packet(deci4p::kLargest, 0x4000, 0x8000, 0x24000);
+    k.cp.from_pc(longest);
+    CHECK(k.at_pc.back().size() == deci4p::kLargest);
+}
+
+// ---------------------------------------------------------------- the port for the PC
+
+void kit_packets_split() {
+    Bytes buffer;
+    CHECK(!deci4p::take_packet(buffer));
+    const Bytes a = packet(0x30), b = packet(0x11000);
+    buffer = a;
+    buffer.insert(buffer.end(), b.begin(), b.end() - 1);
+    CHECK(deci4p::take_packet(buffer) == a && !deci4p::take_packet(buffer) && buffer.size() == b.size() - 1);
+    buffer.push_back(b.back());
+    CHECK(deci4p::take_packet(buffer) == b && buffer.empty());
+    const auto bad = [](std::uint32_t first) {
+        Bytes p(16);
+        wr32(p, 0, first);
+        return throws<FormatError>([&] { (void)deci4p::take_packet(p); });
+    };
+    CHECK(bad(0x4000000F) && bad(0x40011001) && bad(0x41000010) && !bad(0x40000010));
+}
+
+struct PortWorld {
+    std::vector<std::string> said;
+    KitPort port{0, [this](const std::string& line) { said.push_back(line); }};
+    std::unique_ptr<KitWithPc> kit;
+    void switch_on() {
+        port.detached();
+        kit = std::make_unique<KitWithPc>();
+        port.attached(kit->cp, kit->scheduler);
+    }
+    template <typename F>
+    void until(F&& done) {
+        for (int i = 0; i < 5000; i++) {
+            kit->scheduler.advance(1'000 * kMicrosecond);
+            if (done())
+                return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        throw TestFailure("the port did nothing in 5 s");
+    }
+    NetStream connect() {
+        NetStream pc = NetStream::connect_loopback(port.port());
+        until([&] { return pc.state() == NetStream::State::Open; });
+        return pc;
+    }
+    Bytes read(NetStream& pc, std::size_t size) {
+        Bytes in;
+        until([&] { return pc.receive(in, size - in.size()), in.size() == size; });
+        return in;
+    }
+    bool ends(NetStream& pc) {
+        Bytes rest;
+        until([&] { return pc.receive(rest, 65536), pc.state() == NetStream::State::Closed; });
+        return true;
+    }
+};
+
+void kit_port_local_only() {
+    PortWorld w;
+    CHECK(w.port.port() != 0);
+    CHECK(throws<std::runtime_error>([&] { KitPort second(w.port.port(), [](const std::string&) {}); }));
+    w.switch_on();
+    w.kit->give(1, 0, power(0, 1));
+    w.kit->wait();
+    w.kit->sent.clear();
+    NetStream pc = w.connect();
+    w.until([&] { return !w.kit->sent.empty(); });
+    CHECK(w.kit->sent[0].packet == connection(true));
+    // One PC at a time: the second is sent away, and the first does not notice.
+    NetStream other = NetStream::connect_loopback(w.port.port());
+    CHECK(w.ends(other) && pc.state() == NetStream::State::Open && w.kit->sent.size() == 1);
+    pc.close();
+    w.until([&] { return w.kit->sent.size() == 2; });
+    CHECK(w.kit->sent[1].packet == connection(false));
+    NetStream third = w.connect();
+    w.until([&] { return w.kit->sent.size() == 3; });
+    CHECK(w.kit->sent[2].packet == connection(true));
+    // One that leaves and is back before the port has looked.
+    third.close();
+    NetStream back = NetStream::connect_loopback(w.port.port());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    w.until([&] { return w.kit->sent.size() == 5; });
+    CHECK(w.kit->sent[3].packet == connection(false) && w.kit->sent[4].packet == connection(true));
+    CHECK(back.state() == NetStream::State::Open);
+}
+
+void kit_port_connects() {
+    PortWorld w;
+    w.switch_on();
+    w.kit->give(1, 0, power(0, 1));
+    w.kit->give(1, 0, notice(0x24000, true));
+    NetStream pc = w.connect();
+    const Bytes hello = notice(0x24000, true);
+    CHECK(w.read(pc, hello.size()) == hello);
+    w.kit->wait();
+    w.kit->sent.clear();
+    // Many packets at once, whole at the other end and in order; the CP takes no more than it can pass on.
+    Bytes all;
+    for (unsigned n = 0; n < 40; n++) {
+        const Bytes p = words(0x24000, {n}, 0x4000, 0x8000);
+        all.insert(all.end(), p.begin(), p.end());
+    }
+    std::size_t waiting = 100;
+    w.kit->cp.waiting = [&] { return waiting; };
+    CHECK(pc.send(all) == all.size());
+    for (int i = 0; i < 20; i++)
+        w.kit->scheduler.advance(1'000 * kMicrosecond);
+    CHECK(w.kit->sent.empty());
+    waiting = 0;
+    w.until([&] { return w.kit->sent.size() == 40; });
+    for (unsigned n = 0; n < 40; n++)
+        CHECK(rd32(w.kit->sent[n].packet, 16) == n);
+    // The kit's own, a long one.
+    const Bytes text = packet(0x11000, 0x80030000);
+    w.kit->give(1, 0, text);
+    CHECK(w.read(pc, text.size()) == text);
+    // The kit starts again: the PC stays, and hears of the new kit's protocols.
+    w.switch_on();
+    w.kit->give(1, 0, power(0, 1));
+    w.kit->give(1, 0, notice(0x11100, true));
+    w.kit->wait();
+    CHECK(w.kit->sent.size() == 1 && w.kit->sent[0].packet == connection(true));
+    const Bytes ready = power(0, 1), again = notice(0x11100, true);
+    CHECK(w.read(pc, ready.size()) == ready && w.read(pc, again.size()) == again);
+}
+
+void kit_port_bad_packet() {
+    PortWorld w;
+    w.switch_on();
+    w.kit->give(1, 0, power(0, 1));
+    NetStream pc = w.connect();
+    w.until([&] { return w.kit->sent.size() >= 1 && w.kit->sent.back().packet == connection(true); });
+    const std::size_t said = w.said.size();
+    pc.send(hex("0000000000000000000000000000000000"));
+    CHECK(w.ends(pc) && w.said.size() == said + 1);
+    w.until([&] { return w.kit->sent.back().packet == connection(false); });
+    // One that goes in the middle of a packet.
+    NetStream next = w.connect();
+    w.until([&] { return w.kit->sent.back().packet == connection(true); });
+    next.send(hex("3000004000"));
+    next.close();
+    w.until([&] { return w.kit->sent.back().packet == connection(false); });
+    CHECK(!w.kit->diag.stopped());
+}
+
+// A text packet: port, kind, process, thread, tag, time, length, text.
+Bytes text_packet(std::uint32_t protocol, std::uint16_t port, std::uint8_t kind, std::uint32_t process, const std::string& text) {
+    Bytes p = deci4p::packet(44 + text.size(), 0xA000, 0x4000, protocol);
+    wr32(p, 16, port | std::uint32_t{kind} << 16);
+    wr32(p, 20, process);
+    wr32(p, 40, static_cast<std::uint32_t>(text.size()));
+    std::copy(text.begin(), text.end(), p.begin() + 44);
+    return p;
+}
+
+void kit_tool_text() {
+    std::vector<std::string> lines;
+    KitText text([&](const std::string& line) { lines.push_back(line); });
+    text.packet(text_packet(0x90030080, 0x8000, 0, 0, "one\ntw"));
+    text.packet(text_packet(0x90030081, 0x8000, 0, 0, "other\r\n"));
+    text.packet(text_packet(0x90030080, 0x8000, 0, 0, "o\n"));
+    CHECK((lines == std::vector<std::string>{"[kernel 0] one", "[kernel 1] other", "[kernel 0] two"}));
+    lines.clear();
+    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10005, "hello\n"));
+    text.packet(text_packet(0x80030002, 0x1000, 0, 0x10005, "error\n"));
+    text.packet(text_packet(0x80030000, 0x8000, 0, 0x10005, "driver\n"));
+    text.packet(text_packet(0x900300C0, 0x8000, 0, 0, "secure\n"));
+    CHECK((lines == std::vector<std::string>{"[process 10005] hello", "[process 10005 tty2] error", "[kernel] driver", "[secure] secure"}));
+    lines.clear();
+    // Nothing that could command a terminal; the end of a process gives out what it has left.
+    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10005, "a\x1b[2J\tb\x07"));
+    CHECK(lines.empty());
+    text.packet(text_packet(0x80030000, 0x1000, 2, 0x10005, ""));
+    CHECK((lines == std::vector<std::string>{"[process 10005] a\\x1B[2J\tb\\x07", "[process 10005] has ended"}));
+    lines.clear();
+    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10007, "prompt> "));
+    text.flush();
+    text.flush();
+    CHECK((lines == std::vector<std::string>{"[process 10007] prompt> "}));
+    lines.clear();
+    text.packet(text_packet(0x80030000, 0x1000, 0, 0x10007, std::string(5000, 'x')));  // no end of line: it does not wait for ever
+    CHECK(!lines.empty());
+    lines.clear();
+    text.flush();
+    lines.clear();
+    // Other packets, an acknowledgement, and lengths that are not true.
+    text.packet(packet(0x100, 0x24000));
+    text.packet(text_packet(0x80030000, 0x1000, 1, 0x10005, "no\n"));
+    text.packet(sub(text_packet(0x80030000, 0x1000, 0, 0x10005, "no\n"), 0, 30));
+    Bytes lies = text_packet(0x80030000, 0x1000, 0, 0x10005, "yes\n");
+    wr32(lies, 40, 0xFFFFFFFF);
+    text.packet(lies);
+    CHECK((lines == std::vector<std::string>{"[process 10005] yes"}));
+}
+
+// The text of programs comes only once the PC has started it.
+void kit_tool_starts_text() {
+    const auto state = [](std::uint32_t protocol, std::uint32_t bits) {
+        Bytes p = notice(protocol, true);
+        p[36] = static_cast<std::uint8_t>(bits);
+        return p;
+    };
+    CHECK(start_text(state(0x80030000, 1)) == start(0x80030000) && start_text(state(0x80030007, 1)) == start(0x80030007));
+    CHECK(start_text(state(0x90030081, 5)) == start(0x90030081) && start_text(state(0x900300C0, 1)) == start(0x900300C0));
+    for (const Bytes& p : {state(0x80030000, 3), state(0x80030000, 0), state(0x80030008, 1), state(0x24000, 1), power(0, 1), text_packet(0x80030000, 0x1000, 0, 1, "text")})
+        CHECK(!start_text(p));
+}
+
 // ---------------------------------------------------------------- DMA to the block
 
 void dmac_to_debug_sdio() {
@@ -470,6 +771,58 @@ void dmac_to_debug_sdio() {
     CHECK(none.stopped());
 }
 
+// The other way: the driver asks for DMA in its reply, and reads the FIFO in whole blocks.
+void dmac_from_debug_sdio() {
+    Diagnostics diag;
+    Bus bus;
+    Scheduler scheduler;
+    const auto ram = std::make_shared<Ram>(0x40000);
+    bus.map_ram(0x1000'0000, ram, 0, 0x40000, "ram");
+    Dmac dmac(6, bus, diag, scheduler, [] { return Picoseconds{0}; });
+    Card c(1, 2);
+    dmac.on_fifo_read = [&c](Addr at, std::size_t size) { return at == 0xE581'0000 ? c.sdio.fifo_read(size) : std::nullopt; };
+    constexpr std::uint32_t kFixed = 0x0400'0000, kCommand = 0xA000;
+    for (const std::size_t size : {0xE1u, 0x1000u, 0x1001u, 0x11000u}) {
+        const auto length = static_cast<std::uint32_t>(size), whole = length & ~63u;
+        c.sdio.send(0, packet(size));
+        c.sdio.send(0, packet(0x30));  // behind it
+        c.take_status(0, 3);
+        CHECK(c.read(to_kit(0)) == size && !(c.read(to_kit(0) + 4) & 2));
+        const Addr reply = to_kit(0) + 0x10;
+        c.write(reply, 0), c.write(reply + 4, length), c.write(reply + 8, 1), c.write(reply + 12, length);
+        c.write(control(0), 0x20000);
+        CHECK(c.read(status(0)) == 4);
+        c.take_status(0, 4);
+        const auto tag = [&](Addr at, std::uint32_t dst, std::uint32_t bytes, std::uint32_t command, std::uint32_t next) {
+            const std::uint32_t all[8] = {0xE581'0000, dst, bytes | kFixed, command, 0, 0, 64, next};
+            for (unsigned n = 0; n < 8; n++)
+                CHECK(bus.write(at + 4 * n, 4, all[n]));
+        };
+        const bool rest = length != whole;
+        tag(0x1003'0000, 0x1000'0000, whole, kCommand | 0x0800'0000 | (rest ? 0 : 0x1000), rest ? 0x1003'0020 : 0xFFFF'FFFF);
+        tag(0x1003'0020, 0x1002'0000, 64, kCommand | 0x1000, 0xFFFF'FFFF);
+        dmac.write(0x80 + 0x20, 4, 0x1003'0000);
+        Bytes got(whole), tail(64);
+        CHECK(bus.read_block(0x1000'0000, got) && bus.read_block(0x1002'0000, tail));
+        got.insert(got.end(), tail.begin(), tail.begin() + (length - whole));
+        CHECK(got == packet(size) && !diag.stopped() && !c.diag.stopped());
+        CHECK(c.read(status(0)) == 7 && c.kit_receives(0) == packet(0x30));  // without a mail
+    }
+    // Nothing is offered: the card says so, not the controller.
+    dmac.write(0x80 + 0x20, 4, 0x1003'0020);
+    CHECK(c.diag.stopped());
+    Diagnostics none;
+    Dmac d(2, bus, none, scheduler, [] { return Picoseconds{0}; });
+    for (const auto& [at, value] : {std::pair{0x00u, 0xE581'0000u}, {0x04u, 0x1000'0000u}, {0x08u, 0x40u | kFixed}, {0x0Cu, kCommand}, {0x18u, 64u}, {0x1Cu, 1u}})
+        d.write(at, 4, value);
+    CHECK(none.stopped());
+    // Function 0 has no FIFO.
+    Card zero;
+    zero.sdio.send(0, packet(0x200));
+    zero.write(to_kit(0) + 0x18, 1);
+    zero.write(control(0), 0x20000);
+    CHECK(zero.diag.stopped());
+}
 
 // The global timer counts from what was written, while it is on: 333 ticks to 2 us.
 void global_timer_counts() {
@@ -535,7 +888,16 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_clock_set"] = cp_clock_set;
     tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
     tests["cp_takes_notices"] = cp_takes_notices;
+    tests["cp_says_up"] = cp_says_up;
+    tests["cp_passes_packets"] = cp_passes_packets;
+    tests["kit_packets_split"] = kit_packets_split;
+    tests["kit_port_local_only"] = kit_port_local_only;
+    tests["kit_port_connects"] = kit_port_connects;
+    tests["kit_port_bad_packet"] = kit_port_bad_packet;
+    tests["kit_tool_text"] = kit_tool_text;
+    tests["kit_tool_starts_text"] = kit_tool_starts_text;
     tests["dmac_to_debug_sdio"] = dmac_to_debug_sdio;
+    tests["dmac_from_debug_sdio"] = dmac_from_debug_sdio;
     tests["perf_monitor_timebase"] = perf_monitor_timebase;
     tests["global_timer_counts"] = global_timer_counts;
 }

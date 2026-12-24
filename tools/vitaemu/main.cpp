@@ -29,6 +29,7 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "host/kit/kit_port.h"
 #include "host/usb/folder_host.h"
 #include "host/usb/qcma_bridge.h"
 #include "machine/run_command.h"
@@ -49,7 +50,7 @@ void usage(std::FILE* to) {
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>] [--keep-writes]\n"
-        "              [--cp-time <seconds>]\n"
+        "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -91,6 +92,9 @@ void usage(std::FILE* to) {
         "--cp-time is the time on the clock of the kit's communication processor as the run\n"
         "       begins, in seconds since 1970; without it, the PC's. A console that has no time\n"
         "       of its own yet takes this one. Give it to have two runs alike.\n"
+        "--kit-port opens the development kit's network plug as a TCP port of this PC alone, for\n"
+        "       vitaemu-kit, which shows the console's text. It sets the kit's switch 195, so\n"
+        "       such a run is not the same as one without it.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -115,7 +119,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -209,6 +213,15 @@ RunRequest request_from(const Options& options) {
         request.machine.cp_clock.seconds = static_cast<std::uint32_t>(seconds);
     } else {
         request.machine.cp_clock.seconds = static_cast<std::uint32_t>(std::time(nullptr));
+    }
+    if (const auto it = options.find("kit-port"); it != options.end()) {
+        const std::uint64_t port = instruction_count("--kit-port", it->second, false);
+        if (port < 1 || port > 65535)
+            throw UsageError("--kit-port takes a port, from 1 to 65535");
+        request.kit = std::make_shared<KitPort>(static_cast<std::uint16_t>(port), [](const std::string& line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        });
     }
     if (options.count("window") && !options.count("max-instructions"))
         request.max_instructions = UINT64_MAX;
