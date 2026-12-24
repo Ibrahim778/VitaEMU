@@ -87,6 +87,9 @@ mend it:
 - White noise with a new value for every sample (`00816AB4`): two products go to the same accumulators, one
   after the other, so that the first is lost and two of each four samples are something else, much too loud.
 
+The pitch shifter (`0x5CEA`) reads its samples from a ring, with loads of the vector unit that the others do not
+use (`STANDINS.md`, 292).
+
 A reverb needs two jobs in each block: its voice, and one with the function that 327 gives for `0x5CE7`,
 which makes the room. The generator's sine goes on in 8192nds of its period, rounded down.
 
