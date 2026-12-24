@@ -65,6 +65,20 @@ void avcenc_cabac() {
         CHECK(ram->bytes()[2 * CabacUnit::kBuffer + (i ^ 3)] == kWanted[i]);
     CHECK(throws<UnmappedOffset>([&] { unit.write(0x04, 4, 12); }));
     CHECK(throws<UnmappedOffset>([&] { unit.read(0x40, 4); }));
+
+    // Two zeros are in the buffer already, and a slice's header that begins with 1 follows:
+    // the three that keeps them from being a start code comes between.
+    ram->bytes()[2 * CabacUnit::kBuffer + 2] = ram->bytes()[2 * CabacUnit::kBuffer + 3] = 0;
+    unit.write(0x00, 4, 1);
+    unit.write(0x48, 4, 0x1042'0001);
+    unit.write(0x58, 4, 2);
+    word = 2u << 16;
+    command(15);
+    unit.write(0x1000, 4, 0x4 | 5u << 12 | 127u << 16);  // first_mb_in_slice 127: seven zeros, a one
+    unit.write(0x1004, 4, 1u << 16);
+    command(10);
+    CHECK(ram->bytes()[2 * CabacUnit::kBuffer + (2 ^ 3)] == 3);
+    CHECK(ram->bytes()[2 * CabacUnit::kBuffer + (3 ^ 3)] == 1);
 }
 
 // One row's tables, as the firmware lays a macroblock's parts out.
