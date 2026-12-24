@@ -228,8 +228,10 @@ struct ErnieBoard::Parts {
             say(power ? "board power on" : "board power off");
         }
         const bool holds_memory = drives_high(9, 1);
-        if (!holds_memory && !power)
+        if (!holds_memory && !power && memory_kept) {
             memory_kept = false;
+            say("the memories lose their power");
+        }
         if (drives_high(1, 7) != soc) {
             soc = !soc;
             if (!soc)

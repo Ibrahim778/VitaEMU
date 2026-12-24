@@ -68,10 +68,22 @@ temperature follow (`docs/STANDINS.md` 280-286). The kernel's power status (`0x0
 
 Bit 1 is the one the shell's charging icon goes by.
 
-What the 3.65 firmware does as it empties, by itself: at about 15 % and again at 11 % it raises bits of the sleep
-factor (`0x0003`), at 88 to 93 mAh (4 %) it closes the link, puts the SoC into reset and takes the board's power away.
-When off, it looks at the battery only every half minute. The button does nothing below about 12 %; with the charger in,
-5 % was enough. Tested by `battery_cell`, `power_chips` and `ernie_real_charge`.
+What the 3.65 firmware and the shell do as it empties, by themselves:
+
+| Battery | What happens |
+|---|---|
+| Any | the icon has four steps; it follows a jump by an input script late, as the shell looks seldom |
+| About 15 % | a first bit in the sleep factor (`0x0003`); no message on the home screen |
+| About 11 % | two more bits: the shell shows a crossed-out empty battery, and 15 s later the console goes to sleep |
+| 88 to 93 mAh (4 %) | the syscon closes the link, puts the SoC into reset and takes the board's power away, without the shell |
+
+Without power the syscon looks at the battery only every half minute. The button does nothing below about 12 %; with
+the charger in, 5 % was enough. Tested by `battery_cell`, `power_chips` and `ernie_real_charge`.
+
+## Switching off by hand
+
+The power button held for 3 s brings the shell's page with "Cancel" and "Power Off". "Power Off" makes the kernel
+send `0x00C0` with 0; the button then starts the console from the beginning.
 
 The syscon's commands for it (`0x0800` power status, `0x0900`, `0x0901`, `0x0980`-`0x098C`) answer
 from these.

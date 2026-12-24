@@ -110,7 +110,7 @@ void usage(std::FILE* to) {
         "--cp-time is the time on the clock of the kit's communication processor as the run\n"
         "       begins, in seconds since 1970; without it, the PC's. A console that has no time\n"
         "       of its own yet takes this one. Give it to have two runs alike.\n"
-        "--battery is how full the battery is as the run begins, from 0 to 100. It then empties, and\n"
+        "--battery is how full the battery is as the run begins, from 1 to 100. It then empties, and\n"
         "       charges while the charger or the USB cable is in, on the machine's own clock. Without\n"
         "       it, and without charger or battery in the input, it stays at 80 for the whole run.\n"
         "--kit-port opens the development kit's network plug as a TCP port of this PC alone, for\n"
@@ -300,7 +300,7 @@ int run(const Options& options) {
         throw UsageError("--battery needs --syscon firmware: the model has no battery");
     const std::uint64_t percent = battery == options.end() ? 0 : instruction_count("--battery", battery->second, false);
     if (percent > 100)
-        throw UsageError("--battery takes a percentage, from 0 to 100");
+        throw UsageError("--battery takes a percentage, from 1 to 100");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
