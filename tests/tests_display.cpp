@@ -1,4 +1,6 @@
 // The way of a picture to the panel: docs/hardware/display.md.
+#include <array>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -260,6 +262,67 @@ void iftu_converts() {
     CHECK(s.diag.stopped());
 }
 
+// The two matrices: at 0x104 the one for a source of Y, Cb and Cr, whose first two words are
+// taken off what comes in; at 0x130 the one for a source of red, green and blue, whose two are
+// added to what goes out, within its limits. The numbers are those of BT.601.
+void iftu_matrices() {
+    Screen s;
+    IftuConverter iftu(s.bus, s.diag);
+    const auto reg = [&](Addr offset, std::uint32_t value) { iftu.write(offset, 4, value); };
+    const auto matrix = [&](Addr at, const std::array<int, 9>& m) {
+        reg(at, 64);
+        reg(at + 4, 514);
+        for (unsigned i = 0; i < 9; i++)
+            reg(at + 8 + 4 * i, static_cast<std::uint32_t>(m[i]) & 0xFFF);  // as the driver writes them
+    };
+    constexpr Addr kPacked = kRam + 0x400, kBack = kRam + 0x800;
+    // White, red, blue and green, each two pixels wide, in three planes
+    const std::uint8_t luma[8] = {235, 235, 81, 81, 41, 41, 145, 145}, blue[4] = {128, 90, 240, 54}, red[4] = {128, 240, 110, 34};
+    for (unsigned i = 0; i < 8; i++)
+        s.ram->bytes()[i] = luma[i];
+    for (unsigned i = 0; i < 4; i++)
+        s.ram->bytes()[0x100 + i] = blue[i], s.ram->bytes()[0x200 + i] = red[i];
+    const auto job = [&](const Surface& from, const Surface& to) {
+        for (const auto& [bank, of] : {std::pair{0x200u, from}, {0x280u, to}}) {
+            for (unsigned i = 0; i < 3; i++)
+                reg(bank + 4 * i, static_cast<std::uint32_t>(of.at[i]));
+            const Addr kind = bank == 0x200 ? 0x240 : 0x2A0;
+            reg(kind, of.format);
+            reg(kind + 4, of.width);
+            reg(kind + 8, of.height);
+        }
+        reg(0x2C0, 0x10000);
+        reg(0x2C4, 0x10000);
+        reg(0x00, 1);
+    };
+    const Surface planes{0x200000, 8, 1, {kRam, kRam + 0x100, kRam + 0x200}, 0, 0};
+    const Surface packed{0x10, 8, 1, {kPacked, 0, 0}, 0, 0};
+    reg(0x8C, 0xFF);
+    reg(0x15C, 943), reg(0x160, 64);  // of Y
+    reg(0x164, 963), reg(0x168, 64);  // of Cb and Cr
+    matrix(0x130, {132, 258, 50, -76, -149, 225, 225, -188, -36});
+    matrix(0x104, {596, 0, 817, 596, -200, -416, 596, 1033, 0});
+    job(planes, packed);
+    CHECK(!s.diag.stopped());
+    for (unsigned i = 0; i < 8; i++)
+        CHECK(s.word(kPacked + 4 * i) == (i < 2 ? 0xFFFF'FFFF : i < 4 ? 0xFF00'00FF : i < 6 ? 0xFFFF'0000 : 0xFF00'FF00));
+    // What the picture leaves of the target is the background, which the matrix is not for
+    job(planes, {0x10, 10, 1, {kPacked, 0, 0}, 0, 0});
+    CHECK(!s.diag.stopped() && s.word(kPacked) == 0xFFFF'FFFF && s.word(kPacked + 32) == 0xFF00'0000 && s.word(kPacked + 36) == 0xFF00'0000);
+    // And back
+    job(packed, {0x200000, 8, 1, {kBack, kBack + 0x100, kBack + 0x200}, 0, 0});
+    CHECK(!s.diag.stopped());
+    const auto near = [&](Addr at, int wanted) { return std::abs(s.ram->bytes()[at - kRam] - wanted) <= 1; };
+    for (unsigned i = 0; i < 8; i++)
+        CHECK(near(kBack + i, luma[i]));
+    for (unsigned i = 0; i < 4; i++)
+        CHECK(near(kBack + 0x100 + i, blue[i]) && near(kBack + 0x200 + i, red[i]));
+    // Without a matrix for a way, that way stops
+    matrix(0x104, {});
+    job(planes, packed);
+    CHECK(s.diag.stopped());
+}
+
 void dsi_timing() {
     Diagnostics diag;
     Scheduler scheduler;
@@ -307,5 +370,6 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_quick_planes"] = iftu_quick_planes;
     tests["iftu_converts"] = iftu_converts;
+    tests["iftu_matrices"] = iftu_matrices;
     tests["dsi_timing"] = dsi_timing;
 }

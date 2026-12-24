@@ -9,7 +9,11 @@ namespace vitaemu {
 namespace {
 
 constexpr Addr kStart = 0x000, kState = 0x004, kStatus = 0x040, kEnable = 0x050, kPath = 0x058, kBackground = 0x080,
-               kAlpha = 0x08C, kField = 0x090, kOwnAlpha = 0x0A0, kMatrixOn = 0x100, kMatrix = 0x130, kFilter = 0x180;
+               kAlpha = 0x08C, kField = 0x090, kOwnAlpha = 0x0A0, kMatrixOn = 0x100, kFilter = 0x180;
+// The two matrices, each two words of offsets and then its coefficients: for a source of Y, Cb
+// and Cr, and for one of red, green and blue. Only the second has limits.
+constexpr Addr kToRgb = 0x104, kFromRgb = 0x130;
+constexpr std::uint32_t kFirstYCbCr = 0x10000;  // formats from here on have Y, Cb and Cr
 constexpr std::uint32_t kFrame = 1;  // of the status: which bit it is is not known (docs/STANDINS.md, 99)
 constexpr Addr kSelect[2] = {0x10, 0x18};
 constexpr Addr kBlend = 0x20;
@@ -17,7 +21,7 @@ constexpr std::uint32_t kOver = 4, kOverMultiplied = 2;
 
 Addr bank_at(unsigned bank) { return 0x200 + 0x100 * bank; }
 
-std::int32_t coefficient(std::uint32_t v) { return static_cast<std::int32_t>(v << 19) >> 19; }  // S3.9
+std::int32_t coefficient(std::uint32_t v) { return static_cast<std::int32_t>(v << 20) >> 20; }  // 12 bits, 512 is 1
 
 }  // namespace
 
@@ -48,21 +52,28 @@ Surface IftuEngine::target(unsigned bank) const {
     return {at(b + 0x20), at(b + 0x24), at(b + 0x28), {at(b), at(b + 4), at(b + 8)}, at(b + 0x34), at(b + 0x38)};
 }
 
-const char* IftuEngine::matrix(Matrix& k) const {
+const char* IftuEngine::matrix(bool to_rgb, Matrix& k) const {
+    const Addr block = to_rgb ? kToRgb : kFromRgb;
     k.nothing = true;
+    bool any = false;
     for (unsigned i = 0; i < 9; i++) {
-        k.m[i] = coefficient(at(kMatrix + 8 + 4 * i));
+        k.m[i] = coefficient(at(block + 8 + 4 * i));
+        any = any || k.m[i];
         k.nothing = k.nothing && k.m[i] == (i % 4 == 0 ? 0x200 : 0);
     }
     for (unsigned i = 0; i < 3; i++) {
         const Addr clamp = 0x15C + (i ? 8 : 0);
-        k.add[i] = static_cast<std::int32_t>(at(kMatrix + (i ? 4 : 0)) & 0x3FF);
-        k.high[i] = static_cast<std::int32_t>(at(clamp) & 0x3FF);
-        k.low[i] = static_cast<std::int32_t>(at(clamp + 4) & 0x3FF);
-        k.nothing = k.nothing && k.add[i] == 0 && k.high[i] == 0x3FF && k.low[i] == 0;
+        const std::int32_t offset = static_cast<std::int32_t>(at(block + (i ? 4 : 0)) & 0x3FF);
+        k.less[i] = to_rgb ? offset : 0;
+        k.add[i] = to_rgb ? 0 : offset;
+        k.high[i] = to_rgb ? 0x3FF : static_cast<std::int32_t>(at(clamp) & 0x3FF);
+        k.low[i] = to_rgb ? 0 : static_cast<std::int32_t>(at(clamp + 4) & 0x3FF);
+        k.nothing = k.nothing && k.less[i] == 0 && k.add[i] == 0 && k.high[i] == 0x3FF && k.low[i] == 0;
         if (k.low[i] > k.high[i])
             return "limits the wrong way round";
     }
+    if (to_rgb && !any)
+        return "no matrix from Y, Cb and Cr to red, green and blue";
     return nullptr;
 }
 
@@ -83,6 +94,20 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out
     std::vector<Pixel> in;
     if (!load_surface(bus, from, in))
         return "a source that is not all memory";
+
+    // The source's pixels are converted, not what is left of the target around them.
+    if (kind_of(from.format) != kind_of(to.format)) {
+        Matrix k;
+        if (const char* why = matrix(from.format >= kFirstYCbCr && kind_of(to.format) == PixelKind::Plain, k))
+            return why;
+        if (!k.nothing)
+            for (Pixel& p : in) {
+                const std::int32_t v[3] = {p.c[0] - k.less[0], p.c[1] - k.less[1], p.c[2] - k.less[2]};
+                for (unsigned i = 0; i < 3; i++)
+                    p.c[i] = static_cast<std::uint16_t>(
+                        std::clamp(((k.m[3 * i] * v[0] + k.m[3 * i + 1] * v[1] + k.m[3 * i + 2] * v[2]) >> 9) + k.add[i], k.low[i], k.high[i]));
+            }
+    }
 
     const std::uint32_t top = at(b + 0x60), bottom = at(b + 0x64), left = at(b + 0x68), right = at(b + 0x6C);
     if (top + bottom >= from.height || left + right >= from.width)
@@ -122,19 +147,6 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out
             p.alpha = mix(a.alpha, c.alpha, d.alpha, e.alpha);
         }
 
-    if (kind_of(from.format) == kind_of(to.format))
-        return nullptr;
-    Matrix k;
-    if (const char* why = matrix(k))
-        return why;
-    if (k.nothing)
-        return nullptr;
-    for (Pixel& p : out) {
-        const std::int32_t v[3] = {p.c[0], p.c[1], p.c[2]};
-        for (unsigned i = 0; i < 3; i++)
-            p.c[i] = static_cast<std::uint16_t>(
-                std::clamp(((k.m[3 * i] * v[0] + k.m[3 * i + 1] * v[1] + k.m[3 * i + 2] * v[2]) >> 9) + k.add[i], k.low[i], k.high[i]));
-    }
     return nullptr;
 }
 
@@ -149,7 +161,7 @@ bool IftuEngine::words(Bus& bus, unsigned bank, std::vector<std::uint32_t>& out)
     for (const Addr other : {0x60, 0x64, 0x68, 0x6C, 0xC8, 0xCC, 0xD0, 0xD4})
         if (at(b + other))
             return false;
-    if (Matrix k; kind_of(from.format) != kind_of(to.format) && (matrix(k) || !k.nothing))
+    if (Matrix k; kind_of(from.format) != kind_of(to.format) && (matrix(false, k) || !k.nothing))
         return false;
     const std::size_t width = to.width;
     out.resize(width * to.height);

@@ -19,7 +19,9 @@ A plane:
 | `0x80`-`0x88` | background, three components of 10 bits |
 | `0x8C` | alpha for the whole plane, 0-255 |
 | `0xA0` | bit 0: use each pixel's own alpha instead |
-| `0x100`, `0x130`-`0x168` | the matrix: what is added, nine coefficients in S3.9, limits |
+| `0x104`-`0x12C` | the matrix for a source of Y, Cb and Cr: what is taken off Y, and off Cb and Cr, then nine coefficients of 12 bits, 512 is 1 |
+| `0x130`-`0x168` | the matrix for a source of red, green and blue: what is added, nine coefficients, limits |
+| `0x100` | bit 0 turns conversion on by the driver's account; it is 0 where the camera has Y, Cb and Cr made into RGB, and has no effect here |
 | `0x180` | bit 0: smooth when scaled |
 | `0x200`, `0x300` | two banks, of which the next picture takes the one chosen at `+0x2010` or `+0x2018` |
 
@@ -30,8 +32,8 @@ from pixel to pixel in 16.16 (`0xC0`, `0xC4`) and where it goes on the backgroun
 `0xCC`).
 
 Formats: `0x1`-`0x80` packed RGB of 16 and 32 bits, `0x100` three planes of RGB, `0x1000`-`0x8000`
-packed YCbCr, `0x10000`, `0x20000` and `0x200000` in planes. The matrix is used
-only between a format of RGB and one of YCbCr.
+packed YCbCr, `0x10000`, `0x20000` and `0x200000` in planes. A matrix is used
+only between a format of RGB and one of YCbCr (`STANDINS.md`, 233).
 
 Format `0x80020000` is macroblock by macroblock, as Venezia's codecs have their pictures: 256 bytes of
 luma for each, and in the second plane 64 of Cb and 64 of Cr (`STANDINS.md`, 190).
