@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <thread>
 #include <tuple>
 
@@ -759,6 +760,134 @@ void gpu_picture_two_sides_and_bias() {
     }
 }
 
+// A vertex of a line, where on the screen it is
+Words dot(float x, float y, float r, float g, float b, float a = 1, float z = 0) {
+    return corner((x - Scene::kWidth / 2) / (Scene::kWidth / 2), (Scene::kHeight / 2 - y) / (Scene::kHeight / 2), z, 1, r, g, b, a);
+}
+// The front word of a line list: polygon mode Line, and a width
+std::uint32_t line_front(unsigned width = 1) { return 0x00C0'0000 | 0x10'0000 | 0x8000 | (width - 1) << 28; }
+
+// Draws red lines between pairs of places, and gives which pixels they made
+std::vector<bool> lit(std::initializer_list<std::pair<float, float>> ends, unsigned width = 1, std::uint32_t cull = 0) {
+    Scene s;
+    s.front = line_front(width), s.cull = cull;
+    Words vertices, indices;
+    for (const auto& [x, y] : ends) {
+        indices.push_back(static_cast<std::uint32_t>(indices.size()));
+        const Words one = dot(x, y, 1, 0, 0);
+        vertices.insert(vertices.end(), one.begin(), one.end());
+    }
+    s.draw(vertices, indices, 1);
+    s.render();
+    std::vector<bool> out;
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++)
+            out.push_back(s.at(x, y) == 0xFF00'00FF);
+    return out;
+}
+// Whether exactly these are lit
+bool only(const std::vector<bool>& got, const std::function<bool(int, int)>& wanted) {
+    for (int y = 0; y < static_cast<int>(Scene::kHeight); y++)
+        for (int x = 0; x < static_cast<int>(Scene::kWidth); x++)
+            if (got[static_cast<std::size_t>(y) * Scene::kWidth + static_cast<std::size_t>(x)] != wanted(x, y)) {
+                std::printf("  pixel %d, %d\n", x, y);
+                return false;
+            }
+    return true;
+}
+
+void gpu_picture_lines() {
+    // From the first end's pixel up to the second's, which is left out, whichever way it runs
+    CHECK(only(lit({{10.5f, 5.5f}, {60.5f, 5.5f}}), [](int x, int y) { return y == 5 && x >= 10 && x < 60; }));
+    CHECK(only(lit({{60.5f, 5.5f}, {10.5f, 5.5f}}), [](int x, int y) { return y == 5 && x > 10 && x <= 60; }));
+    CHECK(only(lit({{7.5f, 3.5f}, {7.5f, 40.5f}}), [](int x, int y) { return x == 7 && y >= 3 && y < 40; }));
+    CHECK(only(lit({{7.5f, 40.5f}, {7.5f, 3.5f}}), [](int x, int y) { return x == 7 && y > 3 && y <= 40; }));
+    CHECK(only(lit({{10, 10}, {40, 40}}), [](int x, int y) { return x == y && x >= 10 && x < 40; }));
+    CHECK(only(lit({{40, 10}, {10, 40}}), [](int x, int y) { return x + y == 49 && x >= 10 && x < 40; }));
+    // Across its longer way a line has as many pixels as it is wide (of pixels right on a side,
+    // those of the lower one where the line falls)
+    for (const unsigned width : {2u, 3u, 16u}) {
+        const int w = static_cast<int>(width), low = 20 - w / 2;
+        CHECK(only(lit({{10, 20.25f}, {60, 20.25f}}, width), [&](int x, int y) { return x >= 10 && x < 60 && y >= low && y < low + w; }));
+        CHECK(only(lit({{20.25f, 8}, {20.25f, 44}}, width), [&](int x, int y) { return y >= 8 && y < 44 && x >= low && x < low + w; }));
+        CHECK(only(lit({{20, 20}, {40, 40}}, width), [&](int x, int y) { return x >= 20 && x < 40 && y >= x - (w - 1) / 2 && y < x - (w - 1) / 2 + w; }));
+    }
+    // No side of a line is culled
+    for (const std::uint32_t cull : {1u, 2u})
+        for (const bool turned : {false, true})
+            CHECK(only(lit({{turned ? 30.0f : 10.0f, 5.5f}, {turned ? 10.0f : 30.0f, 5.5f}}, 1, cull), [](int x, int y) { return y == 5 && x >= 10 && x < 30; }));
+    // Two lines, and an index that is left over
+    CHECK(only(lit({{10, 5.5f}, {20, 5.5f}, {30, 9.5f}, {40, 9.5f}, {50, 20}}),
+               [](int x, int y) { return (y == 5 && x >= 10 && x < 20) || (y == 9 && x >= 30 && x < 40); }));
+    // Cut off at the screen's edges
+    CHECK(only(lit({{-100, 5.5f}, {500, 5.5f}}), [](int, int y) { return y == 5; }));
+    CHECK(only(lit({{4.5f, 100}, {4.5f, -100}}), [](int x, int) { return x == 4; }));
+    CHECK(only(lit({{-100, -50}, {-20, -50}}), [](int, int) { return false; }));
+    CHECK(only(lit({{10, 10}, {10, 10}}), [](int, int) { return false; }));
+}
+
+void gpu_picture_lines_values() {
+    // Red grows along the line, evenly where w is the same and not where the line leads away
+    for (const float far : {1.0f, 3.0f}) {
+        Scene s;
+        s.front = line_front(3);
+        s.draw(corners({corner(-1, 0, 0, 1, 0, 0, 0, 1), corner(far, 0, 0, far, 1, 0, 0, 1)}), {0, 1}, 1);
+        s.render();
+        for (unsigned x = 0; x < s.kWidth; x += 7)
+            for (unsigned y = 22; y < 25; y++) {
+                const float across = (static_cast<float>(x) + 0.5f) / s.kWidth, value = across / far / ((1 - across) + across / far);
+                CHECK(std::abs(static_cast<int>(s.at(x, y) & 0xFF) - static_cast<int>(std::lround(value * 255))) <= 1);
+            }
+    }
+    // Behind the eye: what is left runs from the first end downwards without end
+    Scene s;
+    s.front = line_front();
+    s.draw(corners({corner(0, 0, 0, 1, 1, 0, 0, 1), corner(0, -1, 0, -0.5f, 1, 0, 0, 1)}), {0, 1}, 1);
+    s.render();
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++)
+            CHECK(s.at(x, y) == (x == 39 && y >= s.kHeight / 2 ? 0xFF00'00FF : 0xFF00'0000));
+    // With the first end cut off the line still runs to the second, whose pixel is left out
+    Scene back;
+    back.front = line_front();
+    back.draw(corners({corner(0, -1, 0, -0.5f, 1, 0, 0, 1), dot(40, 20.5f, 1, 0, 0)}), {0, 1}, 1);
+    back.render();
+    CHECK(back.at(39, 20) == 0xFF00'0000 && back.at(39, 21) == 0xFF00'00FF && back.at(39, 47) == 0xFF00'00FF);
+    // Depth hides it, and a wide slanted one is blended once
+    s.front = 0x00C0'0000;
+    s.draw(sheet(-1, -1, 0, 1, -0.5f, 0, 0, 0, 1), {0, 1, 2, 3}, 3);  // black over the left half
+    s.front = line_front(5);
+    s.draw(corners({dot(10, 10, 0, 1, 0, 0.5f), dot(70, 40, 0, 1, 0, 0.5f)}), {0, 1}, 1);
+    s.render();
+    unsigned made = 0;
+    for (unsigned y = 0; y < s.kHeight; y++)
+        for (unsigned x = 0; x < s.kWidth; x++) {
+            const std::uint32_t p = s.at(x, y);
+            CHECK(p == 0xFF00'0000 || (x >= 40 && p == 0xFF00'8000));
+            made += p != 0xFF00'0000;
+        }
+    CHECK(made == 30 * 5);
+}
+
+// What of a line is not known stops
+void gpu_picture_lines_unknown() {
+    const auto stops = [](std::uint32_t front, std::uint32_t shape = 1, std::uint32_t bias = 0, std::uint32_t back = 0) {
+        Scene s;
+        s.front = front, s.state_words = {{1, bias}, {3, back}};
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, shape);
+        return throws<GpuUnknown>([&] { s.render(); });
+    };
+    CHECK(!stops(line_front()) && !stops(line_front(16), 1, 0xFFF));
+    for (const std::uint32_t mode : {0u, 0x1'0000u, 0x1'8000u, 0x2'0000u, 0x2'8000u, 0x3'0000u, 0x3'8000u})
+        CHECK(stops((line_front() & ~0x3'8000u) | mode));
+    for (const std::uint32_t shape : {0u, 3u, 4u})
+        CHECK(stops(line_front(), shape));  // triangles drawn as lines
+    CHECK(stops(line_front() | 0x8'0000));  // the last pixel filled
+    CHECK(stops(line_front() | 0x800));     // two sides
+    CHECK(stops(line_front(), 1, 1u << 16) && stops(line_front(), 1, 1u << 21));  // a depth bias
+    CHECK(stops(line_front(), 2) && stops(line_front(), 5));
+}
+
 }  // namespace
 
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -788,4 +917,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_no_viewport"] = gpu_picture_no_viewport;
     tests["gpu_picture_memory_set_and_link"] = gpu_picture_memory_set_and_link;
     tests["gpu_picture_two_sides_and_bias"] = gpu_picture_two_sides_and_bias;
+    tests["gpu_picture_lines"] = gpu_picture_lines;
+    tests["gpu_picture_lines_values"] = gpu_picture_lines_values;
+    tests["gpu_picture_lines_unknown"] = gpu_picture_lines_unknown;
 }
