@@ -1,0 +1,170 @@
+# A genuine memory card that authenticates: the MSIF card-auth path
+
+Date: 2026-12-24. Status: proposed. Nothing here is built and nothing has run.
+
+## Goal
+
+Make VitaEMU present a memory card in the slot that the 3.65 firmware **accepts**,
+instead of the ordinary Memory Stick it finds and refuses today (`hw-msif`, merged).
+The console proves a card two ways, in `MsproalInitializePro` (psp2
+`sys/internal/driver/src/msif/library_pro.c:1041,1057`):
+
+1. **A MAC challenge-response** over commands `0x48`/`0x49`/`0x4A`
+   (`MsifAuthenticateMedia`, `msif_auth.c:209`). The card and the console agree on a
+   per-card key derived from the card's 16-byte media id. This needs **no secret that
+   only the card holds** — see below — so VitaEMU can satisfy it in full, with a media
+   id of its own choosing, and no real card.
+2. **A fixed ECDSA-224 certificate** over command `0x4B` (`msif_check_mid`,
+   `msif_auth.c:266`). This is a factory signature of the media id that only Sony's
+   private key can produce; it is read from a genuine card and cannot be derived. It is
+   the one per-card value VitaEMU cannot generate. See
+   [[real-memory-card]] (memory) and the capture work: this design leaves a clean seam
+   for the captured `{media id, certificate}` and refuses `0x4B` until one is imported.
+
+So this design delivers the **MAC challenge** end to end (testable now, no card), and
+stops the boot at `0x4B` exactly where the firmware does for a card without a valid
+certificate — which is honest and correct, not a stand-in.
+
+## Why the MAC needs no card secret (the key fact)
+
+The per-card key, `ind_key`, is **derived from the media id** by the secure module
+`os0:sm/rmauth_sm.self`, which runs on the Cmep. VitaEMU already runs the real Cmep
+loaders and `secure_kernel`; `rmauth_sm.self` is more of the same real firmware. So for
+any media id the emulator chooses, the **same** derivation the console trusts produces
+`ind_key`, and the emulated card computes its MAC with that same key. Both sides agree
+because both use the console's own derivation — the card contributes only a media id and
+a random challenge, never a secret. (On real hardware the card holds a baked secret equal
+to `ind_key`; in emulation the derivation stands in for it.)
+
+The ECDSA certificate (step 2) is different: it is a *signature*, not a shared secret, and
+there is no private key anywhere in the console to make one. That is why step 2, and only
+step 2, waits on a real card.
+
+## The authentication sequence (from the 3.65 source, read as spec)
+
+`MsifAuthenticateMedia` (`msif_auth.c:209`), after the card is in 4-bit mode and its
+system information is read:
+
+| Step | Command | Direction | Payload |
+|---|---|---|---|
+| host challenge | `0x48` WriteShortData | to card | 8-byte random `hostChallenge`, 4-byte key `generation`, reserved |
+| card response | `0x49` ReadShortData | from card | `card` = {`mediaId[16]`, params, `capacityExponent`, 8-byte `cardChallenge`}, then 8-byte `mac` |
+| proof | `0x4A` WriteShortData | to card | 8-byte proof `mac`, reserved |
+
+- `generation` comes from `call_get_key_master_gen_no` (rmauth_sm command 1); the request
+  buffer's `generation` field is filled by the secure module.
+- The driver verifies the card: `call_set_ind_key(mediaId)` (rmauth_sm command 2) derives
+  the key, then `MsifComputeMediaMac(&mac, message, sizeof(message))` over
+  `message = {hostChallenge, card{...}}` and checks `mac == receivedMac` (else `-202`).
+- The proof it sends at `0x4A` is `MsifComputeMediaMac` over
+  `{hostChallenge, cardChallenge}`.
+- It returns the card's `capacityExponent`.
+
+Then `msif_check_mid` (`msif_auth.c:266`):
+
+| Step | Command | Payload |
+|---|---|---|
+| certificate | `0x4B` ReadLongData | `handle->certificate` = {`version[4]`, `r[28]`, `s[28]`, `serviceData[452]`} |
+
+- `version` must be 1. The public key and curve come from `get_ecdsa_param`, which
+  AES-CBC-decrypts a parameter table embedded in `msif_auth` using a key obtained through
+  `sceSblSsDecryptWithPortability` (two candidate portability blobs, primary then
+  fallback). The digest is `sha224(mediaId, 16)`; verification is `MsifEcdsaVerify224`.
+- Failure anywhere returns `-204`. The card is refused.
+
+### The key derivation (rmauth_sm command 2 — `rmauth_sm.cpp:219`)
+
+`rmauthCmd2SetupKey`, given the 16-byte media id as `userKey`:
+
+- `ind_key[0..15]  = AES-128-CBC(key = seed[0..15],  iv = 0, data = mediaId)`
+- `ind_key[16..31] = AES-128-CBC(key = seed[16..31], iv = 0, data = mediaId)`
+
+The data is one 16-byte block with a zero IV, so each half is a single-block AES-128-ECB
+encryption of the media id under its half of the seed. `seed` is the first 32 bytes of a
+256-byte table in `rmauth_sm.self`'s `.rodata`. The 32-byte `ind_key` is written to a
+Bigmac keyring slot (`rmauth_sm.cpp:156`, via a Bigmac memcpy to `0xe04e0380`), and
+`MsifComputeMediaMac` uses that slot.
+
+`MsifComputeMediaMac` (`msif_auth.c:128`) is a CMAC built on an 8-byte-block keyed
+primitive (`SceSblSsMgrForDriver_37DD5CBF`): it derives two subkeys by the usual `<<1`
+with a `0x1b` reduction, chains the message blocks, and finishes the last (whole or
+padded) block under the matching subkey.
+
+### Key-material policy
+
+The seed table, the portability blobs and the encrypted ECDSA parameters are firmware
+constants inside `rmauth_sm.self` and `msif_auth`. Per `docs/boot/key-material.md`, **none
+of these bytes goes in this repository.** VitaEMU obtains `ind_key` by running the real
+`rmauth_sm.self` (which carries the seed) and reading the key the module writes to the
+keyring slot; the card model uses that key. The MSIF driver and `rmauth_sm` are run, never
+modelled — consistent with "below userspace, always LLE".
+
+## What VitaEMU has, and what it lacks
+
+Has: the emulated Cmep running `second_loader`/`secure_kernel` (`docs/hardware/mep.md`);
+the MSIF controller and an ordinary-stick model that refuses `0x48`
+(`src/hw/soc/msif.cpp`, `src/hw/board/memory_stick.cpp`, merged); Bigmac
+(`docs/hardware/bigmac.md`) and DMAC5.
+
+Lacks (the work):
+
+1. **The secure-module channel is not exercised.** `docs/boot/secure-kernel.md:165`
+   lists "secure modules" among what has never run. `invoke_rm_auth_secure_module`
+   (`rmauth.c:30`) loads `rmauth_sm.self` through `SceSblSmCommForKernel_039C73B1`, calls
+   it with `sceSblSmCommCallFunc`, and stops it with `sceSblSmCommStopSm`. On the Cmep
+   side this is the `secure_kernel` "load secure module" request (`0x500201`), which
+   authenticates and decrypts the SELF and enters it at `0x0080B000`, plus IRQ 9 (the ARM
+   wrote a secure-module request) — both documented but unbuilt. Bringing this channel up
+   is the bulk of the work and is **reusable** for every other secure module.
+2. **The `SceSblSsMgr` 8-byte-block primitive** `37DD5CBF` the MAC is built on, and the
+   keyring slot the derived key lands in, as the card and driver both reach it.
+3. **The card model's `0x48`/`0x49`/`0x4A` behaviour** in `memory_stick.cpp`: accept the
+   host challenge, choose a media id and random card challenge, derive `ind_key`, compute
+   and return the response MAC, and check the `0x4A` proof.
+4. **The `0x4B` seam**: a `--memory-card <file>` holding a captured `{media id,
+   certificate}`; when absent, `0x4B` is refused exactly as today.
+
+## Approaches
+
+| | Approach | Trade-off |
+|---|---|---|
+| 1 (chosen) | Run the real `rmauth_sm.self` on the Cmep through the secure-module channel; the card model derives `ind_key` the same way (from the seed in the loaded firmware image, never hard-coded) and computes the MAC. | The faithful, LLE-correct path. Needs the whole secure-module channel first — large, but reusable. No key material enters the repo. |
+| 2 (rejected) | Model `call_set_ind_key` in C++ (compute `ind_key` from a hard-coded seed) and skip `rmauth_sm.self`. | Fast, but it is HLE of a secure module and puts firmware key material in the repo — both against project rules. |
+
+## Stages
+
+Each stage ends green and independently reviewable.
+
+- **A. Secure-module channel.** The ARM `SceSblSmComm` kernel path and the `secure_kernel`
+  `0x500201` load/enter + IRQ 9, enough to load, call and stop a secure module. Acceptance:
+  a round-trip test loads `rmauth_sm.self`, calls command 1, reads back a `generation`,
+  and stops it, with the real SELF authentication. This is the reusable milestone.
+- **B. `ind_key` derivation runs.** `call_set_ind_key(mediaId)` runs `rmauth_sm` command 2;
+  the 32-byte key lands in the keyring slot. Acceptance: for a chosen media id the slot
+  holds `AES-ECB(seed0, id) ‖ AES-ECB(seed1, id)`, checked against an independent
+  computation in the test using the seed read from the firmware image (not committed).
+- **C. The MAC challenge.** `SceSblSsMgr` `37DD5CBF` + `MsifComputeMediaMac` on both sides;
+  the card model answers `0x48`/`0x49`/`0x4A`. Acceptance: the real driver runs
+  `MsifAuthenticateMedia` against the emulated card with a **synthetic media id** and
+  returns the `capacityExponent` (no `-201/-202`). No real card needed.
+- **D. The certificate seam.** `--memory-card <file>` carries `{media id, certificate}`;
+  present → `0x4B` returns it and `msif_check_mid` verifies; absent → refused as today.
+  Acceptance: with no file, `MsproalInitializePro` stops at `msif_check_mid` (`-204`) after
+  passing the MAC; the slot is still off, as on the console. End-to-end acceptance of a
+  real card waits on the capture (a genuine `{id, certificate}`), out of scope here.
+
+## Testability
+
+Stages A–C need no real card: the media id is VitaEMU's to choose, and every secret is
+derived. Stage D's refusal path is testable now; its acceptance path waits on the capture.
+Tests read any firmware constant (the seed) from the loaded image at test time and never
+commit it, matching the existing firmware-gated tests (`VITAEMU_FW_365`).
+
+## Open questions
+
+1. `SceSblSmCommForKernel_039C73B1`'s exact parameters and the shared-buffer hand-off on
+   the ARM side (`secure-kernel.md:177` flags the post-message-0x101 step as unresolved).
+2. The `SceSblSsMgr` `37DD5CBF` primitive's cipher and how the 192-bit size and slot 28
+   map onto the 256-bit `ind_key` — confirm against `ss_mgr` before Stage C.
+3. Whether any other boot path already needs the secure-module channel (if so, Stage A has
+   a second caller and should be designed with it).
