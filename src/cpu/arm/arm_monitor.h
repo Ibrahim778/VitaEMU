@@ -1,0 +1,51 @@
+// The performance monitor of a Cortex-A9: a cycle counter and six event counters, reached through
+// p15, 0, c9, c12 to c14. By the Architecture Reference Manual (ARMv7-A, chapter C12) and the
+// Cortex-A9 Technical Reference Manual (chapter 11).
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+
+namespace vitaemu {
+
+// What the core has done so far. The second half is known only while the translated code counts.
+struct ArmCounts {
+    std::uint64_t instructions = 0, exceptions = 0, interrupts = 0, returns = 0, contexts = 0;
+    std::uint64_t loads = 0, stores = 0, accesses = 0, immediate_branches = 0, jumps = 0, branches = 0, isb = 0, dsb = 0, dmb = 0;
+};
+
+class ArmMonitor {
+public:
+    // Thrown by `write` for something that is not modelled; what() says what.
+    struct Refused : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+    // A register by its place: crm << 4 | opc2.
+    std::uint32_t read(unsigned which, const ArmCounts& now);
+    void write(unsigned which, std::uint32_t value, const ArmCounts& now);
+    // A counter that runs wants what only the translated code can count.
+    bool needs_code() const;
+    void reset() { *this = ArmMonitor(); }
+
+private:
+    static constexpr unsigned kEvents = 6, kCycles = 31;
+    static constexpr std::uint32_t kAll = 0x8000'003F;
+    struct Counter {
+        std::uint32_t value = 0;
+        std::uint8_t event = 0;
+        std::uint64_t at = 0;  // of what it counts, when `value` was right
+    };
+
+    void settle(const ArmCounts& now);
+    void check() const;
+    Counter& selected();
+
+    std::array<Counter, kEvents> counters_;
+    Counter cycles_;
+    std::uint64_t part_ = 0;  // cycles not yet a whole 64, with the divider on
+    std::uint32_t control_ = 0, enabled_ = 0, overflow_ = 0, select_ = 0;
+    bool user_ = false;
+};
+
+}  // namespace vitaemu
