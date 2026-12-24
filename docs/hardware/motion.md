@@ -1,0 +1,43 @@
+# The motion sensor chip
+
+An STM32F10x (a Cortex-M3 at 16 MHz) between the ARM and the sensors: an analogue gyroscope and accelerometer at its converter, an AK8975 compass on its I2C bus. It runs its own firmware from the update. The sources of what follows are in `docs/superpowers/specs/2026-12-24-motion-sensors-design.md`.
+
+| Where | What |
+|---|---|
+| `src/cpu/cortexm` | the processor, with interrupt controller and SysTick |
+| `src/hw/motion/stm32_*` | the chip's blocks |
+| `src/hw/motion/motion_board` | the chip with its pins, power, reset, sleep, and a clock of its own |
+| `motion_pose`, `motion_sensors`, `ak8975` | how the console is held, and what the sensors make of it |
+| `src/firmware/motion_update` | the program out of the update, and the 64 KiB of flash |
+
+## Its wires
+
+| | |
+|---|---|
+| Supply | bit 7 of register `0xA2` of the syscon's power controller |
+| Reset | the syscon's P6.3, low |
+| SPI 1 (`0xE0A10000`) | the ARM asks, 59 bytes both ways; an answer is in the next frame |
+| GPIO 0, pin 27 | high as the reset ends: start the program. Low would be the chip's loader, which the update does not have: the run stops |
+| GPIO 0, pin 28 | the chip's PC6 with a pull-up: high while it sleeps |
+
+No interrupt goes to the ARM; its driver asks every 8 ms while a program listens.
+
+`VitaMachine` keeps the chip on the syscon's clock and catches it up, with the syscon first, before anybody sees something of it: at both ends of a frame, before GPIO 0 is read, before the user moves the console, and otherwise when it is a millisecond behind. A chip that is off or asleep costs nothing.
+
+## Flash
+
+| At | What |
+|---|---|
+| `0x0200` | what the loader says: version, board, board type 7 |
+| `0x3000` | the program: version 0x1010 in 3.65 |
+| `0xF400`, `0xF800`, `0xFC00` | calibration blocks 2 (the compass, by the user), 1 (the compass) and 0 (the others) |
+
+It is `motion_flash.bin` in the console's folder. `install` makes it; a new update replaces the program and leaves the calibration. Blocks 0 and 1 are ours: they say what our sensors do, have serial number 0 and are nobody's factory data. The driver refuses to work without them. The chip writes flash itself when the user calibrates the compass, and with `--keep-writes` that is kept.
+
+## How it is held
+
+`Controls::Motion` says where the console shall be: pitch, roll and yaw in tenths of a degree, and whether it is shaken. It turns there at no more than 360 degrees a second, in steps of one scan of the converter (62.5 us), so that neither the PC's speed nor the slices change what the sensors feel. The movement gives the turn rate, the direction of gravity and that of the Earth's field, so the three sensors agree.
+
+Flat on its back, screen up, a program gets an acceleration of (0, 0, -1).
+
+Tested by `cortexm_*`, `motion_*` and, with the firmware, `motion_device_info`, `motion_samples`, `motion_sleep`, `motion_blocks` and `motion_slices`, in which the test is the ARM.

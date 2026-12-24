@@ -341,6 +341,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_ge.cpp tests/tests_kirk.cpp
     tests/tests_psp_bench.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
+    tests/tests_motion.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
         vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion)
@@ -368,6 +369,7 @@ set(motion_update_tests
 
 foreach(t
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests}
+        motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
         keys_parse
         pup_names pup_truncated

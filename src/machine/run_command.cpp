@@ -278,7 +278,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::uint32_t cp_ahead = 0;  // seconds from the first start to this machine's
     const std::uint32_t told_time = cp_clock.seconds + cp_clock.difference;
 
-    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, KeptMemory kept) {
+    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, std::unique_ptr<MotionBoard> motion, KeptMemory kept) {
         const LoadedLoader loader = run_stage0(storage, console, keys.loader);
         if (on) {
             cp_clock = on->cp_clock();
@@ -315,6 +315,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
             on->cmep.attach_syscon(std::move(inputs));
         }
+        if (!motion && !request.motion_flash.empty() && request.syscon)
+            motion = std::make_unique<MotionBoard>(request.motion_flash, on->cmep.diag);
+        if (motion)
+            on->attach_motion(std::move(motion));
         if (request.kit)
             on->attach_kit(*request.kit);
         if (request.usb) {
@@ -403,7 +407,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     bool reached_last_known = false;
 
-    switch_on(nullptr, {});
+    switch_on(nullptr, nullptr, {});
     take_input();  // what is held as the console is switched on: its syscon looks at once
     VitaMachine::End end;
     for (;;) {
@@ -413,7 +417,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         instructions_before += instructions();
         KeptMemory kept = on->kept_memory();
         reached_last_known = kept.dram && (reached_last_known || booted());
-        switch_on(on->take_ernie(), std::move(kept));
+        std::unique_ptr<MotionBoard> motion = on->take_motion();
+        switch_on(on->take_ernie(), std::move(motion), std::move(kept));
         if (instructions_before >= request.max_instructions) {
             end = VitaMachine::End::Budget;
             break;
@@ -503,6 +508,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel shows nothing: no picture was written");
         }
     }
+    if (const MotionBoard* motion = on->motion(); motion && motion->flash_written() && request.keep_motion)
+        request.keep_motion(motion->flash());
     if (request.keep_syscon)
         if (const auto syscon = on->take_ernie()) {
             try {
