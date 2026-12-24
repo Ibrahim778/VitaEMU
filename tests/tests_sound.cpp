@@ -12,6 +12,7 @@
 #include "hw/soc/dmac.h"
 #include "hw/soc/sound_line.h"
 #include "machine/audio_path.h"
+#include "machine/vita_machine.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -417,6 +418,58 @@ void sound_rates() {
     CHECK(w.diag.stopped());
 }
 
+// All of it at its place in the machine. No mixer gives anything here: that needs the driver's program.
+void vita_machine_sound() {
+    MachineOptions options;
+    options.dram_bytes = 0x100000;
+    VitaMachine m(options);
+    const auto write = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
+    const auto codec = [&](unsigned at, unsigned value) {
+        write(armmap::i2c0 + 0x10, AudioCodec::kAddress);
+        for (const unsigned byte : {at >> 8, at & 0xFF, value >> 8, value & 0xFF})
+            write(armmap::i2c0, byte);
+        write(armmap::i2c0 + 0x14, 0x402), write(armmap::i2c0 + 0x14, 0x04);
+    };
+    std::vector<std::pair<std::uint64_t, SoundFrame>> pieces;  // how long each is, and its first frame
+    m.on_sound = [&](Picoseconds, ByteSpan samples) {
+        const std::uint32_t both = rd32(samples, 0);
+        pieces.emplace_back(samples.size() / 4, SoundFrame{static_cast<std::int16_t>(both), static_cast<std::int16_t>(both >> 16)});
+    };
+    codec(0x1A, 0x19B), codec(0x31, 0xC0), codec(0x28, 0xF9), codec(0x29, 0x1F9);
+    write(0xE0490004, 1), write(0xE0490024, 1);
+    const Addr samples = 0x40002000, tags = 0x40004000, dmac = 0xE0400000;
+    for (Addr n = 0; n < 192; n++)
+        write(samples + 4 * n, 0x01000100);
+    const auto play = [&](unsigned channel, Addr to, std::uint32_t frames) {
+        const std::uint32_t words[8] = {samples, to, 0x50000000 | 4 * frames, 1u << 19, 0, 0, 0, 0xFFFFFFFF};
+        for (Addr n = 0; n < 8; n++)
+            write(tags + 0x20 * channel + 4 * n, words[n]);
+        write(dmac + 0x80 * channel + 0x20, tags + 0x20 * channel);
+    };
+    play(5, 0xE0490100, 192);
+    m.scheduler.advance(kMillisecond);
+    codec(0x29, 0x1F9 - 6);
+    m.scheduler.advance(kMillisecond);
+    for (const Addr mixer : {0xE04A0000, 0xE04B0000, 0xE04C0000}) {
+        write(mixer + 0x90, 0);  // whatever changes a mixer comes after what has been played
+        m.scheduler.advance(kMillisecond / 2);
+    }
+    m.scheduler.advance(kMillisecond);
+    const SoundFrame loud{256, 256}, low{256, 128};
+    CHECK((pieces == std::vector<std::pair<std::uint64_t, SoundFrame>>{{48, loud}, {48, low}, {24, low}, {24, low}, {48, low}}));
+    // The clock of an input of mixer 1, at 24,000: 48 frames take two milliseconds.
+    write(0xE04DC020, 1 << 16 | 1024), write(0xE04DC024, 1 << 16 | 1024), write(0xE04DC000, 8);
+    play(0, 0xE04B0100, 48);
+    std::uint32_t busy = 0;
+    m.scheduler.advance(kMillisecond * 3 / 2);
+    CHECK(m.arm_bus.read(dmac + 0x24, 4, busy) && busy == 1);
+    m.scheduler.advance(kMillisecond);
+    CHECK(m.arm_bus.read(dmac + 0x24, 4, busy) && busy == 0 && !m.cmep.diag.stopped());
+    // Its other one has no clock.
+    play(0, 0xE04B0140, 48);
+    CHECK(m.cmep.diag.stopped());
+}
+
 }  // namespace
 
 void register_sound_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -428,4 +481,5 @@ void register_sound_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["sound_goes_its_way"] = sound_goes_its_way;
     tests["sound_records"] = sound_records;
     tests["sound_rates"] = sound_rates;
+    tests["vita_machine_sound"] = vita_machine_sound;
 }

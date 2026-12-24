@@ -76,5 +76,5 @@ The machine is slower than a console. The window therefore plays each sound once
 at its right speed; the file has every sound at its place on the machine's clock.
 
 Tested by `audio_codec_registers`, `audio_codec_volumes`, `audio_mixer_gains`, `audio_mixer_unknown`,
-`sound_line_is_a_fifo`, `sound_line_changes_the_rate`, `sound_goes_its_way`, `sound_rates`, `sound_records`,
+`sound_line_is_a_fifo`, `sound_line_changes_the_rate`, `sound_goes_its_way`, `sound_rates`, `sound_records`, `vita_machine_sound`,
 `dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.
