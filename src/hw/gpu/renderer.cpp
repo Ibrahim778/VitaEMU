@@ -1188,7 +1188,7 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
     const auto add_bits = [&](const float* v, std::size_t count) {
         const std::size_t at = key.size();
         key.resize(at + count);
-        std::memcpy(&key[at], v, count * sizeof *v);
+        std::memcpy(key.data() + at, v, count * sizeof *v);  // there may be none
     };
     add(picture.look, picture.look >> 32);
     for (std::uint32_t at = picture.starts[tile]; at < picture.starts[tile + 1]; at++) {

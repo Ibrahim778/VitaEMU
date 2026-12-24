@@ -512,6 +512,31 @@ void gpu_picture_again() {
         }
 }
 
+// Corners that give their place and nothing else, more than once: such a triangle has no values at all.
+void gpu_picture_only_places() {
+    Scene s(4);
+    s.outputs = 4u << 24;
+    s.iterate = 0, s.pixels = {kStart, {0x5007'0609, 1u << 30 | 2u << 28 | 1u << 14 | 0x7F}};  // 0xFF turned left by 24
+    s.corners_program = {kStart, {0x3800'0521, 0x8F00'0000}, kEmitVertex};
+    s.background = s.held(s.picture);
+    const Words under(Scene::kWidth * Scene::kHeight, 0x1122'3344);
+    Words first;
+    for (unsigned n = 0; n < 4; n++) {
+        s.memory().write(s.picture, under.data(), under.size() * 4);
+        const std::uint64_t before = s.renderer.tiles_copied();
+        s.draw(sheet(-0.5f, -0.5f, 0.5f, 0.5f, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        s.renderer.finish();
+        Words out;
+        for (std::uint32_t at = 0; at < Scene::kWidth * Scene::kHeight; at++)
+            out.push_back(s.memory().word(s.picture + 4 * at));
+        CHECK(std::count(out.begin(), out.end(), 0xFF00'0000u) == Scene::kWidth * Scene::kHeight / 4);
+        CHECK(!n || out == first);
+        CHECK(n < 2 || s.renderer.tiles_copied() > before);
+        first = out;
+    }
+}
+
 // The background that is what the target held: read from there as from any texture that holds the same.
 void gpu_picture_over_itself() {
     const auto drawn = [](bool itself, unsigned kind) {
@@ -1232,6 +1257,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
     tests["gpu_picture_again"] = gpu_picture_again;
     tests["gpu_picture_over_itself"] = gpu_picture_over_itself;
+    tests["gpu_picture_only_places"] = gpu_picture_only_places;
     tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_apart"] = gpu_picture_apart;
     tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;
