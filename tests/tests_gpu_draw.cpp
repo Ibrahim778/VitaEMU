@@ -513,7 +513,7 @@ void gpu_picture_over_itself() {
     const auto drawn = [](bool itself, unsigned kind) {
         Scene s(4);
         std::mt19937 random(kind);
-        Words pixels(Scene::kWidth * Scene::kHeight);
+        Words pixels(2 * Scene::kWidth * Scene::kHeight);
         for (std::uint32_t& p : pixels)
             p = random();
         s.picture = s.put(pixels, 4096) + (kind == 1 ? 0x40 : 0);  // lines that cross pages in their middle
@@ -531,15 +531,17 @@ void gpu_picture_over_itself() {
             s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
         if (kind == 6)
             s.format = 0x1'0000 | 1u << 20;  // memory has the channels in another order
+        if (kind == 7)
+            s.stride = 128;  // not how the lines of the texture lie
         s.draw(sheet(-0.5f, -0.5f, 0.3f, 0.7f, 0, 1, 0, 0, 0.5f), {0, 1, 2, 3}, 3);
         s.render();
         Words out;
         for (std::uint32_t n = 0; n < pixels.size(); n++)
             out.push_back(s.memory().word(s.picture + 4 * n));
-        CHECK(kind > 1 || (out[0] == pixels[0] && out.back() == pixels.back()));
+        CHECK(kind > 1 || (out[0] == pixels[0] && out.back() == pixels.back()));  // where nothing is drawn
         return out;
     };
-    for (unsigned kind = 0; kind < 7; kind++)
+    for (unsigned kind = 0; kind < 8; kind++)
         CHECK(drawn(true, kind) == drawn(false, kind));
 }
 

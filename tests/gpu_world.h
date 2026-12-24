@@ -108,7 +108,7 @@ struct Scene : World {
     std::uint32_t sampling = 0;
     // A texture that the background is, pixel by pixel, and the program that is given it
     Words background;
-    std::vector<std::array<std::uint32_t, 2>> behind{kStart, show(0, 0), kEnd};
+    std::vector<std::array<std::uint32_t, 2>> behind{kStart, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 1}}), kEnd};  // o0 = pa0
     // The vertices' program: their eight registers as they are
     std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;

@@ -66,6 +66,14 @@ void gpu_programs_known() {
     const std::uint32_t words2[2] = {low2, high2};
     w.memory().write(kCode + (at << 3) + 8, words2, 8);
     CHECK(get(two).number != both.number);
+    // The first phase at another place: the second one is still where it was, and not as far away.
+    // What lies as far away there are the words that the second one had before.
+    const std::uint32_t second = w.shader({kStart, show(4, 0), kEnd}) >> 4, decoy = w.shader({kStart, show(4, 0), kEnd}) >> 4;
+    const std::uint32_t here = phases(second, 6), there = phases(second, 6);
+    CHECK((there >> 4) - (here >> 4) == decoy - second);
+    const ProgramCache::Known before = get(here);
+    w.memory().write(kCode + (second << 3) + 8, words2, 8);
+    CHECK(get(there).number != before.number);
     // The program that is known is longer than the memory: this one ends before
     const std::uint32_t end = 0x3F'FFF0;
     std::vector<std::array<std::uint32_t, 2>> code{kStart, show(0, 2), show(4, 6), kEnd};
