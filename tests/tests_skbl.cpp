@@ -571,7 +571,13 @@ void kernel_finds_adapter() {
         void detached() override {}
         void send(ByteSpan) override {}
     } network;
+    struct Program : MtpProgram {
+        void attached(MtpLink&) override {}
+        void detached() override {}
+        void event(const MtpMessage&) override {}
+    };
     Skbl s(real);
+    s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
     s.vm.attach_network(network, {2, 1, 2, 3, 4, 5});
     Controls in;
     in.network_adapter = true;
@@ -596,8 +602,10 @@ void kernel_finds_adapter() {
             found = (word(at + 4) & 0x7F) && (word(at + 4) >> 8 & 0xF);
     }
     CHECK(!s.vm.cmep.diag.stopped() && found);
-    // Pulled out while the driver uses it.
-    s.vm.set_controls({});
+    // Pulled out while the driver uses it, and the cable to a PC put in instead.
+    Controls cable;
+    cable.usb_cable = true;
+    s.vm.set_controls(cable);
     for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x54) & 5));
