@@ -219,7 +219,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
 
     std::unique_ptr<NetLink> network;
     if (request.network)
-        network = request.network(say, [&diag](const std::string& line) { diag.event(Channel::Net, "net: " + line); });
+        network = request.network(say, [&diag](const std::string& line) { diag.event(Channel::Net, line); });
     // An address of its own for each console, always the same: one that nobody was given
     // (bit 1 of the first byte), of a single station (bit 0 clear).
     const Lan9500::Mac mac = [&] {
