@@ -66,7 +66,7 @@ exposure writes what it chose into its registers, where the driver reads it, and
 when the driver holds it. A window, an increment or half a flip that is not modelled stops the run.
 The lens, the light and the sensor's own exposure are ours: `STANDINS.md`, 322 to 325.
 
-The unmodified Panoramic Camera follows the turning console by these pictures alone, without the motion sensors.
+The unmodified Panoramic Camera follows the turning console by these pictures. It takes the first frame at the R button and each next one by itself, once the view fits the guide within 3.6 degrees and the motion sensors say that the console is still: under 0.1 radians a second on each axis, and 1 g within a twentieth.
 
 ## The clock generator
 

@@ -32,11 +32,11 @@ No interrupt goes to the ARM; its driver asks every 8 ms while a program listens
 | `0x3000` | the program: version 0x1010 in 3.65 |
 | `0xF400`, `0xF800`, `0xFC00` | calibration blocks 2 (the compass, by the user), 1 (the compass) and 0 (the others) |
 
-It is `motion_flash.bin` in the console's folder. `install` makes it; a new update replaces the program and leaves the calibration. Blocks 0 and 1 are ours: they say what our sensors do, have serial number 0 and are nobody's factory data. The driver refuses to work without them. The chip writes flash itself when the user calibrates the compass, and with `--keep-writes` that is kept.
+It is `motion_flash.bin` in the console's folder. `install` makes it; a new update replaces the program and leaves the calibration. Blocks 0 and 1 are ours: they say what our sensors do, have serial number 0 and are nobody's factory data. The accelerometer's numbers in block 0 are in sixteenths of a count, as the chip gives its samples; a console from before that was known gets the right block with its next `install` or `vitaemu-fw console motion`. The driver refuses to work without them. The chip writes flash itself when the user calibrates the compass, and with `--keep-writes` that is kept.
 
 ## How it is held
 
-`Controls::Motion` says where the console shall be: pitch, roll and yaw in tenths of a degree, and whether it is shaken. It turns there at no more than 360 degrees a second, in steps of one scan of the converter (62.5 us), so that neither the PC's speed nor the slices change what the sensors feel. The movement gives the turn rate, the direction of gravity and that of the Earth's field, so the three sensors agree.
+`Controls::Motion` says where the console shall be: pitch, roll and yaw in tenths of a degree, and whether it is shaken. It turns there at no more than 360 degrees a second, in steps of one scan of the converter (62.5 us), so that neither the PC's speed nor the slices change what the sensors feel. An input file can ask for a slower turn: `turn -40 in 5000`, where the script gives a new place every 10 ms. The movement gives the turn rate, the direction of gravity and that of the Earth's field, so the three sensors agree.
 
 Flat on its back, screen up, a program gets an acceleration of (0, 0, -1).
 

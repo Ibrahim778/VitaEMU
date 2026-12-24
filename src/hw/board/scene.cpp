@@ -131,7 +131,9 @@ bool shelf(const Box& box, double x, double y, unsigned which, Colour& out) {
         out = {45, 32, 22};
         return true;
     }
-    out = any_colour(book, board, which);
+    // Some beside each other are of one set
+    out = any_colour(whole(at / 5 + chance(board, 0, which + 9)), board, which);
+    out = times(out, 0.7 + 0.4 * chance(book, board, which + 6));
     const double stripe = 0.06 + 0.1 * chance(book, board, which + 8);
     if (over > stripe && over < stripe + 0.025)
         out = {240, 230, 190};
@@ -140,17 +142,21 @@ bool shelf(const Box& box, double x, double y, unsigned which, Colour& out) {
     return true;
 }
 
-Colour papered(double x, double y, const Colour& paper, unsigned which) {
-    const long stripe = whole(x / 0.2);
-    Colour c = times(paper, (stripe % 2 ? 0.94 : 1.0) * (0.85 + 0.25 * cloud(x * 1.7, y * 1.7, which)));
-    // small flowers, one in each square of 0.2, not all in the same place
-    const long row = whole(y / 0.2);
-    const double fx = x - (static_cast<double>(stripe) + 0.25 + 0.5 * chance(stripe, row, which + 1)) * 0.2,
-                 fy = y - (static_cast<double>(row) + 0.25 + 0.5 * chance(stripe, row, which + 2)) * 0.2, r = fx * fx + fy * fy;
-    if (r < 0.0009 + 0.0006 * chance(stripe, row, which + 3))
-        c = r < 0.0002 ? Colour{250, 240, 170} : times(any_colour(stripe, row, which + 4), 0.8);
+// Plaster with stains of every size, the large ones the strongest, as in most of what there is
+// to see: programs that follow a picture go by these. Nothing in it repeats.
+Colour plaster(double x, double y, const Colour& paint, unsigned which) {
+    double light = 0.45, size = 1.1, much = 0.55;
+    for (unsigned n = 0; n < 6; n++, size *= 2.1, much *= 0.55)
+        light += much * cloud(x * size, y * size, which + n);
+    Colour c = times(paint, light);
+    // Leaves strewn on it, one in each square of 0.45, of any size and place
+    const long i = whole(x / 0.45), j = whole(y / 0.45);
+    const double r = 0.02 + 0.07 * chance(i, j, which + 10), fx = x - (static_cast<double>(i) + 0.2 + 0.6 * chance(i, j, which + 11)) * 0.45,
+                 fy = y - (static_cast<double>(j) + 0.2 + 0.6 * chance(i, j, which + 12)) * 0.45, lean = 1.4 * chance(i, j, which + 13) - 0.7;
+    if (fx * fx * 3 + (fy - lean * fx) * (fy - lean * fx) < r * r)
+        c = times(any_colour(i, j, which + 14), 0.75);
     if (y < -kFloor + 0.12)
-        c = {225, 220, 210};
+        c = times({225, 220, 210}, light);
     return c;
 }
 
@@ -174,14 +180,14 @@ Colour north_wall(double x, double y) {
     }
     if (picture({0.95, -0.1, 1.75, 0.6}, x, y, 100, c) || shelf({-2.7, -kFloor, -1.6, 0.7}, x, y, 110, c))
         return c;
-    return papered(x, y, {205, 190, 150}, 10);
+    return plaster(x, y, {205, 190, 150}, 10);
 }
 
 Colour east_wall(double x, double y) {
     Colour c{};
     if (shelf({-1.9, -kFloor, 0.1, 0.95}, x, y, 130, c) || picture({0.6, 0.0, 1.2, 0.85}, x, y, 140, c) || picture({1.45, -0.35, 2.1, 0.2}, x, y, 150, c))
         return c;
-    return papered(x, y, {150, 185, 170}, 20);
+    return plaster(x, y, {150, 185, 170}, 20);
 }
 
 Colour south_wall(double x, double y) {
@@ -199,7 +205,7 @@ Colour south_wall(double x, double y) {
     }
     if (picture({-1.7, -0.3, -0.7, 0.55}, x, y, 170, c) || picture({-0.45, 0.05, 0.0, 0.7}, x, y, 180, c) || picture({1.5, -0.2, 2.2, 0.6}, x, y, 190, c))
         return c;
-    return papered(x, y, {200, 160, 150}, 30);
+    return plaster(x, y, {200, 160, 150}, 30);
 }
 
 Colour west_wall(double x, double y) {
@@ -215,7 +221,7 @@ Colour west_wall(double x, double y) {
     }
     if (picture({-1.8, -0.4, -0.5, 0.6}, x, y, 200, c) || shelf({0.8, -kFloor, 2.0, 0.35}, x, y, 210, c) || picture({-0.25, -0.5, 0.55, 0.1}, x, y, 220, c))
         return c;
-    return papered(x, y, {165, 170, 205}, 40);
+    return plaster(x, y, {165, 170, 205}, 40);
 }
 
 Colour ground(double x, double y) {  // x east, y north

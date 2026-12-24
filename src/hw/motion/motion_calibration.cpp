@@ -54,8 +54,9 @@ Bytes neutral_inertial_block(const SensorScale& scale, unsigned board_type) {
         throw std::invalid_argument("no calibration for motion board type " + std::to_string(board_type));
     constexpr double kTurn = 500;      // degrees a second
     constexpr double kMiddle = 32768;  // the chip gives value x 32768 / reference
+    constexpr double kParts = 16;      // and the accelerometer in sixteenths of a count
     Bytes block = empty_block();
-    add_points(block, kAccelerometer, 1, scale.accel_zero, scale.accel_per_g);
+    add_points(block, kAccelerometer, 1, kParts * scale.accel_zero, kParts * scale.accel_per_g);
     add_points(block, kGyroscope, kTurn, kMiddle, kTurn * scale.gyro_per_dps * kMiddle / scale.gyro_zero);
     add(block, 0, kGyroscope, kZero, 0, {kMiddle, kMiddle, kMiddle});
     return block;

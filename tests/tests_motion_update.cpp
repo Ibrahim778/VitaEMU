@@ -124,6 +124,19 @@ void motion_console_folder() {
         next[at] = 0x42;
     CHECK(loaded.motion_flash() == next);
 
+    // Block 0 as it was made at first, with the accelerometer in whole counts, is made anew; one
+    // that is not ours stays.
+    SensorScale whole;
+    whole.accel_zero /= 16, whole.accel_per_g /= 16;
+    for (const bool ours : {true, false}) {
+        put(loaded.motion_flash(), 0xFC00, neutral_inertial_block(whole, 7));
+        loaded.motion_flash()[0xFC04] = ours ? 0 : 1;
+        const Bytes before(loaded.motion_flash().begin() + 0xFC00, loaded.motion_flash().end());
+        give_motion_chip(loaded, made_package(made_code(100, 77)));
+        CHECK(std::equal(inertial.begin(), inertial.end(), loaded.motion_flash().begin() + 0xFC00) == ours);
+        CHECK(ours || std::equal(before.begin(), before.end(), loaded.motion_flash().begin() + 0xFC00));
+    }
+
     write_file(dir / "motion_flash.bin", Bytes(0xFFFF));
     CHECK(throws<FormatError>([&] { (void)Console::load(dir); }));
     std::filesystem::remove_all(dir);
@@ -142,7 +155,15 @@ void motion_script() {
     CHECK(steps[2].controls.motion.shake && !steps[3].controls.motion.shake);
     CHECK(steps[4].controls.motion == (Controls::Motion{-900, 1800, -1800, false}));
     CHECK(steps[5].controls.motion.yaw == 70);
-    for (const char* bad : {"10 tilt", "10 tilt 1", "10 tilt 91 0", "10 tilt -91 0", "10 tilt 0 181", "10 tilt 0 -181", "10 turn 181",
+    // Slowly: a step every 10 ms, the last at the end; over the half turn it takes the short way.
+    const auto slow = parse_input_script("0 turn 170\n1000 turn -170 in 200\n2000 tilt 30 -9 in 25\n");
+    CHECK(slow.size() == 23 && slow[1].at == 1'010'000'000'000 && slow[20].at == 1'200'000'000'000);
+    CHECK(slow[1].controls.motion.yaw == 1710 && slow[9].controls.motion.yaw == 1790 && slow[10].controls.motion.yaw == -1800 && slow[20].controls.motion.yaw == -1700);
+    CHECK(slow[21].controls.motion == (Controls::Motion{150, -45, -1700, false}) && slow[22].controls.motion == (Controls::Motion{300, -90, -1700, false}));
+    CHECK(slow[22].at == 2'025'000'000'000);
+    const auto uneven = parse_input_script("0 turn 1 in 70\n");
+    CHECK(uneven.size() == 7 && uneven[0].controls.motion.yaw == 1 && uneven[6].controls.motion.yaw == 10);
+    for (const char* bad : {"10 turn 5 in", "10 turn 5 in 9", "10 turn 5 in 600001", "10 turn 5 on 100", "10 tilt 5 5 in 100 1", "10 tilt", "10 tilt 1", "10 tilt 91 0", "10 tilt -91 0", "10 tilt 0 181", "10 tilt 0 -181", "10 turn 181",
                             "10 turn -181", "10 turn", "10 turn -", "10 turn 1.5", "10 turn +1", "10 turn --1", "10 turn 1 2", "10 shake 1"}) {
         std::string said;
         try {

@@ -27,6 +27,7 @@ struct InputStep {
 //   9050 network in         the network's adapter; `network out`
 //   9100 tilt 45 -30        how it is held: pitch -90 to 90, roll -180 to 180, in degrees
 //   9200 turn -90           yaw, -180 to 180; to the left is positive
+//   9250 turn -50 in 3000   the same slowly, in so many milliseconds, by the shorter way; `tilt` too
 //   9300 shake              until `still`
 // The steps come in the order of their times; `start` is how things are before the first.
 // std::invalid_argument, with the line's number, for a line that is none of these.

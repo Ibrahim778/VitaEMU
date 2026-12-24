@@ -180,6 +180,10 @@ void motion_samples() {
     CHECK(flat.turn.size() > 20 && flat.pull.size() > 4 && !flat.field.empty());
     CHECK(flat.turn.back() == (std::array<int, 3>{32768, 32768, 32768}));
     CHECK(flat.pull.back() == (std::array<int, 3>{2048 * 16, 2048 * 16, 1448 * 16}));  // on its back
+    // That is what the calibration calls -1 g on the third axis, its sixth record.
+    const Bytes block = neutral_inertial_block({});
+    for (unsigned i = 0; i < 3; i++)
+        CHECK(std::bit_cast<float>(rd32(block, 12 + 5 * 20 + 8 + 4 * i)) == flat.pull.back()[i]);
     // Level, the top edge north: 25 microtesla there and 40 down, 0.3 a count.
     CHECK(flat.field.back() == (std::array<int, 3>{-83 * 8, 0, 133 * 8}));
 

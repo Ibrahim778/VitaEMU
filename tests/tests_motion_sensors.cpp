@@ -429,12 +429,13 @@ void motion_calibration_blocks() {
             MotionSensors sensors(scale, type);
             const Scan s = scan(sensors, pose);
             const Three chip = {s[0] * 32768.0 / s[1], s[2] * 32768.0 / s[3], s[4] * 32768.0 / s[5]};
-            const Vec3 w = turn_rate(inertial, chip, type), a = acceleration(inertial, {double(s[6]), double(s[7]), double(s[8])});
+            const Vec3 w = turn_rate(inertial, chip, type), a = acceleration(inertial, {s[6] * 16.0, s[7] * 16.0, s[8] * 16.0});
             const Vec3 g = pose.gravity(), r = pose.rate();
             CHECK(near(w, r.x, r.y, r.z, 0.5));
             CHECK(near(a, g.x, g.y, g.z, 0.5 / 600));
         }
-    CHECK(near(acceleration(inertial, {2048, 2048, 1448}), 0, 0, -1, 1e-6));
+    // The chip's program gives sixteenths of a count (motion_samples).
+    CHECK(near(acceleration(inertial, {2048 * 16, 2048 * 16, 1448 * 16}), 0, 0, -1, 1e-6));
     CHECK(near(turn_rate(inertial, {32768, 32768, 32768}, 7), 0, 0, 0, 1e-6));
 
     // The compass: two sets, each a zero and a scale; counts x scale / 10 is microtesla.
