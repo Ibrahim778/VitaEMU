@@ -205,12 +205,13 @@ void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel
             for (unsigned n = 0; n < lanes_; n++)
                 out[n] = static_cast<float>(static_cast<std::int32_t>(in[n] >> shift & ((1u << width) - 1)));
     }
+    // The sign's bit alone: std::fabs of a Debug build changes what is not a number.
     if (o.absolute)
         for (unsigned n = 0; n < lanes_; n++)
-            out[n] = std::fabs(out[n]);
+            out[n] = std::bit_cast<float>(std::bit_cast<std::uint32_t>(out[n]) & 0x7FFF'FFFF);
     if (o.negate)
         for (unsigned n = 0; n < lanes_; n++)
-            out[n] = -out[n];
+            out[n] = std::bit_cast<float>(std::bit_cast<std::uint32_t>(out[n]) ^ 0x8000'0000);
 }
 
 // Every write of a register comes here: only the lanes that take part change, and only these bits.
