@@ -360,42 +360,72 @@ void folder_host_receives_object() {
     fs::remove_all(root);
 }
 
-// Music that has only files is a plain list; a folder beside them changes that. A folder below is the same.
+// Videos that have only files is a plain list; a folder beside them changes that. A folder below is the same.
 void folder_host_mixed_lists() {
     const fs::path root = scratch_dir("usb_mixed");
-    write_file(root / "Music" / "a.mp3", Bytes(10, 1));
+    write_file(root / "Videos" / "a.mp4", Bytes(10, 1));
     Console c(root);
     c.connect();
-    CHECK(has(c.list(1), "<music index=\"0\" ohfiParent=\"1\" ohfi=\"256\"") && !has(c.list(1), "<folder"));
-    c.answers[0x9534] = words({1, 0, 0x55});
-    c.answers[0x1008] = object_info("b.mp3", 1);
+    CHECK(has(c.list(3), "<video index=\"0\" ohfiParent=\"3\" ohfi=\"256\"") && !has(c.list(3), "<folder"));
+    c.answers[0x9534] = words({3, 0, 0x55});
+    c.answers[0x1008] = object_info("b.mp4", 1);
     c.answers[0x1009] = Bytes{1};
     c.event(0xC122, {7});
-    CHECK(has(c.list(1), "fileName=\"b.mp3\"") && !has(c.list(1), "<folder"));
+    CHECK(has(c.list(3), "fileName=\"b.mp4\"") && !has(c.list(3), "<folder"));
 
-    write_file(root / "Music" / "x" / "c.mp3", Bytes(10, 1));
-    write_file(root / "Music" / "x" / "y" / "d.mp3", Bytes(10, 1));
+    write_file(root / "Videos" / "x" / "c.mp4", Bytes(10, 1));
+    write_file(root / "Videos" / "x" / "y" / "d.mp4", Bytes(10, 1));
     c.connect();  // loose 256, a 257, b 258, x 259, its loose ones 260, c 261, y 262, d 263
-    CHECK(has(c.list(1), "ohfi=\"256\"") && has(c.list(1), "ohfi=\"259\"") && !has(c.list(1), "<music"));
-    CHECK(has(c.list(259), "name=\"x\"") && has(c.list(259), "name=\"y\"") && !has(c.list(259), "<music"));
-    CHECK(has(c.list(260), "c.mp3") && has(c.list(262), "d.mp3"));
+    CHECK(has(c.list(3), "ohfi=\"256\"") && has(c.list(3), "ohfi=\"259\"") && !has(c.list(3), "<video"));
+    CHECK(has(c.list(259), "name=\"x\"") && has(c.list(259), "name=\"y\"") && !has(c.list(259), "<video"));
+    CHECK(has(c.list(260), "c.mp4") && has(c.list(262), "d.mp4"));
     c.event(0xC122, {7});  // into the top folder, then into x
-    CHECK(has(c.list(256), "fileName=\"b (2).mp3\"") && fs::exists(root / "Music" / "b (2).mp3"));
+    CHECK(has(c.list(256), "fileName=\"b (2).mp4\"") && fs::exists(root / "Videos" / "b (2).mp4"));
     c.answers[0x9534] = words({259, 0, 0x55});
     c.event(0xC122, {7});
-    CHECK(has(c.list(260), "fileName=\"b.mp3\"") && fs::exists(root / "Music" / "x" / "b.mp3"));
+    CHECK(has(c.list(260), "fileName=\"b.mp4\"") && fs::exists(root / "Videos" / "x" / "b.mp4"));
 
     // the first file to arrive beside nothing but folders
-    fs::remove_all(root / "Music");
-    write_file(root / "Music" / "x" / "c.mp3", Bytes(10, 1));
+    fs::remove_all(root / "Videos");
+    write_file(root / "Videos" / "x" / "c.mp4", Bytes(10, 1));
     c.connect();
-    c.answers[0x9534] = words({1, 0, 0x55});
+    c.answers[0x9534] = words({3, 0, 0x55});
     c.event(0xC122, {7});
-    CHECK(!has(c.list(1), "<music") && has(c.list(1), "name=\"Music\"") && c.reported(0x2001));
+    CHECK(!has(c.list(3), "<video") && has(c.list(3), "name=\"Videos\"") && c.reported(0x2001));
     fs::remove_all(root);
 }
 
 // The PC cannot keep what comes: the console hears of it, no piece is left, and the next task is answered.
+// Music opens folders of the kind "album" alone, and copies whatever is ticked as a song. So every folder
+// is an album of its own songs in the top list, however deep it lies, and no album is in an album.
+void folder_host_music_albums() {
+    const fs::path root = scratch_dir("usb_albums");
+    write_file(root / "Music" / "z.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Band" / "b.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Band" / "First" / "a.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Empty" / "note.txt", Bytes(10, 1));
+    write_file(root / "Music" / "Only" / "Inside" / "c.mp3", Bytes(10, 1));
+    Console c(root);
+    c.connect();  // loose 256, Band 257, First 258, a 259, b 260, Inside 261, c 262, z 263
+    const std::string top = c.list(1);
+    for (const char* name : {"Music", "Band", "Band - First", "Only - Inside"})
+        CHECK(has(top, std::string(" name=\"") + name + "\" title=\"" + name + "\""));
+    CHECK(has(top, "ohfi=\"261\"") && has(top, "type=\"16777221\"") && !has(top, "type=\"16777217\""));
+    CHECK(!has(top, "<music") && !has(top, "\"Only\"") && !has(top, "Empty"));
+    c.event(0xC104, {7, 1, 0});
+    CHECK(c.request(0x9513)->parameters.at(1) == 4);
+    for (const std::uint32_t album : {256u, 257u, 258u, 261u})
+        CHECK(has(c.list(album), "<music") && !has(c.list(album), "<folder"));
+    CHECK(has(c.list(257), "b.mp3") && !has(c.list(257), "a.mp3") && has(c.list(258), "a.mp3"));
+
+    c.answers[0x9534] = words({257, 0, 0x55});  // a song for Band goes into its folder and its list
+    c.answers[0x1008] = object_info("n.mp3", 1);
+    c.answers[0x1009] = Bytes{1};
+    c.event(0xC122, {7});
+    CHECK(has(c.list(257), "n.mp3") && fs::exists(root / "Music" / "Band" / "n.mp3"));
+    fs::remove_all(root);
+}
+
 void folder_host_cannot_write() {
     const fs::path root = scratch_dir("usb_cannot_write");
     write_file(root / "Photos", Bytes{1});  // a file where the folder should be
@@ -549,6 +579,7 @@ void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tes
     tests["folder_host_sends_object"] = folder_host_sends_object;
     tests["folder_host_receives_object"] = folder_host_receives_object;
     tests["folder_host_mixed_lists"] = folder_host_mixed_lists;
+    tests["folder_host_music_albums"] = folder_host_music_albums;
     tests["folder_host_cannot_write"] = folder_host_cannot_write;
     tests["folder_host_unknown_event"] = folder_host_unknown_event;
     tests["folder_host_paths"] = folder_host_paths;

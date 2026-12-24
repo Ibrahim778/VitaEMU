@@ -45,8 +45,8 @@ const Type kTypes[] = {
     {".mp4", 3, 1, 0},
 };
 const char* const kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
-constexpr int kPhotos = 2;
-const std::uint32_t kFolderMask[] = {0x01000000, 0x02000000, 0x04000000};
+constexpr int kMusic = 1, kPhotos = 2;
+const std::uint32_t kFolderType[] = {0x01000005, 0x02000001, 0x04000001};  // an album, or a plain folder
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -375,13 +375,25 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
     const auto folder = [&](const fs::path& path) {
         return fs::symlink_status(path, ec).type() == fs::file_type::directory && depth < kMaxDepth;
     };
-    const bool apart = (category == kPhotos && depth == 0) ||
-                       std::any_of(found.begin(), found.end(), [&](const auto& f) { return folder(f.second); });
-    if (apart && std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); }))
+    const bool files = std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); });
+    const bool folders = std::any_of(found.begin(), found.end(), [&](const auto& f) { return folder(f.second); });
+    // Music opens albums alone, and copies whatever is ticked in one as a song. So each folder with
+    // songs is an album in the top list, however deep it lies, and none is inside another.
+    const bool album = category == kMusic && depth > 0;
+    if (files && !album && (folders || (category == kPhotos && depth == 0)))
         parent_of_files = loose(parent);  // before the others
+    if (files && album) {
+        parent_of_files = add(dir, kMusic, category, true);
+        std::string& name = items_.back().name;
+        name.clear();
+        for (const fs::path& part : dir.lexically_relative(root_ / kFolders[0]))
+            name += (name.empty() ? "" : " - ") + utf8(part);
+    }
     for (const auto& [name, path] : found) {
         // links and junctions are left out: nothing outside the folder is offered
-        if (folder(path)) {
+        if (folder(path) && category == kMusic) {
+            scan(path, kMusic, category, depth + 1);
+        } else if (folder(path)) {
             scan(path, add(path, parent, category, true), category, depth + 1);
         } else if (offered(path)) {
             add(path, parent_of_files, category, false);
@@ -438,7 +450,7 @@ std::string FolderHost::element(const Item& item, std::size_t index) const {
                          attribute("ohfi", item.ohfi) + attribute("size", total_size(item)) +
                          attribute("dateTimeCreated", date(item.time));
     if (item.folder)
-        return "<folder" + common + attribute("type", kFolderMask[item.category - 1] | 1) +
+        return "<folder" + common + attribute("type", kFolderType[item.category - 1]) +
                attribute("name", item.name) + attribute("title", item.name) +
                attribute("numOfItems", children(item.ohfi).size()) + "/>";
 
