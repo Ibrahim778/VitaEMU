@@ -13,7 +13,7 @@ namespace {
 constexpr Picoseconds kMs = 1'000'000'000;
 constexpr Addr kPort = armmap::usb_host[2];
 constexpr std::uint32_t kThere = 1, kChanged = 2, kEnabled = 4;
-constexpr Lan9500::Mac kMac = {2, 1, 2, 3, 4, 5};
+constexpr NetAdapter::Mac kMac = {2, 1, 2, 3, 4, 5};
 
 struct FakeNetwork : NetLink {
     unsigned ins = 0, outs = 0;
@@ -27,8 +27,8 @@ struct FakeNetwork : NetLink {
 struct Rig {
     FakeNetwork network;
     std::unique_ptr<VitaMachine> m = std::make_unique<VitaMachine>(MachineOptions{.dram_bytes = 0x100000});
-    Rig() {
-        m->attach_network(network, kMac);
+    explicit Rig(NetAdapter::Kind kind = NetAdapter::Kind::Smsc) {
+        m->attach_network(network, kMac, kind);
         put(armmap::pervasive + 0x1090 + 8, 0);  // out of reset
         put(kPort + 0x10, 1);                    // it runs, has the port, and the port has power
         put(kPort + 0x50, 1);
@@ -40,10 +40,35 @@ struct Rig {
         CHECK(m->arm_bus.read(kPort + 0x54, 4, v));
         return v;
     }
+    // The vendor and the product, asked for as the host controller does: one queue head, a SETUP and an IN.
+    std::uint32_t who() {
+        constexpr Addr kHead = armmap::dram + 0x1000, kFirst = kHead + 0x80, kSecond = kHead + 0xC0, kLast = kHead + 0x100,
+                       kAsked = kHead + 0x200, kData = kHead + 0x300;
+        const auto transfer = [&](Addr at, Addr next, std::uint32_t token, Addr buffer) {
+            put(at, next), put(at + 4, 1), put(at + 8, token), put(at + 12, buffer);
+            for (unsigned i = 1; i < 5; i++)
+                put(at + 12 + 4 * i, 0);
+        };
+        put(kAsked, 0x01000680), put(kAsked + 4, 0x00120000);
+        transfer(kFirst, kSecond, 8u << 16 | 0xE80, kAsked);
+        transfer(kSecond, kLast, 0x80000000 | 18u << 16 | 0xD80, kData);
+        transfer(kLast, 1, 0x80000000 | 0x8C80, 0);
+        put(kHead, kHead | 2), put(kHead + 4, 64u << 16 | 0xE000), put(kHead + 8, 0x40000000), put(kHead + 12, 0);
+        put(kHead + 16, kFirst), put(kHead + 20, 1);
+        for (unsigned i = 6; i < 12; i++)
+            put(kHead + 4 * i, 0);
+        put(kPort + 0x28, kHead);
+        put(kPort + 0x10, 0x21);
+        m->scheduler.advance(10 * kMs);
+        std::uint32_t token = 0, out = 0;
+        CHECK((m->arm_bus.read(kLast + 8, 4, token) && !(token & 0xC0)));
+        CHECK(m->arm_bus.read(kData + 8, 4, out));
+        return out;
+    }
 };
 
-void plug() {
-    Rig g;
+void plug_kind(NetAdapter::Kind kind, std::uint32_t who) {
+    Rig g(kind);
     CHECK(!(g.port() & kThere) && g.network.ins == 0);
     g.m->set_network_adapter(true);
     g.m->set_network_adapter(true);  // it is in already
@@ -56,6 +81,7 @@ void plug() {
     g.put(kPort + 0x54, 0x1000);
     g.m->scheduler.advance(2 * kMs);
     CHECK((g.port() & (kThere | kEnabled)) == (kThere | kEnabled));
+    CHECK(g.who() == who);
     g.m->set_network_adapter(false);
     CHECK(!(g.port() & (kThere | kEnabled)) && (g.port() & kChanged) && g.network.outs == 1 && !g.network.on_frame);
     // A new adapter each time: the port has to be reset again.
@@ -64,6 +90,11 @@ void plug() {
     // The network outlives the machine, which lets go of it while its clock is there.
     g.m.reset();
     CHECK(g.network.outs == 2 && !g.network.on_frame);
+}
+
+void plug() {
+    plug_kind(NetAdapter::Kind::Smsc, 0x95000424);
+    plug_kind(NetAdapter::Kind::Realtek, 0x81520BDA);
 }
 
 void refused() {

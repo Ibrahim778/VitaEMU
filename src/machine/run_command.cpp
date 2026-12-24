@@ -223,12 +223,12 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                   [&diag](const std::string& why) { diag.stop("network", why); });
     // An address of its own for each console, always the same: one that nobody was given
     // (bit 1 of the first byte), of a single station (bit 0 clear).
-    const Lan9500::Mac mac = [&] {
+    const NetAdapter::Mac mac = [&] {
         Bytes from = console.fingerprint();
         for (const char c : std::string("network adapter"))
             from.push_back(static_cast<std::uint8_t>(c));
         const Bytes digest = sha256(from);
-        Lan9500::Mac out;
+        NetAdapter::Mac out;
         std::copy_n(digest.begin(), out.size(), out.begin());
         out[0] = static_cast<std::uint8_t>((out[0] | 2) & ~1);
         return out;
@@ -345,7 +345,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
         }
         if (network) {
-            on->attach_network(*network, mac);
+            on->attach_network(*network, mac, request.network_adapter);
             on->set_controls(user);  // and so does the adapter
         }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +

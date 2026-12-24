@@ -245,7 +245,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
-    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/lan9500.cpp
+    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/net_adapter.cpp src/hw/usb/lan9500.cpp src/hw/usb/rtl8152.cpp
     src/hw/usb/udc.cpp
     src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
@@ -358,7 +358,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
-    tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_router.cpp tests/tests_network.cpp
+    tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_rtl8152.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
     tests/tests_vs0patch.cpp)
@@ -406,6 +406,10 @@ set(lan9500_tests
     lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_send
     lan9500_receive lan9500_filter lan9500_queue lan9500_unknown lan9500_power)
 
+set(rtl8152_tests
+    rtl8152_descriptors rtl8152_registers rtl8152_start rtl8152_phy rtl8152_send rtl8152_receive
+    rtl8152_filter rtl8152_queue rtl8152_gate rtl8152_unknown rtl8152_power)
+
 set(router_tests
     router_arp router_dhcp router_dhcp_broken router_icmp router_udp router_fragments router_dns router_timing router_drops router_garbage
     )
@@ -433,7 +437,7 @@ set(vs0patch_tests
     vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
-        ${ehci_tests} ${lan9500_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
+        ${ehci_tests} ${lan9500_tests} ${rtl8152_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests} ${vs0patch_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip

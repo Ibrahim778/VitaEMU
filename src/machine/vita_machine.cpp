@@ -439,21 +439,22 @@ void VitaMachine::set_usb_cable(bool in) {
     udc_->set_cable(in);
 }
 
-void VitaMachine::attach_network(NetLink& network, const Lan9500::Mac& mac) {
+void VitaMachine::attach_network(NetLink& network, const NetAdapter::Mac& mac, NetAdapter::Kind kind) {
     if (network_)
         throw std::logic_error("VitaMachine: there is a network already");
     network_ = &network;
     mac_ = mac;
+    adapter_kind_ = kind;
 }
 
 VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to)
-    : port(in), network(to), chip(machine.mac_, machine.cmep.diag) {
-    chip.on_send = [this](ByteSpan frame) { network.send(frame); };
-    network.on_frame = [this](ByteSpan frame) { chip.receive(frame); };
+    : port(in), network(to), chip(make_net_adapter(machine.adapter_kind_, machine.mac_, machine.cmep.diag)) {
+    chip->on_send = [this](ByteSpan frame) { network.send(frame); };
+    network.on_frame = [this](ByteSpan frame) { chip->receive(frame); };
     network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
-    chip.set_cable(true);
-    chip.set_powered(true);
-    port.plug(&chip);
+    chip->set_cable(true);
+    chip->set_powered(true);
+    port.plug(chip.get());
 }
 
 VitaMachine::Adapter::~Adapter() {
