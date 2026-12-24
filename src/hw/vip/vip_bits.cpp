@@ -643,6 +643,7 @@ std::uint32_t VipBits::read(unsigned reg) {
     case 0x7002: return mode_;
     case 0x7003: return status_;
     case 0x7016: return start_;
+    case 0x7017: return nal_bits_ - 8 * std::min(next_raw_, nal_bits_ / 8);
     case 0x7019: return value_;
     case 0x701a: return golomb_bits_;
     case 0x701b:

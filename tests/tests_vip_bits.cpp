@@ -289,7 +289,9 @@ void vip_bits_reads() {
     Writer w;
     w.u(0x5a, 8).u(0x12345678, 32).ue(0).ue(300).se(-7).u(0, 32).u(0xfeed, 16);
     CHECK(rig.open(unit(0x67, w.end()), 5) == 0x67);
+    const std::uint32_t left = rig.r(0x7017);
     CHECK(rig.read(8) == 0x5a);
+    CHECK(left < rig.length * 8 && rig.r(0x7017) == left - 8);  // what is not taken from the buffer yet
     CHECK(rig.read(32) == 0x12345678);
     CHECK(rig.golomb() == 0 && rig.r(0x701a) == 1);
     CHECK(rig.golomb() == 300 && rig.r(0x701a) == 17);
@@ -299,6 +301,7 @@ void vip_bits_reads() {
     CHECK(rig.read(16) == 0xfeed);
     CHECK(rig.r(0x701b) == 0);  // only the stop bit is left
     CHECK(rig.read(32) >> 25 == 0x40);
+    CHECK(rig.r(0x7017) == 0);
     // 7020: the words taken; written back after the same bytes are loaded again, the next bit
     // is the same one.
     Data many(1600);
