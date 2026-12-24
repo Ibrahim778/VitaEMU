@@ -723,9 +723,16 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 throw GpuUnknown("a shader that branches out of itself");
             i.offset = found->second;
         }
-        for (UsseInstruction& i : out.instructions)
+        out.primaries = 0;
+        for (UsseInstruction& i : out.instructions) {
             if (i.operation == Operation::Branch)
                 i.with_next = false;
+            // The most that one instruction reads or writes from a register on, and more
+            constexpr unsigned kReach = 16;
+            for (const UsseOperand* o : {&i.target, &i.source[0], &i.source[1], &i.source[2]})
+                if (o->bank == Bank::Primary)
+                    out.primaries = std::min(std::max(out.primaries, o->reg + i.repeat + kReach), kUsseRegisters);
+        }
         UsseMachine::prepare(out);
     };
     for (unsigned n = 0; n < kLongest; n++, at += 8) {

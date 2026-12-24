@@ -76,6 +76,8 @@ struct Texture {
     float level(float u_across, float v_across, float u_down, float v_down) const;
     // One pixel of every place. The levels: 0 and less show the texture at its size or larger; nullptr: all 0.
     void sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const;
+    // sample() and registers() in one
+    unsigned read(As as, unsigned values, const float* at_u, const float* at_v, const float* levels, std::uint32_t (*out)[64], unsigned count) const;
     std::uint32_t pixel(unsigned x, unsigned y) const { return pixels[std::size_t{y} * width + x]; }
     void pixel(unsigned x, unsigned y, unsigned n, float (*out)[64]) const {
         const std::size_t at = std::size_t{y} * width + x;
@@ -86,7 +88,11 @@ struct Texture {
 private:
     void sample_lanes(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const;
     void sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) const;
-    void sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const;  // the same, with AVX2
+    // Eight at once, with AVX2 (texture_eights.cpp): whether they are all of one kind that can be
+    // done so, and then the same as sample_one gives, or as registers() makes of it.
+    bool eight_alike(const float* levels, bool& smooth) const;
+    void sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const;
+    void read_eight(As as, unsigned values, const float* at_u, const float* at_v, bool smooth, std::uint32_t (*out)[64], unsigned lane) const;
 };
 
 // The compressed formats (texture_blocks.cpp). Channels come in the order in which a block holds

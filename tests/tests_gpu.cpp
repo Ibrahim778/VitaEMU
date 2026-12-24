@@ -51,7 +51,13 @@ void gpu_workers() {
             what = e.what();
         }
         CHECK(what == "100");
-        workers.run(3, [](unsigned, std::size_t) {});  // still works
+        // Many short lists one after the other: who comes late takes nothing of the next
+        for (std::size_t round = 0; round < 5000; round++) {
+            std::array<std::atomic<int>, 7> done{};
+            workers.run(round % 7, [&, round](unsigned, std::size_t n) { done[n] += static_cast<int>(round); });
+            for (std::size_t n = 0; n < 7; n++)
+                CHECK(done[n] == (n < round % 7 ? static_cast<int>(round) : 0));
+        }
     }
 }
 
@@ -230,6 +236,22 @@ void gpu_texture_eight_agree() {
                     for (unsigned c = 0; c < 4; c++)
                         CHECK(bits(one[c][0]) == bits(many[c][n]));
                 }
+                // Read and made into registers in one, or in two steps
+                using As = Texture::As;
+                for (const As as : {As::Stored, As::Half, As::Float})
+                    for (unsigned values = as == As::Stored ? 4 : 1; values <= 4; values++)
+                        for (const float* const by : {static_cast<const float*>(nullptr), static_cast<const float*>(levels)}) {
+                            if (as == As::Stored && kind == 7)
+                                continue;
+                            std::uint32_t at_once[4][64], apart[4][64];
+                            for (const unsigned lanes : {64u, 21u}) {
+                                t.sample(u, v, by, many, lanes);
+                                const unsigned words = t.registers(as, values, many, apart, lanes);
+                                CHECK(t.read(as, values, u, v, by, at_once, lanes) == words);
+                                for (unsigned w = 0; w < words; w++)
+                                    CHECK(std::equal(apart[w], apart[w] + lanes, at_once[w]));
+                            }
+                        }
             }
 }
 

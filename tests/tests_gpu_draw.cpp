@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <random>
 #include <thread>
 #include <tuple>
 
 #include "core/ram_gate.h"
 #include "gpu_world.h"
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/renderer.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
@@ -163,6 +165,51 @@ void gpu_picture_vertex_texture() {
     CHECK(s.at(9, 9) == 0xFF00'FFFF);
 }
 
+// A register of a vertex that nothing is loaded into is 0, not what another program left there.
+void gpu_picture_vertex_registers() {
+    Scene s;
+    const auto usual = s.corners_program;
+    s.corners_program.insert(s.corners_program.begin() + 1, op(0x07, {{40, 5}, {35, 4}, {32, kPrimary}, {30, kPrimary}, {24, 15}, {18, 4}, {6, 2}}));  // pa8 to pa11 = pa4 to pa7
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.corners_program = usual;
+    s.corners_program[2] = op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 15}, {18, 2}, {6, 4}});  // the colour is pa8 to pa11
+    s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+    s.draw(sheet(0, -1, 1, 1, 0, 0, 1, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(60, 5) == 0);
+}
+
+// A program of one colour does not run at all: its triangle has the same pixels as that of a program that does.
+void gpu_picture_one_colour() {
+    for (const bool samples : {false, true}) {
+        const auto drawn = [&](bool one) {
+            Scene s;
+            if (samples)
+                s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+            s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+            Words vertices;
+            for (const auto& [x, y] : {std::pair{-0.9f, -0.8f}, std::pair{0.7f, -0.3f}, std::pair{-0.2f, 0.9f}}) {
+                const Words c = corner(x, y, 0, 1, 0, 0, 0, 1);
+                vertices.insert(vertices.end(), c.begin(), c.end());
+            }
+            if (one)  // 0 or 0xFF turned left by 24, and nothing comes in
+                s.iterate = 0, s.pixels = {kStart, {0x5007'0609, 1u << 30 | 2u << 28 | 1u << 14 | 0x7F}};
+            else  // the corners' colour
+                s.iterator = 0x0ED0'A00F, s.iterate = 0x0700'0032, s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+            s.draw(vertices, {0, 1, 2});
+            s.render();
+            Words out;
+            for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+                out.push_back(s.memory().word(s.picture + 4 * n));
+            return out;
+        };
+        const Words one = drawn(true);
+        CHECK(one == drawn(false));
+        const auto black = std::count(one.begin(), one.end(), 0xFF00'0000u), red = std::count(one.begin(), one.end(), 0xFF00'00FFu);
+        CHECK(black > 500 && red > 500);
+    }
+}
+
 // What a draw would need does not matter if none of its triangles is seen.
 void gpu_picture_unseen_texture() {
     const auto draw = [](std::uint32_t cull) {
@@ -231,6 +278,96 @@ void ram_gate_waits() {
     at[0x1234] = 11;
     CHECK(ram_gate::inside(at + 0x1234)[0] == 11 && ram_gate::inside(at + 0x3000)[0] == 7);
     other.join();
+}
+
+// Triangles of all sizes and kinds, over and through each other: the same bits however many
+// threads draw them, and with and without AVX2.
+void gpu_picture_same_every_way() {
+    const auto drawn = [](unsigned seed, unsigned workers, bool allowed) {
+        allow_eights(allowed);
+        std::mt19937 random(seed);
+        const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
+        const auto between = [&](float least, float most) { return least + (most - least) * static_cast<float>(random() % 10007) / 10006.0f; };
+        Scene s(workers);
+        const auto usual = s.pixels;
+        const std::uint32_t outputs = s.outputs, iterate = s.iterate, depth_stays = 0x10'0000;
+        if (seed % 3 == 1)
+            s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+        if (seed % 3 == 2)
+            s.samples = 0x4000'0000, s.places = 0xC448, s.mean = 0x40'0000;
+        Words texels(64 * 32);
+        for (std::uint32_t& t : texels)
+            t = random();
+        const std::uint32_t picture = s.put(texels, 4096), counts = s.put(Words(32, 5), 16);
+        for (unsigned n = 0; n < 24; n++) {
+            const float size = std::array{0.05f, 0.2f, 1.0f, 3.0f}[below(4)], x = between(-1.1f, 1.1f), y = between(-1.1f, 1.1f);
+            const bool leads_away = below(3) == 0;
+            Words vertices, indices;
+            for (unsigned c = 0; c < 6; c++) {
+                const float w = leads_away ? between(0.5f, 2.0f) : 1.0f;
+                const Words one = corner((x + between(-size, size)) * w, (y + between(-size, size)) * w, between(-1, 1) * w, w, between(-0.5f, 1.5f), between(-0.5f, 1), between(0, 1), between(0, 1));
+                vertices.insert(vertices.end(), one.begin(), one.end());
+                indices.push_back(c);
+            }
+            s.pixels = usual;
+            s.texture.clear();
+            s.outputs = outputs, s.iterate = iterate, s.coordinates = 0, s.iterator = 0;
+            s.state_words.clear();
+            s.front = (1u + below(7)) << 22 | (below(2) ? depth_stays : 0);
+            const auto textured = [&](std::uint32_t filter) {
+                s.texture = {filter, 3u << 29 | 0x0Cu << 24 | 63u << 12 | 31u, picture, 0x8000'0000u};
+                s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+            };
+            switch (below(8)) {
+            case 0:  // laid over what is there: the usual
+                break;
+            case 1:  // two of the 16-bit floats taken for one of 32
+                s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+                break;
+            case 2:  // one colour, whatever comes in: 0 or 0xFF turned left by 24
+                s.pixels = {kStart, {0x5007'0609, 1u << 30 | 2u << 28 | 1u << 14 | 0x7F}};
+                if (below(2))
+                    s.iterate = 0;
+                break;
+            case 3:  // that, and what is there laid over by it
+                s.pixels = {kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}, {0x8084'8ADD, 0x9000'0000}};
+                break;
+            case 4:  // some of the pixels go
+                s.pixels = {kStart, {0x4888'8505, 0xB003'8000}, {0xF930'0406, 0xF000'0102}, usual[1], usual[2]};
+                s.front |= 2u << 25;
+                break;
+            case 5:
+                textured(2u << 6 | 2u << 3);  // the nearest pixel
+                s.pixels = {kStart, show(0, 0), kEnd};
+                break;
+            case 6:
+                textured(below(2) ? 1u << 12 | 1u << 10 : 2u << 6 | 2u << 3 | 1u << 12 | 1u << 10);  // the mean of four
+                s.pixels = {kStart, show(0, 0), kEnd};
+                break;
+            default:  // counted
+                s.front |= 0x4000;
+                s.state_words = {{1, 7}};
+                break;
+            }
+            s.draw(vertices, indices);
+        }
+        s.detail_words = {{0, counts}};
+        s.render();
+        Words out;
+        for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+            out.push_back(s.memory().word(s.picture + 4 * n));
+        out.push_back(s.memory().word(counts + 4 * 7));
+        allow_eights(true);
+        return out;
+    };
+    unsigned colours = 0;
+    for (unsigned seed = 0; seed < 60; seed++) {
+        const Words once = drawn(seed, 1, false);
+        for (std::size_t n = 1; n < once.size(); n++)
+            colours += once[n] != once[n - 1];
+        CHECK(drawn(seed, 1, true) == once && drawn(seed, 16, true) == once && drawn(seed, 16, false) == once);
+    }
+    CHECK(colours > 60 * 400);  // there is something to be seen
 }
 
 void gpu_picture_copies() {
@@ -892,11 +1029,14 @@ void gpu_picture_lines_unknown() {
 
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
     tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_apart"] = gpu_picture_apart;
     tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;
     tests["gpu_picture_many_vertices"] = gpu_picture_many_vertices;
     tests["gpu_picture_vertex_texture"] = gpu_picture_vertex_texture;
+    tests["gpu_picture_vertex_registers"] = gpu_picture_vertex_registers;
+    tests["gpu_picture_one_colour"] = gpu_picture_one_colour;
     tests["gpu_picture_unseen_texture"] = gpu_picture_unseen_texture;
     tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
     tests["ram_gate_waits"] = ram_gate_waits;
