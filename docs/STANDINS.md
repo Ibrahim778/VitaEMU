@@ -234,6 +234,7 @@ this page, it is a bug.
 | 231 | A line leaves out the pixel at its second end and takes the one at its first, when its last-pixel bit is off. Of a pixel middle right on a side, the usual rule for triangles decides | The end rule of the hardware | the same | The same |
 | 232 | Lines are cut at the near plane as triangles are, have no front or back and are not culled. With two sides, a depth bias or a filled last pixel they stop | What the tiler does with them | the same | The same |
 | 233 | IFTU: a source of Y, Cb and Cr (from `0x10000` on) made into RGB takes the matrix at `0x104`, its two words of offsets taken off first and no limits; all else takes the one at `0x130`. Bit 0 of `+0x100` has no effect. With all nine coefficients 0 the first way stops | The hardware's choice and arithmetic. The driver's names for the blocks, its own numbers in them and the camera's picture coming out right speak for this | `src/hw/display/iftu.cpp`; `docs/hardware/display.md`; `iftu_matrices` | A conversion on a console with known numbers in both blocks |
+| 292 | A ring of the vector unit's loads (`$mb0`, `$me0`) is found by the lower 16 bits of its addresses, as the published description has it. One that lies across a multiple of 64 KB goes on 64 KB too high after its last element, and one that nobody set stops the run | What the hardware does there | `src/cpu/mep/mep_decode.cpp`; `docs/hardware/ivc2.md` | The pitch shifter of a game's sound on a console, with its memory across such a place |
 
 ## Proven against Sony's files
 

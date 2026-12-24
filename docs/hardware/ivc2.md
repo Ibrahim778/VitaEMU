@@ -74,8 +74,8 @@ ends one bundle after the one that `$rpe` names, as it does with instructions.
   register, compares two sums with 2 and with 32, uses this after it and adds the halves; the standard
   wants 0, 1 or 2 there. So each byte whose flag is set goes up by one. `STANDINS.md`, 121.
 
-Any other combination of bits stops the run, as do the addresses that wrap round. The core's DSP
-instruction (`1111 nnnn mmmm 0000`) is in [venezia-video.md](venezia-video.md).
+Any other combination of bits stops the run. The core's DSP instruction (`1111 nnnn mmmm 0000`) is in
+[venezia-video.md](venezia-video.md).
 
 The branches of the core on the flags, `bcpeq` and `bcpne`, look at the first flag only. The
 description compares all of them with the instruction's number, which is 0 in all 35 places; but there
@@ -85,6 +85,40 @@ over from before.
 The accesses that step their address afterwards (`lmcpa` and the like) have ten bits for the step. The
 upper two are inverted when bit 7 is set, so that a program with the eight bits of older cores means
 the same: `0F8` is -8, `380` is +128.
+
+## Rings
+
+Bits 10 and 11 of the second halfword of those accesses choose how the address goes on: 0 by the step, 2
+round the ring from `$mb0` to `$me0`, 3 round that from `$mb1` to `$me1`. 1 has no meaning, and the loads
+of bytes and halfwords without a sign have only 0.
+
+- The two registers hold 16 bits: the lower halves of the addresses of the first and the last element.
+- What is compared and replaced are the bits of the address up to the highest one set in either register.
+- If those of the address, as it was for the access, are the last element's, they become the first's,
+  whatever the step is. If not, the step is added: a step that jumps over the last element leaves the ring.
+- A ring whose registers are both 0 stops the run.
+
+So a ring that lies across a multiple of 64 KB goes wrong, here as in the description (`STANDINS.md`, 292).
+
+One program uses this: the pitch shifter of the games' sound library, `0087FF10`, for its ring of 1,024
+samples, which begins at any multiple of 8 (six loads, from `008803B8`; they stopped the run before). The test
+`ivc2_pitch_shifter` runs that program: the same samples give the same sound wherever in the ring they
+begin, and with a ratio of two a tone comes out an octave higher.
+
+## What the firmware of 3.65 holds
+
+Counted with this decoder, in the code itself; tables lie between and behind it.
+
+| Image | Instructions | Without a meaning here |
+|---|---|---|
+| Venezia's, all of `00800000`-`008EADD0` | 190,819, and 58,780 bundles | 3 `dret` |
+| The VIP's two, what calls and pointers reach | 65,830 | none |
+| 13 of the Cmep's modules, its kernel and the second loader, the same way | 56,000 | none; no vector instruction either |
+
+- `dret` is at `00800018`, `00800A2C` and `0080D3B8`: the way out of the debug exception. Nothing here
+  raises that one, so nothing comes to them (`STANDINS.md`, 18).
+- Products (1E) in Venezia's: 1,941 plain, 52 of immediate 1, all of them words, 355 of 2 and 311 of 3.
+- The `dsp` instruction has 34 different codes there, all of them the bit reader's or the bin writer's.
 
 Tested by the `ivc2_` tests, and by hand with pictures: a JPEG picture that the firmware makes is as
 good as one that another encoder makes with the same tables (27.29 and 27.30 dB against the original,

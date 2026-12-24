@@ -3,6 +3,7 @@
 #include <bit>
 #include <climits>
 #include <cstdint>
+#include <vector>
 
 #include "cpu/mep/mep.h"
 
@@ -75,6 +76,16 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
         c.reserved_instruction(first, second); \
         return;                               \
     }
+// A vector access whose address is stepped after it.
+#define STEPPED(first, second, access)                \
+    VECTOR(first, second);                            \
+    std::uint32_t after = RM;                         \
+    if (!step_address(c, second, after)) {            \
+        c.reserved_instruction(first, second);        \
+        return;                                       \
+    }                                                 \
+    access;                                           \
+    RM = after
 #define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
 
 struct MepOps {
@@ -97,6 +108,25 @@ struct MepOps {
         if (size == 8)
             return static_cast<std::uint64_t>(c.load(addr + 4, 4)) << 32 | low;
         return static_cast<std::uint64_t>(static_cast<std::int64_t>(static_cast<std::int32_t>(sext(low, 8 * size))));
+    }
+    // Where an address goes after its access: on by the displacement, or, in a ring, from the last
+    // element back to the first, whatever the displacement. The registers hold the lower halves of
+    // both places, and only the bits up to the highest one in either are looked at and replaced.
+    // False: bits without a meaning, or a ring that nobody has set.
+    static bool step_address(const MepCpu& c, std::uint32_t ext, std::uint32_t& address) {
+        const unsigned which = ext >> 10 & 3;
+        if (which != 0) {
+            const std::uint32_t begin = which == 2 ? CR(mb0) : CR(mb1), end = which == 2 ? CR(me0) : CR(me1);
+            if (which == 1 || (begin | end) == 0)
+                return false;
+            const std::uint32_t mask = 0xFFFFFFFFu >> std::countl_zero(begin | end);
+            if ((address & mask) == end) {
+                address = (address & ~mask) | begin;
+                return true;
+            }
+        }
+        address += DISP10;
+        return true;
     }
     static void compare_and_swap(MepCpu& c, std::uint32_t addr, unsigned size, std::uint32_t& rl, std::uint32_t rn) {
         const std::uint32_t expected = rl;
@@ -161,6 +191,26 @@ struct FirstWordIndex {
     }
 };
 
+// The rows that a first halfword's highest and lowest four bits leave, in the table's order: the
+// whole table is too long to go through for every instruction of two halfwords.
+struct RowsByGroup {
+    std::array<std::vector<const MepInsn*>, 256> rows;
+    static unsigned group(std::uint32_t first) { return (first >> 8 & 0xF0) | (first & 0xF); }
+    RowsByGroup() {
+        for (std::uint32_t g = 0; g < rows.size(); g++) {
+            const std::uint32_t first = (g & 0xF0) << 8 | (g & 0xF);
+            for (const MepInsn& insn : kTable)
+                if (((first ^ insn.match) & insn.mask & 0xF00F) == 0)
+                    rows[g].push_back(&insn);
+        }
+    }
+};
+
+const RowsByGroup& groups() {
+    static const RowsByGroup built;
+    return built;
+}
+
 const FirstWordIndex& index() {
     static const FirstWordIndex built;
     return built;
@@ -183,13 +233,13 @@ const MepInsn* mep_decode(std::uint16_t first, std::uint16_t second) {
     const std::uint32_t raw = first | static_cast<std::uint32_t>(second) << 16;
     const MepInsn* found = nullptr;
     int best = -1;
-    for (const MepInsn& insn : kTable) {
-        if ((raw & insn.mask) != insn.match)
+    for (const MepInsn* insn : groups().rows[RowsByGroup::group(first)]) {
+        if ((raw & insn->mask) != insn->match)
             continue;
-        const int specific = std::popcount(insn.mask);
+        const int specific = std::popcount(insn->mask);
         if (specific > best) {
             best = specific;
-            found = &insn;
+            found = insn;
         }
     }
     return found;

@@ -1,8 +1,14 @@
 // The vector unit of Venezia's cores and the bundles that use it (docs/hardware/ivc2.md).
 // Expected values are worked out by hand from the description of each operation.
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
+#include <random>
 #include <string>
+#include <vector>
 
 #include "core/bus.h"
 #include "core/diagnostics.h"
@@ -558,6 +564,190 @@ void ivc2_memory() {
     CHECK(taken(4, 0) && taken(4, 0xF0) && !taken(4, 0x0F) && !taken(5, 0) && !taken(5, 0xF0) && taken(5, 0x0F));
 }
 
+// The stepping accesses to a ring: at its last element the address goes back to the first, and
+// otherwise on by the step.
+void ivc2_rings() {
+    enum { kStore1, kStore2, kStore4, kStore8, kLoad1, kLoad2, kLoad4, kLoad8 };
+    struct Ring {
+        u32 mb0, me0, mb1, me1;
+    };
+    struct Result {
+        bool stopped;
+        u32 address;
+        u64 loaded;
+        std::unique_ptr<Rig> rig;
+    };
+    // One access of c1 at (r4), in the core's mode or as a bundle's part.
+    const auto go = [](unsigned kind, unsigned which, unsigned step, u32 address, Ring ring, bool bundle = false) {
+        Result r{false, 0, 0, std::make_unique<Rig>()};
+        auto& c = r.rig->cpu;
+        Asm a(kMain);
+        a.w2(0xF145, kind << 12 | which << 10 | step);
+        a.w2(0, 0);
+        r.rig->load(a, kMain);
+        c.ctrl[mepreg::psw] = bundle ? u32{meppsw::om} : 0;
+        c.write_ctrl(mepreg::mb0, ring.mb0);
+        c.write_ctrl(mepreg::me0, ring.me0);
+        c.write_ctrl(mepreg::mb1, ring.mb1);
+        c.write_ctrl(mepreg::me1, ring.me1);
+        c.gpr[4] = address;
+        c.vector.reg[1] = 0x1122334455667788;
+        r.rig->put64(address & ~7u, 0x8182838485868788);
+        c.run(1);
+        r.stopped = r.rig->diag.stopped();
+        r.address = c.gpr[4];
+        r.loaded = c.vector.reg[1];
+        return r;
+    };
+    constexpr unsigned k0 = 2, k1 = 3;
+    // A ring of five elements that begins at no round place; the registers have its lower half.
+    const Ring ring{kData + 0x108, kData + 0x128, kData + 0x208, kData + 0x210};
+    for (bool bundle : {false, true}) {
+        const Result on = go(kLoad8, k0, 8, kData + 0x120, ring, bundle), round = go(kLoad8, k0, 8, kData + 0x128, ring, bundle);
+        CHECK(!on.stopped && on.address == kData + 0x128 && on.loaded == 0x8182838485868788);
+        CHECK(!round.stopped && round.address == kData + 0x108 && round.loaded == 0x8182838485868788);
+    }
+    // The second ring is another one.
+    CHECK(go(kLoad8, k1, 8, kData + 0x128, ring).address == kData + 0x130);
+    CHECK(go(kLoad8, k1, 8, kData + 0x210, ring).address == kData + 0x208);
+    CHECK(go(kLoad8, k0, 8, kData + 0x210, ring).address == kData + 0x218);
+    // The address as it was decides, not the step: past the end there is no way back, and
+    // a step down from the end goes to the beginning too.
+    CHECK(go(kLoad8, k0, 16, kData + 0x120, ring).address == kData + 0x130);
+    CHECK(go(kLoad8, k0, 0x0F8, kData + 0x128, ring).address == kData + 0x108);
+    CHECK(go(kLoad8, k0, 0x0F8, kData + 0x108, ring).address == kData + 0x100);
+    CHECK(go(kLoad8, k0, 0x380, kData + 0x120, ring).address == kData + 0x1A0);
+    // Only the bits up to the highest of the two registers are compared and replaced.
+    const Ring low{0x10, 0x30, 0, 0};
+    CHECK(go(kLoad8, k0, 8, kData + 0x130, low).address == kData + 0x110);
+    CHECK(go(kLoad8, k0, 8, kData + 0x170, low).address == kData + 0x150);
+    CHECK(go(kLoad8, k0, 8, kData + 0x1E8, {0x100, 0x0E8, 0, 0}).address == kData + 0x1F0);
+    CHECK(go(kLoad8, k0, 8, kData + 0x0E8, {0x100, 0x0E8, 0, 0}).address == kData + 0x100);
+    // Every size. The lowest bits do not count for the access, but do for the comparison.
+    CHECK(go(kLoad1, k0, 1, kData + 0x131, {0x11, 0x31, 0, 0}).loaded == 0xFFFFFFFFFFFFFF87);
+    CHECK(go(kLoad1, k0, 1, kData + 0x131, {0x11, 0x31, 0, 0}).address == kData + 0x111);
+    CHECK(go(kLoad2, k0, 2, kData + 0x130, low).address == kData + 0x110 && go(kLoad2, k0, 2, kData + 0x131, low).address == kData + 0x133);
+    CHECK(go(kLoad2, k0, 2, kData + 0x131, low).loaded == 0xFFFFFFFFFFFF8788);
+    CHECK(go(kLoad4, k0, 4, kData + 0x130, low).address == kData + 0x110 && go(kLoad4, k0, 4, kData + 0x134, low).loaded == 0xFFFFFFFF81828384);
+    const auto stored = [&](unsigned kind, u32 at) {
+        const Result r = go(kind, k0, 4, at, low);
+        CHECK(!r.stopped && r.address == kData + 0x110 && r.loaded == 0x1122334455667788);
+        return u64{r.rig->mem32(kData + 0x134)} << 32 | r.rig->mem32(kData + 0x130);
+    };
+    CHECK(stored(kStore1, kData + 0x130) == 0x8182838485868788 && stored(kStore2, kData + 0x130) == 0x8182838485867788);
+    CHECK(stored(kStore4, kData + 0x130) == 0x8182838455667788 && stored(kStore8, kData + 0x130) == 0x1122334455667788);
+    // Without a meaning: the fourth form, a load without a sign, a ring that nobody set.
+    CHECK(go(kLoad8, 1, 8, kData, ring).stopped && go(12, k0, 1, kData, ring).stopped && go(13, k1, 2, kData, ring).stopped);
+    const Result unset = go(kLoad8, k0, 8, kData, {0, 0, 1, 2});
+    CHECK(unset.stopped && unset.address == kData && unset.loaded == 0x1122334455667788);
+    CHECK(go(kLoad8, k1, 8, kData, {1, 2, 0, 0}).stopped);
+}
+
+// Venezia's own pitch shifter for one channel (3.65, 0087FF10), the only program of the firmware
+// that goes round a ring with these: 1,024 samples of 8.24 behind its settings, on a multiple of 8.
+struct PitchShifter {
+    static constexpr u32 kImage = 0x800000, kFunction = 0x87FF10, kIn = 0x40000000, kOut = 0x40010000, kStack = 0x4002F000,
+                         kEnd = 0x40030000;
+    Bus bus;
+    Diagnostics diag;
+    MepCpu cpu{bus, diag};
+    explicit PitchShifter(const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        const std::vector<char> elf((std::istreambuf_iterator<char>(in)), {});
+        u32 at, size;  // of its second segment
+        CHECK(elf.size() > 0x100);
+        std::memcpy(&at, &elf[0x34 + 32 + 4], 4);
+        std::memcpy(&size, &elf[0x34 + 32 + 16], 4);
+        CHECK(std::size_t{at} + size <= elf.size() && size > 0x10'0000 && size < 0x20'0000);
+        const auto image = std::make_shared<Ram>(0x20'0000);
+        std::memcpy(image->bytes().data(), &elf[at], size);
+        bus.map_ram(kImage, image, 0, 0x20'0000, "image");
+        bus.map_ram(kIn, std::make_shared<Ram>(0x4'0000), 0, 0x4'0000, "memory");
+        bus.set_observer(&diag);
+        cpu.media_core = true;
+    }
+    void put(u32 at, u32 v) { CHECK(bus.write(at, 4, v)); }
+    std::int32_t get(u32 at) {
+        u32 v = 0;
+        CHECK(bus.read(at, 4, v));
+        return static_cast<std::int32_t>(v);
+    }
+    static u32 ring(u32 settings) { return (settings + 12 + 7) & ~7u; }
+    void run(u32 settings, u32 samples) {
+        cpu.reset();
+        cpu.ctrl[mepreg::psw] = meppsw::om;
+        cpu.ctrl[mepreg::lp] = kEnd;
+        put(kStack, 0);  // the first channel
+        cpu.gpr[15] = kStack;
+        cpu.gpr[1] = kIn;
+        cpu.gpr[2] = kOut;
+        cpu.gpr[3] = samples;
+        cpu.gpr[4] = settings;
+        cpu.set_pc(kFunction);
+        for (u32 n = 0; cpu.pc() != kEnd; n++) {
+            CHECK(n < samples * 400 + 400 && cpu.run(1).reason == StopReason::Budget);
+        }
+        CHECK(!diag.stopped());
+    }
+};
+
+void ivc2_pitch_shifter() {
+    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec" / "os0" / "kd" / "vnzimg.elf";
+    if (!std::filesystem::exists(file))
+        throw TestSkip("no fs_dec/os0/kd/vnzimg.elf");
+    PitchShifter p(file);
+    constexpr u32 kOne = 1 << 24, kHalfWay = 32 * kOne;
+    // The same samples give the same sound wherever in the ring they begin and wherever the ring
+    // is; around it lies something loud that must not be heard.
+    std::mt19937 random(5);
+    std::vector<u32> sound(1024);
+    for (u32& v : sound)
+        v = random() % (2 * kOne) - kOne;
+    std::vector<std::int32_t> expected;
+    for (u32 settings : {0x40021340u, 0x40027FE4u, 0x40021000u}) {
+        const u32 ring = PitchShifter::ring(settings);
+        for (u32 position = 0; position < 1024; position += position % 32 < 8 ? 1 : 8) {
+            for (u32 at = settings - 64; at < settings + 0x1080; at += 4)
+                p.put(at, 0x7F000000);
+            for (u32 i = 0; i < 1024; i++)
+                p.put(ring + 4 * ((position + i) % 1024), sound[i]);
+            p.put(settings, kOne + kOne / 3);
+            p.put(settings + 4, position);
+            p.put(settings + 8, kHalfWay + 0x12345678 % kHalfWay);
+            for (u32 i = 0; i < 8; i++)
+                p.put(PitchShifter::kIn + 4 * i, sound[i] / 2);
+            p.run(settings, 8);
+            CHECK(p.get(settings + 4) == static_cast<std::int32_t>((position + 8) % 1024));
+            std::vector<std::int32_t> out;
+            for (u32 i = 0; i < 8; i++)
+                out.push_back(p.get(PitchShifter::kOut + 4 * i));
+            if (expected.empty())
+                expected = out;
+            CHECK(out == expected && out[0] != 0 && out[0] != out[7]);
+        }
+    }
+    // A tone of 32 samples comes out one of 16 when the ratio is two.
+    constexpr u32 kSettings = 0x40021340, kSamples = 0x3000;
+    const double turn = 2 * 3.14159265358979323846 / 32;
+    for (u32 at = kSettings; at < kSettings + 0x1080; at += 4)
+        p.put(at, 0);
+    p.put(kSettings, 2 * kOne);
+    p.put(kSettings + 8, kHalfWay);
+    for (u32 i = 0; i < kSamples; i++)
+        p.put(PitchShifter::kIn + 4 * i, static_cast<u32>(static_cast<std::int32_t>(std::lround(std::sin(turn * i) * kOne / 2))));
+    p.run(kSettings, kSamples);
+    const auto strength = [&](double per_sample) {
+        double re = 0, im = 0;
+        for (u32 i = 1024; i < kSamples; i++) {
+            const double v = p.get(PitchShifter::kOut + 4 * i) / double{kOne};
+            re += v * std::cos(per_sample * i);
+            im += v * std::sin(per_sample * i);
+        }
+        return 2 * std::sqrt(re * re + im * im) / (kSamples - 1024);
+    };
+    CHECK(strength(2 * turn) > 0.2 && strength(turn) < 0.01);
+}
+
 // The bit reader. Its instruction is `dsp rn, rm, code`; here it is given what rn and rm hold.
 struct Bits {
     BitReader unit;
@@ -667,7 +857,7 @@ void ivc2_stops() {
     CHECK(stops(true, true, {0x0006, 0, 0, 0}));       // the core's part
     CHECK(!stops(false, true, {0xF037, 0x0044, 0, 0}) && stops(false, true, {0xF037, 0xF800, 0, 0}));
     // A core without the unit has none of this.
-    CHECK(stops(false, false, {0xF037, 0x0044}) && stops(false, false, {0x3142}) && stops(false, false, {0x181F}));
+    CHECK(stops(false, false, {0xF145, 0x7808}) && stops(false, false, {0xF037, 0x0044}) && stops(false, false, {0x3142}) && stops(false, false, {0x181F}));
 }
 
 }  // namespace
@@ -682,6 +872,8 @@ void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ivc2_bundles"] = ivc2_bundles;
     tests["ivc2_mode_changes"] = ivc2_mode_changes;
     tests["ivc2_memory"] = ivc2_memory;
+    tests["ivc2_rings"] = ivc2_rings;
+    tests["ivc2_pitch_shifter"] = ivc2_pitch_shifter;
     tests["ivc2_stops"] = ivc2_stops;
     tests["bit_reader_moves_bits"] = bit_reader_moves_bits;
     tests["bit_reader_watches_zeros"] = bit_reader_watches_zeros;
