@@ -9,7 +9,7 @@
 
 namespace vitaemu {
 
-// A page erases in 20 ms and a halfword programs in 50 us (docs/STANDINS.md row 207). Only
+// A page erases in 20 ms and a halfword programs in 50 us (docs/STANDINS.md, 210). Only
 // the calibration's pages can be written.
 class Stm32Flash : public Stm32Block {  // 0x40022000
 public:

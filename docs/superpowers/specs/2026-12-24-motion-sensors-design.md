@@ -122,7 +122,7 @@ the run. BKPT stops the run: the program uses it as a trap.
 ### Exceptions and system registers
 - Entry and return: 8-word stacking, tail chaining, no late arrival (row 206), `EXC_RETURN` to handler or thread on the main stack only.
 - NVIC: ISER, ICER, ICPR, IPR for lines 0-42; four priority bits; how they split into groups is taken from AIRCR.
-- SysTick: 0xE000E010, 14, 18. Reload 20000 clocks, that is 1.25 ms. The program counts each as one "10 ms" tick of its own [fw].
+- SysTick: 0xE000E010, 14, 18. Reload 20000 clocks. The program leaves the clock source at HCLK / 8, so that is its tick of 10 ms [fw].
 - SCB: VTOR, AIRCR (priority group, system reset), SCR (deep sleep; image 01), the system handlers' priorities.
 - Bit-band alias of the peripherals: used for RCC_CR (PLL on) and the CR1 of the USARTs [file]. Decode it in general for 0x42000000. The RAM
   alias is not used: it stops the run.
@@ -170,7 +170,7 @@ program needs. Another register, or another bit, stops the run.
 | PA9; PC11, PC12 | USART1 transmit; lights | recorded only |
 | PB6, PB7; PB8 | I2C1; data ready | the compass |
 | PB12; PB13-15 | host chip select, no pull; SPI2 | the ARM's SPI |
-| PC6 | open drain. Image 00: "a frame is ready". Image 01: high around STOP | GPIO0 port 28 [sum] |
+| PC6 | open drain. Image 00: "a frame is ready". Image 01: low around STOP, its output is inverted | GPIO0 port 28 [sum] |
 | PC7 | image 00: second line to the host. Image 01: input, not used | - |
 | PC8 | gyroscope standby, high is off | the gyroscope |
 | PC10 | pulled up. Image 00: board type | nothing driven, so high |
@@ -275,10 +275,10 @@ Details that matter:
 - Bit order: the driver sets the least significant bit first, and image 01 the same (board type 0). Compare both sides' setting; if they differ,
   turn the bits round, as the wire would.
 - In STOP the first frame is lost: SPI2 has no clock, the ARM reads 0xFF, and the edge wakes the chip. The driver knows this: if port 28 is
-  high it sends an empty frame, and waits 16 ms and 2 ms [fw]. So port 28 must be right, or the driver talks to a sleeping chip.
+  still high after its stop command it waits 16 ms for the chip to fall asleep, then it sends an empty frame, or resets an older chip [fw].
 
 **GPIO0 port 27** (output): program or loader, read at the end of reset. Which pin of the chip it reaches is not known; only the loader
-reads it. **Port 28** (input): PC6 with a pull-up [sum: image 01 raises PC6 exactly around STOP, and the driver tests port 28 after its stop command].
+reads it. **Port 28** (input): PC6 with a pull-up [sum: image 01 pulls PC6 low exactly around STOP, and the driver tests port 28 after its stop command].
 
 ## 7. The syscon's side
 The syscon's firmware runs for real, and **already does its part in every run** [code]:
@@ -361,7 +361,7 @@ the line number.
 
 ## 10. Cost, time, saving
 **How much runs.** At 16 MHz, one to two clocks an instruction: about 10 million instructions a second *while a program listens*, because the idle
-task spins. Interrupts: about 1000 a second from the ADC, 800 from SysTick, under 2000 from the compass and the link. While nobody listens
+task spins. Interrupts: about 1000 a second from the ADC, 100 from SysTick, under 2000 from the compass and the link. While nobody listens
 image 01 is in STOP: one comparison per slice. The driver stops the chip at the end of its own start.
 
 Guess: an interpreter with a decoded copy of the flash does 100-200 million instructions a second, so a chip in use takes 5-10 % of the
@@ -524,6 +524,8 @@ Check each test once by breaking the code.
 ## 12. Stand-ins, open questions, risks
 ### Proposed rows for docs/STANDINS.md
 Row 96 (nothing on SPI 1) is changed: only the panel's bus and boards without the chip remain.
+
+(As built they are rows 206 to 217.)
 
 | # | Stand-in | Replaces | Where | Removed by |
 |---|---|---|---|---|

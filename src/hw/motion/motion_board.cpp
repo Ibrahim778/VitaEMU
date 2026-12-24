@@ -21,8 +21,8 @@ namespace vitaemu {
 namespace {
 
 constexpr Addr kFlash = 0x08000000, kProgram = 0x08003000, kRam = 0x20000000;
-constexpr std::uint32_t kRamSize = 0x5000;            // docs/STANDINS.md row 205
-constexpr std::uint32_t kLoaderInfo = 0x200;          // all of the loader that is there: row 204
+constexpr std::uint32_t kRamSize = 0x5000;  // docs/STANDINS.md, 208
+constexpr std::uint32_t kLoaderInfo = 0x200;          // all of the loader that is there: 207
 constexpr Picoseconds kScanStep = 62'500'000;         // the console's movement goes on in these
 constexpr std::uint64_t kSettled = 32000, kShake = 4000;  // steps: two seconds, and a period of the shaking
 constexpr unsigned kA = 0, kB = 1, kC = 2;
@@ -291,7 +291,7 @@ struct MotionBoard::Chip {
         }
     }
 
-    // Everything but the flash, as after a reset and the loader: docs/STANDINS.md row 204.
+    // Everything but the flash, as after a reset and the loader: docs/STANDINS.md, 207.
     void reset_blocks() {
         later.clear();
         stopped = started = false;

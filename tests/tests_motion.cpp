@@ -195,21 +195,21 @@ void motion_samples() {
     CHECK(degrees > 89 && degrees < 91);
 }
 
-// Asked to stop measuring the chip goes to sleep, says so on its line, and wakes for a frame,
+// Asked to stop measuring the chip goes to sleep, pulls its line low, and wakes for a frame,
 // which is lost.
 void motion_sleep() {
     Host host;
-    CHECK(!host.board.host_line());
+    CHECK(host.board.host_line());
     host.listen();
     host.send({{kSelect, {3}}});
     host.run(50 * kMs);
-    CHECK(host.board.idle() && host.board.host_line());
+    CHECK(host.board.idle() && !host.board.host_line());
     const std::uint64_t slept_at = host.board.instructions();
     host.run(1000 * kMs);
     CHECK(host.board.instructions() == slept_at);
     CHECK(host.swap(Bytes(kFrame)) == Bytes(kFrame, 0xFF));
     host.run(16 * kMs);
-    CHECK(!host.board.host_line() && host.board.instructions() > slept_at);
+    CHECK(host.board.host_line() && host.board.instructions() > slept_at);
     host.got.clear();
     host.send({{kSelect, {0}}});
     host.send({{kDeviceInfo, {}}});

@@ -1,5 +1,5 @@
 // Reset and clock control, with the value line's second configuration register. The
-// oscillators and the PLL are ready at once (docs/STANDINS.md row 207).
+// oscillators and the PLL are ready at once (docs/STANDINS.md, 210).
 #pragma once
 
 #include <cstdint>
