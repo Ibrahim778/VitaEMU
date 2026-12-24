@@ -396,7 +396,7 @@ void VitaMachine::map_devkit() {
 // modelled, and nothing can be plugged into the host controllers.
 void VitaMachine::map_usb() {
     for (unsigned n = 0; n < 3; n++) {
-        const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), cmep.diag, scheduler, [this] { return now(); });
+        const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), arm_bus, cmep.diag, scheduler, [this] { return now(); });
         host->on_ohci_interrupt = [this, n](bool level) { gic_->set_line(145 + 2 * n, level); };
         host->on_ehci_interrupt = [this, n](bool level) { gic_->set_line(146 + 2 * n, level); };
         host->on_alarm_set = [this] { wake_ends_slice(); };

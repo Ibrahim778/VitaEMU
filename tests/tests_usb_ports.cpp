@@ -14,7 +14,8 @@ constexpr Picoseconds kMs = 1'000'000'000, kMicroframe = kMs / 8;
 struct Rig {
     Diagnostics diag;
     Scheduler scheduler;
-    UsbHostPorts p{"usb host 0", diag, scheduler, [this] { return scheduler.now(); }};
+    Bus bus;
+    UsbHostPorts p{"usb host 0", bus, diag, scheduler, [this] { return scheduler.now(); }};
     std::vector<bool> ehci, ohci;
     unsigned alarms = 0;
     Rig() {

@@ -243,7 +243,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
-    src/hw/usb/host_ports.cpp
+    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/lan9500.cpp
     src/hw/usb/udc.cpp
     src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
@@ -301,6 +301,11 @@ add_library(vitaemu_net STATIC
     src/host/net/net_socket.cpp)
 target_link_libraries(vitaemu_net PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32>)
 
+# The network behind the console's adapter. No sockets in it.
+add_library(vitaemu_router STATIC
+    src/host/net/packets.cpp src/host/net/router.cpp)
+target_link_libraries(vitaemu_router PUBLIC vitaemu_core)
+
 # The console's MTP carried to QCMA over them.
 add_library(vitaemu_usb_bridge STATIC
     src/host/usb/qcma_bridge.cpp)
@@ -316,7 +321,7 @@ add_library(vitaemu_kit STATIC
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
@@ -345,9 +350,10 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
+    tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
-        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion)
+        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion vitaemu_router)
 
 # The motion chip's, a list for each part of it.
 set(cortexm_tests
@@ -381,7 +387,18 @@ set(motion_update_tests
     motion_update_real
     )
 
+# The network, a list for each part of it.
+set(ehci_tests
+    )
+
+set(lan9500_tests
+    )
+
+set(router_tests
+    )
+
 foreach(t
+        ${ehci_tests} ${lan9500_tests} ${router_tests}
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip

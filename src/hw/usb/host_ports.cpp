@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <utility>
 
-#include "core/bus.h"
 
 namespace vitaemu {
 
@@ -29,13 +28,15 @@ std::string hex(std::uint32_t value) {
 
 }  // namespace
 
-UsbHostPorts::UsbHostPorts(std::string name, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : name_(std::move(name)), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {
+UsbHostPorts::UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
+    : name_(std::move(name)), memory_(memory), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {
     ehci_reset();
     ohci_reset();
 }
 
 UsbHostPorts::~UsbHostPorts() { scheduler_.cancel(frame_event_); }
+
+void UsbHostPorts::plug(UsbLink* device) { device_ = device; }
 
 void UsbHostPorts::reset() {
     ehci_reset();

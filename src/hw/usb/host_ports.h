@@ -9,18 +9,23 @@
 #include <functional>
 #include <string>
 
+#include "core/bus.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/usb/usb_link.h"
 
 namespace vitaemu {
 
 class UsbHostPorts : public Device {
 public:
     static constexpr Addr kSize = 0x1000;
-    // now: the time of the processor that asks.
-    UsbHostPorts(std::string name, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now);
+    // memory: where the lists are. now: the time of the processor that asks.
+    UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now);
     ~UsbHostPorts() override;
+    // The one device at the port, a high-speed one, or nullptr. It stays there over a reset of the
+    // unit, and outlives it or is taken out first. The controller uses its on_change.
+    void plug(UsbLink* device);
 
     std::function<void(bool level)> on_ehci_interrupt, on_ohci_interrupt;
     std::function<void()> on_alarm_set;  // an event was put into the scheduler
@@ -44,6 +49,7 @@ private:
     void stop(const std::string& why);
 
     std::string name_;
+    Bus& memory_;
     Diagnostics& diag_;
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;
@@ -57,6 +63,7 @@ private:
             hub_a, hub_b, port;
         Picoseconds started;
     } ohci_{};
+    UsbLink* device_ = nullptr;
     std::uint64_t frame_event_ = 0;  // in the scheduler; 0: none
     bool ehci_line_ = false, ohci_line_ = false;
 };
