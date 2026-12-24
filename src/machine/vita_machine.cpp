@@ -519,6 +519,7 @@ std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
         ernie_->on_byte([](std::uint8_t) { return std::uint8_t{0xFF}; });
         ernie_->on_frame_done([](bool) {});
         ernie_->on_soc([](bool) {});
+        ernie_->on_motion([](bool, bool) {});
         ernie_->request(false);
         cmep.on_syscon_request = nullptr;
     }
