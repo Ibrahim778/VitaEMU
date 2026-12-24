@@ -61,8 +61,14 @@ them is in the plan of milestone 5, stage 3. What it does with them:
   ([board-power.md](board-power.md)).
 - **The controls** are pins that read low when pressed: P8.0 to P8.7 up, right, down, left,
   triangle, circle, cross, square; P5.0 to P5.3 select, L, R, start; P11.2 and P11.3 volume;
-  P11.5 the PS button. The sticks are at ANI15 to ANI12: left x and y, right x and y. Commands
-  `0x0100`, `0x0101` and `0x0104` carry them to the SoC, asked at every picture.
+  P11.5 the PS button. Commands `0x0100`, `0x0101` and `0x0104` carry them to the SoC,
+  asked at every picture.
+- **The sticks** sit turned in the case: left x is ANI14 and left y ANI15, right x ANI12 and right y ANI13, and the
+  voltage of ANI14 and ANI13 falls as the stick goes right or down. The chip's program turns them back: its answer is
+  left x and y, right x and y, 0 left or up. It converts them only after command `0x0180` with a mode, and says `0x80`
+  until then. It widens each axis's range as the stick goes further. The range to begin with is the
+  factory's calibration at `0xF70` of the NVS: least and most of the four axes, 16 bits each, answered by `0x0182`.
+  With none, both are `0x8000`, and a stick that was only pushed right reads as fully left when it is let go.
 - **Start with the button held**, at 8 MHz: board power on at 2190 ms, link open at 2215 ms, P1.7 at
   2237 ms. A cold reset (command `0x0801`) pulls P1.7 low for 15 ms and leaves the link and the board
   on. Off (`0x00C0`, its argument the causes that may not wake it) closes the link, leaves P1.7 low

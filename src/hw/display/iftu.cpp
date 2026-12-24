@@ -17,7 +17,9 @@ constexpr std::uint32_t kFrame = 1;  // of the status: which bit it is is not kn
 constexpr std::uint32_t kUpperField = 5, kLowerField = 13;  // what starts the converter for one field; 1 for all
 constexpr Addr kSelect[2] = {0x10, 0x18};
 constexpr Addr kBlend = 0x20;
-constexpr std::uint32_t kOver = 4, kOverMultiplied = 2;
+// The lower two bits are the way, to the display driver too (docs/STANDINS.md, 343): 0 mixes by the
+// alpha, 2 adds what is multiplied already. Bit 2 only comes with the boot logo and changes nothing.
+constexpr std::uint32_t kMixed = 0, kMixedToo = 4, kAdded = 2;
 // The steps between pixels, 16.16: the driver of the codecs refuses more than four times either way.
 constexpr std::uint32_t kLargestStep = 0x40000, kSmallestStep = 0x4000;
 
@@ -285,8 +287,9 @@ bool IftuHead::picture(Picture& out) {
     // register's; it has yet to multiply B's colours, or has already.
     const bool blend = control_[1] & 1;
     const std::uint32_t way = control_[kBlend / 4], own = b.at(kOwnAlpha) & 1, all = b.at(kAlpha) & 0xFF;
+    const bool known = way == kMixed || way == kMixedToo || way == kAdded;
     const auto over = [&](std::uint32_t above, std::uint32_t under, std::uint32_t alpha) {
-        const std::uint32_t share = way == kOverMultiplied ? 255 : alpha;
+        const std::uint32_t share = way == kAdded ? 255 : alpha;
         return std::min(1023u, (above * share + under * (255 - alpha) + 127) / 255);
     };
 
@@ -294,7 +297,7 @@ bool IftuHead::picture(Picture& out) {
     if (!a_shows)
         out.pixels.assign(std::size_t{screen.width} * screen.height, 0);
     if ((!a_shows || a.words(bus_, planes_[0].bank, out.pixels)) && !out.pixels.empty() &&
-        (!b_shows || ((!blend || way == kOver || way == kOverMultiplied) && b.words(bus_, planes_[1].bank, above_) && above_.size() == out.pixels.size()))) {
+        (!b_shows || ((!blend || known) && b.words(bus_, planes_[1].bank, above_) && above_.size() == out.pixels.size()))) {
         out.width = screen.width;
         out.height = screen.height;
         const auto wide = [](std::uint32_t w, unsigned k) { return (w >> 8 * k & 0xFF) << 2 | (w >> 8 * k & 0xFF) >> 6; };
@@ -304,7 +307,7 @@ bool IftuHead::picture(Picture& out) {
                 const std::uint32_t w = above_[i], alpha = !blend ? 255 : own ? w >> 24 : all;
                 if (alpha == 255)
                     p = w;
-                else if (alpha != 0 || (way == kOverMultiplied && (w & 0xFFFFFF)))
+                else if (alpha != 0 || (way == kAdded && (w & 0xFFFFFF)))
                     p = over(wide(w, 0), wide(p, 0), alpha) >> 2 | over(wide(w, 1), wide(p, 1), alpha) >> 2 << 8 |
                         over(wide(w, 2), wide(p, 2), alpha) >> 2 << 16;
             }
@@ -324,8 +327,8 @@ bool IftuHead::picture(Picture& out) {
             return false;
         if (above.size() != shown.size())
             return stop(1, "planes of two sizes"), false;
-        if (blend && way != kOver && way != kOverMultiplied)
-            return stop(1, "a way of blending that is not modelled"), false;
+        if (blend && !known)
+            return stop(1, ("a way of blending that is not modelled: way " + std::to_string(way)).c_str()), false;
         for (std::size_t i = 0; i < shown.size(); i++) {
             const unsigned alpha = !blend ? 255 : own ? above[i].alpha : all;
             for (unsigned k = 0; k < 3; k++)

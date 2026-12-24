@@ -49,7 +49,15 @@ constexpr unsigned kConnectorPort = 2, kConnectorBit = 0, kConnector = 11, kNoth
 // The battery that empties: the gauge measures once a second, and the console takes this many mA.
 constexpr Picoseconds kGaugeSecond = 1'000'000'000'000;
 constexpr unsigned kLoadOn = 250, kLoadAsleep = 5, kLoadOff = 1;
-constexpr unsigned kFirstStick = 15;  // ANI15 the left one's x, then down to ANI12
+// The sticks sit turned in the case: their x is on ANI14 and ANI12, their y on ANI15 and ANI13, and two of the
+// four fall as the stick goes right or down. The chip's program turns them back (analogReport's answer).
+constexpr struct {
+    unsigned channel;
+    bool falls;
+} kSticks[] = {{14, true}, {15, false}, {12, false}, {13, true}};  // left x and y, right x and y
+std::uint16_t stick_level(unsigned axis, std::uint8_t at) {
+    return static_cast<std::uint16_t>(std::min(0x3FF, (kSticks[axis].falls ? 0x100 - at : at) * 4));  // 0x200 in the middle
+}
 
 bool all_erased(ByteSpan data) {
     return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
@@ -146,7 +154,7 @@ struct ErnieBoard::Parts {
         diag.mask_range(0xFFF50, 1);
         adc.set_level(kConnector, kNothingIn);
         for (unsigned axis = 0; axis < controls.sticks.size(); axis++)
-            adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
+            adc.set_level(kSticks[axis].channel, stick_level(axis, controls.sticks[axis]));
         cpu.set_interrupts(&interrupts);
         battery_chip.set_battery(config.battery);
         if (config.battery_percent)
@@ -278,7 +286,7 @@ struct ErnieBoard::Parts {
             }
         for (unsigned axis = 0; axis < next.sticks.size(); axis++)
             if (next.sticks[axis] != controls.sticks[axis])
-                adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(next.sticks[axis] * 4));
+                adc.set_level(kSticks[axis].channel, stick_level(axis, next.sticks[axis]));
         for (unsigned id = 0; id < next.front.size(); id++)
             if (const Controls::Finger& f = next.front[id]; f != controls.front[id]) {
                 if (f.down)
