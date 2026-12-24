@@ -67,7 +67,7 @@ interrupt 4 once so many have gone by; writing 0 takes that back.
 
 | PU0 | What |
 |---|---|
-| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, or with bit 16 of a place set in the 1 KB from `0x00601600`; copies; stops at the byte after a code if it is the one asked for (9007), but for the bits left out (9008). The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
+| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, or with bit 16 of a place set in the 1 KB from `0x00601600`; copies; stops at the byte after a code if it is the one asked for (9007), but for the bits left out (9008). The zeros at the end of a range count for the next one. After a find it begins anew: the first firmware goes back and has it scan the same zeros again. Mode `0x34` keeps them: the second firmware goes on from there |
 | 7001-7021 | the bitstream unit: bits, Exp-Golomb codes, parameter sets and slice headers to words at bank 1 + 0x800, slice data through a buffer of two halves to memory. Interrupts 5, 6, 7, 9, 10 |
 
 | PU1 | What |
@@ -94,6 +94,7 @@ It drives the same units, but is built another way:
 - PU0's DMA writes the stream to `0x1A00`-`0x1DFF` of bank 1, the turned view: this reverses each 8 bytes on
   the way in, as the first firmware does when it copies out.
 - The scanner works in bank 1, on the 1 KB that view shows.
+- Its programs read words that lie across two with `ssarb` and `fsft`, in the big-endian form.
 
 ## How the units are made here
 
@@ -108,4 +109,5 @@ It drives the same units, but is built another way:
 `docs/STANDINS.md`, 131-145 and 187. Tested by `vip_*`, `mep_swapped_lanes`, `mep_own_vectors`,
 `picture_from_the_vip`, `vita_machine_vip`. On a bench with the real firmware, 150 pictures of 5 streams
 (Baseline, Main with CABAC and B pictures, High) and 60 of a 720p film are equal to those of
-Windows' decoder to the bit.
+Windows' decoder to the bit. The second firmware, driven by its commands on such a bench, gives the same 300
+pictures of a film as the first (High, CAVLC, B pictures).

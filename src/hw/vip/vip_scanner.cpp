@@ -76,10 +76,12 @@ void VipScanner::run() {
             prefix_ = byte == 1;
         } else {
             status_ |= byte ? kPrefix : kZeros;
-            zeros_ = 0;  // the firmware may scan the same zeros again
-            // fw2 then finds (mode 5) the byte after this prefix.
+            // fw2 goes on from here (mode 5), to the byte after this prefix, or to the 1 after these
+            // zeros. fw1 goes back and scans the same zeros again.
             if (mode_ == kFindEnd)
                 prefix_ = byte == 1;
+            else
+                zeros_ = 0;
             break;
         }
     }

@@ -247,6 +247,23 @@ void vip_scanner() {
         s.write(0x9002, 0x34);
         s.write(0x9001, 1);
         CHECK(s.read(0x9010) == 0x11 && s.read(0x9003) == 0x1000e);
+        // A code after zeros that ended a unit: they still count, also when the state was put away.
+        std::uint32_t put = 0x80;
+        for (int b : {4, 0, 0, 0, 1, 0x67, 0, 0, 0, 0, 1, 0x65})
+            ram[put++ ^ 7] = static_cast<std::uint8_t>(b);
+        for (const std::uint32_t from : {0x10080u, 0x10086u}) {
+            s.write(0x9011, 0x10);
+            s.write(0x9002, 0x34);
+            s.write(0x9003, from);
+            s.write(0x9004, 0x1008c);
+            s.write(0x9001, 1);
+            CHECK(s.read(0x9010) == 0x11);
+            const std::uint32_t kept = s.read(0x9011);
+            s.write(0x9011, kept);
+            s.write(0x9002, 5);
+            s.write(0x9001, 1);
+            CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == (from == 0x10080 ? 0x10086u : 0x1008cu));
+        }
         // A code's header that is in the next piece.
         s.write(0x9011, 0x10);
         ram[0x20 ^ 7] = 0, ram[0x21 ^ 7] = 0, ram[0x22 ^ 7] = 1, ram[0x40 ^ 7] = 0x41;

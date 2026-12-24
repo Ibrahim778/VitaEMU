@@ -67,6 +67,20 @@ void mep_swapped_lanes() {
     const auto m = s.main->bytes();
     CHECK(m[0x10C ^ 7] == 0x5A);  // the byte at 10C
     CHECK(m[0x114] == 0x44 && m[0x117] == 0x11);
+
+    // Words that lie across two: these cores read bytes from the high end, so the shift is the other way.
+    for (unsigned at = 0; at < 4; at++) {
+        Swapped u;
+        std::copy(std::begin(bytes), std::end(bytes), u.main->bytes().begin() + 0x100);
+        Asm b(0x0080'0000);
+        b.movh(r1, 0x80); b.or3(r1, r1, static_cast<std::uint16_t>(0x100 + at));
+        b.ssarb(0, r1); b.lw(r2, r1); b.addi(r1, 4); b.lw(r3, r1); b.fsft(r2, r3);
+        u.run(b, 7);
+        std::uint32_t expected = 0;
+        for (unsigned i = 0; i < 4; i++)
+            expected = expected << 8 | u.main->bytes()[(0x100 + at + i) ^ 7];
+        CHECK(!u.diag.stopped() && u.cpu.gpr[2] == expected);
+    }
 }
 
 void mep_own_vectors() {
