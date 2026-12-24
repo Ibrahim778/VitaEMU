@@ -85,8 +85,9 @@ One vendor request (5) reads and writes both register spaces. The address is in 
 | Frame from the chip | 24 bytes: length with the check sequence, bit 18 broadcast, bit 20 multicast; five more words, 0 here | check sequence (4); the next begins at a multiple of 8 |
 
 The driver knows two revisions. For the older one it loads a patch into the network side's processor; the model is the
-later one, which gets none. The USB side has a patch for some kits, whatever the revision is. The model keeps a patch and says that it is loaded: it has no such processor, so
-nothing shows whether the patch would do its work.
+later one, which gets none. The USB side has a patch for some kits, whatever the revision is; the consoles tried here did not
+load it. The model would keep it and say in the log (`--trace net`) that it is loaded, no more: it has no such processor, so
+nothing would show whether the patch does its work.
 
 The driver hashes the first address of a multicast list again for every other one, so the console hears only that group. This is the
 firmware's own mistake, and the adapter does as it is told.
@@ -134,4 +135,6 @@ Do not give it away.
 
 With unmodified 3.65 firmware: an address by DHCP; the test host's page and `http://example.com/` in the Browser; both runs
 again from their recordings with the same memory at the end; the adapter out and in; sleep and wake.
-Assumptions are rows 218 to 227 of [STANDINS](../STANDINS.md).
+With Realtek's adapter: an address, the test host's page, that run again from its recording, out and in with the page loaded anew, sleep and wake.
+The saved "USB Ethernet" profile serves both adapters.
+Assumptions are rows 218 to 227 and 274 to 279 of [STANDINS](../STANDINS.md).
