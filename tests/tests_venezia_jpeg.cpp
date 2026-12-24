@@ -301,11 +301,11 @@ struct Decoded {
     Bytes planes;
 };
 
-Decoded decode(Console& c, const Bytes& stream, unsigned downscale) {
+Decoded decode(Console& c, const Bytes& stream, unsigned downscale, unsigned flags = 0) {
     Decoded d;
     const Addr in = c.allocate(stream), info = c.allocate(0x100), parameters = c.allocate(0x100);
     const auto size = static_cast<std::uint32_t>(stream.size());
-    c.put(parameters, {0, in, size, 0, downscale, 0xFFFF'FFFF, info, 0, 0, 0, 0});
+    c.put(parameters, {0, in, size, flags, downscale, 0xFFFF'FFFF, info, 0, 0, 0, 0});
     c.ask(449, {c.resource, parameters});
     d.kind = c.get(info);
     d.size = c.get(info + 8);
@@ -313,7 +313,7 @@ Decoded decode(Console& c, const Bytes& stream, unsigned downscale) {
         d.pitch[n] = {c.get(info + 20 + 8 * n), c.get(info + 24 + 8 * n)};
     const std::uint32_t coefficients = c.get(info + 16);
     const Addr out = c.allocate(d.size), work = coefficients ? c.allocate(coefficients) : 0;
-    c.put(parameters, {0, in, size, out, d.size, 0, downscale, 0, work, coefficients, 0});
+    c.put(parameters, {0, in, size, out, d.size, flags, downscale, 0, work, coefficients, 0});
     d.answer = c.call(448, {c.resource, parameters});
     d.planes.assign(c.bytes(out, d.size), c.bytes(out, d.size) + d.size);
     return d;
@@ -321,17 +321,21 @@ Decoded decode(Console& c, const Bytes& stream, unsigned downscale) {
 
 void compare(const Picture& picture, const Decoded& d, unsigned size, double most, double rms) {
     CHECK(d.answer == static_cast<std::int32_t>(d.pitch[0][0] << 16 | d.pitch[0][1]));
-    std::size_t at = 0;
+    std::size_t plane = 0;
     double worst = 0, squares = 0, count = 0;
     for (unsigned n = 0; n < picture.components.size(); n++) {
-        const Component& c = picture.components[n];
-        CHECK(d.pitch[n][0] == c.columns * size && d.pitch[n][1] == c.rows * size);
-        for (const double wanted : picture.samples(n, size)) {
-            const double off = std::abs(d.planes.at(at++) - wanted);
+        const unsigned width = picture.components[n].columns * size, rows = picture.components[n].rows * size, pitch = d.pitch[n][0];
+        if (pitch < width || d.pitch[n][1] != rows)
+            throw TestFailure("a plane of " + std::to_string(pitch) + " x " + std::to_string(d.pitch[n][1]) + ", not " + std::to_string(width) + " x " + std::to_string(rows));
+        const auto wanted = picture.samples(n, size);
+        for (std::size_t i = 0; i < wanted.size(); i++) {
+            // The firmware cuts the last three bits off where others round.
+            const double off = std::abs(d.planes.at(plane + i / width * pitch + i % width) - std::clamp(wanted[i] - 7.0 / 16, 0.0, 255.0));
             worst = std::max(worst, off);
             squares += off * off;
             count++;
         }
+        plane += std::size_t{pitch} * rows;
     }
     const double mean = std::sqrt(squares / count);
     if (std::getenv("VITAEMU_TEST_PRINT"))
@@ -348,9 +352,9 @@ void jpeg() {
     for (const auto& sampling : {kWhole, kHalf, kQuarter, kGrey}) {
         Picture picture(random, 100, 60, sampling, sampling.size() == 1 ? 0 : 5, false);
         const Bytes stream = picture.write(false);
-        compare(picture, decode(c, stream, 1), 8, 1.5, 0.5);
+        compare(picture, decode(c, stream, 1), 8, 1.5, 0.4);
         for (const unsigned downscale : {2u, 4u, 8u})
-            compare(picture, decode(c, stream, downscale), 8 / downscale, 1.5, 0.5);
+            compare(picture, decode(c, stream, downscale), 8 / downscale, 1.5, 0.4);
     }
 }
 
@@ -359,8 +363,122 @@ void jpeg_progressive() {
     Console c;
     for (const auto& sampling : {kWhole, kHalf, kQuarter, kGrey}) {
         Picture picture(random, 100, 60, sampling, sampling.size() == 1 ? 0 : 7, true);
-        compare(picture, decode(c, picture.write(true), 1), 8, 1.5, 0.5);
+        compare(picture, decode(c, picture.write(true), 1), 8, 1.5, 0.4);
     }
+}
+
+// The stream comes in pieces: the firmware says how much of its small buffer is free, and where.
+void jpeg_in_pieces() {
+    constexpr std::int32_t kHeaderDone = static_cast<std::int32_t>(0x8065'0063), kMore = static_cast<std::int32_t>(0x8065'0064);
+    std::mt19937 random(9);
+    Console c;
+    for (const bool progressive : {false, true}) {
+        Picture picture(random, 320, 240, kQuarter, 0, true);
+        const Bytes stream = picture.write(progressive);
+        constexpr std::uint32_t kBuffer = 2048;
+        CHECK(stream.size() > 4 * kBuffer);
+        const Addr control = c.allocate(0x100), buffer = c.allocate(kBuffer);
+        const std::uint32_t work = c.decoder_memory(8192);
+        c.ask(450, {c.resource, control});
+        std::memcpy(c.bytes(buffer, kBuffer), stream.data(), kBuffer);
+        c.put(control, {buffer, kBuffer, buffer, kBuffer, 0, 2});
+        std::size_t given = kBuffer;
+        unsigned waits = 0;
+        Decoded d;
+        for (;;) {
+            d.answer = c.call(452, {c.resource, control, work});
+            if (d.answer == kHeaderDone) {
+                d.size = c.get(control + 32);
+                for (unsigned n = 0; n < 4; n++)
+                    d.pitch[n] = {c.get(control + 44 + 8 * n), c.get(control + 48 + 8 * n)};
+                const std::uint32_t coefficients = c.get(control + 40);
+                CHECK((coefficients != 0) == progressive);
+                c.put(control + 76, {c.allocate(d.size), coefficients ? c.allocate(coefficients) : 0});
+                continue;
+            }
+            if (d.answer != kMore)
+                break;
+            const std::uint32_t at = c.get(control + 8), space = c.get(control + 12);
+            const auto more = static_cast<std::uint32_t>(std::min<std::size_t>(space, stream.size() - given));
+            CHECK(at >= buffer && at + space <= buffer + kBuffer && more != 0);
+            std::memcpy(c.bytes(at, more), stream.data() + given, more);
+            given += more;
+            waits++;
+            c.put(control + 12, {more, given == stream.size()});
+        }
+        CHECK(waits >= 3);
+        const Addr out = c.get(control + 76);
+        d.planes.assign(c.bytes(out, d.size), c.bytes(out, d.size) + d.size);
+        compare(picture, d, 8, 1.5, 0.4);
+        c.ask(451, {c.resource, control});
+    }
+}
+
+// Colours, by JFIF's formula, on one core or on two.
+void jpeg_colours() {
+    std::mt19937 random(10);
+    Console c;
+    constexpr unsigned kWidth = 64, kHeight = 72, kPitch = 80, kArea = kWidth * kHeight;
+    Bytes planes(3 * kArea);
+    for (auto& v : planes)
+        v = static_cast<std::uint8_t>(random());
+    const Addr in = c.allocate(planes), parameters = c.allocate(0x100);
+    for (const unsigned threads : {1u, 2u}) {
+        const Addr out = c.allocate(4 * kPitch * kHeight);
+        c.put(parameters, {0, in, 3 * kArea, out, 4 * kPitch * kHeight, 5, kWidth << 16 | kHeight, kPitch, threads, 0, 0});
+        c.ask(454, {c.resource, parameters});
+        for (unsigned y = 0; y < kHeight; y++)
+            for (unsigned x = 0; x < kPitch; x++) {
+                const std::uint32_t got = c.get(out + 4 * (y * kPitch + x));
+                if (x >= kWidth) {
+                    CHECK(got == 0);
+                    continue;
+                }
+                const unsigned i = y * kWidth + x;
+                const double luma = planes[i], cb = planes[kArea + i] - 128.0, cr = planes[2 * kArea + i] - 128.0;
+                const double wanted[3] = {luma + 1.402 * cr, luma - 0.344136 * cb - 0.714136 * cr, luma + 1.772 * cb};
+                CHECK(got >> 24 == 0xFF);
+                for (unsigned n = 0; n < 3; n++)  // cut off, with factors of ten bits
+                    CHECK(std::abs((got >> (8 * n) & 0xFF) - std::clamp(wanted[n] - 0.5, 0.0, 255.0)) < 0.7);
+            }
+    }
+}
+
+// The firmware's encoder: what it wrote is a picture like the first one.
+void jpeg_encoder() {
+    Console c;
+    constexpr unsigned kWidth = 112, kHeight = 80;
+    for (const bool half : {false, true})
+        for (const bool motion : {false, true}) {  // for a film: without the usual tables of codes
+            const unsigned rows = half ? kHeight : kHeight / 2, size = kWidth * kHeight + kWidth * rows;
+            Bytes planes(size);
+            for (unsigned y = 0; y < kHeight; y++)
+                for (unsigned x = 0; x < kWidth; x++)
+                    planes[y * kWidth + x] = static_cast<std::uint8_t>(128 + 70 * std::sin(x * 0.13) * std::cos(y * 0.09) + 30 * std::sin((x + y) * 0.4));
+            for (unsigned n = 0; n < 2; n++)
+                for (unsigned y = 0; y < rows; y++)
+                    for (unsigned x = 0; x < kWidth / 2; x++)
+                        planes[kWidth * kHeight + (n * rows + y) * kWidth / 2 + x] = static_cast<std::uint8_t>(128 + 60 * std::sin(x * 0.1 + n) * std::cos(y * (half ? 0.05 : 0.1)));
+            constexpr std::uint32_t kRoom = 0x8000;
+            const Addr context = c.allocate(384), in = c.allocate(planes), out = c.allocate(kRoom);
+            c.put(context, {out, out + kRoom});
+            *c.bytes(context + 13, 1) = 16;  // an eighth of the standard's steps
+            c.put(context + 20, {kHeight << 16 | kWidth, kHeight << 16 | kWidth});
+            *c.bytes(context + 28, 1) = half ? 9 : 8;
+            *c.bytes(context + 29, 1) = motion;
+            const std::int32_t written = c.call(453, {c.resource, context, in, size});
+            CHECK(written > 1000 && written < static_cast<std::int32_t>(kRoom));
+            const std::uint8_t* first = c.bytes(out, static_cast<std::size_t>(written));
+            const Decoded d = decode(c, Bytes(first, first + written), 1, motion ? 2 : 0);
+            CHECK(d.answer == static_cast<std::int32_t>(kWidth << 16 | kHeight) && d.size >= size);
+            double squares = 0;
+            for (unsigned i = 0; i < size; i++)
+                squares += (d.planes[i] - planes[i]) * (d.planes[i] - planes[i]);
+            const double ratio = 10 * std::log10(255.0 * 255.0 * size / squares);
+            if (std::getenv("VITAEMU_TEST_PRINT"))
+                std::printf("%d bytes, %.1f dB\n", written, ratio);
+            CHECK(ratio > 42);
+        }
 }
 
 }  // namespace
@@ -368,4 +486,7 @@ void jpeg_progressive() {
 void register_venezia_jpeg_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["venezia_jpeg"] = jpeg;
     tests["venezia_jpeg_progressive"] = jpeg_progressive;
+    tests["venezia_jpeg_in_pieces"] = jpeg_in_pieces;
+    tests["venezia_jpeg_colours"] = jpeg_colours;
+    tests["venezia_jpeg_encoder"] = jpeg_encoder;
 }

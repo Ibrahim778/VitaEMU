@@ -66,7 +66,7 @@ struct Venezia::Cores {
 
 // Sixteen locks, each taken by reading it: 0 is found by the one that gets it, who gives it
 // back by writing 0. Beside them is a timer that counts the clock and never stops, and the
-// switch of counters of events: off, as the firmware finds it and puts it back after a sleep.
+// counters: the clocks that passed while they run, and for each core those it was awake.
 class Venezia::Locks : public Device {
 public:
     explicit Locks(const Venezia& owner) : owner_(owner) {}
@@ -74,22 +74,49 @@ public:
 
     std::uint32_t read(Addr offset, unsigned size) override {
         if (size == 4 && offset == kTimer)
-            return static_cast<std::uint32_t>(owner_.turn_began_ + owner_.turn_of_->instructions());
+            return static_cast<std::uint32_t>(now(kCores));
+        if (size == 4 && offset == kChosen)
+            return chosen_;
         if (size == 4 && offset == kCounting)
-            return 0;
+            return counting_;
+        if (size == 4 && offset == kClocks)
+            return static_cast<std::uint32_t>(counted(kCores));
+        if (size == 4 && offset >= kAwake && offset < kAwake + 8 * kCores && offset % 8 == 0)
+            return static_cast<std::uint32_t>(counted((offset - kAwake) / 8));
         return std::exchange(lock(offset, size), 1);
     }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
+        if (size == 4 && offset == kChosen && value < 2u << kCores) {
+            settle();
+            chosen_ = value;
+            return;
+        }
+        if (size == 4 && offset == kCounting && (value <= 1 || value == 3)) {  // 2 clears them first
+            settle();
+            if (value & 2)
+                kept_ = {};
+            counting_ = value & 1;
+            return;
+        }
         if (value != 0)
             throw UnmappedOffset(name(), offset);
-        if (size == 4 && offset == kCounting)
-            return;
         lock(offset, size) = 0;
     }
 
 private:
-    static constexpr Addr kTimer = 0x80, kCounting = 0x568;
+    static constexpr Addr kTimer = 0x80, kChosen = 0x540, kClocks = 0x548, kCounting = 0x568, kAwake = 0x580;
 
+    // The clock, or what core `n` has run of it.
+    std::uint64_t now(unsigned n) const {
+        return n == kCores ? owner_.turn_began_ + owner_.turn_of_->instructions() : owner_.running_->cpu[n]->instructions();
+    }
+    std::uint64_t counted(unsigned n) const { return kept_[n] + (counting_ && (chosen_ >> n & 1) ? now(n) - since_[n] : 0); }
+    void settle() {
+        for (unsigned n = 0; n <= kCores; n++) {
+            kept_[n] = counted(n);
+            since_[n] = now(n);
+        }
+    }
     std::uint32_t& lock(Addr offset, unsigned size) {
         if (size != 4 || offset % 4 != 0 || offset / 4 >= taken_.size())
             throw UnmappedOffset(name(), offset);
@@ -98,6 +125,8 @@ private:
 
     const Venezia& owner_;
     std::array<std::uint32_t, 16> taken_ = {};
+    std::uint32_t chosen_ = 0, counting_ = 0;            // a bit for each core, then one for the clock
+    std::array<std::uint64_t, kCores + 1> kept_ = {}, since_ = {};
 };
 
 // The interrupts the cores raise for each other.
