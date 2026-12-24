@@ -34,7 +34,7 @@ public:
 
 private:
     std::uint32_t& lock(Addr offset, unsigned size) {
-        if (size != 4 || offset % 0x1000 != 0 || offset / 0x1000 >= taken_.size())
+        if (size != 4 || offset % 0x1000 > 4 || offset % 4 || offset / 0x1000 >= taken_.size())
             throw UnmappedOffset(name(), offset);
         return taken_[offset / 0x1000];
     }

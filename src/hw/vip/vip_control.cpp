@@ -97,7 +97,7 @@ bool VipControl::write(std::uint32_t reg, std::uint32_t value) {
         return true;
     }
     if (reg == kDmaStart)
-        return value == 1 && transfer();
+        return value == 0 || (value == 1 && transfer());  // 0 stops it, and it is never under way
     if (reg == kDmaTells) {
         dma_tells_ = value & 1;
         return value <= 1;

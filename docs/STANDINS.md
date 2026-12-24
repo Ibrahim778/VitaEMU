@@ -190,6 +190,7 @@ this page, it is a bug.
 | 185 | `--usb <folder>` is a PC program of our own. The order of its greeting, the values it describes itself and its files by, the storage it shows (64 GiB, up to 32 free) and its codes for a refusal are chosen. It gives no account data, no downloads and no games, and takes only music, photos and videos | Content Manager Assistant on a PC | `src/host/usb/folder_host.cpp`; `folder_host_*`; `docs/usb/content-manager.md` | `--usb qcma` |
 | 186 | `--usb qcma` is a console on the network to QCMA. If QCMA goes away, the bridge closes the console's session for it, which no cable does. It carries on by the PC's clock, so runs with it are not repeatable | The USB port of the PC | `src/host/usb/qcma_bridge.cpp`; `qcma_bridge_*` | None: QCMA cannot see an emulated port |
 | 187 | The timer of the VIP's cores raises interrupt 4 once, when as many ticks as register 4007 holds have gone by since 1 was written to 4005 | The firmware starts it afresh, writes both, halts and expects to go on later; there is no description | `src/hw/vip/vip_control.cpp`; `vip_timer_interrupt`, `vip_rests` | Measuring on a console |
+| 188 | Both words of a pervasive lock (`+0` and `+4` of its page) are the same lock | One firmware of the VIP reaches it by the first word and the other by the second, for the same purpose. If the second word always read as 0 both would run too, without a lock | `src/hw/vip/vip.cpp`; `vip_cores` | Reading both on a console |
 
 ## Proven against Sony's files
 

@@ -161,7 +161,10 @@ void vip_cores() {
     const auto locks = c.vip.locks();
     CHECK(locks->read(0, 4) == 1 && locks->read(0x3000, 4) == 0 && locks->read(0x3000, 4) == 1);
     locks->write(0x3000, 4, 0);
+    CHECK(locks->read(0x3004, 4) == 0 && locks->read(0x3000, 4) == 1);  // two words, one lock
+    locks->write(0x3004, 4, 0);
     CHECK(locks->read(0x3000, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { locks->read(0x3008, 4); }));
     c.vip.hold(true);
     CHECK(c.vip.read(0x54, 4) == 0 && c.line.back() == std::pair(1u, false));
 }
@@ -245,6 +248,8 @@ void vip_dma_plain() {
     c.dma(1, kMemory + 0x40, 0x2010 << 16 | 0x20);
     c.put(0x1000, 1);
     CHECK(c.get(0x1000) == 0 && c.raised == std::vector<unsigned>{0});
+    c.put(0x1000, 0);  // stops it: nothing is under way any more
+    CHECK(c.get(0x1000) == 0 && c.raised.size() == 1 && !c.regs->write(0x1000, 2));
     CHECK(Control::same(c.bank0->bytes().subspan(0x2010, 0x20), c.memory->bytes().subspan(0x40, 0x20)));
     c.dma(2, kMemory + 0x80, 0x100 << 16 | 0x10);
     CHECK(c.raised.size() == 1 && c.get(1) == 1);

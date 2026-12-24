@@ -27,7 +27,7 @@ PU0 has 0x1600-0x19FF of its bank 1 a second time, 0x400 higher, with each 8 byt
 | `+0x3030` | the clock's level: 0 none, 1-6 for 41, 55, 83, 111, 166, 222 MHz |
 | `+0x6050`, `+0x6054` | what each core says; ones stay until the ARM writes them at `+0x60D0`, `+0x60D4`, or here. Interrupts 56 and 57 |
 | `+0x6150`, `+0x6154` | what the ARM says to each core: its interrupt 1 |
-| `+0x8000 + 0x1000n` | eight locks: who reads 0 has it, writing 0 gives it back. The cores use the word 4 higher |
+| `+0x8000 + 0x1000n` | eight locks: who reads 0 has it, writing 0 gives it back. The word 4 higher is the same lock: the first firmware is given that one, which a core has at the lower address, and the second the first |
 | `+0x10100` | where the image is |
 | `+0x10110`, `+0x10114` | where the work memory's two spaces begin: space 1, space 0 |
 | `+0x10118`-`+0x10120`, `+0x10200`-`+0x10210`, `+0x180` | controls, a window, two ranges, access to the registers: storage |
