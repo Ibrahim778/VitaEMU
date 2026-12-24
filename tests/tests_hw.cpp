@@ -1790,6 +1790,119 @@ void pervasive_skbl_registers() {
         CHECK(p.read(o, 4) == 0);
 }
 
+// Every word that is only kept, those for the kernel, the GPU, Venezia, the VIP, the displays and
+// the PSP's side included: first and last of each row.
+void pervasive_kept_words() {
+    static constexpr std::pair<Addr, Addr> kRows[] = {
+        {0x0020, 0x0020}, {0x0030, 0x0048}, {0x0050, 0x0050}, {0x0084, 0x008C}, {0x00B0, 0x00B4}, {0x0110, 0x0114},
+        {0x0124, 0x0124}, {0x0140, 0x0144}, {0x017C, 0x0180}, {0x0188, 0x0188}, {0x0190, 0x0194}, {0x02F8, 0x02FC},
+        {0x1000, 0x1004}, {0x1010, 0x1010}, {0x1020, 0x1028}, {0x1030, 0x1034}, {0x1040, 0x1048}, {0x1050, 0x1068},
+        {0x1070, 0x1074}, {0x1080, 0x1098}, {0x10A0, 0x10B0}, {0x10C0, 0x10E8}, {0x10F0, 0x10F0}, {0x1100, 0x1114},
+        {0x1120, 0x113C}, {0x1154, 0x1158}, {0x1160, 0x1164}, {0x1170, 0x1184}, {0x1190, 0x1190}, {0x2000, 0x2004},
+        {0x2010, 0x2010}, {0x2020, 0x2028}, {0x2030, 0x2034}, {0x2040, 0x2048}, {0x2050, 0x2068}, {0x2070, 0x2074},
+        {0x2080, 0x2098}, {0x20A0, 0x20B0}, {0x20C0, 0x20E8}, {0x20F0, 0x20F0}, {0x2100, 0x2114}, {0x2120, 0x213C},
+        {0x2154, 0x2158}, {0x2160, 0x2164}, {0x2170, 0x2180}, {0x3000, 0x3004}, {0x3010, 0x3010}, {0x3020, 0x3020},
+        {0x3030, 0x3030}, {0x3040, 0x3044}, {0x3050, 0x3050}, {0x3060, 0x3068}, {0x3070, 0x3070}, {0x3090, 0x3094},
+        {0x30A0, 0x30A4}, {0x30B0, 0x30B0}, {0x30C0, 0x30C4}, {0x3100, 0x31C8}, {0x31D0, 0x31D0}, {0x31E0, 0x31E0},
+        {0x31F0, 0x31F0}, {0x3210, 0x3214}, {0x5000, 0x501C}, {0x10100, 0x10100}, {0x10110, 0x10120}, {0x10200, 0x10210},
+        {0x10248, 0x10268}, {0x10300, 0x10310}, {0x10380, 0x10380}, {0x10390, 0x103BC}, {0x10400, 0x10400}, {0x10C00, 0x10C00},
+        {0x10E08, 0x10E08}, {0x10E44, 0x10E44}, {0x10F58, 0x10F58}, {0x10F60, 0x10F70}, {0x10FC0, 0x10FC0},
+    };
+    Diagnostics diag;
+    Pervasive p(diag, {}, 0x42);
+    // The Cmep's clock and the VIP's take only what is known. The PSP is held from the start.
+    const auto value = [](Addr o) { return o == 0x3040 ? 0x10004u : o == 0x3030 ? 6u : 0xA5A0'0000u | static_cast<std::uint32_t>(o); };
+    const auto each = [](auto&& what) {
+        for (const auto& [first, last] : kRows)
+            for (Addr o = first; o <= last; o += 4)
+                what(o);
+    };
+    const auto here = [](Addr o, bool good) {
+        if (!good)
+            throw TestFailure("pervasive " + std::to_string(o));
+    };
+    each([&](Addr o) {
+        here(o, p.read(o, 4) == (o == 0x1020 ? 1u : 0u));
+        p.write(o, 4, value(o));
+    });
+    each([&](Addr o) { here(o, p.read(o, 4) == value(o) && p.peek(o) == value(o)); });  // each has a place of its own
+    p.reset();
+    each([&](Addr o) { here(o, p.read(o, 4) == (o == 0x1020 ? 1u : 0u)); });
+    CHECK(!diag.stopped());
+    // Beside them: what the memory card did, which takes a write and stays 0, and calibration words.
+    for (const Addr o : {Addr{0x10F34}, Addr{0x10F44}}) {
+        p.write(o, 4, 0xFFFF'FFFF);
+        CHECK(p.read(o, 4) == 0 && !p.poke(o, 1));
+    }
+    for (const Addr first : {Addr{0x4040}, Addr{0x4060}})
+        for (Addr o = first; o <= first + 0xC; o += 4) {
+            CHECK(p.read(o, 4) == 0);
+            CHECK(throws<UnmappedOffset>([&] { p.write(o, 4, 1); }));
+        }
+    // The first two bus operations, beside the ones SKBL starts.
+    p.write(0xC0, 4, 1);
+    p.write(0x54, 4, 1);
+    CHECK(p.read(0xC0, 4) == 2 && p.read(0x54, 4) == 0);
+    p.write(0x58, 4, 1);
+    CHECK(p.read(0xC0, 4) == 6 && p.read(0x58, 4) == 0);
+    p.write(0xC0, 4, 2);
+    CHECK(p.read(0xC0, 4) == 4 && !diag.stopped());
+}
+
+// The words that somebody hears of, and what they are told.
+void pervasive_told() {
+    Diagnostics diag;
+    Pervasive p(diag, {}, 0x42);
+    std::vector<std::string> told;
+    const auto note = [&](const std::string& what, auto value) { told.push_back(what + " " + std::to_string(value)); };
+    p.on_vip_reset = [&](bool held) { note("vip reset", held); };
+    p.on_vip_clock = [&](unsigned level) { note("vip clock", level); };
+    p.on_venezia_reset = [&](bool held) { note("venezia reset", held); };
+    p.on_usb_host = [&](unsigned port, bool held) { note("usb host " + std::to_string(port), held); };
+    p.on_arm_clock = [&](unsigned hz) { note("arm", hz); };
+    p.on_psp = [&] { told.push_back("psp"); };
+    const auto said = [&](std::vector<std::string> what) { return std::exchange(told, {}) == what; };
+    p.write(0x1034, 4, 1), p.write(0x1034, 4, 2);
+    CHECK(said({"vip reset 1", "vip reset 0"}));
+    p.write(0x3030, 4, 6), p.write(0x3030, 4, 0);
+    CHECK(said({"vip clock 6", "vip clock 0"}));
+    p.write(0x1030, 4, 1), p.write(0x1030, 4, 0xFE);
+    CHECK(said({"venezia reset 1", "venezia reset 0"}));
+    p.write(0x1090, 4, 1), p.write(0x1094, 4, 2), p.write(0x1098, 4, 3), p.write(0x2098, 4, 1);
+    CHECK(said({"usb host 0 1", "usb host 1 0", "usb host 2 1", "usb host 2 1"}));
+    // A port is ready once its clock runs.
+    CHECK(p.read(0x10F30, 4) == 4);
+    p.write(0x2090, 4, 8);
+    CHECK(p.read(0x10F30, 4) == 5 && said({"usb host 0 1"}));
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x10F30, 4, 1); }));
+    for (const Addr o : {0x02FCu, 0x1020u, 0x2020u, 0x30A0u, 0x30C0u, 0x30C4u, 0x1024u}) {
+        p.write(o, 4, 1);
+        CHECK(said({"psp"}));
+    }
+    p.write(0x2024, 4, 1);
+    CHECK(said({}));
+    // The ARM's clock: a frequency for each number, and sixteenths of it.
+    const std::pair<unsigned, unsigned> clocks[] = {{1, 41},  {3, 83},  {4, 111},  {5, 166},  {6, 222},  {7, 333},  {8, 444},
+                                                    {9, 500}, {10, 333}, {12, 125}, {13, 250}, {14, 444}, {15, 500}};
+    for (const auto& [number, mhz] : clocks) {
+        p.write(0x3000, 4, number);
+        CHECK(said({"arm " + std::to_string(mhz * 1'000'000)}));
+    }
+    p.write(0x3004, 4, 8), p.write(0x3004, 4, 15);
+    CHECK(said({"arm 250000000", "arm 31250000"}) && !diag.stopped());
+    p.reset();
+    CHECK(said({"psp"}));
+    const std::pair<Addr, std::uint32_t> unknown[] = {{0x3000, 0}, {0x3000, 2}, {0x3000, 11}, {0x3000, 16}, {0x3004, 1}, {0x3030, 7}};
+    for (const auto& [at, value] : unknown) {  // the divider: with no clock chosen
+        Diagnostics own;
+        Pervasive other(own, {}, 0x42);
+        bool heard = false;
+        other.on_arm_clock = other.on_vip_clock = [&](unsigned) { heard = true; };
+        other.write(at, 4, value);
+        CHECK(own.stopped() && own.report().kind == "unknown clock setting" && !heard && other.read(at, 4) == 0);
+    }
+}
+
 // The second DDR controller, as SKBL starts it: two channels, commands of 32 bits.
 void ddrc_second_controller() {
     Ddrc d(0x01, 0x14, "ddrc 1");
@@ -1981,6 +2094,8 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["pervasive_bus_operations"] = pervasive_bus_operations;
     tests["pervasive_skbl_registers"] = pervasive_skbl_registers;
     tests["pervasive_usb_ports"] = pervasive_usb_ports;
+    tests["pervasive_kept_words"] = pervasive_kept_words;
+    tests["pervasive_told"] = pervasive_told;
     tests["ddrc_second_controller"] = ddrc_second_controller;
     tests["gpio_arm_side"] = gpio_arm_side;
     tests["uart_idle_status"] = uart_idle_status;

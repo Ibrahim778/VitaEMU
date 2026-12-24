@@ -314,6 +314,7 @@ void MepCpu::vector_instruction(std::uint32_t op, std::uint32_t ext) {
 RunResult MepCpu::run(std::uint64_t max_cycles) {
     std::uint64_t done = 0, unreported = 0;
     StopReason reason = StopReason::Budget;
+    budget_ = max_cycles;
     for (;;) {
         if (faulted_ || diag_.stopped()) {
             reason = StopReason::Fault;
@@ -329,7 +330,7 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
             sleeping_ = false;
             ctrl[mepreg::psw] &= ~meppsw::halt;
         }
-        if (done >= max_cycles)
+        if (done >= budget_)
             break;
         if (!repeat_tail_)
             take_pending_interrupt();

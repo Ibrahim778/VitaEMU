@@ -172,6 +172,25 @@ void k0r_register_table() {
     rig.w(0xF0198, 5);
     CHECK(rig.r(0xF0198) == 0x77 && rig.registers.value(0xF0198) == 5);
     CHECK(!rig.readable(0xF0500) && !rig.bus.write(0xFFF0A, 1, 0));
+
+    // One of its bytes has a use of its own, and the word is still there as a whole.
+    std::vector<std::uint8_t> sent;
+    bool told = false;
+    rig.registers.add(0xF019A, {.name = "SHARED", .size = 2, .reset = 0x1122, .write = [&](std::uint16_t, std::uint16_t) { told = true; }, .whole = true,
+                                .read_low = [] { return std::uint8_t{0x99}; }, .write_low = [&](std::uint8_t v) { sent.push_back(v); }});
+    CHECK(rig.r(0xF019A) == 0x99 && rig.r(0xF019A, 2) == 0x1122 && !rig.readable(0xF019B));
+    rig.w(0xF019A, 0x44);
+    CHECK(sent == std::vector<std::uint8_t>{0x44} && !told && rig.r(0xF019A, 2) == 0x1122 && !rig.bus.write(0xF019B, 1, 0));
+    rig.w(0xF019A, 0x3344, 2);
+    CHECK(told && sent.size() == 1 && rig.registers.value(0xF019A) == 0x3344);
+    // A word that is worked out, by its bytes; and what a device stores tells nobody.
+    rig.registers.add(0xF019C, {.name = "WORKED OUT", .size = 2, .read = [] { return std::uint16_t{0xBEEF}; }});
+    CHECK(rig.r(0xF019C) == 0xEF && rig.r(0xF019D) == 0xBE && rig.r(0xF019C, 2) == 0xBEEF);
+    told = false;
+    rig.registers.set(0xF019A, 0x5566);
+    CHECK(!told && rig.r(0xF019A, 2) == 0x5566);
+    CHECK(throws<std::logic_error>([&] { (void)rig.registers.value(0xF0500); }) && throws<std::logic_error>([&] { rig.registers.set(0xF0500, 1); }));
+    CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF0600, {.name = "THREE", .size = 3}); }));
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF0191, {.name = "AGAIN"}); }));
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF0501, {.name = "ODD", .size = 2}); }));
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF1000, {.name = "OUTSIDE"}); }));
@@ -302,6 +321,51 @@ void k0r_timer_stop_and_restart() {
     CHECK(rig.count(0x30, 50) == 0);
     rig.w(0xFFF64, 9, 2);
     CHECK(rig.count(0x30, 49) == 0 && rig.count(0x30, 1) == 1 && rig.count(0x30, 100) == 10);
+}
+
+// TM01 and TM04, each with its own registers, divider and interrupt, and neither moves another.
+void k0r_timer_channels_1_and_4() {
+    struct {
+        std::uint32_t tcr, tmr, tdr;
+        std::uint16_t vector;
+        std::uint32_t bit;
+    } const channels[] = {{0xF0182, 0xF0192, 0xFFF1A, 0x2E, 2}, {0xF0188, 0xF0198, 0xFFF68, 0x42, 0x10}};
+    for (const auto& c : channels) {
+        DeviceRig rig;
+        rig.w(0xF01B6, 0x31, 2);  // the first clock is a half of the chip's, the second an eighth
+        CHECK(rig.r(c.tcr, 2) == 0xFFFF && rig.r(c.tmr, 2) == 0 && rig.r(c.tdr, 2) == 0);
+        rig.w(c.tdr, 99, 2);
+        rig.w(0xF01B2, c.bit, 2);
+        CHECK(rig.r(c.tcr, 2) == 99 && rig.count(c.vector, 60) == 0 && rig.r(c.tcr, 2) == 69);
+        CHECK(rig.count(c.vector, 139) == 0 && rig.count(c.vector, 1) == 1 && rig.count(c.vector, 2'000) == 10);
+        rig.w(c.tmr, 0x8000, 2);  // at its next start, in the other clock
+        rig.w(0xF01B2, c.bit, 2);
+        CHECK(rig.count(c.vector, 799) == 0 && rig.count(c.vector, 1) == 1 && rig.count(c.vector, 800) == 1);
+        rig.w(c.tmr, 0x8008, 2);  // once
+        rig.w(0xF01B2, c.bit, 2);
+        CHECK(rig.count(c.vector, 799) == 0 && rig.count(c.vector, 1) == 1 && rig.count(c.vector, 10'000) == 0 && rig.r(c.tcr, 2) == 0xFFFF);
+        rig.w(0xF01B2, c.bit, 2);
+        CHECK(rig.count(c.vector, 400) == 0);
+        rig.w(0xF01B4, c.bit, 2);
+        CHECK(rig.count(c.vector, 10'000) == 0 && rig.r(c.tcr, 2) == 49);
+        for (const unsigned other : {0x2Eu, 0x30u, 0x32u, 0x42u, 0x56u})
+            CHECK(!rig.requested(static_cast<std::uint16_t>(other)));
+        CHECK(!rig.diag.stopped());
+    }
+    // Both beside TM03, started and stopped with one write.
+    DeviceRig rig;
+    rig.w(0xFFF1A, 9, 2);
+    rig.w(0xFFF66, 19, 2);
+    rig.w(0xFFF68, 39, 2);
+    rig.w(0xF01B2, 0x1A, 2);
+    rig.scheduler.advance(10 * kK0rClock);
+    CHECK(rig.requested(0x2E) && !rig.requested(0x32) && !rig.requested(0x42));
+    rig.scheduler.advance(10 * kK0rClock);
+    CHECK(rig.requested(0x32) && !rig.requested(0x42));
+    rig.w(0xF01B4, 0x12, 2);
+    rig.unit.accept(0x2E), rig.unit.accept(0x32);
+    rig.scheduler.advance(100 * kK0rClock);
+    CHECK(!rig.requested(0x2E) && rig.requested(0x32) && !rig.requested(0x42));
 }
 
 void k0r_timer_refusals() {
@@ -859,6 +923,54 @@ void ernie_ports() {
     }
     BoardRig none(program("8E0A"));
     CHECK(none.stop().kind == "unmapped access" && none.stop().pc == 0x1000);
+}
+
+// The board's registers that nothing follows, as a program sees them: what they are at the start,
+// that they keep what is written, those that read 0, and two that are there as whole words only.
+void ernie_plain_registers() {
+    struct Register {
+        unsigned address, size, reset;
+        bool keeps;
+    };
+    const Register registers[] = {
+        {0x0035, 1, 0, true},    {0x0038, 1, 0, true}, {0x0039, 1, 0, true}, {0x003B, 1, 0, true}, {0x0017, 1, 0, true}, {0x0060, 1, 0, true},
+        {0xFFA5, 1, 0, true},    {0xFFA0, 1, 0, true}, {0xFFA1, 1, 0xC0, true}, {0xFFA3, 1, 7, true}, {0x00F3, 1, 0, true}, {0x00F0, 1, 0, true},
+        {0x00F1, 1, 0, true},    {0x0128, 2, 0, true}, {0x012A, 2, 0, true}, {0x016A, 2, 0, true}, {0x0204, 2, 0, true}, {0x0206, 2, 0, true},
+        {0x0208, 2, 0, true},    {0x020A, 2, 0, true}, {0x020C, 2, 0, true}, {0x020E, 2, 0, true}, {0x0216, 2, 0, true}, {0x0218, 2, 0, true},
+        {0x021A, 2, 0, true},    {0x0220, 2, 0, true}, {0x0164, 2, 0, false}, {0x0212, 2, 0, false}, {0x0214, 2, 0, false}, {0xFF4C, 2, 0, true},
+        {0xFF4E, 2, 0, true},
+    };
+    const auto word = [](unsigned v) {
+        char text[8];
+        std::snprintf(text, sizeof text, "%02X%02X", v & 0xFF, v >> 8 & 0xFF);
+        return std::string(text);
+    };
+    const auto value = [](unsigned n) { return 0x5A21 + n * 0x0101; };
+    std::string code;
+    unsigned at = 0xFE10;
+    for (unsigned n = 0; n < std::size(registers); n++, at += 4) {
+        const Register& r = registers[n];
+        const std::string there = word(r.address);
+        if (r.size == 2)  // MOVW AX, !there; MOVW !at, AX; MOVW AX, #value; MOVW !there, AX; CLRW AX; MOVW AX, !there; MOVW !at + 2, AX
+            code += "AF" + there + "BF" + word(at) + "30" + word(value(n)) + "BF" + there + "F6" + "AF" + there + "BF" + word(at + 2);
+        else  // the same with A
+            code += "8F" + there + "9F" + word(at) + "51" + word(value(n)).substr(0, 2) + "9F" + there + "F1" + "8F" + there + "9F" + word(at + 2);
+    }
+    BoardRig rig(program(code + "EFFE"));
+    rig.until(kMs);
+    CHECK(!rig.diag.stopped());
+    at = 0xFFE10;
+    for (unsigned n = 0; n < std::size(registers); n++, at += 4) {
+        const Register& r = registers[n];
+        const auto seen = [&](unsigned a) { return r.size == 2 ? rig.ram(a) | rig.ram(a + 1) << 8 : rig.ram(a); };
+        const unsigned mask = r.size == 2 ? 0xFFFF : 0xFF;
+        if (seen(at) != static_cast<int>(r.reset) || seen(at + 2) != static_cast<int>(r.keeps ? value(n) & mask : 0))
+            throw TestFailure("the syscon's register " + word(r.address));
+    }
+    for (const char* data : {"8F4CFF", "8F4DFF", "9F4EFF"}) {
+        BoardRig half{program(data)};
+        CHECK(half.stop().kind == "unmapped access");
+    }
 }
 
 void ernie_clock_start() {
@@ -1795,6 +1907,8 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_timer_repeats"] = k0r_timer_repeats;
     tests["k0r_timer_counts_once"] = k0r_timer_counts_once;
     tests["k0r_timer_stop_and_restart"] = k0r_timer_stop_and_restart;
+    tests["k0r_timer_channels_1_and_4"] = k0r_timer_channels_1_and_4;
+    tests["ernie_plain_registers"] = ernie_plain_registers;
     tests["k0r_timer_refusals"] = k0r_timer_refusals;
     tests["k0r_rtc"] = k0r_rtc;
     tests["k0r_adc"] = k0r_adc;

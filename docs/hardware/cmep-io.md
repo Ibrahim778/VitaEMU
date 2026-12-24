@@ -85,7 +85,8 @@ shared buffer's address first and then 1, and secure_kernel takes both from one 
 decrypter `kprx_auth_sm` talk: the ARM sets `+0x14`, the module answers in `+0x04`, and
 each takes what it has read by writing it back. As with `+0x10`, an ARM core's turn
 ends when it posts to a Cmep that sleeps, so that when the Cmep sees the word does not
-depend on the emulator's slices.
+depend on the emulator's slices. The other way the Cmep's turn ends with the write that raises
+interrupt 200 or 201 for a core (`vita_machine_cmep_line_in_time`).
 
 `+0x40` to `+0x5C` are written with all ones when a side starts. That they take back the
 side's own words is read from the pattern: one register for each word, each written only

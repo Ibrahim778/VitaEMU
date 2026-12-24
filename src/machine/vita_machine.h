@@ -1,6 +1,11 @@
-// The whole machine as far as it goes: the security processor's side (CmepMachine)
-// and the ARM cores, sharing memory and devices, on one clock.
-// docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md, "Machine".
+// The console as one machine. Eight take turns on one clock: the security processor with its
+// devices (CmepMachine, which can also run alone), the four ARM cores, Venezia, the VIP, and the
+// PSP side's core. The syscon and the motion sensors' chip are boards with clocks of their own,
+// brought up to a processor's time when it may see them. The GPU, the displays, the USB ports,
+// the kit's communication processor and the rest are devices on the ARM's bus with events in the
+// scheduler. What is plugged in (storage, syscon, sensors, a PC, a network) comes from the
+// owner through attach_*; a console that sleeps or restarts is a new VitaMachine with the same boards.
+// The first design: docs/superpowers/specs/2026-12-22-milestone-4-arm-design.md, "Machine".
 #pragma once
 
 #include <array>
@@ -221,8 +226,9 @@ public:
     // What a core invalidates for all of them (ArmCore::on_shared_maintenance) is
     // dropped on the others at once.
     //
-    // An access of an ARM core's that gives another processor something to do ends that
-    // core's slice, so the other goes on from the time of the access.
+    // An access of an ARM core's or the Cmep's that gives another processor something to do,
+    // an interrupt line it raises for one, ends its slice, so the other goes on from the time
+    // of the access. A core that was already ahead of the Cmep sees the line where it is.
     //
     // The Cmep runs from the start. The ARM can reset it (CmepControl): held, it runs
     // nothing; let go, its boot ROM waits for an address in the mailbox with bit 0 set,

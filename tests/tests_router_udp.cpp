@@ -566,6 +566,10 @@ void test_through_router() {
     world.sockets[0]->coming.push_back({kFar, 9, {3}});
     scheduler.advance(2 * kMs);
     CHECK(payload(kFar) == Bytes{3});
+    // Port 67 of somebody outside is a port like any other: only the router's own is for DHCP.
+    send(kFar, 67, {4});
+    CHECK(router.drops().empty() && world.sockets.size() == 1 && world.sockets[0]->sent.size() == 2);
+    CHECK(world.sockets[0]->sent[1].address == kFar && world.sockets[0]->sent[1].port == 67 && world.sockets[0]->sent[1].data == Bytes{4});
     send(kGw, 53, query(9, "example.com"));
     CHECK(world.sockets.size() == 2);
     Bytes reply = world.sockets[1]->sent.at(0).data;
