@@ -72,6 +72,12 @@ head with fields; both together are the whole picture again. For plane B over pl
 | 4 | B·a + A·(1-a) | the boot logo, which raises *a* step by step |
 | 2 | B + A·(1-a) | the shell's layer |
 
+The kernel's logo fades in over 86 pictures, and each step writes 4 and the next *a*. The shell writes 2 once, when
+it starts. If it does so before the fade is over, the next step puts 4 back, *a* ends at 1, and nobody writes 2 again:
+the shell's layer then hides plane A, which is every application with a display of its own. A console's start must be
+slow enough for this not to happen (an inference: applications do show there); here it depends on the time that storage and signature checks take
+(`STANDINS.md`, 358 to 360; `kernel_second_boot`).
+
 ## DSI
 
 Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's, with a

@@ -126,6 +126,52 @@ void bignum_modexp_sequence() {
     CHECK(!rig.diag.stopped());
 }
 
+// With a clock it is busy for as long as the wiki's authors measured.
+void bignum_takes_time() {
+    const auto takes = [](unsigned words, const Bytes& exponent, std::uint64_t hz) {
+        BignumRig rig;
+        Scheduler scheduler;
+        unsigned alarms = 0;
+        rig.unit.take_time(scheduler, [&] { return scheduler.now() + 500; }, [&] { return hz; }, [&] { alarms++; });
+        rig.load(0x108, be_number(4 * words, 4));
+        rig.load(0x400, be_number(4 * words, 497));
+        rig.start(words, static_cast<unsigned>(exponent.size() / 4));
+        CHECK(scheduler.until_next_event() == UINT64_MAX);
+        rig.exponent(exponent);
+        CHECK(rig.unit.read(0x804, 4) == 0x80000000 && alarms == 1 && rig.done == 0);
+        CHECK(throws<UnmappedOffset>([&] { (void)rig.unit.read(0x508, 4); }) && throws<UnmappedOffset>([&] { rig.unit.write(0x108, 4, 1); }));
+        const Picoseconds left = scheduler.until_next_event();
+        scheduler.advance(left - 1);
+        CHECK(rig.unit.read(0x804, 4) == 0x80000000 && rig.done == 0);
+        scheduler.advance(1);
+        CHECK(rig.unit.read(0x804, 4) == words << 16 && rig.done == 1);
+        return (left - 500) / 1000;  // ns
+    };
+    CHECK(takes(64, be_number(4, 65537), 110'700'000) / 1000 == 1650);          // measured: 1651 us
+    CHECK(takes(64, be_number(8, 65537), 110'700'000) / 1000 == 1650);          // zeros in front cost nothing
+    CHECK(takes(64, be_number(4, 65537), 55'350'000) / 1000 == 3301);
+    CHECK(takes(3, be_number(4, 13), 100'000'000) == 7 * (18 + 66 + 18) * 10);  // four bits, three of them set
+    Bytes whole(8, 0);
+    whole[3] = 1;  // 33 bits, one of them set
+    CHECK(takes(3, whole, 100'000'000) == 34 * 102 * 10);
+    // A reset ends it.
+    BignumRig rig;
+    Scheduler scheduler;
+    rig.unit.take_time(scheduler, [&] { return scheduler.now(); }, [] { return std::uint64_t{1'000'000}; }, [] {});
+    rig.load(0x400, be_number(12, 497));
+    rig.start(3, 1);
+    rig.exponent(be_number(4, 13));
+    rig.unit.reset();
+    CHECK(scheduler.until_next_event() == UINT64_MAX && rig.unit.read(0x804, 4) == 0);
+    // A processor that is behind the machine's clock: what is over already comes at once.
+    scheduler.advance(2'000'000'000'000);
+    rig.unit.take_time(scheduler, [&] { return scheduler.now() - 1'000'000'000'000; }, [] { return std::uint64_t{1'000'000}; }, [] {});
+    rig.load(0x400, be_number(12, 497));
+    rig.start(3, 1);
+    rig.exponent(be_number(4, 13));
+    CHECK(scheduler.until_next_event() == 0);
+}
+
 void bignum_bad_use() {
     // A modulus with no inverse (even): the error bit, no result, no done flag.
     BignumRig even;
@@ -179,5 +225,6 @@ void bignum_bad_use() {
 void register_secure_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["crypto_mod_exp"] = crypto_mod_exp;
     tests["bignum_modexp_sequence"] = bignum_modexp_sequence;
+    tests["bignum_takes_time"] = bignum_takes_time;
     tests["bignum_bad_use"] = bignum_bad_use;
 }

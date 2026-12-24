@@ -21,10 +21,10 @@ another width, stops the run.
 | `0x04`, `0x06` | 16 | block size (low 12 bits used), block count |
 | `0x08` | 32 | argument |
 | `0x0C` | 16 | transfer mode: bit 0 DMA, bit 1 block count used, bit 4 read |
-| `0x0E` | 16 | command: index in bits 13:8, response type in 1:0, bit 5 data follows. Writing it runs the command at once |
+| `0x0E` | 16 | command: index in bits 13:8, response type in 1:0, bit 5 data follows. Writing it runs the command at once; the data take their time (below) |
 | `0x10`-`0x1C` | 32 | response. A long response sits eight bits down, without its checksum byte |
 | `0x20` | 8/16/32 | PIO data; reading with nothing waiting, or writing what nobody asked for, is a fault. Never shown in traces (`<masked>`): it carries sector contents |
-| `0x24` | 32 | present state: bit 17 stable, bits 16 and 18 card present, bit 11 PIO data waiting, bit 10 PIO data wanted; the inhibit bits read 0 |
+| `0x24` | 32 | present state: bit 17 stable, bits 16 and 18 card present, bit 11 PIO data waiting, bit 10 PIO data wanted. While data are on their way bits 1 and 2, and 9 (from the card) or 8 (to it) |
 | `0x28`, `0x29`, `0x2E` | 8 | host control, power, timeout: stored |
 | `0x2C` | 16 | clock: stored; bit 1 (stable) follows bit 0 |
 | `0x2F` | 8 | reset: bit 0 clears every register, bits 1 and 2 drop pending data; reads 0 |
@@ -41,7 +41,16 @@ address). Attribute must be valid with "transfer"; bit 1 ends the table. The who
 table is checked (every target must be RAM, the table must cover the data) before a
 byte is moved, either way. SDMA and links are not modelled and stop.
 
-Everything completes at once; the loader polls and never measures.
+## Time
+
+A command without data completes at once. With data, "transfer complete" (or "buffer read ready" for PIO)
+comes when the data are over: for a read, the card's access time if the read does not go on where the last one
+ended, and then the longer of the card's reading and the bus. The base clock is 48 MHz and the card's is that
+over twice the divider, as measured on a console (`Research/wiki/sdif-registers.wiki`). A block is its bits over
+1, 4 or 8 lines and 18 clocks more. The card's own figures are not a console's (`docs/STANDINS.md`, 358, 359).
+
+It matters: with storage that took no time the shell started before the boot logo had faded in, and every
+application was black ([display.md](display.md)). The Cmep's machine by itself has no clock, and there all is done at once.
 
 ## Card
 

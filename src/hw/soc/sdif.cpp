@@ -1,6 +1,8 @@
 #include "hw/soc/sdif.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +17,11 @@ constexpr std::uint16_t kCommandComplete = 0x0001, kTransferComplete = 0x0002, k
 constexpr std::uint16_t kErrorSummary = 0x8000;
 // Error status bits.
 constexpr std::uint16_t kCommandTimeout = 0x0001;
+// Bits of the present state: no other command with data, the data lines are in use, and which way.
+constexpr std::uint32_t kDataInhibit = 0x0006, kWriting = 0x0100, kReading = 0x0200;
+constexpr std::uint16_t kCardClock = 0x0004;  // of the clock register: the card gets it
+constexpr std::uint64_t kBaseClock = 48'000'000;
+constexpr unsigned kAskStatus = 13;
 
 std::string hex32(std::uint32_t v) {
     char buf[12];
@@ -26,6 +33,42 @@ std::string hex32(std::uint32_t v) {
 
 Sdif::Sdif(Bus& bus, Diagnostics& diag, const char* name) : bus_(bus), diag_(diag), name_(name) {}
 
+void Sdif::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set) {
+    scheduler_ = &scheduler;
+    now_ = std::move(now);
+    alarm_set_ = std::move(alarm_set);
+}
+
+// Each block on the data lines: its bits, a start and an end bit and 16 of a checksum.
+Picoseconds Sdif::on_the_bus(std::size_t size) const {
+    const unsigned width = host_control_ & 0x20 ? 8 : host_control_ & 0x02 ? 4 : 1;
+    const std::size_t block = block_size_ & 0xFFF, blocks = block ? size / block : 0;
+    const std::uint64_t clocks = size * 8 / width + blocks * 18;
+    const unsigned divider = clock_ >> 8;  // 0: the base clock as it is, else over twice this
+    return clocks * (divider ? 2 * divider : 1) * 1'000'000 / (kBaseClock / 1'000'000);
+}
+
+void Sdif::finish_after(Picoseconds time, bool to_card, std::uint16_t status) {
+    if (!scheduler_)
+        return raise(status);
+    to_card_ = to_card;
+    const Picoseconds clock = scheduler_->now(), ends = now_() + time;
+    event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, status] {
+        event_ = 0;
+        raise(status);
+    });
+    alarm_set_();
+}
+
+void Sdif::give_up_data() {
+    if (event_)
+        scheduler_->cancel(std::exchange(event_, 0));
+    fifo_.clear();
+    fifo_block_left_ = 0;
+    outgoing_.clear();
+    outgoing_wanted_ = 0;
+}
+
 void Sdif::reset() {
     block_size_ = block_count_ = transfer_mode_ = 0;
     argument_ = adma_address_ = 0;
@@ -34,10 +77,7 @@ void Sdif::reset() {
     clock_ = 0;
     normal_status_ = error_status_ = 0;
     enables_.fill(0);
-    fifo_.clear();
-    fifo_block_left_ = 0;
-    outgoing_.clear();
-    outgoing_wanted_ = 0;
+    give_up_data();
     line();
 }
 
@@ -69,7 +109,7 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
         return response_[(offset - 0x10) / 4];
     case 0x20: {
         // The data port: as many bytes as the access is wide.
-        if (fifo_.size() < size)
+        if (event_ || fifo_.size() < size)
             throw UnmappedOffset(name(), offset);  // nothing to read: a guest error
         std::uint32_t value = 0;
         for (unsigned i = 0; i < size; i++) {
@@ -94,7 +134,9 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
         std::uint32_t state = 0x00020000;
         if (card_)
             state |= 0x00050000;
-        if (!fifo_.empty())
+        if (event_)
+            state |= kDataInhibit | (to_card_ ? kWriting : kReading);
+        else if (!fifo_.empty())
             state |= 0x00000800;
         if (outgoing_wanted_)
             state |= 0x00000400;  // buffer write enable
@@ -139,9 +181,9 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
             outgoing_.push_back(static_cast<std::uint8_t>(value >> 8 * i));
         const std::size_t block = block_size_ & 0xFFF;
         if (outgoing_.size() == outgoing_wanted_) {
-            outgoing_wanted_ = 0;
+            const std::size_t all = std::exchange(outgoing_wanted_, 0);
             card_->take(std::exchange(outgoing_, {}));
-            raise(kTransferComplete);
+            finish_after(on_the_bus(all), true, kTransferComplete);
         } else if (outgoing_.size() % block == 0) {
             raise(kBufferWriteReady);
         }
@@ -160,10 +202,7 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
         if (value & 1) {
             reset();  // the whole controller; the card is not touched
         } else if (value & 6) {
-            fifo_.clear();  // the command or data line
-            fifo_block_left_ = 0;
-            outgoing_.clear();
-            outgoing_wanted_ = 0;
+            give_up_data();  // the command or data line
         }
         break;
     case 0x30: need(2); normal_status_ &= static_cast<std::uint16_t>(~value); break;
@@ -183,10 +222,16 @@ void Sdif::run_command(std::uint16_t command) {
     const unsigned index = command >> 8;
     const unsigned response_type = command & 3;  // 0 none, 1 long, 2 short, 3 short with busy
     const bool data_present = (command & 0x20) != 0;
-    fifo_.clear();
-    fifo_block_left_ = 0;
-    outgoing_.clear();
-    outgoing_wanted_ = 0;
+    if (scheduler_ && !(clock_ & kCardClock)) {
+        diag_.stop("sdif", "CMD" + std::to_string(index) + ": the card has no clock");
+        return;
+    }
+    if (!event_) {
+        give_up_data();
+    } else if (index != kAskStatus) {
+        diag_.stop("sdif", "CMD" + std::to_string(index) + ": sent while data of another command are on their way");
+        return;
+    }
 
     EmmcCard::Reply reply;
     if (!card_ || !card_->command(index, argument_, reply)) {
@@ -219,6 +264,8 @@ void Sdif::run_command(std::uint16_t command) {
         diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about whether data follows");
         return;
     }
+    std::optional<Picoseconds> time;  // until the data are over
+    std::uint16_t then = 0;
     if (data_present) {
         if (to_card != !(transfer_mode_ & 0x10)) {
             diag_.stop("sdif", "CMD" + std::to_string(index) + ": the host and the card disagree about the way the data goes");
@@ -252,17 +299,24 @@ void Sdif::run_command(std::uint16_t command) {
             }
             if (to_card)
                 card_->take(data);
-            raised |= kTransferComplete;
+            time = reply.access + std::max(reply.reading, on_the_bus(size));
+            then = kTransferComplete;
         } else if (to_card) {
             outgoing_wanted_ = size;
             raised |= kBufferWriteReady;
         } else {
             fifo_.assign(reply.data.begin(), reply.data.end());
             fifo_block_left_ = block;
-            raised |= kBufferReadReady;
+            time = reply.access + std::max(reply.reading, on_the_bus(size));
+            then = kBufferReadReady;
         }
     }
+    if (!time)
+        return raise(raised);
+    if (!scheduler_)
+        return raise(raised | then);
     raise(raised);
+    finish_after(*time, to_card, then);
 }
 
 // Walks the ADMA2 descriptor table: where `size` bytes are, or go. Everything is checked

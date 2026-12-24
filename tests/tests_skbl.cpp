@@ -40,7 +40,7 @@ namespace {
 // end at a set time on the machine's clock, after the kit's debug modules have met the
 // communication processor and started the blocks that only they use. A stop of the
 // test's own, so that the digest of a run says where every processor was.
-constexpr Picoseconds kEndAt = 700'000'000'000;
+constexpr Picoseconds kEndAt = 1'000'000'000'000;
 constexpr const char *kEndKind = "end of the test", *kEndDetail = "the set time";
 // The kernel's core modules in its own order, and before them the one that starts them.
 const std::vector<std::string> kModules = {
@@ -520,7 +520,7 @@ void kernel_starts_silent() {
     });
     s.vm.cmep.diag.enable(Channel::Mmio, true);
     // This one does not stop: on to the first switch from one thread to another.
-    for (int i = 0; i < 100 && seen.size() < wanted.size() && !s.vm.cmep.diag.stopped(); i++)
+    for (int i = 0; i < 300 && seen.size() < wanted.size() && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped());
     known_commands(commands);
@@ -558,6 +558,34 @@ void kernel_shows_logo() {
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});
     std::printf("  %u frames, %s\n", frames, hex_of(sha256(shown)).c_str());
     CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
+}
+
+// The first start makes the registry, and the second finds it and is the shorter for it. The
+// shell must still come after the logo has faded in, or the logo's last steps leave its layer
+// opaque over every application (docs/hardware/display.md).
+void kernel_second_boot() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});  // what the first start writes stays in its storage
+    std::array<Picoseconds, 2> shell{};
+    for (Picoseconds& at : shell) {
+        Skbl s(real);
+        const auto iftu = [&](Addr offset) {
+            std::uint32_t v = 0;
+            CHECK(s.vm.arm_bus.read(0xE5020000 + offset, 4, v));
+            return v;
+        };
+        while (s.vm.scheduler.now() < 4'500'000'000'000 && !s.vm.cmep.diag.stopped()) {
+            s.vm.run(1'000'000);
+            if (iftu(0x2020) != 2)
+                at = 0;
+            else if (!at)
+                at = s.vm.scheduler.now();
+        }
+        CHECK(!s.vm.cmep.diag.stopped() && at != 0 && iftu(0x10A0) == 1);
+    }
+    std::printf("  the shell's layer after %llu and %llu ms\n", shell[0] / 1'000'000'000, shell[1] / 1'000'000'000);
+    CHECK(shell[1] < shell[0]);
 }
 
 // With the network's adapter in the connector the kernel makes port 2 a host, finds the
@@ -854,6 +882,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_starts"] = kernel_starts;
     tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["kernel_shows_logo"] = kernel_shows_logo;
+    tests["kernel_second_boot"] = kernel_second_boot;
     tests["kernel_finds_adapter"] = [] { finds_adapter(NetAdapter::Kind::Smsc); };
     tests["kernel_finds_hub"] = [] { finds_hub(NetAdapter::Kind::Smsc); };
     tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };

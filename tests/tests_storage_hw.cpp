@@ -485,6 +485,137 @@ void sdif_writes() {
     CHECK(card.ok(30, 0).data == Bytes(4, 0));
 }
 
+// With a clock, data take the time that the bus needs, and a read that does not go on where
+// the last one ended waits for the card first.
+void sdif_takes_time() {
+    HostRig rig;
+    Scheduler scheduler;
+    unsigned alarms = 0;
+    rig.host->take_time(scheduler, [&] { return scheduler.now(); }, [&] { alarms++; });
+    // Without a clock on its pin no card answers: nobody does that.
+    {
+        HostRig still;
+        still.host->take_time(scheduler, [&] { return scheduler.now(); }, [] {});
+        still.cmd(0, 0, 0);
+        CHECK(still.diag.stopped() && still.diag.report().detail.find("clock") != std::string::npos);
+    }
+    rig.w(0x2C, 2, 0x0007);  // 48 MHz
+    rig.select();
+    rig.w(0x28, 1, 0x34);    // 8 bits
+    rig.w(0x38, 2, 0x0003);
+    const auto interrupt = [&] { return !rig.line.empty() && rig.line.back(); };
+    const Addr table = kRam + 0x400;
+    // How long the data of a command are on their way, in ns; the status says so meanwhile.
+    const auto takes = [&](std::uint32_t busy) {
+        CHECK(rig.r(0x30, 2) == 0x0001 && interrupt());
+        rig.ack();
+        CHECK(!interrupt() && (rig.r(0x24, 4) & 0x307) == busy);
+        const Picoseconds from = scheduler.now(), left = scheduler.until_next_event();
+        CHECK(left != UINT64_MAX);
+        scheduler.advance(left - 1);
+        CHECK(rig.r(0x30, 2) == 0 && !interrupt());
+        scheduler.advance(1);
+        CHECK(rig.r(0x30, 2) != 0 && !(rig.r(0x24, 4) & 0x307) && scheduler.until_next_event() == UINT64_MAX);
+        return (scheduler.now() - from) / 1000;
+    };
+    const auto near = [](std::uint64_t ns, std::uint64_t wanted) { return ns >= wanted - 1 && ns <= wanted + 1; };
+    // A sector is 512 clocks and 18 for its ends and its checksum
+    constexpr std::uint64_t kSector = 11042, kAccess = 789'000, kRead = 17'066;  // of the card: 30 MB/s
+    rig.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
+    rig.adma_read(table, 5, 1);
+    CHECK(near(takes(0x206), kAccess + kRead) && rig.r(0x30, 2) == 0x0002 && interrupt() && alarms == 1);
+    rig.ack();
+    rig.adma_read(table, 6, 3);  // where the last one ended
+    CHECK(near(takes(0x206), 3 * kRead));
+    CHECK(rig.mem(kRam + 0x1000, 512) == sector_pattern(6));
+    rig.ack();
+    rig.adma_read(table, 6, 1);  // and back
+    CHECK(near(takes(0x206), kAccess + kRead));
+    rig.ack();
+    // 4 bits, and 1, at a quarter of the clock
+    rig.w(0x2C, 2, 0x0207);
+    rig.w(0x28, 1, 0x12);
+    rig.adma_read(table, 7, 1);
+    CHECK(near(takes(0x206), (1024 + 18) * 1000 / 12));
+    rig.ack();
+    rig.w(0x28, 1, 0x10);
+    rig.adma_read(table, 8, 1);
+    CHECK(near(takes(0x206), (4096 + 18) * 1000 / 12));
+    rig.ack();
+    rig.w(0x2C, 2, 0x0007);
+    rig.w(0x28, 1, 0x30);
+    // To the card: only the bus. The data register is free again at once after the last byte.
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0x03);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(near(takes(0x106), kSector) && rig.r(0x30, 2) == 0x0002);
+    rig.ack();
+    rig.w(0x28, 1, 0x20);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(rig.r(0x30, 2) == 0x0011);
+    rig.ack();
+    for (unsigned n = 0; n < 128; n++)
+        rig.w(0x20, 4, n);
+    CHECK(rig.r(0x30, 2) == 0 && (rig.r(0x24, 4) & 0x506) == 0x106);
+    CHECK(near(scheduler.until_next_event() / 1000, kSector));
+    scheduler.advance(scheduler.until_next_event());
+    CHECK(rig.r(0x30, 2) == 0x0002);
+    rig.ack();
+    // By the data register from the card: nothing is there before its time.
+    rig.w(0x08, 4, 10);
+    rig.w(0x0C, 2, 0x10);
+    rig.w(0x0E, 2, 17 << 8 | 0x3A);
+    CHECK(!(rig.r(0x24, 4) & 0x800));
+    std::uint32_t early = 0;
+    CHECK(!rig.bus.read(kHost + 0x20, 4, early));
+    takes(0x206);
+    CHECK(rig.r(0x30, 2) == 0x0020 && (rig.r(0x24, 4) & 0x800) && rig.r(0x20, 1) == sector_pattern(10)[0]);
+    rig.w(0x2F, 1, 4);
+    rig.ack();
+    // The card can be asked how it is meanwhile, and a reset of the data line gives them up.
+    rig.w(0x28, 1, 0x30);
+    rig.adma_read(table, 1, 1);
+    rig.ack();
+    rig.w(0x0C, 2, 0);
+    CHECK(rig.cmd(13, 0x10000, 0x1A) == 0x0001 && (rig.r(0x24, 4) & 2));
+    rig.ack();
+    rig.w(0x2F, 1, 4);
+    CHECK(!(rig.r(0x24, 4) & 0x307) && scheduler.until_next_event() == UINT64_MAX && rig.r(0x30, 2) == 0);
+    rig.adma_read(table, 1, 1);
+    rig.w(0x2F, 1, 1);
+    CHECK(!(rig.r(0x24, 4) & 0x307) && scheduler.until_next_event() == UINT64_MAX && !rig.diag.stopped());
+    // A card that starts again does not know where it was.
+    rig.w(0x2C, 2, 0x0007);
+    rig.w(0x34, 2, 0xFFFF);
+    rig.w(0x36, 2, 0xFFFF);
+    rig.select();
+    rig.w(0x28, 1, 0x34);
+    rig.w(0x38, 2, 0x0003);
+    rig.adma_read(table, 2, 1);
+    CHECK(near(takes(0x206), kAccess + kRead));
+    // A processor that is behind the machine's clock: what is over already comes at once.
+    HostRig late;
+    late.host->take_time(scheduler, [&] { return scheduler.now() - 900'000'000; }, [] {});
+    late.w(0x2C, 2, 0x0007);
+    late.select();
+    late.w(0x28, 1, 0x34);
+    late.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
+    late.adma_read(table, 5, 1);
+    CHECK(scheduler.until_next_event() == 0);
+    late.w(0x2F, 1, 1);
+    // Any other command while the data lines are taken stops the run.
+    HostRig other;
+    other.host->take_time(scheduler, [&] { return scheduler.now(); }, [] {});
+    other.w(0x2C, 2, 0x0007);
+    other.select();
+    other.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
+    other.adma_read(table, 5, 1);
+    CHECK(!other.diag.stopped());
+    other.cmd(17, 5, 0x3A);
+    CHECK(other.diag.stopped() && other.diag.report().detail.find("CMD17: sent while") == 0);
+}
+
 void scratch_block_device() {
     const auto base = std::make_shared<MemoryBlockDevice>(8);
     base->write(2, 1, sector_pattern(2));
@@ -599,6 +730,7 @@ void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tes
     tests["sdif_pio_read"] = sdif_pio_read;
     tests["sdif_adma_read"] = sdif_adma_read;
     tests["sdif_writes"] = sdif_writes;
+    tests["sdif_takes_time"] = sdif_takes_time;
     tests["scratch_block_device"] = scratch_block_device;
     tests["sdif_adma_bad_table"] = sdif_adma_bad_table;
     tests["sdif_unknown_register_stops"] = sdif_unknown_register_stops;

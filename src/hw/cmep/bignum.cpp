@@ -1,6 +1,9 @@
 #include "hw/cmep/bignum.h"
 
+#include <algorithm>
+#include <bit>
 #include <stdexcept>
+#include <utility>
 
 #include "crypto/crypto.h"
 
@@ -10,7 +13,7 @@ namespace {
 constexpr Addr kBase = 0x108, kModulus = 0x400, kResult = 0x508;
 constexpr Addr kControl = 0x800, kStatus = 0x804, kExponent = 0x808;
 constexpr std::uint32_t kStart = 0x90000000;  // the only operation second_loader starts
-constexpr std::uint32_t kNeedExponent = 1u << 26, kError = 1u << 25;
+constexpr std::uint32_t kBusy = 1u << 31, kNeedExponent = 1u << 26, kError = 1u << 25;
 
 // Index of a word in an operand area, or -1.
 int word_of(Addr offset, Addr area) {
@@ -35,7 +38,27 @@ Bytes to_bytes(const std::uint32_t* words, unsigned count) {
 
 Bignum::Bignum(Diagnostics& diag) : diag_(diag) {}
 
+void Bignum::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<std::uint64_t()> clock_hz,
+                       std::function<void()> alarm_set) {
+    scheduler_ = &scheduler;
+    now_ = std::move(now);
+    clock_hz_ = std::move(clock_hz);
+    alarm_set_ = std::move(alarm_set);
+}
+
+// As measured on a console (Research/wiki/secure-block-bignum.wiki): a multiplication for each
+// bit of the exponent, from the highest that is set, and one more for each that is set.
+std::uint64_t Bignum::clocks() const {
+    std::uint64_t multiplications = 0;
+    for (const std::uint32_t word : exponent_)
+        multiplications += (multiplications ? 32 : std::bit_width(word)) + std::popcount(word);
+    const std::uint64_t s = mod_words_;
+    return multiplications * (2 * s * s + 22 * s + 18);
+}
+
 void Bignum::reset() {
+    if (event_)
+        scheduler_->cancel(std::exchange(event_, 0));
     base_.fill(0);
     modulus_.fill(0);
     result_.fill(0);
@@ -47,15 +70,17 @@ void Bignum::reset() {
 std::uint32_t Bignum::read(Addr offset, unsigned size) {
     if (size != 4)
         throw UnmappedOffset(name(), offset);
-    if (offset == kStatus)  // bit 31 (busy) never shows: an operation finishes at once
-        return (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) | (std::uint32_t{result_words_} << 16);
+    if (event_ && offset != kStatus)
+        throw UnmappedOffset(name(), offset);  // what it works with, whatever the address
+    if (offset == kStatus)
+        return (event_ ? kBusy : 0) | (wants_exponent_ ? kNeedExponent : 0) | (error_ ? kError : 0) | (std::uint32_t{result_words_} << 16);
     if (const int i = word_of(offset, kResult); i >= 0 && static_cast<unsigned>(i) < result_words_)
         return result_[i];
     throw UnmappedOffset(name(), offset);
 }
 
 void Bignum::write(Addr offset, unsigned size, std::uint32_t value) {
-    if (size != 4)
+    if (size != 4 || event_)
         throw UnmappedOffset(name(), offset);
     if (const int i = word_of(offset, kBase); i >= 0) {
         base_[i] = value;
@@ -80,15 +105,25 @@ void Bignum::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     if (offset == kExponent && wants_exponent_) {
         exponent_.push_back(value);
-        if (exponent_.size() == exp_words_)
+        if (exponent_.size() < exp_words_)
+            return;
+        wants_exponent_ = false;
+        if (!scheduler_)
+            return finish();
+        const std::uint64_t hz = clock_hz_(), n = clocks();
+        constexpr Picoseconds kSecond = 1'000'000'000'000;
+        const Picoseconds clock = scheduler_->now(), ends = now_() + n * (kSecond / hz) + n * (kSecond % hz) / hz;
+        event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this] {
+            event_ = 0;
             finish();
+        });
+        alarm_set_();
         return;
     }
     throw UnmappedOffset(name(), offset);
 }
 
 void Bignum::finish() {
-    wants_exponent_ = false;
     Bytes exponent(4 * exponent_.size());
     for (std::size_t i = 0; i < exponent_.size(); i++) {  // most significant word first
         exponent[4 * i] = static_cast<std::uint8_t>(exponent_[i] >> 24);
