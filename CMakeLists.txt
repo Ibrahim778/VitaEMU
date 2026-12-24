@@ -260,6 +260,11 @@ add_library(vitaemu_kirk STATIC
     src/hw/psp/kirk.cpp)
 target_link_libraries(vitaemu_kirk PUBLIC vitaemu_core vitaemu_crypto vitaemu_firmware)
 
+# The PC at the other end of the USB cable that offers one folder.
+add_library(vitaemu_usb_folder STATIC
+    src/host/usb/folder_host.cpp)
+target_link_libraries(vitaemu_usb_folder PUBLIC vitaemu_core)
+
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
@@ -307,7 +312,8 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_usb_udc.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
         tests/tests_usb_host.cpp vitaemu_usb_host
-        tests/tests_usb_bridge.cpp vitaemu_usb_bridge)
+        tests/tests_usb_bridge.cpp vitaemu_usb_bridge
+        tests/tests_usb_folder.cpp vitaemu_usb_folder)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -418,7 +424,8 @@ foreach(t
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
         udc_unknown_stops udc_commands udc_enumerates udc_bulk_in udc_bulk_out udc_stall_and_reset udc_unplug
         usb_host_enumerates usb_host_nak usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable
-        net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed)
+        net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed
+        folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

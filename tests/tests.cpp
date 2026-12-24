@@ -693,6 +693,7 @@ Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { retu
 KeyStore tu_keys() { return store_with_spkg_key(kFakeKey32); }
 
 void register_usb_udc_tests(std::map<std::string, std::function<void()>>& tests);
+void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests);
 
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
@@ -716,6 +717,7 @@ int main(int argc, char** argv) {
     register_ge_tests(all);
     register_kirk_tests(all);
     register_hw_tests(all);
+    register_usb_folder_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);
     register_storage_hw_tests(all);
