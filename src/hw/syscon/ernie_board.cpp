@@ -30,6 +30,7 @@ constexpr unsigned kPsPin = 13;  // P11.5 is INTP13
 // 9 s at a switch-off for it to drop. docs/hardware/board-power.md.
 constexpr unsigned kModemPort = 12, kModemBit = 6;
 constexpr Picoseconds kHeldAfterLink = 20'000'000'000;               // 20 ms
+constexpr Picoseconds kPressedWhenKept = 1'200'000'000'000;           // 1.2 s: it listens from 0.9 s on
 constexpr std::uint32_t kCsc = 0xFFFA1, kOsts = 0xFFFA3, kCkc = 0xFFFA4;
 constexpr std::uint32_t kRomSize = 0xEFFD0;  // 4 x the number of blocks, in the mask ROM
 
@@ -113,13 +114,13 @@ struct ErnieBoard::Parts {
     TouchPanel touch[2]{{0, diag}, {1, diag}};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
-    bool power = false, link = false, soc = false, held = false, done = false;
+    bool power = false, link = false, soc = false, held = false, early = false, done = false;
     std::function<void(bool)> on_done, on_soc;
     Controls controls;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
         std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
-        const Bytes kept = make_kept_ram(config.scratchpad);
+        const Bytes kept = make_kept_ram(config.scratchpad, config.clock);
         std::copy(kept.begin(), kept.end(), ram.begin() + (kKeptRamBase - K0rCpu::kRamBase));
         add_ports();
         add_clock();
@@ -151,9 +152,23 @@ struct ErnieBoard::Parts {
         pins[kModemPort] &= ~(1u << kModemBit);
         if (config.power_button) {
             held = true;
-            pins[kButtonPort] &= ~(1u << kButtonBit);
-            say("power button pressed");
+            if (config.clock) {
+                // A chip that never lost its supply was running: it is off until it sees the button go down.
+                early = true;
+                scheduler.schedule(kPressedWhenKept, [this] {
+                    early = false;
+                    press();
+                    interrupts.pin_edge(kButtonPin, false);
+                });
+            } else {
+                press();
+            }
         }
+    }
+
+    void press() {
+        pins[kButtonPort] &= ~(1u << kButtonBit);
+        say("power button pressed");
     }
 
     void say(const char* what) {
@@ -216,6 +231,8 @@ struct ErnieBoard::Parts {
     void set_controls(const Controls& next) {
         for (const auto& b : kButtons)
             if ((next.buttons ^ controls.buttons) & b.button) {
+                if (early && b.button == button::power)
+                    continue;  // it goes down when the board says so
                 const bool up = !(next.buttons & b.button);
                 const auto bit = static_cast<std::uint8_t>(1u << b.bit);
                 if (((pins[b.port] & bit) != 0) == up)
@@ -317,6 +334,10 @@ void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
 void ErnieBoard::set_battery(const Battery& battery) { parts_->battery_chip.set_battery(battery); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
+ErnieBoard::Memory ErnieBoard::memory() const {
+    const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize), pad = kept.subspan(kKeptScratchpad);
+    return {read_nvs_journal(sub(parts_->config.flash, kNvsJournalBase, kNvsJournalSize)), Bytes(pad.begin(), pad.end()), rd32(kept, kKeptClock)};
+}
 ByteSpan ErnieBoard::flash() const { return parts_->config.flash; }
 ByteSpan ErnieBoard::ram() const { return parts_->ram; }
 

@@ -1,8 +1,10 @@
 // The shader processor: its instructions, built word by word. docs/hardware/gpu.md.
 #include <cmath>
+#include <utility>
 #include <cstring>
 #include <random>
 
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/usse.h"
 #include "gpu_world.h"
 #include "test_util.h"
@@ -59,17 +61,6 @@ struct Lab {
     }
     std::uint32_t out(unsigned n) const { return machine.output[n][0]; }
 };
-
-// An instruction of a group: its other fields, each as where it starts and its value.
-std::array<std::uint32_t, 2> op(unsigned group, std::initializer_list<std::pair<unsigned, std::uint64_t>> fields) {
-    std::uint64_t word = std::uint64_t{group} << 59;
-    for (const auto& [at, value] : fields)
-        word |= value << at;
-    return {static_cast<std::uint32_t>(word >> 32), static_cast<std::uint32_t>(word)};
-}
-constexpr unsigned kPrimary = 2, kSecondary = 3, kImmediate = 2;  // as the second and third source
-// Two registers from pa(from) to o(to), both even
-std::array<std::uint32_t, 2> show(unsigned to, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, to / 2}, {6, from / 2}}); }
 
 void gpu_usse_arithmetic() {
     Lab lab;
@@ -202,6 +193,130 @@ void gpu_usse_lanes_agree() {
         }
         for (auto& reg : many->output)
             reg.fill(0);
+    }
+}
+
+// What is looked up before and done for eight lanes at a time gives what the plain way gives:
+// random programs, run both ways from the same registers.
+void gpu_usse_eights_agree() {
+    using Operation = UsseInstruction::Operation;
+    using Bank = UsseOperand::Bank;
+    std::mt19937 random(7);
+    const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
+    const float odd[] = {0.0f, -0.0f, 0.5f, -0.5f, 1.0f, 65504.0f, -3.0f, 1e20f, -1e20f, INFINITY, -INFINITY, NAN, 254.5f, 255.5f, 0.00196f, 6e-8f};
+    const auto number = [&](bool half) {
+        const auto one = [&] { return below(8) ? static_cast<float>(random() % 4000) / 1000.0f - 1.5f : odd[below(16)]; };
+        return half ? to_half(one()) | to_half(one()) << 16 : bits(one());
+    };
+    const Operation operations[] = {Operation::Mad, Operation::Mul,  Operation::Add,        Operation::Fraction,       Operation::Min,  Operation::Max,
+                                    Operation::Dot, Operation::Move, Operation::Reciprocal, Operation::ReciprocalRoot, Operation::Pack, Operation::Blend};
+    auto quick = std::make_unique<UsseMachine>(), plain = std::make_unique<UsseMachine>();
+    UsseMachine::Uniforms uniforms{};
+    unsigned taken = 0;
+    for (unsigned round = 0; round < 4000; round++) {
+        const bool halves = below(2) != 0;
+        for (unsigned reg = 0; reg < 12; reg++) {
+            uniforms[reg] = number(halves);
+            for (unsigned n = 0; n < 64; n++) {
+                quick->temporary[reg][n] = plain->temporary[reg][n] = number(halves);
+                quick->primary[reg][n] = plain->primary[reg][n] = number(halves);
+                quick->output[reg][n] = plain->output[reg][n] = number(halves);
+            }
+        }
+        UsseProgram program;
+        const unsigned count = 1 + below(5);
+        for (unsigned k = 0; k < count; k++) {
+            UsseInstruction i{};
+            i.operation = operations[below(12)];
+            const bool packs = i.operation == Operation::Pack, blends = i.operation == Operation::Blend;
+            i.from = below(2) ? UsseFormat::F32 : UsseFormat::F16;
+            i.to = packs && below(2) ? UsseFormat::U8 : below(2) ? UsseFormat::F32 : UsseFormat::F16;
+            i.normalize = below(2) != 0;
+            i.mask = static_cast<std::uint8_t>(1 + below(15));
+            i.single = i.operation >= Operation::Reciprocal && !packs && !blends;
+            i.channels = static_cast<std::uint8_t>(1 + below(4));
+            i.with_next = !packs && !blends && k + 1 < count && below(3) == 0 && !(k && program.instructions[k - 1].with_next);
+            for (UsseOperand& o : i.source) {
+                constexpr Bank kBanks[] = {Bank::Temporary, Bank::Primary, Bank::Output, Bank::Secondary, Bank::Internal, Bank::Constant, Bank::Immediate};
+                o.bank = kBanks[below(7)];
+                o.reg = static_cast<std::uint8_t>(o.bank == Bank::Internal ? below(3) : below(8));
+                o.value = number(halves);
+                o.negate = below(4) == 0, o.absolute = below(4) == 0;
+                for (std::uint8_t& s : o.swizzle)
+                    s = static_cast<std::uint8_t>(below(packs ? 4 : 8));
+            }
+            if (packs)  // it has one order, for both of its sources
+                i.source[1].swizzle = i.source[0].swizzle;
+            constexpr Bank kTargets[] = {Bank::Temporary, Bank::Output, Bank::Primary, Bank::Internal};
+            i.target.bank = kTargets[below(blends || i.to == UsseFormat::U8 ? 3 : 4)];
+            i.target.reg = static_cast<std::uint8_t>(i.target.bank == Bank::Internal ? below(3) : below(8));
+            using Of = UsseInstruction::Factor::Of;
+            for (auto* const side : {&i.colour, &i.alpha})
+                for (auto& f : *side)
+                    f = {static_cast<Of>(below(5)), below(2) != 0};
+            i.colour_meets = static_cast<std::uint8_t>(below(4)), i.alpha_meets = static_cast<std::uint8_t>(below(4));
+            program.instructions.push_back(i);
+        }
+        // What comes after a pair's first is one that computes, and only what computes is a pair's.
+        for (unsigned k = 1; k < count; k++)
+            if (program.instructions[k - 1].with_next && (program.instructions[k].operation == Operation::Pack || program.instructions[k].operation == Operation::Blend))
+                program.instructions[k - 1].with_next = false;
+        if (below(4) == 0) {  // some of the lanes only
+            UsseInstruction i{};
+            i.operation = Operation::Test;
+            i.source[0].bank = Bank::Primary;
+            i.sign = 1;
+            program.instructions.insert(program.instructions.begin(), i);
+            program.splits = true;
+            for (std::size_t k = 1; k < program.instructions.size(); k++)
+                program.instructions[k].when = 0;
+        }
+        const unsigned lanes = below(3) ? 64 : 1 + below(64);
+        plain->run(program, uniforms, {}, lanes);
+        UsseMachine::prepare(program);
+        for (const UsseEights& e : program.eights)
+            taken += e.kernel != nullptr;
+        quick->run(program, uniforms, {}, lanes);
+        const auto same = [&](std::uint32_t a, std::uint32_t b) {
+            const auto nan = [](std::uint32_t v) { return std::isnan(std::bit_cast<float>(v)); };
+            const auto half_nan = [](std::uint32_t v) { return (v & 0x7C00) == 0x7C00 && (v & 0x3FF); };
+            return a == b || (nan(a) && nan(b)) || ((a & 0xFFFF) == (b & 0xFFFF) || (half_nan(a) && half_nan(b))) && (a >> 16 == b >> 16 || (half_nan(a >> 16) && half_nan(b >> 16)));
+        };
+        for (unsigned reg = 0; reg < 12; reg++)
+            for (unsigned n = 0; n < lanes; n++)
+                CHECK(same(quick->temporary[reg][n], plain->temporary[reg][n]) && same(quick->primary[reg][n], plain->primary[reg][n]) &&
+                      same(quick->output[reg][n], plain->output[reg][n]));
+    }
+    CHECK(!kEights || taken > 10000);
+}
+
+void gpu_lanes() {
+    std::mt19937 random(3);
+    const auto some = [&] { return static_cast<float>(random() % 20000) / 100.0f - 100.0f; };
+    for (unsigned round = 0; round < 200; round++) {
+        const float value[3] = {some(), some(), some()};
+        float x[64], y[64], w[64], out[64];
+        for (unsigned n = 0; n < 64; n++)
+            x[n] = some(), y[n] = some(), w[n] = some();
+        for (const unsigned lanes : {64u, 24u, 13u})
+            for (const float* const by : {static_cast<const float*>(nullptr), static_cast<const float*>(w)}) {
+                interpolate(value, x, y, by, out, lanes);
+                for (unsigned n = 0; n < lanes; n++)
+                    CHECK(out[n] == (value[0] + value[1] * x[n] + value[2] * y[n]) * (by ? w[n] : 1.0f));
+            }
+        // Numbers of the size that a triangle across the guard band has
+        std::int64_t start[3], across[3];
+        for (unsigned n = 0; n < 3; n++) {
+            across[n] = (static_cast<std::int64_t>(random() % 2'000'001) - 1'000'000) * (round % 2 ? 1 : 4096);
+            start[n] = round % 4 == 3 ? 0 : -across[n] * static_cast<std::int64_t>(random() % 40);
+        }
+        const std::uint32_t inside = inside_sides(start, across);
+        std::uint32_t lanes[32];
+        spread(inside, lanes);
+        for (unsigned n = 0; n < 32; n++) {
+            const bool in = start[0] + across[0] * n >= 0 && start[1] + across[1] * n >= 0 && start[2] + across[2] * n >= 0;
+            CHECK((inside >> n & 1) == (in ? 1u : 0u) && lanes[n] == (in ? ~0u : 0u));
+        }
     }
 }
 
@@ -485,6 +600,211 @@ void gpu_usse_textures() {
     CHECK(red(1, 2, {half << 16 | half, 0, 0x3C00}) == 64);
 }
 
+// The other ways to read a texture, and what the program is given.
+void gpu_usse_texture_forms() {
+    Lab lab;
+    // pa10 = the texture at pa0..2, with a level or slopes from pa2 on; dimension 1 to 3, format
+    // 0 as stored, 2 16-bit floats, 3 32-bit ones
+    const auto sample = [&](const Texture& texture, unsigned dimension, unsigned detail, unsigned format, bool partial, unsigned lanes = 1) {
+        GpuView view = lab.w.view();
+        const auto read = op(0x1C, {{51, partial}, {46, format}, {42, dimension - 1}, {40, detail}, {39, 1}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 10}, {0, detail ? 1u : 0u}});
+        const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, read, kEnd}), false);
+        lab.machine.run(program, lab.uniforms, {&texture}, lanes);
+    };
+    const auto set = [&](unsigned reg, float value) { lab.machine.primary[reg].fill(bits(value)); };
+    const auto got = [&](unsigned n) { return lab.machine.primary[10 + n][0]; };
+    const auto clamped = [](Texture& t) { t.u = t.v = Texture::Outside::Clamp; };
+    const auto plain = [&](unsigned size, std::uint32_t colour) {
+        Texture t;
+        t.width = t.height = size;
+        clamped(t);
+        t.pixels.assign(size * size, colour);
+        return t;
+    };
+    // A cube map: the face n is all n, and its copy of one pixel is 0x80 more
+    Texture cube = plain(2, 0);
+    cube.smaller.push_back(plain(1, 0x80));
+    for (std::uint32_t n = 1; n < 6; n++) {
+        Texture face = plain(2, n);
+        face.smaller.push_back(plain(1, 0x80 + n));
+        cube.sides.push_back(face);
+    }
+    for (unsigned n = 2; n < 10; n++)
+        set(n, 0);
+    set(0, -1), set(1, 0.5f);
+    set(2, 0);
+    sample(cube, 3, 0, 0, false);
+    CHECK(got(0) == 1);
+    set(0, 0.25f), set(1, -2), set(2, 0);
+    sample(cube, 3, 0, 0, false);
+    CHECK(got(0) == 3);
+    // A level that is given, one that is added to the neighbours' (here none, so 0), and slopes:
+    // three values across at pa2 and three down at pa6
+    set(0, 1), set(1, 0), set(2, 0);
+    set(2, 1.0f);  // as the third coordinate: the direction is (1, 0, 1), still +x
+    set(2, 0);
+    const auto level = [&](unsigned detail) {
+        sample(cube, 3, detail, 0, false);
+        return got(0);
+    };
+    CHECK(level(2) == 0);  // pa2 holds the level
+    set(2, 2);
+    CHECK(level(2) == 0x84);  // and is the third coordinate too: towards +z
+    CHECK(level(1) == 0x84);
+    set(2, 0);
+    set(4, 0.9f);
+    CHECK(level(3) == 0);  // less than a pixel of the face for a pixel of the screen
+    set(4, 2.0f);
+    CHECK(level(3) == 0x80);
+    set(4, 0), set(8, 2.0f);
+    CHECK(level(3) == 0x80);
+    set(8, 0);
+    // The level of the neighbours: the direction turns by far from one pixel to the next
+    for (const float step : {0.001f, 0.9f}) {
+        for (unsigned n = 0; n < 64; n++) {
+            lab.machine.primary[0][n] = bits(1.0f);
+            lab.machine.primary[1][n] = bits(0.0f);
+            lab.machine.primary[2][n] = bits(n % 2 ? step : -step);
+        }
+        sample(cube, 3, 0, 0, false, 64);
+        CHECK(lab.machine.primary[10][0] == (step < 0.1f ? 0u : 0x80u));
+    }
+    // Two coordinates: the level is added to as well
+    Texture flat = plain(2, 7);
+    flat.smaller.push_back(plain(1, 9));
+    set(0, 0.5f), set(1, 0.5f), set(2, 1.0f);
+    sample(flat, 2, 1, 0, false);
+    CHECK(got(0) == 9);
+    set(2, -1.0f);
+    sample(flat, 2, 1, 0, false);
+    CHECK(got(0) == 7);
+    // One coordinate
+    Texture line = plain(1, 0);
+    line.width = 4;
+    line.pixels = {10, 11, 12, 13};
+    set(0, 0.6f);
+    sample(line, 1, 0, 0, false);
+    CHECK(got(0) == 12);
+    line.height = 2, line.width = 2;
+    CHECK(throws<GpuUnknown>([&] { sample(line, 1, 0, 0, false); }));
+
+    // What a program is given. 32-bit values as their bits, with the sign of zero and any not-a-number
+    Texture words = plain(1, 0);
+    words.pixels.clear();
+    words.unfiltered = true;
+    words.raw = Texture::Raw::Word, words.raw_bits = 32, words.channels = 2;
+    words.floats = {{std::bit_cast<float>(0x8000'0000u), std::bit_cast<float>(0x7FA0'0001u), 0, 0}};
+    for (const unsigned format : {0u, 3u}) {
+        lab.machine.primary[12].fill(77);
+        sample(words, 2, 0, format, true);
+        CHECK(got(0) == 0x8000'0000 && got(1) == 0x7FA0'0001 && got(2) == 77);  // two channels, and no more
+    }
+    words.channels = 1;
+    lab.machine.primary[11].fill(77);
+    sample(words, 2, 0, 3, true);
+    CHECK(got(0) == 0x8000'0000 && got(1) == 77);
+    // All four channels where the program asks for four
+    sample(words, 2, 0, 3, false);
+    CHECK(got(1) == 0x7FA0'0001 && got(2) == 0);
+    // As stored: 16 bits with a sign, two to a register; bytes with a sign
+    Texture pair = plain(1, 0);
+    pair.pixels.clear();
+    pair.floats = {{-1.0f, 0.5f, 0.25f, -0.25f}};
+    pair.raw = Texture::Raw::Signed, pair.raw_bits = 16, pair.raw_scale = 32767, pair.channels = 2;
+    lab.machine.primary[11].fill(77);
+    sample(pair, 2, 0, 0, false);
+    CHECK(got(0) == 0x4000'8001 && got(1) == 77);
+    pair.raw_bits = 8, pair.raw_scale = 127, pair.channels = 4;
+    sample(pair, 2, 0, 0, false);
+    CHECK(got(0) == 0xE020'4081);
+    // 16-bit floats: two to a register, one channel in the first half
+    sample(pair, 2, 0, 2, false);
+    CHECK(got(0) == 0x3800'BC00 && got(1) == 0xB400'3400);
+    pair.channels = 1;
+    lab.machine.primary[11].fill(77);
+    sample(pair, 2, 0, 2, true);
+    CHECK(got(0) == 0xBC00 && got(1) == 77);
+    // Fewer than four channels of a texture that has four is not known
+    pair.channels = 4;
+    CHECK(throws<GpuUnknown>([&] { sample(pair, 2, 0, 3, true); }));
+    pair.raw = Texture::Raw::None;
+    CHECK(throws<GpuUnknown>([&] { sample(pair, 2, 0, 0, false); }));
+}
+
+// 10-bit fixed point, 1.0 as 255: three channels in a register, the fourth in the next. The words
+// for the two vectors are those that the compiler writes for them.
+void gpu_usse_fixed_point() {
+    Lab lab;
+    const auto run = [&](std::array<std::uint32_t, 2> word) {
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader({kStart, word, kEnd}), false), lab.uniforms, {}, 1);
+    };
+    const auto pack = [&](float x, float y, float z, float w) {
+        const float values[4] = {x, y, z, w};
+        for (unsigned n = 0; n < 4; n++)
+            lab.machine.primary[n].fill(bits(values[n]));
+        run({0x4080'0DFE, 0xA019'8002});  // pa0.xyzw as fixed point from the floats at pa0
+        return std::pair{lab.machine.primary[0][0], lab.machine.primary[1][0]};
+    };
+    // What is not written stays
+    CHECK((pack(1.99f, -1, 0.125f, 1) == std::pair{0x020C'05FBu, (bits(-1.0f) & ~0x3FFu) | 0xFF}));
+    CHECK((pack(1, 1, 0, -2).first == 0x0003'FCFFu && (lab.machine.primary[1][0] & 0x3FF) == 0x202));
+    CHECK((pack(10, -10, 0, 0).first & 0xFFFFF) == (511u | 512u << 10));
+    lab.machine.primary[0].fill(0x020C'05FB);
+    lab.machine.primary[1].fill(0x202);
+    run({0x4081'0F7E, 0xA01D'8000});  // and back as 16-bit floats
+    CHECK(lab.machine.primary[0][0] == (to_half(507 / 255.0f) | to_half(-1.0f) << 16));
+    CHECK(lab.machine.primary[1][0] == (to_half(32 / 255.0f) | to_half(-510 / 255.0f) << 16));
+    CHECK(throws<GpuUnknown>([&] { run({0x4081'0F7E, 0xA019'8000}); }));  // read without the bit of normalizing
+}
+
+// The memory that is each instance's own. The words are a compiler's: stl32 [sa8, r0], r2 and
+// ldl32 r4, [sa8, pa1].
+void gpu_usse_local_memory() {
+    Lab lab;
+    constexpr std::array<std::uint32_t, 2> kStore = {0xF0A4'0404, 0x0002'0002}, kLoad = {0xE8A5'0404, 0xA082'0080};
+    const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& code, unsigned lanes) {
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(code), false), lab.uniforms, {}, lanes, nullptr);
+    };
+    lab.uniforms[8] = 0x1000;
+    for (unsigned n = 0; n < 2; n++)
+        lab.machine.primary[1][n] = 0x0180'0008;  // 8 into a part of 0x180 bytes
+    // Temporaries start at none: so the offset is set by an instruction
+    const auto set = [](unsigned reg, std::uint32_t value) {
+        return std::array<std::uint32_t, 2>{0xFCA0'0000 | (value >> 26) << 12 | (value >> 21 & 31) << 4, (reg << 21) | (value & 0x1F'FFFF)};
+    };
+    const auto offset = set(0, 0x0180'0008);
+    auto value = set(2, 77);
+    value[0] &= ~0x0080'0000u;  // the other form of the same instruction
+    run({kStart, offset, value, kStore, kLoad, kEnd}, 2);
+    CHECK(lab.machine.temporary[4][0] == 77 && lab.machine.temporary[4][1] == 77);
+    // Each instance keeps its own: the program reads what the other program wrote nowhere
+    CHECK(throws<GpuUnknown>([&] { run({kStart, kLoad, kEnd}, 2); }));
+    // Beyond the part of an instance
+    CHECK(throws<GpuUnknown>([&] { run({kStart, set(0, 0x0008'0008), value, kStore, kEnd}, 1); }));
+}
+
+// A compiler's cmp.ne.u8 p0, pa10.x, sa85.x, and the same for "lower": one byte against another.
+void gpu_usse_byte_tests() {
+    Lab lab;
+    // o0 is left at 0 unless p0 holds, then a number is put there
+    const auto holds = [&](std::uint32_t high, std::uint32_t x, std::uint32_t y) {
+        GpuView view = lab.w.view();
+        lab.machine.primary[10].fill(x);
+        lab.uniforms[85] = y;
+        lab.machine.temporary[0].fill(0);
+        constexpr std::array<std::uint32_t, 2> kSet = {0xFCA0'0200, 1};  // p0 mov.u32 r0, 1
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader({kStart, {high, 0xB00A'0555}, kSet, kEnd}), false), lab.uniforms, {}, 1);
+        return lab.machine.temporary[0][0] == 1;
+    };
+    constexpr std::uint32_t kDiffers = 0x4808'0281, kLower = 0x4808'0681;
+    CHECK(holds(kDiffers, 1, 0));
+    CHECK(!holds(kDiffers, 0xFFFF'FF00, 0x0000'0000));  // only the lowest byte counts
+    CHECK(holds(kLower, 1, 0x80));                      // and it has no sign
+    CHECK(!holds(kLower, 0x80, 1));
+}
+
 void gpu_usse_unknown() {
     Lab lab;
     for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0}, {0xF900'0000, 0}, {0x3F00'0521, 0x8F00'0000},
@@ -505,6 +825,8 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_pack_and_bits"] = gpu_usse_pack_and_bits;
     tests["gpu_usse_blend"] = gpu_usse_blend;
     tests["gpu_usse_lanes_agree"] = gpu_usse_lanes_agree;
+    tests["gpu_usse_eights_agree"] = gpu_usse_eights_agree;
+    tests["gpu_lanes"] = gpu_lanes;
     tests["gpu_usse_functions"] = gpu_usse_functions;
     tests["gpu_usse_repeats"] = gpu_usse_repeats;
     tests["gpu_usse_pairs"] = gpu_usse_pairs;
@@ -515,5 +837,9 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_whole_mads"] = gpu_usse_whole_mads;
     tests["gpu_usse_memory"] = gpu_usse_memory;
     tests["gpu_usse_textures"] = gpu_usse_textures;
+    tests["gpu_usse_texture_forms"] = gpu_usse_texture_forms;
+    tests["gpu_usse_fixed_point"] = gpu_usse_fixed_point;
+    tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
+    tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }

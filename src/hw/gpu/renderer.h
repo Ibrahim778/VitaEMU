@@ -5,9 +5,14 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <exception>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -31,6 +36,16 @@ public:
     // that is not known.
     void geometry(Addr directory, const Command& command, const CodeBases& bases);
     void scene(Addr directory, const Command& command, const CodeBases& bases);
+
+    // Apart: scene() only prepares a picture, and another thread draws it. Until it is drawn,
+    // the memory that it is drawn to is closed (core/ram_gate.h), so that nobody can tell.
+    // A picture whose programs read memory, or that goes to memory without gates, is drawn
+    // at once.
+    void apart(bool on);
+    // The start of a new frame: waits for the pictures from before the last one, and throws
+    // what was thrown for the first of them that failed. The same for all pictures.
+    void frame();
+    void finish();
 
     static constexpr unsigned kTile = 32;
 
@@ -60,6 +75,7 @@ private:
     struct Triangle;
     struct Picture;
     struct Tile;
+    struct Job;
 
     void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned words);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words);
@@ -67,7 +83,11 @@ private:
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms);
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of);
     // depth_step: the unit of a depth bias
-    void set_up(const Draw& draw, unsigned number, float depth_step, std::vector<Triangle>& out) const;
+    void set_up(const Draw& draw, unsigned number, float depth_step, Picture& picture);
+    void draw_picture(Job& job);
+    void hand_over(std::unique_ptr<Job> job);
+    void wait_for(std::uint64_t picture);
+    void draw_jobs();  // what the other thread does
     void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile) const;
 
     Bus& bus_;
@@ -76,6 +96,21 @@ private:
     std::unique_ptr<UsseMachine> machine_;  // for vertices and what is the same for all pixels
     std::unique_ptr<Workers> workers_;
     std::vector<std::unique_ptr<Tile>> tiles_;  // one for each worker
+    std::vector<std::uint32_t> known_;           // of draw
+    std::vector<float> corners_;                 // of set_up: their values, and where those that are left and kept start
+    std::vector<std::size_t> corners_left_, corners_kept_;
+
+    // The pictures that are drawn apart, numbered from 1 on.
+    bool apart_ = false;
+    std::uint64_t handed_ = 0, last_frame_ = 0;
+    std::mutex mutex_;  // of all that follows
+    std::condition_variable more_, drawn_;
+    std::deque<std::unique_ptr<Job>> jobs_;
+    std::vector<std::shared_ptr<const Texture>> released_;  // for this thread to give back
+    std::uint64_t finished_ = 0, failed_ = 0;
+    std::exception_ptr failure_;
+    bool stop_ = false;
+    std::thread artist_;
 };
 
 }  // namespace vitaemu

@@ -63,6 +63,11 @@ public:
     // is set, which it then clears instead; that sleep ends at a run that finds the
     // register set (see signal_event) or a line high that CPSR does not mask.
     RunResult run(std::uint64_t max_instructions) override;
+    // As run(count), and then on until the guest's code branches, but not for more than `most` in
+    // all. The translator makes a copy of a stretch of code for every place where a run ends in its
+    // middle, so turns that need no exact end are better ended here. Where that is depends on the
+    // guest's code alone, not on what has been translated or run before.
+    RunResult run_to_branch(std::uint64_t count, std::uint64_t most);
     // 0 = IRQ, 1 = FIQ. Level-sensitive: a line held high is taken whenever the guest
     // has it unmasked, before the next instruction, also when it is raised from inside
     // this core's run (by a device the core is writing to).

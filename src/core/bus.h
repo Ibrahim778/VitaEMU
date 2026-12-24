@@ -27,7 +27,8 @@ struct BusFault {
 // of 0.
 class Ram {
 public:
-    explicit Ram(std::size_t size);
+    enum class Kind { Plain, Gated };  // Gated: its pages can be closed (core/ram_gate.h)
+    explicit Ram(std::size_t size, Kind kind = Kind::Plain);
     ~Ram();
     Ram(const Ram&) = delete;
     Ram& operator=(const Ram&) = delete;
@@ -37,6 +38,7 @@ public:
 private:
     std::uint8_t* data_;
     std::size_t size_;
+    bool gated_ = false;
 };
 
 // Sees every device access that succeeded. pc is whatever set_pc last gave the bus.

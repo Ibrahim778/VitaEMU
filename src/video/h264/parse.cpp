@@ -78,7 +78,7 @@ struct Cavlc {
         return read_block(s.bits, out, scan4(), first, 1, context(plane, x, y), 16 - first);
     }
     void block8(int x, int y, std::int16_t* out) {
-        const std::uint8_t* scan = s.set.field || (s.mb_info->flags & kFieldMb) ? kField8 : kZigzag8;
+        const std::uint8_t* scan = s.field_mb ? kField8 : kZigzag8;
         for (int i = 0; i < 4; i++) {
             const int bx = x + (i & 1), by = y + (i >> 1);
             const unsigned count = read_block(s.bits, out, scan, i, 4, context(0, bx, by), 16);
@@ -94,7 +94,7 @@ struct Cavlc {
         for (unsigned i = 0; i < 384; i++)
             out[i] = static_cast<std::uint8_t>(s.bits.read(8));
     }
-    const std::uint8_t* scan4() const { return s.set.field || (s.mb_info->flags & kFieldMb) ? kField4 : kZigzag4; }
+    const std::uint8_t* scan4() const { return s.field_mb ? kField4 : kZigzag4; }
 };
 
 // ---- Arithmetic coding ----
@@ -247,9 +247,13 @@ struct Arithmetic {
         const auto absent = [](const MbInfo* m, unsigned quarter) {
             return m && !(m->flags & kPcm) && !(m->cbp >> quarter & 1);
         };
+        const auto absent_left = [&](unsigned half) {
+            const Near a = s.left_of(static_cast<int>(half) * 8, 16);
+            return absent(a.mb, a.line >= 8 ? 3 : 1);
+        };
         unsigned pattern = 0;
         for (unsigned i = 0; i < 4; i++) {
-            const bool a = i & 1 ? !(pattern >> (i - 1) & 1) : absent(s.left, i + 1);
+            const bool a = i & 1 ? !(pattern >> (i - 1) & 1) : absent_left(i / 2);
             const bool b = i & 2 ? !(pattern >> (i - 2) & 1) : absent(s.top, i + 2);
             pattern |= bin(73 + a + 2 * b) << i;
         }
@@ -276,7 +280,7 @@ struct Arithmetic {
     unsigned residual(unsigned category, unsigned flag_inc, std::int16_t* out, const std::uint8_t* scan, unsigned first,
                       unsigned count) {
         static constexpr std::uint16_t kSig[5] = {0, 15, 29, 44, 47}, kAbs[5] = {0, 10, 20, 30, 39};
-        const bool field = s.set.field || (s.mb_info->flags & kFieldMb);
+        const bool field = s.field_mb;
         unsigned significant, last, levels;
         if (category == 5) {
             significant = field ? 436 : 402;
@@ -333,7 +337,7 @@ struct Arithmetic {
         };
         return coded_inc(value(s.left), value(s.top));
     }
-    const std::uint8_t* scan4() const { return s.set.field || (s.mb_info->flags & kFieldMb) ? kField4 : kZigzag4; }
+    const std::uint8_t* scan4() const { return s.field_mb ? kField4 : kZigzag4; }
     void luma_dc(std::int16_t* out) {
         if (residual(0, dc_inc(24), out, scan4(), 0, 16))
             s.mb.dc_coded |= 1u << 24;
@@ -344,7 +348,7 @@ struct Arithmetic {
                         scan4(), first, 16 - first);
     }
     void block8(int x, int y, std::int16_t* out) {
-        const bool field = s.set.field || (s.mb_info->flags & kFieldMb);
+        const bool field = s.field_mb;
         const unsigned count = residual(5, 0, out, field ? kField8 : kZigzag8, 0, 64);
         fill(s.cache.nz[0], x, y, 2, 2, static_cast<std::uint8_t>(std::min(count, 16u)));
     }
@@ -381,8 +385,8 @@ void intra_modes(State& s, E& e, bool t8x8) {
         const int predicted = predicted_mode(s.cache, at(x, y));
         const int rem = e.intra_mode();
         const int mode = rem < 0 ? predicted : rem < predicted ? rem : rem + 1;
-        check_mode(mode, x || s.use_left, y || s.use_top,
-                   x && y ? true : x ? s.use_top : y ? s.use_left : s.use_top_left);
+        check_mode(mode, x || s.use_left[y / 2], y || s.use_top,
+                   x && y ? true : x ? s.use_top : y ? s.use_left[(y - 1) / 2] : s.use_top_left);
         mb.modes[raster] = static_cast<std::int8_t>(mode);
         fill(s.cache.modes, x, y, size, size, static_cast<std::int8_t>(mode));
     }
@@ -428,7 +432,7 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
     }
     const bool zero_refs = !b && type == 4;  // P_8x8ref0
     for (unsigned list = 0; list < 2; list++) {
-        const unsigned refs = s.set.references[list] * ((s.mb_info->flags & kFieldMb) ? 2 : 1);
+        const unsigned refs = s.ref_count(list);
         for (unsigned i = 0; i < count; i++) {
             const Part& p = parts[i];
             if (!(p.lists >> list & 1))
@@ -541,14 +545,14 @@ void layer(State& s, E& e) {
         mb.pred16 = static_cast<std::uint8_t>((type - 1) % 4);
         mb.cbp = static_cast<std::uint8_t>((type - 1) / 4 % 3 << 4 | (type >= 13 ? 15 : 0));
         static constexpr std::uint8_t kNeeds[4] = {2, 1, 0, 7};
-        const unsigned have = (s.use_left ? 1 : 0) | (s.use_top ? 2 : 0) | (s.use_top_left ? 4 : 0);
+        const unsigned have = (s.use_left[0] && s.use_left[1] ? 1 : 0) | (s.use_top ? 2 : 0) | (s.use_top_left ? 4 : 0);
         if (kNeeds[mb.pred16] & ~have)
             throw BrokenStream{};
     }
     if (intra) {
         mb.chroma_mode = static_cast<std::uint8_t>(e.chroma_mode());
         static constexpr std::uint8_t kNeeds[4] = {0, 1, 2, 7};
-        const unsigned have = (s.use_left ? 1 : 0) | (s.use_top ? 2 : 0) | (s.use_top_left ? 4 : 0);
+        const unsigned have = (s.use_left[0] && s.use_left[1] ? 1 : 0) | (s.use_top ? 2 : 0) | (s.use_top_left ? 4 : 0);
         if (kNeeds[mb.chroma_mode] & ~have)
             throw BrokenStream{};
     } else {
@@ -593,6 +597,10 @@ bool cabac_skip_flag(State& s) {
     inc += s.left && !(s.left->flags & kSkip);
     inc += s.top && !(s.top->flags & kSkip);
     return s.cabac.decision((s.set.type == SliceType::P ? 11 : 24) + inc);
+}
+
+bool cabac_field_flag(State& s) {
+    return s.cabac.decision(70 + s.a.field() + s.b.field());
 }
 
 }  // namespace vitaemu::h264

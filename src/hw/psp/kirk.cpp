@@ -45,6 +45,12 @@ Kirk::Kirk(Bus& memory, std::function<void(bool)> interrupt, KeyStore keys, Byte
       diag_(diag),
       random_(random_of(seed_)) {}
 
+void Kirk::set_keys(KeyStore keys, Bytes console_seed) {
+    keys_ = std::move(keys);
+    seed_ = std::move(console_seed);
+    random_ = random_of(seed_);
+}
+
 void Kirk::reset() {
     command_ = result_ = status_ = enabled_ = source_ = destination_ = 0;
     random_ = random_of(seed_);

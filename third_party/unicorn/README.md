@@ -280,6 +280,21 @@ rest of `c3` still stops the run. Tested by `arm_domain_register_aliases`.
 
 - `qemu/target/arm/helper.c`: `not_v8_cp_reginfo`.
 
+### 0016-turns-end-at-branches.patch
+
+`uc_vita_run` takes two numbers: how many instructions a run is to do, and how many at most. In
+between it ends as soon as the guest's code branches (or ends a block by itself in another way).
+When a run has to end after an exact number, the block that crosses it is translated again in a
+shorter form, and the next run begins in the middle: many short copies of the same code, each
+entered for a few instructions.
+
+Where blocks end must not decide it: they also end in front of an instruction that has reached a
+device before, at the end of a page and when they are long, so it would depend on what was
+translated when, and a run with tracing on would not be the run without. A block that ends for
+such a reason leaves a mark (`VITA_FELL`), and the run goes on. What a block is given beyond the
+count comes out of `vita_spare`, and goes back there if the block is left in its middle. Tested by
+`arm_turns_end_at_branches`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

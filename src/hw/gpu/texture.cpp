@@ -1,4 +1,5 @@
 #include "hw/gpu/texture.h"
+#include "hw/gpu/usse.h"  // the halves
 
 #include <algorithm>
 #include <bit>
@@ -17,6 +18,15 @@
 #endif
 
 namespace vitaemu {
+
+// The bits of x and y are taken in turns, y first, for as long as both have some.
+std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
+    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
+    std::size_t at = 0;
+    for (unsigned n = 0; n < shared; n++)
+        at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
+    return at | static_cast<std::size_t>((width > height ? x : y) >> shared) << (2 * shared);
+}
 
 namespace {
 std::string hex(std::uint32_t v) {
@@ -99,15 +109,6 @@ struct Shape {
     std::size_t step;     // from one level to the next
     unsigned levels;      // the picture itself and its smaller copies
 };
-
-// The place of x and y with their bits taken in turns, y first, for as long as both have some.
-std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
-    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
-    std::size_t at = 0;
-    for (unsigned n = 0; n < shared; n++)
-        at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
-    return at | static_cast<std::size_t>((width > height ? x : y) >> shared) << (2 * shared);
-}
 
 unsigned blocks_of(unsigned pixels, unsigned each) { return (pixels + each - 1) / each; }
 
@@ -431,6 +432,42 @@ std::array<float, 4> finished(const Shape& s, float (&c)[4]) {
         for (unsigned n = 0; n < 3; n++)
             out[n] = from_srgb(out[n]);
     return out;
+}
+
+// How many channels a query of fewer than four gets, and what the texture is as stored.
+void describe(const Shape& s, Texture& t) {
+    const bool plain = s.channels >= 3 || s.swizzle <= 1;  // the values are where they were stored
+    t.channels = static_cast<std::uint8_t>(s.channels == 3 ? 3 : s.channels < 3 && (s.swizzle <= 1 || (s.channels == 2 && s.swizzle == 5)) ? s.channels : 4);
+    unsigned bits = 8;
+    Texture::Raw raw = Texture::Raw::Byte;
+    switch (s.format) {
+    case kU8: case kU8U8: case kU888: case kU8888:
+        raw = s.normalize ? Texture::Raw::Byte : Texture::Raw::Unsigned;
+        break;
+    case kS8: case kS8S8: case kS888: case kS8888:
+        raw = Texture::Raw::Signed;
+        break;
+    case kU16: case kU16U16: case kU16x4:
+        raw = Texture::Raw::Unsigned, bits = 16;
+        break;
+    case kS16: case kS16S16: case kS16x4:
+        raw = Texture::Raw::Signed, bits = 16;
+        break;
+    case kF16: case kF16F16: case kF16x4:
+        raw = Texture::Raw::Half, bits = 16;
+        break;
+    case kF32: case kF32M: case kU32: case kS32: case kF32F32: case kU32U32:
+        raw = Texture::Raw::Word, bits = 32;
+        break;
+    default:
+        break;  // taken apart into bytes, which is what they are given as
+    }
+    if (raw != Texture::Raw::Byte && (!plain || s.gamma))
+        raw = Texture::Raw::None;
+    t.raw = raw;
+    t.raw_bits = static_cast<std::uint8_t>(bits);
+    t.raw_scale = !s.normalize || raw == Texture::Raw::Word || raw == Texture::Raw::Half ? 1.0f
+                  : static_cast<float>((1u << (raw == Texture::Raw::Signed ? bits - 1 : bits)) - 1);
 }
 
 // Addressing modes 4 to 7 are for textures that bring a border: 4 and 6 leave it out.
@@ -964,27 +1001,95 @@ void Texture::sample(const float* at_u, const float* at_v, const float* levels, 
     sample_lanes(at_u, at_v, levels, out, count);
 }
 
-void Texture::cube_place(float x, float y, float z, unsigned& face, float& u, float& v) {
+namespace {
+unsigned face_of(float x, float y, float z) {
     const float ax = std::fabs(x), ay = std::fabs(y), az = std::fabs(z);
+    if (ax >= ay && ax >= az)
+        return x < 0.0f;
+    return ay >= az ? 2 + (y < 0.0f) : 4 + (z < 0.0f);
+}
+// A direction, or how one changes, seen from a face: across it, down it and out of it.
+void onto(unsigned face, float x, float y, float z, float& across, float& down, float& out) {
+    const float side = face & 1 ? -1.0f : 1.0f;
+    if (face < 2)
+        across = -side * z, down = -y, out = side * x;
+    else if (face < 4)
+        across = x, down = side * z, out = side * y;
+    else
+        across = side * x, down = -y, out = side * z;
+}
+}  // namespace
+
+void Texture::cube_place(float x, float y, float z, unsigned& face, float& u, float& v) {
+    face = face_of(x, y, z);
     float across, down, most;
-    if (ax >= ay && ax >= az) {
-        face = x < 0.0f;
-        across = x < 0.0f ? z : -z;
-        down = -y;
-        most = ax;
-    } else if (ay >= az) {
-        face = 2 + (y < 0.0f);
-        across = x;
-        down = y < 0.0f ? -z : z;
-        most = ay;
-    } else {
-        face = 4 + (z < 0.0f);
-        across = z < 0.0f ? -x : x;
-        down = -y;
-        most = az;
-    }
+    onto(face, x, y, z, across, down, most);
     u = most > 0.0f ? (across / most + 1.0f) * 0.5f : 0.5f;
     v = most > 0.0f ? (down / most + 1.0f) * 0.5f : 0.5f;
+}
+
+float Texture::cube_level(const float (&d)[3], const float (&across)[3], const float (&down)[3]) const {
+    const unsigned n = face_of(d[0], d[1], d[2]);
+    float s, t, m, ds[2], dt[2], dm[2];
+    onto(n, d[0], d[1], d[2], s, t, m);
+    onto(n, across[0], across[1], across[2], ds[0], dt[0], dm[0]);
+    onto(n, down[0], down[1], down[2], ds[1], dt[1], dm[1]);
+    // How the place in the face, (s / m + 1) / 2, changes
+    const float over = m > 0.0f ? 0.5f / (m * m) : 0.0f;
+    return face(n).level((ds[0] * m - s * dm[0]) * over, (dt[0] * m - t * dm[0]) * over, (ds[1] * m - s * dm[1]) * over, (dt[1] * m - t * dm[1]) * over);
+}
+
+unsigned Texture::registers(As as, unsigned values, const float (*from)[64], std::uint32_t (*out)[64], unsigned count) const {
+    if (as == As::Float) {
+        for (unsigned c = 0; c < values; c++)
+            std::memcpy(out[c], from[c], count * 4);
+        return values;
+    }
+    if (as == As::Half) {
+        for (unsigned c = 0; c < values; c++) {
+            std::uint32_t half[64];
+            to_halves(from[c], half, count);
+            for (unsigned n = 0; n < count; n++)
+                out[c / 2][n] = c % 2 ? out[c / 2][n] | half[n] << 16 : half[n];
+        }
+        return (values + 1) / 2;
+    }
+    if (raw == Raw::Byte) {  // the usual one
+        for (unsigned n = 0; n < count; n++) {
+            std::uint32_t word = 0;
+            for (unsigned c = 0; c < 4; c++)
+                word |= static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(from[c][n], 0.0f, 1.0f) * 255.0f + 0.5f)) << (8 * c);
+            out[0][n] = word;
+        }
+        return 1;
+    }
+    if (raw == Raw::None)
+        throw GpuUnknown("a texture that is read as stored, in an order or a format that has no such form");
+    // As stored: the channels that the format has, at their width.
+    const unsigned wide = raw_bits, stored = channels, each = 32 / wide;
+    const unsigned words = (stored * wide + 31) / 32;
+    const std::uint32_t all = wide == 32 ? ~0u : (1u << wide) - 1;
+    for (unsigned w = 0; w < words; w++)
+        std::fill_n(out[w], count, 0u);
+    for (unsigned c = 0; c < stored; c++)
+        for (unsigned n = 0; n < count; n++) {
+            const float value = from[c][n];
+            std::uint32_t bits;
+            switch (raw) {
+            case Raw::Unsigned:
+            case Raw::Signed:
+                bits = static_cast<std::uint32_t>(static_cast<std::int64_t>(std::llround(value * raw_scale)));
+                break;
+            case Raw::Half:
+                bits = to_half(value);
+                break;
+            default:
+                bits = std::bit_cast<std::uint32_t>(value);
+                break;
+            }
+            out[c / each][n] |= (bits & all) << (c % each * wide);
+        }
+    return words;
 }
 
 void Texture::sample_cube(const float* x, const float* y, const float* z, const float* levels, float (*out)[64], unsigned count) const {
@@ -1057,10 +1162,10 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words && k.conversion == conversion; });
     if (found != kept_.end()) {
         if (!found->unused)
-            return found->texture;  // already used by this scene, whose memory does not change
+            return *found->texture;  // already used by this scene, whose memory does not change
         if (memory.same(s.at, found->stored.data(), size) && memory.same(s.palette, found->palette.data(), colours)) {
             found->unused = 0;
-            return found->texture;
+            return *found->texture;
         }
     }
     // What changed is taken apart again in the memory it has: pictures that the GPU draws and
@@ -1070,7 +1175,9 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     k.words = words;
     k.conversion = conversion;
     k.unused = 0;
-    Texture& t = k.texture;
+    if (k.texture.use_count() > 1)
+        k.texture = std::make_shared<Texture>();  // a picture that is still being drawn has the old one
+    Texture& t = *k.texture;
     t.width = s.width;
     t.height = s.height;
     if (s.layout != Layout::Strided) {
@@ -1087,6 +1194,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     // The least level: its low two bits are in the fourth word, its high two in the address.
     t.least = s.levels > 1 ? static_cast<float>(std::min((words[3] >> 26 & 3) | (words[2] & 3) << 2, s.levels - 1)) : 0.0f;
     t.unfiltered = words_of_32(s.format);
+    describe(s, t);
     if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1)) {
         kept_.erase(kept);
         throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
@@ -1145,6 +1253,14 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
         throw;
     }
     return t;
+}
+
+std::vector<std::shared_ptr<const Texture>> TextureCache::used() const {
+    std::vector<std::shared_ptr<const Texture>> out;
+    for (const Kept& k : kept_)
+        if (!k.unused)
+            out.push_back(k.texture);
+    return out;
 }
 
 void TextureCache::next_scene() {

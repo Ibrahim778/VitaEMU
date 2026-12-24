@@ -751,6 +751,18 @@ void console_save_load() {
     loaded.save(dir / "two");
     for (const char* name : {"console.json", "keyring.bin", "idstorage.bin", "nvs.bin", "smi_key.der"})
         CHECK(read_file(dir / "one" / name) == read_file(dir / "two" / name));
+    // What a run leaves in the syscon; the rest of the directory stays.
+    CHECK(!loaded.clock() && !fs::exists(dir / "two" / "clock.bin"));
+    Console used = loaded;
+    used.nvs()[0x500] ^= 0xFF;
+    used.scratchpad()[3] ^= 0xFF;
+    used.clock() = Console::Clock{1000, 0x1'0000'0005};
+    used.save_syscon(dir / "two");
+    const Console back = Console::load(dir / "two");
+    CHECK(back.nvs() == used.nvs() && back.scratchpad() == used.scratchpad() && back.clock());
+    CHECK(back.clock()->half_seconds == 1000 && back.clock()->stopped == 0x1'0000'0005);
+    CHECK(back.clock()->at(0x1'0000'000F) == 1020 && back.clock()->at(0x1'0000'0001) == 1000);
+    CHECK(read_file(dir / "one" / "idstorage.bin") == read_file(dir / "two" / "idstorage.bin"));
     const std::string json = [&] {
         const Bytes b = read_file(dir / "one" / "console.json");
         return std::string(b.begin(), b.end());

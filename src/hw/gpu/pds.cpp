@@ -70,7 +70,8 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
                 throw GpuUnknown("a texture that is read without a place");
             input->textured = true;
             input->format = code >> 4 & 3;
-            if (code & 0xFC0)
+            input->partial = code >> 6 & 1;
+            if (code & 0xF80)
                 throw GpuUnknown("PDS instruction " + hex(code));
             input->texture = {from(0), from(1), from(2), from(3)};
             break;

@@ -33,7 +33,7 @@ be mistaken for one that reads zero.
 | `0x2120`-`0x213C` | gate: UART 0-7 | |
 | `0x2160` | gate: DDR | |
 | `0x2180` | unnamed | ARM clock sequence |
-| `0x3000` | ARM clock | 1: 41, 3: 83, 4: 111, 5: 166, 6: 222, 7: 333, 14: 444 MHz. The kernel starts with 7. Any other value stops the run |
+| `0x3000` | ARM clock | 1: 41, 3: 83, 4: 111, 5: 166, 6: 222, 7 and 10: 333, 8 and 14: 444, 9 and 15: 500, 12: 125, 13: 250 MHz (henkaku wiki, and `second_loader`'s own table). The kernel starts with 7, and goes by 5 and 13 to 14. 0, 2, 11 and more than 15 stop the run |
 | `0x3004` | its divider, d | the cores run at (16 − d)/16 of that. 8, half, when the console has nothing to do. Over 15 stops the run |
 | `0x3040` | Cmep clock | The low digit selects the frequency the MeP timer counts at: 4 is 56 MHz, 6 is 111 MHz. Any other value stops the run |
 | `0x3050` | bus clock | |
@@ -101,3 +101,23 @@ neither side is refused a register only the other is known to use.
 | `0x1000` + n, `0x2000` + n | resets and gates of those blocks: storage |
 
 `docs/STANDINS.md`, 95 and 109. Tested by `pervasive_live` and `pervasive_readback`.
+
+## The PSP side's core
+
+The words the drivers give the Allegrex its power, clock and reset with, as psp2 has them.
+Tested by `vita_machine_psp` and `vita_machine_psp_words`.
+
+| Offset | Behaviour |
+|---|---|
+| `0x1020` | its reset: bit 0 holds the core, the PSP's devices as after power-on. It reads 1 from the start |
+| `0x02FC` | the flag beside it (1 while it is held, by the drivers' routine): bit 0 makes the core stand still |
+| `0x2020` | its clock gate: the core runs with both of bits 0-1 |
+| `0x30A0`, `0x30C0` | its core clock and bus clock: the core runs with bit 0 of both |
+| `0x30C4` | the compat and GPU crossbar clock: 0 is 333 MHz, 2 is 222 MHz; another value while the core is let go stops the run |
+| `0x31E0` | low byte `0x0A` or `0x0F`, and other users' bits: storage |
+
+The rest of what the ARM has of the PSP side is in `src/hw/psp`: the SonyRegbus words at
+`0xE8000000` (the Cmep has them too), the bank words of Grab's secure page at `0xE8300000`,
+the lines at `0xE5070000`, the LCD DMA at `0xE5071000` and the shared SRAM at `0xE8100000`
+(the Cmep has it too). Line n from the PSP is a pulse on ARM interrupt 64 + n; from line 16 it
+stops the run, since 80 to 95 are Venezia's.

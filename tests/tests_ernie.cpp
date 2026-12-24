@@ -110,6 +110,10 @@ void kept_ram_layout() {
     CHECK(std::all_of(kept.begin() + 4, kept.begin() + 0x0E, [](std::uint8_t b) { return b == 0; }));
     CHECK(rd16(kept, 2) == ((0xFFFF - std::accumulate(kept.begin() + 4, kept.begin() + 0x100, 0u)) & 0xFFFF));
     CHECK(throws<FormatError>([] { (void)make_kept_ram(Bytes(0xFF)); }));
+
+    const Bytes went_on = make_kept_ram(pad, 0x01020304);
+    CHECK(went_on[4] == 0x10 && rd32(went_on, 6) == 0x01020304 && rd32(went_on, 10) == 0);
+    CHECK(rd16(went_on, 2) == ((0xFFFF - std::accumulate(went_on.begin() + 4, went_on.begin() + 0x100, 0u)) & 0xFFFF));
 }
 
 // --- registers and interrupts ----------------------------------------------------------
@@ -1022,6 +1026,16 @@ void ernie_kept_ram() {
     CHECK(std::equal(kept.begin(), kept.end(), ram.begin() + at));
     for (std::size_t i = 0; i < ram.size(); ++i)
         CHECK((i >= at && i < at + kept.size()) || ram[i] == 0);
+
+    ErnieConfig config = program("EFFE");
+    const Bytes nvs = ramp(0xB60, 7), journal = make_nvs_journal(nvs);
+    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    config.scratchpad = ramp(0x100);
+    config.clock = 77;
+    const BoardRig again(std::move(config));
+    const ErnieBoard::Memory memory = again.board.memory();
+    CHECK(memory.clock == 77 && memory.scratchpad == ramp(0x100));
+    CHECK(memory.nvs.size() == kNvsStoreSize && std::equal(nvs.begin(), nvs.end(), memory.nvs.begin()));
 }
 
 // --- the real firmware -----------------------------------------------------------------
@@ -1138,7 +1152,7 @@ struct Soc {
             return rx.size() <= tx.size() ? tx[rx.size() - 1] : std::uint8_t{0xFF};
         });
         rig.board.on_frame_done([this](bool level) { done = level; });
-        while (!rig.board.link_open() && rig.board.now() < pressed + 2500 * kMs && rig.board.step()) {
+        while (!rig.board.link_open() && rig.board.now() < pressed + 3500 * kMs && rig.board.step()) {
         }
         must_run(rig, rig.board.now() + 40 * kMs);
         CHECK(rig.board.link_open());
@@ -1276,15 +1290,38 @@ void ernie_real_start_buttons() {
         std::uint8_t keys[2];  // a button that is down is a 0
     } starts[] = {{power, 0x14, {0xFF, 0xBF}}, {power | r, 0x14, {0xFF, 0xBB}}, {power | ps, 0x0B, {0xFF, 0xAF}}, {power | ps | r | square, 0x0B, {0x7F, 0xAB}}};
     // From the start on, and by a hand on a console that is off.
-    for (const Picoseconds pressed : {0 * kMs, 1000 * kMs})
+    // With a clock that was kept, too.
+    for (const auto& [pressed, kept] : {std::pair{0 * kMs, false}, {1000 * kMs, false}, {0 * kMs, true}})
         for (const auto& s : starts) {
-            Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0), s.held, pressed);
+            ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0);
+            if (kept)
+                config.clock = 1000;
+            Soc soc(std::move(config), s.held, pressed);
             CHECK(soc.good(0x0010)[0] == s.why);
             soc.long_frames();
             soc.handshake(real_keys().keyset(0xB), 0xB);
             const Bytes keys = soc.good(0x0100);
             CHECK(keys[0] == s.keys[0] && keys[1] == s.keys[1]);
         }
+}
+
+// A console whose clock has been kept starts as one that is new does, and its clock goes on.
+void ernie_real_kept_clock() {
+    for (const Picoseconds pressed : {0 * kMs, 1000 * kMs}) {
+        ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0);
+        config.clock = 1000;
+        BoardRig rig(std::move(config));
+        if (pressed) {
+            must_run(rig, pressed);
+            rig.board.set_controls({.buttons = button::power});
+        }
+        while (!rig.board.soc_on() && rig.board.now() < 6000 * kMs && rig.board.step()) {
+        }
+        must_run(rig, rig.board.now());
+        std::printf("pressed at %.0f ms: on %d at %.2f ms, clock %u\n", pressed / 1e9, rig.board.soc_on(), rig.board.now() / 1e9, rig.board.memory().clock);
+        CHECK(rig.board.soc_on());
+        CHECK(rig.board.memory().clock >= 1000 && rig.board.memory().clock < 1012);
+    }
 }
 
 // What the kernel's last message does: a restart puts the SoC into reset for 15 ms, "off"
@@ -1479,6 +1516,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
     tests["ernie_real_restart"] = ernie_real_restart;
+    tests["ernie_real_kept_clock"] = ernie_real_kept_clock;
     tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
     tests["ernie_real_too_early"] = ernie_real_too_early;
     tests["ernie_real_sealed"] = ernie_real_sealed;

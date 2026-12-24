@@ -32,7 +32,7 @@ Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side
     const int a = at(x - 1, y), b = at(x, y - 1);
     int corner = at(x + w, y - 1);
     if (c.ref[list][corner] == kNoPartition)
-        corner = at(x - 1, y - 1);
+        corner = x == 0 && y > 0 ? at(6, y - 1) : at(x - 1, y - 1);
     const int ra = c.ref[list][a], rb = c.ref[list][b], rc = c.ref[list][corner];
     if (side == Side::Above && rb == ref)
         return get(c, list, b);
@@ -60,23 +60,58 @@ void store(State& s) {
         for (int q = 0; q < 4; q++) {
             const int ref = s.cache.ref[list][at(q % 2 * 2, q / 2 * 2)];
             info.ref[list][q] = static_cast<std::int8_t>(ref < 0 ? kNoReference : ref);
-            info.refid[list][q] = ref < 0 ? 0 : s.refs[list][ref].id;
+            info.refid[list][q] = ref < 0 ? 0 : s.ref(list, ref).id;
         }
     }
 }
 
-// The direct prediction of the quarters in `mask`.
+// How the co-located macroblock's vertical vectors count in the current one's units.
+enum class Scale { Same, FrameToField, FieldToFrame };
+
+// The direct prediction of a macroblock's quarters.
 struct Direct {
     State& s;
-    const MotionMb* col;
+    const MotionMb* col;  // the co-located macroblock; of a frame pair for a field: its top one
+    Scale scale = Scale::Same;
+    int col_rows = 0;     // FieldToFrame: the block row of the field macroblock that a quarter's is from
+    bool long_term = false;
     int ref[2] = {kNoReference, kNoReference};  // spatial
     Vector mvp[2];
 
     Direct(State& state) : s(state) {
-        const Picture* picture = s.refs[1][0].picture;
-        if (!picture || !picture->motion)
+        // 8.4.1.2.1: the picture of list 1's first entry, a field or a frame as it was coded.
+        const Ref first = s.ref(1, 0);
+        if (!first.picture || !first.picture->motion)
             throw BrokenStream{};
-        col = &picture->motion[s.mb_index()];
+        long_term = first.picture->long_term;
+        const MotionMb* motion = first.picture->motion;
+        const std::size_t x = s.mbx;
+        if (s.field_mb) {
+            const std::size_t top = static_cast<std::size_t>(s.mby) * 2 * s.width + x;
+            const std::size_t other = first.structure == kBottom ? s.width : 0;
+            if (motion[top + other].field == 2) {
+                col = &motion[top + other];
+            } else if (motion[top].field) {
+                col = &motion[top + (s.parity ? s.width : 0)];
+            } else {
+                col = &motion[top];
+                scale = Scale::FrameToField;
+            }
+        } else {
+            const std::size_t row = s.index / s.width;
+            const std::size_t top = (row & ~std::size_t{1}) * s.width + x;
+            if (top < static_cast<std::size_t>(s.width) * s.height && motion[top].field) {
+                // Of the two fields, the nearer in picture order.
+                const Picture& p = *first.picture;
+                const std::int32_t order = std::min(s.set.current->top_order, s.set.current->bottom_order);
+                const bool low = std::abs(p.top_order - order) >= std::abs(p.bottom_order - order);
+                col = &motion[top + (low ? s.width : 0)];
+                scale = Scale::FieldToFrame;
+                col_rows = static_cast<int>(row & 1) * 2;
+            } else {
+                col = &motion[s.index];
+            }
+        }
         if (!s.set.direct_spatial)
             return;
         const Cache& c = s.cache;
@@ -99,18 +134,41 @@ struct Direct {
         }
     }
 
+    // List 0's first entry that is what the co-located block pointed at (8.4.1.2.3).
+    int index_of(std::uint32_t id) const {
+        if (s.field_mb) {  // that field, or of a frame the field of the current parity
+            if ((id & 3) == kFrame)
+                id = id - kFrame + (s.parity ? kBottom : kTop);
+        }
+        const std::uint32_t shift = s.field_mb ? 0 : 2;
+        for (int i = 0; i < static_cast<int>(s.ref_count(0)); i++) {
+            const Ref r = s.ref(0, i);
+            if (r.picture && r.id >> shift == id >> shift)
+                return i;
+        }
+        throw BrokenStream{};
+    }
+
     void quarter(int q) {
         const int x0 = q % 2 * 2, y0 = q / 2 * 2;
-        static constexpr int kCorner[4] = {0, 3, 12, 15};
         const bool inference = s.set.direct_8x8_inference;
         for (int i = 0; i < (inference ? 1 : 4); i++) {
             const int x = x0 + (i & 1), y = y0 + (i >> 1), size = inference ? 2 : 1;
-            const int block = inference ? kCorner[q] : y * 4 + x;
-            const int col_ref = col->index[(block >> 3) * 2 + (block >> 1 & 1)];
-            const Vector col_mv = {col->mv[block][0], col->mv[block][1]};
+            // Of the co-located samples: the macroblock's corner with inference.
+            const MotionMb* from = col;
+            const int column = inference ? (q & 1) * 3 : x;
+            int row = inference ? (q >> 1) * 3 : y;
+            if (scale == Scale::FrameToField) {  // the frame pair's two macroblocks, one each
+                from = col + (q >> 1) * s.width;
+                row = (q >> 1) * 2;
+            } else if (scale == Scale::FieldToFrame) {
+                row = col_rows + (q >> 1);
+            }
+            const int block = row * 4 + column, quarter_of = (block >> 3) * 2 + (block >> 1 & 1);
+            const int col_ref = from->index[quarter_of];
+            const Vector col_mv = {from->mv[block][0], from->mv[block][1]};
             if (s.set.direct_spatial) {
-                const bool still = !s.refs[1][0].picture->long_term && col_ref == 0 && std::abs(col_mv.x) <= 1 &&
-                                   std::abs(col_mv.y) <= 1;
+                const bool still = !long_term && col_ref == 0 && std::abs(col_mv.x) <= 1 && std::abs(col_mv.y) <= 1;
                 for (int list = 0; list < 2; list++) {
                     const bool zero = ref[list] < 0 || (ref[list] == 0 && still);
                     set(s.cache, list, x, y, size, size, ref[list], zero ? Vector{} : mvp[list]);
@@ -119,16 +177,16 @@ struct Direct {
                 int index = 0;
                 Vector mv;
                 if (col_ref >= 0) {
-                    const std::uint32_t id = col->reference[(block >> 3) * 2 + (block >> 1 & 1)];
-                    while (index < 32 && !(s.refs[0][index].picture && s.refs[0][index].id >> 2 == id >> 2))
-                        index++;
-                    if (index >= static_cast<int>(s.set.references[0]))
-                        throw BrokenStream{};
+                    index = index_of(from->reference[quarter_of]);
                     mv = col_mv;
+                    if (scale == Scale::FrameToField)
+                        mv.y = static_cast<std::int16_t>(mv.y / 2);
+                    else if (scale == Scale::FieldToFrame)
+                        mv.y = static_cast<std::int16_t>(mv.y * 2);
                 }
-                const int scale = s.direct_scale[index];
-                const Vector forward = {static_cast<std::int16_t>((scale * mv.x + 128) >> 8),
-                                        static_cast<std::int16_t>((scale * mv.y + 128) >> 8)};
+                const int factor = s.direct_scale[s.table()][index];
+                const Vector forward = {static_cast<std::int16_t>((factor * mv.x + 128) >> 8),
+                                        static_cast<std::int16_t>((factor * mv.y + 128) >> 8)};
                 set(s.cache, 0, x, y, size, size, index, forward);
                 set(s.cache, 1, x, y, size, size, 0,
                     {static_cast<std::int16_t>(forward.x - mv.x), static_cast<std::int16_t>(forward.y - mv.y)});
@@ -138,7 +196,7 @@ struct Direct {
 };
 
 void check_reference(const State& s, int list, int ref) {
-    if (ref >= 0 && !s.refs[list][ref].picture)
+    if (ref >= 0 && !s.ref(list, ref).picture)
         throw BrokenStream{};
 }
 
@@ -146,19 +204,23 @@ void check_reference(const State& s, int list, int ref) {
 
 void prepare_direct(State& s) {
     const Picture& current = *s.set.current;
-    const std::int32_t order = std::min(current.top_order, current.bottom_order);
-    const Picture* first = s.refs[1][0].picture;
-    for (unsigned i = 0; i < 32; i++) {
-        s.direct_scale[i] = 256;
-        const Picture* ref = s.refs[0][i].picture;
-        if (!ref || !first || ref->long_term)
-            continue;
-        const int td = clip3(-128, 127, s.refs[1][0].order - s.refs[0][i].order);
-        if (!td)
-            continue;
-        const int tb = clip3(-128, 127, order - s.refs[0][i].order);
-        const int tx = (16384 + std::abs(td / 2)) / td;
-        s.direct_scale[i] = clip3(-1024, 1023, (tb * tx + 32) >> 6);
+    for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
+        const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
+                                 : t == 2 || s.set.field                    ? current.bottom_order
+                                               : std::min(current.top_order, current.bottom_order);
+        const Ref first = t ? field_of(s.refs[1][0], t - 1) : s.refs[1][0];
+        for (unsigned i = 0; i < 32; i++) {
+            s.direct_scale[t][i] = 256;
+            const Ref ref = t ? field_of(s.refs[0][i >> 1], (t - 1) ^ (i & 1)) : s.refs[0][i];
+            if (!ref.picture || !first.picture || ref.picture->long_term)
+                continue;
+            const int td = clip3(-128, 127, first.order - ref.order);
+            if (!td)
+                continue;
+            const int tb = clip3(-128, 127, order - ref.order);
+            const int tx = (16384 + std::abs(td / 2)) / td;
+            s.direct_scale[t][i] = clip3(-1024, 1023, (tb * tx + 32) >> 6);
+        }
     }
 }
 

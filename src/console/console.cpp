@@ -13,6 +13,7 @@ namespace {
 
 constexpr std::size_t kSlotSize = 32;
 constexpr int kFormat = 2;
+constexpr std::size_t kClockSize = 12;
 
 Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t expected) {
     Bytes data;
@@ -166,8 +167,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
     if (!std::filesystem::exists(dir / "keyring.bin", ec))
         throw FormatError("console " + dir.string() + ": no keyring.bin; this is not a console directory");
     write_file_atomic(dir / "idstorage.bin", idstorage_.bytes());
-    write_file_atomic(dir / "nvs.bin", nvs_);
-    write_file_atomic(dir / "scratchpad.bin", scratchpad_);
+    save_syscon(dir);
     if (!syscon_update_.empty())
         write_file_atomic(dir / "syscon_update.bin", syscon_update_);
     char version[16];
@@ -187,6 +187,22 @@ void Console::save_state(const std::filesystem::path& dir) const {
         "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"]\n"
         "}\n";
     write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
+}
+
+void Console::save_syscon(const std::filesystem::path& dir) const {
+    write_file_atomic(dir / "nvs.bin", nvs_);
+    write_file_atomic(dir / "scratchpad.bin", scratchpad_);
+    if (clock_) {
+        Bytes bytes(kClockSize);
+        wr32(bytes, 0, clock_->half_seconds);
+        wr32(bytes, 4, static_cast<std::uint32_t>(clock_->stopped));
+        wr32(bytes, 8, static_cast<std::uint32_t>(clock_->stopped >> 32));
+        write_file_atomic(dir / "clock.bin", bytes);
+    }
+}
+
+std::uint32_t Console::Clock::at(std::uint64_t now) const {
+    return half_seconds + static_cast<std::uint32_t>(now > stopped ? 2 * (now - stopped) : 0);
 }
 
 Console Console::load(const std::filesystem::path& dir) {
@@ -223,6 +239,10 @@ Console Console::load(const std::filesystem::path& dir) {
     std::error_code ec;
     if (std::filesystem::exists(dir / "syscon_update.bin", ec))
         c.syscon_update_ = read_part(dir, "syscon_update.bin", 0);
+    if (std::filesystem::exists(dir / "clock.bin", ec)) {
+        const Bytes bytes = read_part(dir, "clock.bin", kClockSize);
+        c.clock_ = Clock{rd32(bytes, 0), rd64(bytes, 4)};
+    }
     try {
         c.smi_key_ = rsa_load_der(read_part(dir, "smi_key.der", 0));
     } catch (const FormatError& e) {

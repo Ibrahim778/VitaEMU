@@ -48,6 +48,24 @@ Surface IftuEngine::target(unsigned bank) const {
     return {at(b + 0x20), at(b + 0x24), at(b + 0x28), {at(b), at(b + 4), at(b + 8)}, at(b + 0x34), at(b + 0x38)};
 }
 
+const char* IftuEngine::matrix(Matrix& k) const {
+    k.nothing = true;
+    for (unsigned i = 0; i < 9; i++) {
+        k.m[i] = coefficient(at(kMatrix + 8 + 4 * i));
+        k.nothing = k.nothing && k.m[i] == (i % 4 == 0 ? 0x200 : 0);
+    }
+    for (unsigned i = 0; i < 3; i++) {
+        const Addr clamp = 0x15C + (i ? 8 : 0);
+        k.add[i] = static_cast<std::int32_t>(at(kMatrix + (i ? 4 : 0)) & 0x3FF);
+        k.high[i] = static_cast<std::int32_t>(at(clamp) & 0x3FF);
+        k.low[i] = static_cast<std::int32_t>(at(clamp + 4) & 0x3FF);
+        k.nothing = k.nothing && k.add[i] == 0 && k.high[i] == 0x3FF && k.low[i] == 0;
+        if (k.low[i] > k.high[i])
+            return "limits the wrong way round";
+    }
+    return nullptr;
+}
+
 const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const {
     const Addr b = bank_at(bank);
     Surface from = source(bank);
@@ -106,32 +124,43 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, std::vector<Pixel>& out
 
     if (kind_of(from.format) == kind_of(to.format))
         return nullptr;
-    std::int32_t m[9];
-    bool nothing = true;  // the matrix of ones, which most use
-    for (unsigned i = 0; i < 9; i++) {
-        m[i] = coefficient(at(kMatrix + 8 + 4 * i));
-        nothing = nothing && m[i] == (i % 4 == 0 ? 0x200 : 0);
-    }
-    const std::int32_t add[3] = {static_cast<std::int32_t>(at(kMatrix) & 0x3FF), static_cast<std::int32_t>(at(kMatrix + 4) & 0x3FF),
-                                 static_cast<std::int32_t>(at(kMatrix + 4) & 0x3FF)};
-    std::int32_t high[3], low[3];
-    for (unsigned i = 0; i < 3; i++) {
-        const Addr clamp = 0x15C + (i ? 8 : 0);
-        high[i] = static_cast<std::int32_t>(at(clamp) & 0x3FF);
-        low[i] = static_cast<std::int32_t>(at(clamp + 4) & 0x3FF);
-        nothing = nothing && add[i] == 0 && high[i] == 0x3FF && low[i] == 0;
-        if (low[i] > high[i])
-            return "limits the wrong way round";
-    }
-    if (nothing)
+    Matrix k;
+    if (const char* why = matrix(k))
+        return why;
+    if (k.nothing)
         return nullptr;
     for (Pixel& p : out) {
         const std::int32_t v[3] = {p.c[0], p.c[1], p.c[2]};
         for (unsigned i = 0; i < 3; i++)
             p.c[i] = static_cast<std::uint16_t>(
-                std::clamp(((m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2]) >> 9) + add[i], low[i], high[i]));
+                std::clamp(((k.m[3 * i] * v[0] + k.m[3 * i + 1] * v[1] + k.m[3 * i + 2] * v[2]) >> 9) + k.add[i], k.low[i], k.high[i]));
     }
     return nullptr;
+}
+
+bool IftuEngine::words(Bus& bus, unsigned bank, std::vector<std::uint32_t>& out) const {
+    const Addr b = bank_at(bank);
+    const Surface from = source(bank), to = target(bank);
+    const bool red_low = from.format == 0x10 || from.format == 0x2000;
+    if ((!red_low && from.format != 0x20 && from.format != 0x1000) || kind_of(to.format) == PixelKind::Unknown ||
+        from.width != to.width || from.height != to.height || !to.width || !to.height || to.width > 4096 || to.height > 4096 ||
+        at(b + 0xC0) != 0x10000 || at(b + 0xC4) != 0x10000)
+        return false;
+    for (const Addr other : {0x60, 0x64, 0x68, 0x6C, 0xC8, 0xCC, 0xD0, 0xD4})
+        if (at(b + other))
+            return false;
+    if (Matrix k; kind_of(from.format) != kind_of(to.format) && (matrix(k) || !k.nothing))
+        return false;
+    const std::size_t width = to.width;
+    out.resize(width * to.height);
+    for (unsigned y = 0; y < to.height; y++)
+        if (!bus.read_block(from.at[0] + static_cast<Addr>(y * (4 * width + from.padding)),
+                            {reinterpret_cast<std::uint8_t*>(out.data() + y * width), 4 * width}))
+            return false;
+    if (!red_low)
+        for (std::uint32_t& w : out)
+            w = (w & 0xFF00FF00) | (w & 0xFF) << 16 | (w >> 16 & 0xFF);
+    return true;
 }
 
 IftuHead::IftuHead(unsigned head, Bus& bus, Diagnostics& diag) : name_("iftu " + std::to_string(head)), bus_(bus), diag_(diag) {}
@@ -181,30 +210,58 @@ bool IftuHead::picture(Picture& out) {
             stop(p, why);
         return !why;
     };
-    const IftuEngine& a = planes_[0].engine;
+    const IftuEngine &a = planes_[0].engine, &b = planes_[1].engine;
+    const bool b_shows = b.shows(planes_[1].bank);
     const Surface screen = a.target(planes_[0].bank);
-    if (a.shows(planes_[0].bank)) {
+    // Plane B over A (docs/STANDINS.md, 99). Its alpha is each pixel's own, or the
+    // register's; it has yet to multiply B's colours, or has already.
+    const bool blend = control_[1] & 1;
+    const std::uint32_t way = control_[kBlend / 4], own = b.at(kOwnAlpha) & 1, all = b.at(kAlpha) & 0xFF;
+    const auto over = [&](std::uint32_t above, std::uint32_t under, std::uint32_t alpha) {
+        const std::uint32_t share = way == kOverMultiplied ? 255 : alpha;
+        return std::min(1023u, (above * share + under * (255 - alpha) + 127) / 255);
+    };
+
+    const bool a_shows = a.shows(planes_[0].bank);
+    if (!a_shows)
+        out.pixels.assign(std::size_t{screen.width} * screen.height, 0);
+    if ((!a_shows || a.words(bus_, planes_[0].bank, out.pixels)) && !out.pixels.empty() &&
+        (!b_shows || ((!blend || way == kOver || way == kOverMultiplied) && b.words(bus_, planes_[1].bank, above_) && above_.size() == out.pixels.size()))) {
+        out.width = screen.width;
+        out.height = screen.height;
+        const auto wide = [](std::uint32_t w, unsigned k) { return (w >> 8 * k & 0xFF) << 2 | (w >> 8 * k & 0xFF) >> 6; };
+        for (std::size_t i = 0; i < out.pixels.size(); i++) {
+            std::uint32_t& p = out.pixels[i];
+            if (b_shows) {
+                const std::uint32_t w = above_[i], alpha = !blend ? 255 : own ? w >> 24 : all;
+                if (alpha == 255)
+                    p = w;
+                else if (alpha != 0 || (way == kOverMultiplied && (w & 0xFFFFFF)))
+                    p = over(wide(w, 0), wide(p, 0), alpha) >> 2 | over(wide(w, 1), wide(p, 1), alpha) >> 2 << 8 |
+                        over(wide(w, 2), wide(p, 2), alpha) >> 2 << 16;
+            }
+            p |= 0xFF000000;
+        }
+        return true;
+    }
+
+    if (a_shows) {
         if (!plane(0, shown))
             return false;
     } else {
         shown.assign(std::size_t{screen.width} * screen.height, Pixel{});
     }
-    if (planes_[1].engine.shows(planes_[1].bank)) {
+    if (b_shows) {
         if (!plane(1, above))
             return false;
         if (above.size() != shown.size())
             return stop(1, "planes of two sizes"), false;
-        // Plane B over A (docs/STANDINS.md, 99). Its alpha is each pixel's own, or the
-        // register's; it has yet to multiply B's colours, or has already.
-        const bool blend = control_[1] & 1;
-        const std::uint32_t way = control_[kBlend / 4], own = planes_[1].engine.at(kOwnAlpha) & 1, all = planes_[1].engine.at(kAlpha) & 0xFF;
         if (blend && way != kOver && way != kOverMultiplied)
             return stop(1, "a way of blending that is not modelled"), false;
         for (std::size_t i = 0; i < shown.size(); i++) {
             const unsigned alpha = !blend ? 255 : own ? above[i].alpha : all;
-            const unsigned share = way == kOverMultiplied ? 255 : alpha;
             for (unsigned k = 0; k < 3; k++)
-                shown[i].c[k] = static_cast<std::uint16_t>(std::min(1023u, (above[i].c[k] * share + shown[i].c[k] * (255 - alpha) + 127) / 255));
+                shown[i].c[k] = static_cast<std::uint16_t>(over(above[i].c[k], shown[i].c[k], alpha));
         }
     }
     out.width = screen.width;

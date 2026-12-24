@@ -67,6 +67,7 @@ public:
     // its own transfers.
     std::uint8_t* ram(Addr phys, std::size_t size) { return bus_.ram(phys, size); }
     const std::shared_ptr<Ram>& sram() const { return sram_; }
+    const std::shared_ptr<Ram>& scratchpad() const { return scratchpad_; }
 
 private:
     void build();

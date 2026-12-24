@@ -379,6 +379,9 @@ struct Decoder {
                                              Alu::Product, Alu::Sum, Alu::Sum, Alu::Difference, Alu::Difference};
             i.from = kTypes[operation - 6];
             i.alu = kAlu[operation - 6];
+        } else if (unit == 2 && operation == 8) {  // of bytes: the one a compiler compares booleans with
+            i.from = UsseFormat::U8;
+            i.alu = Alu::Difference;
         } else if (unit == 3 && (operation <= 5 || operation == 7)) {
             static constexpr Alu kAlu[8] = {Alu::And, Alu::Or, Alu::Xor, Alu::ShiftLeft, Alu::ShiftRight, Alu::RotateLeft, Alu::First, Alu::ShiftRightSigned};
             i.from = UsseFormat::U32;
@@ -488,7 +491,9 @@ struct Decoder {
         only(0xEFFF'FFFF);
         when(i, h(26, 24), 4);
         const bool one = h(21);
-        if (h(11, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)))
+        // Bit 10: of the memory that is each instance's own, one word at a time.
+        i.local = h(10);
+        if (h(11) || h(9, 8) || h(5, 4) || h(3) || h(1) || h(19) || (one && h(15, 12)) || (i.local && !one))
             unknown("a kind of load");
         i.channels = static_cast<std::uint8_t>(h(15, 12) + 1);
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
@@ -508,6 +513,34 @@ struct Decoder {
         }
         if (i.target.bank == Bank::Internal || i.source[0].bank == Bank::Internal || i.source[1].bank == Bank::Internal || i.source[2].bank == Bank::Internal)
             unknown("where it loads from");
+        if (i.local)
+            local_offset(i);
+    }
+
+    // A local address is a base and, in one register, the offset (low half) and the size of
+    // each instance's part (high half).
+    void local_offset(UsseInstruction& i) const {
+        if (i.source[1].bank == Bank::Immediate)
+            std::swap(i.source[1], i.source[2]);
+        if (i.source[1].bank == Bank::Immediate || i.source[2].bank != Bank::Immediate || i.offset)
+            unknown("an offset into local memory");
+    }
+
+    void store(UsseInstruction& i) const {
+        i.operation = Operation::Store;
+        i.local = true;
+        only(0xF8A7'0404);
+        when(i, h(26, 24), 4);
+        if (!h(21) || !h(10))
+            unknown("a kind of store");
+        i.source[0] = first_source(h(18), h(2), l(20, 14), false);
+        i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
+        i.source[2] = source(h(16), l(29, 28), l(6, 0), false);
+        if (l(27, 21) || i.source[1].bank == Bank::Immediate)
+            unknown("a kind of store");
+        for (const UsseOperand& o : i.source)
+            if (o.bank == Bank::Internal || o.bank == Bank::Constant)
+                unknown("what it stores, or where");
     }
 
     void pack(UsseInstruction& i) const {
@@ -516,10 +549,15 @@ struct Decoder {
         when(i, h(26, 24), 4);
         i.from = static_cast<UsseFormat>(h(11, 9));
         i.to = static_cast<UsseFormat>(h(8, 6));
-        for (const UsseFormat f : {i.from, i.to})
-            if (f == UsseFormat::O8 || f == UsseFormat::C10)
-                unknown();
+        if (i.from == UsseFormat::O8 || i.to == UsseFormat::O8)
+            unknown();
         i.normalize = l(18);
+        // 10-bit fixed point is a number of its own, not whole: only to and from floats. The compiler
+        // sets the bit of normalizing where it is read, never where it is written.
+        const UsseFormat other = i.from == UsseFormat::C10 ? i.to : i.from;
+        const bool fixed = i.from == UsseFormat::C10 || i.to == UsseFormat::C10;
+        if (fixed && ((other != UsseFormat::F16 && other != UsseFormat::F32) || i.normalize != (i.from == UsseFormat::C10)))
+            unknown("a conversion of 10-bit fixed point");
         i.mask = static_cast<std::uint8_t>(h(5, 2));
         i.target = target(h(19), h(1, 0), l(27, 21), false);
         const bool wide = i.from == UsseFormat::F32;
@@ -532,6 +570,10 @@ struct Decoder {
             for (unsigned c = 0; c < 4; c++)
                 if ((i.mask >> c & 1) && parts[c] > 1)
                     unknown("half of a pack from an internal register");
+        if (i.from == UsseFormat::C10 && (i.source[0].bank == Bank::Internal || i.source[0].bank == Bank::Constant || i.source[0].bank == Bank::Immediate))
+            unknown("10-bit fixed point from there");
+        if (i.to == UsseFormat::C10 && i.target.bank == Bank::Internal)
+            unknown("10-bit fixed point in an internal register");
     }
 
     void bits(UsseInstruction& i) const {
@@ -597,23 +639,27 @@ struct Decoder {
                     unknown("a saturated factor");
     }
 
+    // Coordinates of one, two or three values, and of a level: none, a bias, the level
+    // itself, or how the coordinates move across and down.
     void texture(UsseInstruction& i) const {
+        using Detail = UsseInstruction::Detail;
         i.operation = Operation::Texture;
-        only(0xE7D7'CF9F | 0x0001'0000);
+        only(0xE7D7'CF9F | 0x0009'0000);
         when(i, h(26, 24), 4);
-        if (h(11, 10) != 1 || h(15, 14) == 1 || h(9, 8) == 1 || h(4, 3) > 1)
+        if (h(11, 10) == 3 || h(15, 14) == 1 || h(4, 3) > 1)
             unknown();
+        i.dimension = static_cast<std::uint8_t>(h(11, 10) + 1);
+        i.partial = h(19);
         i.from = h(3) ? UsseFormat::F16 : UsseFormat::F32;
-        i.to = h(15, 14) == 0 ? UsseFormat::U8 : h(15, 14) == 2 ? UsseFormat::F16 : UsseFormat::F32;
+        i.to = h(15, 14) == 0 ? UsseFormat::U8 : h(15, 14) == 2 ? UsseFormat::F16 : UsseFormat::F32;  // U8: as stored
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
         i.source[0] = first_source(h(18), h(2), l(20, 14), true, true);
         i.source[1] = source(h(17), l(31, 30), l(13, 7), true, true);
-        if (h(9, 8)) {
-            i.detail = h(8) ? UsseInstruction::Detail::Slopes : UsseInstruction::Detail::Level;
+        i.detail = static_cast<Detail>(h(9, 8));
+        if (i.detail != Detail::Neighbours)
             i.source[2] = source(h(16), l(29, 28), l(6, 0), true, true);
-        } else if (l(6, 0)) {
+        else if (l(6, 0))
             unknown();
-        }
         if (i.source[1].bank != Bank::Secondary)
             unknown("a texture that is not the same for all pixels");
     }
@@ -680,6 +726,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
         for (UsseInstruction& i : out.instructions)
             if (i.operation == Operation::Branch)
                 i.with_next = false;
+        UsseMachine::prepare(out);
     };
     for (unsigned n = 0; n < kLongest; n++, at += 8) {
         number_of.emplace(at, static_cast<std::uint32_t>(out.instructions.size()));
@@ -744,7 +791,7 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 out.instructions.push_back(i);
                 continue;
             }
-            if ((d.high & 0xFFB0'000C) == 0xFCA0'0000) {  // 32 bits of a number into a register
+            if ((d.high & 0xFF30'000C) == 0xFC20'0000) {  // bit 23 does not show in the disassembly  // 32 bits of a number into a register
                 d.when(i, d.h(11, 9), 4);
                 i.operation = Operation::Move;
                 i.single = true;
@@ -798,6 +845,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 d.pack(i);
                 repeat = d.h(15, 12) + 1;
                 end = d.h(18);
+                if (repeat > 1 && (i.from == UsseFormat::C10 || i.to == UsseFormat::C10))
+                    d.unknown("a repeat of 10-bit fixed point");
                 break;
             case 0x0A:
             case 0x0B:
@@ -830,6 +879,9 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 break;
             case 0x1D:
                 d.load(i);
+                break;
+            case 0x1E:
+                d.store(i);
                 break;
             case 0x10:
             case 0x12:

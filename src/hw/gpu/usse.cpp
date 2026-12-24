@@ -54,14 +54,29 @@ float largest(UsseFormat format) {
         return 65535.0f;
     case UsseFormat::S16:
         return 32767.0f;
+    case UsseFormat::C10:  // what 1.0 is
+        return 255.0f;
     default:
         return 1.0f;
     }
 }
 bool whole(UsseFormat format) { return format != UsseFormat::F16 && format != UsseFormat::F32; }
-bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16; }
+bool is_signed(UsseFormat format) { return format == UsseFormat::S8 || format == UsseFormat::S16 || format == UsseFormat::C10; }
 unsigned width_of(UsseFormat format) {
+    if (format == UsseFormat::C10)
+        return 10;
     return format == UsseFormat::U8 || format == UsseFormat::S8 ? 8 : format == UsseFormat::F32 || format == UsseFormat::S32 || format == UsseFormat::U32 ? 32 : 16;
+}
+// Where a channel of a narrow format is: in which register, from which bit. Of 10-bit fixed
+// point, three are in one register and the fourth in the next.
+struct Place {
+    unsigned word, shift;
+};
+Place place_of(UsseFormat format, unsigned channel) {
+    if (format == UsseFormat::C10)
+        return {channel / 3, channel % 3 * 10};
+    const unsigned width = width_of(format), each = 32 / width;
+    return {channel / each, channel % each * width};
 }
 }  // namespace
 
@@ -127,9 +142,12 @@ void to_halves(const float* values, std::uint32_t* out, unsigned count) {
         out[n] = to_half(values[n]);
 }
 
+std::uint32_t UsseMachine::same_word(const UsseOperand& o, unsigned offset) {
+    return o.bank == Bank::Constant ? kConstants[o.reg & 63][offset & 1] : o.value;
+}
+
 const std::uint32_t* UsseMachine::words(const UsseOperand& o, unsigned offset, Register& scratch) const {
     const unsigned reg = o.reg + offset;
-    std::uint32_t same = 0;
     switch (o.bank) {
     case Bank::Temporary:
         return temporary[reg].data();
@@ -137,21 +155,14 @@ const std::uint32_t* UsseMachine::words(const UsseOperand& o, unsigned offset, R
         return primary[reg].data();
     case Bank::Output:
         return output[reg].data();
-    case Bank::Secondary:
-        same = (*secondary_)[reg];
-        break;
-    case Bank::Constant:
-        same = kConstants[o.reg & 63][offset & 1];
-        break;
-    case Bank::Immediate:
-        same = o.value;
-        break;
     case Bank::Internal:
         for (unsigned n = 0; n < lanes_; n++)
             scratch[n] = std::bit_cast<std::uint32_t>(internal_[o.reg][offset & 3][n]);
         return scratch.data();
+    default:
+        break;
     }
-    std::fill_n(scratch.data(), lanes_, same);
+    std::fill_n(scratch.data(), lanes_, o.bank == Bank::Secondary ? (*secondary_)[reg] : same_word(o, offset));
     return scratch.data();
 }
 
@@ -178,9 +189,9 @@ void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel
         std::copy_n(internal_[o.reg][from].data(), lanes_, out);
     } else {
         alignas(32) Register scratch;
-        const unsigned width = width_of(format), each = 32 / width;
-        const std::uint32_t* const in = words(o, from / each, scratch);
-        const unsigned shift = from % each * width;
+        const unsigned width = width_of(format);
+        const auto [word, shift] = place_of(format, from);
+        const std::uint32_t* const in = words(o, word, scratch);
         if (format == UsseFormat::F32)
             std::memcpy(out, in, lanes_ * sizeof(float));
         else if (format == UsseFormat::F16)
@@ -214,7 +225,7 @@ void UsseMachine::put(std::uint32_t* to, const std::uint32_t* from, std::uint32_
 
 // Results as numbers of the target's format.
 void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, const Results& results) {
-    const unsigned width = width_of(format), each = 32 / width;
+    const unsigned width = width_of(format);
     for (unsigned c = 0; c < 4; c++) {
         if (!(mask >> c & 1))
             continue;
@@ -226,7 +237,7 @@ void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, 
         }
         alignas(32) Register raw;
         const std::uint32_t all = (1u << width) - 1;
-        const unsigned shift = c % each * width;
+        const auto [word, shift] = place_of(format, c);
         if (format == UsseFormat::F16)
             to_halves(from, raw.data(), lanes_);
         else
@@ -235,14 +246,15 @@ void UsseMachine::store(const UsseOperand& o, UsseFormat format, unsigned mask, 
         if (shift)
             for (unsigned n = 0; n < lanes_; n++)
                 raw[n] <<= shift;
-        put(target(o, c / each), raw.data(), all << shift);
+        put(target(o, word), raw.data(), all << shift);
     }
 }
 
 void UsseMachine::pack(const UsseInstruction& op) {
     const float up = whole(op.from) && op.normalize ? 1.0f / largest(op.from) : 1.0f;
-    const float down = whole(op.to) && op.normalize ? largest(op.to) : 1.0f;
-    const float most = largest(op.to), least = is_signed(op.to) ? -most : 0.0f, scale = up * down;
+    const float down = whole(op.to) && (op.normalize || op.to == UsseFormat::C10) ? largest(op.to) : 1.0f;
+    const bool fixed = op.to == UsseFormat::C10;  // all 10 bits of it
+    const float most = fixed ? 511.0f : largest(op.to), least = fixed ? -512.0f : is_signed(op.to) ? -most : 0.0f, scale = up * down;
     for (unsigned c = 0; c < 4; c++) {
         if (!(op.mask >> c & 1))
             continue;
@@ -401,32 +413,80 @@ void levels_of(const Texture& texture, const float* u, const float* v, float* le
     }
 }
 
+void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels) {
+    for (unsigned n = 0; n < UsseMachine::kLanes; n++) {
+        const unsigned right = n | 1, left = n & ~1u, below = n | 32, above = n & ~32u;
+        const float d[3] = {x[n], y[n], z[n]}, across[3] = {x[right] - x[left], y[right] - y[left], z[right] - z[left]},
+                    down[3] = {x[below] - x[above], y[below] - y[above], z[below] - z[above]};
+        levels[n] = texture.cube_level(d, across, down);
+    }
+}
+
 void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
     using Detail = UsseInstruction::Detail;
-    alignas(32) Values u, v;
-    load(op.source[0], op.from, 0, u.data());
-    load(op.source[0], op.from, 1, v.data());
+    if (op.dimension == 1 && from.height != 1)
+        throw GpuUnknown("a texture of one coordinate that has more than one line");
+    alignas(32) Values at[3]{};
+    for (unsigned c = 0; c < op.dimension; c++)
+        load(op.source[0], op.from, c, at[c].data());
     alignas(32) Values levels{};
     if (from.asks_level()) {
         if (op.detail == Detail::Level) {
             load(op.source[2], op.from, 0, levels.data());
         } else if (op.detail == Detail::Slopes) {
-            alignas(32) Values slope[4];
-            for (unsigned c = 0; c < 4; c++)
-                load(op.source[2], op.from, c, slope[c].data());
-            for (unsigned n = 0; n < lanes_; n++)
-                levels[n] = from.level(slope[0][n], slope[1][n], slope[2][n], slope[3][n]);
-        } else if (lanes_ == kLanes) {
-            levels_of(from, u.data(), v.data(), levels.data());
+            // Two values across and two down; of a cube map three and three, each in four places.
+            alignas(32) Values slope[2][4];
+            UsseOperand down = op.source[2];
+            if (op.dimension == 3)
+                down.reg = static_cast<std::uint8_t>(down.reg + (down.bank == Bank::Internal ? 1 : op.from == UsseFormat::F16 ? 2 : 4));
+            for (unsigned c = 0; c < 4; c++) {
+                load(op.source[2], op.from, c, slope[0][c].data());
+                if (op.dimension == 3)
+                    load(down, op.from, c, slope[1][c].data());
+            }
+            for (unsigned n = 0; n < lanes_; n++) {
+                if (op.dimension == 3) {
+                    const float d[3] = {at[0][n], at[1][n], at[2][n]}, across[3] = {slope[0][0][n], slope[0][1][n], slope[0][2][n]},
+                                under[3] = {slope[1][0][n], slope[1][1][n], slope[1][2][n]};
+                    levels[n] = from.cube_level(d, across, under);
+                } else if (op.dimension == 2) {
+                    levels[n] = from.level(slope[0][0][n], slope[0][1][n], slope[0][2][n], slope[0][3][n]);
+                } else {
+                    levels[n] = from.level(slope[0][0][n], 0.0f, slope[0][1][n], 0.0f);
+                }
+            }
+        } else {
+            if (lanes_ == kLanes) {
+                if (op.dimension == 3)
+                    cube_levels_of(from, at[0].data(), at[1].data(), at[2].data(), levels.data());
+                else
+                    levels_of(from, at[0].data(), at[1].data(), levels.data());
+            }
+            if (op.detail == Detail::Bias) {
+                alignas(32) Values bias;
+                load(op.source[2], op.from, 0, bias.data());
+                for (unsigned n = 0; n < lanes_; n++)
+                    levels[n] += bias[n];
+            }
         }
     }
     alignas(32) float out[4][64];
-    from.sample(u.data(), v.data(), levels.data(), out, lanes_);
-    const float scale = whole(op.to) ? 255.0f : 1.0f;
-    for (unsigned c = 0; c < 4; c++)
-        for (unsigned n = 0; n < lanes_; n++)
-            result_[c][n] = out[c][n] * scale + (whole(op.to) ? 0.5f : 0.0f);
-    store(op.target, op.to, 15, result_);
+    if (op.dimension == 3)
+        from.sample_cube(at[0].data(), at[1].data(), at[2].data(), levels.data(), out, lanes_);
+    else
+        from.sample(at[0].data(), at[1].data(), levels.data(), out, lanes_);
+    const auto as = op.to == UsseFormat::U8 ? Texture::As::Stored : op.to == UsseFormat::F16 ? Texture::As::Half : Texture::As::Float;
+    // A query of fewer than four channels gets as many as its texture has.
+    unsigned values = 4;
+    if (op.partial && as != Texture::As::Stored) {
+        if (from.channels == 4)
+            throw GpuUnknown("a query of fewer than four channels of a texture that has four");
+        values = from.channels;
+    }
+    alignas(32) std::uint32_t words[4][64];
+    const unsigned count = from.registers(as, values, out, words, lanes_);
+    for (unsigned r = 0; r < count; r++)
+        put(target(op.target, r), words[r]);
 }
 
 namespace {
@@ -629,7 +689,38 @@ void UsseMachine::mad_whole(const UsseInstruction& op) {
     put(to.bank == Bank::Internal ? reinterpret_cast<std::uint32_t*>(internal_[to.reg][0].data()) : target(to, 0), out.data());
 }
 
+// The memory that is each instance's own: what else reads it is not known, so it is kept here,
+// and reading what was not written stops.
+void UsseMachine::local_memory(const UsseInstruction& op) {
+    alignas(32) Register scratch[3];
+    const std::uint32_t* const base = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const offset = words(op.source[1], 0, scratch[1]);
+    const bool store = op.operation == UsseInstruction::Operation::Store;
+    const std::uint32_t* const value = store ? words(op.source[2], 0, scratch[2]) : nullptr;
+    Register out{};
+    for (unsigned n = 0; n < lanes_; n++) {
+        if (!all_ && !active_[n])
+            continue;
+        const std::uint32_t at = offset[n] & 0xFFFF, part = offset[n] >> 16;
+        if (at + 4 > part || at % 4 || base[n] % 4)
+            throw GpuUnknown("an address in local memory");
+        const std::uint64_t key = std::uint64_t{base[n] + at} << 8 | n;
+        if (store) {
+            local_[key] = value[n];
+            continue;
+        }
+        const auto held = local_.find(key);
+        if (held == local_.end())
+            throw GpuUnknown("local memory that is read before it is written");
+        out[n] = held->second;
+    }
+    if (!store)
+        put(target(op.target, 0), out.data());
+}
+
 void UsseMachine::load_memory(const UsseInstruction& op) {
+    if (op.local)
+        return local_memory(op);
     if (!memory_)
         throw GpuUnknown("a pixel program that reads memory");
     alignas(32) Register scratch[3];
@@ -744,7 +835,14 @@ void UsseMachine::compute(const UsseInstruction& op) {
             result_[channel] = result_[0];
 }
 
-void UsseMachine::step(const UsseInstruction& op, const std::vector<const Texture*>& textures) {
+void UsseMachine::step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures) {
+    const UsseInstruction& op = program.instructions[number];
+    const UsseEights* const eights = program.eights.empty() || !program.eights[number].kernel ? nullptr : &program.eights[number];
+    if (eights) {  // up to seven lanes more than there are, which nobody looks at
+        eights->kernel(reinterpret_cast<std::byte*>(this), *eights, all_ || eights->apart ? nullptr : active_.data(), (lanes_ + 7) & ~7u);
+        if (!eights->apart)
+            return;
+    }
     switch (op.operation) {
     case Operation::Pack:
         return pack(op);
@@ -770,6 +868,8 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
         return mad_short(op);
     case Operation::Load:
         return load_memory(op);
+    case Operation::Store:
+        return local_memory(op);
     case Operation::Depth: {
         alignas(32) Register scratch;
         put(depth_.data(), words(op.source[0], 0, scratch));
@@ -784,9 +884,12 @@ void UsseMachine::step(const UsseInstruction& op, const std::vector<const Textur
     default:
         break;
     }
-    compute(op);
+    if (!eights) {
+        compute(op);
+        if (op.with_next)
+            held_ = result_;
+    }
     if (op.with_next) {
-        held_ = result_;
         pending_ = &op;
         return;
     }
@@ -822,7 +925,7 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
         if (op.operation == Operation::Branch || op.operation == Operation::Kill || !any)
             continue;
         all_ = all;
-        step(op, textures);
+        step(program, now, textures);
     }
     throw GpuUnknown("a shader that does not come to an end");
 }
@@ -833,13 +936,18 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     lanes_ = lanes;
     all_ = true;
     pending_ = nullptr;
+    if (!local_.empty())
+        local_.clear();
     killed_.fill(0);
     deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         temporary[n].fill(0);
-    for (auto& reg : internal_)
-        for (Values& channel : reg)
-            channel.fill(0.0f);
+    if (program.internals)
+        for (auto& reg : internal_)
+            for (Values& channel : reg)
+                channel.fill(0.0f);
+    for (std::size_t n = 0; n < program.sames.size(); n++)
+        same_[n].fill(program.sames[n].is_register ? secondary[program.sames[n].value] : program.sames[n].value);
     if (program.splits) {
         for (Register& p : predicate_)
             p.fill(0);
@@ -847,8 +955,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
         all_ = true;
         return;
     }
-    for (const UsseInstruction& op : program.instructions)
-        step(op, textures);
+    for (std::size_t n = 0; n < program.instructions.size(); n++)
+        step(program, n, textures);
 }
 
 }  // namespace vitaemu

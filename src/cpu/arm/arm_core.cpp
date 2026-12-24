@@ -425,7 +425,8 @@ struct ArmCore::Impl {
         return false;
     }
 
-    RunResult run(std::uint64_t max_instructions) {
+    // `count` of them, and then as far as the next branch, but not more than `max_instructions`.
+    RunResult run(std::uint64_t count, std::uint64_t max_instructions) {
         if (diag.stopped())
             return RunResult{0, StopReason::Fault};
         if (max_instructions == 0)
@@ -464,7 +465,8 @@ struct ArmCore::Impl {
         std::uint64_t left = max_instructions;
         for (;;) {
             running = true;
-            err = uc_vita_run(uc, left, &left);
+            const std::uint64_t done = max_instructions - left;
+            err = uc_vita_run(uc, count > done ? count - done : 0, left, &left);
             running = false;
             must(uc_vita_halted(uc, &halted), "halted");
             if (bad_fetch)  // the program counter is left on what could not be fetched
@@ -495,7 +497,7 @@ struct ArmCore::Impl {
             say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc));
             return RunResult{done, StopReason::Sleep};
         }
-        if (!left || sent_event || ended)
+        if (!left || sent_event || ended || done >= count)
             return RunResult{done, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
@@ -523,7 +525,8 @@ void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
     s.ram.insert(it, Impl::RamRange{base, host, size});
 }
 
-RunResult ArmCore::run(std::uint64_t max_instructions) { return impl_->run(max_instructions); }
+RunResult ArmCore::run(std::uint64_t max_instructions) { return impl_->run(max_instructions, max_instructions); }
+RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) { return impl_->run(std::min(count, most), most); }
 
 void ArmCore::set_irq(unsigned line, bool level) {
     if (line > 1)

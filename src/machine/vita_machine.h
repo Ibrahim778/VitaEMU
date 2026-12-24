@@ -21,6 +21,7 @@
 #include "hw/board/audio_codec.h"
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
+#include "hw/psp/kermit.h"
 #include "hw/gpu/sgx.h"
 #include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
@@ -52,6 +53,9 @@ inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
 // The debug SDIO's two functions: a development kit's links to its communication processor.
 inline constexpr Addr debug_sdio0 = 0xE5800000, debug_sdio1 = 0xE5810000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
+// The PSP side's words, its lines and its picture's DMA, and the SRAM it starts from.
+inline constexpr Addr sonyregbus = 0xE8000000, grab = 0xE8300000, psp_lines = 0xE5070000, psp_lcd_dma = 0xE5071000,
+                      psp_sram = 0xE8100000;
 }
 
 class VitaMachine {
@@ -110,9 +114,9 @@ public:
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
-    // Cmep, the four cores, Venezia and the VIP, and how often and how long every processor slept.
+    // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
     struct Work {
-        std::array<std::uint64_t, 7> turns = {}, instructions = {};
+        std::array<std::uint64_t, 8> turns = {}, instructions = {};
         std::uint64_t sleeps = 0;
         Picoseconds slept = 0;
     };
@@ -123,6 +127,8 @@ public:
     // Everything in memory, for comparing two runs.
     std::vector<ByteSpan> memory() const;
     void end_run() { ended_ = true; }  // from a callback: `run` returns after this slice
+    // The PSP side. Its core is off until pervasive lets its reset go.
+    Kermit& psp() { return *kermit_; }
     ErnieBoard* ernie() { return ernie_.get(); }
 
     enum class End {
@@ -140,7 +146,7 @@ public:
     // The rules. The processor that runs next is the one whose own time is smallest
     // (when they are equal the Cmep, then the core with the lowest number); it runs for
     // its slice, or for what is left of max_instructions, or until it sleeps or stops.
-    // An ARM core's slice is 8 instructions while another core is awake too, so that
+    // An ARM core's slice is short while another core is awake too, so that
     // cores working together stay as close as they do on hardware (the secure kernel boot
     // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is 256 instructions while the Cmep is awake,
     // so that what it sees of the Cmep does not depend on the options, and
@@ -188,9 +194,9 @@ public:
 
 private:
     // Venezia's eight cores have one turn together, and so have the VIP's two.
-    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kProcessors = 7, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores;  // for diagnostics, where each core counts
-    static_assert(kVip0 + Vip::kCores == Diagnostics::kProcessors);
+    enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kPsp = 7, kProcessors = 8, kNobody = kProcessors };
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores, kPsp0 = kVip0 + Vip::kCores;  // for diagnostics, where each core counts
+    static_assert(kPsp0 + 1 == Diagnostics::kProcessors);
     static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };
@@ -208,9 +214,11 @@ private:
         case kCmep: return cmep_state_ == CmepState::Running;
         case kVenezia: return !venezia_->held();
         case kVip: return !vip_->held() && vip_instruction_ != 0;
+        case kPsp: return psp_started_ && kermit_->running();
         default: return released_;
         }
     }
+    bool stays_asleep(unsigned processor) const;  // one that is asleep: nothing can have woken it
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.
     Picoseconds now();
@@ -219,6 +227,7 @@ private:
     void on_arm_post();
     std::uint64_t instructions(unsigned processor);
     std::uint64_t slice(unsigned processor) const;
+    std::uint64_t close(unsigned processor) const;
     std::uint64_t until_event(unsigned processor) const;  // in its instructions, at least 1
     void map_timers();
     void map_lowio();
@@ -226,9 +235,11 @@ private:
     void map_gpu();
     void map_vip();
     void map_devkit();
+    void map_psp();
+    void on_psp_words();  // pervasive's words for the PSP's core
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
-    RunResult run_slice(unsigned processor, std::uint64_t count);
+    RunResult run_slice(unsigned processor, std::uint64_t count, std::uint64_t most);
     void advance_clock();
     End run_loop(std::uint64_t max_instructions);
     void power_on_syscon();
@@ -258,9 +269,12 @@ private:
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock
-    Picoseconds close_until_ = 0;         // the ARM cores take short turns until then
+    Picoseconds close_until_ = 0;         // the ARM cores stay close to each other until then
     Picoseconds arm_instruction_;         // changes with the clock the guest selects
+    std::unique_ptr<Kermit> kermit_;
+    bool psp_started_ = false;            // its core has been let go at least once
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
+    std::shared_ptr<Sgx> gpu_;
     std::array<std::shared_ptr<Dsi>, 2> dsi_;
     std::array<std::shared_ptr<DebugSdio>, 2> debug_sdio_;
     std::unique_ptr<Cp> cp_;

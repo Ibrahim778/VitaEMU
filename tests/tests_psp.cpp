@@ -181,9 +181,31 @@ void psp_refusals() {
         Rig rig;
         CHECK(rig.stops([&] { rig.pw(w.at, w.value); }, w.about));
     }
-    Rig rig;  // KIRK is not built
-    std::uint32_t v = 0;
-    CHECK(!rig.kermit.bus().bus().read(pspmap::kirk, 4, v));
+    Rig rig;  // KIRK is there, without keys: a command that needs one says which
+    rig.banks();
+    rig.pw(pspmap::main + 0x60, 1);  // a block of command 1
+    rig.pw(pspmap::main + 0x70, 16);
+    rig.pw(pspmap::kirk + 0x10, 1);
+    rig.pw(pspmap::kirk + 0x2C, pspmap::main);
+    rig.pw(pspmap::kirk + 0x30, pspmap::main + 0x1000);
+    CHECK(rig.stops([&] { rig.pw(pspmap::kirk + 0x0C, 1); }, "KIRK1_KEY"));
+
+    // With a key it gets as far as finding this block wrong, and says so on line 24.
+    Rig keyed;
+    keyed.banks();
+    KeyStore keys;
+    keys.load_sceutils_text("KIRK1_KEY = binascii.a2b_hex('" + std::string(32, '1') + "')\n");
+    keyed.kermit.set_keys(keys, Bytes(8, 7));
+    keyed.pw(pspmap::main + 0x60, 1);
+    keyed.pw(pspmap::main + 0x70, 16);
+    keyed.pw(pspmap::kirk + 0x10, 1);
+    keyed.pw(pspmap::kirk + 0x2C, pspmap::main);
+    keyed.pw(pspmap::kirk + 0x30, pspmap::main + 0x1000);
+    keyed.pw(pspmap::kirk + 0x20, 1);
+    keyed.pw(pspmap::kirk + 0x0C, 1);
+    keyed.healthy();
+    CHECK(keyed.pr(pspmap::kirk + 0x14) == Kirk::kHeaderHash);
+    CHECK(keyed.pr(pspmap::interrupts) & 1u << pspirq::kirk);
 }
 
 void psp_system() {
@@ -537,6 +559,35 @@ void psp_display() {
     rig.healthy();
 }
 
+// Count goes on while the core is halted and not run: the time it slept is made up when
+// something wakes it.
+void psp_sleep_counts() {
+    Rig rig;
+    rig.banks();
+    Asm a(kBoot);
+    set(a, pspmap::lines + 0x08, 1u << 5);
+    set(a, pspmap::interrupts + 0x08, 1u << 31);
+    a.li(t0, 0x10000400);  // IP2 ends a halt and is not taken
+    a.mtc0(t0, 12);
+    a.mfc0(t2, 9);
+    a.halt();
+    a.mfc0(t3, 9);
+    a.subu(t3, t3, t2);
+    a.li(t0, kUncachedMain);
+    a.sw(t3, 0, t0);
+    a.label("done");
+    a.b("done");
+    a.nop();
+    rig.boot(a);
+    rig.kermit.run(kMillisecond);
+    rig.aw(kArmLines + 0x80 + 20, 1);
+    rig.aw(kArmLines + 20, 1);
+    rig.kermit.run(kMicrosecond);
+    rig.healthy();
+    // A millisecond at 333 MHz.
+    CHECK(rig.ar(kVideo) > 332'900 && rig.ar(kVideo) < 333'100);
+}
+
 // The PSP brings its display in step with the ARM's over line 10: it switches the
 // controller off, asks, waits for the answer and switches it on.
 void psp_in_step() {
@@ -626,6 +677,7 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_timers);
     T(psp_dma);
     T(psp_display);
+    T(psp_sleep_counts);
     T(psp_in_step);
     T(psp_picture_to_arm);
 #undef T

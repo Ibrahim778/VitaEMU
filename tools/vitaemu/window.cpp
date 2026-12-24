@@ -43,8 +43,10 @@ struct Window::State {
     std::vector<std::uint32_t> pixels;
     Clock::time_point shown{};
 
-    void key(int code, bool down) {
+    void key(int code, bool down, bool again) {
         const std::lock_guard hold(lock);
+        if (code == 'U' && down && !again)
+            controls.usb_cable = !controls.usb_cable;
         for (const auto& k : kKeys)
             if (k.key == code)
                 controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
@@ -72,8 +74,11 @@ struct Window::State {
     }
     void let_go(bool everything) {
         const std::lock_guard hold(lock);
-        if (everything)
+        if (everything) {
+            const bool cable = controls.usb_cable;  // that stays in
             controls = {};
+            controls.usb_cable = cable;
+        }
         controls.front[0].down = false;
     }
 
@@ -116,7 +121,7 @@ struct Window::State {
         case WM_KEYDOWN:
         case WM_KEYUP:
             if (self)
-                self->key(static_cast<int>(w), message == WM_KEYDOWN);
+                self->key(static_cast<int>(w), message == WM_KEYDOWN, l & 1 << 30);
             return 0;
         case WM_LBUTTONDOWN:
             SetCapture(window);

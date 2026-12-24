@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -192,12 +193,30 @@ int run(const Options& options) {
         throw UsageError("--syscon takes firmware or model");
     if (!syscon_firmware && options.count("input"))
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
-    const Console console = Console::load(need(options, "console"));
+    Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
     const MachineKeys keys = machine_keys_from(page);
     if (syscon_firmware)
         request.syscon = ernie_config_for(console, page);
+    if (syscon_firmware && options.count("keep-writes")) {
+        const auto now = [] { return static_cast<std::uint64_t>(std::time(nullptr)); };
+        if (console.clock())
+            request.syscon->clock = console.clock()->at(now());
+        request.keep_syscon = [&console, &options, now](const ErnieBoard::Memory& memory) {
+            console.nvs().assign(memory.nvs.begin(), memory.nvs.begin() + kNvsSize);
+            console.scratchpad() = memory.scratchpad;
+            console.clock() = Console::Clock{memory.clock, now()};
+            console.save_syscon(options.at("console"));
+        };
+    } else if (syscon_firmware && console.clock()) {
+        request.syscon->clock = console.clock()->half_seconds;  // the same run every time
+    }
+    try {
+        request.psp_keys = KeyStore::load_sceutils_dir(keys_at.string());
+    } catch (const std::runtime_error&) {
+        // No sceutils files there: nothing but the PSP side's crypto engine would miss them.
+    }
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
         std::fflush(stdout);

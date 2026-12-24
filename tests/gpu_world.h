@@ -7,6 +7,7 @@
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "hw/gpu/gpu_memory.h"
@@ -25,9 +26,20 @@ inline constexpr std::uint32_t kCode = kGpu + 0x1'0000;  // every code base
 
 inline std::uint32_t bits(float v) { return std::bit_cast<std::uint32_t>(v); }
 
+// An instruction of a group: its other fields, each as where it starts and its value.
+inline std::array<std::uint32_t, 2> op(unsigned group, std::initializer_list<std::pair<unsigned, std::uint64_t>> fields) {
+    std::uint64_t word = std::uint64_t{group} << 59;
+    for (const auto& [at, value] : fields)
+        word |= value << at;
+    return {static_cast<std::uint32_t>(word >> 32), static_cast<std::uint32_t>(word)};
+}
+constexpr unsigned kPrimary = 2, kSecondary = 3, kImmediate = 2;  // as the second and third source
+// Two registers from pa(from) to o(to), both even
+inline std::array<std::uint32_t, 2> show(unsigned to, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 3}, {18, to / 2}, {6, from / 2}}); }
+
 struct World {
     Bus bus;
-    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x50'0000);
+    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x50'0000, Ram::Kind::Gated);
     CodeBases bases{};
     std::uint32_t free = kGpu + 0x2'0000, code = kCode;
 
@@ -84,18 +96,26 @@ struct Scene : World {
     // Words of the state, the command and its details that are not as the library sends them
     std::map<unsigned, std::uint32_t> state_words, command_words, detail_words;
     std::uint32_t least = 0;  // of the picture's corner
+    // The surface's pixels from a line to the next, and its greatest x and y
+    std::uint32_t stride = kWidth, greatest = (kWidth - 1) | (kHeight - 1) << 12;
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
     std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, halves = 0, colour = 0xA;
     // What a pixel is given instead, how, and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
+    // A texture that is fetched for the pixels, and how: bits of the instruction that does it
+    Words texture;
+    std::uint32_t sampling = 0;
     Words stream;
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
         const auto nothing = small({}, {});
         const std::uint32_t shade = shader(pixels);
-        const auto pixel = small({iterator ? iterator : 0x2EC0'000F | colour << 12, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185});
+        const std::uint32_t taken = iterator ? iterator : 0x2EC0'000F | colour << 12;
+        const auto pixel = texture.empty() ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185})
+                                           : small({taken, 0, 0, 0, texture[0], texture[1], texture[2], texture[3], shade, 0, 0, 0},
+                                                   {iterate, 0x0704'1004 | sampling, 0x0708'0185});
         // The state: a word that says which follow, by their bits, and then those
         std::map<unsigned, Words> parts{{0, {front}},
                                         {6, {nothing.at >> 4 | nothing.size << 27, 0, pixel.at >> 4 | pixel.size << 27}},
@@ -136,7 +156,7 @@ struct Scene : World {
         stream.push_back(0xC000'0000);
         const std::uint32_t black = shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
         const auto nothing = small({}, {}), background = small({black, 0, 0, 0}, {0x0700'0185});
-        const std::array<std::uint32_t, 6> surface{format, picture, kWidth / 2 - 1, 0, least, (kWidth - 1) | (kHeight - 1) << 12};
+        const std::array<std::uint32_t, 6> surface{format, picture, stride / 2 - 1, 0, least, greatest};
         std::vector<std::array<std::uint32_t, 2>> end{kStart};
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});

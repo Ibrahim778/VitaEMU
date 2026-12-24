@@ -15,6 +15,10 @@ namespace vitaemu {
 class Pervasive : public Device {  // 0xE3100000, size 0x11000
 public:
     static constexpr Addr kRevision = 0x0000, kCacheStatus = 0x0004, kArmReset = 0x1000, kCmepClock = 0x3040;
+    // The PSP side's core: the flag beside its reset, its reset, its clock gate, its two
+    // clocks on, and the clock it shares with the GPU's crossbar (0: 333 MHz, 2: 222).
+    static constexpr Addr kPspHold = 0x02FC, kPspReset = 0x1020, kPspGate = 0x2020, kPspClockOn = 0x30A0,
+                          kPspBusClockOn = 0x30C0, kCompatClock = 0x30C4;
 
     // cache_status is what +0x0004 reads: bit 1 says the level 2 cache is defective.
     Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status = 0);
@@ -37,17 +41,29 @@ public:
     std::function<void(unsigned level)> on_vip_clock;
     std::function<void(unsigned hz)> on_arm_clock;
 
+    // The USB ports, 0 to 2: a host's 5 V come or go; what the CPU is told of it (a level);
+    // and the reset line and the clock of a port's device controller.
+    void set_vbus(unsigned port, bool on);
+    std::function<void(unsigned port, bool level)> on_vbus_interrupt;
+    std::function<void(unsigned port, bool held, bool clocked)> on_usb_device;
+    // One of the PSP's words was written, or this device was reset.
+    std::function<void()> on_psp;
+
     // Host access (stage 0, tests): no events, no callbacks. False for an unlisted offset.
     bool poke(Addr offset, std::uint32_t value);
     std::uint32_t peek(Addr offset) const;
 
 private:
     static bool is_storage(Addr offset);
+    void tell_vbus();
+    void tell_usb_device(unsigned port);
     Diagnostics& diag_;
     EventSink events_;
     std::uint32_t bus_status_;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
+    std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)
+    std::uint32_t vbus_lines_ = 0;
 };
 
 }  // namespace vitaemu

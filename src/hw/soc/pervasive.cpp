@@ -28,13 +28,18 @@ constexpr std::uint32_t bus_status_bit(Addr o) { return 2u << (o - kBusOperation
 
 void Pervasive::reset() {
     regs_.clear();
+    regs_[kPspReset] = 1;  // the PSP is held until somebody lets it go
     bus_status_ = kStatusAtReset;
+    vbus_events_ = 0;  // the cable stays where it is
+    tell_vbus();
     if (venezia)
         venezia->reset();
     if (vip)
         vip->reset();
     if (vip_locks)
         vip_locks->reset();
+    if (on_psp)
+        on_psp();
 }
 
 namespace {
@@ -42,8 +47,7 @@ namespace {
 bool is_zero(Addr o) {
     switch (o) {
     case 0x02F0: case 0x0300: case 0x0304: case 0x0308:
-    // No memory card (0x10F40), nothing on a USB port (0x10F50).
-    case 0x10F40: case 0x10F50:
+    case 0x10F40:  // no memory card
         return true;
     default:
         return false;
@@ -65,10 +69,11 @@ bool is_kernel_block(Addr o) {
     return (o >= 0x070 && o <= 0x0F0 && o != 0x078 && o != 0x07C && o != 0x09C && !(o >= 0x0B4 && o <= 0x0BC) && o != 0x0EC)
            || (o >= 0x100 && o <= 0x114) || o == 0x010 || o == 0x030 || o == 0x034 || (o >= 0x178 && o <= 0x180);
 }
-// Words that say which of the USB ports did something, or of the memory card: nothing
-// does. Ones written clear them.
-bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44 || o == 0x10F54; }
-constexpr Addr kUsbReady = 0x10F30, kUsbGate = 0x2090;
+// Words that say which of the USB ports' analogue parts became ready (they always are), or
+// what the memory card did: nothing. Ones written clear them.
+bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44; }
+constexpr Addr kUsbReady = 0x10F30, kUsbReset = 0x1090, kUsbGate = 0x2090, kVbus = 0x10F50, kVbusEvents = 0x10F54, kVbusMask = 0x10F58;
+constexpr unsigned kUsbPorts = 3;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
 constexpr Addr kArmClock = 0x3000, kArmDivider = 0x3004, kVipReset = 0x1034, kVipClock = 0x3030, kLocks = 0x8000, kLocksEnd = 0x10000;
 constexpr unsigned kVipLevels = 6;
@@ -80,8 +85,11 @@ constexpr unsigned arm_mhz(std::uint32_t selector) {
     case 4: return 111;
     case 5: return 166;
     case 6: return 222;
-    case 7: return 333;
-    case 14: return 444;
+    case 7: case 10: return 333;
+    case 8: case 14: return 444;
+    case 9: case 15: return 500;
+    case 12: return 125;
+    case 13: return 250;  // on the way from 333 to 444
     default: return 0;
     }
 }
@@ -103,6 +111,8 @@ bool Pervasive::is_storage(Addr o) {
     case 0x2000: case 0x2004: case 0x20A0: case 0x2100: case 0x2104: case 0x2160: case 0x2180:               // gates
     case 0x3000: case 0x3040: case 0x3050: case 0x3090:                            // clocks
     case 0x10C00:
+    // The PSP's core.
+    case kPspHold: case kPspReset: case kPspGate: case kPspClockOn:
     // SKBL, after 0x83:
     case 0x003C: case 0x0040: case 0x0048: case 0x00B0: case 0x00B4: case 0x02F8:  // misc
     case 0x3010: case 0x3094: case 0x30C0: case 0x30C4:                            // clocks
@@ -170,10 +180,14 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
         return 0;
     if (offset == kUsbReady) {  // a port is ready once its clock runs
         std::uint32_t ports = 0;
-        for (unsigned n = 0; n < 3; n++)
+        for (unsigned n = 0; n < kUsbPorts; n++)
             ports |= (peek(kUsbGate + 4 * n) != 0) << n;
         return ports;
     }
+    if (offset == kVbus)
+        return vbus_;
+    if (offset == kVbusEvents)
+        return vbus_events_;
     if (is_calibration(offset))
         return 0;  // not calibrated: the loader then leaves the rails alone (STANDINS)
     if (!is_storage(offset))
@@ -194,6 +208,10 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     if (size == 4 && is_quiet_state(offset))
         return;
+    if (size == 4 && offset == kVbusEvents) {
+        vbus_events_ &= ~value;
+        return tell_vbus();
+    }
     if (size == 4 && is_bus_operation(offset)) {
         if (value != 1) {
             diag_.stop("unknown bus operation", hex32(static_cast<std::uint32_t>(offset)) + " of pervasive written with " + hex32(value) +
@@ -231,14 +249,48 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset == kVipClock && value > kVipLevels)
         return diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
     regs_[offset] = value;
+    if (offset == kVbusMask)
+        tell_vbus();
+    for (unsigned n = 0; n < kUsbPorts; n++)
+        if (offset == kUsbReset + 4 * n || offset == kUsbGate + 4 * n)
+            tell_usb_device(n);
     if (offset == kVipReset && on_vip_reset)
         on_vip_reset(value & 1);
     if (offset == kVipClock && on_vip_clock)
         on_vip_clock(value);
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
+    if ((offset == kPspHold || offset == kPspReset || offset == kPspGate || offset == kPspClockOn ||
+         offset == kPspBusClockOn || offset == kCompatClock) && on_psp)
+        on_psp();
     if (offset == kArmReset && events_)
         events_("arm reset", hex32(value));
+}
+
+void Pervasive::set_vbus(unsigned port, bool on) {
+    if (port >= kUsbPorts)
+        throw std::out_of_range("Pervasive::set_vbus");
+    if ((vbus_ >> port & 1) == static_cast<std::uint32_t>(on))
+        return;
+    vbus_ ^= 1u << port;
+    vbus_events_ |= 1u << (4 * port + !on);
+    tell_vbus();
+}
+
+void Pervasive::tell_vbus() {
+    for (unsigned n = 0; n < kUsbPorts; n++) {
+        const std::uint32_t line = (vbus_events_ & ~peek(kVbusMask)) >> 4 * n & 3 ? 1u << n : 0;
+        if ((vbus_lines_ & 1u << n) == line)
+            continue;
+        vbus_lines_ ^= 1u << n;
+        if (on_vbus_interrupt)
+            on_vbus_interrupt(n, line != 0);
+    }
+}
+
+void Pervasive::tell_usb_device(unsigned port) {  // bit 1; bits 0 and 3 are the host's and the analogue part's
+    if (on_usb_device)
+        on_usb_device(port, peek(kUsbReset + 4 * port) & 2, peek(kUsbGate + 4 * port) & 2);
 }
 
 }  // namespace vitaemu

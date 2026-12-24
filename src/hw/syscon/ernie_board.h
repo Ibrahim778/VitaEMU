@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "common/bytes.h"
 #include "core/diagnostics.h"
@@ -18,8 +19,9 @@ namespace vitaemu {
 struct ErnieConfig {
     Bytes flash;               // 256 KiB: the firmware, and the NVS journal (hw/syscon/nvs_journal.h)
     Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
-    bool power_button = true;  // held from the start until 20 ms after the link opens; false: never pressed
+    bool power_button = true;  // held from the start (with a clock: from 1.2 s on) until 20 ms after the link opens; false: never pressed
     Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
+    std::optional<std::uint32_t> clock{};  // kept like the scratchpad: half seconds; none: the chip is new to its battery
 };
 
 class ErnieBoard {
@@ -62,6 +64,14 @@ public:
     void set_controls(const Controls& controls);
     // The battery and the charger from now on. The firmware looks at them when it next does.
     void set_battery(const Battery& battery);
+
+    // What outlives a run: the storage (kNvsStoreSize bytes), the scratchpad and the clock.
+    // Throws what read_nvs_journal does.
+    struct Memory {
+        Bytes nvs, scratchpad;
+        std::uint32_t clock = 0;
+    };
+    Memory memory() const;
 
     ByteSpan flash() const;
     ByteSpan ram() const;  // from K0rCpu::kRamBase. Both hold secrets.

@@ -244,6 +244,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         machine_stage0(on->cmep, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
         on->first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
         on->cmep.attach_emmc(storage);
+        if (request.psp_keys)
+            on->psp().set_keys(*request.psp_keys, console.fingerprint());
         if (syscon)
             on->attach_ernie(std::move(syscon));
         else if (request.syscon)
@@ -415,6 +417,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel shows nothing: no picture was written");
         }
     }
+    if (request.keep_syscon)
+        if (const auto syscon = on->take_ernie()) {
+            try {
+                request.keep_syscon(syscon->memory());
+            } catch (const FormatError& e) {
+                say(std::string("the syscon's settings and clock were not kept: ") + e.what());
+            }
+        }
     if (released && !held)
         say("second_loader reported success: the ARM is released to run the kernel boot loader");
     else if (!held && end == VitaMachine::End::Asleep)

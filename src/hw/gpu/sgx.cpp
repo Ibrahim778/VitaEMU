@@ -149,6 +149,22 @@ void Sgx::start() {
     diag_.event(Channel::Event, "gpu: started; a model answers for its microkernel");
 }
 
+void Sgx::frame() {
+    try {
+        renderer_.frame();
+    } catch (const std::runtime_error& failure) {
+        diag_.stop("gpu", failure.what());
+    }
+}
+
+void Sgx::finish() {
+    try {
+        renderer_.finish();
+    } catch (const std::runtime_error& failure) {
+        diag_.stop("gpu", failure.what());
+    }
+}
+
 void Sgx::kick() {
     if (!running_) {
         diag_.stop("gpu", "a command, and its microkernel has not started");
