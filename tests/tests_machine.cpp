@@ -1792,6 +1792,49 @@ void vita_machine_memory_map() {
 
 // The VIP as its driver starts it: image, memory, clock and gate, and the reset let go. Two of
 // the mailbox's words are its own, whatever happens to Venezia.
+// The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
+void vita_machine_usb() {
+    struct Program : MtpProgram {
+        void attached(MtpLink&) override {}
+        void detached() override {}
+        void event(const MtpMessage&) override {}
+    };
+    VitaMachine m(small());
+    const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
+    const auto get = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at, 4, v));
+        return v;
+    };
+    const auto pending = [&](unsigned line) { return (get(armmap::gic_distributor + 0x200 + line / 32 * 4) >> line % 32 & 1) != 0; };
+    CHECK(throws<std::logic_error>([&] { m.set_usb_cable(true); }));
+    m.set_usb_cable(false);
+    std::vector<std::string> said;
+    m.attach_usb(std::make_unique<Program>(), [&](const std::string& line) { said.push_back(line); });
+    CHECK(throws<std::logic_error>([&] { m.attach_usb(std::make_unique<Program>(), nullptr); }));
+
+    put(armmap::pervasive + 0x2098, 0xB);
+    CHECK(!pending(171) && !pending(155) && !pending(156));
+    m.set_usb_cable(true);
+    CHECK(pending(171) && get(armmap::pervasive + 0x10F50) == 4 && !pending(155));
+    put(armmap::pervasive + 0x10F54, get(armmap::pervasive + 0x10F54));
+    m.scheduler.advance(1'000'000'000'000);
+    CHECK(!pending(155));  // no pull-up: the host does nothing
+    put(armmap::usb_device + 0x20C, 0xA);
+    m.scheduler.advance(105'000'000'000);  // 100 ms, and into the bus reset
+    CHECK(pending(155) && (get(armmap::usb_device + 0x24) & 0x70000) == 0x10000);
+    m.scheduler.advance(10'000'000'000);
+    CHECK((get(armmap::usb_device + 0x24) & 0x70000) == 0x30000 && (get(armmap::usb_device + 0x200) & 0x3000) == 0x2000);
+    put(armmap::pervasive + 0x1098, 2);
+    CHECK(!pending(155) && get(armmap::usb_device + 0x200) == 0);
+    put(armmap::pervasive + 0x1098, 0);
+    m.scheduler.advance(1'000'000'000'000);
+    CHECK(!pending(155) && said.empty());  // the driver would have to begin again
+    m.set_usb_cable(false);
+    CHECK(pending(171) && get(armmap::pervasive + 0x10F50) == 0);
+    CHECK(!m.cmep.diag.stopped());
+}
+
 void vita_machine_vip() {
     constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000, kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
     const auto timed = [&](std::uint32_t level) {
@@ -4419,6 +4462,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
+    tests["vita_machine_usb"] = vita_machine_usb;
     tests["vita_machine_vip"] = vita_machine_vip;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;

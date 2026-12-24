@@ -29,6 +29,8 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "host/usb/folder_host.h"
+#include "host/usb/qcma_bridge.h"
 #include "machine/run_command.h"
 
 #include "speaker.h"
@@ -46,7 +48,8 @@ void usage(std::FILE* to) {
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--keep-writes] [--measure]\n"
+        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>] [--keep-writes]\n"
+        "              [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -59,7 +62,7 @@ void usage(std::FILE* to) {
         "       130); exit status 0 then means it was shown, whatever else happened.\n"
         "--arm-slice <n> is how many instructions an ARM core runs at a time while no other\n"
         "       processor is awake (default 256). Beside the Cmep a lone core always runs 256,\n"
-        "       and cores that are awake together 8 each in turn.\n"
+        "       and cores that are awake together 64 each in turn, or 8 just after an event.\n"
         "--arm-fresh makes the cores forget translated code and addresses before every turn.\n"
         "       A check, and slow: a run that goes differently with it depends on something\n"
         "       the guest did not invalidate.\n"
@@ -71,10 +74,13 @@ void usage(std::FILE* to) {
         "       without --max-instructions nothing else limits it.\n"
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
-        "       IJKL the sticks. The mouse is a finger on the front.\n"
+        "       IJKL the sticks; U puts the USB cable in and out. The mouse is a finger on the front.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
-        "       stick left|right <x> <y>. The keys work when it is over.\n"
+        "       stick left|right <x> <y>, or cable in|out. The keys work when it is over.\n"
+        "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
+        "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
+        "       Photos in it. The cable is out until U or the input puts it in.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
@@ -105,7 +111,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -174,6 +180,23 @@ RunRequest request_from(const Options& options) {
             throw UsageError("--input " + it->second + ", " + e.what());
         }
     }
+    if (const auto it = options.find("usb"); it != options.end()) {
+        if (it->second == "qcma") {
+            request.usb = [](Scheduler& scheduler, UsbLog log) { return std::make_unique<QcmaBridge>(scheduler, std::move(log)); };
+        } else {
+            const std::filesystem::path folder = it->second;
+            std::error_code ec;
+            if (!std::filesystem::is_directory(folder, ec))
+                throw UsageError("--usb takes qcma, or a folder: there is none at " + it->second);
+            request.usb = [folder](Scheduler& scheduler, UsbLog log) {
+                // The PC's own time as it starts, then the machine's.
+                const std::int64_t from = static_cast<std::int64_t>(std::time(nullptr)) - static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
+                return std::make_unique<FolderHost>(folder, scheduler, std::move(log), [from, &scheduler] {
+                    return from + static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
+                });
+            };
+        }
+    }
     if (options.count("window") && !options.count("max-instructions"))
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
@@ -193,6 +216,8 @@ int run(const Options& options) {
         throw UsageError("--syscon takes firmware or model");
     if (!syscon_firmware && options.count("input"))
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
+    if (!syscon_firmware && options.count("usb"))
+        throw UsageError("--usb needs --syscon firmware");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");

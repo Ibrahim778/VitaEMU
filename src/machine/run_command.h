@@ -15,6 +15,7 @@
 #include "firmware/keys_page.h"
 #include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
+#include "host/usb/mtp_link.h"
 #include "machine/input_script.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
@@ -51,6 +52,10 @@ struct RunRequest {
     // `syscon`; the second is asked once the steps are over.
     std::vector<InputStep> input;
     std::function<Controls()> controls;
+    // The program on the PC at the other end of the USB cable, which `Controls::usb_cable`
+    // plugs in; it speaks through `out`. A new one for each start of the console. Without
+    // it, std::invalid_argument for an `input` that plugs the cable in.
+    std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog)> usb;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever

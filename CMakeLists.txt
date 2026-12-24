@@ -242,6 +242,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
+    src/hw/usb/udc.cpp
     src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
@@ -259,15 +260,32 @@ add_library(vitaemu_kirk STATIC
     src/hw/psp/kirk.cpp)
 target_link_libraries(vitaemu_kirk PUBLIC vitaemu_core vitaemu_crypto vitaemu_firmware)
 
+# The PC at the other end of the USB cable that offers one folder.
+add_library(vitaemu_usb_folder STATIC
+    src/host/usb/folder_host.cpp)
+target_link_libraries(vitaemu_usb_folder PUBLIC vitaemu_core)
+
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp src/machine/input_script.cpp)
-target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_usb_host)
+
+# The PC's end of the emulated USB cable.
+add_library(vitaemu_usb_host STATIC
+    src/host/usb/usb_host.cpp
+    src/host/usb/mtp_pipe.cpp)
+target_link_libraries(vitaemu_usb_host PUBLIC vitaemu_core)
+
+# The console's MTP carried to QCMA over this PC's loopback sockets.
+add_library(vitaemu_usb_bridge STATIC
+    src/host/usb/net_socket.cpp
+    src/host/usb/qcma_bridge.cpp)
+target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32>)
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
@@ -290,8 +308,10 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
-    tests/tests_psp_bench.cpp tests/tests_h264.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264)
+    tests/tests_psp_bench.cpp tests/tests_h264.cpp
+    tests/tests_usb_udc.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
+        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder)
 
 foreach(t
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -392,14 +412,18 @@ foreach(t
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_usb vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
-        h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices)
+        h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
+        udc_unknown_stops udc_commands udc_enumerates udc_bulk_in udc_bulk_out udc_stall_and_reset udc_unplug
+        usb_host_enumerates usb_host_nak usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable
+        net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed
+        folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

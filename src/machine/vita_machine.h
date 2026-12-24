@@ -30,6 +30,8 @@
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/i2c.h"
 #include "hw/syscon/ernie_board.h"
+#include "hw/usb/udc.h"
+#include "host/usb/usb_host.h"
 #include "machine/cmep_machine.h"
 
 namespace vitaemu {
@@ -55,7 +57,8 @@ inline constexpr Addr debug_sdio0 = 0xE5800000, debug_sdio1 = 0xE5810000;
 inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // the PSP side's, 2 MiB
 // The PSP side's words, its lines and its picture's DMA, and the SRAM it starts from.
 inline constexpr Addr sonyregbus = 0xE8000000, grab = 0xE8300000, psp_lines = 0xE5070000, psp_lcd_dma = 0xE5071000,
-                      psp_sram = 0xE8100000;
+                      psp_sram = 0xE8100000,
+                      usb_device = 0xE40D0000;  // of port 2, the one a PC is plugged into
 }
 
 class VitaMachine {
@@ -108,6 +111,12 @@ public:
     // What the user holds from this moment on (ErnieBoard::set_controls). std::logic_error
     // without attach_ernie: only the real syscon has pins.
     void set_controls(const Controls& controls);
+
+    // A PC at the end of the USB cable, and the program that runs on it. Before the first `run`.
+    void attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log);
+    // The cable to it, which set_controls moves too. std::logic_error if it is put in without
+    // attach_usb: there is nothing at its other end.
+    void set_usb_cable(bool in);
 
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
@@ -235,6 +244,7 @@ private:
     void map_gpu();
     void map_vip();
     void map_devkit();
+    void map_usb();
     void map_psp();
     void on_psp_words();  // pervasive's words for the PSP's core
     void deliver_event();
@@ -300,6 +310,10 @@ private:
     std::vector<Progress> progress_;
     Work work_;
     Picoseconds next_second_ = 1'000'000'000'000;
+
+    std::shared_ptr<Udc> udc_;
+    std::unique_ptr<MtpProgram> usb_program_;
+    std::unique_ptr<UsbHost> usb_host_;   // last: it lets go of the two above and of the clock
 };
 
 }  // namespace vitaemu
