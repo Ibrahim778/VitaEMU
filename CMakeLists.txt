@@ -424,6 +424,8 @@ set(network_tests
     network_plug network_refused)
 
 set(net_record_tests
+    net_record_file net_record_end net_replay net_replay_alarms net_replay_differences net_replay_missing
+    net_replay_sessions net_replay_order net_replay_killed net_replay_trace net_replay_unasked net_record_broken net_record_garbage net_record_paths
     )
 
 # What an update adds to vs0.
