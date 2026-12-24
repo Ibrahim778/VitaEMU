@@ -381,7 +381,7 @@ void jpeg_in_pieces() {
         const std::uint32_t work = c.decoder_memory(8192);
         c.ask(450, {c.resource, control});
         std::memcpy(c.bytes(buffer, kBuffer), stream.data(), kBuffer);
-        c.put(control, {buffer, kBuffer, buffer, kBuffer, 0, 2});
+        c.put(control, {buffer, kBuffer, buffer, kBuffer, 0, 0});
         std::size_t given = kBuffer;
         unsigned waits = 0;
         Decoded d;
@@ -406,10 +406,10 @@ void jpeg_in_pieces() {
             waits++;
             c.put(control + 12, {more, given == stream.size()});
         }
-        CHECK(waits >= 3);
+        CHECK(waits >= 8);
         const Addr out = c.get(control + 76);
         d.planes.assign(c.bytes(out, d.size), c.bytes(out, d.size) + d.size);
-        compare(picture, d, 8, 1.5, 0.4);
+        compare(picture, d, 8, 2, 0.4);
         c.ask(451, {c.resource, control});
     }
 }

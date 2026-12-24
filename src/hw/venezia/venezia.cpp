@@ -208,6 +208,8 @@ Venezia::Cores::Cores(Venezia& owner) {
     bus.map_ram(kWork + kAbove, owner.work_, kAbove, kWorkSize - kAbove, "work ram");
     const auto bins = std::make_shared<Ram>(CabacUnit::kBuffersSize);
     bus.map_ram(kCabacBuffers, bins, 0, CabacUnit::kBuffersSize, "CABAC buffers");
+    // The firmware writes on from here when a picture does not fit; what a console has there is not known.
+    bus.map_device(kCabacBuffers + CabacUnit::kBuffersSize, 0x1000, std::make_shared<RegisterList>("behind venezia's CABAC buffers: a picture larger than its level allows", std::map<Addr, RegisterList::Kind>{}));
     bus.map_device(kCabac, CabacUnit::kSize, std::make_shared<CabacUnit>(bins));
     bus.map_ram(kNmiVector, std::make_shared<Ram>(kNmiVectorSize), 0, kNmiVectorSize, "nmi vector");
     // The level 2 cache: what is written back or dropped of one line of 256 bytes, or of all,

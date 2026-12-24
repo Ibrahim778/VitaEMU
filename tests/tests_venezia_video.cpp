@@ -649,7 +649,7 @@ void encoder() {
                 worst = std::min(worst, decibels(decoder.pictures[i], scene(kWidth, kHeight, i)));
             if (std::getenv("VITAEMU_TEST_PRINT"))
                 std::printf("%s, rate %u: %zu bytes, the first %zu, worst picture %.1f dB\n", cabac ? "CABAC" : "CAVLC", rate, size, encoder.units[0].size(), worst);
-            CHECK(encoder.units[1].size() < encoder.units[0].size() / 2);
+            CHECK(encoder.units[1].size() < encoder.units[0].size() / 2 && encoder.units[1].size() > 200);
             CHECK(worst > (rate ? 30 : 40));
             decoder.close();
             library.close();
@@ -670,21 +670,33 @@ void encoder_overflows() {
         Console c;
         Library library(c, kWidth, 1, 1);
         Encoder encoder(library, kWidth, kHeight, cabac, 13, Encoder::kConstant, 1);
-        std::string failure;
         try {
             for (unsigned i = 0; i < 3; i++)
                 encoder.encode(noise);
             while (encoder.drain()) {}
-        } catch (const TestFailure& f) {
-            failure = f.what();
-        }
-        if (std::getenv("VITAEMU_TEST_PRINT")) {
-            std::printf("%s: %s; units", cabac ? "CABAC" : "CAVLC", failure.c_str());
-            for (std::size_t i = 0; i < encoder.units.size(); i++)
-                std::printf(" %zu/%u", encoder.units[i].size(), encoder.types[i]);
-            std::printf("\n");
+        } catch (const TestFailure&) {
+            if (!cabac)
+                throw;
         }
         CHECK(c.diag.stopped() == cabac);
+        if (cabac) {
+            CHECK(encoder.units.empty() && c.diag.report().detail.find("behind venezia's CABAC buffers") != std::string::npos);
+            continue;
+        }
+        encoder.close();
+        CHECK(encoder.units.size() == 3);
+        for (unsigned i = 0; i < 3; i++) {
+            // The last unit is a predicted slice: picture i + 1, and 300 macroblocks skipped.
+            Bits slice;
+            for (unsigned field = 0; field < 3; field++)
+                slice.ue(0);
+            slice.u(8, i + 1);
+            const Bytes& u = encoder.units[i];
+            const std::size_t at = u.size() - 6;
+            CHECK(u.size() < 200 && u[at - 1] == 1 && u[at] == 0x41 && u[at + 1] == slice.bytes[0] && (u[at + 2] ^ slice.bytes[1]) < 0x20);
+            CHECK((u[at + 4] << 8 | u[at + 5]) == 0x25B0);
+        }
+        library.close();
     }
 }
 
