@@ -237,6 +237,8 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
     src/hw/soc/dmac.cpp
+    src/hw/soc/audio_mixer.cpp
+    src/hw/soc/sound_line.cpp
     src/hw/cmep/bignum.cpp
     src/hw/soc/ddrc.cpp
     src/hw/emmc/card.cpp
@@ -245,7 +247,8 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
-    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/net_adapter.cpp src/hw/usb/lan9500.cpp src/hw/usb/rtl8152.cpp
+    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/ohci_lists.cpp src/hw/usb/usb_hub.cpp
+    src/hw/usb/net_adapter.cpp src/hw/usb/lan9500.cpp src/hw/usb/rtl8152.cpp
     src/hw/usb/udc.cpp
     src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
@@ -288,6 +291,7 @@ target_link_libraries(vitaemu_usb_folder PUBLIC vitaemu_core)
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
+    src/machine/audio_path.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp src/machine/input_script.cpp src/machine/plugs.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_motion vitaemu_usb_host)
@@ -349,8 +353,9 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
+    tests/tests_sound.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
@@ -358,7 +363,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
-    tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_rtl8152.cpp tests/tests_router.cpp tests/tests_network.cpp
+    tests/tests_ehci.cpp tests/tests_ohci.cpp tests/tests_lan9500.cpp tests/tests_rtl8152.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
     tests/tests_vs0patch.cpp)
@@ -398,17 +403,21 @@ set(motion_update_tests
     )
 
 # The network, a list for each part of it.
+set(ohci_tests
+    ohci_port ohci_handover ohci_control ohci_bulk ohci_errors ohci_done_queue ohci_frames ohci_periodic ohci_unknown
+    usb_hub_ports usb_hub_speeds usb_hub_unknown
+    )
 set(ehci_tests
     ehci_port ehci_async ehci_enumerate ehci_budget ehci_unknown ehci_unplug ehci_idle
     )
 
 set(lan9500_tests
     lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_send
-    lan9500_receive lan9500_filter lan9500_queue lan9500_unknown lan9500_power)
+    lan9500_receive lan9500_filter lan9500_queue lan9500_full_speed lan9500_unknown lan9500_power)
 
 set(rtl8152_tests
     rtl8152_descriptors rtl8152_registers rtl8152_start rtl8152_phy rtl8152_send rtl8152_receive
-    rtl8152_filter rtl8152_queue rtl8152_gate rtl8152_unknown rtl8152_power)
+    rtl8152_filter rtl8152_queue rtl8152_gate rtl8152_full_speed rtl8152_unknown rtl8152_power)
 
 set(router_tests
     router_arp router_dhcp router_dhcp_broken router_icmp router_udp router_fragments router_dns router_timing router_drops router_garbage
@@ -425,7 +434,7 @@ set(router_tcp_tests
     router_tcp_close_outside router_tcp_reset router_tcp_limits router_tcp_soak router_tcp_garbage router_tcp_test_host router_tcp_page)
 
 set(network_tests
-    network_plug network_refused)
+    network_plug network_hub network_refused)
 
 set(net_record_tests
     net_record_file net_record_end net_replay net_replay_alarms net_replay_differences net_replay_missing
@@ -437,7 +446,7 @@ set(vs0patch_tests
     vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
-        ${ehci_tests} ${lan9500_tests} ${rtl8152_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
+        ${ehci_tests} ${ohci_tests} ${lan9500_tests} ${rtl8152_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests} ${vs0patch_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -489,7 +498,7 @@ foreach(t
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_rtc k0r_i2c_nobody k0r_i2c_transfer power_chips
         flash_library_commands flash_library_refusals flash_mode_sequence
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
-        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_start_buttons ernie_real_sleep ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
+        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_start_buttons ernie_real_sleep ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
@@ -508,7 +517,7 @@ foreach(t
         gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_texture_fetch gpu_picture_surfaces gpu_picture_two_samples gpu_picture_no_viewport gpu_picture_memory_set_and_link
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
@@ -519,22 +528,23 @@ foreach(t
         vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
         psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
-        psp_picture_to_arm
+        psp_picture_to_arm psp_ports psp_regbus_reset psp_serial
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
         psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
+        kirk_command2 kirk_command3 kirk_command10 kirk_command16 kirk_command18 kirk_own_keys
         kirk_elliptic kirk_missing_keys kirk_stops
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_passes_packets
         kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
         dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
-        vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs
+        vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs dmac_driver_ciphers dmac_driver_hashes
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
-        ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
+        ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
         sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
@@ -545,8 +555,8 @@ foreach(t
         vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
-        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words
-        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_realtek skbl_repeatable
+        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
@@ -563,7 +573,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_realtek skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
+set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

@@ -21,6 +21,7 @@ struct Rig {
     Rtl8152 chip{kMac, diag};
     std::vector<Bytes> sent;
     int changes = 0;
+    std::size_t largest = 512;  // a bulk packet
 
     explicit Rig(bool ready = true) {
         chip.on_send = [this](ByteSpan f) { sent.emplace_back(f.begin(), f.end()); };
@@ -100,8 +101,8 @@ struct Rig {
         set(0xC010, let_in);
     }
     void send(const Bytes& transfer) {
-        for (std::size_t at = 0; at < transfer.size(); at += 512)
-            CHECK(chip.out(2, ByteSpan(transfer).subspan(at, std::min<std::size_t>(512, transfer.size() - at))) == Answer::Ack);
+        for (std::size_t at = 0; at < transfer.size(); at += largest)
+            CHECK(chip.out(2, ByteSpan(transfer).subspan(at, std::min(largest, transfer.size() - at))) == Answer::Ack);
     }
     // One whole bulk IN transfer into a buffer of 16 KB; `packets` counts them.
     Bytes transfer(int* packets = nullptr) {
@@ -111,8 +112,8 @@ struct Rig {
             CHECK(chip.in(1, packet) == Answer::Ack);
             all.insert(all.end(), packet.begin(), packet.end());
             count++;
-            CHECK(all.size() <= 0x4000);
-        } while (packet.size() == 512);
+            CHECK((all.size() <= 0x4000 && packet.size() <= largest));
+        } while (packet.size() == largest);
         if (packets)
             *packets = count;
         return all;
@@ -528,6 +529,44 @@ void gate() {
     CHECK((rig.nothing_there() && !rig.diag.stopped()));
 }
 
+// Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
+void full_speed() {
+    Rig rig(false);
+    rig.chip.set_powered(true);
+    rig.chip.set_cable(true);
+    rig.chip.begin_bus_reset();
+    CHECK(rig.chip.fall_back());
+    rig.chip.end_bus_reset();
+    rig.nothing(0x00, 5, 1);
+    rig.nothing(0x00, 9, 1);
+    rig.largest = 64;
+    const Bytes slow = rig.read(0x80, 6, 0x200, 0, 39);
+    CHECK((slow.size() == 39 && rd16(slow, 22) == 64 && rd16(slow, 29) == 64 && rd16(slow, 36) == 2 && slow[38] == 16));
+    const Bytes other = rig.read(0x80, 6, 0x201, 0, 80);
+    CHECK((rd16(other, 80 - 10) == 64 && rd16(other, 80 - 3) == 64));
+    rig.open();
+    // Every size that ends at a packet's end or beside it, both ways.
+    for (std::size_t size : {60, 99, 100, 101, 119, 120, 121, 500, 1514}) {
+        const Bytes f = frame(size);
+        rig.sent.clear();
+        rig.send(to_send({f}));
+        CHECK((rig.sent.size() == 1 && rig.sent[0] == f));
+        rig.chip.receive(f);
+        int packets = 0;
+        const Bytes got = rig.transfer(&packets);
+        CHECK((got.size() == size + 28 && packets == static_cast<int>(got.size() / 64) + 1));
+        CHECK(parse(got)[0].frame == f);
+    }
+    for (unsigned i = 0; i < 10; i++)
+        rig.chip.receive(frame(1514, kMac, i));
+    CHECK((parse(rig.transfer()).size() == 8 && parse(rig.transfer()).size() == 2 && !rig.diag.stopped()));
+    CHECK(rig.chip.out(2, Bytes(65)) == Answer::Stall);
+    CHECK(rig.stopped_for("OUT of 65 bytes"));
+    // The next reset of the bus finds a high speed host again.
+    rig.enumerate();
+    CHECK(rd16(rig.read(0x80, 6, 0x200, 0, 39), 22) == 512);
+}
+
 void unknown() {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
@@ -644,6 +683,7 @@ void register_rtl8152_tests(std::map<std::string, std::function<void()>>& tests)
     tests["rtl8152_filter"] = filter;
     tests["rtl8152_queue"] = queue;
     tests["rtl8152_gate"] = gate;
+    tests["rtl8152_full_speed"] = full_speed;
     tests["rtl8152_unknown"] = unknown;
     tests["rtl8152_power"] = power;
 }

@@ -36,6 +36,7 @@
 #include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
 #include "hw/usb/udc.h"
+#include "hw/usb/usb_hub.h"
 #include "host/usb/usb_host.h"
 #include "machine/cmep_machine.h"
 
@@ -134,9 +135,12 @@ public:
     // attach_usb: there is nothing at its other end.
     void set_usb_cable(bool in);
 
-    // The network that an adapter in the connector leads to, the address in the adapter's
-    // memory, and whose chip it has. Before the first `run`; the network outlives this machine.
-    void attach_network(NetLink& network, const NetAdapter::Mac& mac, NetAdapter::Kind kind = NetAdapter::Kind::Smsc);
+    // The network that an adapter in the connector leads to, and the address in the adapter's
+    // memory. Before the first `run`; the network outlives this machine. `through_hub`: a USB
+    // 1.1 hub is between the connector and the adapter, which then runs at full speed. `kind`:
+    // the chip in the adapter.
+    void attach_network(NetLink& network, const NetAdapter::Mac& mac, bool through_hub = false,
+                        NetAdapter::Kind kind = NetAdapter::Kind::Smsc);
     // The adapter, which set_controls moves too; a new one each time it goes in. std::logic_error
     // if it goes in without attach_network, or while the cable to the PC is in.
     void set_network_adapter(bool in);
@@ -147,7 +151,7 @@ public:
 
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
-    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
@@ -351,6 +355,7 @@ private:
     bool usb_cable_ = false;
     NetLink* network_ = nullptr;
     NetAdapter::Mac mac_{};
+    bool through_hub_ = false;
     NetAdapter::Kind adapter_kind_ = NetAdapter::Kind::Smsc;
     // These let go of what is above, and of the clock, so they are last.
     std::unique_ptr<UsbHost> usb_host_;
@@ -360,6 +365,7 @@ private:
         UsbHostPorts& port;
         NetLink& network;
         std::unique_ptr<NetAdapter> chip;
+        std::unique_ptr<UsbHub> hub;  // between the two, or nullptr
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
 };

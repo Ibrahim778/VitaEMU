@@ -55,7 +55,7 @@ void usage(std::FILE* to) {
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]\n"
-        "               [--network-adapter smsc|realtek]]\n"
+        "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
         "              [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
@@ -105,6 +105,8 @@ void usage(std::FILE* to) {
         "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
         "       smsc, a LAN9500 (the default), or realtek, an RTL8152. A recording needs the one it was\n"
         "       made with.\n"
+        "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
+        "       at full speed, 12 Mbit/s, over the console's other host controller.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
@@ -142,7 +144,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"network-adapter", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"network-adapter", true}, {"usb-hub", false},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -225,14 +227,15 @@ RunRequest request_from(const Options& options) {
                                   RunRequest::Say log, RunRequest::Say trace, RunRequest::Say stop) {
                 return make_net_recorder(inside(std::move(log), std::move(trace), std::move(stop)), file);
             };
+        request.usb_hub = options.count("usb-hub") != 0;
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
             if (adapter->second == "realtek")
                 request.network_adapter = NetAdapter::Kind::Realtek;
             else if (adapter->second != "smsc")
                 throw UsageError("--network-adapter takes smsc or realtek");
         }
-    } else if (options.count("network-lan") || options.count("network-record") || options.count("network-adapter")) {
-        throw UsageError("--network-lan, --network-record and --network-adapter need --network");
+    } else if (options.count("network-lan") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
+        throw UsageError("--network-lan, --network-record, --network-adapter and --usb-hub need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;

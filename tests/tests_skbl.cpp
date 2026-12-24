@@ -578,7 +578,7 @@ void finds_adapter(NetAdapter::Kind kind) {
     };
     Skbl s(real);
     s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
-    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, kind);
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, false, kind);
     Controls in;
     in.network_adapter = true;
     s.vm.set_controls(in);
@@ -609,6 +609,45 @@ void finds_adapter(NetAdapter::Kind kind) {
     for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x54) & 5));
+}
+
+// The same with a USB 1.1 hub between the two. Its port goes to the OHCI companion, the kernel's
+// hub driver finds the adapter behind it, and the adapter gets a pipe for its data there.
+void finds_hub(NetAdapter::Kind kind) {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    struct Nobody : NetLink {
+        void attached(Scheduler&, Turn) override {}
+        void detached() override {}
+        void send(ByteSpan) override {}
+    } network;
+    Skbl s(real);
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, true, kind);
+    Controls in;
+    in.network_adapter = true;
+    s.vm.set_controls(in);
+    const auto word = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(s.vm.arm_bus.read(at, 4, v));
+        return v;
+    };
+    // An ED of the bulk list for an endpoint with data, at an address behind the hub's.
+    bool found = false;
+    for (int i = 0; i < 6000 && !found && !s.vm.cmep.diag.stopped(); i++) {
+        s.vm.run(1'000'000);
+        std::uint32_t at = word(armmap::usb_host[2] + 0x228);
+        for (int n = 0; n < 16 && at && !found; n++, at = word(at + 12) & ~15u)
+            found = (word(at) & 0x7F) > 1 && (word(at) >> 7 & 0xF) && (word(at) >> 16 & 0x7FF) == 64;
+    }
+    const std::uint32_t port = word(armmap::usb_host[2] + 0x254);
+    CHECK(!s.vm.cmep.diag.stopped() && found && (port & 0x103) == 0x103 && word(armmap::usb_host[2] + 0x54) & 0x2000);
+    s.vm.set_controls({});
+    for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);
+    // The pins are gone: the kernel has stopped both controllers, and nobody is at either.
+    CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x254) & 3) && !(word(armmap::usb_host[2] + 0x54) & 1));
+    CHECK(!word(armmap::usb_host[2] + 0x50) && !(word(armmap::usb_host[2] + 0x204) & 0xC0));
 }
 
 // The same console and settings give the same run, to the instruction: this one and
@@ -799,7 +838,9 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["kernel_shows_logo"] = kernel_shows_logo;
     tests["kernel_finds_adapter"] = [] { finds_adapter(NetAdapter::Kind::Smsc); };
+    tests["kernel_finds_hub"] = [] { finds_hub(NetAdapter::Kind::Smsc); };
     tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
+    tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

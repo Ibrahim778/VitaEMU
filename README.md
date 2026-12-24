@@ -26,8 +26,11 @@ and show what is there. With `--network` the console has a wired network, and it
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
-  on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts there up to its first
-  call to the ARM, given the PSP's KIRK keys. The console does not start PSP games yet.
+  on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts all its modules there, given
+  the PSP's KIRK keys. The console does not start PSP games yet; those that ask for the console's
+  PSP id would not run, since that needs a certificate signed by Sony.
+- **The LCD of later handhelds.** The panel is the OLED one; the LCD belongs to boards with another
+  system controller, whose firmware is not in the update.
 
 The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:

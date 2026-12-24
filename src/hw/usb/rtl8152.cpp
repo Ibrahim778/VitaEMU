@@ -68,7 +68,7 @@ constexpr Register kRegisters[] = {
     {kUsb | 0xE434, 0, 0xFFFF00FF},   // low power
 };
 
-constexpr std::size_t kControlPacket = 64, kBulkPacket = 512;
+constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
 constexpr std::size_t kQueueBytes = 16 * 1024;  // of the receive queue; ours
 constexpr std::size_t kReceiveHeader = 24, kSendHeader = 8;
 constexpr std::size_t kThresholdUnit = 8;  // bytes
@@ -140,6 +140,7 @@ struct Rtl8152::State {
     bool powered = false, cable = false, was_reset = false;
     bool waiting_in = false;  // said Nak
     bool wakes = false;       // USB's remote wake-up feature
+    bool full_speed = false;  // since the last bus reset
     unsigned configuration = 0;
     std::uint64_t dropped = 0;
     Chip chip;
@@ -321,6 +322,8 @@ struct Rtl8152::State {
         give();
     }
 
+    std::size_t bulk_packet() const { return full_speed ? kFullBulk : kHighBulk; }
+
     // Frames until the transfer is as long as the driver set.
     void start_transfer() {
         const std::size_t enough = (reg(kThresholds) & 0xFFFF) * kThresholdUnit;
@@ -332,7 +335,7 @@ struct Rtl8152::State {
             chip.queued -= aligned(block.size(), 8);
             chip.queue.pop_front();
         } while (!chip.queue.empty() && chip.transfer.size() < enough);
-        chip.ends_empty = chip.transfer.size() % kBulkPacket == 0;
+        chip.ends_empty = chip.transfer.size() % bulk_packet() == 0;
         chip.sent = 0;
         chip.busy = true;
     }
@@ -345,11 +348,11 @@ struct Rtl8152::State {
             }
             start_transfer();
         }
-        const std::size_t size = std::min(kBulkPacket, chip.transfer.size() - chip.sent);
+        const std::size_t size = std::min(bulk_packet(), chip.transfer.size() - chip.sent);
         const auto from = chip.transfer.begin() + static_cast<std::ptrdiff_t>(chip.sent);
         packet.assign(from, from + static_cast<std::ptrdiff_t>(size));
         chip.sent += size;
-        chip.busy = size == kBulkPacket && (chip.sent < chip.transfer.size() || chip.ends_empty);
+        chip.busy = size == bulk_packet() && (chip.sent < chip.transfer.size() || chip.ends_empty);
         return Answer::Ack;
     }
 
@@ -390,7 +393,7 @@ struct Rtl8152::State {
             in.clear();
             return;
         }
-        if (packet.size() < kBulkPacket) {  // the transfer is over
+        if (packet.size() < bulk_packet()) {  // the transfer is over
             if (!in.empty())
                 stop("a bulk OUT transfer that ends inside a frame");
             in.clear();
@@ -433,11 +436,21 @@ struct Rtl8152::State {
         return Answer::Ack;
     }
 
+    // At full speed bulk packets are smaller, and an interval counts frames: 16 ms either way.
+    Bytes at_this_speed(Bytes bytes) const {
+        for (std::size_t at = 0; full_speed && at < bytes.size(); at += bytes[at])
+            if (bytes[at + 1] == 5 && bytes[at + 3] == 2)
+                bytes[at + 4] = kFullBulk, bytes[at + 5] = 0;
+            else if (bytes[at + 1] == 5)
+                bytes[at + 6] = 16;
+        return bytes;
+    }
+
     Answer descriptor(unsigned value, unsigned length) {
         switch (value) {
         case 0x100: return reply(kDevice, length);
-        case 0x200: return reply(kConfiguration, length);
-        case 0x201: return reply(kClassConfiguration, length);
+        case 0x200: return reply(at_this_speed(kConfiguration), length);
+        case 0x201: return reply(at_this_speed(kClassConfiguration), length);
         case 0x300: return reply({4, 3, 0x09, 0x04}, length);  // the strings are English (United States)
         case 0x301: return reply(usb_string("Realtek"), length);
         case 0x302: return reply(usb_string("USB 10/100 LAN"), length);
@@ -514,7 +527,7 @@ struct Rtl8152::State {
 
     // What belongs to USB. The chip's registers and queue live through a bus reset.
     void forget_host() {
-        was_reset = waiting_in = wakes = false;
+        was_reset = waiting_in = wakes = full_speed = false;
         configuration = 0;
         control = {};
         chip.transfer.clear();
@@ -548,6 +561,7 @@ void Rtl8152::receive(ByteSpan frame) { s_->receive(frame); }
 std::uint64_t Rtl8152::dropped() const { return s_->dropped; }
 bool Rtl8152::pulled_up() const { return s_->powered; }
 void Rtl8152::begin_bus_reset() { s_->forget_host(); }
+bool Rtl8152::fall_back() { return s_->full_speed = true; }
 void Rtl8152::end_bus_reset() { s_->was_reset = s_->powered; }
 
 UsbLink::Answer Rtl8152::setup(std::span<const std::uint8_t, 8> packet) {
@@ -574,7 +588,7 @@ UsbLink::Answer Rtl8152::out(unsigned endpoint, ByteSpan packet) {
         return Answer::Stall;
     if (endpoint == 0)
         return s.control_out(packet);
-    if (!s.configuration || endpoint != 2 || packet.size() > kBulkPacket) {
+    if (!s.configuration || endpoint != 2 || packet.size() > s.bulk_packet()) {
         s.stop("OUT of " + std::to_string(packet.size()) + " bytes on endpoint " + std::to_string(endpoint) +
                (s.configuration ? "" : " before a configuration"));
         return Answer::Stall;

@@ -27,8 +27,8 @@ struct FakeNetwork : NetLink {
 struct Rig {
     FakeNetwork network;
     std::unique_ptr<VitaMachine> m = std::make_unique<VitaMachine>(MachineOptions{.dram_bytes = 0x100000});
-    explicit Rig(NetAdapter::Kind kind = NetAdapter::Kind::Smsc) {
-        m->attach_network(network, kMac, kind);
+    explicit Rig(NetAdapter::Kind kind = NetAdapter::Kind::Smsc, bool through_hub = false) {
+        m->attach_network(network, kMac, through_hub, kind);
         put(armmap::pervasive + 0x1090 + 8, 0);  // out of reset
         put(kPort + 0x10, 1);                    // it runs, has the port, and the port has power
         put(kPort + 0x50, 1);
@@ -97,6 +97,30 @@ void plug() {
     plug_kind(NetAdapter::Kind::Realtek, 0x81520BDA);
 }
 
+// Behind a hub the adapter is the companion's.
+void hub_kind(NetAdapter::Kind kind) {
+    Rig g(kind, true);
+    g.m->set_network_adapter(true);
+    CHECK((g.port() & 0xC03) == (kThere | kChanged | 0x800) && g.network.ins == 1);
+    g.put(kPort + 0x54, 0x3000);
+    g.put(kPort + 0x254, 0x100);
+    g.put(kPort + 0x254, 0x10);
+    g.m->scheduler.advance(10 * kMs);
+    std::uint32_t slow = 0;
+    CHECK(g.m->arm_bus.read(kPort + 0x254, 4, slow) && (slow & 0x303) == 0x103 && !(g.port() & kThere));
+    g.m->set_network_adapter(false);
+    CHECK(g.m->arm_bus.read(kPort + 0x254, 4, slow) && !(slow & 3) && g.network.outs == 1);
+    g.m->set_network_adapter(true);
+    CHECK((g.port() & kThere) && g.network.ins == 2);
+    g.m.reset();
+    CHECK(g.network.outs == 2);
+}
+
+void hub() {
+    hub_kind(NetAdapter::Kind::Smsc);
+    hub_kind(NetAdapter::Kind::Realtek);
+}
+
 void refused() {
     Rig g;
     CHECK(throws<std::logic_error>([&] { g.m->attach_network(g.network, kMac); }));
@@ -122,5 +146,6 @@ void refused() {
 
 void register_network_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["network_plug"] = plug;
+    tests["network_hub"] = hub;
     tests["network_refused"] = refused;
 }

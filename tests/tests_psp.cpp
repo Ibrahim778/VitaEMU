@@ -21,7 +21,7 @@ namespace {
 constexpr Picoseconds kSecond = 1'000'000'000'000, kMillisecond = kSecond / 1000, kMicrosecond = kSecond / 1'000'000;
 constexpr Addr kVideo = 0x20000000, kDram = 0x40000000;  // the ARM's memories here
 constexpr Addr kArmLines = 0xE5070000, kLcdDma = 0xE5071000, kArmSram = 0xE8100000, kRegbus = 0xE8000000,
-               kGrab = 0xE8300000;
+               kGrab = 0xE8300000, kGrabPorts = 0xE8301000;
 
 struct Rig {
     Scheduler scheduler;
@@ -43,6 +43,7 @@ struct Rig {
         arm.map_device(kArmSram, 0x1000, kermit.arm_sram());
         arm.map_device(kRegbus, 0x1000, kermit.arm_regbus());
         arm.map_device(kGrab, 0x1000, kermit.arm_grab());
+        arm.map_device(kGrabPorts, 0x1000, kermit.arm_grab_ports());
         kermit.on_arm_interrupt = [this](unsigned line) { raised.push_back(line); };
         kermit.on_picture = [this] { pictures++; };
     }
@@ -294,6 +295,47 @@ void psp_power() {
     rig.kermit.run(kMicrosecond * 3);
     CHECK(rig.ar(kVideo) < 400);
     rig.healthy();
+}
+
+// Reset of the SonyRegbus: its access words are as after power-on.
+void psp_regbus_reset() {
+    Rig rig;
+    for (Addr at = 0; at < 0x10; at += 4) {
+        CHECK(rig.ar(kRegbus + at) == 4);
+        rig.aw(kRegbus + at, 0);
+    }
+    CHECK(rig.stops([&] { rig.ar(kArmSram); }, "the SRAM is the PSP's"));
+    Rig again;
+    again.aw(kRegbus + 4, 0);
+    again.kermit.set_regbus_reset(true);
+    again.kermit.set_regbus_reset(false);
+    CHECK(again.ar(kRegbus + 4) == 4);
+    again.aw(kArmSram, 7);
+    again.aw(kRegbus + 4, 10);
+    again.kermit.set_regbus_reset(false);  // nothing new
+    CHECK(again.ar(kRegbus + 4) == 10 && again.ar(kArmSram) == 7);
+    again.healthy();
+    again.kermit.set_regbus_reset(true);
+    CHECK(again.stops([&] { again.aw(kRegbus + 4, 4); }, "reset"));
+}
+
+// The chip's serial number: this console's own, made of what the console is told apart by.
+void psp_serial() {
+    const auto of = [](Rig& r, std::uint8_t seed) {
+        r.kermit.set_keys(KeyStore{}, Bytes(16, seed));
+        const std::uint64_t low = r.pr(pspmap::sysreg + 0x90);
+        return low | std::uint64_t{r.pr(pspmap::sysreg + 0x94)} << 32;
+    };
+    Rig a, b, c, none;
+    const std::uint64_t one = of(a, 0x5A);
+    CHECK(one != 0 && one >> 32 != 0 && (one & 0xFFFFFFFF) != 0 && (one >> 32) != (one & 0xFFFFFFFF));
+    CHECK(of(b, 0x5A) == one && of(c, 0x5B) != one);
+    a.kermit.set_reset(false);
+    a.kermit.set_reset(true);  // it is in fuses
+    CHECK(a.pr(pspmap::sysreg + 0x90) == (one & 0xFFFFFFFF));
+    a.healthy();
+    CHECK(a.stops([&] { a.pw(pspmap::sysreg + 0x90, 1); }, "0x090"));
+    CHECK(none.stops([&] { none.pr(pspmap::sysreg + 0x90); }, "serial number"));
 }
 
 void psp_lines() {
@@ -577,6 +619,75 @@ void lcd_dma_start(Rig& rig, Addr buffer) {
         rig.aw(kLcdDma + at, value);
 }
 
+// The driver's way to switch the PSP off: its two ports stopped, then the banks emptied under
+// the running core, then the power. The core must not get at a memory that has gone.
+void psp_ports() {
+    Rig rig;
+    rig.banks();
+    unsigned let_go = 0;
+    rig.kermit.on_let_go = [&] { let_go++; };
+    Asm a(kBoot);  // counts for ever
+    a.li(t0, kUncachedMain);
+    a.label("again");
+    a.addiu(t1, t1, 1);
+    a.b("again");
+    a.sw(t1, 0, t0);
+    rig.boot(a);
+    CHECK(let_go == 1);
+    display_on(rig, pspmap::main + 0x100000, 3, 512);
+    lcdc_on(rig);
+    lcd_dma_start(rig, kDram);
+    rig.kermit.run(20 * kMillisecond);
+    CHECK(rig.pictures == 1);
+    std::uint32_t before = rig.ar(kVideo);
+    CHECK(before > 1000);
+    // Each of its ports, for reading and for writing, holds it; the GPU's do not.
+    for (const Addr word : {0x200u, 0x204u})
+        for (const std::uint32_t port : {0x40u, 0x80u, 0xFFFu}) {
+            rig.aw(kGrabPorts + word, port);
+            CHECK(rig.ar(kGrabPorts + word) == port);
+            CHECK(rig.ar(kGrabPorts + 0x208) == 0 && rig.ar(kGrabPorts + 0x20C) == 0);
+            CHECK(!rig.kermit.running());
+            const std::uint64_t cycles = rig.kermit.cpu().cycles();
+            rig.kermit.run(kMillisecond);
+            CHECK(rig.ar(kVideo) == before);
+            rig.aw(kGrabPorts + word, 0);
+            CHECK(rig.kermit.running());
+            rig.kermit.run(kMicrosecond * 30);
+            CHECK(rig.kermit.cpu().cycles() - cycles < 10'100);  // its count stood still too
+            const std::uint32_t after = rig.ar(kVideo);  // it went on, and did not start again
+            CHECK(after > before + 3300 && after < before + 3340);
+            before = after;
+        }
+    CHECK(let_go == 7);
+    rig.aw(kGrabPorts + 0x204, 0xF00);
+    CHECK(rig.kermit.running());
+    rig.aw(kGrabPorts + 0x204, 0xF00 | 0xC0);
+    rig.aw(kGrabPorts + 0x200, 0xF00 | 0xC0);
+    for (unsigned n = 0; n < 8; n++)
+        rig.aw(kGrab + 0x120 + 4 * n, 0);
+    const unsigned pictures = rig.pictures;
+    rig.kermit.run(40 * kMillisecond);  // two frames, of a picture whose memory has gone
+    CHECK(rig.pictures == pictures);
+    rig.healthy();
+    rig.kermit.set_reset(true);
+    rig.aw(kGrabPorts + 0x204, 0);
+    rig.aw(kGrabPorts + 0x200, 0);
+    rig.kermit.run(40 * kMillisecond);
+    CHECK(rig.pictures == pictures && !rig.kermit.running());
+    rig.healthy();
+    // Settings are only taken; the rest of the page is not there.
+    rig.aw(kGrabPorts + 0x210, 1);
+    for (Addr port = 2; port < 6; port++) {
+        rig.aw(kGrabPorts + 0x600 + 0x100 * port + 0x0C, 1);
+        rig.aw(kGrabPorts + 0x600 + 0x100 * port + 0x80, 1);
+    }
+    CHECK(!rig.arm.write(kGrabPorts + 0x208, 4, 1));
+    CHECK(!rig.arm.write(kGrabPorts + 0x604, 4, 1));
+    Rig secure;  // and the ports are not in the secure page
+    CHECK(secure.stops([&] { secure.aw(kGrab + 0x200, 0xC0); }, "0x200"));
+}
+
 void psp_display() {
     Rig rig;
     rig.banks();
@@ -766,6 +877,9 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_timers);
     T(psp_system_time);
     T(psp_line_timer);
+    T(psp_ports);
+    T(psp_regbus_reset);
+    T(psp_serial);
     T(psp_dma);
     T(psp_display);
     T(psp_sleep_counts);

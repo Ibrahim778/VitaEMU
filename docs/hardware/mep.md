@@ -32,7 +32,7 @@ Sixteen general registers (`$12` is not special here, `$13` = `$tp`, `$14` = `$g
 | 2 | `$sar` | `0x3F` | |
 | 4, 5, 6 | `$rpb`, `$rpe`, `$rpc` | `$rpb` all but bit 0; others all | bit 0 of `$rpe` marks an endless loop |
 | 7, 8 | `$hi`, `$lo` | all | |
-| 12-15 | `$mb0`, `$me0`, `$mb1`, `$me1` | `0xFFFF` | stored only; modulo addressing is not implemented (no instruction that uses it is in the table) |
+| 12-15 | `$mb0`, `$me0`, `$mb1`, `$me1` | `0xFFFF` | rings, which only the vector unit's loads and stores use: [ivc2.md](ivc2.md) |
 | 16 | `$psw` | `0x3FF` | below |
 | 17 | `$id` | none | reads 0 (stand-in 19) |
 | 18 | `$tmp` | all | |

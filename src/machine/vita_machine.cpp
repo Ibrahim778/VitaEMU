@@ -17,6 +17,7 @@
 #include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
 #include "hw/soc/spi_master.h"
+#include "machine/audio_path.h"
 
 namespace vitaemu {
 
@@ -34,10 +35,6 @@ void map_settings_blocks(Bus& bus) {
             registers.emplace(at, kind);
         return registers;
     };
-    // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
-    // never has anything on its way (0x208, 0x20C).
-    map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
-        {0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
@@ -49,23 +46,31 @@ void map_settings_blocks(Bus& bus) {
         map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], range({{0x000, W}, {0x100, RW}}, 0x200, 0x3FC, Kind::ReadZero));
     // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
     map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
-    // The audio blocks: docs/hardware/audio.md. They play nothing.
-    static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4", "", "i2s 7"};
-    for (Addr n = 0; n < 8; n++)
-        if (n != 6)
+    // The audio blocks: docs/hardware/audio.md. The mixers, the clocks and I2S 7 are in map_lowio.
+    static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4"};
+    for (Addr n = 0; n < std::size(kI2s); n++)
             map(0xE0420000 + 0x10000 * n, kI2s[n], {{0x04, RW}, {0x10, RW}, {0x14, Zero}, {0x18, RW}, {0x20, RW}, {0x24, RW}, {0xF8, RW}});
-    static constexpr const char* kMixer[] = {"audio mixer 0", "audio mixer 1", "audio mixer 2"};
-    for (Addr n = 0; n < 3; n++)
-        map(0xE04A0000 + 0x10000 * n, kMixer[n], range({{0x00, RW}, {0x84, Zero}}, 0x80, 0x9C));
     map(0xE04D0000, "s/pdif", {{0x00, RW}, {0x1C, RW}});
     map(0xE04D2000, "s/pdif, transmitter", {{0x00, RW}});
     map(0xE04D3000, "s/pdif, clock", range({{0x00, RW}}, 0x200, 0x248));
-    map(0xE04DC000, "audio clocks", range({{0x00, RW}, {0x100, RW}}, 0x08, 0x4C));
     map(0xE8200000, "video memory controller", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x0C, RW}, {0x10, RW}, {0x14, RW}, {0x18, RW},
         {0x1C, RW}, {0x24, Kind::Refresh}, {0x28, RW}, {0x2C, RW}, {0x38, RW}, {0x3C, RW},
         {0x230, RW}, {0x234, RW}, {0x238, RW}, {0x23C, RW}, {0x240, RW}, {0x244, RW}});
     map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
     map(0xEC060000, "lpddr0 firewall", {{0x48, W}, {0x4C, W}, {0x480, W}, {0x484, W}, {0x488, RW}, {0x48C, RW}, {0x4A0, RW}, {0x4A4, RW}, {0x4A8, RW}, {0x4AC, RW}});
+}
+
+std::shared_ptr<RegisterList> audio_clocks() {
+    std::map<Addr, Kind> registers = {{0x00, Kind::ReadWrite}, {0x100, Kind::ReadWrite}};
+    for (Addr at = 0x08; at <= 0x4C; at += 4)
+        registers.emplace(at, Kind::ReadWrite);
+    return std::make_shared<RegisterList>("audio clocks", std::move(registers));
+}
+
+std::shared_ptr<RegisterList> speaker_port() {
+    constexpr Kind RW = Kind::ReadWrite;
+    return std::make_shared<RegisterList>("i2s 7", std::map<Addr, Kind>{{0x04, RW}, {0x10, RW}, {0x14, Kind::ReadZero}, {0x18, RW},
+                                                                        {0x20, RW}, {0x24, RW}, {0xF8, RW}});
 }
 
 Random seeded(std::uint64_t seed) {
@@ -260,7 +265,18 @@ void VitaMachine::map_lowio() {
         time_[kVenezia] = now();
     };
     map_vip();
-    i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
+    const auto codec = std::make_shared<AudioCodec>();
+    const auto clocks = audio_clocks(), speakers = speaker_port();
+    i2c_[0]->attach(AudioCodec::kAddress, codec);
+    arm_bus.map_device(0xE04DC000, 0x1000, clocks);
+    arm_bus.map_device(0xE0490000, 0x1000, speakers);
+    const auto sound = std::make_shared<AudioPath>(cmep.diag, codec, clocks, speakers);
+    sound->on_sound = [this](Picoseconds from, ByteSpan samples) {
+        if (on_sound)
+            on_sound(from, samples);
+    };
+    for (Addr n = 0; n < sound->mixers.size(); n++)
+        arm_bus.map_device(0xE04A0000 + 0x10000 * n, 0x1000, sound->mixers[n]);
     i2c_[0]->attach(ClockGenerator::kAddress, std::make_shared<ClockGenerator>());
     // On this board the camera at the back is on bus 0 and port 0, the one at the front on 1.
     for (unsigned n = 0; n < 2; n++) {
@@ -281,11 +297,12 @@ void VitaMachine::map_lowio() {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
         if (n == 5)
             dmac->keys = cmep.dma_keyring;
-        if (n == 4)
-            dmac->on_sound = [this](Picoseconds from, ByteSpan samples) {
-                if (on_sound)
-                    on_sound(from, samples);
-            };
+        if (n == 4) {
+            dmac->sound = sound;
+            codec->before_change = [all = dmac.get()] { all->catch_up_sound(); };
+            for (const auto& mixer : sound->mixers)
+                mixer->before_change = codec->before_change;
+        }
         if (n == 6)
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
                 if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0
@@ -392,8 +409,8 @@ void VitaMachine::map_devkit() {
 
 // The PSP side: src/hw/psp. Its video RAM is the compatibility RAM; its banks and its
 // LCD DMA reach into the video memory and the DRAM.
-// Port 2 is the connector's: a console on a PC's cable. The device controller of port 1 is not
-// modelled, and nothing can be plugged into the host controllers.
+// Port 2 is the connector's: a console on a PC's cable, or a host with the network's adapter.
+// The device controller of port 1 is not modelled.
 void VitaMachine::map_usb() {
     for (unsigned n = 0; n < 3; n++) {
         const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), arm_bus, cmep.diag, scheduler, [this] { return now(); });
@@ -439,11 +456,12 @@ void VitaMachine::set_usb_cable(bool in) {
     udc_->set_cable(in);
 }
 
-void VitaMachine::attach_network(NetLink& network, const NetAdapter::Mac& mac, NetAdapter::Kind kind) {
+void VitaMachine::attach_network(NetLink& network, const NetAdapter::Mac& mac, bool through_hub, NetAdapter::Kind kind) {
     if (network_)
         throw std::logic_error("VitaMachine: there is a network already");
     network_ = &network;
     mac_ = mac;
+    through_hub_ = through_hub;
     adapter_kind_ = kind;
 }
 
@@ -454,7 +472,13 @@ VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& t
     network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
     chip->set_cable(true);
     chip->set_powered(true);
-    port.plug(chip.get());
+    if (machine.through_hub_) {
+        hub = std::make_unique<UsbHub>(machine.cmep.diag, machine.scheduler);
+        hub->plug(1, chip.get());
+        port.plug(hub.get());
+    } else {
+        port.plug(chip.get());
+    }
 }
 
 VitaMachine::Adapter::~Adapter() {
@@ -480,6 +504,7 @@ void VitaMachine::map_psp() {
                                        std::vector<PspBus::Memory>{{armmap::video_ram, video_ram_}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}});
     arm_bus.map_device(armmap::sonyregbus, 0x1000, kermit_->arm_regbus());
     arm_bus.map_device(armmap::grab, 0x1000, kermit_->arm_grab());
+    arm_bus.map_device(armmap::grab + 0x1000, 0x1000, kermit_->arm_grab_ports());
     arm_bus.map_device(armmap::psp_lines, 0x1000, kermit_->arm_lines());
     arm_bus.map_device(armmap::psp_lcd_dma, 0x1000, kermit_->lcd_dma());
     arm_bus.map_device(armmap::psp_sram, 0x1000, kermit_->arm_sram());
@@ -499,6 +524,11 @@ void VitaMachine::map_psp() {
         gic_->set_line(kPspInterrupt + line, false);
     };
     kermit_->on_work = [this] { wake_ends_slice(); };
+    kermit_->on_let_go = [this] {
+        psp_started_ = true;
+        asleep_[kPsp] = false;
+        time_[kPsp] = std::max(time_[kPsp], now());
+    };
     cmep.pervasive().on_psp = [this] { on_psp_words(); };
     on_psp_words();
 }
@@ -508,7 +538,6 @@ void VitaMachine::on_psp_words() {
     const bool held = p.peek(Pervasive::kPspReset) & 1;
     const bool still = (p.peek(Pervasive::kPspHold) & 1) || (p.peek(Pervasive::kPspGate) & 3) != 3 ||
                        !(p.peek(Pervasive::kPspClockOn) & 1) || !(p.peek(Pervasive::kPspBusClockOn) & 1);
-    const bool was = kermit_->running();
     if (!held) {  // while it is held the GPU's drivers may do with the clock what they like
         const std::uint32_t select = p.peek(Pervasive::kCompatClock);
         if (select != 0 && select != 2)
@@ -518,11 +547,7 @@ void VitaMachine::on_psp_words() {
     }
     kermit_->set_hold(still);
     kermit_->set_reset(held);
-    if (!was && kermit_->running()) {
-        psp_started_ = true;
-        asleep_[kPsp] = false;
-        time_[kPsp] = std::max(time_[kPsp], now());
-    }
+    kermit_->set_regbus_reset(p.peek(Pervasive::kRegbusReset) & 1);
 }
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }

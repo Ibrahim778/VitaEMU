@@ -23,6 +23,7 @@ public:
     bool pulled_up() const override;
     void begin_bus_reset() override;
     void end_bus_reset() override;
+    bool fall_back() override;
     bool wants_frames() const override { return false; }
     void start_of_frame(unsigned) override {}
     Answer setup(std::span<const std::uint8_t, 8> packet) override;
