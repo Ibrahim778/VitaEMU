@@ -165,6 +165,20 @@ void gpu_picture_vertex_texture() {
     CHECK(s.at(9, 9) == 0xFF00'FFFF);
 }
 
+// A register of a vertex that nothing is loaded into is 0, not what another program left there.
+void gpu_picture_vertex_registers() {
+    Scene s;
+    const auto usual = s.corners_program;
+    s.corners_program.insert(s.corners_program.begin() + 1, op(0x07, {{40, 5}, {35, 4}, {32, kPrimary}, {30, kPrimary}, {24, 15}, {18, 4}, {6, 2}}));  // pa8 to pa11 = pa4 to pa7
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.corners_program = usual;
+    s.corners_program[2] = op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 15}, {18, 2}, {6, 4}});  // the colour is pa8 to pa11
+    s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+    s.draw(sheet(0, -1, 1, 1, 0, 0, 1, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(60, 5) == 0);
+}
+
 // What a draw would need does not matter if none of its triangles is seen.
 void gpu_picture_unseen_texture() {
     const auto draw = [](std::uint32_t cull) {
@@ -988,6 +1002,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;
     tests["gpu_picture_many_vertices"] = gpu_picture_many_vertices;
     tests["gpu_picture_vertex_texture"] = gpu_picture_vertex_texture;
+    tests["gpu_picture_vertex_registers"] = gpu_picture_vertex_registers;
     tests["gpu_picture_unseen_texture"] = gpu_picture_unseen_texture;
     tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
     tests["ram_gate_waits"] = ram_gate_waits;

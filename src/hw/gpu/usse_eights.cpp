@@ -604,7 +604,7 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
     program.steps = std::move(steps);
     for (unsigned o = 0; o < 2; o++)
         if (const auto it = find(static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&output[o]) - start)); it != known.end())
-            program.results[o] = {it->at, true, false, true, program.sames[it->same].value};
+            program.results[o].same = true, program.results[o].value = program.sames[it->same].value;
     find_results(program, true);
 }
 #else
