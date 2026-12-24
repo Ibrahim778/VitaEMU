@@ -351,7 +351,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.kit)
             on->attach_kit(*request.kit);
         if (request.usb) {
-            on->attach_usb(request.usb(on->scheduler, say), say);
+            on->attach_usb(request.usb(on->scheduler, say, std::int64_t{cp_clock.seconds} + cp_ahead), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
         }
         if (request.hdmi_file) {

@@ -7,6 +7,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ struct MediaInfo {
 MediaInfo media_info(const std::string& ext, ByteSpan head, std::uint64_t size);
 
 // A name the console sent, made safe to create in a folder: no path, no drive, no name
-// Windows keeps for itself. Empty if nothing usable is left.
+// Windows keeps for itself, at most 240 bytes. Empty if nothing usable is left.
 std::string clean_file_name(const std::string& name);
 
 class FolderHost final : public MtpProgram {
@@ -47,7 +48,7 @@ public:
 private:
     struct Item {
         std::uint32_t ohfi = 0;
-        std::uint32_t parent = 0;  // 1 to 3, or a folder item
+        std::uint32_t parent = 0;  // 1 to 3; for a file also a folder item
         int category = 0;          // 1 Music, 2 Photos, 3 Videos
         bool folder = false;
         std::filesystem::path path;
@@ -57,9 +58,10 @@ private:
     };
     using Next = std::function<void(const MtpLink::Result&)>;
 
-    void scan(const std::filesystem::path& dir, std::uint32_t parent, int category, int depth);
+    void scan(const std::filesystem::path& dir, int category, int depth);
     std::uint32_t add(const std::filesystem::path& path, std::uint32_t parent, int category, bool folder);
-    std::uint32_t photos();
+    std::uint32_t loose(int category);
+    std::uint32_t home(std::uint32_t parent);
     const Item* find(std::uint32_t ohfi) const;
     std::vector<const Item*> children(std::uint32_t parent) const;
     std::uint64_t total_size(const Item& item) const;
@@ -90,15 +92,15 @@ private:
     void send_part();
     void send_url();
     void receive_object();
-    void save_object(std::uint32_t destination, std::uint32_t handle, const std::string& name);
+    void save_object(std::uint32_t destination, std::uint32_t handle, std::uint32_t size, const std::string& name);
 
     std::filesystem::path root_;
-    std::uint32_t photos_ = 0;  // the folder that shows the pictures of no other folder; 0: there are none
     Scheduler& scheduler_;
     UsbLog log_;
     MachineClock clock_;
     MtpLink* link_ = nullptr;
     std::vector<Item> items_;  // item n has OHFI 256 + n
+    std::map<int, std::uint32_t> loose_;  // by category: the folder that shows the files in none
     std::deque<MtpMessage> events_;
     std::uint64_t pending_ = 0;  // the scheduled step, 0 for none
     std::uint32_t transaction_ = 0;

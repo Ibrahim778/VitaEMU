@@ -580,7 +580,7 @@ foreach(t
         usb_ports_ehci usb_ports_ohci usb_ports_unknown udc_unknown_stops udc_commands udc_enumerates udc_bulk_in udc_bulk_out udc_stall_and_reset udc_unplug
         usb_host_enumerates usb_host_nak usb_host_stranger usb_host_unplug usb_host_frames mtp_pipe_split mtp_pipe_event mtp_pipe_stall mtp_pipe_malformed mtp_pipe_repeatable
         net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed
-        folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
+        folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_mixed_lists folder_host_flat folder_host_cannot_write folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)

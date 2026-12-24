@@ -40,6 +40,7 @@ struct Console final : MtpLink {
     std::vector<std::string> log;
     std::vector<Sent> sent;
     std::map<std::uint16_t, Bytes> answers;  // the data the console gives for a request
+    std::map<std::uint16_t, std::uint16_t> codes;  // its answer, if that is not OK
     std::function<void(Result)> done;
     fs::path root;
     FolderHost host;
@@ -62,8 +63,8 @@ struct Console final : MtpLink {
             if (!done)
                 return;
             Result result;
-            result.response.code = 0x2001;
             const std::uint16_t code = sent.back().code;
+            result.response.code = codes.count(code) ? codes[code] : 0x2001;
             if (code == 0x100C)
                 result.response.parameters = {0x10001, sent.back().parameters.at(1), 0x1234};
             if (answers.count(code))
@@ -168,7 +169,8 @@ Bytes mp4() {
     return file;
 }
 
-// Photos: the folder of the loose ones 256, p.jpg 257. Videos: a.mp4 258, b.mp4 259, sub 260, sub/c.mp4 261. No Music.
+// Photos: the folder of the loose ones 256, p.jpg 257. Videos: the loose ones 258, a.mp4 259, b.mp4 260, sub 261,
+// sub/c.mp4 262. No Music.
 fs::path make_folder(const std::string& name) {
     const fs::path root = scratch_dir(name);
     write_file(root / "Videos" / "sub" / "c.mp4", Bytes(300, 3));
@@ -192,6 +194,11 @@ void folder_host_connects() {
     CHECK(c.sent[1].parameters.size() == 1 && c.sent[6].parameters == std::vector<std::uint32_t>{0});
     CHECK(has(c.xml(0x951C), "protocolVersion=\"01900010\"") && has(c.xml(0x951C), "platformType=\"PC\""));
     CHECK(has(c.xml(0x953C), "<capabilityInfo version=\"1.0\""));
+    // no PC is chosen on the console yet: it is on the bus to charge, and the log says what to do
+    c.codes[0x9511] = 0x2005;
+    c.connect();
+    CHECK(has(c.log.back(), "choose the PC in Content Manager"));
+    c.codes.clear();
     // the cable out in the middle of the greeting: nothing more comes
     c.sent.clear();
     c.host.attached(c);
@@ -206,7 +213,7 @@ void folder_host_lists() {
     Console c(root);
     c.connect();
     c.event(0xC104, {7, 3, 0});
-    CHECK(c.request(0x9513)->parameters == (std::vector<std::uint32_t>{7, 3}) && c.reported(0x2001));
+    CHECK(c.request(0x9513)->parameters == (std::vector<std::uint32_t>{7, 2}) && c.reported(0x2001));
     c.event(0xC104, {7, 1, 0});  // there is no Music folder
     CHECK(c.request(0x9513)->parameters.at(1) == 0);
     c.event(0xC104, {7, 6, 0});  // backups: refused
@@ -215,31 +222,35 @@ void folder_host_lists() {
     c.event(0xC105, {7});
     CHECK(!c.request(0x9515) && c.reported(0xA003));
 
-    const std::string videos = c.list(3);
-    const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4"), s = videos.find("name=\"sub\"");
-    CHECK(a < b && b < s && s != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4"));
-    CHECK(has(videos, "<video index=\"0\" ohfiParent=\"3\" ohfi=\"258\""));
+    // Files beside a folder are in a folder of their own, the first: for a list that begins with a folder the
+    // applications offer no copying.
+    const std::string top = c.list(3);
+    CHECK(has(top, "<folder index=\"0\" ohfiParent=\"3\" ohfi=\"258\"") && has(top, "name=\"Videos\"") && !has(top, "<video"));
+    CHECK(has(top, "<folder index=\"1\" ohfiParent=\"3\" ohfi=\"261\" size=\"300\"") && has(top, "name=\"sub\""));
+    CHECK(has(top, "type=\"67108865\"") && has(top, "numOfItems=\"1\"") && has(top, "numOfItems=\"2\""));
+    const std::string videos = c.list(258);
+    const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4");
+    CHECK(a < b && b != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4") && !has(videos, "<folder"));
+    CHECK(has(videos, "<video index=\"0\" ohfiParent=\"258\" ohfi=\"259\""));
     CHECK(has(videos, "title=\"a\" fileName=\"a.mp4\" fileFormatType=\"1\" statusType=\"1\""));
     CHECK(has(videos, "dateTimeCreated=\"2020-09-13T12:26:40+00:00\""));
     CHECK(has(videos, "codecType=\"3\" width=\"640\" height=\"360\"") && has(videos, "duration=\"2500\""));
-    CHECK(has(videos, "<folder index=\"2\" ohfiParent=\"3\" ohfi=\"260\" size=\"300\""));
-    CHECK(has(videos, "type=\"67108865\"") && has(videos, "numOfItems=\"1\""));
-    const std::string second = c.list(3, 1, 1);
-    CHECK(has(second, "index=\"1\"") && has(second, "b.mp4") && !has(second, "a.mp4") && !has(second, "sub"));
-    CHECK(has(c.list(260), "fileName=\"c.mp4\"") && !has(c.list(3, 9, 1), "<video"));
+    const std::string second = c.list(258, 1, 1);
+    CHECK(has(second, "index=\"1\"") && has(second, "b.mp4") && !has(second, "a.mp4"));
+    CHECK(has(c.list(261), "fileName=\"c.mp4\"") && !has(c.list(3, 9, 1), "<video"));
     // The Photos application opens the first entry as a folder: loose pictures are in one.
     const std::string photos = c.list(2);
     CHECK(has(photos, "<folder index=\"0\" ohfiParent=\"2\" ohfi=\"256\"") && has(photos, "name=\"Photos\""));
     CHECK(!has(photos, "<photo") && has(photos, "numOfItems=\"1\""));
     CHECK(has(c.list(256), "width=\"64\" height=\"48\"") && has(c.list(256), "ohfiParent=\"256\""));
 
-    c.answers[0x9536] = words({259, 0});
+    c.answers[0x9536] = words({260, 0});
     c.event(0xC124, {7});
     CHECK(has(c.xml(0x9515), "b.mp4") && !has(c.xml(0x9515), "a.mp4") && c.reported(0x2001));
 
-    c.answers[0x9537] = words({2, 259, 260});
+    c.answers[0x9537] = words({2, 260, 261});
     c.event(0xC123, {7});
-    Bytes total = words({500, 0, 2, 259, 260});
+    Bytes total = words({500, 0, 2, 260, 261});
     CHECK(c.request(0x9535)->data == total && c.reported(0x2001));
     c.answers[0x9537] = words({0x40000000, 259});  // a count the data does not hold
     c.event(0xC123, {7});
@@ -280,7 +291,7 @@ void folder_host_sends_object() {
     CHECK(c.reported(0x2001) && c.sent.back().parameters == (std::vector<std::uint32_t>{7, 0x2001, 0x1234}));
     CHECK(has(c.log.back(), "q.png"));
 
-    c.event(0xC107, {7, 261, kTarget});  // a folder
+    c.event(0xC107, {7, 262, kTarget});  // a folder
     CHECK(!c.request(0x100C) && c.reported(0xA01F));
     c.event(0xC107, {7, 9999, kTarget});
     CHECK(c.reported(0xA003));
@@ -303,15 +314,19 @@ void folder_host_sends_object() {
     fs::remove_all(root);
 }
 
-Bytes object_info(const std::string& name, std::uint32_t size) {
+// A name of ASCII, or any as UTF-16.
+Bytes object_info(const std::u16string& name, std::uint32_t size) {
     Bytes info(52);
     wr16(info, 4, 0x3000);
     wr32(info, 8, size);
     info.push_back(static_cast<std::uint8_t>(name.size() + 1));
-    for (char ch : name)
-        info.insert(info.end(), {static_cast<std::uint8_t>(ch), 0});
+    for (char16_t ch : name)
+        info.insert(info.end(), {static_cast<std::uint8_t>(ch), static_cast<std::uint8_t>(ch >> 8)});
     info.insert(info.end(), {0, 0});
     return info;
+}
+Bytes object_info(const std::string& name, std::uint32_t size) {
+    return object_info(std::u16string(name.begin(), name.end()), size);
 }
 
 void folder_host_receives_object() {
@@ -328,11 +343,122 @@ void folder_host_receives_object() {
     CHECK(read_all(root / "Photos" / "p.jpg") == jpeg(64, 48));  // what was there stays
     c.event(0xC104, {7, 256, 0});
     CHECK(c.request(0x9513)->parameters.at(1) == 2);
-    c.answers[0x9534] = words({260, 0, 0x55});  // into Videos/sub
+    c.answers[0x9534] = words({261, 0, 0x55});  // into Videos/sub
     c.answers[0x1008] = object_info("d.mp4", 3);
     c.answers[0x1009] = Bytes{1, 2, 3};
     c.event(0xC122, {7});
     CHECK(read_all(root / "Videos" / "sub" / "d.mp4") == (Bytes{1, 2, 3}));
+
+    // one of 0 bytes, and one with letters of all kinds, which is then offered back
+    c.answers[0x9534] = words({3, 0, 0x55});
+    c.answers[0x1008] = object_info(u"\u6620\u753B \u00FC.mp4", 0);
+    c.answers[0x1009] = {};
+    c.event(0xC122, {7});
+    CHECK(c.reported(0x2001) && fs::file_size(root / "Videos" / fs::path(u"\u6620\u753B \u00FC.mp4")) == 0);
+    CHECK(has(c.list(258), "fileName=\"\xE6\x98\xA0\xE7\x94\xBB \xC3\xBC.mp4\""));  // among the loose ones
+    CHECK(!has(c.list(3), "<video"));
+
+    // fewer bytes than were announced are no file
+    c.answers[0x1008] = object_info("short.mp4", 10);
+    c.answers[0x1009] = Bytes(9, 1);
+    c.event(0xC122, {7});
+    CHECK(c.reported(0x2002) && !fs::exists(root / "Videos" / "short.mp4"));
+    fs::remove_all(root);
+}
+
+// Videos that are only files are a plain list; a folder beside them changes that.
+void folder_host_mixed_lists() {
+    const fs::path root = scratch_dir("usb_mixed");
+    write_file(root / "Videos" / "a.mp4", Bytes(10, 1));
+    Console c(root);
+    c.connect();
+    CHECK(has(c.list(3), "<video index=\"0\" ohfiParent=\"3\" ohfi=\"256\"") && !has(c.list(3), "<folder"));
+    c.answers[0x9534] = words({3, 0, 0x55});
+    c.answers[0x1008] = object_info("b.mp4", 1);
+    c.answers[0x1009] = Bytes{1};
+    c.event(0xC122, {7});
+    CHECK(has(c.list(3), "fileName=\"b.mp4\"") && !has(c.list(3), "<folder"));
+
+    write_file(root / "Videos" / "x" / "c.mp4", Bytes(10, 1));
+    c.connect();  // loose 256, a 257, b 258, x 259, c 260
+    CHECK(has(c.list(3), "ohfi=\"256\"") && has(c.list(3), "ohfi=\"259\"") && !has(c.list(3), "<video"));
+    CHECK(has(c.list(259), "c.mp4"));
+    c.event(0xC122, {7});  // into the top folder, then into x
+    CHECK(has(c.list(256), "fileName=\"b (2).mp4\"") && fs::exists(root / "Videos" / "b (2).mp4"));
+    c.answers[0x9534] = words({259, 0, 0x55});
+    c.event(0xC122, {7});
+    CHECK(has(c.list(259), "fileName=\"b.mp4\"") && fs::exists(root / "Videos" / "x" / "b.mp4"));
+
+    // the first file to arrive beside nothing but folders
+    fs::remove_all(root / "Videos");
+    write_file(root / "Videos" / "x" / "c.mp4", Bytes(10, 1));
+    c.connect();
+    c.answers[0x9534] = words({3, 0, 0x55});
+    c.event(0xC122, {7});
+    CHECK(!has(c.list(3), "<video") && has(c.list(3), "name=\"Videos\"") && c.reported(0x2001));
+
+    c.answers[0x9534] = words({2, 0, 0x55});  // the first picture of all, with no folder there
+    c.answers[0x1008] = object_info("p.jpg", 1);
+    c.event(0xC122, {7});
+    CHECK(!has(c.list(2), "<photo") && has(c.list(2), "name=\"Photos\"") && fs::exists(root / "Photos" / "p.jpg"));
+    fs::remove_all(root);
+}
+
+// Below the top list the applications copy whatever is ticked as a file, a folder too. So every folder with
+// media is in the top list, however deep it lies, and none is in another.
+void folder_host_flat() {
+    const fs::path root = scratch_dir("usb_flat");
+    for (const fs::path sub : {fs::path("trip"), fs::path("trip") / "day 1"}) {
+        write_file(root / "Photos" / sub / "p.jpg", jpeg(8, 8));
+        write_file(root / "Videos" / sub / "v.mp4", Bytes(10, 1));
+    }
+    write_file(root / "Music" / "z.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Band" / "b.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Band" / "First" / "a.mp3", Bytes(10, 1));
+    write_file(root / "Music" / "Empty" / "note.txt", Bytes(10, 1));
+    write_file(root / "Music" / "Only" / "Inside" / "c.mp3", Bytes(10, 1));
+    Console c(root);
+    c.connect();  // of Music: loose 256, Band 257, First 258, a 259, b 260, Inside 261, c 262, z 263
+    const std::string top = c.list(1);
+    for (const char* name : {"Music", "Band", "Band - First", "Only - Inside"})
+        CHECK(has(top, std::string(" name=\"") + name + "\" title=\"" + name + "\""));
+    // of the kind "album" (5): Music opens no plain folder (1)
+    CHECK(has(top, "ohfi=\"261\"") && has(top, "type=\"16777221\"") && !has(top, "type=\"16777217\""));
+    CHECK(!has(top, "<music") && !has(top, "\"Only\"") && !has(top, "Empty"));
+    c.event(0xC104, {7, 1, 0});
+    CHECK(c.request(0x9513)->parameters.at(1) == 4);
+    for (const std::uint32_t album : {256u, 257u, 258u, 261u})
+        CHECK(has(c.list(album), "<music") && !has(c.list(album), "<folder"));
+    CHECK(has(c.list(257), "b.mp3") && !has(c.list(257), "a.mp3") && has(c.list(258), "a.mp3"));
+    for (const std::uint32_t category : {2u, 3u}) {
+        const std::string list = c.list(category);
+        CHECK(has(list, "name=\"trip\"") && has(list, "name=\"trip - day 1\"") && has(list, category == 2 ? "type=\"33554433\"" : "type=\"67108865\""));
+        c.event(0xC104, {7, category, 0});
+        CHECK(c.request(0x9513)->parameters.at(1) == 2);
+    }
+
+    c.answers[0x9534] = words({257, 0, 0x55});  // a song for Band goes into its folder and its list
+    c.answers[0x1008] = object_info("n.mp3", 1);
+    c.answers[0x1009] = Bytes{1};
+    c.event(0xC122, {7});
+    CHECK(has(c.list(257), "n.mp3") && fs::exists(root / "Music" / "Band" / "n.mp3"));
+    fs::remove_all(root);
+}
+
+// The PC cannot keep what comes: the console hears of it, no piece is left, and the next task is answered.
+void folder_host_cannot_write() {
+    const fs::path root = scratch_dir("usb_cannot_write");
+    write_file(root / "Photos", Bytes{1});  // a file where the folder should be
+    Console c(root);
+    c.connect();
+    c.answers[0x9534] = words({2, 0, 0x55});
+    c.answers[0x1008] = object_info("p.jpg", 3);
+    c.answers[0x1009] = Bytes{1, 2, 3};
+    c.event(0xC122, {7});
+    CHECK(c.reported(0xA01F) && has(c.log.back(), "cannot write p.jpg"));
+    CHECK(read_all(root / "Photos") == Bytes{1});
+    c.event(0xC104, {8, 2, 0});
+    CHECK(c.reported(0x2001, 8) && c.request(0x9513)->parameters.at(1) == 0);  // nothing is offered that is not there
     fs::remove_all(root);
 }
 
@@ -351,6 +477,12 @@ void folder_host_unknown_event() {
     CHECK(c.reported(0x2002));
     c.event(0xC104, {8, 3});  // and the next one is answered
     CHECK(c.reported(0x2001, 8));
+    // MTP's own events ("an object has changed") are news and no tasks: no answer, not even while a task runs
+    c.sent.clear();
+    for (const std::uint16_t code : std::initializer_list<std::uint16_t>{0x4002, 0x4004, 0xC801, 0xC802, 0xC803})
+        c.host.event({code, 0, {7}});
+    c.run();
+    CHECK(c.sent.empty() && !has(c.log.back(), "C80"));
     // a task cancelled while it waits is never started, one under way ends as cancelled
     c.sent.clear();
     c.host.event({0xC104, 0, {7, 3}});
@@ -370,6 +502,15 @@ void folder_host_paths() {
     CHECK(clean_file_name("CON.jpg") == "_CON.jpg" && clean_file_name("lpt1") == "_lpt1");
     CHECK(clean_file_name("nul .mp4") == "_nul .mp4" && clean_file_name("console.mp3") == "console.mp3");
     CHECK(clean_file_name(std::string("a\x01<b>.gif")) == "ab.gif");
+    CHECK(clean_file_name("conout$.wav") == "_conout$.wav" && clean_file_name("CONIN$") == "_CONIN$" &&
+          clean_file_name("Com\xC2\xB9.wav") == "_Com\xC2\xB9.wav");
+    // too long for a folder: shorter, in whole letters, with its ending
+    std::string many;
+    for (int i = 0; i < 100; i++)
+        many += "\xE6\x97\xA5";
+    const std::string cut = clean_file_name(many + ".mp3");
+    CHECK(cut.size() == 78 * 3 + 4 && cut == many.substr(0, 78 * 3) + ".mp3");
+    CHECK(clean_file_name(std::string(300, 'a')).size() == 240 && clean_file_name("a." + std::string(300, 'b')).size() <= 240);
 
     const fs::path root = make_folder("usb_paths"), outside = scratch_dir("usb_paths_outside");
     write_file(outside / "secret.jpg", jpeg(1, 1));
@@ -416,7 +557,7 @@ void folder_host_repeatable() {
     fs::last_write_time(root / "Videos" / "b.mp4", fs::file_time_type::clock::now());
     Console c(root);
     c.connect();
-    CHECK(has(c.list(3, 1, 1), "dateTimeCreated=\"2023-11-14T22:13:20+00:00\""));
+    CHECK(has(c.list(258, 1, 1), "dateTimeCreated=\"2023-11-14T22:13:20+00:00\""));
     fs::remove_all(root);
 }
 
@@ -458,6 +599,9 @@ void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tes
     tests["folder_host_lists"] = folder_host_lists;
     tests["folder_host_sends_object"] = folder_host_sends_object;
     tests["folder_host_receives_object"] = folder_host_receives_object;
+    tests["folder_host_mixed_lists"] = folder_host_mixed_lists;
+    tests["folder_host_flat"] = folder_host_flat;
+    tests["folder_host_cannot_write"] = folder_host_cannot_write;
     tests["folder_host_unknown_event"] = folder_host_unknown_event;
     tests["folder_host_paths"] = folder_host_paths;
     tests["folder_host_repeatable"] = folder_host_repeatable;
