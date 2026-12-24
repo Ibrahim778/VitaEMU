@@ -450,7 +450,7 @@ void msif_programs() {
 void msif_reads_sectors() {
     Rig rig;
     rig.four_bits();
-    // Three sectors into two pieces of memory, the second from a descriptor
+    // Three sectors into three pieces of memory, the last two from descriptors
     const Addr one = kRam + 0x1000, two = kRam + 0x3000, list = kRam + 0x100;
     const auto piece = [&](Addr at, Addr data, Addr next, std::uint32_t control) {
         for (const std::uint32_t v : {data, next, control}) {
@@ -479,7 +479,8 @@ void msif_reads_sectors() {
         CHECK(rig.finish() == 0x5040 && rig.r(0x02, 2) == 14 && rig.r(0x10, 2) == 0);
         return rig.scheduler.now() - from;
     };
-    piece(list, two, 0, 0x8000'0000 | 0x140);
+    piece(list, two, list + 0x40, 0xC000'0000 | 0x100);
+    piece(list + 0x40, two + 0x400, 0, 0x8000'0000 | 0x40);
     rig.channel(one, list, 0xC000'0000 | 0x40);
     run(3, 2);
     Bytes both = memory(one, 0x100);
@@ -609,9 +610,12 @@ void memory_stick_in_the_machine() {
     CHECK(!m.cmep.diag.stopped());
     m.set_memory_stick(false);
     CHECK(r(kCard, 4) == 0 && r(kEvents, 4) == 1 && pending(60));
-    w(0xE31020B0, 4, 0);
-    w(armmap::msif + 0x30, 2, 0x7001);
-    CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail.find("no clock") != std::string::npos);
+    for (const bool gate : {true, false}) {  // held in reset, or with its gate closed
+        VitaMachine other;
+        CHECK(other.arm_bus.write(gate ? 0xE31010B0 : 0xE31020B0, 4, gate) && (!gate || other.arm_bus.write(0xE31020B0, 4, 1)));
+        CHECK(other.arm_bus.write(armmap::msif + 0x30, 2, 0x7001));
+        CHECK(other.cmep.diag.stopped() && other.cmep.diag.report().detail.find("no clock") != std::string::npos);
+    }
 }
 
 void memory_stick_script() {
