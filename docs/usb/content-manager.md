@@ -107,8 +107,19 @@ A refusal is a ReportResult with an error and nothing else.
 The console's roots are OHFI 1 music, 2 photos, 3 videos. Everything else (backups,
 applications, saves) is another root. A PC numbers its own objects from 256.
 
-Photos, when it copies, opens the first entry of root 2 as a folder. If that is a picture it waits for
-ever, so loose pictures belong in a folder that comes first; `--usb <folder>` calls it "Photos".
+How the applications read a list (seen with 3.65):
+
+- Photos, when it copies, opens the first entry of root 2 as a folder. If that is a picture it waits for ever.
+- In a root's list that begins with a folder, no application offers "Copy", not even for the files in it.
+- Below the root, "Copy" is always offered, and what is ticked is copied as **one file**, a folder too.
+  C107 then names the folder. If the PC sends it as an association with files in it, the console keeps
+  them under empty names, fails, and leaves the pieces on the card.
+- Music opens a folder only if its `type` says how its content is meant: 5 (albums) works, 4 shows the
+  folders in it as artists. A plain one (1) does not open.
+
+So `--usb <folder>` has every folder with media in the root's list, however deep it lies, and only files in
+each. A deeper one is named by its way: "Band - First album". Files beside folders, and pictures that are in
+none, are in a first folder named like the root. A whole folder is copied by opening it and "Select All".
 
 ## Metadata
 
@@ -121,7 +132,7 @@ Root `objectMetadata`, one child per object: `folder`, `video`, `music` or `phot
 | size | all | bytes; for a folder, of all below it |
 | dateTimeCreated | all | `YYYY-MM-DDThh:mm:ss+00:00` |
 | title | all | |
-| name, type, numOfItems | folder | type: 0x01000000 music, 0x02000000 photo, 0x04000000 video, ORed with 1 (folder) |
+| name, type, numOfItems | folder | type: 0x01000000 music, 0x02000000 photo, 0x04000000 video, ORed with the kind: 1 plain, 4 artists, 5 albums, 6 genres, 7 playlists, 8 songs. We send 1, and 5 for music |
 | fileName, fileFormatType, statusType | objects | status 1 (what QCMA sends for every file); format: 1 MP4, 2 WAV, 3 MP3, 4 JPEG, 5 PNG, 6 GIF, 7 BMP, 8 TIFF |
 | album, artist | music | |
 | dateTimeOriginal | photo | |
@@ -154,6 +165,20 @@ sent.
 0x9534 names a target folder of ours and a handle of the console's. The PC then reads that
 object with GetObjectInfo and GetObject. The folder host takes only music, photo and video
 files, writes only inside its folder and never over an existing file; folders are refused.
+
+A name from the console loses its path, what Windows forbids and the names of devices, and is cut to 240
+bytes in whole letters with its ending kept. If fewer bytes come than were announced, or the file cannot
+be written, no piece of it stays; the console gets an error and says "Could not copy some content items".
+
+## The cable, sleep and errors (seen with 3.65)
+
+- Out in the middle of a copy: the console says that it could not copy, and deletes its `.part` file; the PC
+  keeps nothing. In again, it connects by itself if the PC was chosen in Content Manager before.
+- If no PC has been chosen, the console is on the bus to charge only: it answers 0x9511 with 0x2005. When the
+  user chooses the PC it leaves the bus and comes back with its own MTP.
+- With a PC connected the power button turns off the screen only. The console sleeps when the cable goes out.
+- A file of 0 bytes: Music copies it and cannot play it; Photos and Videos refuse it.
+- Events that no task waits for (0x4xxx of MTP, C801 to C803) get no answer, not even a ReportResult.
 
 ## Update check
 

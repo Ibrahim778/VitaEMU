@@ -45,7 +45,7 @@ const Type kTypes[] = {
     {".mp4", 3, 1, 0},
 };
 const char* const kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
-constexpr int kMusic = 1, kPhotos = 2;
+constexpr int kPhotos = 2;
 const std::uint32_t kFolderType[] = {0x01000005, 0x02000001, 0x04000001};  // an album, or a plain folder
 
 std::string lower(std::string s) {
@@ -356,7 +356,9 @@ std::uint32_t FolderHost::add(const fs::path& path, std::uint32_t parent, int ca
     return items_.back().ohfi;
 }
 
-void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, int depth) {
+// Below the top list the console's applications copy whatever is ticked as a file, and a folder ends as
+// a broken one. So each folder with media is in the top list, however deep it lies, and none is in another.
+void FolderHost::scan(const fs::path& dir, int category, int depth) {
     std::error_code ec;
     std::vector<std::pair<std::string, fs::path>> found;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -366,7 +368,6 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
         }
     }
     std::sort(found.begin(), found.end());
-    std::uint32_t parent_of_files = parent;
     const auto offered = [&](const fs::path& path) {
         const Type* t = type_of(path);
         return fs::symlink_status(path, ec).type() == fs::file_type::regular && t && t->category == category &&
@@ -377,27 +378,22 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
     };
     const bool files = std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); });
     const bool folders = std::any_of(found.begin(), found.end(), [&](const auto& f) { return folder(f.second); });
-    // Music opens albums alone, and copies whatever is ticked in one as a song. So each folder with
-    // songs is an album in the top list, however deep it lies, and none is inside another.
-    const bool album = category == kMusic && depth > 0;
-    if (files && !album && (folders || (category == kPhotos && depth == 0)))
-        parent_of_files = loose(parent);  // before the others
-    if (files && album) {
-        parent_of_files = add(dir, kMusic, category, true);
+    std::uint32_t parent = static_cast<std::uint32_t>(category);
+    if (files && depth > 0) {
+        parent = add(dir, parent, category, true);
         std::string& name = items_.back().name;
         name.clear();
-        for (const fs::path& part : dir.lexically_relative(root_ / kFolders[0]))
+        for (const fs::path& part : dir.lexically_relative(root_ / kFolders[category - 1]))
             name += (name.empty() ? "" : " - ") + utf8(part);
+    } else if (files && (folders || category == kPhotos)) {
+        parent = loose(category);  // before the others
     }
     for (const auto& [name, path] : found) {
         // links and junctions are left out: nothing outside the folder is offered
-        if (folder(path) && category == kMusic) {
-            scan(path, kMusic, category, depth + 1);
-        } else if (folder(path)) {
-            scan(path, add(path, parent, category, true), category, depth + 1);
-        } else if (offered(path)) {
-            add(path, parent_of_files, category, false);
-        }
+        if (folder(path))
+            scan(path, category, depth + 1);
+        else if (offered(path))
+            add(path, parent, category, false);
     }
 }
 
@@ -405,23 +401,18 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
 // list for one of folders, and offer no copying of the files in it; and Photos takes the first
 // entry of its top list for a folder whatever it is, and waits for ever if it is a picture. So the
 // files that lie beside folders, and the pictures that lie in none, are shown in a folder.
-std::uint32_t FolderHost::loose(std::uint32_t parent) {
-    std::uint32_t& ohfi = loose_[parent];
-    if (!ohfi) {
-        const Item* item = find(parent);
-        const int category = item ? item->category : static_cast<int>(parent);
-        ohfi = add(item ? item->path : root_ / kFolders[category - 1], parent, category, true);
-    }
+std::uint32_t FolderHost::loose(int category) {
+    std::uint32_t& ohfi = loose_[category];
+    if (!ohfi)
+        ohfi = add(root_ / kFolders[category - 1], static_cast<std::uint32_t>(category), category, true);
     return ohfi;
 }
 
 // Where a new file in `parent` is shown.
 std::uint32_t FolderHost::home(std::uint32_t parent) {
     const std::vector<const Item*> there = children(parent);
-    const Item* item = find(parent);
-    const bool shows_files = item && loose_.count(item->parent) && loose_[item->parent] == parent;
-    const bool apart = parent == kPhotos || std::any_of(there.begin(), there.end(), [](const Item* i) { return i->folder; });
-    return apart && !shows_files ? loose(parent) : parent;
+    const bool folders = std::any_of(there.begin(), there.end(), [](const Item* i) { return i->folder; });
+    return folders || parent == kPhotos ? loose(static_cast<int>(parent)) : parent;
 }
 
 const FolderHost::Item* FolderHost::find(std::uint32_t ohfi) const {
@@ -494,7 +485,7 @@ void FolderHost::attached(MtpLink& link) {
     for (int category = 1; category <= 3; category++) {
         const fs::path dir = root_ / kFolders[category - 1];
         if (fs::is_directory(dir, ec))
-            scan(dir, static_cast<std::uint32_t>(category), category, 0);
+            scan(dir, category, 0);
     }
     log_("USB folder: " + std::to_string(items_.size()) + " files and folders offered");
     working_ = true;
