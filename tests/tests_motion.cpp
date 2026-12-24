@@ -18,6 +18,8 @@
 
 using namespace vitaemu;
 
+Bytes motion_flash_365();
+
 namespace {
 
 constexpr Picoseconds kMs = 1'000'000'000;
@@ -240,7 +242,7 @@ void motion_blocks() {
     made.resize(52);
     made[4] = 7;   // another serial number
     made[10] = 2;  // two records
-    for (std::uint8_t at : {0, 40}) {
+    for (const std::uint8_t at : {std::uint8_t{0}, std::uint8_t{40}}) {
         const std::uint8_t size = static_cast<std::uint8_t>(std::min<std::size_t>(made.size() - at, 40));
         Bytes part{2, static_cast<std::uint8_t>(made.size()), 0, at, 0, size};
         part.insert(part.end(), made.begin() + at, made.begin() + at + size);
