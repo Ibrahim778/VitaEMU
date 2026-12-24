@@ -565,6 +565,21 @@ bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, By
     return mbedtls_ecdsa_verify(&group.v, hash.data(), hash.size(), &q.v, &r.v, &s.v) == 0;
 }
 
+Bytes ecdsa_sign(const EcCurve& curve, ByteSpan private_number, ByteSpan hash, Random& random) {
+    Group group;
+    load_curve(curve, group);
+    const Number d(private_number);
+    if (mbedtls_ecp_check_privkey(&group.v, &d.v) != 0)
+        return {};
+    Number r, s;
+    const std::size_t half = private_number.size();
+    Bytes rs(2 * half);
+    if (mbedtls_ecdsa_sign(&group.v, &r.v, &s.v, &d.v, hash.data(), hash.size(), random_callback, &random) != 0 ||
+        mbedtls_mpi_write_binary(&r.v, rs.data(), half) != 0 || mbedtls_mpi_write_binary(&s.v, rs.data() + half, half) != 0)
+        throw std::runtime_error("elliptic curve signing failed");
+    return rs;
+}
+
 Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block) {
     if (block.size() != kRsaBytes)
         throw std::invalid_argument("RSA block must be 256 bytes");

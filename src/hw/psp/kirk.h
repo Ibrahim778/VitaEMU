@@ -19,16 +19,27 @@
 
 namespace vitaemu {
 
+// The chip has keys of its own for some commands: everything they protect is good on this
+// console only. A real one derives them from its fuses. Ours come from the console's seed,
+// and what has to fit them (a wrapped private number, say) is made with the same function.
+enum class KirkOwnKey {
+    Cipher,       // commands 5 and 8
+    Block,        // the keys in a block that 2 writes and 3 reads
+    PrivateKey,   // the private number that 16 signs with
+    Certificate,  // the code at the end of a certificate, for 18
+};
+Bytes kirk_own_key(ByteSpan console_seed, KirkOwnKey use);  // 16 bytes
+
 class Kirk : public Device {
 public:
     static constexpr Addr kSize = 0x1000;
 
     // Result register.
     static constexpr std::uint32_t kOk = 0, kInvalidMode = 2, kHeaderHash = 3, kDataHash = 4, kSignature = 5,
-                                   kInvalidSeed = 0xE, kNoData = 0x10;
+                                   kInvalidOperation = 0xD, kInvalidSeed = 0xE, kInvalidSize = 0xF, kNoData = 0x10;
 
     // `memory` is what the addresses in the registers mean. `console_seed` stands for what
-    // is this console's own: the key of commands 5 and 8 and the random numbers come of it,
+    // is this console's own: its keys (kirk_own_key) and the random numbers come of it,
     // so that the same console gives the same run.
     Kirk(Bus& memory, std::function<void(bool level)> interrupt, KeyStore keys, Bytes console_seed, Diagnostics& diag);
 
@@ -42,12 +53,18 @@ public:
 
 private:
     std::uint32_t run();
-    std::uint32_t decrypt_block();             // command 1
+    struct Block;
+    std::uint32_t open(std::uint32_t mode, bool header_only, Block& block);
+    std::uint32_t decrypt_block();             // 1, 3
+    std::uint32_t bind_block();                // 2
+    std::uint32_t check_header();              // 10
     std::uint32_t cipher(bool encrypt, bool fused);  // 4, 5, 7, 8
     std::uint32_t hash();                      // 11
     void key_pair();                           // 12
     void multiply();                           // 13
+    std::uint32_t sign();                      // 16
     std::uint32_t verify();                    // 17
+    std::uint32_t certificate();               // 18
 
     Bytes load(std::uint32_t address, std::size_t size);
     void store(std::uint32_t address, ByteSpan data);
