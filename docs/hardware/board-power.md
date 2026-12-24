@@ -78,7 +78,8 @@ What the 3.65 firmware and the shell do as it empties, by themselves:
 | 88 to 93 mAh (4 %) | the syscon closes the link, puts the SoC into reset and takes the board's power away, without the shell |
 
 Without power the syscon looks at the battery only every half minute. The button does nothing below about 12 %; with
-the charger in, 5 % was enough. Tested by `battery_cell`, `power_chips` and `ernie_real_charge`.
+the charger in, 5 % was enough. The charging light came on 6 s after the charger went in while the console slept, and the
+firmware put it out at the wake, though the shell then showed the charging icon. Tested by `battery_cell`, `power_chips` and `ernie_real_charge`.
 
 ## Switching off by hand
 
@@ -117,4 +118,6 @@ wake at once.
 DRAM, CDRAM and the second bank of secure RAM keep what they hold. Everything else on the SoC begins anew: the emulator
 builds a new machine around the three memories and the syscon that never stopped. How the loader goes on:
 [second-loader.md](../boot/second-loader.md#waking-up).
+The 64 ms are the syscon alone in a test. In whole runs of the 3.65 console the SoC starts 2.5 s after the button; why is not
+known. The lock page is back within half a second of that.
 Tested by `ernie_real_sleep` and `ernie_machine_sleep`.
