@@ -87,13 +87,15 @@ add_library(vitaemu_firmware STATIC
     src/firmware/sce.cpp
     src/firmware/slb2.cpp
     src/firmware/slsk.cpp
-    src/firmware/installer.cpp src/firmware/motion_update.cpp)
+    src/firmware/installer.cpp src/firmware/motion_update.cpp
+    src/firmware/vs0_patch.cpp)
 target_link_libraries(vitaemu_firmware PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_storage STATIC
     src/storage/block_device.cpp
     src/storage/emmc_layout.cpp
     src/storage/exfat_volume.cpp
+    src/storage/fat16_volume.cpp
     src/storage/volume_format.cpp)
 target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 
@@ -345,7 +347,8 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
-    tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
+    tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
+    tests/tests_vs0patch.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
         vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion)
 
@@ -381,8 +384,12 @@ set(motion_update_tests
     motion_update_real
     )
 
+# What an update adds to vs0.
+set(vs0patch_tests
+    vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
+
 foreach(t
-        ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests}
+        ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests} ${vs0patch_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
         keys_parse

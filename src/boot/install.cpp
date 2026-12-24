@@ -7,7 +7,9 @@
 #include "firmware/motion_update.h"
 #include "firmware/slb2.h"
 #include "firmware/syscon_update.h"
+#include "firmware/vs0_patch.h"
 #include "hw/motion/motion_calibration.h"
+#include "storage/fat16_volume.h"
 #include "storage/volume_format.h"
 
 namespace vitaemu {
@@ -219,6 +221,47 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     return result;
 }
 
+std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& dev) {
+    if (pup.vs0_tars.empty() && pup.vs0_chmods.empty())
+        return {};
+    std::vector<TarEntry> files;  // everything is read before anything is written
+    for (const Bytes& tar : pup.vs0_tars) {
+        const std::vector<TarEntry> entries = read_tar(tar);
+        files.insert(files.end(), entries.begin(), entries.end());
+    }
+    std::vector<ChmodEntry> modes;
+    for (const Bytes& list : pup.vs0_chmods) {
+        const std::vector<ChmodEntry> entries = read_chmod_list(list);
+        modes.insert(modes.end(), entries.begin(), entries.end());
+    }
+
+    const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, kSectorSize, "the master block"));
+    std::vector<std::string> log;
+    for (const Partition& p : mb.partitions) {
+        if (p.code != PartCode::Vs0)
+            continue;
+        Fat16Volume volume(dev, p.offset, p.size);
+        // The volume keeps only two modes: whether others may read is what tells them apart.
+        const auto kept = [](unsigned mode) { return mode & 05 ? 0755u : 0750u; };
+        std::size_t added = 0, set = 0;
+        for (const TarEntry& e : files) {
+            if (e.directory) {
+                volume.make_directory(e.path, kept(e.mode), fat_time(e.mtime));
+            } else {
+                volume.write_file(e.path, e.data, kept(e.mode), fat_time(e.mtime));
+                added++;
+            }
+        }
+        for (const ChmodEntry& e : modes)
+            set += volume.set_mode(e.path, e.directory, e.mode);  // a list may name what is not there
+        log.push_back("vs0: " + std::to_string(added) + " files added from the update's archives, " + std::to_string(set) +
+                      " modes set");
+    }
+    if (log.empty())
+        throw FormatError("this storage has no vs0 partition");
+    return log;
+}
+
 InstallResult install_image(const PupImages& pup, const Console& console, const LoaderKeys& keys,
                             const std::filesystem::path& path, const std::function<void()>& before_commit) {
     std::filesystem::path temporary = path;
@@ -229,6 +272,8 @@ InstallResult install_image(const PupImages& pup, const Console& console, const 
         {
             auto dev = FileBlockDevice::create(temporary, required_sectors(pup));
             result = write_firmware(pup, console, keys, *dev);
+            for (const std::string& line : apply_vs0_patches(pup, *dev))
+                result.log.push_back(line);
         }
         before_commit();
     } catch (...) {
