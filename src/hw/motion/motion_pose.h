@@ -2,6 +2,8 @@
 // sensors feel. No host time and no host mathematics: a run repeats on every compiler.
 #pragma once
 
+#include <cstdint>
+
 #include "core/scheduler.h"
 #include "hw/board/controls.h"
 
@@ -14,6 +16,10 @@ struct Vec3 {
 
 class MotionPose {
 public:
+    // The console moves in steps of one scan of its converter; what is left over waits for
+    // the next advance().
+    static constexpr Picoseconds kStep = 62'500'000;
+
     void set(const Controls::Motion& target);
     void advance(Picoseconds dt);
     Vec3 gravity() const;  // in g, less the console's own acceleration; on its back 0, 0, -1
@@ -21,7 +27,16 @@ public:
     Vec3 field() const;    // the Earth's, in microtesla
 
 private:
+    struct Axis {
+        std::int64_t at = 0, speed = 0;  // in 1/640000 of a degree; that much a step
+    };
+    bool resting() const;
+    void step();
+
     Controls::Motion target_{};
+    Axis pitch_, roll_, yaw_;
+    Picoseconds left_ = 0;
+    unsigned shaken_ = 0;  // steps into the shake
 };
 
 }  // namespace vitaemu

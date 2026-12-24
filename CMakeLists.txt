@@ -355,6 +355,9 @@ set(motion_chip_tests
 
 # Pose, sensors, calibration.
 set(motion_sensors_tests
+    motion_counts_at_rest motion_counts_turning motion_turns_there motion_yaw_short_way motion_same_in_any_slices
+    motion_shakes motion_rounding_and_ends motion_compass_sequence motion_compass_without_power
+    motion_compass_unknown_register motion_calibration_blocks
     )
 
 # Package, console folder, controls.
