@@ -97,6 +97,29 @@ void motion_chip_clocks() {
     stops([](Chip& s) { s.w(kRcc + 0x00, 0x82); });
 }
 
+// Without its select line it is in its loader, and waits there. After a crash the console switches
+// it on so, and gives it the line and a reset a moment later.
+void motion_chip_loader() {
+    Diagnostics diag;
+    MotionBoard board{image(), diag};
+    board.set_program_select(false);
+    board.set_power(true);
+    board.set_reset(false);
+    CHECK(board.idle() && board.run_until(5 * kMs) && board.now() == 5 * kMs && board.instructions() == 0);
+    board.set_program_select(true);  // looked at only as a reset ends
+    CHECK(board.idle());
+    board.set_reset(true);
+    CHECK(board.idle());
+    board.set_reset(false);
+    CHECK(!board.idle() && !diag.stopped());
+    board.set_reset(true);
+    board.set_program_select(false);
+    board.set_reset(false);
+    CHECK(board.idle() && !diag.stopped());
+    board.host().begin();
+    CHECK(diag.stopped() && diag.report().kind == "motion chip");
+}
+
 void motion_chip_gates() {
     stops([](Chip& c) { c.w(kGpioA, 0x44444444); });
     stops([](Chip& c) { c.r(kI2c); });
@@ -617,8 +640,8 @@ void motion_chip_reset() {
     CHECK(board.idle() && !board.host_line());
     board.set_power(true);
     CHECK(!diag.stopped());
-    board.set_reset(false);  // port 27 was never raised
-    CHECK(diag.stopped());
+    board.set_reset(false);  // port 27 was never raised: motion_chip_loader
+    CHECK(!diag.stopped() && board.idle());
     Diagnostics other;
     CHECK(throws<FormatError>([&] { MotionBoard bad(Bytes(100, 0), other); }));
 }
@@ -648,6 +671,7 @@ void register_motion_chip_tests(std::map<std::string, std::function<void()>>& te
 #define T(name) tests[#name] = name
     T(motion_chip_clocks);
     T(motion_chip_gates);
+    T(motion_chip_loader);
     T(motion_chip_unknown);
     T(motion_chip_gpio);
     T(motion_chip_exti);

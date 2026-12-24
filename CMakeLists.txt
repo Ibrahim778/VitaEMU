@@ -381,7 +381,7 @@ set(cortexm_tests
 
 # Its peripherals.
 set(motion_chip_tests
-    motion_chip_clocks motion_chip_gates motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
+    motion_chip_clocks motion_chip_gates motion_chip_loader motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
     motion_chip_spi_frame motion_chip_spi_lengths motion_chip_i2c_write motion_chip_i2c_read motion_chip_i2c_nobody
     motion_chip_flash motion_chip_watchdog motion_chip_stop motion_chip_reset motion_chip_serial)
 

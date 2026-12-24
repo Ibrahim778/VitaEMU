@@ -302,7 +302,7 @@ with a core sent to an address where nothing is, twelve seconds after the start 
   interrupt 32 with the address in the bus error registers, and the kernel then crashes. Here such an access is nearly always a device that the emulator
   lacks, and telling the kernel would hide that (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
 - **ACTLR's bits, the diagnostic register's bits**: stored, no effect.
-- **The private timers and the watchdog** of the private memory region: no module uses them.
+- **The private timers and the watchdog** of the private memory region: a stop. No run has touched them.
 - **A fetch that reaches a device or unmapped memory through the MMU**: it stops the
   run as any fetch outside RAM does, but whether the report names the virtual or the
   physical address has not been looked at.
