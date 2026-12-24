@@ -357,7 +357,7 @@ AVX2. `gpu_usse_eights_agree` compares both for some 18,000 made-up instructions
 pictures with 1 and 16 threads, with and without AVX2.
 
 What it takes, as processor cycles of all threads for a scene (millions, recorded scenes replayed
-on one thread, December 2026):
+on one thread, the least of three runs on a busy computer, December 2026):
 
 | | before | now |
 |---|---|---|

@@ -179,6 +179,37 @@ void gpu_picture_vertex_registers() {
     CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(60, 5) == 0);
 }
 
+// A program of one colour does not run at all: its triangle has the same pixels as that of a program that does.
+void gpu_picture_one_colour() {
+    for (const bool samples : {false, true}) {
+        const auto drawn = [&](bool one) {
+            Scene s;
+            if (samples)
+                s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+            s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+            Words vertices;
+            for (const auto& [x, y] : {std::pair{-0.9f, -0.8f}, std::pair{0.7f, -0.3f}, std::pair{-0.2f, 0.9f}}) {
+                const Words c = corner(x, y, 0, 1, 0, 0, 0, 1);
+                vertices.insert(vertices.end(), c.begin(), c.end());
+            }
+            if (one)  // 0 or 0xFF turned left by 24, and nothing comes in
+                s.iterate = 0, s.pixels = {kStart, {0x5007'0609, 1u << 30 | 2u << 28 | 1u << 14 | 0x7F}};
+            else  // the corners' colour
+                s.iterator = 0x0ED0'A00F, s.iterate = 0x0700'0032, s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+            s.draw(vertices, {0, 1, 2});
+            s.render();
+            Words out;
+            for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+                out.push_back(s.memory().word(s.picture + 4 * n));
+            return out;
+        };
+        const Words one = drawn(true);
+        CHECK(one == drawn(false));
+        const auto black = std::count(one.begin(), one.end(), 0xFF00'0000u), red = std::count(one.begin(), one.end(), 0xFF00'00FFu);
+        CHECK(black > 500 && red > 500);
+    }
+}
+
 // What a draw would need does not matter if none of its triangles is seen.
 void gpu_picture_unseen_texture() {
     const auto draw = [](std::uint32_t cull) {
@@ -290,11 +321,13 @@ void gpu_picture_same_every_way() {
             switch (below(8)) {
             case 0:  // laid over what is there: the usual
                 break;
-            case 1:  // the values as they are
+            case 1:  // two of the 16-bit floats taken for one of 32
                 s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
                 break;
-            case 2:  // one colour, whatever comes in: 0xFF turned left by 24
-                s.pixels = {kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}};
+            case 2:  // one colour, whatever comes in: 0 or 0xFF turned left by 24
+                s.pixels = {kStart, {0x5007'0609, 1u << 30 | 2u << 28 | 1u << 14 | 0x7F}};
+                if (below(2))
+                    s.iterate = 0;
                 break;
             case 3:  // that, and what is there laid over by it
                 s.pixels = {kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}, {0x8084'8ADD, 0x9000'0000}};
@@ -1003,6 +1036,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_many_vertices"] = gpu_picture_many_vertices;
     tests["gpu_picture_vertex_texture"] = gpu_picture_vertex_texture;
     tests["gpu_picture_vertex_registers"] = gpu_picture_vertex_registers;
+    tests["gpu_picture_one_colour"] = gpu_picture_one_colour;
     tests["gpu_picture_unseen_texture"] = gpu_picture_unseen_texture;
     tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
     tests["ram_gate_waits"] = ram_gate_waits;
