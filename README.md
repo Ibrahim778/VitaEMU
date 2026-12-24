@@ -49,6 +49,8 @@ too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interla
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
 The cameras see a test card; films they take are recorded and played back.
+The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
+hold the console, which the mouse, `T` and `G` decide.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.

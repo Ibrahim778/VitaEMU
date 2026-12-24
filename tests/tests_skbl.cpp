@@ -552,6 +552,7 @@ void kernel_shows_logo() {
     for (int i = 0; i < 4000 && same < 15 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped() && same >= 15);
+    CHECK(s.vm.motion() && s.vm.motion()->instructions() > 100'000);  // the kernel has let the sensor chip start
     Bytes shown;
     for (std::uint32_t pixel : last)
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});
