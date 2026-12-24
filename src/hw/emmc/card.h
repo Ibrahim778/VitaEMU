@@ -39,9 +39,9 @@ public:
     State state() const { return state_; }
     std::uint8_t ext_csd(unsigned index) const { return ext_csd_.at(index); }
 
-    // Before a read that does not go on where the last one ended, and for each byte: 30 MB/s, and
-    // 1,080 times a second 4 KiB from anywhere (docs/STANDINS.md, 358).
-    static constexpr Picoseconds kAccess = 789'000'000, kByte = 33'333;
+    // Before the data of every read, near the last one or not, and for each byte: 20 MB/s. From
+    // reads timed on a development kit (docs/STANDINS.md, 358).
+    static constexpr Picoseconds kAccess = 230'000'000, kByte = 50'000;
     static constexpr std::uint32_t kOcr = 0xC0FF8080;  // powered up, sector addressing
 
 private:
@@ -53,7 +53,6 @@ private:
     State state_ = State::Idle;
     std::uint16_t rca_ = 0;
     std::uint32_t block_count_ = 0;  // set by CMD23 for the next CMD18 or CMD25
-    std::uint64_t read_on_ = UINT64_MAX;  // the sector after the last read
     std::uint32_t write_at_ = 0, write_count_ = 0;  // sectors still to come
     std::array<std::uint8_t, 16> cid_{}, csd_{};
     std::array<std::uint8_t, 512> ext_csd_{};

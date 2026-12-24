@@ -2086,7 +2086,7 @@ void vita_machine_arm_reads_emmc() {
         CHECK(run(m, armmap::dram + 0x3000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
         CHECK(m.core(0).reg(2) == 0x0003 && m.core(0).reg(3) == 0);  // command and transfer complete
         CHECK(m.cmep.sdif().commands_run() == 7);
-        CHECK(m.scheduler.now() > 800'000'000 && m.scheduler.now() < 1'000'000'000);  // the card's time
+        CHECK(m.scheduler.now() > 250'000'000 && m.scheduler.now() < 400'000'000);  // the card's time
         Bytes seen(512);
         CHECK(m.arm_bus.read_block(armmap::dram + 0x3000, seen) && seen == sector);
         CHECK(mem(m.cmep, cmepmap::dram + 0x3000, 512) == sector);

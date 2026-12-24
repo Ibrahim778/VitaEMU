@@ -25,6 +25,8 @@ and show what is there. With `--network` the console has a wired network, and it
   and starting up 3 to 5 times slower: the home screen is there after about half a minute.
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **A memory card in the slot.** A card inside the console's own storage works.
+- **Anything in the game card slot.** Firmware 3.65 takes an ordinary SD card there only in manufacturing
+  mode, which VitaEMU does not switch on.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
   on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts all its modules there, given
   the PSP's KIRK keys. In the console, Sony's driver for the PSP side starts and waits for a title.

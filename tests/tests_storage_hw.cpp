@@ -520,13 +520,13 @@ void sdif_takes_time() {
     };
     const auto near = [](std::uint64_t ns, std::uint64_t wanted) { return ns >= wanted - 1 && ns <= wanted + 1; };
     // A sector is 512 clocks and 18 for its ends and its checksum
-    constexpr std::uint64_t kSector = 11042, kAccess = 789'000, kRead = 17'066;  // of the card: 30 MB/s
+    constexpr std::uint64_t kSector = 11042, kAccess = 230'000, kRead = 25'600;  // of the card: 20 MB/s
     rig.descriptor(table, 0, kRam + 0x1000, 0x800, 0x23);
     rig.adma_read(table, 5, 1);
     CHECK(near(takes(0x206), kAccess + kRead) && rig.r(0x30, 2) == 0x0002 && interrupt() && alarms == 1);
     rig.ack();
     rig.adma_read(table, 6, 3);  // where the last one ended
-    CHECK(near(takes(0x206), 3 * kRead));
+    CHECK(near(takes(0x206), kAccess + 3 * kRead));  // no sooner for that
     CHECK(rig.mem(kRam + 0x1000, 512) == sector_pattern(6));
     rig.ack();
     rig.adma_read(table, 6, 1);  // and back
@@ -536,11 +536,11 @@ void sdif_takes_time() {
     rig.w(0x2C, 2, 0x0207);
     rig.w(0x28, 1, 0x12);
     rig.adma_read(table, 7, 1);
-    CHECK(near(takes(0x206), (1024 + 18) * 1000 / 12));
+    CHECK(near(takes(0x206), kAccess + (1024 + 18) * 1000 / 12));
     rig.ack();
     rig.w(0x28, 1, 0x10);
     rig.adma_read(table, 8, 1);
-    CHECK(near(takes(0x206), (4096 + 18) * 1000 / 12));
+    CHECK(near(takes(0x206), kAccess + (4096 + 18) * 1000 / 12));
     rig.ack();
     rig.w(0x2C, 2, 0x0007);
     rig.w(0x28, 1, 0x30);
@@ -585,7 +585,7 @@ void sdif_takes_time() {
     rig.adma_read(table, 1, 1);
     rig.w(0x2F, 1, 1);
     CHECK(!(rig.r(0x24, 4) & 0x307) && scheduler.until_next_event() == UINT64_MAX && !rig.diag.stopped());
-    // A card that starts again does not know where it was.
+    // The same after the card has started again.
     rig.w(0x2C, 2, 0x0007);
     rig.w(0x34, 2, 0xFFFF);
     rig.w(0x36, 2, 0xFFFF);
