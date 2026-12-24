@@ -35,6 +35,9 @@ kernel's driver - EHCI lists - LAN9500 - NetLink - router - the test host
   the saved profile all the same: the Browser does. From then on the console connects by itself as it starts.
 - It then asks for two names of PlayStation Network. They are refused, and it goes on without.
 - A sleep takes the power from the port. Waking up it finds the adapter again and asks for a new lease.
+  The same with the adapter behind the hub, and when it was out and in again during the sleep.
+- An adapter that is pulled out and put back while the console is awake gets no address by itself. The kernel starts it, and
+  the next application that wants the network, such as the Browser, has it ask.
 
 ## The adapter
 
