@@ -1,5 +1,6 @@
 #include "hw/board/hdmi_transmitter.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -15,13 +16,16 @@ constexpr Picoseconds kSense = kMillisecond, kEdidTime = 70 * kMillisecond, kDdc
 constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable = 0x92, kCecStatus = 0x93, kEnable1 = 0x94, kEnable2 = 0x95,
                        kStatus1 = 0x96, kStatus2 = 0x97, kPll = 0x9E, kOutputs = 0xA1, kHdcp = 0xAF, kSegment = 0xC4, kDdc = 0xC8, kReread = 0xC9,
                        kBlack = 0xD5, kCecAddress = 0xE1;
+// Colours: how they are sent, the converter, and of the packet about the picture its first byte,
+// the one with the range and the one with the number of the timing.
+constexpr std::uint8_t kColours = 0x16, kConverter = 0x18, kPacketColours = 0x55, kPacketRange = 0x57, kPacketTiming = 0x58;
 constexpr std::uint8_t kPlugged = 0x40, kSensed = 0x20;                               // of kPlug
 constexpr std::uint8_t kPlugChanged = 0x80, kSenseChanged = 0x40, kEdidReady = 0x04;  // of kStatus1
 constexpr std::uint8_t kDdcFailed = 0x80;                                             // of kStatus2
 constexpr std::uint8_t kHdcpOn = 0x80;
 constexpr std::uint8_t kOutputsOff = 0x3C;
 // And of the map for CEC and DSI.
-constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTransmit = 0x81;
+constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTest = 0x55, kTransmit = 0x81;
 
 const char* name_of(unsigned map) {
     return map == HdmiTransmitter::kMain ? "main" : map == HdmiTransmitter::kCec ? "CEC" : map == HdmiTransmitter::kEdid ? "EDID" : "packet";
@@ -42,7 +46,7 @@ bool main_hdcp(std::uint8_t at) { return between(at, 0xB0, 0xB8) || between(at, 
 
 bool cec_setting(std::uint8_t at) {
     return at == kHdmiOn || at == 0x05 || at == 0x07 || between(at, 0x10, 0x11) || between(at, 0x15, 0x17) || at == 0x1C || at == 0x20 || at == 0x24 ||
-           between(at, kFormat, 0x37) || at == 0x55 || at == 0x57 || between(at, 0x6B, 0x84) || between(at, 0xBA, 0xEE);
+           between(at, kFormat, 0x37) || at == kTest || at == 0x57 || between(at, 0x6B, 0x84) || between(at, 0xBA, 0xEE);
 }
 
 }  // namespace
@@ -195,6 +199,31 @@ const char* HdmiTransmitter::dark() const {
     return nullptr;
 }
 
+bool HdmiTransmitter::limited() const {
+    const unsigned range = main_[kPacketRange] >> 2 & 3;
+    return range == 1 || (range == 0 && (main_[kPacketTiming] & 0x7F) != 1);
+}
+
+// Bit 7 of the first byte has it on, and bits 5 and 6 double what comes out once or twice. For
+// red, green and blue each three factors, 4096 is 1, and what is added, in steps of a sixteenth.
+std::uint32_t HdmiTransmitter::sent(std::uint32_t pixel) const {
+    if (!(main_[kConverter] & 0x80))
+        return pixel;
+    const unsigned doubled = main_[kConverter] >> 5 & 3;
+    const auto number = [&](unsigned n) {  // 13 bits with a sign
+        const int v = (main_[kConverter + 2 * n] & 0x1F) << 8 | main_[kConverter + 2 * n + 1];
+        return v & 0x1000 ? v - 0x2000 : v;
+    };
+    std::uint32_t out = pixel & 0xFF000000;
+    for (unsigned to = 0; to < 3; to++) {
+        int sum = number(4 * to + 3) * 256;
+        for (unsigned from = 0; from < 3; from++)
+            sum += number(4 * to + from) * static_cast<int>(pixel >> 8 * from & 0xFF);
+        out |= static_cast<std::uint32_t>(std::clamp((sum * (1 << doubled) + 2048) >> 12, 0, 255)) << 8 * to;
+    }
+    return out;
+}
+
 std::uint8_t HdmiTransmitter::read(unsigned map, std::uint8_t at) {
     if (map == kPackets)
         return packets_[at];
@@ -232,6 +261,8 @@ void HdmiTransmitter::write_cec(std::uint8_t at, std::uint8_t value) {
         return unknown(kCec, at, "not one that is modelled", value);
     if (at == kFormat && (value & 0x80))
         return unknown(kCec, at, "an interlaced picture", value);
+    if (at == kTest && (value & 0x80))
+        return unknown(kCec, at, "a test picture of its own", value);
     if (at == kTransmit && (value & 1))
         return unknown(kCec, at, "a message for the monitor", value);
     cec_[at] = value;
@@ -246,6 +277,8 @@ void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {
         return unknown(kMain, at, "not one that is modelled", value);
     if (at == kCecAddress && value != kCec << 1)
         return unknown(kMain, at, "another address for the CEC map", value);
+    if ((at == kColours && (value & 0x81)) || (at == kConverter && (value & 0x60) == 0x60) || (at == kPacketColours && (value & 0x60)))
+        return unknown(kMain, at, "colours that are not sent as they come", value);
     const std::uint8_t was = std::exchange(main_[at], value);
     const std::uint8_t rose = value & static_cast<std::uint8_t>(~was);
     if (at == kCecEnable || at == kEnable1 || at == kEnable2)

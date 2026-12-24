@@ -39,7 +39,9 @@ What has an effect, in the main map:
 |---|---|
 | `0x41` | bit 6: off. Set at the start, and when the plug goes out |
 | `0x42` | bit 6 a plug is in, bit 5 a monitor is felt (only while the chip is on) |
+| `0x18`-`0x2F` | the colour converter: bit 7 on, bits 5 and 6 double what comes out once or twice, then for red, green and blue three factors (13 bits, 4096 is 1) and what is added. The firmware has it on, and red, green and blue come out as they went in |
 | `0x4B` | bit 6: tell the monitor to stay dark |
+| `0x57`, `0x58` | two bytes of the packet about the picture: which numbers are black and white (bits 2 and 3), and the number of the timing |
 | `0x92`, `0x94`, `0x95` | interrupts on, for `0x93`, `0x96` and `0x97` |
 | `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read; 1 clears |
 | `0x97` | bit 7 HDCP has failed; 1 clears |
@@ -52,13 +54,18 @@ What has an effect, in the main map:
 
 In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
 The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
-do an interlaced picture and a message over CEC.
+do an interlaced picture, a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
 
 ## The monitor
 
 Nobody's: maker `ZZZ`, made up. It takes 1280 x 720 and 720 x 480 at 60 Hz and stereo sound, and says it
 is HDMI. It has no HDCP, and the transmitter no key: nothing is made up for either
-(`STANDINS.md`, 237).
+(`STANDINS.md`, 237). The kit's firmware does not ask for HDCP: in a run it never sets `0xAF` bit 7, and it
+lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
+shows nothing without it; such a console would stay dark here.
+
+The firmware sends television colours, black at 16 and white at 235; the monitor makes the full range of
+them again (`STANDINS.md`, 238).
 
 ## The clock of the picture
 
@@ -73,13 +80,14 @@ bits 8-11 are P - 1. A count of a DSI line is two of these clocks. The formula w
 from the twenty settings in the kernel. Seventeen carry the frequency it gives, and two more, whose own
 number is another one, agree with their name; for one of those the wiki has it measured (39.273 MHz a
 pixel). The last has bits 9 and 10 in a first word, whose meaning is not known: with them, or a reset
-held, there is no clock, and starting the head stops the run. Only head 1 uses the formula here.
+held, there is no clock, and starting the head stops the run. Only head 1 uses the formula here
+(`STANDINS.md`, 235).
 
 ## Sound
 
 The samples go by DMA to S/PDIF's port at `0xE04D8000`, at the pace of every sound, and are not heard a
-second time ([audio.md](audio.md)).
+second time ([audio.md](audio.md); `STANDINS.md`, 239).
 
 Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
-`hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode` and
+`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode` and
 `gpio_level_interrupts`.

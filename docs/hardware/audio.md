@@ -7,7 +7,7 @@ WAV file. The devices themselves only let the drivers start and keep their threa
 |---|---|---|
 | I2S 0-5, 7 | `0xE0420000` and on, a page of 64 KiB each | keeps settings |
 | mixers 0-2 | `0xE04A0000`, `0xE04B0000`, `0xE04C0000` | keep settings |
-| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings |
+| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings; the samples for HDMI go to `0xE04D8000` ([hdmi.md](hdmi.md)) |
 | audio clocks | `0xE04DC000` | keep settings |
 | codec, Wolfson WM1803 | I2C bus 0, `0x1A` | 16-bit registers that keep what they are given; `0x0001` its revision, `0x005D` never busy |
 

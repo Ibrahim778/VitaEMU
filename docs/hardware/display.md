@@ -51,7 +51,8 @@ At `+0x2000`: bit 0 of the first word switches the head on, bit 0 of `+0x04` ble
 
 ## DSI
 
-Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's.
+Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's, with a
+clock of its own ([hdmi.md](hdmi.md)).
 
 | Offset | |
 |---|---|
@@ -64,7 +65,8 @@ Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (2
 | `0x05C`, `0x060`, `0x06C` | three places in the picture that set bits 1, 2 and 3 of the status |
 | `0x500`-`0x51C` | programs for the link |
 
-The events come at their places in simulated time, 59.9 pictures a second (`STANDINS.md`, 98).
+The events come at their places in simulated time, for the panel 59.9 pictures a second
+(`STANDINS.md`, 98).
 
 ## The panel
 

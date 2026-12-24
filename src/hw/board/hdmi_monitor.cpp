@@ -75,4 +75,13 @@ Edid hdmi_monitor_edid() {
     return out;
 }
 
+std::uint32_t hdmi_full_range(std::uint32_t pixel) {
+    std::uint32_t out = pixel & 0xFF000000;
+    for (const unsigned at : {0u, 8u, 16u}) {
+        const unsigned c = std::clamp(pixel >> at & 0xFFu, 16u, 235u) - 16;
+        out |= (c * 255 + 109) / 219 << at;
+    }
+    return out;
+}
+
 }  // namespace vitaemu

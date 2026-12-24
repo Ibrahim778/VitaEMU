@@ -12,4 +12,7 @@ using Edid = std::array<std::uint8_t, 256>;
 
 Edid hdmi_monitor_edid();
 
+// A pixel on its screen that came with black at 16 and white at 235.
+std::uint32_t hdmi_full_range(std::uint32_t pixel);
+
 }  // namespace vitaemu

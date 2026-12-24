@@ -35,6 +35,10 @@ public:
     bool plugged() const { return monitor_.has_value(); }
     // Why the monitor is dark; null: it shows what comes over DSI.
     const char* dark() const;
+    // Is black 16 and white 235 in what it sends, by its own packet about the picture?
+    bool limited() const;
+    // A pixel of DSI's as it goes down the cable, after the chip's colour converter.
+    std::uint32_t sent(std::uint32_t pixel) const;
 
 private:
     struct Port;

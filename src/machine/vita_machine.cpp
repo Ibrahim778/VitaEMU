@@ -305,7 +305,7 @@ void VitaMachine::map_lowio() {
 
 void VitaMachine::map_display() {
     // The panel's picture is 1050 by 594 clocks of 37.385 MHz, of which three counts of a
-    // line are one: 59.9 pictures a second. Nothing is connected to HDMI.
+    // line are one: 59.9 pictures a second. Nothing is connected to HDMI before attach_hdmi.
     constexpr Picoseconds kPanelClock = 8916;
     static constexpr unsigned kDsiInterrupt[2] = {213, 210}, kIftuInterrupt[2] = {204, 206};
     for (unsigned head = 0; head < 2; head++) {
@@ -552,7 +552,17 @@ void VitaMachine::set_hdmi_cable(bool in) {
 
 const char* VitaMachine::hdmi_dark() const { return hdmi_ ? hdmi_->dark() : "there is no HDMI transmitter"; }
 
-bool VitaMachine::hdmi_picture(Picture& out) { return !hdmi_dark() && iftu_[1]->picture(out); }
+bool VitaMachine::hdmi_picture(Picture& out) {
+    if (hdmi_dark() || !iftu_[1]->picture(out))
+        return false;
+    const bool limited = hdmi_->limited();
+    for (std::uint32_t& pixel : out.pixels) {
+        pixel = hdmi_->sent(pixel);
+        if (limited)
+            pixel = hdmi_full_range(pixel);
+    }
+    return true;
+}
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }
 

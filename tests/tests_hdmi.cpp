@@ -93,6 +93,7 @@ void hdmi_registers() {
     CHECK(stops([](Rig& r) { r.r(kCec, 0xFE); }, "CEC map, register 0xfe"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0x25, 0x92); }, "interlaced"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0x81, 1); }, "message"));
+    CHECK(stops([](Rig& r) { r.w(kCec, 0x55, 0x80); }, "test picture"));
     CHECK(stops([](Rig& r) { r.w(kEdid, 0, 1); }, "EDID map"));
     Rig early;
     early.w(kCec, 0x03, 0x89);
@@ -223,6 +224,41 @@ void hdmi_shows() {
     CHECK(why().empty());
     t.w(kMain, 0x41, 0x50);
     CHECK(why() == "the transmitter is off" && t.r(kMain, 0x9E) == 0);
+    // Colours go as they come. The other ways of sending them are not modelled
+    CHECK(stops([](Rig& r) { r.w(kMain, 0x18, 0xE8); }, "colours"));
+    CHECK(stops([](Rig& r) { r.w(kMain, 0x16, 0x01); }, "colours"));
+    CHECK(stops([](Rig& r) { r.w(kMain, 0x55, 0x20); }, "colours"));
+}
+
+// Which number is black and which is white. The picture's own packet says it, and if that says
+// nothing, television pictures go from 16 to 235 and 640 x 480 from 0 to 255.
+void hdmi_range() {
+    Rig t;
+    t.start();
+    CHECK(t.chip.limited());
+    t.w(kMain, 0x55, {0x10, 0x28, 0x08, 0x04});
+    CHECK(t.chip.limited() == false);
+    t.w(kMain, 0x57, 0x04);
+    CHECK(t.chip.limited());
+    t.w(kMain, 0x57, {0x00, 0x01});
+    CHECK(!t.chip.limited());
+    t.w(kMain, 0x57, {0x04, 0x01});
+    CHECK(t.chip.limited() && !t.diag.stopped());
+    // The converter: as it is, then red from blue and a quarter of green, less 16
+    const std::uint32_t pixel = 0xFF30'2010;
+    CHECK(t.chip.sent(pixel) == pixel);
+    std::vector<unsigned> how(24, 0);
+    how[0] = 0xA8, how[10] = 0x08, how[20] = 0x08;
+    t.w(kMain, 0x18, how);
+    CHECK(t.chip.sent(pixel) == pixel);
+    how[0] = 0xA0, how[2] = 0x02, how[4] = 0x08, how[6] = 0x1F, how[7] = 0x80;
+    t.w(kMain, 0x18, how);
+    CHECK(t.chip.sent(pixel) == 0xFF30'2028 && t.chip.sent(0xFF00'0000) == 0xFF00'0000 && t.chip.sent(0xFFFF'FF00) == 0xFFFF'FFFF);
+    how[0] = 0x20;
+    t.w(kMain, 0x18, how);
+    CHECK(t.chip.sent(pixel) == pixel);  // off
+    CHECK(hdmi_full_range(0xFF10'EB10) == 0xFF00'FF00 && hdmi_full_range(0x0000'FFFF) == 0x0000'FFFF);
+    CHECK(hdmi_full_range(0x1211'7E0F) == 0x1201'8000);
 }
 
 void hdmi_monitor() {
@@ -332,7 +368,12 @@ void hdmi_in_the_machine() {
         w(armmap::iftu0 + 0x10200 + offset, value);
     w(armmap::iftu0 + 0x10050, 1);
     w(armmap::iftu0 + 0x12000, 1);
-    CHECK(m.hdmi_picture(p) && p.width == 1 && p.pixels == std::vector<std::uint32_t>{0xFF12'3456});
+    CHECK(m.hdmi_picture(p) && p.width == 1 && p.pixels == std::vector<std::uint32_t>{0xFF02'2A52});
+    chip(kMain, 0x57, 0x08);
+    chip(kMain, 0x18, 0x88);  // half of red, and nothing else
+    CHECK(m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{0xFF00'002B});
+    chip(kMain, 0x18, 0);
+    CHECK(m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{0xFF12'3456});
     chip(kMain, 0xD5, 1);
     CHECK(std::string(m.hdmi_dark()) == "the transmitter sends black" && !m.hdmi_picture(p));
     m.set_hdmi_cable(false);
@@ -359,6 +400,7 @@ void register_hdmi_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["hdmi_interrupt_enables"] = hdmi_interrupt_enables;
     tests["hdmi_without_hdcp"] = hdmi_without_hdcp;
     tests["hdmi_shows"] = hdmi_shows;
+    tests["hdmi_range"] = hdmi_range;
     tests["hdmi_monitor"] = hdmi_monitor;
     tests["pixel_clocks"] = pixel_clocks;
     tests["dsi_clock_of_the_mode"] = dsi_clock_of_the_mode;
