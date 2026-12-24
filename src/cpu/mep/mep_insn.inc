@@ -58,8 +58,10 @@ MEP_INSN(advck3,      "0000_nnnn_mmmm_0111", "",
 MEP_INSN(sbvck3,      "0000_nnnn_mmmm_0101", "",
          const std::uint32_t diff = RN - RM;
          R0 = (((RN ^ RM) & (RN ^ diff)) >> 31) & 1;)
-// Description, little-endian: $sar = 32 - 8 * ((disp + rm) & 3) (mepulator: the big-endian form).
-MEP_INSN(ssarb,       "0001_00ii_mmmm_1100", "", CR(sar) = 32 - ((RM + ((op >> 8) & 3)) & 3) * 8;)
+// Description, little-endian: $sar = 32 - 8 * ((disp + rm) & 3); big-endian: 8 * ((disp + rm) & 3).
+MEP_INSN(ssarb,       "0001_00ii_mmmm_1100", "",
+         const std::uint32_t bits = ((RM + ((op >> 8) & 3)) & 3) * 8;
+         CR(sar) = c.swapped_lanes ? bits : 32 - bits;)
 // Description: the high word of (rn:rm) shifted left by $sar & 0x3f (mepulator: a right shift).
 MEP_INSN(fsft,        "0010_nnnn_mmmm_1111", "",
          const std::uint64_t wide = (static_cast<std::uint64_t>(RN) << 32 | RM) << (CR(sar) & 0x3F);

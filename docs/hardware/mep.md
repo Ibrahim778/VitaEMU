@@ -106,7 +106,7 @@ detail or a sign the rule is incomplete.
 | Instruction | Here (the description) | mepulator |
 |---|---|---|
 | `fsft` | high word of `(rn:rm) << ($sar & 0x3F)` | a right shift |
-| `ssarb` | `$sar = 32 - 8 * ((disp + rm) & 3)` (little-endian) | the big-endian form |
+| `ssarb` | `$sar = 32 - 8 * ((disp + rm) & 3)` (little-endian); `8 * ((disp + rm) & 3)` on the big-endian cores of the VIP | the big-endian form |
 | `advck3`, `sbvck3` | signed overflow | carry, borrow |
 | `abs`, `ave` | wrap at 32 bits | computed in 64 |
 | `casb3`, `cash3`, `casw3` | compare old `rl` with memory (zero-extended); `rl` = memory; store `rn` if equal | compares with `rn`, stores `rl`, sign-extends |

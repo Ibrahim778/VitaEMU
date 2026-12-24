@@ -170,7 +170,8 @@ struct Rig {
 struct Scan {
     Data ram = Data(0x2000);
     unsigned finishes = 0;
-    VipScanner scanner{ram, [this] { finishes++; }};
+    Data other = Data(0x400);
+    VipScanner scanner{ram, other, [this] { finishes++; }};
     Scan() { scanner.write(0x9000, 1); }
     void put(std::uint32_t at, std::initializer_list<int> bytes) {
         for (int b : bytes)
@@ -224,8 +225,8 @@ void vip_scanner() {
         CHECK(s.run(2, 0x100, 0x105) == 1 && s.byte(0x904) == 0xe0 && s.scanner.read(0x9005) == 0x905);
     }
     {
-        Data ram(0x400);  // fw2: a code with the byte after it, then the next code
-        VipScanner s{ram, {}, 0x10000};
+        Data other(0x2000), ram(0x400);  // fw2: a code with the byte after it, then the next code
+        VipScanner s{other, ram, {}};     // bit 16 of a place chooses the second window
         std::uint32_t at = 0;
         for (int b : {9, 0, 0, 0, 1, 0x68, 4, 0, 0, 1, 0x65, 0, 0, 0, 2})
             ram[at++ ^ 7] = static_cast<std::uint8_t>(b);
@@ -246,6 +247,23 @@ void vip_scanner() {
         s.write(0x9002, 0x34);
         s.write(0x9001, 1);
         CHECK(s.read(0x9010) == 0x11 && s.read(0x9003) == 0x1000e);
+        // A code after zeros that ended a unit: they still count, also when the state was put away.
+        std::uint32_t put = 0x80;
+        for (int b : {4, 0, 0, 0, 1, 0x67, 0, 0, 0, 0, 1, 0x65})
+            ram[put++ ^ 7] = static_cast<std::uint8_t>(b);
+        for (const std::uint32_t from : {0x10080u, 0x10086u}) {
+            s.write(0x9011, 0x10);
+            s.write(0x9002, 0x34);
+            s.write(0x9003, from);
+            s.write(0x9004, 0x1008c);
+            s.write(0x9001, 1);
+            CHECK(s.read(0x9010) == 0x11);
+            const std::uint32_t kept = s.read(0x9011);
+            s.write(0x9011, kept);
+            s.write(0x9002, 5);
+            s.write(0x9001, 1);
+            CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == (from == 0x10080 ? 0x10086u : 0x1008cu));
+        }
         // A code's header that is in the next piece.
         s.write(0x9011, 0x10);
         ram[0x20 ^ 7] = 0, ram[0x21 ^ 7] = 0, ram[0x22 ^ 7] = 1, ram[0x40 ^ 7] = 0x41;
@@ -259,6 +277,23 @@ void vip_scanner() {
         s.write(0x9004, 0x10042);
         s.write(0x9001, 1);
         CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == 0x10041 && (s.read(0x9011) & 0x1f) != 3);
+        // Only a code whose header is the one asked for, but for the bits left out; what goes by is copied.
+        at = 0x100;
+        for (int b : {0, 0, 1, 0xc0, 0, 0, 1, 0, 0, 1, 0xe3, 7})
+            ram[at++ ^ 7] = static_cast<std::uint8_t>(b);
+        s.write(0x9011, 0x10);
+        s.write(0x9002, 7);
+        s.write(0x9003, 0x10100);
+        s.write(0x9004, 0x1010c);
+        s.write(0x9005, 0x10200);
+        s.write(0x9007, 0xe0);
+        s.write(0x9008, 0x0f);
+        s.write(0x9001, 1);
+        CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == 0x1010b && s.read(0x9005) == 0x1020b);
+        CHECK(ram[0x20a ^ 7] == 0xe3 && ram[0x203 ^ 7] == 0xc0);
+        s.write(0x9006, 2);
+        CHECK(throws<UnmappedOffset>([&] { s.write(0x9001, 1); }));
+        s.write(0x9006, 1);
         CHECK(throws<UnmappedOffset>([&] { s.write(0x9002, 6), s.write(0x9001, 1); }));
         CHECK(throws<UnmappedOffset>([&] { s.read(0x9012); }));
     }
@@ -271,7 +306,9 @@ void vip_bits_reads() {
     Writer w;
     w.u(0x5a, 8).u(0x12345678, 32).ue(0).ue(300).se(-7).u(0, 32).u(0xfeed, 16);
     CHECK(rig.open(unit(0x67, w.end()), 5) == 0x67);
+    const std::uint32_t left = rig.r(0x7017);
     CHECK(rig.read(8) == 0x5a);
+    CHECK(left < rig.length * 8 && rig.r(0x7017) == left - 8);  // what is not taken from the buffer yet
     CHECK(rig.read(32) == 0x12345678);
     CHECK(rig.golomb() == 0 && rig.r(0x701a) == 1);
     CHECK(rig.golomb() == 300 && rig.r(0x701a) == 17);
@@ -281,6 +318,7 @@ void vip_bits_reads() {
     CHECK(rig.read(16) == 0xfeed);
     CHECK(rig.r(0x701b) == 0);  // only the stop bit is left
     CHECK(rig.read(32) >> 25 == 0x40);
+    CHECK(rig.r(0x7017) == 0);
     // 7020: the words taken; written back after the same bytes are loaded again, the next bit
     // is the same one.
     Data many(1600);
@@ -416,9 +454,9 @@ void vip_bits_slice_header() {
 }
 
 // An IDR I slice's header for setup(), then `bits` bits of data.
-Data i_slice(bool cabac, const std::vector<bool>& bits, const Data& bytes = {}) {
+Data i_slice(bool cabac, const std::vector<bool>& bits, const Data& bytes = {}, int qp = 0) {
     Writer w;
-    w.ue(0).ue(7).ue(0).u(0, 4).ue(1).u(0, 4).u(0, 2).se(0).ue(1);
+    w.ue(0).ue(7).ue(0).u(0, 4).ue(1).u(0, 4).u(0, 2).se(qp).ue(1);
     if (cabac) {
         while (w.used)
             w.bit(1);
@@ -448,19 +486,23 @@ void vip_bits_slice_data() {
             std::vector<bool> bits(count);
             for (std::size_t i = 0; i < count; i++)
                 bits[i] = kind ? i % 61 == 60 : (i * i + i / 7) % 3 == 0;
-            header(rig, i_slice(false, bits), false, static_cast<unsigned>(count % 8));
+            const int qp = 1 << (count % 3) >> 1 << kind;  // 1, 3, 5 or 7 bits of the header
+            header(rig, i_slice(false, bits, {}, qp), false, static_cast<unsigned>(count % 8));
             rig.run(3);
             CHECK((rig.r(0x7003) & 0x40) == 0);
             const std::size_t size = rig.end_data(false), total = size * 8 + (rig.r(0x7003) & 7);
-            CHECK(total == count);
-            for (std::size_t i = 0; i < count; i++)
-                CHECK((rig.out[i / 8] >> (7 - i % 8) & 1) == bits[i]);
+            const std::size_t from = vip_cavlc_start(rig.out[0]);
+            CHECK(total == from + count);
+            for (std::size_t i = from; i < total; i++)
+                CHECK((rig.out[i / 8] >> (7 - i % 8) & 1) == bits[i - from]);
+            // As far into a byte as in the unit, where macroblocks of plain samples count from.
+            CHECK(from % 8 == (qp == 0 ? 2 : qp == 1 ? 4 : qp == 2 ? 6 : 0) && from);
         }
     // No write half is reported filled for data that ends at its last word.
-    header(rig, i_slice(false, std::vector<bool>(4096, true)), false, 0);
+    header(rig, i_slice(false, std::vector<bool>(4094, true)), false, 0);
     rig.run(3);
     CHECK(rig.drains == 0 && rig.r(0x7021) == 127);
-    header(rig, i_slice(false, std::vector<bool>(8192, true)), false, 0);
+    header(rig, i_slice(false, std::vector<bool>(8190, true)), false, 0);
     rig.run(3);
     CHECK(rig.drains == 1 && rig.r(0x7021) == (127 | 128));
 

@@ -30,7 +30,7 @@ struct Surface {
 enum class PixelKind { Unknown, Plain, Converted };
 PixelKind kind_of(std::uint32_t format);
 
-// Whole surfaces. False: a format that is not modelled, or not all of it is memory.
+// Whole surfaces. False: a format or a size that is not modelled, or not all of it is memory.
 bool load_surface(Bus& bus, const Surface& from, std::vector<Pixel>& to);
 bool store_surface(Bus& bus, const Surface& to, const std::vector<Pixel>& from);
 

@@ -21,7 +21,7 @@ constexpr Packed kPacked[] = {
     {0x1000, 4, {16, 8, 0}, {8, 8, 8}, 24, 8},     {0x2000, 4, {0, 8, 16}, {8, 8, 8}, 24, 8},
     {0x4000, 4, {20, 10, 0}, {10, 10, 10}, 30, 2}, {0x8000, 4, {0, 10, 20}, {10, 10, 10}, 30, 2},
 };
-constexpr std::uint32_t kPlanes = 0x100, kNv12 = 0x10000, k420 = 0x20000, k420Too = 0x80020000, k422 = 0x200000;
+constexpr std::uint32_t kPlanes = 0x100, kNv12 = 0x10000, k420 = 0x20000, kMacroblocks = 0x80020000, k422 = 0x200000;
 
 const Packed* packed(std::uint32_t format) {
     for (const Packed& p : kPacked)
@@ -49,7 +49,7 @@ bool chroma_of(std::uint32_t format, Chroma& c) {
     switch (format) {
     case kPlanes: c = {1, 1, 2}; return true;
     case kNv12: c = {2, 2, 1}; return true;
-    case k420: case k420Too: c = {2, 2, 2}; return true;
+    case k420: c = {2, 2, 2}; return true;
     case k422: c = {2, 1, 2}; return true;
     default: return false;
     }
@@ -89,13 +89,57 @@ bool load_vip_picture(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
     return true;
 }
 
+// A picture macroblock by macroblock, as the codecs of Venezia have it: 256 bytes of luma for
+// each, and in the second plane 64 of Cb and then 64 of Cr. The padding is of whole macroblocks.
+bool macroblocks_fit(const Surface& s) { return !(s.width % 16 || s.height % 16 || s.padding % 16 || s.chroma_padding % 16); }
+Addr luma_row(const Surface& s, unsigned row) { return s.at[0] + Addr{row} * (s.width + s.padding) * 16; }
+Addr chroma_row(const Surface& s, unsigned row) { return s.at[1] + Addr{row} * (s.width + s.chroma_padding) * 8; }
+std::size_t luma_at(unsigned x, unsigned y) { return x / 16 * 256 + y % 16 * 16 + x % 16; }
+std::size_t chroma_at(unsigned x, unsigned y, unsigned which) { return x / 16 * 128 + which * 64 + y % 16 / 2 * 8 + x % 16 / 2; }
+
+bool load_macroblocks(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
+    if (!macroblocks_fit(from))
+        return false;
+    Bytes luma(std::size_t{from.width} * 16), chroma(std::size_t{from.width} * 8);
+    for (unsigned y = 0; y < from.height; y++) {
+        if (y % 16 == 0 && !(bus.read_block(luma_row(from, y / 16), luma) && bus.read_block(chroma_row(from, y / 16), chroma)))
+            return false;
+        for (unsigned x = 0; x < from.width; x++) {
+            Pixel& p = to[std::size_t{y} * from.width + x];
+            p.c[0] = static_cast<std::uint16_t>(widen(luma[luma_at(x, y)], 8, 10));
+            for (unsigned i = 0; i < 2; i++)
+                p.c[1 + i] = static_cast<std::uint16_t>(widen(chroma[chroma_at(x, y, i)], 8, 10));
+            p.alpha = 255;
+        }
+    }
+    return true;
+}
+
+bool store_macroblocks(Bus& bus, const Surface& to, const std::vector<Pixel>& from) {
+    if (!macroblocks_fit(to))
+        return false;
+    Bytes luma(std::size_t{to.width} * 16), chroma(std::size_t{to.width} * 8);
+    for (unsigned y = 0; y < to.height; y += 2) {
+        const Pixel* const row[2] = {&from[std::size_t{y} * to.width], &from[std::size_t{y + 1} * to.width]};
+        for (unsigned x = 0; x < to.width; x++) {
+            for (unsigned odd = 0; odd < 2; odd++)
+                luma[luma_at(x, y + odd)] = static_cast<std::uint8_t>(row[odd][x].c[0] >> 2);
+            for (unsigned i = 1; i < 3 && x % 2 == 0; i++)
+                chroma[chroma_at(x, y, i - 1)] = static_cast<std::uint8_t>((row[0][x].c[i] + row[0][x + 1].c[i] + row[1][x].c[i] + row[1][x + 1].c[i]) / 4 >> 2);
+        }
+        if (y % 16 == 14 && !(bus.write_block(luma_row(to, y / 16), luma) && bus.write_block(chroma_row(to, y / 16), chroma)))
+            return false;
+    }
+    return true;
+}
+
 bool fits(const Surface& s) { return s.width && s.height && s.width <= kLargest && s.height <= kLargest; }
 
 }  // namespace
 
 PixelKind kind_of(std::uint32_t format) {
     Chroma c;
-    if (format == kVipPicture)
+    if (format == kVipPicture || format == kMacroblocks)
         return PixelKind::Converted;
     if (packed(format))
         return format < 0x1000 ? PixelKind::Plain : PixelKind::Converted;
@@ -109,6 +153,8 @@ bool load_surface(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
     to.resize(width * from.height);
     if (from.format == kVipPicture)
         return load_vip_picture(bus, from, to);
+    if (from.format == kMacroblocks)
+        return load_macroblocks(bus, from, to);
     Bytes row;
     if (const Packed* p = packed(from.format)) {
         row.resize(width * p->bytes);
@@ -155,6 +201,8 @@ bool load_surface(Bus& bus, const Surface& from, std::vector<Pixel>& to) {
 bool store_surface(Bus& bus, const Surface& to, const std::vector<Pixel>& from) {
     if (!fits(to) || from.size() != std::size_t{to.width} * to.height)
         return false;
+    if (to.format == kMacroblocks)
+        return store_macroblocks(bus, to, from);
     const std::size_t width = to.width;
     Bytes row;
     if (const Packed* p = packed(to.format)) {

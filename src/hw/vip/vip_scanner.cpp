@@ -19,11 +19,11 @@ constexpr unsigned kZeroShift = 9;
 
 }  // namespace
 
-VipScanner::VipScanner(std::span<std::uint8_t> window, std::function<void()> finished, std::uint32_t base)
-    : window_(window), finished_(std::move(finished)), base_(base),
-      mask_(static_cast<std::uint32_t>(window.size() - 1)) {
-    if (window.size() < 8 || !std::has_single_bit(window.size()))
-        throw std::invalid_argument("VipScanner: a window's size is a power of two");
+VipScanner::VipScanner(std::span<std::uint8_t> bank0, std::span<std::uint8_t> bank1, std::function<void()> finished)
+    : window_{bank0, bank1}, finished_(std::move(finished)) {
+    for (const auto& window : window_)
+        if (window.size() < 8 || !std::has_single_bit(window.size()))
+            throw std::invalid_argument("VipScanner: a window's size is a power of two");
 }
 
 void VipScanner::reset() {
@@ -34,7 +34,8 @@ void VipScanner::reset() {
 
 // A place after `place`: it wraps inside the window.
 std::uint32_t VipScanner::next(std::uint32_t place) const {
-    return (place & ~mask_) | ((place + 1) & mask_);
+    const std::uint32_t m = mask(place);
+    return (place & ~m) | ((place + 1) & m);
 }
 
 void VipScanner::see(std::uint8_t byte) {
@@ -46,11 +47,11 @@ void VipScanner::run() {
     const bool find = mode_ == kFind || mode_ == kFindCopy;
     if (mode_ != kCopy && mode_ != kSearch && mode_ != kSearchCopy && !find && mode_ != kFindEnd)
         throw UnmappedOffset("VipScanner: mode", mode_);
-    // Only fw2's use of these is known.
-    if (find && (stop_after_ != 1 || pattern_mask_ != 0xff))
-        throw UnmappedOffset("VipScanner: stop or mask", 0x9006);
+    // Only this one is known: to stop at the first.
+    if (find && stop_after_ != 1)
+        throw UnmappedOffset("VipScanner: stop", stop_after_);
     status_ = kStopped;
-    while ((read_ - end_) & mask_) {
+    while ((read_ - end_) & mask(read_)) {
         const std::uint8_t byte = at(read_);
         read_ = next(read_);
         if (copy) {
@@ -62,6 +63,8 @@ void VipScanner::run() {
         if (prefix_ && find) {
             prefix_ = false;
             see(byte);
+            if ((byte ^ pattern_) & ~pattern_mask_ & 0xff)
+                continue;
             status_ |= kPrefix;
             break;
         }
@@ -73,10 +76,12 @@ void VipScanner::run() {
             prefix_ = byte == 1;
         } else {
             status_ |= byte ? kPrefix : kZeros;
-            zeros_ = 0;  // the firmware may scan the same zeros again
-            // fw2 then finds (mode 5) the byte after this prefix.
+            // fw2 goes on from here (mode 5), to the byte after this prefix, or to the 1 after these
+            // zeros. fw1 goes back and scans the same zeros again.
             if (mode_ == kFindEnd)
                 prefix_ = byte == 1;
+            else
+                zeros_ = 0;
             break;
         }
     }

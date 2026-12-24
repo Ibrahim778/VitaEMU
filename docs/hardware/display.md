@@ -30,8 +30,11 @@ from pixel to pixel in 16.16 (`0xC0`, `0xC4`) and where it goes on the backgroun
 `0xCC`).
 
 Formats: `0x1`-`0x80` packed RGB of 16 and 32 bits, `0x100` three planes of RGB, `0x1000`-`0x8000`
-packed YCbCr, `0x10000`, `0x20000`, `0x80020000` and `0x200000` in planes. The matrix is used
+packed YCbCr, `0x10000`, `0x20000` and `0x200000` in planes. The matrix is used
 only between a format of RGB and one of YCbCr.
+
+Format `0x80020000` is macroblock by macroblock, as Venezia's codecs have their pictures: 256 bytes of
+luma for each, and in the second plane 64 of Cb and 64 of Cr (`STANDINS.md`, 190).
 
 Format `0x80140000` is a picture in the VIP's work memory, seen by columns ([vip.md](vip.md)); its first
 pixel is at the lowest address for the VIP's cores, which is the last byte of 8 here.

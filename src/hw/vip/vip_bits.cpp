@@ -456,8 +456,10 @@ void VipBits::start_data(bool cabac) {
     out_.clear();
     out_head_ = placed_ = 0;
     write_half_ = 0;
-    if (!cabac)
-        return;
+    if (!cabac) {
+        data_from_ = at_ % 8 ? at_ % 8 : 8;
+        return put(1, static_cast<unsigned>(data_from_));
+    }
     while (at_ % 8)
         if (!bits(1))  // cabac_alignment_one_bit
             data_error_ = true;
@@ -493,10 +495,8 @@ void VipBits::take_data() {
         const unsigned after = static_cast<unsigned>(std::countr_zero(held_)) + 1;  // the stop bit and zeros
         put(held_ >> after, held_count_ - after);
     }
-    if (!total_bits_) {  // no data at all: one bit, so that there is a word to report
+    if (!cabac_ && total_bits_ == data_from_)
         data_error_ = true;
-        put(0, 1);
-    }
     if (accumulator_count_)
         out_.push_back(static_cast<std::uint8_t>(accumulator_ << (8 - accumulator_count_)));
     while ((placed_ + out_.size() - out_head_) % 4)
@@ -643,6 +643,7 @@ std::uint32_t VipBits::read(unsigned reg) {
     case 0x7002: return mode_;
     case 0x7003: return status_;
     case 0x7016: return start_;
+    case 0x7017: return nal_bits_ - 8 * std::min(next_raw_, nal_bits_ / 8);
     case 0x7019: return value_;
     case 0x701a: return golomb_bits_;
     case 0x701b:

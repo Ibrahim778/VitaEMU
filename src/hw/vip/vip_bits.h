@@ -78,6 +78,7 @@ private:
     // slice data
     bool header_ok_ = false, cabac_ = false, source_done_ = false, data_error_ = false;
     std::uint32_t held_ = 0, total_bits_ = 0;
+    std::size_t data_from_ = 0;  // of them, those in front of slice_data()
     unsigned held_count_ = 0, accumulator_count_ = 0;
     std::uint64_t held_zeros_ = 0;
     std::uint32_t accumulator_ = 0;

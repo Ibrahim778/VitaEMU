@@ -1,8 +1,10 @@
 // Our own formats for what the VIP's first core's bitstream unit hands to the second core's
 // picture units and the firmware only carries. The chip's are not known.
 //
-// CAVLC slice data needs none: it is slice_data() itself from bit 0, without the trailing
-// bits; the record and its padding record give the length in bits.
+// CAVLC slice data: one to eight bits of ours, zeros and then a one, up to where slice_data() began
+// in its byte of the unit, since macroblocks of plain samples (I_PCM) start at a whole byte; then
+// slice_data() itself without the trailing bits. The record and its padding record give the length
+// of both in bits.
 //
 // CABAC slice data: four bytes of ours, then the slice's bytes from the first byte of the
 // arithmetic code (after cabac_alignment_one_bit), emulation prevention removed, up to the
@@ -10,12 +12,16 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <stdexcept>
 
 namespace vitaemu {
+
+// The bits in front of slice_data(), from the first byte; 9 when it is not of the bitstream unit.
+constexpr unsigned vip_cavlc_start(std::uint8_t first) { return static_cast<unsigned>(std::countl_zero(first)) + 1; }
 
 struct VipCabacSlice {
     unsigned cabac_init_idc = 0;  // 0 for I slices
