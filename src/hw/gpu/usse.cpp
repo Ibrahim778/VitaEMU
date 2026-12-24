@@ -1,5 +1,7 @@
 #include "hw/gpu/usse.h"
 
+#include "hw/gpu/lanes.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -7,7 +9,6 @@
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
-#include <intrin.h>
 #define VITAEMU_F16C 1
 #endif
 
@@ -112,7 +113,7 @@ std::uint32_t to_half(float value) {  // to the nearest, and to the even one of 
 void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
     unsigned n = 0;
 #if VITAEMU_F16C
-    if (kConverts) {
+    if (eights()) {
         const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
         for (; n + 8 <= count; n += 8) {
             const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
@@ -129,7 +130,7 @@ void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned
 void to_halves(const float* values, std::uint32_t* out, unsigned count) {
     unsigned n = 0;
 #if VITAEMU_F16C
-    if (kConverts) {
+    if (eights()) {
         for (; n + 8 <= count; n += 8) {
             const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
             _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
@@ -406,16 +407,16 @@ void UsseMachine::blend(const UsseInstruction& op) {
     }
 }
 
-void levels_of(const Texture& texture, const float* u, const float* v, float* levels) {
-    for (unsigned n = 0; n < UsseMachine::kLanes; n++) {
-        const unsigned right = n | 1, left = n & ~1u, below = n | 32, above = n & ~32u;
+void levels_of(const Texture& texture, const float* u, const float* v, float* levels, unsigned lanes) {
+    for (unsigned n = 0; n < lanes; n++) {
+        const unsigned right = n | 1, left = n & ~1u, below = n | kBelow, above = n & ~kBelow;
         levels[n] = texture.level(u[right] - u[left], v[right] - v[left], u[below] - u[above], v[below] - v[above]);
     }
 }
 
-void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels) {
-    for (unsigned n = 0; n < UsseMachine::kLanes; n++) {
-        const unsigned right = n | 1, left = n & ~1u, below = n | 32, above = n & ~32u;
+void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels, unsigned lanes) {
+    for (unsigned n = 0; n < lanes; n++) {
+        const unsigned right = n | 1, left = n & ~1u, below = n | kBelow, above = n & ~kBelow;
         const float d[3] = {x[n], y[n], z[n]}, across[3] = {x[right] - x[left], y[right] - y[left], z[right] - z[left]},
                     down[3] = {x[below] - x[above], y[below] - y[above], z[below] - z[above]};
         levels[n] = texture.cube_level(d, across, down);
@@ -456,11 +457,11 @@ void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
                 }
             }
         } else {
-            if (lanes_ == kLanes) {
+            if (neighbours_) {
                 if (op.dimension == 3)
-                    cube_levels_of(from, at[0].data(), at[1].data(), at[2].data(), levels.data());
+                    cube_levels_of(from, at[0].data(), at[1].data(), at[2].data(), levels.data(), lanes_);
                 else
-                    levels_of(from, at[0].data(), at[1].data(), levels.data());
+                    levels_of(from, at[0].data(), at[1].data(), levels.data(), lanes_);
             }
             if (op.detail == Detail::Bias) {
                 alignas(32) Values bias;
@@ -470,11 +471,6 @@ void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
             }
         }
     }
-    alignas(32) float out[4][64];
-    if (op.dimension == 3)
-        from.sample_cube(at[0].data(), at[1].data(), at[2].data(), levels.data(), out, lanes_);
-    else
-        from.sample(at[0].data(), at[1].data(), levels.data(), out, lanes_);
     const auto as = op.to == UsseFormat::U8 ? Texture::As::Stored : op.to == UsseFormat::F16 ? Texture::As::Half : Texture::As::Float;
     // A query of fewer than four channels gets as many as its texture has.
     unsigned values = 4;
@@ -484,7 +480,14 @@ void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
         values = from.channels;
     }
     alignas(32) std::uint32_t words[4][64];
-    const unsigned count = from.registers(as, values, out, words, lanes_);
+    unsigned count;
+    if (op.dimension == 3) {
+        alignas(32) float out[4][64];
+        from.sample_cube(at[0].data(), at[1].data(), at[2].data(), levels.data(), out, lanes_);
+        count = from.registers(as, values, out, words, lanes_);
+    } else {
+        count = from.read(as, values, at[0].data(), at[1].data(), levels.data(), words, lanes_);
+    }
     for (unsigned r = 0; r < count; r++)
         put(target(op.target, r), words[r]);
 }
@@ -740,6 +743,10 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
         put(target(op.target, w), out[w].data());
 }
 
+namespace {
+float settled(float v) { return v == v ? v : std::bit_cast<float>(kNotANumber); }
+}  // namespace
+
 // What works on floats: gives its results, and does not store them yet.
 void UsseMachine::compute(const UsseInstruction& op) {
     const unsigned lanes = lanes_;
@@ -752,6 +759,8 @@ void UsseMachine::compute(const UsseInstruction& op) {
             for (unsigned n = 0; n < lanes; n++)
                 c[n] += a[n] * b[n];
         }
+        for (float& v : c)
+            v = settled(v);
         result_.fill(c);
         return;
     }
@@ -766,22 +775,22 @@ void UsseMachine::compute(const UsseInstruction& op) {
             operand(1, b);
             operand(2, c);
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n] * b[n] + c[n];
+                out[n] = settled(a[n] * b[n] + c[n]);
             break;
         case Operation::Mul:
             operand(1, b);
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n] * b[n];
+                out[n] = settled(a[n] * b[n]);
             break;
         case Operation::Add:
             operand(1, b);
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n] + b[n];
+                out[n] = settled(a[n] + b[n]);
             break;
         case Operation::Fraction:
             operand(1, b);
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n] - std::floor(b[n]);
+                out[n] = settled(a[n] - std::floor(b[n]));
             break;
         case Operation::Min:
             operand(1, b);
@@ -795,27 +804,27 @@ void UsseMachine::compute(const UsseInstruction& op) {
             break;
         case Operation::SlopeX:  // between the pixels of each group of 2 x 2
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n | 1] - a[n & ~1u];
+                out[n] = neighbours_ ? settled(a[n | 1] - a[n & ~1u]) : 0.0f;
             break;
         case Operation::SlopeY:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = a[n | 32] - a[n & ~32u];
+                out[n] = neighbours_ ? settled(a[n | kBelow] - a[n & ~kBelow]) : 0.0f;
             break;
         case Operation::Reciprocal:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = 1.0f / a[n];
+                out[n] = settled(1.0f / a[n]);
             break;
         case Operation::ReciprocalRoot:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = 1.0f / std::sqrt(a[n]);
+                out[n] = settled(1.0f / std::sqrt(a[n]));
             break;
         case Operation::Log2:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = std::log2(a[n]);
+                out[n] = settled(std::log2(a[n]));
             break;
         case Operation::Exp2:
             for (unsigned n = 0; n < lanes; n++)
-                out[n] = std::exp2(a[n]);
+                out[n] = settled(std::exp2(a[n]));
             break;
         case Operation::Choose:
             operand(1, b);
@@ -930,22 +939,25 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
     throw GpuUnknown("a shader that does not come to an end");
 }
 
-void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory) {
+void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory,
+                      bool neighbours) {
     secondary_ = &secondary;
     memory_ = memory;
     lanes_ = lanes;
     all_ = true;
+    neighbours_ = neighbours && lanes % kPiece == 0;
     pending_ = nullptr;
     if (!local_.empty())
         local_.clear();
+    const unsigned wide = (lanes + 7) & ~7u;  // what is looked at of a register
     killed_.fill(0);
     deep_.fill(0);
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
-        temporary[n].fill(0);
+        std::fill_n(temporary[n].begin(), wide, 0u);
     if (program.internals)
         for (auto& reg : internal_)
             for (Values& channel : reg)
-                channel.fill(0.0f);
+                std::fill_n(channel.begin(), wide, 0.0f);
     for (std::size_t n = 0; n < program.sames.size(); n++)
         same_[n].fill(program.sames[n].is_register ? secondary[program.sames[n].value] : program.sames[n].value);
     if (program.splits) {

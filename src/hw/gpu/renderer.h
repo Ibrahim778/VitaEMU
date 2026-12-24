@@ -29,7 +29,8 @@ class Renderer {
 public:
     using Command = GpuQueues::Geometry;
 
-    explicit Renderer(Bus& bus);
+    // workers: how many host threads draw; 0 for as many as suit this PC. The picture is the same.
+    explicit Renderer(Bus& bus, unsigned workers = 0);
     ~Renderer();
     void reset();
     // Both throw GpuFault for memory that is not there and GpuUnknown for whatever is asked

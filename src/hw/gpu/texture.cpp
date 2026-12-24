@@ -11,12 +11,6 @@
 
 #include "hw/gpu/usse.h"
 
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
-#include <intrin.h>
-#define VITAEMU_AVX2 1
-#endif
-
 namespace vitaemu {
 
 // The bits of x and y are taken in turns, y first, for as long as both have some.
@@ -916,85 +910,6 @@ void Texture::sample_one(float at_u, float at_v, bool smooth, float (&out)[4]) c
                      static_cast<float>(e >> (8 * c) & 255)) * (1.0f / 255.0f);
 }
 
-#ifdef VITAEMU_AVX2
-namespace {
-const bool kEight = [] {  // the processor has AVX2, and the system keeps its registers
-    int info[4];
-    __cpuid(info, 1);
-    if ((info[2] & (1 << 27 | 1 << 28)) != (1 << 27 | 1 << 28) || (_xgetbv(0) & 6) != 6)
-        return false;
-    __cpuidex(info, 7, 0);
-    return (info[1] & 1 << 5) != 0;
-}();
-
-// inside() for eight at once: the numbers are small enough for the quotient of two floats to be right.
-__m256i inside(__m256i at, unsigned size, Texture::Outside mode) {
-    using Outside = Texture::Outside;
-    const __m256i last = _mm256_set1_epi32(static_cast<int>(size) - 1);
-    if (mode == Outside::MirrorOnce)
-        at = _mm256_xor_si256(at, _mm256_srai_epi32(at, 31));
-    if (mode == Outside::Clamp || mode == Outside::MirrorOnce)
-        return _mm256_min_epi32(_mm256_max_epi32(at, _mm256_setzero_si256()), last);
-    const unsigned turn = mode == Outside::Mirror ? 2 * size : size;
-    if (std::has_single_bit(turn)) {
-        at = _mm256_and_si256(at, _mm256_set1_epi32(static_cast<int>(turn) - 1));
-    } else {
-        const __m256 turns = _mm256_floor_ps(_mm256_div_ps(_mm256_cvtepi32_ps(at), _mm256_set1_ps(static_cast<float>(turn))));
-        at = _mm256_sub_epi32(at, _mm256_mullo_epi32(_mm256_cvttps_epi32(turns), _mm256_set1_epi32(static_cast<int>(turn))));
-    }
-    if (mode == Outside::Mirror)
-        at = _mm256_blendv_epi8(at, _mm256_sub_epi32(_mm256_set1_epi32(static_cast<int>(turn) - 1), at), _mm256_cmpgt_epi32(at, last));
-    return at;
-}
-
-__m256 held(__m256 v) {
-    const __m256 far_out = _mm256_set1_ps(1e6f), number = _mm256_cmp_ps(v, v, _CMP_ORD_Q);
-    return _mm256_and_ps(_mm256_max_ps(_mm256_min_ps(v, far_out), _mm256_set1_ps(-1e6f)), number);
-}
-}  // namespace
-
-// The same steps as in sample_one, so that every bit of the results is the same.
-void Texture::sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const {
-    const __m256i wide = _mm256_set1_epi32(static_cast<int>(width)), low = _mm256_set1_epi32(255), one = _mm256_set1_epi32(1);
-    const __m256 half = _mm256_set1_ps(0.5f), unit = _mm256_set1_ps(1.0f / 255.0f);
-    __m256 x = held(_mm256_mul_ps(_mm256_loadu_ps(at_u), _mm256_set1_ps(static_cast<float>(width))));
-    __m256 y = held(_mm256_mul_ps(_mm256_loadu_ps(at_v), _mm256_set1_ps(static_cast<float>(height))));
-    const auto channel = [&](__m256i at, __m256i four, unsigned c) {
-        return floats.empty() ? _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srl_epi32(four, _mm_cvtsi32_si128(static_cast<int>(8 * c))), low))
-                              : _mm256_i32gather_ps(floats[0].data() + c, _mm256_slli_epi32(at, 2), 4);
-    };
-    const auto pixel_at = [&](__m256i at) {
-        return floats.empty() ? _mm256_i32gather_epi32(reinterpret_cast<const int*>(pixels.data()), at, 4) : _mm256_setzero_si256();
-    };
-    if (!smooth) {
-        const __m256i at = _mm256_add_epi32(_mm256_mullo_epi32(inside(_mm256_cvttps_epi32(_mm256_floor_ps(y)), height, v), wide),
-                                            inside(_mm256_cvttps_epi32(_mm256_floor_ps(x)), width, u));
-        const __m256i four = pixel_at(at);
-        for (unsigned c = 0; c < 4; c++) {
-            const __m256 value = channel(at, four, c);
-            _mm256_storeu_ps(out[c], floats.empty() ? _mm256_mul_ps(value, unit) : value);
-        }
-        _mm256_zeroupper();
-        return;
-    }
-    x = _mm256_sub_ps(x, half);
-    y = _mm256_sub_ps(y, half);
-    const __m256 left = _mm256_floor_ps(x), top = _mm256_floor_ps(y), fx = _mm256_sub_ps(x, left), fy = _mm256_sub_ps(y, top);
-    const __m256i x0 = _mm256_cvttps_epi32(left), y0 = _mm256_cvttps_epi32(top);
-    const __m256i row0 = _mm256_mullo_epi32(inside(y0, height, v), wide), row1 = _mm256_mullo_epi32(inside(_mm256_add_epi32(y0, one), height, v), wide);
-    const __m256i xa = inside(x0, width, u), xb = inside(_mm256_add_epi32(x0, one), width, u);
-    const __m256i at[4] = {_mm256_add_epi32(row0, xa), _mm256_add_epi32(row0, xb), _mm256_add_epi32(row1, xa), _mm256_add_epi32(row1, xb)};
-    const __m256i four[4] = {pixel_at(at[0]), pixel_at(at[1]), pixel_at(at[2]), pixel_at(at[3])};
-    for (unsigned c = 0; c < 4; c++) {
-        const __m256 a = channel(at[0], four[0], c), b = channel(at[1], four[1], c), d = channel(at[2], four[2], c), e = channel(at[3], four[3], c);
-        const __m256 upper = _mm256_add_ps(a, _mm256_mul_ps(_mm256_sub_ps(b, a), fx)), lower = _mm256_add_ps(d, _mm256_mul_ps(_mm256_sub_ps(e, d), fx));
-        const __m256 value = _mm256_add_ps(upper, _mm256_mul_ps(_mm256_sub_ps(lower, upper), fy));
-        _mm256_storeu_ps(out[c], floats.empty() ? _mm256_mul_ps(value, unit) : value);
-    }
-    _mm256_zeroupper();
-}
-#endif
-
 void Texture::sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const {
     if (!sides.empty())
         throw GpuUnknown("a cube map read with two coordinates");
@@ -1111,21 +1026,14 @@ void Texture::sample_lanes(const float* at_u, const float* at_v, const float* le
         throw GpuUnknown("a texture of 32-bit values with its pixels mixed");
     const float last = static_cast<float>(smaller.size());
     for (unsigned n = 0; n < count; n++) {
-#ifdef VITAEMU_AVX2
-        if (kEight && n % 8 == 0 && n + 8 <= count && least == 0.0f && rim.empty()) {
-            unsigned small = 0;
-            for (unsigned k = 0; levels && k < 8; k++)
-                small += levels[n + k] > 0.0f;
-            if (!small || (small == 8 && smaller.empty())) {
-                float eight[4][8];
-                sample_eight(at_u + n, at_v + n, small ? smooth_small : smooth_large, eight);
-                for (unsigned c = 0; c < 4; c++)
-                    std::memcpy(&out[c][n], eight[c], sizeof eight[c]);
-                n += 7;
-                continue;
-            }
+        if (bool smooth; n % 8 == 0 && n + 8 <= count && eight_alike(levels ? levels + n : nullptr, smooth)) {
+            float eight[4][8];
+            sample_eight(at_u + n, at_v + n, smooth, eight);
+            for (unsigned c = 0; c < 4; c++)
+                std::memcpy(&out[c][n], eight[c], sizeof eight[c]);
+            n += 7;
+            continue;
         }
-#endif
         const bool small = levels && levels[n] > 0.0f;  // not a number is not
         const bool smooth = small ? smooth_small : smooth_large;
         float one[4];

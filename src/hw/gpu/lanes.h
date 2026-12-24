@@ -9,15 +9,23 @@
 #define VITAEMU_EIGHTS 1
 #ifdef _MSC_VER
 #define VITAEMU_AVX2
+#define VITAEMU_ALWAYS __forceinline
 #else
 #define VITAEMU_AVX2 __attribute__((target("avx2,f16c")))
+#define VITAEMU_ALWAYS inline __attribute__((always_inline))
 #endif
 #endif
 
 namespace vitaemu {
 
-// The processor has AVX2 and 16-bit floats, and the system keeps their registers.
-extern const bool kEights;
+// The processor has AVX2 and 16-bit floats, the system keeps their registers, and nobody has
+// asked to do without them.
+bool eights();
+void allow_eights(bool allowed);  // for tests, while nothing is drawn
+
+// The pixels of a tile are done in groups of up to four pieces of 8 x 2. A piece has 16 lanes:
+// its upper line, then its lower one.
+inline constexpr unsigned kPiece = 16, kBelow = 8;
 
 // value[0] + value[1] * x + value[2] * y at each lane, times w if there is one.
 void interpolate(const float* value, const float* x, const float* y, const float* w, float* out, unsigned lanes);
@@ -26,7 +34,21 @@ void interpolate(const float* value, const float* x, const float* y, const float
 // `start` at the first pixel, and `across` more at each next one.
 std::uint32_t inside_sides(const std::int64_t start[3], const std::int64_t across[3]);
 
-// All ones for each lane whose bit is set.
-void spread(std::uint32_t bits, std::uint32_t out[32]);
+// Pairs of values as 16-bit floats, the first ones in the low half; and four values, held
+// between 0 and 1, as bytes, the first one the lowest.
+void as_halves(const float* low, const float* high, std::uint32_t* out, unsigned lanes);
+void as_bytes(const float* const from[4], std::uint32_t* out, unsigned lanes);
+
+// The depth test of a row of 32 pixels: of those in `bits`, the ones that pass.
+struct DepthRow {
+    float start, across, down;  // the plane of the depth
+    float left, x, y;           // the row's first pixel on the screen, and what it is off by in the plane; its line in it
+    std::uint32_t compare;      // a bit each for less, equal and greater
+    bool stays;                 // what passes does not leave its depth there
+};
+std::uint32_t test_depth(const DepthRow& row, std::uint32_t bits, float kept[32]);
+
+// Of eight pixels, those whose bit is set, over the ones that are there.
+void place_eight(std::uint32_t* to, const std::uint32_t* from, unsigned bits);
 
 }  // namespace vitaemu

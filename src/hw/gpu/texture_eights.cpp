@@ -1,0 +1,199 @@
+// Textures read for eight pixels at a time, by the same steps as Texture::sample_one and
+// Texture::registers take, so that every bit of what comes out is the same.
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+#include "hw/gpu/lanes.h"
+#include "hw/gpu/texture.h"
+
+namespace vitaemu {
+
+#if VITAEMU_EIGHTS
+namespace {
+// Where an address is in a texture of this size. The numbers are small enough for the quotient
+// of two floats to be right.
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256i inside(__m256i at, unsigned size, Texture::Outside mode) {
+    using Outside = Texture::Outside;
+    const __m256i last = _mm256_set1_epi32(static_cast<int>(size) - 1);
+    if (mode == Outside::MirrorOnce)
+        at = _mm256_xor_si256(at, _mm256_srai_epi32(at, 31));
+    if (mode == Outside::Clamp || mode == Outside::MirrorOnce)
+        return _mm256_min_epi32(_mm256_max_epi32(at, _mm256_setzero_si256()), last);
+    const unsigned turn = mode == Outside::Mirror ? 2 * size : size;
+    if (std::has_single_bit(turn)) {
+        at = _mm256_and_si256(at, _mm256_set1_epi32(static_cast<int>(turn) - 1));
+    } else {
+        const __m256 turns = _mm256_floor_ps(_mm256_div_ps(_mm256_cvtepi32_ps(at), _mm256_set1_ps(static_cast<float>(turn))));
+        at = _mm256_sub_epi32(at, _mm256_mullo_epi32(_mm256_cvttps_epi32(turns), _mm256_set1_epi32(static_cast<int>(turn))));
+    }
+    if (mode == Outside::Mirror)
+        at = _mm256_blendv_epi8(at, _mm256_sub_epi32(_mm256_set1_epi32(static_cast<int>(turn) - 1), at), _mm256_cmpgt_epi32(at, last));
+    return at;
+}
+
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256 held(__m256 v) {
+    const __m256 far_out = _mm256_set1_ps(1e6f), number = _mm256_cmp_ps(v, v, _CMP_ORD_Q);
+    return _mm256_and_ps(_mm256_max_ps(_mm256_min_ps(v, far_out), _mm256_set1_ps(-1e6f)), number);
+}
+
+// The pixels that eight places need, by their numbers in the texture: one each, or four and how
+// far each is from the first to the next, across and down.
+struct Picks {
+    __m256i at[4];
+    __m256 across, down;
+};
+VITAEMU_AVX2 VITAEMU_ALWAYS Picks picks_of(const Texture& t, const float* at_u, const float* at_v, bool smooth) {
+    const __m256i wide = _mm256_set1_epi32(static_cast<int>(t.width)), one = _mm256_set1_epi32(1);
+    __m256 x = held(_mm256_mul_ps(_mm256_loadu_ps(at_u), _mm256_set1_ps(static_cast<float>(t.width))));
+    __m256 y = held(_mm256_mul_ps(_mm256_loadu_ps(at_v), _mm256_set1_ps(static_cast<float>(t.height))));
+    Picks out;
+    if (!smooth) {
+        out.at[0] = _mm256_add_epi32(_mm256_mullo_epi32(inside(_mm256_cvttps_epi32(_mm256_floor_ps(y)), t.height, t.v), wide),
+                                     inside(_mm256_cvttps_epi32(_mm256_floor_ps(x)), t.width, t.u));
+        return out;
+    }
+    const __m256 half = _mm256_set1_ps(0.5f);
+    x = _mm256_sub_ps(x, half);
+    y = _mm256_sub_ps(y, half);
+    const __m256 left = _mm256_floor_ps(x), top = _mm256_floor_ps(y);
+    out.across = _mm256_sub_ps(x, left);
+    out.down = _mm256_sub_ps(y, top);
+    const __m256i x0 = _mm256_cvttps_epi32(left), y0 = _mm256_cvttps_epi32(top);
+    const __m256i row0 = _mm256_mullo_epi32(inside(y0, t.height, t.v), wide), row1 = _mm256_mullo_epi32(inside(_mm256_add_epi32(y0, one), t.height, t.v), wide);
+    const __m256i xa = inside(x0, t.width, t.u), xb = inside(_mm256_add_epi32(x0, one), t.width, t.u);
+    out.at[0] = _mm256_add_epi32(row0, xa);
+    out.at[1] = _mm256_add_epi32(row0, xb);
+    out.at[2] = _mm256_add_epi32(row1, xa);
+    out.at[3] = _mm256_add_epi32(row1, xb);
+    return out;
+}
+
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256 mix(__m256 a, __m256 b, __m256 d, __m256 e, __m256 across, __m256 down) {
+    const __m256 upper = _mm256_add_ps(a, _mm256_mul_ps(_mm256_sub_ps(b, a), across)), lower = _mm256_add_ps(d, _mm256_mul_ps(_mm256_sub_ps(e, d), across));
+    return _mm256_add_ps(upper, _mm256_mul_ps(_mm256_sub_ps(lower, upper), down));
+}
+
+template <unsigned kChannel>
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256 channel(__m256i pixels) {
+    return _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(pixels, 8 * kChannel), _mm256_set1_epi32(255)));
+}
+
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pixels, __m256i at) {
+    return _mm256_i32gather_epi32(reinterpret_cast<const int*>(pixels.data()), at, 4);
+}
+
+// The four channels of a texture of bytes, 0 to 1
+VITAEMU_AVX2 VITAEMU_ALWAYS void channels_of(const Texture& t, const Picks& picks, bool smooth, __m256 (&out)[4]) {
+    const __m256 unit = _mm256_set1_ps(1.0f / 255.0f);
+    const __m256i a = gather(t.pixels, picks.at[0]);
+    if (!smooth) {
+        out[0] = _mm256_mul_ps(channel<0>(a), unit);
+        out[1] = _mm256_mul_ps(channel<1>(a), unit);
+        out[2] = _mm256_mul_ps(channel<2>(a), unit);
+        out[3] = _mm256_mul_ps(channel<3>(a), unit);
+        return;
+    }
+    const __m256i b = gather(t.pixels, picks.at[1]), d = gather(t.pixels, picks.at[2]), e = gather(t.pixels, picks.at[3]);
+    out[0] = _mm256_mul_ps(mix(channel<0>(a), channel<0>(b), channel<0>(d), channel<0>(e), picks.across, picks.down), unit);
+    out[1] = _mm256_mul_ps(mix(channel<1>(a), channel<1>(b), channel<1>(d), channel<1>(e), picks.across, picks.down), unit);
+    out[2] = _mm256_mul_ps(mix(channel<2>(a), channel<2>(b), channel<2>(d), channel<2>(e), picks.across, picks.down), unit);
+    out[3] = _mm256_mul_ps(mix(channel<3>(a), channel<3>(b), channel<3>(d), channel<3>(e), picks.across, picks.down), unit);
+}
+
+VITAEMU_AVX2 void sample_floats(const Texture& t, const Picks& picks, bool smooth, float (*out)[8]) {
+    const float* const from = t.floats[0].data();
+    for (unsigned c = 0; c < 4; c++) {
+        const auto value = [&](unsigned n) VITAEMU_AVX2 { return _mm256_i32gather_ps(from + c, _mm256_slli_epi32(picks.at[n], 2), 4); };
+        _mm256_storeu_ps(out[c], smooth ? mix(value(0), value(1), value(2), value(3), picks.across, picks.down) : value(0));
+    }
+}
+
+VITAEMU_AVX2 VITAEMU_ALWAYS void store(std::uint32_t* to, __m256i words) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(to), words); }
+
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256i halves(__m256 low, __m256 high) {
+    const __m128i a = _mm256_cvtps_ph(low, 0), b = _mm256_cvtps_ph(high, 0);
+    return _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_unpacklo_epi16(a, b)), _mm_unpackhi_epi16(a, b), 1);
+}
+
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256i byte_of(__m256 value) {  // a channel of a texture of bytes is never outside 0 to 1
+    return _mm256_cvttps_epi32(_mm256_add_ps(_mm256_mul_ps(_mm256_min_ps(value, _mm256_set1_ps(1.0f)), _mm256_set1_ps(255.0f)), _mm256_set1_ps(0.5f)));
+}
+
+VITAEMU_AVX2 unsigned smaller_of(const float* levels) {
+    return static_cast<unsigned>(_mm256_movemask_ps(_mm256_cmp_ps(_mm256_loadu_ps(levels), _mm256_setzero_ps(), _CMP_GT_OQ)));
+}
+}  // namespace
+
+bool Texture::eight_alike(const float* levels, bool& smooth) const {
+    if (!eights() || least != 0.0f || !rim.empty())
+        return false;
+    const unsigned small = levels ? smaller_of(levels) : 0;
+    smooth = small ? smooth_small : smooth_large;
+    return !small || (small == 255 && smaller.empty());
+}
+
+VITAEMU_AVX2 void Texture::sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const {
+    const Picks picks = picks_of(*this, at_u, at_v, smooth);
+    if (!floats.empty()) {
+        sample_floats(*this, picks, smooth, out);
+    } else {
+        __m256 values[4];
+        channels_of(*this, picks, smooth, values);
+        for (unsigned c = 0; c < 4; c++)
+            _mm256_storeu_ps(out[c], values[c]);
+    }
+    _mm256_zeroupper();
+}
+
+VITAEMU_AVX2 void Texture::read_eight(As as, unsigned values, const float* at_u, const float* at_v, bool smooth, std::uint32_t (*out)[64], unsigned lane) const {
+    const Picks picks = picks_of(*this, at_u, at_v, smooth);
+    if (as == As::Stored && !smooth) {  // the byte that there was
+        store(out[0] + lane, gather(pixels, picks.at[0]));
+        _mm256_zeroupper();
+        return;
+    }
+    __m256 of[4];
+    channels_of(*this, picks, smooth, of);
+    if (as == As::Half) {
+        store(out[0] + lane, halves(of[0], values > 1 ? of[1] : _mm256_setzero_ps()));
+        if (values > 2)
+            store(out[1] + lane, halves(of[2], values > 3 ? of[3] : _mm256_setzero_ps()));
+    } else if (as == As::Float) {
+        for (unsigned c = 0; c < values; c++)
+            store(out[c] + lane, _mm256_castps_si256(of[c]));
+    } else {
+        store(out[0] + lane, _mm256_or_si256(_mm256_or_si256(byte_of(of[0]), _mm256_slli_epi32(byte_of(of[1]), 8)),
+                                             _mm256_or_si256(_mm256_slli_epi32(byte_of(of[2]), 16), _mm256_slli_epi32(byte_of(of[3]), 24))));
+    }
+    _mm256_zeroupper();
+}
+#else
+bool Texture::eight_alike(const float*, bool&) const { return false; }
+void Texture::sample_eight(const float*, const float*, bool, float (*)[8]) const {}
+void Texture::read_eight(As, unsigned, const float*, const float*, bool, std::uint32_t (*)[64], unsigned) const {}
+#endif
+
+unsigned Texture::read(As as, unsigned values, const float* at_u, const float* at_v, const float* levels, std::uint32_t (*out)[64], unsigned count) const {
+    const bool plain = floats.empty() && sides.empty() && !unfiltered && (as != As::Stored || raw == Raw::Byte);
+    unsigned words = as == As::Stored ? 1 : as == As::Half ? (values + 1) / 2 : values;
+    for (unsigned n = 0; n < count; n += 8) {
+        const float* const level = levels ? levels + n : nullptr;
+        if (bool smooth; plain && n + 8 <= count && eight_alike(level, smooth)) {
+            read_eight(as, values, at_u + n, at_v + n, smooth, out, n);
+            continue;
+        }
+        const unsigned lanes = plain ? std::min(8u, count - n) : count;  // all the rest at once
+        float between[4][64];
+        std::uint32_t given[4][64];
+        sample(at_u + n, at_v + n, level, between, lanes);
+        words = registers(as, values, between, given, lanes);
+        for (unsigned w = 0; w < words; w++)
+            std::memcpy(out[w] + n, given[w], lanes * sizeof given[w][0]);
+        if (!plain)
+            break;
+    }
+    return words;
+}
+
+}  // namespace vitaemu

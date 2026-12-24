@@ -183,6 +183,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/texture.cpp
     src/hw/gpu/transfer.cpp
     src/hw/gpu/texture_blocks.cpp
+    src/hw/gpu/texture_eights.cpp
     src/hw/gpu/usse.cpp
     src/hw/gpu/usse_decode.cpp
     src/hw/gpu/usse_eights.cpp

@@ -92,11 +92,14 @@ struct UsseInstruction {
 // An instruction for eight lanes at a time: what does it, and where its numbers are, counted in
 // bytes from the start of the machine that runs it.
 struct UsseEights {
+    // How two 16-bit floats are taken out of one register: the low half first, the low or the
+    // high one twice, or the high half first.
+    enum Twos : std::uint8_t { kAsTheyAre, kLowTwice, kHighTwice, kTurned };
     using Kernel = void (*)(std::byte* machine, const UsseEights& op, const std::uint32_t* active, unsigned lanes);
     struct From {
         std::uint32_t at = 0;
         std::uint8_t step = 4;              // bytes from a lane to the next; 0: the same eight words for all
-        std::uint8_t half = 0;              // 0: whole words; 1, 2: 16-bit floats in the low, the high halves
+        std::uint8_t half = 0;              // 0: whole words; 1, 2: 16-bit floats in the low, the high halves; or Twos
         std::uint32_t keep = ~0u, flip = 0; // the bits that stay, then those that change
     };
     struct To {
@@ -107,7 +110,7 @@ struct UsseEights {
     Kernel kernel = nullptr;                // none: not one of those that can be done so
     bool apart = false;                     // one of a pair: it is only computed
     std::uint8_t computed = 0, stored = 0;
-    std::array<From, 12> from{};            // three for each channel that is computed
+    std::array<From, 12> from{};            // three for each channel, or two of them, or register that is computed
     std::array<To, 4> to{};
     std::uint32_t bits = 0;                 // that are written, of bytes
     float scale = 1.0f;
@@ -139,12 +142,14 @@ std::uint32_t usse_address(const CodeBases& bases, std::uint32_t program);
 // 16-bit floats, in the low or the high half of each word.
 void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count);
 std::uint32_t to_half(float value);
+// What a sum, a product, a quotient or a root is that is not a number: always the same one.
+inline constexpr std::uint32_t kNotANumber = 0x7FC0'0000;
 void to_halves(const float* values, std::uint32_t* out, unsigned count);  // in the low half
 float from_half(std::uint32_t half);
 
 class UsseMachine {
 public:
-    static constexpr unsigned kLanes = 64;  // of pixels: two lines of 32
+    static constexpr unsigned kLanes = 64;  // of pixels: up to four pieces of 8 x 2 (lanes.h)
     static constexpr unsigned kRegisters = 128 + 20;  // room for what starts at the last one
     using Register = std::array<std::uint32_t, kLanes>;
     using Uniforms = std::array<std::uint32_t, kRegisters>;
@@ -152,10 +157,13 @@ public:
     alignas(32) std::array<Register, kRegisters> temporary{}, primary{};
     alignas(32) std::array<Register, kRegisters> output{};
 
-    // textures is what each instruction that reads one reads, in their order; memory is for loads.
     // Looks up what there is of a program once it is read. A program runs without it as well.
     static void prepare(UsseProgram& program);
-    void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr);
+    // textures is what each instruction that reads one reads, in their order; memory is for loads.
+    // What has no neighbours, a vertex or what is no whole piece, changes nowhere: slopes are 0,
+    // and so is the level of a texture.
+    void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr,
+             bool neighbours = true);
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
     // The depth that the last run gave a pixel in place of its own, if it did.
     bool replaced(unsigned lane, float& depth) const {
@@ -197,7 +205,7 @@ private:
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
     std::array<Register, 4> predicate_{};
     Register killed_{}, deep_{}, depth_{};
-    bool all_ = true;
+    bool all_ = true, neighbours_ = true;
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
     std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane
@@ -205,8 +213,8 @@ private:
     unsigned lanes_ = 0;
 };
 
-// How large a texture is shown at each pixel of two lines, by the places of its neighbours.
-void levels_of(const Texture& texture, const float* u, const float* v, float* levels);
-void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels);
+// How large a texture is shown at each pixel, by the places of its neighbours.
+void levels_of(const Texture& texture, const float* u, const float* v, float* levels, unsigned lanes);
+void cube_levels_of(const Texture& texture, const float* x, const float* y, const float* z, float* levels, unsigned lanes);
 
 }  // namespace vitaemu
