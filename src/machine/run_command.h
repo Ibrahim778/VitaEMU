@@ -70,6 +70,7 @@ struct RunRequest {
     // An `input` says for itself what is in, from its first step on (machine/plugs.h).
     using Say = std::function<void(const std::string& line)>;
     std::function<std::unique_ptr<NetLink>(Say log, Say trace, Say stop)> network;
+    bool usb_hub = false;  // the adapter is behind a USB 1.1 hub: full speed, over the OHCI controller
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;

@@ -32,7 +32,7 @@ constexpr std::uint16_t kPhyReset = 0x8000, kSpeed100 = 0x2000, kAutoNegotiate =
                         kDuplex = 0x100;
 constexpr std::uint16_t kEnergyOn = 0x80, kNegotiated = 0x40, kLinkDown = 0x10;
 
-constexpr std::size_t kControlPacket = 64, kBulkPacket = 512;
+constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
 constexpr std::size_t kQueueBytes = 20 * 1024;  // of the receive queue; ours
 constexpr std::size_t kShortestFrame = 60, kLongestFrame = 1518;  // without check sequence; the longest with a VLAN tag
 
@@ -117,6 +117,7 @@ struct Lan9500::State {
     std::array<std::uint8_t, 512> eeprom;
     bool powered = false, cable = false, was_reset = false;
     bool waiting_in = false, waiting_interrupt = false;  // said Nak
+    bool full_speed = false;  // since the last bus reset
     unsigned configuration = 0;
     std::uint64_t dropped = 0;
     Chip chip;
@@ -409,10 +410,22 @@ struct Lan9500::State {
         }
     }
 
-    // As many frames as one bulk IN transfer may hold.
+    std::size_t bulk_packet() const { return full_speed ? kFullBulk : kHighBulk; }
+    // The interrupt endpoint's interval counts microframes in powers of two at high speed, else frames.
+    Bytes configuration_descriptor() const {
+        Bytes out = kConfiguration;
+        if (full_speed) {
+            for (const std::size_t endpoint : {18, 25})
+                out[endpoint + 4] = kFullBulk, out[endpoint + 5] = 0;
+            out[38] = 1;
+        }
+        return out;
+    }
+
+    // As many frames as one bulk IN transfer may hold. The cap counts packets.
     void start_transfer() {
         const bool capped = chip.hw_cfg & kBurstCapOn;
-        const std::size_t cap = std::size_t{chip.burst_cap} * kBulkPacket;
+        const std::size_t cap = std::size_t{chip.burst_cap} * bulk_packet();
         chip.transfer.clear();
         do {
             chip.transfer.resize(aligned(chip.transfer.size()));
@@ -423,7 +436,7 @@ struct Lan9500::State {
         } while ((chip.hw_cfg & kManyFrames) && !chip.queue.empty() &&
                  (!capped || aligned(chip.transfer.size()) + chip.queue.front().size() <= cap));
         // A transfer that fills the burst needs nothing behind it to be over.
-        chip.ends_empty = chip.transfer.size() % kBulkPacket == 0 && !(capped && chip.transfer.size() == cap);
+        chip.ends_empty = chip.transfer.size() % bulk_packet() == 0 && !(capped && chip.transfer.size() == cap);
         chip.sent = 0;
         chip.busy = true;
     }
@@ -438,11 +451,11 @@ struct Lan9500::State {
             }
             start_transfer();
         }
-        const std::size_t size = std::min(kBulkPacket, chip.transfer.size() - chip.sent);
+        const std::size_t size = std::min(bulk_packet(), chip.transfer.size() - chip.sent);
         const auto from = chip.transfer.begin() + static_cast<std::ptrdiff_t>(chip.sent);
         packet.assign(from, from + static_cast<std::ptrdiff_t>(size));
         chip.sent += size;
-        chip.busy = size == kBulkPacket && (chip.sent < chip.transfer.size() || chip.ends_empty);
+        chip.busy = size == bulk_packet() && (chip.sent < chip.transfer.size() || chip.ends_empty);
         return Answer::Ack;
     }
 
@@ -513,7 +526,7 @@ struct Lan9500::State {
             in.clear();
             return;
         }
-        if (packet.size() < kBulkPacket) {  // the transfer is over
+        if (packet.size() < bulk_packet()) {  // the transfer is over
             if (!in.empty())
                 stop("a bulk OUT transfer that ends inside a frame");
             in.clear();
@@ -557,7 +570,7 @@ struct Lan9500::State {
             if (value == 0x100)
                 return reply(kDevice, length);
             if (value == 0x200)
-                return reply(kConfiguration, length);
+                return reply(configuration_descriptor(), length);
             if (value == 0x300)
                 return reply({4, 3, 0x09, 0x04}, length);  // the strings are English (United States)
             if (value == 0x301)
@@ -592,7 +605,7 @@ void Lan9500::set_powered(bool on) {
     if (on == s.powered)
         return;
     s.powered = on;
-    s.was_reset = false;
+    s.was_reset = s.full_speed = false;
     s.configuration = 0;
     s.control = {};
     s.dropped = 0;
@@ -614,7 +627,7 @@ bool Lan9500::pulled_up() const { return s_->powered; }
 // The chip's registers live through a bus reset; what belongs to USB does not.
 void Lan9500::begin_bus_reset() {
     State& s = *s_;
-    s.was_reset = false;
+    s.was_reset = s.full_speed = false;
     s.configuration = 0;
     s.control = {};
     s.chip.transfer.clear();
@@ -623,6 +636,8 @@ void Lan9500::begin_bus_reset() {
     s.chip.skip = 0;
     s.waiting_in = s.waiting_interrupt = false;
 }
+
+bool Lan9500::fall_back() { return s_->full_speed = true; }
 
 void Lan9500::end_bus_reset() { s_->was_reset = s_->powered; }
 
@@ -681,7 +696,7 @@ UsbLink::Answer Lan9500::out(unsigned endpoint, ByteSpan packet) {
         s.write_register(c.reg, rd32(packet, 0));
         return s.done();
     }
-    if (!s.configuration || endpoint != 2 || packet.size() > kBulkPacket) {
+    if (!s.configuration || endpoint != 2 || packet.size() > s.bulk_packet()) {
         s.stop("OUT of " + std::to_string(packet.size()) + " bytes on endpoint " + std::to_string(endpoint) +
                (s.configuration ? "" : " before a configuration"));
         return Answer::Stall;

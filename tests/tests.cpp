@@ -753,6 +753,7 @@ int main(int argc, char** argv) {
     register_usb_bridge_tests(all);
     register_usb_folder_tests(all);
     register_ehci_tests(all);
+    register_ohci_tests(all);
     register_lan9500_tests(all);
     register_router_tests(all);
     register_network_tests(all);

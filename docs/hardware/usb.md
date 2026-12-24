@@ -127,7 +127,7 @@ public specifications say. `0x94` of the EHCI part is Synopsys' word for the pac
 Without an adapter a cold boot leaves all three alone. After every sleep the USB server resumes port 0, with nothing on it: it starts the EHCI
 part, gives it the port, starts the OHCI part and waits for the beginning of a frame. With an empty port the model
 counts frames, its resets are over at once, the doorbell of the asynchronous list rings, and to a request for the port OHCI says
-that nobody is there. The reset of an empty EHCI port, a filled OHCI list and an unknown register stop the run.
+that nobody is there. The reset of an empty EHCI port and an unknown register stop the run.
 Tested by `usb_ports_ehci`, `usb_ports_ohci`, `usb_ports_unknown` and `vita_machine_usb_hosts`.
 
 ## A device at the port
@@ -143,5 +143,45 @@ between two looks: only its overlay in memory counts, as the specification has i
 list does not run, it waits until the list does; the driver does that after a sleep.
 
 A device that is pulled out leaves its transfers to fail for 100 ms, three tries each. Not modelled, and named in the stop: isochronous and split
-transactions, suspend and resume, a device of low or full speed, and a wrong packet identifier or length.
+transactions, suspend and resume, and a wrong packet identifier or length.
 Tested by `ehci_*`, `network_plug` and `kernel_finds_adapter`.
+
+## Low and full speed: the companion
+
+EHCI serves high speed only. A low speed device shows itself by the port's line state (K), a full speed one by the port that is not enabled after
+its reset. In both cases the driver writes the port's owner bit, and the device is at the OHCI companion's port. It stays there until it is pulled out;
+then the port is EHCI's again. A device that is able to run at high speed goes on at full speed there (`UsbLink::fall_back`).
+
+OHCI's port resets for 10 ms by itself and is then enabled. The lists (`src/hw/usb/ohci_lists.*`) are walked once a frame, at its beginning: the done queue
+is handed over if its time has come, then the periodic chain of this frame with one packet for each endpoint, then the control and bulk
+lists in the ratio of HcControl until nothing moves or the frame is full. A packet takes its bytes and 13 more of the frame's 1500, eight times as
+many at low speed. Frames are events of the machine only while a device is there, a list is filled or software waits for them; without a slow
+device nothing is different from before.
+
+Named in the stop: a filled isochronous endpoint, suspend and resume of the port or the bus with a device there, an impossible packet size, a bad packet
+identifier, and a list that leads outside memory or has no end.
+Tested by `ohci_*`.
+
+## A hub
+
+`src/hw/usb/usb_hub.*` is a USB 1.1 hub with four ports (`--usb-hub`). It is a full speed device, so all behind it is the companion's. The kernel's USB driver
+has a hub driver inside: it switches the ports on, waits on the hub's interrupt endpoint, and resets and addresses what is behind. The adapter's driver knows full
+speed too: it takes smaller buffers and packets of 64 bytes. So one run with `--network test --usb-hub` uses control, bulk and interrupt transfers of the OHCI
+controller with drivers as they are. Tested by `usb_hub_*`, `network_hub`, `lan9500_full_speed` and `kernel_finds_hub`.
+
+## Which devices the firmware can use
+
+Read from the import tables of the 3.65 modules and the lists of modules that the kernel loads:
+
+| Module | What it is |
+|---|---|
+| `usbd` | the host driver, with the driver for hubs |
+| `usb_ether_smsc`, `usb_ether_rtl` | host: the kit's network adapters, port 2 |
+| `bbmc` | host: the 3G modem, port 1 |
+| `usbserv` | the server that gives the ports their roles |
+| `umass`, `usbaudio`, `ds3` | host: storage, sound, controllers. Only the list for PlayStation TV names them; a kit never loads them |
+| `usbstor`, `usbstorvstor`, `usbserial`, `usbmtp` | the other side: the console as a device at a PC |
+| `hid` | keyboards and mice over Bluetooth. It does not import the USB host driver at all |
+
+So a kit has no driver for a USB keyboard, mouse or storage stick, and VitaEMU offers none. The shell only hears of a device that found no driver. An
+application of a developer could still use one by itself through the user's side of `usbd`.
