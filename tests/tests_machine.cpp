@@ -18,6 +18,7 @@
 #include "boot/loader_image.h"
 #include "machine/cmep_machine.h"
 #include "machine/input_script.h"
+#include "machine/plugs.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
@@ -4184,7 +4185,13 @@ void input_script_reads() {
     CHECK(steps[6].controls.buttons == 0 && steps[6].controls.sticks[3] == 255);
     CHECK(!steps[6].controls.usb_cable && steps[7].controls.usb_cable && !steps[8].controls.usb_cable);
     CHECK(parse_input_script("").empty());
-    for (const char* bad : {"press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "10 cable", "10 cable up", "99999999999 lift"}) {
+    // The network's adapter, which may be in from the start.
+    Controls in;
+    in.network_adapter = true;
+    const auto plugs = parse_input_script("1000 lift\n2000 network out\n3000 network in\n", in);
+    CHECK(plugs.size() == 3 && plugs[0].controls.network_adapter && !plugs[1].controls.network_adapter && plugs[2].controls.network_adapter);
+    CHECK(!parse_input_script("1000 lift")[0].controls.network_adapter);
+    for (const char* bad : {"press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "10 cable", "10 cable up", "10 network", "10 network off", "99999999999 lift"}) {
         bool refused = false;
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);
@@ -4193,6 +4200,44 @@ void input_script_reads() {
         }
         CHECK(refused);
     }
+}
+
+// The USB cable or the network's adapter, by an input script and by the keys.
+void connector_takes_one_plug() {
+    CHECK(Plugs(false, true).network_at_first());
+    CHECK(!Plugs(true, true).network_at_first() && !Plugs(false, false).network_at_first() && !Plugs(true, false).network_at_first());
+    const auto fits = [](Plugs plugs, const char* script) {
+        Controls start;
+        start.network_adapter = plugs.network_at_first();
+        return !throws<std::invalid_argument>([&] { plugs.check(parse_input_script(script, start)); });
+    };
+    CHECK(fits({false, false}, "1 lift") && fits({true, false}, "1 cable in") && fits({false, true}, "1 network out\n2 network in"));
+    CHECK(!fits({false, true}, "1 cable in") && !fits({false, false}, "1 cable in") && !fits({true, false}, "1 network in"));
+    CHECK(fits({true, true}, "1 cable in\n2 cable out\n3 network in") && !fits({true, true}, "1 cable in\n2 network in"));
+
+    // A key pressed changes over what `keys` says; held or let go, nothing.
+    Controls keys, now;
+    Plugs both(true, true);
+    const auto cable = [&] { keys.usb_cable = !keys.usb_cable; return both.press(keys, now); };
+    const auto adapter = [&] { keys.network_adapter = !keys.network_adapter; return both.press(keys, now); };
+    CHECK(both.press(keys, now).empty() && !now.usb_cable && !now.network_adapter);
+    CHECK(cable().empty() && now.usb_cable && both.press(keys, now).empty() && now.usb_cable);
+    CHECK(!adapter().empty() && now.usb_cable && !now.network_adapter);
+    CHECK(cable().empty() && !now.usb_cable && !now.network_adapter);  // the one that was refused stays out
+    CHECK(adapter().empty() && now.network_adapter);
+    CHECK(!cable().empty() && !now.usb_cable && now.network_adapter);
+    CHECK(adapter().empty() && !now.network_adapter && !now.usb_cable);
+
+    // In from the start: the first press takes it out.
+    Plugs alone(false, true);
+    keys = {}, now = {};
+    now.network_adapter = alone.network_at_first();
+    keys.network_adapter = true;
+    CHECK(alone.press(keys, now).empty() && !now.network_adapter);
+    keys.usb_cable = true;
+    CHECK(!alone.press(keys, now).empty() && !now.usb_cable);
+    Plugs none(false, false);
+    CHECK(!none.press(keys, now).empty() && !now.usb_cable && !now.network_adapter);
 }
 
 // --seconds ends the run on the machine's clock, however much is left to do; --picture
@@ -4488,6 +4533,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["secure_kernel_handover_state"] = secure_kernel_handover_state;
     tests["run_command_arm_fresh"] = run_command_arm_fresh;
     tests["input_script_reads"] = input_script_reads;
+    tests["connector_takes_one_plug"] = connector_takes_one_plug;
     tests["run_command_ends_in_time"] = run_command_ends_in_time;
     tests["run_command_counts_core_0"] = run_command_counts_core_0;
     tests["secure_kernel_refuses_wrong_state"] = secure_kernel_refuses_wrong_state;

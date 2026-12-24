@@ -14,7 +14,8 @@ constexpr Picoseconds kMs = 1'000'000'000, kMicroframe = kMs / 8;
 struct Rig {
     Diagnostics diag;
     Scheduler scheduler;
-    UsbHostPorts p{"usb host 0", diag, scheduler, [this] { return scheduler.now(); }};
+    Bus bus;
+    UsbHostPorts p{"usb host 0", bus, diag, scheduler, [this] { return scheduler.now(); }};
     std::vector<bool> ehci, ohci;
     unsigned alarms = 0;
     Rig() {
@@ -52,12 +53,23 @@ void ehci_starts() {
     CHECK(g.ehci == std::vector<bool>{true});
     g.w(0x14, 0x20);
     CHECK((g.ehci == std::vector<bool>{true, false}));
+    // Rung while the list does not run, as after a sleep, it waits until the list does.
+    g.w(0x10, g.r(0x10) & ~1u);
+    g.w(0x10, g.r(0x10) | 0x40);
+    CHECK((g.r(0x10) & 0x40) && !(g.r(0x14) & 0x20));
+    g.w(0x10, (g.r(0x10) & ~0x60u) | 1);  // and stays though a 0 is written
+    CHECK((g.r(0x10) & 0x40) && !(g.r(0x14) & 0x20));
+    g.w(0x10, g.r(0x10) | 0x20);
+    CHECK(!(g.r(0x10) & 0x40) && (g.r(0x14) & 0x20));
+    g.w(0x14, 0x20);
+    g.w(0x10, g.r(0x10) & ~1u);
+    g.w(0x10, g.r(0x10) | 0x40);
     // Stopped, then reset: everything as at first.
     g.w(0x18, 0);
     g.w(0x10, g.r(0x10) & ~1u);
     CHECK(g.r(0x14) == 0x1000);
     g.w(0x10, g.r(0x10) | 2);
-    CHECK(!(g.r(0x10) & 2) && g.r(0x50) == 0 && g.r(0x54) == 0x2000 && g.r(0x28) == 0);
+    CHECK(!(g.r(0x10) & 0x42) && g.r(0x50) == 0 && g.r(0x54) == 0x2000 && g.r(0x28) == 0);
     CHECK(!g.diag.stopped());
 }
 
@@ -130,8 +142,6 @@ void unknown_stops() {
         return g.diag.stopped() && g.diag.report().detail.find("usb host 0") == 0;
     };
     CHECK(stops({{0x54, 0x100}}));               // reset of a port with nobody there
-    CHECK(stops({{0x10, 0x40}}));                // the doorbell of a ring that does not run
-    CHECK(stops({{0x10, 0x41}}));
     CHECK(stops({{0x18, 8}}));                   // rollovers are not told
     CHECK(stops({{0x204, 0x80}, {0x208, 2}}));   // a transfer
     CHECK(stops({{0x204, 0x80}, {0x208, 4}}));

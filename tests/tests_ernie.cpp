@@ -1497,6 +1497,29 @@ void ernie_real_controls() {
     }
 }
 
+// What is in the multi connector, as the kernel's USB driver asks for it: with none of the bits
+// 0xFB00 set, it makes port 2 a host's. A network adapter goes in, out, and in again.
+void ernie_real_connector() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    const auto plug = [&] {
+        must_run(soc.rig, soc.rig.board.now() + 500 * kMs);
+        const Bytes answer = soc.good(0x0103);
+        CHECK(answer.size() >= 2);
+        std::printf("%02x%02x\n", answer[1], answer[0]);
+        return (answer[1] << 8 | answer[0]) & 0xFB00;
+    };
+    const int empty = plug();
+    CHECK(empty != 0);
+    for (int again = 0; again < 2; again++) {
+        soc.rig.board.set_controls({.network_adapter = true});
+        CHECK(plug() == 0);
+        soc.rig.board.set_controls({});
+        CHECK(plug() == empty);
+    }
+}
+
 // The NVS is closed until the handshake with keyset 0xB; to one who asks before
 // it closes the link and lowers P1.7. The board keeps its power (P9.5).
 void ernie_real_too_early() {
@@ -1580,6 +1603,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_restart"] = ernie_machine_restart;
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_battery"] = ernie_real_battery;
+    tests["ernie_real_connector"] = ernie_real_connector;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
     tests["ernie_machine_sleep"] = ernie_machine_sleep;

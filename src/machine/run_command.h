@@ -17,6 +17,7 @@
 #include "hw/syscon/ernie_board.h"
 #include "host/usb/mtp_link.h"
 #include "machine/input_script.h"
+#include "hw/usb/net_link.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
 
@@ -62,6 +63,13 @@ struct RunRequest {
     // plugs in; it speaks through `out`. A new one for each start of the console. Without
     // it, std::invalid_argument for an `input` that plugs the cable in.
     std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog)> usb;
+    // The network that the adapter in the connector leads to; one for the whole run. It speaks
+    // through the first, tells the second of each frame, and ends the run through the third with
+    // why. None: there is no adapter. It needs
+    // `syscon`. One connector: the adapter is in from the start, but not when there is `usb` too.
+    // An `input` says for itself what is in, from its first step on (machine/plugs.h).
+    using Say = std::function<void(const std::string& line)>;
+    std::function<std::unique_ptr<NetLink>(Say log, Say trace, Say stop)> network;
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;
@@ -81,7 +89,7 @@ struct RunRequest {
 inline constexpr unsigned kLastKnownProgress = 0xA9;
 
 // Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
-// irq, separated by commas. Throws std::invalid_argument naming an unknown one.
+// irq, cp, net, separated by commas. Throws std::invalid_argument naming an unknown one.
 std::vector<Channel> parse_trace_channels(const std::string& list);
 // A progress code as --until takes it: one byte, in decimal or in hex with 0x in front.
 // Throws std::invalid_argument for anything else.

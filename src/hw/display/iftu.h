@@ -40,10 +40,10 @@ public:
 private:
     // What converts from one kind of format to the other. Null, or why it cannot be done.
     struct Matrix {
-        std::int32_t m[9], add[3], high[3], low[3];
+        std::int32_t less[3], m[9], add[3], high[3], low[3];  // less: taken off before
         bool nothing;  // it changes nothing, as most
     };
-    const char* matrix(Matrix& k) const;
+    const char* matrix(bool to_rgb, Matrix& k) const;  // to_rgb: from Y, Cb and Cr
 
     std::array<std::uint32_t, 0x100> regs_{};
 };

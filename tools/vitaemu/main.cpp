@@ -30,8 +30,12 @@
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
 #include "host/kit/kit_port.h"
+#include "host/net/net_record.h"
+#include "host/net/outside.h"
+#include "host/net/router.h"
 #include "host/usb/folder_host.h"
 #include "host/usb/qcma_bridge.h"
+#include "machine/plugs.h"
 #include "machine/run_command.h"
 
 #include "speaker.h"
@@ -49,7 +53,9 @@ void usage(std::FILE* to) {
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>] [--keep-writes]\n"
+        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
+        "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]]\n"
+        "              [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
         "\n"
@@ -76,13 +82,25 @@ void usage(std::FILE* to) {
         "       without --max-instructions nothing else limits it.\n"
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
-        "       IJKL the sticks; U puts the USB cable in and out. The mouse is a finger on the front.\n"
+        "       IJKL the sticks; U puts the USB cable in and out, N the network's adapter. The mouse\n"
+        "       is a finger on the front.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
-        "       stick left|right <x> <y>, or cable in|out. The keys work when it is over.\n"
+        "       stick left|right <x> <y>, cable in|out, or network in|out. The keys work when it\n"
+        "       is over.\n"
         "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
         "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
         "       Photos in it. The cable is out until U or the input puts it in.\n"
+        "--network gives the console a USB network adapter, and a network behind it. Without it there\n"
+        "       is none. test is a small network inside the emulator and reaches nothing outside.\n"
+        "       internet goes on from there through this PC to the internet, but not to this PC, to\n"
+        "       PlayStation Network, or, without --network-lan, to other machines of the home network.\n"
+        "       Such a run is not repeatable. A recording plays an earlier run's network again, and\n"
+        "       the run stops if the console sends anything else than it did then. The\n"
+        "       adapter is in from the start; N or the input takes it out and puts it in again. It and\n"
+        "       the USB cable share one connector: with --usb too, it begins out.\n"
+        "--network-record keeps all that passes over the network in a new file, to give to --network\n"
+        "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
@@ -98,11 +116,12 @@ void usage(std::FILE* to) {
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
-        "       syscon, event, arm, irq, cp, separated by commas. arm is what a core does:\n"
+        "       syscon, event, arm, irq, cp, net, separated by commas. arm is what a core does:\n"
         "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
         "       interrupt controller does: interrupts sent, taken and ended, and the cores'\n"
         "       lines. cp is each packet between the kit and its communication processor: link,\n"
-        "       protocol, code and size. Key material is never printed.\n"
+        "       protocol, code and size. net is each frame on the network: kind, addresses and\n"
+        "       size. Key material is never printed.\n"
         "--keys names the directory with the sceutils key files and keys_page.txt.\n"
         "       Without it, VITAEMU_KEYS is used.\n",
         kLastKnownProgress);
@@ -119,7 +138,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -180,10 +199,37 @@ RunRequest request_from(const Options& options) {
         request.time_limit = seconds * 1'000'000'000'000;
         request.max_instructions = UINT64_MAX;
     }
+    if (const auto it = options.find("network"); it != options.end()) {
+        const bool internet = it->second == "internet", lan = options.count("network-lan") != 0;
+        if (lan && !internet)
+            throw UsageError("--network-lan needs --network internet");
+        if (internet || it->second == "test") {
+            request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace, RunRequest::Say) -> std::unique_ptr<NetLink> {
+                return std::make_unique<Router>(std::move(log), std::move(trace), internet ? make_outside(lan) : nullptr);
+            };
+        } else {
+            const std::filesystem::path file = it->second;
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(file, ec))
+                throw UsageError("--network takes test, internet or a recording: there is no file " + it->second);
+            request.network = [file](RunRequest::Say, RunRequest::Say trace, RunRequest::Say stop) {
+                return make_net_replay(file, std::move(stop), std::move(trace));
+            };
+        }
+        if (const auto record = options.find("network-record"); record != options.end())
+            request.network = [inside = request.network, file = std::filesystem::path(record->second)](
+                                  RunRequest::Say log, RunRequest::Say trace, RunRequest::Say stop) {
+                return make_net_recorder(inside(std::move(log), std::move(trace), std::move(stop)), file);
+            };
+    } else if (options.count("network-lan") || options.count("network-record")) {
+        throw UsageError("--network-lan and --network-record need --network");
+    }
     if (const auto it = options.find("input"); it != options.end()) {
+        Controls start;
+        start.network_adapter = Plugs(options.count("usb") != 0, options.count("network") != 0).network_at_first();
         const Bytes text = read_file(it->second);
         try {
-            request.input = parse_input_script(std::string(text.begin(), text.end()));
+            request.input = parse_input_script(std::string(text.begin(), text.end()), start);
         } catch (const std::invalid_argument& e) {
             throw UsageError("--input " + it->second + ", " + e.what());
         }
@@ -244,6 +290,8 @@ int run(const Options& options) {
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
     if (!syscon_firmware && options.count("usb"))
         throw UsageError("--usb needs --syscon firmware");
+    if (!syscon_firmware && options.count("network"))
+        throw UsageError("--network needs --syscon firmware: the model has no connector");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");

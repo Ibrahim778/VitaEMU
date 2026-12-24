@@ -1,9 +1,8 @@
 #include "hw/usb/host_ports.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
-
-#include "core/bus.h"
 
 namespace vitaemu {
 
@@ -15,7 +14,12 @@ constexpr Picoseconds kFrame = 1'000'000'000, kMicroframe = kFrame / 8;
 constexpr std::uint32_t kRun = 1, kReset = 2, kListSize = 0xC, kPeriodic = 0x10, kAsync = 0x20, kDoorbell = 0x40,
                         kCommandBits = 0x00FF0B3D;
 constexpr std::uint32_t kAdvanced = 0x20, kHalted = 0x1000, kStatusEvents = 0x3F, kRollover = 8;
-constexpr std::uint32_t kPortReset = 0x100, kPortPower = 0x1000, kPortCompanions = 0x2000;
+constexpr std::uint32_t kPortChange = 0x04;
+constexpr std::uint32_t kConnected = 0x1, kConnectChange = 0x2, kEnabled = 0x4, kEnableChange = 0x8, kOverCurrentChange = 0x20,
+                        kResume = 0x40, kSuspend = 0x80, kPortReset = 0x100, kLineJ = 0x800, kPortPower = 0x1000,
+                        kPortCompanions = 0x2000, kPortBits = 0x3DFF;
+// How long transfers to a device pulled out still fail, so that the driver hears of them.
+constexpr Picoseconds kGone = 100 * kFrame;
 // OHCI: HcControl, HcCommandStatus, HcInterruptStatus, HcRhPortStatus.
 constexpr std::uint32_t kStates = 0xC0, kOperational = 0x80, kFilled = 6;
 constexpr std::uint32_t kFrameBegins = 4, kHubChanged = 0x40, kMaster = 0x80000000, kInterrupts = 0xC000007F;
@@ -29,13 +33,37 @@ std::string hex(std::uint32_t value) {
 
 }  // namespace
 
-UsbHostPorts::UsbHostPorts(std::string name, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : name_(std::move(name)), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {
+UsbHostPorts::UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
+    : name_(std::move(name)), memory_(memory), diag_(diag), scheduler_(scheduler), now_(std::move(now)), lists_(memory) {
     ehci_reset();
     ohci_reset();
 }
 
-UsbHostPorts::~UsbHostPorts() { scheduler_.cancel(frame_event_); }
+UsbHostPorts::~UsbHostPorts() {
+    scheduler_.cancel(frame_event_);
+    scheduler_.cancel(visit_event_);
+    if (device_)
+        device_->on_change = nullptr;
+}
+
+void UsbHostPorts::plug(UsbLink* device) {
+    if (device == device_)
+        return;
+    if (device_) {
+        device_->on_change = nullptr;
+        device_ = nullptr;
+        update_port();
+    }
+    device_ = device;
+    if (device_)
+        device_->on_change = [this] {
+            device_changed_ = true;
+            visit_at((time() / kMicroframe + 1) * kMicroframe);
+        };
+    update_port();
+    lines();
+    arm_visits();
+}
 
 void UsbHostPorts::reset() {
     ehci_reset();
@@ -57,6 +85,7 @@ void UsbHostPorts::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     offset < 0x200 ? ehci_write(offset, value) : ohci_write(offset, value);
     lines();
+    arm_visits();
 }
 
 void UsbHostPorts::lines() {
@@ -70,6 +99,14 @@ void UsbHostPorts::lines() {
 // ---- EHCI
 
 void UsbHostPorts::ehci_reset() {
+    if (device_ && ehci_.port & kPortReset)
+        device_->end_bus_reset();
+    scheduler_.cancel(visit_event_);
+    visit_event_ = 0;
+    gone_until_ = 0;
+    device_changed_ = false;
+    periodic_frame_ = sof_frame_ = ~0u;
+    lists_.bus_reset();
     ehci_ = {};
     ehci_.command = 0x00080000;
     ehci_.port = kPortCompanions;
@@ -92,7 +129,11 @@ std::uint32_t UsbHostPorts::ehci_read(Addr offset) const {
     case 0x24: return ehci_.periodic;
     case 0x28: return ehci_.async;
     case 0x50: return ehci_.configured;
-    case 0x54: return ehci_.port;
+    case 0x54: {
+        // A high speed device pulls up D+ like a full speed one until the bus is reset.
+        const bool idle = (ehci_.port & (kConnected | kEnabled | kPortReset)) == kConnected;
+        return ehci_.port | (idle ? kLineJ : 0);
+    }
     case 0x94: return ehci_.thresholds;  // Synopsys' packet buffer thresholds
     default: throw UnmappedOffset(name(), offset);
     }
@@ -112,12 +153,8 @@ void UsbHostPorts::ehci_write(Addr offset, std::uint32_t value) {
     case 0x50:
         ehci_.configured = value & 1;
         ehci_.port = (ehci_.port & ~kPortCompanions) | (ehci_.configured ? 0 : kPortCompanions);
-        return;
-    case 0x54:
-        if (value & kPortReset)
-            return stop("the reset of an empty port");
-        ehci_.port = value & (kPortPower | kPortCompanions);
-        return;
+        return update_port();
+    case 0x54: return ehci_port(value);
     case 0x94: ehci_.thresholds = value; return;
     default: throw UnmappedOffset(name(), offset);
     }
@@ -133,12 +170,127 @@ void UsbHostPorts::ehci_command(std::uint32_t value) {
         ehci_.frame = frame;
         ehci_.started = now_();
     }
-    ehci_.command = value & ~kDoorbell;
-    if (value & kDoorbell) {
-        if (!(value & kRun) || !(value & kAsync))
-            return stop("the asynchronous list's doorbell while the list does not run");
-        ehci_.status |= kAdvanced;  // nothing is held of a list without transfers
+    // The doorbell is the controller's to clear, when it is in the list; until then it waits
+    // (docs/STANDINS.md, 227).
+    ehci_.command = value | (ehci_.command & kDoorbell);
+    if (ehci_.command & kDoorbell && value & kRun && value & kAsync) {
+        ehci_.command &= ~kDoorbell;
+        ehci_.status |= kAdvanced;  // nothing of a queue head is kept between visits
     }
+}
+
+// The change bits are cleared by a 1; enable only by a 0; connect and line state are not written.
+void UsbHostPorts::ehci_port(std::uint32_t value) {
+    if ((value & kPortReset) && !(ehci_.port & (kConnected | kPortReset)))
+        return stop("the reset of an empty port");
+    if (device_) {
+        if (value & ~kPortBits)
+            return stop("unknown bits in the port's register " + hex(value));
+        if (value & (kResume | kSuspend))
+            return stop("suspending the port is not modelled");
+        if (value & kPortCompanions && !(ehci_.port & kPortCompanions))
+            return stop("the port is given to the companion controller with a device in it");
+    }
+    const bool was_reset = ehci_.port & kPortReset;
+    ehci_.port &= ~(value & (kConnectChange | kEnableChange | kOverCurrentChange));
+    ehci_.port = (ehci_.port & ~(kPortPower | kPortCompanions)) | (value & (kPortPower | kPortCompanions));
+    if (!(value & kEnabled))
+        ehci_.port &= ~kEnabled;
+    update_port();
+    if (!(ehci_.port & kConnected))
+        return;
+    if (value & kPortReset && !was_reset) {
+        ehci_.port = (ehci_.port & ~kEnabled) | kPortReset;
+        gone_until_ = 0;
+        lists_.bus_reset();
+        device_->begin_bus_reset();
+    } else if (!(value & kPortReset) && was_reset) {
+        // Every device here is a high speed one: the port enables itself.
+        ehci_.port = (ehci_.port & ~kPortReset) | kEnabled;
+        device_->end_bus_reset();
+    }
+}
+
+void UsbHostPorts::update_port() {
+    const bool powered = (ehci_.port & (kPortPower | kPortCompanions)) == kPortPower;
+    const bool there = powered && device_ && device_->pulled_up();
+    if (there == bool(ehci_.port & kConnected))
+        return;
+    if (ehci_.port & kEnabled)
+        gone_until_ = time() + kGone;
+    ehci_.port &= ~(kConnected | kEnabled | kPortReset);
+    if (there)
+        ehci_.port |= kConnected;
+    if (powered) {  // a port without power, or the companion's, tells of nothing
+        ehci_.port |= kConnectChange;
+        ehci_.status |= kPortChange;
+    } else {
+        gone_until_ = 0;
+    }
+}
+
+// ---- EHCI's lists
+
+bool UsbHostPorts::lists_run() const {
+    return ehci_.command & kRun && ehci_.command & (kPeriodic | kAsync) && (ehci_.port & kEnabled || time() < gone_until_);
+}
+
+// The asking processor's time may be ahead of the scheduler's.
+Picoseconds UsbHostPorts::time() const { return std::max(now_(), scheduler_.now()); }
+
+void UsbHostPorts::visit_at(Picoseconds at) {
+    if (visit_event_ && visit_due_ <= at)
+        return;
+    scheduler_.cancel(visit_event_);
+    visit_due_ = at;
+    visit_event_ = scheduler_.schedule(at - scheduler_.now(), [this] { visit(); });
+    if (on_alarm_set)
+        on_alarm_set();
+}
+
+void UsbHostPorts::arm_visits() {
+    if (lists_run()) {
+        if (!visit_event_)
+            visit_at(time() + kMicroframe);
+    } else if (!device_changed_) {
+        scheduler_.cancel(visit_event_);
+        visit_event_ = 0;
+    }
+}
+
+// Soon again while something moves, else once a frame; a device's on_change brings the next one forward.
+void UsbHostPorts::visit() {
+    visit_event_ = 0;
+    device_changed_ = false;
+    update_port();
+    bool moved = false;
+    if (lists_run()) {
+        UsbLink* device = ehci_.port & kEnabled ? device_ : nullptr;
+        const std::uint32_t frame = ehci_read(0x1C) >> 3;
+        if (device && frame != sof_frame_ && device->wants_frames()) {
+            sof_frame_ = frame;
+            device->start_of_frame(frame & 0x7FF);
+        }
+        EhciLists::Pass pass;
+        try {
+            if (ehci_.command & kPeriodic && frame != periodic_frame_) {
+                const std::uint32_t size = (ehci_.command & kListSize) >> 2;
+                if (size == 3)
+                    return stop("a reserved size of the frame list");
+                periodic_frame_ = frame;
+                lists_.periodic(ehci_.periodic + 4 * (frame % (1024u >> size)), device, pass);
+            }
+            if (ehci_.command & kAsync)
+                lists_.asynchronous(ehci_.async, device, pass);
+        } catch (const EhciFault& fault) {
+            return stop(fault.what());
+        }
+        ehci_.status |= pass.status;
+        moved = pass.moved;
+    }
+    lines();
+    if (lists_run())
+        visit_at(time() + (moved ? kMicroframe : kFrame));
 }
 
 // ---- OHCI

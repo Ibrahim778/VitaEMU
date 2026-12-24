@@ -105,6 +105,13 @@ void register_usb_udc_tests(std::map<std::string, std::function<void()>>& tests)
 void register_usb_ports_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests);
+void register_ehci_tests(std::map<std::string, std::function<void()>>& tests);
+void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests);
+void register_router_tests(std::map<std::string, std::function<void()>>& tests);
+void register_network_tests(std::map<std::string, std::function<void()>>& tests);
+void register_router_udp_tests(std::map<std::string, std::function<void()>>& tests);
+void register_router_tcp_tests(std::map<std::string, std::function<void()>>& tests);
+void register_net_record_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_bridge_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_devkit_tests(std::map<std::string, std::function<void()>>& tests);

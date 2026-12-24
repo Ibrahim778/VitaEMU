@@ -396,7 +396,7 @@ void VitaMachine::map_devkit() {
 // modelled, and nothing can be plugged into the host controllers.
 void VitaMachine::map_usb() {
     for (unsigned n = 0; n < 3; n++) {
-        const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), cmep.diag, scheduler, [this] { return now(); });
+        const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), arm_bus, cmep.diag, scheduler, [this] { return now(); });
         host->on_ohci_interrupt = [this, n](bool level) { gic_->set_line(145 + 2 * n, level); };
         host->on_ehci_interrupt = [this, n](bool level) { gic_->set_line(146 + 2 * n, level); };
         host->on_alarm_set = [this] { wake_ends_slice(); };
@@ -432,8 +432,46 @@ void VitaMachine::attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log) {
 void VitaMachine::set_usb_cable(bool in) {
     if (in && !usb_host_)
         throw std::logic_error("VitaMachine: nothing at the other end of the USB cable");
+    if (in && adapter_)
+        throw std::logic_error("VitaMachine: the network adapter is in the connector");
+    usb_cable_ = in;
     cmep.pervasive().set_vbus(kUsbPort, in);
     udc_->set_cable(in);
+}
+
+void VitaMachine::attach_network(NetLink& network, const Lan9500::Mac& mac) {
+    if (network_)
+        throw std::logic_error("VitaMachine: there is a network already");
+    network_ = &network;
+    mac_ = mac;
+}
+
+VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to)
+    : port(in), network(to), chip(machine.mac_, machine.cmep.diag) {
+    chip.on_send = [this](ByteSpan frame) { network.send(frame); };
+    network.on_frame = [this](ByteSpan frame) { chip.receive(frame); };
+    network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
+    chip.set_cable(true);
+    chip.set_powered(true);
+    port.plug(&chip);
+}
+
+VitaMachine::Adapter::~Adapter() {
+    port.plug(nullptr);
+    network.detached();
+    network.on_frame = nullptr;
+}
+
+void VitaMachine::set_network_adapter(bool in) {
+    if (in == (adapter_ != nullptr))
+        return;
+    if (in && !network_)
+        throw std::logic_error("VitaMachine: no network for the adapter");
+    if (in && usb_cable_)
+        throw std::logic_error("VitaMachine: the USB cable is in the connector");
+    adapter_.reset();
+    if (in)
+        adapter_ = std::make_unique<Adapter>(*this, *usb_ports_[kUsbPort], *network_);
 }
 
 void VitaMachine::map_psp() {
@@ -645,7 +683,11 @@ void VitaMachine::set_controls(const Controls& controls) {
         run_motion(now());
         motion_->set_motion(controls.motion);
     }
+    // One plug goes out before the other goes in.
+    if (!controls.network_adapter)
+        set_network_adapter(false);
     set_usb_cable(controls.usb_cable);
+    set_network_adapter(controls.network_adapter);
 }
 
 void VitaMachine::on_syscon_request(bool level) {

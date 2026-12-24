@@ -24,11 +24,12 @@ struct InputStep {
 //   7100 lift
 //   8000 tap 480 272        for a tenth of a second
 //   9000 cable in           the USB cable; `cable out`
+//   9050 network in         the network's adapter; `network out`
 //   9100 tilt 45 -30        how it is held: pitch -90 to 90, roll -180 to 180, in degrees
 //   9200 turn -90           yaw, -180 to 180; to the left is positive
 //   9300 shake              until `still`
-// The steps come in the order of their times. std::invalid_argument, with the line's
-// number, for a line that is none of these.
-std::vector<InputStep> parse_input_script(const std::string& text);
+// The steps come in the order of their times; `start` is how things are before the first.
+// std::invalid_argument, with the line's number, for a line that is none of these.
+std::vector<InputStep> parse_input_script(const std::string& text, const Controls& start = {});
 
 }  // namespace vitaemu

@@ -1,26 +1,32 @@
-// A USB host controller with nothing plugged into its one port: EHCI registers (high speed)
+// A USB host controller with one port: EHCI registers (high speed)
 // and, from 0x200, those of its OHCI companion, as their public specifications have them. The
 // console has three, for USB ports 0 to 2; port 2's cable to a PC uses the device controller
-// (udc.h) instead. The lists in memory are not walked: with an empty port nothing can be in
-// them. docs/hardware/usb.md.
+// (udc.h) instead. EHCI's lists are walked while a high speed device is at the port
+// (ehci_lists.h); OHCI's never, so it shows nobody. docs/hardware/usb.md.
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <string>
 
+#include "core/bus.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/usb/ehci_lists.h"
+#include "hw/usb/usb_link.h"
 
 namespace vitaemu {
 
 class UsbHostPorts : public Device {
 public:
     static constexpr Addr kSize = 0x1000;
-    // now: the time of the processor that asks.
-    UsbHostPorts(std::string name, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now);
+    // memory: where the lists are. now: the time of the processor that asks.
+    UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now);
     ~UsbHostPorts() override;
+    // The one device at the port, a high-speed one, or nullptr. It stays there over a reset of the
+    // unit, and outlives it or is taken out first. The controller uses its on_change.
+    void plug(UsbLink* device);
 
     std::function<void(bool level)> on_ehci_interrupt, on_ohci_interrupt;
     std::function<void()> on_alarm_set;  // an event was put into the scheduler
@@ -35,6 +41,13 @@ private:
     void ehci_write(Addr offset, std::uint32_t value);
     void ehci_command(std::uint32_t value);
     void ehci_reset();
+    void ehci_port(std::uint32_t value);
+    void update_port();  // whether the device is there to be seen
+    bool lists_run() const;
+    Picoseconds time() const;
+    void visit_at(Picoseconds at);
+    void arm_visits();
+    void visit();
     std::uint32_t ohci_read(Addr offset) const;
     void ohci_write(Addr offset, std::uint32_t value);
     void ohci_reset();
@@ -44,6 +57,7 @@ private:
     void stop(const std::string& why);
 
     std::string name_;
+    Bus& memory_;
     Diagnostics& diag_;
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;
@@ -57,6 +71,12 @@ private:
             hub_a, hub_b, port;
         Picoseconds started;
     } ohci_{};
+    UsbLink* device_ = nullptr;
+    EhciLists lists_;
+    std::uint64_t visit_event_ = 0;  // the next look at the lists, in the scheduler; 0: none
+    Picoseconds visit_due_ = 0, gone_until_ = 0;  // gone_until_: the lists still run for a device pulled out
+    bool device_changed_ = false;    // its on_change asks for a visit, list or not
+    std::uint32_t periodic_frame_ = ~0u, sof_frame_ = ~0u;
     std::uint64_t frame_event_ = 0;  // in the scheduler; 0: none
     bool ehci_line_ = false, ohci_line_ = false;
 };

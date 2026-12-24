@@ -43,6 +43,9 @@ constexpr struct {
     {button::select, 5, 0},   {button::l, 5, 1},         {button::r, 5, 2},      {button::start, 5, 3},
     {button::volume_up, 11, 2}, {button::volume_down, 11, 3}, {button::ps, 11, 5}, {button::power, kButtonPort, kButtonBit},
 };
+// The multi connector: a level that says what is in it, and a pin that a network adapter ties
+// to ground. docs/STANDINS.md 218.
+constexpr unsigned kConnectorPort = 2, kConnectorBit = 0, kConnector = 11, kNothingIn = 0x3FF, kAdapterIn = 0;
 constexpr unsigned kFirstStick = 15;  // ANI15 the left one's x, then down to ANI12
 
 bool all_erased(ByteSpan data) {
@@ -135,7 +138,7 @@ struct ErnieBoard::Parts {
             diag.mask_range(s.address, s.size);
         }
         diag.mask_range(0xFFF50, 1);
-        adc.set_level(11, 0x3FF);  // the multi connector, with nothing in it
+        adc.set_level(kConnector, kNothingIn);
         for (unsigned axis = 0; axis < controls.sticks.size(); axis++)
             adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
         cpu.set_interrupts(&interrupts);
@@ -272,6 +275,10 @@ struct ErnieBoard::Parts {
                 else
                     touch[0].up(id);
             }
+        if (next.network_adapter != controls.network_adapter) {
+            pins[kConnectorPort] ^= 1u << kConnectorBit;
+            adc.set_level(kConnector, next.network_adapter ? kAdapterIn : kNothingIn);
+        }
         controls = next;
     }
 

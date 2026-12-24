@@ -752,6 +752,13 @@ int main(int argc, char** argv) {
     register_usb_host_tests(all);
     register_usb_bridge_tests(all);
     register_usb_folder_tests(all);
+    register_ehci_tests(all);
+    register_lan9500_tests(all);
+    register_router_tests(all);
+    register_network_tests(all);
+    register_router_udp_tests(all);
+    register_router_tcp_tests(all);
+    register_net_record_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)

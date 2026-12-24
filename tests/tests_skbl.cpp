@@ -560,6 +560,57 @@ void kernel_shows_logo() {
     CHECK(hex_of(sha256(shown)) == "7d7d89c978704045f6f6d6540809ad84c18e6f203bb1854bbbdc9f53ecf90285");
 }
 
+// With the network's adapter in the connector the kernel makes port 2 a host, finds the
+// adapter there and gives it an address: the port is enabled and the lists run.
+void kernel_finds_adapter() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    struct Nobody : NetLink {
+        void attached(Scheduler&, Turn) override {}
+        void detached() override {}
+        void send(ByteSpan) override {}
+    } network;
+    struct Program : MtpProgram {
+        void attached(MtpLink&) override {}
+        void detached() override {}
+        void event(const MtpMessage&) override {}
+    };
+    Skbl s(real);
+    s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5});
+    Controls in;
+    in.network_adapter = true;
+    s.vm.set_controls(in);
+    std::uint32_t port = 0, command = 0;
+    for (int i = 0; i < 4000 && !(port & 4) && !s.vm.cmep.diag.stopped(); i++) {
+        s.vm.run(1'000'000);
+        CHECK(s.vm.arm_bus.read(armmap::usb_host[2] + 0x54, 4, port) && s.vm.arm_bus.read(armmap::usb_host[2] + 0x10, 4, command));
+    }
+    CHECK(!s.vm.cmep.diag.stopped() && (port & 5) == 5 && (command & 0x21) == 0x21);
+    // Then the ring has a queue for a pipe with data, of a device that has been given an address.
+    const auto word = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(s.vm.arm_bus.read(at, 4, v));
+        return v;
+    };
+    bool found = false;
+    for (int i = 0; i < 1000 && !found && !s.vm.cmep.diag.stopped(); i++) {
+        s.vm.run(1'000'000);
+        std::uint32_t at = word(armmap::usb_host[2] + 0x28) & ~31u;
+        for (int n = 0; n < 16 && at && !found; n++, at = word(at) & ~31u)
+            found = (word(at + 4) & 0x7F) && (word(at + 4) >> 8 & 0xF);
+    }
+    CHECK(!s.vm.cmep.diag.stopped() && found);
+    // Pulled out while the driver uses it, and the cable to a PC put in instead.
+    Controls cable;
+    cable.usb_cable = true;
+    s.vm.set_controls(cable);
+    for (int i = 0; i < 300 && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);
+    CHECK(!s.vm.cmep.diag.stopped() && !(word(armmap::usb_host[2] + 0x54) & 5));
+}
+
 // The same console and settings give the same run, to the instruction: this one and
 // kernel_starts's.
 void skbl_repeatable() {
@@ -747,6 +798,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_starts"] = kernel_starts;
     tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["kernel_shows_logo"] = kernel_shows_logo;
+    tests["kernel_finds_adapter"] = kernel_finds_adapter;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

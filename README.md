@@ -17,13 +17,13 @@ Its own applications start from there: Settings, Browser, Trophies, Videos, Musi
 cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tried yet.
 
 Content Manager reaches a PC over an emulated USB cable (`--usb`, below): Videos, Music and Photos play
-and show what is there.
+and show what is there. With `--network` the console has a wired network, and its Browser opens web pages.
 
 **What does not work yet**
 
 - **Speed.** On a fast PC the home screen and Settings run about 1.5 times slower than on the console,
   and starting up 3 to 5 times slower: the home screen is there after about half a minute.
-- **Network.** There is none.
+- **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
   on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts there up to its first
@@ -152,7 +152,8 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
-            [--kit-port <n>]
+            [--kit-port <n>] [--usb qcma|<folder>]
+            [--network test|internet|<recording> [--network-lan] [--network-record <file>]]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -198,6 +199,13 @@ reported as information ("stopped beyond what this build models"). Anything else
   connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
   then sees a console on the network; it has to run first. The cable begins unplugged: press `U`, or
   give `cable in` to `--input`.
+- `--network test` puts a USB network adapter into the console's connector, with a small network inside the emulator behind it
+  that reaches nothing outside. `--network internet` goes on from there to the internet through this PC, but not to this PC itself,
+  to PlayStation Network, or, without `--network-lan`, to your home network. Without the option there is no
+  network. The adapter is in from the start; `N` takes it out and puts it in again, as do `network out` and `network in`
+  in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
+- `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
+  again, without the network. The file holds what you did there; do not give it away.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
   machine's own clock. With `--window` it is heard: each sound once it is over, at its right
   speed, because the machine is slower than that.
@@ -216,10 +224,11 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,
-  `irq`, `cp`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
+  `irq`, `cp`, `net`, separated by commas. `arm` is what a core does: leaving reset, exceptions,
   changes of world, sleep and wake. `irq` is what the interrupt controller does:
   interrupts sent, taken and ended, and the cores' lines. `cp` is each packet between the
-  kit and its communication processor: link, protocol, code and size. Values read from or written to key registers, and the
+  kit and its communication processor: link, protocol, code and size. `net` is each frame on the network: kind,
+  addresses and size. Values read from or written to key registers, and the
   data registers of the syscon port, the eMMC and the big-number unit, are shown as
   `<masked>`.
 
@@ -244,6 +253,13 @@ Manager brought from a PC.
 `--window --usb D:\vita\media`, press `U` on the home screen, and open Content Manager (second page) and its
 "Copy Content". Of the ways to connect choose the USB cable, then from the PC to the console. MP3, AAC and WAV
 sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
+
+**Network.** This needs a console in development mode, as `console new` makes them without `--release`: the others do not offer the
+adapter. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
+end, "Save Access Point Manually", choose "USB Ethernet", and tick "Wi-Fi" on the page behind. "Connect" there stays grey, because the
+console has no Wi-Fi chip; open the Browser instead, and it connects. From then on the console connects by itself as it
+starts, and shows the sign of a wired network in the bar at the top. Pages have to be ones a browser of its age can show.
+More in [network.md](docs/hardware/network.md).
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):
