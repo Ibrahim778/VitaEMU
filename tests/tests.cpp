@@ -10,7 +10,10 @@
 #endif
 #include <crtdbg.h>
 #include <cstdlib>
+#else
+#include <unistd.h>
 #endif
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -690,6 +693,32 @@ Bytes tu_spkg(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::
 Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { return build_pup(entries); }
 KeyStore tu_keys() { return store_with_spkg_key(kFakeKey32); }
 
+// Temporary files of this process alone, gone when it ends: another build's tests can run beside it.
+struct OwnTemp {
+    fs::path dir;
+    OwnTemp() {
+        // What a run that was killed left behind, after a day
+        std::error_code ignored;
+        for (const auto& old : fs::directory_iterator(fs::temp_directory_path(), ignored))
+            if (old.path().filename().string().starts_with("vitaemu_tests_") && fs::last_write_time(old.path(), ignored) < fs::file_time_type::clock::now() - std::chrono::hours(24))
+                fs::remove_all(old.path(), ignored);
+#ifdef _WIN32
+        dir = fs::temp_directory_path() / ("vitaemu_tests_" + std::to_string(GetCurrentProcessId()));
+        fs::create_directories(dir);
+        _putenv_s("TMP", dir.string().c_str());
+        _putenv_s("TEMP", dir.string().c_str());
+#else
+        dir = fs::temp_directory_path() / ("vitaemu_tests_" + std::to_string(getpid()));
+        fs::create_directories(dir);
+        setenv("TMPDIR", dir.c_str(), 1);
+#endif
+    }
+    ~OwnTemp() {
+        std::error_code ignored;
+        fs::remove_all(dir, ignored);
+    }
+};
+
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failing run must end with an exit status, never a dialog box waiting for a click.
@@ -776,6 +805,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "\n");
         return 2;
     }
+    const OwnTemp temp;
     try {
         all.at(argv[1])();
     } catch (const TestSkip& e) {

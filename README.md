@@ -57,7 +57,9 @@ a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
 Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
 Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
 codec's own sound processor is left out.
-The cameras see a test card; films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
+The cameras see a test card, or a made-up room round the console (`--scene room`), where Panoramic Camera takes and saves a full
+round. Films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
+The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p.
 When the kernel crashes, its own crash screen comes up, and its memory dump and restart work.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
@@ -102,7 +104,7 @@ all the same.
 | ![Trophies](docs/images/trophies.png) Trophies | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
 | ![Videos](docs/images/videos.png) Videos | ![Music](docs/images/music.png) Music |
 | ![Browser](docs/images/browser.png) Browser | ![Content Manager](docs/images/content-manager.png) Content Manager |
-| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | |
+| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | ![A panorama](docs/images/panorama.png) Photos, with a panorama of the made-up room |
 
 ## Key files
 
@@ -166,6 +168,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
+            [--battery <percent>] [--hdmi <file>] [--scene room]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -204,8 +207,9 @@ reported as information ("stopped beyond what this build models"). Anything else
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
   picture; `lift`; `stick left` or `stick right` and two numbers from 0 to 255; `cable in`
-  or `cable out`; `tilt` and pitch (-90 to 90) and roll, or `turn` and yaw (both -180 to 180),
-  in whole degrees; or `shake` and `still`. `#` begins a comment. Example: `12000 push cross`.
+  or `cable out`; `hdmi in|out`; `charger in|out`; `battery` and a percentage; `tilt` and pitch (-90 to 90) and roll,
+  or `turn` and yaw (both -180 to 180), in whole degrees, and slowly with a time behind: `turn -40 in 4000`; or `shake`
+  and `still`. `#` begins a comment. Example: `12000 push cross`.
 - `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
   in the folder's `Music`, `Photos` and `Videos`, and writes there what the console sends. `--usb qcma`
   connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
@@ -226,6 +230,13 @@ reported as information ("stopped beyond what this build models"). Anything else
   speed, because the machine is slower than that.
 - `--microphone <file>` is what the console's microphone hears: a WAV file of 16 bits, from the start of the run, and
   silence after it. Without it the console hears silence. The microphone of your PC is never used.
+- `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The
+  battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %.
+- `--hdmi <file>` connects a monitor to the kit's HDMI socket and writes what it shows at the end of the run to a PNG file.
+  The firmware switches HDMI on by itself, at 720p, and sends its sound there. There is no HDCP.
+- `--scene room` puts a made-up room round the console. Both cameras see it from how the console is held; without it they
+  see a test card. A console installed earlier needs `vitaemu-fw console motion` once, for the right calibration of the
+  accelerometer: without it a panorama stays at its first picture.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--cp-time` is the time on the clock of the kit's communication processor as the run begins, in seconds since 1970;
