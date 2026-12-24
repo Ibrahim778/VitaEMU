@@ -12,7 +12,7 @@ namespace vitaemu {
 
 inline constexpr Picoseconds kK0rClock = 125'000;  // 8 MHz
 
-// Channels 2 and 3 of timer array 0 and channel 0 of array 1: interval and one-count.
+// Channels 1 to 4 of timer array 0 and channel 0 of array 1: interval and one-count.
 class K0rTimers {
 public:
     K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);

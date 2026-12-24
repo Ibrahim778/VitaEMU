@@ -4,6 +4,7 @@
 #include <cstring>
 #include <random>
 
+#include "core/ram_gate.h"
 #include "hw/gpu/gpu_queues.h"
 #include "hw/gpu/pds.h"
 #include "hw/gpu/sgx.h"
@@ -250,6 +251,32 @@ void gpu_texture_changes() {
     }
 }
 
+// A texture left to another thread, which fails there with its new memory half read: the next
+// scene must not take it for one that is up to date.
+void gpu_texture_failed_later() {
+    World w;
+    GpuView view = w.view();
+    const std::uint32_t at = w.put(Words(1024, 1), 4096);
+    std::uint8_t* const page[] = {w.ram->bytes().data() + (kData - kDram) + (at - kGpu)};
+    if (!ram_gate::inside(page[0]))
+        return;  // a host without gates
+    TextureCache cache;
+    const TextureWords words = texture_words(3, 0x0C, 8, 8, at);
+    CHECK(cache.get(view, words).pixel(0, 0) == 1);
+    w.memory().set_word(at, 7);
+    cache.next_scene();
+    ram_gate::close(page);
+    TextureCache::Later later;
+    later.picture = 1;
+    cache.get(view, words, &later);
+    ram_gate::open(page);
+    CHECK(later.waiting.size() == 1);
+    later.waiting[0].palette.size = SIZE_MAX;  // no memory for it: that is the one way to fail so late
+    CHECK(throws<std::exception>([&] { later.load(); }));
+    cache.next_scene();
+    CHECK(cache.get(view, words).pixel(0, 0) == 7);
+}
+
 void gpu_texture_levels() {
     // 16 x 8 pixels and behind them their copies of 8 x 4, 4 x 2 and 2 x 1, each of one shade of red
     World w;
@@ -403,6 +430,7 @@ void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_texture_sampling"] = gpu_texture_sampling;
     tests["gpu_texture_eight_agree"] = gpu_texture_eight_agree;
     tests["gpu_texture_changes"] = gpu_texture_changes;
+    tests["gpu_texture_failed_later"] = gpu_texture_failed_later;
     tests["gpu_texture_levels"] = gpu_texture_levels;
     tests["gpu_microkernel"] = gpu_microkernel;
     tests["gpu_queue_order"] = gpu_queue_order;

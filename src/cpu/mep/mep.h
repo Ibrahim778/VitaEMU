@@ -56,6 +56,8 @@ public:
     std::uint32_t ctrl[32] = {};  // raw values, numbered as in mepreg; [0] is not used (see pc())
 
     RunResult run(std::uint64_t max_cycles) override;
+    // From a device, inside `run`: it returns after this instruction, as if its budget were spent.
+    void end_run() { budget_ = 0; }
     void set_irq(unsigned line, bool level) override;
     void reset() override;
     std::uint32_t pc() const override { return pc_; }
@@ -142,6 +144,7 @@ private:
     // between. Nothing else about a repeat loop is kept outside the three registers.
     bool repeat_tail_ = false;
     std::uint64_t instructions_ = 0;
+    std::uint64_t budget_ = 0;  // of the run that is going on
     std::uint64_t clock_hz_ = 56'000'000;
 };
 

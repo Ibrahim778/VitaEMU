@@ -1791,6 +1791,36 @@ void vita_machine_memory_map() {
     CHECK(throws<std::out_of_range>([&] { m.core(4); }));
 }
 
+// The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
+void vita_machine_video_ram() {
+    VitaMachine m(small());
+    constexpr Addr first = 0x20000000, last = 0x27FFFFFC;
+    std::uint32_t v = 1;
+    CHECK(m.arm_bus.read(first, 4, v) && v == 0 && m.arm_bus.read(last, 4, v) && v == 0);
+    CHECK(!m.arm_bus.read(first - 4, 4, v) && !m.arm_bus.read(last + 4, 4, v));
+    CHECK(!m.cmep.bus.read(first, 4, v) && !m.cmep.bus.read(last, 4, v));
+    CHECK(m.arm_bus.write(last, 4, 0x71DE0A11) && m.arm_bus.write(first + 0x204, 4, arm::kBxLr));
+    CHECK(m.arm_bus.write(first + 0x200, 4, arm::add_imm(6, 6, 5)));
+    // A core reads it, writes it and runs code in it.
+    arm::Prog p = arm::park_other_cores();
+    p.li(0, static_cast<std::uint32_t>(last));
+    p.op(arm::ldr(1, 0, 0));
+    p.li(2, static_cast<std::uint32_t>(first));
+    p.op(arm::str(1, 2, 0x100));
+    p.li(3, static_cast<std::uint32_t>(first + 0x200));
+    p.op(arm::blx(3));
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(10'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    CHECK(m.core(0).reg(1) == 0x71DE0A11 && m.core(0).reg(6) == 5);
+    CHECK(m.arm_bus.read(first + 0x100, 4, v) && v == 0x71DE0A11);
+    // What two runs are compared by has it, and what a sleep keeps is the same memory.
+    const auto all = m.memory();
+    const auto video = std::find_if(all.begin(), all.end(), [](ByteSpan s) { return s.size() == 0x8000000; });
+    CHECK(video != all.end() && rd32(*video, 0x100) == 0x71DE0A11 && rd32(*video, 0x7FFFFFC) == 0x71DE0A11);
+}
+
 // The VIP as its driver starts it: image, memory, clock and gate, and the reset let go. Two of
 // the mailbox's words are its own, whatever happens to Venezia.
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
@@ -2961,6 +2991,80 @@ void vita_machine_mailbox_interrupt() {
     CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
     CHECK(m.core(0).reg(7) == 200 && m.core(0).reg(5) == 0x101 && (m.core(0).reg(6) & 0x1F) == 0x16);
     CHECK(m.core(0).reg(10) == 1 && m.core(0).reg(9) == 1 && m.cmep.mailbox().to_arm() == 0);
+}
+
+// A line that the Cmep raises reaches a core at the Cmep's own time, however long the Cmep's
+// turn is and whatever it does after.
+void vita_machine_cmep_line_in_time() {
+    std::string first;
+    for (const std::uint64_t slice : {1u, 1000u, 3000u}) {
+        MachineOptions o = small();
+        o.cmep_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p = arm::park_other_cores();
+        p.li(0, armmap::gic_distributor);
+        p.li(1, armmap::gic_cpu);
+        p.li(4, armmap::mailbox);
+        p.li(5, armmap::gpio0);
+        p.li(6, 0x00200000);                         // code 0x20
+        p.op(arm::mov_imm(2, 0xF8));
+        p.op(arm::str(2, 1, 4));
+        p.op(arm::mov_imm(2, 1));
+        p.op(arm::str(2, 1, 0));
+        p.op(arm::str(2, 0, 0));
+        p.op(0xE5C02000u | 0x8C8);                   // strb r2, [r0, #0x8C8]: interrupts 200 and 201 to core 0
+        p.op(0xE5C02000u | 0x8C9);
+        p.li(2, 0x300);
+        p.op(arm::str(2, 0, 0x118));
+        const std::uint32_t again = p.here();
+        p.op(arm::kWfi);                             // a line ends it, though the core masks interrupts
+        p.op(arm::str(6, 5, 8));
+        p.op(arm::add_lsl(6, 6, 2, 8));              // r2 is 0x300: the next code is 0x23
+        p.op(arm::ldr(7, 1, 0x0C));
+        p.op(arm::ldr(3, 4, 0x00));
+        p.op(arm::str(3, 4, 0x00));
+        p.op(arm::ldr(3, 4, 0x04));
+        p.op(arm::str(3, 4, 0x04));
+        p.op(arm::str(7, 1, 0x10));
+        p.b(again);
+        load_arm(m, p);
+
+        Asm a(cmepmap::sram);
+        emit_release(a);
+        a.li(r4, cmepmap::mailbox);
+        a.li(r5, cmepmap::gpio0);
+        a.movi8(r6, 1);
+        const auto wait = [&a](const char* label) {
+            a.movu16(r3, 3000);
+            a.label(label);
+            a.addi(r3, -1);
+            a.bnez(r3, label);
+        };
+        wait("one");
+        a.li(r7, 0x00100000);
+        a.sw16(r7, 8, r5);                           // code 0x10
+        a.sw16(r6, 0x00, r4);
+        wait("two");
+        a.li(r7, 0x00110000);
+        a.sw16(r7, 8, r5);                           // code 0x11
+        a.sw16(r6, 0x04, r4);
+        wait("three");
+        a.sleep();
+        start(m.cmep, a);
+
+        CHECK(m.run(1'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        const std::pair<const char*, const char*> codes[] = {{"0x10", "0x20"}, {"0x11", "0x23"}};
+        for (const auto& [sent, taken] : codes) {
+            const MachineEvent* const from = find_progress(m, sent);
+            const MachineEvent* const to = find_progress(m, taken);
+            CHECK(from && to);
+            // Two of the Cmep's instructions, at 56 MHz, and at most two of the core's.
+            CHECK(to->time > from->time && to->time - from->time <= 2 * 17'858 + 2 * o.arm_ps_per_instruction);
+        }
+        if (first.empty())
+            first = m.digest();
+        CHECK(!first.empty() && m.digest() == first);
+    }
 }
 
 // A question and its answer on the mailbox's second channel, each announced by an
@@ -4745,6 +4849,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
     tests["vita_machine_usb"] = vita_machine_usb;
+    tests["vita_machine_video_ram"] = vita_machine_video_ram;
     tests["vita_machine_usb_hosts"] = vita_machine_usb_hosts;
     tests["vita_machine_vip"] = vita_machine_vip;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
@@ -4770,6 +4875,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_sgi_wakes"] = vita_machine_sgi_wakes;
     tests["vita_machine_second_mailbox"] = vita_machine_second_mailbox;
     tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
+    tests["vita_machine_cmep_line_in_time"] = vita_machine_cmep_line_in_time;
     tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
     tests["vita_machine_timer"] = vita_machine_timer;
     tests["vita_machine_alarm"] = vita_machine_alarm;

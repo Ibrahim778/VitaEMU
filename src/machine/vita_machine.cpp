@@ -806,6 +806,8 @@ Picoseconds VitaMachine::now() {
 void VitaMachine::wake_ends_slice() {
     if (is_arm(running_))
         cores_[running_ - kArm0]->end_run();
+    else if (running_ == kCmep)
+        cmep.cpu.end_run();
 }
 
 void VitaMachine::on_cmep_reset(bool held) {
