@@ -168,7 +168,7 @@ Bytes mp4() {
     return file;
 }
 
-// Photos: p.jpg 256. Videos: a.mp4 257, b.mp4 258, sub 259, sub/c.mp4 260. No Music.
+// Photos: the folder of the loose ones 256, p.jpg 257. Videos: a.mp4 258, b.mp4 259, sub 260, sub/c.mp4 261. No Music.
 fs::path make_folder(const std::string& name) {
     const fs::path root = scratch_dir(name);
     write_file(root / "Videos" / "sub" / "c.mp4", Bytes(300, 3));
@@ -218,26 +218,30 @@ void folder_host_lists() {
     const std::string videos = c.list(3);
     const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4"), s = videos.find("name=\"sub\"");
     CHECK(a < b && b < s && s != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4"));
-    CHECK(has(videos, "<video index=\"0\" ohfiParent=\"3\" ohfi=\"257\""));
+    CHECK(has(videos, "<video index=\"0\" ohfiParent=\"3\" ohfi=\"258\""));
     CHECK(has(videos, "title=\"a\" fileName=\"a.mp4\" fileFormatType=\"1\" statusType=\"1\""));
     CHECK(has(videos, "dateTimeCreated=\"2020-09-13T12:26:40+00:00\""));
     CHECK(has(videos, "codecType=\"3\" width=\"640\" height=\"360\"") && has(videos, "duration=\"2500\""));
-    CHECK(has(videos, "<folder index=\"2\" ohfiParent=\"3\" ohfi=\"259\" size=\"300\""));
+    CHECK(has(videos, "<folder index=\"2\" ohfiParent=\"3\" ohfi=\"260\" size=\"300\""));
     CHECK(has(videos, "type=\"67108865\"") && has(videos, "numOfItems=\"1\""));
     const std::string second = c.list(3, 1, 1);
     CHECK(has(second, "index=\"1\"") && has(second, "b.mp4") && !has(second, "a.mp4") && !has(second, "sub"));
-    CHECK(has(c.list(259), "fileName=\"c.mp4\"") && !has(c.list(3, 9, 1), "<video"));
-    CHECK(has(c.list(2), "width=\"64\" height=\"48\""));
+    CHECK(has(c.list(260), "fileName=\"c.mp4\"") && !has(c.list(3, 9, 1), "<video"));
+    // The Photos application opens the first entry as a folder: loose pictures are in one.
+    const std::string photos = c.list(2);
+    CHECK(has(photos, "<folder index=\"0\" ohfiParent=\"2\" ohfi=\"256\"") && has(photos, "name=\"Photos\""));
+    CHECK(!has(photos, "<photo") && has(photos, "numOfItems=\"1\""));
+    CHECK(has(c.list(256), "width=\"64\" height=\"48\"") && has(c.list(256), "ohfiParent=\"256\""));
 
-    c.answers[0x9536] = words({258, 0});
+    c.answers[0x9536] = words({259, 0});
     c.event(0xC124, {7});
     CHECK(has(c.xml(0x9515), "b.mp4") && !has(c.xml(0x9515), "a.mp4") && c.reported(0x2001));
 
-    c.answers[0x9537] = words({2, 258, 259});
+    c.answers[0x9537] = words({2, 259, 260});
     c.event(0xC123, {7});
-    Bytes total = words({500, 0, 2, 258, 259});
+    Bytes total = words({500, 0, 2, 259, 260});
     CHECK(c.request(0x9535)->data == total && c.reported(0x2001));
-    c.answers[0x9537] = words({0x40000000, 258});  // a count the data does not hold
+    c.answers[0x9537] = words({0x40000000, 259});  // a count the data does not hold
     c.event(0xC123, {7});
     CHECK(c.reported(0x2002));
 
@@ -264,7 +268,7 @@ void folder_host_sends_object() {
     write_file(root / "Photos" / "q.png", big);
     Console c(root);
     c.connect();
-    c.event(0xC107, {7, 257, kTarget});  // q.png
+    c.event(0xC107, {7, 258, kTarget});  // q.png
     const Sent* info = c.request(0x100C);
     const Sent* object = c.request(0x100D);
     CHECK(info && object && info->parameters == (std::vector<std::uint32_t>{0x20002, kTarget}));
@@ -276,22 +280,22 @@ void folder_host_sends_object() {
     CHECK(c.reported(0x2001) && c.sent.back().parameters == (std::vector<std::uint32_t>{7, 0x2001, 0x1234}));
     CHECK(has(c.log.back(), "q.png"));
 
-    c.event(0xC107, {7, 260, kTarget});  // a folder
+    c.event(0xC107, {7, 261, kTarget});  // a folder
     CHECK(!c.request(0x100C) && c.reported(0xA01F));
     c.event(0xC107, {7, 9999, kTarget});
     CHECK(c.reported(0xA003));
 
-    c.event(0xC110, {7, 256, 0});  // the small JPEG is its own thumbnail
+    c.event(0xC110, {7, 257, 0});  // the small JPEG is its own thumbnail
     const Bytes thumb = *c.request(0x9516)->data;
     const std::size_t at = 4 + rd32(thumb, 0);
     CHECK(has(c.xml(0x9516), "<thumbnail") && has(c.xml(0x9516), "width=\"64\""));
     CHECK(has(c.xml(0x9516), " type=\"0\"") && has(c.xml(0x9516), "fromType=\"2\""));
     CHECK(rd64(thumb, at) == jpeg(64, 48).size() && Bytes(thumb.begin() + at + 8, thumb.end()) == jpeg(64, 48));
     CHECK(c.reported(0x2001));
-    c.event(0xC110, {7, 257, 0});  // a PNG: there is none
+    c.event(0xC110, {7, 258, 0});  // a PNG: there is none
     CHECK(!c.request(0x9516) && c.reported(0xA004));
 
-    Bytes part = words({257, 1000, 0, 64, 0});  // handle, 64-bit offset, 64-bit size
+    Bytes part = words({258, 1000, 0, 64, 0});  // handle, 64-bit offset, 64-bit size
     c.answers[0x952B] = part;
     c.event(0xC115, {7});
     const Bytes& piece = *c.request(0x952C)->data;
@@ -322,9 +326,9 @@ void folder_host_receives_object() {
     CHECK(c.request(0x1009)->parameters == std::vector<std::uint32_t>{0x55} && c.reported(0x2001));
     CHECK(read_all(root / "Photos" / "p (2).jpg") == photo);
     CHECK(read_all(root / "Photos" / "p.jpg") == jpeg(64, 48));  // what was there stays
-    c.event(0xC104, {7, 2, 0});
+    c.event(0xC104, {7, 256, 0});
     CHECK(c.request(0x9513)->parameters.at(1) == 2);
-    c.answers[0x9534] = words({259, 0, 0x55});  // into Videos/sub
+    c.answers[0x9534] = words({260, 0, 0x55});  // into Videos/sub
     c.answers[0x1008] = object_info("d.mp4", 3);
     c.answers[0x1009] = Bytes{1, 2, 3};
     c.event(0xC122, {7});

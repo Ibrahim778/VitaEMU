@@ -59,6 +59,7 @@ private:
 
     void scan(const std::filesystem::path& dir, std::uint32_t parent, int category, int depth);
     std::uint32_t add(const std::filesystem::path& path, std::uint32_t parent, int category, bool folder);
+    std::uint32_t photos();
     const Item* find(std::uint32_t ohfi) const;
     std::vector<const Item*> children(std::uint32_t parent) const;
     std::uint64_t total_size(const Item& item) const;
@@ -92,6 +93,7 @@ private:
     void save_object(std::uint32_t destination, std::uint32_t handle, const std::string& name);
 
     std::filesystem::path root_;
+    std::uint32_t photos_ = 0;  // the folder that shows the pictures of no other folder; 0: there are none
     Scheduler& scheduler_;
     UsbLog log_;
     MachineClock clock_;

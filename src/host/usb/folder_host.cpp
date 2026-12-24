@@ -44,6 +44,7 @@ const Type kTypes[] = {
     {".mp4", 3, 1, 0},
 };
 const char* const kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
+constexpr int kPhotos = 2;
 const std::uint32_t kFolderMask[] = {0x01000000, 0x02000000, 0x04000000};
 
 std::string lower(std::string s) {
@@ -356,17 +357,31 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
         }
     }
     std::sort(found.begin(), found.end());
+    const auto offered = [&](const fs::path& path) {
+        const Type* t = type_of(path);
+        return fs::symlink_status(path, ec).type() == fs::file_type::regular && t && t->category == category &&
+               fs::file_size(path, ec) <= kMaxObject && !ec;
+    };
+    const bool loose = category == kPhotos && depth == 0;
+    if (loose && std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); }))
+        photos();  // before the others
     for (const auto& [name, path] : found) {
         // links and junctions are left out: nothing outside the folder is offered
         const fs::file_type type = fs::symlink_status(path, ec).type();
         if (type == fs::file_type::directory && depth < kMaxDepth) {
             scan(path, add(path, parent, category, true), category, depth + 1);
-        } else if (type == fs::file_type::regular) {
-            const Type* t = type_of(path);
-            if (t && t->category == category && fs::file_size(path, ec) <= kMaxObject && !ec)
-                add(path, parent, category, false);
+        } else if (offered(path)) {
+            add(path, loose ? photos() : parent, category, false);
         }
     }
+}
+
+// The Photos application takes the first entry of its list for a folder and waits for ever if it
+// is a picture. So the pictures that lie in no folder of their own are shown in one.
+std::uint32_t FolderHost::photos() {
+    if (!photos_)
+        photos_ = add(root_ / kFolders[kPhotos - 1], kPhotos, kPhotos, true);
+    return photos_;
 }
 
 const FolderHost::Item* FolderHost::find(std::uint32_t ohfi) const {
@@ -434,6 +449,7 @@ void FolderHost::attached(MtpLink& link) {
     detached();
     link_ = &link;
     items_.clear();
+    photos_ = 0;
     std::error_code ec;
     for (int category = 1; category <= 3; category++) {
         const fs::path dir = root_ / kFolders[category - 1];
@@ -802,7 +818,7 @@ void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, co
         if (folder && !(folder->folder && folder->category == category))
             folder = nullptr;
         const fs::path dir = folder ? folder->path : root_ / kFolders[category - 1];
-        const std::uint32_t parent = folder ? folder->ohfi : static_cast<std::uint32_t>(category);
+        const std::uint32_t parent = folder ? folder->ohfi : category == kPhotos ? photos() : static_cast<std::uint32_t>(category);
         std::error_code ec;
         fs::create_directories(dir, ec);
         const fs::path wanted = from_utf8(name);
