@@ -27,10 +27,14 @@ public:
 
     // Timer channel 0: one count per processor cycle (divided by 2^divider).
     bool timer_enabled() const { return (timer_enable_ & 1) != 0; }
-    void tick();
+    void tick() {
+        if (++timer_prescale_ >= (1u << timer_divider_))
+            count();
+    }
 
 private:
     void evaluate();
+    void count();
     unsigned level_of(unsigned channel) const;
 
     std::uint32_t lines_ = 0;

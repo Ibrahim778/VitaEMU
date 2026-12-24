@@ -1,11 +1,25 @@
 #include "core/bus.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
 namespace vitaemu {
+namespace {
+
+static_assert(std::endian::native == std::endian::little);
+std::uint32_t get(const std::uint8_t* p, unsigned size) {
+    std::uint32_t value = 0;
+    switch (size) {
+    case 1: return p[0];
+    case 2: std::memcpy(&value, p, 2); return value;
+    default: std::memcpy(&value, p, 4); return value;
+    }
+}
+
+}  // namespace
 
 void Bus::insert(Region region) {
     if (region.size == 0)
@@ -15,6 +29,7 @@ void Bus::insert(Region region) {
     for (const Region& r : regions_)
         if (region.base < std::uint64_t{r.base} + r.size && r.base < std::uint64_t{region.base} + region.size)
             throw std::logic_error(std::string("mapping ") + region.name + " overlaps " + r.name);
+    last_ = 0;
     regions_.insert(std::upper_bound(regions_.begin(), regions_.end(), region,
                                      [](const Region& a, const Region& b) { return a.base < b.base; }),
                     std::move(region));
@@ -44,6 +59,11 @@ void Bus::map_device(Addr base, Addr size, std::shared_ptr<Device> device) {
 }
 
 const Bus::Region* Bus::find(Addr addr, std::uint64_t size) const {
+    if (const std::size_t last = last_.load(std::memory_order_relaxed); last < regions_.size()) {
+        const Region& r = regions_[last];
+        if (addr >= r.base && std::uint64_t{addr} - r.base + size <= r.size)
+            return &r;
+    }
     auto it = std::upper_bound(regions_.begin(), regions_.end(), addr,
                                [](Addr a, const Region& r) { return a < r.base; });
     if (it == regions_.begin())
@@ -51,6 +71,7 @@ const Bus::Region* Bus::find(Addr addr, std::uint64_t size) const {
     --it;
     if (std::uint64_t{addr} + size > std::uint64_t{it->base} + it->size)
         return nullptr;
+    last_.store(static_cast<std::size_t>(it - regions_.begin()), std::memory_order_relaxed);
     return &*it;
 }
 
@@ -58,10 +79,7 @@ bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault) 
     const Region* r = (size == 1 || size == 2 || size == 4) ? find(addr, size) : nullptr;
     if (r && r->ram) {
         const std::uint8_t* p = r->ram->bytes().data() + r->ram_offset + (addr - r->base);
-        std::uint32_t v = 0;
-        for (unsigned i = 0; i < size; i++)
-            v |= std::uint32_t{p[i]} << (8 * i);
-        value = v;
+        value = get(p, size);
         return true;
     }
     if (r) {
@@ -83,8 +101,11 @@ bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault) 
     const Region* r = (size == 1 || size == 2 || size == 4) ? find(addr, size) : nullptr;
     if (r && r->ram) {
         std::uint8_t* p = r->ram->bytes().data() + r->ram_offset + (addr - r->base);
-        for (unsigned i = 0; i < size; i++)
-            p[i] = static_cast<std::uint8_t>(value >> (8 * i));
+        switch (size) {
+        case 1: *p = static_cast<std::uint8_t>(value); break;
+        case 2: std::memcpy(p, &value, 2); break;
+        default: std::memcpy(p, &value, 4); break;
+        }
         return true;
     }
     if (r) {
@@ -106,6 +127,11 @@ bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault) 
 std::uint8_t* Bus::ram(Addr addr, std::size_t size) {
     const Region* r = find(addr, size);
     return r && r->ram ? r->ram->bytes().data() + r->ram_offset + (addr - r->base) : nullptr;
+}
+
+Bus::Window Bus::window(Addr addr) const {
+    const Region* r = find(addr, 1);
+    return r && r->ram ? Window{r->base, r->size, r->ram->bytes().data() + r->ram_offset} : Window{};
 }
 
 bool Bus::read_block(Addr addr, std::span<std::uint8_t> out) const {

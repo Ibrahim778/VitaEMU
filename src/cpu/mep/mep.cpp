@@ -225,23 +225,36 @@ bool MepCpu::take_pending_interrupt() {
     return false;
 }
 
-bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
-    BusFault f;
-    if (bus_.read(lane(addr, size), size, value, &f))
+inline bool MepCpu::fetch(std::uint32_t addr, unsigned size, std::uint32_t& value) {
+    const Addr at = lane(addr, size);
+    if (code_.has(at, size) && code_mappings_ == bus_.mappings()) {
+        const std::uint8_t* const p = code_.bytes + (at - code_.base);
+        value = size == 2 ? std::uint32_t{p[0]} | std::uint32_t{p[1]} << 8 : rd32(ByteSpan(p, 4), 0);
         return true;
+    }
+    return fetch_slowly(at, size, value);
+}
+
+bool MepCpu::fetch_slowly(Addr at, unsigned size, std::uint32_t& value) {
+    BusFault f;
+    if (bus_.read(at, size, value, &f)) {
+        code_ = bus_.window(at);
+        code_mappings_ = bus_.mappings();
+        return true;
+    }
     f.access = Access::Execute;
     fault(f);
     return false;
 }
 
-bool MepCpu::run_instruction() {
+inline bool MepCpu::run_instruction() {
     std::uint32_t op = 0, ext = 0;
     if (!fetch(pc_, 2, op))
         return false;
     const MepInsn* insn = nullptr;
-    const int row = mep_first_word_index(static_cast<std::uint16_t>(op));
+    const int row = rows_[op & 0xFFFF];
     if (row >= 0)
-        insn = &mep_table()[static_cast<std::size_t>(row)];
+        insn = &table_[row];
     const bool two_words = row == -2 || (insn && insn->length == 4);
     if (two_words) {
         if (!fetch(pc_ + 2, 2, ext))
@@ -332,7 +345,7 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
         }
         if (done >= budget_)
             break;
-        if (!repeat_tail_)
+        if (!repeat_tail_ && (ctrl[mepreg::psw] & meppsw::iec))
             take_pending_interrupt();
 
         bus_.set_pc(pc_);

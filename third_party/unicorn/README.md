@@ -328,6 +328,48 @@ what is not modelled refused through the trace callback (`vita_cp_refuse`). Test
 - `qemu/target/arm/cpu.h`, `cpu.c`, `debug_helper.c`, `helper.c`, `internals.h`, `op_helper.c`, `translate.c`, `translate.h`,
   `unicorn_arm.c`: matching, counting, the registers.
 
+### 0025-pages-of-4k.patch
+
+Unicorn builds the ARM translator for pages of 1 KiB, which only cores before ARMv7 have. So the TLB took four
+entries, and four walks, for a page of 4 KiB, and translated blocks ended every 1 KiB. Now a page is 4 KiB.
+
+- `qemu/target/arm/cpu-param.h`; `qemu/include/exec/cpu-all.h`: the page mask is signed, as QEMU has it where the
+  size is chosen at run time.
+
+### 0026-one-jump-table.patch
+
+The table that finds translated code by virtual address held pointers to blocks, one table for each address space
+(patch 0012), emptied with every change of the TLB. An entry was compared with the block itself, which is seldom in the
+host's caches. While four cores take turns of 64 instructions that wait was a sixth of all the time.
+
+An entry now has all that is compared (`VitaJump`, 16 bytes), and says which memory the address stood for: what the TLB
+adds to it. The look-up asks the TLB whether it still does. So there is one table, a change of address space or of the
+TLB leaves it alone, and only the end of a block takes its entry out. Blocks on two pages are not in it. The shorter
+forms (patch 0011) have a small table of their own. Tested by `arm_code_of_remapped_page`, `arm_code_of_each_memory`,
+`arm_code_on_two_pages` and `arm_shorter_forms_apart`.
+
+- `qemu/include/exec/tb-lookup.h`, `tb-hash.h`, `exec-all.h`; `qemu/include/hw/core/cpu.h`; `qemu/arm.h`;
+  `qemu/accel/tcg/cpu-exec.c`, `cputlb.c`, `tcg-runtime.c`, `translate-all.c`.
+
+### 0027-counts-in-one-word.patch
+
+A block had 42 bytes in front of the guest's code to count it: the count was kept in 16 bits, the other half of the word
+stopped a chain, and `can_do_io` was cleared every time. Now the count is the whole word. To stop a chain, what is left
+goes to `icount_extra` (`vita_stop_soon`), so the one comparison with the count is enough. `can_do_io` is clear when
+translated code is entered, and the blocks that set it clear it. The mark for a block that ended only because blocks have
+to (patch 0016) is the count at that place (`vita_fell_at`). What is due when the count is used up is done in
+`vita_exec_tb`, without going round the main loop. Where a run ends is the same as before. Tested by
+`arm_counts_at_any_length`, `arm_turns_end_at_branches`, `arm_long_chains` and `arm_ram_then_device`.
+
+- `qemu/include/exec/gen-icount.h`, `tb-lookup.h`; `qemu/include/hw/core/cpu.h`; `qemu/include/tcg/tcg.h`;
+  `qemu/accel/tcg/cpu-exec.c`, `translate-all.c`, `translator.c`; `qemu/hw/core/cpu.c`; `qemu/softmmu/cpus.c`;
+  `qemu/target/arm/unicorn_arm.c`.
+
+Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of
+three rounds: 46.8 before, 45.3 with 0025, 43.6 with 0026 as well, 41.9 with all three. Each step is small beside the noise
+of one run, but every round had them in this order; memory and picture were the same in all. A second place for displaced
+entries and a table twice as large were tried as well: fewer misses, no less time.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

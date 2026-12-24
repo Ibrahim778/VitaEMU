@@ -279,6 +279,11 @@ private:
         default: return released_;
         }
     }
+    std::uint32_t runnable_ones() const {  // a bit for each, for the loops that ask for all at every turn
+        return (cmep_state_ == CmepState::Running ? 1u << kCmep : 0) | (released_ ? 15u << kArm0 : 0) |
+               (venezia_->held() ? 0 : 1u << kVenezia) | (vip_->held() || !vip_instruction_ ? 0 : 1u << kVip) |
+               (psp_started_ && kermit_->running() ? 1u << kPsp : 0);
+    }
     bool stays_asleep(unsigned processor) const;  // one that is asleep: nothing can have woken it
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.

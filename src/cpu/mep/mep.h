@@ -34,6 +34,7 @@ const MepInsn* mep_decode(std::uint16_t first, std::uint16_t second);
 // The row of mep_table() for a first halfword, -1 for a reserved instruction, -2 when
 // the second halfword is needed.
 int mep_first_word_index(std::uint16_t first);
+const std::int16_t* mep_first_word_rows();  // the same for all 65536 of them
 
 // Control register numbers.
 namespace mepreg {
@@ -120,6 +121,7 @@ private:
     void branch_or_change_mode(std::uint32_t target);
     void call_in_other_mode(std::uint32_t target);
     bool fetch(std::uint32_t addr, unsigned size, std::uint32_t& value);
+    bool fetch_slowly(Addr at, unsigned size, std::uint32_t& value);
     bool run_instruction();
     bool run_bundle();
     void vector_instruction(std::uint32_t op, std::uint32_t ext);
@@ -133,6 +135,10 @@ private:
 
     Bus& bus_;
     Diagnostics& diag_;
+    const std::int16_t* const rows_ = mep_first_word_rows();
+    const MepInsn* const table_ = mep_table().data();
+    Bus::Window code_;               // where the last instruction came from
+    std::size_t code_mappings_ = 0;  // the bus's when that was asked
     MepControlBus cbus_;
     std::uint32_t pc_ = 0;       // the instruction being executed
     std::uint32_t next_pc_ = 0;  // where execution goes after it

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <deque>
 #include <exception>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -100,7 +101,9 @@ struct ArmCore::Impl {
     bool dead = false;           // the run cannot go on: nothing more reaches the bus
     bool bad_fetch = false;      // the core tried to execute at fetch_pc, which is not RAM
     std::uint32_t fetch_pc = 0;
-    std::exception_ptr thrown;   // an exception from a device, held until Unicorn has returned
+    // An exception from a device, held until Unicorn has returned. Optional, because to clear
+    // and to look at an exception_ptr are calls into the C++ library, and every run does both.
+    std::optional<std::exception_ptr> thrown;
 
     Impl(ArmCore* owner_, unsigned index_, Bus& bus_, Diagnostics& diag_) : owner(owner_), index(index_), bus(bus_), diag(diag_) {
         open();
@@ -246,17 +249,19 @@ struct ArmCore::Impl {
 
     // Tells on_trace, with the core's number in front. It is called from inside a run,
     // under Unicorn's frames, so what the receiver throws is held until Unicorn returns.
-    void say(const std::string& what) {
+    // `what` makes the text, which is only asked for if there is somebody to hear it.
+    template <typename Text>
+    void say(const Text& what) {
         if (!owner->on_trace || dead)
             return;
         try {
-            owner->on_trace("core " + std::to_string(index) + ": " + what);
+            owner->on_trace("core " + std::to_string(index) + ": " + what());
         } catch (...) {
             thrown = std::current_exception();
             if (running)
                 die();
             else
-                std::rethrow_exception(thrown);
+                std::rethrow_exception(*thrown);
         }
     }
 
@@ -315,7 +320,7 @@ struct ArmCore::Impl {
             return;
         }
         if (kind == UC_VITA_TRACE_WORLD) {
-            s.say(std::string(a ? "secure" : "non-secure") + " world, from " + hex8(b));
+            s.say([&] { return std::string(a ? "secure" : "non-secure") + " world, from " + hex8(b); });
             return;
         }
         if (s.dead)
@@ -325,19 +330,20 @@ struct ArmCore::Impl {
             s.interrupts++;
         // b is the instruction that caused it, or, for an interrupt and a failed fetch,
         // the one that did not run.
-        std::string what;
-        switch (a) {
-        case 1: what = "undefined instruction at " + hex8(b); break;
-        case 2: what = "svc at " + hex8(b); break;
-        case 3: what = "prefetch abort at " + hex8(b) + ", address " + hex8(c); break;
-        case 4: what = "data abort at " + hex8(b) + ", address " + hex8(c); break;
-        case 5: what = "IRQ at " + hex8(b); break;
-        case 6: what = "FIQ at " + hex8(b); break;
-        case 7: what = "bkpt at " + hex8(b); break;
-        case 13: what = "smc at " + hex8(b); break;
-        default: what = "number " + std::to_string(a) + " at " + hex8(b); break;
-        }
-        s.say("exception: " + what);
+        const auto what = [a, b, c]() -> std::string {
+            switch (a) {
+            case 1: return "undefined instruction at " + hex8(b);
+            case 2: return "svc at " + hex8(b);
+            case 3: return "prefetch abort at " + hex8(b) + ", address " + hex8(c);
+            case 4: return "data abort at " + hex8(b) + ", address " + hex8(c);
+            case 5: return "IRQ at " + hex8(b);
+            case 6: return "FIQ at " + hex8(b);
+            case 7: return "bkpt at " + hex8(b);
+            case 13: return "smc at " + hex8(b);
+            default: return "number " + std::to_string(a) + " at " + hex8(b);
+            }
+        };
+        s.say([&] { return "exception: " + what(); });
         if (const std::uint64_t started = s.progress().started; started != s.exceptions_at) {
             s.exceptions_at = started;
             s.exceptions = 0;
@@ -347,7 +353,7 @@ struct ArmCore::Impl {
             try {
                 s.diag.stop("exception loop", b,
                             "core " + std::to_string(s.index) + ": " + std::to_string(s.exceptions) +
-                                " exceptions with no instruction run between them; the last was a " + what);
+                                " exceptions with no instruction run between them; the last was a " + what());
             } catch (...) {
                 s.thrown = std::current_exception();
             }
@@ -502,7 +508,7 @@ struct ArmCore::Impl {
             asleep = Asleep::No;
             if (by_event)
                 event = false;  // what the wfe was waiting for
-            say(by_event ? "wake: event" : "wake: " + std::string(fiq ? "FIQ" : "IRQ") + " line high");
+            say([&] { return by_event ? std::string("wake: event") : "wake: " + std::string(fiq ? "FIQ" : "IRQ") + " line high"; });
         }
         if (event) {
             event = false;
@@ -520,7 +526,7 @@ struct ArmCore::Impl {
         reported = 0;
         dead = bad_fetch = sent_event = ended = false;
         exceptions = 0;
-        thrown = nullptr;
+        thrown.reset();
 
         uc_err err = UC_ERR_OK;
         int halted = 0;
@@ -549,7 +555,7 @@ struct ArmCore::Impl {
         if (done > reported)
             diag.note_instructions(done - reported);
         if (thrown)
-            std::rethrow_exception(thrown);
+            std::rethrow_exception(*thrown);
         if (!refused.empty())
             diag.stop("unmodelled system register", read_reg(UC_ARM_REG_PC), std::exchange(refused, {}));
         if (err != UC_ERR_OK && !diag.stopped())
@@ -562,7 +568,7 @@ struct ArmCore::Impl {
             // The core ran wfi or wfe (perhaps as the last instruction of the count).
             // Unicorn forgets the halt when it is started again, so it is remembered here.
             asleep = halted == 2 ? Asleep::Event : Asleep::Interrupt;
-            say(std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc));
+            say([&] { return std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc); });
             return RunResult{done, StopReason::Sleep};
         }
         if (!left || sent_event || ended || done >= count)

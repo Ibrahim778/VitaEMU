@@ -88,9 +88,7 @@ bool MepControlBus::write(std::uint32_t reg, std::uint32_t value) {
     return true;
 }
 
-void MepControlBus::tick() {
-    if (++timer_prescale_ < (1u << timer_divider_))
-        return;
+void MepControlBus::count() {
     timer_prescale_ = 0;
     // At or past the compare value: a compare the counter has already passed ends the
     // wait at once instead of after a full turn of the counter.

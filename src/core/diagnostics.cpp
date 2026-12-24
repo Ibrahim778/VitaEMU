@@ -1,5 +1,7 @@
 #include "core/diagnostics.h"
 
+#include <algorithm>
+#include <bit>
 #include <cstdio>
 
 namespace vitaemu {
@@ -23,10 +25,21 @@ void Diagnostics::set_sink(std::function<void(const std::string&)> sink) { sink_
 void Diagnostics::mask_range(Addr base, Addr size) { masks_.emplace_back(base, size); }
 
 void Diagnostics::begin_anew() {
-    recent_.clear();
+    recent_ = {};
     windows_ = {};
+    running_ = reading_ = 0;
+    std::ranges::fill(since_read_, 0);
+    std::ranges::fill(restarts_, 0);
+    all_restarts_ = 0;
     selected_ = 0;
     pc_ = 0;
+}
+
+std::vector<MmioRecord> Diagnostics::Recent::list() const {
+    std::vector<MmioRecord> out;
+    for (std::uint64_t n = count - std::min<std::uint64_t>(count, records.size()); n < count; n++)
+        out.push_back(records[n % records.size()]);
+    return out;
 }
 
 bool Diagnostics::masked(Addr addr, unsigned size) const {
@@ -57,11 +70,13 @@ std::string Diagnostics::describe(const MmioRecord& r) const {
 
 void Diagnostics::restart_window() {
     Window& w = windows_[selected_];
-    w.restarts++;
+    restarts_[selected_]++;
+    all_restarts_++;
     w.instructions = 0;
     w.excused = 0;
     w.addresses = 0;
-    w.since_read = 0;
+    reading_ &= ~(1u << selected_);
+    since_read_[selected_] = 0;
 }
 
 void Diagnostics::on_access(std::uint32_t pc, Addr addr, unsigned size, bool write, std::uint32_t value) {
@@ -111,33 +126,32 @@ bool Diagnostics::window_has_device() const {
 // since the last time this was asked and is only just reading again.
 const Diagnostics::Window* Diagnostics::busy_other() {
     Window& w = windows_[selected_];
-    const Window* busy = nullptr;
-    for (unsigned i = 0; i < kProcessors; i++) {
-        const Window& other = windows_[i];
-        const bool progress = other.restarts != w.seen[i];
-        w.seen[i] = other.restarts;
-        if (i != selected_ && other.running && !busy && (progress || other.addresses == 0 || other.since_read > kPollGap))
-            busy = &other;
+    std::uint32_t progress = 0;
+    if (w.all_seen != all_restarts_) {
+        w.all_seen = all_restarts_;
+        for (unsigned i = 0; i < kProcessors; i++) {
+            progress |= static_cast<std::uint32_t>(restarts_[i] != w.seen[i]) << i;
+            w.seen[i] = restarts_[i];
+        }
     }
-    return busy;
+    for (std::uint32_t others = running_ & ~(1u << selected_); others; others &= others - 1) {
+        const unsigned i = static_cast<unsigned>(std::countr_zero(others));
+        if (((progress | ~reading_) >> i & 1) || since_read_[i] > kPollGap)
+            return &windows_[i];
+    }
+    return nullptr;
 }
 
-std::vector<MmioRecord> Diagnostics::Recent::list() const {
-    std::vector<MmioRecord> out;
-    for (std::uint64_t i = count_ < ring_.size() ? 0 : count_ - ring_.size(); i < count_; i++)
-        out.push_back(ring_[i % ring_.size()]);
-    return out;
-}
-
-void Diagnostics::note(MmioRecord& r) {
-    r.processor = static_cast<std::uint8_t>(selected_);
+void Diagnostics::note(const MmioRecord& record) {
     const bool apart = windows_[selected_].apart;
+    MmioRecord r = record;
+    r.processor = static_cast<std::uint8_t>(selected_);
     (apart ? windows_[selected_].recent : recent_).add(r);
-    if (!apart && sink_ && enabled_[static_cast<int>(Channel::Mmio)])
+    if (!apart && wants(Channel::Mmio))
         sink_(describe(r));
 }
 
-void Diagnostics::record(MmioRecord& r) {
+void Diagnostics::record(const MmioRecord& r) {
     note(r);
     Window& w = windows_[selected_];
 
@@ -147,7 +161,7 @@ void Diagnostics::record(MmioRecord& r) {
         return;
     }
     const std::uint64_t key = r.addr | (r.control_bus ? std::uint64_t{1} << 32 : 0);
-    w.since_read = 0;
+    since_read_[selected_] = 0;
     for (unsigned i = 0; i < w.addresses && i < 2; i++)
         if (w.key[i] == key) {
             // A device register that reads differently each time is being used, not
@@ -158,6 +172,7 @@ void Diagnostics::record(MmioRecord& r) {
                 w.key[0] = key;
                 w.value[0] = r.value;
                 w.addresses = 1;
+                reading_ |= 1u << selected_;
             }
             return;
         }
@@ -169,6 +184,7 @@ void Diagnostics::record(MmioRecord& r) {
         w.pc = r.pc;
     w.value[w.addresses] = r.value;
     w.key[w.addresses++] = key;
+    reading_ |= 1u << selected_;
 }
 
 void Diagnostics::note_instructions(std::uint64_t count) {
@@ -177,8 +193,8 @@ void Diagnostics::note_instructions(std::uint64_t count) {
         w.instructions = w.excused = 0;  // nothing is being polled: a computation, not a wait
         return;
     }
-    w.since_read += count;
-    if (w.since_read > stuck_window_ / 4) {
+    since_read_[selected_] += count;
+    if (since_read_[selected_] > stuck_window_ / 4) {
         restart_window();  // the reads stopped: it is computing, not waiting
         return;
     }
@@ -213,7 +229,7 @@ void Diagnostics::note_instructions(std::uint64_t count) {
 }
 
 void Diagnostics::event(Channel channel, const std::string& text) {
-    if (sink_ && enabled_[static_cast<int>(channel)])
+    if (wants(channel))
         sink_(text);
 }
 

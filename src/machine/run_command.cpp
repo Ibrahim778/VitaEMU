@@ -376,7 +376,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 say(e.source + ": " + e.kind + ": " + e.text);
         };
         // What a core says of itself begins "core N: "; here it is tagged as its events are.
-        for (unsigned n = 0; n < 4; n++)
+        // With nobody to hear it, it is not even put into words.
+        if (!traced(Channel::Irq))
+            on->gic().on_trace = nullptr;
+        for (unsigned n = 0; n < 4 && traced(Channel::Arm); n++)
             on->core(n).on_trace = [&diag, n](const std::string& what) {
                 const std::string own = "core " + std::to_string(n) + ": ";
                 diag.event(Channel::Arm, "arm" + std::to_string(n) + ": " +

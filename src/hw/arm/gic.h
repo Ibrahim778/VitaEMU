@@ -91,7 +91,12 @@ private:
     Best best(unsigned core);                             // of what is pending for it
     unsigned visible(const Best& b, unsigned core, bool secure) const;  // as ICCIAR and ICCHPIR give it
     bool preempts(const Core& c, const Best& b) const;
-    void say(const std::string& what) const;
+    // `what` makes the text, which is only asked for if there is somebody to hear it.
+    template <typename Text>
+    void say(const Text& what) const {
+        if (on_trace)
+            on_trace(what());
+    }
 
     Diagnostics& diag_;
     std::uint32_t control_ = 0;  // bit 0: secure interrupts forwarded; bit 1: non-secure ones
