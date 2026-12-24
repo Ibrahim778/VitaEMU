@@ -303,7 +303,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
-    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_devkit.cpp
+    tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_devkit.cpp
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
@@ -402,6 +402,7 @@ foreach(t
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
+        vip_second_firmware
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction

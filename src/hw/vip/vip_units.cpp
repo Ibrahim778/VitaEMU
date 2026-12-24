@@ -477,6 +477,10 @@ bool VipUnits::begin_slice() {
         const VipCabacSlice cabac = vip_read_cabac_slice(data_);
         s.cabac_init_idc = cabac.cabac_init_idc;
         data.bytes = cabac.bytes;
+    } else {
+        data.first_bit = data_.empty() ? 9 : vip_cavlc_start(data_[0]);
+        if (data.first_bit > 8)
+            throw std::runtime_error("not CAVLC slice data of the bitstream unit");
     }
     decoder_.begin_slice(s, data);
     return true;

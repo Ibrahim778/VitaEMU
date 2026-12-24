@@ -106,7 +106,10 @@ It drives the same units, but is built another way:
 - What PU0 and PU1 hand each other for the arithmetic code, the weights and the motion is our own
   form: both ends of it are ours.
 
-`docs/STANDINS.md`, 131-145 and 187. Tested by `vip_*`, `mep_swapped_lanes`, `mep_own_vectors`,
+  For the variable length codes it is the slice's data as it was, with one to eight bits in front that keep
+  its place within a byte: macroblocks of plain samples start at whole bytes.
+
+`docs/STANDINS.md`, 131-145 and 187. Tested by `vip_*` (`vip_second_firmware`: the real one, on a made-up stream), `mep_swapped_lanes`, `mep_own_vectors`,
 `picture_from_the_vip`, `vita_machine_vip`. On a bench with the real firmware, 150 pictures of 5 streams
 (Baseline, Main with CABAC and B pictures, High) and 60 of a 720p film are equal to those of
 Windows' decoder to the bit. The second firmware, driven by its commands on such a bench, gives the same 300

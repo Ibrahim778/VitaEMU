@@ -454,9 +454,9 @@ void vip_bits_slice_header() {
 }
 
 // An IDR I slice's header for setup(), then `bits` bits of data.
-Data i_slice(bool cabac, const std::vector<bool>& bits, const Data& bytes = {}) {
+Data i_slice(bool cabac, const std::vector<bool>& bits, const Data& bytes = {}, int qp = 0) {
     Writer w;
-    w.ue(0).ue(7).ue(0).u(0, 4).ue(1).u(0, 4).u(0, 2).se(0).ue(1);
+    w.ue(0).ue(7).ue(0).u(0, 4).ue(1).u(0, 4).u(0, 2).se(qp).ue(1);
     if (cabac) {
         while (w.used)
             w.bit(1);
@@ -486,19 +486,23 @@ void vip_bits_slice_data() {
             std::vector<bool> bits(count);
             for (std::size_t i = 0; i < count; i++)
                 bits[i] = kind ? i % 61 == 60 : (i * i + i / 7) % 3 == 0;
-            header(rig, i_slice(false, bits), false, static_cast<unsigned>(count % 8));
+            const int qp = 1 << (count % 3) >> 1 << kind;  // 1, 3, 5 or 7 bits of the header
+            header(rig, i_slice(false, bits, {}, qp), false, static_cast<unsigned>(count % 8));
             rig.run(3);
             CHECK((rig.r(0x7003) & 0x40) == 0);
             const std::size_t size = rig.end_data(false), total = size * 8 + (rig.r(0x7003) & 7);
-            CHECK(total == count);
-            for (std::size_t i = 0; i < count; i++)
-                CHECK((rig.out[i / 8] >> (7 - i % 8) & 1) == bits[i]);
+            const std::size_t from = vip_cavlc_start(rig.out[0]);
+            CHECK(total == from + count);
+            for (std::size_t i = from; i < total; i++)
+                CHECK((rig.out[i / 8] >> (7 - i % 8) & 1) == bits[i - from]);
+            // As far into a byte as in the unit, where macroblocks of plain samples count from.
+            CHECK(from % 8 == (qp == 0 ? 2 : qp == 1 ? 4 : qp == 2 ? 6 : 0) && from);
         }
     // No write half is reported filled for data that ends at its last word.
-    header(rig, i_slice(false, std::vector<bool>(4096, true)), false, 0);
+    header(rig, i_slice(false, std::vector<bool>(4094, true)), false, 0);
     rig.run(3);
     CHECK(rig.drains == 0 && rig.r(0x7021) == 127);
-    header(rig, i_slice(false, std::vector<bool>(8192, true)), false, 0);
+    header(rig, i_slice(false, std::vector<bool>(8190, true)), false, 0);
     rig.run(3);
     CHECK(rig.drains == 1 && rig.r(0x7021) == (127 | 128));
 

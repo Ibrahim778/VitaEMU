@@ -733,6 +733,7 @@ int main(int argc, char** argv) {
     register_video_tests(all);
     register_avcenc_tests(all);
     register_vip_tests(all);
+    register_vip_firmware_tests(all);
     register_vip_bits_tests(all);
     register_ivc2_tests(all);
     register_m4v_tests(all);
