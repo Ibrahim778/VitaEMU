@@ -279,8 +279,11 @@ Manager brought from a PC.
 
 **From a PC.** Make a folder with `Music`, `Photos` and `Videos` in it, start the console with
 `--window --usb D:\vita\media`, press `U` on the home screen, and open Content Manager (second page) and its
-"Copy Content". Of the ways to connect choose the USB cable, then from the PC to the console. MP3, AAC and WAV
-sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
+"Copy Content". Choose the PC and the USB cable, then the direction: copying works both ways, and what the console sends
+lands in the same folders. MP3, AAC and WAV sound, MP4 films and JPEG and PNG pictures are offered as they are. Nothing is
+converted. Every folder inside shows up in the top list, however deep it lies, and files beside folders in one named
+like the kind. To copy a whole folder, open it and use "Select All". Games, saved data and accounts are not handled.
+While a PC is connected the console stays awake.
 
 **Network.** This needs a console in development mode, as `console new` makes them without `--release`: the others do not offer the
 adapter. Start it with `--window --network internet --keep-writes`. Once: open Settings, Network, Wi-Fi Settings, scroll to the
