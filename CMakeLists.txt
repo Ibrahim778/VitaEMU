@@ -481,7 +481,7 @@ foreach(t
         aes_cmac_vectors aes_xts_vectors
         console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
         install_unknown_loader console_data_real_365
-        console_backup_reads console_backup_refuses console_from_backup console_from_backup_stays_off_internet
+        console_backup_reads console_backup_refuses console_from_backup console_from_backup_online_if_told
         second_loader_refuses_made_up_token second_loader_takes_own_token
         ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle

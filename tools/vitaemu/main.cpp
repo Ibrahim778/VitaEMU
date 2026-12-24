@@ -55,7 +55,8 @@ void usage(std::FILE* to) {
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--microphone <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
-        "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]\n"
+        "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
+        "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
         "              [--hdmi <file>] [--scene room] [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
@@ -102,7 +103,8 @@ void usage(std::FILE* to) {
         "       the run stops if the console sends anything else than it did then. The\n"
         "       adapter is in from the start; N or the input takes it out and puts it in again. It and\n"
         "       the USB cable share one connector: with --usb too, it begins out.\n"
-        "       A console with an imported identity does not get internet.\n"
+        "       A console with an imported identity gets internet only with --network-imported as well:\n"
+        "       the real console has the same ConsoleID.\n"
         "--network-record keeps all that passes over the network in a new file, to give to --network\n"
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
@@ -159,7 +161,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"scene", true}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"scene", true}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -224,6 +226,9 @@ RunRequest request_from(const Options& options) {
         const bool internet = it->second == "internet", lan = options.count("network-lan") != 0;
         if (lan && !internet)
             throw UsageError("--network-lan needs --network internet");
+        request.imported_online = options.count("network-imported") != 0;
+        if (request.imported_online && !internet)
+            throw UsageError("--network-imported needs --network internet");
         request.internet = internet;
         if (internet || it->second == "test") {
             request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace, RunRequest::Say) -> std::unique_ptr<NetLink> {
@@ -255,8 +260,8 @@ RunRequest request_from(const Options& options) {
         if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek)
             throw UsageError("--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
                              "drivers get each frame from it only when the next one comes");
-    } else if (options.count("network-lan") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
-        throw UsageError("--network-lan, --network-record, --network-adapter and --usb-hub need --network");
+    } else if (options.count("network-lan") || options.count("network-imported") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
+        throw UsageError("--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;

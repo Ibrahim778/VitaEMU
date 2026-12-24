@@ -167,7 +167,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
             [--kit-port <n>] [--usb qcma|<folder>]
-            [--network test|internet|<recording> [--network-lan] [--network-record <file>]
+            [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
             [--battery <percent>] [--hdmi <file>] [--scene room]
 ```
@@ -273,8 +273,9 @@ vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out seco
 and, if there is one, the QA token of your own development kit. The backup is a folder with the `output.cfg` and `nvs.bin` that
 [psp2etoi](https://github.com/SKGleba/psp2etoi) wrote on the kit. Install the firmware afterwards as above. Only kits with a
 PDEL-1000's board are taken. Sony's loader checks the token itself: none is made or changed here, and one that belongs to
-another console is refused. The new console's keys are generated, like any other's. It does not get `--network internet`,
-because the real kit has the same identity. Do not pass its folder on.
+another console is refused. The new console's keys are generated, like any other's. It gets `--network internet`
+only with `--network-imported` as well, because the real kit has the same identity. PlayStation Network's names are refused for it
+as for every console. Do not pass its folder on.
 
 `console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
 as the consoles with built-in storage have. Photos and Music need one. A card for the slot is

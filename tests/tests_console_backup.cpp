@@ -180,19 +180,26 @@ void console_from_backup() {
 }
 
 // Two consoles with one identity must not meet on Sony's servers.
-void console_from_backup_stays_off_internet() {
+// Only if the user says so for this run. The storage is empty, so a run that is let through ends elsewhere.
+void console_from_backup_online_if_told() {
     Random random = Random::from_seed(hex("53"));
     const Console c = Console::create_from(random, read_psp2etoi_backup(MadeUp().write("backup_internet")));
-    MemoryBlockDevice dev(16);
-    RunRequest request;
-    request.internet = true;
-    std::string why;
-    try {
-        (void)run_second_loader(dev, c, MachineKeys{}, request);
-    } catch (const std::invalid_argument& e) {
-        why = e.what();
-    }
-    CHECK(has(why, "internet"));
+    const auto refusal = [&c](bool told) {
+        MemoryBlockDevice dev(16);
+        RunRequest request;
+        request.internet = true;
+        request.imported_online = told;
+        request.max_instructions = 1;
+        std::string why = "nothing";
+        try {
+            (void)run_second_loader(dev, c, MachineKeys{}, request);
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        return why;
+    };
+    CHECK(has(refusal(false), "--network-imported"));
+    CHECK(!has(refusal(true), "imported"));
 }
 
 struct LoaderRun {
@@ -257,7 +264,7 @@ void register_console_backup_tests(std::map<std::string, std::function<void()>>&
     tests["console_backup_reads"] = console_backup_reads;
     tests["console_backup_refuses"] = console_backup_refuses;
     tests["console_from_backup"] = console_from_backup;
-    tests["console_from_backup_stays_off_internet"] = console_from_backup_stays_off_internet;
+    tests["console_from_backup_online_if_told"] = console_from_backup_online_if_told;
     tests["second_loader_refuses_made_up_token"] = second_loader_refuses_made_up_token;
     tests["second_loader_takes_own_token"] = second_loader_takes_own_token;
 }
