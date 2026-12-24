@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "console/console.h"
 #include "core/diagnostics.h"
 #include "firmware/keys_page.h"
+#include "hw/board/microphone.h"
 #include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
 #include "host/usb/mtp_link.h"
@@ -80,6 +82,8 @@ struct RunRequest {
     // listens.
     std::optional<std::filesystem::path> sound_file;
     std::function<void(const std::vector<std::int16_t>&)> play;
+    // What the console's own microphone hears, from the first start on.
+    std::shared_ptr<const Microphone> microphone;
     // Says what each second of the machine's clock cost, and at the end a hash of its memory.
     bool measure = false;
 };

@@ -3211,6 +3211,46 @@ void vita_machine_dmac_keyring_masked() {
     CHECK(m.cmep.diag.masked(0xE04E0000) && m.cmep.diag.masked(0xE04E03FC) && !m.cmep.diag.masked(0xE04E0400));
 }
 
+// Sound from the microphone to memory: codec, I2S port 1, mixer 2 and DMA controller 4.
+void vita_machine_records() {
+    constexpr Picoseconds kMillisecond = 1'000'000'000;
+    VitaMachine m(small());
+    m.microphone = [](Picoseconds at) { return static_cast<std::int16_t>(1000 + at / kMillisecond); };
+    const auto write = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
+    const auto word = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at, 4, v));
+        return v;
+    };
+    write(armmap::i2c0 + 0x10, 0x1A);
+    for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 8u}}) {
+        for (const unsigned byte : {0u, at, value >> 8, value & 0xFF})
+            write(armmap::i2c0, byte);
+        write(armmap::i2c0 + 0x14, 0x402), write(armmap::i2c0 + 0x14, 0x04);
+    }
+    // Straight from the codec's port to memory: mixer 2 gives nothing without the driver's program (sound_records).
+    const Addr tag = 0x40002000, sound = 0x40003000;
+    const auto record = [&](Addr port) {
+        for (unsigned n = 0; n < 0x180; n += 4)
+            write(sound + n, 0xFFFFFFFF);
+        const std::uint32_t words[8] = {port, sound, 0x05000180, 0x064000, 0, 0, 0x10, 0xFFFFFFFF};
+        for (unsigned n = 0; n < 8; n++)
+            write(tag + 4 * n, words[n]);
+        write(0xE0400000 + 0x80 * 8 + 0x20, tag);
+        m.scheduler.advance(5 * kMillisecond / 2);
+        return std::array{word(sound), word(sound + 0xBC), word(sound + 0xC4), word(sound + 0x17C)};
+    };
+    using Words = std::array<std::uint32_t, 4>;
+    m.scheduler.advance(5 * kMillisecond);
+    CHECK(record(0xE0430100) == Words{});  // the port is off
+    m.scheduler.advance(5 * kMillisecond / 2);
+    write(0xE0430004, 1);
+    CHECK((record(0xE0430100) == Words{1010, 1010, 1011, 1011}));
+    CHECK(record(0xE0420100) == Words{});  // Bluetooth's
+    m.microphone = nullptr;
+    CHECK(record(0xE0430100) == Words{} && !m.cmep.diag.stopped());
+}
+
 // The debug SDIO's functions in the machine: the CP answers on its own time, each channel
 // has its interrupt, DMA controller 6 reaches function 1, and the windows are not traced.
 void vita_machine_debug_sdio() {
@@ -4774,6 +4814,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_timer"] = vita_machine_timer;
     tests["vita_machine_alarm"] = vita_machine_alarm;
     tests["vita_machine_dmac_keyring_masked"] = vita_machine_dmac_keyring_masked;
+    tests["vita_machine_records"] = vita_machine_records;
     tests["vita_machine_clock"] = vita_machine_clock;
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;

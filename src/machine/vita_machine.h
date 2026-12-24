@@ -150,6 +150,8 @@ public:
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
+    // How strong the sound at the console's own microphone is at a time; none: silence.
+    std::function<std::int16_t(Picoseconds at)> microphone;
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.

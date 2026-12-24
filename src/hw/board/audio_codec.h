@@ -1,6 +1,6 @@
 // The audio codec, a Wolfson WM1803 at 0x1A on I2C bus 0: 16-bit registers behind 16-bit
 // addresses, high bytes first, that keep what they are given. What it plays goes through its volumes and
-// switches. The program in its own sound processor is not modelled.
+// switches, and what it records too. The program in its own sound processor is not modelled.
 // docs/hardware/audio.md.
 #pragma once
 
@@ -27,14 +27,17 @@ public:
     std::function<void()> before_change;  // what has been played until now is still as it was
     // What comes out for these: of the speakers if they are on, else of the headphones.
     std::vector<SoundFrame> play(const std::vector<SoundFrame>& frames) const;
+    // What it sends for what the console's own microphone hears.
+    std::vector<SoundFrame> record(const std::vector<std::int16_t>& heard) const;
 
 private:
     void next();
     void set(std::uint16_t value);
+    void defaults();
     std::int32_t gain(unsigned side) const;
 
     std::array<std::uint16_t, kRegisters> registers_{};
-    std::array<std::uint16_t, 6> volumes_{};  // as they are in use: a write says when both sides change
+    std::array<std::uint16_t, 10> volumes_{};  // as they are in use: a write says when both sides change
     std::uint16_t at_ = 0;
     unsigned written_ = 0;  // bytes since the address
     bool low_ = false;      // the next byte is a register's low one

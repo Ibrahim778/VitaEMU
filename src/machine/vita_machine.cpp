@@ -275,6 +275,16 @@ void VitaMachine::map_lowio() {
         if (on_sound)
             on_sound(from, samples);
     };
+    // The codec sends to I2S port 1 while bit 0 of the port's 0x04 is set. Bluetooth's port and the modem's bring nothing.
+    sound->on_record = [this, codec](Addr port, std::uint64_t at, std::size_t count) {
+        std::uint32_t control = 0;
+        if (port != 0xE0430100 || !arm_bus.read(0xE0430004, 4, control) || !(control & 1))
+            return std::vector<SoundFrame>(count);
+        std::vector<std::int16_t> heard(count);
+        for (std::size_t n = 0; microphone && n < count; n++)
+            heard[n] = microphone(sound_time(at + n));
+        return codec->record(heard);
+    };
     for (Addr n = 0; n < sound->mixers.size(); n++)
         arm_bus.map_device(0xE04A0000 + 0x10000 * n, 0x1000, sound->mixers[n]);
     i2c_[0]->attach(ClockGenerator::kAddress, std::make_shared<ClockGenerator>());

@@ -75,9 +75,41 @@ headphones. What is heard is the speakers while they are on, else the headphones
 Seen with firmware 3.65: the sound of the unlocked screen is 11 dB below what memory holds at the volume
 the console starts with, 13 dB after two presses of "volume down", and silent at volume 0.
 
+## What is recorded
+
+The console's own microphone goes through the codec to I2S port 1 and from there through mixer 2 to memory,
+48,000 a second in two channels. 16,000 or 8,000 a second are made of these by the driver, on the
+ARM. `AudioPath::on_record` asks the codec for what the port brings. The port brings silence while it is off (bit 0 of
+its `+0x04`); so do ports 0 (Bluetooth) and 2 (the modem) always.
+
+On the way of the left half:
+
+| Register | What |
+|---|---|
+| `0x19` | bit 5 the amplifier's power, bit 3 the converter's (4 and 2: right). Bit 1 feeds a headset's microphone |
+| `0x25` | bit 4 amplifier on, bits 3-0 which of four inputs it hears (`0x26`: right) |
+| `0x00` | bits 5-0 its volume, -23.25 dB and 0.75 a step; bit 7 mute; bit 8 as above (`0x01`: right) |
+| `0x22` | bit 3 lets it into the mixer (bit 0: right) |
+| `0x1F` | mixers: bits 1 and 0 on, 3 and 2 mute. The sequencer (`0x5A`) switches them on |
+| `0x20` | bits 5-3 how much the mixer adds: 0, 6, 13, 18, 20, 24, 27, 30 dB (`0x21`: right) |
+| `0x15` | the converter's volume, 0 dB at `0xC0` and 3/8 a step, 0 mute, bit 8 as above (`0x16`: right) |
+| `0x05`, `0x07` | bit 5 turns the left half over; bit 8 swaps the halves |
+
+The driver knows three sources: the console's own microphone (left, first input), a headset
+(right, first input) and one more (left, fourth input). Only the first hears something:
+the file of `--microphone`, 16 bits PCM, on the machine's clock from the start of
+the run, and silence after its end. The PC's microphone is never used: it would be the
+owner's room in a file, and no run would come out twice.
+
+A film that Photos records with a tone in the file plays back with that tone, each second of it in
+its place. In memory a quiet one is then 11.8 dB louder than in the file, and from somewhere between an
+eighth and a quarter of full strength on the firmware holds it back. That is not the codec: a recording
+reaches memory as loud as the file has it.
+
 The machine is slower than a console. The window therefore plays each sound once it is over,
 at its right speed; the file has every sound at its place on the machine's clock.
 
 Tested by `audio_codec_registers`, `audio_codec_volumes`, `audio_mixer_gains`, `audio_mixer_unknown`,
 `sound_line_is_a_fifo`, `sound_line_changes_the_rate`, `sound_goes_its_way`, `sound_rates`, `sound_records`, `vita_machine_sound`,
+`audio_codec_records`, `microphone_plays_file`, `vita_machine_records`,
 `dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.
