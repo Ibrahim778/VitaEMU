@@ -699,9 +699,12 @@ struct OwnTemp {
     OwnTemp() {
         // What a run that was killed left behind, after a day
         std::error_code ignored;
-        for (const auto& old : fs::directory_iterator(fs::temp_directory_path(), ignored))
-            if (old.path().filename().string().starts_with("vitaemu_tests_") && fs::last_write_time(old.path(), ignored) < fs::file_time_type::clock::now() - std::chrono::hours(24))
-                fs::remove_all(old.path(), ignored);
+        // (others make and delete files there meanwhile, with any name: nothing here may throw)
+        for (fs::directory_iterator old(fs::temp_directory_path(), ignored), end; !ignored && old != end; old.increment(ignored)) {
+            std::error_code gone;
+            if (old->path().filename().u8string().starts_with(u8"vitaemu_tests_") && fs::last_write_time(old->path(), gone) < fs::file_time_type::clock::now() - std::chrono::hours(24) && !gone)
+                fs::remove_all(old->path(), gone);
+        }
 #ifdef _WIN32
         dir = fs::temp_directory_path() / ("vitaemu_tests_" + std::to_string(GetCurrentProcessId()));
         fs::create_directories(dir);
