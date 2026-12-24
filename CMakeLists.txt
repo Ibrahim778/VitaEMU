@@ -305,8 +305,14 @@ target_link_libraries(vitaemu_net PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:w
 
 # The network behind the console's adapter. No sockets in it.
 add_library(vitaemu_router STATIC
-    src/host/net/packets.cpp src/host/net/router.cpp)
+    src/host/net/packets.cpp src/host/net/router.cpp src/host/net/router_tcp.cpp src/host/net/router_udp.cpp
+    src/host/net/name_filter.cpp src/host/net/test_host.cpp src/host/net/net_record.cpp)
 target_link_libraries(vitaemu_router PUBLIC vitaemu_core)
+
+# The way out of that network, with sockets.
+add_library(vitaemu_outside STATIC
+    src/host/net/outside.cpp)
+target_link_libraries(vitaemu_outside PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32> $<$<PLATFORM_ID:Windows>:iphlpapi>)
 
 # The console's MTP carried to QCMA over them.
 add_library(vitaemu_usb_bridge STATIC
@@ -353,10 +359,11 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
     tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_router.cpp tests/tests_network.cpp
+    tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
     tests/tests_vs0patch.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
-        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion vitaemu_router)
+        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion vitaemu_router vitaemu_outside)
 
 # The motion chip's, a list for each part of it.
 set(cortexm_tests
@@ -403,12 +410,21 @@ set(router_tests
     router_arp router_dhcp router_dhcp_broken router_icmp router_udp router_fragments router_dns router_timing router_drops router_garbage
     )
 
+set(router_udp_tests
+    )
+
+set(router_tcp_tests
+    )
+
+set(net_record_tests
+    )
+
 # What an update adds to vs0.
 set(vs0patch_tests
     vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
-        ${ehci_tests} ${lan9500_tests} ${router_tests}
+        ${ehci_tests} ${lan9500_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests}
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests} ${vs0patch_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip

@@ -7,6 +7,9 @@
 #include <utility>
 
 #include "host/net/packets.h"
+#include "host/net/router_tcp.h"
+#include "host/net/router_udp.h"
+#include "host/net/test_host.h"
 
 namespace vitaemu {
 
@@ -66,6 +69,10 @@ Bytes word(std::uint32_t v) {
 struct Router::State {
     std::function<void(const std::string&)> log, trace;
     NetLink* link = nullptr;
+    std::unique_ptr<Outside> outside;  // or nullptr
+    std::unique_ptr<RouterTcp> tcp;
+    std::unique_ptr<RouterUdp> udp_outside;  // with `outside` only
+    std::uint64_t tick = 0;  // the event of the parts' next tick, or 0
 
     Scheduler* scheduler = nullptr;
     Turn turn;
@@ -180,26 +187,72 @@ struct Router::State {
         hand_on(ip);
     }
 
-    // Every whole IPv4 packet, by protocol. TCP, and UDP and ICMP to the outside, hook in here.
+    RouterPart part() {
+        return {[this] { return now(); },
+                [this](std::uint8_t protocol, std::uint32_t from, std::uint32_t to, ByteSpan payload) { send_ip(console, protocol, from, to, payload); },
+                [this](const std::string& kind) { drop(kind); },
+                [this](const std::string& line) {
+                    if (log)
+                        log(line);
+                }};
+    }
+
+    std::unique_ptr<Outside::Stream> open(std::uint32_t to, std::uint16_t port) {
+        if (to == kTestHost)
+            return open_test_host(port);
+        if ((to & kMask) == kNetwork)
+            return {};
+        if (!outside) {
+            drop("TCP to outside the network");
+            return {};
+        }
+        if (const std::string why = outside->refusal(to); !why.empty()) {
+            drop("a connection to " + why);
+            return {};
+        }
+        return outside->connect(to, port);
+    }
+
+    // The parts look at their sockets and timers in fixed steps of the machine's time, and only
+    // while they have any.
+    void keep_ticking() {
+        if (tick || !(tcp->busy() || (udp_outside && udp_outside->busy())))
+            return;
+        tick = scheduler->schedule(now() + kRouterTick - scheduler->now(), [this] {
+            tick = 0;
+            tcp->tick();
+            if (udp_outside)
+                udp_outside->tick();
+            keep_ticking();
+        });
+        if (turn.on_alarm_set)
+            turn.on_alarm_set();
+    }
+
+    // Every whole IPv4 packet, by protocol.
     void hand_on(const Ipv4& ip) {
         if (ip.to >> 28 == 0xE)
             return drop("multicast");
         if (ip.protocol == kUdp && (ip.to == kEverybody || ip.to == kSubnetBroadcast))
             return udp(ip);
+        if (ip.protocol == kTcp && ip.from && ip.to != kEverybody && ip.to != kSubnetBroadcast) {
+            tcp->packet(ip);
+            return keep_ticking();
+        }
         if (ip.to != kGateway && ip.to != kTestHost) {
             if (ip.to == kEverybody || ip.to == kSubnetBroadcast)
                 return drop("a broadcast that is not UDP");
             if ((ip.to & kMask) == kNetwork)
                 return drop("a packet for an address nobody has");
-            return drop(ip.protocol == kTcp ? "TCP to outside the network"
-                        : ip.protocol == kUdp ? "UDP to outside the network"
+            if (ip.protocol == kUdp && udp_outside && ip.from)
+                return udp(ip);
+            return drop(ip.protocol == kUdp ? "UDP to outside the network"
                         : ip.protocol == kIcmp ? "ICMP to outside the network"
                                                : "an unknown IP protocol to outside the network");
         }
         switch (ip.protocol) {
         case kIcmp: return icmp(ip);
         case kUdp: return udp(ip);
-        case kTcp: return drop("TCP");
         case kIgmp: return drop("IGMP");
         default: return drop("an unknown IP protocol");
         }
@@ -221,6 +274,10 @@ struct Router::State {
             return drop("a broken UDP datagram");
         if (datagram.to == kDhcpServer && ip.to != kTestHost)
             return dhcp(datagram);
+        if (udp_outside && (ip.to & kMask) != kNetwork && ip.to != kEverybody) {
+            udp_outside->packet(ip, datagram);
+            return keep_ticking();
+        }
         if (!ip.from || (ip.to != kGateway && ip.to != kTestHost))
             return drop("a UDP broadcast nobody listens for");
         if (ip.to == kTestHost) {
@@ -240,6 +297,10 @@ struct Router::State {
         Dns message;
         if (!read_dns(datagram.payload, message) || (message.flags & 0x8000))
             return drop("a broken DNS question");
+        if (udp_outside && !(message.flags & 0x7800) && message.klass == 1 && !same_name(message.name, kTestName)) {
+            udp_outside->question(from, datagram, message);
+            return keep_ticking();
+        }
         // The answer: a response, recursion offered, the question's own wish for it kept.
         const std::uint16_t asked = message.flags;
         message.flags = static_cast<std::uint16_t>(0x8080 | (asked & 0x7900));
@@ -310,10 +371,15 @@ struct Router::State {
     }
 };
 
-Router::Router(std::function<void(const std::string&)> log, std::function<void(const std::string&)> trace) : s_(std::make_unique<State>()) {
+Router::Router(std::function<void(const std::string&)> log, std::function<void(const std::string&)> trace, std::unique_ptr<Outside> outside)
+    : s_(std::make_unique<State>()) {
     s_->log = std::move(log);
     s_->trace = std::move(trace);
     s_->link = this;
+    s_->outside = std::move(outside);
+    s_->tcp = std::make_unique<RouterTcp>(s_->part(), [s = s_.get()](std::uint32_t to, std::uint16_t port) { return s->open(to, port); });
+    if (s_->outside)
+        s_->udp_outside = std::make_unique<RouterUdp>(s_->part(), *s_->outside);
 }
 
 Router::~Router() { detached(); }
@@ -325,9 +391,16 @@ void Router::attached(Scheduler& scheduler, Turn turn) {
 }
 
 void Router::detached() {
-    if (s_->scheduler)
+    s_->tcp->close_all();
+    if (s_->udp_outside)
+        s_->udp_outside->close_all();
+    if (s_->scheduler) {
         for (const auto& [id, frame] : s_->pending)
             s_->scheduler->cancel(id);
+        if (s_->tick)
+            s_->scheduler->cancel(s_->tick);
+    }
+    s_->tick = 0;
     s_->pending.clear();
     s_->reassembly.clear();
     s_->scheduler = nullptr;
