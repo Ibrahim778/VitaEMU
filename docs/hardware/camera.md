@@ -68,6 +68,8 @@ The lens, the light and the sensor's own exposure are ours: `STANDINS.md`, 322 t
 
 The unmodified Panoramic Camera follows the turning console by these pictures. It takes the first frame at the R button and each next one by itself, once the view fits the guide within 3.6 degrees and the motion sensors say that the console is still: under 0.1 radians a second on each axis, and 1 g within a twentieth.
 
+A round of nine in an input file, with the program open and the console upright (`tilt 90 0`): `push r`, then every 7 seconds `turn -40 in 4000`, `turn -80 in 4000` and so on, the last 5 degrees further (`turn 35 in 4000`). It then stitches them by itself; the round button does so earlier.
+
 ## The clock generator
 
 Byte registers from `0x80`: identity, what is on (bit 3 the cameras' clock), spread.
