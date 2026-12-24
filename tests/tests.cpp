@@ -34,6 +34,8 @@
 using namespace vitaemu;
 namespace fs = std::filesystem;
 
+void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests);
+
 namespace {
 
 // Made-up keys for the synthetic containers below; they protect nothing.
@@ -741,6 +743,7 @@ int main(int argc, char** argv) {
     register_devkit_tests(all);
     register_h264_tests(all);
     register_usb_udc_tests(all);
+    register_usb_host_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)
