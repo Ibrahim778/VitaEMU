@@ -139,6 +139,7 @@ public:
     // The PSP side. Its core is off until pervasive lets its reset go.
     Kermit& psp() { return *kermit_; }
     ErnieBoard* ernie() { return ernie_.get(); }
+    const CpClock& cp_clock() const { return cp_->clock(); }  // as it is set now, for the start of this machine
 
     enum class End {
         Budget,   // ran the instructions it was given

@@ -274,7 +274,7 @@ constexpr Picoseconds kMicrosecond = 1'000'000;
 struct Kit {
     Diagnostics diag;
     Scheduler scheduler;
-    Cp cp{kClock, scheduler, diag, [this] { return scheduler.now(); }};
+    Cp cp{CpClock{kClock}, scheduler, diag, [this] { return scheduler.now(); }};
     struct Sent {
         unsigned link, channel;
         Bytes packet;
@@ -358,8 +358,37 @@ void cp_answers_cpup() {
     CHECK(k.sent.size() == 3 && !k.diag.stopped());
 }
 
+// The user's time is kept as a difference to the clock's own; or the clock itself is set.
+void cp_clock_set() {
+    Kit k;
+    const auto ask = [&](std::initializer_list<std::uint32_t> list) {
+        k.give(1, 0, words(0x3000, list));
+        k.wait();
+        return k.sent.back().packet;
+    };
+    const auto with_and_without = [&](std::uint32_t with, std::uint32_t without) {
+        CHECK(rd32(ask({0x10, 0, 1, 0}), 32) == with && rd32(ask({0x10, 0, 2, 1}), 32) == without);
+    };
+    k.scheduler.advance(5'000'000 * kMicrosecond);
+    Bytes p = ask({0x12, 0, 7, 0, kClock + 105, 0});
+    CHECK(p.size() == 32 && rd32(p, 16) == 0x13 && rd32(p, 24) == 7 && rd32(p, 28) == 0);
+    with_and_without(kClock + 105, kClock + 5);
+    CHECK(k.cp.clock().seconds == kClock && k.cp.clock().difference == 100);  // as they were when the machine began
+    ask({0x12, 0, 8, 0, 0, 0});                                                // no time: nothing is set
+    with_and_without(kClock + 105, kClock + 5);
+    k.scheduler.advance(1'000'000 * kMicrosecond);
+    ask({0x12, 0, 9, 1, kClock - 50, 0});  // the clock itself: the difference goes
+    with_and_without(kClock - 50, kClock - 50);
+    CHECK(k.cp.clock().seconds == kClock - 56 && k.cp.clock().difference == 0 && !k.diag.stopped());
+    const std::size_t sent = k.sent.size();
+    k.give(1, 0, words(0x3000, {0x12, 0, 10, 2, 0, 0, 0xABCDEF01, 0, 0, 0, 0}));  // with a key
+    k.wait();
+    CHECK(k.diag.stopped() && k.sent.size() == sent && k.diag.report().detail.find("key") != std::string::npos);
+    CHECK(k.diag.report().detail.find("abcdef01") == std::string::npos);
+}
+
 void cp_unknown_cpup_stops() {
-    for (std::uint32_t code : {0x02u, 0x0Eu, 0x12u, 0x14u, 0x16u, 0x100u}) {
+    for (std::uint32_t code : {0x02u, 0x0Eu, 0x14u, 0x16u, 0x100u}) {
         Kit k;
         k.give(1, 0, words(0x3000, {code, 0, 1, 0}));
         k.wait();
@@ -503,6 +532,7 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_says_down"] = cp_says_down;
     tests["cp_echoes"] = cp_echoes;
     tests["cp_answers_cpup"] = cp_answers_cpup;
+    tests["cp_clock_set"] = cp_clock_set;
     tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["dmac_to_debug_sdio"] = dmac_to_debug_sdio;

@@ -49,6 +49,7 @@ void usage(std::FILE* to) {
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>] [--keep-writes]\n"
+        "              [--cp-time <seconds>]\n"
         "              [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -87,6 +88,9 @@ void usage(std::FILE* to) {
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
         "       Without it the writes last as long as the run.\n"
+        "--cp-time is the time on the clock of the kit's communication processor as the run\n"
+        "       begins, in seconds since 1970; without it, the PC's. A console that has no time\n"
+        "       of its own yet takes this one. Give it to have two runs alike.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -111,7 +115,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -196,6 +200,15 @@ RunRequest request_from(const Options& options) {
                 });
             };
         }
+    }
+    // The communication processor has a clock of its own: the PC's.
+    if (const auto it = options.find("cp-time"); it != options.end()) {
+        const std::uint64_t seconds = instruction_count("--cp-time", it->second, false);
+        if (seconds < 1'262'304'000 || seconds >= 2'145'916'800)
+            throw UsageError("--cp-time takes seconds since 1970, from the years 2010 to 2037");
+        request.machine.cp_clock.seconds = static_cast<std::uint32_t>(seconds);
+    } else {
+        request.machine.cp_clock.seconds = static_cast<std::uint32_t>(std::time(nullptr));
     }
     if (options.count("window") && !options.count("max-instructions"))
         request.max_instructions = UINT64_MAX;

@@ -3967,11 +3967,12 @@ void run_command_tests(bool exit_status_only) {
         a.sleep();
         const Ran r = run(a);
         // Asleep without a word about success is not success.
-        CHECK(r.status == 1 && r.lines.size() == 5);
-        CHECK(r.lines[0].find("stage 0") == 0 && r.lines[1] == "cmep: uart: hi");
-        CHECK(r.lines[2].find("asleep after 9 instructions") != std::string::npos && r.has("mailbox word 00000001"));
-        CHECK(r.lines[3] == "the loader went to sleep without reporting success or failure");
-        CHECK(r.lines[4].find("no progress code") != std::string::npos);
+        CHECK(r.status == 1 && r.lines.size() == 6);
+        CHECK(r.lines[1] == "the communication processor's clock is at 2026-01-01 00:00:00 UTC");
+        CHECK(r.lines[0].find("stage 0") == 0 && r.lines[2] == "cmep: uart: hi");
+        CHECK(r.lines[3].find("asleep after 9 instructions") != std::string::npos && r.has("mailbox word 00000001"));
+        CHECK(r.lines[4] == "the loader went to sleep without reporting success or failure");
+        CHECK(r.lines[5].find("no progress code") != std::string::npos);
         // With the channel traced the text still comes once, with its source.
         const Ran traced = run(a, [](RunRequest& q) { q.trace = parse_trace_channels("uart,mmio"); });
         CHECK(traced.status == 1 && traced.count("uart: hi") == 1 && traced.has("cmep: uart: hi"));

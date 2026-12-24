@@ -681,6 +681,38 @@ void console_memory_card() {
     CHECK(!c.memory_card() && c.nvs()[0x486] == 0xFF);
 }
 
+// What a development kit's CP puts into the scratchpad before the kit starts.
+void console_cp_words() {
+    const auto word = [](const Bytes& pad, unsigned n) { return rd32(pad, kDipSwitchOffset + 4 * n); };
+    const auto is = [&](const Bytes& pad, std::initializer_list<std::uint32_t> words) {
+        unsigned n = 0;
+        for (std::uint32_t w : words)
+            if (word(pad, n++) != w)
+                return false;
+        return true;
+    };
+    // One that has heard nothing yet: development mode and the memory size, as a CP is shipped.
+    Bytes pad(kScratchpadSize, 0);
+    pad[3] = 9;
+    Console::give_cp_words(pad, 1'700'000'100, 1'700'000'000);
+    CHECK(is(pad, {1'700'000'100, 0x00041301, 1'700'000'000, 0, 0x80000001, 0, 0, 0}) && pad[3] == 9);
+    // Again, later: the settings are as they are now.
+    wr32(pad, kDipSwitchOffset + 16, 0x00000001);
+    wr32(pad, kDipSwitchOffset + 24, 0x20);
+    Console::give_cp_words(pad, 1'800'000'000, 1'800'000'000);
+    CHECK(is(pad, {1'800'000'000, 0x00041301, 1'800'000'000, 0, 1, 0, 0x20, 0}));
+    // Release mode: only 159 is another.
+    Random random = Random::from_seed(Bytes(32, 5));
+    Console c = Console::create(random);
+    c.set_release_mode();
+    CHECK(is(c.scratchpad(), {0, 0x00041301, 0, 0, 1, 0, 0, 0}) && !c.dip_switch(159) && c.dip_switch(128));
+    // A console made with --dip 32 before there was --release stays in it.
+    Bytes old(kScratchpadSize, 0);
+    wr32(old, kDipSwitchOffset + 4, 1);
+    Console::give_cp_words(old, 5, 5);
+    CHECK(is(old, {5, 0x00041301, 5, 0, 0, 0, 0, 0}));
+}
+
 void console_dip_switches() {
     const fs::path dir = scratch_dir("console_dip_switches");
     Console c = console_a();
@@ -1768,6 +1800,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["console_create"] = console_create;
     tests["console_save_load"] = console_save_load;
     tests["console_memory_card"] = console_memory_card;
+    tests["console_cp_words"] = console_cp_words;
     tests["console_dip_switches"] = console_dip_switches;
     tests["console_install_version"] = console_install_version;
     tests["personalise_roundtrip"] = personalise_roundtrip;

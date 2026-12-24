@@ -14,6 +14,8 @@ namespace {
 constexpr std::size_t kSlotSize = 32;
 constexpr int kFormat = 2;
 constexpr std::size_t kClockSize = 12;
+constexpr unsigned kMemorySizeSwitch = 128, kDevelopmentSwitch = 159;
+constexpr std::uint32_t kCpVersion = 0x0004'1301;  // board 4, a PDEL-1000, with firmware 1.3.0.1
 
 Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t expected) {
     Bytes data;
@@ -143,6 +145,21 @@ void Console::set_dip_switch(unsigned n, bool on) {
     std::uint8_t& byte = scratchpad_[kDipSwitchOffset + n / 8];
     const std::uint8_t bit = static_cast<std::uint8_t>(1u << (n % 8));
     byte = on ? (byte | bit) : (byte & static_cast<std::uint8_t>(~bit));
+}
+
+void Console::give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds) {
+    const auto at = [](unsigned word) { return kDipSwitchOffset + 4 * word; };
+    if (rd32(scratchpad, at(1)) == 0)
+        wr32(scratchpad, at(4), rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
+    wr32(scratchpad, at(0), time);
+    wr32(scratchpad, at(1), kCpVersion);
+    wr32(scratchpad, at(2), seconds);
+}
+
+void Console::set_release_mode() {
+    wr32(scratchpad_, kDipSwitchOffset + 4, kCpVersion);
+    set_dip_switch(kMemorySizeSwitch, true);
+    set_dip_switch(kDevelopmentSwitch, false);
 }
 
 Bytes Console::ps_code() const {

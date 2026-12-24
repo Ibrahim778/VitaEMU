@@ -76,9 +76,9 @@ Where second_loader gets them (psp2 `security/second_loader`: `boot.c`, `qaf.c`,
 
 In the emulator a console's switches are bits of its `scratchpad.bin`, at those
 places: `Console::set_dip_switch`, `vitaemu-fw console new --dip <n>`. Switches 96-127
-are refused, because what is put there is not what the boot loaders see. Switches
-0-95 can be set. Setting any of 32-63 makes word 1 non-zero, which the boot loader
-takes to mean that a CP is present: see the forcing rule below.
+are refused, because what is put there is not what the boot loaders see. Words 0-2 are
+what the communication processor says: `vitaemu run` puts them there as the console is
+switched on (`Console::give_cp_words`), and the tool refuses switches 0-95.
 
 | Word | Switches | Contents |
 |---|---|---|
@@ -119,18 +119,16 @@ On test and tool units with CP version and board ID both zero, SKBL forces on
 switches 128, 159, 192, 193, 194, 197, 198, 199, 200, 201, 204, 210, 228 and 253,
 from a 0x20-byte buffer at physical 0x80 (`0x1F000080`). (psp2's SKBL `boot.c`: the
 test is product code `& 0xFEFF == 1` and word 1 zero, and the defaults are ORed into
-whatever the words hold.) A generated console has product code `0x0101` and no CP, so
-this applies to it. That is SKBL's first step. In a second, on every such unit
+whatever the words hold.) A generated console has product code `0x0101`, but its CP has
+spoken by then, so this no longer applies to it. That is SKBL's first step. In a second, on every such unit
 whatever word 1 holds, unless switch 203 is on: with switch 159 on it turns on 192-194, 197-201, 204, 206, 212 and 228,
 and 210 with this memory size; with 159 off it turns them all off; 253 goes on in both cases. So the debug channel over
 SDIO (193, 194; [debug-sdio.md](../hardware/debug-sdio.md)) belongs to development mode, not to the absence of a CP, and
-the console as generated uses it. A console made with `--dip 32` is in release mode and does not. On the generated
-console the 3.65 SKBL prints its banner on UART 1 whether or not switch
-197 was set with `--dip`. A switch in 32-63 makes word 1 non-zero and the defaults
-are then not applied: a console made with `--dip 32` and nothing else runs to 0x83
-with no banner (seen on 3.65), which is how to make a console on which SKBL prints
-nothing (second_loader still sends its one warning line, before it reads the
-switches).
+the console as generated uses it: 128 and 159 are the switches a CP is shipped with, and the second step makes of them
+all that the first would have, but for 206 and 212, which it adds in both cases. A console made with `--release` has 159
+off and does not use the channel. On the generated console the 3.65 SKBL prints its banner on UART 1 whether or not
+switch 197 was set with `--dip`; in release mode it prints nothing (second_loader still sends its one warning line,
+before it reads the switches). Consoles made with `--dip 32`, before there was `--release`, are in release mode too.
 
 ## QA flags
 

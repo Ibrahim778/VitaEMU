@@ -122,7 +122,7 @@ vitaemu-fw info    <PSP2UPDAT.PUP>
 vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
-vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
+vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
@@ -240,18 +240,14 @@ sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
 `--seed` makes the console reproducible, for tests. `--dip <n>` turns DIP switch `n`
-(0-255) on and may be given several times; without it every switch is off. The
-switches are bits of `scratchpad.bin`, where `second_loader` reads them
-([docs/boot/kbl-param.md](docs/boot/kbl-param.md), "DIP switches"). 96-127 are refused:
-that word is the ASLR seed, which the loader draws itself. A console with no switch
-in 32-63 looks to the boot loader like a development kit whose switches were never
-written, and it turns its default switches on, the serial banner among them;
-`--dip 32` alone makes a console on which the secure kernel boot loader prints
-nothing; second_loader still sends its one warning line.
+(128-255) on and may be given several times. The switches are bits of `scratchpad.bin`, where `second_loader` reads them
+([docs/boot/kbl-param.md](docs/boot/kbl-param.md), "DIP switches"). 0-95 are written by the
+kit's communication processor as the console is switched on, the PC's time among them; 96-127 are the ASLR seed, which
+the loader draws itself.
 
-**The home screen.** A console made with no switch is a development kit in development mode, and reaches the home screen
+**The home screen.** A console as made is a development kit in development mode, and reaches the home screen
 with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
-other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--dip 32` makes a console in release mode,
+other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--release` makes a console in release mode,
 which starts none of the kit's debug modules.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new

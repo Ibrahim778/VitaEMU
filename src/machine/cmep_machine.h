@@ -17,6 +17,7 @@
 #include "hw/cmep/bigmac.h"
 #include "hw/cmep/cmep_io.h"
 #include "hw/cmep/keyring.h"
+#include "hw/devkit/cp.h"
 #include "hw/emmc/card.h"
 #include "hw/soc/gpio.h"
 #include "hw/cmep/bignum.h"
@@ -66,6 +67,7 @@ struct MachineOptions {
     // From the SoC's reset to its first instruction here: what its boot ROM and first loader take.
     std::uint64_t boot_rom_ps = 50'000'000'000;
     bool arm_fresh = false;                       // ArmCore::set_fresh, on every core: slow, for checking
+    CpClock cp_clock;                             // the communication processor's, as the machine begins
     // Where the machine reports; one of its own without this. Machines that follow each other
     // (VitaMachine::stay_off) share one, which begins anew with each.
     std::shared_ptr<Diagnostics> diagnostics;
