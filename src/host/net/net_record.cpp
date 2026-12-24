@@ -1,8 +1,10 @@
 #include "host/net/net_record.h"
+#include "host/net/router_part.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -15,17 +17,15 @@
 namespace vitaemu {
 
 // The file: the magic and the version, then records. A record is the moment (8 bytes, picoseconds since the cable went in),
-// the kind (1), for a frame of the console's how many events the network set while it took it (2), the length (4) and that
-// many bytes of a frame. All little-endian.
+// the kind (1), the events (2), the length (4) and that many bytes of a frame. All little-endian. The events: for a frame
+// of the console's, how many frames to it the network set while it took that one; for one of those, 1 if it was set at
+// another time, in one of the router's ticks.
 namespace {
 
 constexpr std::array<std::uint8_t, 12> kHead = {'V', 'i', 't', 'a', 'N', 'e', 't', 0, 1, 0, 0, 0};
 constexpr std::size_t kRecordHead = 15;
 enum : std::uint8_t { kAttached = 1, kDetached = 2, kFromConsole = 3, kToConsole = 4 };
 constexpr Picoseconds kLatest = Picoseconds{1} << 62;  // beyond any run, and no sum with it goes past 2^64
-// How long after its moment a frame of the console's is given up, if nothing else showed before that it is missing. An
-// event this far off leaves the slices as they were.
-constexpr Picoseconds kLate = 1'000'000'000;  // 1 ms
 
 // The clock of whoever is asking, as the router takes it: a processor may be ahead of the scheduler in its turn.
 Picoseconds asking(const Scheduler& scheduler, const NetLink::Turn& turn) {
@@ -42,7 +42,11 @@ public:
         inside_->on_frame = [this](ByteSpan frame) {
             if (!scheduler_)
                 return;
-            record(scheduler_->now(), kToConsole, frame);
+            // They come in the order in which they were set.
+            const bool in_a_tick = loose_.empty() || loose_.front();
+            if (!loose_.empty())
+                loose_.pop_front();
+            record(scheduler_->now(), kToConsole, frame, in_a_tick);
             if (on_frame)
                 on_frame(frame);
         };
@@ -64,6 +68,7 @@ public:
         // Who is told of an event is also counted: a replay sets its answers when these were set.
         inside_->attached(scheduler, {std::move(turn.now), [this] {
                                           ++set_;
+                                          loose_.push_back(!sending_);
                                           if (turn_.on_alarm_set)
                                               turn_.on_alarm_set();
                                       }});
@@ -76,6 +81,7 @@ public:
         inside_->detached();
         scheduler_ = nullptr;
         turn_ = {};
+        loose_.clear();
     }
 
     void send(ByteSpan frame) override {
@@ -83,7 +89,9 @@ public:
             return;
         const Picoseconds at = asking(*scheduler_, turn_);
         set_ = 0;
+        sending_ = true;
         inside_->send(frame);  // nothing comes back before this returns
+        sending_ = false;
         record(at, kFromConsole, frame, set_);
     }
 
@@ -122,6 +130,8 @@ private:
     Turn turn_;
     Picoseconds base_ = 0;
     unsigned set_ = 0;
+    bool sending_ = false;
+    std::deque<bool> loose_;  // of the frames on their way to the console: not set by one of its own
 };
 
 struct Record {
@@ -153,7 +163,7 @@ std::vector<Record> read(const std::filesystem::path& file) {
         at += kRecordHead;
         if (length > all.size() - at)
             refuse("cut off");
-        if (kind < kAttached || kind > kToConsole || moment > kLatest || (set && kind != kFromConsole))
+        if (kind < kAttached || kind > kToConsole || moment > kLatest || (set && kind != kFromConsole && (kind != kToConsole || set != 1)))
             refuse("broken");
         // In, frames, out, and so on; the last need not have come out.
         if ((kind == kAttached) == in_cable || ((kind == kAttached || kind == kDetached) && length))
@@ -182,22 +192,14 @@ public:
         // What the recording holds for this time with the cable in.
         outs_.clear();
         ins_.clear();
-        sent_ = armed_ = delivered_ = set_ = 0;
-        std::size_t needs = 0, at = next_;
+        sent_ = delivered_ = 0;
+        answers_ = ticks_ = 0;
+        std::size_t at = next_;
         for (at += at < records_.size(); at < records_.size() && records_[at].kind != kDetached; at++) {
-            if (records_[at].kind == kFromConsole) {
-                outs_.push_back(at);
-                continue;
-            }
-            // What the console sends before this one's moment it has sent before the scheduler gets there.
-            for (std::size_t n = needs; n < outs_.size(); n++)
-                if (records_[outs_[n]].at < records_[at].at)
-                    needs = n + 1;
-            ins_.push_back({at, needs});
+            (records_[at].kind == kFromConsole ? outs_ : ins_).push_back(at);
         }
         end_ = at;
-        arm();
-        watch();
+        tick();
     }
 
     void detached() override {
@@ -208,7 +210,7 @@ public:
             if (sent_ < outs_.size())
                 first = outs_[sent_];
             if (delivered_ < ins_.size())
-                first = std::min(first, ins_[delivered_].record);
+                first = std::min(first, ins_[delivered_]);
             differ(describe(first) + " was still to come when the cable came out, at " + moment(now()));
         } else {
             cancel();
@@ -232,17 +234,15 @@ public:
             return differ(what + (same ? "" : ", with other contents,") + " where the recording has " + describe(outs_[sent_]));
         if (trace_)
             trace_("net: out frame, " + std::to_string(frame.size()) + " bytes, as recorded");
-        set_ += expected.set;
         ++sent_;
-        arm();
-        watch();
+        // Its answers are set now, as the recorded network did it: with the router's ticks there are the same events
+        // at the same times, so the slices are the recorded run's.
+        for (unsigned n = expected.set; n--;)
+            if (const std::size_t in = next_in(answers_, false); in < ins_.size())
+                arm(ins_[in]);
     }
 
 private:
-    struct In {
-        std::size_t record, needs;  // `needs`: how many frames of the console's come first
-    };
-
     Picoseconds now() const { return asking(*scheduler_, turn_) - base_; }
 
     static std::string moment(Picoseconds at) { return std::to_string(at) + " ps"; }
@@ -266,27 +266,32 @@ private:
         return due > clock ? due - clock : 0;
     }
 
-    // An answer is set when the question it answers is sent, as the recorded network did it: there are the same events at
-    // the same times, so the slices are the recorded run's. One that no frame of the console's set is set when it is still
-    // sure to be in time.
-    void arm() {
-        for (; armed_ < ins_.size() && (armed_ < set_ || ins_[armed_].needs <= sent_); armed_++) {
-            const std::size_t n = ins_[armed_].record;
-            events_[n] = scheduler_->schedule(until(records_[n].at), [this, n] { deliver(n); });
-            if (turn_.on_alarm_set)
-                turn_.on_alarm_set();
-        }
+    // The next from `at` on that a tick set, or that a frame of the console's did; `at` goes behind it.
+    std::size_t next_in(std::size_t& at, bool by_tick) const {
+        while (at < ins_.size() && (records_[ins_[at]].set != 0) != by_tick)
+            at++;
+        return at < ins_.size() ? at++ : at;
     }
 
-    // For the console's next frame, in case nothing else comes.
-    void watch() {
-        if (watch_)
-            scheduler_->cancel(std::exchange(watch_, 0));
-        if (sent_ < outs_.size())
-            watch_ = scheduler_->schedule(until(records_[outs_[sent_]].at + kLate), [this] {
-                watch_ = 0;
-                missing();
-            });
+    void arm(std::size_t n) {
+        events_[n] = scheduler_->schedule(until(records_[n].at), [this, n] { deliver(n); });
+        if (turn_.on_alarm_set)
+            turn_.on_alarm_set();
+    }
+
+    // The router's: it comes at the same moments, and sets what is due before the next.
+    void tick() {
+        const Picoseconds clock = scheduler_->now() - base_;
+        if (sent_ < outs_.size() && records_[outs_[sent_]].at < clock)
+            return missing();
+        tick_ = scheduler_->schedule(net::kRouterTick, [this] { tick(); });
+        for (std::size_t in = next_in(ticks_, true); in < ins_.size(); in = next_in(ticks_, true)) {
+            if (records_[ins_[in]].at > clock + net::kRouterTick) {
+                ticks_ = in;  // at a later one
+                break;
+            }
+            arm(ins_[in]);
+        }
     }
 
     void missing() { differ("the console did not send " + describe(outs_[sent_])); }
@@ -309,8 +314,8 @@ private:
         for (const auto& [n, id] : events_)
             scheduler_->cancel(id);
         events_.clear();
-        if (watch_)
-            scheduler_->cancel(std::exchange(watch_, 0));
+        if (tick_)
+            scheduler_->cancel(std::exchange(tick_, 0));
     }
 
     void differ(const std::string& why) {
@@ -328,11 +333,11 @@ private:
     bool stopped_ = false;
     std::size_t next_ = 0;  // the record of the next time the cable goes in
     // Of this time with the cable in: the records of each way, how far they are, and the record behind them.
-    std::vector<std::size_t> outs_;
-    std::vector<In> ins_;
-    std::size_t sent_ = 0, armed_ = 0, delivered_ = 0, set_ = 0, end_ = 0;
+    std::vector<std::size_t> outs_, ins_;
+    std::size_t sent_ = 0, delivered_ = 0, end_ = 0;
+    std::size_t answers_ = 0, ticks_ = 0;  // in ins_: how far those of each kind have been set
     std::map<std::size_t, std::uint64_t> events_;  // by record
-    std::uint64_t watch_ = 0;
+    std::uint64_t tick_ = 0;
 };
 
 }  // namespace

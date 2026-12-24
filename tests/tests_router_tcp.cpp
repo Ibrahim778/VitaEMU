@@ -1397,9 +1397,9 @@ void test_page() {
     send(kAck | kFin);
     scheduler.advance(10 * kMs);
     CHECK(got.size() == 1 && got[0].flags == kAck && got[0].ack == seq);
-    // Nothing left: no more ticks, so a run without traffic is as it was.
+    // Nothing left but the ticks, which are the same with traffic and without.
     scheduler.advance(10 * kSecond);
-    CHECK(scheduler.until_next_event() == UINT64_MAX);
+    CHECK(scheduler.until_next_event() == kMs);
     CHECK(router.drops().empty());
     // A port where nobody listens.
     got.clear();

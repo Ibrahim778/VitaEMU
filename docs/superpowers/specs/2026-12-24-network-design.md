@@ -466,4 +466,9 @@ Not read: the CP's own programs beyond file names and its boot loader's network 
   empty response"; `BURST_CAP` counts packets of 512 bytes and `BULK_IN_DLY` ticks of 16.667 ns; `PM_CTRL` bit 7 is "device ready".
 - Still ours: what bit `0x1000` does (set: "not now", clear: an empty packet), the EEPROM's first byte (`0xA5`), the queue's 20 KB, and that the
   2 checksum bytes are the one's complement sum of everything behind the Ethernet header, not inverted.
-- TCP waits for the gate of stage 2, the test host's page with it.
+- The gate of stage 2 is passed: the saved profile of the kit's adapter gets an address. Settings' own "Connect" stays grey,
+  because it asks the Wi-Fi driver first; the Browser starts the connection, and later the console does by itself.
+- No ping to the outside. A recording is given as `--network <file>`; there is no word `replay`.
+- The router looks at its parts every millisecond all the while the cable is in, not only when something is open, so that a
+  replay has the same events.
+- The names the firmware asks for by itself, both of PlayStation Network: a STUN server and an authentication server.

@@ -573,9 +573,11 @@ void test_through_router() {
     world.sockets[1]->coming.push_back({kServer, 53, reply});
     scheduler.advance(2 * kMs);
     CHECK(payload(kGw) == with_id(reply, 9));
-    // After the last entry has gone there is nothing to do any more.
     scheduler.advance(61 * kSecond);
     CHECK(world.sockets[0]->closed);
+    // The ticks go on as long as the cable is in.
+    CHECK(scheduler.until_next_event() <= kMs);
+    router.detached();
     CHECK(scheduler.until_next_event() == UINT64_MAX);
 }
 

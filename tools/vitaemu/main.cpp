@@ -30,6 +30,8 @@
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
 #include "host/kit/kit_port.h"
+#include "host/net/net_record.h"
+#include "host/net/outside.h"
 #include "host/net/router.h"
 #include "host/usb/folder_host.h"
 #include "host/usb/qcma_bridge.h"
@@ -51,7 +53,8 @@ void usage(std::FILE* to) {
         "              [--keys <dir>] [--trace <channels>] [--max-instructions <n>]\n"
         "              [--until <code>] [--arm-slice <n>] [--arm-fresh]\n"
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
-        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>] [--network test]\n"
+        "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
+        "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]]\n"
         "              [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
@@ -89,9 +92,15 @@ void usage(std::FILE* to) {
         "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
         "       Photos in it. The cable is out until U or the input puts it in.\n"
         "--network gives the console a USB network adapter, and a network behind it. Without it there\n"
-        "       is none. test is a small network inside the emulator and reaches nothing outside. The\n"
+        "       is none. test is a small network inside the emulator and reaches nothing outside.\n"
+        "       internet goes on from there through this PC to the internet, but not to this PC, to\n"
+        "       PlayStation Network, or, without --network-lan, to other machines of the home network.\n"
+        "       Such a run is not repeatable. A recording plays an earlier run's network again, and\n"
+        "       the run stops if the console sends anything else than it did then. The\n"
         "       adapter is in from the start; N or the input takes it out and puts it in again. It and\n"
         "       the USB cable share one connector: with --usb too, it begins out.\n"
+        "--network-record keeps all that passes over the network in a new file, to give to --network\n"
+        "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
@@ -129,7 +138,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -191,9 +200,29 @@ RunRequest request_from(const Options& options) {
         request.max_instructions = UINT64_MAX;
     }
     if (const auto it = options.find("network"); it != options.end()) {
-        if (it->second != "test")
-            throw UsageError("--network takes test");
-        request.network = [](RunRequest::Say log, RunRequest::Say trace) { return std::make_unique<Router>(std::move(log), std::move(trace)); };
+        const bool internet = it->second == "internet", lan = options.count("network-lan") != 0;
+        if (lan && !internet)
+            throw UsageError("--network-lan needs --network internet");
+        if (internet || it->second == "test") {
+            request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace, RunRequest::Say) -> std::unique_ptr<NetLink> {
+                return std::make_unique<Router>(std::move(log), std::move(trace), internet ? make_outside(lan) : nullptr);
+            };
+        } else {
+            const std::filesystem::path file = it->second;
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(file, ec))
+                throw UsageError("--network takes test, internet or a recording: there is no file " + it->second);
+            request.network = [file](RunRequest::Say, RunRequest::Say trace, RunRequest::Say stop) {
+                return make_net_replay(file, std::move(stop), std::move(trace));
+            };
+        }
+        if (const auto record = options.find("network-record"); record != options.end())
+            request.network = [inside = request.network, file = std::filesystem::path(record->second)](
+                                  RunRequest::Say log, RunRequest::Say trace, RunRequest::Say stop) {
+                return make_net_recorder(inside(std::move(log), std::move(trace), std::move(stop)), file);
+            };
+    } else if (options.count("network-lan") || options.count("network-record")) {
+        throw UsageError("--network-lan and --network-record need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;

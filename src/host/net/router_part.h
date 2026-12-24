@@ -18,7 +18,8 @@ struct RouterPart {
     std::function<void(const std::string& line)> log;
 };
 
-// Between two calls of a part's tick(), which come while its busy() is true and only then.
+// Between two moments at which the router looks at its parts and they at their sockets and timers. They
+// come all the while the cable is in, whether anything is open or not, so a replay can have the same.
 constexpr Picoseconds kRouterTick = 1'000'000'000;  // 1 ms (docs/STANDINS.md)
 
 }  // namespace vitaemu::net

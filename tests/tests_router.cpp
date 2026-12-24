@@ -608,7 +608,7 @@ void test_timing() {
     net.send(arp(kMe, kGw));
     net.send(arp(kMe, kGw));
     net.router->detached();
-    CHECK(net.scheduler.until_next_event() == UINT64_MAX);
+    CHECK(net.scheduler.until_next_event() == UINT64_MAX);  // nor does the router look at its sockets
     net.send(arp(kMe, kGw));  // nowhere to
     Scheduler fresh;
     std::vector<Picoseconds> seen;

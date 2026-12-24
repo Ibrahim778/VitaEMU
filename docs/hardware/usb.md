@@ -124,8 +124,24 @@ Each is 4 KB: an EHCI controller at 0 with its operational registers at `0x10`, 
 public specifications say. `0x94` of the EHCI part is Synopsys' word for the packet buffer's thresholds. Model:
 `src/hw/usb/host_ports.{h,cpp}`.
 
-A cold boot leaves all three alone. After every sleep the USB server resumes port 0, with nothing on it: it starts the EHCI
-part, gives it the port, starts the OHCI part and waits for the beginning of a frame. The model answers as long as the port stays empty:
-frames are counted, resets are over at once, the doorbell of the asynchronous list rings, and to a request for the port OHCI says
-that nobody is there. No list is walked. The reset of an empty EHCI port, a filled OHCI list and an unknown register stop the run.
+Without an adapter a cold boot leaves all three alone. After every sleep the USB server resumes port 0, with nothing on it: it starts the EHCI
+part, gives it the port, starts the OHCI part and waits for the beginning of a frame. With an empty port the model
+counts frames, its resets are over at once, the doorbell of the asynchronous list rings, and to a request for the port OHCI says
+that nobody is there. The reset of an empty EHCI port, a filled OHCI list and an unknown register stop the run.
 Tested by `usb_ports_ehci`, `usb_ports_ohci`, `usb_ports_unknown` and `vita_machine_usb_hosts`.
+
+## A device at the port
+
+One high speed device can be at each port (`UsbLink`, as for the PC's end of the device controller's cable). Port 2 gets the
+network's adapter ([network.md](network.md)). The port shows it once it has power, and enables as its reset ends.
+
+While the port is enabled and a list is switched on, the controller looks at the lists by itself (`src/hw/usb/ehci_lists.*`): after a microframe
+(125 us) if something moved the last time, else after 1 ms, or sooner when the device has news. The kernel's driver
+writes no register for a new transfer, so there is no other sign of one. A look serves the queue heads of the ring in turn,
+one packet each, up to 13 packets of 512 bytes. The periodic list is walked once a frame. Nothing of a queue head is kept
+between two looks: only its overlay in memory counts, as the specification has it, so the doorbell can be answered at once. Rung while the
+list does not run, it waits until the list does; the driver does that after a sleep.
+
+A device that is pulled out leaves its transfers to fail for 100 ms, three tries each. Not modelled, and named in the stop: isochronous and split
+transactions, suspend and resume, a device of low or full speed, and a wrong packet identifier or length.
+Tested by `ehci_*`, `network_plug` and `kernel_finds_adapter`.

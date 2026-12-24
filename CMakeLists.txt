@@ -329,7 +329,7 @@ add_library(vitaemu_kit STATIC
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_outside vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)

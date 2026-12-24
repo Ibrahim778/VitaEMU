@@ -170,10 +170,11 @@ void UsbHostPorts::ehci_command(std::uint32_t value) {
         ehci_.frame = frame;
         ehci_.started = now_();
     }
-    ehci_.command = value & ~kDoorbell;
-    if (value & kDoorbell) {
-        if (!(value & kRun) || !(value & kAsync))
-            return stop("the asynchronous list's doorbell while the list does not run");
+    // The doorbell is the controller's to clear, when it is in the list; until then it waits
+    // (docs/STANDINS.md, 227).
+    ehci_.command = value | (ehci_.command & kDoorbell);
+    if (ehci_.command & kDoorbell && value & kRun && value & kAsync) {
+        ehci_.command &= ~kDoorbell;
         ehci_.status |= kAdvanced;  // nothing of a queue head is kept between visits
     }
 }

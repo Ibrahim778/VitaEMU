@@ -213,20 +213,15 @@ struct Router::State {
         return outside->connect(to, port);
     }
 
-    // The parts look at their sockets and timers in fixed steps of the machine's time, and only
-    // while they have any.
-    void keep_ticking() {
-        if (tick || !(tcp->busy() || (udp_outside && udp_outside->busy())))
-            return;
-        tick = scheduler->schedule(now() + kRouterTick - scheduler->now(), [this] {
-            tick = 0;
-            tcp->tick();
-            if (udp_outside)
+    // Again and again until the cable comes out.
+    void next_tick() {
+        tick = scheduler->schedule(kRouterTick, [this] {
+            next_tick();
+            if (tcp->busy())
+                tcp->tick();
+            if (udp_outside && udp_outside->busy())
                 udp_outside->tick();
-            keep_ticking();
         });
-        if (turn.on_alarm_set)
-            turn.on_alarm_set();
     }
 
     // Every whole IPv4 packet, by protocol.
@@ -236,8 +231,7 @@ struct Router::State {
         if (ip.protocol == kUdp && (ip.to == kEverybody || ip.to == kSubnetBroadcast))
             return udp(ip);
         if (ip.protocol == kTcp && ip.from && ip.to != kEverybody && ip.to != kSubnetBroadcast) {
-            tcp->packet(ip);
-            return keep_ticking();
+            return tcp->packet(ip);
         }
         if (ip.to != kGateway && ip.to != kTestHost) {
             if (ip.to == kEverybody || ip.to == kSubnetBroadcast)
@@ -275,8 +269,7 @@ struct Router::State {
         if (datagram.to == kDhcpServer && ip.to != kTestHost)
             return dhcp(datagram);
         if (udp_outside && (ip.to & kMask) != kNetwork && ip.to != kEverybody) {
-            udp_outside->packet(ip, datagram);
-            return keep_ticking();
+            return udp_outside->packet(ip, datagram);
         }
         if (!ip.from || (ip.to != kGateway && ip.to != kTestHost))
             return drop("a UDP broadcast nobody listens for");
@@ -298,8 +291,7 @@ struct Router::State {
         if (!read_dns(datagram.payload, message) || (message.flags & 0x8000))
             return drop("a broken DNS question");
         if (udp_outside && !(message.flags & 0x7800) && message.klass == 1 && !same_name(message.name, kTestName)) {
-            udp_outside->question(from, datagram, message);
-            return keep_ticking();
+            return udp_outside->question(from, datagram, message);
         }
         // The answer: a response, recursion offered, the question's own wish for it kept.
         const std::uint16_t asked = message.flags;
@@ -388,6 +380,7 @@ void Router::attached(Scheduler& scheduler, Turn turn) {
     detached();
     s_->scheduler = &scheduler;
     s_->turn = std::move(turn);
+    s_->next_tick();
 }
 
 void Router::detached() {
@@ -397,8 +390,7 @@ void Router::detached() {
     if (s_->scheduler) {
         for (const auto& [id, frame] : s_->pending)
             s_->scheduler->cancel(id);
-        if (s_->tick)
-            s_->scheduler->cancel(s_->tick);
+        s_->scheduler->cancel(s_->tick);
     }
     s_->tick = 0;
     s_->pending.clear();

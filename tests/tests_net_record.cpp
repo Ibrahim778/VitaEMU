@@ -76,6 +76,7 @@ struct Console {
         scheduler.advance(late);
         attach();
     }
+    ~Console() { link.detached(); }  // before the clock goes
     void attach() {
         base = scheduler.now();
         link.attached(scheduler, {[this] { return scheduler.now() + ahead; }, [this] { alarms++; }});
@@ -243,18 +244,37 @@ void test_replay() {
     }
 }
 
+Bytes tcp_frame(std::uint32_t seq, std::uint32_t ack, std::uint8_t flags, const std::string& text = {}) {
+    const Bytes data(text.begin(), text.end());
+    net::Tcp tcp;
+    tcp.from = 5000, tcp.to = 80, tcp.seq = seq, tcp.ack = ack, tcp.flags = flags, tcp.window = 8000, tcp.payload = data;
+    net::Ipv4 ip;
+    ip.protocol = net::kTcp, ip.from = Router::kConsole, ip.to = Router::kTestHost;
+    return net::make_ethernet(Router::kGatewayMac, kMine, net::kTypeIpv4, net::make_ipv4(ip, net::make_tcp(tcp, ip.from, ip.to)));
+}
+
+// The test host's page: what comes from it is set in the router's ticks, not by the console's frames. The
+// router counts its numbers from its clock, which is 0 here as the cable goes in.
+Script page() {
+    const std::uint32_t theirs = static_cast<std::uint32_t>(1000 * kUs / 4'000'000);
+    return {{1000 * kUs, tcp_frame(100, 0, net::kTcpSyn)},
+            {2500 * kUs, tcp_frame(101, theirs + 1, net::kTcpAck)},
+            {2600 * kUs, tcp_frame(101, theirs + 1, net::kTcpAck | net::kTcpPsh, "GET / HTTP/1.0\r\n\r\n")},
+            {4000 * kUs, arp_ask()}};
+}
+
 // The events of a replay are those of the run that was recorded: each answer is set when its question
-// is sent, and whoever runs is told. So the slices are the same.
+// is sent, or in the same tick, and whoever runs is told. So the slices are the same.
 void test_alarms() {
     Temp temp("alarms");
     const fs::path file = temp / "run.net";
-    for (const Script& script : {plain(), crowded()}) {
+    for (const Script& script : {plain(), crowded(), page()}) {
         fs::remove(file);
         const auto recorder = make_net_recorder(router(), file);
         std::vector<std::pair<Picoseconds, int>> first;
         const auto session = [&](NetLink& link, std::vector<std::pair<Picoseconds, int>>& seen) {
             Console console(link);
-            const auto look = [&] { seen.push_back({std::min(console.scheduler.until_next_event(), 500 * kUs), console.alarms}); };
+            const auto look = [&] { seen.push_back({std::min(console.scheduler.until_next_event(), 2 * kMs), console.alarms}); };
             look();
             for (const Step& step : script) {
                 console.send(step.at, step.frame);
@@ -270,6 +290,7 @@ void test_alarms() {
             std::vector<std::pair<Picoseconds, int>> seen;
             session(link, seen);
             session(link, seen);  // nothing of the first time is left over
+            CHECK(seen.back().second >= static_cast<int>(script.size()));  // the page too has come
             return seen;
         };
         first = run(*recorder);
@@ -568,7 +589,7 @@ void test_broken() {
              {{0, 0, {}}}, {{0, 5, {}}}, {in, {0, 200, {}}},
              {{0, kIn, {1}}}, {in, {0, kOut, {1}}},
              {in, {(Picoseconds{1} << 62) + 1, kTo, arp_ask()}}, {in, {UINT64_MAX, kFrom, arp_ask()}},
-             {{0, kIn, {}, 1}}, {in, {0, kTo, arp_ask(), 1}}}) {
+             {{0, kIn, {}, 1}}, {in, {0, kOut, {}, 1}}, {in, {0, kTo, arp_ask(), 2}}}) {
         spill(bad, file_of(records));
         CHECK(refused(bad));
     }

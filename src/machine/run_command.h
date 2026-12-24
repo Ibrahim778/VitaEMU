@@ -64,11 +64,12 @@ struct RunRequest {
     // it, std::invalid_argument for an `input` that plugs the cable in.
     std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog)> usb;
     // The network that the adapter in the connector leads to; one for the whole run. It speaks
-    // through the first, and tells the second of each frame. None: there is no adapter. It needs
+    // through the first, tells the second of each frame, and ends the run through the third with
+    // why. None: there is no adapter. It needs
     // `syscon`. One connector: the adapter is in from the start, but not when there is `usb` too.
     // An `input` says for itself what is in, from its first step on (machine/plugs.h).
     using Say = std::function<void(const std::string& line)>;
-    std::function<std::unique_ptr<NetLink>(Say log, Say trace)> network;
+    std::function<std::unique_ptr<NetLink>(Say log, Say trace, Say stop)> network;
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).
     std::shared_ptr<CpNetwork> kit;
