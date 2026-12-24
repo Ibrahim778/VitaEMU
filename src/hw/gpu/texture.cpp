@@ -2,6 +2,7 @@
 #include "hw/gpu/texture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -726,7 +727,7 @@ void from_blocks(const Shape& s, const std::uint8_t* stored, Texture& t) {
 
 // One level of one face, into t.pixels or, where bytes do not hold it, t.floats.
 void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<std::uint8_t>& palette, const ColourWords& conversion, Texture& t) {
-    t.pixels.clear();
+    // The pixels that were there stay for now: they mostly are as many, and all are written.
     t.floats.clear();
     if (yuv(s.format))
         return from_yuv(s, stored, conversion, t);
@@ -1093,6 +1094,15 @@ void begin(const TextureWords& words, const Shape& s, Texture& t) {
 }
 }  // namespace
 
+std::optional<PlainPixels> plain_pixels(const TextureWords& words) {
+    const Shape s = shape_of(words);
+    if (s.format != kU8888 || s.swizzle || !s.normalize || s.gamma || s.cube || s.bordered || (s.layout != Layout::Linear && s.layout != Layout::Strided))
+        return std::nullopt;
+    Texture t;
+    begin(words, s, t);  // which refuses what is not known
+    return PlainPixels{s.at, s.stride, s.width, s.height};
+}
+
 template <typename Work>
 bool TextureCache::Pieces::all(Work&& work) const {
     std::size_t done = 0, inside = start;
@@ -1201,6 +1211,8 @@ void TextureCache::update(Kept& k, const Pieces& stored, const Pieces& palette) 
     const Shape s = shape_of(k.words);
     const Parts parts(s);
     Texture& t = *k.texture;
+    static std::atomic<std::uint64_t> numbers{0};  // two threads can be here, with different textures
+    t.number = ++numbers;
     try {
         stored.read(k.stored);
         palette.read(k.palette);

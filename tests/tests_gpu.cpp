@@ -6,7 +6,10 @@
 
 #include "core/ram_gate.h"
 #include "hw/gpu/gpu_queues.h"
+#include "hw/gpu/kept_tiles.h"
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/pds.h"
+#include "hw/gpu/programs.h"
 #include "hw/gpu/sgx.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/workers.h"
@@ -27,6 +30,109 @@ void gpu_view() {
     CHECK(view.word(kGpu + 0x2004) == 5);
     CHECK(throws<GpuFault>([&] { view.word(0x7000'0000); }));
     CHECK(w.bus.ram(kDram, 0x50'0000) && !w.bus.ram(kDram, 0x50'0001) && !w.bus.ram(0, 4));
+}
+// A program is known again by its words, wherever they lie.
+void gpu_programs_known() {
+    World w;
+    ProgramCache programs;
+    UsseMachine machine;
+    const auto get = [&](std::uint32_t name, bool secondary = false) {
+        GpuView view = w.view();
+        return programs.get(view, w.bases, name, secondary);
+    };
+    // The first phase names where the second one is, counted from the code base
+    const auto phases = [&](std::uint32_t second, unsigned from) { return w.shader({{0xFA44'0000, second}, show(0, from), {0xF804'0140, 0}}); };
+    const std::uint32_t name = w.shader({kStart, show(0, 2), kEnd});
+    const ProgramCache::Known first = get(name);
+    CHECK(first.program->instructions.size() == 1 && get(name).number == first.number && get(name).program == first.program);
+    const std::uint32_t copy = w.shader({kStart, show(0, 2), kEnd}), other = w.shader({kStart, show(0, 4), kEnd});
+    CHECK(get(copy).number == first.number && get(other).number != first.number && get(name).number == first.number);
+    CHECK(get(name, true).number != first.number);
+    allow_eights(false);
+    const bool plain = get(name).program->eights.empty();
+    allow_eights(true);
+    CHECK(plain && (!eights() || !get(name).program->eights.empty()));
+    // Other words at the same place
+    const auto [high, low] = show(0, 4);
+    const std::uint32_t words[2] = {low, high};
+    w.memory().write(kCode + ((name >> 4) << 3) + 8, words, 8);
+    CHECK(get(name).number == get(other).number && get(copy).number == first.number);
+    // The same first phase, and a second one that differs
+    const std::uint32_t last = w.shader({kStart, show(4, 0), kEnd}), at = (last >> 4);
+    const std::uint32_t two = phases(at, 2);
+    const ProgramCache::Known both = get(two);
+    CHECK(get(two).number == both.number);
+    const auto [high2, low2] = show(4, 6);
+    const std::uint32_t words2[2] = {low2, high2};
+    w.memory().write(kCode + (at << 3) + 8, words2, 8);
+    CHECK(get(two).number != both.number);
+    // The first phase at another place: the second one is still where it was, and not as far away.
+    // What lies as far away there are the words that the second one had before.
+    const std::uint32_t second = w.shader({kStart, show(4, 0), kEnd}) >> 4, decoy = w.shader({kStart, show(4, 0), kEnd}) >> 4;
+    const std::uint32_t here = phases(second, 6), there = phases(second, 6);
+    CHECK((there >> 4) - (here >> 4) == decoy - second);
+    const ProgramCache::Known before = get(here);
+    w.memory().write(kCode + (second << 3) + 8, words2, 8);
+    CHECK(get(there).number != before.number);
+    // The program that is known is longer than the memory: this one ends before
+    const std::uint32_t end = 0x3F'FFF0;
+    std::vector<std::array<std::uint32_t, 2>> code{kStart, show(0, 2), show(4, 6), kEnd};
+    get(w.shader(code));
+    code = {kStart, kEnd};
+    w.code = kGpu + end;
+    CHECK(get(w.shader(code)).program->instructions.empty());
+    // What becomes of it with these uniforms
+    UsseMachine::Uniforms uniforms{};
+    const ProgramCache::Known known = get(other), once = programs.settled(known, uniforms, machine);
+    CHECK(programs.settled(known, uniforms, machine).program == once.program && once.number != known.number);
+    CHECK(programs.settled(first, uniforms, machine).number != once.number);
+    uniforms.back() = 1;
+    CHECK(programs.settled(known, uniforms, machine).number != once.number);
+    for (unsigned n = 0; n < 1000; n++)
+        programs.next_scene();
+    uniforms.back() = 0;
+    CHECK(programs.settled(known, uniforms, machine).number != once.number && get(other).number != known.number);
+}
+void gpu_kept_tiles() {
+    KeptTiles tiles;
+    std::uint64_t now = 0;
+    const auto words = [](std::uint32_t n, std::size_t size = 100) {
+        Words out(size, 7);
+        out[size / 2] = n;
+        return out;
+    };
+    const auto keep = [&](std::uint32_t n) {
+        CHECK(!tiles.find(words(n), ++now) && !tiles.wanted());  // the first time it is only noted
+        CHECK(!tiles.find(words(n), ++now) && tiles.wanted());
+        tiles.keep(words(n), Words{n, n + 1});
+    };
+    for (std::uint32_t n = 0; n < 8; n++)
+        keep(n);
+    for (std::uint32_t n = 0; n < 8; n++) {
+        const std::uint32_t* const colours = tiles.find(words(n), ++now);
+        CHECK(colours && colours[0] == n && colours[1] == n + 1);
+    }
+    CHECK(tiles.find(words(0), ++now));
+    keep(8);  // in place of 1, which nobody has asked for in the longest time
+    CHECK(tiles.find(words(0), ++now) && tiles.find(words(2), ++now) && tiles.find(words(8), ++now) && !tiles.find(words(1), ++now));
+    // Other words with the same hash are other words, and take the place
+    KeptTiles same;
+    CHECK(!same.find(5, words(1), 1) && !same.find(5, words(1), 2) && same.wanted());
+    same.keep(words(1), Words{1});
+    CHECK(same.find(5, words(1), 3) && !same.find(5, words(2), 4) && same.wanted());
+    same.keep(words(2), Words{2});
+    CHECK(*same.find(5, words(2), 5) == 2 && !same.find(5, words(2, 50), 6) && !same.find(5, words(1), 7));
+    // Each bit of the words counts for the hash, and how many there are
+    for (const std::size_t size : {1u, 31u, 32u, 33u, 75u}) {
+        const std::uint64_t hash = hash_of(Words(size, 7));
+        CHECK(hash != hash_of(Words(size + 1, 7)) && hash != hash_of(Words(size + 32, 7)));
+        for (std::size_t n = 0; n < size; n++)
+            for (unsigned bit = 0; bit < 32; bit++) {
+                Words changed(size, 7);
+                changed[n] ^= 1u << bit;
+                CHECK(hash_of(changed) != hash);
+            }
+    }
 }
 void gpu_workers() {
     for (const unsigned count : {1u, 4u}) {
@@ -445,6 +551,8 @@ void gpu_queue_order() {
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_view"] = gpu_view;
     tests["gpu_workers"] = gpu_workers;
+    tests["gpu_programs_known"] = gpu_programs_known;
+    tests["gpu_kept_tiles"] = gpu_kept_tiles;
     tests["gpu_pds"] = gpu_pds;
     tests["gpu_texture_layouts"] = gpu_texture_layouts;
     tests["gpu_texture_formats"] = gpu_texture_formats;

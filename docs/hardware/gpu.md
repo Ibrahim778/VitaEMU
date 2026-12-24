@@ -279,10 +279,11 @@ the viewport gives positions on the screen; only a w of 1 is known.
 
 ## Drawing
 
-Corners are transformed as the geometry comes. When the scene is complete, up to eight host
+Corners are transformed as the geometry comes. When the scene is complete, up to 24 host
 threads draw tiles of 32 x 32 pixels, each from the background program to the last triangle, and
 write them to memory. The tiles do not share anything, so the picture does not depend on the
-threads. A program runs for up to 64 pixels at once, see "How a program runs".
+threads. A program runs for up to 64 pixels at once, see "How a program runs". A tile that was
+drawn before from the same things is not drawn again, see "What is not done again".
 
 Drawn so: colour as below, one, two or four samples a pixel.
 
@@ -340,9 +341,10 @@ drawn while the console goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell
 
 A program runs for up to 64 vertices or pixels (lanes) at once.
 
-- Pixels are taken two lines of a tile at a time, in pieces of 8 x 2, and only the pieces of
-  which something is covered. A piece is 16 lanes: its upper line, then its lower one. So the
-  neighbours of a pixel, which slopes and the levels of textures need, are always there.
+- The pixels of a triangle in a tile are taken together, from all its lines, for they do not lie
+  over each other. They come in eights of a line, only those of which something is covered.
+  Where a program needs the neighbours of a pixel, for slopes and for the levels of textures,
+  they come in pieces of 8 x 2 instead: 16 lanes, the upper line, then the lower one.
   A vertex has no neighbours: its slopes and levels are 0.
 - With AVX2 the common instructions go eight lanes at a time (`usse_eights.cpp`), two 16-bit
   floats of one register at once. Where the operands are is looked up when the program is read.
@@ -353,24 +355,50 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
 - `log2` and `exp2` are our own, sums and products in one order: the C library's differ in the
   last place from processor to processor. A result that is not a number is always `0x7FC00000`.
 
+### What is not done again
+
+Most programs draw the same picture sixty times a second, or nearly the same.
+
+- `KeptTiles` (`kept_tiles.h`) has for each place on the screen up to eight tiles that were drawn
+  there, each with all that its colours follow from: what the picture's tiles share (samples,
+  the start of depth, stencil and mask), the tile's colours after the background, and for each
+  triangle its places, planes and values and the numbers of its program and textures. All of it
+  is compared, not only a hash. A tile is kept when it comes for the second time. Left out are
+  tiles that leave more than colours (depth or stencil in memory, counts of what is visible) and
+  programs that read memory.
+- A texture gets a new number whenever its memory has changed (it is compared for every picture,
+  as before), a program when its words or its uniforms have. `ProgramCache` (`programs.h`) finds a
+  program by its words, for drivers copy the same one to another place for each picture.
+- The usual background is what the target held before. It is read from the surface itself, tile
+  by tile, and not made into a texture first. If its program only hands it on, it does not run.
+
+`gpu_picture_again` changes one thing at a time about a picture that is kept and compares with a
+renderer that has never drawn before.
+
 The plain way gives the same bits, and stays for everything else and for processors without
 AVX2. `gpu_usse_eights_agree` compares both for some 18,000 made-up instructions of all formats,
 `gpu_usse_settled` programs before and after `settle`, `gpu_picture_same_every_way` whole
 pictures with 1 and 16 threads, with and without AVX2.
 
-What it takes, as processor cycles of all threads for a scene (millions, recorded scenes replayed
-on one thread, the least of three runs on a busy computer, December 2026):
+What it takes, as processor cycles for a scene (millions, scenes recorded with 2f66450 and replayed
+on one thread, the least of three runs in turns on a busy computer, December 2026; the middle of
+the three is up to 10 % more). "First" is the plain way that there was before AVX2, from other
+recordings:
 
-| | before | now |
-|---|---|---|
-| Home screen | 156 | 33 |
-| Settings | 63 | 22 |
-| A Live Area | 55 | 23 |
-| Browser | 59 | 25 |
+| | first | before | now | of it the console's thread, before | now |
+|---|---|---|---|---|---|
+| Home screen | 156 | 34.6 | 26.4 | 3.7 | 1.8 |
+| A Live Area | 55 | 25.7 | 19.5 | 3.6 | 1.6 |
+| Settings | 63 | 29.3 | 5.8 | 5.5 | 1.1 |
+| Browser | 59 | 30.1 | 5.9 | 5.3 | 1.2 |
+| Camera | - | 21.1 | 6.0 | 5.5 | 1.0 |
 
-The thread that draws has 7 to 10 of these with 24 workers, some 2 to 3 ms. On the home screen the
-whole emulator needs half of the processor time that it needed before.
+With many threads all of them together need more, some 10 million for a scene with 24: each has
+to fill its own caches.
 
-A quarter of what is left is reading textures between their pixels, the rest is spread thin.
+On the home screen nearly all of the cost is in two pictures of the eight of a frame, one with
+some 11,000 small triangles and one with 4,000 and four samples a pixel, which move. Reading
+textures between their pixels and sums of 16-bit floats are the largest parts there, the rest is
+spread thin. In the others it is mostly waiting for memory: the old and the new pixels of each tile.
 Pixels that are drawn over later are up to half of all, but nearly all of those are the cheap
 copy of a background: to find and skip them does not pay.

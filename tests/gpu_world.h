@@ -106,6 +106,9 @@ struct Scene : World {
     // A texture that is fetched for the pixels, and how: bits of the instruction that does it
     Words texture;
     std::uint32_t sampling = 0;
+    // A texture that the background is, pixel by pixel, and the program that is given it
+    Words background;
+    std::vector<std::array<std::uint32_t, 2>> behind{kStart, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 1}}), kEnd};  // o0 = pa0
     // The vertices' program: their eight registers as they are
     std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;
@@ -155,11 +158,16 @@ struct Scene : World {
         words[4] = fetch.at >> 4;
         words[5] = 0x100 | fetch.size;
     }
+    // What the target holds, as a texture. from: another place that holds the same
+    Words held(std::uint32_t from) const { return {2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (kWidth - 1) << 12 | (kHeight - 1), from, 0x8000'0000u}; }
     std::uint32_t at(unsigned x, unsigned y) { return memory().word(picture + 4 * (y * kWidth + x)); }
     Renderer::Command command() {
         stream.push_back(0xC000'0000);
-        const std::uint32_t black = shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}});
-        const auto nothing = small({}, {}), background = small({black, 0, 0, 0}, {0x0700'0185});
+        const std::uint32_t first = background.empty() ? shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}}) : shader(behind);  // black
+        const auto nothing = small({}, {});
+        const auto under = background.empty() ? small({first, 0, 0, 0}, {0x0700'0185})
+                                              : small({0xF800, 0, 0, 0, background[0], background[1], background[2], background[3], first, 0, 0, 0},
+                                                      {0x0700'0002, 0x0704'1004, 0x0708'0185});
         const std::array<std::uint32_t, 6> surface{format, picture, stride / 2 - 1, 0, least, greatest};
         std::vector<std::array<std::uint32_t, 2>> end{kStart};
         for (std::uint32_t n = 0; n < 6; n++)
@@ -186,7 +194,7 @@ struct Scene : World {
         c[149] = 0xA2;
         c[158] = c[159] = 0x3586'37BD;
         c[2] = nothing.at >> 4 | nothing.size << 27;
-        c[4] = background.at >> 4 | background.size << 27;
+        c[4] = under.at >> 4 | under.size << 27;
         c[16] = put(details);
         c[19] = 1;
         c[148] = put(stream);

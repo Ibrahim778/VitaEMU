@@ -17,7 +17,9 @@
 
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
+#include "hw/gpu/kept_tiles.h"
 #include "hw/gpu/pds.h"
+#include "hw/gpu/programs.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
 
@@ -49,6 +51,8 @@ public:
     void finish();
 
     static constexpr unsigned kTile = 32;
+    // How many tiles were not drawn, because the same had been drawn there before
+    std::uint64_t tiles_copied() const { return tiles_copied_; }
 
 private:
     // The registers of the tiler, which the commands of a scene change as they go.
@@ -83,7 +87,9 @@ private:
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words);
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, TextureCache::Later* later);
-    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later);
+    // own: the picture that is given this as its background
+    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later,
+                    const Picture* own = nullptr);
     // depth_step: the unit of a depth bias
     void set_up(const Draw& draw, unsigned number, float depth_step, Picture& picture);
     void prepare(Job& job);  // its triangles, from the vertices
@@ -91,19 +97,30 @@ private:
     void hand_over(std::unique_ptr<Job> job);
     void wait_for(std::uint64_t picture);
     void draw_jobs();  // what the other thread does
-    void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile) const;
+    void number_looks(Job& job);
+    void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;
 
     Bus& bus_;
     std::map<std::uint32_t, Target> targets_;  // by where the render target's own data are
     TextureCache textures_;
+    ProgramCache programs_;
     // For vertices, on threads of their own: others may be drawing meanwhile. The first is
     // also for what is the same for all of a draw.
     struct Corners;
+    struct Lists;
+    std::unique_ptr<Lists> lists_;  // of draw_picture: room for those of the next picture
     std::unique_ptr<Workers> corner_workers_;
     std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
     std::unique_ptr<Workers> workers_;
     std::vector<std::unique_ptr<Tile>> tiles_;  // one for each worker
     std::vector<std::uint32_t> known_;           // of draw
+    // Of draw_picture: what was drawn before at each tile of the largest picture there can be, and
+    // the numbers of what the tiles of a picture share
+    static constexpr unsigned kTilesAcross = 4096 / kTile;
+    std::vector<KeptTiles> kept_tiles_;
+    ByWords<std::uint64_t> looks_;
+    std::uint64_t looks_given_ = 0;
+    mutable std::atomic<std::uint64_t> tiles_copied_{0};
     std::vector<float> corners_;                 // of set_up, for whoever draws: their values, and where those that are left and kept start
     std::vector<std::size_t> corners_left_, corners_kept_;
 

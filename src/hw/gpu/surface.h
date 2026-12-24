@@ -27,6 +27,15 @@ public:
     // One tile of output registers: kTile x kTile of the first word, then of the second.
     void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const;
 
+    // Whether pixels of 32 bits that lie so, line by line, are all that is written and nothing else.
+    bool lies_at(std::uint32_t at, unsigned stride, unsigned width, unsigned height) const {
+        return written_ && layout_ == kLinear && bytes_ == 4 && at_ == at && stride_ == stride && !left_ && !top_ && right_ == width && bottom_ == height;
+    }
+    // Eight pixels of such a surface as memory has them; those past its right or lower edge are the ones at the edge.
+    void load_eight(unsigned x, unsigned y, std::uint32_t* to) const;
+    // Asks the host for a tile of it, all at once: its lines lie far apart, and none is in the cache.
+    void fetch(unsigned tile_x, unsigned tile_y) const;
+
     // Every page it is drawn to, for the caller to put another view of it in its place.
     template <typename Work>
     void for_pages(Work&& work) {

@@ -79,7 +79,14 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256 channel(__m256i pixels) {
     return _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_srli_epi32(pixels, 8 * kChannel), _mm256_set1_epi32(255)));
 }
 
+// Eight pixels beside each other on the screen mostly need no more than eight that lie together
+// in the texture, and then one load and a turn are far quicker than eight loads.
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pixels, __m256i at) {
+    const auto first = static_cast<std::uint32_t>(
+        std::min(_mm_cvtsi128_si32(_mm256_castsi256_si128(at)), _mm_extract_epi32(_mm256_extracti128_si256(at, 1), 3)));
+    const __m256i from = _mm256_sub_epi32(at, _mm256_set1_epi32(static_cast<int>(first)));
+    if (std::size_t{first} + 8 <= pixels.size() && _mm256_testz_si256(from, _mm256_set1_epi32(~7)))
+        return _mm256_permutevar8x32_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(pixels.data() + first)), from);
     return _mm256_i32gather_epi32(reinterpret_cast<const int*>(pixels.data()), at, 4);
 }
 

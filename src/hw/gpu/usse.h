@@ -151,10 +151,15 @@ struct UsseProgram {
     std::array<Result, 2> results{};
 };
 
+struct UsseCode {  // words that lie together
+    std::uint32_t at;
+    std::vector<std::uint32_t> words;
+};
 // Throws GpuUnknown for an instruction that is not known, GpuFault for code that is not there.
 // A secondary program computes what stays the same for all pixels: what it calls primary
 // registers are the secondary ones.
-UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary);
+// code: gets every word that was read, piece by piece.
+UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary, std::vector<UsseCode>* code = nullptr);
 std::uint32_t usse_address(const CodeBases& bases, std::uint32_t program);
 
 // 16-bit floats, in the low or the high half of each word.

@@ -704,7 +704,7 @@ void check_constants(const Decoder& d, const UsseInstruction& i) {
 
 std::uint32_t usse_address(const CodeBases& bases, std::uint32_t program) { return bases[program & 15] + ((program >> 4) << 3 & 0x7F'FFFF); }
 
-UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary) {
+UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary, std::vector<UsseCode>* code) {
     UsseProgram out;
     std::uint32_t at = usse_address(bases, program), next_phase = 0;
     constexpr unsigned kLongest = 4096;
@@ -738,6 +738,11 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
     for (unsigned n = 0; n < kLongest; n++, at += 8) {
         number_of.emplace(at, static_cast<std::uint32_t>(out.instructions.size()));
         const auto words = memory.words<2>(at);
+        if (code) {
+            if (code->empty() || code->back().at + code->back().words.size() * 4 != at)
+                code->push_back({at, {}});
+            code->back().words.insert(code->back().words.end(), words.begin(), words.end());
+        }
         const Decoder d{words[1], words[0], at, secondary};
         bool end = false;
         UsseInstruction i{};
