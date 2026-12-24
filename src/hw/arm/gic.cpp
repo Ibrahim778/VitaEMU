@@ -9,7 +9,7 @@ namespace vitaemu {
 namespace {
 constexpr Addr ICCICR = 0x00, ICCPMR = 0x04, ICCBPR = 0x08, ICCIAR = 0x0C, ICCEOIR = 0x10, ICCRPR = 0x14, ICCHPIR = 0x18,
                ICCABPR = 0x1C;
-constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200,
+constexpr Addr ICDDCR = 0x000, ICDICTR = 0x004, ICDISR = 0x080, ICDISER = 0x100, ICDICER = 0x180, ICDISPR = 0x200, ICDICPR = 0x280,
                ICDIPR = 0x400, ICDIPTR = 0x800, ICDICFR = 0xC00, ICDSGIR = 0xF00;
 
 // ICCICR in the secure view.
@@ -183,13 +183,15 @@ void Gic::end(unsigned core, bool secure, std::uint32_t value) {
         return;  // a special number: nothing was taken
     if (!secure && id < kInterrupts && !nonsecure(core, id))
         return;  // the architecture has the write ignored
-    // Out of order, or for what is not running, the architecture does not say what
-    // happens.
-    if (c.running.empty() || c.running.back().id != id || c.running.back().source != source) {
-        diag_.stop("bad end of interrupt",
-                   "core " + std::to_string(core) + " ends " + name_of(id, source) + ", but " +
-                       (c.running.empty() ? "has taken none"
-                                          : "the last one it took is " + name_of(c.running.back().id, c.running.back().source)));
+    if (c.running.empty()) {
+        // A core that slept in a handler does this when it wakes: the controller was reset.
+        say("core " + std::to_string(core) + ": ends " + name_of(id, source) + ", which is not running: nothing happens");
+        return;
+    }
+    // Out of order the architecture does not say what happens.
+    if (c.running.back().id != id || c.running.back().source != source) {
+        diag_.stop("bad end of interrupt", "core " + std::to_string(core) + " ends " + name_of(id, source) + ", but the last one it took is " +
+                                               name_of(c.running.back().id, c.running.back().source));
         return;
     }
     c.running.pop_back();
@@ -372,6 +374,8 @@ void Gic::dist_write(Addr offset, unsigned size, std::uint32_t value) {
         enabled(core, word) |= value & reach;
     else if (within(ICDICER, 4 * kWords))
         enabled(core, word) &= ~(value & reach & (word ? 0xFFFFFFFF : ~kAlwaysEnabled));
+    else if (within(ICDICPR, 4 * kWords))
+        latched_[word] &= ~(value & reach);  // a line that is high still is, and what a core sent stays
     else
         throw UnmappedOffset("interrupt distributor", offset);
     update();

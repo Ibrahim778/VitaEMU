@@ -123,7 +123,7 @@ void gic_registers() {
         CHECK(stops([&] { g.c(o, 0); }));
     for (Addr o : {0x008u, 0x0A0u, 0x120u, 0x220u, 0x280u, 0x300u, 0x500u, 0x900u, 0xC40u, Addr{ICDSGIR}, 0xFE0u})
         CHECK(stops([&] { (void)g.d(o); }));
-    for (Addr o : {Addr{ICDICTR}, 0x200u, 0x280u, 0xC00u})
+    for (Addr o : {Addr{ICDICTR}, 0x200u, 0xC00u})
         CHECK(stops([&] { g.d(o, 0); }));
     CHECK(stops([&] { (void)g.cpu->read(ICCPMR, 1); }) && stops([&] { (void)g.dist->read(ICDISER, 1); }));
     CHECK(stops([&] { (void)g.dist->read(ICDIPR, 2); }) && stops([&] { g.dist->write(ICDIPTR, 2, 0); }));
@@ -267,6 +267,37 @@ void gic_delivery() {
     g.c(ICCEOIR, 60);
     CHECK(g.irq[0] && g.c(ICCIAR) == 50);
     CHECK(!g.diag.stopped());
+}
+
+// The clear-pending registers drop what was remembered of an edge. A line that is high
+// is not theirs to clear, nor is what a core sent, nor what is of the other world.
+void gic_clear_pending() {
+    constexpr Addr kSet = 0x200, kClear = 0x280;
+    Rig g;
+    g.start();
+    g.on(0, true).d(0xC00 + 4 * (40 / 16), 0xAAAAAAAA);  // 32 to 47 by their edge
+    for (unsigned id : {40u, 41u, 50u})
+        g.gic.set_line(id, true);
+    g.gic.set_line(40, false);
+    g.gic.set_line(41, false);
+    CHECK(g.d(kSet + 4) == 0x40300);
+    g.on(0, false).d(kClear + 4, 0xFFFFFFFF & ~0x200u);
+    CHECK(g.d(kSet + 4) == 0x40200);
+    g.d(kClear + 4, 0x200);
+    CHECK(g.d(kSet + 4) == 0x40000);
+    g.gic.set_line(50, false);
+    CHECK(g.d(kSet + 4) == 0);
+    g.on(0, true).d(0xC00 + 4 * (130 / 16), 0xAAAAAAAA);
+    g.gic.set_line(130, true);
+    g.gic.set_line(130, false);
+    g.on(0, false).d(kClear + 16, 0xFFFFFFFF);
+    CHECK(g.on(0, true).d(kSet + 16) == 4);
+    g.d(kClear + 16, 0xFFFFFFFF);
+    CHECK(g.d(kSet + 16) == 0);
+    g.d(ICDSGIR, 0x00018003);
+    const std::uint32_t sent = g.d(kSet);
+    g.d(kClear, 0xFFFFFFFF);
+    CHECK(sent == 8 && g.d(kSet) == sent);
 }
 
 // An interrupt that counts by its edge is remembered when the line has gone low again.
@@ -435,7 +466,22 @@ void gic_special_ids() {
     CHECK(!g.diag.stopped() && g.on(0, true).c(ICCRPR) == 0x40);
 }
 
-// An end that fits nothing is a mistake of the guest's, or of this model: a stop.
+// A core that sleeps in an interrupt's handler ends the interrupt when it wakes, and the
+// controller has been reset since. With nothing running the write changes nothing.
+void gic_end_after_reset() {
+    Rig g;
+    g.start();
+    g.give(130, 0x60, 1);
+    g.on(1, true).c(ICCEOIR, 0x0C0A);  // interrupt 10, sent by core 3
+    g.on(0, true).c(ICCEOIR, 130);
+    CHECK(!g.diag.stopped());
+    g.gic.set_line(130, true);
+    CHECK(g.on(0, true).c(ICCIAR) == 130);
+    g.c(ICCEOIR, 130);
+    CHECK(!g.diag.stopped());
+}
+
+// An end that does not fit what is running is a mistake of the guest's, or of this model: a stop.
 void gic_bad_end() {
     const auto stop_of = [](const std::function<void(Rig&)>& f) {
         Rig g;
@@ -453,7 +499,6 @@ void gic_bad_end() {
     };
     CHECK(stop_of([](Rig& g) { g.c(ICCEOIR, 140); }).find("140") != std::string::npos);
     CHECK(stop_of([](Rig& g) { g.c(ICCEOIR, 130); }).find("131") != std::string::npos);  // not the last one taken
-    CHECK(stop_of([](Rig& g) { g.on(1, true).c(ICCEOIR, 131); }).find("core 1") != std::string::npos);
     // An SGI's end has to name its sender.
     CHECK(stop_of([](Rig& g) {
               g.b(ICDIPR, 0x08);
@@ -472,9 +517,11 @@ void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gic_views"] = gic_views;
     tests["gic_delivery"] = gic_delivery;
     tests["gic_edges"] = gic_edges;
+    tests["gic_clear_pending"] = gic_clear_pending;
     tests["gic_preemption"] = gic_preemption;
     tests["gic_sgi"] = gic_sgi;
     tests["gic_pending"] = gic_pending;
     tests["gic_special_ids"] = gic_special_ids;
     tests["gic_bad_end"] = gic_bad_end;
+    tests["gic_end_after_reset"] = gic_end_after_reset;
 }

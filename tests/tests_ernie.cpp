@@ -957,6 +957,39 @@ void ernie_machine_restart() {
     CHECK(second->ernie()->soc_on() && second->ernie()->instructions() >= ran);
 }
 
+// Asleep: the syscon says with P9.1 that the memory keeps its power, and the machine that is
+// switched on next finds what the first one left there. Everything on the SoC is gone.
+void ernie_machine_sleep() {
+    const std::string count = "5300" "93" "DFFD", hold = mov("29", "FD"), let_go = mov("09", "00");  // P9.1 an output
+    for (const bool sleeps : {true, false}) {
+        MachineOptions options;
+        options.diagnostics = std::make_shared<Diagnostics>();
+        const std::string off = (sleeps ? mov("09", "02") : let_go) + mov("01", "00");
+        auto first = machine_with(program(kStack + kOpenLink + let_go + hold + count + off + count + mov("01", "80") + let_go + "61EDEFFC"), false, options);
+        CHECK(first->arm_bus.write(armmap::dram + 0x1234, 4, 0x11223344) && first->arm_bus.write(armmap::dram2 + 0x20, 4, 0x55667788) &&
+              first->arm_bus.write(armmap::video_ram + 0x40, 4, 0x99AABBCC) && first->arm_bus.write(armmap::scratch + 0x40, 4, 0x31415926) &&
+              first->arm_bus.write(armmap::compat_ram + 0x40, 4, 0x27182818));
+        CHECK(first->run(100'000) == VitaMachine::End::PoweredOff);
+        CHECK(first->stay_off(100 * kMs));
+        options.kept = first->kept_memory();
+        CHECK(first->ernie()->memory_kept() == sleeps && !options.kept.dram == !sleeps);
+        std::unique_ptr<ErnieBoard> syscon = first->take_ernie();
+        first.reset();
+        const auto second = machine_with(std::move(syscon), true, options);
+        const auto r = [&](Addr a) {
+            std::uint32_t v = 1;
+            CHECK(second->arm_bus.read(a, 4, v));
+            return v;
+        };
+        CHECK(second->run(100) == VitaMachine::End::Asleep);
+        CHECK(r(armmap::dram + 0x1234) == (sleeps ? 0x11223344u : 0u) && r(armmap::dram2 + 0x20) == (sleeps ? 0x55667788u : 0u));
+        CHECK(r(armmap::video_ram + 0x40) == (sleeps ? 0x99AABBCCu : 0u));
+        CHECK(r(armmap::scratch + 0x40) == 0 && r(armmap::compat_ram + 0x40) == 0);
+        std::uint32_t v = 0;
+        CHECK(second->cmep.bus.read(cmepmap::dram + 0x1234, 4, v) && v == (sleeps ? 0x11223344u : 0u));
+    }
+}
+
 void ernie_machine_frame() {
     const auto m = machine_with(frames());
     CmepMachine& c = m->cmep;
@@ -1368,6 +1401,40 @@ void ernie_real_restart() {
     }
 }
 
+// Asleep, the SoC is in reset as it is when the console is off, but its memory keeps its power,
+// and the button wakes it. The syscon's answer to "why did you start" says so.
+void ernie_real_sleep() {
+    for (const unsigned mode : {0u, 1u, 0x11u}) {
+        Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        must_run(soc.rig, soc.rig.board.now() + 100 * kMs);
+        ErnieBoard& b = soc.rig.board;
+        soc.frame(Soc::packet(0x00C0, Bytes{static_cast<std::uint8_t>(mode), 0, 0, 0}));
+        const auto soc_goes = [&](bool on, Picoseconds patience) {
+            const Picoseconds start = b.now();
+            while (b.soc_on() != on && b.now() < start + patience && b.step()) {
+            }
+            CHECK(!soc.rig.diag.stopped());
+            return b.soc_on() == on;
+        };
+        CHECK(soc_goes(false, 1'000 * kMs) && b.memory_kept() == (mode != 0));
+        if (mode != 0x11) {  // that one is not to stay
+            must_run(soc.rig, b.now() + 2'000 * kMs);
+            CHECK(!b.soc_on() && !b.board_power() && b.memory_kept() == (mode != 0));
+            b.set_controls({.buttons = button::power});
+        }
+        const Picoseconds asked = b.now();
+        CHECK(soc_goes(true, 5'000 * kMs) && b.memory_kept() == (mode != 0));
+        std::printf("mode %x: on again after %.0f ms\n", mode, (b.now() - asked) / 1e9);
+        b.set_controls({});
+        must_run(soc.rig, b.now() + 100 * kMs);
+        soc.long_frames();
+        const Bytes why = soc.good(0x0010);  // bit 7: from its sleep
+        CHECK(why.at(0) == (mode == 0 ? 0x14 : mode == 1 ? 0x80 : 0x8A) && why.at(1) == 0xFF);
+    }
+}
+
 // The battery commands of the kernel's driver, and a change at run time.
 void ernie_real_battery() {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -1515,7 +1582,9 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_battery"] = ernie_real_battery;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
+    tests["ernie_machine_sleep"] = ernie_machine_sleep;
     tests["ernie_real_restart"] = ernie_real_restart;
+    tests["ernie_real_sleep"] = ernie_real_sleep;
     tests["ernie_real_kept_clock"] = ernie_real_kept_clock;
     tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
     tests["ernie_real_too_early"] = ernie_real_too_early;

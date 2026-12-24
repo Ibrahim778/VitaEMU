@@ -111,3 +111,21 @@ The bus is never suspended (event 18, `0x038` reads 0). NAK, zero-length and end
 driver masks all three. A bus reset puts address 0 and endpoints 1-7 in state invalid [T]. With the cable out the
 controller shows no event, no interrupt and no speed, and keeps what was written to it. An unknown register, command,
 status bit, DMA value or descriptor stops the run.
+
+# USB host controllers (ports 0 to 2)
+
+| Port | Address | EHCI interrupt | OHCI interrupt | Reset |
+|---|---|---|---|---|
+| 0 | `0xE40E0000` | 146 | 145 | Pervasive `0x1090` bit 0 |
+| 1 | `0xE40B0000` | 148 | 147 | `0x1094` bit 0 |
+| 2 | `0xE4020000` | 150 | 149 | `0x1098` bit 0 |
+
+Each is 4 KB: an EHCI controller at 0 with its operational registers at `0x10`, and its OHCI companion at `0x200`, both as their
+public specifications say. `0x94` of the EHCI part is Synopsys' word for the packet buffer's thresholds. Model:
+`src/hw/usb/host_ports.{h,cpp}`.
+
+A cold boot leaves all three alone. After every sleep the USB server resumes port 0, with nothing on it: it starts the EHCI
+part, gives it the port, starts the OHCI part and waits for the beginning of a frame. The model answers as long as the port stays empty:
+frames are counted, resets are over at once, the doorbell of the asynchronous list rings, and to a request for the port OHCI says
+that nobody is there. No list is walked. The reset of an empty EHCI port, a filled OHCI list and an unknown register stop the run.
+Tested by `usb_ports_ehci`, `usb_ports_ohci`, `usb_ports_unknown` and `vita_machine_usb_hosts`.

@@ -223,8 +223,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 kit->detached();
         }
     } let_go{request.kit.get()};  // before the machine goes, however the run ends
-    Picoseconds before = 0;  // from the first start to the last one
-    const auto time = [&] { return before + on->scheduler.now(); };
+    Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
+    bool is_off = false;
+    const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
     std::uint64_t instructions_before = 0;
     const auto instructions = [&] {
         std::uint64_t all = 0;
@@ -277,7 +278,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::uint32_t cp_ahead = 0;  // seconds from the first start to this machine's
     const std::uint32_t told_time = cp_clock.seconds + cp_clock.difference;
 
-    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon) {
+    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, KeptMemory kept) {
         const LoadedLoader loader = run_stage0(storage, console, keys.loader);
         if (on) {
             cp_clock = on->cp_clock();
@@ -289,7 +290,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         cp_ahead = static_cast<std::uint32_t>(before / 1'000'000'000'000);
         options.cp_clock = cp_clock;
         options.cp_clock.seconds += cp_ahead;
+        options.kept = std::move(kept);
         on = std::make_unique<VitaMachine>(options);
+        options.kept = {};
+        is_off = false;
         meter.another_machine();
         machine_stage0(on->cmep, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
         on->first_loader = [&keys](CmepMachine& m) { machine_stage0_reload(m, keys); };
@@ -359,9 +363,12 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // when somebody presses the button.
     const auto stays_off = [&] {
         constexpr Picoseconds kEach = 1'000'000'000'000 / 60, kPatience = 5'000'000'000'000;
-        say("the syscon put the SoC into reset");
         before = time();
+        is_off = true;
+        say(on->kept_memory().dram ? "the console sleeps: the syscon put the SoC into reset, its memory keeps its power"
+                                   : "the syscon put the SoC into reset");
         for (Picoseconds off = 0;;) {
+            take_input();
             const Picoseconds start = on->ernie()->now();
             const bool back = on->stay_off(kEach);
             const Picoseconds passed = on->ernie()->now() - start;
@@ -386,7 +393,17 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         }
     };
 
-    switch_on(nullptr);
+    // Whether the loaders have come to the end of what this build knows of them. A console
+    // that wakes does not go through them again.
+    const auto booted = [&] {
+        const auto& events = on->cmep.events();
+        return std::any_of(events.begin(), events.end(), [](const MachineEvent& e) {
+            return e.kind == "progress" && e.source == "arm0" && std::stoul(e.text, nullptr, 16) == kLastKnownProgress;
+        });
+    };
+    bool reached_last_known = false;
+
+    switch_on(nullptr, {});
     take_input();  // what is held as the console is switched on: its syscon looks at once
     VitaMachine::End end;
     for (;;) {
@@ -394,7 +411,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (end != VitaMachine::End::PoweredOff || !stays_off())
             break;
         instructions_before += instructions();
-        switch_on(on->take_ernie());
+        KeptMemory kept = on->kept_memory();
+        reached_last_known = kept.dram && (reached_last_known || booted());
+        switch_on(on->take_ernie(), std::move(kept));
         if (instructions_before >= request.max_instructions) {
             end = VitaMachine::End::Budget;
             break;
@@ -420,13 +439,13 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         count += " (" + std::to_string(on_cmep) + " on the Cmep, " + std::to_string(on_arm) + " on the ARM cores)";
     }
     // The progress codes shown, by whichever processor.
-    bool reached_last_known = false, reached_until = false;
+    reached_last_known = reached_last_known || booted();
+    bool reached_until = false;
     std::string last_code = "no progress code was shown";
     for (const MachineEvent& e : machine.events()) {
         if (e.kind != "progress")
             continue;
         const unsigned code = static_cast<unsigned>(std::stoul(e.text, nullptr, 16));
-        reached_last_known = reached_last_known || (code == kLastKnownProgress && e.source == "arm0");
         reached_until = reached_until || (request.until && code == *request.until);
         last_code = "the last progress code shown was " + e.text + ", by " + e.source;
     }

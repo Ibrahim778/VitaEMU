@@ -46,6 +46,7 @@ public:
     void set_vbus(unsigned port, bool on);
     std::function<void(unsigned port, bool level)> on_vbus_interrupt;
     std::function<void(unsigned port, bool held, bool clocked)> on_usb_device;
+    std::function<void(unsigned port, bool held)> on_usb_host;  // and of its host controller
     // One of the PSP's words was written, or this device was reset.
     std::function<void()> on_psp;
 

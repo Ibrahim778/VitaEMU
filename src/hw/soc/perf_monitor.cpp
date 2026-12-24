@@ -3,13 +3,13 @@
 namespace vitaemu {
 
 namespace {
-constexpr Addr kTimebaseLow = 0x0088, kTimebaseHigh = 0x008C, kEventMask0 = 0x1048, kEventMask1 = 0x1050,
-               kControl = 0x10BC, kConfig = 0x10C0, kConfigHalf = 0x10C4;
+constexpr Addr kTraceStatus = 0x0084, kTimebaseLow = 0x0088, kTimebaseHigh = 0x008C, kEventMask0 = 0x1048, kEventMask1 = 0x1050,
+               kControl = 0x10BC, kStartLow = 0x10C0, kStartHigh = 0x10C4;
 constexpr std::uint32_t kOn = 1;
 constexpr std::uint64_t kTicksPerMicrosecond = 333;  // ScePamgr tells its users so (docs/STANDINS.md)
 
 bool setting(Addr offset) {
-    return offset == kEventMask0 || offset == kEventMask1 || offset == kControl || offset == kConfig || offset == kConfigHalf;
+    return offset == kEventMask0 || offset == kEventMask1 || offset == kControl || offset == kStartLow || offset == kStartHigh;
 }
 }  // namespace
 
@@ -26,6 +26,8 @@ std::uint32_t PerfMonitor::read(Addr offset, unsigned size) {
         return static_cast<std::uint32_t>(timebase());
     if (size == 4 && offset == kTimebaseHigh)
         return static_cast<std::uint32_t>(timebase() >> 32);
+    if (size == 4 && offset == kTraceStatus)
+        return 0;  // nothing is traced
     if (size != 4 || !setting(offset))
         throw UnmappedOffset(name(), offset);
     const auto it = settings_.find(offset);
@@ -37,7 +39,8 @@ void PerfMonitor::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4 || !setting(offset) || (offset == kControl && value > kOn))
         throw UnmappedOffset(name(), offset);
     if (offset == kControl) {
-        counted_ = timebase();
+        const bool was_on = settings_[kControl] & kOn;
+        counted_ = !was_on && (value & kOn) ? std::uint64_t{settings_[kStartHigh]} << 32 | settings_[kStartLow] : timebase();
         since_ = now_();
     }
     settings_[offset] = value;

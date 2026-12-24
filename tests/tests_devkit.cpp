@@ -305,8 +305,7 @@ Bytes power(unsigned kind, unsigned state) { return words(0x100, {2 | 4 << 8, ki
 
 void cp_says_down() {
     Kit k;
-    for (unsigned kind : {0xFu, 0xEu})
-        k.give(0, 1, power(kind, 1));
+    k.give(0, 1, power(0xF, 1));  // it starts
     k.give(0, 1, power(0, 2));                                  // another state of its power
     k.give(0, 1, words(0x100, {2 | 1 << 8, 0x2000, 1, 0, 0}));  // a protocol it takes
     k.wait();
@@ -434,6 +433,46 @@ struct KitWithPc : Kit {
         cp.to_pc = [this](ByteSpan p) { at_pc.emplace_back(p.begin(), p.end()); };
     }
 };
+
+// The kit sleeps only once its links are down, and asks for them again when it wakes.
+void cp_kit_sleeps() {
+    for (bool pc : {false, true}) {
+        KitWithPc k;
+        k.give(1, 0, power(0, 1));
+        k.cp.pc(pc);
+        k.wait();
+        k.sent.clear();
+        for (unsigned kind : {0x80u, 0x81u}) {  // it is going to, and that it cannot after all
+            k.give(1, 0, power(kind, 0));
+            k.give(1, 0, power(kind, 3));
+        }
+        k.give(1, 0, power(0x8E, 1));
+        k.wait();
+        CHECK(k.sent.empty());
+        for (unsigned kind : {0x8Eu, 0x8Fu}) {
+            k.give(0, 0, power(kind, 0));
+            k.give(1, 0, power(kind, 0));
+            k.wait();
+            CHECK(k.sent.size() == 2 && k.sent[0].link == 0 && k.sent[1].link == 1 && k.sent[1].packet == connection(false));
+            CHECK(k.sent[0].packet == connection(false));
+            // A PC that comes or goes meanwhile is nothing a sleeping kit hears of.
+            k.sent.clear();
+            k.cp.pc(!pc);
+            k.cp.pc(pc);
+            k.wait();
+            CHECK(k.sent.empty());
+            // It wakes: link by link it says so.
+            k.give(0, 0, power(0xE, 1));
+            k.wait();
+            CHECK(k.sent.size() == 1 && k.sent[0].link == 0 && k.sent[0].packet == connection(true));  // the kernel's always is
+            k.give(1, 0, power(0xE, 1));
+            k.wait();
+            CHECK(k.sent.size() == 2 && k.sent[1].link == 1 && k.sent[1].packet == connection(pc));
+            k.sent.clear();
+        }
+        CHECK(!k.diag.stopped());
+    }
+}
 
 void cp_says_up() {
     KitWithPc k;
@@ -845,7 +884,8 @@ void global_timer_counts() {
     CHECK(throws<UnmappedOffset>([&] { timer.write(8, 4, 3); }) && throws<UnmappedOffset>([&] { (void)timer.read(0, 2); }));
 }
 
-// The timebase counts 333 to a microsecond while its control is on, and holds while off.
+// The timebase counts 333 to a microsecond while its control is on, and holds while off. It
+// starts from the two words beside the control: that is how it goes on after a sleep.
 void perf_monitor_timebase() {
     Picoseconds now = 5'000'000;
     PerfMonitor monitor([&] { return now; });
@@ -856,16 +896,27 @@ void perf_monitor_timebase() {
     monitor.write(0x10BC, 4, 0);
     now += 1'000'000'000;
     CHECK(monitor.read(0x88, 4) == 666);
+    monitor.write(0x10C4, 4, 0);
+    monitor.write(0x10C0, 4, 666);
+    CHECK(monitor.read(0x84, 4) == 0);  // nothing is traced, and never was
     monitor.write(0x10BC, 4, 1);
     now += 20'000'000'000'000;  // 20 s: past 32 bits
     const std::uint64_t ticks = 666 + 20'000'000ull * 333;
     CHECK(monitor.read(0x88, 4) == static_cast<std::uint32_t>(ticks) && monitor.read(0x8C, 4) == ticks >> 32);
-    // Masks and configurations are storage; the rest stops.
+    monitor.write(0x10BC, 4, 0);
+    monitor.write(0x10C4, 4, 0x1234);
+    monitor.write(0x10C0, 4, 0x89ABCDEF);
+    monitor.write(0x10BC, 4, 1);
+    now += 1'000'000;
+    CHECK(monitor.read(0x88, 4) == 0x89ABCDEF + 333u && monitor.read(0x8C, 4) == 0x1234);
+    monitor.write(0x10BC, 4, 1);  // on already
+    CHECK(monitor.read(0x88, 4) == 0x89ABCDEF + 333u);
+    // The masks are storage; the rest stops.
     for (Addr at : {0x1048u, 0x1050u, 0x10C0u, 0x10C4u}) {
         monitor.write(at, 4, 0xFFFF);
         CHECK(monitor.read(at, 4) == 0xFFFF);
     }
-    for (Addr at : {0x0u, 0x84u, 0x1000u, 0x1080u})
+    for (Addr at : {0x0u, 0x80u, 0x1000u, 0x1080u})
         CHECK(throws<UnmappedOffset>([&] { (void)monitor.read(at, 4); }));
     CHECK(throws<UnmappedOffset>([&] { monitor.write(0x88, 4, 0); }));
     CHECK(throws<UnmappedOffset>([&] { monitor.write(0x10BC, 4, 2); }));
@@ -889,6 +940,7 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["cp_says_up"] = cp_says_up;
+    tests["cp_kit_sleeps"] = cp_kit_sleeps;
     tests["cp_passes_packets"] = cp_passes_packets;
     tests["kit_packets_split"] = kit_packets_split;
     tests["kit_port_local_only"] = kit_port_local_only;

@@ -71,6 +71,8 @@ It speaks 0.1 ms after what it answers.
 | From the kit | Answer |
 |---|---|
 | DCMP (`0x100`), power kind 0 or 1, state 1 ("ready", "ready again") | connection "down", or "up" with a PC, on the same link and channel |
+| DCMP, power kind `0x8E` or `0x8F` ("about to sleep") | "down": the kit does not sleep before it has heard so on every link |
+| DCMP, power kind `0x0E`, state 1 ("awake again") | "up" on the kernel's links, function 0, which count as up from the start of a console; on the others as for "ready" |
 | DCMP, other power and protocol notices | none; it keeps which protocol is on which link |
 | DCMP echo | the echo |
 | CPUP (`0x3000`) version | protocol 1.0.7.0, firmware 1.3.0.1 (also as recovery version), board ID 4 |

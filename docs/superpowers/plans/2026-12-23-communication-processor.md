@@ -149,9 +149,9 @@ file service and the loader with DCMP before they answer. What comes after a sta
 
 ## Stage 5: sleep, and the rest of the line (about 250 lines, 200 of tests)
 
-- [ ] Sleep and wake: power states 0x80, 0x81, 0x8E and 0x8F; the link must be down before the kit sleeps (`dfmgr.c:1096-1119`); after waking, card information again, "resumed", "up" or "down". The kernel's side waits for a limited number of turns (`sdfmgr.c:201-232`).
-- [ ] UART 1's receive side and interrupt 225, `sdfctl`'s packets with their four bytes in front; they leave the console's text. Only if something is seen to need it.
-- [ ] TSMP's question for the settings; the CP keeps what it gets, as names and values, without the activation's.
+- [x] Sleep and wake: power states 0x80, 0x81, 0x8E and 0x8F; the link must be down before the kit sleeps (`dfmgr.c:1096-1119`); after waking, card information again, "resumed", "up" or "down". The kernel's side waits for a limited number of turns (`sdfmgr.c:201-232`).
+- [ ] (Not seen to be needed.) UART 1's receive side and interrupt 225, `sdfctl`'s packets with their four bytes in front; they leave the console's text. Only if something is seen to need it.
+- [ ] (Not seen to be needed.) TSMP's question for the settings; the CP keeps what it gets, as names and values, without the activation's.
 
 **Done when** a console goes to sleep and wakes in development mode with and without a PC.
 

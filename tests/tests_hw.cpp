@@ -1273,6 +1273,22 @@ void gpio_interrupts() {
     CHECK(lines.size() == 3 && lines[2].second);
 }
 
+// The GPU's driver starts its timer again after a sleep and does not set the limit, which
+// the reset has cleared: it is back at 0 when its 32 bits are, and not at every count.
+void soc_timer_repeats_without_limit() {
+    TimerRig word(SocTimer::Kind::Word);
+    word.w(0x04, 0);
+    word.w(0x08, kFrameRun);
+    CHECK(!word.diag.stopped());
+    word.scheduler.advance(159'000'000 * kUs);  // 2^32 counts at 27 MHz are 159.07 s
+    CHECK(word.line.empty() && word.t.read(4, 4) == 159'000'000ull * 27);
+    word.scheduler.advance(100'000 * kUs);
+    CHECK(word.line.size() == 1 && word.line[0].second && word.t.read(4, 4) == 159'100'000ull * 27 - (1ull << 32));
+    TimerRig wide(SocTimer::Kind::Long);
+    wide.w(0x1C, kFrameRun);
+    CHECK(!wide.diag.stopped() && wide.scheduler.until_next_event() == UINT64_MAX);
+}
+
 void soc_timer_unknown_settings() {
     const auto stops = [](SocTimer::Kind kind, const std::function<void(TimerRig&)>& f) {
         TimerRig rig(kind);
@@ -1289,7 +1305,6 @@ void soc_timer_unknown_settings() {
     CHECK(!stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));  // counts, and never interrupts
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kWordRun); r.w(0x04, 0); }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x0C, 1); }));
-    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kFrameRun); }));  // repeats, with a limit of 0
     // What the kernel clears at its start is taken.
     CHECK(!stops(Long, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}) r.w(o, 0); r.w(0x18, 3); }));
     CHECK(!stops(Word, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C}) r.w(o, 0); r.w(0x14, 3); }));
@@ -1839,6 +1854,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["soc_timer_modes"] = soc_timer_modes;
     tests["gpio_interrupts"] = gpio_interrupts;
     tests["soc_timer_unknown_settings"] = soc_timer_unknown_settings;
+    tests["soc_timer_repeats_without_limit"] = soc_timer_repeats_without_limit;
     tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;

@@ -1480,6 +1480,90 @@ void arm_core_number() {
     }
 }
 
+// The MMU goes on in code that the new tables do not map: what the core has fetched by then
+// runs, up to the branch that leaves it. The kernel wakes up so. Not after a barrier, and not
+// for whoever comes back.
+void arm_mmu_on_unmapped() {
+    enum { Straight, Barrier };
+    for (const int kind : {Straight, Barrier})
+        for (const std::uint64_t slice : {1u, 3u, 100u}) {
+            Rig rig;
+            rig.load(0xA000, {0x00000402});  // 0x800xxxxx -> 0x000xxxxx: section, PL1 read/write, accessed; nothing else
+            rig.load(0, {b(0, 0x100)});
+            rig.load(0xC, {b(0xC, 0x200)});  // prefetch abort, through VBAR
+            rig.load(0x100, {
+                                movw(0, 0x8000),          // 100
+                                mcr(15, 0, 0, 2, 0, 0),   // 104: TTBR0
+                                mov_imm(0, 1),            // 108
+                                mcr(15, 0, 0, 3, 0, 0),   // 10C: DACR
+                                movt(1, 0x8000),          // 110
+                                mcr(15, 0, 1, 12, 0, 0),  // 114: VBAR = 0x80000000
+                                movt(0, 0x2000),          // 118: AFE and M
+                                mcr(15, 0, 0, 1, 0, 0),   // 11C: SCTLR
+                                kind == Barrier ? 0xF57FF06F : mov_imm(4, 7),  // 120: isb
+                                mcr(15, 0, 4, 7, 5, 0),   // 124: ICIALLU
+                                movw(2, 0x0300),          // 128
+                                movt(2, 0x8000),          // 12C
+                                0xE12FFF12,               // 130: bx r2
+                            });
+            rig.load(0x200, {mrc(15, 0, 6, 6, 0, 2), b(0x204, 0x204)});  // IFAR
+            rig.load(0x300, {mov_imm(5, 9), movw(2, 0x0124), 0xE12FFF12});  // back to where the MMU went on
+            for (std::uint64_t ran = 0; ran < 40; ran += slice)
+                CHECK(rig.core.run(slice).reason == StopReason::Budget);
+            CHECK(!rig.diag.stopped() && rig.core.pc() == 0x80000204);
+            CHECK(rig.core.reg(4) == (kind == Barrier ? 0u : 7u) && rig.core.reg(5) == (kind == Barrier ? 0u : 9u) && rig.core.reg(6) == 0x124);
+        }
+}
+
+// A global section the core has used stays in its TLB when TTBR0 goes to tables that do not
+// have it, until an invalidation that means it. The kernel wakes up through such a one.
+void arm_section_outlives_its_table() {
+    const std::uint32_t nothing = 0xE320F000;
+    struct Case {
+        std::uint32_t between, section;
+        bool used, kept;
+    };
+    const Case cases[] = {
+        {nothing, 0x00000402, true, true},
+        {nothing, 0x00000402, false, false},                 // never looked up
+        {nothing, 0x00020402, true, false},                  // it belongs to an address space
+        {mcr(15, 0, 0, 1, 0, 0), 0x00000402, true, true},    // SCTLR again, with A off as it was
+        {mcr(15, 0, 3, 8, 7, 0), 0x00000402, true, false},   // TLBIALL
+        {mcr(15, 0, 3, 8, 3, 0), 0x00000402, true, false},   // TLBIALLIS
+        {mcr(15, 0, 1, 8, 7, 1), 0x00000402, true, false},   // TLBIMVA, this address
+        {mcr(15, 0, 3, 8, 7, 1), 0x00000402, true, true},    // TLBIMVA, another
+        {mcr(15, 0, 1, 8, 7, 3), 0x00000402, true, false},   // TLBIMVAA
+        {mcr(15, 0, 3, 8, 7, 2), 0x00000402, true, true},    // TLBIASID leaves what is global
+    };
+    int n = 0;
+    for (const Case& c : cases) {
+        Rig rig;
+        rig.load(0x4000, {0x00000402});     // both tables: 0x000xxxxx -> 0x000xxxxx
+        rig.load(0x8000, {0x00000402});
+        rig.load(0x47C0, {c.section});      // the first: 0x1F0xxxxx -> 0x000xxxxx too
+        rig.load(0xC000, {0x600D600D});
+        rig.load(0, {b(0, 0x100)});
+        rig.load(0x10, {b(0x10, 0x300)});   // data abort
+        rig.load(0x100, {
+                            movw(0, 0x4000), mcr(15, 0, 0, 2, 0, 0),  // TTBR0
+                            mov_imm(0, 1), mcr(15, 0, 0, 3, 0, 0),    // DACR
+                            movt(0, 0x2000), mcr(15, 0, 0, 1, 0, 0),  // SCTLR: AFE and M
+                            movw(1, 0xC000), movt(1, 0x1F00),
+                            mov_imm(3, 0),
+                            c.used ? ldr(4, 1, 0) : nothing,
+                            movw(2, 0x8000), mcr(15, 0, 2, 2, 0, 0),  // the other tables
+                            c.between,
+                            ldr(5, 1, 0),
+                            b(0x138, 0x138),
+                        });
+        rig.load(0x300, {mov_imm(6, 1), b(0x304, 0x304)});
+        rig.core.run(40);
+        n++;
+        if (rig.core.reg(5) != (c.kept ? 0x600D600Du : 0u) || rig.core.reg(6) != (c.kept ? 0u : 1u))
+            throw TestFailure("case " + std::to_string(n) + (c.kept ? ": the section is gone" : ": the section is still there"));
+    }
+}
+
 // SCTLR has bits a Cortex-A9 always reads as one, whatever is written, in both worlds.
 void arm_sctlr_fixed_bits() {
     Rig rig;
@@ -2239,8 +2323,9 @@ void arm_exception_storm_ends() {
         CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
     }
     {
-        // The MMU is turned on with nothing mapped: the next fetch aborts, and so does
-        // the fetch of the abort vector, for ever, with no instruction run in between.
+        // The MMU is turned on with nothing mapped: the first fetch after what the core has
+        // already (arm_mmu_on_unmapped) aborts, and so does the fetch of the abort vector, for
+        // ever, with no instruction run in between.
         // That is a stop naming the exception, not a run that never returns.
         Rig rig;
         rig.load(0, {
@@ -2251,13 +2336,13 @@ void arm_exception_storm_ends() {
                         mrc(15, 0, 0, 1, 0, 0),     // 10: mrc p15, 0, r0, c1, c0, 0
                         orr_imm(0, 0, 1),           // 14: orr r0, r0, #1
                         mcr(15, 0, 0, 1, 0, 0),     // 18: mcr p15, 0, r0, c1, c0, 0   (SCTLR.M)
-                        b(0x1C, 0x1C),              // 1C: b .   (never fetched)
+                        b(0x1C, 0x10),              // 1C: b 0x10
                     });
         RunResult r = rig.core.run(100000);
-        CHECK(r.cycles == 7 && r.reason == StopReason::Fault && rig.diag.stopped());
+        CHECK(r.cycles == 8 && r.reason == StopReason::Fault && rig.diag.stopped());
         CHECK(rig.diag.report().kind == "exception loop" && rig.diag.report().pc == 0xC);
         CHECK(rig.said("core 0") && rig.said("prefetch abort") && rig.said("0000000c"));
-        CHECK(rig.mode() == kAbt && rig.core.instructions() == 7);
+        CHECK(rig.mode() == kAbt && rig.core.instructions() == 8);
         r = rig.core.run(100);
         CHECK(r.cycles == 0 && r.reason == StopReason::Fault);
     }
@@ -2327,6 +2412,8 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_lines_and_sleep"] = arm_lines_and_sleep;
     tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
     tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
+    tests["arm_mmu_on_unmapped"] = arm_mmu_on_unmapped;
+    tests["arm_section_outlives_its_table"] = arm_section_outlives_its_table;
     tests["arm_ldrex_strex"] = arm_ldrex_strex;
     tests["arm_strex_same_register"] = arm_strex_same_register;
     tests["arm_wfe_event_register"] = arm_wfe_event_register;

@@ -295,6 +295,24 @@ such a reason leaves a mark (`VITA_FELL`), and the run goes on. What a block is 
 count comes out of `vita_spare`, and goes back there if the block is left in its middle. Tested by
 `arm_turns_end_at_branches`.
 
+### 0017-fetched-before-the-mmu.patch
+
+A core that switches its MMU on goes on with what it has already fetched, whether or not the new tables map it. A console that
+wakes from a sleep does this at address 0. For up to 36 bytes from the write of SCTLR a fetch that the tables do not map is read
+where it was before; an exception or an `isb` ends that. Tested by `arm_mmu_on_unmapped`.
+
+- `include/uc_priv.h`; `qemu/target/arm/helper.c`: `sctlr_write`, exception entry;
+  `qemu/target/arm/translate.c`: `trans_ISB`; `qemu/target/arm/tlb_helper.c`: `arm_cpu_tlb_fill`.
+
+### 0018-sections-outlive-their-table.patch
+
+QEMU empties its TLB when TTBR0 is written; a Cortex-A9 keeps its global entries until they are invalidated. The kernel
+wakes up in code that needs a section of the tables it has just left. The last eight global sections are
+kept, by address and world, and answer where the present tables have no entry; every TLB maintenance operation removes
+its own. Tested by `arm_section_outlives_its_table`.
+
+- `include/uc_priv.h`; `qemu/target/arm/helper.c`: `get_phys_addr_v6`, the TLB maintenance operations.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

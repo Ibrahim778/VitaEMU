@@ -741,6 +741,7 @@ int main(int argc, char** argv) {
     register_kit_tests(all);
     register_h264_tests(all);
     register_usb_udc_tests(all);
+    register_usb_ports_tests(all);
     register_usb_host_tests(all);
     register_usb_bridge_tests(all);
     register_usb_folder_tests(all);

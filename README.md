@@ -71,7 +71,8 @@ $env:VITAEMU_KEYS = "D:\vita\keys"
 ```
 
 The home screen comes by itself, with the PC's time on its clock. Click a bubble to open it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
-console saves. Restarting, and switching off and on again, work as on a console.
+console saves. Restarting, and switching off and on again, work as on a console. So does sleep: press `P`, and about
+15 seconds later the console sleeps with its memory kept; `P` again wakes it.
 
 A console installed with an earlier version of this tool must be installed again: the
 package versions in its sealed storage and the formatted user partitions are new.

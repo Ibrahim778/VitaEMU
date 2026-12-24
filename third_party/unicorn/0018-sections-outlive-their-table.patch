@@ -1,0 +1,179 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 999e7557..856eb5e4 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -269,6 +269,8 @@ static inline bool _hook_exists_bounded(struct list_item *cur, uint64_t addr)
+ typedef struct TargetPageBits TargetPageBits;
+ typedef struct TCGContext TCGContext;
+ 
++#define VITA_SECTIONS 8
++
+ struct uc_struct {
+     uc_arch arch;
+     uc_mode mode;
+@@ -297,6 +299,15 @@ struct uc_struct {
+      */
+     bool vita_fetched;
+     uint32_t vita_fetched_at;
++    /*
++     * VitaEMU: the global sections looked up last, which stay in a Cortex-A9's
++     * TLB until they are invalidated; see get_phys_addr_v6().
++     */
++    struct {
++        uint32_t which; /* the address by 1 MiB, 0x1000: secure; 0x2000: in use */
++        uint32_t descriptor;
++    } vita_sections[VITA_SECTIONS];
++    uint32_t vita_section_next;
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index e0b96121..78b52d85 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -304,6 +304,19 @@ static void vita_note_shared_tlb(CPUARMState *env)
+     }
+ }
+ 
++/* VitaEMU: the kept sections go, or the one at an address; see get_phys_addr_v6() */
++static void vita_forget_sections(CPUARMState *env, const uint64_t *address)
++{
++    struct uc_struct *uc = env->uc;
++    int i;
++
++    for (i = 0; i < VITA_SECTIONS; i++) {
++        if (!address || (uc->vita_sections[i].which & 0xfff) == ((uint32_t)*address >> 20)) {
++            uc->vita_sections[i].which = 0;
++        }
++    }
++}
++
+ /* IS variants of TLB operations must affect all cores */
+ static void tlbiall_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                              uint64_t value)
+@@ -312,6 +325,7 @@ static void tlbiall_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ 
+     tlb_flush_all_cpus_synced(cs);
+     vita_note_shared_tlb(env);
++    vita_forget_sections(env, NULL);
+ }
+ 
+ static void tlbiasid_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -331,6 +345,7 @@ static void tlbimva_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ 
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
+     vita_note_shared_tlb(env);
++    vita_forget_sections(env, &value);
+ }
+ 
+ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -341,6 +356,7 @@ static void tlbimvaa_is_write(CPUARMState *env, const ARMCPRegInfo *ri,
+ 
+     tlb_flush_page_all_cpus_synced(cs, value & TARGET_PAGE_MASK);
+     vita_note_shared_tlb(env);
++    vita_forget_sections(env, &value);
+ }
+ 
+ /*
+@@ -365,6 +381,7 @@ static void tlbiall_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     } else {
+         tlb_flush(cs);
+     }
++    vita_forget_sections(env, NULL);
+ }
+ 
+ static void tlbimva_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -380,6 +397,7 @@ static void tlbimva_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     } else {
+         tlb_flush_page(cs, value);
+     }
++    vita_forget_sections(env, &value);
+ }
+ 
+ static void tlbiasid_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -408,6 +426,7 @@ static void tlbimvaa_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     } else {
+         tlb_flush_page(cs, value);
+     }
++    vita_forget_sections(env, &value);
+ }
+ 
+ static void tlbiall_nsnh_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -9712,6 +9731,44 @@ do_fault:
+     return true;
+ }
+ 
++/*
++ * VitaEMU: a global section that a Cortex-A9 has used is in its TLB until it is
++ * invalidated, whatever TTBR0 is written with. The kernel wakes up so: it goes
++ * back to its own tables in code that needs a section only the others have. This
++ * looks only at what the tables do not map, and only knows the last few.
++ */
++static uint32_t vita_kept_section(CPUARMState *env, uint32_t address, bool secure)
++{
++    struct uc_struct *uc = env->uc;
++    uint32_t which = address >> 20 | (secure ? 0x1000 : 0) | 0x2000;
++    int i;
++
++    for (i = 0; uc->vita_system && i < VITA_SECTIONS; i++) {
++        if (uc->vita_sections[i].which == which) {
++            return uc->vita_sections[i].descriptor;
++        }
++    }
++    return 0;
++}
++
++static void vita_keep_section(CPUARMState *env, uint32_t address, bool secure,
++                              uint32_t descriptor)
++{
++    struct uc_struct *uc = env->uc;
++    uint32_t which = address >> 20 | (secure ? 0x1000 : 0) | 0x2000;
++    int i;
++
++    for (i = 0; i < VITA_SECTIONS; i++) {
++        if (uc->vita_sections[i].which == which) {
++            uc->vita_sections[i].descriptor = descriptor;
++            return;
++        }
++    }
++    i = uc->vita_section_next++ % VITA_SECTIONS;
++    uc->vita_sections[i].which = which;
++    uc->vita_sections[i].descriptor = descriptor;
++}
++
+ static bool get_phys_addr_v6(CPUARMState *env, uint32_t address,
+                              MMUAccessType access_type, ARMMMUIdx mmu_idx,
+                              hwaddr *phys_ptr, MemTxAttrs *attrs, int *prot,
+@@ -9743,6 +9800,9 @@ static bool get_phys_addr_v6(CPUARMState *env, uint32_t address,
+     if (fi->type != ARMFault_None) {
+         goto do_fault;
+     }
++    if (!(desc & 3)) {
++        desc = vita_kept_section(env, address, regime_is_secure(env, mmu_idx));
++    }
+     type = (desc & 3);
+     if (type == 0 || (type == 3 && !arm_feature(env, ARM_FEATURE_PXN))) {
+         /* Section translation fault, or attempt to use the encoding
+@@ -9849,6 +9909,10 @@ static bool get_phys_addr_v6(CPUARMState *env, uint32_t address,
+             goto do_fault;
+         }
+     }
++    if (level == 1 && env->uc->vita_system &&
++        !(desc & (1 << 17 | 1 << 18))) { /* a section, and global */
++        vita_keep_section(env, address, regime_is_secure(env, mmu_idx), desc);
++    }
+     if (ns) {
+         /* The NS bit will (as required by the architecture) have no effect if
+          * the CPU doesn't support TZ or this is a non-secure translation
+diff --git a/uc.c b/uc.c
+index de1bcf1b..d1168139 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3142,6 +3142,7 @@ uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line)
+         uc->vita_drop_changed(uc);
+         break;
+     case UC_VITA_DROP_TRANSLATIONS:
++        memset(uc->vita_sections, 0, sizeof(uc->vita_sections));
+         uc->tcg_flush_tlb(uc);
+         break;
+     default:

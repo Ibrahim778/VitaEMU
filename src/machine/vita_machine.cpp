@@ -107,11 +107,12 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
-    dram2_ = std::make_shared<Ram>(options.dram2_bytes, Ram::Kind::Gated);
+    dram2_ = options.kept.dram2 ? options.kept.dram2 : std::make_shared<Ram>(options.dram2_bytes, Ram::Kind::Gated);
     arm_bus.map_ram(armmap::dram2, dram2_, 0, dram2_->bytes().size(), "dram, second bank");
     compat_ram_ = std::make_shared<Ram>(armmap::compat_ram_size);
     arm_bus.map_ram(armmap::compat_ram, compat_ram_, 0, armmap::compat_ram_size, "compat ram");
-    video_ram_ = std::make_shared<Ram>(armmap::video_ram_size, Ram::Kind::Gated);
+    video_ram_ = options.kept.video_ram ? options.kept.video_ram : std::make_shared<Ram>(armmap::video_ram_size, Ram::Kind::Gated);
+    options_.kept = {};  // they are the machine's now
     arm_bus.map_ram(armmap::video_ram, video_ram_, 0, armmap::video_ram_size, "video ram");
     const std::shared_ptr<Ram> venezia_ram = cmep.secure_ram1();
     arm_bus.map_ram(armmap::venezia_ram, venezia_ram, 0, venezia_ram->bytes().size(), "venezia ram");
@@ -385,9 +386,16 @@ void VitaMachine::map_devkit() {
 
 // The PSP side: src/hw/psp. Its video RAM is the compatibility RAM; its banks and its
 // LCD DMA reach into the video memory and the DRAM.
-// Port 2 is the connector's: a console on a PC's cable. The other two ports' controllers are
-// not modelled, and nothing can be plugged into them.
+// Port 2 is the connector's: a console on a PC's cable. The device controller of port 1 is not
+// modelled, and nothing can be plugged into the host controllers.
 void VitaMachine::map_usb() {
+    for (unsigned n = 0; n < 3; n++) {
+        const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), cmep.diag, scheduler, [this] { return now(); });
+        host->on_ohci_interrupt = [this, n](bool level) { gic_->set_line(145 + 2 * n, level); };
+        host->on_ehci_interrupt = [this, n](bool level) { gic_->set_line(146 + 2 * n, level); };
+        host->on_alarm_set = [this] { wake_ends_slice(); };
+        arm_bus.map_device(armmap::usb_host[n], UsbHostPorts::kSize, host);
+    }
     udc_ = std::make_shared<Udc>(arm_bus, cmep.diag);
     udc_->on_interrupt = [this](bool level) { gic_->set_line(155, level); };
     udc_->on_dma_interrupt = [this](bool level) { gic_->set_line(156, level); };
@@ -396,6 +404,10 @@ void VitaMachine::map_usb() {
     p.on_vbus_interrupt = [this](unsigned port, bool level) {
         if (port == kUsbPort)
             gic_->set_line(171, level);
+    };
+    p.on_usb_host = [this](unsigned port, bool held) {
+        if (held)
+            usb_ports_[port]->reset();
     };
     p.on_usb_device = [this](unsigned port, bool held, bool) {
         if (port == kUsbPort && held)
@@ -505,6 +517,12 @@ std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
         cmep.on_syscon_request = nullptr;
     }
     return std::move(ernie_);
+}
+
+KeptMemory VitaMachine::kept_memory() const {
+    if (!powered_off_ || !ernie_ || !ernie_->memory_kept())
+        return {};
+    return {cmep.dram(), dram2_, video_ram_};
 }
 
 bool VitaMachine::stay_off(Picoseconds time) {
