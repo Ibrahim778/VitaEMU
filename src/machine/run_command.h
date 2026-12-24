@@ -37,6 +37,11 @@ struct RunRequest {
     bool arm_fresh = false;
     // The syscon's own firmware (ernie_config_for). Without it, the model answers.
     std::optional<ErnieConfig> syscon;
+    // The motion sensor chip's flash (Console::motion_flash); empty: the console has no such
+    // chip. It needs `syscon`. The second takes the flash when the run is over and the chip has
+    // changed it.
+    Bytes motion_flash;
+    std::function<void(ByteSpan flash)> keep_motion;
     // The key files' keys, for the PSP side's crypto engine. Without them a command of it
     // that needs a key stops the run with the key's name.
     std::optional<KeyStore> psp_keys;

@@ -263,6 +263,15 @@ int run(const Options& options) {
     } else if (syscon_firmware && console.clock()) {
         request.syscon->clock = console.clock()->half_seconds;  // the same run every time
     }
+    if (syscon_firmware && console.motion_flash().empty())
+        std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
+    if (syscon_firmware)
+        request.motion_flash = console.motion_flash();
+    if (options.count("keep-writes"))
+        request.keep_motion = [&console, &options](ByteSpan flash) {
+            console.motion_flash().assign(flash.begin(), flash.end());
+            console.save_motion(options.at("console"));
+        };
     try {
         request.psp_keys = KeyStore::load_sceutils_dir(keys_at.string());
     } catch (const std::runtime_error&) {

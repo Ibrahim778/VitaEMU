@@ -77,10 +77,12 @@ struct Skbl {
         machine_stage0(vm.cmep, Stage0Inputs{real.console, real.keys, sl, true});
         vm.first_loader = [&real](CmepMachine& c) { machine_stage0_reload(c, real.keys); };
         vm.cmep.attach_emmc(real.dev);
-        if (model)
+        if (model) {
             vm.cmep.attach_syscon(syscon_inputs_for(real.console, real.keys));
-        else
+        } else {
             vm.attach_ernie(ernie_config_for(real.console, real.page));
+            vm.attach_motion(std::make_unique<MotionBoard>(real.console.motion_flash(), vm.cmep.diag));
+        }
         vm.cmep.on_event = [this](const MachineEvent& e) {
             if (e.kind != "arm reset" || e.text != "0x00000000" || release_seen)
                 return;
@@ -550,6 +552,7 @@ void kernel_shows_logo() {
     for (int i = 0; i < 4000 && same < 15 && !s.vm.cmep.diag.stopped(); i++)
         s.vm.run(1'000'000);
     CHECK(!s.vm.cmep.diag.stopped() && same >= 15);
+    CHECK(s.vm.motion() && s.vm.motion()->instructions() > 100'000);  // the kernel has let the sensor chip start
     Bytes shown;
     for (std::uint32_t pixel : last)
         shown.insert(shown.end(), {static_cast<std::uint8_t>(pixel), static_cast<std::uint8_t>(pixel >> 8), static_cast<std::uint8_t>(pixel >> 16)});

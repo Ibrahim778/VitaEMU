@@ -66,15 +66,17 @@ public:
             arm += work.instructions[p] - last_.instructions[p];
             arm_turns += work.turns[p] - last_.turns[p];
         }
-        char text[300];
+        const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
+        char text[320];
         std::snprintf(text, sizeof text,
-                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M; all asleep %7.2f ms",
+                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
                       static_cast<unsigned long long>(time / 1'000'000'000'000), std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6,
                       arm_turns / 1e6, (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
-                      (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6, (work.slept - last_.slept) / 1e9);
+                      (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6, (motion - motion_) / 1e6, (work.slept - last_.slept) / 1e9);
         host_ = host;
         busy_ = busy;
         last_ = work;
+        motion_ = motion;
         return text;
     }
     void another_machine() { last_ = {}; }
@@ -83,6 +85,7 @@ private:
     std::chrono::steady_clock::time_point host_ = std::chrono::steady_clock::now();
     double busy_ = thread_seconds();
     VitaMachine::Work last_;
+    std::uint64_t motion_ = 0;  // the chip outlives a machine
 };
 
 std::string memory_hash(const VitaMachine& vm) {
@@ -278,7 +281,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::uint32_t cp_ahead = 0;  // seconds from the first start to this machine's
     const std::uint32_t told_time = cp_clock.seconds + cp_clock.difference;
 
-    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, KeptMemory kept) {
+    const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon, std::unique_ptr<MotionBoard> motion, KeptMemory kept) {
         const LoadedLoader loader = run_stage0(storage, console, keys.loader);
         if (on) {
             cp_clock = on->cp_clock();
@@ -315,6 +318,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
             on->cmep.attach_syscon(std::move(inputs));
         }
+        if (!motion && !request.motion_flash.empty() && request.syscon)
+            motion = std::make_unique<MotionBoard>(request.motion_flash, on->cmep.diag);
+        if (motion)
+            on->attach_motion(std::move(motion));
         if (request.kit)
             on->attach_kit(*request.kit);
         if (request.usb) {
@@ -403,7 +410,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     bool reached_last_known = false;
 
-    switch_on(nullptr, {});
+    switch_on(nullptr, nullptr, {});
     take_input();  // what is held as the console is switched on: its syscon looks at once
     VitaMachine::End end;
     for (;;) {
@@ -413,7 +420,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         instructions_before += instructions();
         KeptMemory kept = on->kept_memory();
         reached_last_known = kept.dram && (reached_last_known || booted());
-        switch_on(on->take_ernie(), std::move(kept));
+        std::unique_ptr<MotionBoard> motion = on->take_motion();
+        switch_on(on->take_ernie(), std::move(motion), std::move(kept));
         if (instructions_before >= request.max_instructions) {
             end = VitaMachine::End::Budget;
             break;
@@ -503,6 +511,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel shows nothing: no picture was written");
         }
     }
+    if (const MotionBoard* motion = on->motion(); motion && motion->flash_written() && request.keep_motion)
+        request.keep_motion(motion->flash());
     if (request.keep_syscon)
         if (const auto syscon = on->take_ernie()) {
             try {

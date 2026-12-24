@@ -43,7 +43,7 @@ nothing else is on either bus, and what is not there does not acknowledge.
 
 ## SPI
 
-Controllers 1 (`0xE0A10000`, the motion sensor, which is not there) and 2 (`0xE0A20000`, the
+Controllers 1 (`0xE0A10000`, the motion sensor chip, `motion.md`) and 2 (`0xE0A20000`, the
 panel, interrupt 234) clock the bus themselves. Controller 0 is the syscon's: `cmep-io.md`.
 
 | Offset | | |

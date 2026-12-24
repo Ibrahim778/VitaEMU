@@ -27,9 +27,13 @@ struct InstallResult {
 std::uint32_t required_sectors(const PupImages& pup);
 
 // The one-time part of an installation: records the firmware version in the console
-// (SMI leaf, syscon version sector) and gives it the update's syscon firmware, if there is
-// one for its board. Call before write_firmware.
+// (SMI leaf, syscon version sector) and gives it the update's syscon firmware and motion
+// sensor chip, if there are any for its boards. Call before write_firmware.
 void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds);
+
+// Puts the program of this decrypted package into the console's motion sensor chip. The
+// chip's calibration stays; where it has none, it gets ours. FormatError for a bad package.
+void give_motion_chip(Console& console, ByteSpan package);
 
 // The constants this update's second_loader derives console keys from. The loader is
 // decrypted the way stage 0 does it. Throws FormatError for a loader build the
@@ -44,6 +48,12 @@ ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, con
 // Throws FormatError when the PUP lacks a boot partition or a loader, or a
 // personalised loader would not fit the place the boot partition has for it.
 InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev);
+
+// What the updater adds to vs0 (PupImages' archives and mode lists), put on every vs0
+// partition the master block names; write_firmware leaves vs0 as the packages have it.
+// Returns a line for each partition, none when the update adds nothing. Doing it again changes
+// nothing. FormatError for a bad archive or list, before anything is written.
+std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& dev);
 
 // Writes a complete eMMC image file. The image is built beside `path`; `before_commit`
 // runs once it is complete (the place to save the console), and only then does it take

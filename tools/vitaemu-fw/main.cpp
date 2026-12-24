@@ -25,6 +25,7 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "firmware/motion_update.h"
 #include "firmware/pup.h"
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
@@ -43,7 +44,9 @@ void usage(std::FILE* to) {
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
+        "  vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
+        "  vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
         "  vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)\n"
@@ -61,9 +64,14 @@ void usage(std::FILE* to) {
         "             switched on, and 96-127 are drawn by second_loader.\n"
         "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
         "             which install lays out and formats either way.\n"
+        "console motion gives a console that was installed before VitaEMU had it the motion\n"
+        "             sensor chip of an update. Its storage is not touched.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
         "             --overlay writes only a file for later changes; the storage itself is\n"
-        "             rebuilt from the PUP on each run.\n"
+        "             rebuilt from the PUP on each run, and the file starts with the few files the\n"
+        "             updater adds to vs0 afterwards.\n"
+        "patch        adds those files, and the modes the update lists, to a console installed\n"
+        "             before install did. Nothing else is touched; the console must not be running.\n"
         "stage0       reads the loader from that storage and checks it as the console's boot\n"
         "             ROM would; --out saves the loader's code.\n"
         "put          copies a file onto the memory card (console card on): <path> is where it\n"
@@ -182,6 +190,11 @@ Base build_base(const PupImages& pup, const Console& console, const LoaderKeys& 
     return Base{device, base_fingerprint(result, console)};
 }
 
+void print_lines(const std::vector<std::string>& lines) {
+    for (const auto& l : lines)
+        std::printf("%s\n", l.c_str());
+}
+
 // An option given a value it cannot take: exit status 2, as for any misuse.
 struct UsageError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -243,6 +256,17 @@ int console_card(const std::string& dir, const std::string& what) {
     return 0;
 }
 
+int console_motion(const std::string& dir, const std::string& pup_path, const std::string& keys_option) {
+    Console console = Console::load(dir);
+    const std::optional<Bytes> package = find_motion_package(read_file(pup_path), load_keys(keys_option), kMotionBoardType);
+    if (!package)
+        throw std::runtime_error("this update has no program for the motion sensor chip");
+    give_motion_chip(console, *package);
+    console.save_motion(dir);
+    std::printf("%s has its motion sensor chip\n", dir.c_str());
+    return 0;
+}
+
 int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
     const bool to_image = options.count("image") != 0, to_overlay = options.count("overlay") != 0;
     if (to_image == to_overlay)
@@ -268,20 +292,62 @@ int install(const std::string& pup_path, const Options& options, const std::stri
         const ConsoleSeeds seeds = console_seeds_for(pup, console, keys);  // refuses an unknown loader build here
         adopt_firmware(console, pup, smi_keys_from(page), seeds);
         const Base base = build_base(pup, console, keys, true);
-        console.save_state(dir);
+        // A new file beside the old: changes made over an older installation do not carry over.
+        const std::string fresh = file + ".tmp";
         std::error_code ec;
-        std::filesystem::remove(file, ec);  // changes made over an older installation do not carry over
-        OverlayBlockDevice overlay(base.device, file, base.fingerprint);
-        std::printf("overlay: %s (empty). The storage is rebuilt from the PUP on each run;\n"
+        std::filesystem::remove(fresh, ec);
+        try {
+            {
+                OverlayBlockDevice overlay(base.device, fresh, base.fingerprint);
+                print_lines(apply_vs0_patches(pup, overlay));
+            }
+            console.save_state(dir);
+            std::filesystem::rename(fresh, file);
+        } catch (...) {
+            std::filesystem::remove(fresh, ec);
+            throw;
+        }
+        std::printf("overlay: %s. The storage is rebuilt from the PUP on each run;\n"
                     "only changes are kept in this file.\n", file.c_str());
     }
     if (!pup.skipped.empty()) {
-        std::printf("not installed (firmware for other devices, and vs0 post-processing):");
+        std::printf("not installed (firmware for other devices):");
         for (const auto& s : pup.skipped)
             std::printf(" %s", s.c_str());
         std::printf("\n");
     }
     std::printf("installed for console %s\n", dir.c_str());
+    return 0;
+}
+
+// The overlay of an installed console over its storage, rebuilt from the PUP.
+std::shared_ptr<BlockDevice> open_overlay(const PupImages& pup, const Console& console, const std::string& file,
+                                          const std::string& keys_option) {
+    if (console.installed_version() != pup.version)
+        throw std::runtime_error("this console does not have that firmware installed; run install first");
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec))
+        throw std::runtime_error("no overlay file " + file + "; install with --overlay creates it");
+    const Base base = build_base(pup, console, loader_keys_from(load_keys_page(keys_option)), false);
+    return std::make_shared<OverlayBlockDevice>(base.device, file, base.fingerprint);
+}
+
+int patch(const std::string& pup_path, const Options& options, const std::string& keys_option) {
+    if (options.count("image") == options.count("overlay"))
+        throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
+    const Console console = Console::load(need(options, "console"));
+    const PupImages pup = unpack_for_install(pup_path, keys_option);
+    if (console.installed_version() != pup.version)
+        throw std::runtime_error("this console does not have that firmware installed; run install first");
+    std::shared_ptr<BlockDevice> dev;
+    if (options.count("image"))
+        dev = FileBlockDevice::open(options.at("image"), true);
+    else
+        dev = open_overlay(pup, console, options.at("overlay"), keys_option);
+    const std::vector<std::string> lines = apply_vs0_patches(pup, *dev);
+    if (lines.empty())
+        std::printf("this update adds nothing to vs0\n");
+    print_lines(lines);
     return 0;
 }
 
@@ -292,13 +358,7 @@ std::shared_ptr<BlockDevice> open_storage(const Options& options, const std::str
     if (options.count("pup") && options.count("overlay") && !options.count("image")) {
         const Console console = Console::load(need(options, "console"));
         const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
-        if (console.installed_version() != pup.version)
-            throw std::runtime_error("this console does not have that firmware installed; run install first");
-        std::error_code ec;
-        if (!std::filesystem::exists(options.at("overlay"), ec))
-            throw std::runtime_error("no overlay file " + options.at("overlay") + "; install with --overlay creates it");
-        const Base base = build_base(pup, console, loader_keys_from(load_keys_page(keys_option)), false);
-        return std::make_shared<OverlayBlockDevice>(base.device, options.at("overlay"), base.fingerprint);
+        return open_overlay(pup, console, options.at("overlay"), keys_option);
     }
     throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
 }
@@ -420,8 +480,12 @@ int main(int argc, char** argv) {
             return console_new(positional[2], options, release, dips);
         if (command == "console" && positional.size() == 4 && positional[1] == "card")
             return console_card(positional[2], positional[3]);
+        if (command == "console" && positional.size() == 4 && positional[1] == "motion")
+            return console_motion(positional[2], positional[3], keys_dir);
         if (command == "install" && positional.size() == 2)
             return install(positional[1], options, keys_dir);
+        if (command == "patch" && positional.size() == 2)
+            return patch(positional[1], options, keys_dir);
         if (command == "put" && positional.size() == 3)
             return put_file(positional[1], positional[2], options, keys_dir);
         if (command == "stage0" && positional.size() == 1)

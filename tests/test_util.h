@@ -65,6 +65,7 @@ inline std::string env_or_skip(const char* name) {
     return value;
 }
 
+void register_vs0patch_tests(std::map<std::string, std::function<void()>>& tests);
 void register_psp_bench_tests(std::map<std::string, std::function<void()>>& tests);
 void register_psp_kernel_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m2_tests(std::map<std::string, std::function<void()>>& tests);
@@ -81,6 +82,11 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests);
 void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests);
 void register_k0r_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
+void register_cortexm_tests(std::map<std::string, std::function<void()>>& tests);
+void register_motion_chip_tests(std::map<std::string, std::function<void()>>& tests);
+void register_motion_sensors_tests(std::map<std::string, std::function<void()>>& tests);
+void register_motion_update_tests(std::map<std::string, std::function<void()>>& tests);
+void register_motion_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_transfer_tests(std::map<std::string, std::function<void()>>& tests);
 void register_gpu_texture_tests(std::map<std::string, std::function<void()>>& tests);

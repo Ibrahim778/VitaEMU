@@ -28,7 +28,12 @@ void map_settings_blocks(Bus& bus) {
     const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
     };
-    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
+    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite, Zero = Kind::ReadZero;
+    const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last, Kind kind = Kind::ReadWrite) {
+        for (Addr at = first; at <= last; at += 4)
+            registers.emplace(at, kind);
+        return registers;
+    };
     // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
     // never has anything on its way (0x208, 0x20C).
     map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
@@ -37,19 +42,14 @@ void map_settings_blocks(Bus& bus) {
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
-    // The VFP interrupt registers, a page for each core.
+    // The VFP interrupt registers, a page for each core. From 0x200, the last 32 branches of the
+    // core, for the report of a crash: none are kept, so each is one that never was.
     static constexpr const char* kVfp[] = {"vfp interrupts 0", "vfp interrupts 1", "vfp interrupts 2", "vfp interrupts 3"};
     for (Addr n = 0; n < 4; n++)
-        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], {{0x000, W}, {0x100, W}});
+        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], range({{0x000, W}, {0x100, RW}}, 0x200, 0x3FC, Kind::ReadZero));
     // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
-    constexpr Kind Zero = Kind::ReadZero;
     map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
     // The audio blocks: docs/hardware/audio.md. They play nothing.
-    const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last) {
-        for (Addr at = first; at <= last; at += 4)
-            registers.emplace(at, Kind::ReadWrite);
-        return registers;
-    };
     static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4", "", "i2s 7"};
     for (Addr n = 0; n < 8; n++)
         if (n != 6)
@@ -91,6 +91,7 @@ constexpr Picoseconds kVeneziaInstruction = kSecond / Venezia::kClockHz;
 constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
+constexpr unsigned kMotionSelect = 27, kMotionLine = 28;  // GPIO 0's pins to the motion sensor chip
 constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
 constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};  // of the first channel of each function
 }  // namespace
@@ -215,15 +216,20 @@ void VitaMachine::map_lowio() {
     arm_bus.map_device(armmap::gpio1, 0x100, cmep.gpio_ptr(1));
     arm_bus.map_device(armmap::spi0, 0x100, cmep.spi_ptr());
     // Which interrupt controller 1 has is not known, and nobody asks for it.
-    const auto motion_spi = std::make_shared<SpiMaster>(1, 8, cmep.diag), panel_spi = std::make_shared<SpiMaster>(2, 16, cmep.diag);
+    motion_spi_ = std::make_shared<SpiMaster>(1, 8, cmep.diag);
+    const auto panel_spi = std::make_shared<SpiMaster>(2, 16, cmep.diag);
     panel_spi->on_interrupt = line(234);
     oled_ = std::make_shared<OledPanel>(cmep.diag);
     panel_spi->attach(oled_);
     cmep.on_board_pin = [this](unsigned pin, bool level) {
         if (pin == 0)
             oled_->power(level);
+        if (pin == kMotionSelect && motion_) {
+            run_motion(now());
+            motion_->set_program_select(level);
+        }
     };
-    arm_bus.map_device(armmap::spi0 + 0x10000, 0x100, motion_spi);
+    arm_bus.map_device(armmap::spi0 + 0x10000, 0x100, motion_spi_);
     arm_bus.map_device(armmap::spi0 + 0x20000, 0x100, panel_spi);
     for (unsigned n = 0; n < i2c_.size(); n++) {
         i2c_[n] = std::make_shared<I2c>(n, cmep.diag);
@@ -513,10 +519,79 @@ std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
         ernie_->on_byte([](std::uint8_t) { return std::uint8_t{0xFF}; });
         ernie_->on_frame_done([](bool) {});
         ernie_->on_soc([](bool) {});
+        ernie_->on_motion([](bool, bool) {});
         ernie_->request(false);
         cmep.on_syscon_request = nullptr;
     }
     return std::move(ernie_);
+}
+
+// What the ARM's controller has at its other end. A frame takes no time of its own: the chip
+// is caught up at both ends of it.
+class VitaMachine::MotionLink : public SpiDevice {
+public:
+    explicit MotionLink(VitaMachine& machine) : machine_(machine) {}
+    void begin() override {
+        machine_.run_motion(machine_.now());
+        machine_.motion_->host().begin();
+    }
+    std::uint32_t exchange(std::uint32_t word) override { return machine_.motion_->host().exchange(word); }
+    void end() override {
+        machine_.run_motion(machine_.now());
+        machine_.motion_->host().end();
+    }
+
+private:
+    VitaMachine& machine_;
+};
+
+void VitaMachine::attach_motion(std::unique_ptr<MotionBoard> board) {
+    if (!ernie_ || motion_)
+        throw std::logic_error("VitaMachine: the motion sensor chip needs a syscon, and there is one of it");
+    motion_ = std::move(board);
+    cmep.diag.name_processor(kMotion, "motion");
+    cmep.diag.set_apart(kMotion);
+    ernie_->on_motion([this](bool power, bool reset) {
+        catch_up_motion(ernie_->now());
+        motion_->set_power(power);
+        motion_->set_reset(reset);
+    });
+    motion_->set_program_select(cmep.gpio(0).level(kMotionSelect));
+    motion_->set_power(ernie_->motion_power());
+    motion_->set_reset(ernie_->motion_reset());
+    motion_->on_host_line([this](bool level) { cmep.gpio(0).set_input(kMotionLine, level); });
+    cmep.gpio(0).set_input(kMotionLine, motion_->host_line());
+    cmep.gpio(0).on_look = [this] { run_motion(now()); };
+    motion_spi_->attach(std::make_shared<MotionLink>(*this));
+}
+
+std::unique_ptr<MotionBoard> VitaMachine::take_motion() {
+    if (motion_) {
+        motion_->on_host_line([](bool) {});
+        if (ernie_)
+            ernie_->on_motion([](bool, bool) {});
+        cmep.gpio(0).on_look = nullptr;
+        motion_spi_->attach(nullptr);
+    }
+    return std::move(motion_);
+}
+
+void VitaMachine::catch_up_motion(Picoseconds until) {
+    if (cmep.diag.stopped())
+        return;
+    const unsigned processor = cmep.diag.selected_processor();
+    const std::uint32_t pc = cmep.diag.pc();
+    cmep.diag.select_processor(kMotion);
+    motion_->run_until(until);
+    cmep.diag.select_processor(processor);
+    cmep.diag.set_pc(pc);
+}
+
+void VitaMachine::run_motion(Picoseconds until) {
+    if (!motion_ || !ernie_ready_)
+        return;
+    run_syscon(until);
+    catch_up_motion(ernie_start_ + until);
 }
 
 KeptMemory VitaMachine::kept_memory() const {
@@ -566,6 +641,10 @@ void VitaMachine::set_controls(const Controls& controls) {
     if (ernie_ready_)
         run_syscon(now());
     ernie_->set_controls(controls);
+    if (motion_) {
+        run_motion(now());
+        motion_->set_motion(controls.motion);
+    }
     set_usb_cable(controls.usb_cable);
 }
 
@@ -891,6 +970,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         const auto syscon_until = [this](Picoseconds time) {
             if (ernie_ && (frame_open_ || ernie_->now() - ernie_start_ + kIdleSyscon <= time))
                 run_syscon(frame_open_ ? time : time - time % kIdleSyscon);
+            if (motion_ && !motion_->idle() && motion_->now() + kIdleSyscon <= ernie_start_ + time)
+                run_motion(time - time % kIdleSyscon);
             return !cmep.diag.stopped() && !powered_off_;
         };
         // Smallest time first; a processor that is asleep has the machine's, and is only looked
@@ -990,6 +1071,8 @@ std::string VitaMachine::digest() const {
     }
     if (ernie_)
         out += "syscon " + std::to_string(ernie_told_) + "\n";
+    if (motion_)
+        out += "motion " + std::to_string(motion_->instructions()) + "\n";
     return out;
 }
 

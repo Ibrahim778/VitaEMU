@@ -1,0 +1,176 @@
+#include "hw/motion/stm32_rcc.h"
+
+#include <algorithm>
+
+namespace vitaemu {
+namespace {
+
+constexpr std::uint32_t kHsi = 8'000'000, kHse = 24'000'000;
+constexpr std::uint32_t kHsiOn = 1, kHsiReady = 2, kHseOn = 1u << 16, kHseReady = 1u << 17, kPllOn = 1u << 24, kPllReady = 1u << 25;
+constexpr std::uint32_t kPllSource = 1u << 16, kPllXtPre = 1u << 17;
+// DMA1, DMA2, SRAM, FLITF
+constexpr std::uint32_t kAhb = 0x17;
+// AFIO, GPIO A-G, ADC1, ADC2, TIM1, SPI1, USART1
+constexpr std::uint32_t kApb2 = 0x5FFD;
+// TIM2-4, SPI2, USART2-3, I2C1-2, USB, PWR
+constexpr std::uint32_t kApb1 = 0x10E64007;
+
+}  // namespace
+
+bool Stm32Rcc::enabled(Stm32Gate gate) const {
+    const unsigned n = static_cast<unsigned>(gate);
+    return enables_[n / 32] >> n % 32 & 1;
+}
+
+void Stm32Rcc::reset() {
+    cr_ = 0x83;  // the internal oscillator, its trim at the middle
+    cfgr_ = cfgr2_ = csr_ = 0;
+    resets_[0] = resets_[1] = 0;
+    enables_[0] = 0x14;
+    enables_[1] = enables_[2] = 0;
+    update();
+}
+
+void Stm32Rcc::leave_stop() {
+    change([this] {
+        cr_ &= ~(kHseOn | kHseReady | kPllOn | kPllReady);
+        cr_ |= kHsiOn | kHsiReady;
+        cfgr_ &= ~0xFu;
+    });
+}
+
+void Stm32Rcc::update() {
+    std::uint32_t system = kHsi;
+    switch (cfgr_ & 3) {
+    case 1: system = kHse; break;
+    case 2: {
+        const std::uint32_t in = cfgr_ & kPllSource ? kHse / ((cfgr2_ & 0xF) + 1) : kHsi / 2;
+        system = in * std::min((cfgr_ >> 18 & 0xF) + 2, 16u);
+        break;
+    }
+    }
+    constexpr unsigned kAhbShift[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
+    constexpr unsigned kApbShift[8] = {0, 0, 0, 0, 1, 2, 3, 4};
+    clocks_.hclk = system >> kAhbShift[cfgr_ >> 4 & 0xF];
+    const unsigned apb1 = kApbShift[cfgr_ >> 8 & 7], apb2 = kApbShift[cfgr_ >> 11 & 7];
+    clocks_.pclk1 = clocks_.hclk >> apb1;
+    clocks_.pclk2 = clocks_.hclk >> apb2;
+    clocks_.timclk = apb2 ? clocks_.pclk2 * 2 : clocks_.pclk2;  // timers run at twice a divided APB
+    clocks_.adcclk = clocks_.pclk2 / (2 * ((cfgr_ >> 14 & 3) + 1));
+}
+
+void Stm32Rcc::change(std::function<void()> apply) {
+    wires_.later([this, apply = std::move(apply)] {
+        if (before_change)
+            before_change();
+        apply();
+        update();
+        if (after_change)
+            after_change();
+    });
+}
+
+std::uint32_t Stm32Rcc::load(Addr offset) {
+    switch (offset) {
+    case 0x00: return cr_;
+    case 0x04: return cfgr_ | (cfgr_ & 3) << 2;  // the switch follows at once
+    case 0x08: return 0;
+    case 0x0C: return resets_[0];
+    case 0x10: return resets_[1];
+    case 0x14: return enables_[0];
+    case 0x18: return enables_[1];
+    case 0x1C: return enables_[2];
+    case 0x20: return 0;
+    case 0x24: return csr_ | flags_;
+    case 0x2C: return cfgr2_;
+    default: missing(offset);
+    }
+}
+
+void Stm32Rcc::store(Addr offset, std::uint32_t value) {
+    switch (offset) {
+    case 0x00: {
+        // HSI and its trim, HSE, PLL; bypass and the clock security system stay off.
+        if (!only(offset, value & ~(kHsiReady | kHseReady | kPllReady | 0xFF00u), kHsiOn | 0xF8u | kHseOn | kPllOn))
+            return;
+        std::uint32_t next = value & (kHsiOn | 0xF8u | kHseOn | kPllOn);
+        next |= (next & kHsiOn ? kHsiReady : 0) | (next & kHseOn ? kHseReady : 0) | (next & kPllOn ? kPllReady : 0);
+        const std::uint32_t source = cfgr_ & 3, used = source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn;
+        if (!(next & used))
+            return stop("the clock in use is switched off");
+        cr_ = next;
+        return;
+    }
+    case 0x04: {
+        // SW, HPRE, PPRE1, PPRE2, ADCPRE, PLLSRC, PLLXTPRE, PLLMUL, USBPRE; no clock output.
+        if (!only(offset, value & ~0xCu, 0x007FFFF3))
+            return;
+        const std::uint32_t source = value & 3;
+        if (source == 3 || !(cr_ & (source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn)))
+            return stop("a system clock that is not running is chosen");
+        if (cr_ & kPllOn && (value ^ cfgr_) & 0x003F0000)
+            return stop("the PLL is set up while it runs");
+        change([this, value] {
+            cfgr_ = value & 0x007FFFF3;
+            cfgr2_ = (cfgr2_ & ~1u) | (value & kPllXtPre ? 1 : 0);  // the same bit on the value line
+        });
+        return;
+    }
+    case 0x08:
+        only(offset, value, 0x009F001F & ~0x1F00u);  // flags are cleared; no interrupt of RCC
+        return;
+    case 0x0C:
+    case 0x10: {
+        const unsigned bus = offset == 0x0C ? 1 : 2;
+        if (!only(offset, value, bus == 1 ? kApb2 : kApb1))
+            return;
+        const std::uint32_t rising = value & ~resets_[bus - 1];
+        resets_[bus - 1] = value;
+        for (unsigned bit = 0; bit < 32; ++bit)
+            if (rising >> bit & 1 && on_reset)
+                on_reset(static_cast<Stm32Gate>(bus * 32 + bit));
+        return;
+    }
+    case 0x14:
+    case 0x18:
+    case 0x1C: {
+        const unsigned bus = (offset - 0x14) / 4;
+        if (!only(offset, value, bus == 0 ? kAhb : bus == 1 ? kApb2 : kApb1) || enables_[bus] == value)
+            return;
+        // The timer counts only with its clock: a change is a change of its clock.
+        if (bus == 1 && (value ^ enables_[1]) >> 11 & 1) {
+            if (before_change)
+                wires_.later(before_change);
+            enables_[bus] = value;
+            if (after_change)
+                wires_.later(after_change);
+        } else {
+            enables_[bus] = value;
+        }
+        return;
+    }
+    case 0x20:
+        only(offset, value, 0);  // the backup domain's, which needs PWR's permission
+        return;
+    case 0x24:
+        if (!only(offset, value & ~0xFC000002u, 1u | 1u << 24))
+            return;
+        csr_ = value & 1 ? 3 : 0;  // the slow oscillator is ready at once
+        if (value >> 24 & 1)
+            flags_ = 0;
+        return;
+    case 0x2C:
+        if (!only(offset, value, 0xF))
+            return;
+        if (cr_ & kPllOn && value != cfgr2_)
+            return stop("the PLL's divider is set while it runs");
+        change([this, value] {
+            cfgr2_ = value;
+            cfgr_ = (cfgr_ & ~kPllXtPre) | (value & 1 ? kPllXtPre : 0);
+        });
+        return;
+    default: missing(offset);
+    }
+}
+
+}  // namespace vitaemu
