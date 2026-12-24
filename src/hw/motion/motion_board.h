@@ -49,6 +49,8 @@ public:
     Bus& bus();
     CortexM3& cpu();
     Scheduler& scheduler();
+    bool irq_line(unsigned line) const;  // as the blocks hold the processor's interrupt lines
+    void enter_stop();                   // what a WFI with SLEEPDEEP does
 
 private:
     struct Chip;
