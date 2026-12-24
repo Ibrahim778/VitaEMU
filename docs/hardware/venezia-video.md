@@ -104,11 +104,13 @@ the syntax, and fills two buffers of output behind them. It also writes the slic
 ## What comes out
 
 The decoder's pictures lie macroblock by macroblock: 256 bytes of luma for each, row by row, and apart
-from them 64 bytes of Cb and 64 of Cr for each.
+from them 64 bytes of Cb and 64 of Cr for each. The encoder takes its pictures the same way.
 
 ## Checked
 
-Tested by the `video_` and `bit_reader_` tests. By hand with four streams of 320x240, 30 pictures each,
+Tested by the `video_` and `bit_reader_` tests, and with the firmware by `venezia_h264` (samples as they are, then
+vectors of quarter samples: every byte as the standard's formulas have it), `venezia_mpeg4`, `venezia_encoder` (both
+codings, with a fixed quantiser and with rate control, decoded again) and `venezia_encoder_overflows`. By hand with four streams of 320x240, 30 pictures each,
 that Windows' encoder made: Baseline, Main with B pictures, and both kinds of arithmetic coding, with
 and without B pictures. The firmware decodes all 120 pictures, and every byte is the same as from
 Windows' decoder.
@@ -121,7 +123,18 @@ rounds otherwise. Not tried: the other quantiser with its matrices, fcodes above
 The encoder made streams of 30 pictures with both codings, 320x240 and larger, four slices, and rate control;
 Windows' decoder reads them, 34 dB from the source at quantiser 28, and both codings give the same pictures. **It
 stops the run** when a picture with CABAC is larger than its level allows (noise at quantiser 10): the
-firmware goes on writing bins past the end of the buffers. Whether there is RAM on a console is not known.
+firmware goes on writing bins past the end of the buffers.
+
+This much is known of it. The firmware counts on pictures that are too large: with variable length codes status 16
+tells it, and it puts a picture of nothing but skipped macroblocks in the place of the large one
+(`venezia_encoder_overflows`). With CABAC it notices by itself, as it copies the engine's output to the stream, and
+leaves the picture there. But the cores go on making bins to the picture's end, no longer change buffers, and write
+upwards from `014E9000`: 229,846 bytes without a gap, to `0152127F`, for a noisy picture of 320x240 at quantiser 1.
+There is no flag, no interrupt and no limit that it looks at on the way. These addresses are the cached ones of the
+engine's own registers and, further up, of the macroblock unit's and the locks'. So a console must have something
+there that bears it, but what cannot be seen from here. With a RAM put there for a try, the next picture starts
+the engine while it is still in the middle of the old one, and what it does then is not known either. The run
+therefore stops at the first of these writes (`STANDINS.md`, 129).
 
 Not tried in H.264: several slices in a picture, interlaced pictures (the firmware refuses them), streams with
 errors.

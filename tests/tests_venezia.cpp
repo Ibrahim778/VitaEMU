@@ -125,6 +125,35 @@ void venezia_locks() {
     CHECK(m.word(0x44) == 0 && m.word(0x48) == 0 && m.word(0x4C) == 1 && m.word(0x50) == 0);
 }
 
+// The counters: the clocks that passed, and those in which each core was awake. Started, stopped, cleared, chosen.
+void venezia_counters() {
+    Media m;
+    Asm a(kStart);
+    a.li(r9, 0x004F'D500); a.li(r10, kShared);
+    a.ldc(r1, c_id); a.srli(r1, 16); a.and3(r1, r1, 7);
+    a.bnei(r1, 0, "others");
+    a.movi8(r5, 0);
+    const auto keep = [&a](std::int16_t from) { a.lw16(r3, from, r9); a.add3(r4, r10, r5); a.sw(r3, r4); a.add3i(r5, r5, 4); };
+    const auto command = [&a](std::int8_t v) { a.movi8(r3, v); a.sw16(r3, 0x68, r9); };
+    const auto pass = [&a] { for (unsigned i = 0; i < 100; i++) a.nop(); };
+    a.movu16(r3, 0x1FF); a.sw16(r3, 0x40, r9);
+    pass(); keep(0x48); keep(0x80);             // 0, 1: not started yet
+    command(3); keep(0x68); pass(); command(0); keep(0x68);  // 2, 3
+    keep(0x48); keep(0x80); keep(0x88); pass(); keep(0x48);  // 4 to 7
+    command(1); pass(); command(0); keep(0x48); // 8: it goes on from there
+    a.movu16(r3, 0x100); a.sw16(r3, 0x40, r9);  // without the cores
+    command(3); pass(); command(0); keep(0x48); keep(0x80);  // 9, 10
+    a.label("others"); a.sleep(); a.bra("others");
+    m.load(a);
+    m.venezia.hold(false);
+    CHECK(m.venezia.run(4000).reason == StopReason::Sleep && !m.diag.stopped());
+    const auto got = [&](unsigned n) { return m.word(4 * n); };
+    CHECK(got(0) == 0 && got(1) == 0 && got(2) == 1 && got(3) == 0);
+    CHECK(got(4) >= 100 && got(4) < 115 && got(5) == got(4) && got(6) <= 16 && got(7) == got(4));
+    CHECK(got(8) >= got(4) + 100 && got(8) < got(4) + 115);
+    CHECK(got(9) >= 100 && got(9) < 115 && got(10) == 0);
+}
+
 void venezia_stops() {
     const auto first = [](auto&& program) {
         auto m = std::make_unique<Media>();
@@ -142,9 +171,11 @@ void venezia_stops() {
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D000); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D040); a.lw(r2, r1); }).empty());
     CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D080); a.movi8(r2, 0); a.sw(r2, r1); }).empty());
-    // Counters of events that are started, and what they counted.
-    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D568); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
-    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D548); a.lw(r2, r1); }).empty());
+    // Of the counters: a command and an event that are not known, and what cannot be set.
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D568); a.movi8(r2, 2); a.sw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D540); a.movu16(r2, 0x200); a.sw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D548); a.movi8(r2, 0); a.sw(r2, r1); }).empty());
+    CHECK(!first([](Asm& a) { a.li(r1, 0x004F'D584); a.lw(r2, r1); }).empty());
     // The second set of a core's registers takes no call.
     CHECK(!first([](Asm& a) { a.li(r1, kBetween + 0x810); a.movi8(r2, 1); a.sw(r2, r1); }).empty());
 }
@@ -153,5 +184,6 @@ void venezia_stops() {
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["venezia_cores"] = venezia_cores;
     tests["venezia_locks"] = venezia_locks;
+    tests["venezia_counters"] = venezia_counters;
     tests["venezia_stops"] = venezia_stops;
 }

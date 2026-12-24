@@ -124,6 +124,15 @@ void m4v_predicts() {
     CHECK(u.get(0x0A) == 3 && u.get(0x0B) == 0);
     CHECK((u.record(1, 0) == Record{3, 0, 1, 0, 32, 32, 0, 0}));
     CHECK(u.block(kLuma, 0, 64, {{1, 1}}, 1));
+
+    // The row above ended with a DC far from the one below it: that is not to this one's left.
+    Unit v;
+    v.load(stuffed("1 1 0011  011 010111 1011 011 11 11"
+                   "1 1 00010  011 01110  011 011 011 11 11"));
+    v.packet(1, 8, 0);
+    v.run(2);
+    CHECK(v.get(0x0A) == 3 && v.get(0x0B) == 0);
+    CHECK(v.block(kLuma, 0, 64, {{1, 1}}, 1));
 }
 
 // intra_dc_vlc_thr 13: by the quantiser before dquant, but its own for the picture's first.

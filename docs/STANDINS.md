@@ -277,6 +277,7 @@ this page, it is a bug.
 | 308 | A sum, product, quotient, root, logarithm or power of shaders that is not a number is always `0x7FC00000`. A move, the smaller and the larger of two and a choice hand on the bits that they get | Which bits the chip gives | `src/hw/gpu/usse.cpp`, `src/hw/gpu/usse_eights.cpp`; `docs/hardware/gpu.md` | A reading of a console |
 | 309 | A vertex has no neighbours: a slope in a vertex program is 0, and a texture is read there at level 0 unless the program names one | What the chip does with either | `src/hw/gpu/usse.cpp`, `src/hw/gpu/renderer.cpp` | A reading of a console |
 | 310 | The logarithm and the power of 2 are series of our own, within three of the last place of 32 bits and exact for whole powers | The hardware's approximations | `src/hw/gpu/lanes.h`, `src/hw/gpu/lanes.cpp` | A reading of a console |
+| 288 | Venezia's counters: bits 0 to 7 of `0x004FD540` let a core's counter count and bit 8 the clock's; a core's counter has the clocks in which it did not sleep; writing 3 to `0x004FD568` clears them, and they are 32 bits wide | What the bits mean and what is counted. The firmware's own functions choose, clear, start, stop and add up, and call the two numbers of a core busy and total | `src/hw/venezia/venezia.cpp`; `venezia_counters`, `venezia_firmware_counters` | Reading them on a console beside a load that is known |
 
 ## Proven against Sony's files
 
