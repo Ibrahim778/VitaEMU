@@ -218,6 +218,84 @@ void PspTimers::reset() {
     }
 }
 
+// ---------------------------------------------------------------- the system time
+//
+// 0x0 the time, 0x4 what it is compared with, 0x8 and 0xC divide and multiply 48 MHz (48 and
+// 1: microseconds), 0x10 a mode of which only 0 is known. The interrupt stays until the
+// compared value is written.
+
+std::uint64_t PspSystemTime::ticks() const {
+    if (!counts())
+        return 0;
+    const std::uint64_t past = clock_.now() - base_, p = std::uint64_t{den_} * 1'000'000,
+                        q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
+    return past / p * q + past % p * q / p;
+}
+
+void PspSystemTime::restart(std::uint32_t value) {
+    start_ = value;
+    base_ = clock_.now();
+}
+
+void PspSystemTime::arm() {
+    if (event_)
+        clock_.cancel(event_);
+    event_ = 0;
+    irq_.set(pspirq::system_time, false);
+    if (!counts())
+        return;
+    // The next tick at which the two are equal, after now.
+    const std::uint64_t so_far = ticks();
+    const std::uint32_t away = compare_ - (start_ + static_cast<std::uint32_t>(so_far));
+    const std::uint64_t tick = so_far + (away ? away : std::uint64_t{1} << 32), p = std::uint64_t{den_} * 1'000'000,
+                        q = std::uint64_t{num_} * (PspTimers::kHz / 1'000'000);
+    event_ = clock_.at(base_ + tick / q * p + (tick % q * p + q - 1) / q, [this] {
+        event_ = 0;
+        irq_.set(pspirq::system_time, true);
+    });
+}
+
+std::uint32_t PspSystemTime::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    switch (offset) {
+    case 0x0: return start_ + static_cast<std::uint32_t>(ticks());
+    case 0x4: return compare_;
+    case 0x8: return den_;
+    case 0xC: return num_;
+    default: psp_refuse(diag_, "unknown register", name(), offset, "read");
+    }
+}
+
+void PspSystemTime::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    const std::uint32_t now = start_ + static_cast<std::uint32_t>(ticks());
+    switch (offset) {
+    case 0x0: restart(value); break;
+    case 0x4: compare_ = value; break;
+    case 0x8: case 0xC:
+        if (value > 0xFFFF)
+            psp_refuse(diag_, "unknown value", name(), offset, "a prescaler this model does not count with");
+        restart(now);
+        (offset == 0x8 ? den_ : num_) = value;
+        break;
+    case 0x10:
+        if (value)
+            psp_refuse(diag_, "unknown value", name(), offset, "a mode");
+        return;
+    default: psp_refuse(diag_, "unknown register", name(), offset, "write");
+    }
+    arm();
+}
+
+void PspSystemTime::reset() {
+    if (event_)
+        clock_.cancel(event_);
+    event_ = 0;
+    start_ = compare_ = num_ = den_ = 0;
+    base_ = 0;
+    irq_.set(pspirq::system_time, false);
+}
+
 // ---------------------------------------------------------------- system control
 
 bool PspSysreg::plain(Addr offset) {
@@ -234,17 +312,27 @@ bool PspSysreg::plain(Addr offset) {
 std::uint32_t PspSysreg::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
     if (offset == 0x00)
-        return 0;  // which processor asks: the main one
+        return 0;  // the causes of an NMI: this machine has none
+    if (offset == 0x98)
+        return 0;  // fuses: how much the voltages are off, and here there are none
     if (offset == 0x40)
         return kVersion | words_[offset / 4];
-    if (offset == 0x4C || plain(offset))
+    if (offset == 0x3C || offset == 0x4C || plain(offset))
         return words_[offset / 4];
     psp_refuse(diag_, "unknown register", name(), offset, "read");
 }
 
 void PspSysreg::write(Addr offset, unsigned size, std::uint32_t value) {
     words_only(diag_, *this, offset, size);
-    if (offset == 0x40) {
+    if (offset == 0x04) {
+        // Ones clear causes of an NMI, and there are none.
+    } else if (offset == 0x3C) {
+        // Two signals to the timers, which the display driver pulses. Nothing is known to
+        // listen, so they are only kept.
+        if (value & ~3u)
+            psp_refuse(diag_, "unknown value", name(), offset, "a timer event of more than two");
+        words_[offset / 4] = value;
+    } else if (offset == 0x40) {
         words_[offset / 4] = value & 0x103;  // how much memory there is, as the boot chain sets it
     } else if (offset == 0x4C) {
         if (value & 1)

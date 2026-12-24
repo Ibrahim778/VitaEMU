@@ -264,6 +264,7 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
     bus_.add_device(pspmap::interrupts, 0x30, interrupts_);
     bus_.add_device(pspmap::lines, 0x24, std::make_shared<Lines>(*this));
     bus_.add_device(pspmap::timers, 0x140, std::make_shared<PspTimers>(*this, *interrupts_, diag));
+    bus_.add_device(pspmap::system_time, 0x14, std::make_shared<PspSystemTime>(*this, *interrupts_, diag));
     bus_.add_device(pspmap::dmacplus, 0x200, dmacplus_);
     bus_.add_device(pspmap::dmac0, 0x200,
                     std::make_shared<PspDmac>(dma_engine_, *interrupts_, pspirq::dmac0, "PSP DMA 0", diag));
@@ -271,6 +272,8 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
                     std::make_shared<PspDmac>(dma_engine_, *interrupts_, pspirq::dmac1, "PSP DMA 1", diag));
     bus_.add_device(pspmap::memory_control, 0x44, std::make_shared<PspMemoryControl>());
     bus_.add_device(pspmap::lcdc, 0x204, lcdc_);
+    bus_.add_device(pspmap::line_timer, 0x28,
+                    std::make_shared<PspLineTimer>(*lcdc_, [this] { return sysreg_->timer_source(1); }, diag));
     ge_ = std::make_unique<Ge>(bus_.bus(), scheduler_, [this] { return now(); });
     ge_->on_interrupt = [this](bool level) { interrupts_->set(pspirq::ge, level); };
     ge_->on_alarm_set = [this] {

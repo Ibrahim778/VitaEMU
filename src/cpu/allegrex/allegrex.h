@@ -61,7 +61,6 @@ public:
     std::uint32_t fcr31 = 0;     // its control and status register
     std::uint32_t cop0[32] = {};  // raw; read_cop0 and write_cop0 are what mfc0 and mtc0 do
     std::uint32_t ctrl0[32] = {};  // cfc0 and ctc0: plain words the kernel keeps things in
-    bool ic = true;               // the interrupt switch of mfic and mtic
     VfpuState vfpu;
 
     RunResult run(std::uint64_t max_cycles) override;

@@ -26,6 +26,11 @@ public:
 
     std::function<void()> on_vblank;  // a frame has gone out
 
+    // The lines begun since power-on, and how many of them there were at the last vertical
+    // sync.
+    std::uint64_t line_count() const { return count_at(false); }
+    std::uint64_t line_count_at_sync() const { return count_at(true); }
+
     const char* name() const override { return "PSP LCD controller"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
@@ -37,6 +42,7 @@ private:
     std::uint64_t lines() const;      // 0x20 to 0x2C
     void schedule();                  // the next vertical blank
     Picoseconds time_of(std::uint64_t dot) const;
+    std::uint64_t count_at(bool sync) const;
 
     PspClock& clock_;
     PspInterrupts& irq_;
@@ -46,6 +52,32 @@ private:
     std::uint64_t frame_ = 0;  // the dot the present frame began at, from started_
     std::uint64_t event_ = 0;
     bool blank_seen_ = false;
+    std::uint64_t lines_before_ = 0, sync_before_ = 0;  // when it was last switched on
+};
+
+// 0xBE740000: timer 1 of the peripheral timers, set as the display driver sets it, and only
+// so: it counts the LCD controller's lines, and keeps the count of each vertical sync.
+class PspLineTimer : public Device {
+public:
+    // `source` is what system control's clock select has for this timer.
+    PspLineTimer(PspLcdc& lcdc, std::function<unsigned()> source, Diagnostics& diag)
+        : lcdc_(lcdc), source_(std::move(source)), diag_(diag) {}
+
+    const char* name() const override { return "PSP line timer"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+private:
+    static constexpr unsigned kLines = 7;  // the clock select's value for the lines
+    static constexpr std::uint32_t kMode = 0x20201;
+
+    PspLcdc& lcdc_;
+    std::function<unsigned()> source_;
+    Diagnostics& diag_;
+    std::uint32_t control_ = 0, limit_ = 0;
+    std::uint64_t base_ = 0;
+    bool running_ = false;
 };
 
 // 0xE5071000, the ARM's.

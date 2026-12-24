@@ -155,7 +155,7 @@ The PSP's display is brought in step with the Vita's by line 10: the PSP switche
 
 ### Interrupts of the PSP
 
-15-18 timers, 19 the core's own Count/Compare, 21 DMACplus, 22-23 DMA, 24 KIRK, 25 GE, 30 vertical blank, 31 the lines from the ARM (`include/interruptman.h`). Controller: pending at +0x00, +0x10, +0x20 and enabled at +0x08, +0x18, +0x28; the third pair holds four
+15-18 timers, 19 the system time (not, as first written here, the core's own Count/Compare), 21 DMACplus, 22-23 DMA, 24 KIRK, 25 GE, 30 vertical blank, 31 the lines from the ARM (`include/interruptman.h`). Controller: pending at +0x00, +0x10, +0x20 and enabled at +0x08, +0x18, +0x28; the third pair holds four
 sources the second leaves out: its bits 0-1 are interrupts 38-39, its bits 2-3 are 46-47, and those bits are zero in the second word (`start.S`:110-320, 742-756, 1293-1357).
 
 ### GE registers
@@ -171,7 +171,7 @@ sources the second leaves out: its bits 0-1 are interrupts 38-39, its bits 2-3 a
 | Part | What is known |
 |---|---|
 | Integer | MIPS II with branch-likely; `movz movn`, `rotr rotrv`, `clz clo`, `min max`, `madd(u) msub(u)`, `ext ins`, `seb seh`, `wsbh wsbw`, `bitrev`. [src] all used by the kernel. `clz clo madd msub min max` have encodings of their own, **not** those of MIPS32 |
-| Special | `mfic mtic` (interrupt switch of its own), `halt` = 0x70000000 [src `BR/start.S`], `mfdr mtdr dret`, `syscall`, `ll sc` |
+| Special | `mfic mtic` (the lowest bit of Status; the first version had a switch of its own here, with which the kernel's idle thread never lets an interrupt in), `halt` = 0x70000000 [src `BR/start.S`], `mfdr mtdr dret`, `syscall`, `ll sc` |
 | Delay slots | after branches; loads have an interlock |
 | Address space | segments of MIPS I: top 3 bits off = physical; 0x40000000 is an uncached user mirror |
 | COP0 state | 9 Count, 11 Compare, 12 Status, 13 Cause, 14 EPC, 15, 16 Config (cache sizes), 21 syscall number, 22 CPU number, 24, **25 exception vector**, 28, 29 tags, 30 ErrorEPC. [src] by use in `sys661` |
