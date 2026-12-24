@@ -78,9 +78,12 @@ const std::uint32_t* KeptTiles::find(std::uint64_t hash, std::span<const std::ui
     return nullptr;
 }
 
-void KeptTiles::keep(std::span<const std::uint32_t> from, std::span<const std::uint32_t> colours) {
+std::size_t KeptTiles::keep(std::span<const std::uint32_t> from, std::span<const std::uint32_t> colours) {
+    const auto room = [this] { return wanted_->from.capacity() + wanted_->colours.capacity(); };
+    const std::size_t before = room();
     wanted_->from.assign(from.begin(), from.end());
     wanted_->colours.assign(colours.begin(), colours.end());
+    return room() - before;
 }
 
 }  // namespace vitaemu

@@ -56,7 +56,8 @@ public:
     // After find() has found nothing: whether it saw the words before, so that they are worth
     // keeping, and then what came of them.
     bool wanted() const { return wanted_ != nullptr; }
-    void keep(std::span<const std::uint32_t> from, std::span<const std::uint32_t> colours);
+    // How many more words of memory that has taken.
+    std::size_t keep(std::span<const std::uint32_t> from, std::span<const std::uint32_t> colours);
 
 private:
     struct Tile {

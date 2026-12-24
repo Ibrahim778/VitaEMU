@@ -53,6 +53,9 @@ public:
     static constexpr unsigned kTile = 32;
     // How many tiles were not drawn, because the same had been drawn there before
     std::uint64_t tiles_copied() const { return tiles_copied_; }
+    // The memory for that. When a picture has passed the limit, all is forgotten before the next one.
+    std::size_t kept_bytes() const { return kept_words_ * 4; }
+    void keep_at_most(std::size_t bytes) { keep_at_most_ = bytes; }
 
 private:
     // The registers of the tiler, which the commands of a scene change as they go.
@@ -118,6 +121,8 @@ private:
     // the numbers of what the tiles of a picture share
     static constexpr unsigned kTilesAcross = 4096 / kTile;
     std::vector<KeptTiles> kept_tiles_;
+    mutable std::atomic<std::size_t> kept_words_{0};
+    std::atomic<std::size_t> keep_at_most_{128u << 20};
     ByWords<std::uint64_t> looks_;
     std::uint64_t looks_given_ = 0;
     mutable std::atomic<std::uint64_t> tiles_copied_{0};

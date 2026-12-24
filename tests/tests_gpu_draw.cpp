@@ -512,6 +512,28 @@ void gpu_picture_again() {
         }
 }
 
+// What is kept for that does not grow without end: past the limit it is forgotten, and comes again.
+void gpu_kept_tiles_limit() {
+    Scene s(1);
+    std::uint32_t textures[2];
+    for (std::uint32_t& t : textures)
+        t = s.put(Words(16 * 16, 0xFF20'4060), 4096);
+    const Recipe usual;
+    Words first;
+    for (unsigned n = 0; n < 4; n++)
+        first = drawn_from(s, usual, textures);
+    const std::size_t all = s.renderer.kept_bytes();
+    CHECK(all >= 6 * 2 * 32 * 32 * 4 && all < 1u << 20);  // six tiles, each with its background and its colours
+    CHECK(drawn_from(s, usual, textures) == first && s.renderer.kept_bytes() == all);
+    s.renderer.keep_at_most(all - 1);
+    const std::uint64_t copied = s.renderer.tiles_copied();
+    CHECK(drawn_from(s, usual, textures) == first && s.renderer.tiles_copied() == copied && s.renderer.kept_bytes() == 0);
+    s.renderer.keep_at_most(all);
+    for (unsigned n = 0; n < 2; n++)
+        CHECK(drawn_from(s, usual, textures) == first);
+    CHECK(s.renderer.kept_bytes() == all && s.renderer.tiles_copied() == copied + 6);
+}
+
 // Corners that give their place and nothing else, more than once: such a triangle has no values at all.
 void gpu_picture_only_places() {
     Scene s(4);
@@ -556,6 +578,8 @@ void gpu_picture_over_itself() {
             s.least = 5 | 3u << 12;
         if (kind == 4)  // blended with itself, so that it does not stay as it was
             s.behind = {kStart, {0x8084'8ADD, 0x9000'0000}};
+        if (kind == 8)  // not even looked at
+            s.behind = {kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}};
         if (kind == 5)
             s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
         if (kind == 6)
@@ -570,7 +594,7 @@ void gpu_picture_over_itself() {
         CHECK(kind > 1 || (out[0] == pixels[0] && out.back() == pixels.back()));  // where nothing is drawn
         return out;
     };
-    for (unsigned kind = 0; kind < 8; kind++)
+    for (unsigned kind = 0; kind < 9; kind++)
         CHECK(drawn(true, kind) == drawn(false, kind));
 }
 
@@ -1256,6 +1280,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
     tests["gpu_picture_again"] = gpu_picture_again;
+    tests["gpu_kept_tiles_limit"] = gpu_kept_tiles_limit;
     tests["gpu_picture_over_itself"] = gpu_picture_over_itself;
     tests["gpu_picture_only_places"] = gpu_picture_only_places;
     tests["gpu_picture_copies"] = gpu_picture_copies;

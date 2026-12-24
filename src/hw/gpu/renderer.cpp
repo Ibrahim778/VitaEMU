@@ -283,6 +283,7 @@ void Renderer::reset() {
     textures_.clear();
     programs_.clear();
     kept_tiles_.clear();
+    kept_words_ = 0;
     looks_.clear();
 }
 
@@ -1045,6 +1046,10 @@ void Renderer::draw_picture(Job& job) {
     for (Shading& s : job.picture.shadings)
         looks_around(s);
     number_looks(job);
+    if (kept_bytes() > keep_at_most_) {
+        kept_tiles_.clear();
+        kept_words_ = 0;
+    }
     const Picture& picture = job.picture;
     const unsigned across = (picture.width + kTile - 1) / kTile;
     const auto kept_at = [&](unsigned x, unsigned y) { return std::size_t{y} * kTilesAcross + x; };
@@ -1661,7 +1666,7 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                 }
     }
     if (kept)
-        kept->keep(tile.key, {tile.sample[0].colour.data(), std::size_t{tile.words} * kTile * kTile});
+        kept_words_.fetch_add(kept->keep(tile.key, {tile.sample[0].colour.data(), std::size_t{tile.words} * kTile * kTile}), std::memory_order_relaxed);
     picture.colour.store(tile.sample[0].colour.data(), tile_x, tile_y);
 }
 

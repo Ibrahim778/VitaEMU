@@ -363,7 +363,8 @@ Most programs draw the same picture sixty times a second, or nearly the same.
   there, each with all that its colours follow from: what the picture's tiles share (samples,
   the start of depth, stencil and mask), the tile's colours after the background, and for each
   triangle its places, planes and values and the numbers of its program and textures. All of it
-  is compared, not only a hash. A tile is kept when it comes for the second time. Left out are
+  is compared, not only a hash. A tile is kept when it comes for the second time. Past 128 MiB in all,
+  everything is forgotten before the next picture (`gpu_kept_tiles_limit`). Left out are
   tiles that leave more than colours (depth or stencil in memory, counts of what is visible) and
   programs that read memory.
 - A texture gets a new number whenever its memory has changed (it is compared for every picture,
