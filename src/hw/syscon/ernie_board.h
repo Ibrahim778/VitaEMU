@@ -67,6 +67,11 @@ public:
     bool motion_power() const;
     bool motion_reset() const { return !drives_high(6, 3); }
 
+    // The memory card slot's supply (bit 15 of the power controller's register 0xAA), which
+    // the SoC orders with command 0x089B.
+    void on_card_power(std::function<void(bool on)> line);
+    bool card_power() const;
+
     TouchPanel& touch(unsigned panel);  // 0 the front, 1 the back
     // What the user holds from now on. The button that switched the console on is let go by
     // itself (ErnieConfig::power_button), whatever this says before then.

@@ -135,6 +135,8 @@ struct ErnieBoard::Parts {
     std::function<void(bool)> on_done, on_soc;
     std::function<void(bool, bool)> on_motion;
     bool motion_power = false, motion_reset = true;
+    std::function<void(bool)> on_card_power;
+    bool card_power = false;
     Controls controls;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
@@ -159,7 +161,11 @@ struct ErnieBoard::Parts {
         battery_chip.set_battery(config.battery);
         if (config.battery_percent)
             use_cell(*config.battery_percent);
-        power_controller.on_change = [this] { motion_changed(); };
+        power_controller.on_change = [this] {
+            motion_changed();
+            if (std::exchange(card_power, power_controller.value(0xAA) >> 15) != card_power && on_card_power)
+                on_card_power(card_power);
+        };
         battery_chip.on_change = [this] { light_changed(); };
         i2c.attach(0xD0, power_controller);
         i2c.attach(0xA4, battery_chip);
@@ -413,6 +419,8 @@ void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done
 void ErnieBoard::on_soc(std::function<void(bool)> line) { parts_->on_soc = std::move(line); }
 void ErnieBoard::on_motion(std::function<void(bool, bool)> lines) { parts_->on_motion = std::move(lines); }
 bool ErnieBoard::motion_power() const { return parts_->motion_power; }
+void ErnieBoard::on_card_power(std::function<void(bool)> line) { parts_->on_card_power = std::move(line); }
+bool ErnieBoard::card_power() const { return parts_->card_power; }
 void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
 void ErnieBoard::set_battery(const Battery& battery) {

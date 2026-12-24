@@ -229,6 +229,7 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/gpio.cpp
     src/hw/soc/uart.cpp
     src/hw/soc/sdif.cpp
+    src/hw/soc/msif.cpp
     src/hw/soc/spi.cpp
     src/hw/soc/cmep_control.cpp
     src/hw/soc/soc_timer.cpp
@@ -241,6 +242,7 @@ add_library(vitaemu_hw STATIC
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
     src/hw/board/clock_generator.cpp
+    src/hw/board/memory_stick.cpp
     src/hw/board/hdmi_monitor.cpp
     src/hw/board/hdmi_transmitter.cpp
     src/hw/board/camera_sensor.cpp
@@ -367,6 +369,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_sound.cpp
     tests/tests_display.cpp
     tests/tests_hdmi.cpp
+    tests/tests_msif.cpp
     tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_venezia_sound.cpp tests/tests_venezia_jpeg.cpp tests/tests_venezia_video.cpp tests/tests_venezia_voice.cpp tests/tests_venezia_synthesis.cpp
     tests/tests_allegrex.cpp
@@ -538,7 +541,8 @@ foreach(t
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers audio_codec_records microphone_plays_file dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_inverted iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
-        sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script pixel_clocks dsi_clock_of_the_mode
+        sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script memory_stick_sizes memory_stick_answers memory_stick_not_modelled msif_registers msif_packets msif_programs msif_reads_sectors
+        pervasive_memory_card memory_stick_in_the_machine memory_stick_script pixel_clocks dsi_clock_of_the_mode
         scene_directions camera_sees_the_scene camera_exposes
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
@@ -578,7 +582,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
-        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub kernel_refuses_memory_stick skbl_repeatable
         vita_machine_psp_again
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
@@ -596,7 +600,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
+set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub kernel_refuses_memory_stick skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

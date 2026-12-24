@@ -48,6 +48,10 @@ public:
     std::function<void(unsigned port, bool level)> on_vbus_interrupt;
     std::function<void(unsigned port, bool held, bool clocked)> on_usb_device;
     std::function<void(unsigned port, bool held)> on_usb_host;  // and of its host controller
+    // The memory card slot: a card goes in or comes out, and what the CPU is told of it (a level).
+    void set_memory_card(bool in);
+    std::function<void(bool level)> on_memory_card;
+    std::function<void(bool held)> on_msif_reset;  // of its controller
     // One of the PSP's words was written, or this device was reset.
     std::function<void()> on_psp;
 
@@ -66,6 +70,7 @@ private:
     std::map<Addr, std::uint32_t> regs_;
     std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)
     std::uint32_t vbus_lines_ = 0;
+    std::uint32_t card_ = 0, card_events_ = 0;  // bit 0: one is in; bit 0: it went, bit 1: it came
 };
 
 }  // namespace vitaemu

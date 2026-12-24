@@ -97,6 +97,7 @@ constexpr Picoseconds kVeneziaInstruction = kSecond / Venezia::kClockHz;
 constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
+constexpr unsigned kCardInterrupt = 60, kMsifInterrupt = 61;  // something went into the memory card slot or came out; its controller
 constexpr unsigned kHdmiLine = 13;  // GPIO 0's pin from the HDMI transmitter
 constexpr unsigned kMotionSelect = 27, kMotionLine = 28;  // GPIO 0's pins to the motion sensor chip
 constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
@@ -146,6 +147,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
         sdif[n]->on_interrupt = [this, n](bool level) { gic_->set_line(220 + n, level); };
     arm_bus.map_device(armmap::sdif1, 0x100, sdif[1]);
     arm_bus.map_device(armmap::sdif2, 0x100, sdif[2]);
+    map_msif();
     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
     // An access is the running core's, with the view of the world it is in; the host's
@@ -579,6 +581,35 @@ void VitaMachine::on_psp_words() {
     kermit_->set_regbus_reset(p.peek(Pervasive::kRegbusReset) & 1);
 }
 
+// The memory card slot: its controller, and what pervasive has of it, which are the reset, the
+// gate, the clock, and whether something is in the slot.
+void VitaMachine::map_msif() {
+    msif_ = std::make_shared<Msif>(arm_bus, cmep.diag, scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
+    msif_->on_interrupt = [this](bool level) { gic_->set_line(kMsifInterrupt, level); };
+    msif_->card_clock = [&p = std::as_const(cmep.pervasive())] {
+        return p.peek(0x10B0) & 1 || !p.peek(0x20B0) ? 0 : Msif::clock_of(p.peek(0x30B0));
+    };
+    cmep.pervasive().on_msif_reset = [this](bool held) {
+        if (held)
+            msif_->reset();
+    };
+    cmep.pervasive().on_memory_card = [this](bool level) { gic_->set_line(kCardInterrupt, level); };
+    arm_bus.map_device(armmap::msif, 0x1000, msif_);
+}
+
+void VitaMachine::attach_memory_stick(std::shared_ptr<BlockDevice> storage) {
+    if (stick_)
+        throw std::logic_error("VitaMachine: there is a memory stick already");
+    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag);
+}
+
+void VitaMachine::set_memory_stick(bool in) {
+    if (in && !stick_)
+        throw std::logic_error("VitaMachine: there is no memory stick to put in");
+    msif_->plug(in ? stick_.get() : nullptr);
+    cmep.pervasive().set_memory_card(in);
+}
+
 void VitaMachine::attach_hdmi() {
     if (hdmi_)
         throw std::logic_error("VitaMachine: there is an HDMI transmitter already");
@@ -641,6 +672,8 @@ void VitaMachine::attach_ernie(std::unique_ptr<ErnieBoard> board) {
         cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
     });
     ernie_->on_soc([this](bool on) { powered_off_ = powered_off_ || !on; });
+    ernie_->on_card_power([this](bool on) { msif_->set_power(on); });
+    msif_->set_power(ernie_->card_power());
     cmep.gpio(0).set_input(4, !ernie_->drives_high(5, 7));
 }
 
@@ -649,6 +682,7 @@ std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
         ernie_->on_byte([](std::uint8_t) { return std::uint8_t{0xFF}; });
         ernie_->on_frame_done([](bool) {});
         ernie_->on_soc([](bool) {});
+        ernie_->on_card_power([](bool) {});
         ernie_->on_motion([](bool, bool) {});
         ernie_->request(false);
         cmep.on_syscon_request = nullptr;
@@ -781,6 +815,7 @@ void VitaMachine::set_controls(const Controls& controls) {
     set_usb_cable(controls.usb_cable);
     set_network_adapter(controls.network_adapter);
     set_hdmi_cable(controls.hdmi_cable);
+    set_memory_stick(controls.memory_stick);
 }
 
 void VitaMachine::on_syscon_request(bool level) {

@@ -88,6 +88,9 @@ struct RunRequest {
     // A monitor on HDMI, in from the start, and where the last picture on it goes. None: there is
     // no transmitter either, and the firmware finds none. It needs `syscon`.
     std::optional<std::filesystem::path> hdmi_file;
+    // What an ordinary Memory Stick holds, in the memory card slot from the start; none: the slot
+    // is empty. It needs `syscon`. An `input` may take it out and put it in.
+    std::shared_ptr<BlockDevice> memory_stick;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;

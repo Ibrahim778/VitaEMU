@@ -20,10 +20,11 @@ Registers of 16 bits, the high byte first; one write may set several.
 | `0x0F`, `0x81`-`0x84` | the levels of its regulators |
 | `0x60` | the power LED's brightness |
 | `0xA0`-`0xA4` | what is switched on, a bit for each rail or device |
-| `0xA5`-`0xA7`, `0xAA`, `0xAB` | the LEDs and more switches |
+| `0xA5`-`0xA7`, `0xAA`, `0xAB` | the LEDs and more switches. `0xAA` bit 15 is the memory card slot |
 | `0xD0` | its revision, read only |
 
 Nothing follows from a value: no part of the console loses its power because a bit here is clear.
+The two exceptions are the motion sensors and the memory card slot.
 
 ## Charger and gauge, `0xA4`
 

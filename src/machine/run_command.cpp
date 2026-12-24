@@ -203,7 +203,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi_file && !request.syscon)
         throw std::invalid_argument("the monitor needs the syscon's firmware");
-    Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value());
+    if (request.memory_stick && !request.syscon)
+        throw std::invalid_argument("the memory stick needs the syscon's firmware");
+    Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value(), request.memory_stick != nullptr);
     plugs.check(request.input);
     MachineOptions options = request.machine;
     if (request.arm_slice)
@@ -278,6 +280,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     Controls user;
     user.network_adapter = plugs.network_at_first();
     user.hdmi_cable = plugs.hdmi_at_first();
+    user.memory_stick = plugs.stick_at_first();
     const auto take_input = [&] {
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= time())
@@ -289,6 +292,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             next.charger = was.charger;
             next.battery = was.battery;
             next.hdmi_cable = was.hdmi_cable;
+            next.memory_stick = was.memory_stick;
             if (const std::string why = plugs.press(keys, next); !why.empty())
                 say(why);
         }
@@ -298,6 +302,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say(next.charger ? "charger: it is in" : "charger: it is out");
         if (next.hdmi_cable != user.hdmi_cable)
             say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
+        if (next.memory_stick != user.memory_stick)
+            say(next.memory_stick ? "memory stick: it is in" : "memory stick: it is out");
         if (next != user)
             on->set_controls(user = next);
     };
@@ -359,6 +365,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.hdmi_file) {
             on->attach_hdmi();
             on->set_hdmi_cable(user.hdmi_cable);
+        }
+        if (request.memory_stick) {
+            on->attach_memory_stick(request.memory_stick);
+            on->set_memory_stick(user.memory_stick);
         }
         if (network) {
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);

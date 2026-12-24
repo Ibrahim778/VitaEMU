@@ -1518,6 +1518,16 @@ void ernie_real_commands() {
     CHECK(soc.good(0x1082, at(0x480)) == part(nvs, 0x480, 0x20) && soc.good(0x1082, at(0xB40)) == part(nvs, 0xB40, 0x20));
     CHECK(soc.good(0x0090, at(0xE0)) == part(pad, 0xE0, 0x20));
     CHECK(soc.command(0x7F00).result == 0x3F);  // no such command
+    // The supply of the memory card slot
+    std::vector<bool> supply;
+    soc.rig.board.on_card_power([&](bool on) { supply.push_back(on); });
+    CHECK(!soc.rig.board.card_power());
+    for (const bool on : {true, true, false}) {
+        soc.good(0x089B, Bytes{static_cast<std::uint8_t>(on)});
+        must_run(soc.rig, soc.rig.board.now() + 20 * kMs);
+        CHECK(soc.rig.board.card_power() == on);
+    }
+    CHECK(supply == (std::vector<bool>{true, false}));
     std::printf("longest frame %.0f us, %.1f ms\n", soc.longest / 1e6, soc.rig.board.now() / 1e9);
     CHECK(soc.longest < 5 * kMs);
 }
