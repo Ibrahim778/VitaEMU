@@ -114,7 +114,7 @@ struct ErnieBoard::Parts {
     TouchPanel touch[2]{{0, diag}, {1, diag}};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
     std::uint8_t pins[kPorts];  // what an input reads
-    bool power = false, link = false, soc = false, held = false, early = false, done = false;
+    bool power = false, link = false, soc = false, held = false, early = false, done = false, memory_kept = false;
     std::function<void(bool)> on_done, on_soc;
     Controls controls;
 
@@ -201,8 +201,13 @@ struct ErnieBoard::Parts {
             power = !power;
             say(power ? "board power on" : "board power off");
         }
+        const bool holds_memory = drives_high(9, 1);
+        if (!holds_memory && !power)
+            memory_kept = false;
         if (drives_high(1, 7) != soc) {
             soc = !soc;
+            if (!soc)
+                memory_kept = holds_memory;
             say(soc ? "SoC let go" : "SoC in reset");
             if (on_soc)
                 on_soc(soc);
@@ -326,6 +331,10 @@ bool ErnieBoard::run_until(Picoseconds time) {
 Picoseconds ErnieBoard::now() const { return parts_->scheduler.now(); }
 std::uint64_t ErnieBoard::instructions() const { return parts_->cpu.instructions(); }
 bool ErnieBoard::sleeping() const { return parts_->cpu.sleeping(); }
+bool ErnieBoard::memory_kept() const {
+    return parts_->memory_kept;
+}
+
 bool ErnieBoard::drives_high(unsigned port, unsigned bit) const { return parts_->drives_high(port, bit); }
 void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { parts_->host.on_byte = std::move(other_end); }
 void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }

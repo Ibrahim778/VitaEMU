@@ -1835,6 +1835,35 @@ void vita_machine_usb() {
     CHECK(!m.cmep.diag.stopped());
 }
 
+// The three ports' host controllers: where they are, their lines, their reset.
+void vita_machine_usb_hosts() {
+    VitaMachine m(small());
+    const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
+    const auto get = [&](Addr at) {
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at, 4, v));
+        return v;
+    };
+    const auto pending = [&](unsigned line) { return (get(armmap::gic_distributor + 0x200 + line / 32 * 4) >> line % 32 & 1) != 0; };
+    static_assert(armmap::usb_host[0] == 0xE40E0000 && armmap::usb_host[1] == 0xE40B0000 && armmap::usb_host[2] == 0xE4020000);
+    for (unsigned n = 0; n < 3; n++) {
+        const Addr at = armmap::usb_host[n];
+        put(armmap::pervasive + 0x1090 + 4 * n, 0);
+        put(at + 0x10, 0x00010029);  // EHCI: runs, with its ring; the doorbell
+        put(at + 0x18, 0x20);
+        CHECK(!pending(146 + 2 * n) && !pending(145 + 2 * n));
+        put(at + 0x10, 0x00010069);
+        CHECK(pending(146 + 2 * n) && !pending(145 + 2 * n));
+        put(at + 0x210, 0x80000004);  // OHCI: runs, and tells of the frames
+        put(at + 0x204, 0x80);
+        m.scheduler.advance(1'000'000'000);
+        CHECK(pending(145 + 2 * n));
+        put(armmap::pervasive + 0x1090 + 4 * n, 1);
+        CHECK(!pending(146 + 2 * n) && !pending(145 + 2 * n) && get(at + 0x14) == 0x1000 && get(at + 0x204) == 0);
+    }
+    CHECK(!m.cmep.diag.stopped());
+}
+
 void vita_machine_vip() {
     constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000, kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
     const auto timed = [&](std::uint32_t level) {
@@ -4464,6 +4493,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;
     tests["vita_machine_usb"] = vita_machine_usb;
+    tests["vita_machine_usb_hosts"] = vita_machine_usb_hosts;
     tests["vita_machine_vip"] = vita_machine_vip;
     tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
     tests["vita_machine_whole_dram"] = vita_machine_whole_dram;

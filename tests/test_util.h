@@ -95,6 +95,7 @@ void register_video_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_bits_tests(std::map<std::string, std::function<void()>>& tests);
 void register_h264_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_udc_tests(std::map<std::string, std::function<void()>>& tests);
+void register_usb_ports_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_bridge_tests(std::map<std::string, std::function<void()>>& tests);

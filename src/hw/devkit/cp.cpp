@@ -12,6 +12,8 @@ constexpr std::size_t kMessage = 4;  // DCMP's type and code, a byte each, and t
 // DCMP: connections, echoes, status.
 constexpr std::uint8_t kConnect = 0, kConnectUp = 0, kConnectDown = 1, kConnectStart = 4, kConnectStop = 5, kEcho = 1, kEchoForTarget = 0, kEchoForHost = 1, kStatus = 2, kStatusProtocol = 1, kStatusSecondNumber = 2, kStatusPower = 4,
                        kError = 3, kErrorNoProtocol = 2;
+constexpr std::uint8_t kPowerOn = 0, kPowerReady = 1, kPowerWakes = 0xE, kPowerSuspends = 0x8E, kPowerGoesOff = 0x8F;
+constexpr unsigned kKernelLink = 0;  // the SDIO function with a channel for each core
 constexpr std::size_t kEchoLeast = deci4p::kHeader + kMessage + 4 + 32;  // an ID, then at least 32 bytes
 constexpr std::uint8_t kTsmpNotice = 6;
 // CPUP: a code, two words that identify the request, then its own.
@@ -38,12 +40,29 @@ void Cp::answer(unsigned link, unsigned channel, Bytes packet) {
         on_alarm_set();
 }
 
-// Up or down, whichever it is now.
-void Cp::connection(unsigned link, unsigned channel, std::uint16_t node) {
-    Bytes packet = deci4p::packet(deci4p::kHeader + kMessage, deci4p::kNodeCp, node, deci4p::kDcmp);
+void Cp::connection(const Link& to, bool up) {
+    Bytes packet = deci4p::packet(deci4p::kHeader + kMessage, deci4p::kNodeCp, to.node, deci4p::kDcmp);
     packet[16] = kConnect;
-    packet[17] = pc_ ? kConnectUp : kConnectDown;
-    answer(link, channel, std::move(packet));
+    packet[17] = up ? kConnectUp : kConnectDown;
+    answer(to.link, to.channel, std::move(packet));
+}
+
+// What the kit says of its power, on each link. "Ready", "awake again" and "about to sleep"
+// are answered with the state of the connection, which is down for one that sleeps; to all
+// else there is no answer. The kernel's own links are up from the start, and nobody is told
+// so: its text goes to the CP, not to a PC. Only around a sleep it asks.
+void Cp::power(unsigned link, unsigned channel, ByteSpan packet) {
+    const std::uint8_t kind = packet[20], state = packet[21];
+    const bool sleeps = (kind == kPowerSuspends || kind == kPowerGoesOff) && state == 0;
+    if (!sleeps && !((kind == kPowerOn || kind == kPowerReady || kind == kPowerWakes) && state == 1))
+        return;
+    if (link == kKernelLink && kind != kPowerOn && kind != kPowerReady)
+        return connection({link, channel, deci4p::source(packet)}, !sleeps);
+    auto here = std::find_if(ready_.begin(), ready_.end(), [&](const Link& l) { return l.link == link && l.channel == channel; });
+    if (here == ready_.end())
+        here = ready_.insert(here, Link{link, channel, deci4p::source(packet)});
+    here->sleeps = sleeps;
+    connection(*here, pc_ && !sleeps);
 }
 
 void Cp::pc(bool there) {
@@ -52,7 +71,8 @@ void Cp::pc(bool there) {
     pc_ = there;
     pc_was_there_ = true;
     for (const Link& l : ready_)
-        connection(l.link, l.channel, l.node);
+        if (!l.sleeps)
+            connection(l, pc_);
     if (there && to_pc)
         for (const auto& [protocol, route] : routes_)
             to_pc(route.notice);
@@ -127,6 +147,8 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
     const bool typed = (protocol == deci4p::kDcmp || protocol == deci4p::kTsmp) && packet.size() >= deci4p::kHeader + 2;
     if (typed)
         line += " type " + std::to_string(packet[16]) + " code " + std::to_string(packet[17]);
+    if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusPower && packet.size() >= 22)
+        line += " power " + std::to_string(packet[20]) + " " + std::to_string(packet[21]);
     else if (protocol == deci4p::kCpup && packet.size() >= deci4p::kHeader + 4)
         line += " code " + std::to_string(rd32(packet, deci4p::kHeader));
     diag_.event(Channel::Cp, line);
@@ -146,7 +168,6 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
 }
 
 void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
-    const std::uint16_t from = deci4p::source(packet);
     if (packet.size() >= deci4p::kHeader + kMessage) {
         const std::uint8_t type = packet[16], code = packet[17];
         if (type == kStatus) {
@@ -154,18 +175,12 @@ void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
                 protocol_notice(link, channel, packet);
             if (pc_ && to_pc)
                 to_pc(packet);
-            // "Ready" and "ready again" are answered with the state of the connection. To all
-            // else it says of itself there is no answer.
-            if (code == kStatusPower && packet.size() >= 22 && packet[20] <= 1 && packet[21] == 1) {
-                const Link here{link, channel, from};
-                if (std::find(ready_.begin(), ready_.end(), here) == ready_.end())
-                    ready_.push_back(here);
-                connection(link, channel, from);
-            }
+            if (code == kStatusPower && packet.size() >= 22)
+                power(link, channel, packet);
             return;
         }
         if (type == kEcho && code == kEchoForTarget && packet.size() >= kEchoLeast) {
-            Bytes back = deci4p::packet(packet.size(), deci4p::kNodeCp, from, deci4p::kDcmp);
+            Bytes back = deci4p::packet(packet.size(), deci4p::kNodeCp, deci4p::source(packet), deci4p::kDcmp);
             std::copy(packet.begin() + deci4p::kHeader, packet.end(), back.begin() + deci4p::kHeader);
             back[17] = kEchoForHost;
             return answer(link, channel, std::move(back));

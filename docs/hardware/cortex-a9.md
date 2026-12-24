@@ -219,6 +219,15 @@ goes on. The register is one bit: two events before a `wfe` are one. `reset` cle
 (stand-in 52): the architecture also lists an exception return, a debug event and
 sources of the implementation's own.
 
+## What a waking console relies on
+
+- **What has been fetched is still executed.** The resume code switches the MMU on at address 0, and its tables map nothing
+  there: the instructions up to the branch away are in the core already. Up to 36 bytes from the write of SCTLR are read where they
+  were before, until an exception or an `isb` (`arm_mmu_on_unmapped`; `docs/STANDINS.md`, 197).
+- **A global section stays in the TLB.** It then writes the kernel's TTBR0 and goes on using the scratchpad, which only
+  its own table maps, until it invalidates the TLB. The last eight sections are kept, and looked at only where the tables map
+  nothing (`arm_section_outlives_its_table`; 198).
+
 ## Exception loops
 
 If the guest turns the MMU on with its vectors unmapped, the fetch of the abort vector

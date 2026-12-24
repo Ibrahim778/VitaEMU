@@ -291,6 +291,8 @@ void Pervasive::tell_vbus() {
 void Pervasive::tell_usb_device(unsigned port) {  // bit 1; bits 0 and 3 are the host's and the analogue part's
     if (on_usb_device)
         on_usb_device(port, peek(kUsbReset + 4 * port) & 2, peek(kUsbGate + 4 * port) & 2);
+    if (on_usb_host)
+        on_usb_host(port, peek(kUsbReset + 4 * port) & 1);
 }
 
 }  // namespace vitaemu

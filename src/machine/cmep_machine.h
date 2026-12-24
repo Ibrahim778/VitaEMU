@@ -50,6 +50,11 @@ inline constexpr Addr dmac5 = 0xE0410000;          // on the ARM's bus only
 inline constexpr Addr dmac5_keyring = 0xE04E0000;  // 32 slots of 0x20 bytes, then two settings
 }  // namespace cmepmap
 
+// What keeps its power while the console sleeps. Empty pointers: nothing did.
+struct KeptMemory {
+    std::shared_ptr<Ram> dram, dram2, video_ram;
+};
+
 struct MachineOptions {
     std::uint64_t seed = 0;                    // of the hardware random number generator
     std::size_t dram_bytes = 0x40000000;       // 1 GiB, a development kit's; what Ddrc's part reports
@@ -71,6 +76,8 @@ struct MachineOptions {
     // Where the machine reports; one of its own without this. Machines that follow each other
     // (VitaMachine::stay_off) share one, which begins anew with each.
     std::shared_ptr<Diagnostics> diagnostics;
+    // The memory of the machine before this one (VitaMachine::kept_memory), of the same sizes.
+    KeptMemory kept;
 };
 
 struct MachineEvent {

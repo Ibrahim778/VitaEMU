@@ -51,18 +51,19 @@ public:
     std::size_t on_the_way() const { return scheduled_ + (waiting ? waiting() : 0); }
 
 private:
-    void dcmp(unsigned link, unsigned channel, ByteSpan packet);
-    void cpup(unsigned link, unsigned channel, ByteSpan packet);
-    void answer(unsigned link, unsigned channel, Bytes packet);
-    void connection(unsigned link, unsigned channel, std::uint16_t node);
-    void protocol_notice(unsigned link, unsigned channel, ByteSpan packet);
-    void refuse(ByteSpan packet);
-
     struct Link {
         unsigned link, channel;
         std::uint16_t node;
-        bool operator==(const Link&) const = default;
+        bool sleeps = false;  // it is told that it is down, and no more until it wakes
     };
+    void dcmp(unsigned link, unsigned channel, ByteSpan packet);
+    void cpup(unsigned link, unsigned channel, ByteSpan packet);
+    void answer(unsigned link, unsigned channel, Bytes packet);
+    void connection(const Link& to, bool up);
+    void power(unsigned link, unsigned channel, ByteSpan packet);
+    void protocol_notice(unsigned link, unsigned channel, ByteSpan packet);
+    void refuse(ByteSpan packet);
+
     struct Route {
         unsigned link, channel;
         std::uint32_t owner;  // itself, or the protocol whose second number it is

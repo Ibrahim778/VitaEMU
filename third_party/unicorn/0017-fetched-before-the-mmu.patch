@@ -1,0 +1,104 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 17012693..999e7557 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -291,6 +291,12 @@ struct uc_struct {
+     void **vita_pages; /* the pages that have had code: VitaPage */
+     uint32_t vita_pages_used, vita_pages_size;
+     bool vita_loose; /* there may be a block that is on no page */
++    /*
++     * VitaEMU: the instruction after the one that switched the MMU on, while
++     * what was fetched before that may still run; see arm_cpu_tlb_fill().
++     */
++    bool vita_fetched;
++    uint32_t vita_fetched_at;
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index e070ce19..e0b96121 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -4451,6 +4451,14 @@ static void sctlr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+         value &= ~SCTLR_M;
+     }
+ 
++    if (env->uc->vita_system) {
++        /* VitaEMU: see arm_cpu_tlb_fill() */
++        env->uc->vita_fetched = (value & SCTLR_M) && !(raw_read(env, ri) & SCTLR_M);
++        if (env->uc->vita_fetched) {
++            env->uc->vita_fetched_at = vita_pc_of(env_cpu(env), env->uc->vita_ra);
++        }
++    }
++
+     raw_write(env, ri, value);
+     /* ??? Lots of these bits are not implemented.  */
+     /* This may enable/disable the MMU, so do a TLB flush.  */
+@@ -9032,6 +9040,7 @@ void arm_cpu_do_interrupt(CPUState *cs)
+     arm_call_pre_el_change_hook(cpu);
+ 
+     assert(!excp_is_internal(cs->exception_index));
++    cs->uc->vita_fetched = false;
+     /* The instruction that takes it: after svc and smc the counter is behind them */
+     cs->uc->vita_ra = 0;
+     cs->uc->vita_pc = env->regs[15];
+diff --git a/qemu/target/arm/tlb_helper.c b/qemu/target/arm/tlb_helper.c
+index e19d6c17..ded2a751 100644
+--- a/qemu/target/arm/tlb_helper.c
++++ b/qemu/target/arm/tlb_helper.c
+@@ -142,6 +142,9 @@ void arm_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+     arm_deliver_fault(cpu, addr, access_type, mmu_idx, &fi);
+ }
+ 
++/* VitaEMU: of the instruction that switches the MMU on, and of what is fetched behind it */
++#define VITA_FETCHED_BYTES 36
++
+ bool arm_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+                       MMUAccessType access_type, int mmu_idx,
+                       bool probe, uintptr_t retaddr)
+@@ -165,6 +168,9 @@ bool arm_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+                         core_to_arm_mmu_idx(&cpu->env, mmu_idx),
+                         &phys_addr, &attrs, &prot, &page_size, &fi, NULL);
+     if (likely(!ret)) {
++        if (access_type == MMU_INST_FETCH) {
++            uc->vita_fetched = false;
++        }
+         /*
+          * Map a single [sub]page. Regions smaller than our declared
+          * target page size are handled specially, so for those we
+@@ -177,6 +183,19 @@ bool arm_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+         tlb_set_page_with_attrs(cs, address, phys_addr, attrs,
+                                 prot, mmu_idx, page_size);
+         return true;
++    } else if (access_type == MMU_INST_FETCH && uc->vita_fetched &&
++               (uint32_t)address - uc->vita_fetched_at < VITA_FETCHED_BYTES) {
++        /*
++         * VitaEMU: the MMU was switched on by code that the new tables do not
++         * map. A Cortex-A9 has fetched the next instructions by then, and runs
++         * them until it has to fetch from somewhere else. They are where they
++         * were; the size of 1 has every one of them ask again.
++         */
++        attrs.secure = regime_is_secure(&cpu->env,
++                                        core_to_arm_mmu_idx(&cpu->env, mmu_idx));
++        tlb_set_page_with_attrs(cs, address, (uint32_t)address, attrs, PAGE_EXEC,
++                                mmu_idx, 1);
++        return true;
+     } else if (probe) {
+         return false;
+     } else {
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index f8db69a1..0cea0345 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -10892,6 +10892,11 @@ static bool trans_ISB(DisasContext *s, arg_ISB *a)
+     if (!ENABLE_ARCH_7 && !arm_dc_feature(s, ARM_FEATURE_M)) {
+         return false;
+     }
++    /*
++     * VitaEMU: the instructions after it are fetched again. A block in that
++     * range is translated each time it runs, so this is the time to say so.
++     */
++    s->uc->vita_fetched = false;
+     /*
+      * We need to break the TB after this insn to execute
+      * self-modifying code correctly and also to take

@@ -66,3 +66,22 @@ P9.5 low.
 Board power (P9.5) at 2190 ms, link (P5.6) at 2215 ms, the SoC's reset (P1.7) at 2237 ms; without the
 chips they were 1741, 1745 and 1769 ms. Off (`0x00C0`) puts the SoC into reset after 15 ms and P9.5
 goes low after 426 ms; the button then switches it on in 1.6 s.
+
+## Sleep
+
+A short press on the power button darkens the panel; about 15 s later the kernel's idle timer puts the console to sleep. It
+stores its state and sends the syscon `0x00C0`, whose first byte says what is wanted: 0 off, 1 sleep, `0x11` sleep and
+wake at once.
+
+| | Off | Sleep |
+|---|---|---|
+| SoC's reset (P1.7) | low | low |
+| P9.1, P9.2, P1.5 | low | high: the memories keep their power |
+| Board power (P9.5) | low | low |
+| Time from the button to the SoC | 1620 ms | 64 ms; 508 ms by itself for `0x11` |
+| Wake-up reason (command `0x0010`), second byte `0xFF` | `0x14` | `0x80`; `0x8A` for `0x11` |
+
+DRAM, CDRAM and the second bank of secure RAM keep what they hold. Everything else on the SoC begins anew: the emulator
+builds a new machine around the three memories and the syscon that never stopped. How the loader goes on:
+[second-loader.md](../boot/second-loader.md#waking-up).
+Tested by `ernie_real_sleep` and `ernie_machine_sleep`.

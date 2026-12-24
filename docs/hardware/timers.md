@@ -46,6 +46,9 @@ handler of word timer 7 needs it: it wakes a sleeper only when the count is grea
 wake time, and otherwise sets the same limit again. A limit of all ones, or one that has
 passed, interrupts nobody. A timer that repeats interrupts when it returns to 0.
 
+A timer that repeats with a limit of 0 goes round at 2^32 if it is a word timer, and never if it is a long one: the GPU's
+driver starts word timer 1 so after a sleep (`soc_timer_repeats_without_limit`; `docs/STANDINS.md`, 196).
+
 ## Time
 
 The count follows the simulated time of the core that reads it: with the default of 1000

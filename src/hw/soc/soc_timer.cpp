@@ -87,9 +87,10 @@ void SocTimer::arrange() {
         return;
     std::uint64_t ticks;
     if (control_ & kAgain) {
-        if (!limit_)
-            return unknown("started to repeat with a limit of 0");
-        ticks = (rounds_ + 1) * limit_ - start_;  // back at 0
+        // Back at 0; without a limit, when the count overflows (docs/STANDINS.md, 196).
+        if (!limit_ && kind_ == Kind::Long)
+            return;
+        ticks = (rounds_ + 1) * (limit_ ? limit_ : std::uint64_t{1} << 32) - start_;
     } else if (control_ & kFull) {
         ticks = (rounds_ + 1) * (std::uint64_t{1} << 32) - start_;
     } else if (!(control_ & kLimit)) {

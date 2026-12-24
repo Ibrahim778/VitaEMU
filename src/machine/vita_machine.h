@@ -30,6 +30,7 @@
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/i2c.h"
 #include "hw/syscon/ernie_board.h"
+#include "hw/usb/host_ports.h"
 #include "hw/usb/udc.h"
 #include "host/usb/usb_host.h"
 #include "machine/cmep_machine.h"
@@ -59,6 +60,7 @@ inline constexpr Addr compat_ram = 0x1C000000, compat_ram_size = 0x200000;  // t
 inline constexpr Addr sonyregbus = 0xE8000000, grab = 0xE8300000, psp_lines = 0xE5070000, psp_lcd_dma = 0xE5071000,
                       psp_sram = 0xE8100000,
                       usb_device = 0xE40D0000;  // of port 2, the one a PC is plugged into
+inline constexpr Addr usb_host[] = {0xE40E0000, 0xE40B0000, 0xE4020000};  // of ports 0 to 2
 }
 
 class VitaMachine {
@@ -103,8 +105,10 @@ public:
     // The syscon goes on then. `stay_off` runs it alone for so long, or until it lets
     // the SoC go again: true if it did, and the SoC starts from the beginning, with nothing in
     // its memory. That is another VitaMachine: it is given the board that `take_ernie` takes out
-    // of this one, and must have the same MachineOptions::diagnostics.
+    // of this one, and must have the same MachineOptions::diagnostics. After a sleep the memory
+    // is not empty: `kept_memory`, before the board is taken out, is for MachineOptions::kept.
     bool stay_off(Picoseconds time);
+    KeptMemory kept_memory() const;
     std::unique_ptr<ErnieBoard> take_ernie();
     void attach_ernie(std::unique_ptr<ErnieBoard> board);
 
@@ -316,6 +320,7 @@ private:
     Work work_;
     Picoseconds next_second_ = 1'000'000'000'000;
 
+    std::array<std::shared_ptr<UsbHostPorts>, 3> usb_ports_;
     std::shared_ptr<Udc> udc_;
     std::unique_ptr<MtpProgram> usb_program_;
     std::unique_ptr<UsbHost> usb_host_;   // last: it lets go of the two above and of the clock

@@ -29,6 +29,7 @@ Tested by `register_list_kinds` and, from ARM code, `vita_machine_soc_map`.
 
 psp2 `perfmon_regs.h`; `PerfMonitor`. A development kit starts `ScePamgr` (switch 212), which sets the trace off and
 switches the timebase on. The first page is the one mapped into processes; only the timebase (`+0x88`, `+0x8C`) is there.
-It counts 333 to a microsecond of the machine's time while bit 0 of the control (`+0x10BC`) is set. The event masks
-(`+0x1048`, `+0x1050`) and configurations (`+0x10C0`, `+0x10C4`) are storage. Nothing is traced; every other offset,
-another bit of the control included, stops.
+It counts 333 to a microsecond of the machine's time while bit 0 of the control (`+0x10BC`) is set, and starts from
+`+0x10C0` and `+0x10C4` (the lower 32 bits and the 16 above them): 0 at the start of the console, and what the timebase
+said before when it wakes from a sleep. The event masks (`+0x1048`, `+0x1050`) are storage. Nothing is traced, which is
+what the status (`+0x84`) says before a sleep; every other offset, another bit of the control included, stops.

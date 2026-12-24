@@ -49,6 +49,9 @@ public:
     bool board_power() const { return drives_high(9, 5); }
     bool link_open() const { return drives_high(5, 6); }
     bool soc_on() const { return drives_high(1, 7); }  // the SoC's reset is let go
+    // The SoC's memory has had its power since the SoC last went into reset: it is asleep, or
+    // was. The firmware drives P9.1 high for that (docs/hardware/board-power.md).
+    bool memory_kept() const;
 
     // The link to the SoC. The SoC raises its request line to ask for a frame; the syscon
     // then clocks it byte by byte: `other_end` takes the byte it sends and gives the one it

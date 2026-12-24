@@ -150,3 +150,15 @@ From the sequence above, second_loader needs, before it finishes:
 The checkpoint order above is the acceptance trace for milestone 3. Note that it does
 not rise monotonically, so "reaches 0x60" means the code 0x60 is seen, followed by the
 final 0x40.
+
+## Waking up
+
+After a sleep the same loader starts from the eMMC, and the syscon's wake-up reason sends it another way. It resumes the
+DRAM controller without clearing the memory, looks for the kernel's magic word in the first page, and takes the KBL
+parameters (`0x4001FD00`), the resume context (`0x4001FF00`) and the ARM's vectors (`0x40000000`) from DRAM instead
+of reading the kernel boot loader. The only progress code the ARM shows then is `0x8A`.
+
+The boot loader's resume code runs from the scratchpad at address 0, with its tables at `+0x4000`, the context at
+`+0x1000`. It relies on two things of a Cortex-A9 that are nobody's promise
+([cortex-a9.md](../hardware/cortex-a9.md#what-a-waking-console-relies-on)). Then the kernel goes on in the middle of what
+it was doing, and its drivers set up every device again.

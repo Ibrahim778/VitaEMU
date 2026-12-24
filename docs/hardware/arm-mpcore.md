@@ -90,9 +90,14 @@ is still high when that core ends it. An interrupt lets a more urgent one in, as
 as the binary point tells their priorities apart.
 
 The set-pending registers (`+0x200`) read what is waiting, enabled and targeted or not: in the non-secure view,
-its own interrupts only. `SceSDfMgr` reads them.
+its own interrupts only. `SceSDfMgr` reads them. A write to the clear-pending registers (`+0x280`) drops the edges that
+were remembered: a line that is high still counts, and what a core sent stays. `SceSDfMgr` writes them after it has
+looked for the kit's CP by itself, on every wake from a sleep.
 
-Not there, so a stop: writes to them, the clear-pending and active registers (`+0x280`, `+0x300`), the identification words, halfword accesses, and anything else. Ending an
+Ending an interrupt when none is running does nothing. After a sleep the kernel ends the one each core was in when it
+went, and the reset has forgotten it (`gic_end_after_reset`; `docs/STANDINS.md`, 199).
+
+Not there, so a stop: writes to the set-pending registers, reads of the clear-pending ones, the active registers (`+0x300`), the identification words, halfword accesses, and anything else. Ending an
 interrupt that is not the last one the core took, and target filter 3, stop the run
 too: the architecture does not say what they do.
 
