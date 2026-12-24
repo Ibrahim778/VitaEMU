@@ -363,9 +363,13 @@ void hdmi_in_the_machine() {
     CHECK(!m.cmep.diag.stopped() && !m.hdmi_dark());
     CHECK(!m.hdmi_picture(p));  // nothing is sent by the IFTU
     w(armmap::dram, 0xFF12'3456);
-    const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram}, {0x40, 0x10}, {0x44, 1}, {0x48, 1}, {0xA0, 0x10}, {0xA4, 1}, {0xA8, 1}, {0xC0, 0x10000}, {0xC4, 0x10000}};
+    const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram}, {0x40, 0x10}, {0x44, 1}, {0x48, 1}, {0xA0, 0x2000}, {0xA4, 1}, {0xA8, 1}, {0xC0, 0x10000}, {0xC4, 0x10000}};
     for (const auto& [offset, value] : all)
         w(armmap::iftu0 + 0x10200 + offset, value);
+    for (const Addr one : {0x138, 0x148, 0x158})
+        w(armmap::iftu0 + 0x10000 + one, 0x200);
+    w(armmap::iftu0 + 0x1015C, 0x3FF);
+    w(armmap::iftu0 + 0x10164, 0x3FF);
     w(armmap::iftu0 + 0x10050, 1);
     w(armmap::iftu0 + 0x12000, 1);
     CHECK(m.hdmi_picture(p) && p.width == 1 && p.pixels == std::vector<std::uint32_t>{0xFF02'2A52});
@@ -374,7 +378,23 @@ void hdmi_in_the_machine() {
     CHECK(m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{0xFF00'002B});
     chip(kMain, 0x18, 0);
     CHECK(m.hdmi_picture(p) && p.pixels == std::vector<std::uint32_t>{0xFF12'3456});
+    // Its sound, by DMA controller 4, and none while it is dark
+    unsigned heard = 0;
+    m.on_hdmi_sound = [&](Picoseconds, ByteSpan samples) { heard += static_cast<unsigned>(samples.size()); };
+    const auto play = [&] {
+        constexpr Addr kTag = armmap::dram + 0x1000, kDmac4 = 0xE0400000;
+        const std::uint32_t words[8] = {armmap::dram, 0xE04D8000, 0x50000000 | 192, 1u << 19, 0, 0, 0, 0xFFFFFFFF};
+        for (Addr n = 0; n < 8; n++)
+            w(kTag + 4 * n, words[n]);
+        w(kDmac4 + 0x20, kTag);
+        m.scheduler.advance(2 * kMs);
+        CHECK(!m.cmep.diag.stopped());
+    };
+    play();
+    CHECK(heard == 192);
     chip(kMain, 0xD5, 1);
+    play();
+    CHECK(heard == 192);
     CHECK(std::string(m.hdmi_dark()) == "the transmitter sends black" && !m.hdmi_picture(p));
     m.set_hdmi_cable(false);
     CHECK(m.cmep.gpio(0).level(13) && std::string(m.hdmi_dark()) == "nothing is plugged in");

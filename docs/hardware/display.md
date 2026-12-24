@@ -46,6 +46,7 @@ which has the brightness and the range of a television in it. A target with red 
 | Who | From | To | Matrix |
 |---|---|---|---|
 | display, head 0 | `0x10`; from a kernel module also `0x20`, `0x80`, `0x1000`, `0x4000`; from a program also `0x40`, `0x2000`, `0x8000` | `0x2000` | `0x130`: ones; `0x104`: from YCbCr (`STANDINS.md`, 251) |
+| display, head 1 (HDMI) | as head 0 | one of YCbCr's kind | `0x130`: black at 16, white at 235 |
 | display, PSP | `0x10`, `0x4` | `0x2000` | the same |
 | display, a copy of a program's picture | what it shows | any packed one of 32 bits | what is there from before |
 | codecs | `0x80140000`, `0x80020000`, `0x10000`, `0x20000`, `0x1`, `0x4`, `0x10`, `0x20` | the same but the first, and `0x80010000`, which stops | both |

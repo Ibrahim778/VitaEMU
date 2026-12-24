@@ -107,7 +107,7 @@ void usage(std::FILE* to) {
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--hdmi connects a monitor to the kit's HDMI socket, and writes what it shows at the end of\n"
         "       the run to a PNG file. The cable is in from the start; the input's hdmi in|out moves\n"
-        "       it. Without it there is no HDMI.\n"
+        "       it. The sound then goes there, and is heard like any other. Without it there is no HDMI.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"

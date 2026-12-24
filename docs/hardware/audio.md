@@ -6,7 +6,7 @@ What leaves the codec is heard: `--window` plays it, `--sound <file>` writes it 
 |---|---|---|
 | I2S 0-5, 7 | `0xE0420000` and on, a page of 64 KiB each, data at `+0x100` | keeps settings; number 7 is the codec's and is heard while bit 0 of `0x04` and of `0x24` is set |
 | mixers 0-2 | `0xE04A0000`, `0xE04B0000`, `0xE04C0000` | `AudioMixer` |
-| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings; what goes to `0xE04D8000` leaves over HDMI ([hdmi.md](hdmi.md)) |
+| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings; what goes to `0xE04D8000` leaves over HDMI, past the codec and its volumes ([hdmi.md](hdmi.md)) |
 | audio clocks | `0xE04DC000` | the rates of the mixers' inputs |
 | codec, Wolfson WM1803 | I2C bus 0, `0x1A` | `AudioCodec`; `0x0001` its revision, `0x005D` never busy |
 

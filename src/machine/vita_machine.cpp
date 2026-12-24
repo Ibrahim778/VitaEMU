@@ -278,7 +278,7 @@ void VitaMachine::map_lowio() {
             on_sound(from, samples);
     };
     sound->on_digital_sound = [this](Picoseconds from, ByteSpan samples) {
-        if (on_hdmi_sound && hdmi_ && hdmi_->plugged())
+        if (on_hdmi_sound && !hdmi_dark())
             on_hdmi_sound(from, samples);
     };
     for (Addr n = 0; n < sound->mixers.size(); n++)

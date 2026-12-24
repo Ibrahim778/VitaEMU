@@ -32,7 +32,6 @@ public:
 
     void plug(const Edid& monitor);
     void unplug();
-    bool plugged() const { return monitor_.has_value(); }
     // Why the monitor is dark; null: it shows what comes over DSI.
     const char* dark() const;
     // Is black 16 and white 235 in what it sends, by its own packet about the picture?

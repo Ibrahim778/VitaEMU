@@ -85,9 +85,10 @@ held, there is no clock, and starting the head stops the run. Only head 1 uses t
 
 ## Sound
 
-The samples go by DMA to S/PDIF's port at `0xE04D8000`, at the pace of every sound, and are not heard a
-second time ([audio.md](audio.md); `STANDINS.md`, 239).
+With a monitor there the firmware sends all sound by DMA to S/PDIF's port at `0xE04D8000`, and the codec
+gets silence. `--sound` and `--window` have both, so nothing is lost when the cable goes in
+([audio.md](audio.md); `STANDINS.md`, 239).
 
 Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
-`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode` and
-`gpio_level_interrupts`.
+`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
+`sound_over_hdmi` and `gpio_level_interrupts`.

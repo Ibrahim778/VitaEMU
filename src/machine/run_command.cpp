@@ -377,7 +377,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                              (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
             };
         if (sound_file || request.play)
-            on->on_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+            on->on_sound = on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
         on->on_picture = [&] {
             if (time() > kLongestPiece)
                 listen(time() - kLongestPiece);
