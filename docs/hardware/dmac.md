@@ -34,7 +34,7 @@ interrupt. DMAC4 and DMAC6 support modulo addressing.
 | 0x14 | iv | address of the IV, or of the SHA context (state and length); updated by some operations |
 | 0x18 | block size | bits 0-15 src, 16-31 dst; must be at least the modulo length |
 | 0x1C | ctrl | write 1 to start, 0 to cancel |
-| 0x20 | chain start | write the address of the first tag to run a chain |
+| 0x20 | chain start | write the address of the first tag to run a chain; 0 starts nothing (the crash dump writes it before `ctrl`) |
 | 0x24 | stat | see below |
 | 0x28 | interrupt status | bit 0 complete, bit 1 error; write the value back to clear |
 | 0x2C | coherency mask | bits 0-8 src, 9-17 dst, 18-26 set by the driver. Seen: `0x3E7F3` memcpy, `0x3E600` memset, `0x3FFFF` crypto |

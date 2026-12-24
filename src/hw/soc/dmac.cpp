@@ -321,7 +321,8 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
             return lines();
         case 0x20:
             cancel(c);
-            chain(c, value);
+            if (value)  // 0 is no tag (docs/STANDINS.md, 319)
+                chain(c, value);
             return lines();
         case 0x28: c.interrupt &= ~value; return lines();
         case 0x2C: c.coherency = value; return;

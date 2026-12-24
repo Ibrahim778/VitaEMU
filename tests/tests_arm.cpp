@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_monitor.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -2439,6 +2440,52 @@ void arm_performance_monitor() {
     }
 }
 
+// The monitor by itself: what is left over between two looks, and what happened before a counter was set.
+void arm_performance_monitor_alone() {
+    ArmMonitor m;
+    ArmCounts n;
+    n.instructions = 1000;
+    m.write(0xD0, 0, n);
+    m.write(0xC1, 0x8000'0000, n);
+    m.write(0xC0, 9, n);  // on, one of 64
+    for (unsigned i = 0; i < 129; i++) {
+        n.instructions++;
+        (void)m.read(0xD0, n);  // looking loses nothing
+    }
+    CHECK(m.read(0xD0, n) == 2);
+    n.instructions += 63;
+    CHECK(m.read(0xD0, n) == 3);
+    n.instructions += 40;
+    m.write(0xC0, 1 | 4 | 8, n);  // from nothing again
+    n.instructions += 63;
+    CHECK(m.read(0xD0, n) == 0);
+    n.instructions++;
+    CHECK(m.read(0xD0, n) == 1);
+
+    // A counter that is given another event begins with what comes now.
+    n.exceptions = 50;
+    n.interrupts = 20;
+    m.write(0xC5, 4, n);
+    m.write(0xC1, 1 << 4, n);
+    m.write(0xD1, 0x09, n);
+    n.exceptions += 3;
+    CHECK(m.read(0xD2, n) == 3);
+    m.write(0xD1, 0x93, n);
+    n.exceptions += 5;
+    n.interrupts += 2;
+    CHECK(m.read(0xD2, n) == 5);
+    m.write(0xC4, 0x3F, n);  // software moves only a counter for that
+    CHECK(m.read(0xD2, n) == 5);
+    m.write(0xD1, 0, n);
+    m.write(0xD2, 0xFFFF'FFFF, n);
+    m.write(0xC4, 0x10, n);
+    CHECK(m.read(0xD2, n) == 0 && m.read(0xC3, n) == 1u << 4 && !m.needs_code());
+    m.write(0xD1, 0x06, n);
+    CHECK(m.needs_code());
+    m.write(0xC2, 1 << 4, n);
+    CHECK(!m.needs_code());
+}
+
 // What the code that runs does, by the counters that name it.
 void arm_performance_events() {
     const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
@@ -2804,6 +2851,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_unmodelled_sysreg_stops"] = arm_unmodelled_sysreg_stops;
     tests["arm_kernel_registers_are_there"] = arm_kernel_registers_are_there;
     tests["arm_performance_monitor"] = arm_performance_monitor;
+    tests["arm_performance_monitor_alone"] = arm_performance_monitor_alone;
     tests["arm_performance_events"] = arm_performance_events;
     tests["arm_performance_refusals"] = arm_performance_refusals;
     tests["arm_debug_events"] = arm_debug_events;

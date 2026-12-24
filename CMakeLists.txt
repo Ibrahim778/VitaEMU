@@ -491,7 +491,7 @@ foreach(t
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
-        arm_unmodelled_sysreg_stops arm_kernel_registers_are_there arm_performance_monitor arm_performance_events arm_performance_refusals arm_debug_events arm_debug_refusals
+        arm_unmodelled_sysreg_stops arm_kernel_registers_are_there arm_performance_monitor arm_performance_monitor_alone arm_performance_events arm_performance_refusals arm_debug_events arm_debug_refusals
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
         arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code
         arm_shared_maintenance_reported arm_fresh_mode
@@ -526,14 +526,14 @@ foreach(t
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_passes_packets
         kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
-        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
+        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts global_timer_comparators
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
         vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
-        sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers

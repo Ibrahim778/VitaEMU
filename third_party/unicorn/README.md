@@ -313,6 +313,21 @@ its own. Tested by `arm_section_outlives_its_table`.
 
 - `include/uc_priv.h`; `qemu/target/arm/helper.c`: `get_phys_addr_v6`, the TLB maintenance operations.
 
+### 0019-monitor-and-debug.patch
+
+What the kernel's crash screen, its debugger modules and `libperf` use of the core. **The performance monitor** is the host's:
+`uc_vita_set_monitor` gives it every access to `p15, 0, c9, c12` to `c14`, and `uc_vita_counts` says how often the code has loaded, stored, branched and so
+on. The translated code counts that only after `uc_vita_count_code`, which drops all of it. **Breakpoints and watchpoints**: Unicorn had taken the watchpoints
+out of QEMU and handled no debug exception in system mode; both are back, together with breakpoints on any address but one, which QEMU 5.0.1 lacks. In the secure world too they count as privileged
+code's; one whose instruction does not run is not counted as run. **Registers**: the rest of the preload engine, Jazelle's, and the debug registers of `p14`, with
+what is not modelled refused through the trace callback (`vita_cp_refuse`). Tested by `arm_kernel_registers_are_there`,
+`arm_performance_*`, `arm_debug_*` and `arm_preload_engine_idle`.
+
+- `include/unicorn/unicorn.h`, `include/uc_priv.h`, `uc.c`: the three functions.
+- `qemu/accel/tcg/cpu-exec.c`, `translator.c`, `qemu/exec.c`, `qemu/include/hw/core/cpu.h`: debug exceptions, watchpoints.
+- `qemu/target/arm/cpu.h`, `cpu.c`, `debug_helper.c`, `helper.c`, `internals.h`, `op_helper.c`, `translate.c`, `translate.h`,
+  `unicorn_arm.c`: matching, counting, the registers.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write

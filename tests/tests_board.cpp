@@ -248,6 +248,9 @@ void dmac_copies_and_fills() {
     CHECK(d.word(0x1000'0200) == 0x3456'7800 && d.dmac.read(0x24, 4) == 0 && d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
     d.dmac.write(0x28, 4, 1);
     CHECK(d.line.size() == 2 && !d.line[1].second);
+    // No chain: the crash dump writes 0 there before it starts the channel by itself.
+    d.dmac.write(0x20, 4, 0);
+    CHECK(!d.diag.stopped() && d.dmac.read(0x24, 4) == 0 && d.line.size() == 2 && d.dmac.read(0x0C, 4) == 0x1000);
     // The second channel: a chain of a fill and a copy of it
     d.dmac.write(0x80 + 0x34, 4, 0xAABB'CCDD);
     d.tag(0x1000'1000, 0, 0x1000'0300, 8, 0x0C, 0x1000'1021);

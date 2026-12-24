@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <optional>
 #include <utility>
 
 namespace vitaemu {
@@ -29,13 +30,20 @@ std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
 
 }  // namespace
 
-// Megahertz of the clock a control word chooses; 0: it does not tick, or is not modelled.
-static std::uint32_t clock_of(std::uint32_t control) {
+// Megahertz of the clock a control word chooses; 0: there is none, and it does not tick. Nothing:
+// not modelled. Those are the displays' frames, lines and pixels and the audio clock, which no module asks for.
+static std::optional<std::uint32_t> clock_of(std::uint32_t control) {
     switch (control >> 20 & 0xF) {
     case 0: return 222;
     case 1: return 37;
-    case 2: return (control >> 8 & 7) == 0 ? 27 : 0;
+    case 2:
+        switch (control >> 8 & 7) {
+        case 0: return 27;
+        case 1: case 6: case 7: return 0;
+        default: return std::nullopt;
+        }
     case 3: return 48;
+    case 4: case 5: case 8: case 9: return std::nullopt;
     default: return 0;
     }
 }
@@ -83,7 +91,7 @@ void SocTimer::settle() {
 void SocTimer::arrange() {
     scheduler_.cancel(event_);
     event_ = 0;
-    if (!running_)
+    if (!running_ || !mhz_)
         return;
     std::uint64_t ticks;
     if (control_ & kAgain) {
@@ -185,7 +193,7 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         settle();
         control_ = value;
         running_ = value & kRun;
-        mhz_ = clock_of(value);
+        mhz_ = clock_of(value).value_or(0);
         divider_ = (value >> 24) + 1;
         started_ = now_();
         break;
