@@ -55,7 +55,7 @@ void usage(std::FILE* to) {
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]]\n"
-        "              [--keep-writes]\n"
+        "              [--hdmi <file>] [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
         "\n"
@@ -86,8 +86,8 @@ void usage(std::FILE* to) {
         "       is a finger on the front.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
-        "       stick left|right <x> <y>, cable in|out, or network in|out. The keys work when it\n"
-        "       is over.\n"
+        "       stick left|right <x> <y>, cable in|out, network in|out, or hdmi in|out. The keys\n"
+        "       work when it is over.\n"
         "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
         "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
         "       Photos in it. The cable is out until U or the input puts it in.\n"
@@ -103,6 +103,9 @@ void usage(std::FILE* to) {
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
+        "--hdmi connects a monitor to the kit's HDMI socket, and writes what it shows at the end of\n"
+        "       the run to a PNG file. The cable is in from the start; the input's hdmi in|out moves\n"
+        "       it. Without it there is no HDMI.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
@@ -137,7 +140,7 @@ using Options = std::map<std::string, std::string>;
 // Every option there is, and whether it takes a value.
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
-    {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
+    {"syscon", true}, {"picture", true}, {"hdmi", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
     {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true},
 };
 
@@ -227,6 +230,7 @@ RunRequest request_from(const Options& options) {
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
         start.network_adapter = Plugs(options.count("usb") != 0, options.count("network") != 0).network_at_first();
+        start.hdmi_cable = options.count("hdmi") != 0;
         const Bytes text = read_file(it->second);
         try {
             request.input = parse_input_script(std::string(text.begin(), text.end()), start);
@@ -273,6 +277,8 @@ RunRequest request_from(const Options& options) {
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
         request.picture_file = it->second;
+    if (const auto it = options.find("hdmi"); it != options.end())
+        request.hdmi_file = it->second;
     if (const auto it = options.find("sound"); it != options.end())
         request.sound_file = it->second;
     request.measure = options.count("measure") != 0;
@@ -292,6 +298,8 @@ int run(const Options& options) {
         throw UsageError("--usb needs --syscon firmware");
     if (!syscon_firmware && options.count("network"))
         throw UsageError("--network needs --syscon firmware: the model has no connector");
+    if (!syscon_firmware && options.count("hdmi"))
+        throw UsageError("--hdmi needs --syscon firmware");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");

@@ -20,7 +20,8 @@ public:
     void reset() override;
 
     // A line driven from outside. An edge latches the pin's status bits when the pin's
-    // interrupt mode asks for it: 2 rising, 3 falling.
+    // interrupt mode asks for it: 2 rising, 3 falling. In the modes 0 and 1 the bits are
+    // there for as long as the pin is high, or low.
     void set_input(unsigned pin, bool level);
     // The port's five interrupts, one for each status word: high while a bit is set there
     // whose mask bit is not.
@@ -35,6 +36,7 @@ public:
 
 private:
     std::uint32_t levels() const { return (outputs_ & direction_) | (inputs_ & ~direction_); }
+    std::uint32_t asking() const;  // the pins of modes 0 and 1 whose level is the one
     void drive(std::uint32_t new_outputs);
     void lines();
 

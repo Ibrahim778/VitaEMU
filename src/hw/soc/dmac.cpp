@@ -28,7 +28,8 @@ constexpr std::uint32_t kWhich = 7, kHow = 0x38, kExternalKey = 0x80, kHmac = 0x
 constexpr std::uint32_t kFirst = 0x400, kMiddle = 0xC00, kLast = 0x800, kPiece = 0xC00;
 constexpr std::uint32_t kOnePlace = 0x10000000;    // of a hash's length: its result goes to one place
 
-bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000); }
+// The last is where S/PDIF takes its samples, HDMI's too.
+bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000) || at == 0xE04D8000; }
 }  // namespace
 
 Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, Random* random)

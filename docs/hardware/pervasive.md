@@ -91,7 +91,7 @@ neither side is refused a register only the other is known to use.
 | `0x1034`, `0x3030`, `0x8000`-`0xFFFF`, `0x10100`-`0x10268`, `0x10F60`-`0x10F70` | the VIP's reset, clock, locks and windows ([vip.md](vip.md)) |
 | `0x6000`-`0x6FFF` | Venezia's doorbells; six words of them are the VIP's |
 | `0x10300`-`0x103BC`, `0x10400`, `0x10E08`, `0x10E44` | Venezia's windows on the memory: storage |
-| `0x0140` | storage |
+| `0x0140`, `0x0148` | storage: a switch for each DSI head |
 | `0x3020`, `0x3030`, `0x3044`, `0x3060`-`0x3070`, `0x30A4`, `0x30B0`, `0x31D0`-`0x3214` | clocks of the GPU, Venezia, the USB ports, the memory stick controller and sound: storage |
 | `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it as its motion driver starts; with a battery to report that is before the logo |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |

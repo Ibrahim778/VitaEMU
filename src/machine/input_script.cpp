@@ -86,6 +86,12 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (where != "in" && where != "out")
             throw std::invalid_argument("the network's adapter goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.network_adapter = in; }});
+    } else if (what == "hdmi") {
+        std::string where;
+        in >> where;
+        if (where != "in" && where != "out")
+            throw std::invalid_argument("the HDMI cable goes in or out");
+        out.push_back({at, [in = where == "in"](Controls& c) { c.hdmi_cable = in; }});
     } else if (what == "tilt") {
         const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
         out.push_back({at, [pitch, roll](Controls& c) { c.motion.pitch = pitch, c.motion.roll = roll; }});

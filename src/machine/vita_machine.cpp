@@ -11,6 +11,7 @@
 #include "hw/register_list.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/board/hdmi_monitor.h"
 #include "hw/arm/global_timer.h"
 #include "hw/soc/perf_monitor.h"
 #include "hw/soc/camera_port.h"
@@ -91,6 +92,7 @@ constexpr Picoseconds kVeneziaInstruction = kSecond / Venezia::kClockHz;
 constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
+constexpr unsigned kHdmiLine = 13;  // GPIO 0's pin from the HDMI transmitter
 constexpr unsigned kMotionSelect = 27, kMotionLine = 28;  // GPIO 0's pins to the motion sensor chip
 constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
 constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};  // of the first channel of each function
@@ -524,6 +526,34 @@ void VitaMachine::on_psp_words() {
     }
 }
 
+void VitaMachine::attach_hdmi() {
+    if (hdmi_)
+        throw std::logic_error("VitaMachine: there is an HDMI transmitter already");
+    hdmi_ = std::make_unique<HdmiTransmitter>(cmep.diag, scheduler);
+    hdmi_->attach(*i2c_[1]);
+    hdmi_->on_interrupt = [this](bool level) { cmep.gpio(0).set_input(kHdmiLine, level); };
+    hdmi_->on_alarm_set = [this] { wake_ends_slice(); };
+    hdmi_->stream = [dsi = dsi_[1].get()] { return dsi->running(); };
+    dsi_[1]->count_clock = [&p = std::as_const(cmep.pervasive())] {
+        constexpr Addr kClock = 0x3100;
+        const auto word = [&p](Addr offset) { return p.peek(kClock + offset); };
+        return count_time({{word(0x00), word(0x04), word(0x08)}, word(0x24), {word(0x30), word(0x34), word(0x38)}, {word(0x40), word(0x44), word(0x48)}});
+    };
+}
+
+void VitaMachine::set_hdmi_cable(bool in) {
+    if (in && !hdmi_)
+        throw std::logic_error("VitaMachine: no HDMI transmitter for the cable");
+    if (in)
+        hdmi_->plug(hdmi_monitor_edid());
+    else if (hdmi_)
+        hdmi_->unplug();
+}
+
+const char* VitaMachine::hdmi_dark() const { return hdmi_ ? hdmi_->dark() : "there is no HDMI transmitter"; }
+
+bool VitaMachine::hdmi_picture(Picture& out) { return !hdmi_dark() && iftu_[1]->picture(out); }
+
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }
 
 void VitaMachine::attach_ernie(ErnieConfig config) { attach_ernie(std::make_unique<ErnieBoard>(std::move(config), cmep.diag)); }
@@ -688,6 +718,7 @@ void VitaMachine::set_controls(const Controls& controls) {
         set_network_adapter(false);
     set_usb_cable(controls.usb_cable);
     set_network_adapter(controls.network_adapter);
+    set_hdmi_cable(controls.hdmi_cable);
 }
 
 void VitaMachine::on_syscon_request(bool level) {

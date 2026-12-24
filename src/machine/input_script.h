@@ -25,6 +25,7 @@ struct InputStep {
 //   8000 tap 480 272        for a tenth of a second
 //   9000 cable in           the USB cable; `cable out`
 //   9050 network in         the network's adapter; `network out`
+//   9070 hdmi in            the cable to the monitor; `hdmi out`
 //   9100 tilt 45 -30        how it is held: pitch -90 to 90, roll -180 to 180, in degrees
 //   9200 turn -90           yaw, -180 to 180; to the left is positive
 //   9300 shake              until `still`

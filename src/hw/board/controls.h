@@ -34,6 +34,7 @@ struct Controls {
     // In the connector at the bottom: one of them, or none.
     bool usb_cable = false;        // to a PC
     bool network_adapter = false;  // for a network's cable
+    bool hdmi_cable = false;       // to a monitor; it has a socket of its own
     Motion motion{};
     bool operator==(const Controls&) const = default;
 };

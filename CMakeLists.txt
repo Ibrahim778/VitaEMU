@@ -229,10 +229,13 @@ add_library(vitaemu_hw STATIC
     src/hw/display/picture.cpp
     src/hw/display/iftu.cpp
     src/hw/display/dsi.cpp
+    src/hw/display/pixel_clock.cpp
     src/hw/soc/spi_master.cpp
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
     src/hw/board/clock_generator.cpp
+    src/hw/board/hdmi_monitor.cpp
+    src/hw/board/hdmi_transmitter.cpp
     src/hw/board/camera_sensor.cpp
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
@@ -350,6 +353,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_display.cpp
+    tests/tests_hdmi.cpp
     tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
@@ -505,7 +509,7 @@ foreach(t
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_texture_fetch gpu_picture_surfaces gpu_picture_two_samples gpu_picture_no_viewport gpu_picture_memory_set_and_link
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
-        png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices dsi_timing venezia_cores venezia_locks venezia_stops
+        png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices dsi_timing hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_monitor hdmi_in_the_machine hdmi_script pixel_clocks dsi_clock_of_the_mode venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
         allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
@@ -532,7 +536,7 @@ foreach(t
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
-        sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gic_edges gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gpio_level_interrupts gic_edges gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers

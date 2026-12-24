@@ -1,0 +1,268 @@
+#include "hw/board/hdmi_transmitter.h"
+
+#include <cstdio>
+#include <utility>
+
+namespace vitaemu {
+
+namespace {
+
+constexpr Picoseconds kMillisecond = 1'000'000'000;
+// docs/STANDINS.md, 234: the EDID's is measured, the others are not.
+constexpr Picoseconds kSense = kMillisecond, kEdidTime = 70 * kMillisecond, kDdcTime = 10 * kMillisecond;
+
+// Registers of the main map.
+constexpr std::uint8_t kPower = 0x41, kPlug = 0x42, kAvMute = 0x4B, kCecEnable = 0x92, kCecStatus = 0x93, kEnable1 = 0x94, kEnable2 = 0x95,
+                       kStatus1 = 0x96, kStatus2 = 0x97, kPll = 0x9E, kOutputs = 0xA1, kHdcp = 0xAF, kSegment = 0xC4, kDdc = 0xC8, kReread = 0xC9,
+                       kBlack = 0xD5, kCecAddress = 0xE1;
+constexpr std::uint8_t kPlugged = 0x40, kSensed = 0x20;                               // of kPlug
+constexpr std::uint8_t kPlugChanged = 0x80, kSenseChanged = 0x40, kEdidReady = 0x04;  // of kStatus1
+constexpr std::uint8_t kDdcFailed = 0x80;                                             // of kStatus2
+constexpr std::uint8_t kHdcpOn = 0x80;
+constexpr std::uint8_t kOutputsOff = 0x3C;
+// And of the map for CEC and DSI.
+constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTransmit = 0x81;
+
+const char* name_of(unsigned map) {
+    return map == HdmiTransmitter::kMain ? "main" : map == HdmiTransmitter::kCec ? "CEC" : map == HdmiTransmitter::kEdid ? "EDID" : "packet";
+}
+
+bool between(std::uint8_t v, unsigned first, unsigned last) { return v >= first && v <= last; }
+
+// What holds what is written to it, and has no further effect here.
+bool main_setting(std::uint8_t at) {
+    return between(at, 0x01, 0x03) || between(at, 0x0A, 0x0D) || between(at, 0x15, 0x2F) || at == 0x3B || at == 0x3C || at == 0x40 || at == kPower ||
+           at == 0x44 || between(at, 0x49, 0x4C) || between(at, 0x52, 0x7C) || at == kCecEnable || at == kEnable1 || at == kEnable2 || at == 0x9A ||
+           at == kOutputs || at == kHdcp || at == 0xBA || at == kSegment || at == 0xC7 || at == kReread || at == kBlack || at == 0xD6 || at == 0xDE ||
+           at == kCecAddress || at == 0xE2 || at == 0xE4 || at == 0xE5 || at == 0xE7;
+}
+
+// Of the other side's HDCP, and of this chip's own: there is neither, and they are 0.
+bool main_hdcp(std::uint8_t at) { return between(at, 0xB0, 0xB8) || between(at, 0xBE, 0xC3) || at == 0xCA || at == 0xCB; }
+
+bool cec_setting(std::uint8_t at) {
+    return at == kHdmiOn || at == 0x05 || at == 0x07 || between(at, 0x10, 0x11) || between(at, 0x15, 0x17) || at == 0x1C || at == 0x20 || at == 0x24 ||
+           between(at, kFormat, 0x37) || at == 0x55 || at == 0x57 || between(at, 0x6B, 0x84) || between(at, 0xBA, 0xEE);
+}
+
+}  // namespace
+
+// One of its addresses. The first byte after a start is where to write or read; it counts up.
+struct HdmiTransmitter::Port : I2cDevice {
+    Port(HdmiTransmitter& c, unsigned m) : chip(c), map(m) {}
+    HdmiTransmitter& chip;
+    const unsigned map;
+    std::uint8_t at = 0;
+    bool addressed = true;
+
+    void start(bool read) override { addressed = read; }
+    void write(std::uint8_t byte) override {
+        if (!std::exchange(addressed, true))
+            at = byte;
+        else
+            chip.write(map, at++, byte);
+    }
+    std::uint8_t read() override { return chip.read(map, at++); }
+};
+
+HdmiTransmitter::~HdmiTransmitter() {
+    for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_})
+        forget(*event);
+}
+
+void HdmiTransmitter::attach(I2c& bus) {
+    for (const unsigned map : {kMain, kCec, kPackets, kEdid})
+        bus.attach(map, std::make_shared<Port>(*this, map));
+}
+
+void HdmiTransmitter::power_on() {
+    main_ = cec_ = packets_ = edid_ = {};
+    main_[0x00] = 0x14;  // the revision
+    main_[kPower] = 0x50;
+    main_[kEnable1] = 0xC0;
+    main_[kHdcp] = 0x14;
+    main_[kReread] = 0x03;
+    main_[kCecAddress] = 0x78;
+    cec_[0x00] = 0x75, cec_[0x01] = 0x33, cec_[0x02] = 0x03;
+    cec_[kFormat] = 0x12;
+}
+
+void HdmiTransmitter::unknown(unsigned map, std::uint8_t at, const char* what, int value) {
+    char text[96];
+    if (value < 0)
+        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x: %s", name_of(map), at, what);
+    else
+        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x written with 0x%02x: %s", name_of(map), at, value, what);
+    diag_.stop("unknown hdmi register", text);
+}
+
+void HdmiTransmitter::later(std::uint64_t& event, Picoseconds delay, std::function<void()> what) {
+    forget(event);
+    event = scheduler_.schedule(delay, [&event, what = std::move(what)] {
+        event = 0;
+        what();
+    });
+    if (on_alarm_set)
+        on_alarm_set();
+}
+
+void HdmiTransmitter::forget(std::uint64_t& event) {
+    if (event)
+        scheduler_.cancel(std::exchange(event, 0));
+}
+
+void HdmiTransmitter::line() {
+    const bool level = (main_[kStatus1] & main_[kEnable1]) || (main_[kStatus2] & main_[kEnable2]) || (main_[kCecStatus] & main_[kCecEnable]);
+    if (level != std::exchange(level_, level) && on_interrupt)
+        on_interrupt(level);
+}
+
+void HdmiTransmitter::raise(std::uint8_t at, std::uint8_t bits) {
+    main_[at] |= bits;
+    line();
+}
+
+void HdmiTransmitter::plug(const Edid& monitor) {
+    if (monitor_)
+        return;
+    monitor_ = monitor;
+    raise(kStatus1, kPlugChanged);
+    sense();
+}
+
+void HdmiTransmitter::unplug() {
+    if (!monitor_)
+        return;
+    monitor_.reset();
+    main_[kPower] |= 0x40;  // it switches itself off
+    main_[kDdc] = 0;
+    raise(kStatus1, kPlugChanged);
+    sense();
+}
+
+// The receiver's side is felt, and its EDID read, only while the chip has its power.
+void HdmiTransmitter::sense() {
+    if (monitor_ && powered()) {
+        if (!sensed_ && !sensing_)
+            later(sensing_, kSense, [this] {
+                sensed_ = true;
+                raise(kStatus1, kSenseChanged);
+            });
+        return read_edid();
+    }
+    for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_})
+        forget(*event);
+    edid_.fill(0);
+    if (std::exchange(sensed_, false))
+        raise(kStatus1, kSenseChanged);
+}
+
+void HdmiTransmitter::read_edid() {
+    if (!monitor_ || !powered())
+        return;
+    forget(reading_);
+    if (main_[kSegment] != 0)
+        return;  // the monitor has the first 256 bytes only and does not answer
+    later(reading_, kEdidTime, [this] {
+        edid_ = *monitor_;
+        raise(kStatus1, kEdidReady);
+    });
+}
+
+// The monitor has no HDCP: nobody answers at that address of the cable's bus.
+void HdmiTransmitter::authenticate() {
+    if (!monitor_ || !powered())
+        return;
+    later(authenticating_, kDdcTime, [this] {
+        main_[kDdc] = 0x42;  // an error on the bus; idle
+        raise(kStatus2, kDdcFailed);
+    });
+}
+
+const char* HdmiTransmitter::dark() const {
+    if (!monitor_)
+        return "nothing is plugged in";
+    if (!powered())
+        return "the transmitter is off";
+    if (!(cec_[kHdmiOn] & 0x80) || (main_[kOutputs] & kOutputsOff))
+        return "the transmitter's outputs are off";
+    if (!locked())
+        return "no picture comes to the transmitter";
+    if (main_[kAvMute] & 0x40)
+        return "the transmitter says there is nothing to show yet";
+    if (main_[kBlack] & 1)
+        return "the transmitter sends black";
+    return nullptr;
+}
+
+std::uint8_t HdmiTransmitter::read(unsigned map, std::uint8_t at) {
+    if (map == kPackets)
+        return packets_[at];
+    if (map == kEdid)
+        return edid_[at];
+    if (map == kCec) {
+        if (at > 0x02 && !cec_setting(at))
+            unknown(map, at, "read");
+        return cec_[at];
+    }
+    if (at == kPlug)
+        return static_cast<std::uint8_t>((monitor_ ? kPlugged : 0) | (sensed_ ? kSensed : 0));
+    if (at == kPll)
+        return locked() ? 0x10 : 0;
+    if (at != 0 && !main_setting(at) && !main_hdcp(at) && at != kCecStatus && at != kStatus1 && at != kStatus2 && at != kDdc)
+        unknown(map, at, "read");
+    return main_[at];
+}
+
+void HdmiTransmitter::write(unsigned map, std::uint8_t at, std::uint8_t value) {
+    if (map == kPackets)
+        packets_[at] = value;
+    else if (map == kEdid)
+        unknown(map, at, "the monitor's, not to be written", value);
+    else if (map == kCec)
+        write_cec(at, value);
+    else
+        write_main(at, value);
+}
+
+void HdmiTransmitter::write_cec(std::uint8_t at, std::uint8_t value) {
+    if (main_[kCecAddress] != kCec << 1)
+        return unknown(kCec, at, "before the map has its address", value);
+    if (!cec_setting(at))
+        return unknown(kCec, at, "not one that is modelled", value);
+    if (at == kFormat && (value & 0x80))
+        return unknown(kCec, at, "an interlaced picture", value);
+    if (at == kTransmit && (value & 1))
+        return unknown(kCec, at, "a message for the monitor", value);
+    cec_[at] = value;
+}
+
+void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {
+    if (at == kStatus1 || at == kStatus2 || at == kCecStatus) {
+        main_[at] &= static_cast<std::uint8_t>(~value);
+        return line();
+    }
+    if (!main_setting(at))
+        return unknown(kMain, at, "not one that is modelled", value);
+    if (at == kCecAddress && value != kCec << 1)
+        return unknown(kMain, at, "another address for the CEC map", value);
+    const std::uint8_t was = std::exchange(main_[at], value);
+    const std::uint8_t rose = value & static_cast<std::uint8_t>(~was);
+    if (at == kCecEnable || at == kEnable1 || at == kEnable2)
+        line();
+    else if (at == kPower && ((was ^ value) & 0x40))
+        sense();
+    else if ((at == kSegment && was != value) || (at == kReread && (rose & 0x10)))
+        read_edid();
+    else if (at == kHdcp) {
+        main_[at] |= 0x04;  // always
+        if (rose & kHdcpOn)
+            authenticate();
+        else if (!(value & kHdcpOn)) {
+            forget(authenticating_);
+            main_[kDdc] = 0;
+        }
+    }
+}
+
+}  // namespace vitaemu

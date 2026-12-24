@@ -21,9 +21,20 @@ void Gpio::reset() {
     lines();
 }
 
+std::uint32_t Gpio::asking() const {
+    std::uint32_t out = 0;
+    for (unsigned pin = 0; pin < 32; pin++) {
+        const std::uint32_t mode = int_mode_[pin / 16] >> (2 * (pin % 16)) & 3;
+        if (mode < 2 && !is_output(pin) && level(pin) == (mode == 0))
+            out |= 1u << pin;
+    }
+    return out;
+}
+
 void Gpio::lines() {
+    const std::uint32_t now = asking();
     for (unsigned word = 0; word < status_.size(); word++) {
-        const bool level = (status_[word] & ~int_mask_[word]) != 0;
+        const bool level = ((status_[word] | now) & ~int_mask_[word]) != 0;
         if (level == ((lines_ >> word & 1) != 0))
             continue;
         lines_ ^= 1u << word;
@@ -50,7 +61,7 @@ void Gpio::set_input(unsigned pin, bool level) {
         return;
     inputs_ = level ? (inputs_ | bit) : (inputs_ & ~bit);
     // Two mode bits a pin: 2 latches a rising edge, 3 a falling one. 0 and 1 are levels,
-    // which latch nothing here (STANDINS).
+    // which latch nothing.
     const std::uint32_t mode = (int_mode_[pin / 16] >> (2 * (pin % 16))) & 3;
     if (mode == (level ? 2u : 3u))
         for (std::uint32_t& status : status_)
@@ -75,7 +86,7 @@ std::uint32_t Gpio::read(Addr offset, unsigned size) {
     if (offset >= 0x1C && offset <= 0x2C)
         return int_mask_[(offset - 0x1C) / 4];
     if (offset >= 0x38 && offset <= 0x48)
-        return status_[(offset - 0x38) / 4];
+        return status_[(offset - 0x38) / 4] | asking();
     throw UnmappedOffset(name(), offset);
 }
 
@@ -90,6 +101,7 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
             for (unsigned pin = 0; pin < 32; pin++)
                 if ((rising >> pin) & 1)
                     on_output(pin, true);
+        lines();
     } else if (offset == 0x08) {
         drive(outputs_ | value);
         if (port_ == 0 && (value & kProgressMask) && events_) {
@@ -105,6 +117,7 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
         enable_ = value;
     } else if (offset == 0x14 || offset == 0x18) {
         int_mode_[(offset - 0x14) / 4] = value;
+        lines();
     } else if (offset >= 0x1C && offset <= 0x2C) {
         int_mask_[(offset - 0x1C) / 4] = value;
         lines();

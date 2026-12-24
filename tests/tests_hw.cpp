@@ -820,9 +820,10 @@ void gpio_pins() {
     // A set bit on an input pin drives nothing.
     g.write(0x08, 4, 0x10);
     CHECK(!g.level(4) && out.size() == 3);
-    // Input pin 4: an edge latches status only when the pin's interrupt mode asks for it.
+    // Input pin 4: an edge latches status only when the pin's interrupt mode asks for it. In
+    // mode 0 the status is the pin's level.
     g.set_input(4, true);
-    CHECK(g.read(0x04, 4) == 0x90 && g.read(0x38, 4) == 0);
+    CHECK(g.read(0x04, 4) == 0x90 && g.read(0x38, 4) == 0x10);
     g.set_input(4, false);
     g.write(0x14, 4, 3u << 8);  // two bits a pin: pin 4, mode 3
     CHECK(g.read(0x14, 4) == 0x300);
@@ -842,8 +843,10 @@ void gpio_pins() {
         g.write(0x14, 4, level_mode << 8);
         g.set_input(4, false);
         g.set_input(4, true);
+        g.set_input(4, level_mode == 1);  // to where it does not ask
         CHECK(g.read(0x38, 4) == 0);
     }
+    g.set_input(4, true);
     g.write(0x14, 4, 3u << 8);
     g.set_input(4, false);
     g.set_input(4, false);  // no change, nothing new
@@ -1271,6 +1274,28 @@ void gpio_interrupts() {
     CHECK(lines.size() == 2);
     g.set_input(4, true);
     CHECK(lines.size() == 3 && lines[2].second);
+}
+
+// A pin's interrupt can also ask for as long as the pin is high, or low.
+void gpio_level_interrupts() {
+    Events ev;
+    Gpio g(0, ev.sink());
+    std::vector<bool> lines;
+    g.on_interrupt = [&](unsigned word, bool level) { word == 0 ? lines.push_back(level) : throw std::runtime_error("another word"); };
+    g.write(0x14, 4, 1u << (2 * 14));  // pin 13: high, pin 14: low
+    g.set_input(14, true);
+    g.write(0x1C, 4, ~(3u << 13));
+    CHECK(lines.empty() && g.read(0x38, 4) == 0);
+    g.set_input(13, true);
+    CHECK(lines == std::vector<bool>{true} && g.read(0x38, 4) == 1u << 13);
+    g.write(0x38, 4, 1u << 13);  // the pin still asks
+    CHECK(lines == std::vector<bool>{true} && g.read(0x38, 4) == 1u << 13);
+    g.set_input(13, false);
+    CHECK((lines == std::vector<bool>{true, false}) && g.read(0x38, 4) == 0);
+    g.set_input(14, false);
+    CHECK((lines == std::vector<bool>{true, false, true}) && g.read(0x38, 4) == 1u << 14);
+    g.write(0x14, 4, 0);  // now the pin is to be high
+    CHECK((lines == std::vector<bool>{true, false, true, false}));
 }
 
 // The GPU's driver starts its timer again after a sleep and does not set the limit, which
@@ -1853,6 +1878,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["soc_timer_interrupts"] = soc_timer_interrupts;
     tests["soc_timer_modes"] = soc_timer_modes;
     tests["gpio_interrupts"] = gpio_interrupts;
+    tests["gpio_level_interrupts"] = gpio_level_interrupts;
     tests["soc_timer_unknown_settings"] = soc_timer_unknown_settings;
     tests["soc_timer_repeats_without_limit"] = soc_timer_repeats_without_limit;
     tests["bigmac_channel_word"] = bigmac_channel_word;

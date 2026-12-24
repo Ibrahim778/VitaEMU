@@ -534,6 +534,13 @@ void dmac_paces_sound() {
     const std::size_t before = d.line.size();
     d.scheduler.advance(10 * kMillisecond);
     CHECK(d.line.size() == before && d.dmac.read(0x24, 4) == 0);
+    // To HDMI: silence at first. It keeps the pace, and is not listened to.
+    d.tag(0x1000'1000, 0x1D00'0000, 0xE04D'8000, 0x5500'0000 | 192, kAsks | 0x1000, 0xFFFF'FFFF);
+    d.dmac.write(0x20, 4, 0x1000'1000);
+    d.scheduler.advance(kMillisecond - 100);
+    CHECK(d.line.size() == before);
+    d.scheduler.advance(100);
+    CHECK(d.line.size() == before + 1 && heard.size() == 1 && !d.diag.stopped());
     // A device that is not one of sound
     d.tag(0x1000'1000, 0x1000'0000, 0xE050'0000, kPort, kAsks, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);

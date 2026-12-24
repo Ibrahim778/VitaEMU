@@ -1,0 +1,85 @@
+# HDMI
+
+A development kit has an HDMI socket. The picture goes from an IFTU through DSI head 1
+([display.md](display.md)) to a **transmitter**, an Analog Devices ADV7533 (Sony calls it AD80244),
+and from there down the cable. Sources: the henkaku wiki's pages on HDMI, I2C and DSI, the
+instructions of `hdmi.elf`, and runs of the 3.65 TOOL firmware.
+
+`vitaemu run --hdmi FILE` puts the transmitter on its bus and a monitor on the cable, and writes
+what the monitor shows at the end of the run. An input script moves the cable: `hdmi out`,
+`hdmi in`. Without `--hdmi` nobody answers on the bus, as if the chip were missing, and the firmware
+goes on without HDMI.
+
+## How the firmware learns of a cable
+
+From the transmitter alone; neither the syscon nor the multi connector has a part in it.
+
+1. `hdmi.elf` looks at the hardware's number, and goes on for kits and for the PlayStation TV. It
+   asks the transmitter who it is. No answer: no HDMI, for as long as the console is on.
+2. The transmitter raises its line, GPIO 0 pin 13, when a plug goes in or out. The driver takes it as a
+   level (interrupt mode 0, sub-interrupt 13 of interrupt 249; `STANDINS.md`, 33 and 236).
+3. The driver switches the transmitter on, waits for the monitor's EDID and reads it.
+4. On a kit `av_config` then switches head 1 on by itself, with 1280 x 720 at 59.94 Hz unless a setting
+   says otherwise, and HDMI's sound.
+
+## The transmitter
+
+On I2C bus 1, four maps of 256 registers; the first byte of a transfer says where, and it counts up.
+
+| Address, 7 bits | Map |
+|---|---|
+| `0x3D` | main |
+| `0x3E` | CEC and DSI, once main `0xE1` holds `0x7C` |
+| `0x38` | packets for the monitor |
+| `0x3F` | the monitor's EDID, 256 bytes at a time |
+
+What has an effect, in the main map:
+
+| Register | |
+|---|---|
+| `0x41` | bit 6: off. Set at the start, and when the plug goes out |
+| `0x42` | bit 6 a plug is in, bit 5 a monitor is felt (only while the chip is on) |
+| `0x4B` | bit 6: tell the monitor to stay dark |
+| `0x92`, `0x94`, `0x95` | interrupts on, for `0x93`, `0x96` and `0x97` |
+| `0x96` | bit 7 plug, bit 6 monitor felt, bit 2 the EDID has been read; 1 clears |
+| `0x97` | bit 7 HDCP has failed; 1 clears |
+| `0x9E` | bit 4: a picture comes over DSI |
+| `0xA1` | bits 2-5: outputs off |
+| `0xAF` | bit 7: begin HDCP; bit 2 is always 1 |
+| `0xC4`, `0xC9` | which 256 bytes of the EDID; bit 4 going up reads them again |
+| `0xC8` | the end of HDCP: `0x42`, nobody answered |
+| `0xD5` | bit 0: black |
+
+In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
+The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
+do an interlaced picture and a message over CEC.
+
+## The monitor
+
+Nobody's: maker `ZZZ`, made up. It takes 1280 x 720 and 720 x 480 at 60 Hz and stereo sound, and says it
+is HDMI. It has no HDCP, and the transmitter no key: nothing is made up for either
+(`STANDINS.md`, 237).
+
+## The clock of the picture
+
+Pervasive has thirteen words for each head, at `0x3180` (head 0) and `0x3100` (head 1): the resets at
+`+0x00`, `+0x04` and `+0x08`, the pixel's width in clocks at `+0x20`, whether the first stage is used at
+`+0x24` bit 4, and three words for each of two stages, at `+0x30` and `+0x40`.
+
+    clock = 27 MHz x [M1 / (R1 x P1)] x M2 / (R2 x P2) / 4
+
+In a stage's first word bits 0-7 are M - 1, bit 8 doubles it, and bits 16-23 are R - 1; in its second
+bits 8-11 are P - 1. A count of a DSI line is two of these clocks. The formula was found
+from the twenty settings in the kernel. Seventeen carry the frequency it gives, and two more, whose own
+number is another one, agree with their name; for one of those the wiki has it measured (39.273 MHz a
+pixel). The last has bits 9 and 10 in a first word, whose meaning is not known: with them, or a reset
+held, there is no clock, and starting the head stops the run. Only head 1 uses the formula here.
+
+## Sound
+
+The samples go by DMA to S/PDIF's port at `0xE04D8000`, at the pace of every sound, and are not heard a
+second time ([audio.md](audio.md)).
+
+Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
+`hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode` and
+`gpio_level_interrupts`.
