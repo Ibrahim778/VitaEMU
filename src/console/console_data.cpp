@@ -144,6 +144,10 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
         const Bytes sealed = seal_snvs_sector(sector, plain, keys);
         std::copy(sealed.begin(), sealed.end(), nvs.begin() + sector * kSnvsSectorSize);
     }
+    if (!console.qa_record().empty()) {
+        const Bytes sealed = seal_snvs_sector(kQaRecordSector, console.qa_record(), keys);
+        std::copy(sealed.begin(), sealed.end(), nvs.begin() + kQaRecordSector * kSnvsSectorSize);
+    }
 }
 
 ConsoleDataReport verify_console_data(const Console& console, const ConsoleSeeds& seeds) {

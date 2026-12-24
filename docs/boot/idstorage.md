@@ -110,5 +110,6 @@ Section check, the same for both:
    `0x102`), must equal that CMAC. Bytes 0xE8 to 0xFF are not read.
 
 Raw PsCode fields used: company code at bytes 2-3, product code at 4-5, product sub
-code at 6-7 (little-endian 16-bit), factory code as the low 16 bits of the big-endian
-32-bit word at 8-11.
+code at 6-7, the high byte first, factory code as the low 16 bits of the big-endian
+32-bit word at 8-11. second_loader copies the 16-bit fields as they are; the kernel and the
+secure modules swap them. A PDEL-1000 has company code 1, product code 0x0101, sub code 0x0010.

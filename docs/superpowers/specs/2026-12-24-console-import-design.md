@@ -1,6 +1,6 @@
 # Importing a console's identity from a psp2etoi backup
 
-Status: proposed. Nothing is built before the owner approves it.
+Status: approved and built on 2026-12-24. Not yet run with a real backup.
 
 ## Intent
 
@@ -65,7 +65,7 @@ Then `install` as for `console new`. The command makes a new folder and never ch
 |---|---|---|
 | ConsoleID, OpenPSID | `output.cfg` | the leaves 0x44 and 0x46, sealed by the installer as today |
 | token, flag, signature | NVS 0x400-0x47F, 0x480 bit 0, 0x5A0-0x69F | the same places |
-| SNVS sector 21 | `nvs.bin` 0x2A0-0x2BF | kept in the console folder; the installer encrypts it for this console's key |
+| SNVS sector 21 | `nvs.bin` 0x2A0-0x2BF | kept in the console folder (`qa_record.bin`); the installer encrypts it for this console's key |
 
    The last two rows only if NVS 0x480 says that there is a token.
 5. Everything else in the backup is left out: versions, update state, safe mode, manufacturing mode, language, serial
@@ -91,7 +91,7 @@ Then `install` as for `console new`. The command makes a new folder and never ch
 | Part | Change |
 |---|---|
 | `src/console/backup.h`, `.cpp` (new) | `ConsoleBackup read_psp2etoi_backup(const std::filesystem::path&)`: parsing and all refusals of steps 2 and 3; own code |
-| `Console` | `Console::import(Random&, const ConsoleBackup&)`; keeps sector 21 in a new part `snvs21.bin` |
+| `Console` | `Console::create_from(Random&, const ConsoleBackup&)`; keeps sector 21 in a new part `qa_record.bin` |
 | `seal_console_data` | writes sector 21 if the console has one, at every installation |
 | `tools/vitaemu-fw` | the command |
 | run options | the refusal of `--network internet` |

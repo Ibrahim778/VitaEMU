@@ -150,7 +150,8 @@ Token templates: none, all zero; QA team mini (devkits)
 
 Installing QA flags takes: the token at NVS 0x400, its signature at NVS 0x5A0 (1.80 and
 later), the version in SNVS sector 0x15, switches 240 and 241 clear, NVS 0x480 set, and
-the QAF bit in the SNVS management sector.
+the QAF bit in the SNVS management sector. `vitaemu-fw console import` takes all of it from a backup of
+a kit that has them.
 
 ## Boot type indicator 1
 

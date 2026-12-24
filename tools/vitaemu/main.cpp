@@ -102,6 +102,7 @@ void usage(std::FILE* to) {
         "       the run stops if the console sends anything else than it did then. The\n"
         "       adapter is in from the start; N or the input takes it out and puts it in again. It and\n"
         "       the USB cable share one connector: with --usb too, it begins out.\n"
+        "       A console with an imported identity does not get internet.\n"
         "--network-record keeps all that passes over the network in a new file, to give to --network\n"
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
         "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
@@ -223,6 +224,7 @@ RunRequest request_from(const Options& options) {
         const bool internet = it->second == "internet", lan = options.count("network-lan") != 0;
         if (lan && !internet)
             throw UsageError("--network-lan needs --network internet");
+        request.internet = internet;
         if (internet || it->second == "test") {
             request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace, RunRequest::Say) -> std::unique_ptr<NetLink> {
                 return std::make_unique<Router>(std::move(log), std::move(trace), internet ? make_outside(lan) : nullptr);

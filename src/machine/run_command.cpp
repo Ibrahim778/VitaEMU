@@ -197,6 +197,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
+    if (request.internet && console.imported())
+        throw std::invalid_argument("a console with an imported identity does not go on the internet: the real console has the same one");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi_file && !request.syscon)

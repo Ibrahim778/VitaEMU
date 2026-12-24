@@ -35,6 +35,7 @@ Bytes build_leaf_section(ByteSpan first16, const Console& console, const Derived
 bool verify_leaf_section(ByteSpan section, const Console& console, const DerivedConsoleKeys& keys);
 
 inline constexpr std::size_t kSnvsSectorSize = 0x20;
+inline constexpr std::uint32_t kQaRecordSector = 21;  // what a QA token is checked against
 // Stored (encrypted) form of a sector, and back.
 Bytes seal_snvs_sector(std::uint32_t index, ByteSpan plain32, const DerivedConsoleKeys& keys);
 Bytes open_snvs_sector(std::uint32_t index, ByteSpan stored32, const DerivedConsoleKeys& keys);
@@ -44,6 +45,7 @@ bool snvs_management_ok(ByteSpan stored32, const DerivedConsoleKeys& keys);
 
 // Writes the authenticated leaves and SNVS sectors 0 to 20 into the console. packages holds
 // the version of each package that was installed, by type, as an updater records it.
+// Sector 21 too, for a console with a QA token (Console::qa_record).
 void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_t firmware_version,
                        const std::map<std::uint32_t, std::uint32_t>& packages = {});
 

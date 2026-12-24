@@ -317,3 +317,4 @@ are right. On the 3.65 TOOL update, with the user's key file:
   first loader key, with the padding first_loader requires.
 - The body HMAC matches under the key file's "Type 3" set of slots 0x208-0x20D.
 - The decrypted `second_loader` and `secure_kernel` equal sceutils' output byte for byte.
+| 363 | A console with an imported identity has the ConsoleID, OpenPSID and QA token of a real kit, but generated keys: the sections and sectors that hold them are sealed anew. The token, its signature and its record are as they were read; if the loader refuses them, it gives no QA flags and goes on | The kit's own keys, which a psp2etoi backup does not have | `Console::create_from`, `seal_console_data`; `console_from_backup`, `second_loader_refuses_made_up_token` | A backup with the kit's key slots |

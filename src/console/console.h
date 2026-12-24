@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/bytes.h"
+#include "console/backup.h"
 #include "console/idstorage.h"
 #include "crypto/crypto.h"
 
@@ -30,6 +31,13 @@ public:
     static const std::vector<std::uint32_t>& owned_slots();
 
     static Console create(Random& random);
+    // The same, but with the identity of the backup's console and, if it has them, what its QA
+    // flags rest on, all as it was read. The keys are made here as for any other: a backup has none.
+    static Console create_from(Random& random, const ConsoleBackup& backup);
+    bool imported() const { return imported_; }
+    // Sector 21 of the syscon's sealed storage, not encrypted; empty for a console without a QA
+    // token. seal_console_data writes it.
+    const Bytes& qa_record() const { return qa_record_; }
     // Throws FormatError naming the file that is missing, the wrong size or unreadable.
     static Console load(const std::filesystem::path& dir);
     void save(const std::filesystem::path& dir) const;
@@ -114,6 +122,8 @@ private:
     Bytes motion_flash_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
+    bool imported_ = false;
+    Bytes qa_record_;
 };
 
 }  // namespace vitaemu

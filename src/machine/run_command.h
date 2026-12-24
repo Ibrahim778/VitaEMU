@@ -74,6 +74,9 @@ struct RunRequest {
     // An `input` says for itself what is in, from its first step on (machine/plugs.h).
     using Say = std::function<void(const std::string& line)>;
     std::function<std::unique_ptr<NetLink>(Say log, Say trace, Say stop)> network;
+    // That network reaches beyond this PC. std::invalid_argument for a console with an imported
+    // identity: the real one has it too, and the two must not meet there.
+    bool internet = false;
     NetAdapter::Kind network_adapter = NetAdapter::Kind::Smsc;  // the chip in that adapter
     bool usb_hub = false;  // the adapter is behind a USB 1.1 hub: full speed, over the OHCI controller
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With

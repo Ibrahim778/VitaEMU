@@ -102,7 +102,8 @@ target_link_libraries(vitaemu_storage PUBLIC vitaemu_common)
 add_library(vitaemu_console STATIC
     src/console/idstorage.cpp
     src/console/console.cpp
-    src/console/console_data.cpp)
+    src/console/console_data.cpp
+    src/console/backup.cpp)
 target_link_libraries(vitaemu_console PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_boot STATIC
@@ -376,7 +377,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_ehci.cpp tests/tests_ohci.cpp tests/tests_lan9500.cpp tests/tests_rtl8152.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
-    tests/tests_vs0patch.cpp)
+    tests/tests_vs0patch.cpp tests/tests_console_backup.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
         vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion vitaemu_router vitaemu_outside)
 
@@ -480,6 +481,8 @@ foreach(t
         aes_cmac_vectors aes_xts_vectors
         console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
         install_unknown_loader console_data_real_365
+        console_backup_reads console_backup_refuses console_from_backup console_from_backup_stays_off_internet
+        second_loader_refuses_made_up_token second_loader_takes_own_token
         ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle
         install_refuses_unknown_loader

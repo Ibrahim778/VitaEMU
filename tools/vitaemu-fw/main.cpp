@@ -15,12 +15,14 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "boot/install.h"
 #include "common/io.h"
+#include "console/backup.h"
 #include "console/console.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
@@ -43,6 +45,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
+        "  vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
@@ -62,6 +65,9 @@ void usage(std::FILE* to) {
         "             --dip <n> turns DIP switch n (128-255) on, and may be given several times.\n"
         "             The kit's communication processor writes 0-95 itself as the console is\n"
         "             switched on, and 96-127 are drawn by second_loader.\n"
+        "console import  creates one with the ConsoleID, OpenPSID and QA token of your own\n"
+        "             development kit, from a folder with a psp2etoi backup (output.cfg, nvs.bin).\n"
+        "             Its keys are made here all the same. Keep the new folder to yourself.\n"
         "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
         "             which install lays out and formats either way.\n"
         "console motion gives a console that was installed before VitaEMU had it the motion\n"
@@ -200,7 +206,9 @@ struct UsageError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-int console_new(const std::string& dir, const Options& options, bool release, const std::vector<std::string>& dips) {
+// With `backup_dir`, the identity comes from the backup in it.
+int console_new(const std::string& dir, const Options& options, bool release, const std::vector<std::string>& dips,
+                const std::string& backup_dir = "") {
     // The switches first: a console is not made, nor its keys generated, for a bad one.
     std::vector<unsigned> switches;
     for (const std::string& text : dips) {
@@ -221,6 +229,9 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     std::error_code ec;
     if (std::filesystem::exists(dir, ec) && !std::filesystem::is_empty(dir, ec))
         throw std::runtime_error(dir + " exists and is not empty; a console is never overwritten");
+    std::optional<ConsoleBackup> backup;
+    if (!backup_dir.empty())
+        backup = read_psp2etoi_backup(backup_dir);
     const auto seed = options.find("seed");
     Random random = seed == options.end()
                         ? Random::from_host()
@@ -228,7 +239,7 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     if (seed != options.end())
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
-    Console console = Console::create(random);
+    Console console = backup ? Console::create_from(random, *backup) : Console::create(random);
     if (release)
         console.set_release_mode();
     for (unsigned n : switches)
@@ -241,6 +252,13 @@ int console_new(const std::string& dir, const Options& options, bool release, co
             if (console.dip_switch(n))
                 std::printf(" %u", n);
         std::printf("\n");
+    }
+    if (backup) {
+        std::printf("taken from the backup: ConsoleID, OpenPSID%s\n",
+                    backup->qa ? ", QA token, its signature and its record in the sealed storage" : "; the kit has no QA token");
+        std::printf("left out: versions, settings, serial number and activation. The keys are generated\n");
+        std::printf("this folder has your kit's identity in it: do not pass it on. It gets no --network internet\n");
+        return 0;
     }
     std::printf("it is generated, not a real console: see console.json and docs/STANDINS.md\n");
     return 0;
@@ -456,8 +474,9 @@ int main(int argc, char** argv) {
 
     try {
         const std::string& command = positional[0];
-        if ((!dips.empty() || release) && !(command == "console" && positional.size() == 3 && positional[1] == "new"))
-            throw UsageError("--dip and --release go with console new: they are set when a console is made");
+        if ((!dips.empty() || release) && !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
+                                                                (positional.size() == 4 && positional[1] == "import"))))
+            throw UsageError("--dip and --release go with console new and console import: they are set when a console is made");
         if (command == "info" && positional.size() == 2) {
             const Bytes file = read_file(positional[1]);
             const Pup pup = parse_pup(file);
@@ -478,6 +497,8 @@ int main(int argc, char** argv) {
             return syscon(positional[1], keys_dir);
         if (command == "console" && positional.size() == 3 && positional[1] == "new")
             return console_new(positional[2], options, release, dips);
+        if (command == "console" && positional.size() == 4 && positional[1] == "import")
+            return console_new(positional[2], options, release, dips, positional[3]);
         if (command == "console" && positional.size() == 4 && positional[1] == "card")
             return console_card(positional[2], positional[3]);
         if (command == "console" && positional.size() == 4 && positional[1] == "motion")

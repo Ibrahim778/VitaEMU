@@ -97,6 +97,23 @@ Console Console::create(Random& random) {
     return c;
 }
 
+Console Console::create_from(Random& random, const ConsoleBackup& backup) {
+    Console c = create(random);
+    c.imported_ = true;
+    Bytes leaf44(kLeafSize, 0), leaf46(kLeafSize, 0);
+    std::copy(backup.ps_code.begin(), backup.ps_code.end(), leaf44.begin() + kPsCodeOffset);
+    std::copy(backup.open_psid.begin(), backup.open_psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
+    c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
+    if (backup.qa) {
+        std::copy(backup.qa->token.begin(), backup.qa->token.end(), c.nvs_.begin() + 0x400);
+        std::copy(backup.qa->signature.begin(), backup.qa->signature.end(), c.nvs_.begin() + 0x5A0);
+        c.nvs_[0x480] &= 0xFE;  // there is a token
+        c.qa_record_ = backup.qa->record;
+    }
+    return c;
+}
+
 Bytes Console::keyring_bytes() const {
     Bytes out;
     for (std::uint32_t id : owned_slots()) {
@@ -191,11 +208,14 @@ void Console::save_state(const std::filesystem::path& dir) const {
     if (!syscon_update_.empty())
         write_file_atomic(dir / "syscon_update.bin", syscon_update_);
     save_motion(dir);
+    if (!qa_record_.empty())
+        write_file_atomic(dir / "qa_record.bin", qa_record_);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08X", installed_version_);
     const std::string json = std::string("{\n") +
         "  \"format\": " + std::to_string(kFormat) + ",\n"
         "  \"profile\": \"dev\",\n"
+        "  \"identity\": \"" + (imported_ ? "imported" : "generated") + "\",\n"
         "  \"installed_version\": \"" + version + "\",\n"
         "  \"generated\": [\"keyring\", \"idstorage\", \"nvs\", \"scratchpad\", \"smi_key\"],\n"
         "  \"not_generated\": [\n"
@@ -206,6 +226,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
         "    \"SNVS management data magic and version\"\n"
         "  ],\n"
         "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
+        (imported_ ? ", \"the imported identity is sealed with keys made by VitaEMU\"" : "") +
         (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") + "]\n"
         "}\n";
     write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
@@ -266,6 +287,9 @@ Console Console::load(const std::filesystem::path& dir) {
     std::error_code ec;
     if (std::filesystem::exists(dir / "syscon_update.bin", ec))
         c.syscon_update_ = read_part(dir, "syscon_update.bin", 0);
+    c.imported_ = json_value(json, "identity") == "imported";
+    if (std::filesystem::exists(dir / "qa_record.bin", ec))
+        c.qa_record_ = read_part(dir, "qa_record.bin", 32);
     if (std::filesystem::exists(dir / "motion_flash.bin", ec))
         c.motion_flash_ = read_part(dir, "motion_flash.bin", kMotionFlashSize);
     if (std::filesystem::exists(dir / "clock.bin", ec)) {

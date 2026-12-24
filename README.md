@@ -143,6 +143,7 @@ vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
+vitaemu-fw console import <console-dir> <backup-dir> [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
@@ -267,6 +268,13 @@ vitaemu-fw console new D:\vita\console1
 vitaemu-fw install PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img
 vitaemu-fw stage0 --console D:\vita\console1 --image D:\vita\emmc.img --out second_loader.bin
 ```
+
+**Your own kit's identity.** `console import D:\vita\console2 D:\vita\backup` makes a console with the ConsoleID, OpenPSID
+and, if there is one, the QA token of your own development kit. The backup is a folder with the `output.cfg` and `nvs.bin` that
+[psp2etoi](https://github.com/SKGleba/psp2etoi) wrote on the kit. Install the firmware afterwards as above. Only kits with a
+PDEL-1000's board are taken. Sony's loader checks the token itself: none is made or changed here, and one that belongs to
+another console is refused. The new console's keys are generated, like any other's. It does not get `--network internet`,
+because the real kit has the same identity. Do not pass its folder on.
 
 `console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
 as the consoles with built-in storage have. Photos and Music need one. A card for the slot is
