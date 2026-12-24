@@ -361,10 +361,13 @@ on one thread, December 2026):
 
 | | before | now |
 |---|---|---|
-| Home screen | 172 | 31 |
-| Settings | 92 | 25 |
-| A Live Area | 61 | 24 |
-| Browser | 66 | 23 |
+| Home screen | 156 | 33 |
+| Settings | 63 | 22 |
+| A Live Area | 55 | 23 |
+| Browser | 59 | 25 |
+
+The thread that draws has 7 to 10 of these with 24 workers, some 2 to 3 ms. On the home screen the
+whole emulator needs half of the processor time that it needed before.
 
 A quarter of what is left is reading textures between their pixels, the rest is spread thin.
 Pixels that are drawn over later are up to half of all, but nearly all of those are the cheap

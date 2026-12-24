@@ -2,6 +2,7 @@
 // is the same however many there are.
 #pragma once
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <exception>
@@ -29,7 +30,9 @@ private:
     std::mutex mutex_;
     std::condition_variable start_, finished_;
     const std::function<void(unsigned, std::size_t)>* job_ = nullptr;
-    std::size_t next_ = 0, jobs_ = 0, busy_ = 0;
+    // Each thread takes the next job without the lock; the lock is for beginning and ending.
+    std::atomic<std::size_t> next_{0};
+    std::size_t jobs_ = 0, busy_ = 0;
     std::exception_ptr failure_;
     std::size_t failed_ = 0;
     bool stop_ = false;

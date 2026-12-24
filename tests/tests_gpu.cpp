@@ -51,7 +51,13 @@ void gpu_workers() {
             what = e.what();
         }
         CHECK(what == "100");
-        workers.run(3, [](unsigned, std::size_t) {});  // still works
+        // Many short lists one after the other: who comes late takes nothing of the next
+        for (std::size_t round = 0; round < 5000; round++) {
+            std::array<std::atomic<int>, 7> done{};
+            workers.run(round % 7, [&, round](unsigned, std::size_t n) { done[n] += static_cast<int>(round); });
+            for (std::size_t n = 0; n < 7; n++)
+                CHECK(done[n] == (n < round % 7 ? static_cast<int>(round) : 0));
+        }
     }
 }
 
