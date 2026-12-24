@@ -740,6 +740,8 @@ int main(int argc, char** argv) {
     register_venezia_sound_tests(all);
     register_venezia_jpeg_tests(all);
     register_venezia_video_tests(all);
+    register_venezia_voice_tests(all);
+    register_venezia_synthesis_tests(all);
     register_video_tests(all);
     register_avcenc_tests(all);
     register_vip_tests(all);

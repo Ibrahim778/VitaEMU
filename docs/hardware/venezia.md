@@ -28,10 +28,13 @@ that firmware (`src/hw/venezia/venezia.{h,cpp}`). Everything here was seen in wh
 | `0x004E0000` | RAM the cores share; code of theirs is copied into it |
 | `0x004FD000`-`0x004FD03C` | 16 locks. Reading one takes it: 0 is read by the core that gets it, 1 by others until 0 is written. The firmware keeps its cores apart with these alone |
 | `0x004FD080` | a timer that never stops; here it counts the clock of the cores (`STANDINS.md`, 102) |
-| `0x004FD568` | the switch of counters of events (`0x004FD540`, `+0x48`): the firmware reads it before it sleeps and writes it back. Only "off", 0, is modelled |
+| `0x004FD540` | which counters count: a bit for each core, and bit 8 for the clock |
+| `0x004FD548`, `0x004FD580 + 8n` | the clocks that have passed, and those of them that core *n* did not sleep (`STANDINS.md`, 288) |
+| `0x004FD568` | their switch: 0 off, 1 on, 3 cleared and on. The firmware reads it before a core sleeps and writes it back; its slot 8 has functions that start, stop, clear and read them |
 | `0x004F0000` | the level 2 cache's controller: address, command (`+0x04`, starts), busy (`+0x0C`) |
 | `0x004F1000 + 0x20n` | calls between the cores, below |
-| `0x004F5000` | the unit that takes video apart, with interrupt 21 ([venezia-video.md](venezia-video.md)); its encoder's neighbours at `0x004E8000` are not modelled |
+| `0x004F5000` | the unit that takes video apart, with interrupt 21 ([venezia-video.md](venezia-video.md)) |
+| `0x004E8000` | the encoder's engine for the arithmetic code, in the middle of the RAM the cores share, with its buffers at `0x014E8800` ([venezia-video.md](venezia-video.md)) |
 | `0x18000000`-`0xBFFFFFFF` | physical memory as it is |
 | `0xC0000000`, `0xF0000000` | the four public and the four uncached windows |
 | `0xE3106000` | the doorbells: what the ARM rings is cleared here, and the other way |
@@ -41,6 +44,10 @@ doorbells, 17 another core's call. For calls each core has `+0x00` who called (0
 has been seen), `+0x08` whom it hears, `+0x10` whom it calls, a bit for each core. A second set of
 the same from `+0x800` is only ever cleared.
 
+The image was searched for every address it can form between `0x004E0000` and `0x004FFFFF`. One place
+is left that is not modelled: two words at `0x004F3000`, which it reads only while it writes down the
+state of a crash. They stop the run.
+
 The caches keep nothing from memory in VitaEMU: all of it is seen at once by everybody.
 
 ## Time
@@ -48,4 +55,40 @@ The caches keep nothing from memory in VitaEMU: all of it is seen at once by eve
 The eight run side by side, 16 instructions each in turn, one instruction or bundle a clock of
 266.7 MHz. A core that sleeps costs nothing, and all of them sleep unless the ARM wants something.
 
-Tested by `venezia_cores`, `venezia_stops`, and by the shell's applications.
+## What the firmware can do
+
+There is one image, `vnzimg.elf`, and the ARM's drivers call its functions by number (arguments: physical
+addresses of blocks in memory). The tests start the user's own image without the rest of a console
+(`tests/venezia_firmware.h`), give it streams they make themselves, and compare with the standards'
+formulas; without the firmware they are skipped.
+
+| Functions | What | Tested by |
+|---|---|---|
+| 0-7, 32-39, 16-20 (and 96-100, memory) | video: decoding H.264 and MPEG-4, encoding H.264 | `venezia_h264`, `venezia_mpeg4`, `venezia_encoder` |
+| 128-137 | ATRAC9 | `venezia_atrac9`; `venezia_atrac9_books` for the spectrum's codebooks |
+| 176-181 | MP3 | `venezia_mp3` |
+| 192-197 | AAC | `venezia_aac` |
+| 256-261, 264-269 | CELP, 8 kHz: decoding, encoding | `venezia_celp` |
+| 272-277, 280-284 | SILK: decoding, encoding | `venezia_silk` |
+| 320-327 | the synthesizer NGS, with all its 15 modules | `venezia_ngs_*`; its ATRAC9 module by `venezia_atrac9` |
+| 416-424 | taking the loudspeaker's echo out of the microphone's sound | `venezia_echo` |
+| 448-454 | JPEG: decoding, whole and in pieces, changing colours, encoding | `venezia_jpeg*` |
+| 496-509 | memory, threads, power | used by all of these, 509 does nothing |
+
+The synthesizer (`0x5CAA` and `0x5CE0` to `0x5CED`) does what its formulas say, but in three places the
+firmware itself has a slip, which a console has to have too. They are easy to take for errors of the
+vector unit; each was followed in the code, bundle by bundle, and no meaning of the instructions could
+mend it:
+
+- Distortion (`00879590`): the loop squares the third and the fourth of each four samples and then does not
+  use the squares. It takes what it put out four samples before.
+- Envelope (behind `0087A788`): of each 32 samples between two gains, samples 8 to 15 have the gains of 0 to
+  7 again, for the loop multiplies before it goes on for the first time.
+- White noise with a new value for every sample (`00816AB4`): two products go to the same accumulators, one
+  after the other, so that the first is lost and two of each four samples are something else, much too loud.
+
+A reverb needs two jobs in each block: its voice, and one with the function that 327 gives for `0x5CE7`,
+which makes the room. The generator's sine goes on in 8192nds of its period, rounded down.
+
+The hardware is tested by `venezia_cores`, `venezia_locks`, `venezia_counters`, `venezia_stops` and
+`venezia_firmware_counters`, and all of it by the shell's applications.

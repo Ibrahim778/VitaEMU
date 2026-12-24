@@ -4,11 +4,13 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <random>
 #include <span>
 
-#include "venezia_firmware.h"
+#include "venezia_ngs.h"
 
 using namespace vitaemu;
 using testvnz::Console;
@@ -730,6 +732,21 @@ void at9_block(std::mt19937& random, const At9Kind& kind, bool pair, bool first,
         b.u(1, 0);
 }
 
+// What a file has in front of its superframes.
+std::uint32_t at9_config(const At9Kind& kind) {
+    Bits config;
+    config.u(8, 0xFE);
+    config.u(4, kind.rate);
+    config.u(3, kind.layout);
+    config.u(1, 0);
+    config.u(11, kind.frame_bytes - 1);
+    config.u(2, static_cast<unsigned>(std::countr_zero(kind.frames)));
+    config.u(3, 0);
+    std::uint32_t word;
+    std::memcpy(&word, config.bytes.data(), 4);
+    return word;
+}
+
 // A decoder in the firmware for streams of one kind.
 struct At9Decoder {
     Console c;
@@ -737,15 +754,7 @@ struct At9Decoder {
     Addr control = c.allocate(128), in = c.allocate(1024), out;
 
     explicit At9Decoder(const At9Kind& kind) : pcm(kind.lines * kind.channels() * 2), out(c.allocate(pcm)) {
-        Bits config;
-        config.u(8, 0xFE);
-        config.u(4, kind.rate);
-        config.u(3, kind.layout);
-        config.u(1, 0);
-        config.u(11, kind.frame_bytes - 1);
-        config.u(2, static_cast<unsigned>(std::countr_zero(kind.frames)));
-        config.u(3, 0);
-        std::memcpy(c.bytes(control + 52, 4), config.bytes.data(), 4);
+        c.put(control + 52, at9_config(kind));
         c.put(control + 48, 28);
         c.put(control + 56, kind.channels());
         c.ask(128, {control});
@@ -777,6 +786,33 @@ std::vector<std::int16_t> at9_decode(const At9Kind& kind, const std::vector<Byte
         }
     decoder.c.ask(130, {decoder.control});
     return got;
+}
+
+// The same through the synthesizer, as games play it: its module reads the superframes from the program's memory, and
+// has to give what the decoder alone gives. Played at the synthesizer's own rate, whatever the stream says.
+void at9_play(const At9Kind& kind, const std::vector<Bytes>& superframes, const std::vector<std::int16_t>& wanted) {
+    using namespace testngs;
+    Console c;
+    Synthesizer s(c);
+    Bytes all;
+    for (const Bytes& data : superframes)
+        all.insert(all.end(), data.begin(), data.end());
+    const Source source(c, all.data(), all.size());
+    Words user = {testngs::kind(kAtrac9), 96, Source::kProgram, source.size, 0xFFFF'0000, 0};
+    user.resize(18);
+    user.insert(user.end(), {f(kRate), f(1), 0, 0, kind.channels() | (kind.channels() == 2 ? 0x1'0000u : 0), at9_config(kind)});
+    const Voice v = s.make({{kAtrac9, {}, {0}, user}, {kOutput, {0}, {}}});
+    source.open(c, v, 96);
+    const std::size_t each = wanted.size() / kind.channels();
+    const Pair got = run(s, v, static_cast<unsigned>(each / kSamples));
+    CHECK(got.of[0].size() == each);
+    std::size_t wrong = 0;
+    for (std::size_t i = 0; i < each; i++)
+        for (unsigned channel = 0; channel < 2; channel++)
+            wrong += got.of[channel][i] * 32768 != wanted[i * kind.channels() + (channel < kind.channels() ? channel : 0)];
+    if (std::getenv("VITAEMU_TEST_PRINT"))
+        std::printf("through the synthesizer: %zu of %zu samples differ\n", wrong, 2 * each);
+    CHECK(wrong == 0);
 }
 
 void atrac9() {
@@ -811,6 +847,7 @@ void atrac9() {
         }
         const auto got = at9_decode(kind, superframes);
         compare(got, wanted, 2, 1);
+        at9_play(kind, superframes, got);
     }
 }
 
