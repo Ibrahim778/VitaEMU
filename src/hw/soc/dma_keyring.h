@@ -24,13 +24,14 @@ public:
 
     // The same slots as the ARM sees them; the ring must outlive it.
     std::shared_ptr<Device> arm_side();
-    // Empty when there is no such slot, or nothing was ever put into it.
+    // As much of a slot, from its beginning, as was ever written: a short key leaves the rest
+    // alone. Empty when there is no such slot.
     ByteSpan key(std::uint32_t slot) const;
 
 private:
     class ArmSide;
     std::array<std::array<std::uint8_t, kSlotSize>, kSlots> slots_{};
-    std::uint32_t filled_ = 0;        // a bit for each slot
+    std::array<std::uint8_t, kSlots> filled_{};  // a bit for each word that was written
     std::uint32_t settings_[2] = {};  // a bit for each slot the non-secure world may use, and one not known
 };
 

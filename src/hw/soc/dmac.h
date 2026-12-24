@@ -65,6 +65,7 @@ private:
     bool from_fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
     bool hash(const Channel& channel, const Tag& tag);
+    bool cmac(const Channel& channel, const Tag& tag);
     ByteSpan key(const Channel& channel, const Tag& tag) const;
     bool put(const Tag& tag, Addr at, ByteSpan data);
     bool done(Channel& channel, const Tag& tag);
