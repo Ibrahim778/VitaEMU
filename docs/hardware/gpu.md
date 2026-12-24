@@ -232,6 +232,8 @@ taken, 1 as they are, 2 the first two divided by the fourth, 3 as a direction in
 The instruction that fetches has in bits 5:4 what is given (0 the texel as stored, 2 16-bit
 floats, 3 32-bit ones) and in bit 6 that the program asked for fewer than four channels: then as
 many as the registers hold and the texture has. The registers it takes can be more than it fills.
+Iterator `F800` with a texture has no coordinates: it is the pixel of the same place, for what the
+target held before, and gives as many values as that has, two 32-bit floats for example.
 
 Instruction `1C`: bits 43:42 the coordinates (one, two, or a direction), 41:40 the level (by the
 neighbouring pixels, the same with a bias added, given, or by slopes: of a cube map three values
