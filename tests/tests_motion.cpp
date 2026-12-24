@@ -111,7 +111,7 @@ struct Host {
     // Measurement type 1: averages, the turn every 2 ms, the pull less often.
     void listen() {
         send({{kSampleType, {1}}, {kStart, {}}});
-        run(20 * kMs);
+        wait(kSamples, 200);  // the program lets the gyroscope settle for 0.3 s first
         got.clear();
     }
 };
@@ -122,7 +122,9 @@ struct Samples {
     std::vector<std::array<int, 3>> turn, pull, field;
 };
 
-// What the samples entries hold: format, status, count, four bits a sample for what it has, and that.
+// What the samples entries hold: format, status, count, four bits a sample for what it has
+// (temperature, turn, pull, field), and that. The program gives the
+// turn against its references, 32768 being none, the pull in 16ths and the field in eighths of a count.
 void unpack(const std::vector<Entry>& entries, Samples& out) {
     for (const Entry& e : entries) {
         if (e.id != kSamples)
@@ -147,9 +149,10 @@ void unpack(const std::vector<Entry>& entries, Samples& out) {
                 three(out.field);
         }
     }
-    for (auto& t : out.turn)
-        for (int& v : t)
-            v &= 0xFFFF;
+    for (auto* list : {&out.turn, &out.pull})
+        for (auto& t : *list)
+            for (int& v : t)
+                v &= 0xFFFF;
 }
 
 void motion_device_info() {
@@ -176,9 +179,9 @@ void motion_samples() {
     unpack(host.got, flat);
     CHECK(flat.turn.size() > 20 && flat.pull.size() > 4 && !flat.field.empty());
     CHECK(flat.turn.back() == (std::array<int, 3>{32768, 32768, 32768}));
-    CHECK(flat.pull.back() == (std::array<int, 3>{2048, 2048, 1448}));  // on its back
+    CHECK(flat.pull.back() == (std::array<int, 3>{2048 * 16, 2048 * 16, 1448 * 16}));  // on its back
     // Level, the top edge north: 25 microtesla there and 40 down, 0.3 a count.
-    CHECK(flat.field.back() == (std::array<int, 3>{-83, 0, 133}));
+    CHECK(flat.field.back() == (std::array<int, 3>{-83 * 8, 0, 133 * 8}));
 
     // Upright. What the gyroscope says in the meantime adds up to the 90 degrees.
     host.got.clear();
@@ -187,7 +190,7 @@ void motion_samples() {
         host.send({});
     Samples up;
     unpack(host.got, up);
-    CHECK(up.pull.back() == (std::array<int, 3>{1448, 2048, 2048}));
+    CHECK(up.pull.back() == (std::array<int, 3>{1448 * 16, 2048 * 16, 2048 * 16}));
     CHECK(up.turn.back() == (std::array<int, 3>{32768, 32768, 32768}));
     double degrees = 0;
     for (const auto& t : up.turn) {
