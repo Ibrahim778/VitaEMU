@@ -10,6 +10,7 @@
 #include "cpu/mep/mep.h"
 #include "hw/vip/vip.h"
 #include "hw/vip/vip_control.h"
+#include "hw/vip/vip_units.h"
 #include "mep_asm.h"
 #include "test_util.h"
 
@@ -186,7 +187,11 @@ void vip_mailbox_taken(bool by_level) {
     a.movu16(r1, 0x101); a.stc(r1, c_psw);
     a.label("again"); a.halt(); a.bra("again");
     a.org(0x0080'0100);
-    a.li(r1, 0xE310'6150); a.lw(r2, r1); a.sw(r2, r1);  // what is written back is gone
+    a.li(r1, 0xE310'6150); a.lw(r2, r1);
+    if (by_level) {  // one at a time: the line stays while there are more
+        a.neg(r3, r2); a.and_(r2, r3);
+    }
+    a.sw(r2, r1);  // what is written back is gone
     if (!by_level) {
         a.movi8(r3, -3); a.stcb(r3, 1);
     }
@@ -213,6 +218,7 @@ void vip_mailbox() {
 
 struct Control {
     Bus bus;
+    Diagnostics diag;
     std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(0x4000), bank1 = std::make_shared<Ram>(0x1'0000), memory = std::make_shared<Ram>(0x80'0000);
     std::vector<unsigned> raised;
     std::uint64_t now = 0;
@@ -371,6 +377,18 @@ void vip_timer_and_kept() {
     CHECK(!c.regs->read(0x4010, v));
 }
 
+// The places in the pipeline of macroblocks. The last is only ever cleared.
+void vip_unit_slots() {
+    Control c;
+    VipUnits units(c.bus, *c.bank1, {kMemory + 0x10'0000, kMemory}, c.diag, [](unsigned) {});
+    std::uint32_t v = 9;
+    for (std::uint32_t n = 0x6011; n <= 0x6019; n++)
+        CHECK(units.write(n, n & 3) && units.read(n, v) && v == (n & 3));
+    CHECK(units.write(0x601D, 0) && units.read(0x601D, v) && v == 0);
+    CHECK(!units.write(0x601D, 1));
+    CHECK(!units.write(0x601B, 0) && !units.write(0x601C, 0) && !units.write(0x601E, 0));
+}
+
 // A line by level is as its source has it, whatever is written to register 1; by edge it is kept.
 void vip_interrupt_levels() {
     Control c;
@@ -465,5 +483,6 @@ void register_vip_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["vip_timer_and_kept"] = vip_timer_and_kept;
     tests["vip_interrupt_levels"] = vip_interrupt_levels;
     tests["vip_timer_interrupt"] = vip_timer_interrupt;
+    tests["vip_unit_slots"] = vip_unit_slots;
     tests["vip_rests"] = vip_rests;
 }

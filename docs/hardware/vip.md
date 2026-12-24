@@ -73,7 +73,7 @@ interrupt 4 once so many have gone by; writing 0 takes that back.
 | PU1 | What |
 |---|---|
 | 5000 | prediction |
-| 6000-601A | the slots where macroblocks wait for the DMA |
+| 6000-601A, 601D | the slots where macroblocks wait for the DMA; the second firmware clears the last, and nothing uses it |
 | 6200 | a divider |
 | 7000 | slice, and one macroblock at each command |
 | 7100, 7200, 7300 | transform, a count of macroblocks done, motion |

@@ -12,7 +12,7 @@ namespace vitaemu {
 namespace {
 constexpr std::uint32_t kStart = 2, kStartCavlc = 3, kStartCabac = 4, kPair = 4;
 constexpr std::uint32_t kPredictionCommand = 0x5001, kSpace = 0x5100, kDivider = 0x6201;
-constexpr std::uint32_t kSlot = 0x601A;
+constexpr std::uint32_t kSlot = 0x601A, kLastSlot = 0x601D;
 constexpr std::uint32_t kParameters = 0x7010, kPosition = 0x7011, kTopOrder = 0x7012, kBottomOrder = 0x7013, kQp = 0x7014, kDataBits = 0x7018,
                         kReady = 0x7019, kRunning = 0x701D, kFieldMacroblock = 0x7020, kMotion = 0x7040, kMotionEnd = 0x7070;
 constexpr std::uint32_t kEntropy = 0x7001, kEntropyFault = 0x7003, kScalingMatrix = 0x7110, kCount = 0x7210;
@@ -137,6 +137,7 @@ bool VipUnits::read(std::uint32_t n, std::uint32_t& value) {
     case kEntropyFault:
     case kFieldMacroblock:
     case kSlot:
+    case kLastSlot:
     case kCount:
     case 0x7019:
     case 0x701A:
@@ -201,6 +202,8 @@ bool VipUnits::write(std::uint32_t n, std::uint32_t value) {
     case 0x7550:
         start_channel(n);
         return value == kStart;
+    case kLastSlot:
+        return value == 0;
     case kSlot:
         reg(n) = value & 3;
         fill_slot();
