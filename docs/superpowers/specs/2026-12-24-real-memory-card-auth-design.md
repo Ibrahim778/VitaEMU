@@ -188,3 +188,34 @@ commit it, matching the existing firmware-gated tests (`VITAEMU_FW_365`).
 3. The trigger for the Stage A test: drive `sbl_smsched` directly from a test, since nothing
    in the boot-to-shell path loads a secure module. Which kernel entry a test can reach it
    through is the first thing to settle.
+
+## Implementation progress (2026-12-24)
+
+On branch `hw-card-auth`, built with TDD, each increment tested against independent
+reference vectors (Python `cryptography`: AES-ECB and CMAC-over-triple-DES) so the tests
+are not circular with our own crypto:
+
+- **Increment 1 (`75a23be`): the crypto.** `src/hw/board/card_auth.{h,cpp}`:
+  `card_media_key(seed, mediaId)` (AES-128-ECB of the media id under each seed half, first 24
+  bytes) and `card_media_mac(key24, message)` (CMAC/OMAC1 over triple-DES, 8-byte block, Rb =
+  `0x1b` -- exactly `MsifComputeMediaMac`). No key material in the repo; the seed is passed in.
+- **Increment 2 (`80668e6`): the MAC-challenge state machine.** `CardAuth` answers 0x48 (store
+  host challenge), 0x49 (return identity + MAC over `card||hostChallenge`), 0x4A (accept the
+  host's proof). The whole 64-byte 0x49 answer is checked against an independent vector.
+
+Remaining:
+
+- **Increment 3 -- wire `CardAuth` into `MemoryStick` + the `--memory-card` seam.** The driver's
+  short-data command is: `MsproalWriteMediaRegisters(23, transferSize)` (register 23 = size code:
+  0=32B, 1=64B) -> `MsproalExecuteCommand(0x48)` (the command TPC -> `MemoryStick::run`) ->
+  `Msproal{Write,Read}ShortData` carrying the payload through the **`write_short_data` (0xC)** /
+  **`read_short_data` (0x3)** TPCs, which `MemoryStick` does not model yet (it refuses 0x48-0x4B
+  in `run`). Add: an auth-capable `MemoryStick` (holds a `CardAuth` + seed/identity), handling
+  of those two TPCs routed to `CardAuth`, and `--memory-card` to construct one. The seed is read
+  at runtime from the decrypted `rmauth_sm.self`, never built in.
+- **Increment 4 -- firmware integration (Stage A exercise + key-mapping confirmation).** Run the
+  boot-with-card test (`kernel_refuses_memory_stick`'s path, with an auth card): the real driver
+  reaches `call_set_ind_key`, which exercises the secure-module channel, then computes its MAC.
+  Use that MAC as the oracle to confirm which 24 bytes of `ind_key` key the triple-DES and the
+  EDE order. Then the 0x4B certificate seam (Stage D): refuse until a captured `{id, cert}` is
+  imported.
