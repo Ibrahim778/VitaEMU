@@ -109,14 +109,17 @@ struct UsseEights {
     };
     Kernel kernel = nullptr;                // none: not one of those that can be done so
     bool apart = false;                     // one of a pair: it is only computed
-    std::uint8_t computed = 0, stored = 0;
-    std::array<From, 12> from{};            // three for each channel, or two of them, or register that is computed
+    bool of_bytes = false;                  // it writes only these bits of one register
+    std::uint8_t computed = 0, stored = 0, sources = 0;
+    std::array<From, 12> from{};            // three for each channel, or two of them, or register that is computed; so many of them count
     std::array<To, 4> to{};
     std::uint32_t bits = 0;                 // that are written, of bytes
     float scale = 1.0f;
     std::array<std::array<UsseInstruction::Factor, 2>, 2> factors{};  // of a blend: colour, alpha
     std::array<std::uint8_t, 2> meets{};
 };
+
+inline constexpr unsigned kUsseRegisters = 128 + 20;  // room for what starts at the last one
 
 struct UsseProgram {
     std::vector<UsseInstruction> instructions;
@@ -129,8 +132,23 @@ struct UsseProgram {
     std::vector<Same> sames;
     bool internals = true;     // it uses the internal registers
     unsigned temporaries = 0;  // how many it uses
+    unsigned primaries = kUsseRegisters;  // and none from this one on
     unsigned textures = 0;     // how many of its instructions read one
     bool splits = false;       // it branches, or does something only for some of the lanes
+
+    // If each instruction is one of `eights` and is done for all lanes: those that are left to do,
+    // and where the first two output registers are found then. UsseMachine::settle leaves out
+    // what does not differ from lane to lane.
+    bool direct = false;
+    std::vector<UsseEights> steps;
+    struct Result {
+        std::uint32_t at = 0;     // as in UsseEights
+        bool same = false;        // `value` for all lanes, and nothing in the machine
+        bool untouched = false;   // what was there before
+        bool needs_there = true;  // it depends on what was there before
+        std::uint32_t value = 0;
+    };
+    std::array<Result, 2> results{};
 };
 
 // Throws GpuUnknown for an instruction that is not known, GpuFault for code that is not there.
@@ -150,7 +168,7 @@ float from_half(std::uint32_t half);
 class UsseMachine {
 public:
     static constexpr unsigned kLanes = 64;  // of pixels: up to four pieces of 8 x 2 (lanes.h)
-    static constexpr unsigned kRegisters = 128 + 20;  // room for what starts at the last one
+    static constexpr unsigned kRegisters = kUsseRegisters;
     using Register = std::array<std::uint32_t, kLanes>;
     using Uniforms = std::array<std::uint32_t, kRegisters>;
 
@@ -159,6 +177,12 @@ public:
 
     // Looks up what there is of a program once it is read. A program runs without it as well.
     static void prepare(UsseProgram& program);
+    // Once it is known what is the same for all lanes: does what follows from that alone, on this
+    // machine, and takes it out of the program.
+    void settle(UsseProgram& program, const Uniforms& uniforms);
+    const std::uint32_t* result(const UsseProgram& program, unsigned word) const {
+        return reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::byte*>(this) + program.results[word].at);
+    }
     // textures is what each instruction that reads one reads, in their order; memory is for loads.
     // What has no neighbours, a vertex or what is no whole piece, changes nowhere: slopes are 0,
     // and so is the level of a texture.
@@ -178,6 +202,7 @@ private:
     void step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures);
     void run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures);
     static bool look_up(UsseProgram& program, std::size_t number, UsseEights& out);
+    static void find_results(UsseProgram& program, bool leaves_out);
     static std::uint32_t same_word(const UsseOperand& operand, unsigned offset);  // of a constant
     void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
     void store(const UsseOperand& operand, UsseFormat format, unsigned mask, const Results& from);
@@ -205,7 +230,7 @@ private:
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
     std::array<Register, 4> predicate_{};
     Register killed_{}, deep_{}, depth_{};
-    bool all_ = true, neighbours_ = true;
+    bool all_ = true, neighbours_ = true, marked_ = false;  // marked_: some of killed_ or deep_ are not 0
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
     std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane

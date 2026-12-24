@@ -87,7 +87,7 @@ inline constexpr std::array<std::uint32_t, 2> kStart{0xFA44'0700, 0}, kEmitVerte
 // A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
 struct Scene : World {
     static constexpr unsigned kWidth = 80, kHeight = 48;
-    Renderer renderer{bus};
+    Renderer renderer;
     std::uint32_t picture = put(Words(kWidth * kHeight, 0x1234'5678), 4096);
     std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
     std::uint32_t cull = 0, format = 0x1'0000;
@@ -109,6 +109,8 @@ struct Scene : World {
     // The vertices' program: their eight registers as they are
     std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;
+
+    explicit Scene(unsigned workers = 0) : renderer(bus, workers) {}
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there

@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <random>
 #include <thread>
 #include <tuple>
 
 #include "core/ram_gate.h"
 #include "gpu_world.h"
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/renderer.h"
 #include "hw/gpu/texture.h"
 #include "hw/gpu/usse.h"
@@ -231,6 +233,94 @@ void ram_gate_waits() {
     at[0x1234] = 11;
     CHECK(ram_gate::inside(at + 0x1234)[0] == 11 && ram_gate::inside(at + 0x3000)[0] == 7);
     other.join();
+}
+
+// Triangles of all sizes and kinds, over and through each other: the same bits however many
+// threads draw them, and with and without AVX2.
+void gpu_picture_same_every_way() {
+    const auto drawn = [](unsigned seed, unsigned workers, bool allowed) {
+        allow_eights(allowed);
+        std::mt19937 random(seed);
+        const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
+        const auto between = [&](float least, float most) { return least + (most - least) * static_cast<float>(random() % 10007) / 10006.0f; };
+        Scene s(workers);
+        const auto usual = s.pixels;
+        const std::uint32_t outputs = s.outputs, iterate = s.iterate, depth_stays = 0x10'0000;
+        if (seed % 3 == 1)
+            s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+        if (seed % 3 == 2)
+            s.samples = 0x4000'0000, s.places = 0xC448, s.mean = 0x40'0000;
+        Words texels(64 * 32);
+        for (std::uint32_t& t : texels)
+            t = random();
+        const std::uint32_t picture = s.put(texels, 4096), counts = s.put(Words(32, 5), 16);
+        for (unsigned n = 0; n < 24; n++) {
+            const float size = std::array{0.05f, 0.2f, 1.0f, 3.0f}[below(4)], x = between(-1.1f, 1.1f), y = between(-1.1f, 1.1f);
+            const bool leads_away = below(3) == 0;
+            Words vertices, indices;
+            for (unsigned c = 0; c < 6; c++) {
+                const float w = leads_away ? between(0.5f, 2.0f) : 1.0f;
+                const Words one = corner((x + between(-size, size)) * w, (y + between(-size, size)) * w, between(-1, 1) * w, w, between(-0.5f, 1.5f), between(-0.5f, 1), between(0, 1), between(0, 1));
+                vertices.insert(vertices.end(), one.begin(), one.end());
+                indices.push_back(c);
+            }
+            s.pixels = usual;
+            s.texture.clear();
+            s.outputs = outputs, s.iterate = iterate, s.coordinates = 0, s.iterator = 0;
+            s.state_words.clear();
+            s.front = (1u + below(7)) << 22 | (below(2) ? depth_stays : 0);
+            const auto textured = [&](std::uint32_t filter) {
+                s.texture = {filter, 3u << 29 | 0x0Cu << 24 | 63u << 12 | 31u, picture, 0x8000'0000u};
+                s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+            };
+            switch (below(8)) {
+            case 0:  // laid over what is there: the usual
+                break;
+            case 1:  // the values as they are
+                s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+                break;
+            case 2:  // one colour, whatever comes in: 0xFF turned left by 24
+                s.pixels = {kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}};
+                break;
+            case 3:  // that, and what is there laid over by it
+                s.pixels = {kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}, {0x8084'8ADD, 0x9000'0000}};
+                break;
+            case 4:  // some of the pixels go
+                s.pixels = {kStart, {0x4888'8505, 0xB003'8000}, {0xF930'0406, 0xF000'0102}, usual[1], usual[2]};
+                s.front |= 2u << 25;
+                break;
+            case 5:
+                textured(2u << 6 | 2u << 3);  // the nearest pixel
+                s.pixels = {kStart, show(0, 0), kEnd};
+                break;
+            case 6:
+                textured(below(2) ? 1u << 12 | 1u << 10 : 2u << 6 | 2u << 3 | 1u << 12 | 1u << 10);  // the mean of four
+                s.pixels = {kStart, show(0, 0), kEnd};
+                break;
+            default:  // counted
+                s.front |= 0x4000;
+                s.state_words = {{1, 7}};
+                break;
+            }
+            s.draw(vertices, indices);
+        }
+        s.detail_words = {{0, counts}};
+        s.render();
+        Words out;
+        for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+            out.push_back(s.memory().word(s.picture + 4 * n));
+        out.push_back(s.memory().word(counts + 4 * 7));
+        allow_eights(true);
+        return out;
+    };
+    unsigned colours = 0;
+    for (unsigned seed = 0; seed < 60; seed++) {
+        const Words once = drawn(seed, 1, false);
+        for (std::size_t n = 1; n < once.size(); n++)
+            colours += once[n] != once[n - 1];
+        CHECK(drawn(seed, 1, true) == once && drawn(seed, 16, true) == once && drawn(seed, 16, false) == once);
+    }
+    CHECK(colours > 60 * 400);  // there is something to be seen
 }
 
 void gpu_picture_copies() {
@@ -892,6 +982,7 @@ void gpu_picture_lines_unknown() {
 
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_picture"] = gpu_picture;
+    tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
     tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_apart"] = gpu_picture_apart;
     tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;

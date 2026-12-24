@@ -120,6 +120,61 @@ VITAEMU_AVX2 std::uint32_t depth_eights(const DepthRow& row, std::uint32_t bits,
     return out;
 }
 
+// Column by column of eight, of which few triangles have more than one.
+VITAEMU_AVX2 void inside_lines_eights(const Sides& sides, unsigned first, unsigned last, std::uint32_t columns, std::uint32_t* lines) {
+    const auto whole = [](std::int64_t v) VITAEMU_AVX2 { return _mm256_set1_epi32(static_cast<int>(v)); };
+    const __m256i each = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    const __m256i down[3] = {whole(sides.down[0]), whole(sides.down[1]), whole(sides.down[2])};
+    for (unsigned y = first; y <= last; y++)
+        lines[y] = 0;
+    for (unsigned x = 0; x < 32; x += 8) {
+        if (!(columns >> x & 255))
+            continue;
+        __m256i side[3];
+        for (unsigned n = 0; n < 3; n++)
+            side[n] = _mm256_add_epi32(whole(sides.start[n] + sides.down[n] * first + sides.across[n] * x), _mm256_mullo_epi32(whole(sides.across[n]), each));
+        for (unsigned y = first; y <= last; y++) {
+            const __m256i any = _mm256_or_si256(_mm256_or_si256(side[0], side[1]), side[2]);
+            lines[y] |= static_cast<std::uint32_t>(~_mm256_movemask_ps(_mm256_castsi256_ps(any)) & 255) << x;
+            for (unsigned n = 0; n < 3; n++)
+                side[n] = _mm256_add_epi32(side[n], down[n]);
+        }
+    }
+    _mm256_zeroupper();
+}
+
+VITAEMU_AVX2 void colour_eights(std::uint32_t* to, std::uint32_t colour, std::uint32_t bits) {
+    const __m256i now = _mm256_set1_epi32(static_cast<int>(colour));
+    for (unsigned x = 0; x < 32; x += 8)
+        if (const unsigned here = bits >> x & 255)
+            _mm256_maskstore_epi32(reinterpret_cast<int*>(to + x), lanes_of(here), now);
+    _mm256_zeroupper();
+}
+
+VITAEMU_AVX2 std::uint32_t unlike_eights(const std::uint32_t* a, const std::uint32_t* b) {
+    std::uint32_t same = 0;
+    for (unsigned x = 0; x < 32; x += 8) {
+        const __m256i alike = _mm256_cmpeq_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + x)), _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + x)));
+        same |= static_cast<std::uint32_t>(_mm256_movemask_ps(_mm256_castsi256_ps(alike))) << x;
+    }
+    _mm256_zeroupper();
+    return ~same;
+}
+
+VITAEMU_AVX2 void mean_eights(std::uint32_t* a, const std::uint32_t* b, const std::uint32_t* c, const std::uint32_t* d) {
+    const __m256i zero = _mm256_setzero_si256(), two = _mm256_set1_epi16(2);
+    for (unsigned x = 0; x < 32; x += 8) {
+        __m256i low = two, high = two;
+        for (const std::uint32_t* const from : {static_cast<const std::uint32_t*>(a), b, c, d}) {
+            const __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(from + x));
+            low = _mm256_add_epi16(low, _mm256_unpacklo_epi8(v, zero));
+            high = _mm256_add_epi16(high, _mm256_unpackhi_epi8(v, zero));
+        }
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(a + x), _mm256_packus_epi16(_mm256_srli_epi16(low, 2), _mm256_srli_epi16(high, 2)));
+    }
+    _mm256_zeroupper();
+}
+
 VITAEMU_AVX2 void place_eights(std::uint32_t* to, const std::uint32_t* from, unsigned bits) {
     const __m256i now = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(from)), there = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(to));
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(to), _mm256_blendv_epi8(there, now, lanes_of(bits)));
@@ -152,6 +207,19 @@ std::uint32_t inside_sides(const std::int64_t start[3], const std::int64_t acros
             out |= 1u << x;
     }
     return out;
+}
+
+void inside_lines(const Sides& sides, unsigned first, unsigned last, std::uint32_t columns, std::uint32_t lines[32]) {
+#if VITAEMU_EIGHTS
+    if (eights() && sides.narrow)
+        return inside_lines_eights(sides, first, last, columns, lines);
+#endif
+    for (unsigned y = first; y <= last; y++) {
+        std::int64_t start[3];
+        for (unsigned n = 0; n < 3; n++)
+            start[n] = sides.start[n] + sides.down[n] * y;
+        lines[y] = inside_sides(start, sides.across);
+    }
 }
 
 void as_halves(const float* low, const float* high, std::uint32_t* out, unsigned lanes) {
@@ -203,6 +271,40 @@ void place_eight(std::uint32_t* to, const std::uint32_t* from, unsigned bits) {
     for (unsigned n = 0; n < 8; n++)
         if (bits >> n & 1)
             to[n] = from[n];
+}
+
+void place_colour(std::uint32_t* to, std::uint32_t colour, std::uint32_t bits) {
+#if VITAEMU_EIGHTS
+    if (eights())
+        return colour_eights(to, colour, bits);
+#endif
+    for (unsigned n = 0; n < 32; n++)
+        if (bits >> n & 1)
+            to[n] = colour;
+}
+
+std::uint32_t unlike(const std::uint32_t* a, const std::uint32_t* b) {
+#if VITAEMU_EIGHTS
+    if (eights())
+        return unlike_eights(a, b);
+#endif
+    std::uint32_t out = 0;
+    for (unsigned n = 0; n < 32; n++)
+        out |= std::uint32_t{a[n] != b[n]} << n;
+    return out;
+}
+
+void mean_of_bytes(std::uint32_t* a, const std::uint32_t* b, const std::uint32_t* c, const std::uint32_t* d) {
+#if VITAEMU_EIGHTS
+    if (eights())
+        return mean_eights(a, b, c, d);
+#endif
+    for (unsigned n = 0; n < 32; n++) {
+        std::uint32_t out = 0;
+        for (unsigned at = 0; at < 32; at += 8)
+            out |= ((a[n] >> at & 255) + (b[n] >> at & 255) + (c[n] >> at & 255) + (d[n] >> at & 255) + 2) / 4 << at;
+        a[n] = out;
+    }
 }
 
 }  // namespace vitaemu

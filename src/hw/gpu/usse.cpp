@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
@@ -882,6 +883,7 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
     case Operation::Depth: {
         alignas(32) Register scratch;
         put(depth_.data(), words(op.source[0], 0, scratch));
+        marked_ = true;
         for (unsigned n = 0; n < lanes_; n++)
             if (all_ || active_[n])
                 deep_[n] = ~0u;
@@ -928,9 +930,11 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
             if (here)
                 at[n] = takes_part && op.operation == Operation::Branch ? op.offset : now + 1;
         }
-        if (op.operation == Operation::Kill)
+        if (op.operation == Operation::Kill) {
+            marked_ = true;
             for (unsigned n = 0; n < lanes_; n++)
                 killed_[n] |= active_[n];
+        }
         if (op.operation == Operation::Branch || op.operation == Operation::Kill || !any)
             continue;
         all_ = all;
@@ -950,8 +954,10 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     if (!local_.empty())
         local_.clear();
     const unsigned wide = (lanes + 7) & ~7u;  // what is looked at of a register
-    killed_.fill(0);
-    deep_.fill(0);
+    if (std::exchange(marked_, false)) {
+        killed_.fill(0);
+        deep_.fill(0);
+    }
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         std::fill_n(temporary[n].begin(), wide, 0u);
     if (program.internals)
@@ -965,6 +971,11 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
             p.fill(0);
         run_apart(program, textures);
         all_ = true;
+        return;
+    }
+    if (program.direct) {
+        for (const UsseEights& step : program.steps)
+            step.kernel(reinterpret_cast<std::byte*>(this), step, nullptr, wide);
         return;
     }
     for (std::size_t n = 0; n < program.instructions.size(); n++)

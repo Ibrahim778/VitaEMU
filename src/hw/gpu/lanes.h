@@ -34,6 +34,14 @@ void interpolate(const float* value, const float* x, const float* y, const float
 // `start` at the first pixel, and `across` more at each next one.
 std::uint32_t inside_sides(const std::int64_t start[3], const std::int64_t across[3]);
 
+// The same for the lines `first` to `last` of a tile, of which only the pixels of `columns` count:
+// the values are `down` more on each next line. All that comes up fits into 32 bits if `narrow`.
+struct Sides {
+    std::int64_t start[3], across[3], down[3];
+    bool narrow;
+};
+void inside_lines(const Sides& sides, unsigned first, unsigned last, std::uint32_t columns, std::uint32_t lines[32]);
+
 // Pairs of values as 16-bit floats, the first ones in the low half; and four values, held
 // between 0 and 1, as bytes, the first one the lowest.
 void as_halves(const float* low, const float* high, std::uint32_t* out, unsigned lanes);
@@ -48,7 +56,15 @@ struct DepthRow {
 };
 std::uint32_t test_depth(const DepthRow& row, std::uint32_t bits, float kept[32]);
 
-// Of eight pixels, those whose bit is set, over the ones that are there.
+// Of eight pixels, those whose bit is set, over the ones that are there; and one colour for the
+// pixels of a row of 32 whose bits are set.
 void place_eight(std::uint32_t* to, const std::uint32_t* from, unsigned bits);
+void place_colour(std::uint32_t* to, std::uint32_t colour, std::uint32_t bits);
+
+// A bit for each pixel of two rows of 32 that is not the same in both.
+std::uint32_t unlike(const std::uint32_t* a, const std::uint32_t* b);
+
+// The mean of four samples of each pixel of a row of 32, byte by byte, into the first.
+void mean_of_bytes(std::uint32_t* a, const std::uint32_t* b, const std::uint32_t* c, const std::uint32_t* d);
 
 }  // namespace vitaemu

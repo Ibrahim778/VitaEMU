@@ -1,6 +1,7 @@
 // The commonest instructions for eight lanes at a time, from the registers to the registers,
 // with the operands looked up when the program is read. They give what UsseMachine::compute,
 // pack, bits, blend and store give, bit for bit; what is not taken here is left to those.
+#include <algorithm>
 #include <bit>
 #include <cstddef>
 
@@ -404,6 +405,9 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             !word_of(op.source[1], 0, out.from[1]))
             return false;
         out.kernel = blend_bytes;
+        out.of_bytes = true;
+        out.computed = out.stored = 1;
+        out.sources = 2;
         out.to[0] = {own(op.target, 0), 0, 0};
         out.factors = {op.colour, op.alpha};
         out.meets = {op.colour_meets, op.alpha_meets};
@@ -419,6 +423,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
                 return false;
             out.to[out.stored++] = {own(op.target, r), 0, 0};
         }
+        out.computed = out.stored;
+        out.sources = 2;
         out.kernel = kernel;
         return true;
     }
@@ -433,7 +439,9 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
         return false;
     // Both of a pair are put apart until both have read.
     const bool first = !packs && op.with_next, second = !packs && number && program.instructions[number - 1].with_next;
+    out.sources = static_cast<std::uint8_t>(sources);
     if (to_bytes) {
+        out.of_bytes = true;
         out.scale = op.normalize ? 255.0f : 1.0f;
         for (unsigned c = 0; c < 4; c++)
             out.bits |= op.mask >> c & 1 ? 255u << (8 * c) : 0;
@@ -459,6 +467,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
                 out.to[out.stored++] = {own(op.target, p), static_cast<std::uint8_t>(written), 0};
         }
         out.kernel = to_bytes ? bytes_twos : kernels.twos;
+        if (to_bytes)
+            out.stored = 1;
         return true;
     };
     if (twos())
@@ -482,8 +492,10 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             out.to[out.computed].half = static_cast<std::uint8_t>(8 * c);
         result_of[c] = out.computed++;
     }
-    if (to_bytes)
+    if (to_bytes) {
+        out.stored = 1;
         return true;
+    }
     out.apart = first || second;
     for (unsigned c = 0; c < 4; c++) {
         if (!(op.mask >> c & 1))
@@ -501,9 +513,155 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     }
     return true;
 }
+
+namespace {
+// Whether all of a register is written, whatever it was before
+bool all_of(const UsseEights& op, const To& to) { return op.of_bytes ? op.bits == ~0u : to.half == 0 || to.half == 3; }
+
+template <typename Work>
+void each_source(auto& op, Work&& work) {
+    for (unsigned k = 0; k < op.computed; k++)
+        for (unsigned n = 0; n < op.sources; n++)
+            work(op.from[3 * k + n]);
+}
+}  // namespace
+
+void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
+    if (!program.direct)
+        return;
+    auto* const start = reinterpret_cast<std::byte*>(this);
+    const auto place = [&](unsigned same) { return static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&same_[same]) - start); };
+    std::vector<UsseProgram::Same> sames = program.sames;
+    for (std::size_t n = 0; n < sames.size(); n++) {
+        if (sames[n].is_register)
+            sames[n] = {false, uniforms[sames[n].value]};
+        same_[n].fill(sames[n].value);
+    }
+    // Registers that have one value for all lanes by now, and which of `sames` that is
+    struct Known {
+        std::uint32_t at;
+        unsigned same;
+    };
+    std::vector<Known> known;
+    const auto find = [&](std::uint32_t at) { return std::find_if(known.begin(), known.end(), [&](const Known& k) { return k.at == at; }); };
+    std::vector<UsseEights> steps;
+    const auto put_back = [&](std::vector<Known>::iterator it) {  // into its register, for all lanes
+        UsseEights step{};
+        step.kernel = bitwise<Operation::Or>;
+        step.computed = step.stored = 1;
+        step.sources = 2;
+        step.from[0] = step.from[1] = {place(it->same), 0};
+        step.to[0] = {it->at};
+        steps.push_back(step);
+    };
+    for (UsseEights step : program.steps) {
+        bool same = true;
+        each_source(step, [&](From& f) {
+            if (const auto it = f.step ? find(f.at) : known.end(); it != known.end()) {
+                f.at = place(it->same);
+                f.step = 0;
+            }
+            same &= f.step == 0;
+        });
+        for (unsigned k = 0; k < step.stored; k++)
+            same &= all_of(step, step.to[k]) || find(step.to[k].at) != known.end();
+        if (same) {
+            step.kernel(start, step, nullptr, 8);
+            for (unsigned k = 0; k < step.stored; k++) {
+                const UsseProgram::Same value{false, *reinterpret_cast<const std::uint32_t*>(start + step.to[k].at)};
+                const auto at = static_cast<std::size_t>(std::find(sames.begin(), sames.end(), value) - sames.begin());
+                if (at == kSames)
+                    return;  // no room: the program stays as it is
+                if (at == sames.size()) {
+                    sames.push_back(value);
+                    same_[at].fill(value.value);
+                }
+                if (const auto it = find(step.to[k].at); it != known.end())
+                    it->same = static_cast<unsigned>(at);
+                else
+                    known.push_back({step.to[k].at, static_cast<unsigned>(at)});
+            }
+            continue;
+        }
+        for (unsigned k = 0; k < step.stored; k++)
+            if (const auto it = find(step.to[k].at); it != known.end()) {
+                if (!all_of(step, step.to[k]))
+                    put_back(it);
+                known.erase(it);
+            }
+        steps.push_back(step);
+    }
+    program.results = {};
+    program.sames = std::move(sames);
+    program.steps = std::move(steps);
+    for (unsigned o = 0; o < 2; o++)
+        if (const auto it = find(static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&output[o]) - start)); it != known.end())
+            program.results[o] = {it->at, true, false, true, program.sames[it->same].value};
+    find_results(program, true);
+}
 #else
 bool UsseMachine::look_up(UsseProgram&, std::size_t, UsseEights&) { return false; }
+void UsseMachine::settle(UsseProgram&, const Uniforms&) {}
 #endif
+
+// Where the first two output registers are when the steps are done, and whether they depend on
+// what they were before. leaves_out: a last step that only copies may go.
+void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leaves_out) {
+    static const UsseMachine measure{};
+    const auto place = [&](const auto& member) {
+        return static_cast<std::uint32_t>(reinterpret_cast<const std::byte*>(&member) - reinterpret_cast<const std::byte*>(&measure));
+    };
+    for (unsigned o = 0; o < 2; o++) {
+        UsseProgram::Result& result = program.results[o];
+        const std::uint32_t own = place(measure.output[o]);
+        result.at = own;
+#if VITAEMU_EIGHTS
+        if (!program.direct)
+            continue;
+        std::vector<UsseEights>& steps = program.steps;
+        std::size_t last = steps.size();  // that writes it
+        bool touched = false;
+        for (std::size_t n = 0; n < steps.size(); n++) {
+            bool reads = false, writes = false, whole = false;
+            each_source(steps[n], [&](const From& f) { reads |= f.step && f.at == own; });
+            for (unsigned k = 0; k < steps[n].stored; k++)
+                if (steps[n].to[k].at == own)
+                    writes = true, whole = all_of(steps[n], steps[n].to[k]);
+            if (!touched && (reads || writes)) {
+                touched = true;
+                result.needs_there = reads || !whole;
+            }
+            if (writes)
+                last = n;
+        }
+        if (!touched)
+            result.needs_there = false;
+        if (result.same)
+            continue;
+        if (last == steps.size()) {
+            result.untouched = true;
+            continue;
+        }
+        // If that is only a copy of another register, which stays as it is, that one will do.
+        const UsseEights& copy = steps[last];
+        const From &a = copy.from[0], &b = copy.from[1];
+        bool stays = leaves_out && copy.stored == 1 && a.step && a.at != own;
+        if (copy.kernel == bitwise<Operation::Or>)
+            stays &= !b.step && program.sames[(b.at - place(measure.same_)) / sizeof measure.same_[0]] == UsseProgram::Same{false, 0};
+        else
+            stays &= copy.kernel == arithmetic<Operation::Move> && copy.to[0].half == 0 && !a.half && a.keep == ~0u && !a.flip;
+        for (std::size_t n = last + 1; stays && n < steps.size(); n++) {
+            each_source(steps[n], [&](const From& f) { stays &= !(f.step && f.at == own); });
+            for (unsigned k = 0; k < steps[n].stored; k++)
+                stays &= steps[n].to[k].at != a.at;
+        }
+        if (stays) {
+            result.at = a.at;
+            steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(last));
+        }
+#endif
+    }
+}
 
 void UsseMachine::prepare(UsseProgram& program) {
     program.internals = false;
@@ -515,12 +673,22 @@ void UsseMachine::prepare(UsseProgram& program) {
         changes |= op.target.bank == UsseOperand::Bank::Secondary;
     }
     program.eights.clear();
-    if (!eights() || changes)
-        return;
-    program.eights.resize(program.instructions.size());
-    for (std::size_t n = 0; n < program.instructions.size(); n++)
-        if (!look_up(program, n, program.eights[n]))
-            program.eights[n] = {};
+    program.steps.clear();
+    program.sames.clear();
+    program.results = {};
+    program.direct = false;
+    if (eights() && !changes) {
+        program.eights.resize(program.instructions.size());
+        program.direct = !program.splits;
+        for (std::size_t n = 0; n < program.instructions.size(); n++) {
+            if (!look_up(program, n, program.eights[n]))
+                program.eights[n] = {};
+            program.direct &= program.eights[n].kernel && !program.eights[n].apart;
+        }
+        if (program.direct)
+            program.steps = program.eights;
+    }
+    find_results(program, false);
 }
 
 }  // namespace vitaemu

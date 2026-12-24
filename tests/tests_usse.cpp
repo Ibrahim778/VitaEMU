@@ -314,12 +314,92 @@ void gpu_usse_eights_agree() {
     }
 }
 
+// What is the same for all pixels is worked out before: the output registers are what the whole
+// program gives, wherever they are said to be, and what they are said not to need is not needed.
+void gpu_usse_settled() {
+    if (!eights())
+        return;
+    using Operation = UsseInstruction::Operation;
+    using Bank = UsseOperand::Bank;
+    std::mt19937 random(11);
+    const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
+    constexpr Operation kSome[] = {Operation::Move, Operation::Move, Operation::Mad, Operation::Mul, Operation::Or, Operation::Or, Operation::And, Operation::RotateLeft, Operation::Pack, Operation::Blend, Operation::Dot, Operation::Reciprocal};
+    auto machine = std::make_unique<UsseMachine>(), plain = std::make_unique<UsseMachine>();
+    UsseMachine::Uniforms uniforms{};
+    unsigned same = 0, untouched = 0, elsewhere = 0, unneeded = 0, shorter = 0;
+    for (unsigned round = 0; round < 6000; round++) {
+        UsseProgram program;
+        const unsigned count = 1 + below(6), fixed = below(4);
+        for (unsigned k = 0; k < count; k++) {
+            UsseInstruction i{};
+            i.operation = kSome[below(12)];
+            const bool words = i.operation == Operation::Or || i.operation == Operation::And || i.operation == Operation::RotateLeft;
+            i.from = below(2) ? UsseFormat::F32 : UsseFormat::F16;
+            i.to = i.operation == Operation::Pack ? UsseFormat::U8 : below(2) ? UsseFormat::F32 : UsseFormat::F16;
+            i.mask = static_cast<std::uint8_t>(below(2) ? 1 + below(15) : i.to == UsseFormat::F32 ? 1 : 15);
+            i.normalize = true;
+            i.single = i.operation == Operation::Reciprocal;
+            i.channels = 2;
+            i.repeat = static_cast<std::uint8_t>(words ? 1 + below(2) : 1);
+            for (UsseOperand& o : i.source) {
+                constexpr Bank kBanks[] = {Bank::Immediate, Bank::Secondary, Bank::Temporary, Bank::Output, Bank::Primary, Bank::Internal};
+                o.bank = kBanks[below(3) ? below(6) : below(fixed + 1)];
+                o.reg = static_cast<std::uint8_t>(below(3));
+                o.value = below(3) ? random() : 0;
+                if (below(2))
+                    o.swizzle = {static_cast<std::uint8_t>(below(4)), static_cast<std::uint8_t>(below(4)), static_cast<std::uint8_t>(below(4)), static_cast<std::uint8_t>(below(4))};
+            }
+            i.source[1].swizzle = i.source[0].swizzle;
+            if (words && below(2))
+                i.source[1] = i.source[0], i.source[1].bank = Bank::Immediate, i.source[1].value = 0;
+            constexpr Bank kTargets[] = {Bank::Output, Bank::Temporary, Bank::Output, Bank::Primary, Bank::Internal};
+            i.target.bank = kTargets[below(i.operation == Operation::Pack || i.operation == Operation::Blend ? 4 : 5)];
+            i.target.reg = static_cast<std::uint8_t>(below(3));
+            using Of = UsseInstruction::Factor::Of;
+            for (auto* const side : {&i.colour, &i.alpha})
+                for (auto& f : *side)
+                    f = {static_cast<Of>(below(5)), below(2) != 0};
+            program.instructions.push_back(i);
+        }
+        program.temporaries = 8;
+        for (std::uint32_t& u : uniforms)
+            u = below(2) ? bits(static_cast<float>(below(100)) / 50.0f) : random();
+        UsseMachine::prepare(program);
+        CHECK(program.direct && program.steps.size() == count);
+        UsseProgram settled = program;
+        machine->settle(settled, uniforms);
+        for (unsigned reg = 0; reg < 8; reg++)
+            for (unsigned n = 0; n < 64; n++) {
+                machine->primary[reg][n] = plain->primary[reg][n] = random();
+                machine->output[reg][n] = plain->output[reg][n] = random();
+            }
+        for (unsigned o = 0; o < 2; o++)  // so that whoever needs it after all is found out
+            if (const auto& r = settled.results[o]; !r.needs_there && !r.untouched)
+                machine->output[o].fill(0xDEAD'0000 + o), unneeded++;
+        program.eights.clear();
+        program.direct = false;
+        const unsigned lanes = 16 * (1 + below(4));
+        plain->run(program, uniforms, {}, lanes);
+        machine->run(settled, uniforms, {}, lanes);
+        for (unsigned o = 0; o < 2; o++) {
+            const auto& r = settled.results[o];
+            const std::uint32_t* const got = machine->result(settled, o);
+            for (unsigned n = 0; n < lanes; n++)
+                CHECK((r.same ? r.value : got[n]) == plain->output[o][n]);
+            same += r.same, untouched += r.untouched, elsewhere += !r.same && got != machine->output[o].data();
+        }
+        shorter += settled.steps.size() < count;
+    }
+    CHECK(same > 300 && untouched > 300 && elsewhere > 100 && unneeded > 1000 && shorter > 1000);
+}
+
 // Each of these once with AVX2, if there is, and once without it.
 void gpu_lanes() {
     std::mt19937 random(3);
     const auto some = [&] { return static_cast<float>(random() % 20000) / 100.0f - 100.0f; };
     const auto unit = [&] { return static_cast<float>(random() % 1400) / 1000.0f - 0.2f; };
     const auto any = [&] { return random() % 16 ? unit() : std::bit_cast<float>(static_cast<std::uint32_t>(random() % 2 ? random() : 0x7F80'0000 | random())); };
+    unsigned narrow = 0;
     for (const bool allowed : {true, false})
         for (unsigned round = 0; round < 200; round++) {
             allow_eights(allowed);
@@ -341,6 +421,22 @@ void gpu_lanes() {
                 start[n] = round % 4 == 3 ? 0 : -across[n] * static_cast<std::int64_t>(random() % 40);
             }
             const std::uint32_t inside = inside_sides(start, across);
+            Sides sides{{start[0], start[1], start[2]}, {across[0], across[1], across[2]}, {across[1] / 3, across[2] / 5, -across[0]}, false};
+            const auto side = [&](unsigned k, unsigned x_at, unsigned y_at) { return sides.start[k] + sides.across[k] * x_at + sides.down[k] * y_at; };
+            sides.narrow = true;
+            for (unsigned k = 0; k < 3; k++)
+                for (const unsigned x_at : {0u, 31u})
+                    for (const unsigned y_at : {0u, 31u})
+                        sides.narrow &= std::abs(side(k, x_at, y_at)) < 1 << 30;
+            narrow += sides.narrow;
+            const std::uint32_t columns = round % 3 ? ~0u >> (random() % 32) << (random() % 32) : ~0u;
+            const unsigned first = random() % 32, last = first + random() % (32 - first);
+            std::uint32_t lines[32];
+            inside_lines(sides, first, last, columns, lines);
+            for (unsigned y_at = first; y_at <= last; y_at++)
+                for (unsigned x_at = 0; x_at < 32; x_at++)
+                    if (columns >> x_at & 1)
+                        CHECK((lines[y_at] >> x_at & 1) == (side(0, x_at, y_at) >= 0 && side(1, x_at, y_at) >= 0 && side(2, x_at, y_at) >= 0 ? 1u : 0u));
             for (unsigned n = 0; n < 32; n++)
                 CHECK((inside >> n & 1) == (start[0] + across[0] * n >= 0 && start[1] + across[1] * n >= 0 && start[2] + across[2] * n >= 0 ? 1u : 0u));
 
@@ -391,8 +487,31 @@ void gpu_lanes() {
             place_eight(to, from, round & 255);
             for (unsigned n = 0; n < 8; n++)
                 CHECK(to[n] == (round >> n & 1 ? 100 + n : n));
+
+            // Rows of 32 pixels: one colour for some, where two differ, and the mean of four
+            std::uint32_t rows[4][32], mixed[32];
+            for (unsigned n = 0; n < 32; n++) {
+                rows[0][n] = random(), rows[2][n] = random(), rows[3][n] = random();
+                rows[1][n] = bits_of >> n & 1 ? rows[0][n] : rows[0][n] ^ 1u << (random() % 32);
+            }
+            CHECK(unlike(rows[0], rows[1]) == ~bits_of);
+            std::copy_n(rows[0], 32, mixed);
+            mean_of_bytes(mixed, rows[1], rows[2], rows[3]);
+            for (unsigned n = 0; n < 32; n++)
+                for (unsigned at = 0; at < 32; at += 8) {
+                    unsigned sum = 2;
+                    for (const auto& row_of : rows)
+                        sum += row_of[n] >> at & 255;
+                    CHECK((mixed[n] >> at & 255) == sum / 4);
+                }
+            place_colour(rows[2], 0x1234'5678, bits_of);
+            for (unsigned n = 0; n < 32; n++)
+                CHECK((bits_of >> n & 1) == 0 || rows[2][n] == 0x1234'5678);
+            place_colour(rows[3], 7, 0);
+            CHECK(rows[3][0] != 7 && rows[3][31] != 7);
         }
     allow_eights(true);
+    CHECK(narrow > 50 && narrow < 350);
 }
 
 void gpu_usse_functions() {
@@ -901,6 +1020,7 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_blend"] = gpu_usse_blend;
     tests["gpu_usse_lanes_agree"] = gpu_usse_lanes_agree;
     tests["gpu_usse_eights_agree"] = gpu_usse_eights_agree;
+    tests["gpu_usse_settled"] = gpu_usse_settled;
     tests["gpu_lanes"] = gpu_lanes;
     tests["gpu_usse_functions"] = gpu_usse_functions;
     tests["gpu_usse_repeats"] = gpu_usse_repeats;
