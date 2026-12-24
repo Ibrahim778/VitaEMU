@@ -124,3 +124,4 @@ void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_psp_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ge_tests(std::map<std::string, std::function<void()>>& tests);
 void register_kirk_tests(std::map<std::string, std::function<void()>>& tests);
+void register_sound_tests(std::map<std::string, std::function<void()>>& tests);

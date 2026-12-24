@@ -10,10 +10,9 @@
 
 #include "common/bytes.h"
 #include "core/scheduler.h"
+#include "hw/soc/sound_line.h"
 
 namespace vitaemu {
-
-inline constexpr std::uint32_t kSoundRate = 48'000;
 
 class SoundTrack {
 public:

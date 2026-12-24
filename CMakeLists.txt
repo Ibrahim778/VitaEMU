@@ -237,6 +237,8 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
     src/hw/soc/dmac.cpp
+    src/hw/soc/audio_mixer.cpp
+    src/hw/soc/sound_line.cpp
     src/hw/cmep/bignum.cpp
     src/hw/soc/ddrc.cpp
     src/hw/emmc/card.cpp
@@ -288,6 +290,7 @@ target_link_libraries(vitaemu_usb_folder PUBLIC vitaemu_core)
 add_library(vitaemu_machine STATIC
     src/machine/cmep_machine.cpp
     src/machine/vita_machine.cpp
+    src/machine/audio_path.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp src/machine/input_script.cpp src/machine/plugs.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_motion vitaemu_usb_host)
@@ -349,6 +352,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_gpu.cpp
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
+    tests/tests_sound.cpp
     tests/tests_display.cpp
     tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_allegrex.cpp
@@ -508,7 +512,7 @@ foreach(t
         gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_texture_fetch gpu_picture_surfaces gpu_picture_two_samples gpu_picture_no_viewport gpu_picture_memory_set_and_link
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
