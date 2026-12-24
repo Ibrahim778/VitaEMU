@@ -19,14 +19,19 @@ struct Pixel {
 // memories; at[1] is where that memory begins.
 inline constexpr std::uint32_t kVipPicture = 0x8014'0000;
 
+// Of a picture of two fields: all lines, or those of the upper field (0, 2, ...) or the lower.
+enum class Lines { All, Upper, Lower };
+
 struct Surface {
     std::uint32_t format = 0;
     unsigned width = 0, height = 0;
     Addr at[3] = {};
     unsigned padding = 0, chroma_padding = 0;  // bytes at the end of a row: plane 0; 1 and 2
+    Lines lines = Lines::All;  // which to load: a field comes out half as high (kVipPicture only)
 };
 
-// The matrix is not between formats of one kind, only from one to the other.
+// The matrix is not between formats of one kind, only from one to the other. 0x1000 to 0x8000
+// are Converted too, though they are laid out as the packed Plain ones (Y, Cb and Cr for red, green and blue).
 enum class PixelKind { Unknown, Plain, Converted };
 PixelKind kind_of(std::uint32_t format);
 
