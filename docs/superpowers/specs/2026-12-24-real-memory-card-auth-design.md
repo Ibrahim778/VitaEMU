@@ -108,14 +108,22 @@ the MSIF controller and an ordinary-stick model that refuses `0x48`
 
 Lacks (the work):
 
-1. **The secure-module channel is not exercised.** `docs/boot/secure-kernel.md:165`
-   lists "secure modules" among what has never run. `invoke_rm_auth_secure_module`
-   (`rmauth.c:30`) loads `rmauth_sm.self` through `SceSblSmCommForKernel_039C73B1`, calls
-   it with `sceSblSmCommCallFunc`, and stops it with `sceSblSmCommStopSm`. On the Cmep
-   side this is the `secure_kernel` "load secure module" request (`0x500201`), which
-   authenticates and decrypts the SELF and enters it at `0x0080B000`, plus IRQ 9 (the ARM
-   wrote a secure-module request) — both documented but unbuilt. Bringing this channel up
-   is the bulk of the work and is **reusable** for every other secure module.
+1. **The secure-module *load* is not exercised** — but the channel hardware is already
+   in place. The mailbox at `0xE0000000` models both request words (`0xE0000010` →
+   Cmep IRQ 8, `0xE0000014` → Cmep IRQ 9), wired in `src/machine/cmep_machine.cpp:66-67`,
+   and the boot-time handshake (message `0x101` → the ARM posts the shared buffer →
+   `0x102`) already works, since the console reaches the shell. So the design's earlier
+   "shared-buffer unknown" is resolved: that path runs. What has never run is the
+   **load-secure-module command `0x500201`** and everything downstream of it. On the ARM
+   side the driver is `sbl_smsched` (`refs/psp2/sys/internal/secure/sbl_smsched`), which
+   `invoke_rm_auth_secure_module` (`rmauth.c:30`) reaches through
+   `SceSblSmCommForKernel_039C73B1`, then calls with `sceSblSmCommCallFunc` and stops with
+   `sceSblSmCommStopSm`. On the Cmep side, `secure_kernel` authenticates and decrypts the
+   SELF for `0x500201` and enters it at `0x0080B000`. The firmware does that logic; the
+   work is to **exercise** it and fix whatever hardware gaps surface (the SELF-decrypt
+   machinery already exists, since the boot loaders use it). The firmware carries ten
+   secure modules in `os0:/sm` (`act_sm` … `rmauth_sm` … `spkg_verifier_sm`), none yet
+   run; getting `0x500201` working is **reusable** for all of them.
 2. **The `SceSblSsMgr` 8-byte-block primitive** `37DD5CBF` the MAC is built on, and the
    keyring slot the derived key lands in, as the card and driver both reach it.
 3. **The card model's `0x48`/`0x49`/`0x4A` behaviour** in `memory_stick.cpp`: accept the
@@ -135,10 +143,14 @@ Lacks (the work):
 
 Each stage ends green and independently reviewable.
 
-- **A. Secure-module channel.** The ARM `SceSblSmComm` kernel path and the `secure_kernel`
-  `0x500201` load/enter + IRQ 9, enough to load, call and stop a secure module. Acceptance:
-  a round-trip test loads `rmauth_sm.self`, calls command 1, reads back a `generation`,
-  and stops it, with the real SELF authentication. This is the reusable milestone.
+- **A. Exercise the secure-module load.** The channel hardware (mailbox, IRQ 8/9) and the
+  SELF-decrypt machinery already exist; no boot path loads a module, so the first task is a
+  **trigger**: a test that drives the ARM `sbl_smsched` / `SceSblSmComm` path to load
+  `rmauth_sm.self`, call command 1, read back a `generation`, and stop it — then fix each
+  hardware gap the `0x500201` path surfaces (shared-buffer read into Cmep RAM, the module
+  entering `0x0080B000`, the Bigmac keyring write at `0xe04e0380`). Acceptance: that
+  round-trip test passes with real SELF authentication. Reusable for all ten `os0:/sm`
+  modules.
 - **B. `ind_key` derivation runs.** `call_set_ind_key(mediaId)` runs `rmauth_sm` command 2;
   the 32-byte key lands in the keyring slot. Acceptance: for a chosen media id the slot
   holds `AES-ECB(seed0, id) ‖ AES-ECB(seed1, id)`, checked against an independent
@@ -162,9 +174,11 @@ commit it, matching the existing firmware-gated tests (`VITAEMU_FW_365`).
 
 ## Open questions
 
-1. `SceSblSmCommForKernel_039C73B1`'s exact parameters and the shared-buffer hand-off on
-   the ARM side (`secure-kernel.md:177` flags the post-message-0x101 step as unresolved).
+1. ~~The shared-buffer hand-off after message `0x101`~~ — resolved: it already runs during
+   boot (`cmep_machine.cpp:66-67` wire IRQ 8/9; the console reaches the shell). The open
+   part is only the `0x500201` load path, which no boot path triggers.
 2. The `SceSblSsMgr` `37DD5CBF` primitive's cipher and how the 192-bit size and slot 28
    map onto the 256-bit `ind_key` — confirm against `ss_mgr` before Stage C.
-3. Whether any other boot path already needs the secure-module channel (if so, Stage A has
-   a second caller and should be designed with it).
+3. The trigger for the Stage A test: drive `sbl_smsched` directly from a test, since nothing
+   in the boot-to-shell path loads a secure module. Which kernel entry a test can reach it
+   through is the first thing to settle.
