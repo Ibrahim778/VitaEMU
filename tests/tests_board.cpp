@@ -277,7 +277,7 @@ void audio_codec_records() {
     for (const auto& [at, value] : {std::pair{0x19u, 0xC8u}, {0x19u, 0xE0u}, {0x25u, 0x08u}, {0x25u, 0x11u}, {0x22u, 0x01u}, {0x1Fu, 0x01u}, {0x1Fu, 0x0Au},
                                     {0x00u, 0x1A7u}, {0x15u, 0x100u}}) {
         set(at, value);
-        CHECK(get() == Pair(0, 0));
+        CHECK(get() == Pair(0, 0) && get(2) == Pair(0, 0));
         set(0x15, 0x1C0);
         own();
         CHECK(get() == Pair(1000, 0));
@@ -315,6 +315,7 @@ void audio_codec_records() {
     CHECK(get() == Pair(0, 0));
     own();
     CHECK(get() == Pair(1000, 0));
+    set(0x01, 0x127);  // a volume when written, the revision when read
     codec.start(false), codec.write(0), codec.write(1), codec.start(true);
     CHECK(codec.read() == 0x10 && codec.read() == 0x00);
 }

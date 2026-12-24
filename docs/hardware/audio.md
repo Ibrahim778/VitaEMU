@@ -101,7 +101,10 @@ the file of `--microphone`, 16 bits PCM, on the machine's clock from the start o
 the run, and silence after its end. The PC's microphone is never used: it would be the
 owner's room in a file, and no run would come out twice.
 
-@@HEARD@@
+A film that Photos records with a tone in the file plays back with that tone, each second of it in
+its place. In memory a quiet one is then 11.8 dB louder than in the file, and from somewhere between an
+eighth and a quarter of full strength on the firmware holds it back. That is not the codec: a recording
+reaches memory as loud as the file has it.
 
 The machine is slower than a console. The window therefore plays each sound once it is over,
 at its right speed; the file has every sound at its place on the machine's clock.
