@@ -202,6 +202,54 @@ void iftu_planes() {
     CHECK(!head.picture(p));
 }
 
+// "Invert Colors": the display driver turns every colour round in the matrix of both planes, and the
+// shell has them put together in way 0, where it has 2 before.
+void iftu_inverted() {
+    Screen s;
+    IftuHead head(0, s.bus, s.diag);
+    for (const Addr plane : {0x0000u, 0x1000u}) {
+        for (const Addr one : {0x138u, 0x148u, 0x158u})
+            head.write(plane + one, 4, 0xFFFF'FE00);  // less 1, as the driver writes it
+        for (const Addr most : {0x130u, 0x134u, 0x15Cu, 0x164u})
+            head.write(plane + most, 4, 0x3FF);
+        head.write(plane + 0x180, 4, 1);
+    }
+    const std::uint32_t under[4] = {0xFF00'00FF, 0xFFFF'FFFF, 0xFF00'0000, 0xFF20'4060}, over[4] = {0x0000'0000, 0xFF10'2030, 0x8000'0000, 0x8000'0000};
+    for (unsigned i = 0; i < 4; i++) {
+        s.bus.write(kRam + 4 * i, 4, under[i]);
+        s.bus.write(kRam + 0x100 + 4 * i, 4, over[i]);
+    }
+    set_bank(head, 0x200, kRam, 4, 1);
+    set_bank(head, 0x1200, kRam + 0x100, 4, 1);
+    for (const Addr bank : {0x200u, 0x1200u})
+        head.write(bank + 0xA0, 4, 0x2000);
+    head.write(0x2000, 4, 1);
+    head.write(0x2004, 4, 1);
+    head.write(0x2020, 4, 0);
+    head.write(0x10A0, 4, 1);
+    Picture p;
+    CHECK(head.picture(p) && !s.diag.stopped());
+    CHECK(p.pixels[0] == 0xFFFF'FF00);  // what is under it, turned round
+    CHECK(p.pixels[1] == 0xFFEF'DFCF);  // what covers it, turned round
+    CHECK(p.pixels[2] == 0xFFFF'FFFF);  // half a shadow on black
+    CHECK(p.pixels[3] == 0xFFEF'DFCF);  // half a shadow: half as dark, then turned round
+    // Only the panel's own plane: the other is off
+    head.write(0x24C, 4, 1);
+    CHECK(head.picture(p) && p.pixels[1] == 0xFFEF'DFCF && !s.diag.stopped());
+    // The lower two bits are the way (docs/STANDINS.md, 99, 343); not all are known
+    for (const std::uint32_t way : {1u, 3u, 5u, 6u, 8u}) {
+        Screen other;
+        IftuHead one(0, other.bus, other.diag);
+        set_ones(one);
+        set_bank(one, 0x200, kRam, 1, 1);
+        set_bank(one, 0x1200, kRam, 1, 1);
+        one.write(0x2000, 4, 1);
+        one.write(0x2004, 4, 1);
+        one.write(0x2020, 4, way);
+        CHECK(!one.picture(p) && other.diag.stopped() && other.diag.report().detail.find("way " + std::to_string(way)) != std::string::npos);
+    }
+}
+
 // Pictures that are shown as they are take a shorter way. The same with a line more in
 // memory, cut off again, takes the long one.
 void iftu_quick_planes() {
@@ -214,7 +262,7 @@ void iftu_quick_planes() {
     set_ones(head);
     constexpr std::uint32_t kFormats[][2] = {{0x10, 0x10}, {0x20, 0x10}, {0x10, 0x2000}, {0x20, 0x2000}, {0x1000, 0x2000}, {0x2000, 0x10}};
     for (const auto& [format, target] : kFormats)
-        for (const std::uint32_t way : {0u, 2u, 4u})  // 0: not blended
+        for (const std::uint32_t way : {0u, 2u, 4u, 0x80u})  // 0x80: not blended
             for (const std::uint32_t own : {0u, 1u})
                 for (const unsigned both : {1u, 2u, 3u}) {  // which planes show
                     Picture pictures[2];
@@ -230,7 +278,7 @@ void iftu_quick_planes() {
                         }
                         head.write(0x024C, 4, !(both & 1));
                         head.write(0x124C, 4, !(both & 2));
-                        head.write(0x2004, 4, way != 0);
+                        head.write(0x2004, 4, way != 0x80);
                         head.write(0x2020, 4, way);
                         head.write(0x10A0, 4, own);
                         head.write(0x108C, 4, 0x55);
@@ -592,6 +640,7 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["picture_by_macroblocks"] = picture_by_macroblocks;
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_quick_planes"] = iftu_quick_planes;
+    tests["iftu_inverted"] = iftu_inverted;
     tests["iftu_converts"] = iftu_converts;
     tests["iftu_matrices"] = iftu_matrices;
     tests["iftu_kinds"] = iftu_kinds;

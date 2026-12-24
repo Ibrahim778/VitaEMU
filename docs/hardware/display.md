@@ -71,6 +71,10 @@ head with fields; both together are the whole picture again. For plane B over pl
 |---|---|---|
 | 4 | B·a + A·(1-a) | the boot logo, which raises *a* step by step |
 | 2 | B + A·(1-a) | the shell's layer |
+| 0 | as 4 (`STANDINS.md`, 343) | the shell's layer with "Invert Colors" |
+
+"Invert Colors" (Settings, Accessibility) is no part of the panel: the display driver gives both planes a matrix at `0x130`
+of -1, with the most that a colour can be added, and the shell changes the way from 2 to 0.
 
 ## DSI
 
