@@ -33,7 +33,7 @@ be mistaken for one that reads zero.
 | `0x2120`-`0x213C` | gate: UART 0-7 | |
 | `0x2160` | gate: DDR | |
 | `0x2180` | unnamed | ARM clock sequence |
-| `0x3000` | ARM clock | 1: 41, 3: 83, 4: 111, 5: 166, 6: 222, 7: 333, 14: 444 MHz. The kernel starts with 7. Any other value stops the run |
+| `0x3000` | ARM clock | 1: 41, 3: 83, 4: 111, 5: 166, 6: 222, 7 and 10: 333, 8 and 14: 444, 9 and 15: 500, 12: 125, 13: 250 MHz (henkaku wiki, and `second_loader`'s own table). The kernel starts with 7, and goes by 5 and 13 to 14. 0, 2, 11 and more than 15 stop the run |
 | `0x3004` | its divider, d | the cores run at (16 − d)/16 of that. 8, half, when the console has nothing to do. Over 15 stops the run |
 | `0x3040` | Cmep clock | The low digit selects the frequency the MeP timer counts at: 4 is 56 MHz, 6 is 111 MHz. Any other value stops the run |
 | `0x3050` | bus clock | |

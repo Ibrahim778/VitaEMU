@@ -85,8 +85,11 @@ constexpr unsigned arm_mhz(std::uint32_t selector) {
     case 4: return 111;
     case 5: return 166;
     case 6: return 222;
-    case 7: return 333;
-    case 14: return 444;
+    case 7: case 10: return 333;
+    case 8: case 14: return 444;
+    case 9: case 15: return 500;
+    case 12: return 125;
+    case 13: return 250;  // on the way from 333 to 444
     default: return 0;
     }
 }

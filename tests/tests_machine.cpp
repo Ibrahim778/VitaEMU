@@ -3446,7 +3446,14 @@ void vita_machine_arm_clock() {
         CHECK(slow - fast > 1000 * (3003 - 2252) && slow - fast < 1010 * (3003 - 2252));
         CHECK(half - slow > 1000 * 3003 && half - slow < 1010 * 3003);
         CHECK(half == time_of(7, 8, 1000));
-        CHECK(time_of(2, 0, slice) == 0 && time_of(7, 16, slice) == 0);  // nobody knows these
+        CHECK(time_of(8, 0, slice) == fast && time_of(10, 0, slice) == slow);
+        for (const auto& [selector, ps] : {std::pair{12u, 8000}, {13u, 4000}})
+            CHECK(time_of(selector, 0, slice) - slow > 1000 * (ps - 3003) && time_of(selector, 0, slice) - slow < 1010 * (ps - 3003));
+        for (const std::uint32_t selector : {9u, 15u})
+            CHECK(slow - time_of(selector, 0, slice) > 1000 * (3003 - 2000) && slow - time_of(selector, 0, slice) < 1010 * (3003 - 2000));
+        for (const std::uint32_t selector : {0u, 2u, 11u, 16u})
+            CHECK(time_of(selector, 0, slice) == 0);  // nobody knows these
+        CHECK(time_of(7, 16, slice) == 0);
     }
 }
 
