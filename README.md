@@ -24,7 +24,10 @@ and show what is there. With `--network` the console has a wired network, and it
 - **Speed.** On a fast PC the home screen and Settings run about 1.5 times slower than on the console,
   and starting up 3 to 5 times slower: the home screen is there after about half a minute.
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
-- **A memory card in the slot.** A card inside the console's own storage works.
+- **A memory card in the slot.** The slot and its controller are emulated, and `--memory-stick` puts
+  an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65 firmware
+  does, since only a Vita card with its Sony certificate passes. A genuine card is not presented yet.
+  A card inside the console's own storage works.
 - **Anything in the game card slot.** Firmware 3.65 takes an ordinary SD card there only in manufacturing
   mode, which VitaEMU does not switch on.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
