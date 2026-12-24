@@ -9,66 +9,47 @@ namespace {
 constexpr unsigned kIdentity = 1, kBusy = 0x5D;
 constexpr std::uint16_t kRevision1 = 0x1000;
 
-// Of recording, with the names of the WM8962, whose registers these are
-constexpr unsigned kReset = 0x0F, kPower = 0x19, kMixers = 0x1F, kMixerVolume = 0x20, kMixerInputs = 0x22, kAmplifier = 0x25;
-constexpr unsigned kControl = 0x05, kInterface = 0x07, kSequencer = 0x5A;
+// The registers of the WM8962 family, whose documents are public. Volumes: left, then right.
+// Headphones, converter, speakers; of recording the amplifiers and the converters.
+constexpr unsigned kVolume[5] = {0x02, 0x0A, 0x28, 0x00, 0x15};
+constexpr std::uint16_t kVolumeBits[5] = {0x7F, 0xFF, 0x7F, 0x3F, 0xFF};
+constexpr std::uint16_t kUpdate = 0x100;             // of a volume: both sides change now
+constexpr unsigned kConverter = 0x05, kPower = 0x1A, kSpeakers = 0x31, kHeadphones = 0x45;
+constexpr std::uint16_t kMute = 0x08;                // of the converter
+constexpr int kConverterEven = 0xC0, kEven = 0x79;   // the codes for 0 dB: steps of 3/8 dB, 0 mutes; steps of 1 dB
+constexpr int kLowest = 0x30;                        // -73 dB; below it an output is mute
+constexpr std::int64_t kUnity = 1 << 24;             // of a gain
+
+// Recording
+constexpr unsigned kReset = 0x0F, kInputPower = 0x19, kMixers = 0x1F, kMixerVolume = 0x20, kMixerInputs = 0x22, kAmplifier = 0x25;
+constexpr unsigned kInterface = 0x07, kSequencer = 0x5A;
 constexpr std::uint16_t kStart = 0x80, kInputUp = 0x12, kChipDown = 0x1B;  // of the sequencer: go, and where
-constexpr unsigned kVolumes[] = {0x00, 0x01, 0x15, 0x16};
-constexpr std::uint16_t kUpdate = 0x100, kMute = 0x80;
+constexpr std::uint16_t kInputMute = 0x80;
 constexpr int kMixerDecibels[] = {0, 6, 13, 18, 20, 24, 27, 30};
 // How far the microphone's strongest sound is below the converter's: what the driver makes up
 // for with its settings for the console's own microphone (docs/STANDINS.md).
 constexpr int kMicrophone = -26;
+
+std::int16_t louder(std::int16_t sample, std::int64_t gain) {
+    return static_cast<std::int16_t>(std::clamp<std::int64_t>((gain * sample + kUnity / 2) >> 24, -32768, 32767));
+}
 }  // namespace
 
 AudioCodec::AudioCodec() { defaults(); }
 
 void AudioCodec::defaults() {
     registers_.fill(0);
+    volumes_.fill(0);
     registers_[kIdentity] = kRevision1;
-    registers_[kMixerVolume] = registers_[kMixerVolume + 1] = 0x145;
-    registers_[kMixerInputs] = 0x009;
-    registers_[kAmplifier] = registers_[kAmplifier + 1] = 0x008;
-    given_ = level_ = {0x09F, 0x09F, 0x0C0, 0x0C0};
-}
-
-void AudioCodec::set(std::uint16_t value) {
-    if (at_ == kReset)
-        return defaults();
-    if (const auto volume = std::find(std::begin(kVolumes), std::end(kVolumes), at_); volume != std::end(kVolumes)) {
-        const std::size_t n = static_cast<std::size_t>(volume - std::begin(kVolumes)), pair = n & ~std::size_t{1};
-        given_[n] = value;
-        if (value & kUpdate)
-            level_[pair] = given_[pair], level_[pair + 1] = given_[pair + 1];
+    for (unsigned side = 0; side < 2; side++) {
+        volumes_[2 + side] = registers_[kVolume[1] + side] = kConverterEven;
+        volumes_[8 + side] = registers_[kVolume[4] + side] = kConverterEven;
+        registers_[kMixerVolume + side] = 0x145;
+        registers_[kAmplifier + side] = 0x08;
     }
-    // The sequencer's own lists of writes, of which the driver starts these two by their place
-    if (at_ == kSequencer && value == (kStart | kInputUp))
-        registers_[kMixers] = 0x03;
-    if (at_ == kSequencer && value == (kStart | kChipDown))
-        registers_[kPower] = registers_[kMixers] = 0;
-    // What it says of itself stays: its revision, and that it is done with everything.
-    if (at_ != kIdentity && at_ != kBusy)
-        registers_[at_] = value;
-}
-
-Bytes AudioCodec::record(const std::vector<std::int16_t>& heard) const {
-    // Of the four inputs of the left amplifier the first is the console's microphone. The others,
-    // and all of the right one's, lead to plugs with nothing in them.
-    const bool on = (registers_[kPower] & 0x28) == 0x28 && (registers_[kAmplifier] & 0x18) == 0x18 &&
-                    (registers_[kMixerInputs] & 0x08) && (registers_[kMixers] & 0x0A) == 0x02 &&
-                    !(given_[0] & kMute) && (level_[2] & 0xFF);
-    Bytes out(4 * heard.size());
-    if (!on)
-        return out;
-    // In eighths of a decibel: the amplifier has steps of 3/4, the mixer its list, the converter 3/8.
-    const int gain = 6 * ((level_[0] & 0x3F) - 0x1F) + 8 * kMixerDecibels[registers_[kMixerVolume] >> 3 & 7] +
-                     3 * ((level_[2] & 0xFF) - 0xC0) + 8 * kMicrophone;
-    // Whole numbers from here on, so that a run comes out the same everywhere.
-    const std::int64_t factor = std::llround(std::pow(10.0, gain / 160.0) * 65536) * (registers_[kControl] & 0x20 ? -1 : 1);
-    const std::size_t side = registers_[kInterface] & 0x100 ? 2 : 0;  // the two swapped
-    for (std::size_t i = 0; i < heard.size(); i++)
-        wr16(out, 4 * i + side, static_cast<std::uint16_t>(std::clamp<std::int64_t>((heard[i] * factor + 0x8000) >> 16, -32768, 32767)));
-    return out;
+    registers_[kMixerInputs] = 0x09;
+    registers_[kVolume[3]] = 0x9F;  // the right one's address reads as the revision
+    volumes_[6] = 0x1F;
 }
 
 void AudioCodec::start(bool read) {
@@ -94,6 +75,67 @@ void AudioCodec::write(std::uint8_t byte) {
     }
     set(static_cast<std::uint16_t>(high_ << 8 | byte));
     next();
+}
+
+void AudioCodec::set(std::uint16_t value) {
+    if (before_change)
+        before_change();
+    if (at_ == kReset)
+        return defaults();
+    // What it says of itself stays: its revision, and that it is done with everything.
+    if (at_ != kIdentity && at_ != kBusy)
+        registers_[at_] = value;
+    for (std::size_t n = 0; n < std::size(kVolume); n++)
+        if (at_ - kVolume[n] < 2 && (value & kUpdate))
+            for (unsigned side = 0; side < 2; side++)
+                volumes_[2 * n + side] = registers_[kVolume[n] + side] & kVolumeBits[n];
+    // The sequencer's own lists of writes, of which the driver starts these two by their place.
+    // Only what they do to recording is done.
+    if (at_ == kSequencer && value == (kStart | kInputUp))
+        registers_[kMixers] = 0x03;
+    if (at_ == kSequencer && value == (kStart | kChipDown))
+        registers_[kInputPower] = registers_[kMixers] = 0;
+}
+
+std::int32_t AudioCodec::gain(unsigned side) const {
+    const auto on = [&](unsigned at, unsigned left_bit) { return (registers_[at] >> (left_bit - side) & 1) != 0; };
+    const bool speakers = (registers_[kSpeakers] & 0xC0) != 0;
+    // Of the left side the higher bit, but for the speakers' amplifier.
+    const bool open = speakers ? on(kPower, 4) && (registers_[kSpeakers] >> (6 + side) & 1)
+                               : on(kPower, 6) && !on(kPower, 1) && (registers_[kHeadphones] >> (side ? 0 : 4) & 0xF) == 0xF;
+    const int converter = volumes_[2 + side], output = volumes_[(speakers ? 4 : 0) + side];
+    if (!open || !on(kPower, 8) || (registers_[kConverter] & kMute) || !converter || output < kLowest)
+        return 0;
+    const int eighths = 8 * (output - kEven) + 3 * (converter - kConverterEven);
+    return static_cast<std::int32_t>(std::lround(std::pow(10.0, eighths / 160.0) * kUnity));
+}
+
+std::vector<SoundFrame> AudioCodec::play(const std::vector<SoundFrame>& frames) const {
+    const std::int64_t gains[2] = {gain(0), gain(1)};
+    std::vector<SoundFrame> out(frames);
+    for (SoundFrame& frame : out)
+        for (unsigned side = 0; side < 2; side++)
+            frame[side] = louder(frame[side], gains[side]);
+    return out;
+}
+
+std::vector<SoundFrame> AudioCodec::record(const std::vector<std::int16_t>& heard) const {
+    std::vector<SoundFrame> out(heard.size());
+    // Of the four inputs of the left amplifier the first is the console's microphone. The others,
+    // and all of the right one's, lead to plugs with nothing in them.
+    const bool on = (registers_[kInputPower] & 0x28) == 0x28 && (registers_[kAmplifier] & 0x18) == 0x18 &&
+                    (registers_[kMixerInputs] & 0x08) && (registers_[kMixers] & 0x0A) == 0x02 &&
+                    !(registers_[kVolume[3]] & kInputMute) && volumes_[8];
+    if (!on)
+        return out;
+    // In eighths of a decibel: the amplifier has steps of 3/4, the mixer its list, the converter 3/8.
+    const int eighths = 6 * (volumes_[6] - 0x1F) + 8 * kMixerDecibels[registers_[kMixerVolume] >> 3 & 7] +
+                        3 * (volumes_[8] - kConverterEven) + 8 * kMicrophone;
+    const std::int64_t gain = std::llround(std::pow(10.0, eighths / 160.0) * kUnity) * (registers_[kConverter] & 0x20 ? -1 : 1);
+    const unsigned side = registers_[kInterface] & 0x100 ? 1 : 0;  // the two swapped
+    for (std::size_t i = 0; i < heard.size(); i++)
+        out[i][side] = louder(heard[i], gain);
+    return out;
 }
 
 std::uint8_t AudioCodec::read() {

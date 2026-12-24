@@ -16,6 +16,7 @@ Bytes aes_cbc_encrypt(ByteSpan key, ByteSpan iv, ByteSpan data);
 
 // AES-128-CTR with the IV as a 128-bit big-endian counter. Encrypts and decrypts.
 Bytes aes128_ctr(ByteSpan key, ByteSpan iv, ByteSpan data);
+Bytes aes_ctr_crypt(ByteSpan key, ByteSpan iv, ByteSpan data);  // the same with a key of any size
 
 // AES-ECB without padding; the data is a multiple of 16 bytes.
 Bytes aes_ecb_encrypt(ByteSpan key, ByteSpan data);
@@ -23,6 +24,15 @@ Bytes aes_ecb_decrypt(ByteSpan key, ByteSpan data);
 
 // AES-CMAC (OMAC1), 16-byte tag. The key is 16 or 32 bytes.
 Bytes aes_cmac(ByteSpan key, ByteSpan data);
+// The end of one whose blocks so far left `chain`, 16 bytes (zeros: there were none); they are
+// chained as in CBC. The key is of any size, and `rest` is not empty if there were some.
+Bytes aes_cmac_end(ByteSpan key, ByteSpan chain, ByteSpan rest);
+
+// DES with a key of 8 bytes, or triple DES (encrypt, decrypt, encrypt) with 16, whose first
+// half is also the third key, or 24. No padding: the data is a multiple of 8 bytes. With an IV
+// of 8 bytes the blocks are chained (CBC); without one, each is by itself.
+Bytes des_encrypt(ByteSpan key, ByteSpan data, ByteSpan iv = {});
+Bytes des_decrypt(ByteSpan key, ByteSpan data, ByteSpan iv = {});
 
 // XTS-AES-128 over one data unit. tweak16 is the unit's tweak value before it is
 // encrypted with tweak_key. The data is a multiple of 16 bytes, at least 16.
@@ -121,6 +131,8 @@ struct EcCurve {
 Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point);
 // ECDSA (FIPS 186-4) over `hash`; rs is r then s, each half.
 bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, ByteSpan rs);
+// r then s, each as long as the private number. Empty if that is not in [1, n).
+Bytes ecdsa_sign(const EcCurve& curve, ByteSpan private_number, ByteSpan hash, Random& random);
 
 // zlib streams. Inflate stops at the end of the stream and ignores bytes after it;
 // a stream that is corrupt, ends early, or expands past max_output throws FormatError.

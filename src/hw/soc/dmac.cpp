@@ -19,16 +19,14 @@ constexpr std::uint32_t kToFifo = 0x00100000, kStays = 0x40000000, kFifoBlock = 
 constexpr std::uint32_t kFromFifo = 0x00008000, kSourceStays = 0x04000000;
 constexpr std::uint32_t kWraps = 5;                // the address wraps at 16 bytes: a device's port
 constexpr unsigned kLongestChain = 65536;
-constexpr Addr kNothing = 0x1D000000;              // reads as zero, takes anything
-// Every sound is taken for two channels of 16 bits, 48,000 times a second (docs/STANDINS.md).
-constexpr Picoseconds kSoundByte = 1'000'000'000'000 / (48'000 * 4);
 
-// Of the ciphers and hashes: bits 0-2 which, 3-5 how, 7-9 the key, 10 and 11 which piece of a hash.
-constexpr std::uint32_t kWhich = 7, kHow = 0x38, kExternalKey = 0x80, kHmac = 0x20;
+// Of the ciphers and hashes: bits 0-2 which, 3-5 how, 6 DES, 7-9 the key, 10 and 11 which piece of a hash.
+constexpr std::uint32_t kWhich = 7, kHow = 0x38, kDes = 0x40, kExternalKey = 0x80, kKey = 0x380, kHmac = 0x20;
+constexpr std::uint32_t kAlone = 0, kChained = 0x08, kCounter = 0x20;  // how a cipher's blocks go together
+constexpr std::uint32_t kCmac = 0x38;              // how, of a hash
 constexpr std::uint32_t kFirst = 0x400, kMiddle = 0xC00, kLast = 0x800, kPiece = 0xC00;
 constexpr std::uint32_t kOnePlace = 0x10000000;    // of a hash's length: its result goes to one place
 
-bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000); }
 }  // namespace
 
 Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, Random* random)
@@ -39,6 +37,10 @@ Dmac::~Dmac() {
     for (Channel& c : channels_)
         cancel(c);
 }
+
+// What a sound device has at its end of a tag; none: that end is memory.
+std::optional<Addr> Dmac::source_port(const Tag& tag) { return tag.length >> 24 & 0xF ? std::optional<Addr>(tag.src) : std::nullopt; }
+std::optional<Addr> Dmac::target_port(const Tag& tag) { return tag.length >> 28 ? std::optional<Addr>(tag.dst) : std::nullopt; }
 
 void Dmac::cancel(Channel& channel) {
     if (channel.event)
@@ -78,10 +80,10 @@ void Dmac::stop(const Tag& tag, const char* why) {
 
 bool Dmac::run(Channel& channel, const Tag& tag) {
     const std::uint32_t what = tag.command & ~kIgnored;
-    if (keys && !(what & ~(kWhich | kHow | 0x380 | kPiece))) {
+    if (keys && !(what & ~(kWhich | kHow | kDes | kKey | kPiece))) {
         if ((what & kWhich) == 1 || (what & kWhich) == 2)
             return cipher(channel, tag) && done(channel, tag);
-        if ((what & kWhich) == 3)
+        if ((what & kWhich) == 3 && !(what & kDes))
             return hash(channel, tag) && done(channel, tag);
     }
     if (what == kToFifo && (tag.length & ~kLength) == kStays)
@@ -100,7 +102,7 @@ bool Dmac::run(Channel& channel, const Tag& tag) {
     } else if (what == 0x04 && random_) {
         data = random_->bytes(tag.length);
     } else {
-        return stop(tag, "only a copy, a fill, random numbers, AES, SHA-1 and SHA-256 are modelled"), false;
+        return stop(tag, "only a copy, a fill, random numbers, AES, DES, SHA-1, SHA-256 and AES-CMAC are modelled"), false;
     }
     return put(tag, tag.dst, data) && done(channel, tag);
 }
@@ -133,30 +135,63 @@ bool Dmac::put(const Tag& tag, Addr at, ByteSpan data) {
     return true;
 }
 
-// The key of the size that the command names; empty if there is none.
+// The key of the size that the command names; empty if not all of it was ever written.
 ByteSpan Dmac::key(const Channel& channel, const Tag& tag) const {
     const ByteSpan all = tag.command & kExternalKey ? ByteSpan(channel.external_key) : keys->key(tag.key);
-    return all.first(std::min<std::size_t>(all.size(), 8 + (tag.command >> 8 & 3) * 8));
+    const std::size_t size = 8 + (tag.command >> 8 & 3) * 8;
+    return all.first(all.size() < size ? 0 : size);
 }
 
 bool Dmac::cipher(const Channel& channel, const Tag& tag) {
     const std::uint32_t how = tag.command & kHow;
-    const bool encrypt = (tag.command & kWhich) == 1;
+    const bool encrypt = (tag.command & kWhich) == 1, des = tag.command & kDes;
+    const std::size_t block = des ? 8 : 16;
+    if ((how != kAlone && how != kChained && (how != kCounter || des)) || (tag.command & kPiece))
+        return stop(tag, "of the ciphers, only blocks by themselves, chained blocks and AES with a counter are modelled"), false;
     const ByteSpan with = key(channel, tag);
-    if ((how && how != 0x08) || (tag.command & kPiece))
-        return stop(tag, "of AES, only blocks by themselves and chained blocks are modelled"), false;
+    if (with.empty() || with.size() == (des ? 32u : 8u))
+        return stop(tag, "a key slot that was never filled, or a key of a size that the cipher does not have"), false;
+    if (!tag.length || tag.length % block || (tag.length & ~kLength))
+        return stop(tag, "a cipher of something that is not whole blocks"), false;
+    Bytes data(tag.length), chain(how == kAlone ? 0 : block);
+    if (!bus_.read_block(tag.src, data) || (!chain.empty() && !bus_.read_block(tag.iv, chain)))
+        return stop(tag, "its source is not all memory"), false;
+    if (how == kCounter) {
+        // The lowest byte is the first in memory: the drivers turn their counters round.
+        std::reverse(chain.begin(), chain.end());
+        const Bytes out = aes_ctr_crypt(with, chain, data);
+        std::uint64_t more = tag.length / block;
+        for (std::size_t n = block; n-- > 0; more >>= 8)
+            chain[n] = static_cast<std::uint8_t>(more += chain[n]);
+        std::reverse(chain.begin(), chain.end());
+        return put(tag, tag.dst, out) && put(tag, tag.iv, chain);
+    }
+    Bytes out;
+    if (des)
+        out = encrypt ? des_encrypt(with, data, chain) : des_decrypt(with, data, chain);
+    else if (how == kAlone)
+        out = encrypt ? aes_ecb_encrypt(with, data) : aes_ecb_decrypt(with, data);
+    else
+        out = encrypt ? aes_cbc_encrypt(with, chain, data) : aes_cbc_decrypt(with, chain, data);
+    // What the next piece is chained to
+    return put(tag, tag.dst, out) && (chain.empty() || put(tag, tag.iv, ByteSpan(encrypt ? out : data).last(block)));
+}
+
+// Between two pieces the last block of the chain is in memory.
+bool Dmac::cmac(const Channel& channel, const Tag& tag) {
+    const std::uint32_t piece = tag.command & kPiece, length = tag.length & kLength;
+    const bool goes_on = piece == kFirst || piece == kMiddle;
+    const ByteSpan with = key(channel, tag);
     if (with.size() < 16)
         return stop(tag, "a key slot that was never filled, or a key of 64 bits"), false;
-    if (!tag.length || tag.length % 16 || (tag.length & ~kLength))
-        return stop(tag, "AES of something that is not whole blocks"), false;
-    Bytes data(tag.length), chain(16);
-    if (!bus_.read_block(tag.src, data) || (how && !bus_.read_block(tag.iv, chain)))
+    if (!length || (tag.length & ~kLength & ~kOnePlace) || (goes_on && length % 16))
+        return stop(tag, "a hash of nothing, or a piece that is not whole blocks"), false;
+    Bytes data(length), chain(16);
+    if (!bus_.read_block(tag.src, data) || ((piece == kMiddle || piece == kLast) && !bus_.read_block(tag.iv, chain)))
         return stop(tag, "its source is not all memory"), false;
-    if (!how)
-        return put(tag, tag.dst, encrypt ? aes_ecb_encrypt(with, data) : aes_ecb_decrypt(with, data));
-    const Bytes out = encrypt ? aes_cbc_encrypt(with, chain, data) : aes_cbc_decrypt(with, chain, data);
-    // What the next piece is chained to
-    return put(tag, tag.dst, out) && put(tag, tag.iv, ByteSpan(encrypt ? out : data).last(16));
+    if (!goes_on)
+        return put(tag, tag.dst, aes_cmac_end(with, chain, data));
+    return put(tag, tag.iv, ByteSpan(aes_cbc_encrypt(with, chain, data)).last(16));
 }
 
 // Between two pieces the state of the hash is in memory: eight words and the length.
@@ -164,8 +199,10 @@ bool Dmac::hash(const Channel& channel, const Tag& tag) {
     const std::uint32_t how = tag.command & kHow, piece = tag.command & kPiece, length = tag.length & kLength;
     const bool hmac = how & kHmac, goes_on = piece == kFirst || piece == kMiddle;
     const HashKind kind = how & 0x10 ? HashKind::Sha256 : HashKind::Sha1;
+    if (how == kCmac)
+        return cmac(channel, tag);
     if (how & 0x08)
-        return stop(tag, "SHA-224 and AES-CMAC are not modelled"), false;
+        return stop(tag, "SHA-224 is not modelled"), false;
     if (!length || (tag.length & ~kLength & ~kOnePlace) || (goes_on && length % 64))
         return stop(tag, "a hash of nothing, or a piece that is not whole blocks"), false;
     const ByteSpan with = hmac ? key(channel, tag) : ByteSpan();
@@ -200,32 +237,85 @@ bool Dmac::done(Channel& channel, const Tag& tag) {
 
 bool Dmac::paced(const Tag& tag) { return channels_.size() == 16 && (tag.command & kAsks); }
 
-// What the sound devices play is heard as memory gives it to them. S/PDIF is not listened to:
-// it plays what the speakers do.
-bool Dmac::sound(const Tag& tag, Picoseconds began) {
-    const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
-    if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) ||
-        (from && !sound_port(tag.src)) || (to && !sound_port(tag.dst)) || (!from && !to) || !length)
-        return stop(tag, "only what the sound devices ask for is modelled"), false;
-    Bytes data(length);
-    if (!from && !bus_.read_block(tag.src, data))
-        return stop(tag, "its source is not all memory"), false;
-    if (!to && on_sound_taken)
-        data = on_sound_taken(tag.src, began, length);
-    if (!to && !bus_.write_block(tag.dst, data))
-        return stop(tag, "its target is not all memory"), false;
-    if (!from && tag.dst < 0xE04C0000 && tag.dst != kNothing && on_sound)
-        on_sound(began, data);
+// Frames up to `until` of the tag that is playing.
+bool Dmac::move(Channel& channel, std::uint32_t until) {
+    const Tag& tag = channel.playing;
+    if (until <= channel.moved)
+        return true;
+    const std::uint32_t count = until - channel.moved, done = 4 * channel.moved;
+    const std::optional<Addr> from = source_port(tag), to = target_port(tag);
+    // At another rate only the first one's place counts: the others follow it.
+    const std::uint64_t at = sound_frame(channel.began) + channel.before + channel.moved;
+    std::vector<SoundFrame> frames(count);
+    Bytes data(std::size_t{4} * count);
+    if (from) {
+        frames = sound->take(*from, at, count);
+    } else {
+        if (!bus_.read_block(tag.src + done, data))
+            return stop(tag, "its source is not all memory"), false;
+        for (std::size_t n = 0; n < 2 * std::size_t{count}; n++)
+            frames[n / 2][n % 2] = static_cast<std::int16_t>(data[2 * n] | data[2 * n + 1] << 8);
+    }
+    if (to) {
+        sound->give(*to, at, channel.rate, channel.before + channel.moved != 0, frames);
+    } else {
+        for (std::size_t n = 0; n < 2 * std::size_t{count}; n++) {
+            data[2 * n] = static_cast<std::uint8_t>(frames[n / 2][n % 2]);
+            data[2 * n + 1] = static_cast<std::uint8_t>(frames[n / 2][n % 2] >> 8);
+        }
+        if (!bus_.write_block(tag.dst + done, data))
+            return stop(tag, "its target is not all memory"), false;
+    }
+    channel.moved = until;
     return true;
 }
 
+// All transfers go on together: what a mixer gives is made of what it has been given by then.
+void Dmac::catch_up(Picoseconds until, const Channel* over) {
+    std::vector<Channel*> busy;
+    for (Channel& c : channels_)
+        if (c.event) {
+            busy.push_back(&c);
+            until = std::min(until, c.ends);  // what comes behind it is not known yet
+        }
+    if (busy.empty())
+        return;
+    const auto order = [this](const Channel* c) { return sound->order(source_port(c->playing)); };
+    std::stable_sort(busy.begin(), busy.end(), [&](const Channel* a, const Channel* b) { return order(a) < order(b); });
+    for (Channel* c : busy) {
+        const std::uint32_t all = (c->playing.length & kLength) / 4;
+        const std::uint64_t now = sound_frame(std::max(until, c->began)) - sound_frame(c->began);
+        const std::uint64_t due = now * c->rate.frames / c->rate.of;
+        if (!move(*c, c == over ? all : static_cast<std::uint32_t>(std::min<std::uint64_t>(due > c->before ? due - c->before : 0, all))))
+            return;
+    }
+}
+
 void Dmac::start(Channel& channel, const Tag& tag) {
-    const Picoseconds from = channel.event ? channel.ends : now_(), clock = scheduler_.now();
-    channel.ends = from + (tag.length & kLength) * kSoundByte;
-    if (on_sound_passes && tag.length >> 28 && (tag.length >> 24 & 0xF))
-        on_sound_passes(tag.src, tag.dst, from, channel.ends);
-    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag, from] {
-        if (!sound(tag, from))
+    const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
+    const bool goes_on = std::exchange(channel.event, 0) != 0;
+    if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) || (!from && !to) ||
+        !length || length % 4 || !sound)
+        return stop(tag, "only what the sound devices ask for is modelled");
+    const std::optional<SoundRate> rate = sound->rate(source_port(tag), target_port(tag));
+    if (!rate)
+        return stop(tag, "no ports of sound devices, or one whose clock does not run");
+    if (goes_on && *rate == channel.rate) {
+        channel.before += (channel.playing.length & kLength) / 4;
+    } else {
+        channel.began = goes_on ? channel.ends : now_();
+        channel.before = 0;
+    }
+    channel.playing = tag;
+    channel.rate = *rate;
+    channel.moved = 0;
+    // So many frames at 48,000 a second, and what is left of one.
+    const std::uint64_t parts = (channel.before + length / 4) * rate->of;
+    channel.ends = channel.began + sound_time(parts / rate->frames) + parts % rate->frames * sound_time(1) / rate->frames;
+    const Picoseconds clock = scheduler_.now();
+    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag] {
+        catch_up(channel.ends, &channel);
+        if (diag_.stopped())
             return;
         if (tag.command & kInterrupt)
             channel.interrupt |= 1;
@@ -317,6 +407,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x14: c.tag.iv = value; return;
         case 0x18: c.tag.block = value; return;
         case 0x1C:
+            catch_up_sound();
             cancel(c);
             if ((value & 1) && paced(c.tag))
                 stop(c.tag, "what a device asks for is modelled in a chain only");
@@ -324,6 +415,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
                 run(c, c.tag);
             return lines();
         case 0x20:
+            catch_up_sound();
             cancel(c);
             chain(c, value);
             return lines();

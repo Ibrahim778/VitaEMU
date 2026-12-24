@@ -9,11 +9,14 @@
 
 namespace vitaemu {
 
+class UsbNode;
+
 // The device answers at once; how long a packet takes on the wire is the host's to say
 // (it schedules its next one later). Every packet the device takes or gives is
 // acknowledged, so the data toggles are the device's own affair.
 class UsbLink {
 public:
+    enum class Speed { Low, Full, High };  // 1.5, 12 and 480 Mbit/s
     enum class Answer {
         Ack,
         Nak,    // not now: ask again after on_change
@@ -24,7 +27,7 @@ public:
     // The device has its pull-up on: it wants to be seen. False with the cable out.
     virtual bool pulled_up() const = 0;
     // The host holds the bus in reset, then lets go. After the second call the device is at
-    // address 0 and at high speed.
+    // address 0 and at its `speed()`, or at full speed if fall_back() came between the two.
     virtual void begin_bus_reset() = 0;
     virtual void end_bus_reset() = 0;
     // Somebody listens for frames. The host may leave them out while nobody does; on_change
@@ -37,6 +40,14 @@ public:
     virtual Answer in(unsigned endpoint, Bytes& packet) = 0;
     // One OUT packet, at most the endpoint's packet size; it may be empty.
     virtual Answer out(unsigned endpoint, ByteSpan packet) = 0;
+
+    // The fastest it can do. A low speed device pulls up the other data line, so that is seen at once.
+    virtual Speed speed() const { return Speed::High; }
+    // Only for a high speed device, while the bus is in reset: whoever drives the reset knows
+    // no high speed, so it goes on at full speed until the next one. False: it cannot.
+    virtual bool fall_back() { return false; }
+    // For a hub, which passes packets on: the device with this address behind it, or nullptr.
+    virtual UsbNode* behind(unsigned address) { return static_cast<void>(address), nullptr; }
 
     // Called when the pull-up changes, or when an endpoint that said Nak may answer
     // otherwise now. It comes from inside the device: the host only makes a note or

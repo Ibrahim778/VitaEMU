@@ -36,6 +36,7 @@
 #include "hw/usb/lan9500.h"
 #include "hw/usb/net_link.h"
 #include "hw/usb/udc.h"
+#include "hw/usb/usb_hub.h"
 #include "host/usb/usb_host.h"
 #include "machine/cmep_machine.h"
 
@@ -135,8 +136,9 @@ public:
     void set_usb_cable(bool in);
 
     // The network that an adapter in the connector leads to, and the address in the adapter's
-    // EEPROM. Before the first `run`; the network outlives this machine.
-    void attach_network(NetLink& network, const Lan9500::Mac& mac);
+    // EEPROM. Before the first `run`; the network outlives this machine. `through_hub`: a USB
+    // 1.1 hub is between the connector and the adapter, which then runs at full speed.
+    void attach_network(NetLink& network, const Lan9500::Mac& mac, bool through_hub = false);
     // The adapter, which set_controls moves too; a new one each time it goes in. std::logic_error
     // if it goes in without attach_network, or while the cable to the PC is in.
     void set_network_adapter(bool in);
@@ -147,7 +149,7 @@ public:
 
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
-    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
     // How strong the sound at the console's own microphone is at a time; none: silence.
     std::function<std::int16_t(Picoseconds at)> microphone;
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
@@ -353,6 +355,7 @@ private:
     bool usb_cable_ = false;
     NetLink* network_ = nullptr;
     Lan9500::Mac mac_{};
+    bool through_hub_ = false;
     // These let go of what is above, and of the clock, so they are last.
     std::unique_ptr<UsbHost> usb_host_;
     struct Adapter {
@@ -361,6 +364,7 @@ private:
         UsbHostPorts& port;
         NetLink& network;
         Lan9500 chip;
+        std::unique_ptr<UsbHub> hub;  // between the two, or nullptr
     };
     std::unique_ptr<Adapter> adapter_;  // while it is in
 };

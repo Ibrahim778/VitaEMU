@@ -110,19 +110,22 @@ void psp_kernel_starts() {
 
 // Every call answered with 0, as if there were nothing behind any of them. That is no service
 // of an ARM's, but it takes the kernel's drivers on to more of the hardware: the display and
-// its line timer, the clocks, the memory controller. In the end the kernel wants a certificate
-// of the console's checked, and there is none.
+// its line timer, the clocks, the memory controller. At 271 ms the disc driver wants the
+// console's id, whose certificate KIRK 18 has to pass. There is none, and KIRK refuses what it
+// gets. The driver does without; the kernel goes on to its end, which without a title is a loop.
 void psp_kernel_drivers() {
     PspBoot boot(files(), psp_keys(), Bytes(16, 0x5A));
     boot.on_call = [](const PspBoot::Call&) { return std::optional<std::uint64_t>(0); };
     boot.run(600 * kMillisecond);
-    CHECK(boot.diag().stopped() && boot.diag().report().kind == "unknown KIRK command");
-    CHECK(boot.diag().report().detail.find("command 18") != std::string::npos);
+    if (boot.diag().stopped())
+        throw TestFailure(boot.diag().report().kind + ": " + boot.diag().report().detail);
     std::map<std::uint32_t, unsigned> modes;
     for (const PspBoot::Call& call : boot.calls())
         modes[call.mode]++;
-    CHECK(boot.calls().size() == 19);
-    CHECK(modes == (std::map<std::uint32_t, unsigned>{{3, 2}, {4, 2}, {5, 2}, {9, 10}, {10, 2}, {11, 1}}));
+    CHECK(boot.calls().size() == 35);
+    CHECK(modes == (std::map<std::uint32_t, unsigned>{{3, 2}, {4, 9}, {5, 2}, {6, 1}, {9, 18}, {10, 2}, {11, 1}}));
+    CHECK(boot.calls()[18].command == 0x41D && boot.calls()[18].when < 272 * kMillisecond);  // the certificate
+    CHECK(boot.calls().back().when < 420 * kMillisecond);
 }
 
 }  // namespace

@@ -24,6 +24,7 @@ struct Rig {
     Lan9500 chip{kMac, diag};
     std::vector<Bytes> sent;
     int changes = 0;
+    std::size_t largest = 512;  // a bulk packet
 
     explicit Rig(bool ready = true) {
         chip.on_send = [this](ByteSpan f) { sent.emplace_back(f.begin(), f.end()); };
@@ -97,11 +98,11 @@ struct Rig {
     }
 
     void send(const Bytes& transfer, bool empty_at_end = true) {
-        for (std::size_t at = 0; at < transfer.size(); at += 512) {
-            const std::size_t n = std::min<std::size_t>(512, transfer.size() - at);
+        for (std::size_t at = 0; at < transfer.size(); at += largest) {
+            const std::size_t n = std::min(largest, transfer.size() - at);
             CHECK(chip.out(2, ByteSpan(transfer).subspan(at, n)) == Answer::Ack);
         }
-        if (empty_at_end && transfer.size() % 512 == 0)
+        if (empty_at_end && transfer.size() % largest == 0)
             CHECK(chip.out(2, {}) == Answer::Ack);
     }
     // One whole bulk IN transfer; `packets` counts them, the one that ends it included.
@@ -110,10 +111,10 @@ struct Rig {
         int count = 0;
         for (;;) {
             CHECK(chip.in(1, packet) == Answer::Ack);
-            CHECK((packet.size() <= 512 && ++count < 100));
+            CHECK((packet.size() <= largest && ++count < 200));
             all.insert(all.end(), packet.begin(), packet.end());
             // The host's buffer is the burst: a transfer that fills it is over.
-            if (packet.size() < 512 || all.size() == 37 * 512)
+            if (packet.size() < largest || all.size() == 37 * 512)
                 break;
         }
         if (packets)
@@ -809,6 +810,45 @@ void power() {
     CHECK(!rig.diag.stopped());
 }
 
+// Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
+void full_speed() {
+    Rig rig(false);
+    rig.chip.set_powered(true);
+    rig.chip.set_cable(true);
+    rig.chip.begin_bus_reset();
+    CHECK(rig.chip.fall_back());
+    rig.chip.end_bus_reset();
+    rig.nothing(0x00, 5, 1);
+    rig.nothing(0x00, 9, 1);
+    rig.largest = 64;
+    const Bytes slow = rig.read(0x80, 6, 0x200, 0, 39);
+    CHECK((slow.size() == 39 && slow[22] == 64 && slow[23] == 0 && slow[29] == 64 && slow[30] == 0));
+    rig.open();
+    rig.set(kBurstCap, 0x1EC0 / 64);  // as the console's driver sets it at this speed
+
+    // Every size that ends at a packet's end or beside it, both ways.
+    for (std::size_t size : {60, 61, 118, 119, 120, 121, 500, 504, 505, 1514}) {
+        const Bytes f = frame(size);
+        rig.sent.clear();
+        rig.send(command(f));
+        CHECK((rig.sent.size() == 1 && rig.sent[0] == f));
+        rig.chip.receive(f);
+        int packets = 0;
+        const Bytes got = rig.transfer(&packets);
+        CHECK((got.size() >= size + 4 && packets == int(got.size() / 64) + 1));
+        CHECK(std::search(got.begin(), got.end(), f.begin(), f.end()) != got.end());
+    }
+    // A burst is at most the driver's buffer.
+    for (int i = 0; i < 8; i++)
+        rig.chip.receive(frame(1514));
+    CHECK(rig.transfer().size() <= 0x1EC0);
+    CHECK(!rig.diag.stopped());
+
+    // The next reset of the bus finds a high speed host again.
+    rig.enumerate();
+    CHECK(rig.read(0x80, 6, 0x200, 0, 39)[23] == 2);
+}
+
 }  // namespace
 
 void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -820,6 +860,7 @@ void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests)
     tests["lan9500_receive"] = receive;
     tests["lan9500_filter"] = filter;
     tests["lan9500_queue"] = queue;
+    tests["lan9500_full_speed"] = full_speed;
     tests["lan9500_unknown"] = unknown;
     tests["lan9500_power"] = power;
 }

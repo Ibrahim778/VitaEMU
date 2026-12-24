@@ -19,8 +19,23 @@
 #include "core/scheduler.h"
 #include "crypto/crypto.h"
 #include "hw/soc/dma_keyring.h"
+#include "hw/soc/sound_line.h"
 
 namespace vitaemu {
+
+// The sound devices at the ends of controller 4's transfers. An address that is not there is
+// memory, which the controller sees to itself.
+class SoundPorts {
+public:
+    virtual ~SoundPorts() = default;
+    // How fast a transfer goes; none: there are no such ports, or they do not run.
+    virtual std::optional<SoundRate> rate(std::optional<Addr> from, std::optional<Addr> to) = 0;
+    // Transfers of one moment are done by this number, smallest first.
+    virtual unsigned order(std::optional<Addr> from) const = 0;
+    // Frames that go over from this one on (sound_frame).
+    virtual std::vector<SoundFrame> take(Addr from, std::uint64_t at, std::size_t count) = 0;
+    virtual void give(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, const std::vector<SoundFrame>& frames) = 0;
+};
 
 class Dmac : public Device {
 public:
@@ -40,12 +55,10 @@ public:
     std::function<bool(Addr at, ByteSpan data)> on_fifo_write;
     // And one that a tag empties, whose source stays there; none: as above.
     std::function<std::optional<Bytes>(Addr at, std::size_t size)> on_fifo_read;
-    // What memory gave a sound device, and when it began to play; said once it is over.
-    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
-    // A transfer from one sound device to another begins, and will last until then.
-    std::function<void(Addr from, Addr to, Picoseconds began, Picoseconds ends)> on_sound_passes;
-    // What a sound device recorded since then, asked for once it is over; none: silence.
-    std::function<Bytes(Addr from, Picoseconds began, std::size_t size)> on_sound_taken;
+    std::shared_ptr<SoundPorts> sound;                            // of the controller that has them: number 4
+    // The sound transfers as far as they are by now. For whoever is about to change what a
+    // sound device does; they are caught up by themselves as each tag ends.
+    void catch_up_sound() { catch_up(now_(), nullptr); }
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -62,6 +75,11 @@ private:
         std::uint32_t coherency = 0, iv_coherency = 0, fill = 0, current = 0, interrupt = 0;
         std::uint64_t event = 0;               // not 0: busy, with a tag that takes its time
         Picoseconds ends = 0;                  // when that one is done
+        Tag playing;                           // that one
+        Picoseconds began = 0;                 // when the first one of its row did, each going on where another ended
+        SoundRate rate;
+        std::uint64_t before = 0;              // frames of the row in front of this tag
+        std::uint32_t moved = 0;               // frames of this tag
         std::array<std::uint8_t, 0x40> external_key{};
     };
     bool run(Channel& channel, const Tag& tag);
@@ -69,11 +87,15 @@ private:
     bool from_fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
     bool hash(const Channel& channel, const Tag& tag);
+    bool cmac(const Channel& channel, const Tag& tag);
     ByteSpan key(const Channel& channel, const Tag& tag) const;
     bool put(const Tag& tag, Addr at, ByteSpan data);
     bool done(Channel& channel, const Tag& tag);
     bool paced(const Tag& tag);
-    bool sound(const Tag& tag, Picoseconds began);
+    static std::optional<Addr> source_port(const Tag& tag);
+    static std::optional<Addr> target_port(const Tag& tag);
+    void catch_up(Picoseconds until, const Channel* over);
+    bool move(Channel& channel, std::uint32_t until);
     void start(Channel& channel, const Tag& tag);
     void chain(Channel& channel, std::uint32_t first);
     void cancel(Channel& channel);

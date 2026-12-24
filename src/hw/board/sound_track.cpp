@@ -5,16 +5,8 @@
 
 namespace vitaemu {
 
-namespace {
-// Rounded: a piece that goes on where another ended begins at the next frame.
-std::uint64_t frame_at(Picoseconds time) {
-    constexpr Picoseconds kSecond = 1'000'000'000'000;
-    return time / kSecond * kSoundRate + (time % kSecond * kSoundRate + kSecond / 2) / kSecond;
-}
-}  // namespace
-
 void SoundTrack::add(Picoseconds at, ByteSpan samples) {
-    std::size_t place = static_cast<std::size_t>(std::max(frame_at(at), taken_) - taken_) * 2;
+    std::size_t place = static_cast<std::size_t>(std::max(sound_frame(at), taken_) - taken_) * 2;
     const std::size_t count = samples.size() / 4 * 2;
     if (samples_.size() < place + count)
         samples_.resize(place + count);
@@ -23,7 +15,7 @@ void SoundTrack::add(Picoseconds at, ByteSpan samples) {
 }
 
 std::vector<std::int16_t> SoundTrack::take(Picoseconds until) {
-    const std::uint64_t end = std::max(frame_at(until), taken_);
+    const std::uint64_t end = std::max(sound_frame(until), taken_);
     std::vector<std::int16_t> out(static_cast<std::size_t>(end - taken_) * 2);
     const std::size_t have = std::min(out.size(), samples_.size());
     for (std::size_t i = 0; i < have; i++)

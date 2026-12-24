@@ -47,6 +47,9 @@ driver decides which matter. An unknown register, request or bit stops the run.
 | Frame to the chip | 8 bytes: length with first and last piece marked, length again | the next begins at a multiple of 4 |
 | Frame from the chip | status word with the length, 2 empty bytes | check sequence (4), and with the receive checksum on 2 more; the length counts both |
 
+With `--usb-hub` a USB 1.1 hub is between the console and the adapter, which then runs at full speed, 12 Mbit/s, over the OHCI controller
+([usb.md](usb.md)).
+
 Resets, the PHY and the EEPROM answer at once. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
 real chip.
 

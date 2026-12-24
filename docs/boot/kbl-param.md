@@ -172,4 +172,5 @@ mode with the game card SD initialised; `0x80000` SD mode.
   `0x40` IRS-002, `0x41` IRT-002, `0x60` IRS-1001, `0x70`/`0x72` DOL-1001/1002,
   `0x80`/`0x82` USS-1001/1002. Examples: `0x00416000` PDEL-1000 devkit, `0x00406000`
   PCH-1000, `0x00805038` PCH-2000, `0x00703030` PS TV.
-- **Hardware info 2** (2.10 and later): 0 on a fat console, 7 or `0x247` on slim.
+- **Hardware info 2** (2.10 and later): 0 on a fat console, 7 or `0x247` on slim. Bits 0 and 3
+  choose the LCD driver ([display.md](../hardware/display.md#oled-or-lcd)), bit 6 says which audio codec.
