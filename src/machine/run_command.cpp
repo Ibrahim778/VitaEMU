@@ -281,11 +281,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             const Controls keys = request.controls(), was = std::exchange(next, keys);
             next.usb_cable = was.usb_cable;  // the keys move them from where the steps left them
             next.network_adapter = was.network_adapter;
+            next.charger = was.charger;
+            next.battery = was.battery;
             if (const std::string why = plugs.press(keys, next); !why.empty())
                 say(why);
         }
         if (next.network_adapter != user.network_adapter)
             say(next.network_adapter ? "network: the adapter is in" : "network: the adapter is out");
+        if (next.charger != user.charger)
+            say(next.charger ? "charger: it is in" : "charger: it is out");
         if (next != user)
             on->set_controls(user = next);
     };

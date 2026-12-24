@@ -35,10 +35,11 @@ Charger, two bytes each:
 | Register | Holds |
 |---|---|
 | `0xA0` | version `80 31`. The firmware looks after the charge only with `80` first |
-| `0xA1` | status. First byte: bit 0 adapter, bit 1 battery, bit 2 charging. Second: bit 5 the adapter's charge on |
-| `0xA2` | the USB side: 0, no cable |
-| `0xA3` | control. First byte bit 6: charge from the adapter. Second byte bit 7: battery charge off |
-| `0xA4`-`0xA8` | currents and settings, kept as written |
+| `0xA1` | status. First byte: bit 0 charger, bit 1 battery, bit 2 charging. Second: bit 4 charging, bit 5 the charger's charge on, bit 7 the USB cable's |
+| `0xA2` | the USB side. Second byte: bits 2-3 the type, 1 for a PC, bit 6 its voltage is there, bit 7 it may charge. 0 without a cable |
+| `0xA3` | control. First byte: bit 7 no charge from the USB cable, bit 6 none from the charger, bit 2 the light follows the charge, bit 0 the light on. Second byte bit 7: no charge at all |
+| `0xA4`-`0xA6` | currents, 100 mA a step in the upper half of the first byte: into the battery, from the charger, from the USB cable |
+| `0xA7`, `0xA8` | settings, kept as written |
 
 Gauge, 16 bits, the low byte first: `0x06` temperature and `0x20` its own (0.1 K), `0x08` mV, `0x10`
 remaining mAh, `0x12` full, `0x3C` design, `0x14` mA (signed), `0x16` minutes to empty, `0x28` health,
@@ -50,7 +51,27 @@ block in data flash, the data's version.
 
 `Battery` (`src/hw/board/battery.h`) is what the chips report: by default 80 %, 3950 mV, 250 mA out,
 25 C, no charger. `ErnieConfig::battery` sets it at the start, `ErnieBoard::set_battery` later; the
-firmware sees a change within 6 s. Nothing moves by itself: charging does not raise the level.
+firmware sees a change within 6 s. This one stays as it is.
+
+`BatteryCell` is one that empties and charges, a step each second on the syscon's clock. It takes the other's place
+with `--battery <percent>`, or from the first `battery <percent>` or `charger in` of an input script on. The console
+takes 250 mA while it is on. The charger, or the USB cable (100 mA, 500 once the console has agreed with the PC),
+gives what the syscon allows, and what is left over goes into the battery. Percent, mAh, voltage, current and
+temperature follow (`docs/STANDINS.md` 280-286). The kernel's power status (`0x0800`) then says:
+
+| | First byte | Second |
+|---|---|---|
+| Battery only | `0x40` | 0 |
+| Charger, charging | `0xE6` | 0 |
+| Charger, full | `0x64` | 0 |
+| USB cable, charging | `0xD2` | 1 |
+
+Bit 1 is the one the shell's charging icon goes by.
+
+What the 3.65 firmware does as it empties, by itself: at about 15 % and again at 11 % it raises bits of the sleep
+factor (`0x0003`), at 88 to 93 mAh (4 %) it closes the link, puts the SoC into reset and takes the board's power away.
+When off, it looks at the battery only every half minute. The button does nothing below about 12 %; with the charger in,
+5 % was enough. Tested by `battery_cell`, `power_chips` and `ernie_real_charge`.
 
 The syscon's commands for it (`0x0800` power status, `0x0900`, `0x0901`, `0x0980`-`0x098C`) answer
 from these.

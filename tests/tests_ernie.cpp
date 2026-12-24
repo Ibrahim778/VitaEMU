@@ -443,17 +443,108 @@ void power_chips() {
     battery.percent = 50, battery.charger = true;
     chip.set_battery(battery);
     CHECK(read(chip, 0x10) == std::make_pair(1105u & 0xFF, 1105u >> 8));
-    CHECK(read(chip, 0xA1).first == 0x07);
-    write(chip, {0xA3, 0x00, 0x80});  // the battery's charge switched off
-    CHECK(read(chip, 0xA1).first == 0x03);
-    write(chip, {0xA3, 0x40, 0x00});  // the adapter's on
-    CHECK(read(chip, 0xA1) == std::make_pair(0x07u, 0x20u));
+    CHECK(read(chip, 0xA1) == std::make_pair(0x07u, 0x30u) && read(chip, 0xA2) == std::make_pair(0u, 0u));
+    write(chip, {0xA3, 0x00, 0x80});  // the battery is not to be charged
+    CHECK(read(chip, 0xA1) == std::make_pair(0x03u, 0x20u) && !chip.limits().battery);
+    write(chip, {0xA3, 0x40, 0x00});  // nor from the charger
+    CHECK(read(chip, 0xA1) == std::make_pair(0x03u, 0u) && !chip.limits().charger && chip.limits().usb && chip.limits().battery);
+    battery.charger = false, battery.usb = true;
+    chip.set_battery(battery);
+    CHECK(read(chip, 0xA1) == std::make_pair(0x06u, 0x90u) && read(chip, 0xA2) == std::make_pair(0u, 0xC4u));
+    write(chip, {0xA3, 0x80, 0x00});  // nor from the USB cable
+    CHECK(read(chip, 0xA1) == std::make_pair(0x02u, 0u) && !chip.limits().usb && chip.limits().charger);
+    // One that is counted is charging when a current goes into it.
+    battery.charger = true, battery.milliamps = 0;
+    chip.set_battery(battery, true);
+    CHECK(read(chip, 0xA1) == std::make_pair(0x03u, 0x20u));
+    battery.milliamps = 1;
+    chip.set_battery(battery, true);
+    CHECK(read(chip, 0xA1) == std::make_pair(0x07u, 0x30u));
+    // The light: off, following the charge, on.
+    unsigned changes = 0;
+    chip.on_change = [&changes] { changes++; };
+    CHECK(!chip.light());
+    write(chip, {0xA3, 0x04, 0x00});
+    CHECK(chip.light());
+    battery.milliamps = 0;
+    chip.set_battery(battery, true);
+    CHECK(!chip.light());
+    write(chip, {0xA3, 0x01, 0x00});
+    CHECK(chip.light() && changes == 2);
+    // The currents, each in its own register; 0xA5 was written above.
+    CHECK(chip.limits().charge_ma == 500 && chip.limits().charger_ma == 1200 && chip.limits().usb_ma == 100);
+    write(chip, {0xA4, 0x6F, 0x00});
+    write(chip, {0xA5, 0x90, 0x00});
+    write(chip, {0xA6, 0x50, 0x00});
+    CHECK(chip.limits().charge_ma == 600 && chip.limits().charger_ma == 900 && chip.limits().usb_ma == 500);
     write(chip, {0x00, 0x01, 0x00});
     CHECK(read(chip, 0x00) == std::make_pair(0x20u, 0x05u));
     CHECK(throws<UnmappedOffset>([&] { (void)read(chip, 0x99); }));
     CHECK(throws<UnmappedOffset>([&] { (void)read(chip, 0xA9); }));
     CHECK(throws<UnmappedOffset>([&] { write(chip, {0xA1, 0, 0}); }));
     CHECK(throws<UnmappedOffset>([&] { write(chip, {0x00, 0x99, 0x00}); }));
+}
+
+// The battery by itself, over hours.
+void battery_cell() {
+    const ChargeLimits limits;
+    const auto run = [](BatteryCell& cell, unsigned seconds, unsigned load, const ChargeLimits& may) {
+        while (seconds--)
+            cell.second(load, may);
+    };
+    CHECK(throws<std::invalid_argument>([] { BatteryCell(101); }));
+    for (unsigned p = 0; p <= 100; p++)
+        CHECK(BatteryCell(p).reading().percent == p);
+    unsigned before = 0;
+    for (unsigned p = 0; p <= 100; p++) {  // fuller is more volts
+        const unsigned volts = BatteryCell(p).reading().millivolts;
+        CHECK(volts > before && volts > 3200 && volts <= 4200);
+        before = volts;
+    }
+    CHECK(BatteryCell(80).reading().millivolts / 10 == Battery{}.millivolts / 10);  // as the one that stays
+
+    // An hour of 221 mA is a tenth of it. Then it is empty, and stays that.
+    BatteryCell cell(50);
+    run(cell, 3600, 221, limits);
+    CHECK(cell.reading().percent == 40 && cell.reading().milliamps == -221 && cell.reading().temperature == 250);
+    run(cell, 5 * 3600, 221, limits);
+    CHECK(cell.reading().percent == 0 && cell.reading().millivolts < 3300);
+
+    // The charger: what the console takes comes first, and the battery's own limit counts.
+    cell.set_supply(true, false);
+    cell.second(250, limits);
+    CHECK(cell.reading().milliamps == 500 && cell.reading().charger && !cell.reading().usb);
+    ChargeLimits may = limits;
+    may.charge_ma = 1500;
+    cell.second(250, may);
+    CHECK(cell.reading().milliamps == 950);
+    run(cell, 600, 250, may);
+    CHECK(cell.reading().temperature == 250 + 950 / 20);
+    // Near the end the current falls and the voltage stands; full, it stops.
+    cell.set_percent(95);
+    cell.second(0, may);
+    const int near = cell.reading().milliamps;
+    CHECK(near > 0 && near < 500 && cell.reading().millivolts <= 4200);
+    unsigned hours = 0;
+    while (cell.reading().milliamps > 0 && ++hours < 10)
+        run(cell, 3600, 0, may);
+    CHECK(hours < 10 && cell.reading().percent == 100 && cell.reading().temperature == 250);
+    cell.set_supply(false, false);
+    cell.second(250, may);
+    CHECK(cell.reading().percent == 99 && cell.reading().milliamps == -250);
+
+    // What the syscon forbids.
+    cell.set_percent(50);
+    cell.set_supply(true, true);
+    may.battery = false;
+    cell.second(250, may);
+    CHECK(cell.reading().milliamps == 0);
+    may.battery = true, may.charger = false;
+    cell.second(50, may);
+    CHECK(cell.reading().milliamps == 50);  // the USB cable's 100
+    may.usb = false;
+    cell.second(50, may);
+    CHECK(cell.reading().milliamps == -50);
 }
 
 void k0r_adc() {
@@ -1435,6 +1526,85 @@ void ernie_real_sleep() {
     }
 }
 
+// A battery that empties, as the syscon's own firmware takes it: it says that it charges, from the
+// charger or the USB cable, says when it is low, and switches the console off before it is empty.
+void ernie_real_charge() {
+    Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
+    soc.long_frames();
+    soc.handshake(real_keys().keyset(0xB), 0xB);
+    ErnieBoard& b = soc.rig.board;
+    const auto wait = [&](unsigned seconds) { must_run(soc.rig, b.now() + seconds * 1000 * kMs); };
+    const auto status = [&] { return soc.good(0x0800); };
+    const auto supply = [&] {  // what every answer says of it: 0x08 the charger, 0x10 the USB cable
+        soc.good(0x0100);
+        return soc.rx[0] & 0x18;
+    };
+    const auto cap = [&] { return rd16(soc.good(0x0900), 0); };
+    Controls c;
+    const auto set = [&](unsigned percent) {
+        c.battery.percent = static_cast<std::uint8_t>(percent), c.battery.turn++;
+        b.set_controls(c);
+    };
+    const auto power = [&] {
+        c.buttons = button::power;
+        b.set_controls(c);
+        wait(4);
+        c.buttons = 0;
+        b.set_controls(c);
+        wait(3);
+    };
+    wait(1);
+    CHECK(b.battery() == Battery{});  // nobody spoke of it yet
+
+    set(50);
+    wait(60);
+    CHECK(status() == (Bytes{0x40, 0}) && supply() == 0 && cap() == 1112 && b.battery().milliamps == -250 && !b.charging_light());
+    c.charger = true;
+    b.set_controls(c);
+    wait(10);
+    CHECK(status() == (Bytes{0xE6, 0}) && supply() == 0x08 && b.charging_light() && b.battery().milliamps == 950);  // 1200 less the 250 it takes
+    wait(300);
+    CHECK(cap() > 1180);
+    set(100);
+    wait(10);
+    CHECK(status() == (Bytes{0x64, 0}) && !b.charging_light() && b.battery().milliamps == 0 && b.battery().percent == 100);
+    c.charger = false, c.usb_cable = true;
+    b.set_controls(c);
+    set(50);
+    wait(10);
+    CHECK(status() == (Bytes{0x50, 1}) && supply() == 0x10 && b.battery().milliamps == -150);  // 100 mA for one who has not asked
+    soc.good(0x089A, Bytes{3});
+    wait(10);
+    CHECK(status() == (Bytes{0xD2, 1}) && b.battery().milliamps == 250);
+    c.usb_cable = false;
+    b.set_controls(c);
+
+    // Low: the syscon tells the console, and only then.
+    CHECK(soc.good(0x0003)[2] == 0);
+    set(11);
+    wait(40);
+    CHECK(soc.good(0x0003)[2] == 0x0B);
+
+    // Nearly empty: off, and the button does nothing until there is something in it.
+    set(5);
+    wait(40);
+    CHECK(b.soc_on() && b.board_power());
+    set(3);
+    wait(30);
+    CHECK(!b.soc_on() && !b.link_open() && !b.board_power() && !b.memory_kept() && b.battery().milliamps == -1);
+    wait(130);
+    power();
+    CHECK(!b.board_power());
+    c.charger = true;
+    b.set_controls(c);
+    wait(40);
+    CHECK(b.battery().milliamps == 1199 && b.charging_light());  // it charges while it is off
+    set(20);
+    wait(130);
+    power();
+    CHECK(b.board_power() && b.soc_on());
+}
+
 // The battery commands of the kernel's driver, and a change at run time.
 void ernie_real_battery() {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -1460,11 +1630,11 @@ void ernie_real_battery() {
     Battery next;
     next.percent = 42, next.charger = true, next.milliamps = 1200, next.millivolts = 3800, next.temperature = 310;
     after(next);
-    CHECK(read(0x0800) == (Bytes{0xE0, 0}));  // on the adapter, a battery, charging
+    CHECK(read(0x0800) == (Bytes{0xE6, 0}));  // on the adapter, a battery, charging
     CHECK(read(0x0900) == word(928) && read(0x0901) == word(3800) && read(0x0983) == word(1200) && read(0x0981) == word(3041));
     next.percent = 100, next.milliamps = 0;
     after(next);
-    CHECK(read(0x0800) == (Bytes{0x60, 0}) && read(0x0900) == word(2210));  // full: no longer charging
+    CHECK(read(0x0800) == (Bytes{0x64, 0}) && read(0x0900) == word(2210));  // full: no longer charging
     after(Battery{});
     CHECK(read(0x0800) == (Bytes{0x40, 0}));
 }
@@ -1602,6 +1772,8 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_power"] = ernie_machine_power;
     tests["ernie_machine_restart"] = ernie_machine_restart;
     tests["ernie_machine_frame"] = ernie_machine_frame;
+    tests["battery_cell"] = battery_cell;
+    tests["ernie_real_charge"] = ernie_real_charge;
     tests["ernie_real_battery"] = ernie_real_battery;
     tests["ernie_real_connector"] = ernie_real_connector;
     tests["ernie_real_commands"] = ernie_real_commands;

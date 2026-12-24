@@ -86,6 +86,15 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (where != "in" && where != "out")
             throw std::invalid_argument("the network's adapter goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.network_adapter = in; }});
+    } else if (what == "charger") {
+        std::string where;
+        in >> where;
+        if (where != "in" && where != "out")
+            throw std::invalid_argument("the charger goes in or out");
+        out.push_back({at, [in = where == "in"](Controls& c) { c.charger = in; }});
+    } else if (what == "battery") {
+        const auto percent = static_cast<std::uint8_t>(number(in, 100));
+        out.push_back({at, [percent](Controls& c) { c.battery.percent = percent, c.battery.turn++; }});
     } else if (what == "tilt") {
         const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
         out.push_back({at, [pitch, roll](Controls& c) { c.motion.pitch = pitch, c.motion.roll = roll; }});
