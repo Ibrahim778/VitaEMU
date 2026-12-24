@@ -5,6 +5,7 @@
 #include <chrono>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -12,6 +13,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+
+#include "motion_keys.h"
 
 using Clock = std::chrono::steady_clock;
 
@@ -42,11 +45,19 @@ struct Window::State {
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
     Clock::time_point shown{};
+    std::optional<POINT> dragged;  // the right button's last place, in points of the picture
+    int wheeled = 0;               // of the wheel, what has not made a step yet
 
     void key(int code, bool down, bool again) {
         const std::lock_guard hold(lock);
         if (code == 'U' && down && !again)
             controls.usb_cable = !controls.usb_cable;
+        if (code == 'R' && down)
+            motion_keys::flat(controls.motion);
+        if (code == 'T' && down && !again)
+            motion_keys::upright(controls.motion);
+        if (code == 'G')
+            controls.motion.shake = down;
         for (const auto& k : kKeys)
             if (k.key == code)
                 controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
@@ -72,12 +83,43 @@ struct Window::State {
         };
         controls.front[0] = {true, part(x, at.left, at.right, 1920), part(y, at.top, at.bottom, 1088)};
     }
+    // The right button pressed (`begins`) or moved with it held.
+    void tilt(HWND of, int x, int y, bool begins) {
+        RECT area;
+        GetClientRect(of, &area);
+        const std::lock_guard hold(lock);
+        const RECT at = place(area);
+        if (at.right <= at.left || at.bottom <= at.top || (!begins && !dragged))
+            return;
+        const POINT to{(x - at.left) * 960 / (at.right - at.left), (y - at.top) * 544 / (at.bottom - at.top)};
+        if (!begins)
+            motion_keys::drag(controls.motion, dragged->x, dragged->y, to.x, to.y);
+        dragged = to;
+    }
+    void wheel(int delta) {
+        const std::lock_guard hold(lock);
+        wheeled += delta;
+        motion_keys::turn(controls.motion, wheeled / WHEEL_DELTA);
+        wheeled %= WHEEL_DELTA;
+    }
+    void retitle(HWND of) {
+        std::string text;
+        {
+            const std::lock_guard hold(lock);
+            text = motion_keys::title(controls.motion);
+        }
+        SetWindowTextA(of, text.c_str());
+    }
     void let_go(bool everything) {
         const std::lock_guard hold(lock);
         if (everything) {
             const bool cable = controls.usb_cable;  // that stays in
+            auto motion = controls.motion;          // and it stays as it is held
+            motion.shake = false;
             controls = {};
             controls.usb_cable = cable;
+            controls.motion = motion;
+            dragged.reset();
         }
         controls.front[0].down = false;
     }
@@ -120,8 +162,27 @@ struct Window::State {
         case WM_ERASEBKGND: return 1;
         case WM_KEYDOWN:
         case WM_KEYUP:
-            if (self)
+            if (self) {
                 self->key(static_cast<int>(w), message == WM_KEYDOWN, l & 1 << 30);
+                self->retitle(window);
+            }
+            return 0;
+        case WM_RBUTTONDOWN:
+            SetCapture(window);
+            if (self)
+                self->tilt(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), true);
+            return 0;
+        case WM_RBUTTONUP:
+            if (!(w & MK_LBUTTON))
+                ReleaseCapture();
+            if (self)
+                self->dragged.reset();
+            return 0;
+        case WM_MOUSEWHEEL:
+            if (self) {
+                self->wheel(GET_WHEEL_DELTA_WPARAM(w));
+                self->retitle(window);
+            }
             return 0;
         case WM_LBUTTONDOWN:
             SetCapture(window);
@@ -129,9 +190,14 @@ struct Window::State {
         case WM_MOUSEMOVE:
             if (self && (w & MK_LBUTTON))
                 self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)));
+            if (self && (w & MK_RBUTTON)) {
+                self->tilt(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), false);
+                self->retitle(window);
+            }
             return 0;
         case WM_LBUTTONUP:
-            ReleaseCapture();
+            if (!(w & MK_RBUTTON))
+                ReleaseCapture();
             [[fallthrough]];
         case WM_KILLFOCUS:  // what is held then would stay held
             if (self)

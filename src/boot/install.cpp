@@ -4,8 +4,10 @@
 #include <cstdio>
 
 #include "crypto/crypto.h"
+#include "firmware/motion_update.h"
 #include "firmware/slb2.h"
 #include "firmware/syscon_update.h"
+#include "hw/motion/motion_calibration.h"
 #include "storage/volume_format.h"
 
 namespace vitaemu {
@@ -88,7 +90,21 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
     for (const Bytes& package : pup.syscon_updates)
         if (syscon_update_header(package).hardware_info == kSysconBoard)
             console.syscon_update() = package;
+    if (const auto it = pup.motion_updates.find(kMotionBoardType); it != pup.motion_updates.end())
+        give_motion_chip(console, it->second);
     seal_console_data(console, seeds, pup.version, pup.package_versions);
+}
+
+void give_motion_chip(Console& console, ByteSpan package) {
+    Bytes flash = motion_flash_image(parse_motion_program(package), kMotionBoardType, console.motion_flash());
+    const SensorScale scale;
+    const Bytes blocks[] = {neutral_inertial_block(scale, kMotionBoardType), neutral_compass_block(scale)};
+    for (std::size_t n = 0; n < std::size(blocks); n++) {
+        const auto at = flash.begin() + kMotionBlockAt[n];
+        if (std::all_of(at, at + 0x400, [](std::uint8_t b) { return b == 0xFF; }))  // its page is erased
+            std::copy(blocks[n].begin(), blocks[n].end(), at);
+    }
+    console.motion_flash() = std::move(flash);
 }
 
 ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, const LoaderKeys& keys) {

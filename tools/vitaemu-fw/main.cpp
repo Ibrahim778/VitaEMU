@@ -25,6 +25,7 @@
 #include "firmware/installer.h"
 #include "firmware/keys.h"
 #include "firmware/keys_page.h"
+#include "firmware/motion_update.h"
 #include "firmware/pup.h"
 #include "firmware/sce.h"
 #include "firmware/syscon_update.h"
@@ -43,6 +44,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
+        "  vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
         "                     [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]\n"
@@ -61,6 +63,8 @@ void usage(std::FILE* to) {
         "             switched on, and 96-127 are drawn by second_loader.\n"
         "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
         "             which install lays out and formats either way.\n"
+        "console motion gives a console that was installed before VitaEMU had it the motion\n"
+        "             sensor chip of an update. Its storage is not touched.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
         "             --overlay writes only a file for later changes; the storage itself is\n"
         "             rebuilt from the PUP on each run.\n"
@@ -243,6 +247,17 @@ int console_card(const std::string& dir, const std::string& what) {
     return 0;
 }
 
+int console_motion(const std::string& dir, const std::string& pup_path, const std::string& keys_option) {
+    Console console = Console::load(dir);
+    const std::optional<Bytes> package = find_motion_package(read_file(pup_path), load_keys(keys_option), kMotionBoardType);
+    if (!package)
+        throw std::runtime_error("this update has no program for the motion sensor chip");
+    give_motion_chip(console, *package);
+    console.save_motion(dir);
+    std::printf("%s has its motion sensor chip\n", dir.c_str());
+    return 0;
+}
+
 int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
     const bool to_image = options.count("image") != 0, to_overlay = options.count("overlay") != 0;
     if (to_image == to_overlay)
@@ -420,6 +435,8 @@ int main(int argc, char** argv) {
             return console_new(positional[2], options, release, dips);
         if (command == "console" && positional.size() == 4 && positional[1] == "card")
             return console_card(positional[2], positional[3]);
+        if (command == "console" && positional.size() == 4 && positional[1] == "motion")
+            return console_motion(positional[2], positional[3], keys_dir);
         if (command == "install" && positional.size() == 2)
             return install(positional[1], options, keys_dir);
         if (command == "put" && positional.size() == 3)

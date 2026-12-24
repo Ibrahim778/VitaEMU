@@ -27,9 +27,13 @@ struct InstallResult {
 std::uint32_t required_sectors(const PupImages& pup);
 
 // The one-time part of an installation: records the firmware version in the console
-// (SMI leaf, syscon version sector) and gives it the update's syscon firmware, if there is
-// one for its board. Call before write_firmware.
+// (SMI leaf, syscon version sector) and gives it the update's syscon firmware and motion
+// sensor chip, if there are any for its boards. Call before write_firmware.
 void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys, const ConsoleSeeds& seeds);
+
+// Puts the program of this decrypted package into the console's motion sensor chip. The
+// chip's calibration stays; where it has none, it gets ours. FormatError for a bad package.
+void give_motion_chip(Console& console, ByteSpan package);
 
 // The constants this update's second_loader derives console keys from. The loader is
 // decrypted the way stage 0 does it. Throws FormatError for a loader build the

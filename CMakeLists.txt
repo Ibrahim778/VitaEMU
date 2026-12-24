@@ -107,7 +107,7 @@ add_library(vitaemu_boot STATIC
     src/boot/loader_image.cpp
     src/boot/image_constants.cpp
     src/boot/install.cpp)
-target_link_libraries(vitaemu_boot PUBLIC vitaemu_firmware vitaemu_storage vitaemu_console)
+target_link_libraries(vitaemu_boot PUBLIC vitaemu_firmware vitaemu_storage vitaemu_console PRIVATE vitaemu_motion_sensors)
 
 add_library(vitaemu_core STATIC
     src/core/bus.cpp
@@ -359,6 +359,8 @@ set(motion_sensors_tests
 
 # Package, console folder, controls.
 set(motion_update_tests
+    motion_update_parses motion_update_refuses motion_flash_layout motion_console_folder motion_script motion_drag
+    motion_update_real
     )
 
 foreach(t

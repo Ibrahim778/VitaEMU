@@ -33,9 +33,10 @@ public:
     // Throws FormatError naming the file that is missing, the wrong size or unreadable.
     static Console load(const std::filesystem::path& dir);
     void save(const std::filesystem::path& dir) const;
-    // Writes only what an installation changes (idstorage, syscon storage, console.json)
-    // into an existing console directory. The keys are written once, by save, and never
-    // again: losing them would make the console's storage unreadable for good.
+    // Writes only what an installation changes (idstorage, syscon storage, the chips'
+    // firmware, console.json) into an existing console directory. The keys are written
+    // once, by save, and never again: losing them would make the console's storage
+    // unreadable for good.
     void save_state(const std::filesystem::path& dir) const;
     // Only what the syscon holds: its storage, its scratchpad and its clock.
     void save_syscon(const std::filesystem::path& dir) const;
@@ -51,6 +52,12 @@ public:
     // update without one for this board.
     Bytes& syscon_update() { return syscon_update_; }
     const Bytes& syscon_update() const { return syscon_update_; }
+    // The motion sensor chip's whole flash, its program and calibration (firmware/
+    // motion_update.h). Empty for a console that has no chip: one installed before VitaEMU
+    // had it. save_motion writes it, for when the chip has changed it.
+    Bytes& motion_flash() { return motion_flash_; }
+    const Bytes& motion_flash() const { return motion_flash_; }
+    void save_motion(const std::filesystem::path& dir) const;
     // The syscon's scratchpad, a store of its own beside NVS.
     Bytes& scratchpad() { return scratchpad_; }
     const Bytes& scratchpad() const { return scratchpad_; }
@@ -104,6 +111,7 @@ private:
     Bytes scratchpad_;
     std::optional<Clock> clock_;
     Bytes syscon_update_;
+    Bytes motion_flash_;
     RsaPrivateKey smi_key_;
     std::uint32_t installed_version_ = 0;
 };
