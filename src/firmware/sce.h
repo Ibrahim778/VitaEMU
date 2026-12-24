@@ -25,6 +25,7 @@ struct SceSegment {
 struct SpkgInfo {
     std::uint32_t type;
     std::uint64_t update_version, part_index, total_parts;
+    std::uint32_t target;  // of a motion sensor chip's package: the board type it is for
 };
 
 // No key in the store decrypted the container's metadata.

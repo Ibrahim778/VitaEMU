@@ -6,6 +6,7 @@
 #include <string>
 
 #include "common/io.h"
+#include "firmware/motion_update.h"
 
 namespace vitaemu {
 
@@ -189,6 +190,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
     save_syscon(dir);
     if (!syscon_update_.empty())
         write_file_atomic(dir / "syscon_update.bin", syscon_update_);
+    save_motion(dir);
     char version[16];
     std::snprintf(version, sizeof version, "0x%08X", installed_version_);
     const std::string json = std::string("{\n") +
@@ -203,9 +205,15 @@ void Console::save_state(const std::filesystem::path& dir) const {
         "    \"idstorage leaves 0x116 and 0x118 (colour and audio parameters, set to zero)\",\n"
         "    \"SNVS management data magic and version\"\n"
         "  ],\n"
-        "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"]\n"
+        "  \"standins\": [\"SMI leaf signed by smi_key.der, not by SCE\"" +
+        (motion_flash_.empty() ? "" : ", \"motion sensor calibration made by VitaEMU\"") + "]\n"
         "}\n";
     write_file_atomic(dir / "console.json", ByteSpan(reinterpret_cast<const std::uint8_t*>(json.data()), json.size()));
+}
+
+void Console::save_motion(const std::filesystem::path& dir) const {
+    if (!motion_flash_.empty())
+        write_file_atomic(dir / "motion_flash.bin", motion_flash_);
 }
 
 void Console::save_syscon(const std::filesystem::path& dir) const {
@@ -258,6 +266,8 @@ Console Console::load(const std::filesystem::path& dir) {
     std::error_code ec;
     if (std::filesystem::exists(dir / "syscon_update.bin", ec))
         c.syscon_update_ = read_part(dir, "syscon_update.bin", 0);
+    if (std::filesystem::exists(dir / "motion_flash.bin", ec))
+        c.motion_flash_ = read_part(dir, "motion_flash.bin", kMotionFlashSize);
     if (std::filesystem::exists(dir / "clock.bin", ec)) {
         const Bytes bytes = read_part(dir, "clock.bin", kClockSize);
         c.clock_ = Clock{rd32(bytes, 0), rd64(bytes, 4)};

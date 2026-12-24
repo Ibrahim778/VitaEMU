@@ -220,7 +220,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
             if (!wanted) {
                 if (std::find(out.skipped.begin(), out.skipped.end(), kind) == out.skipped.end())
                     out.skipped.push_back(kind);
-                if (kind != "pervasive8")
+                if (kind != "pervasive8" && kind != "motionC")
                     continue;
             }
             for (SceSegment& segment : sce_decrypt(data, keys)) {
@@ -229,6 +229,8 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
                 if (wanted) {
                     groups[kind].push_back({info.total_parts > 1 ? info.part_index : 1, std::move(segment.data)});
                     out.package_versions[info.type] = static_cast<std::uint32_t>(info.update_version);
+                } else if (kind == "motionC") {
+                    out.motion_updates[info.target] = std::move(segment.data);
                 } else {
                     out.syscon_updates.push_back(std::move(segment.data));
                 }

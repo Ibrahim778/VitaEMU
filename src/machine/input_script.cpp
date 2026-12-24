@@ -33,6 +33,17 @@ unsigned number(std::istringstream& in, unsigned limit) {
     return static_cast<unsigned>(std::stoul(word));
 }
 
+// Whole degrees from -limit to limit, in the tenths the controls count in.
+std::int16_t degrees(std::istringstream& in, int limit) {
+    std::string word;
+    in >> word;
+    const bool minus = !word.empty() && word[0] == '-';
+    const std::string digits = word.substr(minus ? 1 : 0);
+    if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos || std::stoi(digits) > limit)
+        throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) + " are missing");
+    return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
+}
+
 std::uint32_t button_named(std::istringstream& in) {
     std::string word;
     in >> word;
@@ -69,6 +80,14 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (where != "in" && where != "out")
             throw std::invalid_argument("the cable goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.usb_cable = in; }});
+    } else if (what == "tilt") {
+        const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
+        out.push_back({at, [pitch, roll](Controls& c) { c.motion.pitch = pitch, c.motion.roll = roll; }});
+    } else if (what == "turn") {
+        const std::int16_t yaw = degrees(in, 180);
+        out.push_back({at, [yaw](Controls& c) { c.motion.yaw = yaw; }});
+    } else if (what == "shake" || what == "still") {
+        out.push_back({at, [on = what == "shake"](Controls& c) { c.motion.shake = on; }});
     } else if (what == "stick") {
         std::string side;
         in >> side;

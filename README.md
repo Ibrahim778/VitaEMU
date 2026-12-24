@@ -126,6 +126,7 @@ vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
+vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
@@ -176,11 +177,15 @@ reported as information ("stopped beyond what this build models"). Anything else
   L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
   Hold `P`, `H` and `E` from the start for Safe Mode. `U` plugs the USB cable in and out.
+  How the console is held: drag with the right button to tilt it (right lowers the right edge,
+  up raises the top one; 0.25 degree a picture point), the wheel turns it (5 degrees a step), `R`
+  lays it flat again, `T` stands it upright and back, `G` held shakes it.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
-  picture; `lift`; `stick left` or `stick right` and two numbers from 0 to 255; or `cable in`
-  or `cable out`. `#` begins a comment. Example: `12000 push cross`.
+  picture; `lift`; `stick left` or `stick right` and two numbers from 0 to 255; `cable in`
+  or `cable out`; `tilt` and pitch (-90 to 90) and roll, or `turn` and yaw (both -180 to 180),
+  in whole degrees; or `shake` and `still`. `#` begins a comment. Example: `12000 push cross`.
 - `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
   in the folder's `Music`, `Photos` and `Videos`, and writes there what the console sends. `--usb qcma`
   connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
@@ -245,6 +250,7 @@ sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
 | `scratchpad.bin` | the syscon's scratchpad |
 | `clock.bin` | the time of the syscon's clock, and of the PC when it was kept |
 | `syscon_update.bin` | the syscon's firmware as the update has it, encrypted; written by `install` |
+| `motion_flash.bin` | the motion sensor chip's flash: its program from the update, not encrypted, and calibration made by VitaEMU; written by `install` |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
 `--seed` makes the console reproducible, for tests. `--dip <n>` turns DIP switch `n`
@@ -257,6 +263,9 @@ the loader draws itself.
 with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
 other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--release` makes a console in release mode,
 which starts none of the kit's debug modules.
+
+A console installed before VitaEMU had the motion sensor chip has no `motion_flash.bin`.
+`vitaemu-fw console motion` gives it one without touching its storage.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new
 one and install again. `install` works only with a `second_loader` build it knows
