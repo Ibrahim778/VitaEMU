@@ -15,9 +15,9 @@ fields of the control word and the clocks from the wiki, the names psp2's.
 | limit | `+0x08`, `+0x0C` | `+0x00` | written, also while it counts: each half counts at once |
 | status | `+0x18` | `+0x14` | writing ones clears it and lowers the interrupt |
 | control | `+0x1C` | `+0x08` | bit 0 runs, bits 23:20 the clock, bits 31:24 the divider less one |
-| not known | `+0x10`, `+0x14` | `+0x0C` | the kernel clears them |
+| value | `+0x10`, `+0x14` | `+0x0C` | the kernel clears it; see below |
 
-Everything reads back.
+Everything but the value reads back.
 
 ## Control words
 
@@ -27,16 +27,36 @@ Everything reads back.
 | 1 | a word timer interrupts when it is full |
 | 2, 3 | together: interrupts at the limit |
 | 4 | starts again from 0 at the limit |
-| 5-7 | not known |
-| 16-31 | the clock, and the divider less one |
+| 5, and 12-15 | takes the count into the value when something happens, by number (below) |
+| 6, 7, and 16-19 | the same for another input |
+| 8-10 | which of the clocks of number 2 |
+| 20-23, 24-31 | the clock, and the divider less one |
 
 The kernel's timer module uses them so (`docs/STANDINS.md`, 93). A word that runs a timer in
 another way stops the run.
+
+**Bits 5 to 7 and the value** belong to three functions of `SceSystimer` (NIDs `0xC34D7940`, `0x904DF737` and
+`0xFD5F1742`) that no module imports. What the inputs are and when they take the count is a guess from the code, so
+setting one of these bits, writing the value with anything but 0, or reading it, stops the run.
+
+## Clocks
+
+By the wiki, measured on a PS TV. Tested by `soc_timer_clocks`.
+
+| Number | | |
+|---|---|---|
+| 0 | 222 MHz | |
+| 1 | 37 MHz | |
+| 2 | 27 MHz with bits 8-10 zero | with 1, 6 or 7 there: none |
+| 3 | 48 MHz | |
+| 6, 7, 10-15 | none | the timer runs and does not count |
+| 2 with 2 to 5; 4, 5, 8, 9 | the audio clock, the displays' pixels; frames and lines | not modelled: a stop. Only `SceSystimer`'s own functions could choose them, and no module of 3.65 asks |
 
 | Word | Counts | Who |
 |---|---|---|
 | `0x2F345008`, `0x2F34500D` | stopped; 1 MHz | long timer 5, the system's clock |
 | `0xDD00000D` | 1 MHz | word timer 7, a sleep in the secure world |
+| `0x2F30....` | 1 MHz, repeating | DTrace's driver |
 | `0x00200000`, `0x0020001D` | stopped; 27 MHz, starts again from 0 at the limit | word timer 0, 450,450 counts: 59.94 Hz |
 
 ## The interrupt
@@ -60,5 +80,5 @@ that did it: so it comes at the same instruction whatever the slices are.
 A program that waits for the count to change is not reported as a stuck wait; one that
 waits on a stopped timer is.
 
-Tested by `soc_timer_counts`, `soc_timer_modes`, `soc_timer_interrupts`, `soc_timer_unknown_settings`,
+Tested by `soc_timer_counts`, `soc_timer_modes`, `soc_timer_clocks`, `soc_timer_interrupts`, `soc_timer_unknown_settings`,
 `vita_machine_timer`, `vita_machine_alarm` and `vita_machine_set_up_blocks`.

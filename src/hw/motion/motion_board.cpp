@@ -72,7 +72,11 @@ struct MotionBoard::Chip {
     struct Host : SpiDevice {
         Chip& c;
         explicit Host(Chip& chip) : c(chip) {}
-        void begin() override { c.pins.set_external(kB, 12, false); }
+        void begin() override {
+            if (c.loader)
+                c.diag.stop("motion chip", "a frame for the loader, which is not there: port 27 was low at the end of the reset");
+            c.pins.set_external(kB, 12, false);
+        }
         std::uint32_t exchange(std::uint32_t word) override {
             // Off or in STOP, the line reads as high.
             return c.running() && !c.stopped ? c.spi->exchange(static_cast<std::uint8_t>(word)) : 0xFF;
@@ -136,6 +140,7 @@ struct MotionBoard::Chip {
     std::vector<std::function<void()>> later;
     std::uint64_t lines = 0;  // of the processor's interrupts
     bool power = false, held = true, program_select = false;
+    bool loader = false;  // the chip is in it, and waits for frames
     bool in_run = false, started = false, stopped = false, compass_on = false, host_high = false;
     std::function<void(bool)> on_host_line;
 
@@ -226,7 +231,7 @@ struct MotionBoard::Chip {
         diag.mask_range(kProgram, static_cast<Addr>(kFlashSize - (kProgram - kFlash)));
     }
 
-    bool running() const { return power && !held; }
+    bool running() const { return power && !held && !loader; }
 
     std::uint8_t* memory(Addr a, unsigned size, bool write) {
         if (a >= kRam && a - kRam <= kRamSize - size)
@@ -319,21 +324,20 @@ struct MotionBoard::Chip {
     }
 
     void set_lines(bool next_power, bool next_held) {
-        const bool was = running(), was_powered = power;
+        const bool was = power && !held, was_powered = power;
         if (next_power && !was_powered)
             rcc->set_reset_flags(Stm32Rcc::kPowerReset);
         power = next_power;
         held = next_held;
-        if (was != running()) {
+        const bool on = power && !held;
+        if (was != on) {
+            loader = on && !program_select;
             reset_blocks();
             if (!power)
                 rcc->power_lost();
         }
-        if (!was && running()) {
+        if (!was && on)
             rcc->set_reset_flags(Stm32Rcc::kPinReset);
-            if (!program_select)
-                diag.stop("motion chip", "port 27 is low at the end of its reset: the loader is asked for, which is not there");
-        }
         outputs();
     }
 

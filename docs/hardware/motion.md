@@ -17,7 +17,7 @@ An STM32F10x (a Cortex-M3 at 16 MHz) between the ARM and the sensors: an analogu
 | Supply | bit 7 of register `0xA2` of the syscon's power controller |
 | Reset | the syscon's P6.3, low |
 | SPI 1 (`0xE0A10000`) | the ARM asks, 59 bytes both ways; an answer is in the next frame |
-| GPIO 0, pin 27 | high as the reset ends: start the program. Low would be the chip's loader, which the update does not have: the run stops |
+| GPIO 0, pin 27 | high as the reset ends: start the program. Low is the chip's loader, which the update does not have: it does nothing until the next reset, and a frame for it stops the run. A console that restarts after a crash is there for some ms (`motion_chip_loader`) |
 | GPIO 0, pin 28 | the chip's PC6 with a pull-up: low while it sleeps, high otherwise |
 
 No interrupt goes to the ARM; its driver asks every 8 ms while a program listens.

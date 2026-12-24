@@ -84,7 +84,7 @@ there is `0x80 | v >> 1`: SKBL writes its non-secure priorities in that form its
 
 Shared interrupts (32-255) are inputs that count while they are high, or, if the upper of an
 interrupt's two bits at `+0xC00` is set, from a rising edge until a core takes them
-(`docs/STANDINS.md`, 100). Nothing private to a core (16-31) has a device behind it. A
+(`docs/STANDINS.md`, 100). Of those private to a core (16-31) only 27 has a device behind it, the global timer: an edge, pending until the core takes it (`gic_private_edge`). A
 line is taken once by whichever of its targets comes first, and is pending again if it
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
@@ -110,9 +110,19 @@ interrupt is taken up to progress code `0xA9`. After it the kernel's loader enab
 
 ## Global timer (`GlobalTimer`, `0x1A000200`, size `0x100`)
 
-A 64-bit counter all cores share. A development kit's DTrace driver writes it to 0, switches it on and takes its time
-from it, at 333 ticks every 2000 ns. Here: the counter (`+0x0`, `+0x4`, written only while off) and bit 0 of the control
-(`+0x8`). The comparator, its interrupt and the prescaler are not modelled and stop.
+A 64-bit counter all cores share, and a comparator for each. A development kit's DTrace driver writes the counter to 0, switches it on and takes its time
+from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparators. By the MPCore manual's chapter 4:
+
+| Offset | | For each core its own |
+|---|---|---|
+| `+0x00`, `+0x04` | counter, written only while it is off | |
+| `+0x08` | control: bit 0 counts, bits 15:8 the prescaler | bit 1 compares, 2 asks for interrupt 27, 3 goes on by the step |
+| `+0x0C` | | status, cleared by writing 1 |
+| `+0x10`, `+0x14` | | comparator |
+| `+0x18` | | step |
+
+A comparator matches when the counter has reached or passed it, so a status that is cleared without a new value comes back at once
+(`docs/STANDINS.md`, 317). Tested by `global_timer_counts`, `global_timer_comparators`.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 
@@ -122,6 +132,9 @@ from it, at 333 ticks every 2000 ns. Here: the counter (`+0x0`, `+0x4`, written 
 | `+0x100` | control | every core writes 0 at reset; bit 0 set once the cache is set up | storage |
 | `+0x104` | auxiliary control | `0x60090001`; bit 20 added on a console with default DIP switches | storage |
 | `+0x108`, `+0x10C` | tag and data RAM latency | 0 and `0x131` | storage |
+| `+0x200` | event counter control | `ScePamgr`: bit 0 counts, 1 and 2 clear a counter | the two counters stand still (`docs/STANDINS.md`, 320) |
+| `+0x204`, `+0x208` | what counters 1 and 0 count, bits 5:2 | `ScePamgr` | storage; asking for an interrupt stops |
+| `+0x20C`, `+0x210` | the counters | read by `ScePamgr` | what was written while they were off |
 | `+0xF60` | prefetch control | `0x21000000` | storage |
 | `+0xF80` | power control | 2 | storage |
 | `+0x730` | cache sync | writes 0, then reads until bit 0 is 0 | no effect; reads 0 |

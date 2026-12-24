@@ -863,25 +863,129 @@ void dmac_from_debug_sdio() {
     CHECK(zero.diag.stopped());
 }
 
+struct GlobalRig {
+    Scheduler scheduler;
+    Picoseconds ahead = 0;  // of the scheduler's clock: where the core that asks is
+    unsigned core = 0;
+    int alarms = 0;
+    std::vector<std::pair<Picoseconds, unsigned>> asked;
+    GlobalTimer timer{scheduler, [this] { return scheduler.now() + ahead; }};
+    GlobalRig() {
+        timer.core = [this] { return core; };
+        timer.on_match = [this](unsigned n) { asked.emplace_back(scheduler.now(), n); };
+        timer.on_alarm_set = [this] { alarms++; };
+    }
+    std::uint32_t r(Addr at) { return timer.read(at, 4); }
+    void w(Addr at, std::uint32_t value) { timer.write(at, 4, value); }
+};
+
 // The global timer counts from what was written, while it is on: 333 ticks to 2 us.
 void global_timer_counts() {
-    Picoseconds now = 1'000'000;
-    GlobalTimer timer([&] { return now; });
-    CHECK(timer.read(8, 4) == 0 && timer.read(0, 4) == 0);
-    timer.write(0, 4, 0xFFFFFFFF);
-    timer.write(4, 4, 2);
-    now += 4'000'000;
-    CHECK(timer.read(0, 4) == 0xFFFFFFFF && timer.read(4, 4) == 2);  // off: it holds
-    timer.write(8, 4, 1);
-    now += 4'000'000;
-    CHECK(timer.read(8, 4) == 1 && timer.read(0, 4) == 665 && timer.read(4, 4) == 3);
-    CHECK(throws<UnmappedOffset>([&] { timer.write(0, 4, 0); }));
-    timer.write(8, 4, 0);
-    now += 4'000'000;
-    CHECK(timer.read(0, 4) == 665);
-    for (Addr at : {0x0Cu, 0x10u, 0x14u, 0x18u})
-        CHECK(throws<UnmappedOffset>([&] { (void)timer.read(at, 4); }));
-    CHECK(throws<UnmappedOffset>([&] { timer.write(8, 4, 3); }) && throws<UnmappedOffset>([&] { (void)timer.read(0, 2); }));
+    GlobalRig g;
+    g.scheduler.advance(1'000'000);
+    CHECK(g.r(8) == 0 && g.r(0) == 0);
+    g.w(0, 0xFFFFFFFF);
+    g.w(4, 2);
+    g.scheduler.advance(4'000'000);
+    CHECK(g.r(0) == 0xFFFFFFFF && g.r(4) == 2);  // off: it holds
+    g.w(8, 1);
+    g.scheduler.advance(4'000'000);
+    CHECK(g.r(8) == 1 && g.r(0) == 665 && g.r(4) == 3);
+    CHECK(throws<UnmappedOffset>([&] { g.w(0, 0); }) && throws<UnmappedOffset>([&] { g.w(4, 0); }));
+    g.w(8, 0);
+    g.scheduler.advance(4'000'000);
+    CHECK(g.r(0) == 665);
+    // Each core sets the control for its own comparator: a part of a tick is not lost by it.
+    g.w(8, 1);
+    for (int i = 0; i < 1000; i++) {
+        g.scheduler.advance(2'000);
+        g.w(8, i % 2 ? 1 : 3);
+    }
+    CHECK(g.r(0) == 665 + 333);
+    g.w(8, 0);
+    g.w(0, 665);
+    // The prescaler: one of so many ticks and one. What was counted stays.
+    g.w(8, 0x201);
+    g.scheduler.advance(4'000'000);
+    CHECK(g.r(8) == 0x201 && g.r(0) == 665 + 222 && g.asked.empty() && g.alarms == 0);
+    g.w(8, 0xFF01);
+    g.scheduler.advance(2'000'000 * 256);
+    CHECK(g.r(0) == 665 + 222 + 333);
+    // A core that is behind the one that starts it.
+    g.w(8, 0);
+    g.ahead = 5'000'000;
+    g.w(8, 1);
+    g.ahead = 0;
+    CHECK(g.r(0) == 665 + 222 + 333 && g.r(4) == 3);
+    for (const std::uint32_t control : {0x10u, 0x80u, 0x10000u, 0x80000000u})
+        CHECK(throws<UnmappedOffset>([&] { g.w(8, control); }));
+    CHECK(throws<UnmappedOffset>([&] { g.w(0xC, 2); }) && throws<UnmappedOffset>([&] { g.w(0x1C, 0); }) && throws<UnmappedOffset>([&] { (void)g.r(0x1C); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)g.timer.read(0, 2); }) && throws<UnmappedOffset>([&] { (void)g.r(2); }));
+    g.timer.reset();
+    CHECK(g.r(0) == 0 && g.r(4) == 0 && g.r(8) == 0);
+}
+
+// Each core has a comparator of its own for the one count.
+void global_timer_comparators() {
+    GlobalRig g;
+    g.w(0x10, 333);
+    g.w(0x14, 0);
+    g.w(8, 7);  // on, compares, asks
+    CHECK(g.alarms == 1 && g.scheduler.until_next_event() == 2'000'000);
+    g.core = 2;
+    CHECK(g.r(8) == 1 && g.r(0x10) == 0);
+    g.w(0x10, 666);
+    g.w(8, 3);  // compares and does not ask
+    g.core = 1;
+    g.w(0x10, 100);
+    g.w(0x18, 200);
+    g.w(8, 0xF);  // goes on by 200 each time
+    g.scheduler.advance(1'999'999);
+    g.core = 0;
+    CHECK(g.r(0xC) == 0 && g.asked.size() == 1 && g.asked[0] == std::make_pair(Picoseconds{600'601}, 1u));  // 100 ticks
+    g.scheduler.advance(1);
+    CHECK(g.r(0xC) == 1 && g.asked.size() == 2 && g.asked[1] == std::make_pair(Picoseconds{2'000'000}, 0u));
+    // The status of one stays until it is cleared, so there is one request for all of its matches.
+    g.core = 1;
+    CHECK(g.r(0xC) == 1 && g.r(0x10) == 500);
+    g.w(0xC, 0);
+    CHECK(g.r(0xC) == 1);
+    g.w(0xC, 1);
+    CHECK(g.r(0xC) == 0);
+    g.scheduler.advance(2'000'000);  // 666: past 500
+    CHECK(g.asked.size() == 3 && g.asked[2] == std::make_pair(Picoseconds{3'003'004}, 1u) && g.r(0x10) == 700);
+    // The one that does not ask has its status, and asks when it is told to.
+    g.core = 2;
+    CHECK(g.r(0xC) == 1 && g.asked.size() == 3);
+    g.w(8, 7);
+    CHECK(g.asked.size() == 4 && g.asked[3].second == 2);
+    g.w(8, 7);
+    CHECK(g.asked.size() == 4);
+    // Cleared with its value still behind the count, it matches again at once; with a later one not.
+    g.w(0xC, 1);
+    CHECK(g.r(0xC) == 1 && g.asked.size() == 5);
+    g.w(0x14, 1);
+    g.w(0xC, 1);
+    CHECK(g.r(0xC) == 0 && g.asked.size() == 5);
+    // Off, nothing matches.
+    g.core = 1;
+    g.w(0xC, 1);
+    g.w(8, 0xE);
+    CHECK(g.scheduler.until_next_event() == UINT64_MAX);
+    g.scheduler.advance(50'000'000);
+    CHECK(g.asked.size() == 5);
+    // With the prescaler it takes as many times longer. Seen by a core ahead of the clock too.
+    g.w(0, 0);
+    g.w(4, 0);
+    g.w(0x10, 333);
+    g.w(0x14, 0);
+    g.w(8, 0x30F);
+    CHECK(g.scheduler.until_next_event() == 8'000'000);
+    g.ahead = 8'000'000;
+    CHECK(g.r(0xC) == 1 && g.asked.size() == 6);
+    g.ahead = 0;
+    g.timer.reset();
+    CHECK(g.scheduler.until_next_event() == UINT64_MAX && g.r(0xC) == 0 && g.r(0x18) == 0);
 }
 
 // The timebase counts 333 to a microsecond while its control is on, and holds while off. It
@@ -952,4 +1056,5 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["dmac_from_debug_sdio"] = dmac_from_debug_sdio;
     tests["perf_monitor_timebase"] = perf_monitor_timebase;
     tests["global_timer_counts"] = global_timer_counts;
+    tests["global_timer_comparators"] = global_timer_comparators;
 }

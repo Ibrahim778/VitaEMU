@@ -1,0 +1,985 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 856eb5e4..bc15d2e3 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -308,6 +308,10 @@ struct uc_struct {
+         uint32_t descriptor;
+     } vita_sections[VITA_SECTIONS];
+     uint32_t vita_section_next;
++    uint64_t vita_counts[UC_VITA_COUNTS];
++    bool vita_count_code; /* blocks are translated to count what they do */
++    uc_vita_monitor_t vita_monitor;
++    void *vita_monitor_user;
+     uc_vita_trace_t vita_trace; /* exceptions taken and world changes */
+     void *vita_trace_user;
+     bool vita_secure; /* the world last reported through vita_trace */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 931b7a2d..f1e7e12b 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1206,8 +1206,10 @@ typedef enum uc_vita_trace_kind {
+        only through a catch-all definition and that is not one the Cortex-A9
+        is known to define and this model to implement. The access is not
+        performed; the callback is expected to stop the run.
+-       a: cp << 16 | opc1 << 12 | crn << 8 | crm << 4 | opc2. b: 1 read,
+-       0 write. */
++       a: cp << 16 | opc1 << 12 | crn << 8 | crm << 4 | opc2, and 1 << 20 for
++       a 64-bit one (mcrr, mrrc), which has no crn and no opc2. b: 1 read,
++       0 write: also of a register that is there, with a value that asks for
++       something the model does not do. */
+     UC_VITA_TRACE_UNMODELLED = 2,
+     /* The guest is executing sev. This CPU's own event register is set
+        already; setting the others' is the callback's business. */
+@@ -1239,6 +1241,50 @@ UNICORN_EXPORT
+ uc_err uc_vita_set_trace(uc_engine *uc, uc_vita_trace_t callback,
+                          void *user_data);
+ 
++/*
++ VitaEMU: the performance monitor's registers (p15, 0, c9, c12 to c14) are the
++ host's: this is called for each access, from inside the run or from
++ uc_vita_sysreg_read(). For a write, `value` is what is written and the result
++ means nothing; for a read the result is the register's value. The callback may
++ call uc_vita_progress(), uc_vita_counts() and uc_vita_abandon().
++
++ @which: crm << 4 | opc2
++*/
++typedef uint32_t (*uc_vita_monitor_t)(uc_engine *uc, uint32_t which, int write,
++                                      uint32_t value, void *user_data);
++
++UNICORN_EXPORT
++uc_err uc_vita_set_monitor(uc_engine *uc, uc_vita_monitor_t callback,
++                           void *user_data);
++
++/* What uc_vita_counts() gives, each from the start of the instance. */
++typedef enum uc_vita_count {
++    /* Always counted. */
++    UC_VITA_COUNT_RETURNS = 0, /* returns from exceptions */
++    UC_VITA_COUNT_CONTEXTS,    /* writes of CONTEXTIDR */
++    /* Instructions, counted while uc_vita_count_code() is on. */
++    UC_VITA_COUNT_LOADS,
++    UC_VITA_COUNT_STORES,
++    UC_VITA_COUNT_ACCESSES, /* that load or store */
++    UC_VITA_COUNT_IMMEDIATE_BRANCHES, /* taken or not */
++    UC_VITA_COUNT_JUMPS, /* that changed the program counter */
++    UC_VITA_COUNT_BRANCHES, /* either of the two */
++    UC_VITA_COUNT_ISB,
++    UC_VITA_COUNT_DSB,
++    UC_VITA_COUNT_DMB,
++    UC_VITA_COUNTS
++} uc_vita_count;
++
++UNICORN_EXPORT
++uc_err uc_vita_counts(uc_engine *uc, uint64_t counts[UC_VITA_COUNTS]);
++
++/*
++ VitaEMU: translate code so that it counts, or no longer. A change drops all
++ translated code. Not from inside a run.
++*/
++UNICORN_EXPORT
++uc_err uc_vita_count_code(uc_engine *uc, int on);
++
+ /*
+  Register callback for a hook event.
+  The callback will be run when the hook event is hit.
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index dc9eb6eb..d9c3e35c 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -360,6 +360,10 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+         if (cpu->exception_index < 0) {
+             return false;
+         }
++        if (cpu->exception_index == EXCP_DEBUG) {
++            /* a breakpoint or a watchpoint: becomes an abort, and does not return */
++            cpu_handle_debug_exception(cpu);
++        }
+         if (cpu->exception_index >= EXCP_INTERRUPT) {
+             *ret = cpu->exception_index;
+             cpu->exception_index = -1;
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index d4da6fe3..0706d52a 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -112,9 +112,10 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+             && unlikely(!QTAILQ_EMPTY(&cpu->breakpoints))) {
+             CPUBreakpoint *bp;
+             QTAILQ_FOREACH(bp, &cpu->breakpoints, entry) {
+-                if (bp->pc == db->pc_next) {
++                if (bp->pc == db->pc_next || (bp->flags & BP_VITA_OTHERS)) {
+                     if (ops->breakpoint_check(db, cpu, bp)) {
+-                        bp_insn = 1;
++                        /* VitaEMU: it is still translated, and counts if it runs */
++                        bp_insn = !uc->vita_system;
+                         break;
+                     }
+                 }
+diff --git a/qemu/exec.c b/qemu/exec.c
+index 6ad6d052..75d2a502 100644
+--- a/qemu/exec.c
++++ b/qemu/exec.c
+@@ -636,17 +636,20 @@ static void breakpoint_invalidate(CPUState *cpu, target_ulong pc)
+     tb_flush(cpu);
+ }
+ 
++/* Whether an access touches what a watchpoint watches. */
++static bool watchpoint_address_matches(const CPUWatchpoint *wp, vaddr addr, vaddr len)
++{
++    return addr <= wp->vaddr + wp->len - 1 && wp->vaddr <= addr + len - 1;
++}
++
+ /* Add a watchpoint.  */
+ int cpu_watchpoint_insert(CPUState *cpu, vaddr addr, vaddr len,
+                           int flags, CPUWatchpoint **watchpoint)
+ {
+-#if 0
+     CPUWatchpoint *wp;
+ 
+     /* forbid ranges which are empty or run off the end of the address space */
+     if (len == 0 || (addr + len - 1) < addr) {
+-        error_report("tried to set invalid watchpoint at %"
+-                     VADDR_PRIx ", len=%" VADDR_PRIu, addr, len);
+         return -EINVAL;
+     }
+     wp = g_malloc(sizeof(*wp));
+@@ -666,7 +669,6 @@ int cpu_watchpoint_insert(CPUState *cpu, vaddr addr, vaddr len,
+ 
+     if (watchpoint)
+         *watchpoint = wp;
+-#endif
+ 
+     return 0;
+ }
+@@ -674,19 +676,16 @@ int cpu_watchpoint_insert(CPUState *cpu, vaddr addr, vaddr len,
+ /* Remove a specific watchpoint by reference.  */
+ void cpu_watchpoint_remove_by_ref(CPUState *cpu, CPUWatchpoint *watchpoint)
+ {
+-#if 0
+     QTAILQ_REMOVE(&cpu->watchpoints, watchpoint, entry);
+ 
+     tlb_flush_page(cpu, watchpoint->vaddr);
+ 
+     g_free(watchpoint);
+-#endif
+ }
+ 
+ /* Remove all matching watchpoints.  */
+ void cpu_watchpoint_remove_all(CPUState *cpu, int mask)
+ {
+-#if 0
+     CPUWatchpoint *wp, *next;
+ 
+     QTAILQ_FOREACH_SAFE(wp, &cpu->watchpoints, entry, next) {
+@@ -694,13 +693,12 @@ void cpu_watchpoint_remove_all(CPUState *cpu, int mask)
+             cpu_watchpoint_remove_by_ref(cpu, wp);
+         }
+     }
+-#endif
+ }
+ 
+ /* Return flags for watchpoints that match addr + prot.  */
+ int cpu_watchpoint_address_matches(CPUState *cpu, vaddr addr, vaddr len)
+ {
+-#if 0
++    struct uc_struct *uc = cpu->uc;
+     CPUWatchpoint *wp;
+     int ret = 0;
+ 
+@@ -710,8 +708,6 @@ int cpu_watchpoint_address_matches(CPUState *cpu, vaddr addr, vaddr len)
+         }
+     }
+     return ret;
+-#endif
+-    return 0;
+ }
+ 
+ /* Add a breakpoint.  */
+@@ -1301,9 +1297,33 @@ ram_addr_t qemu_ram_addr_from_host(struct uc_struct *uc, void *ptr)
+ }
+ 
+ /* Generate a debug exception if a watchpoint has been hit.  */
++/*
++ * VitaEMU: upstream's, for what the ARM model asks for: the exception is taken
++ * before the access.
++ */
+ void cpu_check_watchpoint(CPUState *cpu, vaddr addr, vaddr len,
+                           MemTxAttrs attrs, int flags, uintptr_t ra)
+ {
++    CPUClass *cc = CPU_GET_CLASS(cpu);
++    CPUWatchpoint *wp;
++
++    QTAILQ_FOREACH(wp, &cpu->watchpoints, entry) {
++        if (!(wp->flags & flags) || !watchpoint_address_matches(wp, addr, len)) {
++            wp->flags &= ~BP_WATCHPOINT_HIT;
++            continue;
++        }
++        wp->flags |= flags == BP_MEM_READ ? BP_WATCHPOINT_HIT_READ
++                                          : BP_WATCHPOINT_HIT_WRITE;
++        wp->hitaddr = MAX(addr, wp->vaddr);
++        wp->hitattrs = attrs;
++        if (!cc->debug_check_watchpoint(cpu, wp)) {
++            wp->flags &= ~BP_WATCHPOINT_HIT;
++            continue;
++        }
++        cpu->watchpoint_hit = wp;
++        cpu->exception_index = EXCP_DEBUG;
++        cpu_loop_exit_restore(cpu, ra);
++    }
+ }
+ 
+ static MemTxResult flatview_read(struct uc_struct *uc, FlatView *fv, hwaddr addr,
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index 1a8191e9..815d8f58 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -548,6 +548,8 @@ void qemu_init_vcpu(CPUState *cpu);
+ /* 0x08 currently unused */
+ #define BP_GDB                0x10
+ #define BP_CPU                0x20
++/* VitaEMU: every instruction is to be looked at, not only the one at the address */
++#define BP_VITA_OTHERS        0x100
+ #define BP_ANY                (BP_GDB | BP_CPU)
+ #define BP_WATCHPOINT_HIT_READ 0x40
+ #define BP_WATCHPOINT_HIT_WRITE 0x80
+diff --git a/qemu/target/arm/cpu.c b/qemu/target/arm/cpu.c
+index 76133819..855df841 100644
+--- a/qemu/target/arm/cpu.c
++++ b/qemu/target/arm/cpu.c
+@@ -2082,6 +2082,7 @@ void arm_cpu_class_init(struct uc_struct *uc, CPUClass *oc)
+     cc->tcg_initialize = arm_translate_init;
+     cc->tlb_fill_cpu = arm_cpu_tlb_fill;
+     cc->debug_excp_handler = arm_debug_excp_handler;
++    cc->debug_check_watchpoint = arm_debug_check_watchpoint;
+     cc->do_unaligned_access = arm_cpu_do_unaligned_access;
+ }
+ 
+diff --git a/qemu/target/arm/cpu.h b/qemu/target/arm/cpu.h
+index 99ed1e04..6fd13edb 100644
+--- a/qemu/target/arm/cpu.h
++++ b/qemu/target/arm/cpu.h
+@@ -630,6 +630,11 @@ typedef struct CPUARMState {
+         uint32_t pleuar; /* Preload Engine User Accessibility Register */
+         uint32_t tlblr; /* TLB Lockdown Register */
+         uint32_t joscr; /* Jazelle OS Control Register */
++        uint32_t plepcr; /* Preload Engine Parameters Control Register */
++        uint32_t jmcr; /* Jazelle Main Configuration Register */
++        uint32_t japr; /* Jazelle Parameters Register */
++        uint32_t dbgwfar; /* Watchpoint Fault Address Register */
++        uint32_t dbgclaim; /* claim tags */
+     } vita;
+ 
+ #ifdef TARGET_AARCH64
+@@ -2678,6 +2683,13 @@ struct ARMCPRegInfo {
+  */
+ bool vita_cp_unmodelled(const ARMCPRegInfo *ri);
+ 
++/*
++ * VitaEMU: from a register's write function: the value asks for something that
++ * is not modelled. Reported like an access to an unmodelled register; does not
++ * return if the host gives the instruction up.
++ */
++void vita_cp_refuse(CPUARMState *env, const ARMCPRegInfo *ri);
++
+ /* Macros which are lvalues for the field in CPUARMState for the
+  * ARMCPRegInfo *ri.
+  */
+diff --git a/qemu/target/arm/debug_helper.c b/qemu/target/arm/debug_helper.c
+index 96dcb7cf..529c0f24 100644
+--- a/qemu/target/arm/debug_helper.c
++++ b/qemu/target/arm/debug_helper.c
+@@ -45,6 +45,11 @@ static bool linked_bp_matches(ARMCPU *cpu, int lbn)
+ 
+     switch (bt) {
+     case 3: /* linked context ID match */
++        if (env->uc->vita_system) {
++            /* VitaEMU: the register of the world it is in */
++            contextidr = A32_BANKED_CURRENT_REG_GET(env, contextidr);
++            break;
++        }
+         switch (arm_current_el(env)) {
+         default:
+             /* Context matches never fire in AArch64 EL3 */
+@@ -107,6 +112,9 @@ static bool bp_wp_matches(ARMCPU *cpu, int n, bool is_wp)
+     bool is_secure = arm_is_secure(env);
+     int access_el = arm_current_el(env);
+ 
++    if (env->uc->vita_system && access_el == 3) {
++        access_el = 1; /* VitaEMU: ARMv7 knows privileged and not, in either world */
++    }
+     if (is_wp) {
+         CPUWatchpoint *wp = env->cpu_watchpoint[n];
+ 
+@@ -125,10 +133,19 @@ static bool bp_wp_matches(ARMCPU *cpu, int n, bool is_wp)
+     } else {
+         uint64_t pc = is_a64(env) ? env->pc : env->regs[15];
+ 
+-        if (!env->cpu_breakpoint[n] || env->cpu_breakpoint[n]->pc != pc) {
++        if (!env->cpu_breakpoint[n]) {
+             return false;
+         }
+         cr = env->cp15.dbgbcr[n];
++        if (env->cpu_breakpoint[n]->flags & BP_VITA_OTHERS) {
++            /* VitaEMU: every instruction but the one at the address */
++            if ((pc & ~3ull) == (env->cp15.dbgbvr[n] & 0xfffffffc) &&
++                extract64(cr, 5 + (pc & 3), 1)) {
++                return false;
++            }
++        } else if (env->cpu_breakpoint[n]->pc != pc) {
++            return false;
++        }
+     }
+     /*
+      * The WATCHPOINT_HIT flag guarantees us that the watchpoint is
+@@ -242,6 +259,16 @@ void HELPER(check_breakpoints)(CPUARMState *env)
+ {
+     ARMCPU *cpu = env_archcpu(env);
+ 
++    if (env->uc->vita_system) {
++        if (check_breakpoints(cpu)) {
++            /* VitaEMU: the block has counted the instruction, which does not run */
++            cpu_restore_state(env_cpu(env), GETPC(), true);
++            env->uc->vita_undone = false;
++            env_cpu(env)->exception_index = EXCP_DEBUG;
++            cpu_loop_exit(env_cpu(env));
++        }
++        return;
++    }
+     if (check_breakpoints(cpu)) {
+         HELPER(exception_internal(env, EXCP_DEBUG));
+     }
+@@ -274,8 +301,12 @@ void arm_debug_excp_handler(CPUState *cs)
+             bool same_el = arm_debug_target_el(env) == arm_current_el(env);
+ 
+             cs->watchpoint_hit = NULL;
++            env->vita.dbgwfar = env->regs[15] + (env->thumb ? 4 : 8);
+ 
+             env->exception.fsr = arm_debug_exception_fsr(env);
++            if (env->uc->vita_system && wnr) {
++                env->exception.fsr |= 1 << 11; /* DFSR.WnR */
++            }
+             env->exception.vaddress = wp_hit->hitaddr;
+             raise_exception(env, EXCP_DATA_ABORT,
+                     syn_watchpoint(same_el, 0, wnr),
+@@ -291,8 +322,9 @@ void arm_debug_excp_handler(CPUState *cs)
+          * since singlestep is also done by generating a debug internal
+          * exception.
+          */
+-        if (cpu_breakpoint_test(cs, pc, BP_GDB)
+-            || !cpu_breakpoint_test(cs, pc, BP_CPU)) {
++        if (!env->uc->vita_system &&
++            (cpu_breakpoint_test(cs, pc, BP_GDB)
++             || !cpu_breakpoint_test(cs, pc, BP_CPU))) {
+             return;
+         }
+ 
+diff --git a/qemu/target/arm/helper.c b/qemu/target/arm/helper.c
+index 78b52d85..80f4d7a6 100644
+--- a/qemu/target/arm/helper.c
++++ b/qemu/target/arm/helper.c
+@@ -286,6 +286,7 @@ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+ static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+                              uint64_t value)
+ {
++    env->uc->vita_counts[UC_VITA_COUNT_CONTEXTS]++;
+     raw_write(env, ri, value);
+     vita_enter_space(env);
+ }
+@@ -6071,6 +6072,11 @@ void hw_breakpoint_update(ARMCPU *cpu, int n)
+     switch (bt) {
+     case 4: /* unlinked address mismatch (reserved if AArch64) */
+     case 5: /* linked address mismatch (reserved if AArch64) */
++        if (env->uc->vita_system) {
++            flags |= BP_VITA_OTHERS;
++            addr = bvr & 0xfffffffc;
++            break;
++        }
+         qemu_log_mask(LOG_UNIMP,
+                       "arm: address mismatch breakpoint types not implemented\n");
+         return;
+@@ -6162,6 +6168,11 @@ static void dbgbcr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     value = deposit64(value, 8, 1, extract64(value, 7, 1));
+ 
+     raw_write(env, ri, value);
++    if ((value & 1) && extract64(value, 20, 4) != 3 &&
++        (extract64(value, 20, 4) == 2 || extract64(value, 20, 4) > 5)) {
++        /* VitaEMU: on in a form that is not modelled */
++        vita_cp_refuse(env, ri);
++    }
+     hw_breakpoint_update(cpu, i);
+ }
+ 
+diff --git a/qemu/target/arm/internals.h b/qemu/target/arm/internals.h
+index 5bb1ad0e..7a6779ac 100644
+--- a/qemu/target/arm/internals.h
++++ b/qemu/target/arm/internals.h
+@@ -529,6 +529,9 @@ bool arm_debug_check_watchpoint(CPUState *cs, CPUWatchpoint *wp);
+  */
+ vaddr arm_adjust_watchpoint_address(CPUState *cs, vaddr addr, int len);
+ 
++/* VitaEMU: leaves the block if the host has given the instruction up */
++void vita_cp_given_up(CPUARMState *env);
++
+ /* Callback function for when a watchpoint or breakpoint triggers. */
+ void arm_debug_excp_handler(CPUState *cs);
+ 
+diff --git a/qemu/target/arm/op_helper.c b/qemu/target/arm/op_helper.c
+index f822f4d8..cca981a4 100644
+--- a/qemu/target/arm/op_helper.c
++++ b/qemu/target/arm/op_helper.c
+@@ -439,6 +439,7 @@ void HELPER(cpsr_write_eret)(CPUARMState *env, uint32_t val)
+     uint32_t mask;
+ 
+     env->uc->vita_ra = GETPC();
++    env->uc->vita_counts[UC_VITA_COUNT_RETURNS]++;
+     arm_call_pre_el_change_hook(env_archcpu(env));
+ 
+     mask = aarch32_cpsr_valid_mask(env->features, &env_archcpu(env)->isar);
+@@ -755,6 +756,37 @@ exept:
+     raise_exception_ra(env, EXCP_UDEF, syndrome, target_el, GETPC());
+ }
+ 
++/* VitaEMU: the instruction in progress goes no further, if the host said so. */
++void vita_cp_given_up(CPUARMState *env)
++{
++    struct uc_struct *uc = env->uc;
++    CPUState *cs = env_cpu(env);
++
++    if (!uc->vita_abandon || !uc->vita_ra) {
++        return;
++    }
++    uc->vita_abandon = false;
++    cpu_restore_state(cs, uc->vita_ra, true);
++    uc->vita_undone = false; /* it does not count */
++    cs->exception_index = EXCP_INTERRUPT;
++    cpu_loop_exit(cs);
++}
++
++void vita_cp_refuse(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    struct uc_struct *uc = env->uc;
++
++    if (!uc->vita_system || !uc->vita_trace) {
++        return;
++    }
++    uc->vita_trace(uc, UC_VITA_TRACE_UNMODELLED,
++                   (ri->type & ARM_CP_64BIT ? 1 << 20 : 0) | ri->cp << 16 |
++                       ri->opc1 << 12 | ri->crn << 8 | ri->crm << 4 | ri->opc2,
++                   0, vita_pc_of(env_cpu(env), uc->vita_ra),
++                   uc->vita_trace_user);
++    vita_cp_given_up(env);
++}
++
+ void HELPER(set_cp_reg)(CPUARMState *env, void *rip, uint32_t value)
+ {
+     const ARMCPRegInfo *ri = rip;
+@@ -772,6 +804,7 @@ uint32_t HELPER(get_cp_reg)(CPUARMState *env, void *rip)
+     const ARMCPRegInfo *ri = rip;
+     uint32_t res;
+ 
++    env->uc->vita_ra = GETPC();
+     if (ri->type & ARM_CP_IO) {
+         res = ri->readfn(env, ri);
+     } else {
+diff --git a/qemu/target/arm/translate.c b/qemu/target/arm/translate.c
+index 0cea0345..d94a0061 100644
+--- a/qemu/target/arm/translate.c
++++ b/qemu/target/arm/translate.c
+@@ -230,6 +230,63 @@ static TCGv_i32 add_reg_for_lit(DisasContext *s, int reg, int ofs)
+ 
+ /* Set a CPU register.  The source must be a temporary and will be
+    marked as dead.  */
++/*
++ * VitaEMU: code that counts the instruction being translated, once, when it gets
++ * here. Only with uc_vita_count_code().
++ */
++static void vita_count(DisasContext *s, uc_vita_count what)
++{
++    TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    TCGv_ptr at;
++    TCGv_i64 n;
++
++    if (!s->uc->vita_count_code || (s->vita_counted & (1u << what))) {
++        return;
++    }
++    s->vita_counted |= 1u << what;
++    at = tcg_const_ptr(tcg_ctx, &s->uc->vita_counts[what]);
++    n = tcg_temp_new_i64(tcg_ctx);
++    tcg_gen_ld_i64(tcg_ctx, n, at, 0);
++    tcg_gen_addi_i64(tcg_ctx, n, n, 1);
++    tcg_gen_st_i64(tcg_ctx, n, at, 0);
++    tcg_temp_free_i64(tcg_ctx, n);
++    tcg_temp_free_ptr(tcg_ctx, at);
++}
++
++static void vita_count_access(DisasContext *s, uc_vita_count what)
++{
++    vita_count(s, what);
++    vita_count(s, UC_VITA_COUNT_ACCESSES);
++}
++
++static void vita_count_jump(DisasContext *s)
++{
++    vita_count(s, UC_VITA_COUNT_JUMPS);
++    vita_count(s, UC_VITA_COUNT_BRANCHES);
++}
++
++/* A branch with its target in the instruction, before its condition is looked at. */
++static void vita_count_immediate_branch(DisasContext *s, uint32_t insn, bool is_16bit)
++{
++    bool is;
++
++    s->vita_counted = 0;
++    if (!s->thumb) {
++        is = (insn & 0x0e000000) == 0x0a000000; /* b, bl, blx */
++    } else if (is_16bit) {
++        is = ((insn & 0xf000) == 0xd000 && (insn & 0x0e00) != 0x0e00) ||
++             (insn & 0xf800) == 0xe000 || (insn & 0xf500) == 0xb100;
++    } else {
++        /* b.w with a condition has none of 14 and 15 there: those are other instructions */
++        is = (insn & 0xf8008000) == 0xf0008000 &&
++             ((insn & 0x5000) || (insn & 0x03800000) != 0x03800000);
++    }
++    if (is) {
++        vita_count(s, UC_VITA_COUNT_IMMEDIATE_BRANCHES);
++        vita_count(s, UC_VITA_COUNT_BRANCHES);
++    }
++}
++
+ static void store_reg(DisasContext *s, int reg, TCGv_i32 var)
+ {
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
+@@ -241,6 +298,7 @@ static void store_reg(DisasContext *s, int reg, TCGv_i32 var)
+          */
+         tcg_gen_andi_i32(tcg_ctx, var, var, s->thumb ? ~1 : ~3);
+         s->base.is_jmp = DISAS_JUMP;
++        vita_count_jump(s);
+     }
+     tcg_gen_mov_i32(tcg_ctx, tcg_ctx->cpu_R[reg], var);
+     tcg_temp_free_i32(tcg_ctx, var);
+@@ -790,6 +848,7 @@ static inline void gen_set_pc_im(DisasContext *s, target_ulong val)
+ static inline void gen_bx(DisasContext *s, TCGv_i32 var)
+ {
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    vita_count_jump(s);
+     s->base.is_jmp = DISAS_JUMP;
+     tcg_gen_andi_i32(tcg_ctx, tcg_ctx->cpu_R[15], var, ~1);
+     tcg_gen_andi_i32(tcg_ctx, var, var, 1);
+@@ -960,6 +1019,8 @@ static void gen_aa32_ld_i32(DisasContext *s, TCGv_i32 val, TCGv_i32 a32,
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
+     TCGv addr;
+ 
++    vita_count_access(s, UC_VITA_COUNT_LOADS);
++
+     if (arm_dc_feature(s, ARM_FEATURE_M) &&
+         !arm_dc_feature(s, ARM_FEATURE_M_MAIN)) {
+         opc |= MO_ALIGN;
+@@ -976,6 +1037,8 @@ static void gen_aa32_st_i32(DisasContext *s, TCGv_i32 val, TCGv_i32 a32,
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
+     TCGv addr;
+ 
++    vita_count_access(s, UC_VITA_COUNT_STORES);
++
+     if (arm_dc_feature(s, ARM_FEATURE_M) &&
+         !arm_dc_feature(s, ARM_FEATURE_M_MAIN)) {
+         opc |= MO_ALIGN;
+@@ -1016,6 +1079,8 @@ static void gen_aa32_ld_i64(DisasContext *s, TCGv_i64 val, TCGv_i32 a32,
+ {
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
+     TCGv addr = gen_aa32_addr(s, a32, opc);
++
++    vita_count_access(s, UC_VITA_COUNT_LOADS);
+     tcg_gen_qemu_ld_i64(tcg_ctx, val, addr, index, opc);
+     gen_aa32_frob64(s, val);
+     tcg_temp_free(tcg_ctx, addr);
+@@ -1033,6 +1098,8 @@ static void gen_aa32_st_i64(DisasContext *s, TCGv_i64 val, TCGv_i32 a32,
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
+     TCGv addr = gen_aa32_addr(s, a32, opc);
+ 
++    vita_count_access(s, UC_VITA_COUNT_STORES);
++
+     /* Not needed for user-mode BE32, where we use MO_BE instead.  */
+     // Unicorn: By default UC_MODE_BIG_MODE is BE32 mode, which in fact qemu-usermode.
+     //          Thus, we only do this in BE8 (qemu system) mode.
+@@ -2739,6 +2806,7 @@ static void gen_goto_tb(DisasContext *s, int n, target_ulong dest)
+ 
+ static inline void gen_jmp (DisasContext *s, uint32_t dest)
+ {
++    vita_count_jump(s);
+     if (unlikely(is_singlestepping(s))) {
+         /* An indirect jump so that we still trigger the debug exception.  */
+         gen_set_pc_im(s, dest);
+@@ -3048,6 +3116,7 @@ static void gen_mrs_banked(DisasContext *s, int r, int sysm, int rn)
+ static void store_pc_exc_ret(DisasContext *s, TCGv_i32 pc)
+ {
+     TCGContext *tcg_ctx = s->uc->tcg_ctx;
++    vita_count_jump(s);
+     tcg_gen_mov_i32(tcg_ctx, tcg_ctx->cpu_R[15], pc);
+     tcg_temp_free_i32(tcg_ctx, pc);
+ }
+@@ -7514,6 +7583,7 @@ static void gen_load_exclusive(DisasContext *s, int rt, int rt2,
+     MemOp opc = size | MO_ALIGN | s->be_data;
+ 
+     s->is_ldex = true;
++    vita_count_access(s, UC_VITA_COUNT_LOADS);
+ 
+     if (size == 3) {
+         TCGv_i32 tmp2 = tcg_temp_new_i32(tcg_ctx);
+@@ -7575,6 +7645,7 @@ static void gen_store_exclusive(DisasContext *s, int rd, int rt, int rt2,
+        } else {
+          {Rd} = 1;
+        } */
++    vita_count_access(s, UC_VITA_COUNT_STORES);
+     fail_label = gen_new_label(tcg_ctx);
+     done_label = gen_new_label(tcg_ctx);
+     extaddr = tcg_temp_new_i64(tcg_ctx);
+@@ -9328,6 +9399,8 @@ static bool op_swp(DisasContext *s, arg_SWP *a, MemOp opc)
+     TCGv_i32 addr, tmp;
+     TCGv taddr;
+ 
++    vita_count_access(s, UC_VITA_COUNT_LOADS);
++    vita_count_access(s, UC_VITA_COUNT_STORES);
+     opc |= s->be_data;
+     addr = load_reg(s, a->rn);
+     taddr = gen_aa32_addr(s, addr, opc);
+@@ -10878,6 +10951,7 @@ static bool trans_DSB(DisasContext *s, arg_DSB *a)
+     if (!ENABLE_ARCH_7 && !arm_dc_feature(s, ARM_FEATURE_M)) {
+         return false;
+     }
++    vita_count(s, a ? UC_VITA_COUNT_DSB : UC_VITA_COUNT_DMB);
+     tcg_gen_mb(tcg_ctx, TCG_MO_ALL | TCG_BAR_SC);
+     return true;
+ }
+@@ -10897,6 +10971,7 @@ static bool trans_ISB(DisasContext *s, arg_ISB *a)
+      * range is translated each time it runs, so this is the time to say so.
+      */
+     s->uc->vita_fetched = false;
++    vita_count(s, UC_VITA_COUNT_ISB);
+     /*
+      * We need to break the TB after this insn to execute
+      * self-modifying code correctly and also to take
+@@ -11542,6 +11617,7 @@ static void arm_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         }
+ 
+         dc->base.pc_next += 4;
++        vita_count_immediate_branch(dc, insn, false);
+         disas_arm_insn(dc, insn);
+ 
+         arm_post_translate_insn(dc);
+@@ -11629,6 +11705,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         dc->base.pc_next += 2;
+     }
+     dc->insn = insn;
++    vita_count_immediate_branch(dc, insn, is_16bit);
+ 
+     if (dc->condexec_mask && !thumb_insn_is_unconditional(dc, insn)) {
+         uint32_t cond = dc->condexec_cond;
+diff --git a/qemu/target/arm/translate.h b/qemu/target/arm/translate.h
+index 62ea7a52..464d32e9 100644
+--- a/qemu/target/arm/translate.h
++++ b/qemu/target/arm/translate.h
+@@ -72,6 +72,8 @@ typedef struct DisasContext {
+      * ie A64 LDX*, LDAX*, A32/T32 LDREX*, LDAEX*.
+      */
+     bool is_ldex;
++    /* VitaEMU: which uc_vita_count this instruction has been counted as, a bit each */
++    uint32_t vita_counted;
+     /* True if AccType_UNPRIV should be used for LDTR et al */
+     bool unpriv;
+     /* True if v8.3-PAuth is active.  */
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index bc71f6b7..7c75fb05 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -805,6 +805,101 @@ static void vita_icimvau_write(CPUARMState *env, const ARMCPRegInfo *ri,
+     }
+ }
+ 
++/*
++ * VitaEMU: the performance monitor, which is the host's.
++ */
++static uint32_t vita_monitor(CPUARMState *env, uint32_t which, int write,
++                             uint32_t value)
++{
++    struct uc_struct *uc = env->uc;
++
++    return uc->vita_monitor ? uc->vita_monitor(uc, which, write, value,
++                                               uc->vita_monitor_user)
++                            : 0;
++}
++
++static uint64_t vita_monitor_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    uint32_t value = vita_monitor(env, ri->crm << 4 | ri->opc2, 0, 0);
++
++    vita_cp_given_up(env);
++    return value;
++}
++
++static void vita_monitor_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                               uint64_t value)
++{
++    vita_monitor(env, ri->crm << 4 | ri->opc2, 1, (uint32_t)value);
++    vita_cp_given_up(env);
++}
++
++/* From user mode only while PMUSERENR says so. */
++static CPAccessResult vita_monitor_access(CPUARMState *env,
++                                          const ARMCPRegInfo *ri, bool isread)
++{
++    if (arm_current_el(env) == 0 && !(vita_monitor(env, 14 << 4, 0, 0) & 1)) {
++        return CP_ACCESS_TRAP;
++    }
++    return CP_ACCESS_OK;
++}
++
++/*
++ * The preload engine. The non-secure world needs NSACR.PLE; user mode may read
++ * the status and use the operations while PLEUAR says so.
++ */
++static CPAccessResult vita_ple_access(CPUARMState *env, const ARMCPRegInfo *ri,
++                                      bool isread)
++{
++    if ((!arm_is_secure(env) && !(env->cp15.nsacr & (1 << 16))) ||
++        (arm_current_el(env) == 0 && !(env->vita.pleuar & 1))) {
++        return CP_ACCESS_TRAP_UNCATEGORIZED;
++    }
++    return CP_ACCESS_OK;
++}
++
++static void vita_plepcr_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                              uint64_t value)
++{
++    env->vita.plepcr = value & 0x3fffffff;
++}
++
++/* A write that would need something that is not there. */
++static void vita_refuse_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                              uint64_t value)
++{
++    vita_cp_refuse(env, ri);
++}
++
++static void vita_refuse_nonzero(CPUARMState *env, const ARMCPRegInfo *ri,
++                                uint64_t value)
++{
++    if (value) {
++        vita_cp_refuse(env, ri);
++    }
++}
++
++static uint64_t vita_zero_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    return 0;
++}
++
++static uint64_t vita_claimset_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    return 0xff; /* eight tags there are */
++}
++
++static void vita_claimset_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                                uint64_t value)
++{
++    env->vita.dbgclaim |= value & 0xff;
++}
++
++static void vita_claimclr_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                                uint64_t value)
++{
++    env->vita.dbgclaim &= ~value;
++}
++
+ /*
+  * VitaEMU: registers of the Cortex-A9 that the model has as constants, or not
+  * at all, and that boot code writes and reads back. Each is plain storage, at
+@@ -832,11 +927,41 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+       .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
+     /* Preload Engine Activity Status Register: not running */
+     { .name = "VITA_PLEASR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
+-      .opc2 = 2, .access = PL1_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
++      .opc2 = 2, .access = PL0_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
+       .resetvalue = 0 },
+     /* Preload Engine FIFO flush: there is never anything in the FIFO */
+     { .name = "VITA_PLEFF", .cp = 15, .crn = 11, .crm = 2, .opc1 = 0,
+-      .opc2 = 1, .access = PL1_W, .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++      .opc2 = 1, .access = PL0_W, .accessfn = vita_ple_access,
++      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++    /* Preload Engine ID Register: an engine, with a FIFO of 16 */
++    { .name = "VITA_PLEIDR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
++      .opc2 = 0, .access = PL0_R, .type = ARM_CP_CONST | ARM_CP_OVERRIDE,
++      .resetvalue = 0x00100001 },
++    /* Preload Engine FIFO Status Register: all 16 free */
++    { .name = "VITA_PLEFSR", .cp = 15, .crn = 11, .crm = 0, .opc1 = 0,
++      .opc2 = 4, .access = PL0_R, .accessfn = vita_ple_access,
++      .type = ARM_CP_CONST | ARM_CP_OVERRIDE, .resetvalue = 16 },
++    /* Preload Engine Parameters Control Register: limits for what is not run */
++    { .name = "VITA_PLEPCR", .cp = 15, .crn = 11, .crm = 1, .opc1 = 0,
++      .opc2 = 1, .access = PL1_RW, .accessfn = vita_ple_access,
++      .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .writefn = vita_plepcr_write,
++      .fieldoffset = offsetof(CPUARMState, vita.plepcr) },
++    /* pause, resume and kill the channel: none runs */
++    { .name = "VITA_PLEPC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
++      .opc2 = 0, .access = PL0_W, .accessfn = vita_ple_access,
++      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++    { .name = "VITA_PLERC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
++      .opc2 = 1, .access = PL0_W, .accessfn = vita_ple_access,
++      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++    { .name = "VITA_PLEKC", .cp = 15, .crn = 11, .crm = 3, .opc1 = 0,
++      .opc2 = 2, .access = PL0_W, .accessfn = vita_ple_access,
++      .type = ARM_CP_NOP | ARM_CP_OVERRIDE },
++    /* mcrr: program a new channel. Not modelled */
++    { .name = "VITA_PLENEW", .cp = 15, .crm = 11, .opc1 = 0,
++      .access = PL0_RW, .accessfn = vita_ple_access,
++      .type = ARM_CP_64BIT | ARM_CP_NO_RAW, .readfn = vita_zero_read,
++      .writefn = vita_refuse_write },
+     /* Auxiliary Control Register: the model has it as a constant 0 */
+     { .name = "VITA_ACTLR", .cp = 15, .crn = 1, .crm = 0, .opc1 = 0, .opc2 = 1,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+@@ -845,6 +970,94 @@ static const ARMCPRegInfo vita_a9_cp_reginfo[] = {
+     { .name = "VITA_PLEUAR", .cp = 15, .crn = 11, .crm = 1, .opc1 = 0,
+       .opc2 = 0, .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+       .fieldoffset = offsetof(CPUARMState, vita.pleuar) },
++    /*
++     * The performance monitor. ARM_CP_IO where a value depends on how much has
++     * run: the instruction ends its block then, and the count is exact.
++     */
++#define VITA_MONITOR(NAME, CRM, OPC2, ACCESS, ACCESSFN, TYPE) \
++    { .name = NAME, .cp = 15, .crn = 9, .crm = CRM, .opc1 = 0, .opc2 = OPC2, \
++      .access = ACCESS, .accessfn = ACCESSFN, \
++      .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE | (TYPE), \
++      .readfn = vita_monitor_read, .writefn = vita_monitor_write }
++    VITA_MONITOR("VITA_PMCR", 12, 0, PL0_RW, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMCNTENSET", 12, 1, PL0_RW, vita_monitor_access, 0),
++    VITA_MONITOR("VITA_PMCNTENCLR", 12, 2, PL0_RW, vita_monitor_access, 0),
++    VITA_MONITOR("VITA_PMOVSR", 12, 3, PL0_RW, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMSWINC", 12, 4, PL0_W, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMSELR", 12, 5, PL0_RW, vita_monitor_access, 0),
++    VITA_MONITOR("VITA_PMCCNTR", 13, 0, PL0_RW, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMXEVTYPER", 13, 1, PL0_RW, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMXEVCNTR", 13, 2, PL0_RW, vita_monitor_access, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMUSERENR", 14, 0, PL0_R | PL1_RW, NULL, 0),
++    VITA_MONITOR("VITA_PMINTENSET", 14, 1, PL1_RW, NULL, ARM_CP_IO),
++    VITA_MONITOR("VITA_PMINTENCLR", 14, 2, PL1_RW, NULL, ARM_CP_IO),
++#undef VITA_MONITOR
++    /*
++     * Debug registers the model has not, by the Cortex-A9's list. There is no
++     * debugger on the other side: the data transfer registers are empty.
++     */
++#define VITA_DEBUG(NAME, CRN, CRM, OPC2, VALUE) \
++    { .name = NAME, .cp = 14, .crn = CRN, .crm = CRM, .opc1 = 0, .opc2 = OPC2, \
++      .access = PL1_RW, .type = ARM_CP_CONST | ARM_CP_OVERRIDE, \
++      .resetvalue = VALUE }
++    VITA_DEBUG("VITA_DBGDSCCR", 0, 10, 0, 0),
++    VITA_DEBUG("VITA_DBGDSMCR", 0, 11, 0, 0),
++    VITA_DEBUG("VITA_DBG40", 0, 8, 2, 0), /* reserved; the kernel can read it */
++    VITA_DEBUG("VITA_DBGOSLAR", 1, 0, 4, 0), /* no OS lock */
++    VITA_DEBUG("VITA_DBGOSLSR", 1, 1, 4, 0),
++    VITA_DEBUG("VITA_DBGOSSRR", 1, 2, 4, 0),
++    VITA_DEBUG("VITA_DBGPRCR", 1, 4, 4, 0),
++    VITA_DEBUG("VITA_DBGPRSR", 1, 5, 4, 1), /* it has power */
++    VITA_DEBUG("VITA_DBGITCTRL", 7, 0, 4, 0),
++    VITA_DEBUG("VITA_DBGLSR", 7, 13, 6, 0),
++    VITA_DEBUG("VITA_DBGAUTHSTATUS", 7, 14, 6, 0xff), /* all is allowed: as the model does it */
++    VITA_DEBUG("VITA_DBGDEVID", 7, 2, 7, 0),
++    VITA_DEBUG("VITA_DBGDEVTYPE", 7, 3, 7, 0x15),
++    VITA_DEBUG("VITA_DBGPID4", 7, 4, 7, 0x04),
++    VITA_DEBUG("VITA_DBGPID5", 7, 5, 7, 0),
++    VITA_DEBUG("VITA_DBGPID6", 7, 6, 7, 0),
++    VITA_DEBUG("VITA_DBGPID7", 7, 7, 7, 0),
++    VITA_DEBUG("VITA_DBGPID0", 7, 8, 7, 0x09),
++    VITA_DEBUG("VITA_DBGPID1", 7, 9, 7, 0xbc),
++    VITA_DEBUG("VITA_DBGPID2", 7, 10, 7, 0x0b),
++    VITA_DEBUG("VITA_DBGPID3", 7, 11, 7, 0),
++    VITA_DEBUG("VITA_DBGCID0", 7, 12, 7, 0x0d),
++    VITA_DEBUG("VITA_DBGCID1", 7, 13, 7, 0x90),
++    VITA_DEBUG("VITA_DBGCID2", 7, 14, 7, 0x05),
++    VITA_DEBUG("VITA_DBGCID3", 7, 15, 7, 0xb1),
++#undef VITA_DEBUG
++#define VITA_CHANNEL(NAME, CRM, OPC2) \
++    { .name = NAME, .cp = 14, .crn = 0, .crm = CRM, .opc1 = 0, .opc2 = OPC2, \
++      .access = PL1_RW, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE, \
++      .readfn = vita_zero_read, .writefn = vita_refuse_write }
++    VITA_CHANNEL("VITA_DBGDTRint", 5, 0),
++    VITA_CHANNEL("VITA_DBGDTRRXext", 0, 2),
++    VITA_CHANNEL("VITA_DBGDTRTXext", 3, 2),
++#undef VITA_CHANNEL
++    /* Vector catch: not modelled, so it is off */
++    { .name = "VITA_DBGVCR", .cp = 14, .crn = 0, .crm = 7, .opc1 = 0,
++      .opc2 = 0, .access = PL1_RW, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++      .readfn = vita_zero_read, .writefn = vita_refuse_nonzero },
++    { .name = "VITA_DBGWFAR", .cp = 14, .crn = 0, .crm = 6, .opc1 = 0,
++      .opc2 = 0, .access = PL1_RW, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.dbgwfar) },
++    { .name = "VITA_DBGCLAIMSET", .cp = 14, .crn = 7, .crm = 8, .opc1 = 0,
++      .opc2 = 6, .access = PL1_RW, .type = ARM_CP_NO_RAW,
++      .readfn = vita_claimset_read, .writefn = vita_claimset_write },
++    { .name = "VITA_DBGCLAIMCLR", .cp = 14, .crn = 7, .crm = 9, .opc1 = 0,
++      .opc2 = 6, .access = PL1_RW, .resetvalue = 0,
++      .writefn = vita_claimclr_write,
++      .fieldoffset = offsetof(CPUARMState, vita.dbgclaim) },
++    /*
++     * Jazelle, which the model has not (bxj is bx): the kernel keeps the
++     * registers for the program.
++     */
++    { .name = "VITA_JMCR", .cp = 14, .crn = 2, .crm = 0, .opc1 = 7, .opc2 = 0,
++      .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.jmcr) },
++    { .name = "VITA_JAPR", .cp = 14, .crn = 3, .crm = 0, .opc1 = 7, .opc2 = 0,
++      .access = PL1_RW, .resetvalue = 0,
++      .fieldoffset = offsetof(CPUARMState, vita.japr) },
+     /* Jazelle OS Control Register: the model has it as a constant 0 */
+     { .name = "VITA_JOSCR", .cp = 14, .crn = 1, .crm = 0, .opc1 = 7, .opc2 = 0,
+       .access = PL1_RW, .type = ARM_CP_OVERRIDE, .resetvalue = 0,
+@@ -880,6 +1093,7 @@ static void arm_vita_enter_system(struct uc_struct *uc, int core)
+     cpu->ccsidr[0] = 0xe01fe019; /* data */
+     cpu->ccsidr[1] = 0x201fe019; /* instruction */
+     define_arm_cp_regs(cpu, vita_a9_cp_reginfo);
++    cpu->env.cp15.oslsr_el1 = 0; /* there is no OS lock to keep debug events off */
+     arm_rebuild_hflags(&cpu->env);
+ }
+ 
+diff --git a/uc.c b/uc.c
+index d1168139..fd8e238d 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3225,3 +3225,40 @@ uc_err uc_vita_set_trace(uc_engine *uc, uc_vita_trace_t callback,
+     restore_jit_state(uc);
+     return UC_ERR_OK;
+ }
++
++UNICORN_EXPORT
++uc_err uc_vita_set_monitor(uc_engine *uc, uc_vita_monitor_t callback,
++                           void *user_data)
++{
++    UC_INIT(uc);
++    uc->vita_monitor = callback;
++    uc->vita_monitor_user = user_data;
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_counts(uc_engine *uc, uint64_t counts[UC_VITA_COUNTS])
++{
++    if (!counts) {
++        return UC_ERR_ARG;
++    }
++    memcpy(counts, uc->vita_counts, sizeof(uc->vita_counts));
++    return UC_ERR_OK;
++}
++
++UNICORN_EXPORT
++uc_err uc_vita_count_code(uc_engine *uc, int on)
++{
++    UC_INIT(uc);
++    if (uc->nested_level) {
++        restore_jit_state(uc);
++        return UC_ERR_ARG;
++    }
++    if (uc->vita_count_code != (on != 0)) {
++        uc->vita_count_code = on != 0;
++        uc->tb_flush(uc);
++    }
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}

@@ -322,6 +322,37 @@ void gic_edges() {
     CHECK(!g.irq[0]);
 }
 
+// A core's own edge: its copy of the interrupt's settings, and pending until it takes it.
+void gic_private_edge() {
+    Rig g;
+    g.start();
+    CHECK(g.d(0xC04) == 0x7DC00000);
+    g.on(1, false).d(ICDISER, 1u << 27);
+    g.b(ICDIPR + 27, 0x40);
+    g.gic.raise_private(2, 27);  // not enabled there: it waits
+    g.gic.raise_private(1, 27);
+    CHECK(g.irq[1] && !g.irq[0] && !g.irq[2]);
+    CHECK(g.d(ICDISPR) == 1u << 27);
+    g.on(0, false);
+    CHECK(g.d(ICDISPR) == 0);
+    g.on(1, false);
+    CHECK(g.c(ICCIAR) == 27 && !g.irq[1] && g.d(ICDISPR) == 0);
+    g.gic.raise_private(1, 27);  // again, while the first is being handled
+    CHECK(!g.irq[1]);
+    g.c(ICCEOIR, 27);
+    CHECK(g.irq[1]);
+    g.d(0x280, 1u << 27);
+    CHECK(!g.irq[1]);
+    g.on(2, false).d(ICDISER, 1u << 27);
+    g.b(ICDIPR + 27, 0x40);
+    CHECK(g.irq[2]);
+    g.gic.reset();
+    CHECK(!g.irq[2] && g.d(ICDISPR) == 0);
+    for (const unsigned id : {15u, 26u, 28u, 31u, 32u})
+        CHECK(throws<std::logic_error>([&] { g.gic.raise_private(0, id); }));
+    CHECK(throws<std::logic_error>([&] { g.gic.raise_private(4, 27); }));
+}
+
 void gic_preemption() {
     Rig g;
     g.start();
@@ -517,6 +548,7 @@ void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gic_views"] = gic_views;
     tests["gic_delivery"] = gic_delivery;
     tests["gic_edges"] = gic_edges;
+    tests["gic_private_edge"] = gic_private_edge;
     tests["gic_clear_pending"] = gic_clear_pending;
     tests["gic_preemption"] = gic_preemption;
     tests["gic_sgi"] = gic_sgi;

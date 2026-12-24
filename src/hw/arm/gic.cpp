@@ -88,6 +88,13 @@ void Gic::set_line(unsigned id, bool level) {
     update();
 }
 
+void Gic::raise_private(unsigned core, unsigned id) {
+    if (core >= kCores || (id != 27 && id != 29 && id != 30))
+        throw std::logic_error("Gic::raise_private: " + std::to_string(id) + " is not an edge of a core's own");
+    cores_[core].latched |= 1u << id;
+    update();
+}
+
 void Gic::say(const std::string& what) const {
     if (on_trace)
         on_trace(what);
@@ -99,7 +106,7 @@ void Gic::say(const std::string& what) const {
 Gic::Best Gic::best(unsigned core) {
     Best best;
     for (unsigned w = 0; w < kWords; w++) {
-        std::uint32_t pending = (level_[w] & ~edge_[w]) | latched_[w];
+        std::uint32_t pending = (level_[w] & ~edge_[w]) | latched(core, w);
         if (w == 0)
             for (unsigned id = 0; id < 16; id++)
                 pending |= cores_[core].sent[id] ? 1u << id : 0;
@@ -168,7 +175,7 @@ std::uint32_t Gic::acknowledge(unsigned core, bool secure) {
         return answer;
     if (b.id < 16)
         c.sent[b.id] = static_cast<std::uint8_t>(c.sent[b.id] & ~(1u << b.source));
-    latched_[b.id / 32] &= ~(1u << (b.id % 32));
+    latched(core, b.id / 32) &= ~(1u << (b.id % 32));
     active(core, b.id / 32) |= 1u << (b.id % 32);
     c.running.push_back(Active{b.id, b.source, b.priority});
     say("core " + std::to_string(core) + ": takes " + name_of(b.id, b.source));
@@ -319,7 +326,7 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
         return enabled(core, word) & (secure ? 0xFFFFFFFF : group(core, word));
     // What is pending, whether or not it is enabled or has a target. SceSDfMgr looks here.
     if (within(ICDISPR, 4 * kWords)) {
-        std::uint32_t pending = (level_[word] & ~edge_[word]) | latched_[word];
+        std::uint32_t pending = (level_[word] & ~edge_[word]) | latched(core, word);
         for (unsigned id = 0; !word && id < 16; id++)
             pending |= cores_[core].sent[id] ? 1u << id : 0;
         return secure ? pending : pending & group(core, word);
@@ -375,7 +382,7 @@ void Gic::dist_write(Addr offset, unsigned size, std::uint32_t value) {
     else if (within(ICDICER, 4 * kWords))
         enabled(core, word) &= ~(value & reach & (word ? 0xFFFFFFFF : ~kAlwaysEnabled));
     else if (within(ICDICPR, 4 * kWords))
-        latched_[word] &= ~(value & reach);  // a line that is high still is, and what a core sent stays
+        latched(core, word) &= ~(value & reach);  // a line that is high still is, and what a core sent stays
     else
         throw UnmappedOffset("interrupt distributor", offset);
     update();

@@ -402,7 +402,11 @@ void VitaMachine::map_devkit() {
         cmep.diag.mask_range(kAt[function] + 0x800, 0x800);
     }
     // DTrace starts the private region's global timer from 0 and reads its time from it.
-    arm_bus.map_device(0x1A000200, 0x100, std::make_shared<GlobalTimer>([this] { return now(); }));
+    const auto global = std::make_shared<GlobalTimer>(scheduler, [this] { return now(); });
+    global->core = [this] { return is_arm(running_) ? running_ - kArm0 : 0; };
+    global->on_match = [this](unsigned core) { gic_->raise_private(core, GlobalTimer::kInterrupt); };
+    global->on_alarm_set = [this] { wake_ends_slice(); };
+    arm_bus.map_device(0x1A000200, 0x100, global);
     // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
     arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }
