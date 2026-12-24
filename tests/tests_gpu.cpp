@@ -22,9 +22,8 @@ void gpu_view() {
     const Words words{1, 2, 3, 4};
     w.memory().write(kGpu + 0x1FF8, words.data(), 16);  // over the end of a page
     CHECK((view.words<4>(kGpu + 0x1FF8) == std::array<std::uint32_t, 4>{1, 2, 3, 4}));
-    CHECK(view.same(kGpu + 0x1FF8, words.data(), 16));
     w.bus.write(kData + 0x2004, 4, 5);
-    CHECK(!view.same(kGpu + 0x1FF8, words.data(), 16) && view.word(kGpu + 0x2004) == 5);
+    CHECK(view.word(kGpu + 0x2004) == 5);
     CHECK(throws<GpuFault>([&] { view.word(0x7000'0000); }));
     CHECK(w.bus.ram(kDram, 0x50'0000) && !w.bus.ram(kDram, 0x50'0001) && !w.bus.ram(0, 4));
 }

@@ -1,5 +1,5 @@
+#include "core/ram_gate.h"
 #include "hw/gpu/texture.h"
-#include "hw/gpu/usse.h"  // the halves
 
 #include <algorithm>
 #include <bit>
@@ -1148,36 +1148,18 @@ void Texture::sample_lanes(const float* at_u, const float* at_v, const float* le
     }
 }
 
-const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
-    const Shape s = shape_of(words);
-    const std::size_t colours = s.format == kP4 ? 64 : s.format == kP8 ? 1024 : 0;
-    const unsigned matrix = planar(s.format) ? s.swizzle >> 1 : s.swizzle >> 2;
-    const ColourWords conversion = yuv(s.format) ? conversions[matrix] : ColourWords{};
-    if (yuv(s.format) && conversion == ColourWords{})
-        throw GpuUnknown("a texture of Y, Cb and Cr outside a picture");
-    const unsigned faces = s.cube ? 6 : 1;
-    const std::size_t apart = s.cube ? face_step(s) : 0;
-    const std::size_t border = s.bordered ? (std::size_t{8} * std::max(s.width, s.height) + 48) * (s.bits / 8) : 0;
-    const std::size_t size = border + (faces - 1) * apart + (planar(s.format) ? planes_of(s).end : chain_bytes(s));
-    const auto found = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words && k.conversion == conversion; });
-    if (found != kept_.end()) {
-        if (!found->unused)
-            return *found->texture;  // already used by this scene, whose memory does not change
-        if (memory.same(s.at, found->stored.data(), size) && memory.same(s.palette, found->palette.data(), colours)) {
-            found->unused = 0;
-            return *found->texture;
-        }
-    }
-    // What changed is taken apart again in the memory it has: pictures that the GPU draws and
-    // then reads change with every scene.
-    const auto kept = found != kept_.end() ? found : kept_.emplace(kept_.end());
-    Kept& k = *kept;
-    k.words = words;
-    k.conversion = conversion;
-    k.unused = 0;
-    if (k.texture.use_count() > 1)
-        k.texture = std::make_shared<Texture>();  // a picture that is still being drawn has the old one
-    Texture& t = *k.texture;
+namespace {
+// Where the parts of a texture are: a border, then its faces, each with its copies
+struct Parts {
+    unsigned faces;
+    std::size_t apart, border, size, palette;
+    explicit Parts(const Shape& s)
+        : faces(s.cube ? 6 : 1), apart(s.cube ? face_step(s) : 0), border(s.bordered ? (std::size_t{8} * std::max(s.width, s.height) + 48) * (s.bits / 8) : 0),
+          size(border + (faces - 1) * apart + (planar(s.format) ? planes_of(s).end : chain_bytes(s))), palette(s.format == kP4 ? 64 : s.format == kP8 ? 1024 : 0) {}
+};
+
+// All about a texture but its pixels
+void begin(const TextureWords& words, const Shape& s, Texture& t) {
     t.width = s.width;
     t.height = s.height;
     if (s.layout != Layout::Strided) {
@@ -1195,15 +1177,122 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
     t.least = s.levels > 1 ? static_cast<float>(std::min((words[3] >> 26 & 3) | (words[2] & 3) << 2, s.levels - 1)) : 0.0f;
     t.unfiltered = words_of_32(s.format);
     describe(s, t);
-    if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1)) {
-        kept_.erase(kept);
+    if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1))
         throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
+}
+}  // namespace
+
+template <typename Work>
+bool TextureCache::Pieces::all(Work&& work) const {
+    std::size_t done = 0, inside = start;
+    for (const std::uint8_t* page : pages) {
+        const std::size_t length = std::min<std::size_t>(size - done, GpuView::kPage - inside);
+        if (!work(done, page + inside, length))
+            return false;
+        done += length;
+        inside = 0;
+    }
+    return true;
+}
+
+bool TextureCache::Pieces::same(const std::vector<std::uint8_t>& as) const {
+    return as.size() == size && all([&](std::size_t done, const std::uint8_t* bytes, std::size_t length) { return !std::memcmp(as.data() + done, bytes, length); });
+}
+
+void TextureCache::Pieces::read(std::vector<std::uint8_t>& to) const {
+    to.resize(size);
+    all([&](std::size_t done, const std::uint8_t* bytes, std::size_t length) {
+        std::memcpy(to.data() + done, bytes, length);
+        return true;
+    });
+}
+
+const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Later* later) {
+    const Shape s = shape_of(words);
+    const unsigned matrix = planar(s.format) ? s.swizzle >> 1 : s.swizzle >> 2;
+    const ColourWords conversion = yuv(s.format) ? conversions[matrix] : ColourWords{};
+    if (yuv(s.format) && conversion == ColourWords{})
+        throw GpuUnknown("a texture of Y, Cb and Cr outside a picture");
+    auto kept = std::find_if(kept_.begin(), kept_.end(), [&](const Kept& k) { return k.words == words && k.conversion == conversion; });
+    const bool known = kept != kept_.end();
+    if (known && !kept->unused)
+        return *kept->texture;  // already used by this scene, whose memory does not change
+    const Parts parts(s);
+    const auto pieces = [&](std::uint32_t at, std::size_t size) {
+        Pieces out;
+        out.start = at % GpuView::kPage;
+        out.size = size;
+        for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage)
+            out.pages.push_back(memory.page(at + static_cast<std::uint32_t>(done)));
+        return out;
+    };
+    Pieces stored = pieces(s.at, parts.size), palette = pieces(s.palette, parts.palette);
+    const bool taken = known && kept->picture > (later ? later->drawn : 0);
+    const std::vector<bool> closed = ram_gate::closed(stored.pages), palette_closed = ram_gate::closed(palette.pages);
+    const auto any = [](const std::vector<bool>& of) { return std::find(of.begin(), of.end(), true) != of.end(); };
+    const bool left = later && (taken || any(closed) || any(palette_closed));
+    if (taken && !left && wait)
+        wait(kept->picture);
+    if (!known) {
+        kept = kept_.emplace(kept_.end());
+        kept->words = words;
+        kept->conversion = conversion;
     }
     try {
-        k.stored.resize(size);
-        memory.read(s.at, k.stored.data(), size);
-        k.palette.resize(colours);
-        memory.read(s.palette, k.palette.data(), colours);
+        if (!known)
+            begin(words, s, *kept->texture);
+        if (left) {
+            leave(stored, closed, *later);
+            leave(palette, palette_closed, *later);
+            kept->picture = later->picture;
+            later->waiting.push_back({&*kept, std::move(stored), std::move(palette)});
+        } else if (!stored.same(kept->stored) || !palette.same(kept->palette)) {
+            if (kept->texture.use_count() > 1) {  // a picture that is still being drawn has the old one
+                kept->texture = std::make_shared<Texture>();
+                begin(words, s, *kept->texture);
+            }
+            update(*kept, stored, palette);
+        }
+    } catch (...) {
+        kept_.erase(kept);
+        throw;
+    }
+    kept->unused = 0;
+    return *kept->texture;
+}
+
+void TextureCache::leave(Pieces& pieces, const std::vector<bool>& closed, Later& later) {
+    pieces.copies = std::make_unique_for_overwrite<std::uint8_t[]>(static_cast<std::size_t>(std::count(closed.begin(), closed.end(), false)) * GpuView::kPage);
+    std::uint8_t* to = pieces.copies.get();
+    for (std::size_t n = 0; n < closed.size(); n++) {
+        std::uint8_t*& page = pieces.pages[n];
+        if (closed[n]) {
+            later.pages.push_back(page);
+            page = ram_gate::inside(page);
+        } else {
+            page = static_cast<std::uint8_t*>(std::memcpy(to, page, GpuView::kPage));
+            to += GpuView::kPage;
+        }
+    }
+}
+
+void TextureCache::Later::load() {
+    // Nobody reads the pixels meanwhile: the pictures before this one are drawn, and those
+    // after it wait for their turn.
+    for (const Waiting& w : waiting)
+        if (!w.stored.same(w.kept->stored) || !w.palette.same(w.kept->palette))
+            update(*w.kept, w.stored, w.palette);
+}
+
+// What changed is taken apart again in the memory it has: pictures that the GPU draws and
+// then reads change with every scene.
+void TextureCache::update(Kept& k, const Pieces& stored, const Pieces& palette) {
+    const Shape s = shape_of(k.words);
+    const Parts parts(s);
+    Texture& t = *k.texture;
+    try {
+        stored.read(k.stored);
+        palette.read(k.palette);
         // One face: its copies, each half as large as the one before
         const auto face = [&](Texture& f, std::size_t start) {
             const std::uint8_t* from = k.stored.data() + start;
@@ -1221,19 +1310,19 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
                     to->height = level.height;
                 }
                 if (s.bordered) {  // the border lies before the pixels
-                    with_rim(level, k.stored.data(), from, conversion, *to);
+                    with_rim(level, k.stored.data(), from, k.conversion, *to);
                     to->pixels.clear();
                     to->floats.clear();
                 }
-                take_apart(level, from, k.palette, conversion, *to);
+                take_apart(level, from, k.palette, k.conversion, *to);
                 from += level.step;
                 if (n + 1 < s.levels)
                     level = halved(level);
             }
         };
         t.sides.clear();
-        face(t, border);
-        for (unsigned n = 1; n < faces; n++) {
+        face(t, parts.border);
+        for (unsigned n = 1; n < parts.faces; n++) {
             Texture side;
             side.width = t.width;
             side.height = t.height;
@@ -1245,14 +1334,13 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words) {
             side.bias = t.bias;
             side.least = t.least;
             side.unfiltered = t.unfiltered;
-            face(side, n * apart);
+            face(side, n * parts.apart);
             t.sides.push_back(std::move(side));
         }
     } catch (...) {
-        kept_.erase(kept);
+        k.stored.clear();  // like nothing that is in memory
         throw;
     }
-    return t;
 }
 
 std::vector<std::shared_ptr<const Texture>> TextureCache::used() const {

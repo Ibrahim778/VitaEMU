@@ -62,6 +62,9 @@ std::string hex(std::uint32_t v) {
     std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
     return text;
 }
+
+// Which of the counters of visible samples a primitive has
+std::uint32_t counter_of(std::uint32_t front, std::uint32_t bias) { return (front >> 12 & 3) << 12 | (bias & 0xFFF); }
 }  // namespace
 
 // What a draw's pixels need, all of it the same for each of them.
@@ -136,6 +139,13 @@ struct Renderer::Job {
     };
     std::vector<std::atomic<std::uint32_t>> counts;
     std::vector<Counter> counters;
+    std::vector<Draw> draws;
+    struct Shaded {
+        const Shading* shading = nullptr;
+        std::exception_ptr failure;  // which only matters if one of its triangles is seen
+    };
+    std::vector<Shaded> shaded;  // for each draw
+    TextureCache::Later later;
     std::vector<std::shared_ptr<const Texture>> textures;
     std::vector<std::uint8_t*> closed;  // pages, while it is drawn apart
 };
@@ -181,11 +191,20 @@ unsigned coordinate_values(unsigned kind) {
     }
 }
 
-Renderer::Renderer(Bus& bus) : bus_(bus), machine_(std::make_unique<UsseMachine>()) {
+struct Renderer::Corners {
+    UsseMachine machine;
+    std::optional<GpuView> view;  // of the geometry at hand
+};
+
+Renderer::Renderer(Bus& bus) : bus_(bus) {
     constexpr unsigned kMost = 24;
-    workers_ = std::make_unique<Workers>(getenv("ONE") ? 1u : getenv("ONE") ? 1u : std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost));
+    workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost));
     for (unsigned n = 0; n < workers_->count(); n++)
         tiles_.push_back(std::make_unique<Tile>());
+    corner_workers_ = std::make_unique<Workers>(std::clamp(std::thread::hardware_concurrency() / 4, 1u, 8u));
+    for (unsigned n = 0; n < corner_workers_->count(); n++)
+        corner_machines_.push_back(std::make_unique<Corners>());
+    textures_.wait = [this](std::uint64_t picture) { wait_for(std::min(picture, handed_)); };
 }
 Renderer::~Renderer() {
     {
@@ -252,16 +271,17 @@ void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t s
     const UsseProgram program = read_usse(memory, bases, shader, true);
     if (program.textures)
         throw GpuUnknown("a texture that is read once for all pixels");
-    machine_->run(program, uniforms, {}, 1, &memory);
+    corner_machines_[0]->machine.run(program, uniforms, {}, 1, &memory);
 }
 
-std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms) {
+std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms,
+                                                  TextureCache::Later* later) {
     std::vector<const Texture*> out;
     for (const UsseInstruction& op : program.instructions)
         if (op.operation == UsseInstruction::Operation::Texture) {
             TextureWords texture;
             std::copy_n(&uniforms[op.source[1].reg], 4, texture.begin());
-            out.push_back(&textures_.get(memory, texture));
+            out.push_back(&textures_.get(memory, texture, later));
         }
     return out;
 }
@@ -270,12 +290,15 @@ void Renderer::geometry(Addr directory, const Command& command, const CodeBases&
     Target& target = targets_[command[kTarget]];
     if (command[kFlags] & kFirst)
         target = {};
+    textures_.next_scene();      // what it reads may have changed since the last picture
     textures_.conversions = {};  // which come with the picture
     if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) || command[kCutControl] != kCutting ||
         command[kTileSampling] != kTileSamples || command[kTileSampling + 1] != kTileSamples || command[kRedirect] || command[kRedirect + 1])
         throw GpuUnknown("a tiler set up with " + hex(command[kPrimitiveControl]) + " " + hex(command[kTilerControl]) + " " + hex(command[kCutControl]) + " " +
                          hex(command[kTileSampling]) + " " + hex(command[kRedirect]));
     GpuView memory(bus_, directory);
+    for (const auto& corners : corner_machines_)
+        corners->view.reset();
     std::uint32_t at = command[kStream];
     constexpr unsigned kLongest = 1'000'000;
     for (unsigned n = 0; n < kLongest; n++) {
@@ -382,30 +405,52 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     if (!fetch.has_shader || !fetch.inputs.empty())
         throw GpuUnknown("a vertex program that does not start one");
     const UsseProgram program = read_usse(memory, bases, fetch.shader, false);
-    const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms);
+    const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms, nullptr);
     draw.vertices.resize(numbers.size() * draw.stride);
-    std::array<std::uint32_t, 256> loaded;
-    for (std::size_t first = 0; first < numbers.size(); first += kLanes) {
-        const unsigned lanes = static_cast<unsigned>(std::min<std::size_t>(kLanes, numbers.size() - first));
-        for (const PdsLoad& load : fetch.loads) {
-            if (load.reg + load.words > UsseMachine::kRegisters)
-                throw GpuUnknown("a vertex with too many registers");
-            for (unsigned lane = 0; lane < lanes; lane++) {
-                memory.read(load.at + (load.by_copy ? numbers[first + lane].copy : numbers[first + lane].vertex) * load.stride, loaded.data(), load.words * 4);
-                for (unsigned w = 0; w < load.words; w++)
-                    machine_->primary[load.reg + w][lane] = loaded[w];
-            }
-        }
-        machine_->run(program, target.uniforms, textures, lanes, &memory);
-        for (unsigned lane = 0; lane < lanes; lane++)
-            for (unsigned v = 0; v < draw.stride; v++)
-                draw.vertices[(first + lane) * draw.stride + v] = std::bit_cast<float>(machine_->output[v][lane]);
-        for (unsigned lane = 0; lane < lanes; lane++)
-            for (const unsigned v : halves) {
-                float& value = draw.vertices[(first + lane) * draw.stride + v];
-                value = from_half(to_half(value));
-            }
+    // Registers that nothing is loaded into are 0, whoever had the machine before.
+    std::array<bool, UsseMachine::kRegisters> loaded{};
+    for (const PdsLoad& load : fetch.loads) {
+        if (load.reg + load.words > UsseMachine::kRegisters)
+            throw GpuUnknown("a vertex with too many registers");
+        std::fill_n(loaded.begin() + load.reg, load.words, true);
     }
+    const auto group = [&](unsigned worker, std::size_t number) {
+        Corners& corners = *corner_machines_[worker];
+        if (!corners.view)
+            corners.view.emplace(bus_, memory.directory());
+        GpuView& view = *corners.view;
+        UsseMachine& machine = corners.machine;
+        const std::size_t first = number * kLanes;
+        const unsigned lanes = static_cast<unsigned>(std::min<std::size_t>(kLanes, numbers.size() - first));
+        for (std::size_t r = 0; r < loaded.size(); r++)
+            if (!loaded[r])
+                machine.primary[r].fill(0);
+        for (unsigned v = 0; v < draw.stride; v++)
+            machine.output[v].fill(0);
+        std::array<std::uint32_t, UsseMachine::kRegisters> words;
+        for (const PdsLoad& load : fetch.loads)
+            for (unsigned lane = 0; lane < lanes; lane++) {
+                const Number& of = numbers[first + lane];
+                view.read(load.at + (load.by_copy ? of.copy : of.vertex) * load.stride, words.data(), load.words * 4);
+                for (unsigned w = 0; w < load.words; w++)
+                    machine.primary[load.reg + w][lane] = words[w];
+            }
+        machine.run(program, target.uniforms, textures, lanes, &view);
+        for (unsigned lane = 0; lane < lanes; lane++) {
+            float* const to = &draw.vertices[(first + lane) * draw.stride];
+            for (unsigned v = 0; v < draw.stride; v++)
+                to[v] = std::bit_cast<float>(machine.output[v][lane]);
+            for (const unsigned v : halves)
+                to[v] = from_half(to_half(to[v]));
+        }
+    };
+    constexpr std::size_t kFew = 4;  // groups that are done before another thread is awake
+    const std::size_t groups = (numbers.size() + kLanes - 1) / kLanes;
+    if (groups > kFew)
+        corner_workers_->run(groups, group);
+    else
+        for (std::size_t n = 0; n < groups; n++)
+            group(0, n);
 
     for (unsigned first = 0; first < count; first += each)  // each copy is a shape of its own
         for (unsigned n = 0; n + 2 < std::min(each, count - first); n += shape == Triangles ? 3 : 1) {
@@ -416,7 +461,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         }
 }
 
-Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of) {
+Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
+                                     TextureCache::Later& later) {
     Shading out;
     const auto place = [&](unsigned word, std::uint32_t top) { return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0); };
     const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
@@ -429,7 +475,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     if (!fetch.has_shader || !fetch.loads.empty())
         throw GpuUnknown("a pixel program that does not start one");
     out.program = read_usse(memory, bases, fetch.shader, false);
-    out.textures = textures_of(memory, out.program, out.uniforms);
+    out.textures = textures_of(memory, out.program, out.uniforms, &later);
     for (const UsseInstruction& op : out.program.instructions) {
         out.late |= op.operation == UsseInstruction::Operation::Kill || op.operation == UsseInstruction::Operation::Depth;
         out.reads_memory |= op.operation == UsseInstruction::Operation::Load;
@@ -503,7 +549,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             }
         }
         if (input.textured) {
-            i.texture = &textures_.get(memory, input.texture);
+            i.texture = &textures_.get(memory, input.texture, &later);
             if (input.format == 1)
                 throw GpuUnknown("a texture of format 1");
             i.as = static_cast<Texture::As>(input.format);
@@ -666,6 +712,11 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     if (details[36] != command[kPlaces] || details[8] != (command[kSamples] ? 2u : 0u))
         throw GpuUnknown("details with samples " + hex(details[36]) + " and " + hex(details[8]));
     auto job = std::make_unique<Job>();
+    job->later.picture = handed_ + 1;
+    {
+        const std::lock_guard lock(mutex_);
+        job->later.drawn = finished_;
+    }
     Picture& picture = job->picture;
     picture.width = (command[kScreen] & 0xFFF) + 1;
     picture.height = (command[kScreen] >> 12 & 0xFFF) + 1;
@@ -712,18 +763,66 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
                            picture.width * picture.fine_x(), picture.height * picture.fine_y());
     picture.masked = !picture.mask || picture.surface.keeps_mask();
 
-    picture.background = shading(memory, bases, {command[kBackground], command[kBackground + 1], command[kBackground + 2]}, nullptr);
-    picture.shadings.reserve(target.draws.size());
-    const unsigned across = (picture.width + kTile - 1) / kTile, down = (picture.height + kTile - 1) / kTile;
+    picture.background = shading(memory, bases, {command[kBackground], command[kBackground + 1], command[kBackground + 2]}, nullptr, job->later);
+    // What the triangles need of the memory. The triangles themselves are set up by whoever
+    // draws the picture, so it is not known yet which of a draw's sides are seen.
+    job->draws = std::move(target.draws);
+    job->shaded.resize(job->draws.size());
+    picture.shadings.reserve(job->draws.size());
     job->none.shades = false;
-    for (const Draw& draw : target.draws) {
+    for (std::size_t n = 0; n < job->draws.size(); n++) {
+        const Draw& draw = job->draws[n];
+        const State& state = draw.state;
+        if (state.clip[0] >> 30 == 1 || draw.triangles.empty())
+            continue;
+        bool shades = false;
+        const auto side = [&](std::uint32_t front, std::uint32_t bias) {
+            shades |= (front >> 25 & 7) != kMaskUpdate && !(front & kNoShader);
+            if (!(front & kVisibility))
+                return;
+            if (job->counts.empty()) {
+                job->counts = std::vector<std::atomic<std::uint32_t>>(kCounters);
+                job->counters.resize(kCounters);
+                picture.counts = job->counts.data();
+            }
+            job->counters[counter_of(front, bias)].used = true;
+        };
+        side(state.front, state.bias);
+        if (state.front & kTwoSided)
+            side(state.back[0], state.back[1]);
+        if (!shades)
+            continue;
+        try {
+            job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later));
+            picture.reads_memory |= job->shaded[n].shading->reads_memory;
+        } catch (...) {
+            job->shaded[n].failure = std::current_exception();
+        }
+    }
+    // Visibility goes to the first core's table.
+    for (std::uint32_t n = 0; n < job->counters.size(); n++)
+        if (Job::Counter& counter = job->counters[n]; counter.used) {
+            counter.address = details[kVisibilityAt] + 4 * n;
+            try {
+                counter.at = memory.page(counter.address) + counter.address % GpuView::kPage;
+            } catch (const GpuFault&) {  // which only matters if there is something to write
+            }
+        }
+    targets_.erase(found);
+    hand_over(std::move(job));
+}
+
+void Renderer::prepare(Job& job) {
+    Picture& picture = job.picture;
+    const unsigned across = (picture.width + kTile - 1) / kTile, down = (picture.height + kTile - 1) / kTile;
+    for (std::size_t d = 0; d < job.draws.size(); d++) {
+        const Draw& draw = job.draws[d];
         const State& state = draw.state;
         const std::uint32_t clip = state.clip[0] >> 30;
         if (clip == 3)
             throw GpuUnknown("a primitive that is clipped by " + hex(state.clip[0]));
         if (clip == 1)
             continue;  // to nothing
-        const Shading* shaded = nullptr;
         for (unsigned n = 0; n < draw.triangles.size() / 3; n++) {
             const std::size_t first = picture.triangles.size();
             set_up(draw, n, picture.surface.step(), picture);
@@ -734,26 +833,16 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
                     throw GpuUnknown("a primitive with " + hex(t.front));
                 if (pass == kMaskUpdate) {
                     picture.masked = true;
-                    t.shading = &job->none;
+                    t.shading = &job.none;
                 } else if (t.front & kNoShader) {
-                    t.shading = &job->none;
+                    t.shading = &job.none;
                 } else {
-                    if (!shaded) {
-                        shaded = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state));
-                        picture.reads_memory |= shaded->reads_memory;
-                    }
-                    t.shading = shaded;
+                    if (job.shaded[d].failure)
+                        std::rethrow_exception(job.shaded[d].failure);
+                    t.shading = job.shaded[d].shading;
                 }
-                if (t.front & kVisibility) {
-                    if (job->counts.empty()) {
-                        job->counts = std::vector<std::atomic<std::uint32_t>>(kCounters);
-                        job->counters.resize(kCounters);
-                        picture.counts = job->counts.data();
-                    }
-                    const std::uint32_t index = (t.front >> 12 & 3) << 12 | t.index;
-                    job->counters[index].used = true;
-                    job->counters[index].set = (t.front & kSetVisible) != 0;
-                }
+                if (t.front & kVisibility)
+                    job.counters[counter_of(t.front, t.index)].set = (t.front & kSetVisible) != 0;
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
                 if (clip == 2) {
@@ -779,20 +868,11 @@ void Renderer::scene(Addr directory, const Command& command, const CodeBases& ba
     std::vector<std::uint32_t> next = picture.starts;
     for (std::size_t k = 0; k < picture.triangles.size(); k++)
         tiles_of(picture.triangles[k], [&](std::size_t tile) { picture.binned[next[tile]++] = static_cast<std::uint32_t>(k); });
-    // Visibility goes to the first core's table.
-    for (std::uint32_t n = 0; n < job->counters.size(); n++)
-        if (Job::Counter& counter = job->counters[n]; counter.used) {
-            counter.address = details[kVisibilityAt] + 4 * n;
-            try {
-                counter.at = memory.page(counter.address) + counter.address % GpuView::kPage;
-            } catch (const GpuFault&) {  // which only matters if there is something to write
-            }
-        }
-    targets_.erase(found);
-    hand_over(std::move(job));
 }
 
 void Renderer::draw_picture(Job& job) {
+    job.later.load();
+    prepare(job);
     const Picture& picture = job.picture;
     const unsigned across = (picture.width + kTile - 1) / kTile;
     workers_->run(picture.starts.size() - 1, [&](unsigned worker, std::size_t n) {
@@ -833,6 +913,7 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
         job->closed.push_back(reinterpret_cast<std::uint8_t*>(reinterpret_cast<std::uintptr_t>(at) & ~std::uintptr_t{ram_gate::kPage - 1}));
         at = ram_gate::inside(at);
     });
+    job->closed.insert(job->closed.end(), job->later.pages.begin(), job->later.pages.end());
     std::sort(job->closed.begin(), job->closed.end());
     job->closed.erase(std::unique(job->closed.begin(), job->closed.end()), job->closed.end());
     job->textures = textures_.used();

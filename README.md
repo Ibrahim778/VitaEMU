@@ -21,8 +21,8 @@ and show what is there.
 
 **What does not work yet**
 
-- **Speed.** The emulator runs 2 to 7 times slower than the console. On a fast PC the home screen is
-  there after about a minute. Screens that move little are the fastest.
+- **Speed.** On a fast PC the home screen and Settings run about 1.5 times slower than on the console,
+  and starting up 3 to 5 times slower: the home screen is there after about half a minute.
 - **Network.** There is none.
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs

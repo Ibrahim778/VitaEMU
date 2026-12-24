@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 #include "core/bus.h"
 
@@ -21,5 +22,6 @@ std::uint8_t* inside(std::uint8_t* p);
 // another one is to open it.
 void close(std::span<std::uint8_t* const> pages);
 void open(std::span<std::uint8_t* const> pages);
+std::vector<bool> closed(std::span<std::uint8_t* const> pages);  // each of them; one without a gate never is
 
 }  // namespace vitaemu::ram_gate
