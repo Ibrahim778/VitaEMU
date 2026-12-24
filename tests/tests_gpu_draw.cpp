@@ -283,7 +283,7 @@ void ram_gate_waits() {
 // Triangles of all sizes and kinds, over and through each other: the same bits however many
 // threads draw them, with and without AVX2, and as they were when each two lines of each
 // triangle were still shaded on their own.
-constexpr std::uint64_t kSameAsEver = 0x9486'04B8'6A3E'7DA4;
+constexpr std::uint64_t kSameAsEver = 0x4ECF'265A'62C4'20F7;
 void gpu_picture_same_every_way() {
     const auto drawn = [](unsigned seed, unsigned workers, bool allowed) {
         allow_eights(allowed);
@@ -305,12 +305,15 @@ void gpu_picture_same_every_way() {
             texels.push_back(random());
         const std::uint32_t picture = s.put(texels, 4096), counts = s.put(Words(32, 5), 16);
         for (unsigned n = 0; n < 24; n++) {
+            // One number at a time: the order of a call's arguments is the compiler's own
             const float size = std::array{0.05f, 0.2f, 1.0f, 3.0f}[below(4)], x = between(-1.1f, 1.1f), y = between(-1.1f, 1.1f);
             const bool leads_away = below(3) == 0;
             Words vertices, indices;
             for (unsigned c = 0; c < 6; c++) {
                 const float w = leads_away ? between(0.5f, 2.0f) : 1.0f;
-                const Words one = corner((x + between(-size, size)) * w, (y + between(-size, size)) * w, between(-1, 1) * w, w, between(-0.5f, 1.5f), between(-0.5f, 1), between(0, 1), between(0, 1));
+                const float to_x = between(-size, size), to_y = between(-size, size), z = between(-1, 1);
+                const float a = between(-0.5f, 1.5f), b = between(-0.5f, 1), c0 = between(0, 1), c1 = between(0, 1);
+                const Words one = corner((x + to_x) * w, (y + to_y) * w, z * w, w, a, b, c0, c1);
                 vertices.insert(vertices.end(), one.begin(), one.end());
                 indices.push_back(c);
             }
@@ -318,7 +321,8 @@ void gpu_picture_same_every_way() {
             s.texture.clear();
             s.outputs = outputs, s.iterate = iterate, s.coordinates = 0, s.iterator = 0;
             s.state_words.clear();
-            s.front = (1u + below(7)) << 22 | (below(2) ? depth_stays : 0);
+            s.front = (1u + below(7)) << 22;
+            s.front |= below(2) ? depth_stays : 0;
             const auto textured = [&](std::uint32_t filter) {
                 s.texture = {filter, 3u << 29 | 0x0Cu << 24 | 63u << 12 | 31u, picture, 0x8000'0000u};
                 s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
@@ -350,7 +354,7 @@ void gpu_picture_same_every_way() {
                 s.pixels = {kStart, show(0, 0), kEnd};
                 break;
             case 8:  // from a copy that fits its size on the screen
-                textured(2u << 6 | 2u << 3 | 3u << 17 | 31u << 21 | below(4) << 9 | below(2) << 12);
+                textured(2u << 6 | 2u << 3 | 3u << 17 | 31u << 21 | std::array{0u, 1u << 9, 2u << 9, 3u << 9, 1u << 12, 1u << 12 | 1u << 9, 1u << 12 | 2u << 9, 1u << 12 | 3u << 9}[below(8)]);
                 s.pixels = {kStart, show(0, 0), kEnd};
                 break;
             case 9:  // how a value changes across or down
