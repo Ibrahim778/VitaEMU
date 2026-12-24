@@ -199,7 +199,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
-    Plugs plugs(request.usb != nullptr, request.network != nullptr);
+    if (request.hdmi_file && !request.syscon)
+        throw std::invalid_argument("the monitor needs the syscon's firmware");
+    Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value());
     plugs.check(request.input);
     MachineOptions options = request.machine;
     if (request.arm_slice)
@@ -273,6 +275,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::size_t step = 0;
     Controls user;
     user.network_adapter = plugs.network_at_first();
+    user.hdmi_cable = plugs.hdmi_at_first();
     const auto take_input = [&] {
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= time())
@@ -283,6 +286,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             next.network_adapter = was.network_adapter;
             next.charger = was.charger;
             next.battery = was.battery;
+            next.hdmi_cable = was.hdmi_cable;
             if (const std::string why = plugs.press(keys, next); !why.empty())
                 say(why);
         }
@@ -290,6 +294,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say(next.network_adapter ? "network: the adapter is in" : "network: the adapter is out");
         if (next.charger != user.charger)
             say(next.charger ? "charger: it is in" : "charger: it is out");
+        if (next.hdmi_cable != user.hdmi_cable)
+            say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
         if (next != user)
             on->set_controls(user = next);
     };
@@ -348,6 +354,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->attach_usb(request.usb(on->scheduler, say), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
         }
+        if (request.hdmi_file) {
+            on->attach_hdmi();
+            on->set_hdmi_cable(user.hdmi_cable);
+        }
         if (network) {
             on->attach_network(*network, mac, request.usb_hub, request.network_adapter);
             on->set_controls(user);  // and so does the adapter
@@ -371,7 +381,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                                              (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
             };
         if (sound_file || request.play)
-            on->on_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+            on->on_sound = on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
         if (request.microphone)
             on->microphone = [&](Picoseconds at) { return request.microphone->at(before + at); };
         on->on_picture = [&] {
@@ -535,6 +545,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel's picture is in " + request.picture_file->string());
         } else {
             say("the panel shows nothing: no picture was written");
+        }
+    }
+    if (request.hdmi_file) {
+        Picture picture;
+        if (vm.hdmi_picture(picture)) {
+            write_file(*request.hdmi_file, png_file(picture.width, picture.height, picture.pixels));
+            say("the monitor's picture is in " + request.hdmi_file->string());
+        } else {
+            say(std::string("the monitor is dark, no picture was written: ") + (vm.hdmi_dark() ? vm.hdmi_dark() : "nothing is sent to the transmitter"));
         }
     }
     if (const MotionBoard* motion = on->motion(); motion && motion->flash_written() && request.keep_motion)

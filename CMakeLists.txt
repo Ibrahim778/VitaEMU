@@ -233,10 +233,13 @@ add_library(vitaemu_hw STATIC
     src/hw/display/picture.cpp
     src/hw/display/iftu.cpp
     src/hw/display/dsi.cpp
+    src/hw/display/pixel_clock.cpp
     src/hw/soc/spi_master.cpp
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
     src/hw/board/clock_generator.cpp
+    src/hw/board/hdmi_monitor.cpp
+    src/hw/board/hdmi_transmitter.cpp
     src/hw/board/camera_sensor.cpp
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
@@ -359,6 +362,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_board.cpp
     tests/tests_sound.cpp
     tests/tests_display.cpp
+    tests/tests_hdmi.cpp
     tests/tests_venezia.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_venezia_sound.cpp tests/tests_venezia_jpeg.cpp tests/tests_venezia_video.cpp tests/tests_venezia_voice.cpp tests/tests_venezia_synthesis.cpp
     tests/tests_allegrex.cpp
@@ -526,6 +530,7 @@ foreach(t
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers audio_codec_records microphone_plays_file dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
+        sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script pixel_clocks dsi_clock_of_the_mode
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
         allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
@@ -553,7 +558,7 @@ foreach(t
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
-        sdif_writes scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers

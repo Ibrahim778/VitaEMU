@@ -122,8 +122,8 @@ bool Pervasive::is_storage(Addr o) {
     // The kernel: the camera's, by the wiki; the memory stick controller's clock.
     // 0x0188: the motion sensors' SPI, off or on.
     case 0x0144: case 0x0188: case 0x30B0:
-    // The divider of the ARM cores' clock.
-    case 0x3004: case 0x0140:
+    // The divider of the ARM cores' clock. A switch for each DSI head, set as it is started.
+    case 0x3004: case 0x0140: case 0x0148:
     // What the GPU, Venezia and the USB ports are set up with; the audio's mode and clocks.
     // (0x0180: the access to the VIP's registers.)
     case 0x0034: case 0x0038: case 0x0084: case 0x0088: case 0x008C: case 0x017C: case 0x0190: case 0x10F58:

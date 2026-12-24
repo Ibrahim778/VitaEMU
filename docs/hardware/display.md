@@ -46,6 +46,7 @@ which has the brightness and the range of a television in it. A target with red 
 | Who | From | To | Matrix |
 |---|---|---|---|
 | display, head 0 | `0x10`; from a kernel module also `0x20`, `0x80`, `0x1000`, `0x4000`; from a program also `0x40`, `0x2000`, `0x8000` | `0x2000` | `0x130`: ones; `0x104`: from YCbCr (`STANDINS.md`, 251) |
+| display, head 1 (HDMI) | as head 0 | one of YCbCr's kind | `0x130`: black at 16, white at 235 |
 | display, PSP | `0x10`, `0x4` | `0x2000` | the same |
 | display, a copy of a program's picture | what it shows | any packed one of 32 bits | what is there from before |
 | codecs | `0x80140000`, `0x80020000`, `0x10000`, `0x20000`, `0x1`, `0x4`, `0x10`, `0x20` | the same but the first, and `0x80010000`, which stops | both |
@@ -73,7 +74,8 @@ head with fields; both together are the whole picture again. For plane B over pl
 
 ## DSI
 
-Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's.
+Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's, with a
+clock of its own ([hdmi.md](hdmi.md)).
 
 | Offset | |
 |---|---|
@@ -86,7 +88,8 @@ Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (2
 | `0x05C`, `0x060`, `0x06C` | three places in the picture that set bits 1, 2 and 3 of the status |
 | `0x500`-`0x51C` | programs for the link |
 
-The events come at their places in simulated time, 59.9 pictures a second (`STANDINS.md`, 98).
+The events come at their places in simulated time, for the panel 59.9 pictures a second
+(`STANDINS.md`, 98).
 
 ## The panel
 

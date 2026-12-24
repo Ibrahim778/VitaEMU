@@ -25,6 +25,7 @@
 #include "hw/gpu/sgx.h"
 #include "hw/motion/motion_board.h"
 #include "hw/venezia/venezia.h"
+#include "hw/board/hdmi_transmitter.h"
 #include "hw/board/oled_panel.h"
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
@@ -145,6 +146,15 @@ public:
     // if it goes in without attach_network, or while the cable to the PC is in.
     void set_network_adapter(bool in);
 
+    // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
+    // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
+    void attach_hdmi();
+    // The cable, which set_controls moves too. std::logic_error if it goes in without attach_hdmi.
+    void set_hdmi_cable(bool in);
+    // What the monitor shows, as the memory is now. False: nothing.
+    bool hdmi_picture(Picture& out);
+    const char* hdmi_dark() const;  // why nothing, as far as it is the cable's or the transmitter's doing; or null
+
     // The cable of the kit's communication processor. Before the first `run`; its owner says
     // CpNetwork::detached before this machine goes.
     void attach_kit(CpNetwork& network) { network.attached(*cp_, scheduler); }
@@ -152,6 +162,7 @@ public:
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
+    std::function<void(Picoseconds from, ByteSpan samples)> on_hdmi_sound;  // while the monitor shows something
     // How strong the sound at the console's own microphone is at a time; none: silence.
     std::function<std::int16_t(Picoseconds at)> microphone;
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
@@ -316,6 +327,7 @@ private:
     Random random_;                       // DMA controller 5's
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
+    std::unique_ptr<HdmiTransmitter> hdmi_;
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock

@@ -80,6 +80,9 @@ struct RunRequest {
     std::shared_ptr<CpNetwork> kit;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
+    // A monitor on HDMI, in from the start, and where the last picture on it goes. None: there is
+    // no transmitter either, and the firmware finds none. It needs `syscon`.
+    std::optional<std::filesystem::path> hdmi_file;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;

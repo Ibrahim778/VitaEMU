@@ -37,7 +37,7 @@ bool setting(Addr o) {
 }  // namespace
 
 Dsi::Dsi(unsigned head, Picoseconds clock, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now)
-    : name_("dsi " + std::to_string(head)), clock_(clock), diag_(diag), scheduler_(scheduler), now_(std::move(now)) {}
+    : name_("dsi " + std::to_string(head)), clock_{clock, 1}, diag_(diag), scheduler_(scheduler), now_(std::move(now)) {}
 
 Dsi::~Dsi() { stop_running(); }
 
@@ -66,7 +66,7 @@ std::uint64_t Dsi::place(std::uint32_t position) const {
 // An access may be a little ahead of the clock the events run by, or behind it.
 std::uint64_t Dsi::count() const {
     const Picoseconds now = now_();
-    return now < began_ ? 0 : (now - began_) / clock_;
+    return now < began_ ? 0 : (now - began_) * clock_.under / clock_.over;
 }
 
 bool Dsi::scanning() const {
@@ -93,7 +93,7 @@ void Dsi::arrange() {
             consider(place(at(m.word)));
     consider(place((at(kFetch) & kLine) << 16));
     next_ = to;
-    const Picoseconds when = began_ + to * clock_, now = scheduler_.now();
+    const Picoseconds when = began_ + span(to), now = scheduler_.now();
     event_ = scheduler_.schedule(when > now ? when - now : 0, [this] { due(); });
     if (on_alarm_set)
         on_alarm_set();
@@ -103,7 +103,7 @@ void Dsi::due() {
     event_ = 0;
     const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross);
     if (next_ >= whole) {
-        began_ += whole * clock_;
+        began_ += span(whole);
         lines_ = at(kDown) & kLine;
         next_ = 0;
         return arrange();
@@ -119,8 +119,10 @@ void Dsi::due() {
 }
 
 void Dsi::start() {
-    if (!clock_)
-        return unknown("started, and nothing is connected to it");
+    if (count_clock)
+        clock_ = count_clock();
+    if (!clock_.over)
+        return unknown(count_clock ? "started without a clock" : "started, and nothing is connected to it");
     if (at(kMode) & 3)
         return unknown("an interlaced picture");
     if (at(kAcross) < 16 || (at(kDown) & kLine) < 2)

@@ -24,6 +24,9 @@ public:
     // What the codec's output gives, and when. Nothing is said of a time without a sound.
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
 
+    // The same for what leaves through S/PDIF, which is HDMI's sound.
+    std::function<void(Picoseconds from, ByteSpan samples)> on_digital_sound;
+
     // What an I2S port records, from this frame on (sound_frame); none: silence.
     std::function<std::vector<SoundFrame>(Addr from, std::uint64_t at, std::size_t count)> on_record;
 

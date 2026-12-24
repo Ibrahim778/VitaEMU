@@ -406,7 +406,7 @@ void sound_rates() {
     w.clock(3, 1 << 16 | 768, 1 << 16 | 768);
     w.clocks->write(0, 4, 0x1FF & ~8);
     CHECK(!rate(w, 0xE04B'0100) && rate(w, 0xE04B'0140));
-    for (const Addr nowhere : {0xE04B'0200, 0xE04A'0240, 0xE047'0100, 0xE04D'8000, 0xE050'0000, 0xE049'0104})
+    for (const Addr nowhere : {0xE04B'0200, 0xE04A'0240, 0xE047'0100, 0xE04D'8004, 0xE050'0000, 0xE049'0104})
         CHECK(!rate(w, nowhere));
     for (const Addr nowhere : {0xE04B'0100, 0xE04A'0240, 0xE048'0100, 0xE050'0000})
         CHECK(!w.path->rate(nowhere, std::nullopt));
@@ -426,8 +426,25 @@ void sound_rates() {
         loud += frame[0] >= 500;
     CHECK(loud == 96 && !w.diag.stopped());
     // A port that no sound device has stops the run.
-    w.transfer(3, 0x1000'0000, 0xE04D'8000, Way::kIn | 256);
+    w.transfer(3, 0x1000'0000, 0xE04D'8004, Way::kIn | 256);
     CHECK(w.diag.stopped());
+}
+
+// HDMI's sound does not go by the codec, nor by its volumes.
+void sound_over_hdmi() {
+    Way w;
+    CHECK(w.path->rate(std::nullopt, 0xE04D'8000) == SoundRate{});
+    w.volume(20);
+    w.fill(0x1000'0000, 64, 0xFC18'03E8);
+    w.transfer(3, 0x1000'0000, 0xE04D'8000, Way::kIn | 256);  // nobody is there to hear it
+    w.scheduler.advance(2 * kMillisecond);
+    CHECK(!w.diag.stopped() && w.dmac.read(3 * 0x80 + 0x24, 4) == 0);
+    std::vector<std::pair<Picoseconds, Bytes>> sent;
+    w.path->on_digital_sound = [&](Picoseconds from, ByteSpan samples) { sent.emplace_back(from, Bytes(samples.begin(), samples.end())); };
+    w.transfer(3, 0x1000'0000, 0xE04D'8000, Way::kIn | 256);
+    w.scheduler.advance(2 * kMillisecond);
+    CHECK(sent.size() == 1 && sent[0].first == 2 * kMillisecond && sent[0].second.size() == 256 && rd32(sent[0].second, 252) == 0xFC18'03E8);
+    CHECK(w.heard.empty() && !w.diag.stopped());
 }
 
 // All of it at its place in the machine. No mixer gives anything here: that needs the driver's program.
@@ -493,5 +510,6 @@ void register_sound_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["sound_goes_its_way"] = sound_goes_its_way;
     tests["sound_records"] = sound_records;
     tests["sound_rates"] = sound_rates;
+    tests["sound_over_hdmi"] = sound_over_hdmi;
     tests["vita_machine_sound"] = vita_machine_sound;
 }

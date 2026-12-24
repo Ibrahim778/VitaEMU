@@ -12,6 +12,7 @@
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/display/pixel_clock.h"
 
 namespace vitaemu {
 
@@ -23,6 +24,7 @@ public:
     Dsi(const Dsi&) = delete;
     Dsi& operator=(const Dsi&) = delete;
 
+    std::function<CountTime()> count_clock;  // in place of `clock`, asked at each start
     std::function<void(bool)> on_interrupt;
     std::function<void()> on_fetch;      // the line at which the next picture is fetched
     std::function<void()> on_alarm_set;  // an access has made something due
@@ -40,6 +42,7 @@ private:
     std::uint32_t at(Addr offset) const { return regs_[offset / 4]; }
     std::uint64_t place(std::uint32_t position) const;  // counts from the start of a picture
     std::uint64_t count() const;
+    Picoseconds span(std::uint64_t counts) const { return counts * clock_.over / clock_.under; }
     void arrange();
     void due();
     void start();
@@ -48,7 +51,7 @@ private:
     void unknown(const std::string& what);
 
     const std::string name_;
-    const Picoseconds clock_;
+    CountTime clock_;
     Diagnostics& diag_;
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;

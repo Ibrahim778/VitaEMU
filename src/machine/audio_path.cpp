@@ -6,7 +6,7 @@ namespace vitaemu {
 
 namespace {
 constexpr Addr kNothing = 0x1D000000;  // reads as zero, takes anything
-constexpr Addr kI2s0 = 0xE0420000, kPort = 0x10000, kI2sData = 0x100, kCodecPort = 7, kMixer0 = 0xE04A0000;
+constexpr Addr kI2s0 = 0xE0420000, kPort = 0x10000, kI2sData = 0x100, kCodecPort = 7, kMixer0 = 0xE04A0000, kDigital = 0xE04D8000;
 constexpr std::uint32_t kMasterClock = 512;  // of the clocks' source for one sample at 48,000 a second
 
 bool is_i2s(Addr at) { return at >= kI2s0 && at < kMixer0 && at % kPort == kI2sData && (at - kI2s0) / kPort != 6; }
@@ -19,6 +19,14 @@ std::optional<unsigned> input_of(Addr at) {
     return std::nullopt;
 }
 bool is_output(Addr at) { return is_mixer(at) && at % kPort == AudioMixer::kOutput; }
+
+Bytes bytes_of(const std::vector<SoundFrame>& frames) {
+    Bytes out;
+    for (const SoundFrame& frame : frames)
+        for (const std::int16_t side : frame)
+            out.push_back(static_cast<std::uint8_t>(side)), out.push_back(static_cast<std::uint8_t>(side >> 8));
+    return out;
+}
 }  // namespace
 
 AudioPath::AudioPath(Diagnostics& diag, std::shared_ptr<AudioCodec> codec, std::shared_ptr<RegisterList> clocks,
@@ -31,7 +39,7 @@ AudioPath::AudioPath(Diagnostics& diag, std::shared_ptr<AudioCodec> codec, std::
 std::optional<SoundRate> AudioPath::rate(std::optional<Addr> from, std::optional<Addr> to) {
     if (from && *from != kNothing && !is_i2s(*from) && !is_output(*from))
         return std::nullopt;
-    if (!to || *to == kNothing || *to == kI2s0 + kCodecPort * kPort + kI2sData)
+    if (!to || *to == kNothing || *to == kI2s0 + kCodecPort * kPort + kI2sData || *to == kDigital)
         return SoundRate{};
     const std::optional<unsigned> input = input_of(*to);
     if (!input)
@@ -61,14 +69,15 @@ std::vector<SoundFrame> AudioPath::take(Addr from, std::uint64_t at, std::size_t
 void AudioPath::give(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, const std::vector<SoundFrame>& frames) {
     if (const std::optional<unsigned> input = input_of(to))
         return mixers[mixer_of(to)]->put(*input, at, rate, goes_on, frames);
+    if (to == kDigital) {
+        if (on_digital_sound)
+            on_digital_sound(sound_time(at), bytes_of(frames));
+        return;
+    }
     // Bit 0 of 0x04 and of 0x24 is set for a port that is on.
     if (to == kNothing || !on_sound || !(speaker_port_->peek(0x04) & speaker_port_->peek(0x24) & 1))
         return;
-    Bytes out;
-    for (const SoundFrame& frame : codec_->play(frames))
-        for (const std::int16_t side : frame)
-            out.push_back(static_cast<std::uint8_t>(side)), out.push_back(static_cast<std::uint8_t>(side >> 8));
-    on_sound(sound_time(at), out);
+    on_sound(sound_time(at), bytes_of(codec_->play(frames)));
 }
 
 }  // namespace vitaemu

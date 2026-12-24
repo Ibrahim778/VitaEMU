@@ -43,6 +43,7 @@ struct Controls {
         bool operator==(const Charge&) const = default;
     };
     Charge battery{};
+    bool hdmi_cable = false;       // to a monitor; it has a socket of its own
     Motion motion{};
     bool operator==(const Controls&) const = default;
 };
