@@ -22,6 +22,7 @@
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
 #include "mep_asm.h"
+#include "psp_programs.h"
 #include "storage/block_device.h"
 #include "test_firmware.h"
 #include "test_util.h"
@@ -3662,11 +3663,12 @@ void vita_machine_soc_map() {
     CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
     for (std::size_t i = 0; i < all.size(); i++)
         CHECK(word_at(m, 0x40001000 + static_cast<Addr>(4 * i)) == (all[i].reads_back ? 0x5A000000 + i : 0));
-    // The first DDR controller is the Cmep's own; the rest the Cmep's bus does not have.
+    // The first DDR controller is the Cmep's own, and the SonyRegbus is both sides'; the rest
+    // the Cmep's bus does not have.
     std::uint32_t v = 0;
     CHECK(m.cmep.bus.read(cmepmap::ddrc + 0x90, 4, v) && v == 0x5A000000);
     for (const Access& a : all)
-        if (a.at >> 16 != cmepmap::ddrc >> 16 && a.at >> 20 != armmap::pervasive >> 20)
+        if (a.at >> 16 != cmepmap::ddrc >> 16 && a.at >> 20 != armmap::pervasive >> 20 && a.at >> 12 != armmap::sonyregbus >> 12)
             CHECK(!m.cmep.bus.read(a.at, 4, v) && !m.cmep.bus.write(a.at, 4, 0));
     // The bank ends where it says.
     CHECK(!m.arm_bus.read(0x81000000, 4, v));
@@ -4182,6 +4184,204 @@ void run_command_arm_trace() {
             CHECK(lower(line).find("cafef00d") == std::string::npos);
 }
 
+// ---- the PSP side
+
+constexpr Addr kPspVideo = 0x20000000, kPspResult = 0x40001000, kPspRom = 0x40020000, kPspBuffer = 0x40040000;
+constexpr std::uint32_t kPspColour = 0xFF3366CC, kPspChallenge = 0x0BADF00D;
+
+// Stores a word at an address. Uses r2 and r3.
+void put(arm::Prog& p, std::uint32_t at, std::uint32_t value) {
+    p.li(2, at);
+    p.li(3, value);
+    p.op(arm::str(3, 2, 0));
+}
+// Sleeps until the interrupt handler has counted `count` (in r6).
+void wait_interrupts(arm::Prog& p, std::uint32_t count) {
+    p.op(0xF10C0080u);                  // cpsid i
+    const std::uint32_t look = p.here();
+    p.op(0xF1080080u);                  // cpsie i
+    p.op(arm::kNop);
+    p.op(0xF10C0080u);
+    p.op(arm::cmp_imm(6, static_cast<std::uint8_t>(count)));
+    const std::uint32_t out = p.here();
+    p.op(0);
+    p.op(arm::kWfi);
+    p.b(look);
+    p.words[out / 4] = arm::branch(arm::kEq, out, p.here());
+}
+
+// What the driver does to start the PSP, in an ARM program of our own, with our own code
+// in the SRAM where Sony's boot program would go: compat clock and power, banks, SRAM, the
+// LCD DMA, the lines, reset. Then it answers the core's mail and takes its picture.
+arm::Prog psp_driver(std::size_t rom_words) {
+    constexpr std::uint32_t pv = armmap::pervasive;
+    arm::Prog p;
+    p.b(0x60);
+    pad_to(p, 0x18);
+    p.b(0x20);
+    pad_to(p, 0x20);
+    p.op(arm::ldr(7, 1, 0x0C));
+    p.op(arm::str(7, 1, 0x10));
+    p.op(arm::add_imm(6, 6, 1));
+    p.op(kReturnFromInterrupt);
+    pad_to(p, 0x60);
+    p.op(arm::mrc15(12, 0, 0, 5));
+    p.op(arm::ands_imm(12, 12, 3));
+    const std::uint32_t park = p.here();
+    p.op(arm::kWfiNe);
+    p.bne(park);
+    p.li(0, armmap::gic_distributor);
+    p.li(1, armmap::gic_cpu);
+    put(p, armmap::gic_distributor + 0xC10, 0xAAAAAAAA);   // 64 to 79 are edges
+    put(p, armmap::gic_distributor + 0x844, 0x01010101);   // 68 to 71 for core 0
+    put(p, armmap::gic_distributor + 0x444, 0xA0A0A0A0);
+    put(p, armmap::gic_distributor + 0x108, 1u << 4);      // 68: line 4
+    put(p, armmap::gic_cpu + 4, 0xF8);
+    put(p, armmap::gic_cpu, 1);
+    put(p, armmap::gic_distributor, 1);
+    // Power, clock: still held.
+    put(p, pv + 0x30C4, 0);
+    put(p, pv + 0x2020, 0);
+    put(p, pv + 0x02FC, 1);
+    put(p, pv + 0x31E0, 0x0A);
+    put(p, pv + 0x1020, 1);
+    put(p, pv + 0x30A0, 1);
+    put(p, pv + 0x30C0, 1);
+    put(p, pv + 0x02FC, 0);
+    put(p, pv + 0x2020, 3);
+    const std::uint32_t bank[4] = {0, 0x1000000, 0x1000000, 0x3000000};
+    for (unsigned n = 0; n < 4; n++)
+        put(p, armmap::grab + 0x120 + 4 * n, (kPspVideo + bank[n]) | 1);
+    // The boot program and the challenge, into the SRAM.
+    put(p, armmap::sonyregbus + 4, 4);
+    p.li(4, kPspRom);
+    p.li(5, armmap::psp_sram);
+    p.li(8, static_cast<std::uint32_t>(rom_words));
+    const std::uint32_t copy = p.here();
+    p.op(arm::ldr(3, 4, 0));
+    p.op(arm::str(3, 5, 0));
+    p.op(arm::add_imm(4, 4, 4));
+    p.op(arm::add_imm(5, 5, 4));
+    p.op(arm::subs_imm(8, 8, 1));
+    p.bne(copy);
+    put(p, armmap::psp_sram + 0xFC0, kPspChallenge);
+    put(p, armmap::sonyregbus + 4, 0);
+    // The LCD DMA, with the values its driver writes.
+    const std::pair<Addr, std::uint32_t> writes[] = {
+        {0x24, 0xFF0000}, {0x28, 0}, {0xC0, 0}, {0x34, 480}, {0x38, 0}, {0x3C, 272}, {0x40, 0}, {0x4C, kPspBuffer},
+        {0x78, 0},        {0x84, 0}, {0x50, 2048}, {0x94, 2}, {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}};
+    for (const auto& [at, value] : writes)
+        put(p, armmap::psp_lcd_dma + at, value);
+    put(p, armmap::psp_lines + 0x80 + 4 * 7, 1);  // line 7 is let through
+    // Go.
+    put(p, pv + 0x2020, 0);
+    put(p, pv + 0x1020, 0);
+    put(p, pv + 0x02FC, 0);
+    put(p, pv + 0x2020, 3);
+    wait_interrupts(p, 1);
+    put(p, armmap::sonyregbus + 4, 10);
+    p.li(4, armmap::psp_sram + 0x800);
+    p.op(arm::ldr(3, 4, 0));
+    p.li(5, kPspResult);
+    p.op(arm::str(3, 5, 0));
+    p.op(arm::str(7, 5, 4));
+    put(p, armmap::psp_sram + 0x840, kPspColour);
+    put(p, armmap::psp_lines + 4 * 7, 1);
+    wait_interrupts(p, 2);
+    p.li(4, kPspBuffer + 271 * 2048 + 479 * 4);
+    p.op(arm::ldr(3, 4, 0));
+    p.li(5, kPspResult);
+    p.op(arm::str(3, 5, 8));
+    show_code_and_number(p, 0x40);
+    p.op(arm::kWfi);
+    return p;
+}
+
+void load_psp_test(VitaMachine& m) {
+    const Bytes rom = vitaemu::pspprograms::console_boot();
+    CHECK(rom.size() <= 0x800);
+    CHECK(m.arm_bus.write_block(kPspRom, rom));
+    load_arm(m, psp_driver(rom.size() / 4));
+    start_releasing_cmep(m);
+}
+
+// The whole of stage 7: the PSP core runs our program, talks to the ARM through the SRAM
+// and the lines both ways, and its picture arrives in the ARM's memory. The same whatever
+// the slices are.
+void vita_machine_psp() {
+    std::string first;
+    std::uint64_t ran = 0;
+    for (const std::uint64_t slice : {1u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        load_psp_test(m);
+        const VitaMachine::End end = m.run(200'000'000, 0x40);
+        if (m.cmep.diag.stopped())
+            throw TestFailure("stopped: " + m.cmep.diag.report().kind + ": " + m.cmep.diag.report().detail);
+        CHECK(end == VitaMachine::End::Reached);
+        CHECK(word_at(m, kPspResult) == ~kPspChallenge);
+        CHECK(word_at(m, kPspResult + 4) == 68);
+        CHECK(word_at(m, kPspResult + 8) == kPspColour);
+        for (unsigned y = 0; y < 272; y += 17)
+            for (unsigned x = 0; x < 480; x += 29)
+                CHECK(word_at(m, kPspBuffer + y * 2048 + x * 4) == kPspColour);
+        CHECK(word_at(m, armmap::compat_ram) == kPspColour);  // its video RAM
+        CHECK(m.psp().cpu().gpr[17] == 1);                     // s1: the interrupt it took
+        CHECK(m.core(0).reg(6) == 2);
+        CHECK(m.psp().running() && m.work().instructions[7] > 500'000);
+        if (first.empty()) {
+            first = m.digest();
+            ran = m.psp().cpu().instructions();
+        }
+        CHECK(m.digest() == first && m.psp().cpu().instructions() == ran);
+        // Switched off again as the driver does it, the core is gone and its devices are new.
+        CHECK(m.arm_bus.write(armmap::pervasive + 0x1020, 4, 1));
+        CHECK(!m.psp().running());
+        std::uint32_t v = 0;
+        CHECK(m.psp().bus().bus().read(pspmap::lines + 0x08, 4, v) && v == 0);
+    }
+}
+
+// A machine whose PSP side is never started, and what it will not guess at.
+void vita_machine_psp_words() {
+    VitaMachine m(small());
+    std::uint32_t v = 0;
+    CHECK(!m.psp().running());
+    CHECK(m.arm_bus.read(armmap::pervasive + 0x1020, 4, v) && v == 1);  // held from the start
+    CHECK(m.memory().size() == 6);
+    // What SKBL writes on the SonyRegbus goes on working, from both sides.
+    CHECK(m.arm_bus.write(armmap::sonyregbus + 0x10, 4, 1) && m.cmep.bus.write(armmap::sonyregbus + 0x10, 4, 1));
+    CHECK(!m.cmep.diag.stopped());
+    // The secure module's way to the SRAM.
+    CHECK(m.cmep.bus.write(armmap::sonyregbus + 4, 4, 4) && m.cmep.bus.write(armmap::psp_sram + 0x20, 4, 0x1234));
+    CHECK(m.arm_bus.read(armmap::psp_sram + 0x20, 4, v) && v == 0x1234);
+    CHECK(m.cmep.diag.masked(armmap::psp_sram + 0x20) && m.cmep.diag.masked(pspmap::sram) && m.cmep.diag.masked(pspmap::scratchpad));
+    // The clock: 222 MHz is one, 3 is nothing, and only matters once it is let go.
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 3) && !m.cmep.diag.stopped());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 2));
+    for (const auto& [at, value] : std::vector<std::pair<Addr, std::uint32_t>>{{0x30A0, 1}, {0x30C0, 1}, {0x2020, 3}})
+        CHECK(m.arm_bus.write(armmap::pervasive + at, 4, value));
+    CHECK(!m.psp().running());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x1020, 4, 0) && m.psp().running());
+    CHECK(m.psp().cpu().clock_hz() == 222'000'000);
+    CHECK(m.memory().size() == 8);
+    // The flag beside the reset and the gate hold it still.
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x02FC, 4, 1) && !m.psp().running());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x02FC, 4, 0) && m.psp().running());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x2020, 4, 1) && !m.psp().running());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x2020, 4, 3) && m.psp().running());
+    CHECK(!m.cmep.diag.stopped());
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 3));
+    CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().kind == "unknown clock setting");
+
+    // A line whose interrupt would be Venezia's.
+    VitaMachine high(small());
+    CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << 15) && !high.cmep.diag.stopped());
+    CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << 16));
+    CHECK(high.cmep.diag.stopped() && high.cmep.diag.report().kind == "unknown line");
+}
+
 }  // namespace
 
 void register_machine_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -4244,6 +4444,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;
     tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
+    tests["vita_machine_psp"] = vita_machine_psp;
+    tests["vita_machine_psp_words"] = vita_machine_psp_words;
     tests["run_command_synthetic"] = [] { run_command_tests(false); };
     tests["run_command_exit_status"] = [] { run_command_tests(true); };
     tests["run_command_until"] = run_command_until;

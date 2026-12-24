@@ -28,6 +28,7 @@ constexpr std::uint32_t bus_status_bit(Addr o) { return 2u << (o - kBusOperation
 
 void Pervasive::reset() {
     regs_.clear();
+    regs_[kPspReset] = 1;  // the PSP is held until somebody lets it go
     bus_status_ = kStatusAtReset;
     vbus_events_ = 0;  // the cable stays where it is
     tell_vbus();
@@ -37,6 +38,8 @@ void Pervasive::reset() {
         vip->reset();
     if (vip_locks)
         vip_locks->reset();
+    if (on_psp)
+        on_psp();
 }
 
 namespace {
@@ -105,6 +108,8 @@ bool Pervasive::is_storage(Addr o) {
     case 0x2000: case 0x2004: case 0x20A0: case 0x2100: case 0x2104: case 0x2160: case 0x2180:               // gates
     case 0x3000: case 0x3040: case 0x3050: case 0x3090:                            // clocks
     case 0x10C00:
+    // The PSP's core.
+    case kPspHold: case kPspReset: case kPspGate: case kPspClockOn:
     // SKBL, after 0x83:
     case 0x003C: case 0x0040: case 0x0048: case 0x00B0: case 0x00B4: case 0x02F8:  // misc
     case 0x3010: case 0x3094: case 0x30C0: case 0x30C4:                            // clocks
@@ -252,6 +257,9 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         on_vip_clock(value);
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
+    if ((offset == kPspHold || offset == kPspReset || offset == kPspGate || offset == kPspClockOn ||
+         offset == kPspBusClockOn || offset == kCompatClock) && on_psp)
+        on_psp();
     if (offset == kArmReset && events_)
         events_("arm reset", hex32(value));
 }

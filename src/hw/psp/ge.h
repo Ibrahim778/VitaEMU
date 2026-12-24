@@ -210,6 +210,7 @@ private:
     Scheduler& scheduler_;
     std::function<Picoseconds()> now_;
     std::unique_ptr<Workers> workers_;
+    unsigned worker_count_ = 0;
     std::shared_ptr<RegisterList> edram_;
 
     std::array<std::uint32_t, 256> regs_{};

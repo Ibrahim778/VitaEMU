@@ -16,6 +16,7 @@
 #include "core/scheduler.h"
 #include "cpu/allegrex/allegrex.h"
 #include "hw/psp/ge.h"
+#include "hw/psp/kirk.h"
 #include "hw/psp/psp_bus.h"
 #include "hw/psp/psp_display.h"
 #include "hw/psp/psp_dma.h"
@@ -28,6 +29,13 @@ public:
     static constexpr unsigned kLines = 32;           // line n is ARM interrupt 64 + n
     static constexpr std::uint64_t kCompatHz = 333'000'000;
 
+    // What a run of the core was: how far it got from where it was asked to start.
+    struct Slice {
+        std::uint64_t cycles = 0;
+        Picoseconds time = 0;
+        StopReason reason = StopReason::Budget;
+    };
+
     // `edram` is the 2 MiB at the ARM's 0x1C000000; `memory` is what the banks and the LCD
     // DMA may point into.
     Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram, std::vector<PspBus::Memory> memory);
@@ -38,6 +46,9 @@ public:
     PspBus& bus() { return bus_; }
     PspInterrupts& interrupts() { return *interrupts_; }
     Ge& ge() { return *ge_; }
+    // KIRK's keys, from the user's files, and what is this console's own. Without them every
+    // command that needs one stops the run with the key's name.
+    void set_keys(KeyStore keys, Bytes console_seed) { kirk_->set_keys(std::move(keys), std::move(console_seed)); }
 
     // ---- the ARM's side
     std::shared_ptr<Device> arm_lines() { return arm_lines_; }      // 0xE5070000
@@ -47,6 +58,7 @@ public:
     std::shared_ptr<Device> arm_grab() { return arm_grab_; }        // 0xE8300000, the secure page
     std::function<void(unsigned line)> on_arm_interrupt;            // a pulse
     std::function<void()> on_picture;                               // the LCD DMA's buffer is new
+    std::function<void()> on_work;                                  // the core has been given something to do
 
     // ---- power. It is held in reset to begin with.
     void set_reset(bool held);  // while held, the devices are as after power-on
@@ -54,8 +66,17 @@ public:
     void set_compat_clock(std::uint64_t hz);
     bool running() const { return !reset_ && !hold_; }
 
-    // Lets `time` pass: the core and the events, on one clock.
+    // Lets `time` pass: the core and the events, on one clock. For a caller with no clock
+    // of its own: the bench and the tests.
     void run(Picoseconds time);
+    // Runs the core alone, for a machine that owns the clock and fires the events. It starts
+    // at `from` (or at the clock, if that is later) and runs at most `max_cycles`; it returns
+    // early when something has been scheduled or a line to the ARM has risen. The scheduler
+    // is not advanced.
+    Slice run_core(Picoseconds from, std::uint64_t max_cycles);
+    // Halted, with nothing that ends it but something from outside.
+    bool stays_asleep() const { return cpu_->stays_asleep(); }
+    Picoseconds cycle_time() const { return 1'000'000'000'000ull / cpu_->clock_hz(); }  // rounded down
 
     Picoseconds now() const override;
     std::uint64_t at(Picoseconds when, std::function<void()> fn) override;
@@ -70,6 +91,8 @@ private:
     class GeRegisters;
 
     void start_if_let_go();
+    void catch_up(Picoseconds to);  // time the core slept through
+    void work();
     void update_clock();
     void update_lines();
     void arm_raise(unsigned line);
@@ -88,6 +111,7 @@ private:
     std::shared_ptr<PspDmacPlus> dmacplus_;
     std::shared_ptr<PspLcdc> lcdc_;
     std::shared_ptr<PspLcdDma> lcd_dma_;
+    std::shared_ptr<Kirk> kirk_;
     std::shared_ptr<Device> arm_lines_, arm_sram_, arm_regbus_, arm_grab_;
 
     // The lines, as each side left them.
@@ -99,6 +123,7 @@ private:
     std::uint64_t compat_hz_ = kCompatHz;
     bool in_slice_ = false;
     Picoseconds slice_from_ = 0;
+    Picoseconds accounted_ = 0;  // the time up to which the core's cycles are counted
     std::uint64_t slice_cycles_ = 0;
 };
 

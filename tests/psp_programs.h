@@ -517,6 +517,65 @@ inline Bytes call_arm() {
     return program_of(a);
 }
 
+// ---------------------------------------------------------------- in the console
+
+// What the ARM's side of the test below puts into the SRAM as the boot program: the core
+// starts in it at 0xBFC00000. It takes the challenge the ARM left at 0xFC0, mails it back
+// turned over at 0x800 and raises line 4; sleeps until the ARM's line 7; fills the picture
+// with the colour of the answer at 0x840 and switches the display on; and raises line 4
+// again once a picture has gone out. s1: interrupts taken.
+inline Bytes console_boot() {
+    constexpr std::uint32_t kBoot = 0xBFC00000, kHandler = kBoot + 0x400;
+    Asm a(kBoot);
+    const auto line4 = [&] {
+        set(a, pspmap::lines + 0x20, 1u << 4);
+        set(a, pspmap::lines + 0x20, 0);
+    };
+    a.li(t0, kHandler);
+    a.mtc0(t0, 25);
+    set(a, pspmap::lines + 0x08, 1u << 7);
+    set(a, pspmap::interrupts + 0x08, 1u << pspirq::lines);
+    a.li(t0, 0x10000401);  // coprocessor 0, IP2, interrupts on
+    a.mtc0(t0, 12);
+    a.li(s1, 0);
+    a.li(t2, kBoot + 0x800);
+    a.lw(t1, 0xFC0 - 0x800, t2);
+    a.nor(t1, t1, zero);
+    a.sw(t1, 0, t2);
+    line4();
+    a.label("wait");
+    a.mtic(zero);  // so that the interrupt is not taken between the look and the halt
+    a.bne(s1, zero, "answered");
+    a.nop();
+    a.halt();
+    a.li(t0, 1);
+    a.mtic(t0);
+    a.b("wait");
+    a.nop();
+    a.label("answered");
+    a.li(t2, kBoot + 0x840);
+    a.lw(s0, 0, t2);
+    fill(a, "screen", kPicture0, 480, s0);
+    display_on(a, kPicture0);
+    a.li(t2, kUncached | (pspmap::lcdc + 0x50));
+    a.label("blank");
+    a.lw(t0, 0, t2);
+    a.beq(t0, zero, "blank");
+    a.nop();
+    line4();
+    a.label("done");
+    a.halt();
+    a.b("done");
+    a.nop();
+    a.org(kHandler);
+    a.li(k0, kUncached | pspmap::lines);
+    a.li(k1, 1u << 7);
+    a.sw(k1, 0, k0);  // written off
+    a.addiu(s1, s1, 1);
+    a.eret();
+    return a.bytes();
+}
+
 // The four, by name.
 inline std::vector<std::pair<std::string, Bytes>> all_programs() {
     return {{"bars", colour_bars()}, {"cube", cube(false)}, {"cube-vfpu", cube(true)}, {"call-arm", call_arm()}};
