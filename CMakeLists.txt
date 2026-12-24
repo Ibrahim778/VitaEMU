@@ -414,7 +414,8 @@ set(router_udp_tests
     )
 
 set(router_tcp_tests
-    )
+    router_tcp_open router_tcp_data router_tcp_receive router_tcp_zero_window router_tcp_close_console
+    router_tcp_close_outside router_tcp_reset router_tcp_limits router_tcp_soak router_tcp_garbage router_tcp_test_host router_tcp_page)
 
 set(net_record_tests
     )

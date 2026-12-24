@@ -651,11 +651,10 @@ void test_drops() {
         {"a packet from an address that cannot be the console's", ip_frame(1, kFar, kGw, icmp(8, 1, {}))},
         {"multicast", ip_frame(2, kMe, 0xE0000016, body)},
         {"a packet for an address nobody has", ip_frame(17, kMe, 0x0A560033, udp(kMe, 0x0A560033, 1, 2, body))},
-        {"TCP to outside the network", ip_frame(6, kMe, kFar, body)},
+        {"a broken TCP segment", ip_frame(6, kMe, kFar, body)},
         {"UDP to outside the network", ip_frame(17, kMe, kFar, udp(kMe, kFar, 1, 2, body))},
         {"ICMP to outside the network", ip_frame(1, kMe, kFar, icmp(8, 1, {}))},
         {"an unknown IP protocol to outside the network", ip_frame(99, kMe, kFar, body)},
-        {"TCP", ip_frame(6, kMe, kGw, body)},
         {"IGMP", ip_frame(2, kMe, kGw, body)},
         {"an unknown IP protocol", ip_frame(99, kMe, kHost, body)},
         {"a UDP broadcast nobody listens for", udp_frame(kMe, kAll, 137, 137, body)},
@@ -670,6 +669,13 @@ void test_drops() {
     }
     CHECK(net.log.size() == cases.size());
     CHECK(net.router->drops().size() == cases.size());
+    // With no way out, a connection to outside the network is reset, and counted all the same.
+    Bytes syn = join({b16(40000), b16(80), b32(100), b32(0), Bytes{0x50, 2}, b16(65535), b16(0), b16(0)});
+    put(syn, 16, b16(sum16(join({b32(kMe), b32(kFar), b16(6), b16(20), syn}))));
+    const Bytes reset = ip_of(net.one(ip_frame(6, kMe, kFar, syn)), 6, kFar, kMe);
+    CHECK(reset.at(13) == 0x14 && u32(reset, 8) == 101);
+    CHECK(net.dropped("TCP to outside the network") == 1);
+    CHECK(net.lines("network: dropped TCP to outside the network (") == 1);
     // Other sources in our network are a console set up by hand; the network's own addresses are not.
     CHECK(net.ask(ip_frame(1, 0x0A560009, kGw, icmp(8, 1, {}))).size() == 1);
     for (const std::uint32_t from : {kGw, kHost, 0x0A5600FFu})
