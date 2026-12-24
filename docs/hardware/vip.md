@@ -43,7 +43,7 @@ Everything else goes through shared memory, which the cores poll.
 | `0x00000000`, `0x00800000` | the image, all of it at both |
 | `0x00200000` | bank 0, 16 KB: code, and the vectors (`0x00200030 + 4n`, one for each interrupt) |
 | `0x00600000` | bank 1, 64 KB: PU0's stream buffers; the RAM of PU1's units |
-| `0x40000000` and up | memory as it is; the mailbox and the locks |
+| `0x20000000` and up | memory as the ARM has it, the video memory (`0x20000000`) too; the mailbox and the locks |
 
 `$id` is the core's number at bit 16. Fw1's cores never sleep: with nothing to do they count down in a
 loop, which is done in one step here.

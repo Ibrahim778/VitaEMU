@@ -116,8 +116,8 @@ constexpr Addr kImageAt = 0x4080'0000, kMemory = 0x4000'0000;
 
 struct Chip {
     Diagnostics diag;
-    std::shared_ptr<Ram> memory = std::make_shared<Ram>(0x100'0000);
-    Vip vip{{{kMemory, memory}}, diag, 6};
+    std::shared_ptr<Ram> memory = std::make_shared<Ram>(0x100'0000), video = std::make_shared<Ram>(0x1000);
+    Vip vip{{{kMemory, memory}, {0x2000'0000, video}}, diag, 6};
     std::vector<std::pair<unsigned, bool>> line;
 
     Chip() {
@@ -413,7 +413,7 @@ void vip_timer_interrupt() {
 }
 
 // A core rests by it: with interrupts off it halts, and goes on as the time has come, though
-// both cores sleep. The image is all there at 0 as well.
+// both cores sleep. The image is all there at 0 as well, and the video memory at its place.
 void vip_rests() {
     Chip c;
     Asm a(0x0080'0000);
@@ -429,6 +429,7 @@ void vip_rests() {
     a.movi8(r3, 0); a.stcb(r3, 1);
     a.halt();
     a.label("other");
+    a.li(r2, 0x2000'0100); a.movi8(r3, 0x66); a.sw(r3, r2);
     a.halt();
     c.load(a);
     c.memory->bytes()[kImageAt - kMemory + 0x5004] = 0x5A;
@@ -436,6 +437,7 @@ void vip_rests() {
     RunResult r = c.vip.run(1000);
     CHECK(!c.diag.stopped());
     CHECK(r.reason == StopReason::Budget && r.cycles == 1000 && !c.vip.stays_asleep());
+    CHECK(c.video->bytes()[0x104] == 0x66);
     r = c.vip.run(3000);
     CHECK(r.cycles == 3000 && c.word(0x4000'0104) == 0);
     r = c.vip.run(10'000);

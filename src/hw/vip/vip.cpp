@@ -13,7 +13,7 @@ namespace vitaemu {
 namespace {
 constexpr Addr kFrom = 0x50, kTaken = 0xD0, kTo = 0x150;  // a word for each core
 constexpr Addr kStart = 0, kImage = 0x0080'0000, kImageSize = 0x10'0000;
-constexpr Addr kMemory = 0x4000'0000;
+constexpr Addr kMemory = 0x2000'0000;
 constexpr Addr kMailbox = 0xE310'6000, kLocks = 0xE310'8000, kLocksSize = 0x8000;
 constexpr std::size_t kBank0Size = 0x4000, kBank1Size = 0x1'0000;
 // The banks' sizes in KB and where the second begins, in 4 KB.
