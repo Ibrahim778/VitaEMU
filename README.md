@@ -55,7 +55,8 @@ a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
 Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
 Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
 codec's own sound processor is left out.
-The cameras see a test card; films they take are recorded and played back.
+The cameras see a test card; films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
+When the kernel crashes, its own crash screen comes up, and its memory dump and restart work.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
 
@@ -158,6 +159,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
+            [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-record <file>] [--usb-hub]]
@@ -218,6 +220,8 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
   machine's own clock. With `--window` it is heard: each sound once it is over, at its right
   speed, because the machine is slower than that.
+- `--microphone <file>` is what the console's microphone hears: a WAV file of 16 bits, from the start of the run, and
+  silence after it. Without it the console hears silence. The microphone of your PC is never used.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--cp-time` is the time on the clock of the kit's communication processor as the run begins, in seconds since 1970;
