@@ -588,8 +588,7 @@ void VitaMachine::attach_hdmi() {
     hdmi_->on_alarm_set = [this] { wake_ends_slice(); };
     hdmi_->stream = [dsi = dsi_[1].get()] { return dsi->running(); };
     dsi_[1]->count_clock = [&p = std::as_const(cmep.pervasive())] {
-        constexpr Addr kClock = 0x3100;
-        const auto word = [&p](Addr offset) { return p.peek(kClock + offset); };
+        const auto word = [&p](Addr offset) { return p.peek(0x3100 + offset); };
         return count_time({{word(0x00), word(0x04), word(0x08)}, word(0x24), {word(0x30), word(0x34), word(0x38)}, {word(0x40), word(0x44), word(0x48)}});
     };
 }
