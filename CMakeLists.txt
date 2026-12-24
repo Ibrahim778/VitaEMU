@@ -411,7 +411,10 @@ set(router_tests
     )
 
 set(router_udp_tests
-    )
+    name_filter router_udp_refused router_udp_forward router_udp_expiry router_udp_limits router_udp_garbage
+    router_udp_through router_names_refused router_names_forwarded router_names_strangers router_names_timeouts
+    outside_refusal outside_connect outside_streams outside_resets outside_closing
+    outside_datagrams)
 
 set(router_tcp_tests
     )
