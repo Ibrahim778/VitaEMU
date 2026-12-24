@@ -414,6 +414,17 @@ void gpu_lanes() {
                     for (unsigned n = 0; n < lanes; n++)
                         CHECK(out[n] == (value[0] + value[1] * x[n] + value[2] * y[n]) * (by ? w[n] : 1.0f));
                 }
+            for (const unsigned lanes : {64u, 16u, 5u}) {
+                std::copy_n(w, 64, out);
+                out[3] = 0;
+                invert(out, lanes);
+                for (unsigned n = 0; n < 64; n++)
+                    CHECK(out[n] == (n == 3 ? INFINITY : n < lanes ? 1.0f / w[n] : w[n]));
+            }
+            const unsigned pixel = random() % 4096;
+            middles(pixel, value[0], out);
+            for (unsigned n = 0; n < 8; n++)
+                CHECK(out[n] == static_cast<float>(pixel + n) + 0.5f - value[0]);
             // Numbers of the size that a triangle across the guard band has
             std::int64_t start[3], across[3];
             for (unsigned n = 0; n < 3; n++) {

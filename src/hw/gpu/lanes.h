@@ -30,6 +30,11 @@ inline constexpr unsigned kPiece = 16, kBelow = 8;
 // value[0] + value[1] * x + value[2] * y at each lane, times w if there is one.
 void interpolate(const float* value, const float* x, const float* y, const float* w, float* out, unsigned lanes);
 
+// The middles of eight pixels of a line, the first of which is the pixel `first`, less `from`.
+void middles(unsigned first, float from, float out[8]);
+// 1 / v at each lane.
+void invert(float* v, unsigned lanes);
+
 // For 32 pixels of a row, a bit for each: none of the three sides' values is below 0. They are
 // `start` at the first pixel, and `across` more at each next one.
 std::uint32_t inside_sides(const std::int64_t start[3], const std::int64_t across[3]);

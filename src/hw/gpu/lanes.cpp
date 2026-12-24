@@ -46,6 +46,18 @@ VITAEMU_AVX2 void interpolate_eights(const float* value, const float* x, const f
     _mm256_zeroupper();
 }
 
+VITAEMU_AVX2 void middles_eights(unsigned first, float from, float* out) {
+    const __m256i at = _mm256_add_epi32(_mm256_set1_epi32(static_cast<int>(first)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+    _mm256_storeu_ps(out, _mm256_sub_ps(_mm256_add_ps(_mm256_cvtepi32_ps(at), _mm256_set1_ps(0.5f)), _mm256_set1_ps(from)));
+    _mm256_zeroupper();
+}
+
+VITAEMU_AVX2 void invert_eights(float* v, unsigned lanes) {
+    for (unsigned n = 0; n < lanes; n += 8)
+        _mm256_storeu_ps(v + n, _mm256_div_ps(_mm256_set1_ps(1.0f), _mm256_loadu_ps(v + n)));
+    _mm256_zeroupper();
+}
+
 VITAEMU_AVX2 std::uint32_t inside_eights(const std::int64_t start[3], const std::int64_t across[3]) {
     __m256i side[3], step[3];
     for (unsigned n = 0; n < 3; n++) {
@@ -193,6 +205,24 @@ void interpolate(const float* value, const float* x, const float* y, const float
         if (w)
             out[n] *= w[n];
     }
+}
+
+void middles(unsigned first, float from, float out[8]) {
+#if VITAEMU_EIGHTS
+    if (eights())
+        return middles_eights(first, from, out);
+#endif
+    for (unsigned n = 0; n < 8; n++)
+        out[n] = static_cast<float>(static_cast<int>(first + n)) + 0.5f - from;
+}
+
+void invert(float* v, unsigned lanes) {
+#if VITAEMU_EIGHTS
+    if (eights() && lanes % 8 == 0)
+        return invert_eights(v, lanes);
+#endif
+    for (unsigned n = 0; n < lanes; n++)
+        v[n] = 1.0f / v[n];
 }
 
 std::uint32_t inside_sides(const std::int64_t start[3], const std::int64_t across[3]) {

@@ -1129,18 +1129,15 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
     const auto places = [&](float x0, float y0, float* x, float* y) {
         group.eights([&](unsigned lane, unsigned row, unsigned first) {
             const float down = static_cast<float>(tile_y * kTile + line + row) + 0.5f - y0;
-            for (unsigned n = 0; n < 8; n++) {
-                x[lane + n] = static_cast<float>(static_cast<int>(tile_x * kTile + first + n)) + 0.5f - x0;
-                y[lane + n] = down;
-            }
+            middles(tile_x * kTile + first, x0, x + lane);
+            std::fill_n(y + lane, 8, down);
         });
     };
     if (t) {
         places(t->x0, t->y0, px, py);
         if (!t->flat) {
             vitaemu::interpolate(t->w, px, py, nullptr, w, lanes);
-            for (unsigned n = 0; n < lanes; n++)
-                w[n] = 1.0f / w[n];
+            invert(w, lanes);
         }
     }
     const auto interpolate = [&](int from, float* to) {
