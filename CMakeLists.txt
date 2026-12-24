@@ -233,7 +233,7 @@ add_library(vitaemu_hw STATIC
     src/hw/board/oled_panel.cpp
     src/hw/board/sound_track.cpp
     src/hw/board/clock_generator.cpp
-    src/hw/board/camera_sensor.cpp
+    src/hw/board/camera_sensor.cpp src/hw/board/scene.cpp
     src/hw/soc/camera_port.cpp
     src/hw/soc/dma_keyring.cpp
     src/hw/soc/dmac.cpp
@@ -386,7 +386,7 @@ set(motion_chip_tests
 
 # Pose, sensors, calibration.
 set(motion_sensors_tests
-    motion_counts_at_rest motion_counts_turning motion_turns_there motion_yaw_short_way motion_same_in_any_slices
+    motion_counts_at_rest motion_counts_turning motion_turns_there motion_yaw_short_way motion_axes_in_the_room motion_same_in_any_slices
     motion_shakes motion_rounding_and_ends motion_compass_sequence motion_compass_without_power
     motion_compass_unknown_register motion_calibration_blocks
     )
@@ -504,7 +504,7 @@ foreach(t
         gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_texture_fetch gpu_picture_surfaces gpu_picture_two_samples gpu_picture_no_viewport gpu_picture_memory_set_and_link
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav clock_generator_registers camera_sensor_registers scene_directions camera_sees_the_scene camera_exposes camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices dsi_timing venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers

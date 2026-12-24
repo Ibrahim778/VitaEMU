@@ -27,9 +27,10 @@ public:
     CameraPort(const CameraPort&) = delete;
     CameraPort& operator=(const CameraPort&) = delete;
 
-    // The camera: how long a picture takes, nothing while it sends none; and what it sees.
+    // The camera: how long a picture takes, nothing while it sends none; and what it sees,
+    // nothing if it cannot send that.
     std::function<std::optional<Picoseconds>()> period;
-    std::function<CameraPicture(std::uint64_t number, unsigned width, unsigned height)> see;
+    std::function<std::optional<CameraPicture>(std::uint64_t number, unsigned width, unsigned height)> see;
 
     std::function<void(bool)> on_interrupt;
     std::function<void()> on_alarm_set;

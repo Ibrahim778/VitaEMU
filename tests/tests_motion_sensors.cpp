@@ -179,6 +179,26 @@ void motion_same_in_any_slices() {
     CHECK(run(kScan / 4) == fine);  // what is left over is kept
 }
 
+// The axes in the room are where gravity and the field say they are: down and north, in the
+// console's own.
+void motion_axes_in_the_room() {
+    const auto is = [](const Vec3& v, double x, double y, double z) { return near(v, x, y, z, 1e-12); };
+    const ConsoleAxes flat = lying(0, 0).axes();
+    CHECK(is(flat.right, 1, 0, 0) && is(flat.top, 0, 1, 0) && is(flat.out, 0, 0, 1));
+    // Upright and turned to the left: the screen looks to the east, and its right edge is north.
+    const ConsoleAxes upright = lying(900, 0, 900).axes();
+    CHECK(is(upright.right, 0, 1, 0) && is(upright.top, 0, 0, 1) && is(upright.out, 1, 0, 0));
+    for (const auto& [pitch, roll, yaw] : {std::array{300, 0, 0}, {0, 400, 0}, {200, -700, 1300}, {-850, 1700, -400}}) {
+        const MotionPose pose = lying(pitch, roll, yaw);
+        const ConsoleAxes a = pose.axes();
+        CHECK(near(pose.gravity(), -a.right.z, -a.top.z, -a.out.z, 1e-12));
+        const auto felt = [](const Vec3& axis) { return 25 * axis.y - 40 * axis.z; };
+        CHECK(near(pose.field(), felt(a.right), felt(a.top), felt(a.out), 1e-12));
+        const Vec3 &r = a.right, &t = a.top;
+        CHECK(is(a.out, r.y * t.z - r.z * t.y, r.z * t.x - r.x * t.z, r.x * t.y - r.y * t.x));
+    }
+}
+
 void motion_shakes() {
     MotionPose pose;
     pose.set({0, 0, 0, true});
@@ -436,6 +456,7 @@ void register_motion_sensors_tests(std::map<std::string, std::function<void()>>&
     T(motion_counts_turning);
     T(motion_turns_there);
     T(motion_yaw_short_way);
+    T(motion_axes_in_the_room);
     T(motion_same_in_any_slices);
     T(motion_shakes);
     T(motion_rounding_and_ends);

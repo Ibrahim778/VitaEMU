@@ -77,11 +77,13 @@ void CameraPort::picture() {
     if (at(kInput) != kYuv422 || at(kOutput) != kPlanes || at(kOrder) || at(kWindow) || at(kLeft) || at(kTop) || at(kLast) != 2 || width % 2 ||
         !width || !height || width > 4096 || height > 4096)
         return stop("only YCbCr 4:2:2 in three planes and three buffers is modelled");
-    const CameraPicture seen = see(number_++, width, height);
+    const std::optional<CameraPicture> seen = see(number_++, width, height);
+    if (!seen)
+        return stop("the camera is set to another size, or in a way that is not modelled");
     for (unsigned p = 0; p < 3; p++) {
         const std::size_t row = p ? width / 2 : width;
         for (unsigned y = 0; y < height; y++)
-            if (!bus_.write_block(at(kBuffer[buffer_][p]) + y * at(p ? kChromaPitch : kPitch), ByteSpan(seen.planes[p]).subspan(y * row, row)))
+            if (!bus_.write_block(at(kBuffer[buffer_][p]) + y * at(p ? kChromaPitch : kPitch), ByteSpan(seen->planes[p]).subspan(y * row, row)))
                 return stop("a buffer is not all memory");
     }
     filled_ = buffer_ + 1;

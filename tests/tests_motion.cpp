@@ -198,6 +198,17 @@ void motion_samples() {
         degrees += -(t[1] - 32768) * 1975.0 / 32768 / 1.5 * 0.002;
     }
     CHECK(degrees > 89 && degrees < 91);
+
+    // The compass follows a turn: a quarter to the left, and north is to the right.
+    host.got.clear();
+    host.board.set_motion({.yaw = 900});
+    for (unsigned i = 0; i < 400; i++)
+        host.send({});
+    Samples left;
+    unpack(host.got, left);
+    CHECK(left.field.back() == (std::array<int, 3>{0, -83 * 8, 133 * 8}));
+    const ConsoleAxes held = host.board.axes();
+    CHECK(held.right.y > 0.999999 && held.top.x < -0.999999 && held.out.z > 0.999999);
 }
 
 // Asked to stop measuring the chip goes to sleep, pulls its line low, and wakes for a frame,

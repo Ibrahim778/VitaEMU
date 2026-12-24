@@ -56,7 +56,7 @@ void usage(std::FILE* to) {
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
         "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]]\n"
         "              [--keep-writes]\n"
-        "              [--cp-time <seconds>] [--kit-port <n>]\n"
+        "              [--cp-time <seconds>] [--kit-port <n>] [--scene room]\n"
         "              [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -113,6 +113,8 @@ void usage(std::FILE* to) {
         "--kit-port opens the development kit's network plug as a TCP port of this PC alone, for\n"
         "       vitaemu-kit, which shows the console's text. It sets the kit's switch 195, so\n"
         "       such a run is not the same as one without it.\n"
+        "--scene room puts a made-up room round the console. Its cameras look into it from where\n"
+        "       the console points; without it they see a test card.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
@@ -138,7 +140,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"scene", true},
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -269,6 +271,11 @@ RunRequest request_from(const Options& options) {
             std::fflush(stdout);
         });
     }
+    if (const auto it = options.find("scene"); it != options.end()) {
+        if (it->second != "room")
+            throw UsageError("--scene takes room");
+        request.machine.scene = make_room();
+    }
     if (options.count("window") && !options.count("max-instructions"))
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
@@ -315,6 +322,8 @@ int run(const Options& options) {
         std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
     if (syscon_firmware)
         request.motion_flash = console.motion_flash();
+    if (request.machine.scene && request.motion_flash.empty())
+        throw UsageError("--scene needs --syscon firmware and a console with a motion sensor chip, which knows how it is held");
     if (options.count("keep-writes"))
         request.keep_motion = [&console, &options](ByteSpan flash) {
             console.motion_flash().assign(flash.begin(), flash.end());

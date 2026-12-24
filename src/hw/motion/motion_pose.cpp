@@ -134,4 +134,12 @@ Vec3 MotionPose::field() const {
     return {right * r.c - out * r.s, top, right * r.s + out * r.c};
 }
 
+ConsoleAxes MotionPose::axes() const {
+    const SinCos p = sin_cos(pitch_.at), r = sin_cos(roll_.at), y = sin_cos(yaw_.at);
+    const Vec3 right{y.c, y.s, 0}, out{y.s * p.s, -y.c * p.s, p.c};  // before the roll
+    return {{right.x * r.c - out.x * r.s, right.y * r.c - out.y * r.s, -out.z * r.s},
+            {-y.s * p.c, y.c * p.c, p.s},
+            {right.x * r.s + out.x * r.c, right.y * r.s + out.y * r.c, out.z * r.c}};
+}
+
 }  // namespace vitaemu

@@ -14,6 +14,11 @@ struct Vec3 {
     double x = 0, y = 0, z = 0;
 };
 
+// The same three in the room: each of length 1, x to the east, y to the north, z up.
+struct ConsoleAxes {
+    Vec3 right, top, out;
+};
+
 class MotionPose {
 public:
     // The console moves in steps of one scan of its converter; what is left over waits for
@@ -25,6 +30,7 @@ public:
     Vec3 gravity() const;  // in g, less the console's own acceleration; on its back 0, 0, -1
     Vec3 rate() const;     // in degrees a second, right-handed
     Vec3 field() const;    // the Earth's, in microtesla
+    ConsoleAxes axes() const;
 
 private:
     struct Axis {

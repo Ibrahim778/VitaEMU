@@ -266,6 +266,13 @@ void VitaMachine::map_lowio() {
     for (unsigned n = 0; n < 2; n++) {
         const auto sensor = std::make_shared<CameraSensor>(n == 1);
         i2c_[n]->attach(CameraSensor::kAddress, sensor);
+        if (options_.scene)
+            sensor->look_at(options_.scene, [this] {
+                if (!motion_)
+                    return ConsoleAxes(MotionPose{}.axes());
+                run_motion(now());
+                return motion_->axes();
+            });
         const auto receiver = make_csi_receiver();
         const auto port = std::make_shared<CameraPort>(n, receiver, arm_bus, cmep.diag, scheduler);
         port->period = [sensor]() -> std::optional<Picoseconds> { return sensor->sends() ? std::optional(sensor->period()) : std::nullopt; };
