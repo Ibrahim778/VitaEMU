@@ -523,12 +523,12 @@ foreach(t
         allegrex_code_cache allegrex_same_run
         vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
-        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
+        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_timer_poll psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
         psp_picture_to_arm psp_ports psp_regbus_reset psp_serial
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
-        psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers
+        psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers psp_kernel_clocks
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
-        ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
+        ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers ge_workers_when_needed
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
         kirk_command2 kirk_command3 kirk_command10 kirk_command16 kirk_command18 kirk_own_keys
         kirk_elliptic kirk_missing_keys kirk_stops
@@ -551,7 +551,7 @@ foreach(t
         vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
-        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
+        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver vita_machine_psp_again
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes

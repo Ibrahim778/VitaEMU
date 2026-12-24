@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -115,14 +114,26 @@ public:
     std::string describe(const MmioRecord& record) const;
 
 private:
-    void record(const MmioRecord& record);
-    void note(MmioRecord record);  // into the recent list and the trace, nothing more
+    // The last few accesses. Every access goes through here, so it is a ring that never moves.
+    class Recent {
+    public:
+        void add(const MmioRecord& record) { ring_[count_++ % ring_.size()] = record; }
+        void clear() { count_ = 0; }
+        std::vector<MmioRecord> list() const;  // oldest first
+
+    private:
+        std::array<MmioRecord, 16> ring_;
+        std::uint64_t count_ = 0;
+    };
+
+    void record(MmioRecord& record);
+    void note(MmioRecord& record);  // into the recent list and the trace, nothing more
     void restart_window();
 
     bool enabled_[kChannels] = {};
     std::function<void(const std::string&)> sink_;
     std::vector<std::pair<Addr, Addr>> masks_;
-    std::deque<MmioRecord> recent_;
+    Recent recent_;
     bool stopped_ = false;
     StopReport report_;
 
@@ -131,7 +142,7 @@ private:
         std::string name;
         bool running = false;
         bool apart = false;
-        std::deque<MmioRecord> recent;   // its own, if it is apart
+        Recent recent;                   // its own, if it is apart
         std::uint64_t instructions = 0;  // in this wait, with nobody busy to excuse it
         std::uint64_t excused = 0;       // in this wait, before that
         unsigned excuse = 0;             // the busy one, while excused is not 0

@@ -280,6 +280,7 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
         cpu_->set_irq(0, interrupts_->output());
     };
     dividers_->on_change = [this] { update_clock(); };
+    sysreg_->on_pll = [this] { update_clock(); };
     dma_engine_.on_written = [this](Addr at, std::uint64_t size) { cpu_->invalidate_code(at, size); };
     lcdc_->on_vblank = [this] {
         if (!ports_stopped_)
@@ -302,7 +303,7 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
                     std::make_shared<PspDmac>(dma_engine_, *interrupts_, pspirq::dmac0, "PSP DMA 0", diag));
     bus_.add_device(pspmap::dmac1, 0x200,
                     std::make_shared<PspDmac>(dma_engine_, *interrupts_, pspirq::dmac1, "PSP DMA 1", diag));
-    bus_.add_device(pspmap::memory_control, 0x44, std::make_shared<PspMemoryControl>());
+    bus_.add_device(pspmap::memory_control, 0x48, std::make_shared<PspMemoryControl>());
     bus_.add_device(pspmap::lcdc, 0x204, lcdc_);
     bus_.add_device(pspmap::line_timer, 0x28,
                     std::make_shared<PspLineTimer>(*lcdc_, [this] { return sysreg_->timer_source(1); }, diag));
@@ -396,7 +397,8 @@ void Kermit::update_clock() {
         slice_cycles_ = cpu_->cycles();
         cpu_->end_run();
     }
-    cpu_->set_clock_hz(std::max<std::uint64_t>(1, compat_hz_ * dividers_->num() / dividers_->den()));
+    const auto [num, den] = sysreg_->pll();
+    cpu_->set_clock_hz(std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->num() / (std::uint64_t{den} * dividers_->den())));
 }
 
 Picoseconds Kermit::now() const {

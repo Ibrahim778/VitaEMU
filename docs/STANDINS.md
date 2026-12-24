@@ -270,6 +270,9 @@ this page, it is a bug.
 | 319 | 0 written to a DMA channel's chain start starts nothing | The secure world's crash dump writes it before it starts the channel with `ctrl` | `src/hw/soc/dmac.cpp`; `dmac_copies_and_fills` | A console |
 | 320 | The level 2 cache controller's two event counters stand still: there is no level 2 cache to count for | Hits, misses, requests | `src/hw/arm/pl310.cpp`; `pl310_registers` | A profile from a console |
 | 321 | An access nothing answers stops the run. The kernel is not told by an abort or by interrupt 32 | A bus error, with the address in the bus error registers | `ArmCore`; `docs/hardware/cortex-a9.md`, "Not modelled" | A program that provokes one on purpose |
+| 336 | PSP side: the PLL's setting (`0xBC100068`) is 5, 333 MHz, after a reset, and a change is over at once. The fractions are those of the kernel's table; they multiply the clock that the ARM chose with pervasive `0x30C4` | The PLL, and what the console's register says at a start | `src/hw/psp/psp_system.cpp`; `psp_system`, `psp_kernel_clocks` | Reading the register on a console |
+| 337 | PSP side: the memory controller's wait states and delay (`0xBD000030` to `44`) are only kept, and bit 8 of `0xBD000040`, for which the kernel looks 350 times after a change of the PLL, is never set | A strobe that is moved until it fits | `src/hw/psp/psp_system.cpp`; `psp_system`, `psp_kernel_clocks` | The same |
+| 338 | PSP side: the semaphore `0xBC100048` belongs to the first of the two processors that writes its number, until a 0 is written. There is only one here, so it is never refused | The semaphore between the PSP's core and the Media Engine | `src/hw/psp/psp_system.cpp`; `psp_system` | The same |
 
 ## Proven against Sony's files
 

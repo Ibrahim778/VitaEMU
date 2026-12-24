@@ -1228,6 +1228,20 @@ void ge_workers() {
     }
 }
 
+// An engine that draws nothing, or little, has no threads: a console's stays like that until
+// a title starts. 8192 pixels in one go are the least that is shared.
+void ge_workers_when_needed() {
+    Rig rig(3);
+    CHECK(rig.ge->workers() == 3 && !rig.ge->has_threads());
+    rig.rect(0, 0, 128, 63, 0x112233);
+    rig.run();
+    CHECK(rig.rgb(127, 62) == 0x112233 && rig.ge->pixels() == 128 * 63);
+    CHECK(!rig.ge->has_threads());
+    rig.rect(0, 0, 128, 64, 0x445566);
+    rig.run();
+    CHECK(rig.rgb(127, 63) == 0x445566 && rig.ge->has_threads());
+}
+
 // Not part of the suite: how many textured pixels a second are drawn.
 void ge_speed() {
     Rig rig(0);
@@ -1301,5 +1315,6 @@ void register_ge_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ge_render_to_texture"] = ge_render_to_texture;
     tests["ge_curves"] = ge_curves;
     tests["ge_workers"] = ge_workers;
+    tests["ge_workers_when_needed"] = ge_workers_when_needed;
     tests["ge_speed"] = ge_speed;
 }

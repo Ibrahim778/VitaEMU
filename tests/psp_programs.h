@@ -576,6 +576,23 @@ inline Bytes console_boot() {
     return a.bytes();
 }
 
+// Sets the system time going as fast as it can, 0.3 ps to a tick, counts its start at 0x08000100
+// and sleeps.
+inline Bytes sleeper() {
+    Asm a(0xBFC00000);
+    set(a, pspmap::system_time + 0x0C, 0xFFFF);
+    set(a, pspmap::system_time + 0x08, 1);
+    a.li(t0, kUncached | (pspmap::main + 0x100));
+    a.lw(t1, 0, t0);
+    a.addiu(t1, t1, 1);
+    a.sw(t1, 0, t0);
+    a.label("asleep");
+    a.halt();
+    a.b("asleep");
+    a.nop();
+    return a.bytes();
+}
+
 // The PSP's end of all that the ARM's driver does, for the console's SRAM: a call (line 4) with
 // the challenge turned over at 0x800; its answer (line 7) shown as the picture and sent back
 // turned over at 0x844, and line 7 for that; the wait for the ARM's display (line 10, both

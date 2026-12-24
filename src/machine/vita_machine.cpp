@@ -529,7 +529,7 @@ void VitaMachine::map_psp() {
     kermit_->on_work = [this] { wake_ends_slice(); };
     kermit_->on_let_go = [this] {
         psp_started_ = true;
-        asleep_[kPsp] = false;
+        asleep_[kPsp] = false;  // it may have slept when it was switched off
         time_[kPsp] = std::max(time_[kPsp], now());
     };
     cmep.pervasive().on_psp = [this] { on_psp_words(); };

@@ -162,8 +162,10 @@ std::uint32_t PspTimers::read(Addr offset, unsigned size) {
         switch (reg) {
         case 0x0: {
             const std::uint32_t value = control(t);
-            t.rounds = 0;
-            arm(n);
+            if (t.rounds) {  // else the event is right, and a new one would end the core's turn
+                t.rounds = 0;
+                arm(n);
+            }
             return value;
         }
         case 0x4: return t.left;
@@ -303,12 +305,30 @@ void PspSystemTime::reset() {
 bool PspSysreg::plain(Addr offset) {
     switch (offset) {
     case 0x50: case 0x54: case 0x58:                                 // clock gates
-    case 0x5C: case 0x60: case 0x64: case 0x68:                      // clock selects, the PLL
+    case 0x5C: case 0x60: case 0x64:                                 // clock selects
     case 0x74: case 0x78: case 0x7C:                                 // power, pins
         return true;
     default:
         return false;
     }
+}
+
+// Of 333 MHz, in the order of the kernel's table: 37, 148, 190.3, 222, 266.4 and 333 MHz.
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 6> kPllSettings = {{{1, 9}, {4, 9}, {4, 7}, {2, 3}, {4, 5}, {1, 1}}};
+constexpr Addr kSemaphore = 0x48, kPll = 0x68;
+
+std::pair<std::uint32_t, std::uint32_t> PspSysreg::pll() const {
+    const std::uint32_t setting = words_[kPll / 4];
+    const auto [num, den] = kPllSettings[setting & 7];
+    return {num, setting & 8 ? 2 * den : den};
+}
+
+// The core runs at 333 MHz when it is let go, so that is what the PLL is set to.
+void PspSysreg::reset() {
+    words_ = {};
+    words_[kPll / 4] = 5;
+    if (on_pll)
+        on_pll();
 }
 
 // Made up, like KIRK's key of this console: nobody has one that says so in its fuses.
@@ -334,7 +354,7 @@ std::uint32_t PspSysreg::read(Addr offset, unsigned size) {
     }
     if (offset == 0x40)
         return kVersion | words_[offset / 4];
-    if (offset == 0x3C || offset == 0x4C || plain(offset))
+    if (offset == 0x3C || offset == kSemaphore || offset == 0x4C || offset == kPll || plain(offset))
         return words_[offset / 4];
     psp_refuse(diag_, "unknown register", name(), offset, "read");
 }
@@ -351,6 +371,20 @@ void PspSysreg::write(Addr offset, unsigned size, std::uint32_t value) {
         words_[offset / 4] = value;
     } else if (offset == 0x40) {
         words_[offset / 4] = value & 0x103;  // how much memory there is, as the boot chain sets it
+    } else if (offset == kSemaphore) {
+        // Between this processor, 1, and the Media Engine's, 2: the first to write has it.
+        if (value > 2)
+            psp_refuse(diag_, "unknown value", name(), offset, "the semaphore, of a third processor");
+        std::uint32_t& owner = words_[offset / 4];
+        if (!value || !owner)
+            owner = value;
+    } else if (offset == kPll) {
+        // Bit 7 starts the change, which is over at once.
+        if ((value & ~0x8Fu) || (value & 7) >= kPllSettings.size())
+            psp_refuse(diag_, "unknown value", name(), offset, "a setting of the PLL that the kernel's table lacks");
+        words_[offset / 4] = value & 0xF;
+        if (on_pll)
+            on_pll();
     } else if (offset == 0x4C) {
         if (value & 1)
             psp_refuse(diag_, "unknown value", name(), offset, "a reset of the whole PSP");
@@ -396,7 +430,9 @@ void PspDividers::reset() {
 
 // ---------------------------------------------------------------- memory
 
-// 0x04: a write starts the barrier. The words from 0x20 are the controller's set-up.
+// 0x04: a write starts the barrier. The words from 0x20 are the controller's set-up. With
+// 0x40 the kernel moves the delay of the memory's strobe after a change of the PLL, and looks
+// for bit 8 to come and go; it gives up after 350 looks, and here it always has to.
 PspMemoryControl::PspMemoryControl()
     : RegisterList("PSP memory controller", {{0x00, Kind::ReadZero},
                                              {0x04, Kind::Starts},
@@ -404,7 +440,10 @@ PspMemoryControl::PspMemoryControl()
                                              {0x24, Kind::ReadWrite},
                                              {0x2C, Kind::ReadWrite},
                                              {0x30, Kind::ReadWrite},
-                                             {0x38, Kind::ReadWrite}}) {}
+                                             {0x34, Kind::WriteOnly},
+                                             {0x38, Kind::ReadWrite},
+                                             {0x40, Kind::ReadWrite},
+                                             {0x44, Kind::WriteOnly}}) {}
 
 std::uint32_t PspMemoryControl::read(Addr offset, unsigned size) {
     const std::uint32_t value = RegisterList::read(offset, size);

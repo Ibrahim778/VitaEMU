@@ -56,11 +56,6 @@ bool lcdc_word(Addr offset) {
 }
 }  // namespace
 
-std::uint32_t PspLcdc::reg(Addr offset) const {
-    const auto it = words_.find(offset);
-    return it == words_.end() ? 0 : it->second;
-}
-
 std::uint64_t PspLcdc::line_dots() const { return std::uint64_t{reg(0x10)} + reg(0x14) + reg(0x18) + reg(0x1C); }
 std::uint64_t PspLcdc::lines() const { return std::uint64_t{reg(0x20)} + reg(0x24) + reg(0x28) + reg(0x2C); }
 
@@ -129,7 +124,7 @@ void PspLcdc::write(Addr offset, unsigned size, std::uint32_t value) {
         lines_before_ = at;
         sync_before_ = at_sync;
     }
-    words_[offset] = value;
+    words_[offset / 4] = value;
     if (offset != 0)
         return;
     if (!was && (value & 1)) {
@@ -147,7 +142,7 @@ void PspLcdc::reset() {
     if (event_)
         clock_.cancel(event_);
     event_ = 0;
-    words_.clear();
+    words_ = {};
     blank_seen_ = false;
     lines_before_ = sync_before_ = 0;
 }

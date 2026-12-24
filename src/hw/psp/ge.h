@@ -150,6 +150,8 @@ public:
     std::uint64_t pixels() const { return pixels_; }
     std::uint64_t vertices() const { return vertices_; }
     unsigned workers() const;
+    // Whether they are there: they come with the first picture that is worth sharing.
+    bool has_threads() const { return workers_ != nullptr; }
 
 private:
     struct Format;  // of a vertex

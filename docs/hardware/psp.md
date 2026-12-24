@@ -64,11 +64,41 @@ An error leaves the output alone. Results: 2 mode, 3 header, 4 data, 5 signature
 |---|---|
 | `0xBC600000` | the time; +4 what it is compared with; +8, +0xC divide and multiply 48 MHz; +0x10 a mode, 0. The interrupt stays until +4 is written |
 | `0xBC10003C` | two "timer event" signals, kept |
+| `0xBC100048` | a semaphore between this processor, which writes 1, and the Media Engine, 2: the first has it until a 0 is written. The kernel takes it around video conversion, whose next step is a call to the ARM |
+| `0xBC100068` | the PLL: bits 0 to 3 a setting, bit 7 starts a change. See below |
 | `0xBC100090`, `0xBC100094` | the chip's serial number, 64 bits: made up for each console, like the key of KIRK 5 and 8 (`docs/STANDINS.md`, 298). The kernel's licence and PSID modules read it |
 | `0xBC100098` | fuses with voltage corrections: 0 |
 | `0xBE740000` | mode; +4 count; +8 count at the last sync; +0xC limit; +0x10, +0x14 compared with; +0x20 busy, 0; +0x24 go. Any use but the display driver's stops the run |
 
-Not modelled, and a stop: the second peripheral timer at `0xBE780000`. Of the modules in memory after the drivers have started, only the display's has code for that timer (it would ask with interrupt 50, for a second vertical blank between two), and that code runs only while a flag is set that the module clears at its start and never sets. What its clock and its counts are is not known, so it stays a stop.
+| `0xBD000034`, `0xBD000040`, `0xBD000044` | the memory controller's part of a change of the PLL, below |
+
+### A change of the clock
+
+A game asks `scePower` for a clock (`scePowerSetClockFrequency`: PLL, core, bus). The power driver looks up the PLL's setting in a table, and if it is not the present one it tells the other drivers, waits for the display, and has `lowio` change it by code that runs in the SRAM, as the memory cannot be used meanwhile: the wait states at `0xBD000030`, `+34` and `+44`, the setting with bit 7 at `0xBC100068`, and then a delay at `0xBD000040`, with looks for bit 8 there to come and go. The looks end after 350 without it, and nobody checks. Then the dividers.
+
+| Setting | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| MHz (with bit 3: half) | 37 | 148 | 190.3 | 222 | 266.4 | 333 |
+| of 333 | 1/9 | 4/9 | 4/7 | 2/3 | 4/5 | 1 |
+
+The kernel takes what it reads there for the truth: with 0 after a reset it believed in 37 MHz, so a wish for 222 MHz always meant a change of the PLL, and that stopped the run at `0xBD000044`, which was not there. The setting after a reset is 5, as the core does run at 333 MHz (`docs/STANDINS.md`, 336 to 338). The test `psp_kernel_clocks` has the kernel of 3.65 change the clock six times: what it says afterwards is the clock the core runs at.
+
+### Not modelled, and a stop
+
+All 143 modules of `pcff` were searched for device addresses; 142 could be read (the one at offset `0x53ee00` is packed in another way). What this machine does not have, and what uses it:
+
+| Address | Who | When |
+|---|---|---|
+| `0xBE780000`, timer 2 of the peripheral timers | the display driver | never. Its export `0xE97E9718` sets up a second vertical blank between two (clock select 4 in bits 8 to 10 of `0xBC100060`, mode `0x8A4`, the time in +0x10, interrupt 50, which +0x18 reports and +0x1C takes back). No module imports that number, and the function wants a flag that the module clears at its start and never sets. What clock 4 is and what the mode's bits say is not known |
+| `0xBE700000`, timer 0 | `lowio` | for the interlaced pictures of a television, in the display modes with the scaler, which are a stop themselves |
+| `0xBCC00000` | the Media Engine's own start code | never: this chip has no Media Engine; the ARM decodes |
+| `0xBC400000`, the profiler | the thread manager | at a change to or from a thread that has an area for its profile |
+| `0xBE340000`, `0xBE540000` | the infrared driver | when a program loads it; the Vita has no such port |
+| `0xBC100044`, `+80`, `+B0`, `+E8`, `+100`, `0xBC000050` | `lowio`, for exports no module imports, and for the television's modes | never here |
+
+## What polling costs
+
+A loop of four instructions that reads a register, in host cycles an instruction (a loop over memory: 28 to 43): most registers 54 to 58, the time and the timers 63 to 67, the display's line and the line timer 65. Until 2026-12-24 a timer's control word with its interrupt on cost 369, because each look made a new event and ended the core's turn, and the line 126, because of a map. A turn that is not cut up is rounded less often: such a loop now runs 33,633,011 instructions in 101 ms instead of 33,633,041 (exact: 33,633,000). Nothing else counts differently.
 
 ## The ARM's end in the console
 
