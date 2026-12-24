@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "hw/gpu/lanes.h"
 #include "hw/gpu/texture.h"
 
 namespace vitaemu {
@@ -179,6 +180,28 @@ void ColourSurface::put(std::size_t at, const std::uint8_t* from, std::size_t si
         std::memcpy(pages_[here / GpuView::kPage] + inside, from + done, length);
         done += length;
     }
+}
+
+void ColourSurface::load_eight(unsigned x, unsigned y, std::uint32_t* to) const {
+    const std::size_t line = at_ % GpuView::kPage + std::size_t{std::min(y, bottom_ - 1)} * stride_ * 4;
+    const auto pixel = [&](std::size_t at) { return pages_[at / GpuView::kPage] + at % GpuView::kPage; };
+    if (const std::size_t at = line + std::size_t{x} * 4; x + 8 <= right_ && at % GpuView::kPage <= GpuView::kPage - 32) {
+        std::memcpy(to, pixel(at), 32);
+        return;
+    }
+    for (unsigned n = 0; n < 8; n++)
+        std::memcpy(to + n, pixel(line + std::size_t{std::min(x + n, right_ - 1)} * 4), 4);
+}
+
+void ColourSurface::fetch([[maybe_unused]] unsigned tile_x, [[maybe_unused]] unsigned tile_y) const {
+#if VITAEMU_EIGHTS
+    const unsigned left = tile_x * kTile, end = std::min(left + kTile, right_);
+    for (unsigned y = tile_y * kTile; y < std::min((tile_y + 1) * kTile, bottom_); y++)
+        for (unsigned x = left; x < end; x += 16) {  // 64 bytes
+            const std::size_t at = at_ % GpuView::kPage + (std::size_t{y} * stride_ + x) * 4;
+            _mm_prefetch(reinterpret_cast<const char*>(pages_[at / GpuView::kPage] + at % GpuView::kPage), _MM_HINT_T0);
+        }
+#endif
 }
 
 void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const {

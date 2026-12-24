@@ -281,7 +281,9 @@ void ram_gate_waits() {
 }
 
 // Triangles of all sizes and kinds, over and through each other: the same bits however many
-// threads draw them, and with and without AVX2.
+// threads draw them, with and without AVX2, and as they were when each two lines of each
+// triangle were still shaded on their own.
+constexpr std::uint64_t kSameAsEver = 0x9486'04B8'6A3E'7DA4;
 void gpu_picture_same_every_way() {
     const auto drawn = [](unsigned seed, unsigned workers, bool allowed) {
         allow_eights(allowed);
@@ -298,6 +300,9 @@ void gpu_picture_same_every_way() {
         Words texels(64 * 32);
         for (std::uint32_t& t : texels)
             t = random();
+        const bool more = seed >= 60;  // programs whose pixels look at their neighbours
+        for (unsigned n = 0; n < 64 * 32 && more; n++)  // the smaller copies
+            texels.push_back(random());
         const std::uint32_t picture = s.put(texels, 4096), counts = s.put(Words(32, 5), 16);
         for (unsigned n = 0; n < 24; n++) {
             const float size = std::array{0.05f, 0.2f, 1.0f, 3.0f}[below(4)], x = between(-1.1f, 1.1f), y = between(-1.1f, 1.1f);
@@ -318,7 +323,7 @@ void gpu_picture_same_every_way() {
                 s.texture = {filter, 3u << 29 | 0x0Cu << 24 | 63u << 12 | 31u, picture, 0x8000'0000u};
                 s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
             };
-            switch (below(8)) {
+            switch (below(more ? 11 : 8)) {
             case 0:  // laid over what is there: the usual
                 break;
             case 1:  // two of the 16-bit floats taken for one of 32
@@ -344,6 +349,13 @@ void gpu_picture_same_every_way() {
                 textured(below(2) ? 1u << 12 | 1u << 10 : 2u << 6 | 2u << 3 | 1u << 12 | 1u << 10);  // the mean of four
                 s.pixels = {kStart, show(0, 0), kEnd};
                 break;
+            case 8:  // from a copy that fits its size on the screen
+                textured(2u << 6 | 2u << 3 | 3u << 17 | 31u << 21 | below(4) << 9 | below(2) << 12);
+                s.pixels = {kStart, show(0, 0), kEnd};
+                break;
+            case 9:  // how a value changes across or down
+                s.pixels = {kStart, {0x0800'0000 | 4u << 12 | 1u << 7 | 1u, 2u << 30 | 2u << 28 | (below(2) ? 3u : 4u) << 12}, kEnd};
+                break;
             default:  // counted
                 s.front |= 0x4000;
                 s.state_words = {{1, 7}};
@@ -361,13 +373,174 @@ void gpu_picture_same_every_way() {
         return out;
     };
     unsigned colours = 0;
-    for (unsigned seed = 0; seed < 60; seed++) {
+    std::uint64_t all = 0;
+    for (unsigned seed = 0; seed < 90; seed++) {
         const Words once = drawn(seed, 1, false);
+        for (const std::uint32_t word : once)
+            all = (all ^ word) * 0x100'0000'01B3;
         for (std::size_t n = 1; n < once.size(); n++)
             colours += once[n] != once[n - 1];
         CHECK(drawn(seed, 1, true) == once && drawn(seed, 16, true) == once && drawn(seed, 16, false) == once);
     }
-    CHECK(colours > 60 * 400);  // there is something to be seen
+    CHECK(colours > 90 * 400);  // there is something to be seen
+    if (all != kSameAsEver)
+        std::printf("the pictures' sum is 0x%016llx\n", static_cast<unsigned long long>(all));
+    CHECK(all == kSameAsEver);
+}
+
+// All that a picture is made of, to draw it again with one thing changed.
+struct Recipe {
+    std::uint32_t samples = 0, front = 0x00C0'0000, stencil = 0, depth = bits(1.0f), start = 0x300, filter = 2u << 6 | 2u << 3;
+    std::uint32_t format = 0x1'0000, texel = 0xFF20'4060, under = 0x1234'5678;
+    std::array<std::uint32_t, 2> clip{0, 0};
+    float x = -0.7f, z = 0.25f, w = 1, red = 0.5f;
+    bool solid = false, turned = false, other_texture = false, keeps = true, tests = false;
+};
+Words drawn_from(Scene& s, const Recipe& r, const std::uint32_t (&textures)[2]) {
+    const Scene usual;
+    s.samples = r.samples ? 0xC000'0000 : 0, s.places = r.samples ? r.samples : 0x88, s.mean = r.samples ? 0x40'0000 : 0;
+    s.format = r.format;
+    s.clip = r.clip;
+    s.detail_words = {{32, r.depth}, {33, r.start}};
+    s.background = r.keeps ? s.held(s.picture) : Words{};
+    s.renderer.finish();
+    for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+        s.memory().set_word(s.picture + 4 * n, r.under + (n % 7 << 8));
+    s.memory().set_word(textures[0] + 4 * 9, r.texel);
+    const auto sheets = [&](bool textured) {
+        s.texture.clear();
+        s.front = r.front, s.outputs = usual.outputs, s.iterate = usual.iterate, s.coordinates = 0, s.iterator = 0, s.pixels = usual.pixels;
+        s.state_words.clear();
+        if (r.tests)
+            s.front |= 0x100, s.state_words = {{2, r.stencil}};
+        if (textured) {
+            s.texture = {r.filter, 3u << 29 | 0x0Cu << 24 | 15u << 12 | 15u, textures[r.other_texture], 0x8000'0000u};
+            s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+            s.pixels = {kStart, show(0, 0), kEnd};
+        } else if (r.solid) {
+            s.pixels = {kStart, {0x40A4'0C3D, 0xA01D'8002}};
+        }
+        if (textured)
+            s.draw(corners({corner(-0.5f, -0.9f, 0, 1, 0, 1, 0, 1), corner(0.9f, -0.9f, 0, 1, 1, 1, 0, 1), corner(-0.5f, 0.5f, 0, 1, 0, 0, 0, 1), corner(0.9f, 0.5f, 0, 1, 1, 0, 0, 1)}),
+                   {0, 1, 2, 2, 1, 3});
+        else
+            s.draw(corners({corner(r.x, -0.8f, r.z, 1, r.red, 0, 1, 0.5f), corner(0.8f * r.w, -0.6f * r.w, 0.3f * r.w, r.w, 0, 1, 0, 1), corner(0, 0.9f, 0.1f, 1, 1, 1, 0, 0.25f)}), {0, 1, 2});
+    };
+    sheets(r.turned);
+    sheets(!r.turned);
+    s.render();
+    s.renderer.finish();
+    Words out;
+    for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
+        out.push_back(s.memory().word(s.picture + 4 * n));
+    return out;
+}
+
+// The same picture again and again is copied instead of drawn. Whatever changes about it is seen.
+void gpu_picture_again() {
+    const std::vector<std::function<void(Recipe&)>> changes{
+        [](Recipe& r) { r.texel ^= 1; },
+        [](Recipe& r) { r.under ^= 0x0100'0000; },
+        [](Recipe& r) { r.red = 0.625f; },
+        [](Recipe& r) { r.x = -0.65f; },
+        [](Recipe& r) { r.z = -0.25f; },
+        [](Recipe& r) { r.w = 2; },
+        [](Recipe& r) { r.solid = true; },
+        [](Recipe& r) { r.turned = true, r.front = 0x01C0'0000; },  // the order alone, where every depth passes
+        [](Recipe& r) { r.other_texture = true; },
+        [](Recipe& r) { r.filter |= 1u << 12 | 1u << 10; },
+        [](Recipe& r) { r.keeps = false; },
+        [](Recipe& r) { r.front = 0x0100'0000; },
+        [](Recipe& r) { r.turned = true, r.front |= 0x10'0000; },
+        [](Recipe& r) { r.depth = bits(0.2f); },
+        [](Recipe& r) { r.clip = {2u << 30 | 1u << 16 | 1, 1}; },
+        [](Recipe& r) { r.start = 0x200; },
+        [](Recipe& r) { r.samples = 0xEAA2'6E26; },
+        [](Recipe& r) { r.samples = 0xEAA6'2E62; },
+        [](Recipe& r) { r.tests = true, r.stencil = 1u << 25 | 0xFF00; },
+        [](Recipe& r) { r.tests = true, r.stencil = 2u << 25 | 0xFF00, r.start = 0x301; },
+    };
+    const auto places = [](Scene& s, std::uint32_t (&textures)[2]) {
+        for (unsigned n = 0; n < 2; n++) {
+            Words texels(16 * 16);
+            for (std::uint32_t t = 0; t < 256; t++)
+                texels[t] = 0xFF00'0000 | t * 0x0001'0305 * (n + 1);
+            textures[n] = s.put(texels, 4096);
+        }
+        s.put(Words(4, 0), 4096);
+    };
+    for (const bool apart : {false, true})
+        for (const std::uint32_t samples : {0u, 0xEAA2'6E26u}) {
+            Scene s(apart ? 4 : 1);
+            s.renderer.apart(apart);
+            std::uint32_t textures[2];
+            places(s, textures);
+            const std::uint32_t free = s.free, code = s.code;
+            const auto fresh = [&](const Recipe& r) {
+                Scene other(1);
+                std::uint32_t its[2];
+                places(other, its);
+                return drawn_from(other, r, its);
+            };
+            Recipe usual;
+            usual.samples = samples;
+            const Words expected = fresh(usual);
+            unsigned seen = 0;
+            for (const auto& change : changes) {
+                // Other places for the lists and the programs than the last time, now and then
+                s.free = free + seen % 3 * 0x400, s.code = code + seen % 5 * 8;
+                for (unsigned n = 0; n < 4; n++) {
+                    const std::uint64_t before = s.renderer.tiles_copied();
+                    CHECK(drawn_from(s, usual, textures) == expected);
+                    CHECK(n < 2 || s.renderer.tiles_copied() == before + 6);  // 80 x 48 pixels: all of them
+                }
+                Recipe changed = usual;
+                change(changed);
+                const Words other = fresh(changed);
+                seen += other != expected;
+                for (unsigned n = 0; n < 3; n++)
+                    CHECK(drawn_from(s, changed, textures) == other);
+            }
+            CHECK(seen + (samples ? 1 : 0) == changes.size());  // one of them sets the places that there are
+            s.renderer.reset();
+            const std::uint64_t before = s.renderer.tiles_copied();
+            CHECK(drawn_from(s, usual, textures) == expected && s.renderer.tiles_copied() == before);
+        }
+}
+
+// The background that is what the target held: read from there as from any texture that holds the same.
+void gpu_picture_over_itself() {
+    const auto drawn = [](bool itself, unsigned kind) {
+        Scene s(4);
+        std::mt19937 random(kind);
+        Words pixels(Scene::kWidth * Scene::kHeight);
+        for (std::uint32_t& p : pixels)
+            p = random();
+        s.picture = s.put(pixels, 4096) + (kind == 1 ? 0x40 : 0);  // lines that cross pages in their middle
+        s.memory().write(s.picture, pixels.data(), pixels.size() * 4);
+        s.free += 64;
+        const std::uint32_t elsewhere = s.put(pixels, 4096);
+        s.background = s.held(itself ? s.picture : elsewhere);
+        if (kind == 2)  // only a part of it is written
+            s.greatest = 60 | 40u << 12;
+        if (kind == 3)  // and from a corner on
+            s.least = 5 | 3u << 12;
+        if (kind == 4)  // blended with itself, so that it does not stay as it was
+            s.behind = {kStart, {0x8084'8ADD, 0x9000'0000}};
+        if (kind == 5)
+            s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+        if (kind == 6)
+            s.format = 0x1'0000 | 1u << 20;  // memory has the channels in another order
+        s.draw(sheet(-0.5f, -0.5f, 0.3f, 0.7f, 0, 1, 0, 0, 0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        Words out;
+        for (std::uint32_t n = 0; n < pixels.size(); n++)
+            out.push_back(s.memory().word(s.picture + 4 * n));
+        CHECK(kind > 1 || (out[0] == pixels[0] && out.back() == pixels.back()));
+        return out;
+    };
+    for (unsigned kind = 0; kind < 7; kind++)
+        CHECK(drawn(true, kind) == drawn(false, kind));
 }
 
 void gpu_picture_copies() {
@@ -1051,6 +1224,8 @@ void gpu_picture_lines_unknown() {
 void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
+    tests["gpu_picture_again"] = gpu_picture_again;
+    tests["gpu_picture_over_itself"] = gpu_picture_over_itself;
     tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_apart"] = gpu_picture_apart;
     tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;

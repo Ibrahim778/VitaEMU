@@ -7,6 +7,7 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -33,6 +34,7 @@ struct Texture {
     enum class Outside : std::uint8_t { Repeat, Mirror, Clamp, MirrorOnce, FullBorder, HalfBorder };
 
     unsigned width = 0, height = 0;
+    std::uint64_t number = 0;  // which no other texture has, nor this one with other pixels
     Outside u = Outside::Repeat, v = Outside::Repeat;
     bool smooth_small = false, smooth_large = false;  // shown smaller, larger than it is: the four nearest pixels are mixed
     std::vector<std::uint32_t> pixels;                // red in the lowest byte, then green, blue and alpha
@@ -94,6 +96,14 @@ private:
     void sample_eight(const float* at_u, const float* at_v, bool smooth, float (*out)[8]) const;
     void read_eight(As as, unsigned values, const float* at_u, const float* at_v, bool smooth, std::uint32_t (*out)[64], unsigned lane) const;
 };
+
+// Where the pixels of a texture lie line by line and are given just as memory has them, 32 bits
+// each: from where, and how many from a line to the next. Nothing for any other texture.
+struct PlainPixels {
+    std::uint32_t at;
+    unsigned stride, width, height;
+};
+std::optional<PlainPixels> plain_pixels(const TextureWords& words);
 
 // The compressed formats (texture_blocks.cpp). Channels come in the order in which a block holds
 // them, the first one in the lowest byte.
