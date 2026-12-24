@@ -138,15 +138,15 @@ public:
     const char* name() const override { return "SonyRegbus"; }
 
     std::uint32_t read(Addr offset, unsigned size) override {
-        words_only(k_.diag_, *this, offset, size);
-        if (offset >= 0x10 || (offset & 3))
+        check(offset, size);
+        if (offset >= 0x10)
             psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
         return k_.access_[offset / 4];
     }
 
     void write(Addr offset, unsigned size, std::uint32_t value) override {
-        words_only(k_.diag_, *this, offset, size);
-        if (offset > 0x10 || (offset & 3))
+        check(offset, size);
+        if (offset > 0x10)
             psp_refuse(k_.diag_, "unknown register", name(), offset, "write");
         if (offset == 4 && value != 0 && value != 4 && value != 10)
             psp_refuse(k_.diag_, "unknown value", name(), offset, "an access mode of the SRAM");
@@ -154,11 +154,17 @@ public:
     }
 
 private:
+    void check(Addr offset, unsigned size) {
+        words_only(k_.diag_, *this, offset, size);
+        if (offset & 3)
+            psp_refuse(k_.diag_, "unknown register", name(), offset, "not a word");
+        if (k_.regbus_reset_)
+            psp_refuse(k_.diag_, "unknown access", name(), offset, "it is held in reset");
+    }
     Kermit& k_;
 };
 
-// 0x120 + 4n is bank n (the PSP has the first four); 0x200, 0x204 stop ports, on which
-// nothing is ever on its way (0x208, 0x20C).
+// 0x120 + 4n is bank n (the PSP has the first four).
 class Kermit::ArmGrab : public Device {
 public:
     explicit ArmGrab(Kermit& k) : k_(k) {}
@@ -170,10 +176,6 @@ public:
             const unsigned n = (offset - 0x120) / 4;
             return n < pspmap::banks ? k_.bus_.bank(n) : 0;
         }
-        if (offset == 0x200 || offset == 0x204)
-            return stop_[(offset - 0x200) / 4];
-        if (offset == 0x208 || offset == 0x20C)
-            return 0;
         psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
     }
 
@@ -188,8 +190,6 @@ public:
             }
             k_.bus_.set_bank(n, value);
             k_.cpu_->invalidate_code(pspmap::main, std::uint64_t{pspmap::banks} * pspmap::bank_size);
-        } else if (offset == 0x200 || offset == 0x204) {
-            stop_[(offset - 0x200) / 4] = value;
         } else {
             psp_refuse(k_.diag_, "unknown register", name(), offset, "write");
         }
@@ -197,7 +197,35 @@ public:
 
 private:
     Kermit& k_;
-    std::array<std::uint32_t, 2> stop_ = {};
+};
+
+// The ports of the PSP and the GPU to the bus. 0x200 and 0x204 stop them for reading and
+// writing, a bit for each: 6 and 7 are the PSP's, whose core then waits at its next access;
+// 8 to 11 are the GPU's, whose work is over at once. So nothing is ever on its way (0x208,
+// 0x20C). The rest is a setting for development kits and two for each port from 8 on.
+class Kermit::ArmGrabPorts : public RegisterList {
+public:
+    explicit ArmGrabPorts(Kermit& k) : RegisterList("grab", registers()), k_(k) {}
+
+    void write(Addr offset, unsigned size, std::uint32_t value) override {
+        RegisterList::write(offset, size, value);
+        k_.change(k_.ports_stopped_, (peek(kReadStop) | peek(kWriteStop)) & kPspPorts);
+    }
+
+private:
+    static constexpr Addr kReadStop = 0x200, kWriteStop = 0x204;
+    static constexpr std::uint32_t kPspPorts = 0xC0;
+
+    static std::map<Addr, Kind> registers() {
+        std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite}, {kWriteStop, Kind::ReadWrite}, {0x208, Kind::ReadZero},
+                                    {0x20C, Kind::ReadZero}, {0x210, Kind::WriteOnly}};
+        for (Addr port = 0x800; port <= 0xB00; port += 0x100) {
+            out.emplace(port + 0x0C, Kind::WriteOnly);
+            out.emplace(port + 0x80, Kind::WriteOnly);
+        }
+        return out;
+    }
+    Kermit& k_;
 };
 
 // ---------------------------------------------------------------- the graphics engine
@@ -242,8 +270,9 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
       arm_lines_(std::make_shared<ArmLines>(*this)),
       arm_sram_(std::make_shared<ArmSram>(*this)),
       arm_regbus_(std::make_shared<ArmRegbus>(*this)),
-      arm_grab_(std::make_shared<ArmGrab>(*this)) {
-    access_[1] = kAfterReset;
+      arm_grab_(std::make_shared<ArmGrab>(*this)),
+      arm_grab_ports_(std::make_shared<ArmGrabPorts>(*this)) {
+    access_.fill(kAfterReset);
 
     interrupts_->on_output = [this](bool level) { cpu_->set_irq(0, level); };
     sysreg_->on_core_reset = [this] {
@@ -252,7 +281,10 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
     };
     dividers_->on_change = [this] { update_clock(); };
     dma_engine_.on_written = [this](Addr at, std::uint64_t size) { cpu_->invalidate_code(at, size); };
-    lcdc_->on_vblank = [this] { lcd_dma_->capture(dmacplus_->frame()); };
+    lcdc_->on_vblank = [this] {
+        if (!ports_stopped_)
+            lcd_dma_->capture(dmacplus_->frame());
+    };
     lcd_dma_->on_picture = [this] {
         if (on_picture)
             on_picture();
@@ -288,6 +320,11 @@ Kermit::Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edr
     update_clock();
 }
 
+void Kermit::set_keys(KeyStore keys, Bytes console_seed) {
+    sysreg_->set_serial(console_seed);
+    kirk_->set_keys(std::move(keys), std::move(console_seed));
+}
+
 // ---------------------------------------------------------------- the lines
 
 void Kermit::update_lines() { interrupts_->set(pspirq::lines, (pending_ & enabled_) != 0); }
@@ -315,34 +352,36 @@ void Kermit::set_reset(bool held) {
         bus_.reset_devices();
         fresh_ = true;
     }
-    reset_ = held;
-    start_if_let_go();
+    change(reset_, held);
+}
+
+void Kermit::set_hold(bool held) { change(hold_, held); }
+
+void Kermit::change(bool& what, bool to) {
+    const bool was = running();
+    what = to;
+    if (was || !running())
+        return;
+    accounted_ = scheduler_.now();  // a core that stood still counted nothing
+    if (fresh_) {
+        cpu_->reset();
+        cpu_->set_irq(0, interrupts_->output());
+        fresh_ = false;
+    }
+    if (on_let_go)
+        on_let_go();
+    work();
+}
+
+void Kermit::set_regbus_reset(bool held) {
+    if (held)
+        access_.fill(kAfterReset);
+    regbus_reset_ = held;
 }
 
 void Kermit::work() {
     if (on_work && running())
         on_work();
-}
-
-void Kermit::set_hold(bool held) {
-    if (held == hold_)
-        return;
-    hold_ = held;
-    start_if_let_go();
-    if (running()) {
-        accounted_ = scheduler_.now();  // a core that stood still counted nothing
-        work();
-    }
-}
-
-void Kermit::start_if_let_go() {
-    if (!running() || !fresh_)
-        return;
-    cpu_->reset();
-    cpu_->set_irq(0, interrupts_->output());
-    fresh_ = false;
-    accounted_ = scheduler_.now();
-    work();
 }
 
 void Kermit::set_compat_clock(std::uint64_t hz) {

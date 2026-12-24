@@ -34,10 +34,6 @@ void map_settings_blocks(Bus& bus) {
             registers.emplace(at, kind);
         return registers;
     };
-    // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
-    // never has anything on its way (0x208, 0x20C).
-    map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
-        {0x210, W}, {0x80C, W}, {0x880, W}, {0x90C, W}, {0x980, W}, {0xA0C, W}, {0xA80, W}, {0xB0C, W}, {0xB80, W}});
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
@@ -479,6 +475,7 @@ void VitaMachine::map_psp() {
                                        std::vector<PspBus::Memory>{{armmap::video_ram, video_ram_}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}});
     arm_bus.map_device(armmap::sonyregbus, 0x1000, kermit_->arm_regbus());
     arm_bus.map_device(armmap::grab, 0x1000, kermit_->arm_grab());
+    arm_bus.map_device(armmap::grab + 0x1000, 0x1000, kermit_->arm_grab_ports());
     arm_bus.map_device(armmap::psp_lines, 0x1000, kermit_->arm_lines());
     arm_bus.map_device(armmap::psp_lcd_dma, 0x1000, kermit_->lcd_dma());
     arm_bus.map_device(armmap::psp_sram, 0x1000, kermit_->arm_sram());
@@ -498,6 +495,11 @@ void VitaMachine::map_psp() {
         gic_->set_line(kPspInterrupt + line, false);
     };
     kermit_->on_work = [this] { wake_ends_slice(); };
+    kermit_->on_let_go = [this] {
+        psp_started_ = true;
+        asleep_[kPsp] = false;
+        time_[kPsp] = std::max(time_[kPsp], now());
+    };
     cmep.pervasive().on_psp = [this] { on_psp_words(); };
     on_psp_words();
 }
@@ -507,7 +509,6 @@ void VitaMachine::on_psp_words() {
     const bool held = p.peek(Pervasive::kPspReset) & 1;
     const bool still = (p.peek(Pervasive::kPspHold) & 1) || (p.peek(Pervasive::kPspGate) & 3) != 3 ||
                        !(p.peek(Pervasive::kPspClockOn) & 1) || !(p.peek(Pervasive::kPspBusClockOn) & 1);
-    const bool was = kermit_->running();
     if (!held) {  // while it is held the GPU's drivers may do with the clock what they like
         const std::uint32_t select = p.peek(Pervasive::kCompatClock);
         if (select != 0 && select != 2)
@@ -517,11 +518,7 @@ void VitaMachine::on_psp_words() {
     }
     kermit_->set_hold(still);
     kermit_->set_reset(held);
-    if (!was && kermit_->running()) {
-        psp_started_ = true;
-        asleep_[kPsp] = false;
-        time_[kPsp] = std::max(time_[kPsp], now());
-    }
+    kermit_->set_regbus_reset(p.peek(Pervasive::kRegbusReset) & 1);
 }
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && iftu_[0]->picture(out); }

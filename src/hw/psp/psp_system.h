@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
+#include "common/bytes.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "hw/psp/psp_bus.h"
@@ -118,6 +120,9 @@ public:
     // What peripheral timer n counts: 7, the lines of the display.
     unsigned timer_source(unsigned n) const { return words_[0x60 / 4] >> 4 * n & 7; }
 
+    // The chip's serial number comes of what is this console's own; without it a read stops.
+    void set_serial(ByteSpan console_seed);
+
     const char* name() const override { return "PSP system control"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
@@ -128,6 +133,7 @@ private:
 
     Diagnostics& diag_;
     std::array<std::uint32_t, 0x80 / 4> words_ = {};
+    std::optional<std::uint64_t> serial_;
 };
 
 // 0xBC200000: what the core's clock and the bus's are of the PLL's, num/den in 9 bits each.

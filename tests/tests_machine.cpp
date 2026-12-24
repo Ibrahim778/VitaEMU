@@ -4473,6 +4473,203 @@ void vita_machine_psp() {
     }
 }
 
+// The registers compat.skprx and the secure world's calls for it use, in their order: power,
+// boot program, start, a call and its return, the wait for the ARM's display, interrupts,
+// the picture, and the way down with the PSP still busy. Twice, for a second title. What
+// the program writes down of round n is at kPspResult + n * 0x100.
+arm::Prog psp_driver_rounds(std::size_t rom_words) {
+    constexpr std::uint32_t pv = armmap::pervasive, ports = armmap::grab + 0x1000, dma = armmap::psp_lcd_dma, sram = armmap::psp_sram;
+    arm::Prog p;
+    p.b(0x80);
+    pad_to(p, 0x18);
+    p.b(0x20);
+    pad_to(p, 0x20);
+    // The interrupt: noted at r12, counted in r6. For a call (68) and for the display (74)
+    // the line is let through and raised, each read back; r9 is the lines less 64 of them.
+    p.op(arm::ldr(7, 1, 0x0C));
+    p.op(arm::str(7, 1, 0x10));
+    p.op(arm::str(7, 12, 0));
+    p.op(arm::add_imm(12, 12, 4));
+    p.op(arm::add_imm(6, 6, 1));
+    p.op(arm::add_lsl(10, 9, 7, 2));
+    p.op(arm::cmp_imm(7, 68));
+    p.beq(0x48);
+    p.op(arm::cmp_imm(7, 74));
+    p.bne(0x58);
+    CHECK(p.here() == 0x48);
+    p.op(arm::str(11, 10, 0x80));
+    p.op(arm::ldr(13, 10, 0x80));
+    p.op(arm::str(11, 10, 0));
+    p.op(arm::ldr(13, 10, 0));
+    p.op(kReturnFromInterrupt);
+    pad_to(p, 0x80);
+    p.op(arm::mrc15(12, 0, 0, 5));
+    p.op(arm::ands_imm(12, 12, 3));
+    const std::uint32_t park = p.here();
+    p.op(arm::kWfiNe);
+    p.bne(park);
+    p.li(0, armmap::gic_distributor);
+    p.li(1, armmap::gic_cpu);
+    p.li(9, armmap::psp_lines - 4 * 64);
+    p.li(11, ~0u);
+    put(p, armmap::gic_distributor + 0xC10, 0xAAAAAAAA);
+    for (const Addr word : {0x44u, 0x48u}) {
+        put(p, armmap::gic_distributor + 0x800 + word, 0x01010101);
+        put(p, armmap::gic_distributor + 0x400 + word, 0xA0A0A0A0);
+    }
+    put(p, armmap::gic_distributor + 0x108, 0x7F0);  // 68 to 74
+    put(p, armmap::gic_cpu + 4, 0xF8);
+    put(p, armmap::gic_cpu, 1);
+    put(p, armmap::gic_distributor, 1);
+    const auto note = [&](std::uint32_t from, std::uint32_t to) {
+        p.li(2, from);
+        p.op(arm::ldr(3, 2, 0));
+        p.li(2, to);
+        p.op(arm::str(3, 2, 0));
+    };
+    // Reads a word until `test`, which sets the flags of r3, says equal or not equal.
+    const auto until = [&](std::uint32_t at, std::uint32_t test, bool equal) {
+        p.li(2, at);
+        const std::uint32_t again = p.here();
+        p.op(arm::ldr(3, 2, 0));
+        p.op(test);
+        equal ? p.bne(again) : p.beq(again);
+    };
+    constexpr std::uint32_t kIsZero = arm::cmp_imm(3, 0), kTestBit24 = 0xE3130401;  // tst r3, #0x1000000
+    const auto stop_ports = [&](std::uint32_t mask) {
+        put(p, ports + 0x204, mask);
+        put(p, ports + 0x200, mask);
+        until(ports + 0x208, kIsZero, true);
+        until(ports + 0x20C, kIsZero, true);
+    };
+    const auto pause = [&] {
+        p.li(4, 20000);
+        const std::uint32_t again = p.here();
+        p.op(arm::subs_imm(4, 4, 1));
+        p.bne(again);
+    };
+    for (std::uint32_t round = 0; round < 2; round++) {
+        const std::uint32_t result = kPspResult + round * 0x100;
+        p.li(12, result + 0x40);
+        p.op(arm::mov_imm(6, 0));
+        const std::uint32_t bank[4] = {0, 0x1000000, 0x1000000, 0x3000000};
+        for (unsigned n = 0; n < 4; n++)
+            put(p, armmap::grab + 0x120 + 4 * n, (kPspVideo + bank[n]) | 1);
+        put(p, pv + 0x30C4, 0);
+        stop_ports(0xFFF);
+        for (const auto& [at, value] : std::initializer_list<std::pair<Addr, std::uint32_t>>{
+                 {0x2020, 0}, {0x02FC, 1}, {0x31E0, 0x0F}, {0x1020, 1}, {0x30A0, 1}, {0x30C0, 1}, {0x02FC, 0}, {0x2020, 3}})
+            put(p, pv + at, value);
+        stop_ports(0);
+        // The secure module's part.
+        note(armmap::sonyregbus + 4, result);
+        put(p, armmap::sonyregbus + 4, 4);
+        p.li(4, kPspRom);
+        p.li(5, sram);
+        p.li(8, static_cast<std::uint32_t>(rom_words));
+        const std::uint32_t copy = p.here();
+        p.op(arm::ldr(3, 4, 0));
+        p.op(arm::str(3, 5, 0));
+        p.op(arm::add_imm(4, 4, 4));
+        p.op(arm::add_imm(5, 5, 4));
+        p.op(arm::subs_imm(8, 8, 1));
+        p.bne(copy);
+        put(p, sram + 0xFC0, kPspChallenge + round);
+        put(p, armmap::sonyregbus + 4, 0);
+        // Reset let go.
+        stop_ports(0xFFF);
+        put(p, pv + 0x2020, 0);
+        put(p, pv + 0x1020, 0);
+        put(p, pv + 0x02FC, 0);
+        put(p, pv + 0x2020, 3);
+        stop_ports(0);
+        put(p, dma + 0x24, 0xFF0000);
+        put(p, dma + 0x28, 0);
+        put(p, dma + 0xC0, 0);
+        until(dma + 0xC0, kTestBit24, true);
+        until(dma + 0x30, kIsZero, true);
+        for (const auto& [at, value] : std::initializer_list<std::pair<Addr, std::uint32_t>>{
+                 {0x34, 480}, {0x38, 0}, {0x3C, 272}, {0x40, 0}, {0x4C, kPspBuffer + round * 0x100000}, {0x78, 0}, {0x84, 0},
+                 {0x50, 2048}, {0x94, 2}, {0x98, 1}, {0xC0, 0x1000000}, {0x04, 1}})
+            put(p, dma + at, value);
+        wait_interrupts(p, 1);
+        put(p, armmap::sonyregbus + 4, 10);
+        for (unsigned line = 0; line < 32; line++)
+            if (line != 1 && line != 14)
+                put(p, armmap::psp_lines + 0x80 + 4 * line, ~0u);
+        note(sram + 0x800, result + 4);
+        put(p, sram + 0x840, kPspColour + round);
+        put(p, armmap::psp_lines + 4 * 7, ~0u);
+        wait_interrupts(p, 3);
+        note(sram + 0x844, result + 8);
+        for (int i = 0; i < 2; i++) {
+            until(sram + 0x8C8, kIsZero, true);
+            put(p, sram + 0x8C8, 1);
+            put(p, armmap::psp_lines + 4 * 17, ~0u);
+        }
+        until(sram + 0x8C8, kIsZero, true);
+        until(kPspBuffer + round * 0x100000 + 271 * 2048 + 479 * 4, kIsZero, false);
+        until(kPspVideo + 0x104, kIsZero, false);
+        note(kPspVideo + 0x104, result + 0x0C);
+        put(p, kPspVideo + 0x104, 0);
+        // Down: the picture's way first, then the power.
+        put(p, dma + 0xBC, 0x1000000);
+        until(dma + 0xBC, kTestBit24, false);
+        put(p, dma, 1);
+        until(dma + 0x08, kIsZero, true);
+        put(p, dma + 0xBC, 0x11100000);
+        until(dma + 0xBC, kIsZero, true);
+        stop_ports(0xC0);
+        note(kPspVideo + 0x100, result + 0x10);
+        for (unsigned n = 0; n < 8; n++)
+            put(p, armmap::grab + 0x120 + 4 * n, 0);
+        pause();
+        note(kPspVideo + 0x100, result + 0x14);
+        put(p, armmap::sonyregbus + 4, 0);
+        for (const auto& [at, value] : std::initializer_list<std::pair<Addr, std::uint32_t>>{
+                 {0x2020, 0}, {0x02FC, 1}, {0x1020, 1}, {0x1024, 1}, {0x2024, 0}, {0x30A0, 0}, {0x30C0, 0}, {0x2024, 1}, {0x1024, 0}})
+            put(p, pv + at, value);
+        stop_ports(0);
+        put(p, pv + 0x30C4, 1);  // the GPU's again
+    }
+    p.op(arm::mov_imm(12, 0));  // core 0
+    show_code_and_number(p, 0x40);
+    p.op(arm::kWfi);
+    return p;
+}
+
+void vita_machine_psp_driver() {
+    std::vector<std::string> digests;
+    for (const std::uint64_t slice : {1u, 256u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        o.dram_bytes = 0x200000;  // two buffers
+        VitaMachine m(o);
+        const Bytes rom = vitaemu::pspprograms::driver_partner();
+        CHECK(rom.size() <= 0x800 && m.arm_bus.write_block(kPspRom, rom));
+        load_arm(m, psp_driver_rounds(rom.size() / 4));
+        start_releasing_cmep(m);
+        const VitaMachine::End end = m.run(200'000'000, 0x40);
+        if (m.cmep.diag.stopped())
+            throw TestFailure("stopped: " + m.cmep.diag.report().kind + ": " + m.cmep.diag.report().detail);
+        CHECK(end == VitaMachine::End::Reached);
+        for (std::uint32_t round = 0; round < 2; round++) {
+            const Addr r = kPspResult + round * 0x100;
+            CHECK(word_at(m, r) == 4);  // the SRAM's access word is new each time
+            CHECK(word_at(m, r + 4) == ~(kPspChallenge + round));
+            CHECK(word_at(m, r + 8) == ~(kPspColour + round));
+            CHECK(word_at(m, r + 0x0C) == (1u << 4 | 1u << 7 | 1u << 10 | 1u << 17));  // what the PSP was sent
+            CHECK(word_at(m, r + 0x10) != 0 && word_at(m, r + 0x14) == word_at(m, r + 0x10));  // it stood still
+            CHECK(word_at(m, r + 0x40) == 68 && word_at(m, r + 0x44) == 71 && word_at(m, r + 0x48) == 74 && word_at(m, r + 0x4C) == 0);
+            for (unsigned y = 0; y < 272; y += 17)
+                CHECK(word_at(m, kPspBuffer + round * 0x100000 + y * 2048 + y * 4) == ((kPspColour + round) | 0xFF000000));
+        }
+        CHECK(!m.psp().running() && m.psp().bus().bank(0) == 0);
+        digests.push_back(m.digest());
+    }
+    CHECK(digests[1] == digests[2]);
+}
+
 // A machine whose PSP side is never started, and what it will not guess at.
 void vita_machine_psp_words() {
     VitaMachine m(small());
@@ -4487,6 +4684,9 @@ void vita_machine_psp_words() {
     CHECK(m.cmep.bus.write(armmap::sonyregbus + 4, 4, 4) && m.cmep.bus.write(armmap::psp_sram + 0x20, 4, 0x1234));
     CHECK(m.arm_bus.read(armmap::psp_sram + 0x20, 4, v) && v == 0x1234);
     CHECK(m.cmep.diag.masked(armmap::psp_sram + 0x20) && m.cmep.diag.masked(pspmap::sram) && m.cmep.diag.masked(pspmap::scratchpad));
+    // The SonyRegbus's reset, for itself: the access word is 4 again.
+    CHECK(m.arm_bus.write(armmap::sonyregbus + 4, 4, 10) && m.arm_bus.write(armmap::pervasive + 0x1024, 4, 1));
+    CHECK(m.arm_bus.write(armmap::pervasive + 0x1024, 4, 0) && m.arm_bus.read(armmap::sonyregbus + 4, 4, v) && v == 4);
     // The clock: 222 MHz is one, 3 is nothing, and only matters once it is let go.
     CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 3) && !m.cmep.diag.stopped());
     CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 2));
@@ -4579,6 +4779,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
     tests["vita_machine_psp"] = vita_machine_psp;
     tests["vita_machine_psp_words"] = vita_machine_psp_words;
+    tests["vita_machine_psp_driver"] = vita_machine_psp_driver;
     tests["run_command_synthetic"] = [] { run_command_tests(false); };
     tests["run_command_exit_status"] = [] { run_command_tests(true); };
     tests["run_command_until"] = run_command_until;

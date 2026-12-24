@@ -3,6 +3,8 @@
 #include <map>
 #include <numeric>
 
+#include "crypto/crypto.h"
+
 namespace vitaemu {
 namespace {
 
@@ -309,12 +311,27 @@ bool PspSysreg::plain(Addr offset) {
     }
 }
 
+// Made up, like KIRK's key of this console: nobody has one that says so in its fuses.
+void PspSysreg::set_serial(ByteSpan console_seed) {
+    static constexpr char label[] = "PSP serial number";
+    const auto digest = hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(label), sizeof label));
+    std::uint64_t serial = 0;
+    for (unsigned i = 0; i < 8; i++)
+        serial |= std::uint64_t{digest[i]} << (8 * i);
+    serial_ = serial;
+}
+
 std::uint32_t PspSysreg::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
     if (offset == 0x00)
         return 0;  // the causes of an NMI: this machine has none
     if (offset == 0x98)
         return 0;  // fuses: how much the voltages are off, and here there are none
+    if (offset == 0x90 || offset == 0x94) {
+        if (!serial_)
+            psp_refuse(diag_, "missing serial number", name(), offset, "the serial number, and this machine was not told which console it is");
+        return static_cast<std::uint32_t>(offset == 0x90 ? *serial_ : *serial_ >> 32);
+    }
     if (offset == 0x40)
         return kVersion | words_[offset / 4];
     if (offset == 0x3C || offset == 0x4C || plain(offset))
