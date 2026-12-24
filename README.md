@@ -134,6 +134,7 @@ vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw console motion <console-dir> <PSP2UPDAT.PUP> [--keys <dir>]
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
+vitaemu-fw patch   <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
 vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
                    [--loader second_loader|secure_kernel] [--out <file>] [--keys <dir>]
@@ -280,9 +281,15 @@ that loader.
 
 `install` personalises both loaders for that console and lays the update out as an eMMC:
 idstorage, two boot partitions, two os0, vs0, sa0, and the user partitions, formatted and
-empty (3.5 GiB, of which about 240 MiB take up space). With `--overlay` no image is written: the storage is rebuilt
+empty (3.5 GiB, of which about 240 MiB take up space). It then does what the updater does after
+writing vs0: adds the files of the `vs0_tarpatch` archive for handhelds and sets the modes of the
+`vs0_chmod` lists. With `--overlay` no image is written: the storage is rebuilt
 from the PUP each time and only later changes go to the overlay file, which is tied to
-that PUP and console.
+that PUP and console; those additions are the first of them.
+
+A console installed before `install` added them (the Panorama camera app crashes there) gets them
+with `vitaemu-fw patch PSP2UPDAT.PUP --console D:\vita\console1 --image D:\vita\emmc.img` (or
+`--overlay <file>`), while it is not running. It changes nothing else.
 
 `stage0` does what the boot ROM does: reads the loader from where the master block
 says, removes the console's layer, checks the header's HMAC against its RSA signature,
@@ -303,8 +310,7 @@ sa0 and idstorage match what was installed.
 | `SLB2_dec/` | `second_loader.bin` and `secure_kernel.bin` (from the `.enc` images), and the segments of `kernel_boot_loader.self` and `prog_rvk.srvk` |
 
 Not done yet: converting SELFs to ELFs, unpacking ARZL data, extracting the FAT images
-to files, applying the `vs0_tarpatch` and `vs0_chmod`
-packages, and installing firmware for the other chips on the board (those packages are
+to files, and installing firmware for the other chips on the board (those packages are
 listed as skipped).
 
 ## vitaemu-kit

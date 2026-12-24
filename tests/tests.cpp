@@ -703,6 +703,7 @@ int main(int argc, char** argv) {
 #endif
     std::map<std::string, std::function<void()>> all = kTests;
     register_m2_tests(all);
+    register_vs0patch_tests(all);
     register_m3_tests(all);
     register_mep_tests(all);
     register_allegrex_tests(all);

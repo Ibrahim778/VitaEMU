@@ -38,9 +38,11 @@ struct PupImages {
     std::uint32_t version = 0;  // the PUP's firmware version, e.g. 0x03650000
     // "boot_slb2", "os0", "vs0", "sa0", "pd0": whichever the PUP holds.
     std::map<std::string, Bytes> images;
-    // Packages that are not written to storage: firmware for other devices on the board
-    // and the post-processing steps for vs0.
+    // Packages that are not written to storage: firmware for other devices on the board.
     std::vector<std::string> skipped;
+    // What the updater adds to vs0 once it is written (firmware/vs0_patch.h), in the order the
+    // PUP has them: the tar archives that are for a handheld, and the lists of modes.
+    std::vector<Bytes> vs0_tars, vs0_chmods;
     // The syscon's packages with the SCE container removed, in the order the PUP has them,
     // one for each board. The blocks inside are still encrypted (firmware/syscon_update.h).
     std::vector<Bytes> syscon_updates;
