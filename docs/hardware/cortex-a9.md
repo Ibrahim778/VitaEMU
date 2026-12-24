@@ -294,7 +294,13 @@ A development kit without the switches for a debugger shows a screen of its own 
 above, freezes its log, draws into the compatibility RAM and asks the syscon for the buttons by itself, with interrupts off. This was seen
 with a core sent to an address where nothing is, twelve seconds after the start (a trial program, not an option of `vitaemu`).
 
-@CRASH@
+The first page is the log; R turns to the registers of the crash, L back, select opens a menu. Its "start" writes the dump: the
+secure side encrypts the kernel's memory with DMA controller 5 to the top of the DRAM and has the syscon restart the console with that
+memory kept. The next start finds the record there, `crashdump.elf` makes a core file of it (86 seconds of the guest's time, nearly all of
+it one busy core) and says that it is done, and the shell comes up. No stop on the way. The file itself was not looked into.
+
+Two things outside the processor were needed for it: a DMA chain start of 0 (`dmac.md`), and the motion chip, which this restart
+leaves in its loader for a moment (`motion.md`).
 
 ## Not modelled
 
