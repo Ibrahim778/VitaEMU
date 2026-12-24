@@ -49,6 +49,12 @@ ConsoleSeeds console_seeds_for(const PupImages& pup, const Console& console, con
 // personalised loader would not fit the place the boot partition has for it.
 InstallResult write_firmware(const PupImages& pup, const Console& console, const LoaderKeys& keys, BlockDevice& dev);
 
+// What the updater adds to vs0 (PupImages' archives and mode lists), put on every vs0
+// partition the master block names; write_firmware leaves vs0 as the packages have it.
+// Returns a line for each partition, none when the update adds nothing. Doing it again changes
+// nothing. FormatError for a bad archive or list, before anything is written.
+std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& dev);
+
 // Writes a complete eMMC image file. The image is built beside `path`; `before_commit`
 // runs once it is complete (the place to save the console), and only then does it take
 // the place of whatever was at `path`. If anything throws, the old file is untouched.

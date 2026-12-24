@@ -1198,12 +1198,12 @@ void unpack_memory_matches_disk() {
     CHECK(mem.images.at("vs0") == read_file(dir / "out" / "PUP_dec" / "vs0.bin"));
     CHECK(mem.images.at("os0") == read_file(dir / "out" / "PUP_dec" / "os0.bin"));
     CHECK(mem.images.at("boot_slb2") == read_file(dir / "out" / "PUP_dec" / "boot_slb2-00.bin"));
-    CHECK(mem.skipped.size() == 2 && mem.syscon_updates.empty());
-    CHECK(std::find(mem.skipped.begin(), mem.skipped.end(), "vs0_tarpatch") != mem.skipped.end());
+    CHECK(mem.skipped.size() == 1 && mem.syscon_updates.empty());
+    CHECK(mem.vs0_tars == std::vector<Bytes>{Bytes(400, 0xC0)} && mem.vs0_chmods.empty());
     // A package with no key is reported and the rest still come through.
     KeyStore none;
     const PupImages failed = unpack_pup_to_memory(dir / "test.pup", none);
-    CHECK(failed.images.empty() && failed.report.failures.size() == 4);
+    CHECK(failed.images.empty() && failed.report.failures.size() == 5);
     fs::remove_all(dir);
 }
 

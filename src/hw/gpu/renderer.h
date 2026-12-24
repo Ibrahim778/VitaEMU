@@ -64,7 +64,8 @@ private:
         State state;
         std::vector<float> vertices;  // stride floats each: x, y, z, w, then what is interpolated
         unsigned stride = 0;
-        std::vector<std::uint32_t> triangles;
+        std::vector<std::uint32_t> triangles;  // three corners each, or the two ends of a line
+        bool lines = false;
     };
     struct Target {
         State state;

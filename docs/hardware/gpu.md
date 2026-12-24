@@ -102,7 +102,8 @@ of the tiler's tile memory; the large-target bit; how the hidden surfaces are sp
 cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
 back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
 library always sets, and its bits for lines and for the visibility test while both are off (both
-stop); the back face's three words while drawing is one-sided.
+stop); the back face's three words while drawing is one-sided; the width in bits 31:28 of the
+depth word for triangles.
 
 ## Geometry
 
@@ -112,7 +113,7 @@ A stream of words, by the top four bits of each:
 |---|---|
 | `0`-`3` | goes on at that address over 4 |
 | `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices |
-| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 3 a strip, 4 a fan), the indices, and the PDS program that loads a vertex |
+| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 3 a strip, 4 a fan), the indices, and the PDS program that loads a vertex |
 | `C` | ends |
 
 The fourth word of a draw, if it is not 0, is how many indices there are: they are gone through
@@ -127,7 +128,9 @@ least *w* (11), culling (12), and which texture coordinates are kept as 16-bit f
 vertices and the pixels (15, a bit each: read from what the firmware's programs do, not proven).
 
 Of the depth word: bits 24:22 the test (1 nearer, 2 the same, 4 farther, and their sums), bit 20
-the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass.
+the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass,
+bits 17:15 the polygon mode, bit 19 the last pixel of a line is filled, bits 31:28 the width of
+points and lines less one.
 
 ## Programs
 
@@ -280,6 +283,17 @@ write them to memory. The tiles do not share anything, so the picture does not d
 threads. Pixels are shaded 64 at once.
 
 Drawn so: colour as below, one, two or four samples a pixel.
+
+### Lines
+
+A line list (shape 1) needs the polygon mode *Line* (1) in the depth word: libgxm's debug checks
+ask for exactly that. The other modes (triangles drawn as lines or points) stop. Two indices are
+a line, one that is left over is dropped. A line is cut at the near plane like a triangle and
+then drawn as two triangles (`STANDINS.md`, 230-232): as many pixels as it is wide (1 to 16)
+across the longer of its two ways (x if both are alike), the values of each end all across it.
+Along that way it takes the pixels whose middle lies from the first end up to the second, the
+first one in and the second out. Lines are not culled. A line with two-sided drawing, a depth
+bias or the last pixel filled stops.
 
 Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
 samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the

@@ -33,6 +33,10 @@ constexpr unsigned kDiscard = 2, kMaskUpdate = 3, kDepthReplace = 5;  // pass ty
 // Of the tiler's word about hidden surfaces.
 constexpr std::uint32_t kStencilTest = 0x100, kTwoSided = 0x800, kVisibility = 0x4000, kLines = 0x38000, kSetVisible = 0x4'0000,
                         kDepthStays = 0x10'0000, kNoShader = 0x20'0000;
+// Of the same word, for lines: the polygon mode that a line list has, whether its last pixel is
+// filled as well, and where the width less one starts.
+constexpr std::uint32_t kAsLines = 0x8000, kLastPixel = 0x8'0000;
+constexpr unsigned kWidthAt = 28;
 constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
 constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;   // of the bias word: an index, then units and slope
 constexpr std::uint32_t kNoViewport = 0x1'0000;     // of the cull word: the vertices are on the screen already
@@ -99,6 +103,7 @@ struct Renderer::Triangle {
     int left, top, right, bottom;   // pixels, the last ones included
     float x0, y0;                   // where the planes start
     bool flat;                      // the same w everywhere
+    std::uint8_t turned;            // the ends of a line that runs back: 1 those that stand, 2 those that lie
     float w[3], z[3];               // 1 / w and z: at the start, and per pixel across and down
     std::size_t values;             // in the picture's: the same three for whatever is interpolated, over w
 };
@@ -345,23 +350,29 @@ void Renderer::geometry(Addr directory, const Command& command, const CodeBases&
 }
 
 void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words) {
-    enum Shape { Triangles = 0, Strip = 3, Fan = 4 };
+    enum Shape { Triangles = 0, Lines = 1, Strip = 3, Fan = 4 };
     const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF;
     const State& state = target.state;
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
-    if ((shape != Triangles && shape != Strip && shape != Fan) || (words[2] & 0x0EFF'FFFF))
+    if ((shape != Triangles && shape != Lines && shape != Strip && shape != Fan) || (words[2] & 0x0EFF'FFFF))
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
     // A point's size comes last, and only points have a use for it.
     const bool sized = (state.outputs & 0x100) && !state.coordinates;
     const bool two_sided = state.front & kTwoSided;
-    if ((state.front & (kLines | kUnnamedFront)) || (two_sided && (state.back[0] & (kLines | kUnnamedFront))) ||
+    // A line list has the polygon mode Line and nothing else has it: the other modes draw
+    // triangles as lines or points. Of lines no side, depth bias or filled last pixel is known.
+    const std::uint32_t mode = shape == Lines ? kAsLines : 0;
+    if ((state.front & (kLines | kUnnamedFront)) != mode ||
+        (shape == Lines && (two_sided || (state.front & kLastPixel) || (state.bias & 0x03FF'0000))) ||
+        (two_sided && (state.back[0] & (kLines | kUnnamedFront))) ||
         (state.outputs & (kNoOutputs | (sized ? 0x2FF : 0x3FF))) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
         (two_sided && (state.back[1] & ~kBiasKnown)))
         throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.bias) + ", " + hex(state.outputs) + " and " + hex(state.cull));
 
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
+    draw.lines = shape == Lines;
     draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0) + (sized ? 1 : 0);
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     for (unsigned n = 0; n < 10; n++)
@@ -453,11 +464,16 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             group(0, n);
 
     for (unsigned first = 0; first < count; first += each)  // each copy is a shape of its own
-        for (unsigned n = 0; n + 2 < std::min(each, count - first); n += shape == Triangles ? 3 : 1) {
-            const unsigned turned = shape == Strip && (n & 1);  // every second one of a strip runs the other way
-            draw.triangles.push_back(order[first + (shape == Fan ? 0 : n + turned)]);
-            draw.triangles.push_back(order[first + (shape == Fan ? n + 1 : n + 1 - turned)]);
-            draw.triangles.push_back(order[first + n + 2]);
+        if (shape == Lines) {
+            for (unsigned n = 0; n + 1 < std::min(each, count - first); n += 2)
+                draw.triangles.insert(draw.triangles.end(), {order[first + n], order[first + n + 1]});
+        } else {
+            for (unsigned n = 0; n + 2 < std::min(each, count - first); n += shape == Triangles ? 3 : 1) {
+                const unsigned turned = shape == Strip && (n & 1);  // every second one of a strip runs the other way
+                draw.triangles.push_back(order[first + (shape == Fan ? 0 : n + turned)]);
+                draw.triangles.push_back(order[first + (shape == Fan ? n + 1 : n + 1 - turned)]);
+                draw.triangles.push_back(order[first + n + 2]);
+            }
         }
 }
 
@@ -578,11 +594,14 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
     const auto& vp = state.viewport;
     std::vector<float>& places = corners_;  // where all the corners are that there have been
     std::vector<std::size_t>& corners = corners_left_;
-    places.resize(std::size_t{stride} * 3);
-    corners.assign({0, stride, std::size_t{stride} * 2});
+    const unsigned ends = draw.lines ? 2 : 3;
+    places.resize(std::size_t{stride} * ends);
+    corners.assign({0, stride});
+    if (!draw.lines)
+        corners.push_back(std::size_t{stride} * 2);
     const bool placed = state.cull & kNoViewport;
-    for (unsigned n = 0; n < 3; n++) {
-        const float* const v = &draw.vertices[std::size_t{draw.triangles[3 * number + n]} * stride];
+    for (unsigned n = 0; n < ends; n++) {
+        const float* const v = &draw.vertices[std::size_t{draw.triangles[ends * number + n]} * stride];
         float* const c = &places[std::size_t{n} * stride];
         std::copy_n(v, stride, c);
         c[0] = v[0] * vp[1] + v[3] * vp[0];
@@ -609,7 +628,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
             const float da = inside(&places[a]), db = inside(&places[b]);
             if (da >= 0)
                 kept.push_back(a);
-            if ((da >= 0) != (db >= 0)) {
+            if ((da >= 0) != (db >= 0) && !(draw.lines && n)) {  // a line does not come back
                 const std::size_t c = places.size();
                 kept.push_back(c);
                 places.resize(c + stride);
@@ -628,18 +647,14 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
         cut_if([&](const float* c) { return kGuard * c[3] - c[1]; });
     }
 
-    for (std::size_t fan = 1; fan + 1 < corners.size(); fan++) {
-        const float* c[3] = {&places[corners[0]], &places[corners[fan]], &places[corners[fan + 1]]};
+    const auto on_screen = [&](const float* c, unsigned axis) { return static_cast<int>(std::lround(c[axis] / c[3] * kFine)); };
+    // A triangle with these corners and, on the screen, at these places
+    const auto add = [&](std::array<const float*, 3> c, std::array<int, 3> x, std::array<int, 3> y, unsigned culled, std::uint8_t turned) {
         Triangle t{};
-        int x[3], y[3];
-        for (unsigned n = 0; n < 3; n++) {
-            x[n] = static_cast<int>(std::lround(c[n][0] / c[n][3] * kFine));
-            y[n] = static_cast<int>(std::lround(c[n][1] / c[n][3] * kFine));
-        }
+        t.turned = turned;
         const std::int64_t area = std::int64_t{x[1] - x[0]} * (y[2] - y[0]) - std::int64_t{x[2] - x[0]} * (y[1] - y[0]);
-        const unsigned culled = state.cull & 3;
         if (!area || (culled == 1 && area > 0) || (culled == 2 && area < 0))
-            continue;
+            return;
         // Front faces are the ones that run against the clock.
         const bool back = (state.front & kTwoSided) && area > 0;
         const std::uint32_t bias = back ? state.back[1] : state.bias;
@@ -690,6 +705,28 @@ void Renderer::set_up(const Draw& draw, unsigned number, float depth_step, Pictu
                 plane(c[0][k] * over[0], c[1][k] * over[1], c[2][k] * over[2], &values[(k - 4) * 3]);
         }
         picture.triangles.push_back(t);
+    };
+
+    if (draw.lines) {
+        // Two triangles: so many pixels as the line is wide, across the longer of its ways, with
+        // the values of each end all across it. No side of them is culled.
+        if (corners.size() != 2)
+            return;
+        const float* const a = &places[corners[0]];
+        const float* const b = &places[corners[1]];
+        const int ax = on_screen(a, 0), ay = on_screen(a, 1), bx = on_screen(b, 0), by = on_screen(b, 1);
+        const bool steep = std::abs(by - ay) > std::abs(bx - ax);
+        const int half = static_cast<int>((state.front >> kWidthAt) + 1) * (kFine / 2);
+        const int dx = steep ? half : 0, dy = steep ? 0 : half;
+        // The pixel at the second end is not filled, also when the line runs left or up
+        const std::uint8_t turned = steep ? (by < ay ? 2 : 0) : (bx < ax ? 1 : 0);
+        add({a, b, b}, {ax - dx, bx - dx, bx + dx}, {ay - dy, by - dy, by + dy}, 0, turned);
+        add({a, b, a}, {ax - dx, bx + dx, ax + dx}, {ay - dy, by + dy, ay + dy}, 0, turned);
+        return;
+    }
+    for (std::size_t fan = 1; fan + 1 < corners.size(); fan++) {
+        const float *a = &places[corners[0]], *b = &places[corners[fan]], *c = &places[corners[fan + 1]];
+        add({a, b, c}, {on_screen(a, 0), on_screen(b, 0), on_screen(c, 0)}, {on_screen(a, 1), on_screen(b, 1), on_screen(c, 1)}, state.cull & 3, 0);
     }
 }
 
@@ -823,7 +860,7 @@ void Renderer::prepare(Job& job) {
             throw GpuUnknown("a primitive that is clipped by " + hex(state.clip[0]));
         if (clip == 1)
             continue;  // to nothing
-        for (unsigned n = 0; n < draw.triangles.size() / 3; n++) {
+        for (unsigned n = 0; n < draw.triangles.size() / (draw.lines ? 2 : 3); n++) {
             const std::size_t first = picture.triangles.size();
             set_up(draw, n, picture.surface.step(), picture);
             for (std::size_t k = first; k < picture.triangles.size(); k++) {
@@ -1219,7 +1256,9 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         for (unsigned n = 0; n < 3; n++) {
             const unsigned m = (n + 1) % 3;
             const std::int64_t dx = t.x[m] - t.x[n], dy = t.y[m] - t.y[n];
-            const bool owns = dy < 0 || (dy == 0 && dx > 0);  // a pixel right on a left or an upper side
+            bool owns = dy < 0 || (dy == 0 && dx > 0);  // a pixel right on a left or an upper side
+            if (t.turned && !(t.turned == 1 ? dx : dy))  // of the two ends of such a line, the other one
+                owns = !owns;
             across[n] = -dy * kFine;
             down[n] = dx * kFine;
             bool all_outside = true;
