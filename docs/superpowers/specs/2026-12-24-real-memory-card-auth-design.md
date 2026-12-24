@@ -177,8 +177,14 @@ commit it, matching the existing firmware-gated tests (`VITAEMU_FW_365`).
 1. ~~The shared-buffer hand-off after message `0x101`~~ — resolved: it already runs during
    boot (`cmep_machine.cpp:66-67` wire IRQ 8/9; the console reaches the shell). The open
    part is only the `0x500201` load path, which no boot path triggers.
-2. The `SceSblSsMgr` `37DD5CBF` primitive's cipher and how the 192-bit size and slot 28
-   map onto the 256-bit `ind_key` — confirm against `ss_mgr` before Stage C.
+2. `SceSblSsMgr` `37DD5CBF` (ss_mgr export, in the DMAC5 family) encrypts an **8-byte**
+   block, and `MsifComputeMediaMac` builds a CMAC on it with the `0x1b` reduction — both
+   mark a **64-bit-block cipher**, so the `192` is a 3DES (triple-DES) key length. It runs
+   through the DMAC5 keyslot engine, which VitaEMU already models for boot crypto, so the
+   card side computes its MAC through that model rather than a fresh cipher. To settle
+   before Stage C: which 24 bytes of the 32-byte `ind_key` form the 3DES key, the EDE key
+   order, and the slot the driver and card both use — confirm against the `37DD5CBF`
+   implementation, and let the real driver's own MAC be the oracle in an integration test.
 3. The trigger for the Stage A test: drive `sbl_smsched` directly from a test, since nothing
    in the boot-to-shell path loads a secure module. Which kernel entry a test can reach it
    through is the first thing to settle.
