@@ -26,17 +26,6 @@ constexpr std::size_t kFrame = 59;
 constexpr std::uint8_t kStart = 2, kReadBlock = 4, kWriteBlock = 5, kSampleType = 6, kDeviceInfo = 12, kSelect = 15;
 constexpr std::uint8_t kSamples = 2, kBlockData = 4, kInfo = 7;
 
-Bytes flash_365() {
-    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
-    if (!std::filesystem::exists(file))
-        throw TestSkip("no " + file.string());
-    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
-    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
-    for (unsigned n = 0; n < 2; n++)
-        std::copy(blocks[n].begin(), blocks[n].end(), flash.begin() + kMotionBlockAt[n]);
-    return flash;
-}
-
 struct Entry {
     std::uint8_t id;
     Bytes data;
@@ -44,7 +33,7 @@ struct Entry {
 
 struct Host {
     Diagnostics diag;
-    MotionBoard board{flash_365(), diag};
+    MotionBoard board{motion_flash_365(), diag};
     std::vector<Entry> got;  // every entry of every answer
 
     Host() {
@@ -296,6 +285,17 @@ void motion_slices() {
 }
 
 }  // namespace
+
+Bytes motion_flash_365() {
+    const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec/motionC-01.bin";
+    if (!std::filesystem::exists(file))
+        throw TestSkip("no " + file.string());
+    Bytes flash = motion_flash_image(parse_motion_program(read_file(file)), kMotionBoardType);
+    const Bytes blocks[] = {neutral_inertial_block({}), neutral_compass_block({})};
+    for (unsigned n = 0; n < 2; n++)
+        std::copy(blocks[n].begin(), blocks[n].end(), flash.begin() + kMotionBlockAt[n]);
+    return flash;
+}
 
 void register_motion_tests(std::map<std::string, std::function<void()>>& tests) {
 #define T(name) tests[#name] = name

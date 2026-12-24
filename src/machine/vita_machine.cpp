@@ -1071,6 +1071,8 @@ std::string VitaMachine::digest() const {
     }
     if (ernie_)
         out += "syscon " + std::to_string(ernie_told_) + "\n";
+    if (motion_)
+        out += "motion " + std::to_string(motion_->instructions()) + "\n";
     return out;
 }
 
