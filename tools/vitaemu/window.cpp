@@ -52,6 +52,8 @@ struct Window::State {
         const std::lock_guard hold(lock);
         if (code == 'U' && down && !again)
             controls.usb_cable = !controls.usb_cable;
+        if (code == 'N' && down && !again)
+            controls.network_adapter = !controls.network_adapter;
         if (code == 'R' && down)
             motion_keys::flat(controls.motion);
         if (code == 'T' && down && !again)
@@ -113,11 +115,12 @@ struct Window::State {
     void let_go(bool everything) {
         const std::lock_guard hold(lock);
         if (everything) {
-            const bool cable = controls.usb_cable;  // that stays in
+            const bool cable = controls.usb_cable, adapter = controls.network_adapter;  // they stay in
             auto motion = controls.motion;          // and it stays as it is held
             motion.shake = false;
             controls = {};
             controls.usb_cable = cable;
+            controls.network_adapter = adapter;
             controls.motion = motion;
             dragged.reset();
         }

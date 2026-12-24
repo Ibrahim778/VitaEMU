@@ -80,6 +80,12 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (where != "in" && where != "out")
             throw std::invalid_argument("the cable goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.usb_cable = in; }});
+    } else if (what == "network") {
+        std::string where;
+        in >> where;
+        if (where != "in" && where != "out")
+            throw std::invalid_argument("the network's adapter goes in or out");
+        out.push_back({at, [in = where == "in"](Controls& c) { c.network_adapter = in; }});
     } else if (what == "tilt") {
         const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
         out.push_back({at, [pitch, roll](Controls& c) { c.motion.pitch = pitch, c.motion.roll = roll; }});
@@ -105,7 +111,7 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
 
 }  // namespace
 
-std::vector<InputStep> parse_input_script(const std::string& text) {
+std::vector<InputStep> parse_input_script(const std::string& text, const Controls& start) {
     std::vector<Change> changes;
     std::istringstream lines(text);
     std::string line;
@@ -118,7 +124,7 @@ std::vector<InputStep> parse_input_script(const std::string& text) {
     }
     std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.at < b.at; });
     std::vector<InputStep> out;
-    Controls now;
+    Controls now = start;
     for (const Change& change : changes) {
         change.make(now);
         if (!out.empty() && out.back().at == change.at)

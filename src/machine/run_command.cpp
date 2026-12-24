@@ -24,6 +24,7 @@
 #include "hw/board/sound_track.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
+#include "machine/plugs.h"
 #include "machine/vita_machine.h"
 
 namespace vitaemu {
@@ -107,7 +108,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
         {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
         {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
         {"arm", Channel::Arm},     {"irq", Channel::Irq},
-        {"cp", Channel::Cp},
+        {"cp", Channel::Cp},       {"net", Channel::Net},
     };
     std::vector<Channel> out;
     std::size_t start = 0;
@@ -125,7 +126,7 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
             }
         if (!found)
             throw std::invalid_argument("unknown trace channel \"" + name +
-                                        "\": use mmio, uart, mailbox, emmc, syscon, event, arm or irq");
+                                        "\": use mmio, uart, mailbox, emmc, syscon, event, arm, irq, cp or net");
     }
     return out;
 }
@@ -196,10 +197,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
-    if (!request.usb)
-        for (const InputStep& s : request.input)
-            if (s.controls.usb_cable)
-                throw std::invalid_argument("the USB cable goes in, and there is nothing at its other end: say what with --usb");
+    if (request.network && !request.syscon)
+        throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
+    Plugs plugs(request.usb != nullptr, request.network != nullptr);
+    plugs.check(request.input);
     MachineOptions options = request.machine;
     if (request.arm_slice)
         options.arm_slice = *request.arm_slice;
@@ -215,6 +216,22 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 return true;
         return false;
     };
+
+    std::unique_ptr<NetLink> network;
+    if (request.network)
+        network = request.network(say, [&diag](const std::string& line) { diag.event(Channel::Net, "net: " + line); });
+    // An address of its own for each console, always the same: one that nobody was given
+    // (bit 1 of the first byte), of a single station (bit 0 clear).
+    const Lan9500::Mac mac = [&] {
+        Bytes from = console.fingerprint();
+        for (const char c : std::string("network adapter"))
+            from.push_back(static_cast<std::uint8_t>(c));
+        const Bytes digest = sha256(from);
+        Lan9500::Mac out;
+        std::copy_n(digest.begin(), out.size(), out.begin());
+        out[0] = static_cast<std::uint8_t>((out[0] | 2) & ~1);
+        return out;
+    }();
 
     // The console can switch itself off and on. Each time the SoC gets its power there is a new
     // machine; what goes on is the storage, the syscon and the time.
@@ -254,22 +271,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
     std::size_t step = 0;
     Controls user;
-    bool told_of_usb = false, cable_left_in = false;
+    user.network_adapter = plugs.network_at_first();
     const auto take_input = [&] {
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= time())
             next = request.input[step++].controls;
-        if (step && step == request.input.size())
-            cable_left_in = request.input.back().controls.usb_cable;
         if (request.controls && step == request.input.size()) {
-            next = request.controls();
-            next.usb_cable ^= cable_left_in;  // the key moves it from where the steps left it
+            const Controls keys = request.controls(), was = std::exchange(next, keys);
+            next.usb_cable = was.usb_cable;  // the keys move them from where the steps left them
+            next.network_adapter = was.network_adapter;
+            if (const std::string why = plugs.press(keys, next); !why.empty())
+                say(why);
         }
-        if (next.usb_cable && !request.usb) {
-            if (!std::exchange(told_of_usb, true))
-                say("usb: there is nothing at the other end of the cable; --usb says what is");
-            next.usb_cable = false;
-        }
+        if (next.network_adapter != user.network_adapter)
+            say(next.network_adapter ? "network: the adapter is in" : "network: the adapter is out");
         if (next != user)
             on->set_controls(user = next);
     };
@@ -327,6 +342,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.usb) {
             on->attach_usb(request.usb(on->scheduler, say), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
+        }
+        if (network) {
+            on->attach_network(*network, mac);
+            on->set_controls(user);  // and so does the adapter
         }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
             " bytes at 00040000");

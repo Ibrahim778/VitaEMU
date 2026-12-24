@@ -33,6 +33,8 @@
 #include "hw/soc/spi_master.h"
 #include "hw/syscon/ernie_board.h"
 #include "hw/usb/host_ports.h"
+#include "hw/usb/lan9500.h"
+#include "hw/usb/net_link.h"
 #include "hw/usb/udc.h"
 #include "host/usb/usb_host.h"
 #include "machine/cmep_machine.h"
@@ -131,6 +133,13 @@ public:
     // The cable to it, which set_controls moves too. std::logic_error if it is put in without
     // attach_usb: there is nothing at its other end.
     void set_usb_cable(bool in);
+
+    // The network that an adapter in the connector leads to, and the address in the adapter's
+    // EEPROM. Before the first `run`; the network outlives this machine.
+    void attach_network(NetLink& network, const Lan9500::Mac& mac);
+    // The adapter, which set_controls moves too; a new one each time it goes in. std::logic_error
+    // if it goes in without attach_network, or while the cable to the PC is in.
+    void set_network_adapter(bool in);
 
     // The cable of the kit's communication processor. Before the first `run`; its owner says
     // CpNetwork::detached before this machine goes.
@@ -339,7 +348,19 @@ private:
     std::array<std::shared_ptr<UsbHostPorts>, 3> usb_ports_;
     std::shared_ptr<Udc> udc_;
     std::unique_ptr<MtpProgram> usb_program_;
-    std::unique_ptr<UsbHost> usb_host_;   // last: it lets go of the two above and of the clock
+    bool usb_cable_ = false;
+    NetLink* network_ = nullptr;
+    Lan9500::Mac mac_{};
+    // These let go of what is above, and of the clock, so they are last.
+    std::unique_ptr<UsbHost> usb_host_;
+    struct Adapter {
+        Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to);
+        ~Adapter();
+        UsbHostPorts& port;
+        NetLink& network;
+        Lan9500 chip;
+    };
+    std::unique_ptr<Adapter> adapter_;  // while it is in
 };
 
 }  // namespace vitaemu

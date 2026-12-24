@@ -31,7 +31,9 @@ struct Controls {
     std::uint32_t buttons = 0;                                    // the ones that are down
     std::array<std::uint8_t, 4> sticks{0x80, 0x80, 0x80, 0x80};  // left x and y, right x and y; 0 is left or up
     std::array<Finger, 6> front{};
-    bool usb_cable = false;  // to a PC
+    // In the connector at the bottom: one of them, or none.
+    bool usb_cable = false;        // to a PC
+    bool network_adapter = false;  // for a network's cable
     Motion motion{};
     bool operator==(const Controls&) const = default;
 };
