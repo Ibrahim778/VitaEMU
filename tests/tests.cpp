@@ -744,6 +744,7 @@ int main(int argc, char** argv) {
     register_h264_tests(all);
     register_usb_udc_tests(all);
     register_usb_host_tests(all);
+    register_usb_bridge_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)
