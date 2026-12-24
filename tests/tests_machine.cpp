@@ -1476,6 +1476,41 @@ void second_loader_rejects_unsealed_console() {
     CHECK(said);
 }
 
+// The "SD mode" bit of the management data (bit 1), by itself, as the real loader takes it: one bit of
+// the KBL parameters, which the kernel's SD card driver has a use for, and nothing else. It is not
+// manufacturing mode (bit 0), and only that makes the kernel take an SD card in the game card slot
+// (docs/hardware/sdif-emmc.md, "The game card slot").
+void second_loader_sd_mode_is_one_bit() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir);
+    struct Seen {
+        Bytes parameters;
+        std::vector<std::string> events;
+        std::uint64_t syscon = 0, sd = 0;
+    };
+    const auto boot = [&](std::uint32_t flags) {
+        const Bytes sealed = seal_snvs_management(
+            flags, 0, derive_console_keys(real.console, console_seeds_for(real.pup, real.console, real.keys.loader)));
+        std::copy(sealed.begin(), sealed.end(), real.console.nvs().begin());
+        CmepMachine m;
+        const LoadedLoader sl = run_stage0(real.dev, real.console, real.keys.loader);
+        machine_stage0(m, Stage0Inputs{real.console, real.keys, sl, true});
+        m.attach_emmc(real.dev);
+        m.attach_syscon(syscon_inputs_for(real.console, real.keys));
+        CHECK(m.run(200'000'000) == CmepMachine::End::Idle && m.mailbox().wrote_release() && !m.diag.stopped());
+        return Seen{mem(m, 0x1F000100, 0x100), event_texts(m), m.spi().transfers(), m.sdif().commands_run()};
+    };
+    const Seen plain = boot(0), sd = boot(2);
+    CHECK(rd32(plain.parameters, 0x6C) == 0 && rd32(sd.parameters, 0x6C) == 0x00080000);
+    for (std::size_t at = 0; at < plain.parameters.size(); at++)
+        if (at != 0x6E && plain.parameters[at] != sd.parameters[at]) {
+            std::printf("  the parameters differ at 0x%zx\n", at);
+            CHECK(false);
+        }
+    CHECK(plain.events == sd.events && plain.syscon == sd.syscon && plain.sd == sd.sd);
+}
+
 // The Keys page's syscon keysets are the ones this loader build holds, laid out in the
 // order the syscon model assumes (key A, key B, master, closing data). Equality only.
 void syscon_keyset_matches_image() {
@@ -4996,6 +5031,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["secure_kernel_refuses_wrong_flags"] = secure_kernel_refuses_wrong_flags;
     tests["second_loader_fails_on_other_console"] = second_loader_fails_on_other_console;
     tests["second_loader_rejects_unsealed_console"] = second_loader_rejects_unsealed_console;
+    tests["second_loader_sd_mode_is_one_bit"] = second_loader_sd_mode_is_one_bit;
     tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
     tests["stage3_traces_masked"] = stage3_traces_masked;
     tests["vita_machine_memory_map"] = vita_machine_memory_map;

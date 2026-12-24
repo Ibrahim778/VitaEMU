@@ -74,3 +74,26 @@ The card reads from the installed storage. What is written stays in memory and i
 end of the run: the image file never changes. Whether the real console's eMMC
 contents pass through the crypto engine at `0xE0070000` is still open
 (`docs/STANDINS.md`, 9 and 31).
+
+## The game card slot
+
+`0xE0C00000` is the slot's controller. It is empty here, and stays empty: 3.65 takes an ordinary SD card in it
+only on a console in manufacturing mode. Read in the real 3.65 modules, development kit build; what is
+marked (psp2) comes from there or the wiki alone and was not checked:
+
+- **Two flags.** Byte 8 of the management data (SNVS sector 0, [snvs.md](../boot/snvs.md)): bit 0 is
+  manufacturing mode, bit 1 is "SD mode". second_loader turns them into bits `0x4` (psp2) and `0x80000` of the first
+  boot type indicator in the KBL parameters. With bit 0 it also starts the slot (syscon command `0x888`) and
+  sets `0x40000` (psp2). Bit 1 changes only that one bit of the parameters (`second_loader_sd_mode_is_one_bit`).
+- **Who asks for SD mode.** Two of the modules in the firmware's file systems. `sdif` chooses another setting for
+  the pads of this slot. `exfatfs` mounts the card as `sd0:` (mount 0x100) in place of `gro0:` and `grw0:`, but it
+  asks only after it has found manufacturing mode on.
+- **Who takes the card.** `sdstor`, when it powers the slot, tries the card as an MMC, which is a game card, and has it
+  authenticated. If it is none, it goes on to the SD identification only in manufacturing mode, or if a
+  function of `sysmem` (NID `0xF804F761`) says that the console has an SD card there. In 3.65 this function is
+  "return 0". Otherwise the slot is switched off again, whatever SD mode says.
+- **Who sets the flags.** `pm_sm` sets bit 0, after an authentication (psp2), and clears either. It has no way to set bit 1.
+
+So SD mode by itself gives no SD card. Manufacturing mode is no setting of the slot: ten more modules of the kernel
+ask for it (module loading, the module lists at boot, updates, the registry, power, mounts, the debugger's), and
+modules of the secure side do too (psp2). This project does not switch it on.
