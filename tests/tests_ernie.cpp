@@ -1313,6 +1313,41 @@ void ernie_real_commands() {
     CHECK(soc.longest < 5 * kMs);
 }
 
+// Which panel a console has is in its syscon's second hardware info (docs/hardware/display.md,
+// "OLED or LCD"). No syscon firmware in this update has one, so none of its boards has an LCD.
+void ernie_real_no_lcd_board() {
+    const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
+    const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
+    unsigned boards = 0, asked = 0;
+    for (const Bytes& package : pup.syscon_updates) {
+        const std::uint32_t board = syscon_update_header(package).hardware_info;
+        CHECK(!(board & 0x20));  // bit 5: there is a second
+        boards++;
+        ErnieConfig config{syscon_flash_image(decrypt_syscon_update(package, real_keys().syscon_update_key(board))), ramp(0x100, 9), true};
+        // Its table of commands, by their numbers, eight bytes each: after 5 comes 0x10.
+        unsigned tables = 0;
+        for (std::size_t at = 0; at + 48 <= config.flash.size(); at++) {
+            const auto number = [&](unsigned n) { return rd16(config.flash, at + 8 * n); };
+            if (number(0) == 1 && number(1) == 2 && number(2) == 3 && number(3) == 4 && number(4) == 5) {
+                tables++;
+                CHECK(number(5) == 0x10);
+            }
+        }
+        CHECK(tables == 1);
+        if (board == 0x00601000)
+            continue;  // it writes 0xFFFAB, a register our board does not have
+        const Bytes journal = make_nvs_journal(ramp(0xB60, 7));
+        std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+        Soc soc(std::move(config));
+        soc.long_frames();
+        soc.handshake(real_keys().keyset(0xB), 0xB);
+        CHECK(rd32(soc.good(0x0005), 0) == board);
+        CHECK(soc.command(0x0006).result == 0x3F);  // no such command
+        asked++;
+    }
+    CHECK(boards == 4 && asked == 3);
+}
+
 // Power with others held says why the console starts: 0xB is the kernel's sign to look at
 // the buttons for the safe mode.
 void ernie_real_start_buttons() {
@@ -1604,6 +1639,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_machine_frame"] = ernie_machine_frame;
     tests["ernie_real_battery"] = ernie_real_battery;
     tests["ernie_real_connector"] = ernie_real_connector;
+    tests["ernie_real_no_lcd_board"] = ernie_real_no_lcd_board;
     tests["ernie_real_commands"] = ernie_real_commands;
     tests["ernie_real_controls"] = ernie_real_controls;
     tests["ernie_machine_sleep"] = ernie_machine_sleep;
