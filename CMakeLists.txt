@@ -397,6 +397,7 @@ set(lan9500_tests
     lan9500_receive lan9500_filter lan9500_queue lan9500_unknown lan9500_power)
 
 set(router_tests
+    router_arp router_dhcp router_dhcp_broken router_icmp router_udp router_fragments router_dns router_timing router_drops router_garbage
     )
 
 foreach(t
