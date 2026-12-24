@@ -562,7 +562,7 @@ void kernel_shows_logo() {
 
 // With the network's adapter in the connector the kernel makes port 2 a host, finds the
 // adapter there and gives it an address: the port is enabled and the lists run.
-void kernel_finds_adapter() {
+void finds_adapter(NetAdapter::Kind kind) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -578,7 +578,7 @@ void kernel_finds_adapter() {
     };
     Skbl s(real);
     s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
-    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5});
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, kind);
     Controls in;
     in.network_adapter = true;
     s.vm.set_controls(in);
@@ -798,7 +798,8 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_starts"] = kernel_starts;
     tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["kernel_shows_logo"] = kernel_shows_logo;
-    tests["kernel_finds_adapter"] = kernel_finds_adapter;
+    tests["kernel_finds_adapter"] = [] { finds_adapter(NetAdapter::Kind::Smsc); };
+    tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
