@@ -5,6 +5,7 @@
 #include <exception>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _MSC_VER
@@ -13,6 +14,8 @@
 #pragma warning(disable : 4505)
 #endif
 #include <unicorn/unicorn.h>
+
+#include "cpu/arm/arm_monitor.h"
 
 namespace vitaemu {
 
@@ -81,6 +84,10 @@ struct ArmCore::Impl {
         bool here = false, shared = false;  // to be dropped on this core; to be told to the others
     };
     std::vector<Operation> operations;
+    ArmMonitor monitor;
+    std::string refused;  // what the guest asked of it that it does not do
+    std::uint64_t taken = 0, interrupts = 0;  // exceptions, and those of them that are IRQ or FIQ
+    bool counting = false, to_count = false;  // the translated code counts what it does; it is to
     std::uint64_t instructions = 0;
 
     // The run in progress, or the last one. Unicorn counts the instructions.
@@ -108,6 +115,7 @@ struct ArmCore::Impl {
             // No stop address: a run ends by its count, a sleep or a stop from here.
             must(uc_ctl_exits_enable(uc), "exits");
             must(uc_vita_set_trace(uc, &on_cpu_event, this), "trace");
+            must(uc_vita_set_monitor(uc, &on_monitor, this), "performance monitor");
             uc_hook hook = 0;
             must(uc_hook_add(uc, &hook, UC_HOOK_MEM_FETCH_PROT | UC_HOOK_MEM_FETCH_UNMAPPED,
                              reinterpret_cast<void*>(&on_bad_fetch), this, 1, 0),
@@ -131,6 +139,57 @@ struct ArmCore::Impl {
         gaps_mapped = false;
         asleep = Asleep::No;
         event = false;
+        monitor.reset();
+        counting = to_count = false;
+    }
+
+    ArmCounts counts() const {
+        std::uint64_t n[UC_VITA_COUNTS] = {};
+        must(uc_vita_counts(uc, n), "counts");
+        ArmCounts c;
+        c.instructions = owner->instructions();
+        c.exceptions = taken;
+        c.interrupts = interrupts;
+        c.returns = n[UC_VITA_COUNT_RETURNS];
+        c.contexts = n[UC_VITA_COUNT_CONTEXTS];
+        c.loads = n[UC_VITA_COUNT_LOADS];
+        c.stores = n[UC_VITA_COUNT_STORES];
+        c.accesses = n[UC_VITA_COUNT_ACCESSES];
+        c.immediate_branches = n[UC_VITA_COUNT_IMMEDIATE_BRANCHES];
+        c.jumps = n[UC_VITA_COUNT_JUMPS];
+        c.branches = n[UC_VITA_COUNT_BRANCHES];
+        c.isb = n[UC_VITA_COUNT_ISB];
+        c.dsb = n[UC_VITA_COUNT_DSB];
+        c.dmb = n[UC_VITA_COUNT_DMB];
+        return c;
+    }
+
+    // An access to the performance monitor.
+    static std::uint32_t on_monitor(uc_engine*, std::uint32_t which, int write, std::uint32_t value, void* user) {
+        Impl& s = *static_cast<Impl*>(user);
+        if (s.dead && s.running)
+            return 0;
+        try {
+            if (!write)
+                return s.monitor.read(which, s.counts());
+            s.monitor.write(which, value, s.counts());
+            // Kept on from the first time it is wanted: a change costs all the translated code, and
+            // the kernel stops and starts the counters with every change of thread.
+            if (!s.to_count && s.monitor.needs_code()) {
+                s.to_count = true;
+                uc_emu_stop(s.uc);
+            }
+        } catch (const ArmMonitor::Refused& e) {
+            if (s.running) {  // told when Unicorn has returned, with the program counter on it
+                s.refused = "core " + std::to_string(s.index) + ": " + (write ? "write" : "read") + " of p15, 0, c9, c" +
+                            std::to_string(which >> 4) + ", " + std::to_string(which & 0xF) + ": " + e.what();
+                s.cut();
+            }
+        } catch (...) {
+            s.thrown = std::current_exception();
+            s.cut();
+        }
+        return 0;
     }
 
     // Everything between the RAM ranges becomes a region whose accesses call back here.
@@ -214,9 +273,9 @@ struct ArmCore::Impl {
             try {
                 s.diag.stop("unmodelled system register", c,
                             "core " + std::to_string(s.index) + ": " + (b ? "read" : "write") + " of p" +
-                                std::to_string(a >> 16) + ", " + std::to_string((a >> 12) & 0xF) + ", c" +
-                                std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) + ", " +
-                                std::to_string(a & 0xF));
+                                std::to_string((a >> 16) & 0xF) + ", " + std::to_string((a >> 12) & 0xF) + ", c" +
+                                (a >> 20 ? std::to_string((a >> 4) & 0xF) + " (64 bits)"
+                                         : std::to_string((a >> 8) & 0xF) + ", c" + std::to_string((a >> 4) & 0xF) + ", " + std::to_string(a & 0xF)));
             } catch (...) {
                 s.thrown = std::current_exception();
             }
@@ -261,6 +320,9 @@ struct ArmCore::Impl {
         }
         if (s.dead)
             return;
+        s.taken++;
+        if (a == 5 || a == 6)
+            s.interrupts++;
         // b is the instruction that caused it, or, for an interrupt and a failed fetch,
         // the one that did not run.
         std::string what;
@@ -471,8 +533,12 @@ struct ArmCore::Impl {
             must(uc_vita_halted(uc, &halted), "halted");
             if (bad_fetch)  // the program counter is left on what could not be fetched
                 write_reg(UC_ARM_REG_PC, fetch_pc | ((read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u));
-            const bool maintained = !operations.empty();
+            const bool maintained = !operations.empty() || to_count != counting;
             do_operations();
+            if (to_count != counting) {
+                must(uc_vita_count_code(uc, to_count), "count");
+                counting = to_count;
+            }
             // A stop that was only for something the guest invalidated: go on.
             if (maintained && left && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
@@ -484,6 +550,8 @@ struct ArmCore::Impl {
             diag.note_instructions(done - reported);
         if (thrown)
             std::rethrow_exception(thrown);
+        if (!refused.empty())
+            diag.stop("unmodelled system register", read_reg(UC_ARM_REG_PC), std::exchange(refused, {}));
         if (err != UC_ERR_OK && !diag.stopped())
             diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
                       "core " + std::to_string(index) + ": the translator gave up: " + uc_strerror(err));

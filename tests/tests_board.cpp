@@ -8,6 +8,7 @@
 #include "hw/board/audio_codec.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/board/microphone.h"
 #include "hw/board/oled_panel.h"
 #include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
@@ -214,6 +215,111 @@ void audio_codec_registers() {
     CHECK(codec.read() == 0xAB && codec.read() == 0xCD && codec.read() == 0x12 && codec.read() == 0x34);
 }
 
+// A WAV file: its format from the kind to the bits, and its samples.
+Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, const std::vector<std::int16_t>& samples, std::uint32_t says = 0) {
+    Bytes b = hex("524946460000000057415645" "4c49535403000000414243ff" "666d742010000000");  // with a list of 3 bytes in front
+    const auto put = [&b](std::uint32_t v, int bytes) {
+        for (int n = 0; n < bytes; n++)
+            b.push_back(static_cast<std::uint8_t>(v >> 8 * n));
+    };
+    put(kind, 2), put(channels, 2), put(rate, 4), put(rate * channels * bits / 8, 4), put(channels * bits / 8, 2), put(bits, 2);
+    put(0x61746164, 4), put(says ? says : static_cast<std::uint32_t>(2 * samples.size()), 4);
+    for (const std::int16_t s : samples)
+        put(static_cast<std::uint16_t>(s), 2);
+    return b;
+}
+
+void microphone_plays_file() {
+    constexpr Picoseconds kSecond = 1'000'000'000'000;
+    const Microphone one(wav(1, 1, 8000, 16, {1000, -1000, 3000}));
+    CHECK(one.at(0) == 1000 && one.at(kSecond / 16000) == 0 && one.at(kSecond / 8000) == -1000 && one.at(kSecond / 32000) == 500);
+    CHECK(one.at(2 * kSecond / 8000) == 3000 && one.at(5 * kSecond / 16000) == 1500 && one.at(3 * kSecond / 8000) == 0);
+    CHECK(one.at(1000 * kSecond) == 0 && one.at(1'000'000 * kSecond) == 0);
+    // Two channels are heard as one; a file that says it is longer than it is
+    const Microphone two(wav(1, 2, 48000, 16, {100, 300, -32768, -32768, 7}, 0xFFFF'FFFF));
+    CHECK(two.at(0) == 200 && two.at(kSecond / 48000 + 1) == -32768 && two.at(2 * kSecond / 48000 + 1) == 0);
+    // What comes behind the sound is not heard.
+    Bytes behind = wav(1, 1, 8000, 16, {9});
+    behind.insert(behind.end(), 12, 0x40);
+    CHECK(Microphone(behind).at(0) == 9 && Microphone(behind).at(kSecond / 8000) == 0);
+    const std::vector<std::int16_t> late(8001, 5);
+    CHECK(Microphone(wav(1, 1, 8000, 16, late)).at(kSecond) == 5);
+    const Bytes good = wav(1, 1, 8000, 16, {1});
+    for (const Bytes& bad : {wav(1, 1, 8000, 8, {1}), wav(3, 1, 8000, 16, {1}), wav(1, 0, 8000, 16, {1}), wav(1, 1, 7999, 16, {1}),
+                             wav(1, 1, 192001, 16, {1}), wav(1, 9, 8000, 16, {1}), Bytes(good.begin(), good.end() - 10), Bytes(good.begin(), good.begin() + 40),
+                             Bytes(), Bytes(64)})
+        CHECK(throws<std::runtime_error>([&] { Microphone{bad}; }));
+}
+
+void audio_codec_records() {
+    AudioCodec codec;
+    const auto set = [&](unsigned at, unsigned value) {
+        codec.start(false);
+        for (const unsigned b : {at >> 8, at, value >> 8, value})
+            codec.write(static_cast<std::uint8_t>(b));
+    };
+    const std::vector<std::int16_t> heard{1000, -1000, 32767};
+    using Pair = std::pair<int, int>;
+    const auto get = [&](std::size_t frame = 0) {
+        const std::vector<SoundFrame> sent = codec.record(heard);
+        CHECK(sent.size() == 3);
+        return Pair(sent[frame][0], sent[frame][1]);
+    };
+    // As the driver sets it up for the console's own microphone: as loud as it was.
+    const auto own = [&] {
+        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x26u, 0u}, {0x22u, 8u}})
+            set(at, value);
+    };
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(1000, 0) && get(1) == Pair(-1000, 0) && get(2) == Pair(32767, 0));
+    // Each switch on the way, open and closed again
+    for (const auto& [at, value] : {std::pair{0x19u, 0xC8u}, {0x19u, 0xE0u}, {0x25u, 0x08u}, {0x25u, 0x11u}, {0x22u, 0x01u}, {0x1Fu, 0x01u}, {0x1Fu, 0x0Au},
+                                    {0x00u, 0x1A7u}, {0x15u, 0x100u}}) {
+        set(at, value);
+        CHECK(get() == Pair(0, 0) && get(2) == Pair(0, 0));
+        set(0x15, 0x1C0);
+        own();
+        CHECK(get() == Pair(1000, 0));
+    }
+    // Volumes: 6 dB less, first of the amplifier, then of the mixer; then 6 more in the converter.
+    set(0x00, 0x11F);
+    CHECK(get() == Pair(501, 0));
+    set(0x20, 0x10);
+    CHECK(get() == Pair(224, 0));
+    set(0x15, 0x1D0);
+    CHECK(get() == Pair(447, 0));
+    // One without bit 8 waits for the next with it, of either side.
+    set(0x00, 0x027);
+    CHECK(get() == Pair(447, 0));
+    set(0x01, 0x100);
+    CHECK(get() == Pair(891, 0));
+    set(0x15, 0x0C0);
+    CHECK(get() == Pair(891, 0));
+    set(0x16, 0x1C0);
+    CHECK(get() == Pair(447, 0));
+    // No louder than can be; turned over; on the other side
+    set(0x00, 0x13F), set(0x20, 0x38);
+    CHECK(get(1) == Pair(-25119, 0) && get(2) == Pair(32767, 0));
+    own();
+    set(0x05, 0x20);
+    CHECK(get() == Pair(-1000, 0));
+    set(0x07, 0x100);
+    CHECK(get() == Pair(0, -1000));
+    // Down with the whole chip, and back to its beginnings
+    set(0x5A, 0x9B);
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(0, -1000));
+    set(0x0F, 0);
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(1000, 0));
+    set(0x01, 0x127);  // a volume when written, the revision when read
+    codec.start(false), codec.write(0), codec.write(1), codec.start(true);
+    CHECK(codec.read() == 0x10 && codec.read() == 0x00);
+}
+
 struct Dma {
     Diagnostics diag;
     Bus bus;
@@ -249,6 +355,9 @@ void dmac_copies_and_fills() {
     CHECK(d.word(0x1000'0200) == 0x3456'7800 && d.dmac.read(0x24, 4) == 0 && d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
     d.dmac.write(0x28, 4, 1);
     CHECK(d.line.size() == 2 && !d.line[1].second);
+    // No chain: the crash dump writes 0 there before it starts the channel by itself.
+    d.dmac.write(0x20, 4, 0);
+    CHECK(!d.diag.stopped() && d.dmac.read(0x24, 4) == 0 && d.line.size() == 2 && d.dmac.read(0x0C, 4) == 0x1000);
     // The second channel: a chain of a fill and a copy of it
     d.dmac.write(0x80 + 0x34, 4, 0xAABB'CCDD);
     d.tag(0x1000'1000, 0, 0x1000'0300, 8, 0x0C, 0x1000'1021);
@@ -834,6 +943,8 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["oled_panel_commands"] = oled_panel_commands;
     tests["touch_panel_registers"] = touch_panel_registers;
     tests["audio_codec_registers"] = audio_codec_registers;
+    tests["audio_codec_records"] = audio_codec_records;
+    tests["microphone_plays_file"] = microphone_plays_file;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["dmac_counter_mode"] = dmac_counter_mode;

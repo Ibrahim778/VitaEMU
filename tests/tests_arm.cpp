@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_monitor.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -1645,13 +1646,31 @@ void arm_preload_engine_idle() {
                     mov_imm(1, 0x5A),           // 00: mov r1, #0x5A
                     mcr(15, 0, 1, 11, 2, 1),    // 04: mcr p15, 0, r1, c11, c2, 1   (FIFO flush)
                     mrc(15, 0, 1, 11, 0, 2),    // 08: mrc p15, 0, r1, c11, c0, 2   (activity status)
-                    mcr(15, 0, 1, 11, 3, 0),    // 0C: mcr p15, 0, r1, c11, c3, 0   (pause: not modelled)
+                    mcr(15, 0, 1, 11, 3, 0),    // 0C: pause, resume, kill
+                    mcr(15, 0, 1, 11, 3, 1),
+                    mcr(15, 0, 1, 11, 3, 2),
+                    mrc(15, 0, 2, 11, 0, 0),    // 18: ID
+                    mrc(15, 0, 3, 11, 0, 4),    // 1C: FIFO status
+                    0xE3E04000u,                // 20: mvn r4, #0
+                    mcr(15, 0, 4, 11, 1, 1),    // 24: parameters control
+                    mrc(15, 0, 5, 11, 1, 1),
+                    b(0x2C, 0x2C),
                 });
-    RunResult r = rig.core.run(3);
-    CHECK(r.cycles == 3 && r.reason == StopReason::Budget && rig.core.reg(1) == 0 && !rig.diag.stopped());
-    r = rig.core.run(1);
-    CHECK(r.reason == StopReason::Fault && rig.diag.report().kind == "unmodelled system register");
-    CHECK(rig.said("p15, 0, c11, c3, 0") && rig.core.pc() == 0xC);
+    const RunResult r = rig.core.run(12);
+    CHECK(r.cycles == 12 && r.reason == StopReason::Budget && rig.core.reg(1) == 0 && !rig.diag.stopped() && rig.core.pc() == 0x2C);
+    CHECK(rig.core.reg(2) == 0x0010'0001 && rig.core.reg(3) == 16 && rig.core.reg(5) == 0x3FFF'FFFF);
+
+    // Not for the non-secure world without NSACR.PLE, nor for user mode without PLEUAR; the status is for all.
+    for (const bool world : {false, true})
+        for (const bool allowed : {false, true}) {
+            Rig who;
+            who.load(0, {b(0, 0x100), b(4, 4)});
+            who.load(0x100, {mov_imm(0, allowed && world ? 0x801 : 0), mcr(15, 0, 0, 1, 1, 2), mov_imm(0, allowed), mcr(15, 0, 0, 11, 1, 0), mov_imm(0, world ? 0x31 : 0x30), 0xF1020016u,
+                             mcr(15, 0, 0, 1, 1, 0), world ? 0xF1020013u : 0xF1020010u, mrc(15, 0, 6, 11, 0, 2), mcr(15, 0, 0, 11, 2, 1), b(0x128, 0x128)});
+            who.core.set_reg(6, 0x66);
+            who.core.run(13);
+            CHECK(!who.diag.stopped() && who.core.reg(6) == 0 && who.core.pc() == (allowed ? 0x128u : 4u));
+        }
 }
 
 void arm_ldrex_strex() {
@@ -1726,7 +1745,10 @@ void arm_impdef_registers() {
         {"TEECR", 14, 6, 0, 0, 0, 1, 1},
         {"TEEHBR", 14, 6, 1, 0, 0, 0x9000, 0x9000},
         {"JOSCR", 14, 7, 1, 0, 0, 3, 3},
-        {"PMCR", 15, 0, 9, 12, 0, 1, 0x41002001},  // E; the rest is the model's read-only part (stand-in 51)
+        {"PMCR", 15, 0, 9, 12, 0, 1, 0x41093001},  // E; the rest says what it is
+        {"JMCR", 14, 7, 2, 0, 0, 1, 1},
+        {"Jazelle parameters", 14, 7, 3, 0, 0, 0x12345, 0x12345},
+        {"DBGWFAR", 14, 0, 0, 6, 0, 0x8000, 0x8000},
         {"NSACR", 15, 0, 1, 1, 2, 0x10C00, 0x10C00},
         {"CSSELR", 15, 2, 0, 0, 0, 1, 1},
     };
@@ -2209,8 +2231,8 @@ void arm_unmodelled_sysreg_stops() {
         {"p15, 1, c3, c0, 0", false, 1, 3, 0, 0},     // not DACR
         {"p15, 0, c10, c0, 1", true, 0, 10, 0, 1},    // beside the TLB lockdown register: nothing
         {"p15, 1, c10, c4, 2", false, 1, 10, 4, 2},   // nothing
-        {"p15, 0, c11, c0, 0", true, 0, 11, 0, 0},    // preload engine ID: not modelled
-        {"p15, 0, c11, c1, 1", false, 0, 11, 1, 1},   // preload engine parameters control: not modelled
+        {"p15, 0, c11, c0, 1", true, 0, 11, 0, 1},    // between the preload engine's: nothing
+        {"p15, 0, c11, c1, 2", false, 0, 11, 1, 2},   // nothing
     };
     for (const Case& c : stops) {
         Rig rig;
@@ -2277,6 +2299,393 @@ void arm_unmodelled_sysreg_stops() {
     CHECK(rig.core.reg(1) == 5 && rig.core.reg(2) == 0x410FC090 && rig.core.reg(3) == 0 && rig.core.reg(5) == 1);
     CHECK(rig.core.reg(7) == 5 && rig.cp15(0, 10, 0, 0) == 5);
     CHECK(rig.cp15(0, 3, 0, 0) == 5 && rig.cp15(0, 0, 0, 4) == 0x410FC090 && rig.cp15(0, 0, 3, 1) == 0);
+}
+
+// What the unmodified kernel modules of 3.65 read and write (R, W) of coprocessors 14 and 15, by a
+// survey of their code: none may be an undefined instruction or a stop. Most of the debug ones are
+// touched only when a debugger on a PC asks for them.
+struct KernelRegister {
+    unsigned cp, opc1, crn, crm, opc2;
+    const char* use;
+};
+const KernelRegister kKernelRegisters[] = {
+    // debug: identification, status and control
+    {14, 0, 0, 0, 0, "R"}, {14, 0, 0, 1, 0, "R"}, {14, 0, 0, 2, 2, "RW"}, {14, 0, 0, 3, 2, "R"},
+    {14, 0, 1, 0, 0, "R"}, {14, 0, 2, 0, 0, "R"}, {14, 0, 0, 7, 0, "R"}, {14, 0, 0, 0, 2, "R"},
+    {14, 0, 0, 5, 0, "R"}, {14, 0, 0, 6, 0, "R"}, {14, 0, 0, 8, 2, "R"}, {14, 0, 0, 10, 0, "R"}, {14, 0, 0, 11, 0, "R"},
+    {14, 0, 1, 1, 4, "R"}, {14, 0, 1, 2, 4, "R"}, {14, 0, 1, 4, 4, "R"}, {14, 0, 1, 5, 4, "R"},
+    {14, 0, 7, 0, 4, "R"}, {14, 0, 7, 2, 7, "R"}, {14, 0, 7, 3, 7, "R"}, {14, 0, 7, 4, 7, "R"},
+    {14, 0, 7, 5, 7, "R"}, {14, 0, 7, 6, 7, "R"}, {14, 0, 7, 7, 7, "R"}, {14, 0, 7, 8, 6, "R"},
+    {14, 0, 7, 8, 7, "R"}, {14, 0, 7, 9, 6, "RW"}, {14, 0, 7, 12, 7, "R"}, {14, 0, 7, 13, 6, "R"}, {14, 0, 7, 13, 7, "R"},
+    {14, 0, 7, 14, 6, "R"}, {14, 0, 7, 14, 7, "R"}, {14, 0, 7, 15, 7, "R"},
+    // breakpoints 0-5, watchpoints 0-3
+    {14, 0, 0, 0, 4, "RW"}, {14, 0, 0, 1, 4, "RW"}, {14, 0, 0, 2, 4, "RW"}, {14, 0, 0, 3, 4, "RW"}, {14, 0, 0, 4, 4, "RW"}, {14, 0, 0, 5, 4, "RW"},
+    {14, 0, 0, 0, 5, "RW"}, {14, 0, 0, 1, 5, "RW"}, {14, 0, 0, 2, 5, "RW"}, {14, 0, 0, 3, 5, "RW"}, {14, 0, 0, 4, 5, "RW"}, {14, 0, 0, 5, 5, "RW"},
+    {14, 0, 0, 0, 6, "RW"}, {14, 0, 0, 1, 6, "RW"}, {14, 0, 0, 2, 6, "RW"}, {14, 0, 0, 3, 6, "RW"},
+    {14, 0, 0, 0, 7, "RW"}, {14, 0, 0, 1, 7, "RW"}, {14, 0, 0, 2, 7, "RW"}, {14, 0, 0, 3, 7, "RW"},
+    // ThumbEE and Jazelle
+    {14, 6, 0, 0, 0, "RW"}, {14, 6, 1, 0, 0, "RW"}, {14, 7, 0, 0, 0, "R"}, {14, 7, 1, 0, 0, "RW"}, {14, 7, 2, 0, 0, "RW"}, {14, 7, 3, 0, 0, "RW"},
+    // identification and control
+    {15, 0, 0, 0, 0, "R"}, {15, 0, 0, 0, 1, "R"}, {15, 0, 0, 0, 2, "R"}, {15, 0, 0, 0, 3, "R"}, {15, 0, 0, 0, 5, "R"},
+    {15, 0, 0, 1, 0, "R"}, {15, 0, 0, 1, 1, "R"}, {15, 0, 0, 1, 2, "R"}, {15, 0, 0, 1, 4, "R"}, {15, 0, 0, 1, 5, "R"}, {15, 0, 0, 1, 6, "R"}, {15, 0, 0, 1, 7, "R"},
+    {15, 0, 0, 2, 0, "R"}, {15, 0, 0, 2, 1, "R"}, {15, 0, 0, 2, 2, "R"}, {15, 0, 0, 2, 3, "R"}, {15, 0, 0, 2, 4, "R"},
+    {15, 1, 0, 0, 0, "R"}, {15, 1, 0, 0, 1, "R"}, {15, 1, 0, 0, 7, "R"}, {15, 2, 0, 0, 0, "RW"},
+    {15, 0, 1, 0, 1, "RW"}, {15, 0, 1, 0, 2, "RW"}, {15, 0, 1, 1, 2, "R"},
+    {15, 0, 2, 0, 0, "RW"}, {15, 0, 2, 0, 1, "RW"}, {15, 0, 2, 0, 2, "RW"},
+    {15, 0, 3, 0, 0, "RW"}, {15, 0, 3, 0, 1, "W"}, {15, 0, 3, 0, 2, "RW"},
+    {15, 0, 5, 0, 0, "RW"}, {15, 0, 5, 0, 1, "RW"}, {15, 0, 5, 1, 0, "RW"}, {15, 0, 5, 1, 1, "RW"}, {15, 0, 6, 0, 0, "RW"}, {15, 0, 6, 0, 2, "RW"},
+    {15, 0, 7, 4, 0, "RW"}, {15, 0, 10, 2, 0, "RW"}, {15, 0, 10, 2, 1, "RW"}, {15, 0, 12, 0, 0, "RW"}, {15, 0, 12, 1, 0, "R"},
+    {15, 0, 13, 0, 0, "R"}, {15, 0, 13, 0, 1, "RW"}, {15, 0, 13, 0, 2, "RW"}, {15, 0, 13, 0, 3, "RW"}, {15, 0, 13, 0, 4, "RW"},
+    // performance monitor
+    {15, 0, 9, 12, 0, "RW"}, {15, 0, 9, 12, 1, "RW"}, {15, 0, 9, 12, 2, "RW"}, {15, 0, 9, 12, 3, "RW"}, {15, 0, 9, 12, 4, "W"}, {15, 0, 9, 12, 5, "RW"},
+    {15, 0, 9, 13, 0, "RW"}, {15, 0, 9, 13, 1, "RW"}, {15, 0, 9, 13, 2, "RW"}, {15, 0, 9, 14, 0, "RW"}, {15, 0, 9, 14, 1, "RW"}, {15, 0, 9, 14, 2, "RW"},
+    // preload engine
+    {15, 0, 11, 0, 0, "R"}, {15, 0, 11, 0, 2, "R"}, {15, 0, 11, 0, 4, "R"}, {15, 0, 11, 1, 0, "RW"}, {15, 0, 11, 1, 1, "RW"},
+    {15, 0, 11, 2, 1, "W"}, {15, 0, 11, 3, 0, "W"}, {15, 0, 11, 3, 1, "W"}, {15, 0, 11, 3, 2, "W"},
+    // the Cortex-A9's own
+    {15, 0, 15, 0, 0, "RW"}, {15, 0, 15, 1, 0, "R"}, {15, 4, 15, 0, 0, "R"},
+};
+
+constexpr std::uint32_t kCpsMon = 0xF1020016u, kCpsSvc = 0xF1020013u, kCpsUsr = 0xF1020010u;  // cps #mode
+
+void arm_kernel_registers_are_there() {
+    std::string missing;
+    for (const KernelRegister& k : kKernelRegisters)
+        for (const char* use = k.use; *use; use++) {
+            Rig rig;
+            // As the kernel does it: supervisor mode of the non-secure world.
+            rig.load(0, {b(0, 0x100), b(4, 4)});
+            // The boot code has given it the preload engine (NSACR.PLE).
+            rig.load(0x100, {mov_imm(0, 0x801), mcr(15, 0, 0, 1, 1, 2), mrc(15, 0, 0, 1, 1, 0), orr_imm(0, 0, 0x31), kCpsMon, mcr(15, 0, 0, 1, 1, 0), kCpsSvc, mov_imm(1, 0),
+                             *use == 'R' ? mrc(k.cp, k.opc1, 1, k.crn, k.crm, k.opc2) : mcr(k.cp, k.opc1, 1, k.crn, k.crm, k.opc2), b(0x124, 0x124)});
+            rig.core.run(10);
+            if (rig.diag.stopped() || rig.core.pc() != 0x124)
+                missing += std::string("\n  ") + *use + " p" + std::to_string(k.cp) + "," + std::to_string(k.opc1) + ",c" + std::to_string(k.crn) + ",c" +
+                           std::to_string(k.crm) + "," + std::to_string(k.opc2) + (rig.diag.stopped() ? " stops" : " is undefined");
+        }
+    if (!missing.empty())
+        throw TestFailure("the kernel's code uses these:" + missing);
+}
+
+// The performance monitor. One instruction is one cycle; sleep is none.
+void arm_performance_monitor() {
+    constexpr std::uint32_t kPmcr = 0x4109'3000;
+    const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
+    const auto r = [](unsigned rt, unsigned crm, unsigned opc2) { return mrc(15, 0, rt, 9, crm, opc2); };
+    constexpr std::uint32_t kNop = 0xE320F000u;
+    {
+        Rig rig;  // six counters that are stores of their own, and what is there of each register
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        rig.load(0x100, {
+                            mov_imm(6, 0),
+                            w(6, 12, 5), add_imm(7, 6, 0x60), w(7, 13, 2), w(7, 13, 1), add_imm(6, 6, 1), 0xE3560006u /* cmp r6, #6 */, 0x1AFFFFF8u /* bne 104 */,
+                            mov_imm(6, 3), w(6, 12, 5), r(0, 13, 2), r(1, 13, 1), r(2, 12, 5),
+                            0xE3E03000u /* mvn r3, #0 */, w(3, 12, 1), r(3, 12, 1), mov_imm(4, 0x12), w(4, 12, 2), r(4, 12, 1),
+                            0xE3E05000u, w(5, 14, 0), r(5, 14, 0), 0xE3E08001u /* mvn r8, #1 */, w(8, 12, 0), r(8, 12, 0), w(3, 14, 2), r(9, 14, 1), b(0x16C, 0x16C),
+                        });
+        rig.core.run(1 + 1 + 6 * 7 + 20);
+        CHECK(!rig.diag.stopped() && rig.core.pc() == 0x16C);
+        CHECK(rig.core.reg(0) == 0x63 && rig.core.reg(1) == 0x63 && rig.core.reg(2) == 3);
+        CHECK(rig.core.reg(3) == 0x8000'003F && rig.core.reg(4) == 0x8000'002D && rig.core.reg(5) == 1);
+        CHECK(rig.core.reg(8) == (kPmcr | 0x38) && rig.core.reg(9) == 0 && rig.cp15(0, 9, 12, 0) == (kPmcr | 0x38));
+        rig.core.reset();
+        CHECK(rig.cp15(0, 9, 12, 0) == kPmcr && rig.cp15(0, 9, 12, 1) == 0 && rig.cp15(0, 9, 12, 5) == 0 && rig.cp15(0, 9, 13, 2) == 0);
+    }
+    const auto cycles = [&](std::uint32_t control, std::uint32_t start, unsigned step) {
+        // From the instruction after the one that switches the counter on; a sleep in the middle.
+        auto rig = std::make_unique<Rig>();
+        rig->load(0, {b(0, 0x100), b(4, 4)});
+        rig->load(0x100, {movw(0, start & 0xFFFF), movt(0, start >> 16), w(0, 13, 0), movw(1, 0), movt(1, 0x8000), w(1, 12, 1), mov_imm(2, control), w(2, 12, 0),
+                          r(3, 13, 0), kNop, kNop, kWfi, r(4, 13, 0), mov_imm(5, 200), 0xE2555001u /* subs r5, #1 */, 0x1AFFFFFDu /* bne 138 */, r(6, 13, 0), r(7, 12, 3),
+                          w(7, 12, 3), r(8, 12, 3), mov_imm(9, 0), w(9, 12, 0), r(9, 13, 0), r(10, 13, 0), b(0x160, 0x160)});
+        for (unsigned n = 0; n < 2000 && rig->core.pc() != 0x160; n += step) {
+            if (rig->core.halted())
+                rig->core.set_irq(0, true);
+            rig->core.run(step);
+            rig->core.set_irq(0, false);
+        }
+        CHECK(!rig->diag.stopped() && rig->core.pc() == 0x160);
+        return rig;
+    };
+    for (const unsigned step : {1000u, 7u, 1u}) {
+        auto rig = cycles(1, 0, step);
+        const std::uint32_t first = rig->core.reg(3), end = first + 4 + 402;
+        CHECK(first == 1 && rig->core.reg(4) == first + 4 && rig->core.reg(6) == end && rig->core.reg(7) == 0);
+        CHECK(rig->core.reg(9) == end + 5 && rig->core.reg(10) == rig->core.reg(9));  // stopped
+        rig = cycles(1, 0xFFFF'FF00, step);  // over the top
+        CHECK(rig->core.reg(6) == end - 0x100 && rig->core.reg(7) == 0x8000'0000 && rig->core.reg(8) == 0);
+        rig = cycles(1 | 8, 5, step);  // one of 64
+        CHECK(rig->core.reg(3) == 5 && rig->core.reg(6) == 5 + end / 64 && rig->core.reg(9) == 5 + (end + 5) / 64);
+        rig = cycles(1 | 4, 77, step);  // set to zero by the control register
+        CHECK(rig->core.reg(3) == 1);
+    }
+    {
+        // By software: only a counter for that, that is on, while the monitor is.
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        rig.load(0x100, {mov_imm(0, 7), w(0, 12, 4), mov_imm(1, 5), w(1, 12, 1), w(0, 12, 4), mov_imm(2, 1), w(2, 12, 0), mov_imm(3, 2), w(3, 12, 5), mov_imm(3, 0x68), w(3, 13, 1),
+                         mov_imm(3, 0), w(3, 12, 5), 0xE3E03000u, w(3, 13, 2), w(0, 12, 4), w(0, 12, 4), r(4, 13, 2), r(5, 12, 3), mov_imm(3, 1), w(3, 12, 5), r(6, 13, 2), b(0x158, 0x158)});
+        rig.core.run(23);
+        CHECK(!rig.diag.stopped() && rig.core.pc() == 0x158 && rig.core.reg(4) == 1 && rig.core.reg(5) == 1 && rig.core.reg(6) == 0);
+    }
+    for (const bool allowed : {false, true}) {
+        // User mode has the counters when PMUSERENR says so, and never the interrupts.
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        rig.load(0x100, {mov_imm(0, allowed), w(0, 14, 0), kCpsUsr, r(1, 14, 0), r(2, 12, 0), r(3, 14, 1), b(0x118, 0x118)});
+        rig.core.run(6);
+        CHECK(!rig.diag.stopped() && rig.core.reg(1) == (allowed ? 1u : 0u) && rig.core.reg(2) == (allowed ? kPmcr : 0u));
+        rig.core.run(4);
+        CHECK(rig.core.pc() == 4 && rig.mode() == kUnd && rig.traced(allowed ? "undefined instruction at 00000114" : "undefined instruction at 00000110"));
+    }
+}
+
+// The monitor by itself: what is left over between two looks, and what happened before a counter was set.
+void arm_performance_monitor_alone() {
+    ArmMonitor m;
+    ArmCounts n;
+    n.instructions = 1000;
+    m.write(0xD0, 0, n);
+    m.write(0xC1, 0x8000'0000, n);
+    m.write(0xC0, 9, n);  // on, one of 64
+    for (unsigned i = 0; i < 129; i++) {
+        n.instructions++;
+        (void)m.read(0xD0, n);  // looking loses nothing
+    }
+    CHECK(m.read(0xD0, n) == 2);
+    n.instructions += 63;
+    CHECK(m.read(0xD0, n) == 3);
+    n.instructions += 40;
+    m.write(0xC0, 1 | 4 | 8, n);  // from nothing again
+    n.instructions += 63;
+    CHECK(m.read(0xD0, n) == 0);
+    n.instructions++;
+    CHECK(m.read(0xD0, n) == 1);
+
+    // A counter that is given another event begins with what comes now.
+    n.exceptions = 50;
+    n.interrupts = 20;
+    m.write(0xC5, 4, n);
+    m.write(0xC1, 1 << 4, n);
+    m.write(0xD1, 0x09, n);
+    n.exceptions += 3;
+    CHECK(m.read(0xD2, n) == 3);
+    m.write(0xD1, 0x93, n);
+    n.exceptions += 5;
+    n.interrupts += 2;
+    CHECK(m.read(0xD2, n) == 5);
+    m.write(0xC4, 0x3F, n);  // software moves only a counter for that
+    CHECK(m.read(0xD2, n) == 5);
+    m.write(0xD1, 0, n);
+    m.write(0xD2, 0xFFFF'FFFF, n);
+    m.write(0xC4, 0x10, n);
+    CHECK(m.read(0xD2, n) == 0 && m.read(0xC3, n) == 1u << 4 && !m.needs_code());
+    m.write(0xD1, 0x06, n);
+    CHECK(m.needs_code());
+    m.write(0xC2, 1 << 4, n);
+    CHECK(!m.needs_code());
+}
+
+// What the code that runs does, by the counters that name it.
+void arm_performance_events() {
+    const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
+    const auto r = [](unsigned rt, unsigned crm, unsigned opc2) { return mrc(15, 0, rt, 9, crm, opc2); };
+    struct Event {
+        std::uint32_t code, expect;
+    };
+    const auto count = [&](std::uint32_t code, bool thumb_code, unsigned step) {
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4), kMovsPcLr, b(0xC, 0xC), b(0x10, 0x10), 0, kSubsPcLr4});
+        // Counter 0 for the event, on; the code; off.
+        rig.load(0x100, {mov_imm(0, 0x60F), mcr(15, 0, 0, 1, 0, 2), mov_imm(0, 0x101), 0xEEE80A10u,  // the floating-point unit on
+                         mov_imm(0, code), w(0, 13, 1), mov_imm(0, 1), w(0, 12, 1), movw(1, 0x4000), movw(8, 0x201), w(0, 12, 0), thumb_code ? bx(8) : b(0x12C, 0x300)});
+        rig.load(0x300, {
+                            0xE8910030u,                   // 300: ldm r1, {r4, r5}       one load
+                            str(4, 1, 0), str(4, 1, 4),    // 304: two stores
+                            0xE1912F9Fu, 0xE1813F92u,      // 30C: ldrex, strex           a load and a store
+                            0xE1017092u,                   // 314: swp r7, r2, [r1]       both
+                            0xE3500000u,                   // 318: cmp r0, #0
+                            0x05914000u,                   // 31C: ldreq                  skipped
+                            0x0A000000u,                   // 320: beq                    a branch not taken
+                            0xEDD10B00u,                   // 324: vldr d16, [r1]         a load
+                            0xF57FF04Fu, 0xF57FF05Fu, 0xF57FF05Fu, 0xF57FF06Fu,  // 328: dsb, dmb, dmb, isb
+                            kSvc,                          // 338: svc                    there and back
+                            mcr(15, 0, 2, 13, 0, 1),       // 33C: CONTEXTIDR
+                            0xEB00002Eu,                   // 340: bl 400                 and bx lr
+                            b(0x344, 0x380),
+                        });
+        rig.load(0x200, {
+                            thumb(0x680C, 0xB500),   // 200: ldr r4, [r1]; push {lr}     a load, a store
+                            thumb(0x2800, 0xD000),   // 204: cmp r0, #0; beq             not taken
+                            thumb(0xB108, 0xBF08),   // 208: cbz r0 (not taken); it eq
+                            thumb(0x680C, 0xF3BF),   // 20C: ldreq (skipped); dsb
+                            thumb(0x8F4F, 0xF040),   // 210: (dsb); bne.w 0x21A
+                            thumb(0x8001, 0xBF00),   // 214: (bne.w: target 0x218); nop
+                            thumb(0x4700 | 9 << 3, 0xBF00),  // 218: bx r9
+                        });
+        rig.load(0x380, {mov_imm(3, 0), w(3, 12, 0), r(10, 13, 2), r(11, 12, 3), b(0x390, 0x390)});
+        rig.load(0x400, {bx(14)});
+        rig.core.set_reg(9, 0x380);
+        rig.core.set_reg(13, 0x5000);
+        for (unsigned n = 0; n < 200 && rig.core.pc() != 0x390; n += step)
+            rig.core.run(step);
+        if (rig.diag.stopped() || rig.core.pc() != 0x390 || rig.core.reg(11) != 0)
+            throw TestFailure("event " + std::to_string(code) + ": the program did not end: " + rig.diag.report().detail);
+        return rig.core.reg(10);
+    };
+    const Event arm[] = {{0x06, 4}, {0x07, 4}, {0x04, 7}, {0x72, 7}, {0x09, 1}, {0x0A, 1}, {0x0B, 1},
+                         {0x0C, 5}, {0x0D, 4}, {0x12, 6}, {0x90, 1}, {0x91, 1}, {0x92, 2}, {0x93, 0}, {0x11, 23}, {0x68, 23}, {0x03, 0}, {0x00, 0}, {0xA0, 0}};
+    const Event thumbs[] = {{0x06, 1}, {0x07, 1}, {0x04, 2}, {0x0C, 3}, {0x0D, 3}, {0x12, 5}, {0x91, 1}, {0x68, 13}};
+    std::string wrong;
+    for (const unsigned step : {200u, 1u}) {
+        for (const Event& e : arm)
+            if (const std::uint32_t n = count(e.code, false, step); n != e.expect)
+                wrong += " ARM " + std::to_string(e.code) + ": " + std::to_string(n) + " not " + std::to_string(e.expect);
+        for (const Event& e : thumbs)
+            if (const std::uint32_t n = count(e.code, true, step); n != e.expect)
+                wrong += " Thumb " + std::to_string(e.code) + ": " + std::to_string(n) + " not " + std::to_string(e.expect);
+    }
+    if (!wrong.empty())
+        throw TestFailure(wrong);
+}
+
+// A counter that would not count what it says stops the run when it is to run, not before.
+void arm_performance_refusals() {
+    const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
+    struct Case {
+        const char* what;
+        std::vector<std::uint32_t> words;
+    };
+    const Case cases[] = {
+        {"p15, 0, c9, c12, 0: the performance monitor is to count event 0x73", {mov_imm(0, 0x73), w(0, 13, 1), mov_imm(1, 1), w(1, 12, 1), w(1, 12, 0)}},
+        {"p15, 0, c9, c12, 1: the performance monitor is to count event 0x63", {mov_imm(0, 0x63), w(0, 13, 1), mov_imm(1, 1), w(1, 12, 0), w(1, 12, 1)}},
+        {"p15, 0, c9, c14, 1: an overflow", {mov_imm(0, 1), w(0, 12, 0), w(0, 12, 1), w(0, 12, 5), w(0, 14, 1)}},
+        {"p15, 0, c9, c13, 2: the performance monitor has no counter 6", {mov_imm(0, 6), w(0, 12, 5), mov_imm(1, 1), mov_imm(1, 1), w(0, 13, 2)}},
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        for (std::size_t n = 0; n < c.words.size(); n++)
+            rig.load(static_cast<std::uint32_t>(0x100 + 4 * n), {c.words[n]});
+        rig.load(0x114, {mov_imm(9, 9), b(0x118, 0x118)});
+        const RunResult r = rig.core.run(50);
+        if (r.reason != StopReason::Fault || rig.diag.report().kind != "unmodelled system register" || !rig.said(c.what) || rig.diag.report().pc != 0x110 ||
+            rig.core.pc() != 0x110 || rig.core.reg(9) != 0 || r.cycles != 5)
+            throw TestFailure(std::string("no stop for ") + c.what + ": " + rig.diag.report().detail);
+    }
+}
+
+// Breakpoints and watchpoints as a kernel uses them: DBGDSCR.MDBGen on, an abort of its own vectors.
+constexpr std::uint32_t dbg_w(unsigned rt, unsigned crm, unsigned opc2) { return mcr(14, 0, rt, 0, crm, opc2); }
+
+void arm_debug_events() {
+    constexpr std::uint32_t kLoop = 0x300;
+    struct Setup {
+        std::uint32_t value, control;  // of the breakpoint or watchpoint
+        std::uint32_t context = 0, linked = 0;  // CONTEXTIDR; breakpoint 5, value
+        bool on = true;  // MDBGen
+        bool user = false, thumb_code = false;
+    };
+    // Runs the code at 300 with one of them set, until an abort or for `count` instructions of it.
+    const auto run = [&](const Setup& s, bool watch, unsigned step) {
+        auto rig = std::make_unique<Rig>();
+        rig->load(0, {b(0, 0x100), b(4, 4), b(8, 8), b(0xC, 0x40), b(0x10, 0x80)});
+        // Either handler: what the kernel looks at, and then stay.
+        rig->load(0x40, {mrc(15, 0, 4, 5, 0, 1), mrc(14, 0, 5, 0, 1, 0), b(0x48, 0x48)});  // IFSR, DBGDSCRint
+        rig->load(0x80, {mrc(15, 0, 4, 5, 0, 0), mrc(14, 0, 5, 0, 1, 0), mrc(15, 0, 6, 6, 0, 0), b(0x8C, 0x8C)});  // DFSR, and DFAR
+        const auto set = [&](std::uint32_t at, std::uint32_t value, std::uint32_t word) { rig->load(at, {movw(0, value & 0xFFFF), movt(0, value >> 16), word}); };
+        set(0x100, s.value, dbg_w(0, 1, watch ? 6 : 4));
+        set(0x10C, s.control, dbg_w(0, 1, watch ? 7 : 5));
+        set(0x118, s.linked, dbg_w(0, 5, 4));
+        set(0x124, s.linked ? 0x0030'01E7u : 0u, dbg_w(0, 5, 5));
+        set(0x130, s.context, mcr(15, 0, 0, 13, 0, 1));
+        set(0x13C, s.on ? 0x8000u : 0u, dbg_w(0, 2, 2));
+        rig->load(0x148, {movw(1, 0x4000), movw(7, kLoop | (s.thumb_code ? 1u : 0u)), s.user ? kCpsUsr : kCpsSvc, bx(7)});
+        if (s.thumb_code)
+            rig->load(kLoop, {thumb(0x2201, 0x2202), thumb(0x2203, 0x2204), thumb(0xE7FE, 0xBF00)});  // movs r2, #n
+        else
+            rig->load(kLoop, {mov_imm(2, 1), ldr(3, 1, 8), mov_imm(2, 2), str(2, 1, 8), mov_imm(2, 3), ldrb(3, 1, 0xA), mov_imm(2, 4), b(0x31C, 0x31C)});
+        for (unsigned n = 0; n < 60; n += step)
+            rig->core.run(step);
+        CHECK(!rig->diag.stopped());
+        return rig;
+    };
+    const auto hit = [&](const Rig& rig, bool watch, std::uint32_t at) {
+        return rig.core.pc() == (watch ? 0x8Cu : 0x48u) && rig.mode() == kAbt && rig.core.reg(14) == at + (watch ? 8 : 4) && (rig.core.reg(4) & 0x40F) == 2 &&
+               (rig.core.reg(5) >> 2 & 0xF) == (watch ? 10u : 1u);
+    };
+    constexpr std::uint32_t kOn = 1, kKernel = 2, kUser = 4, kWord = 0x1E0;
+    for (const unsigned step : {60u, 1u}) {
+        auto rig = run({0x308, kOn | kKernel | kUser | kWord}, false, step);
+        CHECK(hit(*rig, false, 0x308) && rig->core.reg(2) == 1);  // before the instruction
+        CHECK(run({0x308, kOn | kKernel | kUser | kWord, 0, 0, false}, false, step)->core.pc() == 0x31C);  // monitor debug is off
+        CHECK(run({0x308, kKernel | kUser | kWord}, false, step)->core.pc() == 0x31C);
+        CHECK(run({0x308, kOn | kUser | kWord}, false, step)->core.pc() == 0x31C);  // for user mode, in the kernel
+        CHECK(hit(*run({0x308, kOn | kUser | kWord, 0, 0, true, true}, false, step), false, 0x308));
+        CHECK(run({0x308, kOn | kKernel | kWord, 0, 0, true, true}, false, step)->core.pc() == 0x31C);
+        // The half of a word an instruction of Thumb is in.
+        rig = run({0x300, kOn | kKernel | 0x180, 0, 0, true, false, true}, false, step);
+        CHECK(hit(*rig, false, 0x302) && rig->core.reg(2) == 1);
+        // Linked to a breakpoint for a context.
+        constexpr std::uint32_t kLinked = 0x0010'0000 | 5 << 16;
+        CHECK(hit(*run({0x308, kOn | kKernel | kWord | kLinked, 0x77, 0x77}, false, step), false, 0x308));
+        CHECK(run({0x308, kOn | kKernel | kWord | kLinked, 0x78, 0x77}, false, step)->core.pc() == 0x31C);
+        // Any instruction but the one there: how a debugger takes one step.
+        constexpr std::uint32_t kOthers = 0x0040'0000;
+        // The bx at 154 is the first in user mode.
+        CHECK(hit(*run({0x154, kOn | kUser | kWord | kOthers, 0, 0, true, true}, false, step), false, 0x300));
+        CHECK(hit(*run({0x154, kOn | kUser | kWord | kOthers, 0, 0, true, true, true}, false, step), false, 0x300));
+        CHECK(hit(*run({0x150, kOn | kUser | kWord | kOthers, 0, 0, true, true}, false, step), false, 0x154));
+        CHECK(hit(*run({0x154, kOn | kUser | 0x180 | kOthers, 0, 0, true, true}, false, step), false, 0x154));  // the other half of the word
+        CHECK(run({0x154, kOn | kUser | kWord | kOthers}, false, step)->core.pc() == 0x31C);
+
+        constexpr std::uint32_t kLoads = 8, kStores = 16;
+        rig = run({0x4008, kOn | kKernel | kLoads | kStores | kWord}, true, step);
+        CHECK(hit(*rig, true, 0x304) && rig->core.reg(6) == 0x4008 && rig->core.reg(2) == 1 && !(rig->core.reg(4) & 0x800));
+        CHECK(rig->core.sysreg(14, 0, 0, 6, 0, true) == 0x304 + 8);
+        rig = run({0x4008, kOn | kKernel | kStores | kWord}, true, step);
+        CHECK(hit(*rig, true, 0x30C) && rig->core.reg(2) == 2 && rig->mem32(0x4008) == 0 && (rig->core.reg(4) & 0x800));  // nothing stored
+        rig = run({0x4008, kOn | kKernel | kLoads | 4 << 5}, true, step);  // one byte of the word
+        CHECK(hit(*rig, true, 0x304));
+        CHECK(run({0x4004, kOn | kKernel | kLoads | kStores | kWord}, true, step)->core.pc() == 0x31C);
+        CHECK(run({0x4008, kOn | kUser | kLoads | kStores | kWord}, true, step)->core.pc() == 0x31C);
+        CHECK(hit(*run({0x4008, kOn | kUser | kLoads | kWord, 0, 0, true, true}, true, step), true, 0x304));
+        CHECK(run({0x4008, kOn | kKernel | kLoads | kWord, 0, 0, false}, true, step)->core.pc() == 0x31C);
+    }
+    // Taken away again, it does nothing.
+    Rig rig;
+    rig.load(0, {b(0, 0x100), b(4, 4), b(8, 8), b(0xC, 0xC)});
+    rig.load(0x100, {movw(0, 0x8000), dbg_w(0, 2, 2), movw(0, 0x120), dbg_w(0, 1, 4), movw(1, 0x1E7), dbg_w(1, 1, 5), mov_imm(1, 0), dbg_w(1, 1, 5), b(0x120, 0x120)});
+    rig.core.run(20);
+    CHECK(rig.core.pc() == 0x120 && !rig.diag.stopped());
+}
+
+// What of debug and of the preload engine is not there stops the run.
+void arm_debug_refusals() {
+    struct Case {
+        const char* what;
+        std::uint32_t value, word;
+    };
+    const Case cases[] = {
+        {"write of p14, 0, c0, c5, 5", 0x0020'01E7, dbg_w(0, 5, 5)},   // a breakpoint for a context by itself
+        {"write of p14, 0, c0, c7, 0", 1, dbg_w(0, 7, 0)},             // vector catch
+        {"write of p14, 0, c0, c5, 0", 1, dbg_w(0, 5, 0)},             // a word for a debugger
+        {"write of p15, 0, c11 (64 bits)", 1, 0xEC410F0Bu},            // mcrr p15, 0, r0, r1, c11: a transfer of the preload engine
+    };
+    for (const Case& c : cases) {
+        Rig rig;
+        rig.load(0, {b(0, 0x100), b(4, 4)});
+        rig.load(0x100, {movw(0, c.value & 0xFFFF), movt(0, c.value >> 16), c.word, mov_imm(9, 9), b(0x110, 0x110)});
+        const RunResult r = rig.core.run(20);
+        if (r.reason != StopReason::Fault || rig.diag.report().kind != "unmodelled system register" || !rig.said(c.what) || rig.core.pc() != 0x108 || rig.diag.report().pc != 0x108 ||
+            rig.core.reg(9) != 0)
+            throw TestFailure(std::string("no stop for ") + c.what + ": " + rig.diag.report().detail);
+    }
+    Rig rig;  // and zero, which the kernel writes to vector catch, does not
+    rig.load(0, {b(0, 0x100), b(4, 4)});
+    rig.load(0x100, {mov_imm(0, 0), dbg_w(0, 7, 0), b(0x108, 0x108)});
+    rig.core.run(20);
+    CHECK(rig.core.pc() == 0x108 && !rig.diag.stopped());
 }
 
 // A guest with no usable handler cannot hang the host or bring it down.
@@ -2440,4 +2849,11 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
     tests["arm_exception_storm_ends"] = arm_exception_storm_ends;
     tests["arm_unmodelled_sysreg_stops"] = arm_unmodelled_sysreg_stops;
+    tests["arm_kernel_registers_are_there"] = arm_kernel_registers_are_there;
+    tests["arm_performance_monitor"] = arm_performance_monitor;
+    tests["arm_performance_monitor_alone"] = arm_performance_monitor_alone;
+    tests["arm_performance_events"] = arm_performance_events;
+    tests["arm_performance_refusals"] = arm_performance_refusals;
+    tests["arm_debug_events"] = arm_debug_events;
+    tests["arm_debug_refusals"] = arm_debug_refusals;
 }

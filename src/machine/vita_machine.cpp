@@ -281,6 +281,16 @@ void VitaMachine::map_lowio() {
         if (on_hdmi_sound && !hdmi_dark())
             on_hdmi_sound(from, samples);
     };
+    // The codec sends to I2S port 1 while bit 0 of the port's 0x04 is set. Bluetooth's port and the modem's bring nothing.
+    sound->on_record = [this, codec](Addr port, std::uint64_t at, std::size_t count) {
+        std::uint32_t control = 0;
+        if (port != 0xE0430100 || !arm_bus.read(0xE0430004, 4, control) || !(control & 1))
+            return std::vector<SoundFrame>(count);
+        std::vector<std::int16_t> heard(count);
+        for (std::size_t n = 0; microphone && n < count; n++)
+            heard[n] = microphone(sound_time(at + n));
+        return codec->record(heard);
+    };
     for (Addr n = 0; n < sound->mixers.size(); n++)
         arm_bus.map_device(0xE04A0000 + 0x10000 * n, 0x1000, sound->mixers[n]);
     i2c_[0]->attach(ClockGenerator::kAddress, std::make_shared<ClockGenerator>());
@@ -408,7 +418,11 @@ void VitaMachine::map_devkit() {
         cmep.diag.mask_range(kAt[function] + 0x800, 0x800);
     }
     // DTrace starts the private region's global timer from 0 and reads its time from it.
-    arm_bus.map_device(0x1A000200, 0x100, std::make_shared<GlobalTimer>([this] { return now(); }));
+    const auto global = std::make_shared<GlobalTimer>(scheduler, [this] { return now(); });
+    global->core = [this] { return is_arm(running_) ? running_ - kArm0 : 0; };
+    global->on_match = [this](unsigned core) { gic_->raise_private(core, GlobalTimer::kInterrupt); };
+    global->on_alarm_set = [this] { wake_ends_slice(); };
+    arm_bus.map_device(0x1A000200, 0x100, global);
     // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
     arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }

@@ -162,6 +162,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/syscon/k0r_serial.cpp
     src/hw/board/touch_panel.cpp
     src/hw/board/audio_codec.cpp
+    src/hw/board/microphone.cpp
     src/hw/venezia/venezia.cpp
     src/hw/vip/vip.cpp
     src/hw/vip/vip_control.cpp
@@ -183,6 +184,7 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/texture.cpp
     src/hw/gpu/transfer.cpp
     src/hw/gpu/texture_blocks.cpp
+    src/hw/gpu/texture_eights.cpp
     src/hw/gpu/usse.cpp
     src/hw/gpu/usse_decode.cpp
     src/hw/gpu/usse_eights.cpp
@@ -211,7 +213,8 @@ target_link_libraries(vitaemu_h264 PUBLIC vitaemu_common PRIVATE vitaemu_ernie)
 
 # The only code that includes <unicorn/unicorn.h>.
 add_library(vitaemu_arm STATIC
-    src/cpu/arm/arm_core.cpp)
+    src/cpu/arm/arm_core.cpp
+    src/cpu/arm/arm_monitor.cpp)
 target_link_libraries(vitaemu_arm PUBLIC vitaemu_core PRIVATE unicorn)
 
 add_library(vitaemu_hw STATIC
@@ -388,7 +391,7 @@ set(cortexm_tests
 
 # Its peripherals.
 set(motion_chip_tests
-    motion_chip_clocks motion_chip_gates motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
+    motion_chip_clocks motion_chip_gates motion_chip_loader motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
     motion_chip_spi_frame motion_chip_spi_lengths motion_chip_i2c_write motion_chip_i2c_read motion_chip_i2c_nobody
     motion_chip_flash motion_chip_watchdog motion_chip_stop motion_chip_reset motion_chip_serial)
 
@@ -502,21 +505,21 @@ foreach(t
         arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
-        arm_unmodelled_sysreg_stops
+        arm_unmodelled_sysreg_stops arm_kernel_registers_are_there arm_performance_monitor arm_performance_monitor_alone arm_performance_events arm_performance_refusals arm_debug_events arm_debug_refusals
         arm_wfe_event_register arm_sev_reported arm_wfe_encodings arm_events_in_it_block arm_wfe_interrupts
         arm_code_dropped_on_invalidate arm_code_dropped_across_pages arm_code_of_each_memory arm_code_dropped_through_alias arm_code_dropped_in_own_block arm_code_dropped_when_mixed arm_code_of_remapped_page arm_stores_to_code
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_on_unmapped arm_section_outlives_its_table arm_mmu_large_page arm_preload_engine_idle
         gpu_view gpu_half_floats gpu_workers gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_local_memory gpu_usse_byte_tests gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_lanes gpu_picture gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_textures gpu_picture_many_vertices gpu_picture_vertex_texture gpu_picture_unseen_texture gpu_picture_apart_fails ram_gate_waits
+        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_usse_settled gpu_usse_powers gpu_lanes gpu_picture gpu_picture_same_every_way gpu_picture_copies gpu_picture_samples gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_textures gpu_picture_many_vertices gpu_picture_vertex_texture gpu_picture_vertex_registers gpu_picture_one_colour gpu_picture_unseen_texture gpu_picture_apart_fails ram_gate_waits
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick
         gpu_texture_numbers gpu_texture_as_they_are gpu_texture_gamma gpu_texture_blocks gpu_texture_pvrt gpu_texture_pvrt_second gpu_texture_yuv gpu_texture_copies gpu_texture_cubes gpu_texture_borders
         gpu_usse_whole_numbers gpu_usse_selects gpu_usse_kill gpu_usse_whole_mads
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_texture_fetch gpu_picture_surfaces gpu_picture_two_samples gpu_picture_no_viewport gpu_picture_memory_set_and_link
-        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates sound_over_hdmi vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
+        i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers audio_codec_records microphone_plays_file dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate audio_mixer_gains audio_mixer_unknown audio_codec_volumes sound_goes_its_way sound_records sound_rates sound_over_hdmi vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script pixel_clocks dsi_clock_of_the_mode venezia_cores venezia_locks venezia_stops
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
@@ -538,14 +541,14 @@ foreach(t
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_passes_packets
         kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
-        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
+        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase global_timer_counts global_timer_comparators
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
         vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs dmac_driver_ciphers dmac_driver_hashes
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
-        sdif_writes scratch_block_device soc_timer_modes gpio_interrupts gpio_level_interrupts gic_edges gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
@@ -553,7 +556,7 @@ foreach(t
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
-        vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
+        vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365

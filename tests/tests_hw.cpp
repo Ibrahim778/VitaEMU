@@ -1235,6 +1235,38 @@ void soc_timer_interrupts() {
     CHECK(frame.t.read(0x04, 4) == 27 * 2 && !frame.diag.stopped());
 }
 
+// Every clock, by a millisecond of it, with and without the divider; and those that are none.
+void soc_timer_clocks() {
+    struct Clock {
+        std::uint32_t control;
+        std::uint32_t counts;
+    };
+    for (const Clock& c : {Clock{0x00000001, 222'000}, {0x05000001, 37'000}, {0x00100001, 37'000}, {0x24100001, 1'000}, {0x00200001, 27'000}, {0xFF200001, 105},
+                           {0x00300001, 48'000}, {0x00300701, 48'000}, {0x2F300001, 1'000}, {0x00200101, 0}, {0x00200601, 0}, {0x00200701, 0}, {0x00600001, 0},
+                           {0x00700001, 0}, {0x00A0000D, 0}, {0x00F0001D, 0}}) {
+        TimerRig word(SocTimer::Kind::Word), wide(SocTimer::Kind::Long);
+        word.w(0x00, 0);
+        wide.limit(0);
+        word.w(0x04, 5);
+        wide.w(0x00, 5);
+        word.w(0x08, c.control);
+        wide.w(0x1C, c.control);
+        CHECK(c.counts || word.scheduler.until_next_event() == UINT64_MAX);
+        word.scheduler.advance(1'000 * kUs);
+        wide.scheduler.advance(1'000 * kUs);
+        CHECK(word.t.read(0x04, 4) == 5 + c.counts && wide.count() == 5 + c.counts);
+        CHECK(!word.diag.stopped() && !wide.diag.stopped() && word.line.empty() && wide.line.empty());
+    }
+    // The displays' and the audio clock are there and not modelled.
+    for (const std::uint32_t control : {0x00200201u, 0x00200301u, 0x00200401u, 0x00200501u, 0x00400001u, 0x00500001u, 0x00800001u, 0x00900001u}) {
+        TimerRig word(SocTimer::Kind::Word);
+        word.w(0x08, control & ~1u);
+        CHECK(!word.diag.stopped());
+        word.w(0x08, control);
+        CHECK(word.diag.stopped() && word.diag.report().kind == "unknown timer setting");
+    }
+}
+
 // The ways the kernel's own timers go: again from 0 at the limit, and full.
 void soc_timer_modes() {
     TimerRig again(SocTimer::Kind::Word);
@@ -1255,6 +1287,39 @@ void soc_timer_modes() {
     CHECK(full.line.empty());
     full.scheduler.advance(1);
     CHECK(full.line.size() == 1 && full.t.read(0x04, 4) == 0 && !full.diag.stopped());
+    full.w(0x14, 3);
+    full.scheduler.advance((1ull << 32) * kUs - 1);  // and again, a round later
+    CHECK(full.line.size() == 2);
+    full.scheduler.advance(1);
+    CHECK(full.line.size() == 3 && full.line[2].second);
+
+    // A long one that repeats, given another limit on its way: the count goes on from where it is.
+    TimerRig wide(SocTimer::Kind::Long);
+    wide.limit(0x1'0000'0002);
+    wide.w(0x00, 0xFFFFFFFF);
+    wide.w(0x1C, 0x2F30001D);
+    wide.scheduler.advance(3 * kUs - 1);
+    CHECK(wide.line.empty() && wide.count() == 0x1'0000'0001);
+    wide.scheduler.advance(1);
+    CHECK(wide.line.size() == 1 && wide.count() == 0);
+    wide.w(0x18, 2);
+    wide.scheduler.advance(30 * kUs);
+    wide.limit(50);
+    wide.scheduler.advance(20 * kUs - 1);
+    CHECK(wide.line.size() == 2 && wide.count() == 49);
+    wide.scheduler.advance(1);
+    CHECK(wide.line.size() == 3 && wide.count() == 0 && !wide.diag.stopped());
+    // Stopped on its way it keeps its count, and goes on with it.
+    wide.w(0x18, 2);
+    wide.scheduler.advance(10 * kUs);
+    wide.w(0x1C, 0x2F30001C);
+    wide.scheduler.advance(100 * kUs);
+    CHECK(wide.count() == 10 && wide.line.size() == 4);
+    wide.w(0x1C, 0x2F30001D);
+    wide.scheduler.advance(39 * kUs);
+    CHECK(wide.count() == 49 && wide.line.size() == 4);
+    wide.scheduler.advance(kUs);
+    CHECK(wide.line.size() == 5);
 }
 
 // A pin's interrupt: on its edge, through the mask, and away once it is cleared.
@@ -1330,6 +1395,8 @@ void soc_timer_unknown_settings() {
     CHECK(!stops(Word, [](TimerRig& r) { r.w(0x08, 1); }));  // counts, and never interrupts
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, kWordRun); r.w(0x04, 0); }));
     CHECK(stops(Word, [](TimerRig& r) { r.w(0x0C, 1); }));
+    CHECK(stops(Long, [](TimerRig& r) { r.w(0x14, 1); }));
+    CHECK(stops(Word, [](TimerRig& r) { r.w(0x08, 0x20); }) && stops(Word, [](TimerRig& r) { r.w(0x08, 0x40); }));
     // What the kernel clears at its start is taken.
     CHECK(!stops(Long, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C, 0x10, 0x14, 0x1C}) r.w(o, 0); r.w(0x18, 3); }));
     CHECK(!stops(Word, [](TimerRig& r) { for (Addr o : {0x00, 0x04, 0x08, 0x0C}) r.w(o, 0); r.w(0x14, 3); }));
@@ -1583,8 +1650,23 @@ void pl310_registers() {
     CHECK(throws<UnmappedOffset>([&] { (void)l2.read(0x100, 2); }));
     CHECK(throws<UnmappedOffset>([&] { l2.write(0x100, 1, 0); }));
     CHECK(throws<UnmappedOffset>([&] { (void)l2.read(0x101, 4); }));
+    // The event counters as ScePamgr uses them. There is nothing to count.
+    l2.write(0x200, 4, 0);
+    l2.write(0x208, 4, l2.read(0x208, 4) | 0x08);
+    l2.write(0x204, 4, l2.read(0x204, 4) | 0x3C);
+    l2.write(0x210, 4, 7);
+    l2.write(0x20C, 4, 8);
+    CHECK(l2.read(0x208, 4) == 0x08 && l2.read(0x204, 4) == 0x3C && l2.read(0x210, 4) == 7 && l2.read(0x20C, 4) == 8);
+    l2.write(0x200, 4, 1);
+    l2.write(0x210, 4, 9);  // not while they count
+    CHECK(l2.read(0x200, 4) == 1 && l2.read(0x210, 4) == 7);
+    l2.write(0x200, 4, 3);
+    CHECK(l2.read(0x200, 4) == 1 && l2.read(0x210, 4) == 0 && l2.read(0x20C, 4) == 8);
+    l2.write(0x200, 4, 4);
+    CHECK(l2.read(0x200, 4) == 0 && l2.read(0x20C, 4) == 0);
+    CHECK(throws<UnmappedOffset>([&] { l2.write(0x200, 4, 8); }) && throws<UnmappedOffset>([&] { l2.write(0x208, 4, 1); }));
     l2.reset();
-    CHECK(l2.read(0x100, 4) == 0 && l2.read(0x104, 4) == 0);
+    CHECK(l2.read(0x100, 4) == 0 && l2.read(0x104, 4) == 0 && l2.read(0x208, 4) == 0);
 }
 
 void register_list_kinds() {
@@ -1877,6 +1959,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["soc_timer_counts"] = soc_timer_counts;
     tests["soc_timer_interrupts"] = soc_timer_interrupts;
     tests["soc_timer_modes"] = soc_timer_modes;
+    tests["soc_timer_clocks"] = soc_timer_clocks;
     tests["gpio_interrupts"] = gpio_interrupts;
     tests["gpio_level_interrupts"] = gpio_level_interrupts;
     tests["soc_timer_unknown_settings"] = soc_timer_unknown_settings;

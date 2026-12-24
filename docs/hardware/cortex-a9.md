@@ -76,7 +76,7 @@ Everything else in the table worked as Unicorn stood after patches 0001 to 0003.
 | CCSIDR, level 1 instruction (CSSELR = 1) | `0x201FE019`: the same geometry | Assumed equal to the data cache (stand-in 50) |
 | CLIDR | `0x09000003`: level 1 only, separate caches | QEMU's model. The level 2 cache is a separate device (PL310), not seen here |
 | CTR | `0x80038003` | QEMU's model |
-| PMCR (`c9, 0, c12, 0`) read-only part | `0x41002000`: implementer ARM, 4 event counters, ID code 0 | QEMU's model. A real A9 reports `0x41093000` (six counters) (stand-in 51) |
+| PMCR (`c9, 0, c12, 0`) read-only part | `0x41093000`: implementer ARM, ID code 9, 6 event counters | The Cortex-A9 manual; the kernel saves six counters with every thread |
 | Other ID registers (ID_PFR, ID_MMFR, ID_ISAR, MVFR, FPSID) | as in Unicorn's `cortex_a9_initfn` | QEMU's model |
 
 The SCU base (CBAR, `p15, 4, c15, c0, 0`) is QEMU's, zero; nothing has read it.
@@ -91,13 +91,12 @@ the value read back and nothing else happens. Tested by `arm_impdef_registers`.
 | ACTLR, auxiliary control | `p15, 0, c1, c0, 1` | Storage, all 32 bits (patch 0004; QEMU has a constant 0). SMP, FW and the prefetch bits have no effect | no |
 | Diagnostic | `p15, 0, c15, c0, 1` | Storage (QEMU). The errata workarounds it selects do not exist here | no |
 | Power control | `p15, 0, c15, c0, 0` | Storage (QEMU) | no |
-| PLEUAR, preload engine user accessibility | `p15, 0, c11, c1, 0` | Storage (patch 0004; not in QEMU). NSACR.PLE is not consulted | no |
-| PLEASR, preload engine activity status | `p15, 0, c11, c0, 2` | Reads 0: not running (patch 0005). Read-only | no |
-| Preload engine FIFO flush | `p15, 0, c11, c2, 1` | Accepted, nothing to do (patch 0005). Write-only. The name and the encoding are from the Cortex-A9 technical reference manual | no |
+| Preload engine: PLEIDR, PLEASR, PLEFSR, PLEUAR, PLEPCR | `p15, 0, c11, c0, 0` / `2` / `4`, `c1, 0` / `1` | One engine, not running, 16 free places; the last two are storage (PLEPCR 30 bits). Patches 0004, 0005, 0019 | no |
+| Preload engine: FIFO flush, pause, resume, kill | `p15, 0, c11, c2, 1`, `c3, 0` to `2` | Accepted, nothing to do. Write-only. Giving it a transfer (a 64-bit write to `c11`) stops the run (stand-in 65) | no |
 | TEECR | `p14, 6, c0, c0, 0` | Bit 0 kept (QEMU) | no |
 | TEEHBR | `p14, 6, c1, c0, 0` | Storage (QEMU) | no |
-| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JIDR and JMCR stay constants 0: Jazelle is not implemented | no |
-| PMCR | `p15, 0, c9, c12, 0` | QEMU's: E, D, X, DP and LC kept; P and C are actions; the rest is the read-only part above | no |
+| JOSCR, Jazelle OS control | `p14, 7, c1, c0, 0` | Storage (patch 0004; QEMU has a constant 0). JMCR and the parameters register (`c2`, `c3`) are storage too, JIDR stays 0: Jazelle is not implemented, and `bxj` is `bx` (stand-in 316) | no |
+| Performance monitor | `p15, 0, c9, c12` to `c14` | A model of its own, below | no |
 | NSACR | `p15, 0, c1, c1, 2` | Storage (QEMU); its cp10/cp11 bits gate the non-secure CPACR | no |
 | CSSELR | `p15, 2, c0, c0, 0` | Low 4 bits kept (QEMU); selects what CCSIDR reads | yes |
 
@@ -145,13 +144,10 @@ counted, and the access is not done. This is so for a read and for a write, in a
 mode: the wildcard's own access rights are not consulted. `ArmCore::sysreg` refuses
 the same coordinates.
 
-The same stop is given for something a Cortex-A9 does have and this model does not:
-**the preload engine** at `p15, 0, c11`, everything but the three registers in the table
-above: its ID and parameter registers and the operations that would start, pause or
-resume it. Nothing can start it, so it is always idle (stand-in 65). The patch defines the whole of `p15, 0, c11`
-(the 32-bit `mrc`/`mcr` accesses) so that these are a stop and not an undefined
-instruction. A 64-bit (`mcrr`/`mrrc`) access to `p15 c11` has no definition and is an
-undefined instruction.
+The whole of `p15, 0, c11` is defined, so that what is not in the table above is a stop and not an
+undefined instruction; so is a 64-bit write there, which would give the preload engine work.
+Non-secure code reaches the engine only with NSACR.PLE, user mode only with PLEUAR; the
+activity status is for all (`arm_preload_engine_idle`).
 
 Still accepted with no effect, at their exact coordinates, because QEMU's Cortex-A9
 defines them one by one (stand-in 51): the TLB lockdown operations
@@ -160,8 +156,44 @@ zero, writes ignored), and NEON busy `p15, 0, c15, c1, 0` (reads zero).
 
 A coordinate where the model has nothing at all is an undefined instruction for the
 guest, as on hardware, and the trace says so (`exception: undefined instruction at
-<pc>`). The model's list of registers has not been compared one by one with the
-Cortex-A9's: a register the processor has and the model lacks would show up this way.
+<pc>`). Every register that the code of the 3.65 kernel modules names is there; the list,
+made by reading all of `os0`'s modules, is the table of `arm_kernel_registers_are_there`.
+
+## Performance monitor
+
+`ArmMonitor` (`src/cpu/arm/arm_monitor.cpp`): the cycle counter and six event counters, by the
+architecture manual's chapter on them and the Cortex-A9 manual's list of events. The kernel switches the
+counters with its threads, `libperf` reads them from user mode, and `ScePamgr` and the debugger's
+modules set them for a PC's profiler.
+
+**One instruction is one cycle**, as everywhere here (`docs/STANDINS.md`, 60); a core asleep counts none. So the cycle
+counter says how much code ran, and not how long a Vita takes for it.
+
+| Events | |
+|---|---|
+| `0x04`, `0x06`, `0x07`, `0x72` | loads and stores, by instruction |
+| `0x09`, `0x0A`, `0x0B`, `0x93` | exceptions, returns from them, writes of CONTEXTIDR, IRQ and FIQ |
+| `0x0C`, `0x0D`, `0x12` | what changes the pc, immediate branches, branches; one not taken counts as a branch only |
+| `0x11`, `0x68` | cycles, instructions |
+| `0x90`, `0x91`, `0x92` | `isb`, `dsb`, `dmb` |
+| `0x00` | software, through PMSWINC |
+| misses, stalls, wrong predictions, Java, the preload engine | stay at 0: there is none of it (`docs/STANDINS.md`, 314) |
+
+A counter that is to run on any other event (`strex` that failed or not, a class of instruction, an
+external line) stops the run, and so does asking for the overflow interrupt: no module does by itself.
+What the code itself does is counted by the translated code, and only from the first time a counter asks for it, so a run that does not
+use them is not slowed. Tested by `arm_performance_monitor`, `arm_performance_events`, `arm_performance_refusals`.
+
+## Breakpoints and watchpoints
+
+The six breakpoints and four watchpoints of `p14` work while DBGDSCR.MDBGen is set: a hit is a prefetch or a data
+abort with fault status 2, and DBGDSCR.MOE says which kind it was. A breakpoint matches an address, or any other address
+(so a debugger steps), alone or together with the context of another breakpoint; by privilege, and by the half of the word an instruction of Thumb is in. A watchpoint
+comes before the access, with DFAR, DFSR.WnR and DBGWFAR. The kernel sets them only when a debugger on a PC asks.
+Tested by `arm_debug_events`. A breakpoint on a context alone, vector catch and a word for an external
+debugger stop the run (`arm_debug_refusals`). There is no debugger on the chip's own port, so what tells of one reads as
+"nobody", and the identification registers have the Cortex-A9 manual's values (`docs/STANDINS.md`, 315). The same registers
+as memory (the debug port's pages), where the kernel would set breakpoint 0 of another core, are not there: a stop.
 
 ## Reading registers from outside
 
@@ -256,14 +288,27 @@ psp2 it says which floating-point exceptions raise an interrupt. The wiki has on
 block's name. Both take any value and do nothing: no floating-point exception is trapped here. A read of `+0x000` stops the
 run (`docs/STANDINS.md`, 80). Tested by `vita_machine_set_up_blocks`.
 
-## Not modelled yet
+## The kernel's crash screen
 
-- **The private timers, the watchdog, the global timer, the SCU and the interrupt
-  controller.** They are devices in the private memory region, not part of the core.
-- **The performance counters' counts.** PMCR is there; nothing has looked at what the
-  cycle and event counters return.
-- **NSACR.PLE, ACTLR's bits, the diagnostic register's bits**: stored, no effect.
+A development kit without the switches for a debugger shows a screen of its own when the kernel crashes. It reads every register
+above, freezes its log, draws into the compatibility RAM and asks the syscon for the buttons by itself, with interrupts off. This was seen
+with a core sent to an address where nothing is, twelve seconds after the start (a trial program, not an option of `vitaemu`).
+
+The first page is the log; R turns to the registers of the crash, L back, select opens a menu. Its "start" writes the dump: the
+secure side encrypts the kernel's memory with DMA controller 5 to the top of the DRAM and has the syscon restart the console with that
+memory kept. The next start finds the record there, `crashdump.elf` makes a core file of it (86 seconds of the guest's time, nearly all of
+it one busy core) and says that it is done, and the shell comes up. No stop on the way. The file itself was not looked into.
+
+Two things outside the processor were needed for it: a DMA chain start of 0 (`dmac.md`), and the motion chip, which this restart
+leaves in its loader for a moment (`motion.md`).
+
+## Not modelled
+
+- **A bus fault as an abort.** An access that nothing answers stops the run. On the chip it is an imprecise abort, or
+  interrupt 32 with the address in the bus error registers, and the kernel then crashes. Here such an access is nearly always a device that the emulator
+  lacks, and telling the kernel would hide that (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
+- **ACTLR's bits, the diagnostic register's bits**: stored, no effect.
+- **The private timers and the watchdog** of the private memory region: a stop. No run has touched them.
 - **A fetch that reaches a device or unmapped memory through the MMU**: it stops the
   run as any fetch outside RAM does, but whether the report names the virtual or the
   physical address has not been looked at.
-- **Imprecise aborts and SCR.EA.** A bus fault always stops the run.

@@ -27,7 +27,8 @@ and show what is there. With `--network` the console has a wired network, and it
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
   on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts all its modules there, given
-  the PSP's KIRK keys. The console does not start PSP games yet; those that ask for the console's
+  the PSP's KIRK keys. In the console, Sony's driver for the PSP side starts and waits for a title.
+  It does not start PSP games yet; those that ask for the console's
   PSP id would not run, since that needs a certificate signed by Sony.
 - **The LCD of later handhelds.** The panel is the OLED one; the LCD belongs to boards with another
   system controller, whose firmware is not in the update.
@@ -51,6 +52,9 @@ H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, ru
 too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
+Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
+Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
+codec's own sound processor is left out.
 The cameras see a test card; films they take are recorded and played back.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
@@ -156,7 +160,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
             [--kit-port <n>] [--usb qcma|<folder>]
-            [--network test|internet|<recording> [--network-lan] [--network-record <file>]]
+            [--network test|internet|<recording> [--network-lan] [--network-record <file>] [--usb-hub]]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -209,6 +213,8 @@ reported as information ("stopped beyond what this build models"). Anything else
   in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
+- `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
+  USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
   machine's own clock. With `--window` it is heard: each sound once it is over, at its right
   speed, because the machine is slower than that.

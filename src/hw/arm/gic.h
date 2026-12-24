@@ -40,6 +40,9 @@ public:
     // A shared interrupt's input, 32 to 255: pending while it is high (level-sensitive).
     // std::logic_error for any other number.
     void set_line(unsigned id, bool level);
+    // A core's own interrupt 27, 29 or 30 is asked for: a rising edge, pending until it is taken.
+    // std::logic_error for any other number.
+    void raise_private(unsigned core, unsigned id);
     // A core's FIQ or IRQ input changed. Called from inside an access or set_line.
     std::function<void(unsigned core, ArmLine line, bool level)> on_line;
     // In words: an interrupt taken, ended or sent, and a line changed.
@@ -55,7 +58,7 @@ private:
         std::uint32_t priority = 0;
     };
     struct Core {
-        std::uint32_t enabled = 0, group = 0, active = 0;  // interrupts 0-31
+        std::uint32_t enabled = 0, group = 0, active = 0, latched = 0;  // interrupts 0-31
         std::array<std::uint8_t, 32> priority{};
         std::array<std::uint8_t, 16> sent{};               // SGIs pending: a bit for each core that sent it
         std::uint32_t control = 0, mask = 0;               // ICCICR as the secure world has it, ICCPMR
@@ -82,6 +85,7 @@ private:
     std::uint32_t& enabled(unsigned core, unsigned word) { return word ? enabled_[word] : cores_[core].enabled; }
     std::uint32_t& group(unsigned core, unsigned word) { return word ? group_[word] : cores_[core].group; }
     std::uint32_t& active(unsigned core, unsigned word) { return word ? active_[word] : cores_[core].active; }
+    std::uint32_t& latched(unsigned core, unsigned word) { return word ? latched_[word] : cores_[core].latched; }
     std::uint8_t& priority(unsigned core, unsigned id) { return id < 32 ? cores_[core].priority[id] : priority_[id]; }
     bool nonsecure(unsigned core, unsigned id) { return (group(core, id / 32) >> (id % 32)) & 1; }
     Best best(unsigned core);                             // of what is pending for it

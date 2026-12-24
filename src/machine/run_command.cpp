@@ -378,6 +378,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             };
         if (sound_file || request.play)
             on->on_sound = on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+        if (request.microphone)
+            on->microphone = [&](Picoseconds at) { return request.microphone->at(before + at); };
         on->on_picture = [&] {
             if (time() > kLongestPiece)
                 listen(time() - kLongestPiece);

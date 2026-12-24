@@ -280,7 +280,7 @@ the viewport gives positions on the screen; only a w of 1 is known.
 Corners are transformed as the geometry comes. When the scene is complete, up to eight host
 threads draw tiles of 32 x 32 pixels, each from the background program to the last triangle, and
 write them to memory. The tiles do not share anything, so the picture does not depend on the
-threads. Pixels are shaded 64 at once.
+threads. A program runs for up to 64 pixels at once, see "How a program runs".
 
 Drawn so: colour as below, one, two or four samples a pixel.
 
@@ -334,6 +334,41 @@ drawn while the console goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell
   which finds it finished when its turn comes. Of its open pages that thread gets a copy.
 - What fails there is thrown when the frame after the next begins, always the same one.
 
-A pixel or vertex program runs for 64 lanes, eight at a time where all of an instruction's
-operands allow it (`usse_eights.cpp`); a test compares every such form with the plain way, bit
-for bit.
+## How a program runs
+
+A program runs for up to 64 vertices or pixels (lanes) at once.
+
+- Pixels are taken two lines of a tile at a time, in pieces of 8 x 2, and only the pieces of
+  which something is covered. A piece is 16 lanes: its upper line, then its lower one. So the
+  neighbours of a pixel, which slopes and the levels of textures need, are always there.
+  A vertex has no neighbours: its slopes and levels are 0.
+- With AVX2 the common instructions go eight lanes at a time (`usse_eights.cpp`), two 16-bit
+  floats of one register at once. Where the operands are is looked up when the program is read.
+  Textures are read in the same way (`texture_eights.cpp`), and so are the values between the
+  corners, the depth test and the samples' mean (`lanes.cpp`).
+- What follows from constants alone is worked out once for each draw (`UsseMachine::settle`). A
+  program that gives one colour does not run at all.
+- `log2` and `exp2` are our own, sums and products in one order: the C library's differ in the
+  last place from processor to processor. A result that is not a number is always `0x7FC00000`.
+
+The plain way gives the same bits, and stays for everything else and for processors without
+AVX2. `gpu_usse_eights_agree` compares both for some 18,000 made-up instructions of all formats,
+`gpu_usse_settled` programs before and after `settle`, `gpu_picture_same_every_way` whole
+pictures with 1 and 16 threads, with and without AVX2.
+
+What it takes, as processor cycles of all threads for a scene (millions, recorded scenes replayed
+on one thread, the least of three runs on a busy computer, December 2026):
+
+| | before | now |
+|---|---|---|
+| Home screen | 156 | 33 |
+| Settings | 63 | 22 |
+| A Live Area | 55 | 23 |
+| Browser | 59 | 25 |
+
+The thread that draws has 7 to 10 of these with 24 workers, some 2 to 3 ms. On the home screen the
+whole emulator needs half of the processor time that it needed before.
+
+A quarter of what is left is reading textures between their pixels, the rest is spread thin.
+Pixels that are drawn over later are up to half of all, but nearly all of those are the cheap
+copy of a background: to find and skip them does not pay.

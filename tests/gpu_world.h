@@ -87,7 +87,7 @@ inline constexpr std::array<std::uint32_t, 2> kStart{0xFA44'0700, 0}, kEmitVerte
 // A scene: a black background, and triangles of three vertices {x, y, z, w, r, g, b, a}.
 struct Scene : World {
     static constexpr unsigned kWidth = 80, kHeight = 48;
-    Renderer renderer{bus};
+    Renderer renderer;
     std::uint32_t picture = put(Words(kWidth * kHeight, 0x1234'5678), 4096);
     std::uint32_t front = 0x00C0'0000 | 0x10'0000;  // nearer or as near passes; the depth stays
     std::uint32_t cull = 0, format = 0x1'0000;
@@ -100,7 +100,7 @@ struct Scene : World {
     std::uint32_t stride = kWidth, greatest = (kWidth - 1) | (kHeight - 1) << 12;
     // What a vertex has, and which of it is the pixels' colour: at first four values as colour 0
     std::uint32_t outputs = 8u << 24 | 0x1800, coordinates = 0, halves = 0, colour = 0xA;
-    // What a pixel is given instead, how, and its program
+    // What a pixel is given instead, how (0: it is given nothing), and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
     // A texture that is fetched for the pixels, and how: bits of the instruction that does it
@@ -110,12 +110,15 @@ struct Scene : World {
     std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;
 
+    explicit Scene(unsigned workers = 0) : renderer(bus, workers) {}
+
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
         const auto nothing = small({}, {});
         const std::uint32_t shade = shader(pixels);
         const std::uint32_t taken = iterator ? iterator : 0x2EC0'000F | colour << 12;
-        const auto pixel = texture.empty() ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185})
+        const auto pixel = !iterate          ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {0x0704'0185})
+                           : texture.empty() ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {iterate, 0x0704'0185})
                                            : small({taken, 0, 0, 0, texture[0], texture[1], texture[2], texture[3], shade, 0, 0, 0},
                                                    {iterate, 0x0704'1004 | sampling, 0x0708'0185});
         // The state: a word that says which follow, by their bits, and then those
