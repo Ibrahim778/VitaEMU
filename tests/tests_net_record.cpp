@@ -540,6 +540,61 @@ void test_unasked() {
     CHECK(replay.whys.empty());
 }
 
+// The cable comes out while answers are on their way: what is known of them does not go to those of the next time.
+// By turns the last one is an answer to a frame and one that a tick set.
+void test_cut() {
+    struct Late : NetLink {
+        Scheduler* scheduler = nullptr;
+        Turn turn;
+        bool by_tick = false;
+        std::vector<std::uint64_t> ids;
+        void set(Picoseconds in) {
+            ids.push_back(scheduler->schedule(in, [this] { on_frame(arp_ask()); }));
+            turn.on_alarm_set();
+        }
+        void attached(Scheduler& s, Turn t) override {
+            scheduler = &s;
+            turn = std::move(t);
+            if (by_tick)
+                ids.push_back(s.schedule(500 * kUs, [this] { set(400 * kUs); }));
+        }
+        void detached() override {
+            if (scheduler)
+                for (const std::uint64_t id : ids)
+                    scheduler->cancel(id);
+            ids.clear();
+            scheduler = nullptr;
+        }
+        void send(ByteSpan) override { set(200 * kUs); }
+    };
+    Temp temp("cut");
+    const fs::path file = temp / "run.net";
+    for (const bool first_by_tick : {false, true}) {
+        fs::remove(file);
+        {
+            auto owned = std::make_unique<Late>();
+            Late& late = *owned;
+            late.by_tick = first_by_tick;
+            const auto recorder = make_net_recorder(std::move(owned), file);
+            Console console(*recorder);
+            if (!first_by_tick)
+                console.send(550 * kUs, echo("a"));
+            console.until(600 * kUs);  // one is on its way
+            recorder->detached();
+            late.by_tick = !first_by_tick;
+            console.attach();
+            if (first_by_tick)
+                console.send(100 * kUs, echo("b"));
+            console.until(2 * kMs);
+            recorder->detached();
+        }
+        const std::vector<Rec> records = records_of(slurp(file));
+        const auto last = std::find_if(records.begin(), records.end(), [](const Rec& r) { return r.kind == kTo; });
+        CHECK(last != records.end());
+        CHECK(last->set == (first_by_tick ? 0u : 1u));
+    }
+}
+
 void test_trace() {
     Temp temp("trace");
     const fs::path file = temp / "run.net";
@@ -685,6 +740,7 @@ void register_net_record_tests(std::map<std::string, std::function<void()>>& tes
     tests["net_replay_sessions"] = test_sessions;
     tests["net_replay_order"] = test_order;
     tests["net_replay_killed"] = test_killed;
+    tests["net_record_cut"] = test_cut;
     tests["net_replay_trace"] = test_trace;
     tests["net_replay_unasked"] = test_unasked;
     tests["net_record_broken"] = test_broken;
