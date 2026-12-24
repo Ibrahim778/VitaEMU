@@ -20,8 +20,10 @@ cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tr
 
 - **Speed.** The emulator runs 2 to 7 times slower than the console. On a fast PC the home screen is
   there after about a minute. Screens that move little are the fastest.
-- **USB and network.** Content Manager cannot reach a PC yet, and that is how videos, music and
-  photos get onto a console, so those applications are empty. The media chips behind them work.
+- **Videos.** Content Manager reaches a PC over USB (`--usb`, below), and Music and Photos show what is
+  there. Videos lists a film and then stops: its player uses the second video chip in a way that is
+  not emulated yet.
+- **Network.** There is none.
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
   on a bench of their own (`vitaemu-psp`), but the console does not start them yet.
@@ -170,12 +172,17 @@ reported as information ("stopped beyond what this build models"). Anything else
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
   L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
-  Hold `P`, `H` and `E` from the start for Safe Mode.
+  Hold `P`, `H` and `E` from the start for Safe Mode. `U` plugs the USB cable in and out.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
-  picture; `lift`; or `stick left` or `stick right` and two numbers from 0 to 255. `#`
-  begins a comment. Example: `12000 push cross`.
+  picture; `lift`; `stick left` or `stick right` and two numbers from 0 to 255; or `cable in`
+  or `cable out`. `#` begins a comment. Example: `12000 push cross`.
+- `--usb <folder>` puts a PC at the other end of the USB cable, for Content Manager. It offers what is
+  in the folder's `Music`, `Photos` and `Videos`, and writes there what the console sends. `--usb qcma`
+  connects the console to [QCMA](https://github.com/codestation/qcma) running on this PC instead, which
+  then sees a console on the network; it has to run first. The cable begins unplugged: press `U`, or
+  give `cable in` to `--input`.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
   machine's own clock. With `--window` it is heard: each sound once it is over, at its right
   speed, because the machine is slower than that.
@@ -211,7 +218,12 @@ not emulated: a real one holds a certificate that Sony signed.
 `vitaemu-fw put holiday.mp4 video/holiday.mp4 --image D:\vita\emmc.img` copies a file onto that card,
 while the console is not running (pictures to `picture/`, music to `music/`). Videos does not list
 a file that arrived this way, not even after Safe Mode has rebuilt the database: it shows what Content
-Manager brought from a PC, which needs the USB that is still missing.
+Manager brought from a PC.
+
+**From a PC.** Make a folder with `Music`, `Photos` and `Videos` in it, start the console with
+`--window --usb D:\vita\media`, press `U` on the home screen, and open Content Manager (second page) and its
+"Copy Content". Of the ways to connect choose the USB cable, then from the PC to the console. MP3, AAC and WAV
+sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
 
 `console new` writes a directory (it never overwrites one; on Windows, do not name it
 `con`):

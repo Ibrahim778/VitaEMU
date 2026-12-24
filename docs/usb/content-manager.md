@@ -107,6 +107,9 @@ A refusal is a ReportResult with an error and nothing else.
 The console's roots are OHFI 1 music, 2 photos, 3 videos. Everything else (backups,
 applications, saves) is another root. A PC numbers its own objects from 256.
 
+Photos, when it copies, opens the first entry of root 2 as a folder. If that is a picture it waits for
+ever, so loose pictures belong in a folder that comes first; `--usb <folder>` calls it "Photos".
+
 ## Metadata
 
 Root `objectMetadata`, one child per object: `folder`, `video`, `music` or `photo`.
