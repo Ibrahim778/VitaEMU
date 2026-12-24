@@ -3686,6 +3686,11 @@ void vita_machine_set_up_blocks() {
     for (Addr n = 0; n < 4; n++) {
         takes(armmap::vfp_interrupts + 0x1000 * n, 0x87);
         takes(armmap::vfp_interrupts + 0x1000 * n + 0x100, 1);
+        // The branches before a crash, which its report shows: none are kept.
+        std::uint32_t value = 0;
+        CHECK(m.arm_bus.read(armmap::vfp_interrupts + 0x1000 * n + 0x100, 4, value) && value == 1);
+        for (Addr o = 0x200; o < 0x400; o += 4)
+            CHECK(m.arm_bus.read(armmap::vfp_interrupts + 0x1000 * n + o, 4, value) && value == 0);
     }
     takes(0xE0400904, 0xFFFF);
     for (Addr at : {0xE040090Cu, 0xE0400914u, 0xE040091Cu})
