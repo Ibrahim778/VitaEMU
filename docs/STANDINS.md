@@ -220,6 +220,9 @@ this page, it is a bug.
 | 215 | What the motion chip writes to its serial test point is dropped | The test point | `src/hw/motion/stm32_misc.cpp` | - |
 | 216 | The motion chip's calibration blocks 0 and 1 are made by us, with serial number 0 and format 0x21 | The factory's | `src/hw/motion/motion_calibration.cpp`; `motion_blocks` | A dump of the user's own chip |
 | 217 | The console turns at up to 360 degrees a second, reached in a tenth of a second, to where the user wants it, and shaking is 2 g along x at 4 Hz | A person's hands | `src/hw/motion/motion_pose.cpp`; `motion_pose_*` | A real sensor on the PC |
+| 230 | A line is a parallelogram: as many pixels as its width across its longer way (x when both are alike), ends cut across that way, values the same all across. It is not antialiased, and with several samples a pixel they are tested against the same shape | The hardware's line rule | `src/hw/gpu/renderer.cpp` (`set_up`); `docs/hardware/gpu.md`; `gpu_picture_lines*` | Pictures from a console of lines at known places |
+| 231 | A line leaves out the pixel at its second end and takes the one at its first, when its last-pixel bit is off. Of a pixel middle right on a side, the usual rule for triangles decides | The end rule of the hardware | the same | The same |
+| 232 | Lines are cut at the near plane as triangles are, have no front or back and are not culled. With two sides, a depth bias or a filled last pixel they stop | What the tiler does with them | the same | The same |
 
 ## Proven against Sony's files
 
