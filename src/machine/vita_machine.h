@@ -239,7 +239,7 @@ private:
     void on_psp_words();  // pervasive's words for the PSP's core
     void deliver_event();
     Picoseconds elapsed(unsigned processor, std::uint64_t count, std::uint64_t& cmep_remainder) const;
-    RunResult run_slice(unsigned processor, std::uint64_t count);
+    RunResult run_slice(unsigned processor, std::uint64_t count, std::uint64_t most);
     void advance_clock();
     End run_loop(std::uint64_t max_instructions);
     void power_on_syscon();

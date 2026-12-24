@@ -166,7 +166,6 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     cmep.diag.name_processor(kCmep, "cmep");
     for (unsigned n = 0; n < cores_.size(); n++) {
         cores_[n] = std::make_unique<ArmCore>(n, arm_bus, cmep.diag);
-        cores_[n]->run_whole_stretches(true);
         cores_[n]->map_ram(armmap::scratch, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::scratch_alias, scratch->bytes().data(), scratch->bytes().size());
         cores_[n]->map_ram(armmap::dram, dram->bytes().data(), dram->bytes().size());
@@ -728,7 +727,8 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
                                             : "arm: the four cores are held in reset");
 }
 
-RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
+// `count` instructions; an ARM core goes on from there to the next branch, but not beyond `most`.
+RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::uint64_t most) {
     running_ = processor;
     sev_ = false;
     slice_start_ = instructions(processor);
@@ -745,7 +745,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count) {
             result = {ran.cycles, ran.reason};
             psp_time = ran.time;
         } else
-            result = processor == kCmep ? cmep.cpu.run(count) : processor == kVenezia ? venezia_->run(count) : processor == kVip ? vip_->run(count) : cores_[processor - kArm0]->run(count);
+            result = processor == kCmep ? cmep.cpu.run(count) : processor == kVenezia ? venezia_->run(count) : processor == kVip ? vip_->run(count) : cores_[processor - kArm0]->run_to_branch(count, most);
     } catch (...) {
         running_ = kNobody;
         cmep.diag.select_processor(0);
@@ -859,7 +859,9 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             }
             if (p == kNobody || !syscon_until(time_[p]))
                 break;
-            const RunResult result = run_slice(p, std::min(std::min(slice(p), until_event(p)), max_instructions - done));
+            // What is due on the clock comes after the same instruction however long the turns are.
+            const std::uint64_t wanted = slice(p), left = std::min(until_event(p), max_instructions - done);
+            const RunResult result = run_slice(p, std::min(wanted, left), time_[p] < close_until_ ? std::min(wanted, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 asleep_still |= 1u << p;

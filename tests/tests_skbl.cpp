@@ -563,14 +563,14 @@ void skbl_repeatable() {
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
     boot_for_digest("skbl_repeatable", real);
-    // --until acts when the slice ends. At a slice of one instruction that is the one
-    // that showed the code.
+    // --until acts when the turn ends. At one instruction that is the first branch after the
+    // one that showed the code.
     MachineOptions options;
     options.arm_slice = 1;
     Skbl s(real, options);
     CHECK(s.reaches_83());
     CHECK(s.codes_since_release() == kSkblCodes);
-    CHECK(s.vm.core(0).instructions() == s.arm_event(0x83).instruction + 1);
+    CHECK(s.vm.core(0).instructions() > s.arm_event(0x83).instruction && s.vm.core(0).instructions() < s.arm_event(0x83).instruction + 32);
 }
 
 // No setting of the emulator's own changes the run: not how long a core that is awake

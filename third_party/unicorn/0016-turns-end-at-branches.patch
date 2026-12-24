@@ -1,0 +1,299 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index ea547630..17012693 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -297,8 +297,14 @@ struct uc_struct {
+     bool vita_event; /* the event register: set by sev, used up by wfe */
+     bool vita_in_wfe; /* the last halt was a wfe, not a wfi */
+     /* VitaEMU: runs that are counted; see uc_vita_run() */
+-    void (*vita_run)(struct uc_struct *uc, uint64_t count);
++    void (*vita_run)(struct uc_struct *uc, uint64_t count, uint64_t most);
+     uint64_t (*vita_left)(struct uc_struct *uc);
++    uint64_t vita_beyond; /* how many a run may do after its count */
++    uint64_t vita_spare;  /* those of them that are not in the CPU's counter yet */
++    bool vita_enough;     /* the run is over, with some to spare */
++    bool vita_fell;       /* the last block ended only because blocks have to */
++    bool vita_again;      /* the block is left to be translated again */
++    bool vita_jumped;     /* it was left in its middle */
+     bool vita_undone;  /* the instruction in progress was taken off the count */
+     bool vita_abandon; /* uc_vita_abandon() was called from an access */
+     uintptr_t vita_ra; /* the host address that last wrote the CPSR or a register */
+diff --git a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+index 5a6b305a..931b7a2d 100644
+--- a/include/unicorn/unicorn.h
++++ b/include/unicorn/unicorn.h
+@@ -1166,10 +1166,15 @@ uc_err uc_vita_sysreg_read(uc_engine *uc, int cp, int opc1, int crn, int crm,
+  fetched or was given up (uc_vita_abandon()) does not. A stop asked for from
+  inside a device access or a trace callback holds before the next instruction.
+ 
+- @left: how many were not run
++ With more allowed than count, the run goes on after count until the guest's code
++ branches (or does anything else that ends a block by itself), so that no block has to
++ be translated again in a shorter form. Where that is depends on the code alone, not on
++ how it happens to be cut into blocks. After most it ends in any case.
++
++ @left: how many of most were not run
+ */
+ UNICORN_EXPORT
+-uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left);
++uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t most, uint64_t *left);
+ 
+ /*
+  VitaEMU: for a device access or a trace callback: how many instructions are left
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index 7a1dc491..dc9eb6eb 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -46,6 +46,13 @@ typedef struct SyncClocks {
+ #define MAX_DELAY_PRINT_RATE 2000000000LL
+ #define MAX_NB_PRINTS 100
+ 
++/*
++ * VitaEMU: can_do_io while no block has begun. Each begins by clearing it; the last of a
++ * chain leaves VITA_FELL there if its end is not one of the guest's code.
++ */
++#define VITA_FELL 2
++#define VITA_NONE_RAN 3
++
+ /* Execute a TB, and fix up the CPU state afterwards if necessary */
+ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+ {
+@@ -57,7 +64,13 @@ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+ 
+     UC_TRACE_START(UC_TRACE_TB_EXEC);
+     tb_exec_lock(cpu->uc);
++    if (cpu->uc->vita_system) {
++        cpu->can_do_io = VITA_NONE_RAN;
++    }
+     ret = tcg_qemu_tb_exec(env, tb_ptr);
++    if (cpu->uc->vita_system && cpu->can_do_io != VITA_NONE_RAN) {
++        cpu->uc->vita_fell = cpu->can_do_io == VITA_FELL;
++    }
+     if (cpu->uc->nested_level == 1) {
+         // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
+         tb_exec_unlock(cpu->uc);
+@@ -452,6 +465,39 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+     return false;
+ }
+ 
++static inline void vita_set_count(CPUState *cpu, int64_t left)
++{
++    cpu_neg(cpu)->icount_decr.u16.low = (uint16_t)MIN(0xffff, left);
++    cpu->icount_extra = left - cpu_neg(cpu)->icount_decr.u16.low;
++}
++
++/*
++ * VitaEMU: a block was left in its middle. It may have been given some of the spare
++ * instructions: those it did not run go back, or the run would go on for longer than if
++ * the block had been a shorter one.
++ */
++static void vita_count_again(CPUState *cpu)
++{
++    struct uc_struct *uc = cpu->uc;
++    int64_t all = cpu_neg(cpu)->icount_decr.u16.low + cpu->icount_extra +
++                  uc->vita_spare;
++    int64_t left = MAX(all - (int64_t)uc->vita_beyond, 0);
++
++    uc->vita_jumped = false;
++    uc->vita_spare = all - left;
++    vita_set_count(cpu, left);
++}
++
++/* VitaEMU: the count is used up. Does the run end here? */
++static inline bool vita_enough(struct uc_struct *uc)
++{
++    if (uc->vita_spare && uc->vita_fell) {
++        return false;
++    }
++    uc->vita_enough = true;
++    return true;
++}
++
+ static inline bool cpu_handle_interrupt(CPUState *cpu,
+                                         TranslationBlock **last_tb)
+ {
+@@ -515,10 +561,15 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
+         }
+     }
+ 
++    if (cpu->uc->vita_system && cpu->uc->vita_jumped) {
++        vita_count_again(cpu);
++    }
++
+     /* Finally, check if we need to exit to the main loop.  */
+     if (unlikely(cpu->exit_request) ||
+         (cpu->uc->vita_system &&
+-         cpu_neg(cpu)->icount_decr.u16.low + cpu->icount_extra == 0)) {
++         cpu_neg(cpu)->icount_decr.u16.low + cpu->icount_extra == 0 &&
++         vita_enough(cpu->uc))) {
+         cpu->exit_request = 0;
+         if (cpu->exception_index == -1) {
+             cpu->exception_index = EXCP_INTERRUPT;
+@@ -562,14 +613,21 @@ static inline void cpu_loop_exec_tb(CPUState *cpu, TranslationBlock *tb,
+     if (cpu->uc->vita_system) {
+         /*
+          * VitaEMU: what is left is in two parts, because the low one has only 16
+-         * bits. If it is less than this block, the next is a shorter form of it,
+-         * which is kept like any other.
++         * bits. If it is less than this block, the block gets what it lacks of the
++         * spare ones. If those are too few, the next is a shorter form of it, which
++         * is kept like any other.
+          */
++        struct uc_struct *uc = cpu->uc;
+         int64_t left = insns_left + cpu->icount_extra;
+ 
+-        insns_left = (int32_t)MIN(0xffff, left);
+-        cpu_neg(cpu)->icount_decr.u16.low = insns_left;
+-        cpu->icount_extra = left - insns_left;
++        if (left < tb->icount && (left || uc->vita_fell)) {
++            uint64_t more = MIN(uc->vita_spare, (uint64_t)(tb->icount - left));
++
++            uc->vita_spare -= more;
++            left += more;
++        }
++        vita_set_count(cpu, left);
++        insns_left = cpu_neg(cpu)->icount_decr.u16.low;
+         if (insns_left > 0 && insns_left < tb->icount) {
+             cpu->cflags_next_tb = curr_cflags(cpu->uc) | insns_left;
+         }
+@@ -628,6 +686,9 @@ int cpu_exec(struct uc_struct *uc, CPUState *cpu)
+ #endif /* buggy compiler */
+ 
+         assert_no_pages_locked();
++        uc->vita_fell = uc->vita_again;
++        uc->vita_again = false;
++        uc->vita_jumped = true;
+     }
+ 
+     /* if an exception is pending, we execute it here */
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 95d42abb..c021193e 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -2290,6 +2290,7 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+ 
+         cpu_get_tb_cpu_state(cpu->env_ptr, &pc, &cs_base, &flags);
+         cpu->uc->vita_io[(pc >> 4) & 0x1fff] |= 1 << ((pc >> 1) & 7);
++        cpu->uc->vita_again = true;
+         tb_phys_invalidate(tcg_ctx, tb, -1);
+         cpu_loop_exit_noexc(cpu);
+     }
+diff --git a/qemu/accel/tcg/translator.c b/qemu/accel/tcg/translator.c
+index 2ad37a4c..d4da6fe3 100644
+--- a/qemu/accel/tcg/translator.c
++++ b/qemu/accel/tcg/translator.c
+@@ -155,6 +155,9 @@ void translator_loop(const TranslatorOps *ops, DisasContextBase *db,
+     }
+ 
+ _end_loop:
++    if (uc->vita_system && db->is_jmp == DISAS_TOO_MANY) {
++        gen_vita_fell(tcg_ctx);
++    }
+     /* Emit code to exit the TB, as indicated by db->is_jmp.  */
+     ops->tb_stop(db, cpu);
+     gen_tb_end(tcg_ctx, db->tb, db->num_insns - bp_insn);
+diff --git a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+index 0d5390ee..95725c0a 100644
+--- a/qemu/include/exec/gen-icount.h
++++ b/qemu/include/exec/gen-icount.h
+@@ -30,6 +30,21 @@ static inline void gen_io_end(TCGContext *tcg_ctx)
+     tcg_temp_free_i32(tcg_ctx, tmp);
+ }
+ 
++/*
++ * VitaEMU: at the end of a block that ends for a reason that is not in the guest's code:
++ * the next instruction reaches a device or is on another page, or the block is long
++ * enough. The same word as above, so that it is cleared at no cost: see cpu_tb_exec().
++ */
++#define VITA_FELL 2
++static inline void gen_vita_fell(TCGContext *tcg_ctx)
++{
++    TCGv_i32 tmp = tcg_const_i32(tcg_ctx, VITA_FELL);
++    tcg_gen_st_i32(tcg_ctx, tmp, tcg_ctx->cpu_env,
++                   offsetof(ArchCPU, parent_obj.can_do_io) -
++                   offsetof(ArchCPU, env));
++    tcg_temp_free_i32(tcg_ctx, tmp);
++}
++
+ /*
+  * VitaEMU: as upstream QEMU does with -icount: the block takes all its instructions
+  * off the count at once, and does not start if there are not so many left, or if
+diff --git a/qemu/softmmu/cpus.c b/qemu/softmmu/cpus.c
+index c5806354..bcce1909 100644
+--- a/qemu/softmmu/cpus.c
++++ b/qemu/softmmu/cpus.c
+@@ -233,7 +233,7 @@ void resume_all_vcpus(struct uc_struct* uc)
+ uint64_t vita_left(struct uc_struct *uc);
+ 
+ /* VitaEMU: see uc_vita_run() */
+-void vita_run(struct uc_struct *uc, uint64_t count)
++void vita_run(struct uc_struct *uc, uint64_t count, uint64_t most)
+ {
+     CPUState *cpu = uc->cpu;
+     int r;
+@@ -247,12 +247,14 @@ void vita_run(struct uc_struct *uc, uint64_t count)
+     cpu->icount_extra = count - cpu->icount_decr_ptr->u16.low;
+     uc->vita_undone = false;
+     uc->vita_abandon = false;
++    uc->vita_beyond = uc->vita_spare = most - count;
++    uc->vita_enough = false;
+     do {
+         uc->quit_request = false;
+         uc->size_recur_mem = 0;
+         r = cpu_exec(uc, cpu);
+     } while (!uc->stop_request && !uc->invalid_error && r != EXCP_HLT &&
+-             vita_left(uc));
++             vita_left(uc) && !uc->vita_enough);
+     uc->exit_request = 0;
+     cpu->exit_request = 0;
+     cpu->icount_decr_ptr->u16.high = 0;
+@@ -262,7 +264,7 @@ void vita_run(struct uc_struct *uc, uint64_t count)
+ 
+ uint64_t vita_left(struct uc_struct *uc)
+ {
+-    return uc->cpu->icount_decr_ptr->u16.low + uc->cpu->icount_extra;
++    return uc->cpu->icount_decr_ptr->u16.low + uc->cpu->icount_extra + uc->vita_spare;
+ }
+ 
+ void vm_start(struct uc_struct* uc)
+diff --git a/qemu/unicorn_common.h b/qemu/unicorn_common.h
+index 8acbbda1..405ac602 100644
+--- a/qemu/unicorn_common.h
++++ b/qemu/unicorn_common.h
+@@ -11,7 +11,7 @@
+ // codes for unicorns purposes.
+ 
+ void vm_start(struct uc_struct*);
+-void vita_run(struct uc_struct *, uint64_t count);
++void vita_run(struct uc_struct *, uint64_t count, uint64_t most);
+ uint64_t vita_left(struct uc_struct *);
+ void tcg_exec_init(struct uc_struct *uc, uint32_t tb_size);
+ bool unicorn_fill_tlb(CPUState *cs, vaddr address, int size,
+diff --git a/uc.c b/uc.c
+index 631140be..de1bcf1b 100644
+--- a/uc.c
++++ b/uc.c
+@@ -3153,12 +3153,12 @@ uc_err uc_vita_drop(uc_engine *uc, uc_vita_drop_what what, uint32_t line)
+ }
+ 
+ UNICORN_EXPORT
+-uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left)
++uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t most, uint64_t *left)
+ {
+     uc_err err;
+ 
+     UC_INIT(uc);
+-    if (!uc->vita_run || !uc->vita_system || uc->nested_level || !left) {
++    if (!uc->vita_run || !uc->vita_system || uc->nested_level || !left || most < count) {
+         restore_jit_state(uc);
+         return UC_ERR_ARG;
+     }
+@@ -3170,7 +3170,7 @@ uc_err uc_vita_run(uc_engine *uc, uint64_t count, uint64_t *left)
+     uc->skip_sync_pc_on_exit = false;
+     uc->stop_request = false;
+     uc->nested_level = 1;
+-    uc->vita_run(uc, count);
++    uc->vita_run(uc, count, most);
+     uc->nested_level = 0;
+     uc->emulation_done = true;
+     *left = uc->vita_left(uc);

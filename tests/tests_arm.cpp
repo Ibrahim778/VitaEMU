@@ -288,20 +288,44 @@ void arm_thumb_it_block_counts() {
 
 // A run of whole stretches stops before a stretch that has more instructions than are left,
 // but does at least one; the rest of the count is done by the next run.
-void arm_runs_whole_stretches() {
-    Rig rig;
-    rig.load(0, {add_imm(0, 0, 1), add_imm(1, 1, 1), add_imm(2, 2, 1), add_imm(3, 3, 1), b(0x10, 0)});  // five at a time
-    CHECK(rig.core.run(12).cycles == 12 && rig.core.pc() == 8);
-    rig.core.run_whole_stretches(true);
-    RunResult r = rig.core.run(3);  // to the end of what was cut short
-    CHECK(r.reason == StopReason::Budget && r.cycles == 3 && rig.core.pc() == 0);
-    r = rig.core.run(12);
-    CHECK(r.reason == StopReason::Budget && r.cycles == 10 && rig.core.pc() == 0);
-    r = rig.core.run(2);  // the first may be cut short
-    CHECK(r.reason == StopReason::Budget && r.cycles == 2 && rig.core.pc() == 8);
-    CHECK(rig.core.instructions() == 27 && rig.core.reg(0) == 6 && rig.core.reg(3) == 5);
-    rig.core.reset();
-    CHECK(rig.core.run(12).cycles == 10);  // a reset does not change it
+// A turn that may go on ends behind the first branch after its count, wherever the translator has
+// cut the code: it does so in front of what it has seen reach a device, and between two pages.
+void arm_turns_end_at_branches() {
+    const auto turns = [](std::uint64_t count, std::uint64_t most, const std::function<void(Rig&)>& before) {
+        Rig rig;
+        // From 0xFF0 over the end of the page: a device in the middle, an abort, and back.
+        rig.load(0x10, {kSubsPcLr4});
+        rig.load(0xFF0, {add_imm(0, 0, 1), str(0, 1, 0x10), add_imm(2, 2, 1), add_imm(3, 3, 1), add_imm(3, 3, 1), 0xE1954F9F, add_imm(3, 3, 1),  // ldrex r4, [r5]
+                         b(0x100C, 0x1010), add_imm(6, 6, 1), str(0, 1, 0x10), str(0, 1, 0x10), add_imm(6, 6, 1), b(0x1020, 0xFF0)});
+        rig.core.set_reg(1, 0xE0000000);
+        rig.core.set_reg(5, 0x2001);  // not aligned, which an ldrex minds
+        rig.core.set_reg(15, 0xFF0);
+        before(rig);
+        rig.core.set_reg(15, 0xFF0);
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> ends;
+        for (int n = 0; n < 40; n++) {
+            const RunResult r = rig.core.run_to_branch(count, most);
+            CHECK(r.reason == StopReason::Budget);
+            ends.emplace_back(r.cycles, rig.core.pc());
+        }
+        return ends;
+    };
+    const auto nothing = [](Rig&) {};
+    // The two branches, the abort and the return from it.
+    const auto branched = [](std::uint32_t pc) { return pc == 0xFF0 || pc == 0x1010 || pc == 0x10 || pc == 0x1008; };
+    // One instruction at a time, no device shares a block with what is before it: nothing is learned.
+    const auto step = [](Rig& rig) { for (int n = 0; n < 26; n++) rig.core.run(1); };
+    const auto fresh = [](Rig& rig) { rig.core.set_fresh(true); };
+    // An abort in the middle of a block that had been given more than the count: that is the end.
+    CHECK((turns(4, 1000, nothing)[0] == std::pair<std::uint64_t, std::uint32_t>{6, 0x10}));
+    for (std::uint64_t count = 1; count < 30; count++) {
+        const auto ends = turns(count, 1000, nothing);
+        for (const auto& [ran, pc] : ends)
+            CHECK(ran >= count && ran < count + 14 && branched(pc));
+        CHECK(turns(count, 1000, step) == ends && turns(count, 1000, fresh) == ends);
+        for (const auto& [ran, pc] : turns(count, count + 2, step))  // the most there may be is exact
+            CHECK(ran == count + 2 || (ran >= count && ran < count + 2 && branched(pc)));
+    }
 }
 
 // Whatever the lengths of the runs, the same happens after the same number of
@@ -2290,7 +2314,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
     tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
-    tests["arm_runs_whole_stretches"] = arm_runs_whole_stretches;
+    tests["arm_turns_end_at_branches"] = arm_turns_end_at_branches;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
     tests["arm_shares_ram"] = arm_shares_ram;
