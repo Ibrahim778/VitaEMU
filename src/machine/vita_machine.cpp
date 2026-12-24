@@ -28,7 +28,12 @@ void map_settings_blocks(Bus& bus) {
     const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
     };
-    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite;
+    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite, Zero = Kind::ReadZero;
+    const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last, Kind kind = Kind::ReadWrite) {
+        for (Addr at = first; at <= last; at += 4)
+            registers.emplace(at, kind);
+        return registers;
+    };
     // Grab, the GPU's and the PSP's way to the bus: 0x200 and 0x204 stop a port, which
     // never has anything on its way (0x208, 0x20C).
     map(0xE8301000, "grab", {{0x200, Kind::ReadWrite}, {0x204, Kind::ReadWrite}, {0x208, Kind::ReadZero}, {0x20C, Kind::ReadZero},
@@ -37,19 +42,14 @@ void map_settings_blocks(Bus& bus) {
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
         map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
-    // The VFP interrupt registers, a page for each core.
+    // The VFP interrupt registers, a page for each core. From 0x200, the last 32 branches of the
+    // core, for the report of a crash: none are kept, so each is one that never was.
     static constexpr const char* kVfp[] = {"vfp interrupts 0", "vfp interrupts 1", "vfp interrupts 2", "vfp interrupts 3"};
     for (Addr n = 0; n < 4; n++)
-        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], {{0x000, W}, {0x100, W}});
+        map(armmap::vfp_interrupts + 0x1000 * n, kVfp[n], range({{0x000, W}, {0x100, RW}}, 0x200, 0x3FC, Kind::ReadZero));
     // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
-    constexpr Kind Zero = Kind::ReadZero;
     map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
     // The audio blocks: docs/hardware/audio.md. They play nothing.
-    const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last) {
-        for (Addr at = first; at <= last; at += 4)
-            registers.emplace(at, Kind::ReadWrite);
-        return registers;
-    };
     static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4", "", "i2s 7"};
     for (Addr n = 0; n < 8; n++)
         if (n != 6)
