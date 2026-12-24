@@ -3967,7 +3967,22 @@ void run_command_tests(bool exit_status_only) {
         arm::Prog spins = arm_progress_program({0x81, 0x82, 0xA9});
         spins.words.pop_back();
         spins.spin();
-        const Ran on = run(loader_releasing(spins), [](RunRequest& r) { r.max_instructions = 20000; });
+        // The PC at the USB cable has the time the run was given, not the host's.
+        struct Pc : MtpProgram {
+            void attached(MtpLink&) override {}
+            void detached() override {}
+            void event(const MtpMessage&) override {}
+        };
+        std::int64_t pc_time = 0;
+        const Ran on = run(loader_releasing(spins), [&](RunRequest& r) {
+            r.max_instructions = 20000;
+            r.machine.cp_clock.seconds = 1'790'000'000;
+            r.usb = [&](Scheduler&, UsbLog, std::int64_t now) {
+                pc_time = now;
+                return std::make_unique<Pc>();
+            };
+        });
+        CHECK(pc_time == 1'790'000'000);
         CHECK(on.status == 0 && on.has("still running after ") && on.lines.back().find("reached 0xa9") == 0);
         // A Cmep that stops, or spins, before the ARM is let go.
         Asm s2(cmepmap::sram);

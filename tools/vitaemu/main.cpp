@@ -236,15 +236,13 @@ RunRequest request_from(const Options& options) {
     }
     if (const auto it = options.find("usb"); it != options.end()) {
         if (it->second == "qcma") {
-            request.usb = [](Scheduler& scheduler, UsbLog log) { return std::make_unique<QcmaBridge>(scheduler, std::move(log)); };
+            request.usb = [](Scheduler& scheduler, UsbLog log, std::int64_t) { return std::make_unique<QcmaBridge>(scheduler, std::move(log)); };
         } else {
             const std::filesystem::path folder = it->second;
             std::error_code ec;
             if (!std::filesystem::is_directory(folder, ec))
                 throw UsageError("--usb takes qcma, or a folder: there is none at " + it->second);
-            request.usb = [folder](Scheduler& scheduler, UsbLog log) {
-                // The PC's own time as it starts, then the machine's.
-                const std::int64_t from = static_cast<std::int64_t>(std::time(nullptr)) - static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
+            request.usb = [folder](Scheduler& scheduler, UsbLog log, std::int64_t from) {
                 return std::make_unique<FolderHost>(folder, scheduler, std::move(log), [from, &scheduler] {
                     return from + static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
                 });

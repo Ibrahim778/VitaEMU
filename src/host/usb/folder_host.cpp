@@ -19,9 +19,10 @@ constexpr std::uint64_t kMaxObject = 0xFFFFFFFE;   // the sizes of an object are
 constexpr std::uint64_t kMaxThumbnail = 128 * 1024;
 constexpr std::uint64_t kStorageShown = 32ull << 30;  // fixed, so that runs repeat
 constexpr int kMaxDepth = 8;
+constexpr std::size_t kMaxName = 240;  // bytes: room for " (999)" in what Windows and Linux take
 
 // MTP and the console's own codes.
-constexpr std::uint16_t kOk = 0x2001, kGeneralError = 0x2002;
+constexpr std::uint16_t kOk = 0x2001, kGeneralError = 0x2002, kNotSupported = 0x2005;
 constexpr std::uint16_t kInvalidContext = 0xA001, kInvalidOhfi = 0xA003, kNoData = 0xA004, kTooLarge = 0xA005,
                         kNotExist = 0xA00A, kNoPermission = 0xA012, kNoDownload = 0xA018, kCanceled = 0xA020,
                         kNoAccount = 0xA021, kDifferentObject = 0xA023, kFailedOperation = 0xA01F;
@@ -305,15 +306,23 @@ std::string clean_file_name(const std::string& name) {
             out += c;
     while (!out.empty() && (out.back() == '.' || out.back() == ' '))
         out.pop_back();  // Windows drops these, and ".." goes with them
-    if (out.size() > 200)
-        return {};
     std::string stem = lower(out.substr(0, out.find('.')));
     while (!stem.empty() && stem.back() == ' ')
         stem.pop_back();
-    const bool port = stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '0' &&
-                      stem[3] <= '9';
-    if (port || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
+    const std::string number = stem.size() > 3 ? stem.substr(3) : "";  // 0 to 9, or a small raised 1 to 3
+    const bool port = (stem.starts_with("com") || stem.starts_with("lpt")) &&
+                      ((number.size() == 1 && number[0] >= '0' && number[0] <= '9') || number == "\xC2\xB9" ||
+                       number == "\xC2\xB2" || number == "\xC2\xB3");
+    if (port || stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" || stem == "conin$" || stem == "conout$")
         out.insert(0, "_");
+    if (out.size() > kMaxName) {  // the ending stays, and no letter is cut in two
+        const std::size_t dot = out.find_last_of('.');
+        const std::string ending = dot != std::string::npos && out.size() - dot <= 8 ? out.substr(dot) : "";
+        std::size_t keep = kMaxName - ending.size();
+        while (keep && (static_cast<unsigned char>(out[keep]) & 0xC0) == 0x80)
+            keep--;
+        out = out.substr(0, keep) + ending;
+    }
     return out;
 }
 
@@ -357,31 +366,50 @@ void FolderHost::scan(const fs::path& dir, std::uint32_t parent, int category, i
         }
     }
     std::sort(found.begin(), found.end());
+    std::uint32_t parent_of_files = parent;
     const auto offered = [&](const fs::path& path) {
         const Type* t = type_of(path);
         return fs::symlink_status(path, ec).type() == fs::file_type::regular && t && t->category == category &&
                fs::file_size(path, ec) <= kMaxObject && !ec;
     };
-    const bool loose = category == kPhotos && depth == 0;
-    if (loose && std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); }))
-        photos();  // before the others
+    const auto folder = [&](const fs::path& path) {
+        return fs::symlink_status(path, ec).type() == fs::file_type::directory && depth < kMaxDepth;
+    };
+    const bool apart = (category == kPhotos && depth == 0) ||
+                       std::any_of(found.begin(), found.end(), [&](const auto& f) { return folder(f.second); });
+    if (apart && std::any_of(found.begin(), found.end(), [&](const auto& f) { return offered(f.second); }))
+        parent_of_files = loose(parent);  // before the others
     for (const auto& [name, path] : found) {
         // links and junctions are left out: nothing outside the folder is offered
-        const fs::file_type type = fs::symlink_status(path, ec).type();
-        if (type == fs::file_type::directory && depth < kMaxDepth) {
+        if (folder(path)) {
             scan(path, add(path, parent, category, true), category, depth + 1);
         } else if (offered(path)) {
-            add(path, loose ? photos() : parent, category, false);
+            add(path, parent_of_files, category, false);
         }
     }
 }
 
-// The Photos application takes the first entry of its list for a folder and waits for ever if it
-// is a picture. So the pictures that lie in no folder of their own are shown in one.
-std::uint32_t FolderHost::photos() {
-    if (!photos_)
-        photos_ = add(root_ / kFolders[kPhotos - 1], kPhotos, kPhotos, true);
-    return photos_;
+// The console's applications look at the first entry of a list. If it is a folder they take the
+// list for one of folders, and offer no copying of the files in it; and Photos takes the first
+// entry of its top list for a folder whatever it is, and waits for ever if it is a picture. So the
+// files that lie beside folders, and the pictures that lie in none, are shown in a folder.
+std::uint32_t FolderHost::loose(std::uint32_t parent) {
+    std::uint32_t& ohfi = loose_[parent];
+    if (!ohfi) {
+        const Item* item = find(parent);
+        const int category = item ? item->category : static_cast<int>(parent);
+        ohfi = add(item ? item->path : root_ / kFolders[category - 1], parent, category, true);
+    }
+    return ohfi;
+}
+
+// Where a new file in `parent` is shown.
+std::uint32_t FolderHost::home(std::uint32_t parent) {
+    const std::vector<const Item*> there = children(parent);
+    const Item* item = find(parent);
+    const bool shows_files = item && loose_.count(item->parent) && loose_[item->parent] == parent;
+    const bool apart = parent == kPhotos || std::any_of(there.begin(), there.end(), [](const Item* i) { return i->folder; });
+    return apart && !shows_files ? loose(parent) : parent;
 }
 
 const FolderHost::Item* FolderHost::find(std::uint32_t ohfi) const {
@@ -449,7 +477,7 @@ void FolderHost::attached(MtpLink& link) {
     detached();
     link_ = &link;
     items_.clear();
-    photos_ = 0;
+    loose_.clear();
     std::error_code ec;
     for (int category = 1; category <= 3; category++) {
         const fs::path dir = root_ / kFolders[category - 1];
@@ -496,7 +524,11 @@ void FolderHost::start(MtpMessage command, bool has_data, Bytes data, Next next)
                             if (answer != kOk && !optional) {
                                 char text[80];
                                 std::snprintf(text, sizeof text, "USB folder: request %04X answered %04X", code, answer);
-                                log_(text);
+                                // Until the user has chosen the PC in Content Manager, the console may be there to
+                                // charge only: it speaks plain MTP. It comes back to the bus for the rest.
+                                log_(code == kVitaInfo && answer == kNotSupported
+                                         ? "USB folder: the console only charges for now; choose the PC in Content Manager"
+                                         : text);
                                 if (!connected_ || code == kReportResult)
                                     return finish();
                                 return report(kGeneralError);
@@ -545,6 +577,9 @@ void FolderHost::connect() {
 
 void FolderHost::event(const MtpMessage& message) {
     if (!link_)
+        return;
+    // MTP's own events, news of the console's objects: nobody waits for an answer.
+    if (message.code >> 12 == 4 || (message.code >= 0xC801 && message.code <= 0xC803))
         return;
     const std::uint32_t context = message.parameters.empty() ? 0 : message.parameters[0];
     if (message.code == 0xC108) {  // cancel a task: waiting, or under way
@@ -802,23 +837,26 @@ void FolderHost::receive_object() {
         send(kGetObjectInfo, {handle}, [this, destination, handle](const MtpLink::Result& info) {
             if (rd16(info.data, 4) == 0x3001)
                 return refuse(kFailedOperation, "copying a folder from the console is not supported");
-            if (rd32(info.data, 8) > kMaxObject)
+            const std::uint32_t size = rd32(info.data, 8);
+            if (size > kMaxObject)
                 return refuse(kTooLarge, "the console's object is too large");
-            save_object(destination, handle, clean_file_name(get_string(info.data, 52)));
+            save_object(destination, handle, size, clean_file_name(get_string(info.data, 52)));
         });
     });
 }
 
-void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, const std::string& name) {
+void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, std::uint32_t size, const std::string& name) {
     const Type* type = name.empty() ? nullptr : type_of(from_utf8(name));
     if (!type)  // no saves, games or licences
         return refuse(kNoPermission, "only music, photos and videos are taken from the console");
-    send(kGetObject, {handle}, [this, destination, name, category = type->category](const MtpLink::Result& r) {
+    send(kGetObject, {handle}, [this, destination, size, name, category = type->category](const MtpLink::Result& r) {
+        if (r.data.size() != size)
+            return refuse(kGeneralError, name + " did not come whole");
         const Item* folder = find(destination);
         if (folder && !(folder->folder && folder->category == category))
             folder = nullptr;
         const fs::path dir = folder ? folder->path : root_ / kFolders[category - 1];
-        const std::uint32_t parent = folder ? folder->ohfi : category == kPhotos ? photos() : static_cast<std::uint32_t>(category);
+        const std::uint32_t parent = folder ? folder->ohfi : static_cast<std::uint32_t>(category);
         std::error_code ec;
         fs::create_directories(dir, ec);
         const fs::path wanted = from_utf8(name);
@@ -831,10 +869,12 @@ void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, co
         std::ofstream out(path, std::ios::binary);
         out.write(reinterpret_cast<const char*>(r.data.data()), static_cast<std::streamsize>(r.data.size()));
         out.close();
-        if (!out)
+        if (!out) {
+            fs::remove(path, ec);  // a piece of it: the disk is full
             return refuse(kFailedOperation, "cannot write " + name);
+        }
         log_("USB folder: received " + utf8(path.filename()));
-        report(kOk, {add(path, parent, category, false)});
+        report(kOk, {add(path, home(parent), category, false)});
     });
 }
 

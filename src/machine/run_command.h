@@ -62,7 +62,8 @@ struct RunRequest {
     // The program on the PC at the other end of the USB cable, which `Controls::usb_cable`
     // plugs in; it speaks through `out`. A new one for each start of the console. Without
     // it, std::invalid_argument for an `input` that plugs the cable in.
-    std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog)> usb;
+    // The PC's clock agrees with `machine.cp_clock`: the number is its time as this scheduler begins, in seconds since 1970.
+    std::function<std::unique_ptr<MtpProgram>(Scheduler&, UsbLog, std::int64_t)> usb;
     // The network that the adapter in the connector leads to; one for the whole run. It speaks
     // through the first, tells the second of each frame, and ends the run through the third with
     // why. None: there is no adapter. It needs
