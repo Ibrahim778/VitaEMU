@@ -138,6 +138,8 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     // The eMMC's controller goes on writing through the Cmep's bus. The other two, for the
     // game card and the Wi-Fi chip, have nothing in them.
     arm_bus.map_device(armmap::sdif0, 0x100, cmep.sdif_ptr());
+    cmep.sdif().take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
+    cmep.bignum().take_time(scheduler, [this] { return now(); }, [this] { return cmep.cpu.clock_hz(); }, [this] { wake_ends_slice(); });
     const std::shared_ptr<Sdif> sdif[] = {cmep.sdif_ptr(), std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif1"),
                                           std::make_shared<Sdif>(arm_bus, cmep.diag, "sdif2")};
     for (unsigned n = 0; n < 3; n++)

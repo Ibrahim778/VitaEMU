@@ -1985,6 +1985,12 @@ void sd_command(arm::Prog& p, unsigned index, std::uint32_t argument, std::uint1
     p.op(strh_r0(1, 0x0C));
     p.li(1, index << 8 | flags);
     p.op(strh_r0(1, 0x0E));
+    if (flags & 0x20) {                 // data: until they are there, or an error
+        p.li(1, 0x8002);
+        p.op(ldrh_r0(2, 0x30));
+        p.op(0xE1120001u);              // tst r2, r1
+        p.op(0x0AFFFFFCu);              // beq to the ldrh
+    }
     p.op(ldrh_r0(2, 0x30));
     p.op(ldrh_r0(3, 0x32));
     p.op(strh_r0(2, 0x30));
@@ -2005,6 +2011,8 @@ void emit_read_of_sector_5(arm::Prog& p, Addr target) {
     p.li(1, 0xFFFF);
     p.op(strh_r0(1, 0x34));             // every status shows
     p.op(strh_r0(1, 0x36));
+    p.op(arm::mov_imm(1, 7));
+    p.op(strh_r0(1, 0x2C));             // the card's clock
     sd_command(p, 0, 0, 0, 0x00);
     sd_command(p, 1, 0x40000080, 0, 0x02);
     sd_command(p, 2, 0, 0, 0x09);
@@ -2034,14 +2042,16 @@ void vita_machine_arm_reads_emmc() {
         emit_read_of_sector_5(p, target);
         load_arm(m, p);
         start_releasing_cmep(m);
-        return m.run(20000);
+        return m.run(3'000'000);
     };
     {
         VitaMachine m(small());
         m.cmep.attach_emmc(dev);
+        CHECK(m.scheduler.now() == 0);
         CHECK(run(m, armmap::dram + 0x3000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
         CHECK(m.core(0).reg(2) == 0x0003 && m.core(0).reg(3) == 0);  // command and transfer complete
         CHECK(m.cmep.sdif().commands_run() == 7);
+        CHECK(m.scheduler.now() > 800'000'000 && m.scheduler.now() < 1'000'000'000);  // the card's time
         Bytes seen(512);
         CHECK(m.arm_bus.read_block(armmap::dram + 0x3000, seen) && seen == sector);
         CHECK(mem(m.cmep, cmepmap::dram + 0x3000, 512) == sector);

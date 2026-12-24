@@ -489,7 +489,7 @@ foreach(t
         sdif_reset_and_clock sdif_command_status_bits sdif_pio_read sdif_adma_read sdif_adma_bad_table sdif_unknown_register_stops
         syscon_packet_format syscon_version_and_info syscon_two_phase syscon_nvs_and_scratchpad_reads syscon_bad_requests
         syscon_unknown_command syscon_power_off_ends_run syscon_traces_lengths_only spi_fifo_registers spi_transfer_on_request_line
-        crypto_mod_exp bignum_modexp_sequence bignum_bad_use
+        crypto_mod_exp bignum_modexp_sequence bignum_bad_use bignum_takes_time
         syscon_handshake_0b syscon_handshake_0f_and_snvs syscon_handshake_traces
         machine_syscon_over_spi ddrc_table_readback ddrc_channel_states ddrc_mode_registers ddrc_unknown_register_stops
         pervasive_bus_idle_handshake emmc_engine_status_reads_zero
@@ -561,7 +561,7 @@ foreach(t
         ivc2_elements ivc2_flags ivc2_shuffles ivc2_accumulators ivc2_products ivc2_slots ivc2_bundles ivc2_mode_changes
         ivc2_memory ivc2_rings ivc2_pitch_shifter ivc2_stops bit_reader_moves_bits bit_reader_watches_zeros bit_reader_instruction
         m4v_intra m4v_predicts m4v_dc_as_tcoef m4v_inter m4v_short_header m4v_stops
-        sdif_writes scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
+        sdif_writes sdif_takes_time scratch_block_device soc_timer_modes soc_timer_clocks gpio_interrupts gpio_level_interrupts gic_edges gic_private_edge gic_clear_pending k0r_adc k0r_multiplier k0r_serial snvs_package_versions
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_kept_words pervasive_told pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
@@ -572,7 +572,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
-        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable
         vita_machine_psp_again
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
@@ -590,7 +590,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
+set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

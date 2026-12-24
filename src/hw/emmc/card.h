@@ -8,6 +8,7 @@
 
 #include "common/bytes.h"
 #include "core/diagnostics.h"
+#include "core/scheduler.h"
 #include "storage/block_device.h"
 
 namespace vitaemu {
@@ -23,6 +24,7 @@ public:
         std::array<std::uint8_t, 16> wide{};   // R2: the 128-bit register, byte k = bits 8k+7..8k
         Bytes data;                            // what the card then sends on the data lines
         std::size_t wants = 0;                 // or the bytes it waits for: give them to `take`
+        Picoseconds access = 0, reading = 0;   // what the card needs until its data begin, and then for all of them
     };
     // False when the card does not answer: a command it does not accept in its present
     // state. A command that is not modelled at all stops the run and also returns false.
@@ -37,6 +39,9 @@ public:
     State state() const { return state_; }
     std::uint8_t ext_csd(unsigned index) const { return ext_csd_.at(index); }
 
+    // Before a read that does not go on where the last one ended, and for each byte: 30 MB/s, and
+    // 1,080 times a second 4 KiB from anywhere (docs/STANDINS.md, 358).
+    static constexpr Picoseconds kAccess = 789'000'000, kByte = 33'333;
     static constexpr std::uint32_t kOcr = 0xC0FF8080;  // powered up, sector addressing
 
 private:
@@ -48,6 +53,7 @@ private:
     State state_ = State::Idle;
     std::uint16_t rca_ = 0;
     std::uint32_t block_count_ = 0;  // set by CMD23 for the next CMD18 or CMD25
+    std::uint64_t read_on_ = UINT64_MAX;  // the sector after the last read
     std::uint32_t write_at_ = 0, write_count_ = 0;  // sectors still to come
     std::array<std::uint8_t, 16> cid_{}, csd_{};
     std::array<std::uint8_t, 512> ext_csd_{};

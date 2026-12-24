@@ -1,6 +1,7 @@
 // The SD host controller (SDIF) in front of the eMMC, to the extent the loaders and the
 // kernel drive it: commands and responses, data both ways by PIO and ADMA2, status bits
-// that are cleared by writing ones, and an interrupt. Everything finishes at once. docs/hardware/sdif-emmc.md.
+// that are cleared by writing ones, and an interrupt. Commands finish at once; data take their
+// time where there is a clock to take it from (take_time). docs/hardware/sdif-emmc.md.
 #pragma once
 
 #include <array>
@@ -13,6 +14,7 @@
 #include "core/bus.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "core/scheduler.h"
 #include "hw/emmc/card.h"
 
 namespace vitaemu {
@@ -23,6 +25,10 @@ public:
     Sdif(Bus& bus, Diagnostics& diag, const char* name = "sdif0");
     void attach(EmmcCard* card) { card_ = card; }
     std::function<void(bool)> on_interrupt;
+    // From now on data are only there after the time that the card and the bus need for them.
+    // `now` is where the machine is inside its slice, which `scheduler` learns at the end;
+    // `alarm_set`: an event was scheduled. Without this all is done at once.
+    void take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set);
 
     const char* name() const override { return name_; }
     std::uint32_t read(Addr offset, unsigned size) override;
@@ -35,6 +41,9 @@ private:
     void run_command(std::uint16_t command);
     using Parts = std::vector<std::pair<Addr, std::size_t>>;
     bool adma_parts(std::size_t size, Parts& parts);
+    Picoseconds on_the_bus(std::size_t size) const;
+    void finish_after(Picoseconds time, bool to_card, std::uint16_t status);
+    void give_up_data();
     void raise(std::uint16_t normal, std::uint16_t errors = 0);
     void line();
     void access(Addr offset, unsigned size, std::uint32_t value);
@@ -55,6 +64,11 @@ private:
     std::size_t fifo_block_left_ = 0;         // bytes of the present block still in it
     Bytes outgoing_;                          // PIO data for the card
     std::size_t outgoing_wanted_ = 0;         // all of it
+    Scheduler* scheduler_ = nullptr;
+    std::function<Picoseconds()> now_;
+    std::function<void()> alarm_set_;
+    std::uint64_t event_ = 0;                 // not 0: data are on their way
+    bool to_card_ = false;                    // that way
     bool level_ = false;
     std::uint64_t commands_ = 0;
 };

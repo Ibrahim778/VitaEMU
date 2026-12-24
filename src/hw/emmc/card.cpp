@@ -69,6 +69,7 @@ void EmmcCard::power_on() {
     state_ = State::Idle;
     rca_ = 0;
     block_count_ = write_count_ = 0;
+    read_on_ = UINT64_MAX;
     ext_csd_[175] = ext_csd_[183] = ext_csd_[185] = 0;
 }
 
@@ -109,6 +110,9 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         device_.read(lba, count, data);
         r1();
         reply.data = std::move(data);
+        reply.access = lba == read_on_ ? 0 : kAccess;
+        reply.reading = reply.data.size() * kByte;
+        read_on_ = std::uint64_t{lba} + count;
         diag_.payload(Channel::Emmc, "emmc data", reply.data.size());
         return true;
     };

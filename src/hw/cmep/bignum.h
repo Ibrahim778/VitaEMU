@@ -10,6 +10,7 @@
 #include "common/bytes.h"
 #include "core/device.h"
 #include "core/diagnostics.h"
+#include "core/scheduler.h"
 
 namespace vitaemu {
 
@@ -24,6 +25,11 @@ public:
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
 
+    // From now on an operation takes the clocks that it was measured to take, of `clock_hz`.
+    // `now` is where the machine is inside its slice, which `scheduler` learns at the end;
+    // `alarm_set`: an event was scheduled. Without this all is done at once.
+    void take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<std::uint64_t()> clock_hz,
+                   std::function<void()> alarm_set);
     // Raised once when an operation finishes: the "bignum done" flag of the status block.
     std::function<void()> on_done;
     std::uint64_t operations() const { return operations_; }
@@ -32,6 +38,7 @@ public:
     std::function<void(ByteSpan, ByteSpan, ByteSpan, ByteSpan)> on_operation;
 
 private:
+    std::uint64_t clocks() const;
     void finish();
 
     Diagnostics& diag_;
@@ -40,6 +47,11 @@ private:
     unsigned mod_words_ = 0, exp_words_ = 0, result_words_ = 0;
     bool wants_exponent_ = false, error_ = false;
     std::uint64_t operations_ = 0;
+    Scheduler* scheduler_ = nullptr;
+    std::function<Picoseconds()> now_;
+    std::function<std::uint64_t()> clock_hz_;
+    std::function<void()> alarm_set_;
+    std::uint64_t event_ = 0;  // not 0: busy
 };
 
 }  // namespace vitaemu
