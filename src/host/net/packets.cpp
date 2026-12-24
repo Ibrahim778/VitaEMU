@@ -260,6 +260,49 @@ Bytes make_udp(const Udp& udp, std::uint32_t from, std::uint32_t to) {
     return out;
 }
 
+bool read_tcp(ByteSpan data, std::uint32_t from, std::uint32_t to, Tcp& out) {
+    if (data.size() < 20)
+        return false;
+    const std::size_t header = (data[12] >> 4) * 4u;
+    if (header < 20 || header > data.size() || checksum(data, pseudo_header(from, to, kTcp, data.size())) != 0)
+        return false;
+    out = {be16(data, 0), be16(data, 2), be32(data, 4), be32(data, 8), static_cast<std::uint8_t>(data[13] & 0x3F),
+           be16(data, 14), 0, data.subspan(header)};
+    for (std::size_t at = 20; at < header && data[at] != 0;) {
+        if (data[at] == 1) {  // filler
+            at++;
+            continue;
+        }
+        const std::size_t length = at + 1 < header ? data[at + 1] : 0;
+        if (length < 2 || length > header - at)
+            return false;
+        if (data[at] == 2 && length == 4)
+            out.mss = be16(data, at + 2);
+        at += length;
+    }
+    return true;
+}
+
+Bytes make_tcp(const Tcp& tcp, std::uint32_t from, std::uint32_t to) {
+    Bytes out;
+    add16(out, tcp.from);
+    add16(out, tcp.to);
+    add32(out, tcp.seq);
+    add32(out, tcp.ack);
+    out.push_back(tcp.mss ? 0x60 : 0x50);  // the header's length in words
+    out.push_back(tcp.flags);
+    add16(out, tcp.window);
+    add32(out, 0);  // checksum, no urgent data
+    if (tcp.mss) {
+        out.push_back(2);
+        out.push_back(4);
+        add16(out, tcp.mss);
+    }
+    add(out, tcp.payload);
+    set16(out, 16, checksum(out, pseudo_header(from, to, kTcp, out.size())));
+    return out;
+}
+
 const Bytes* Dhcp::option(std::uint8_t code) const {
     for (const auto& o : options)
         if (o.code == code)

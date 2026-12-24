@@ -1,4 +1,4 @@
-// Ethernet, ARP, IPv4, ICMP, UDP, DHCP and DNS packets: taken apart and put together. All of it is big-endian.
+// Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP and DNS packets: taken apart and put together. All of it is big-endian.
 // What comes in may be anything: a reader says false to what it cannot take, and never reads past the end.
 #pragma once
 
@@ -94,6 +94,19 @@ struct Udp {
 // The addresses are the IP header's, which the checksum covers. A checksum of 0 means none.
 bool read_udp(ByteSpan data, std::uint32_t from, std::uint32_t to, Udp& out);
 Bytes make_udp(const Udp& udp, std::uint32_t from, std::uint32_t to);
+
+constexpr std::uint8_t kTcpFin = 1, kTcpSyn = 2, kTcpRst = 4, kTcpPsh = 8, kTcpAck = 16;
+struct Tcp {
+    std::uint16_t from = 0, to = 0;  // ports
+    std::uint32_t seq = 0, ack = 0;
+    std::uint8_t flags = 0;
+    std::uint16_t window = 0;
+    std::uint16_t mss = 0;  // the option of a SYN, or 0: none. All other options are passed over
+    ByteSpan payload;
+};
+// The checksum must be right, the header and every option inside the segment.
+bool read_tcp(ByteSpan data, std::uint32_t from, std::uint32_t to, Tcp& out);
+Bytes make_tcp(const Tcp& tcp, std::uint32_t from, std::uint32_t to);
 
 struct Dhcp {
     std::uint8_t operation = 1;  // 1 from a client, 2 from a server
