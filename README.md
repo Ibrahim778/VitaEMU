@@ -69,8 +69,7 @@ $env:VITAEMU_KEYS = "D:\vita\keys"
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
 ```
 
-The first start asks for the date: click OK, and the home screen follows. Click a bubble to open
-it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
+The home screen comes by itself, with the PC's time on its clock. Click a bubble to open it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
 console saves. Restarting, and switching off and on again, work as on a console.
 
 A console installed with an earlier version of this tool must be installed again: the
@@ -79,15 +78,16 @@ package versions in its sealed storage and the formatted user partitions are new
 ## Pictures
 
 What the panel showed, from the emulator's own picture files. The red line at the bottom is the
-firmware's own complaint: the console's backup battery is not emulated.
+firmware's own: a development kit has to be activated by Sony, and this one never was. The system's applications open
+all the same.
 
 | | |
 |---|---|
-| ![The date page](docs/images/first-start.png) The first start | ![The live area of Settings](docs/images/live-area.png) An application's live area |
-| ![Settings](docs/images/settings.png) Settings | ![Trophies](docs/images/trophies.png) Trophies |
+| ![The live area of Settings](docs/images/live-area.png) An application's live area | ![Settings](docs/images/settings.png) Settings |
+| ![Trophies](docs/images/trophies.png) Trophies | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
 | ![Videos](docs/images/videos.png) Videos | ![Music](docs/images/music.png) Music |
 | ![Browser](docs/images/browser.png) Browser | ![Content Manager](docs/images/content-manager.png) Content Manager |
-| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
+| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | |
 
 ## Key files
 
@@ -141,7 +141,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
-            [--seconds <n>] [--input <file>] [--keep-writes] [--measure]
+            [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -188,6 +188,8 @@ reported as information ("stopped beyond what this build models"). Anything else
   speed, because the machine is slower than that.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
+- `--cp-time` is the time on the clock of the kit's communication processor as the run begins, in seconds since 1970;
+  without it, the PC's. Two runs are alike only with the same one.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
