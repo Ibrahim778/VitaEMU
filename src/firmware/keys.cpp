@@ -186,7 +186,7 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
     // The order sceutils merges them in; candidates are tried in this order. A plain
     // keys.py is the single key file of an unmodified sceutils checkout; in the merged
     // layout it only imports the others and contributes nothing.
-    for (const char* name : {"keys_internal.py", "keys_external.py", "keys_proto.py", "keys.py"}) {
+    for (const char* name : {"keys_internal.py", "keys_external.py", "keys_proto.py", "keys.py", "keys_psp.py"}) {
         const auto path = dir / name;
         if (!std::filesystem::exists(path))
             continue;
@@ -198,7 +198,7 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
         found++;
     }
     if (found == 0)
-        throw std::runtime_error("no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py) in " +
+        throw std::runtime_error("no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
                                  dir.string());
     if (store.entries_.empty() && store.loader_keys_.empty() && store.named_.empty())
         throw std::runtime_error("the key files in " + dir.string() + " hold no keys this tool can read");

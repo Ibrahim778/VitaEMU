@@ -15,7 +15,7 @@
 namespace vitaemu {
 
 namespace pspirq {
-inline constexpr unsigned timer0 = 15, dmacplus = 21, dmac0 = 22, dmac1 = 23, kirk = 24, ge = 25, vblank = 30,
+inline constexpr unsigned timer0 = 15, system_time = 19, dmacplus = 21, dmac0 = 22, dmac1 = 23, kirk = 24, ge = 25, vblank = 30,
                           lines = 31;
 }
 
@@ -82,6 +82,30 @@ private:
     std::array<Timer, 4> timers_;
 };
 
+// 0xBC600000: the kernel's clock, a word that counts up and tells when it reaches another.
+class PspSystemTime : public Device {
+public:
+    PspSystemTime(PspClock& clock, PspInterrupts& irq, Diagnostics& diag) : clock_(clock), irq_(irq), diag_(diag) {}
+
+    const char* name() const override { return "PSP system time"; }
+    std::uint32_t read(Addr offset, unsigned size) override;
+    void write(Addr offset, unsigned size, std::uint32_t value) override;
+    void reset() override;
+
+private:
+    bool counts() const { return num_ && den_; }
+    std::uint64_t ticks() const;  // since base_
+    void restart(std::uint32_t value);
+    void arm();
+
+    PspClock& clock_;
+    PspInterrupts& irq_;
+    Diagnostics& diag_;
+    std::uint32_t start_ = 0, compare_ = 0, num_ = 0, den_ = 0;  // start_: the word at base_
+    Picoseconds base_ = 0;
+    std::uint64_t event_ = 0;
+};
+
 // 0xBC100000. The version, resets, clock gates and selects; what only gates a part this
 // machine has always on is kept and no more.
 class PspSysreg : public Device {
@@ -91,6 +115,8 @@ public:
     explicit PspSysreg(Diagnostics& diag) : diag_(diag) {}
 
     std::function<void()> on_core_reset;  // the bit "SC" was set
+    // What peripheral timer n counts: 7, the lines of the display.
+    unsigned timer_source(unsigned n) const { return words_[0x60 / 4] >> 4 * n & 7; }
 
     const char* name() const override { return "PSP system control"; }
     std::uint32_t read(Addr offset, unsigned size) override;

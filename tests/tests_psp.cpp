@@ -210,7 +210,11 @@ void psp_refusals() {
 
 void psp_system() {
     Rig rig;
+    CHECK(rig.pr(pspmap::sysreg) == 0);  // no cause of an NMI
+    rig.pw(pspmap::sysreg + 4, ~0u);     // and all of them cleared
     CHECK(rig.pr(pspmap::sysreg) == 0);
+    rig.pw(pspmap::sysreg + 0x3C, 3);
+    CHECK(rig.pr(pspmap::sysreg + 0x3C) == 3 && rig.pr(pspmap::sysreg + 0x98) == 0);
     CHECK((rig.pr(pspmap::sysreg + 0x40) & 0xFF000000) == 0xF0000000);
     rig.pw(pspmap::sysreg + 0x40, 0x102);
     CHECK(rig.pr(pspmap::sysreg + 0x40) == 0xF0000102);
@@ -228,6 +232,7 @@ void psp_system() {
     rig.kermit.set_compat_clock(222'000'000);
     CHECK(rig.kermit.cpu().clock_hz() == 74'000'000);
     rig.healthy();
+    CHECK(rig.stops([&] { rig.pw(pspmap::sysreg + 0x3C, 4); }, "timer event"));
 
     // The bit "SC": the core starts again from the SRAM, which by now says something else,
     // and the devices are as they were.
@@ -408,6 +413,49 @@ void psp_timers() {
     CHECK(core.ar(kVideo) == 10);
 }
 
+void psp_system_time() {
+    Rig rig;
+    const Addr t = pspmap::system_time;
+    const auto due = [&] { return (rig.pr(pspmap::interrupts) & 1u << pspirq::system_time) != 0; };
+    rig.kermit.run(kMicrosecond * 10);
+    CHECK(rig.pr(t) == 0);  // stands still until it is told how fast to go
+    rig.pw(t + 0xC, 1);     // as the kernel does: 48 MHz / 48 * 1
+    rig.pw(t + 8, 48);
+    rig.pw(t + 0x10, 0);
+    rig.pw(t + 4, 1000);
+    rig.kermit.run(kMicrosecond * 999);
+    CHECK(rig.pr(t) == 999 && !due());
+    rig.kermit.run(kMicrosecond);
+    CHECK(rig.pr(t) == 1000 && due());
+    rig.kermit.run(kMicrosecond * 50);
+    CHECK(due());  // it stays
+    rig.pw(t + 4, 1100);
+    CHECK(!due() && rig.pr(t + 4) == 1100);  // until there is something new to wait for
+    rig.kermit.run(kMicrosecond * 49);
+    CHECK(!due());
+    rig.kermit.run(kMicrosecond);
+    CHECK(due());
+    // A comparison that is past is due when the word has gone round.
+    rig.pw(t, 0xFFFFFFF0);
+    CHECK(!due() && rig.pr(t) == 0xFFFFFFF0);
+    rig.pw(t + 4, 4);
+    rig.kermit.run(kMicrosecond * 19);
+    CHECK(rig.pr(t) == 3 && !due());
+    rig.kermit.run(kMicrosecond);
+    CHECK(rig.pr(t) == 4 && due());
+    rig.pw(t + 4, 4);  // equal now: not again before the next round
+    rig.kermit.run(kMicrosecond * 100);
+    CHECK(!due());
+    // Another speed goes on from where it is.
+    rig.pw(t + 8, 24);
+    rig.kermit.run(kMicrosecond * 10);
+    CHECK(rig.pr(t) == 124);
+    rig.healthy();
+    CHECK(rig.stops([&] { rig.pw(t + 0x10, 1); }, "a mode"));
+    Rig other;
+    CHECK(other.stops([&] { other.pr(t + 0x10); }, "read"));
+}
+
 void psp_dma() {
     Rig rig;
     rig.banks();
@@ -469,6 +517,47 @@ void lcdc_on(Rig& rig) {
         rig.pw(pspmap::lcdc + 0x10 + 4 * i, timing[i]);
     rig.pw(pspmap::lcdc + 0x70, 1);
     rig.pw(pspmap::lcdc, 3);
+}
+
+void psp_line_timer() {
+    Rig rig;
+    const Addr t = pspmap::line_timer;
+    const auto start = [&](Rig& r) {  // as the display driver does
+        CHECK(r.pr(t + 0x20) == 0);
+        r.pw(t, 0);
+        r.pw(t + 4, 0);
+        r.pw(t + 0xC, 0xFFFFFFFF);
+        r.pw(t + 0x10, 0);
+        r.pw(t + 0x14, 0);
+        r.pw(t, 0x20201);
+        r.pw(pspmap::sysreg + 0x60, 7u << 4);
+        r.pw(t + 0x24, 1);
+    };
+    const auto lines = [&](std::uint64_t n) { return n * 1575 * kSecond / 27'000'000; };
+    lcdc_on(rig);  // 273 lines shown, 10 of front porch, 1 of sync, 2 of back porch
+    rig.kermit.run(lines(100) + kMicrosecond);
+    start(rig);
+    CHECK(rig.pr(t + 4) == 0 && rig.pr(t + 8) == 0);
+    rig.kermit.run(lines(182));
+    CHECK(rig.pr(t + 4) == 182 && rig.pr(t + 8) == 0);
+    rig.kermit.run(lines(1));
+    CHECK(rig.pr(t + 4) == 183 && rig.pr(t + 8) == 183);  // the sync
+    rig.kermit.run(lines(285));
+    CHECK(rig.pr(t + 4) == 468 && rig.pr(t + 8) == 183);
+    rig.kermit.run(lines(1));
+    CHECK(rig.pr(t + 4) == 469 && rig.pr(t + 8) == 469);  // the next, 286 lines later
+    // With the controller off there are no lines, and with it on again they go on.
+    rig.pw(pspmap::lcdc, 0);
+    rig.kermit.run(lines(500));
+    CHECK(rig.pr(t + 4) == 469 && rig.pr(t + 8) == 469);
+    rig.pw(pspmap::lcdc, 3);
+    rig.kermit.run(lines(3) + kMicrosecond);
+    CHECK(rig.pr(t + 4) == 472 && rig.pr(t + 8) == 469);
+    rig.healthy();
+    CHECK(rig.stops([&] { rig.pw(t + 4, 5); }, "display driver"));
+    Rig wrong;  // counting something else than lines
+    wrong.pw(t, 0x20201);
+    CHECK(wrong.stops([&] { wrong.pw(t + 0x24, 1); }, "display driver"));
 }
 
 void display_on(Rig& rig, std::uint32_t address, std::uint32_t format, std::uint32_t stride) {
@@ -675,6 +764,8 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_power);
     T(psp_lines);
     T(psp_timers);
+    T(psp_system_time);
+    T(psp_line_timer);
     T(psp_dma);
     T(psp_display);
     T(psp_sleep_counts);

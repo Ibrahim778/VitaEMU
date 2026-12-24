@@ -26,7 +26,8 @@ and show what is there.
 - **Network.** There is none.
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
-  on a bench of their own (`vitaemu-psp`), but the console does not start them yet.
+  on a bench of their own (`vitaemu-psp`), and Sony's PSP kernel starts there up to its first
+  call to the ARM, given the PSP's KIRK keys. The console does not start PSP games yet.
 
 The [design](docs/superpowers/specs/2026-12-21-vitaemu-design.md)
 lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot:
@@ -101,6 +102,9 @@ One directory, named with `--keys` or `VITAEMU_KEYS`, holding:
   https://www.psdevwiki.com/vita/edit/Keys, select everything in the edit box, and save
   it as plain text. It must be the wikitext, not the rendered page.
   [docs/boot/key-material.md](docs/boot/key-material.md) lists what is read from it.
+- if you have them, the PSP's KIRK keys as `keys_psp.py`, in the same form as the sceutils files
+  (`KIRK1_KEY = binascii.a2b_hex('...')`). Only the test bench of the PSP side wants them, and a
+  stop names the one it misses.
 
 Keep this directory, and every console directory, outside the repository.
 

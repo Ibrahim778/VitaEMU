@@ -85,6 +85,16 @@ void PspLcdc::schedule() {
     });
 }
 
+std::uint64_t PspLcdc::count_at(bool sync) const {
+    if (!(reg(0) & 1) || !line_dots() || !lines())
+        return sync ? sync_before_ : lines_before_;
+    const std::uint64_t line = (clock_.now() - started_) * (kDotHz / 1'000'000) / 1'000'000 / line_dots();
+    const std::uint64_t first = std::uint64_t{reg(0x2C)} + reg(0x28);  // after what is shown and the front porch
+    if (!sync)
+        return lines_before_ + line;
+    return line < first ? sync_before_ : lines_before_ + line - (line - first) % lines();
+}
+
 std::uint32_t PspLcdc::read(Addr offset, unsigned size) {
     words_only(diag_, *this, offset, size);
     if (offset == kBlank)
@@ -114,6 +124,11 @@ void PspLcdc::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset == kScaler && value)
         psp_refuse(diag_, "unknown value", name(), offset, "the scaler is not modelled");
     const bool was = reg(0) & 1;
+    if (offset == 0 && was && !(value & 1)) {
+        const std::uint64_t at = line_count(), at_sync = line_count_at_sync();
+        lines_before_ = at;
+        sync_before_ = at_sync;
+    }
     words_[offset] = value;
     if (offset != 0)
         return;
@@ -134,6 +149,61 @@ void PspLcdc::reset() {
     event_ = 0;
     words_.clear();
     blank_seen_ = false;
+    lines_before_ = sync_before_ = 0;
+}
+
+// ---------------------------------------------------------------- the line timer
+//
+// 0x00 the mode, 0x04 the count, 0x08 the count at the last sync, 0x0C the largest count,
+// 0x10 and 0x14 what it is compared with, 0x20 whether a write is still on its way (never),
+// 0x24 go.
+
+std::uint32_t PspLineTimer::read(Addr offset, unsigned size) {
+    words_only(diag_, *this, offset, size);
+    switch (offset) {
+    case 0x00: return control_;
+    case 0x04: return running_ ? static_cast<std::uint32_t>(lcdc_.line_count() - base_) : 0;
+    case 0x08: {
+        const std::uint64_t at = lcdc_.line_count_at_sync();
+        return running_ && at > base_ ? static_cast<std::uint32_t>(at - base_) : 0;
+    }
+    case 0x0C: return limit_;
+    case 0x20: return 0;
+    default: psp_refuse(diag_, "unknown register", name(), offset, "read");
+    }
+}
+
+void PspLineTimer::write(Addr offset, unsigned size, std::uint32_t value) {
+    words_only(diag_, *this, offset, size);
+    const auto only = [&](bool known) {
+        if (!known)
+            psp_refuse(diag_, "unknown value", name(), offset, "not the display driver's use of it");
+    };
+    switch (offset) {
+    case 0x00:
+        only(value == 0 || value == kMode);
+        control_ = value;
+        running_ = running_ && value;
+        break;
+    case 0x04: only(value == 0 && !running_); break;
+    case 0x0C:
+        only(value == 0xFFFFFFFF);
+        limit_ = value;
+        break;
+    case 0x10: case 0x14: only(value == 0); break;
+    case 0x24:
+        only(value == 1 && control_ == kMode && source_() == kLines);
+        running_ = true;
+        base_ = lcdc_.line_count();
+        break;
+    default: psp_refuse(diag_, "unknown register", name(), offset, "write");
+    }
+}
+
+void PspLineTimer::reset() {
+    control_ = limit_ = 0;
+    base_ = 0;
+    running_ = false;
 }
 
 // ---------------------------------------------------------------- the LCD DMA

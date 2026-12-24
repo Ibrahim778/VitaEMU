@@ -32,7 +32,6 @@ void Allegrex::reset() {
     std::fill(std::begin(ctrl0), std::end(ctrl0), 0u);
     hi = lo = fcr31 = 0;
     vfpu.reset();
-    ic = true;
     cop0[c0::status] = c0status::erl;
     cop0[c0::config] = kConfig;
     set_pc(kResetVector);
@@ -351,7 +350,7 @@ bool Allegrex::service(std::uint64_t end, StopReason& reason) {
     }
     attention_ = false;
     const std::uint32_t status = cop0[c0::status];
-    if (ic && (status & c0status::ie) && !(status & (c0status::exl | c0status::erl)) &&
+    if ((status & c0status::ie) && !(status & (c0status::exl | c0status::erl)) &&
         (cop0[c0::cause] & status & c0cause::ip)) {
         if (branch_) {
             attention_ = true;  // a branch and its delay slot are not parted
