@@ -161,7 +161,7 @@ void predict16(std::uint8_t* d, int mode, bool left, bool top) {
     }
 }
 
-void predict_chroma(std::uint8_t* d, int mode, bool left, bool top) {
+void predict_chroma(std::uint8_t* d, int mode, const bool (&half)[2], bool top) {
     if (mode == 1) {
         copy_left(d, 8);
     } else if (mode == 2) {
@@ -171,6 +171,7 @@ void predict_chroma(std::uint8_t* d, int mode, bool left, bool top) {
     } else {
         for (int q = 0; q < 4; q++) {
             const int x = q % 2 * 4, y = q / 2 * 4;
+            const bool left = half[q / 2];
             const int a = top ? sum_above(d, x, 4) : 0, l = left ? sum_left(d, y, 4) : 0;
             const bool first = q == 1 ? top : q == 2 ? !left : false;  // one side alone, by preference
             int value = 128;
@@ -187,7 +188,8 @@ void predict_chroma(std::uint8_t* d, int mode, bool left, bool top) {
     }
 }
 
-// The macroblock's surroundings into the buffer whose macroblock starts at `d`.
+// The macroblock's surroundings into the buffer whose macroblock starts at `d`. Left of a
+// line is always the same row of the frame's pair.
 void surround(std::uint8_t* d, const std::uint8_t* from, int stride, int size, const State& s) {
     if (s.use_top)
         std::memcpy(d - kRow, from - stride, static_cast<std::size_t>(size));
@@ -195,8 +197,8 @@ void surround(std::uint8_t* d, const std::uint8_t* from, int stride, int size, c
         std::memcpy(d - kRow + 16, from - stride + 16, 8);
     if (s.use_top_left)
         d[-kRow - 1] = from[-stride - 1];
-    if (s.use_left)
-        for (int y = 0; y < size; y++)
+    for (int y = 0; y < size; y++)
+        if (s.use_left[y >= size / 2])
             d[y * kRow - 1] = from[static_cast<std::ptrdiff_t>(y) * stride - 1];
 }
 void put(std::uint8_t* to, int stride, const std::uint8_t* d, int size) {
@@ -208,7 +210,7 @@ void luma(State& s, std::uint8_t* d) {
     const Macroblock& mb = s.mb;
     const std::int32_t(*scale)[16] = s.scales.four[0];
     if (mb.kind == Macroblock::kI16x16) {
-        predict16(d, mb.pred16, s.use_left, s.use_top);
+        predict16(d, mb.pred16, s.use_left[0] && s.use_left[1], s.use_top);
         int dc[16] = {};
         if (mb.dc_coded >> 24 & 1)
             luma_dc(dc, mb.luma_dc, scale[s.qp % 6], s.qp);
@@ -226,9 +228,9 @@ void luma(State& s, std::uint8_t* d) {
     for (int i = 0; i < 16; i += step) {
         const int raster = kBlockAt[i], x = raster & 3, y = raster >> 2;
         Around have;
-        have.left = x || s.use_left;
+        have.left = x || s.use_left[y / 2];
         have.top = y || s.use_top;
-        have.corner = x && y ? true : x ? s.use_top : y ? s.use_left : s.use_top_left;
+        have.corner = x && y ? true : x ? s.use_top : y ? s.use_left[(y - 1) / 2] : s.use_top_left;
         if (big)
             have.top_right = i == 0 ? s.use_top : i == 4 ? s.use_top_right : i == 8;
         else

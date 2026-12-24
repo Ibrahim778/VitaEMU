@@ -641,6 +641,107 @@ void deblocking() {
     CHECK(f.luma(15, 0) == 128 && f.luma(16, 0) == 104);
 }
 
+void field_pictures() {
+    // A top field of samples that grow downwards, then a bottom field that skips and so copies it.
+    Frame f(1, 2, 1, 7);
+    Writer w;
+    pcm(w, [](unsigned i) { return i < 256 ? 16 + i / 16 : 8 * ((i - 256) / 8 % 8); });
+    h::Decoder d;
+    h::SliceSetup s = setup(f);
+    s.field = true;
+    CHECK(decode(d, s, w.stop()).macroblocks == 1);
+    for (int y = 0; y < 16; y++)
+        CHECK(f.luma(0, 2 * y) == 16 + y && f.luma(0, 2 * y + 1) == 7);  // the other field's rows stay
+
+    Writer v;
+    v.ue(1);  // skipped
+    s = setup(f, h::SliceType::P);
+    s.field = s.bottom = true;
+    s.references = {1, 0};
+    s.list[0][0] = {&f.picture, h::kTop};
+    d.begin_picture();
+    CHECK(decode(d, s, v.stop()).macroblocks == 1);
+    for (int y = 0; y < 16; y++)
+        CHECK(f.luma(0, 2 * y + 1) == 16 + y);
+    // Chroma of the other parity is a quarter of a line off: a quarter of the next row's step.
+    for (int y = 0; y < 8; y++)
+        CHECK(f.cb[static_cast<std::size_t>(2 * y + 1) * 8] == (y < 7 ? 8 * y + 2 : 56));
+    CHECK(f.motion[1].field == 2);
+}
+
+void macroblock_pairs() {
+    // A pair of I_PCM macroblocks: as field macroblocks they take every other row each.
+    for (const bool field : {false, true}) {
+        Frame f(1, 2, 1);
+        Writer w;
+        w.u(1, field);  // mb_field_decoding_flag
+        pcm(w, [](unsigned) { return 50; });
+        pcm(w, [](unsigned) { return 90; });
+        h::Decoder d;
+        h::SliceSetup s = setup(f);
+        s.mbaff = true;
+        CHECK(decode(d, s, w.stop()).macroblocks == 2);
+        for (int y = 0; y < 32; y++)
+            CHECK(f.luma(0, y) == ((field ? y % 2 : y / 16) ? 90 : 50));
+    }
+    // A field pair right of a frame pair predicts half its vertical vector, toward zero.
+    Frame first(2, 2, 1, 100), p(2, 2, 2);
+    Writer w;
+    for (int mb = 0; mb < 3; mb++) {
+        w.ue(0);  // none skipped
+        if (mb != 1)
+            w.u(1, mb == 2);  // the left pair of frame macroblocks, the right of field ones
+        w.ue(0);              // P_L0_16x16
+        if (mb == 2)
+            w.u(1, 1);  // reference 0 of the two fields
+        w.se(0);
+        w.se(mb == 0 ? -1 : 0);
+        w.ue(0);  // nothing coded
+    }
+    h::Decoder d;
+    h::SliceSetup s = setup(p, h::SliceType::P);
+    s.mbaff = true;
+    s.references = {1, 0};
+    s.list[0][0] = {&first.picture};
+    CHECK(decode(d, s, w.stop()).macroblocks == 3);
+    CHECK(p.motion[0].mv[0][1] == -1 && p.motion[2].mv[0][1] == -1);
+    CHECK(p.motion[1].field == 1 && p.motion[1].mv[0][1] == 0);
+}
+
+void field_deblocking() {
+    // An edge between a field picture's intra macroblocks, one above the other, is filtered
+    // with strength 3: the third sample from it stays.
+    Frame f(1, 4, 1);
+    Writer w;
+    for (int i = 0; i < 2; i++) {
+        w.ue(3);
+        w.ue(0);
+        w.se(0);
+        w.u(1, 1);  // no DC coefficients
+    }
+    h::Decoder d;
+    h::SliceSetup s = setup(f);
+    s.field = true;
+    s.qp = 40;
+    CHECK(decode(d, s, w.stop()).macroblocks == 2);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 16; x++)
+            f.y[static_cast<std::size_t>(y) * 32 + x] = y < 16 ? 100 : 104;
+    d.deblock();
+    CHECK(f.luma(0, 26) == 100 && f.luma(0, 30) > 100 && f.luma(0, 32) < 104);
+}
+
+// The starting values of the contexts are the standard's: a sum over all of them, taken when
+// the frame ones decoded as Windows' decoder does and the others agreed with a second copy.
+void cabac_tables() {
+    std::uint32_t sum = 2166136261u;
+    for (const auto& model : h::kCabacStart)
+        for (const auto& context : model)
+            for (std::int8_t v : context)
+                sum = (sum ^ static_cast<std::uint8_t>(v)) * 16777619u;
+    CHECK(sum == 1764976192u);
+}
+
 void broken_slices() {
     Frame f(3, 2, 1, 7);
     Writer w;
@@ -668,11 +769,11 @@ void broken_slices() {
     CHECK(result.macroblocks == 0 && result.fault);
 
     s = setup(out);
-    s.field = true;
+    s.field = s.mbaff = true;  // a field picture has no pairs
     CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
-    s = setup(out, h::SliceType::P);
-    s.cabac = s.transform_8x8 = true;
-    s.cabac_init_idc = 1;
+    s = setup(out);
+    s.mbaff = true;
+    s.height = 1;  // not an interlaced frame's
     CHECK(throws<std::invalid_argument>([&] { d.begin_slice(s, {data, 0, false}); }));
 }
 
@@ -682,6 +783,10 @@ void register_h264_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["h264_transforms"] = transforms;
     tests["h264_cavlc_round_trip"] = cavlc_round_trip;
     tests["h264_cabac_engine"] = cabac_engine;
+    tests["h264_cabac_tables"] = cabac_tables;
+    tests["h264_field_pictures"] = field_pictures;
+    tests["h264_macroblock_pairs"] = macroblock_pairs;
+    tests["h264_field_deblocking"] = field_deblocking;
     tests["h264_entropy_macroblocks"] = entropy_macroblocks;
     tests["h264_intra_modes"] = intra_modes;
     tests["h264_sub_pixels"] = sub_pixels;

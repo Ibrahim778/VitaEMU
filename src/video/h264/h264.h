@@ -1,5 +1,5 @@
-// A software H.264 decoder of slice data (ITU-T H.264): progressive High profile, 4:2:0, 8 bit
-// (not yet: field and MBAFF pictures, and cabac_init_idc 1 with the 8x8 transform in P and B).
+// A software H.264 decoder of slice data (ITU-T H.264): High profile, 4:2:0, 8 bit, frames and
+// fields, macroblock pairs.
 // Parameter sets, slice headers, the picture buffer, reference lists and output order are the
 // caller's: it gives each slice what those said.
 #pragma once
@@ -12,12 +12,13 @@
 
 namespace vitaemu::h264 {
 
-// What direct prediction of a later picture reads of one macroblock.
+// What direct prediction of a later picture reads of one macroblock. They lie in the frame's
+// grid; a field's macroblock at (x, y) is at (x, 2y) or (x, 2y + 1), as a field pair's two are.
 struct MotionMb {
     std::int16_t mv[16][2];        // of each 4x4 block in raster order: list 0's, else list 1's
     std::uint32_t reference[4];    // of each 8x8 block: what that vector points at; 0: intra
     std::int8_t index[4];          // and its index in its list; -1: intra
-    std::uint8_t field;            // a field macroblock
+    std::uint8_t field;            // 1: a field macroblock of a pair; 2: of a field picture
 };
 
 enum Structure : std::uint8_t { kTop = 1, kBottom = 2, kFrame = 3 };

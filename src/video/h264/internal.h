@@ -94,11 +94,34 @@ struct Plane {
     int stride = 0;
 };
 
-struct RefPlanes {
+// A list's entry: a frame, or one field of it.
+struct Ref {
     const Picture* picture = nullptr;
-    Plane y, cb, cr;
-    std::uint32_t id = 0;
-    std::int32_t order = 0;
+    std::uint8_t structure = kFrame;
+    std::uint32_t id = 0;    // the frame's id * 4 + structure
+    std::int32_t order = 0;  // of the field, or the smaller of the two
+};
+
+// The field `parity` (1: bottom) of a frame in a list.
+inline Ref field_of(Ref r, unsigned parity) {
+    if (!r.picture)
+        return r;
+    r.structure = parity ? kBottom : kTop;
+    r.id = r.id - kFrame + r.structure;
+    r.order = parity ? r.picture->bottom_order : r.picture->top_order;
+    return r;
+}
+
+// A macroblock beside or above the current one, and the line of its samples that touches it.
+struct Near {
+    const MbInfo* mb = nullptr;
+    int line = 0;
+};
+
+// The two macroblocks of a neighbouring pair; without pairs only the first, the neighbour.
+struct Pair {
+    const MbInfo* mb[2] = {nullptr, nullptr};
+    bool field() const { return mb[0] && (mb[0]->flags & kFieldMb); }
 };
 
 struct State {
@@ -111,35 +134,78 @@ struct State {
     std::vector<MbInfo> mbs;
     std::uint32_t number = 0, first_number = 1;  // of this slice, of this picture's first
 
-    unsigned width = 0, rows = 0;  // of the picture, in macroblocks
-    unsigned address = 0, good = 0, first_address = 0;
+    unsigned width = 0, rows = 0;  // of the picture (of a field picture: the field), in macroblocks
+    unsigned height = 0;           // of the frame
+    unsigned address = 0, good = 0, first_address = 0;  // CurrMbAddr
     unsigned copied = 0;      // macroblocks of this slice that deblock_into has had
     bool done = true, broken = false;
     int skips = -1;           // CAVLC: left to skip before a coded one; -1: to be read
-    bool use_left = false, use_top = false, use_top_left = false, use_top_right = false;  // for intra samples
+    // For intra samples: the left neighbours of lines 0 to 7 and of 8 to 15, and the others.
+    bool use_left[2] = {}, use_top = false, use_top_left = false, use_top_right = false;
+    // Lines from the current macroblock's first one up to the samples above it, in its own
+    // lines: 1, but half of one where a field macroblock has a frame pair above.
     int qp = 0;
     bool qp_changed = false;  // the last macroblock had a mb_qp_delta other than 0
 
-    // The current macroblock.
+    // The current macroblock. A field macroblock's planes are its field's, and mby counts in
+    // them.
     unsigned mbx = 0, mby = 0;
+    unsigned index = 0;    // of mbs: the frame's grid, a pair's macroblocks above one another
+    unsigned bottom = 0;   // MBAFF: the second of its pair
+    bool field_mb = false;
+    unsigned parity = 0;   // of a field macroblock
+    bool pair_field = false, inferred_field = false, top_skipped = false;  // MBAFF
+    Pair a, b, c, d;       // left, above, above right, above left
     MbInfo* mb_info = nullptr;
-    const MbInfo *left = nullptr, *top = nullptr, *top_right = nullptr, *top_left = nullptr;
+    const MbInfo *left = nullptr, *top = nullptr;  // mbAddrA and mbAddrB
     Macroblock mb;
     Cache cache;
     Plane y, cb, cr;  // of the current picture or field
 
     Scales scales;
-    RefPlanes refs[2][32];
-    std::int16_t implicit[32][32];  // w1 of each pair
-    int direct_scale[32];           // DistScaleFactor of list 0's entries
+    Ref refs[2][32];
+    // Of the list as given (0) and of each parity's field macroblocks in MBAFF (1, 2).
+    std::int16_t implicit[3][32][32];  // w1 of each pair
+    int direct_scale[3][32];           // DistScaleFactor of list 0's entries
 
-    unsigned mb_index() const { return mby * width + mbx; }
-    // A neighbour that was decoded in this slice.
-    const MbInfo* available(int column, int row) const {
-        if (column < 0 || row < 0 || column >= static_cast<int>(width) || row >= static_cast<int>(rows))
-            return nullptr;
-        const MbInfo& m = mbs[row * width + column];
-        return m.slice == number ? &m : nullptr;
+    unsigned table() const { return set.mbaff && field_mb ? 1 + parity : 0; }
+    // An entry of the current macroblock's list: in a field macroblock of an MBAFF picture
+    // each frame's two fields, its own parity first.
+    Ref ref(int list, int i) const {
+        return set.mbaff && field_mb ? field_of(refs[list][i >> 1], parity ^ (i & 1)) : refs[list][i];
+    }
+    unsigned ref_count(int list) const { return set.references[list] * (set.mbaff && field_mb ? 2 : 1); }
+
+    // Table 6-4: what is left of line `at_line` of the current macroblock, of `lines` lines (16 of
+    // luma, 8 of chroma).
+    Near left_of(int at_line, int lines) const {
+        if (!set.mbaff || !a.mb[0])
+            return {a.mb[0], at_line};
+        if (a.field() == field_mb)
+            return {a.mb[bottom], at_line};
+        if (!field_mb)  // every line of the pair is the field of its parity's
+            return {a.mb[at_line & 1], (at_line + lines * static_cast<int>(bottom)) >> 1};
+        const int line = at_line * 2 + static_cast<int>(bottom);
+        return {a.mb[line >= lines], line % lines};
+    }
+    // ... and of the sample above that column.
+    Near corner(int lines) const {
+        if (!set.mbaff)
+            return {d.mb[0], lines - 1};
+        if (!field_mb && bottom) {
+            if (a.field())
+                return {a.mb[1], (lines - 1) / 2};
+            return {a.mb[0], lines - 1};
+        }
+        return {d.mb[field_mb && !bottom && d.field() ? 0 : 1], lines - 1};
+    }
+    // The macroblock above the current one in `pair` (b or c), by its last line.
+    const MbInfo* above(const Pair& pair) const {
+        if (!set.mbaff)
+            return pair.mb[0];
+        if (!field_mb && bottom)
+            return &pair == &b ? &mbs[index - width] : nullptr;
+        return pair.mb[field_mb && !bottom && pair.field() ? 0 : 1];
     }
 };
 
@@ -148,6 +214,7 @@ struct State {
 void parse_cavlc(State& s);
 void parse_cabac(State& s);
 bool cabac_skip_flag(State& s);
+bool cabac_field_flag(State& s);  // mb_field_decoding_flag
 // What an intra NxN block's mode is predicted as.
 inline int predicted_mode(const Cache& c, int i) {
     const int a = c.modes[i - 1], b = c.modes[i - 8];

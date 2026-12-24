@@ -178,8 +178,9 @@ bool mix_of(const State& s, int plane, int ref0, int ref1, Mix& mix) {
     const bool both = ref0 >= 0 && ref1 >= 0;
     if (set.weighting == Weighting::Explicit) {
         const int denom = static_cast<int>(plane ? set.chroma_denom : set.luma_denom);
-        const Weight a = ref0 >= 0 ? set.weights[0][ref0][plane] : Weight{0, 0};
-        const Weight b = ref1 >= 0 ? set.weights[1][ref1][plane] : Weight{0, 0};
+        const int shift = set.mbaff && s.field_mb ? 1 : 0;  // a pair's field macroblock: the frame's weights
+        const Weight a = ref0 >= 0 ? set.weights[0][ref0 >> shift][plane] : Weight{0, 0};
+        const Weight b = ref1 >= 0 ? set.weights[1][ref1 >> shift][plane] : Weight{0, 0};
         if (both)
             mix = {a.weight, b.weight, 1 << denom, denom + 1, (a.offset + b.offset + 1) >> 1};
         else {
@@ -189,7 +190,7 @@ bool mix_of(const State& s, int plane, int ref0, int ref1, Mix& mix) {
         return true;
     }
     if (set.weighting == Weighting::Implicit && both) {
-        const int w1 = s.implicit[ref0][ref1];
+        const int w1 = s.implicit[s.table()][ref0][ref1];
         if (w1 == 32)
             return false;
         mix = {64 - w1, w1, 32, 6, 0};
@@ -204,7 +205,7 @@ void block(State& s, int x, int y, int w, int h) {
     const int quarter = (y / 8) * 2 + x / 8, cell = (y / 4) * 4 + x / 4;
     const int ref0 = info.ref[0][quarter], ref1 = info.ref[1][quarter];
     const int left = static_cast<int>(s.mbx) * 16 + x, top = static_cast<int>(s.mby) * 16 + y;
-    const int width = static_cast<int>(s.width) * 16, height = static_cast<int>(s.rows) * 16;
+    const int width = static_cast<int>(s.width) * 16;
     alignas(16) std::uint8_t held[2][kRow * 16];
     for (int plane = 0; plane < 3; plane++) {
         const Plane& out = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;
@@ -219,15 +220,25 @@ void block(State& s, int x, int y, int w, int h) {
             const int ref = list ? ref1 : ref0;
             if (ref < 0)
                 continue;
-            const RefPlanes& r = s.refs[list][ref];
+            const Ref r = s.ref(list, ref);
+            const bool field = r.structure != kFrame, low = r.structure == kBottom;
+            const int height = static_cast<int>(s.height) * (field ? 8 : 16);
+            const Picture& p = *r.picture;
+            const auto view = [&](std::uint8_t* data, int stride) {
+                return Plane{data + (low ? stride : 0), field ? stride * 2 : stride};
+            };
             const int mx = info.mv[list][cell][0], my = info.mv[list][cell][1];
             std::uint8_t* to = direct ? d : held[used++];
             const int ts = direct ? out.stride : kRow;
-            if (!plane)
-                luma(to, ts, r.y, width, height, left + (mx >> 2), top + (my >> 2), mx & 3, my & 3, bw, bh);
-            else
-                chroma(to, ts, plane == 1 ? r.cb : r.cr, width / 2, height / 2, (left >> 1) + (mx >> 3),
-                       (top >> 1) + (my >> 3), mx & 7, my & 7, bw, bh);
+            if (!plane) {
+                luma(to, ts, view(p.luma, p.stride), width, height, left + (mx >> 2), top + (my >> 2), mx & 3, my & 3,
+                     bw, bh);
+                continue;
+            }
+            // The chroma samples of a field of the other parity lie a quarter of a line away.
+            const int cy = field ? my + 2 * (static_cast<int>(s.parity) - low) : my;
+            chroma(to, ts, view(plane == 1 ? p.cb : p.cr, p.chroma_stride), width / 2, height / 2, (left >> 1) + (mx >> 3),
+                   (top >> 1) + (cy >> 3), mx & 7, cy & 7, bw, bh);
         }
         if (mixed)
             mix.apply(d, out.stride, held[0], both ? held[1] : held[0], bw, bh);
@@ -269,22 +280,28 @@ void predict_inter(State& s) {
 void prepare_weights(State& s) {
     if (s.set.weighting != Weighting::Implicit)
         return;
-    const std::int32_t order = std::min(s.set.current->top_order, s.set.current->bottom_order);
-    for (unsigned i = 0; i < 32; i++)
-        for (unsigned j = 0; j < 32; j++) {
-            s.implicit[i][j] = 32;
-            const RefPlanes &a = s.refs[0][i], &b = s.refs[1][j];
-            if (!a.picture || !b.picture || a.picture->long_term || b.picture->long_term)
-                continue;
-            const int td = clip3(-128, 127, b.order - a.order);
-            if (!td)
-                continue;
-            const int tb = clip3(-128, 127, order - a.order);
-            const int tx = (16384 + std::abs(td / 2)) / td;
-            const int scale = clip3(-1024, 1023, (tb * tx + 32) >> 6) >> 2;
-            if (scale >= -64 && scale <= 128)
-                s.implicit[i][j] = static_cast<std::int16_t>(scale);
-        }
+    const Picture& current = *s.set.current;
+    for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
+        const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
+                                 : t == 2 || s.set.field                    ? current.bottom_order
+                                               : std::min(current.top_order, current.bottom_order);
+        for (unsigned i = 0; i < 32; i++)
+            for (unsigned j = 0; j < 32; j++) {
+                s.implicit[t][i][j] = 32;
+                const Ref a = t ? field_of(s.refs[0][i >> 1], (t - 1) ^ (i & 1)) : s.refs[0][i];
+                const Ref b = t ? field_of(s.refs[1][j >> 1], (t - 1) ^ (j & 1)) : s.refs[1][j];
+                if (!a.picture || !b.picture || a.picture->long_term || b.picture->long_term)
+                    continue;
+                const int td = clip3(-128, 127, b.order - a.order);
+                if (!td)
+                    continue;
+                const int tb = clip3(-128, 127, order - a.order);
+                const int tx = (16384 + std::abs(td / 2)) / td;
+                const int scale = clip3(-1024, 1023, (tb * tx + 32) >> 6) >> 2;
+                if (scale >= -64 && scale <= 128)
+                    s.implicit[t][i][j] = static_cast<std::int16_t>(scale);
+            }
+    }
 }
 
 }  // namespace vitaemu::h264
