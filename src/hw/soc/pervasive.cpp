@@ -1,5 +1,7 @@
 #include "hw/soc/pervasive.h"
 
+#include <utility>
+
 namespace vitaemu {
 
 namespace {
@@ -32,6 +34,8 @@ void Pervasive::reset() {
     bus_status_ = kStatusAtReset;
     vbus_events_ = 0;  // the cable stays where it is
     tell_vbus();
+    if (std::exchange(card_events_, 0) && on_memory_card)
+        on_memory_card(false);
     if (venezia)
         venezia->reset();
     if (vip)
@@ -47,7 +51,6 @@ namespace {
 bool is_zero(Addr o) {
     switch (o) {
     case 0x02F0: case 0x0300: case 0x0304: case 0x0308:
-    case 0x10F40:  // no memory card
         return true;
     default:
         return false;
@@ -69,9 +72,9 @@ bool is_kernel_block(Addr o) {
     return (o >= 0x070 && o <= 0x0F0 && o != 0x078 && o != 0x07C && o != 0x09C && !(o >= 0x0B4 && o <= 0x0BC) && o != 0x0EC)
            || (o >= 0x100 && o <= 0x114) || o == 0x010 || o == 0x030 || o == 0x034 || (o >= 0x178 && o <= 0x180);
 }
-// Words that say which of the USB ports' analogue parts became ready (they always are), or
-// what the memory card did: nothing. Ones written clear them.
-bool is_quiet_state(Addr o) { return o == 0x10F34 || o == 0x10F44; }
+// Says which of the USB ports' analogue parts became ready (they always are). Ones written clear it.
+bool is_quiet_state(Addr o) { return o == 0x10F34; }
+constexpr Addr kCard = 0x10F40, kCardEvents = 0x10F44, kMsifReset = 0x10B0;
 constexpr Addr kUsbReady = 0x10F30, kUsbReset = 0x1090, kUsbGate = 0x2090, kVbus = 0x10F50, kVbusEvents = 0x10F54, kVbusMask = 0x10F58;
 constexpr unsigned kUsbPorts = 3;
 constexpr Addr kVeneziaReset = 0x1030, kVeneziaDoorbells = 0x6000;
@@ -188,6 +191,10 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
         return vbus_;
     if (offset == kVbusEvents)
         return vbus_events_;
+    if (offset == kCard)
+        return card_;
+    if (offset == kCardEvents)
+        return card_events_;
     if (is_calibration(offset))
         return 0;  // not calibrated: the loader then leaves the rails alone (STANDINS)
     if (!is_storage(offset))
@@ -211,6 +218,13 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && offset == kVbusEvents) {
         vbus_events_ &= ~value;
         return tell_vbus();
+    }
+    if (size == 4 && offset == kCardEvents) {
+        const bool was = card_events_ != 0;
+        card_events_ &= ~value;
+        if (was && !card_events_ && on_memory_card)
+            on_memory_card(false);
+        return;
     }
     if (size == 4 && is_bus_operation(offset)) {
         if (value != 1) {
@@ -258,6 +272,8 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         on_vip_reset(value & 1);
     if (offset == kVipClock && on_vip_clock)
         on_vip_clock(value);
+    if (offset == kMsifReset && on_msif_reset)
+        on_msif_reset(value & 1);
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
     if ((offset == kPspHold || offset == kPspReset || offset == kPspGate || offset == kPspClockOn ||
@@ -275,6 +291,14 @@ void Pervasive::set_vbus(unsigned port, bool on) {
     vbus_ ^= 1u << port;
     vbus_events_ |= 1u << (4 * port + !on);
     tell_vbus();
+}
+
+void Pervasive::set_memory_card(bool in) {
+    if (std::exchange(card_, in) == static_cast<std::uint32_t>(in))
+        return;
+    card_events_ |= in ? 2 : 1;
+    if (on_memory_card)
+        on_memory_card(true);
 }
 
 void Pervasive::tell_vbus() {

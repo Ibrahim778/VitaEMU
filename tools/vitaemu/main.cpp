@@ -58,7 +58,7 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
-        "              [--hdmi <file>] [--scene room] [--keep-writes]\n"
+        "              [--hdmi <file>] [--memory-stick <file>] [--scene room] [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--measure]\n"
         "\n"
@@ -89,7 +89,7 @@ void usage(std::FILE* to) {
         "       is a finger on the front.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
-        "       stick left|right <x> <y>, cable in|out, network in|out, hdmi in|out, charger in|out,\n"
+        "       stick left|right <x> <y>, cable in|out, network in|out, hdmi in|out, charger in|out, memory stick in|out,\n"
         "       battery <percent>, tilt <pitch> <roll>, turn <yaw>, both in degrees and slowly with\n"
         "       in <milliseconds> behind, shake or still. The keys work when it is over.\n"
         "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
@@ -121,6 +121,10 @@ void usage(std::FILE* to) {
         "--hdmi connects a monitor to the kit's HDMI socket, and writes what it shows at the end of\n"
         "       the run to a PNG file. The cable is in from the start; the input's hdmi in|out moves\n"
         "       it. The sound then goes there, and is heard like any other. Without it there is no HDMI.\n"
+        "--memory-stick puts an ordinary Memory Stick PRO into the memory card slot, as large as the\n"
+        "       file it is given, up to 32 GB. It is in from the start; the input moves it. Without it\n"
+        "       the slot is empty. The console's 3.65 firmware finds such a stick and refuses it: it\n"
+        "       takes only the Vita's own memory cards, which prove themselves with a certificate.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
@@ -161,7 +165,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"scene", true}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"scene", true}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -267,6 +271,7 @@ RunRequest request_from(const Options& options) {
         Controls start;
         start.network_adapter = Plugs(options.count("usb") != 0, options.count("network") != 0).network_at_first();
         start.hdmi_cable = options.count("hdmi") != 0;
+        start.memory_stick = options.count("memory-stick") != 0;
         const Bytes text = read_file(it->second);
         try {
             request.input = parse_input_script(std::string(text.begin(), text.end()), start);
@@ -347,6 +352,10 @@ int run(const Options& options) {
         throw UsageError("--battery takes a percentage, from 1 to 100");
     if (!syscon_firmware && options.count("hdmi"))
         throw UsageError("--hdmi needs --syscon firmware");
+    if (!syscon_firmware && options.count("memory-stick"))
+        throw UsageError("--memory-stick needs --syscon firmware");
+    if (const auto it = options.find("memory-stick"); it != options.end())  // it is only read
+        request.memory_stick = FileBlockDevice::open(it->second, false);
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");

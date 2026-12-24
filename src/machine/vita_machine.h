@@ -37,6 +37,7 @@
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/i2c.h"
 #include "hw/soc/spi_master.h"
+#include "hw/soc/msif.h"
 #include "hw/syscon/ernie_board.h"
 #include "hw/usb/host_ports.h"
 #include "hw/usb/net_adapter.h"
@@ -61,7 +62,7 @@ inline constexpr Addr ddrc0 = 0xE6000000, ddrc1 = 0xE5880000;
 inline constexpr Addr venezia_ram = 0x1F840000;  // the Cmep's second secure RAM: one memory
 inline constexpr Addr gpio1 = 0xE0100000, spi0 = 0xE0A00000, i2c0 = 0xE0500000, dmac5 = 0xE0410000, iftu0 = 0xE5020000, cif0 = 0xE3020000, csi0 = 0xE3050000, dsi0 = 0xE5050000, gpu = 0xE8400000;
 inline constexpr Addr gpio0 = 0xE20A0000, uart0 = 0xE2030000, pervasive = 0xE3100000;
-inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000;
+inline constexpr Addr sdif0 = 0xE0B00000, sdif1 = 0xE0C00000, sdif2 = 0xE0C10000, msif = 0xE0900000;
 inline constexpr Addr long_timer0 = 0xE20B1000, long_timer5 = 0xE20B6000, word_timer0 = 0xE20B7000;  // a page each: 0-5 and 0-7
 inline constexpr Addr vfp_interrupts = 0xE3320000;   // a page for each core
 // The debug SDIO's two functions: a development kit's links to its communication processor.
@@ -159,6 +160,13 @@ public:
     // What the monitor shows, as the memory is now. False: nothing.
     bool hdmi_picture(Picture& out);
     const char* hdmi_dark() const;  // why nothing, as far as it is the cable's or the transmitter's doing; or null
+
+    // An ordinary Memory Stick for the memory card slot, as large as `storage`. Before the first
+    // `run`; without it the slot stays empty. FormatError for a size that no stick has.
+    void attach_memory_stick(std::shared_ptr<BlockDevice> storage);
+    // In or out, which set_controls does too. std::logic_error if it goes in without attach_memory_stick.
+    void set_memory_stick(bool in);
+    Msif& msif() { return *msif_; }
 
     // The cable of the kit's communication processor. Before the first `run`; its owner says
     // CpNetwork::detached before this machine goes.
@@ -302,6 +310,7 @@ private:
     void map_vip();
     void map_devkit();
     void map_usb();
+    void map_msif();
     void map_psp();
     void on_psp_words();  // pervasive's words for the PSP's core
     void deliver_event();
@@ -339,6 +348,8 @@ private:
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::unique_ptr<HdmiTransmitter> hdmi_;
+    std::shared_ptr<Msif> msif_;
+    std::unique_ptr<MemoryStick> stick_;
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;
     Picoseconds vip_instruction_ = 0;     // 0: it has no clock

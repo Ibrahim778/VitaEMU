@@ -1829,7 +1829,7 @@ void pervasive_kept_words() {
     p.reset();
     each([&](Addr o) { here(o, p.read(o, 4) == (o == 0x1020 ? 1u : 0u)); });
     CHECK(!diag.stopped());
-    // Beside them: what the memory card did, which takes a write and stays 0, and calibration words.
+    // Beside them: words that take a write and stay 0, and calibration words.
     for (const Addr o : {Addr{0x10F34}, Addr{0x10F44}}) {
         p.write(o, 4, 0xFFFF'FFFF);
         CHECK(p.read(o, 4) == 0 && !p.poke(o, 1));

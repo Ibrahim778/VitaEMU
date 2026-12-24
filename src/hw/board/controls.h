@@ -44,6 +44,7 @@ struct Controls {
     };
     Charge battery{};
     bool hdmi_cable = false;       // to a monitor; it has a socket of its own
+    bool memory_stick = false;     // in the memory card slot
     Motion motion{};
     bool operator==(const Controls&) const = default;
 };

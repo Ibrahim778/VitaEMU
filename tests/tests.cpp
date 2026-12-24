@@ -771,6 +771,7 @@ int main(int argc, char** argv) {
     register_board_tests(all);
     register_display_tests(all);
     register_hdmi_tests(all);
+    register_msif_tests(all);
     register_venezia_tests(all);
     register_venezia_sound_tests(all);
     register_venezia_jpeg_tests(all);

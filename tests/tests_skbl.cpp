@@ -872,6 +872,45 @@ void run_command_real_to_a9() {
     std::printf("  report lines: %zu with --until 0xa9, %zu without\n", to_a9.size(), whole.size());
 }
 
+// An ordinary Memory Stick in the memory card slot: the kernel's driver gives the slot its supply,
+// reads what the stick says of itself, asks for the proof that only Sony's cards have, hears that
+// the stick has no such command, and takes the supply away. docs/hardware/msif.md.
+void kernel_refuses_memory_stick() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    std::vector<std::string> said;
+    s.vm.cmep.diag.set_sink([&](const std::string& line) {
+        const std::size_t at = line.find("memory stick: ");
+        if (at != std::string::npos)
+            said.push_back(line.substr(at + 14));
+    });
+    s.vm.cmep.diag.enable(Channel::Emmc, true);
+    auto file = std::make_shared<MemoryBlockDevice>(65536);
+    s.vm.attach_memory_stick(file);
+    Controls in, out;
+    in.memory_stick = true;
+    s.vm.set_controls(in);
+    const auto run = [&](unsigned ms) {
+        for (unsigned i = 0; i < ms && !s.vm.cmep.diag.stopped(); i++)
+            s.vm.run(1'000'000);
+    };
+    const std::vector<std::string> refusal = {"power on", "command 24", "command 48", "power off"};
+    for (unsigned i = 0; i < 150 && said.size() < refusal.size() && !s.vm.cmep.diag.stopped(); i++)
+        run(100);
+    run(500);  // and that was all: it does not try again
+    CHECK(said == refusal);
+    // Out, and in again: the same once more.
+    s.vm.set_controls(out);
+    run(500);
+    CHECK(said == refusal);
+    said.clear();
+    s.vm.set_controls(in);
+    run(1500);
+    CHECK(said == refusal && !s.vm.cmep.diag.stopped());
+}
+
 }  // namespace
 
 void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -887,6 +926,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_finds_hub"] = [] { finds_hub(NetAdapter::Kind::Smsc); };
     tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
     tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
+    tests["kernel_refuses_memory_stick"] = kernel_refuses_memory_stick;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

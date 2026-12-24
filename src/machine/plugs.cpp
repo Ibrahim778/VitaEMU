@@ -12,6 +12,8 @@ void Plugs::check(const std::vector<InputStep>& steps) const {
             throw std::invalid_argument("the network's adapter goes in, and there is no network: say which with --network");
         if (s.controls.hdmi_cable && !monitor_)
             throw std::invalid_argument("the HDMI cable goes in, and there is no monitor: --hdmi gives one");
+        if (s.controls.memory_stick && !stick_)
+            throw std::invalid_argument("the memory stick goes in, and there is none: say which with --memory-stick");
         if (s.controls.usb_cable && s.controls.network_adapter)
             throw std::invalid_argument("the USB cable and the network's adapter are in at once, and the console has one connector for both");
     }

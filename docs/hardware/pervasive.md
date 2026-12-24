@@ -96,8 +96,9 @@ neither side is refused a register only the other is known to use.
 | `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it as its motion driver starts; with a battery to report that is before the logo |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |
 | `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |
-| `0x10F34`, `0x10F44` | what happened on the memory card: nothing |
-| `0x10F40` | what is plugged in there: nothing |
+| `0x10F34` | takes a write and stays 0 |
+| `0x10F40` | bit 0: a stick is in the memory card slot (`docs/hardware/msif.md`) |
+| `0x10F44` | what happened there: bit 0 it went, bit 1 it came; ones written clear them. While one is set, interrupt 60 is up |
 | `0x10F50` | a bit for each USB port with voltage on its cable |
 | `0x10F54` | two bits a port, from bit 4n: that it came, that it went; a one clears one. While one is set and not masked, the port's interrupt (171 for port 2) is up |
 | `0x10F58` | the mask: a one keeps that bit from the interrupt |

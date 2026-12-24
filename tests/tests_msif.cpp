@@ -1,0 +1,642 @@
+// The memory card slot: its controller and an ordinary Memory Stick in it. docs/hardware/msif.md.
+#include <algorithm>
+#include <cstdint>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "hw/board/memory_stick.h"
+#include "hw/soc/msif.h"
+#include "hw/soc/pervasive.h"
+#include "machine/input_script.h"
+#include "machine/plugs.h"
+#include "machine/vita_machine.h"
+#include "test_util.h"
+
+using namespace vitaemu;
+
+namespace {
+
+constexpr Addr kRam = 0x40000000, kHost = 0xE0900000;
+constexpr Picoseconds kMicro = 1'000'000;
+constexpr std::uint32_t kHostReset = 0x8000, kHostSet = 0x6025, kSerialBus = 0x80;
+constexpr std::uint32_t kReady = 0x1000, kTimeout = 0x0100, kCalls = 0x2000, kFifo = 0x4000;
+
+Bytes pattern(std::uint64_t lba) {
+    Bytes out(kSectorSize);
+    for (std::size_t i = 0; i < out.size(); i++)
+        out[i] = static_cast<std::uint8_t>(i * 7 + lba * 31 + (i >> 8));
+    return out;
+}
+
+struct Rig {
+    Scheduler scheduler;
+    Bus bus;
+    Diagnostics diag;
+    std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x90000);
+    std::shared_ptr<MemoryBlockDevice> file = std::make_shared<MemoryBlockDevice>(4096);
+    MemoryStick stick{file, diag};
+    unsigned hz = 18'500'000, alarms = 0;
+    bool line = false;
+    std::shared_ptr<Msif> host =
+        std::make_shared<Msif>(bus, diag, scheduler, [this] { return scheduler.now(); }, [this] { alarms++; });
+
+    explicit Rig(bool with_stick = true) {
+        for (std::uint64_t lba = 0; lba < 8; lba++)
+            file->write(lba, 1, pattern(lba));
+        bus.map_ram(kRam, ram, 0, 0x90000, "ram");
+        bus.map_device(kHost, 0x1000, host);
+        bus.set_observer(&diag);
+        host->on_interrupt = [this](bool level) { line = level; };
+        host->card_clock = [this] { return hz; };
+        host->set_power(true);
+        if (with_stick)
+            host->plug(&stick);
+        w(0x3C, 2, kHostReset);
+        w(0x3C, 2, kHostSet | kSerialBus);
+        scheduler.advance(10'000 * kMicro);
+    }
+    std::uint32_t r(Addr o, unsigned size) {
+        std::uint32_t v = 0;
+        CHECK(bus.read(kHost + o, size, v));
+        return v;
+    }
+    void w(Addr o, unsigned size, std::uint32_t v) { CHECK(bus.write(kHost + o, size, v)); }
+    // The clock goes to the next event. How long that took.
+    Picoseconds next() {
+        const Picoseconds left = scheduler.until_next_event();
+        CHECK(left != UINT64_MAX);
+        scheduler.advance(left);
+        return left;
+    }
+    // A packet to the stick. The status at its end, without what the stick does then.
+    std::uint32_t send(unsigned kind, const Bytes& data) {
+        w(0x30, 2, kind << 12 | static_cast<unsigned>(data.size()));
+        Bytes all = data;
+        all.resize((data.size() + 7) / 8 * 8);
+        for (std::size_t i = 0; i < all.size(); i += 8) {
+            CHECK(r(0x38, 2) & kFifo);
+            w(0x34, 4, rd32(all, i));
+            w(0x34, 4, rd32(all, i + 4));
+        }
+        CHECK(!(r(0x38, 2) & (kFifo | kReady)) && !line);
+        next();
+        CHECK(line);
+        const std::uint32_t status = r(0x38, 2);
+        CHECK(!line);  // read away
+        return status;
+    }
+    Bytes receive(unsigned kind, unsigned size) {
+        w(0x30, 2, kind << 12 | size);
+        CHECK(!(r(0x38, 2) & kFifo));
+        next();
+        Bytes all;
+        while (all.size() < size) {
+            CHECK((r(0x38, 2) & (kFifo | kReady)) == kFifo);
+            for (unsigned i = 0; i < 2; i++) {
+                all.resize(all.size() + 4);
+                wr32(all, all.size() - 4, r(0x34, 4));
+            }
+        }
+        CHECK(line && (r(0x38, 2) & (kFifo | kReady | kTimeout)) == kReady);
+        all.resize(size);
+        return all;
+    }
+    std::uint32_t command(unsigned code) {  // the stick's answer to it
+        CHECK((send(tpc::command, {static_cast<std::uint8_t>(code)}) & 0xFF00) == kReady);
+        next();
+        CHECK(line);
+        return r(0x38, 2);
+    }
+    void four_bits() {
+        CHECK(send(tpc::set_registers, {2, 1, 0x10, 1}) == kReady);
+        CHECK(send(tpc::write_register, {0}) == kReady);
+        w(0x3C, 2, kHostSet);
+        hz = 37'000'000;
+    }
+    void program(std::initializer_list<std::uint16_t> code, unsigned mode = 0xE0) {
+        w(0x02, 2, 0);
+        for (const std::uint16_t word : code)
+            w(0x20, 2, word);
+        CHECK(r(0x02, 2) == code.size());
+        w(0x00, 2, mode);
+        w(0x02, 2, 0);
+    }
+    void start() { w(0x00, 2, r(0x00, 2) | 1); }
+    // Until it is over; the result.
+    std::uint32_t finish() {
+        while (!(r(0x00, 2) & 4))
+            next();
+        CHECK(line && !(r(0x00, 2) & 1));
+        w(0x00, 2, r(0x00, 2) | 8);
+        CHECK(!line && !(r(0x00, 2) & 0xD));
+        return r(0x08, 2);
+    }
+    std::uint32_t result(std::initializer_list<std::uint16_t> code, unsigned mode = 0xE0) {
+        program(code, mode);
+        start();
+        return finish();
+    }
+    void long_command(unsigned code, unsigned count, std::uint32_t sector) {
+        for (const unsigned b : {code, count >> 8, count, sector >> 24, sector >> 16, sector >> 8, sector})
+            w(0x24, 1, b & 0xFF);
+        w(0x10, 2, count);
+    }
+    void channel(Addr data, Addr next_piece, std::uint32_t control) {
+        w(0x90, 4, data);
+        w(0x94, 4, next_piece);
+        w(0x98, 4, control);
+    }
+    bool stopped_for(const std::string& word) const { return diag.stopped() && diag.report().detail.find(word) != std::string::npos; }
+};
+
+// Asks for sectors and takes them as long as the stick has some.
+const std::initializer_list<std::uint16_t> kReader = {
+    0x2721, 0x9807, 0x0308, 0x89B8, 0x0020, 0xFFDF,  // 0: the command; 3: are there data?
+    0xA188, 0x27A2, 0x2A00, 0x0308,                  // 6: no, to 14; 7: a sector
+    0x8460, 0x0000, 0xA1F7, 0x0000,                  // 10: one less; 12: some are left, to 3
+    0x4700, 0x0007, 0x0301};                         // 14: code 7
+
+void memory_stick_sizes() {
+    Diagnostics diag;
+    // What it says of its size comes to the file's own.
+    const auto told = [&](std::uint64_t sectors) {
+        MemoryStick stick(std::make_shared<MemoryBlockDevice>(sectors), diag);
+        stick.set_power(true);
+        (void)stick.begun();
+        stick.finish();
+        CHECK(stick.take(tpc::long_command, Bytes{0x24, 0, 1, 0, 0, 0, 0}) && stick.begun() == MemoryStick::kAccess);
+        stick.finish();
+        Bytes a(512);
+        CHECK(stick.give(tpc::read_long_data, a));
+        const auto big = [&](std::size_t at) { return static_cast<std::uint32_t>(a[at] << 8 | a[at + 1]); };
+        CHECK(big(0) == 0xA5C3 && a[4] == 1 && a[0x18] == 0x10);
+        const std::size_t info = big(0x12);
+        CHECK(big(0x10) == 0 && big(0x14) == 0 && big(0x16) == 96 && info >= 0x1A0 && info + 96 <= a.size());
+        CHECK(a[info] == 2 && big(info + 44) == 512 && big(info + 4) > big(info + 6) && a[info + 56] == 0);
+        CHECK(!(a[info + 46] & 0xC0));
+        return std::uint64_t{big(info + 2)} * big(info + 6);
+    };
+    for (const std::uint64_t sectors : {32ull, 65536ull, 32ull * 0xF800, 64ull * 0x7C01, 1ull << 26})
+        CHECK(told(sectors) == sectors);
+    for (const std::uint64_t sectors : {0ull, 31ull, 33ull, 32ull * 0xF801, (1ull << 26) + 2048})
+        CHECK(throws<FormatError>([&] { told(sectors); }));
+    CHECK(!diag.stopped());
+}
+
+void memory_stick_answers() {
+    Rig rig;
+    CHECK(rig.alarms > 0);
+    // Who it is: a PRO, nothing else, and not write protected.
+    CHECK(rig.send(tpc::set_registers, {0, 8, 0x10, 8}) == kReady);
+    CHECK(rig.receive(tpc::read_register, 8) == (Bytes{0, 0x80, 0, 0, 1, 0, 0, 0}));
+    CHECK(rig.receive(tpc::get_interrupt, 1) == Bytes{0x80});
+    // The commands of a Vita memory card: refused, and one it has is not. On the serial bus the
+    // stick calls, and does not say what for.
+    for (unsigned code = 0x48; code <= 0x4B; code++) {
+        CHECK(rig.command(code) == kCalls);
+        CHECK(rig.receive(tpc::get_interrupt, 1) == Bytes{0x01});
+    }
+    CHECK(rig.command(0x25) == kCalls && rig.receive(tpc::get_interrupt, 1) == Bytes{0x80});
+    // On four lines it does.
+    rig.four_bits();
+    CHECK(rig.command(0x48) == (kCalls | 0x01));
+    CHECK(rig.command(0x25) == (kCalls | 0x80));
+    // Two sectors by packets, with the command's numbers in registers.
+    CHECK((rig.send(tpc::set_registers, {0x10, 8, 0x11, 6}) & 0xFF00) == kReady);
+    CHECK((rig.send(tpc::write_register, {0, 2, 0, 0, 0, 3}) & 0xFF00) == kReady);
+    CHECK(rig.receive(tpc::read_register, 8) == (Bytes{0, 0, 2, 0, 0, 0, 3, 0}));
+    CHECK(rig.command(0x20) == (kCalls | 0x20));
+    CHECK(rig.receive(tpc::read_long_data, 512) == pattern(3));
+    CHECK(rig.next() == MemoryStick::kGap && rig.r(0x38, 2) == (kCalls | 0x20));
+    CHECK(rig.receive(tpc::read_long_data, 512) == pattern(4));
+    rig.next();
+    CHECK(rig.r(0x38, 2) == (kCalls | 0x80));
+    // Then there is nothing left to give.
+    rig.w(0x30, 2, 0x2200);
+    rig.next();
+    CHECK(rig.line && (rig.r(0x38, 2) & (kTimeout | kReady)) == kTimeout);
+    // Past its end, and none at all
+    for (const Bytes& numbers : {Bytes{0, 2, 0, 0, 0x0F, 0xFF}, Bytes{0, 0, 0, 0, 0, 0}}) {
+        CHECK((rig.send(tpc::write_register, numbers) & 0xFF00) == kReady);
+        CHECK(rig.command(0x20) == (kCalls | 0xC0));
+    }
+    CHECK(!rig.diag.stopped());
+    // It begins anew with its supply, and says nothing without.
+    rig.host->set_power(false);
+    rig.w(0x30, 2, 0x7001);
+    rig.next();
+    CHECK(rig.r(0x38, 2) == kTimeout);
+    rig.host->set_power(true);
+    CHECK(rig.stick.bus_width() == 1);
+    rig.w(0x3C, 2, kHostSet | kSerialBus);
+    CHECK(rig.receive(tpc::get_interrupt, 1) == Bytes{0});  // it starts
+    const Picoseconds left = rig.next();
+    CHECK(left > 4'000 * kMicro && left < MemoryStick::kStart);
+    CHECK(!rig.line && !(rig.r(0x38, 2) & kCalls));  // and does not call for that
+    CHECK(rig.receive(tpc::get_interrupt, 1) == Bytes{0x80});
+}
+
+// What an ordinary stick could do and this one does not have stops the run by its name.
+void memory_stick_not_modelled() {
+    for (const unsigned code : {0x10u, 0x11u, 0x21u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
+        Rig rig;
+        rig.w(0x30, 2, 0xE001);
+        rig.w(0x34, 4, code);
+        rig.w(0x34, 4, 0);
+        rig.next();
+        char name[24];
+        std::snprintf(name, sizeof name, "command %02x", code);
+        CHECK(rig.diag.report().kind == "memory stick" && rig.stopped_for(name));
+    }
+    const auto packet = [](unsigned kind, const Bytes& window, unsigned size, unsigned value) {
+        Rig rig;
+        CHECK(rig.send(tpc::set_registers, window) == kReady);
+        rig.w(0x30, 2, kind << 12 | size);
+        if (kind >= 8) {
+            rig.w(0x34, 4, value);
+            rig.w(0x34, 4, 0);
+        }
+        rig.next();
+        return rig.diag.stopped() ? rig.diag.report().detail : std::string();
+    };
+    CHECK(packet(tpc::write_register, {0, 1, 0x10, 1}, 1, 0).empty());
+    CHECK(packet(tpc::write_register, {0, 1, 0x10, 1}, 1, 0x40).find("bus") != std::string::npos);  // eight lines
+    CHECK(packet(tpc::write_register, {0, 1, 0x0F, 1}, 1, 0).find("register 0f") != std::string::npos);
+    CHECK(packet(tpc::write_register, {0, 1, 0x17, 2}, 2, 0).find("register 17") != std::string::npos);
+    CHECK(packet(tpc::write_register, {0, 1, 0x10, 2}, 1, 0).find("packet 0b of 1") != std::string::npos);
+    CHECK(packet(tpc::read_register, {0x17, 2, 0x10, 1}, 2, 0).find("register 17") != std::string::npos);
+    CHECK(packet(tpc::read_register, {0, 2, 0x10, 1}, 1, 0).find("packet 04 of 1") != std::string::npos);
+    CHECK(packet(tpc::write_short_data, {0, 1, 0x10, 1}, 8, 0).find("packet 0c of 8") != std::string::npos);
+    CHECK(packet(tpc::read_short_data, {0, 1, 0x10, 1}, 8, 0).find("packet 03 of 8") != std::string::npos);
+}
+
+void msif_registers() {
+    Rig rig(false);
+    // After a reset
+    rig.w(0x3C, 2, kHostReset);
+    CHECK(rig.r(0x3C, 2) == 0x20A5 && rig.r(0x38, 2) == 0);
+    // The words the driver writes down after an error
+    for (const Addr o : {0x04, 0x08, 0x10, 0x14, 0x18, 0x1C, 0x2C, 0x30, 0x38, 0x40, 0x44, 0x80, 0x84, 0x88, 0x8C, 0x90, 0x94, 0x98, 0x9C, 0xA0})
+        CHECK(rig.r(o, 4) == 0);
+    rig.w(0x0C, 4, 0x1234'5678);
+    rig.w(0x10, 2, 0x4321);
+    rig.w(0x00, 2, 0x90);
+    rig.w(0x02, 2, 0xAB);
+    CHECK(rig.r(0x0C, 4) == 0x1234'5678 && rig.r(0x10, 2) == 0x4321 && rig.r(0x00, 4) == 0x00AB'0090);
+    for (Addr o = 0x80; o <= 0xA0; o += 4)
+        rig.w(o, 4, 0x1000 + o);
+    for (Addr o = 0x80; o <= 0xA0; o += 4)
+        CHECK(rig.r(o, 4) == 0x1000 + o);
+    rig.w(0x04, 2, 4);
+    CHECK(rig.r(0x04, 2) == 4 && rig.r(0xA0, 4) == 0x10A0 && rig.r(0x02, 2) == 0xAB);
+    // Its reset ends by itself and takes the interface's settings along; DMA is not in it.
+    rig.w(0x04, 2, 1);
+    CHECK(rig.r(0x04, 2) == 0 && rig.r(0xA0, 4) == 0 && rig.r(0x00, 4) == 0 && rig.r(0x0C, 4) == 0 && rig.r(0x90, 4) == 0x1090);
+    rig.host->reset();
+    CHECK(rig.r(0x90, 4) == 0 && !rig.diag.stopped());
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x06, 2}, {0x14, 2}, {0x20, 2}, {0x24, 1}, {0x28, 2}, {0x34, 4}, {0x38, 1}, {0x48, 4}, {0x80, 2}, {0xA4, 4}, {0x100, 4}})
+        CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->read(o, size); }));
+    for (const auto& [o, size] : {std::pair<Addr, unsigned>{0x00, 4}, {0x08, 2}, {0x16, 2}, {0x20, 4}, {0x24, 2}, {0x28, 4}, {0x34, 4}, {0x40, 4}, {0xA4, 4}})
+        CHECK(throws<UnmappedOffset>([&, o = o, size = size] { rig.host->write(o, size, 0); }));
+    for (const auto& [o, value] : {std::pair<Addr, unsigned>{0x00, 2}, {0x00, 0x100}, {0x02, 0x100}, {0x04, 2}}) {
+        Rig other(false);
+        other.w(o, 2, value);
+        CHECK(other.stopped_for("unknown bits"));
+    }
+    constexpr unsigned kClocks[][2] = {{0, 12'000'000}, {1, 24'000'000}, {2, 48'000'000}, {3, 12'000'000}, {0x10000, 18'500'000}, {0x10001, 37'000'000}, {0x10002, 55'500'000}, {0x10003, 12'000'000}, {0x10011, 37'000'000}};
+    for (const auto& [select, hz] : kClocks)
+        CHECK(Msif::clock_of(select) == hz);
+}
+
+void msif_packets() {
+    Rig rig;
+    // How long one is on the bus: its kind, its data, a checksum of two bytes, and 8 clocks
+    const auto takes = [&](unsigned clocks) {
+        rig.w(0x30, 2, 0x7001);
+        const Picoseconds time = rig.next(), wanted = clocks * 1'000'000'000'000ull / rig.hz;
+        CHECK(time + 100 > wanted && time < wanted + 100);
+        CHECK(rig.r(0x38, 2) & kFifo);
+        rig.r(0x34, 4);
+        CHECK(rig.r(0x38, 2) & kFifo);  // always two words
+        rig.r(0x34, 4);
+        CHECK((rig.r(0x38, 2) & 0xFF00) == kReady && !rig.line);
+    };
+    takes(40);
+    rig.hz = 12'000'000;
+    takes(40);
+    rig.four_bits();
+    takes(16);
+    // Events stay for whoever does not read them away; ones written clear them, and only them.
+    rig.w(0x3C, 2, kHostSet & ~0x4000u);
+    rig.w(0x30, 2, 0xE001);
+    rig.w(0x34, 4, 0x25);
+    rig.w(0x34, 4, 0);
+    rig.next();
+    rig.next();
+    CHECK(rig.r(0x38, 2) == (kCalls | kReady | 0x80) && rig.r(0x38, 4) == (kCalls | kReady | 0x80) && rig.line);
+    rig.w(0x38, 2, kReady);
+    CHECK(rig.r(0x38, 2) == (kCalls | 0x80) && rig.line);
+    rig.w(0x38, 2, kCalls);
+    CHECK(rig.r(0x38, 2) == 0x80 && !rig.line);
+    // It does not hear the stick with the bit for that clear.
+    rig.w(0x3C, 2, kHostSet & ~kCalls);
+    rig.w(0x30, 2, 0xE001);
+    rig.w(0x34, 4, 0x25);
+    rig.w(0x34, 4, 0);
+    rig.next();
+    CHECK(rig.r(0x38, 2) == kReady);
+    rig.next();
+    CHECK(rig.r(0x38, 2) == 0x80 && !rig.line);
+    // On the wrong bus, after a reset of this side only, nobody answers.
+    rig.w(0x3C, 2, kHostReset);
+    rig.w(0x3C, 2, kHostSet | kSerialBus);
+    rig.w(0x30, 2, 0x7001);
+    rig.next();
+    CHECK(rig.line && rig.r(0x38, 2) == kTimeout);
+    // A reset forgets a packet; so does nobody else.
+    rig.w(0x30, 2, 0x7001);
+    rig.w(0x3C, 2, kHostReset);
+    CHECK(rig.scheduler.until_next_event() == UINT64_MAX);
+    CHECK(throws<UnmappedOffset>([&] { rig.host->read(0x34, 4); }) && throws<UnmappedOffset>([&] { rig.host->write(0x34, 4, 0); }));
+    // An empty slot
+    rig.host->plug(nullptr);
+    rig.w(0x30, 2, 0x7001);
+    rig.next();
+    CHECK((rig.r(0x38, 2) & 0xFF00) == kTimeout && !rig.diag.stopped());
+
+    const auto stops = [](std::uint32_t word, const char* why, unsigned hz = 12'000'000, bool twice = false) {
+        Rig bad;
+        bad.hz = hz;
+        if (twice)
+            bad.w(0x30, 2, 0x7001);
+        bad.w(0x30, 2, word);
+        return bad.stopped_for(why);
+    };
+    CHECK(stops(0x1001, "no known kind") && stops(0x5008, "no known kind") && stops(0x7000, "without data"));
+    CHECK(stops(0x7001, "no clock", 0) && stops(0x7001, "another", 12'000'000, true));
+}
+
+void msif_programs() {
+    Rig rig;
+    // Halts with a code of their own, at one past the instruction; the way out has the code set before
+    CHECK(rig.result({0x0000}) == 0x5040 && rig.r(0x02, 2) == 1);
+    CHECK(rig.result({0x0005}, 0x60) == 0x4245);
+    CHECK(rig.result({0x4700, 0x000B, 0x0301}, 0x90) == 0x404B && rig.r(0x02, 2) == 3);
+    CHECK(rig.result({0x0301}) == 0x5040);  // that code is gone
+    // Ways: always, if equal, if not, backwards
+    CHECK(rig.result({0xA282, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0xA283, 0x0001, 0x0002, 0xA2FF}) == 0x5042);
+    CHECK(rig.result({0x8900, 0x0000, 0x0000, 0xA082, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0x8900, 0x0000, 0x0000, 0xA182, 0x0001, 0x0002}) == 0x5041);
+    CHECK(rig.result({0x8900, 0x0001, 0x0000, 0xA082, 0x0001, 0x0002}) == 0x5041);
+    CHECK(rig.result({0x8900, 0x0001, 0xFFFE, 0xA182, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0x8900, 0x0001, 0x0001, 0xA182, 0x0001, 0x0002}) == 0x5041);  // that bit does not count
+    // Counting, and waiting between: 3 times 4 ticks
+    const Picoseconds from = rig.scheduler.now();
+    CHECK(rig.result({0x4400, 0x0003, 0x0204, 0x8460, 0x0000, 0xA1FD, 0x0000}) == 0x5040);
+    CHECK(rig.scheduler.now() - from == 1'200 * kMicro && rig.r(0x10, 2) == 0);
+    // Whether the stick can be written: the upper byte of the program's word is the lower one here
+    CHECK(rig.r(0x28, 4) == 0 && rig.result({0x4600, 0x0100, 0x62A9, 0x0000}) == 0x5040 && rig.r(0x28, 4) == 1);
+    // The stick's interrupt register, in the upper byte
+    CHECK(rig.result({0x24A1, 0x7001, 0x8AB4, 0x8000, 0x7FFF, 0xA082, 0x0001, 0x0002}) == 0x5042);
+    CHECK(rig.result({0x24A1, 0x7001, 0x89B4, 0x8000, 0x0000, 0x8900, 0x8000, 0x0000, 0xA082, 0x0001, 0x0002}) == 0x5042);
+    // A command with its data in the program: STOP. Its call is the program's, not the status's.
+    CHECK(rig.result({0x3421, 0x9807, 0x2500, 0x0000, 0x0000, 0x0000, 0x0308, 0x0000}) == 0x5040);
+    CHECK(rig.r(0x38, 2) == 0 && rig.stick.interrupt() == 0x80);
+    // Without the bit that lets it read events away it ends at the first packet.
+    rig.w(0x3C, 2, (kHostSet | kSerialBus) & ~0x4000u);
+    CHECK(rig.result({0xA282, 0x0000, 0x24A1, 0x7001, 0x0000}) == 0x4020 && rig.r(0x02, 2) == 4);
+    rig.w(0x3C, 2, kHostSet | kSerialBus);
+    // Told to end: over at once, and neither halted nor failed
+    rig.program({0x0308, 0x0000});
+    rig.start();
+    CHECK(rig.r(0x00, 2) == 0xE1 && rig.scheduler.until_next_event() == UINT64_MAX);
+    rig.w(0x00, 2, 0xE0);
+    CHECK(rig.finish() == 0x4000);
+    rig.program({0x02FF, 0x0000});
+    rig.start();
+    rig.w(0x00, 2, 0xE0);
+    CHECK(rig.finish() == 0x4000 && rig.scheduler.until_next_event() == UINT64_MAX);
+    rig.program({0x24A1, 0x7001, 0x0000});
+    rig.start();
+    rig.w(0x04, 2, 1);  // and its reset ends it without a word
+    CHECK(rig.r(0x00, 2) == 0 && !rig.line && rig.scheduler.until_next_event() == UINT64_MAX);
+    // The stick is gone
+    rig.host->plug(nullptr);
+    CHECK(rig.result({0x24A1, 0x7001, 0x0000}) == 0x4020 && !rig.diag.stopped());
+
+    const auto stops = [](std::initializer_list<std::uint16_t> code, const std::string& why) {
+        Rig bad;
+        bad.program(code);
+        bad.start();
+        return bad.stopped_for(why);
+    };
+    for (const int code : {0x0010, 0x0100, 0x0300, 0x030B, 0x24A2, 0x27A4, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461, 0x89B5, 0xA002, 0xA380, 0xE000})
+        CHECK(stops({static_cast<std::uint16_t>(code), 0, 0}, "is not known"));
+    CHECK(stops({0x4700, 0x0010}, "is not known") && stops({0x24A1, 0x7002}, "is not known"));
+    CHECK(stops({0xA280}, "never ends") && stops({0x2721, 0x9807}, "not written"));
+    const auto during = [](Addr o, unsigned value, const char* why) {
+        Rig bad;
+        bad.program({0x0308, 0x0000});
+        bad.start();
+        bad.w(o, 2, value);
+        return bad.stopped_for(why);
+    };
+    CHECK(during(0x02, 0, "address") && during(0x20, 0, "written") && during(0x30, 0x7001, "while a program runs"));
+}
+
+void msif_reads_sectors() {
+    Rig rig;
+    rig.four_bits();
+    // Three sectors into two pieces of memory, the second from a descriptor
+    const Addr one = kRam + 0x1000, two = kRam + 0x3000, list = kRam + 0x100;
+    const auto piece = [&](Addr at, Addr data, Addr next, std::uint32_t control) {
+        for (const std::uint32_t v : {data, next, control}) {
+            CHECK(rig.bus.write(at, 4, v));
+            at += 4;
+        }
+    };
+    const auto memory = [&](Addr at, std::size_t size) {
+        Bytes out(size);
+        CHECK(rig.bus.read_block(at, out));
+        return out;
+    };
+    const auto joined = [](std::initializer_list<unsigned> sectors) {
+        Bytes out;
+        for (const unsigned lba : sectors) {
+            const Bytes p = pattern(lba);
+            out.insert(out.end(), p.begin(), p.end());
+        }
+        return out;
+    };
+    const auto run = [&](unsigned count, unsigned sector) {
+        rig.program(kReader);
+        rig.long_command(0x20, count, sector);
+        rig.start();
+        const Picoseconds from = rig.scheduler.now();
+        CHECK(rig.finish() == 0x5040 && rig.r(0x02, 2) == 14 && rig.r(0x10, 2) == 0);
+        return rig.scheduler.now() - from;
+    };
+    piece(list, two, 0, 0x8000'0000 | 0x140);
+    rig.channel(one, list, 0xC000'0000 | 0x40);
+    run(3, 2);
+    Bytes both = memory(one, 0x100);
+    const Bytes rest = memory(two, 0x500);
+    both.insert(both.end(), rest.begin(), rest.end());
+    CHECK(both == joined({2, 3, 4}));
+    CHECK(memory(one + 0x100, 0x20) == Bytes(0x20) && memory(two + 0x500, 0x20) == Bytes(0x20));
+    // A length of 0 is 65536 words
+    rig.channel(one, 0, 0x8007'0000);
+    run(2, 5);
+    CHECK(memory(one, 1024) == joined({5, 6}));
+    // What it says of itself, by the same way
+    rig.channel(one, 0, 0x8007'0080);
+    rig.program(kReader);
+    rig.long_command(0x24, 1, 0);
+    rig.start();
+    CHECK(rig.finish() == 0x5040 && memory(one, 2) == (Bytes{0xA5, 0xC3}));
+    // How long a sector more takes, by the card's clock: a console's figures, within 2 %
+    constexpr double kMeasured[][2] = {{12e6, 5.7}, {18.5e6, 8.6}, {24e6, 11.1}, {37e6, 16.6}, {48e6, 18.8}, {55.5e6, 18.8}};
+    for (const auto& [hz, megabytes] : kMeasured) {
+        rig.hz = static_cast<unsigned>(hz);
+        rig.channel(one, 0, 0x8007'0000);
+        const Picoseconds short_one = run(1, 0);
+        rig.channel(one, 0, 0x8007'0000);
+        const double each = static_cast<double>(run(101, 0) - short_one) / 100;
+        const double found = 512e6 / each;
+        CHECK(found > 0.98 * megabytes && found < 1.02 * megabytes);
+    }
+    // Refused, and past the end: no data, so the program goes its other way
+    for (const unsigned code : {0x48u, 0x20u}) {
+        rig.program(kReader);
+        rig.long_command(code, 1, 4096);
+        rig.start();
+        CHECK(rig.finish() == 0x5047 && rig.r(0x02, 2) == 17);
+    }
+    // The stick goes while the program waits for it: that lasts until the driver has enough.
+    rig.program(kReader);
+    rig.long_command(0x20, 1, 0);
+    rig.start();
+    rig.next();
+    rig.host->plug(nullptr);
+    CHECK(rig.scheduler.until_next_event() == UINT64_MAX && (rig.r(0x00, 2) & 5) == 1 && !rig.diag.stopped());
+
+    const auto stops = [](Addr data, Addr next, std::uint32_t control, const char* why) {
+        Rig bad;
+        bad.four_bits();
+        bad.channel(data, next, control);
+        bad.program(kReader);
+        bad.long_command(0x20, 1, 0);
+        bad.start();
+        while (!bad.diag.stopped())
+            bad.next();
+        return bad.stopped_for(why);
+    };
+    CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+    Rig full;
+    full.long_command(0x20, 1, 0);
+    full.w(0x24, 1, 0);
+    CHECK(full.stopped_for("more than 7"));
+}
+
+void pervasive_memory_card() {
+    Diagnostics diag;
+    Pervasive p(diag, nullptr, 0);
+    std::vector<bool> line;
+    p.on_memory_card = [&](bool level) { line.push_back(level); };
+    CHECK(p.read(0x10F40, 4) == 0 && p.read(0x10F44, 4) == 0);
+    p.set_memory_card(false);  // it is not there anyway
+    CHECK(line.empty());
+    p.set_memory_card(true);
+    CHECK(p.read(0x10F40, 4) == 1 && p.read(0x10F44, 4) == 2 && line == std::vector<bool>{true});
+    p.set_memory_card(true);
+    CHECK(line.size() == 1);
+    p.set_memory_card(false);
+    CHECK(p.read(0x10F40, 4) == 0 && p.read(0x10F44, 4) == 3);
+    p.write(0x10F44, 4, 2);
+    CHECK(p.read(0x10F44, 4) == 1 && line.back());
+    p.write(0x10F44, 4, 1);
+    CHECK(p.read(0x10F44, 4) == 0 && !line.back());
+    CHECK(throws<UnmappedOffset>([&] { p.write(0x10F40, 4, 1); }));
+    // The card stays over a reset, what happened does not.
+    p.set_memory_card(true);
+    p.reset();
+    CHECK(p.read(0x10F40, 4) == 1 && p.read(0x10F44, 4) == 0 && !line.back());
+    std::vector<bool> held;
+    p.on_msif_reset = [&](bool on) { held.push_back(on); };
+    p.write(0x10B0, 4, 1);
+    p.write(0x10B0, 4, 0);
+    p.write(0x10B4 - 0x24, 4, 1);  // another block's
+    CHECK(held == (std::vector<bool>{true, false}) && !diag.stopped());
+}
+
+void memory_stick_in_the_machine() {
+    VitaMachine m;
+    const auto w = [&](Addr at, unsigned size, std::uint32_t v) { CHECK(m.arm_bus.write(at, size, v)); };
+    const auto r = [&](Addr at, unsigned size) {
+        std::uint32_t v = 0;
+        CHECK(m.arm_bus.read(at, size, v));
+        return v;
+    };
+    const auto pending = [&](unsigned id) { return r(armmap::gic_distributor + 0x200 + id / 32 * 4, 4) >> id % 32 & 1; };
+    constexpr Addr kCard = 0xE3110F40, kEvents = 0xE3110F44;
+    CHECK(throws<std::logic_error>([&] { m.set_memory_stick(true); }));
+    m.set_memory_stick(false);
+    CHECK(r(kCard, 4) == 0 && !pending(60));
+    m.attach_memory_stick(std::make_shared<MemoryBlockDevice>(32));
+    CHECK(throws<std::logic_error>([&] { m.attach_memory_stick(std::make_shared<MemoryBlockDevice>(32)); }));
+    m.set_memory_stick(true);
+    CHECK(r(kCard, 4) == 1 && r(kEvents, 4) == 2 && pending(60));
+    w(kEvents, 4, 2);
+    CHECK(!pending(60) && !pending(61));
+    // The controller has a clock of its own, a gate and a reset.
+    m.msif().set_power(true);
+    w(0xE31030B0, 4, 0x10000);
+    w(0xE31020B0, 4, 1);
+    w(armmap::msif + 0x3C, 2, 0x60A5);
+    w(armmap::msif + 0x30, 2, 0x7001);
+    m.scheduler.advance(m.scheduler.until_next_event());
+    CHECK(r(armmap::msif + 0x38, 2) == 0x4000 && !pending(61));
+    r(armmap::msif + 0x34, 4);
+    r(armmap::msif + 0x34, 4);
+    CHECK(pending(61) && r(armmap::msif + 0x38, 2) == 0x1000 && !pending(61));
+    w(0xE31010B0, 4, 1);
+    CHECK(r(armmap::msif + 0x3C, 2) == 0x20A5);
+    w(0xE31010B0, 4, 0);
+    CHECK(!m.cmep.diag.stopped());
+    m.set_memory_stick(false);
+    CHECK(r(kCard, 4) == 0 && r(kEvents, 4) == 1 && pending(60));
+    w(0xE31020B0, 4, 0);
+    w(armmap::msif + 0x30, 2, 0x7001);
+    CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail.find("no clock") != std::string::npos);
+}
+
+void memory_stick_script() {
+    Controls start;
+    start.memory_stick = true;
+    const auto steps = parse_input_script("100 memory stick out\n200 memory stick in\n300 lift\n", start);
+    CHECK(steps.size() == 3 && !steps[0].controls.memory_stick && steps[1].controls.memory_stick && steps[2].controls.memory_stick);
+    for (const char* wrong : {"100 memory stick", "100 memory stick up", "100 memory card in", "100 memory in", "100 memory stick in now"})
+        CHECK(throws<std::invalid_argument>([&] { parse_input_script(wrong); }));
+    CHECK(!throws<std::invalid_argument>([&] { Plugs(true, true, true, true).check(steps); }));
+    CHECK(throws<std::invalid_argument>([&] { Plugs(true, true, true).check(steps); }));
+    CHECK(Plugs(true, false, false, true).stick_at_first() && !Plugs(true, true, true).stick_at_first());
+}
+
+}  // namespace
+
+void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
+    tests["memory_stick_sizes"] = memory_stick_sizes;
+    tests["memory_stick_answers"] = memory_stick_answers;
+    tests["memory_stick_not_modelled"] = memory_stick_not_modelled;
+    tests["msif_registers"] = msif_registers;
+    tests["msif_packets"] = msif_packets;
+    tests["msif_programs"] = msif_programs;
+    tests["msif_reads_sectors"] = msif_reads_sectors;
+    tests["pervasive_memory_card"] = pervasive_memory_card;
+    tests["memory_stick_in_the_machine"] = memory_stick_in_the_machine;
+    tests["memory_stick_script"] = memory_stick_script;
+}
