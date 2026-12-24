@@ -60,8 +60,10 @@ the run, and silence after its end. The PC's microphone is never used: it would 
 owner's room in a file, and no run would come out twice.
 
 A film that Photos records with a tone in the file plays back with that tone, each second of it in
-its place. A quiet one comes out 11.8 dB louder than the file, and from somewhere between an eighth and a quarter of full
-strength the firmware holds it back. That is not the codec: memory gets what the file has.
+its place. A quiet one comes out 11.8 dB louder than the file, and from somewhere between an
+eighth and a quarter of full strength on the firmware holds it back. That is not the codec:
+memory gets what the file has.
 
 Tested by `audio_codec_registers`, `audio_codec_records`, `microphone_plays_file`,
-`sound_input_follows_clock`, `dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.
+`sound_input_follows_clock`, `vita_machine_records`, `dmac_paces_sound`,
+`sound_track_places_and_mixes` and `sound_file_is_wav`.
