@@ -388,8 +388,8 @@ void VitaMachine::map_devkit() {
 
 // The PSP side: src/hw/psp. Its video RAM is the compatibility RAM; its banks and its
 // LCD DMA reach into the video memory and the DRAM.
-// Port 2 is the connector's: a console on a PC's cable. The device controller of port 1 is not
-// modelled, and nothing can be plugged into the host controllers.
+// Port 2 is the connector's: a console on a PC's cable, or a host with the network's adapter.
+// The device controller of port 1 is not modelled.
 void VitaMachine::map_usb() {
     for (unsigned n = 0; n < 3; n++) {
         const auto host = usb_ports_[n] = std::make_shared<UsbHostPorts>("usb host " + std::to_string(n), arm_bus, cmep.diag, scheduler, [this] { return now(); });
@@ -435,11 +435,12 @@ void VitaMachine::set_usb_cable(bool in) {
     udc_->set_cable(in);
 }
 
-void VitaMachine::attach_network(NetLink& network, const Lan9500::Mac& mac) {
+void VitaMachine::attach_network(NetLink& network, const Lan9500::Mac& mac, bool through_hub) {
     if (network_)
         throw std::logic_error("VitaMachine: there is a network already");
     network_ = &network;
     mac_ = mac;
+    through_hub_ = through_hub;
 }
 
 VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to)
@@ -449,7 +450,13 @@ VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& t
     network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
     chip.set_cable(true);
     chip.set_powered(true);
-    port.plug(&chip);
+    if (machine.through_hub_) {
+        hub = std::make_unique<UsbHub>(machine.cmep.diag, machine.scheduler);
+        hub->plug(1, &chip);
+        port.plug(hub.get());
+    } else {
+        port.plug(&chip);
+    }
 }
 
 VitaMachine::Adapter::~Adapter() {

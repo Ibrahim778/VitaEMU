@@ -245,7 +245,7 @@ add_library(vitaemu_hw STATIC
     src/hw/arm/pl310.cpp
     src/hw/arm/gic.cpp
     src/hw/devkit/debug_sdio.cpp
-    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/lan9500.cpp
+    src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/ohci_lists.cpp src/hw/usb/usb_hub.cpp src/hw/usb/lan9500.cpp
     src/hw/usb/udc.cpp
     src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
@@ -358,7 +358,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
-    tests/tests_ehci.cpp tests/tests_lan9500.cpp tests/tests_router.cpp tests/tests_network.cpp
+    tests/tests_ehci.cpp tests/tests_ohci.cpp tests/tests_lan9500.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
     tests/tests_vs0patch.cpp)
@@ -398,13 +398,17 @@ set(motion_update_tests
     )
 
 # The network, a list for each part of it.
+set(ohci_tests
+    ohci_port ohci_handover ohci_control ohci_bulk ohci_errors ohci_done_queue ohci_frames ohci_periodic ohci_unknown
+    usb_hub_ports usb_hub_speeds usb_hub_unknown
+    )
 set(ehci_tests
     ehci_port ehci_async ehci_enumerate ehci_budget ehci_unknown ehci_unplug ehci_idle
     )
 
 set(lan9500_tests
     lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_send
-    lan9500_receive lan9500_filter lan9500_queue lan9500_unknown lan9500_power)
+    lan9500_receive lan9500_filter lan9500_queue lan9500_full_speed lan9500_unknown lan9500_power)
 
 set(router_tests
     router_arp router_dhcp router_dhcp_broken router_icmp router_udp router_fragments router_dns router_timing router_drops router_garbage
@@ -421,7 +425,7 @@ set(router_tcp_tests
     router_tcp_close_outside router_tcp_reset router_tcp_limits router_tcp_soak router_tcp_garbage router_tcp_test_host router_tcp_page)
 
 set(network_tests
-    network_plug network_refused)
+    network_plug network_hub network_refused)
 
 set(net_record_tests
     net_record_file net_record_end net_replay net_replay_alarms net_replay_differences net_replay_missing
@@ -433,7 +437,7 @@ set(vs0patch_tests
     vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
-        ${ehci_tests} ${lan9500_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
+        ${ehci_tests} ${ohci_tests} ${lan9500_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
         ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests} ${vs0patch_tests}
         motion_device_info motion_samples motion_sleep motion_blocks motion_slices
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
@@ -543,7 +547,7 @@ foreach(t
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
-        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter skbl_repeatable
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub skbl_repeatable
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes
         h264_sub_pixels h264_p_and_b h264_deblocking h264_broken_slices
@@ -560,7 +564,7 @@ add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)
 set_tests_properties(vitaemu_rejects_unknown_options PROPERTIES TIMEOUT 300)
 # These run the real firmware slowly, or more than once.
-set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
+set_tests_properties(kernel_starts kernel_starts_silent kernel_shows_logo kernel_finds_adapter kernel_finds_hub skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model run_command_real_to_a9 kit_text_real_365
                      PROPERTIES TIMEOUT 900)
 # Each of these boots once and leaves a digest of its run; skbl_same_run compares them.
 set(digest_tests kernel_starts skbl_repeatable skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh)

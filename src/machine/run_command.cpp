@@ -345,7 +345,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
         }
         if (network) {
-            on->attach_network(*network, mac);
+            on->attach_network(*network, mac, request.usb_hub);
             on->set_controls(user);  // and so does the adapter
         }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +

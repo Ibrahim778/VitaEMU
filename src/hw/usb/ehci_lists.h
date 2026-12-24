@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 #include "core/bus.h"
-#include "hw/usb/usb_link.h"
+#include "hw/usb/usb_node.h"
 
 namespace vitaemu {
 
@@ -31,13 +31,12 @@ public:
 
     explicit EhciLists(Bus& memory) : memory_(memory) {}
     // The device is at address 0 again.
-    void bus_reset() { address_ = 0, next_address_ = kNone; }
+    void bus_reset() { node_.reset(); }
     // device: who answers, or nullptr for nobody. Both throw EhciFault.
     void asynchronous(Addr head, UsbLink* device, Pass& pass);
     void periodic(Addr entry, UsbLink* device, Pass& pass);  // entry: this frame's in the frame list
 
 private:
-    static constexpr unsigned kNone = 0x100;
     template <std::size_t N>
     std::array<std::uint32_t, N> words(Addr at) const;
     void store(Addr at, std::uint32_t value);
@@ -46,8 +45,7 @@ private:
     void buffer(std::array<std::uint32_t, 12>& head, std::uint8_t* data, std::uint32_t size, bool to_memory);
 
     Bus& memory_;
-    // The device's address as far as it can be seen: SET_ADDRESS goes through here.
-    unsigned address_ = 0, next_address_ = kNone;
+    UsbNode node_;
 };
 
 }  // namespace vitaemu

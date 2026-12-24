@@ -143,8 +143,6 @@ void unknown_stops() {
     };
     CHECK(stops({{0x54, 0x100}}));               // reset of a port with nobody there
     CHECK(stops({{0x18, 8}}));                   // rollovers are not told
-    CHECK(stops({{0x204, 0x80}, {0x208, 2}}));   // a transfer
-    CHECK(stops({{0x204, 0x80}, {0x208, 4}}));
     Rig g;
     for (Addr at : {0x2Cu, 0x58u, 0x100u, 0x258u, 0xFFCu})
         CHECK(throws<UnmappedOffset>([&] { (void)g.r(at); }));
