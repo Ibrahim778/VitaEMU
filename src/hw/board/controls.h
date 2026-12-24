@@ -1,5 +1,5 @@
 // What the user does to the console: the buttons, the sticks, the fingers on the front panel,
-// the cable at the bottom, and how it is held.
+// the cable at the bottom, the charger, and how it is held.
 #pragma once
 
 #include <array>
@@ -34,6 +34,15 @@ struct Controls {
     // In the connector at the bottom: one of them, or none.
     bool usb_cable = false;        // to a PC
     bool network_adapter = false;  // for a network's cable
+    // The charger, which has a socket of its own.
+    bool charger = false;
+    // How full somebody made the battery; it counts when `turn` changes.
+    struct Charge {
+        std::uint8_t percent = 0;
+        std::uint8_t turn = 0;
+        bool operator==(const Charge&) const = default;
+    };
+    Charge battery{};
     Motion motion{};
     bool operator==(const Controls&) const = default;
 };

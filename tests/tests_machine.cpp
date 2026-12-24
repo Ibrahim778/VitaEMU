@@ -4232,7 +4232,12 @@ void input_script_reads() {
     const auto plugs = parse_input_script("1000 lift\n2000 network out\n3000 network in\n", in);
     CHECK(plugs.size() == 3 && plugs[0].controls.network_adapter && !plugs[1].controls.network_adapter && plugs[2].controls.network_adapter);
     CHECK(!parse_input_script("1000 lift")[0].controls.network_adapter);
-    for (const char* bad : {"press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "10 cable", "10 cable up", "10 network", "10 network off", "99999999999 lift"}) {
+    // The charger and the battery: a battery made as full as it was before counts too.
+    const auto charge = parse_input_script("1000 battery 15\n2000 charger in\n3000 battery 15\n4000 charger out\n5000 battery 100\n");
+    CHECK(charge.size() == 5 && charge[0].controls.battery == (Controls::Charge{15, 1}) && !charge[0].controls.charger);
+    CHECK(charge[1].controls.battery == charge[0].controls.battery && charge[1].controls.charger && charge[2].controls.battery == (Controls::Charge{15, 2}));
+    CHECK(charge[2].controls.charger && !charge[3].controls.charger && charge[4].controls.battery == (Controls::Charge{100, 3}));
+    for (const char* bad : {"10 battery", "10 battery 101", "10 battery -1", "10 charger", "10 charger up", "press cross", "10 press", "10 press crosses", "10 tap 960 0", "10 tap 1", "10 dance", "10 lift 3", "-1 lift", "10 stick up 1 1", "10 cable", "10 cable up", "10 network", "10 network off", "99999999999 lift"}) {
         bool refused = false;
         try {
             (void)parse_input_script(std::string("1 lift\n") + bad);

@@ -156,7 +156,8 @@ final 0x40.
 After a sleep the same loader starts from the eMMC, and the syscon's wake-up reason sends it another way. It resumes the
 DRAM controller without clearing the memory, looks for the kernel's magic word in the first page, and takes the KBL
 parameters (`0x4001FD00`), the resume context (`0x4001FF00`) and the ARM's vectors (`0x40000000`) from DRAM instead
-of reading the kernel boot loader. The only progress code the ARM shows then is `0x8A`.
+of reading the kernel boot loader. The ARM shows `0x81` to `0x88` as at a cold start, banner included, then `0x8A`
+where a cold start goes on with `0x89` and `0xA1`.
 
 The boot loader's resume code runs from the scratchpad at address 0, with its tables at `+0x4000`, the context at
 `+0x1000`. It relies on two things of a Cortex-A9 that are nobody's promise

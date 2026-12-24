@@ -21,10 +21,15 @@ bool kept(std::uint8_t number) { return std::find(std::begin(kKept), std::end(kK
 // The charger. The first byte of its version is what makes the firmware look after the charge.
 constexpr std::uint8_t kVersion = 0xA0, kStatus = 0xA1, kUsbStatus = 0xA2, kFirstKept = 0xA3, kLastKept = 0xA8;
 constexpr std::uint8_t kVersionBytes[2] = {0x80, 0x31};
-constexpr std::uint8_t kOnAdapter = 0x01, kBatteryIn = 0x02, kCharging = 0x04;  // status, first byte
-constexpr std::uint8_t kAdapterCharges = 0x40;                                  // register 0xA3, first byte
-constexpr std::uint8_t kBatteryChargeOff = 0x80;                                // register 0xA3, second byte
-constexpr std::uint8_t kAdapterChargeOn = 0x20;                                 // status, second byte
+constexpr std::uint8_t kOnAdapter = 0x01, kBatteryIn = 0x02, kCharging = 0x04;               // status, first byte
+constexpr std::uint8_t kChargeRuns = 0x10, kAdapterChargeOn = 0x20, kUsbChargeOn = 0x80;    // second byte
+constexpr std::uint8_t kUsbIsPc = 0x04, kUsbVoltage = 0x40, kUsbMayCharge = 0x80;            // the USB side, second byte
+constexpr std::uint8_t kUsbChargeOff = 0x80, kAdapterChargeOff = 0x40;                       // register 0xA3, first byte
+constexpr std::uint8_t kLightFollows = 0x04, kLightOn = 0x01;                                // the same
+constexpr std::uint8_t kBatteryChargeOff = 0x80;                                             // register 0xA3, second byte
+// The first byte of 0xA4 to 0xA6: how much goes into the battery, out of the adapter and out of the
+// USB cable, 100 mA for each step of its upper half. The syscon does not write what the chip begins with.
+constexpr unsigned kChargeCurrent = 1, kAdapterCurrent = 2, kUsbCurrent = 3, kPerStep = 100;
 
 // The gauge's standard commands.
 constexpr std::uint8_t kControl = 0x00, kTemperature = 0x06, kVoltage = 0x08, kRemaining = 0x10, kFull = 0x12,
@@ -107,6 +112,9 @@ void BatteryChip::take_write() {
         return;
     if (number_ >= kFirstKept && number_ <= kLastKept && n == 3) {
         charger_[number_ - kFirstKept] = {bytes_[1], bytes_[2]};
+        set_[number_ - kFirstKept] = true;
+        if (on_change)
+            on_change();
         return;
     }
     if (number_ == kControl && n == 3) {
@@ -121,7 +129,7 @@ void BatteryChip::take_write() {
 
 std::uint16_t BatteryChip::word(std::uint8_t number) const {
     const Battery& b = battery_;
-    const unsigned remaining = b.full_mah * std::min(b.percent, 100u) / 100;
+    const unsigned remaining = b.left_mah.value_or(b.full_mah * std::min(b.percent, 100u) / 100);
     switch (number) {
         case kControl:
             if (order_ == kDeviceType)
@@ -148,6 +156,29 @@ std::uint16_t BatteryChip::word(std::uint8_t number) const {
     throw UnmappedOffset(kBattery, number);
 }
 
+ChargeLimits BatteryChip::limits() const {
+    ChargeLimits out;
+    out.battery = !(charger_[0][1] & kBatteryChargeOff);
+    out.charger = !(charger_[0][0] & kAdapterChargeOff);
+    out.usb = !(charger_[0][0] & kUsbChargeOff);
+    const auto current = [this](unsigned n, unsigned first) { return set_[n] ? (charger_[n][0] >> 4) * kPerStep : first; };
+    out.charge_ma = current(kChargeCurrent, out.charge_ma);
+    out.charger_ma = current(kAdapterCurrent, out.charger_ma);
+    out.usb_ma = current(kUsbCurrent, out.usb_ma);
+    return out;
+}
+
+bool BatteryChip::charging() const {
+    const ChargeLimits may = limits();
+    if (!may.battery || !((battery_.charger && may.charger) || (battery_.usb && may.usb)))
+        return false;
+    return counted_ ? battery_.milliamps > 0 : battery_.percent < 100;
+}
+
+// Told to follow, it is lit while the battery is charging. The syscon makes it blink by
+// telling it so and not in turn.
+bool BatteryChip::light() const { return (charger_[0][0] & kLightOn) || ((charger_[0][0] & kLightFollows) && charging()); }
+
 std::uint8_t BatteryChip::read() {
     if (read_ > 1)
         throw UnmappedOffset(kBattery, number_);
@@ -156,15 +187,15 @@ std::uint8_t BatteryChip::read() {
         return static_cast<std::uint8_t>(word(number_) >> 8 * n);
     if (number_ == kVersion)
         return kVersionBytes[n];
-    const std::uint8_t battery_charge = charger_[0][1] & kBatteryChargeOff, adapter_charge = charger_[0][0] & kAdapterCharges;
     if (number_ == kStatus) {
-        const bool charging = battery_.charger && !battery_charge && battery_.percent < 100;
+        const ChargeLimits may = limits();
         if (n == 0)
-            return static_cast<std::uint8_t>(kBatteryIn | (battery_.charger ? kOnAdapter : 0) | (charging ? kCharging : 0));
-        return adapter_charge ? kAdapterChargeOn : 0;
+            return static_cast<std::uint8_t>(kBatteryIn | (battery_.charger ? kOnAdapter : 0) | (charging() ? kCharging : 0));
+        return static_cast<std::uint8_t>((charging() ? kChargeRuns : 0) | (battery_.charger && may.charger ? kAdapterChargeOn : 0) |
+                                         (battery_.usb && may.usb ? kUsbChargeOn : 0));
     }
-    if (number_ == kUsbStatus)  // no USB cable
-        return 0;
+    if (number_ == kUsbStatus)
+        return n && battery_.usb ? kUsbIsPc | kUsbVoltage | kUsbMayCharge : 0;
     if (number_ <= kLastKept)
         return charger_[number_ - kFirstKept][n];
     throw UnmappedOffset(kBattery, number_);

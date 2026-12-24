@@ -46,6 +46,9 @@ constexpr struct {
 // The multi connector: a level that says what is in it, and a pin that a network adapter ties
 // to ground. docs/STANDINS.md 218.
 constexpr unsigned kConnectorPort = 2, kConnectorBit = 0, kConnector = 11, kNothingIn = 0x3FF, kAdapterIn = 0;
+// The battery that empties: the gauge measures once a second, and the console takes this many mA.
+constexpr Picoseconds kGaugeSecond = 1'000'000'000'000;
+constexpr unsigned kLoadOn = 250, kLoadAsleep = 5, kLoadOff = 1;
 constexpr unsigned kFirstStick = 15;  // ANI15 the left one's x, then down to ANI12
 
 bool all_erased(ByteSpan data) {
@@ -110,6 +113,9 @@ struct ErnieBoard::Parts {
     K0rI2c i2c{registers, interrupts, scheduler, diag};
     PowerController power_controller;
     BatteryChip battery_chip;
+    std::optional<BatteryCell> cell;  // none: the battery stays as it was set
+    std::uint64_t next_second = 0;
+    bool light = false;
     K0rHostLink host{ram, registers, interrupts, scheduler, diag};
     K0rSerial touch_link{registers, interrupts, scheduler, diag};
     K0rAdc adc{registers, interrupts, scheduler};
@@ -143,7 +149,10 @@ struct ErnieBoard::Parts {
             adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
         cpu.set_interrupts(&interrupts);
         battery_chip.set_battery(config.battery);
+        if (config.battery_percent)
+            use_cell(*config.battery_percent);
         power_controller.on_change = [this] { motion_changed(); };
+        battery_chip.on_change = [this] { light_changed(); };
         i2c.attach(0xD0, power_controller);
         i2c.attach(0xA4, battery_chip);
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
@@ -219,8 +228,10 @@ struct ErnieBoard::Parts {
             say(power ? "board power on" : "board power off");
         }
         const bool holds_memory = drives_high(9, 1);
-        if (!holds_memory && !power)
+        if (!holds_memory && !power && memory_kept) {
             memory_kept = false;
+            say("the memories lose their power");
+        }
         if (drives_high(1, 7) != soc) {
             soc = !soc;
             if (!soc)
@@ -279,7 +290,39 @@ struct ErnieBoard::Parts {
             pins[kConnectorPort] ^= 1u << kConnectorBit;
             adc.set_level(kConnector, next.network_adapter ? kAdapterIn : kNothingIn);
         }
+        const bool charged = next.battery.turn != controls.battery.turn;
+        if (!cell && (charged || next.charger != controls.charger))
+            use_cell(charged ? next.battery.percent : config.battery.percent);
+        else if (charged)
+            cell->set_percent(next.battery.percent);
         controls = next;
+        if (cell)
+            show_cell();
+    }
+
+    void use_cell(unsigned percent) {
+        cell.emplace(percent);
+        show_cell();
+        next_second = scheduler.schedule(kGaugeSecond, [this] { battery_second(); });
+    }
+
+    void show_cell() {
+        cell->set_supply(controls.charger, controls.usb_cable);
+        battery_chip.set_battery(cell->reading(), true);
+        light_changed();
+    }
+
+    void battery_second() {
+        cell->second(power ? kLoadOn : memory_kept ? kLoadAsleep : kLoadOff, battery_chip.limits());
+        show_cell();
+        next_second = scheduler.schedule(kGaugeSecond, [this] { battery_second(); });
+    }
+
+    void light_changed() {
+        if (battery_chip.light() == light)
+            return;
+        light = !light;
+        say(light ? "charging light on" : "charging light off");
     }
 
     void request(bool level) {
@@ -364,7 +407,15 @@ void ErnieBoard::on_motion(std::function<void(bool, bool)> lines) { parts_->on_m
 bool ErnieBoard::motion_power() const { return parts_->motion_power; }
 void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
-void ErnieBoard::set_battery(const Battery& battery) { parts_->battery_chip.set_battery(battery); }
+void ErnieBoard::set_battery(const Battery& battery) {
+    if (parts_->cell)
+        parts_->scheduler.cancel(parts_->next_second);
+    parts_->cell.reset();
+    parts_->battery_chip.set_battery(battery);
+    parts_->light_changed();
+}
+const Battery& ErnieBoard::battery() const { return parts_->battery_chip.battery(); }
+bool ErnieBoard::charging_light() const { return parts_->battery_chip.light(); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ErnieBoard::Memory ErnieBoard::memory() const {
     const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize), pad = kept.subspan(kKeptScratchpad);

@@ -58,7 +58,7 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
         "              [--keep-writes]\n"
-        "              [--cp-time <seconds>] [--kit-port <n>]\n"
+        "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -88,8 +88,8 @@ void usage(std::FILE* to) {
         "       is a finger on the front.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
         "       <milliseconds> press|release|push <button>, touch|tap <x> <y>, lift, or\n"
-        "       stick left|right <x> <y>, cable in|out, or network in|out. The keys work when it\n"
-        "       is over.\n"
+        "       stick left|right <x> <y>, cable in|out, network in|out, charger in|out, or\n"
+        "       battery <percent>. The keys work when it is over.\n"
         "--usb says what is at the other end of the USB cable, for Content Manager: qcma is a\n"
         "       QCMA that runs on this PC; a folder is offered as it is, with Videos, Music and\n"
         "       Photos in it. The cable is out until U or the input puts it in.\n"
@@ -121,6 +121,9 @@ void usage(std::FILE* to) {
         "--cp-time is the time on the clock of the kit's communication processor as the run\n"
         "       begins, in seconds since 1970; without it, the PC's. A console that has no time\n"
         "       of its own yet takes this one. Give it to have two runs alike.\n"
+        "--battery is how full the battery is as the run begins, from 1 to 100. It then empties, and\n"
+        "       charges while the charger or the USB cable is in, on the machine's own clock. Without\n"
+        "       it, and without charger or battery in the input, it stays at 80 for the whole run.\n"
         "--kit-port opens the development kit's network plug as a TCP port of this PC alone, for\n"
         "       vitaemu-kit, which shows the console's text. It sets the kit's switch 195, so\n"
         "       such a run is not the same as one without it.\n"
@@ -149,7 +152,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -317,12 +320,20 @@ int run(const Options& options) {
         throw UsageError("--usb needs --syscon firmware");
     if (!syscon_firmware && options.count("network"))
         throw UsageError("--network needs --syscon firmware: the model has no connector");
+    const auto battery = options.find("battery");
+    if (!syscon_firmware && battery != options.end())
+        throw UsageError("--battery needs --syscon firmware: the model has no battery");
+    const std::uint64_t percent = battery == options.end() ? 0 : instruction_count("--battery", battery->second, false);
+    if (percent > 100)
+        throw UsageError("--battery takes a percentage, from 1 to 100");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
     const MachineKeys keys = machine_keys_from(page);
     if (syscon_firmware)
         request.syscon = ernie_config_for(console, page);
+    if (battery != options.end())
+        request.syscon->battery_percent = static_cast<unsigned>(percent);
     if (syscon_firmware && options.count("keep-writes")) {
         const auto now = [] { return static_cast<std::uint64_t>(std::time(nullptr)); };
         if (console.clock())

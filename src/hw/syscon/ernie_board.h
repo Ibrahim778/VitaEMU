@@ -21,6 +21,7 @@ struct ErnieConfig {
     Bytes scratchpad;          // 0x100 bytes, which the chip keeps over a reset
     bool power_button = true;  // held from the start (with a clock: from 1.2 s on) until 20 ms after the link opens; false: never pressed
     Battery battery{};         // as the power chips see it (ErnieBoard::set_battery)
+    std::optional<unsigned> battery_percent{};  // in its place one that empties and charges (BatteryCell)
     std::optional<std::uint32_t> clock{};  // kept like the scratchpad: half seconds; none: the chip is new to its battery
 };
 
@@ -70,8 +71,13 @@ public:
     // What the user holds from now on. The button that switched the console on is let go by
     // itself (ErnieConfig::power_button), whatever this says before then.
     void set_controls(const Controls& controls);
-    // The battery and the charger from now on. The firmware looks at them when it next does.
+    // The battery and the charger from now on, and they stay that way. The firmware looks at
+    // them when it next does. A battery that empties and charges (BatteryCell) takes its place with
+    // ErnieConfig::battery_percent, or as Controls name a charge or the charger; the USB cable
+    // counts only then.
     void set_battery(const Battery& battery);
+    const Battery& battery() const;
+    bool charging_light() const;
 
     // What outlives a run: the storage (kNvsStoreSize bytes), the scratchpad and the clock.
     // Throws what read_nvs_journal does.
