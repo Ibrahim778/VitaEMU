@@ -147,7 +147,7 @@ public:
 
     // What the panel shows, as the memory is now. False: it is off, or nothing is sent to it.
     bool picture(Picture& out);
-    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // Dmac::on_sound of the controller of sound
+    std::function<void(Picoseconds from, ByteSpan samples)> on_sound;  // AudioPath::on_sound
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.

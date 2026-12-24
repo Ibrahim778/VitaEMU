@@ -493,10 +493,30 @@ void camera_port_fills_buffers() {
     CHECK(diag.stopped());
 }
 
+// The ends of a transfer of sound: they note what goes over.
+struct Ports : SoundPorts {
+    SoundRate at_rate;
+    bool there = true;
+    std::vector<std::pair<std::uint64_t, std::size_t>> given, taken;  // from which frame on, how many
+    SoundFrame first{};
+    std::optional<SoundRate> rate(std::optional<Addr>, std::optional<Addr>) override { return there ? std::optional(at_rate) : std::nullopt; }
+    unsigned order(std::optional<Addr> from) const override { return from ? 1 : 0; }
+    std::vector<SoundFrame> take(Addr, std::uint64_t at, std::size_t count) override {
+        taken.emplace_back(at, count);
+        return std::vector<SoundFrame>(count, SoundFrame{0x0102, -2});
+    }
+    void give(Addr, std::uint64_t at, SoundRate, bool, const std::vector<SoundFrame>& frames) override {
+        given.emplace_back(at, frames.size());
+        first = frames[0];
+    }
+};
+
 void dmac_paces_sound() {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
     Dma d(4);
+    const auto ports = std::make_shared<Ports>();
+    d.dmac.sound = ports;
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks, 0x1000'1020);
     d.tag(0x1000'1020, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0xFFFF'FFFF);
     d.dmac.write(5 * 0x80 + 0x20, 4, 0x1000'1000);
@@ -511,22 +531,38 @@ void dmac_paces_sound() {
     d.dmac.write(5 * 0x80 + 0x28, 4, 1);
     d.scheduler.advance(kMillisecond);
     CHECK(d.line.size() == 3 && d.dmac.read(5 * 0x80 + 0x24, 4) == 0 && !d.diag.stopped());
-    // It is heard, from when it began; what goes on from one device to another is not again.
-    std::vector<std::pair<Picoseconds, Bytes>> heard;
-    d.dmac.on_sound = [&](Picoseconds from, ByteSpan samples) { heard.emplace_back(from, Bytes(samples.begin(), samples.end())); };
+    CHECK((ports->given == std::vector<std::pair<std::uint64_t, std::size_t>>{{0, 48}, {48, 48}, {96, 48}}));
+    // In the middle of it, what has gone by then can be seen; the rest follows.
+    ports->given.clear();
     d.bus.write(0x1000'0000, 4, 0x1234'5678);
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0100, kPort, kAsks, 0xFFFF'FFFF);
-    d.tag(0x1000'1020, 0xE04A'0240, 0xE042'0100, 0x5500'0000 | 192, kAsks, 0xFFFF'FFFF);
     d.dmac.write(5 * 0x80 + 0x20, 4, 0x1000'1000);
-    d.dmac.write(6 * 0x80 + 0x20, 4, 0x1000'1020);
+    d.scheduler.advance(kMillisecond / 4);
+    d.dmac.catch_up_sound();
+    CHECK(ports->given.size() == 1 && ports->given[0].second == 12 && (ports->first == SoundFrame{0x5678, 0x1234}));
+    d.dmac.catch_up_sound();
+    CHECK(ports->given.size() == 1);
     d.scheduler.advance(kMillisecond);
-    CHECK(heard.size() == 1 && heard[0].first == 3 * kMillisecond && heard[0].second.size() == 192 && rd32(heard[0].second, 0) == 0x1234'5678);
-    // What is recorded is silence.
-    d.bus.write(0x1000'2000, 4, 7);
+    CHECK((ports->given == std::vector<std::pair<std::uint64_t, std::size_t>>{{144, 12}, {156, 36}}));
+    // What is recorded goes to memory.
+    d.bus.write(0x1000'20C0, 4, 7);
     d.tag(0x1000'1000, 0xE042'0000, 0x1000'2000, 0x0500'0000 | 192, 1u << 14, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
     d.scheduler.advance(kMillisecond);
-    CHECK(d.word(0x1000'2000) == 0 && !d.diag.stopped());
+    CHECK(d.word(0x1000'2000) == 0xFFFE'0102 && d.word(0x1000'20BC) == 0xFFFE'0102 && d.word(0x1000'20C0) == 7 && !d.diag.stopped());
+    // At another rate it takes another time: three quarters of the frames in each millisecond.
+    ports->at_rate = {3, 4};
+    d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0x1000'1020);
+    d.tag(0x1000'1020, 0x1000'0000, 0xE04A'0000, kPort, kAsks, 0xFFFF'FFFF);
+    d.dmac.write(0x20, 4, 0x1000'1000);
+    ports->given.clear();
+    d.scheduler.advance(kMillisecond * 133 / 100);
+    CHECK(d.dmac.read(0x4C, 4) == 0x1000'1000);
+    d.scheduler.advance(kMillisecond / 100);
+    CHECK(d.dmac.read(0x4C, 4) == 0x1000'1020 && ports->given.size() == 1 && ports->given[0].second == 48);
+    d.scheduler.advance(kMillisecond * 133 / 100);
+    CHECK(d.dmac.read(0x24, 4) == 0 && ports->given.size() == 2 && ports->given[1].second == 48);
+    ports->at_rate = {};
     // Stopped in the middle, it says nothing more.
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
@@ -535,6 +571,7 @@ void dmac_paces_sound() {
     d.scheduler.advance(10 * kMillisecond);
     CHECK(d.line.size() == before && d.dmac.read(0x24, 4) == 0);
     // A device that is not one of sound
+    ports->there = false;
     d.tag(0x1000'1000, 0x1000'0000, 0xE050'0000, kPort, kAsks, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
     d.scheduler.advance(kMillisecond);

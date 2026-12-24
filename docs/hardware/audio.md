@@ -1,29 +1,80 @@
 # Sound
 
-What memory gives the sound devices is heard: `--window` plays it, `--sound <file>` writes it to a
-WAV file. The devices themselves only let the drivers start and keep their threads in time.
+What leaves the codec is heard: `--window` plays it, `--sound <file>` writes it to a WAV file.
 
 | Block | Address | Here |
 |---|---|---|
-| I2S 0-5, 7 | `0xE0420000` and on, a page of 64 KiB each | keeps settings |
-| mixers 0-2 | `0xE04A0000`, `0xE04B0000`, `0xE04C0000` | keep settings |
-| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings |
-| audio clocks | `0xE04DC000` | keep settings |
-| codec, Wolfson WM1803 | I2C bus 0, `0x1A` | 16-bit registers that keep what they are given; `0x0001` its revision, `0x005D` never busy |
+| I2S 0-5, 7 | `0xE0420000` and on, a page of 64 KiB each, data at `+0x100` | keeps settings; number 7 is the codec's and is heard while bit 0 of `0x04` and of `0x24` is set |
+| mixers 0-2 | `0xE04A0000`, `0xE04B0000`, `0xE04C0000` | `AudioMixer` |
+| S/PDIF | `0xE04D0000`, `0xE04D2000`, `0xE04D3000` | keeps settings; sound sent to it stops the run |
+| audio clocks | `0xE04DC000` | the rates of the mixers' inputs |
+| codec, Wolfson WM1803 | I2C bus 0, `0x1A` | `AudioCodec`; `0x0001` its revision, `0x005D` never busy |
 
-Sound moves by DMA controller 4, whose transfers wait for the device's request (bits 14-23 of
-the command). Such a transfer takes the time that its bytes would play for: 192,000 bytes a
-second (`STANDINS.md`, 107). The driver adds to a chain while it runs, in the word at
-`+0x1C` of its last tag, so that word is read when a tag is done and not before.
+## The way
 
-The driver gives a mixer samples of 16 bits in two channels, 48,000 a second, at `+0x100` and
-`+0x140`; a second transfer takes the result from the mixer (`+0x240`) to the I2S port of the codec.
-`SoundTrack` takes the samples on their way from memory, at the time they play, and adds up what
-plays at once. What goes from one device to another is not counted a second time. The programs
-that the mixers run, their volumes and the codec's are not modelled (`STANDINS.md`, 107). Mixer
-2 and S/PDIF are not listened to.
+    memory -> mixer 0 +0x100 (all programs), +0x140 (voice)
+    mixer 0 +0x200 -> mixer 1 +0x140
+    memory -> mixer 1 +0x100 (music in the background)
+    mixer 1 +0x200 -> I2S 7 +0x100 -> codec -> speakers or headphones
+    I2S 0, 1, 2 -> mixer 2 +0x100, mixer 2 +0x200 -> memory (recording)
+
+DMA controller 4 makes each of these steps, with transfers that wait for the device's request
+(bits 14-23 of the command). `Dmac` moves all of them forward together, those nearest to memory
+first: whenever a tag ends, and before a register changes that has to do with sound. So a new
+volume counts from the sample that plays when it is written. `AudioPath` is what is at the other ends.
+The driver adds to a chain while it runs, in the word at `+0x1C` of its last tag, so that word is
+read when a tag is done and not before.
+
+The driver sends 64 frames of nothing to I2S before the first sound, so all is heard 64 frames
+(1.3 ms) after memory gives it. An input holds what waits (`SoundLine`).
+
+## The mixers
+
+A mixer is a processor that no document describes. The driver loads a program into it: at `0x00`
+one word after the other, in packets that `0x80` opens (0) and closes (1); `0x84` says whether it
+is busy. A packet `0x20` begins, four packets that end in `60` carry the program and its tables
+(4,516 words), a packet `0` starts it. From then on packets `0x20AANN` give the program NN + 1 words from place AA on:
+
+| Place | What |
+|---|---|
+| `0x10` | the rate of the output, 1 for 48,000 |
+| `0x11` | bit 0: the second input is off |
+| `0x12`, `0x13` | the gain of the sum, left and right; `0x400000` is one |
+| `0x14`-`0x18` | how fast these change |
+| `0x19` | 1: it runs |
+| `0x1A`, `0x1B` | the gains of the two inputs |
+| `0x1C`-`0x28` | a limiter |
+
+`0x90`, `0x94` and `0x98` switch the inputs and the output on (`0x10001`), `0x9C` a second output at
+`+0x240`. All three mixers have the same program. `AudioMixer` does not run it. It knows it by its
+SHA-256 and does what it does with the gains (`STANDINS.md`, 260); another program stops the run. The gain of the sum on
+mixer 1 is what the driver calls the hardware's volume. A console with a codec leaves it at one.
+
+An input's rate comes from two dividers of the audio clocks that take turns: bits 0-15 the divider of
+24.576 MHz, bits 16-31 how many times. The first input of mixer n has them at `0x08 + 0x18 n`, the second one 8 bytes on, the output
+16; bits 3n to 3n + 2 of `0x00` switch the three on. A transfer to an input goes at its rate. What does
+not come at 48,000 is brought to that with a filter of our own (`STANDINS.md`, 262).
+
+## The codec
+
+Its registers are those of the public WM8962 as far as the driver writes them:
+
+| Register | What |
+|---|---|
+| `0x02`, `0x03`; `0x28`, `0x29` | volume of the headphones and of the speakers, left and right: `0x79` is 0 dB, steps of 1 dB, below `0x30` mute |
+| `0x0A`, `0x0B` | volume of the converter: `0xC0` is 0 dB, steps of 3/8 dB, 0 mute; the driver leaves it alone |
+| bit 8 of a volume | both sides change now |
+| `0x05` bit 3 | the converter is mute |
+| `0x1A` | power: converters (bits 8, 7), headphones (6, 5; 1 and 0 mute them), speakers (4, 3) |
+| `0x31` bits 7, 6 | the speakers' amplifiers, right and left |
+| `0x45` | the headphones' outputs: all four bits of a side when it is on |
+
+The volume keys write both pairs. Near the middle one press is 1 dB on the speakers and 2 dB on the
+headphones. What is heard is the speakers while they are on, else the headphones.
 
 The machine is slower than a console. The window therefore plays each sound once it is over,
 at its right speed; the file has every sound at its place on the machine's clock.
 
-Tested by `audio_codec_registers`, `dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.
+Tested by `audio_codec_registers`, `audio_codec_volumes`, `audio_mixer_gains`, `audio_mixer_unknown`,
+`sound_line_is_a_fifo`, `sound_line_changes_the_rate`, `sound_goes_its_way`, `sound_rates`, `sound_records`,
+`dmac_paces_sound`, `sound_track_places_and_mixes` and `sound_file_is_wav`.

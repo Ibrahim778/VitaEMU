@@ -19,16 +19,12 @@ constexpr std::uint32_t kToFifo = 0x00100000, kStays = 0x40000000, kFifoBlock = 
 constexpr std::uint32_t kFromFifo = 0x00008000, kSourceStays = 0x04000000;
 constexpr std::uint32_t kWraps = 5;                // the address wraps at 16 bytes: a device's port
 constexpr unsigned kLongestChain = 65536;
-constexpr Addr kNothing = 0x1D000000;              // reads as zero, takes anything
-// Every sound is taken for two channels of 16 bits, 48,000 times a second (docs/STANDINS.md).
-constexpr Picoseconds kSoundByte = 1'000'000'000'000 / (48'000 * 4);
 
 // Of the ciphers and hashes: bits 0-2 which, 3-5 how, 7-9 the key, 10 and 11 which piece of a hash.
 constexpr std::uint32_t kWhich = 7, kHow = 0x38, kExternalKey = 0x80, kHmac = 0x20;
 constexpr std::uint32_t kFirst = 0x400, kMiddle = 0xC00, kLast = 0x800, kPiece = 0xC00;
 constexpr std::uint32_t kOnePlace = 0x10000000;    // of a hash's length: its result goes to one place
 
-bool sound_port(Addr at) { return at == kNothing || (at >= 0xE0420000 && at < 0xE04D1000); }
 }  // namespace
 
 Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now, Random* random)
@@ -39,6 +35,10 @@ Dmac::~Dmac() {
     for (Channel& c : channels_)
         cancel(c);
 }
+
+// What a sound device has at its end of a tag; none: that end is memory.
+std::optional<Addr> Dmac::source_port(const Tag& tag) { return tag.length >> 24 & 0xF ? std::optional<Addr>(tag.src) : std::nullopt; }
+std::optional<Addr> Dmac::target_port(const Tag& tag) { return tag.length >> 28 ? std::optional<Addr>(tag.dst) : std::nullopt; }
 
 void Dmac::cancel(Channel& channel) {
     if (channel.event)
@@ -200,28 +200,85 @@ bool Dmac::done(Channel& channel, const Tag& tag) {
 
 bool Dmac::paced(const Tag& tag) { return channels_.size() == 16 && (tag.command & kAsks); }
 
-// What the sound devices play is heard as memory gives it to them, and what they record is
-// silence. S/PDIF is not listened to: it plays what the speakers do.
-bool Dmac::sound(const Tag& tag, Picoseconds began) {
-    const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
-    if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) ||
-        (from && !sound_port(tag.src)) || (to && !sound_port(tag.dst)) || (!from && !to) || !length)
-        return stop(tag, "only what the sound devices ask for is modelled"), false;
-    Bytes data(length);
-    if (!from && !bus_.read_block(tag.src, data))
-        return stop(tag, "its source is not all memory"), false;
-    if (!to && !bus_.write_block(tag.dst, Bytes(length)))
-        return stop(tag, "its target is not all memory"), false;
-    if (!from && tag.dst < 0xE04C0000 && tag.dst != kNothing && on_sound)
-        on_sound(began, data);
+// Frames up to `until` of the tag that is playing.
+bool Dmac::move(Channel& channel, std::uint32_t until) {
+    const Tag& tag = channel.playing;
+    if (until <= channel.moved)
+        return true;
+    const std::uint32_t count = until - channel.moved, done = 4 * channel.moved;
+    const std::optional<Addr> from = source_port(tag), to = target_port(tag);
+    // At another rate only the first one's place counts: the others follow it.
+    const std::uint64_t at = sound_frame(channel.began) + channel.before + channel.moved;
+    std::vector<SoundFrame> frames(count);
+    Bytes data(std::size_t{4} * count);
+    if (from) {
+        frames = sound->take(*from, at, count);
+    } else {
+        if (!bus_.read_block(tag.src + done, data))
+            return stop(tag, "its source is not all memory"), false;
+        for (std::size_t n = 0; n < 2 * std::size_t{count}; n++)
+            frames[n / 2][n % 2] = static_cast<std::int16_t>(data[2 * n] | data[2 * n + 1] << 8);
+    }
+    if (to) {
+        sound->give(*to, at, channel.rate, channel.before + channel.moved != 0, frames);
+    } else {
+        for (std::size_t n = 0; n < 2 * std::size_t{count}; n++) {
+            data[2 * n] = static_cast<std::uint8_t>(frames[n / 2][n % 2]);
+            data[2 * n + 1] = static_cast<std::uint8_t>(frames[n / 2][n % 2] >> 8);
+        }
+        if (!bus_.write_block(tag.dst + done, data))
+            return stop(tag, "its target is not all memory"), false;
+    }
+    channel.moved = until;
     return true;
 }
 
+// All transfers go on together: what a mixer gives is made of what it has been given by then.
+void Dmac::catch_up(Picoseconds until, const Channel* over) {
+    std::vector<Channel*> busy;
+    for (Channel& c : channels_)
+        if (c.event) {
+            busy.push_back(&c);
+            until = std::min(until, c.ends);  // what comes behind it is not known yet
+        }
+    if (busy.empty())
+        return;
+    const auto order = [this](const Channel* c) { return sound->order(source_port(c->playing)); };
+    std::stable_sort(busy.begin(), busy.end(), [&](const Channel* a, const Channel* b) { return order(a) < order(b); });
+    for (Channel* c : busy) {
+        const std::uint32_t all = (c->playing.length & kLength) / 4;
+        const std::uint64_t now = sound_frame(std::max(until, c->began)) - sound_frame(c->began);
+        const std::uint64_t due = now * c->rate.frames / c->rate.of;
+        if (!move(*c, c == over ? all : static_cast<std::uint32_t>(std::min<std::uint64_t>(due > c->before ? due - c->before : 0, all))))
+            return;
+    }
+}
+
 void Dmac::start(Channel& channel, const Tag& tag) {
-    const Picoseconds from = channel.event ? channel.ends : now_(), clock = scheduler_.now();
-    channel.ends = from + (tag.length & kLength) * kSoundByte;
-    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag, from] {
-        if (!sound(tag, from))
+    const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
+    const bool goes_on = std::exchange(channel.event, 0) != 0;
+    if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) || (!from && !to) ||
+        !length || length % 4 || !sound)
+        return stop(tag, "only what the sound devices ask for is modelled");
+    const std::optional<SoundRate> rate = sound->rate(source_port(tag), target_port(tag));
+    if (!rate)
+        return stop(tag, "no ports of sound devices, or one whose clock does not run");
+    if (goes_on && *rate == channel.rate) {
+        channel.before += (channel.playing.length & kLength) / 4;
+    } else {
+        channel.began = goes_on ? channel.ends : now_();
+        channel.before = 0;
+    }
+    channel.playing = tag;
+    channel.rate = *rate;
+    channel.moved = 0;
+    // So many frames at 48,000 a second, and what is left of one.
+    const std::uint64_t parts = (channel.before + length / 4) * rate->of;
+    channel.ends = channel.began + sound_time(parts / rate->frames) + parts % rate->frames * sound_time(1) / rate->frames;
+    const Picoseconds clock = scheduler_.now();
+    channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag] {
+        catch_up(channel.ends, &channel);
+        if (diag_.stopped())
             return;
         if (tag.command & kInterrupt)
             channel.interrupt |= 1;
@@ -313,6 +370,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x14: c.tag.iv = value; return;
         case 0x18: c.tag.block = value; return;
         case 0x1C:
+            catch_up_sound();
             cancel(c);
             if ((value & 1) && paced(c.tag))
                 stop(c.tag, "what a device asks for is modelled in a chain only");
@@ -320,6 +378,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
                 run(c, c.tag);
             return lines();
         case 0x20:
+            catch_up_sound();
             cancel(c);
             chain(c, value);
             return lines();
