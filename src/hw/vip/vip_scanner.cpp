@@ -47,9 +47,9 @@ void VipScanner::run() {
     const bool find = mode_ == kFind || mode_ == kFindCopy;
     if (mode_ != kCopy && mode_ != kSearch && mode_ != kSearchCopy && !find && mode_ != kFindEnd)
         throw UnmappedOffset("VipScanner: mode", mode_);
-    // Only fw2's use of these is known.
-    if (find && (stop_after_ != 1 || pattern_mask_ != 0xff))
-        throw UnmappedOffset("VipScanner: stop or mask", 0x9006);
+    // Only this one is known: to stop at the first.
+    if (find && stop_after_ != 1)
+        throw UnmappedOffset("VipScanner: stop", stop_after_);
     status_ = kStopped;
     while ((read_ - end_) & mask(read_)) {
         const std::uint8_t byte = at(read_);
@@ -63,6 +63,8 @@ void VipScanner::run() {
         if (prefix_ && find) {
             prefix_ = false;
             see(byte);
+            if ((byte ^ pattern_) & ~pattern_mask_ & 0xff)
+                continue;
             status_ |= kPrefix;
             break;
         }

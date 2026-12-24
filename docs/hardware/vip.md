@@ -67,7 +67,7 @@ interrupt 4 once so many have gone by; writing 0 takes that back.
 
 | PU0 | What |
 |---|---|
-| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, or with bit 16 of a place set in the 1 KB from `0x00601600`; copies, stops after a count. The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
+| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, or with bit 16 of a place set in the 1 KB from `0x00601600`; copies; stops at the byte after a code if it is the one asked for (9007), but for the bits left out (9008). The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
 | 7001-7021 | the bitstream unit: bits, Exp-Golomb codes, parameter sets and slice headers to words at bank 1 + 0x800, slice data through a buffer of two halves to memory. Interrupts 5, 6, 7, 9, 10 |
 
 | PU1 | What |

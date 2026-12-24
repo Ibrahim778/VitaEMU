@@ -260,6 +260,23 @@ void vip_scanner() {
         s.write(0x9004, 0x10042);
         s.write(0x9001, 1);
         CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == 0x10041 && (s.read(0x9011) & 0x1f) != 3);
+        // Only a code whose header is the one asked for, but for the bits left out; what goes by is copied.
+        at = 0x100;
+        for (int b : {0, 0, 1, 0xc0, 0, 0, 1, 0, 0, 1, 0xe3, 7})
+            ram[at++ ^ 7] = static_cast<std::uint8_t>(b);
+        s.write(0x9011, 0x10);
+        s.write(0x9002, 7);
+        s.write(0x9003, 0x10100);
+        s.write(0x9004, 0x1010c);
+        s.write(0x9005, 0x10200);
+        s.write(0x9007, 0xe0);
+        s.write(0x9008, 0x0f);
+        s.write(0x9001, 1);
+        CHECK(s.read(0x9010) == 0x21 && s.read(0x9003) == 0x1010b && s.read(0x9005) == 0x1020b);
+        CHECK(ram[0x20a ^ 7] == 0xe3 && ram[0x203 ^ 7] == 0xc0);
+        s.write(0x9006, 2);
+        CHECK(throws<UnmappedOffset>([&] { s.write(0x9001, 1); }));
+        s.write(0x9006, 1);
         CHECK(throws<UnmappedOffset>([&] { s.write(0x9002, 6), s.write(0x9001, 1); }));
         CHECK(throws<UnmappedOffset>([&] { s.read(0x9012); }));
     }
