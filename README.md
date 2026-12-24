@@ -158,8 +158,8 @@ reported as information ("stopped beyond what this build models"). Anything else
   Exit status 0 then means only that the code was shown.
 - `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
   processor is awake (default 256). Beside the security processor a lone core always
-  runs 256 at a time, and cores that are awake together 64 each in turn, or 8 just after an event. The result of
-  a run must not depend on it.
+  runs 256 at a time, and cores that are awake together 64 each in turn, or 8 just after an event.
+  A turn then goes on to the code's next branch. The result of a run must not depend on this option.
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
   something the guest did not invalidate.
@@ -182,7 +182,8 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.
-  Without it the writes last as long as the run.
+  Without it the writes last as long as the run. The console's clock is kept too, and goes on by
+  the PC's time while the emulator is off.
 - `--measure` prints, for each second of the machine's clock, how long it took and what each processor
   did, and at the end a hash of the memory.
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
@@ -222,6 +223,7 @@ Manager brought from a PC, which needs the USB that is still missing.
 | `idstorage.bin` | the idstorage partition |
 | `nvs.bin` | the syscon's storage |
 | `scratchpad.bin` | the syscon's scratchpad |
+| `clock.bin` | the time of the syscon's clock, and of the PC when it was kept |
 | `syscon_update.bin` | the syscon's firmware as the update has it, encrypted; written by `install` |
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 

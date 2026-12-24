@@ -102,6 +102,10 @@ at `0xF40` in 28 records; at a second start it writes nothing.
 At `0xFD900`: `0xA55A`, a checksum (`0xFFFF` less the sum of the `0xFC` bytes from 4), the cause of the last
 reset, clock and alarm, and the scratchpad from `0x0E`.
 
+The clock is only kept if the cause says that the chip was reset, not switched on. The firmware then takes itself for
+one that is off but running: a button that is down from the start does nothing, nor one that goes down in the first
+0.8 s; later (0.9 s) it switches the console on. So the board presses it after 1.2 s when it is given a clock.
+
 ## In the machine
 
 The syscon runs alone from its power-on until 50 ms after P1.7 rises, 2.29 s; that moment is 0 on the machine's clock.
