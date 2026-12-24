@@ -521,6 +521,7 @@ foreach(t
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
+        kirk_command2 kirk_command3 kirk_command10 kirk_command16 kirk_command18 kirk_own_keys
         kirk_elliptic kirk_missing_keys kirk_stops
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_passes_packets

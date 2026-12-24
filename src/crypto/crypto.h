@@ -121,6 +121,8 @@ struct EcCurve {
 Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point);
 // ECDSA (FIPS 186-4) over `hash`; rs is r then s, each half.
 bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, ByteSpan rs);
+// r then s, each as long as the private number. Empty if that is not in [1, n).
+Bytes ecdsa_sign(const EcCurve& curve, ByteSpan private_number, ByteSpan hash, Random& random);
 
 // zlib streams. Inflate stops at the end of the stream and ignores bytes after it;
 // a stream that is corrupt, ends early, or expands past max_output throws FormatError.
