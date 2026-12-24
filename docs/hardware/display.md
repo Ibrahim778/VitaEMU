@@ -16,24 +16,45 @@ A plane:
 |---|---|
 | `0x04` | read: bit 1 the bank being shown, bits 0 and 8 a picture is on its way |
 | `0x40`, `0x50` | status, interrupts on. Bit 0: a picture has begun |
-| `0x80`-`0x88` | background, three components of 10 bits |
-| `0x8C` | alpha for the whole plane, 0-255 |
-| `0xA0` | bit 0: use each pixel's own alpha instead |
+| `0x58` | `0x108`, always |
+| `0x80`-`0x88` | background, three components of 10 bits, a colour of the source's kind (`STANDINS.md`, 253) |
+| `0x8C` | alpha for the whole plane, 0-255; the alpha of all that the converter writes. Plane A is always opaque: another alpha for it stops |
+| `0x90` | a mode for fields that no driver asks for: stops when the converter is started |
+| `0xA0` | bit 0: use each pixel's own alpha instead. Only for plane B, stops elsewhere |
 | `0x104`-`0x12C` | the matrix for a source of Y, Cb and Cr: what is taken off Y, and off Cb and Cr, then nine coefficients of 12 bits, 512 is 1 |
 | `0x130`-`0x168` | the matrix for a source of red, green and blue: what is added, nine coefficients, limits |
-| `0x100` | bit 0 turns conversion on by the driver's account; it is 0 where the camera has Y, Cb and Cr made into RGB, and has no effect here |
+| `0x100` | bit 0 turns conversion on by the driver's account; on a console it was measured to change nothing |
 | `0x180` | bit 0: smooth when scaled |
 | `0x200`, `0x300` | two banks, of which the next picture takes the one chosen at `+0x2010` or `+0x2018` |
 
 A bank has the addresses of up to three planes of memory (`0x00`), format, width and height
 (`0x40`-`0x48`), "off" (`0x4C` bit 0), what lies between rows (`0x54`, `0x58`), how much is cut
 off each side (`0x60`-`0x6C`), the same for what comes out (`0x80`, `0xA0`-`0xB8`), the step
-from pixel to pixel in 16.16 (`0xC0`, `0xC4`) and where it goes on the background (`0xC8`,
-`0xCC`).
+from pixel to pixel in 16.16 (`0xC0`, `0xC4`), where it goes on the background (`0xC8`,
+`0xCC`) and where in the source it begins, in 256ths of a pixel (`0xD0`, `0xD4`; `STANDINS.md`, 252).
+The three words at `0x20` have no meaning: the codec driver leaves them unset. So are the second and third address
+of a format with one plane. The converter with both steps 0 writes nothing and is done.
 
 Formats: `0x1`-`0x80` packed RGB of 16 and 32 bits, `0x100` three planes of RGB, `0x1000`-`0x8000`
 packed YCbCr, `0x10000`, `0x20000` and `0x200000` in planes. A matrix is used
-only between a format of RGB and one of YCbCr (`STANDINS.md`, 233).
+only between a format of RGB and one of YCbCr (`STANDINS.md`, 233). The names some have for `0x1000`-`0x8000` say
+"multiplied", as if by the alpha. They are not: on a console they took and left the matrix as those of YCbCr do.
+The display driver also has a panel's target as `0x2000`, for a picture of RGB: so each picture goes through the matrix at `0x130`,
+which has the brightness and the range of a television in it. A target with red and blue in each other's places
+(`0x1000`, `0x4000`), which a kernel module could ask for, stops. `0x80180000`, which the driver lets through, is asked for by nobody, and stops.
+
+| Who | From | To | Matrix |
+|---|---|---|---|
+| display, head 0 | `0x10`; from a kernel module also `0x20`, `0x80`, `0x1000`, `0x4000`; from a program also `0x40`, `0x2000`, `0x8000` | `0x2000` | `0x130`: ones; `0x104`: from YCbCr (`STANDINS.md`, 251) |
+| display, PSP | `0x10`, `0x4` | `0x2000` | the same |
+| display, a copy of a program's picture | what it shows | any packed one of 32 bits | what is there from before |
+| codecs | `0x80140000`, `0x80020000`, `0x10000`, `0x20000`, `0x1`, `0x4`, `0x10`, `0x20` | the same but the first, and `0x80010000`, which stops | both |
+| JPEG | `0x20000`, `0x200000`; `0x10`, `0x20` | `0x1`, `0x4`, `0x10`, `0x20`; `0x20000`, `0x200000` | one of the two |
+| camera | `0x200000` | `0x20000`, `0x10`, `0x20` | both |
+
+The word at `0x00` starts the converter: 1 for the whole picture, 5 for its upper field, 13 for the lower. The last two are for
+pictures of the VIP from an interlaced film, which the codec driver has made into two pictures of half the height
+(`STANDINS.md`, 250). A value of a register that no driver writes stops the run, by its name.
 
 Format `0x80020000` is macroblock by macroblock, as Venezia's codecs have their pictures: 256 bytes of
 luma for each, and in the second plane 64 of Cb and 64 of Cr (`STANDINS.md`, 190).
@@ -42,7 +63,8 @@ Format `0x80140000` is a picture in the VIP's work memory, seen by columns ([vip
 pixel is at the lowest address for the VIP's cores, which is the last byte of 8 here.
 
 At `+0x2000`: bit 0 of the first word switches the head on, bit 0 of `+0x04` blends, and
-`+0x20` says how (`STANDINS.md`, 99). For plane B over plane A, with alpha *a*:
+`+0x20` says how (`STANDINS.md`, 99). Bits 2 and 4 of `+0x04` have plane A and B fetched field by field, for a
+head with fields; both together are the whole picture again. For plane B over plane A, with alpha *a*:
 
 | `+0x20` | Result | Who |
 |---|---|---|
@@ -115,5 +137,6 @@ of three scripts (below `0x25`, below `0x32`, above), then `0xFF`. The commands 
 backlight is a chip at `0xC8` on I2C bus 1, not the PWM block: register 5 is the level, raised in steps of
 64 every 16 ms, register 14 switches it on. DSI has 1120 clocks in a line and 585 lines, where the OLED has 1050 and 594 (the wiki).
 
-Tested by `picture_formats`, `iftu_planes`, `iftu_converts`, `dsi_timing`, `oled_panel_commands`
+Tested by `picture_formats`, `iftu_planes`, `iftu_converts`, `iftu_matrices`,
+`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_values`, `dsi_timing`, `oled_panel_commands`,
 `png_layout` and `ernie_real_no_lcd_board`.

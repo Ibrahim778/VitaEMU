@@ -3772,7 +3772,8 @@ void vita_machine_soc_map() {
     p.li(3, 0x40001000);
     for (std::size_t i = 0; i < all.size(); i++) {
         p.li(0, all[i].at);
-        p.li(1, 0x5A000000 + static_cast<std::uint32_t>(i));
+        // The keyring's second setting takes nothing else.
+        p.li(1, all[i].at == 0xE04E0404 ? 0xFFFFFFFF : 0x5A000000 + static_cast<std::uint32_t>(i));
         p.op(arm::str(1, 0, 0));
         if (all[i].reads_back) {
             p.op(arm::ldr(2, 0, 0));
