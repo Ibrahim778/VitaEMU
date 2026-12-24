@@ -138,7 +138,8 @@ add_library(vitaemu_psp STATIC
     src/hw/psp/psp_dma.cpp
     src/hw/psp/psp_display.cpp
     src/hw/psp/kermit.cpp
-    src/hw/psp/psp_bench.cpp)
+    src/hw/psp/psp_bench.cpp
+    src/hw/psp/psp_boot.cpp)
 target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_kirk vitaemu_hw)
 
 add_library(vitaemu_k0r STATIC
@@ -339,7 +340,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
-    tests/tests_psp_bench.cpp tests/tests_h264.cpp
+    tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
     tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
@@ -448,9 +449,10 @@ foreach(t
         allegrex_code_cache allegrex_same_run
         vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
-        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_dma psp_display psp_sleep_counts psp_in_step
+        psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
         psp_picture_to_arm
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_call_arm psp_ge_joined psp_ge_stops
+        psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed

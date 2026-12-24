@@ -709,6 +709,7 @@ int main(int argc, char** argv) {
     register_vfpu_tests(all);
     register_psp_tests(all);
     register_psp_bench_tests(all);
+    register_psp_kernel_tests(all);
     register_ge_tests(all);
     register_kirk_tests(all);
     register_hw_tests(all);

@@ -1,5 +1,5 @@
 // Keys for SCE containers and loader images, read at run time from sceutils key files
-// (keys.py, keys_internal.py, keys_external.py, keys_proto.py). No key is compiled in.
+// (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py). No key is compiled in.
 #pragma once
 
 #include <cstdint>

@@ -22,9 +22,9 @@ namespace vitaemu {
 namespace pspmap {  // physical addresses
 inline constexpr Addr scratchpad = 0x00010000, edram = 0x04000000, main = 0x08000000, protection = 0x1C000000,
                       sysreg = 0x1C100000, dividers = 0x1C200000, interrupts = 0x1C300000, lines = 0x1C300030,
-                      timers = 0x1C500000, dmacplus = 0x1C800000, dmac0 = 0x1C900000, dmac1 = 0x1CA00000,
+                      timers = 0x1C500000, system_time = 0x1C600000, dmacplus = 0x1C800000, dmac0 = 0x1C900000, dmac1 = 0x1CA00000,
                       memory_control = 0x1D000000, ge = 0x1D400000, ge_edram = 0x1D500000, kirk = 0x1DE00000,
-                      lcdc = 0x1E140000, sram = 0x1FC00000;
+                      lcdc = 0x1E140000, line_timer = 0x1E740000, sram = 0x1FC00000;
 inline constexpr Addr scratchpad_size = 0x4000, edram_size = 0x200000, bank_size = 0x1000000, sram_size = 0x1000;
 inline constexpr unsigned banks = 4;
 }  // namespace pspmap

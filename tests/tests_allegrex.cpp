@@ -266,6 +266,7 @@ void allegrex_branches() {
         a.addiu(v0, v0, 1);  // the delay slot, before the target
         a.label("after");
         a.la(t0, "three");
+        a.ori(t0, t0, 3);  // counts for nothing
         a.jalr(s2, t0);
         a.nop();
         a.label("done");
@@ -288,13 +289,14 @@ void allegrex_branches() {
         a.bgezall(a0, "nowhere");  // not taken: the slot is skipped, the link is written
         a.addiu(v0, v0, 100);
         a.move(s5, ra);
+        a.addiu(s2, s2, 2);
         a.jr(s2);
         a.nop();
     });
     CHECK(links.cpu.gpr[s0] == kMain + 16);  // lui, ori, bltzal, nop: ra = bltzal + 8
     CHECK(links.cpu.gpr[s1] == kMain + 28);
     CHECK(links.cpu.gpr[s3] == kMain + 36);
-    CHECK(links.cpu.gpr[s2] == kMain + 52);
+    CHECK(links.cpu.gpr[s2] == kMain + 56 + 2);
     CHECK(links.cpu.gpr[s5] == links.cpu.gpr[s4] + 16);
     CHECK(links.cpu.gpr[v0] == 11);
 }
@@ -621,7 +623,6 @@ void allegrex_exceptions() {
         {excode::address_load, [](Asm& a) { a.li(t0, kData + 1); a.lw(t1, 0, t0); }, kData + 1},
         {excode::address_load, [](Asm& a) { a.li(t0, kData + 1); a.lh(t1, 0, t0); }, kData + 1},
         {excode::address_store, [](Asm& a) { a.li(t0, kData + 2); a.sw(t1, 0, t0); }, kData + 2},
-        {excode::address_load, [](Asm& a) { a.li(t0, kData + 2); a.jr(t0); a.nop(); }, kData + 2},
     };
     for (const Case& c : cases) {
         Rig rig;
@@ -759,7 +760,7 @@ void allegrex_interrupts() {
     held.cpu.set_irq(0, true);
     program(held, [](Asm& p) {
         p.mtic(zero);
-        p.li(t0, c0status::ie | (1u << 10));
+        p.li(t0, 1u << 10);
         p.mtc0(t0, c0::status);
         p.li(v0, 1);
         p.li(v0, 2);
@@ -769,6 +770,21 @@ void allegrex_interrupts() {
     });
     CHECK(held.cpu.gpr[v0] == 2 && held.cpu.gpr[v1] == 0);
     CHECK(held.cpu.gpr[s1] == kMain + 44);
+
+    // It is the bit of Status: a Status put back turns interrupts on after mtic turned them off.
+    Rig back;
+    noting_handler(back);
+    back.cpu.set_irq(0, true);
+    program(back, [](Asm& p) {
+        p.li(t0, c0status::ie);
+        p.mtc0(t0, c0::status);
+        p.mtic(zero);
+        p.mfc0(t2, c0::status);
+        p.li(t0, c0status::ie | (1u << 10));
+        p.mtc0(t0, c0::status);
+        p.li(v0, 1);
+    });
+    CHECK(back.cpu.gpr[t2] == 0 && back.cpu.gpr[v0] == 0);
 
     // Not between a branch and its delay slot: the pair is finished first.
     Rig slot;

@@ -202,9 +202,11 @@ struct AllegrexOps {
         c.gpr[31] = c.pc_ + 4;
         j(c, op);
     }
-    OP(jr) { c.branch(RS); }
+    // The two lowest bits of the address count for nothing: the interrupt manager keeps flags
+    // there and jumps with them.
+    OP(jr) { c.branch(RS & ~3u); }
     OP(jalr) {
-        const std::uint32_t to = RS;
+        const std::uint32_t to = RS & ~3u;
         RD = c.pc_ + 4;
         c.branch(to);
     }
@@ -270,13 +272,17 @@ struct AllegrexOps {
         if (system(c))
             c.sleeping_ = c.attention_ = true;
     }
+    // Status's lowest bit by itself: the kernel turns interrupts off with mtic and leaves it
+    // to the Status it puts back, at the end of an interrupt or for another thread, to turn
+    // them on.
     OP(mfic) {
         if (system(c))
-            RT = c.ic;
+            RT = c.cop0[c0::status] & c0status::ie;
     }
     OP(mtic) {
         if (system(c)) {
-            c.ic = RT & 1;
+            std::uint32_t& status = c.cop0[c0::status];
+            status = (status & ~c0status::ie) | (RT & c0status::ie);
             c.attention_ = true;
         }
     }
