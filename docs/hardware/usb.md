@@ -149,7 +149,7 @@ Tested by `ehci_*`, `network_plug` and `kernel_finds_adapter`.
 ## Low and full speed: the companion
 
 EHCI serves high speed only. A low speed device shows itself by the port's line state (K), a full speed one by the port that is not enabled after
-its reset. In both cases the driver writes the port's owner bit, and the device is at the OHCI companion's port. It stays there until it is pulled out;
+its reset; the driver tells the first without a reset. In both cases it writes the port's owner bit, and the device is at the OHCI companion's port. It stays there until it is pulled out;
 then the port is EHCI's again. A device that is able to run at high speed goes on at full speed there (`UsbLink::fall_back`).
 
 OHCI's port resets for 10 ms by itself and is then enabled. The lists (`src/hw/usb/ohci_lists.*`) are walked once a frame, at its beginning: the done queue
@@ -167,7 +167,7 @@ Tested by `ohci_*`.
 `src/hw/usb/usb_hub.*` is a USB 1.1 hub with four ports (`--usb-hub`). It is a full speed device, so all behind it is the companion's. The kernel's USB driver
 has a hub driver inside: it switches the ports on, waits on the hub's interrupt endpoint, and resets and addresses what is behind. The adapter's driver knows full
 speed too: it takes smaller buffers and packets of 64 bytes. So one run with `--network test --usb-hub` uses control, bulk and interrupt transfers of the OHCI
-controller with drivers as they are. Tested by `usb_hub_*`, `network_hub`, `lan9500_full_speed` and `kernel_finds_hub`.
+controller with drivers as they are. Seen with unmodified 3.65 firmware: an address by DHCP and the test host's page in the Browser. Tested by `usb_hub_*`, `network_hub`, `lan9500_full_speed` and `kernel_finds_hub`.
 
 ## Which devices the firmware can use
 
@@ -183,5 +183,7 @@ Read from the import tables of the 3.65 modules and the lists of modules that th
 | `usbstor`, `usbstorvstor`, `usbserial`, `usbmtp` | the other side: the console as a device at a PC |
 | `hid` | keyboards and mice over Bluetooth. It does not import the USB host driver at all |
 
-So a kit has no driver for a USB keyboard, mouse or storage stick, and VitaEMU offers none. The shell only hears of a device that found no driver. An
+So a kit has no driver for a USB keyboard, mouse or storage stick, and VitaEMU offers none. A made-up low speed keyboard at port 2 was tried once: the kernel hands it
+over, resets it, gives it an address, reads its descriptors and leaves it there. By its code the shell asks to hear of a device that found no driver; in that run, with the
+keyboard in from the start, it showed nothing. An
 application of a developer could still use one by itself through the user's side of `usbd`.

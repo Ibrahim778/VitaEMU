@@ -567,17 +567,27 @@ void frames() {
         g.run(2 * kMs);
         CHECK(g.toy.from_host.size() == 1 && g.r(0x208) == 0);
     }
-    // Four control EDs for each bulk ED, one packet each.
-    Rig t;
-    t.attach();
-    for (unsigned i = 0; i < 2; i++) {
-        t.td(kTds + 0x20 * i, kPidOut, kData, 64 * 20, kTds + 0x20 * i + 0x10);
-        t.pipe(i ? kBulkHead : kControlHead, 0, 1 + i, kEdOut, kTds + 0x20 * i, kTds + 0x20 * i + 0x10, 64, kEds + 0x10 * i);
+    // One to four control EDs for each bulk ED, one packet each. EDs without work do not count.
+    for (unsigned ratio = 1; ratio <= 4; ratio++) {
+        Rig t;
+        t.attach();
+        t.w(0x204, (kAllLists & ~3u) | (ratio - 1));
+        for (unsigned i = 0; i < 10; i++) {
+            const Addr td = kTds + 0x20 * i;
+            t.td(td, kPidOut, kData, 8, td + 0x10);
+            t.pipe(i < 8 ? kControlHead : kBulkHead, 0, i < 8 ? 1 : 2, kEdOut, td, td + 0x10, 64, kEds + 0x10 * i);
+        }
+        t.w(0x208, 6);
+        t.run(kMs);
+        std::vector<std::string> order;
+        for (unsigned control = 0, bulk = 0; control < 8 || bulk < 2;) {
+            for (unsigned i = 0; i < ratio && control < 8; i++, control++)
+                order.push_back("out1");
+            if (bulk < 2)
+                bulk++, order.push_back("out2");
+        }
+        CHECK(t.toy.log == order && !t.diag.stopped());
     }
-    t.set(kControlHead, 0);  // an ED without a TD counts as a turn too
-    t.w(0x208, 6);
-    t.run(kMs);
-    CHECK(t.toy.count("out1") + t.toy.count("out2") == 19 && t.toy.count("out1") >= 9 && t.toy.count("out2") >= 9);
     // Nothing there and nothing to do: no events.
     Rig n;
     n.start();
@@ -615,6 +625,27 @@ void periodic() {
         g.w(0x204, kAllLists);
         g.run(16 * kMs);
         CHECK(g.toy.log.size() == asked + 2);
+    }
+    {  // Each of the 32 slots has a chain of its own. Pulled out, a waiting transfer fails there too.
+        Rig g;
+        g.attach();
+        g.ed(kEds, 2 << 7 | kEdIn | 8 << 16, kTds, kTds + 0x10);
+        g.td(kTds, kPidIn, kData, 8, kTds + 0x10);
+        for (const unsigned slot : {3u, 21u}) {
+            for (unsigned i = 0; i < 32; i++)
+                g.set(kArea + 4 * i, i == slot ? kEds : 0);
+            const std::size_t asked = g.toy.count("in2");
+            while (g.r(0x23C) % 32 != slot - 1)
+                g.run(kMs);
+            CHECK(g.toy.count("in2") == asked);
+            g.run(kMs);
+            CHECK(g.toy.count("in2") == asked + 1);
+        }
+        for (unsigned i = 0; i < 32; i++)
+            g.set(kArea + 4 * i, kEds);
+        g.p.plug(nullptr);
+        g.run(4 * kMs);
+        CHECK(code(g.get(kTds)) == 5 && g.r(0x20C) & kDone && !g.diag.stopped());
     }
     // At low speed a packet takes eight times as long: eight of 8 bytes fill a frame, a ninth is an overrun.
     Rig g(Speed::Low);

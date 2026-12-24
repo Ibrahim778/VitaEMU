@@ -121,31 +121,35 @@ void OhciLists::nonperiodic(std::uint32_t switches, UsbNode& root) {
     } while (moved_ && !full_);
 }
 
-// The next ED of a list. A list begins again only if "filled" says that there is something in it.
+// Serves the next ED of a list that has work; those without do not count for the ratio. A list
+// begins again only if "filled" says that there is something in it.
 bool OhciLists::step(Round& round, UsbNode& root) {
-    if (!round.on || round.over || full_)
-        return false;
     List& list = round.list;
-    if (!list.current) {
-        if (!round.begun && list.filled)
-            list.current = list.head;
-        round.over = !list.current;
-        round.begun = true;
-        if (round.over)
-            return false;
-        list.filled = false;
+    while (round.on && !round.over && !full_) {
+        if (!list.current) {
+            if (!round.begun && list.filled)
+                list.current = list.head;
+            round.over = !list.current;
+            round.begun = true;
+            if (round.over)
+                break;
+            list.filled = false;
+        }
+        if (++round.count > kLongest)
+            fault("a list of the control or bulk transfers does not end", list.head);
+        Ed ed = words(list.current);
+        const bool work = has_work(ed);
+        if (work) {
+            list.filled = true;
+            serve(list.current, ed, root);
+            if (full_)
+                break;  // its turn is the first of the next frame
+        }
+        list.current = ed[kNextEd] & kPointer;
+        if (work)
+            return true;
     }
-    if (++round.count > kLongest)
-        fault("a list of the control or bulk transfers does not end", list.head);
-    Ed ed = words(list.current);
-    if (has_work(ed)) {
-        list.filled = true;
-        serve(list.current, ed, root);
-        if (full_)
-            return false;  // its turn is the first of the next frame
-    }
-    list.current = ed[kNextEd] & kPointer;
-    return true;
+    return false;
 }
 
 bool OhciLists::has_work(const Ed& ed) {
