@@ -324,6 +324,7 @@ void test_dhcp_broken() {
     CHECK(net.silent(udp_frame(0, kAll, 1000, 67, good)));  // not a DHCP client's port
     CHECK(net.dropped("a broken DHCP message") == messages.size() + 1);
     CHECK(dhcp_of(net.one(dhcp_frame(a, good))).type == 2);
+    CHECK(dhcp_of(net.one(dhcp_frame(a, good, 0x0A5600FF))).type == 2 && dhcp_of(net.one(dhcp_frame(a, good, kGw))).type == 2);
 }
 
 void test_icmp() {

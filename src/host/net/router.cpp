@@ -266,7 +266,7 @@ struct Router::State {
         Udp datagram;
         if (!read_udp(ip.payload, ip.from, ip.to, datagram))
             return drop("a broken UDP datagram");
-        if (datagram.to == kDhcpServer && ip.to != kTestHost)
+        if (datagram.to == kDhcpServer && (ip.to == kGateway || ip.to == kEverybody || ip.to == kSubnetBroadcast))
             return dhcp(datagram);
         if (udp_outside && (ip.to & kMask) != kNetwork && ip.to != kEverybody) {
             return udp_outside->packet(ip, datagram);
