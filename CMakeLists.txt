@@ -389,6 +389,7 @@ set(motion_update_tests
 
 # The network, a list for each part of it.
 set(ehci_tests
+    ehci_port ehci_async ehci_enumerate ehci_budget ehci_unknown ehci_unplug ehci_idle
     )
 
 set(lan9500_tests
