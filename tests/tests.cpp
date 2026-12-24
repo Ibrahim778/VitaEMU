@@ -34,8 +34,6 @@
 using namespace vitaemu;
 namespace fs = std::filesystem;
 
-void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests);
-
 namespace {
 
 // Made-up keys for the synthetic containers below; they protect nothing.
@@ -692,9 +690,6 @@ Bytes tu_spkg(const Bytes& payload, std::uint8_t kind, std::uint64_t part, std::
 Bytes tu_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) { return build_pup(entries); }
 KeyStore tu_keys() { return store_with_spkg_key(kFakeKey32); }
 
-void register_usb_udc_tests(std::map<std::string, std::function<void()>>& tests);
-void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests);
-
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failing run must end with an exit status, never a dialog box waiting for a click.
@@ -717,7 +712,6 @@ int main(int argc, char** argv) {
     register_ge_tests(all);
     register_kirk_tests(all);
     register_hw_tests(all);
-    register_usb_folder_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);
     register_storage_hw_tests(all);
@@ -747,6 +741,7 @@ int main(int argc, char** argv) {
     register_usb_udc_tests(all);
     register_usb_host_tests(all);
     register_usb_bridge_tests(all);
+    register_usb_folder_tests(all);
     if (argc != 2 || !all.count(argv[1])) {
         std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
         for (const auto& [name, fn] : all)
