@@ -3,27 +3,22 @@
 // and 3.4.
 #pragma once
 
-#include <array>
 #include <cstdint>
-#include <functional>
 #include <memory>
 
-#include "core/diagnostics.h"
-#include "hw/usb/usb_link.h"
+#include "hw/usb/net_adapter.h"
 
 namespace vitaemu {
 
-class Lan9500 : public UsbLink {
+class Lan9500 : public NetAdapter {
 public:
-    using Mac = std::array<std::uint8_t, 6>;
     Lan9500(const Mac& mac, Diagnostics& diag);  // `mac`: in its EEPROM
     ~Lan9500() override;
 
-    void set_powered(bool on);  // by the console's connector; off forgets everything but the EEPROM
-    void set_cable(bool in);    // the network's: the PHY's link
-    std::function<void(ByteSpan frame)> on_send;  // to the wire, without its check sequence
-    void receive(ByteSpan frame);                 // from the wire, the same
-    std::uint64_t dropped() const;                // received frames the full queue has lost
+    void set_powered(bool on) override;
+    void set_cable(bool in) override;
+    void receive(ByteSpan frame) override;
+    std::uint64_t dropped() const override;
 
     bool pulled_up() const override;
     void begin_bus_reset() override;

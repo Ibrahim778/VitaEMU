@@ -470,27 +470,28 @@ void VitaMachine::set_usb_cable(bool in) {
     udc_->set_cable(in);
 }
 
-void VitaMachine::attach_network(NetLink& network, const Lan9500::Mac& mac, bool through_hub) {
+void VitaMachine::attach_network(NetLink& network, const NetAdapter::Mac& mac, bool through_hub, NetAdapter::Kind kind) {
     if (network_)
         throw std::logic_error("VitaMachine: there is a network already");
     network_ = &network;
     mac_ = mac;
     through_hub_ = through_hub;
+    adapter_kind_ = kind;
 }
 
 VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to)
-    : port(in), network(to), chip(machine.mac_, machine.cmep.diag) {
-    chip.on_send = [this](ByteSpan frame) { network.send(frame); };
-    network.on_frame = [this](ByteSpan frame) { chip.receive(frame); };
+    : port(in), network(to), chip(make_net_adapter(machine.adapter_kind_, machine.mac_, machine.cmep.diag)) {
+    chip->on_send = [this](ByteSpan frame) { network.send(frame); };
+    network.on_frame = [this](ByteSpan frame) { chip->receive(frame); };
     network.attached(machine.scheduler, {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
-    chip.set_cable(true);
-    chip.set_powered(true);
+    chip->set_cable(true);
+    chip->set_powered(true);
     if (machine.through_hub_) {
         hub = std::make_unique<UsbHub>(machine.cmep.diag, machine.scheduler);
-        hub->plug(1, &chip);
+        hub->plug(1, chip.get());
         port.plug(hub.get());
     } else {
-        port.plug(&chip);
+        port.plug(chip.get());
     }
 }
 

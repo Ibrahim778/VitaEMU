@@ -762,6 +762,7 @@ int main(int argc, char** argv) {
     register_ehci_tests(all);
     register_ohci_tests(all);
     register_lan9500_tests(all);
+    register_rtl8152_tests(all);
     register_router_tests(all);
     register_network_tests(all);
     register_router_udp_tests(all);

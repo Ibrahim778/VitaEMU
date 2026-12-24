@@ -19,6 +19,7 @@
 #include "hw/syscon/ernie_board.h"
 #include "host/usb/mtp_link.h"
 #include "machine/input_script.h"
+#include "hw/usb/net_adapter.h"
 #include "hw/usb/net_link.h"
 #include "machine/stage0.h"
 #include "storage/block_device.h"
@@ -72,6 +73,7 @@ struct RunRequest {
     // An `input` says for itself what is in, from its first step on (machine/plugs.h).
     using Say = std::function<void(const std::string& line)>;
     std::function<std::unique_ptr<NetLink>(Say log, Say trace, Say stop)> network;
+    NetAdapter::Kind network_adapter = NetAdapter::Kind::Smsc;  // the chip in that adapter
     bool usb_hub = false;  // the adapter is behind a USB 1.1 hub: full speed, over the OHCI controller
     // The cable of the kit's communication processor to a PC; none: nothing is plugged in. With
     // it the kit is told to keep its files and programs on that way (console.h, kKitPortSwitch).

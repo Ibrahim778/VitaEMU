@@ -34,7 +34,6 @@ constexpr std::uint16_t kEnergyOn = 0x80, kNegotiated = 0x40, kLinkDown = 0x10;
 
 constexpr std::size_t kControlPacket = 64, kHighBulk = 512, kFullBulk = 64;  // a bulk packet at high and at full speed
 constexpr std::size_t kQueueBytes = 20 * 1024;  // of the receive queue; ours
-constexpr std::size_t kShortestFrame = 60, kLongestFrame = 1518;  // without check sequence; the longest with a VLAN tag
 
 // Strings, release number and power are ours to assume: no real adapter's have been read.
 const Bytes kDevice = {18, 1, 0x00, 0x02, 0xFF, 0x00, 0xFF, kControlPacket, 0x24, 0x04, 0x00, 0x95, 0x00, 0x02, 1, 2, 0, 1};
@@ -45,29 +44,10 @@ const Bytes kConfiguration = {9, 2, 39, 0, 1, 1, 0, 0x80, 125,      // bus power
                               7, 5, 0x02, 2, 0x00, 0x02, 0,        // bulk OUT
                               7, 5, 0x83, 3, 16, 0, 4};            // interrupt IN
 
-Bytes string_descriptor(const char* text) {
-    Bytes out{0, 3};
-    for (; *text; text++)
-        out.insert(out.end(), {static_cast<std::uint8_t>(*text), 0});
-    out[0] = static_cast<std::uint8_t>(out.size());
-    return out;
-}
-
 std::string hexed(std::uint32_t value) {
     char text[12];
     std::snprintf(text, sizeof text, "0x%X", value);
     return text;
-}
-
-// The CRC-32 of Ethernet, bits taken low first, without the final inversion.
-std::uint32_t crc32(ByteSpan data) {
-    std::uint32_t crc = ~0u;
-    for (const std::uint8_t byte : data) {
-        crc ^= byte;
-        for (int bit = 0; bit < 8; bit++)
-            crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320 : 0);
-    }
-    return crc;
 }
 
 // The internet checksum's sum: big-endian words, carries added back, not inverted.
@@ -349,20 +329,13 @@ struct Lan9500::State {
     }
 
     bool hashed(ByteSpan destination) const {
-        // The index is the top six bits of the CRC as it goes on the wire, which are the low six of ours, reversed.
-        const std::uint32_t crc = crc32(destination);
-        unsigned index = 0;
-        for (int bit = 0; bit < 6; bit++)
-            index |= (crc >> bit & 1) << (5 - bit);
+        const unsigned index = multicast_index(destination);
         return ((index & 32 ? chip.hash_h : chip.hash_l) >> (index & 31)) & 1;
-    }
-    static bool to_all(ByteSpan frame) {
-        return std::all_of(frame.begin(), frame.begin() + 6, [](std::uint8_t b) { return b == 0xFF; });
     }
     // The address filter.
     bool wanted(ByteSpan frame) const {
         const ByteSpan destination = frame.first(6);
-        if (to_all(destination))
+        if (to_everyone(destination))
             return !(chip.mac_cr & kNoBroadcast);
         if (destination[0] & 1)
             return (chip.mac_cr & kAllMulticast) || ((chip.mac_cr & (kHashPerfect | kHashOnly)) && hashed(destination));
@@ -386,13 +359,13 @@ struct Lan9500::State {
         const std::size_t offset = (chip.hw_cfg & kDataOffset) >> 9, length = frame.size() + 4 + (checked ? 2 : 0);
         std::uint32_t status = static_cast<std::uint32_t>(length) << 16;
         status |= passes || (chip.mac_cr & kPromiscuous) ? 0 : 1u << 30;  // only "receive all" reports a failure
-        status |= to_all(frame) ? 1u << 13 : frame[0] & 1 ? 1u << 10 : 0;
+        status |= to_everyone(frame) ? 1u << 13 : frame[0] & 1 ? 1u << 10 : 0;
         status |= (frame[12] << 8 | frame[13]) >= 0x600 ? 1u << 5 : 0;
 
         Bytes block(4 + offset + length);
         wr32(block, 0, status);
         std::copy(frame.begin(), frame.end(), block.begin() + static_cast<std::ptrdiff_t>(4 + offset));
-        wr32(block, 4 + offset + frame.size(), ~crc32(frame));
+        wr32(block, 4 + offset + frame.size(), ~ethernet_crc(frame));
         if (checked) {
             const std::uint16_t sum = ones_sum(ByteSpan(frame).subspan(14));
             block[block.size() - 2] = static_cast<std::uint8_t>(sum >> 8);
@@ -574,9 +547,9 @@ struct Lan9500::State {
             if (value == 0x300)
                 return reply({4, 3, 0x09, 0x04}, length);  // the strings are English (United States)
             if (value == 0x301)
-                return reply(string_descriptor("SMSC"), length);
+                return reply(usb_string("SMSC"), length);
             if (value == 0x302)
-                return reply(string_descriptor("LAN9500"), length);
+                return reply(usb_string("LAN9500"), length);
             if (value == 0x600)
                 return reply(kQualifier, length);
         } else if (type == 0x00 && request == 5 && value < 128) {

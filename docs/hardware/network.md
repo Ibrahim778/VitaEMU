@@ -1,12 +1,13 @@
 # The network: a USB adapter and the router behind it
 
 A development kit gets a wired network through its multi connector: a USB Ethernet adapter there makes USB port 2 a host.
-The 3.65 update for kits has drivers for two adapters, SMSC's LAN9500 and Realtek's RTL8152; VitaEMU has the first.
+The 3.65 update for kits has drivers for two adapters, SMSC's LAN9500 and Realtek's RTL8152; VitaEMU
+has both. `--network-adapter realtek` takes the second, and SMSC's is the default.
 The Wi-Fi chip is not there: it runs firmware that the kernel sends it on top of a ROM nobody has published. The design with
 the ways that were compared is `docs/superpowers/specs/2026-12-24-network-design.md`.
 
 ```
-kernel's driver - EHCI lists - LAN9500 - NetLink - router - the test host
+kernel's driver - EHCI lists - adapter - NetLink - router - the test host
                                                           - sockets of this PC (--network internet)
                                          or a recording (--network <file>)
 ```
@@ -15,7 +16,8 @@ kernel's driver - EHCI lists - LAN9500 - NetLink - router - the test host
 |---|---|
 | The connector: P2.0 of the syscon at 0, converter channel 11 at 0 | `src/hw/syscon/ernie_board.cpp` |
 | USB host controllers and their lists | `src/hw/usb/host_ports.*`, `ehci_lists.*`; [usb.md](usb.md) |
-| The adapter | `src/hw/usb/lan9500.*` |
+| What the two adapters have in common | `src/hw/usb/net_adapter.*` |
+| SMSC's, and Realtek's | `src/hw/usb/lan9500.*`, `rtl8152.*` |
 | What a cable's end is to the adapter | `src/hw/usb/net_link.h` |
 | The router: ARP, DHCP, ICMP, fragments, the gateway's name service | `src/host/net/router.*`, `packets.*` |
 | TCP; UDP and names to the outside | `router_tcp.*`, `router_udp.*` |
@@ -36,7 +38,7 @@ kernel's driver - EHCI lists - LAN9500 - NetLink - router - the test host
 - It then asks for two names of PlayStation Network. They are refused, and it goes on without.
 - A sleep takes the power from the port. Waking up it finds the adapter again and asks for a new lease.
 
-## The adapter
+## SMSC's adapter: LAN9500
 
 Registers go over vendor requests (`0xA0` writes, `0xA1` reads, 4 bytes, the register in the index). Frames go over bulk
 pipes 1 (to the console) and 2. Register names, offsets and bits are from the public register list of this chip; the
@@ -52,6 +54,46 @@ With `--usb-hub` a USB 1.1 hub is between the console and the adapter, which the
 
 Resets, the PHY and the EEPROM answer at once. Received frames wait in a queue of 20 KB; what does not fit is lost, as on the
 real chip.
+
+## Realtek's adapter: RTL8152
+
+The registers, their order and the frame headers are what the driver uses (`usb_ether_rtl.skprx` of 3.65). Names are the usual public ones;
+the descriptors are a real adapter's as published on the web. An unknown register, bit or request stops the run.
+
+One vendor request (5) reads and writes both register spaces. The address is in its value, and the index says the rest:
+
+| Index | |
+|---|---|
+| Bit 8 | 1: the network side's registers (PLA); 0: the USB side's |
+| Bits 3:0 | the bytes written in the first word |
+| Bits 7:4 | the bytes written in the last word. With one word these are 0 or the same as bits 3:0 |
+
+| Register | What the model does with it |
+|---|---|
+| PLA `C000` | the hardware address |
+| `C010`, `CD00` | which frames are let in: all, its own, multicast by a table of 64 bits (each half with its bytes turned round), broadcast |
+| `C016` | the longest frame received |
+| `DE00` | the PHY: register number and data; bit 31 is 1 as long as a write lasts and 0 as long as a read does |
+| `E612` | the revision |
+| `E813` | reset, receive, send |
+| `E858` bit 19 | a gate: received frames stay in the chip |
+| `E84F` bit 7 | the chip has the frames for itself while the console sleeps |
+| USB `D40C` | how full a transfer to the console gets before it ends |
+| `F800` to `FC37` in both | memory for a patch, and where it takes hold |
+| the others | storage: thresholds, wake-up, low power |
+
+| | In front | Behind |
+|---|---|---|
+| Frame to the chip | 8 bytes: length with first and last piece marked, then options, always 0 | the next begins at a multiple of 4 |
+| Frame from the chip | 24 bytes: length with the check sequence, bit 18 broadcast, bit 20 multicast; five more words, 0 here | check sequence (4); the next begins at a multiple of 8 |
+
+The driver knows two revisions. For the older one it loads a patch into the network side's processor; the model is the
+later one, which gets none. The USB side has a patch for some kits, whatever the revision is; the consoles tried here did not
+load it. The model would keep it and say in the log (`--trace net`) that it is loaded, no more: it has no such processor, so
+nothing would show whether the patch does its work.
+
+The driver hashes the first address of a multicast list again for every other one, so the console hears only that group. This is the
+firmware's own mistake, and the adapter does as it is told.
 
 ## The router
 
@@ -96,4 +138,13 @@ Do not give it away.
 
 With unmodified 3.65 firmware: an address by DHCP; the test host's page and `http://example.com/` in the Browser; both runs
 again from their recordings with the same memory at the end; the adapter out and in; sleep and wake.
-Assumptions are rows 218 to 227 of [STANDINS](../STANDINS.md).
+With Realtek's adapter: an address, the test host's page, that run again from its recording, out and in with the page loaded anew, sleep and wake.
+The saved "USB Ethernet" profile serves both adapters.
+
+Realtek's adapter behind a USB 1.1 hub is found and gets an address, but no page loads: the firmware's own drivers cannot use it there. The
+adapter's driver asks for 16 KB at a time at any speed. For the OHCI controller the USB driver makes two transfers of 8 KB of that; a short frame
+ends the first, which gives no interrupt, and the request is over only when the next frame ends the second. So each frame comes one frame late.
+SMSC's driver asks for 0x1EC0 bytes at that speed, which is one transfer. The transfers were read from the memory of a running console
+(`kernel_finds_realtek_hub`), and `vitaemu` refuses `--usb-hub` with `--network-adapter realtek`.
+
+Assumptions are rows 218 to 227 and 274 to 279 of [STANDINS](../STANDINS.md).

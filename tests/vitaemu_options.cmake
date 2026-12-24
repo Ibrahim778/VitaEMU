@@ -11,6 +11,7 @@ foreach(case
         "--arm-slice"
         "--syscon;yes"
         "--trace;mmio,keys"
+        "--usb-hub;--network;test;--network-adapter;realtek"
         "--arm-script")
     list(GET case 0 option)
     execute_process(COMMAND "${VITAEMU}" run --console no-such-console ${case}

@@ -562,7 +562,7 @@ void kernel_shows_logo() {
 
 // With the network's adapter in the connector the kernel makes port 2 a host, finds the
 // adapter there and gives it an address: the port is enabled and the lists run.
-void kernel_finds_adapter() {
+void finds_adapter(NetAdapter::Kind kind) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -578,7 +578,7 @@ void kernel_finds_adapter() {
     };
     Skbl s(real);
     s.vm.attach_usb(std::make_unique<Program>(), [](const std::string&) {});
-    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5});
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, false, kind);
     Controls in;
     in.network_adapter = true;
     s.vm.set_controls(in);
@@ -613,7 +613,10 @@ void kernel_finds_adapter() {
 
 // The same with a USB 1.1 hub between the two. Its port goes to the OHCI companion, the kernel's
 // hub driver finds the adapter behind it, and the adapter gets a pipe for its data there.
-void kernel_finds_hub() {
+// SMSC's driver asks for less than 8 KB at this speed, which is one transfer descriptor. Realtek's
+// asks for 16 KB as ever, and the kernel makes two of it: a short frame ends the first, which tells
+// nobody, and the request is over only with the next frame. So main.cpp refuses that pair.
+void finds_hub(NetAdapter::Kind kind) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -623,7 +626,7 @@ void kernel_finds_hub() {
         void send(ByteSpan) override {}
     } network;
     Skbl s(real);
-    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, true);
+    s.vm.attach_network(network, {2, 1, 2, 3, 4, 5}, true, kind);
     Controls in;
     in.network_adapter = true;
     s.vm.set_controls(in);
@@ -632,14 +635,28 @@ void kernel_finds_hub() {
         CHECK(s.vm.arm_bus.read(at, 4, v));
         return v;
     };
-    // An ED of the bulk list for an endpoint with data, at an address behind the hub's.
-    bool found = false;
-    for (int i = 0; i < 6000 && !found && !s.vm.cmep.diag.stopped(); i++) {
+    // The ED of the bulk list for endpoint 1, IN, at an address behind the hub's, once it has work.
+    std::uint32_t found = 0;
+    for (int i = 0; i < 15000 && !found && !s.vm.cmep.diag.stopped(); i++) {
         s.vm.run(1'000'000);
         std::uint32_t at = word(armmap::usb_host[2] + 0x228);
         for (int n = 0; n < 16 && at && !found; n++, at = word(at + 12) & ~15u)
-            found = (word(at) & 0x7F) > 1 && (word(at) >> 7 & 0xF) && (word(at) >> 16 & 0x7FF) == 64;
+            if ((word(at) & 0x7F) > 1 && (word(at) >> 7 & 0x3F) == 0x21 && (word(at) >> 16 & 0x7FF) == 64 &&
+                (word(at + 8) ^ word(at + 4)) & ~15u)
+                found = at;
     }
+    CHECK(found);
+    // Its transfers: how long, and whether they take a short packet and then interrupt.
+    std::vector<std::uint32_t> sizes, silent;
+    for (std::uint32_t td = word(found + 8) & ~15u; td != (word(found + 4) & ~15u) && sizes.size() < 8; td = word(td + 8) & ~15u) {
+        CHECK(word(td) & 0x40000);
+        sizes.push_back(word(td + 12) - word(td + 4) + 1);
+        silent.push_back((word(td) >> 21 & 7) == 7);
+    }
+    if (kind == NetAdapter::Kind::Smsc)
+        CHECK((sizes == std::vector<std::uint32_t>{0x1EC0} && silent == std::vector<std::uint32_t>{0}));
+    else
+        CHECK((sizes == std::vector<std::uint32_t>{0x2000, 0x2000} && silent == std::vector<std::uint32_t>{1, 0}));
     const std::uint32_t port = word(armmap::usb_host[2] + 0x254);
     CHECK(!s.vm.cmep.diag.stopped() && found && (port & 0x103) == 0x103 && word(armmap::usb_host[2] + 0x54) & 0x2000);
     s.vm.set_controls({});
@@ -837,8 +854,10 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_starts"] = kernel_starts;
     tests["kernel_starts_silent"] = kernel_starts_silent;
     tests["kernel_shows_logo"] = kernel_shows_logo;
-    tests["kernel_finds_adapter"] = kernel_finds_adapter;
-    tests["kernel_finds_hub"] = kernel_finds_hub;
+    tests["kernel_finds_adapter"] = [] { finds_adapter(NetAdapter::Kind::Smsc); };
+    tests["kernel_finds_hub"] = [] { finds_hub(NetAdapter::Kind::Smsc); };
+    tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
+    tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

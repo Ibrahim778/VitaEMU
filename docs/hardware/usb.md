@@ -144,7 +144,7 @@ list does not run, it waits until the list does; the driver does that after a sl
 
 A device that is pulled out leaves its transfers to fail for 100 ms, three tries each. Not modelled, and named in the stop: isochronous and split
 transactions, suspend and resume, and a wrong packet identifier or length.
-Tested by `ehci_*`, `network_plug` and `kernel_finds_adapter`.
+Tested by `ehci_*`, `network_plug`, `kernel_finds_adapter` and `kernel_finds_realtek`.
 
 ## Low and full speed: the companion
 

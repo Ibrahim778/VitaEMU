@@ -55,7 +55,8 @@ void usage(std::FILE* to) {
         "              [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]\n"
         "              [--microphone <file>]\n"
         "              [--seconds <n>] [--input <file>] [--usb qcma|<folder>]\n"
-        "              [--network test|internet|<recording> [--network-lan] [--network-record <file>] [--usb-hub]]\n"
+        "              [--network test|internet|<recording> [--network-lan] [--network-record <file>]\n"
+        "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
         "              [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>]\n"
         "              [--measure]\n"
@@ -102,8 +103,12 @@ void usage(std::FILE* to) {
         "       the USB cable share one connector: with --usb too, it begins out.\n"
         "--network-record keeps all that passes over the network in a new file, to give to --network\n"
         "       later. It holds what the console sent and got: pages, names, passwords typed.\n"
+        "--network-adapter is the chip in the adapter, of the two the console has drivers for:\n"
+        "       smsc, a LAN9500 (the default), or realtek, an RTL8152. A recording needs the one it was\n"
+        "       made with.\n"
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
-        "       at full speed, 12 Mbit/s, over the console's other host controller.\n"
+        "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
+        "       which the console's own drivers cannot use at that speed.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--microphone is what the console's own microphone hears: a WAV file of 16 bits, from the\n"
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
@@ -144,7 +149,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"usb-hub", false},
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -228,8 +233,19 @@ RunRequest request_from(const Options& options) {
                 return make_net_recorder(inside(std::move(log), std::move(trace), std::move(stop)), file);
             };
         request.usb_hub = options.count("usb-hub") != 0;
-    } else if (options.count("network-lan") || options.count("network-record") || options.count("usb-hub")) {
-        throw UsageError("--network-lan, --network-record and --usb-hub need --network");
+        if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
+            if (adapter->second == "realtek")
+                request.network_adapter = NetAdapter::Kind::Realtek;
+            else if (adapter->second != "smsc")
+                throw UsageError("--network-adapter takes smsc or realtek");
+        }
+        // On a console too: its driver asks this adapter for 16 KB at a time, and at full speed its
+        // USB driver ends such a request only with every second frame (kernel_finds_realtek_hub).
+        if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek)
+            throw UsageError("--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
+                             "drivers get each frame from it only when the next one comes");
+    } else if (options.count("network-lan") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
+        throw UsageError("--network-lan, --network-record, --network-adapter and --usb-hub need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
