@@ -54,6 +54,29 @@ void picture_formats() {
     CHECK(!load_surface(s.bus, {0x10, 1, 1, {0x100, 0, 0}, 0, 0}, out) && !load_surface(s.bus, {0x10, 0, 1, {kRam, 0, 0}, 0, 0}, out));
 }
 
+// As the codecs of Venezia have pictures: a macroblock's 256 bytes together, and apart from them its 64 of Cb and 64 of Cr.
+void picture_by_macroblocks() {
+    Screen s;
+    constexpr std::uint32_t kFormat = 0x8002'0000;
+    const Surface at{kFormat, 32, 32, {kRam, kRam + 0x1000}, 16, 16};  // room for a third macroblock in each row
+    std::vector<Pixel> in, out;
+    for (unsigned y = 0; y < 32; y++)
+        for (unsigned x = 0; x < 32; x++)
+            in.push_back({{static_cast<std::uint16_t>((y * 7 + x) << 2), static_cast<std::uint16_t>((y / 2 * 16 + x / 2) << 2), static_cast<std::uint16_t>((255 - y / 2 * 16 - x / 2) << 2)}, 255});
+    s.ram->bytes()[0x250] = 0x5A;
+    CHECK(store_surface(s.bus, at, in));
+    const auto byte = [&](Addr offset) { return s.ram->bytes()[offset]; };
+    CHECK(byte(1) == 1 && byte(16) == 7 && byte(256) == 16 && byte(3 * 256 + 17) == 17 * 7 + 1);
+    CHECK(byte(0x1000 + 9) == 17 && byte(0x1000 + 64 + 9) == 255 - 17 && byte(0x1000 + 128) == 8 && byte(0x1000 + 3 * 128) == 128);
+    CHECK(byte(0x250) == 0x5A);  // what is between the rows stays
+    CHECK(load_surface(s.bus, at, out) && out.size() == in.size());
+    for (std::size_t n = 0; n < in.size(); n++)
+        CHECK(out[n].c[0] >> 2 == in[n].c[0] >> 2 && out[n].c[1] >> 2 == in[n].c[1] >> 2 && out[n].c[2] >> 2 == in[n].c[2] >> 2 && out[n].alpha == 255);
+    CHECK(kind_of(kFormat) == PixelKind::Converted && kind_of(0x8001'0000) == PixelKind::Unknown);
+    CHECK(!load_surface(s.bus, {kFormat, 24, 32, {kRam, kRam + 0x1000}, 0, 0}, out) && !load_surface(s.bus, {kFormat, 32, 24, {kRam, kRam + 0x1000}, 0, 0}, out));
+    CHECK(!store_surface(s.bus, {kFormat, 32, 32, {kRam, kRam + 0x1000}, 8, 16}, in));
+}
+
 // As the VIP leaves a picture: lines of 8 KB, a macroblock 32 bytes wide and 12 lines high; the
 // even lines on the left of each half, and three of its lines are two of the picture's with
 // their colours in between. The first pixel is at the last byte of eight.
@@ -280,6 +303,7 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["png_layout"] = png_layout;
     tests["picture_formats"] = picture_formats;
     tests["picture_from_the_vip"] = picture_from_the_vip;
+    tests["picture_by_macroblocks"] = picture_by_macroblocks;
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_quick_planes"] = iftu_quick_planes;
     tests["iftu_converts"] = iftu_converts;
