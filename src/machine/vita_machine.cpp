@@ -908,8 +908,10 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
     sev_ = false;
     slice_start_ = instructions(processor);
     cmep.diag.select_processor(processor == kVenezia ? kVenezia0 : processor == kVip ? kVip0 : processor == kPsp ? kPsp0 : processor);
+    std::uint32_t up = 0;  // of the Cmep and the four ARM cores
     for (unsigned p = 0; p < kArmEnd; p++)
-        cmep.diag.set_processor_running(p, awake(p));
+        up |= static_cast<std::uint32_t>(!asleep_[p]) << p;
+    cmep.diag.set_processors_running((1u << kArmEnd) - 1, up & runnable_ones());
     if (psp_started_)
         cmep.diag.set_processor_running(kPsp0, awake(kPsp));
     RunResult result;
@@ -940,8 +942,9 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
 // it is the latest time any of them got to before it slept.
 void VitaMachine::advance_clock() {
     Picoseconds awake = UINT64_MAX, latest = 0;
+    const std::uint32_t can_run = runnable_ones();
     for (unsigned p = 0; p < kProcessors; p++) {
-        if (!runnable(p))
+        if (!(can_run >> p & 1))
             continue;
         latest = std::max(latest, time_[p]);
         if (!asleep_[p])
@@ -1026,15 +1029,17 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         bool ran = false, on = syscon_until(now);
         while (on) {
             unsigned p = kNobody;
+            const std::uint32_t can_run = runnable_ones();
             for (unsigned n = 0; n < processors; n++) {
                 if (asleep_[n])
                     time_[n] = std::max(time_[n], now);
-                if (!runnable(n) || (asleep_[n] && (asleep_still >> n & 1 || stays_asleep(n))))
+                if (!(can_run >> n & 1) || (asleep_[n] && (asleep_still >> n & 1 || stays_asleep(n))))
                     continue;
                 if (p == kNobody || time_[n] < time_[p] || (time_[n] == time_[p] && asleep_[n] && !asleep_[p]))
                     p = n;
             }
-            if (p == kNobody || !syscon_until(time_[p]))
+            // It has been brought to `now` already, and only an open frame has more to do there.
+            if (p == kNobody || ((time_[p] != now || frame_open_) && !syscon_until(time_[p])))
                 break;
             // What is due on the clock comes after the same instruction however long the turns are.
             const std::uint64_t wanted = slice(p), left = std::min(until_event(p), max_instructions - done);

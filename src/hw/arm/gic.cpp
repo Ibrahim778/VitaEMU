@@ -88,11 +88,6 @@ void Gic::set_line(unsigned id, bool level) {
     update();
 }
 
-void Gic::say(const std::string& what) const {
-    if (on_trace)
-        on_trace(what);
-}
-
 // The most urgent interrupt that is pending for a core: enabled, not already running
 // anywhere it could, and its world's forwarding on. Whether the core's own interface
 // lets it through is not asked here.
@@ -151,7 +146,7 @@ void Gic::update() {
         for (unsigned n = 0; n < 2; n++)
             if (c.line[n] != level[n]) {
                 c.line[n] = level[n];
-                say("core " + std::to_string(core) + (n ? ": FIQ" : ": IRQ") + (level[n] ? " line high" : " line low"));
+                say([&] { return "core " + std::to_string(core) + (n ? ": FIQ" : ": IRQ") + (level[n] ? " line high" : " line low"); });
                 if (on_line)
                     on_line(core, n ? ArmLine::Fiq : ArmLine::Irq, level[n]);
             }
@@ -171,7 +166,7 @@ std::uint32_t Gic::acknowledge(unsigned core, bool secure) {
     latched_[b.id / 32] &= ~(1u << (b.id % 32));
     active(core, b.id / 32) |= 1u << (b.id % 32);
     c.running.push_back(Active{b.id, b.source, b.priority});
-    say("core " + std::to_string(core) + ": takes " + name_of(b.id, b.source));
+    say([&] { return "core " + std::to_string(core) + ": takes " + name_of(b.id, b.source); });
     update();
     return answer;
 }
@@ -185,7 +180,7 @@ void Gic::end(unsigned core, bool secure, std::uint32_t value) {
         return;  // the architecture has the write ignored
     if (c.running.empty()) {
         // A core that slept in a handler does this when it wakes: the controller was reset.
-        say("core " + std::to_string(core) + ": ends " + name_of(id, source) + ", which is not running: nothing happens");
+        say([&] { return "core " + std::to_string(core) + ": ends " + name_of(id, source) + ", which is not running: nothing happens"; });
         return;
     }
     // Out of order the architecture does not say what happens.
@@ -196,7 +191,7 @@ void Gic::end(unsigned core, bool secure, std::uint32_t value) {
     }
     c.running.pop_back();
     active(core, id / 32) &= ~(1u << (id % 32));
-    say("core " + std::to_string(core) + ": ends " + name_of(id, source));
+    say([&] { return "core " + std::to_string(core) + ": ends " + name_of(id, source); });
     update();
 }
 
@@ -217,8 +212,10 @@ void Gic::send(unsigned core, bool secure, std::uint32_t value) {
             cores_[other].sent[id] = static_cast<std::uint8_t>(cores_[other].sent[id] | self);
             reached += " " + std::to_string(other);
         }
-    say("core " + std::to_string(core) + ": sends interrupt " + std::to_string(id) +
-        (reached.empty() ? " to no core" : " to cores" + reached));
+    say([&] {
+        return "core " + std::to_string(core) + ": sends interrupt " + std::to_string(id) +
+               (reached.empty() ? " to no core" : " to cores" + reached);
+    });
     update();
 }
 

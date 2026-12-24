@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -69,6 +68,8 @@ public:
     // sink, the channels, the masks, and a stop, if there was one, stay.
     void begin_anew();
     bool stopped() const { return stopped_; }
+    // Whether event() has somebody to tell: for callers whose text takes long to make.
+    bool wants(Channel channel) const { return sink_ && enabled_[static_cast<int>(channel)]; }
     const StopReport& report() const { return report_; }
 
     // A wait that never ends: for this many instructions the program kept reading at
@@ -108,7 +109,13 @@ public:
     // nothing to do with it. (A poll loop reads every few instructions. One that idles
     // longer than that between two reads looks busy to the others, which costs the report
     // of a wait that involves both; its own wait is still found by the rules above.)
-    void set_processor_running(unsigned index, bool running) { windows_.at(index).running = running; }
+    void set_processor_running(unsigned index, bool running) {
+        if (index >= kProcessors)
+            throw std::out_of_range("Diagnostics::set_processor_running");
+        set_processors_running(1u << index, running ? ~0u : 0);
+    }
+    // The same for several, a bit for each: those in `which` are as `running` says.
+    void set_processors_running(std::uint32_t which, std::uint32_t running) { running_ = (running_ & ~which) | (running & which); }
 
     static std::string format(const MmioRecord& record);
     // The same with the processor's name in front, if it has one: "core 2: ...".
@@ -116,35 +123,46 @@ public:
 
 private:
     void record(const MmioRecord& record);
-    void note(MmioRecord record);  // into the recent list and the trace, nothing more
+    void note(const MmioRecord& record);  // into the recent list and the trace, nothing more
     void restart_window();
 
     bool enabled_[kChannels] = {};
     std::function<void(const std::string&)> sink_;
     std::vector<std::pair<Addr, Addr>> masks_;
-    std::deque<MmioRecord> recent_;
+    // The last sixteen.
+    struct Recent {
+        std::array<MmioRecord, 16> records;
+        std::uint64_t count = 0;  // ever; the next one goes to count % 16
+        void add(const MmioRecord& record) { records[count++ % records.size()] = record; }
+        std::vector<MmioRecord> list() const;  // oldest first
+    };
+    Recent recent_;
     bool stopped_ = false;
     StopReport report_;
 
     // One processor's wait, as far as it has been watched.
     struct Window {
         std::string name;
-        bool running = false;
         bool apart = false;
-        std::deque<MmioRecord> recent;   // its own, if it is apart
+        Recent recent;                   // its own, if it is apart
         std::uint64_t instructions = 0;  // in this wait, with nobody busy to excuse it
         std::uint64_t excused = 0;       // in this wait, before that
         unsigned excuse = 0;             // the busy one, while excused is not 0
-        std::uint64_t restarts = 0;      // how often it has made progress, ever
         std::uint64_t seen[kProcessors] = {};  // the others' restarts when it last looked
+        std::uint64_t all_seen = 0;            // and the sum of all of them
         unsigned addresses = 0;  // 0, 1 or 2
         std::uint64_t key[2] = {};  // address, with bit 32 set for a control-bus register
         std::uint32_t value[2] = {};  // what each last read as
         std::uint32_t pc = 0;
-        std::uint64_t since_read = 0;  // instructions since the last read in the window
     };
     std::uint64_t stuck_window_ = 50'000'000;
     std::array<Window, kProcessors> windows_;
+    // What every processor looks at in all the others, at each turn, so it is kept together.
+    std::uint32_t running_ = 0;                    // a bit for each
+    std::uint32_t reading_ = 0;                    // a bit for each that has addresses in its window
+    std::uint64_t since_read_[kProcessors] = {};   // instructions since the last read in the window
+    std::uint64_t restarts_[kProcessors] = {};     // how often it has made progress, ever
+    std::uint64_t all_restarts_ = 0;               // the sum of them
     unsigned selected_ = 0;
     bool window_has_device() const;
     const Window* busy_other();  // some other processor that is busy, or none

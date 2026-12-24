@@ -170,6 +170,8 @@ const FirstWordIndex& index() {
 
 std::span<const MepInsn> mep_table() { return kTable; }
 
+const std::int16_t* mep_first_word_rows() { return index().row.data(); }
+
 int mep_first_word_index(std::uint16_t first) { return index().row[first]; }
 
 bool mep_needs_second_word(std::uint16_t first) { return index().row[first] == kSecondWord; }

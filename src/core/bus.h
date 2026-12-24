@@ -67,6 +67,18 @@ public:
     // range is not RAM within one mapping.
     std::uint8_t* ram(Addr addr, std::size_t size);
 
+    // The whole RAM mapping that an address is in, for a processor that fetches from it:
+    // asking for every instruction takes longer than running it. Empty if it is not RAM.
+    // Good until the next map_ram or map_device, which changes mappings().
+    struct Window {
+        Addr base = 0;
+        std::uint64_t size = 0;
+        const std::uint8_t* bytes = nullptr;
+        bool has(Addr addr, unsigned length) const { return addr >= base && std::uint64_t{addr} - base + length <= size; }
+    };
+    Window window(Addr addr) const;
+    std::size_t mappings() const { return regions_.size(); }
+
     const char* region_name(Addr addr) const;  // "unmapped" if none
 
     void set_observer(BusObserver* observer) { observer_ = observer; }
@@ -85,6 +97,7 @@ private:
     void insert(Region region);
 
     std::vector<Region> regions_;  // sorted by base
+    mutable std::size_t last_ = 0;  // the one found last: most accesses go where the one before went
     BusObserver* observer_ = nullptr;
     std::uint32_t pc_ = 0;
 };
