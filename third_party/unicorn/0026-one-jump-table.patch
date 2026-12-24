@@ -1,0 +1,491 @@
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index d9c3e35c..834b2d52 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -212,6 +212,18 @@ TranslationBlock *tb_htable_lookup(CPUState *cpu, target_ulong pc,
+     return qht_lookup_custom(uc, &cpu->uc->tcg_ctx->tb_ctx.htable, &desc, h, tb_lookup_cmp);
+ }
+ 
++TranslationBlock *vita_jump_miss(CPUState *cpu, target_ulong pc, target_ulong cs_base,
++                                 uint32_t flags, uint32_t cflags)
++{
++    uint32_t cf_mask = (cflags & ~CF_CLUSTER_MASK) | ((uint32_t)cpu->cluster_index) << CF_CLUSTER_SHIFT;
++    TranslationBlock *tb = tb_htable_lookup(cpu, pc, cs_base, flags, cf_mask);
++
++    if (tb) {
++        vita_jump_add(cpu, tb, pc, flags, cflags);
++    }
++    return tb;
++}
++
+ void tb_set_jmp_target(TranslationBlock *tb, int n, uintptr_t addr)
+ {
+     if (TCG_TARGET_HAS_direct_jump) {
+@@ -275,8 +287,7 @@ static inline TranslationBlock *tb_find(CPUState *cpu,
+         tb = tb_gen_code(cpu, pc, cs_base, flags, cf_mask);
+         mmap_unlock();
+         /* We add the TB in the virtual pc hash table for the fast lookup */
+-        cpu->tb_jmp_cache[tb_jmp_cache_hash_func(cpu->uc, pc) ^
+-                          (cf_mask & CF_COUNT_MASK & TB_JMP_ADDR_MASK)] = tb;
++        vita_jump_add(cpu, tb, pc, flags, cf_mask);
+ 
+         if (uc->last_tb) {
+             UC_TB_COPY(&cur_tb, tb);
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index be04e0a0..7d2a2f22 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -245,10 +245,8 @@ typedef struct VitaSpace {
+     CPUTLBDesc d[NB_MMU_MODES];
+     uint16_t dirty;                 /* while the space is not current */
+     bool valid;
+-    bool code_gone;                 /* jmp holds blocks that no longer exist */
+     uint32_t key[VITA_SPACE_KEY];
+     uint64_t turn;                  /* when it was last entered */
+-    TranslationBlock *jmp[TB_JMP_CACHE_SIZE];
+ } VitaSpace;
+ 
+ static void vita_space_drop_others(CPUState *cpu)
+@@ -262,18 +260,6 @@ static void vita_space_drop_others(CPUState *cpu)
+     }
+ }
+ 
+-void vita_space_code_gone(CPUState *cpu)
+-{
+-    int i;
+-
+-    for (i = 0; i < VITA_SPACES; i++) {
+-        if (&cpu->vita_spaces[i] != cpu->vita_space) {
+-            cpu->vita_spaces[i].code_gone = true;
+-        }
+-    }
+-    cpu_tb_jmp_cache_clear(cpu);
+-}
+-
+ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
+ {
+     CPUArchState *env = cpu->env_ptr;
+@@ -305,7 +291,6 @@ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
+     memcpy(tlb->f, to->f, sizeof(to->f));
+     tlb->c.dirty = to->dirty;
+     tlb->d = to->d;
+-    cpu->tb_jmp_cache = to->jmp;
+     cpu->vita_space = to;
+     to->turn = ++cpu->vita_space_turns;
+ 
+@@ -316,7 +301,6 @@ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
+             tlb_flush_one_mmuidx_locked(env, ctz32(work), get_clock_realtime());
+         }
+         tlb->c.dirty = 0;
+-        to->code_gone = true;
+     } else {
+         /* A table grows only when it is emptied, and here nothing else empties it. */
+         for (work = tlb->c.dirty; work != 0; work &= work - 1) {
+@@ -326,10 +310,6 @@ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY])
+             }
+         }
+     }
+-    if (to->code_gone) {
+-        cpu_tb_jmp_cache_clear(cpu);
+-        to->code_gone = false;
+-    }
+ }
+ 
+ void vita_space_free(CPUState *cpu)
+@@ -346,7 +326,10 @@ void vita_space_free(CPUState *cpu)
+     }
+     g_free(cpu->vita_spaces);
+     cpu->vita_spaces = cpu->vita_space = NULL;
++    g_free(cpu->tb_jmp_cache);
+     cpu->tb_jmp_cache = NULL;
++    g_free(cpu->vita_short_jumps);
++    cpu->vita_short_jumps = NULL;
+     env_tlb(env)->d = NULL;
+ }
+ 
+@@ -379,7 +362,9 @@ void tlb_init(CPUState *cpu)
+     cpu->vita_space->valid = true;
+     memcpy(env_tlb(env)->f, cpu->vita_space->f, sizeof(cpu->vita_space->f));
+     env_tlb(env)->d = cpu->vita_space->d;
+-    cpu->tb_jmp_cache = cpu->vita_space->jmp;
++    cpu->tb_jmp_cache = g_new0(VitaJump, TB_JMP_CACHE_SIZE);
++    cpu->vita_short_jumps = g_new0(VitaShortJump, 1 << VITA_SHORT_JUMP_BITS);
++    cpu_tb_jmp_cache_clear(cpu);
+ }
+ 
+ /* flush_all_helper: run fn across all cpus
+@@ -421,7 +406,6 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+         tlb_flush_one_mmuidx_locked(env, mmu_idx, now);
+     }
+ 
+-    cpu_tb_jmp_cache_clear(cpu);
+     vita_space_drop_others(cpu);
+ 
+     if (to_clean == ALL_MMUIDX_BITS) {
+diff --git a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+index 96c9a318..8af2a088 100644
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -152,8 +152,14 @@ void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+     target_ulong cs_base, pc;
+     uint32_t flags;
+     struct uc_struct *uc = (struct uc_struct *)cpu->uc;
++    void *code;
+ 
+-    tb = tb_lookup__cpu_state(cpu, &pc, &cs_base, &flags, curr_cflags(uc));
++    vita_tb_state(env, &pc, &cs_base, &flags);
++    code = vita_jump_find(cpu, pc, flags, curr_cflags(uc));
++    if (likely(code)) {
++        return code;
++    }
++    tb = vita_jump_miss(cpu, pc, cs_base, flags, curr_cflags(uc));
+     if (tb == NULL) {
+         return uc->tcg_ctx->code_gen_epilogue;
+     }
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index c021193e..41c49b2a 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -29,6 +29,7 @@
+ 
+ #include "exec/cputlb.h"
+ #include "exec/tb-hash.h"
++#include "exec/tb-lookup.h"
+ #include "translate-all.h"
+ #include "qemu/bitmap.h"
+ #include "qemu/timer.h"
+@@ -1294,7 +1295,6 @@ static uc_err uc_gen_tb(struct uc_struct *uc, uint64_t addr, uc_tb *out_tb)
+     CPUState *cpu = uc->cpu;
+     CPUArchState *env = (CPUArchState *)cpu->env_ptr;
+     uint32_t flags;
+-    uint32_t hash;
+     uint32_t cflags = cpu->cflags_next_tb;
+ 
+     if (cflags == -1) {
+@@ -1306,29 +1306,11 @@ static uc_err uc_gen_tb(struct uc_struct *uc, uint64_t addr, uc_tb *out_tb)
+     // Unicorn: Our hack here.
+     pc = addr;
+ 
+-    hash = tb_jmp_cache_hash_func(env->uc, pc);
+-    tb = cpu->tb_jmp_cache[hash];
+-
+-    cflags &= ~CF_CLUSTER_MASK;
+-    cflags |= ((uint32_t)cpu->cluster_index) << CF_CLUSTER_SHIFT;
+-
+-    if (unlikely(!(tb &&
+-                   tb->pc == pc &&
+-                   tb->cs_base == cs_base &&
+-                   tb->flags == flags &&
+-                   tb->trace_vcpu_dstate == *cpu->trace_dstate &&
+-                   (tb_cflags(tb) & (CF_HASH_MASK | CF_INVALID)) == cflags))) {
+-
+-        tb = tb_htable_lookup(cpu, pc, cs_base, flags, cflags);
+-        cpu->tb_jmp_cache[hash] = tb;
+-
+-        if (tb == NULL) {
+-            mmap_lock();
+-            tb = tb_gen_code(cpu, pc, cs_base, flags, cflags);
+-            mmap_unlock();
+-            /* We add the TB in the virtual pc hash table for the fast lookup */
+-            cpu->tb_jmp_cache[hash] = tb;
+-        }
++    tb = vita_jump_miss(cpu, pc, cs_base, flags, cflags);
++    if (tb == NULL) {
++        mmap_lock();
++        tb = tb_gen_code(cpu, pc, cs_base, flags, cflags);
++        mmap_unlock();
+     }
+ 
+     // If we still couldn't generate a TB, it must be out of memory.
+@@ -1515,7 +1497,7 @@ static void do_tb_flush(CPUState *cpu, run_on_cpu_data tb_flush_count)
+         cpu_tb_jmp_cache_clear(cpu);
+     }
+ #else
+-    vita_space_code_gone(cpu);
++    cpu_tb_jmp_cache_clear(cpu);
+ #endif
+ 
+     qht_reset_size(cpu->uc, &cpu->uc->tcg_ctx->tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
+@@ -1646,6 +1628,7 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
+ 
+     /* make sure no further incoming jumps will be chained to this TB */
+     tb->cflags = tb->cflags | CF_INVALID;
++    vita_jump_remove(cpu, tb);
+ 
+     /* remove the TB from the hash list */
+     phys_pc = tb->page_addr[0] + (tb->pc & ~TARGET_PAGE_MASK);
+@@ -1669,12 +1652,6 @@ static void do_tb_phys_invalidate(TCGContext *tcg_ctx, TranslationBlock *tb, boo
+         }
+     }
+ 
+-    /* remove the TB from the hash list */
+-    h = tb_jmp_cache_hash_func(uc, tb->pc);
+-    if (cpu->tb_jmp_cache[h] == tb) {
+-        cpu->tb_jmp_cache[h] = NULL;
+-    }
+-
+     /* suppress this TB from the two jump lists */
+     tb_remove_from_jmp_list(tb, 0);
+     tb_remove_from_jmp_list(tb, 1);
+@@ -2341,8 +2318,7 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+ 
+ void tb_flush_jmp_cache(CPUState *cpu, target_ulong addr)
+ {
+-    /* VitaEMU: the code of a page is anywhere in the table */
+-    cpu_tb_jmp_cache_clear(cpu);
++    /* VitaEMU: the table is asked only for addresses that the TLB has: see VitaJump */
+ }
+ 
+ /* This is a wrapper for common code that can not use CONFIG_SOFTMMU */
+diff --git a/qemu/arm.h b/qemu/arm.h
+index d0ad36e0..3cb10a32 100644
+--- a/qemu/arm.h
++++ b/qemu/arm.h
+@@ -1750,7 +1750,7 @@
+ #define helper_vita_sev helper_vita_sev_arm
+ #define vita_space_enter vita_space_enter_arm
+ #define vita_space_free vita_space_free_arm
+-#define vita_space_code_gone vita_space_code_gone_arm
++#define vita_jump_miss vita_jump_miss_arm
+ #define vita_run vita_run_arm
+ #define vita_left vita_left_arm
+ #define vita_pc_of vita_pc_of_arm
+diff --git a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+index 4570c966..f0ec1831 100644
+--- a/qemu/include/exec/exec-all.h
++++ b/qemu/include/exec/exec-all.h
+@@ -485,8 +485,6 @@ void tlb_reset_dirty(CPUState *cpu, ram_addr_t start1, ram_addr_t length);
+ #define VITA_SPACE_KEY 8
+ void vita_space_enter(CPUState *cpu, const uint32_t key[VITA_SPACE_KEY]);
+ void vita_space_free(CPUState *cpu);
+-/* the translated code is gone: no space may go on finding it */
+-void vita_space_code_gone(CPUState *cpu);
+ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong length);
+ void tlb_set_dirty(CPUState *cpu, target_ulong vaddr);
+ /*
+diff --git a/qemu/include/exec/tb-hash.h b/qemu/include/exec/tb-hash.h
+index 28502e16..4e810582 100644
+--- a/qemu/include/exec/tb-hash.h
++++ b/qemu/include/exec/tb-hash.h
+@@ -45,6 +45,12 @@ static inline unsigned int tb_jmp_cache_hash_func(struct uc_struct *uc, target_u
+     return ((uint32_t)pc * 0x9E3779B1u) >> (32 - TB_JMP_CACHE_BITS);
+ }
+ 
++/* VitaEMU: in the table of the shorter forms */
++static inline unsigned int vita_short_jump_hash(target_ulong pc, uint32_t cflags)
++{
++    return (((uint32_t)pc ^ (cflags & CF_COUNT_MASK) << 20) * 0x9E3779B1u) >> (32 - VITA_SHORT_JUMP_BITS);
++}
++
+ static inline
+ uint32_t tb_hash_func(tb_page_addr_t phys_pc, target_ulong pc, uint32_t flags,
+                       uint32_t cf_mask, uint32_t trace_vcpu_dstate)
+diff --git a/qemu/include/exec/tb-lookup.h b/qemu/include/exec/tb-lookup.h
+index 8555a9c5..2a659e54 100644
+--- a/qemu/include/exec/tb-lookup.h
++++ b/qemu/include/exec/tb-lookup.h
+@@ -16,37 +16,123 @@
+ #include "exec/exec-all.h"
+ #include "exec/tb-hash.h"
+ 
++/* VitaEMU: a block is right in front of its code: see tcg_tb_alloc() */
++static inline TranslationBlock *vita_block_at(struct uc_struct *uc, void *code)
++{
++    return (TranslationBlock *)((uintptr_t)code - ROUND_UP(sizeof(TranslationBlock), uc->qemu_icache_linesize));
++}
++
++static inline uint64_t vita_jump_memory(uintptr_t addend, uint32_t flags)
++{
++    return (uint64_t)addend << 17 | flags;
++}
++
++/* VitaEMU: the code for an address, if the table has it and the address is still that memory */
++static inline void *vita_jump_find(CPUState *cpu, target_ulong pc, uint32_t flags, uint32_t cflags)
++{
++    CPUArchState *env = (CPUArchState *)cpu->env_ptr;
++    const VitaJump *jump = &cpu->tb_jmp_cache[tb_jmp_cache_hash_func(cpu->uc, pc)];
++    const CPUTLBEntry *entry;
++
++    if (unlikely(cflags & CF_COUNT_MASK)) {
++        const VitaShortJump *other = &cpu->vita_short_jumps[vita_short_jump_hash(pc, cflags)];
++
++        if (other->cflags != cflags) {
++            return NULL;
++        }
++        jump = &other->jump;
++    }
++    if (unlikely(jump->pc != pc || flags >> 29)) {
++        return NULL;
++    }
++    entry = tlb_entry(env, cpu_mmu_index(env, true), pc);
++    if (likely(entry->addr_code == (pc & TARGET_PAGE_MASK) &&
++               jump->memory == vita_jump_memory(entry->addend, flags))) {
++        return cpu->vita_code_base + jump->code;
++    }
++    return NULL;
++}
++
++/* VitaEMU: puts a block there. One on two pages is not: only the first would be asked about. */
++static inline void vita_jump_add(CPUState *cpu, TranslationBlock *tb, target_ulong pc, uint32_t flags, uint32_t cflags)
++{
++    CPUArchState *env = (CPUArchState *)cpu->env_ptr;
++    struct uc_struct *uc = cpu->uc;
++    const CPUTLBEntry *entry = tlb_entry(env, cpu_mmu_index(env, true), pc);
++    VitaJump *jump = &cpu->tb_jmp_cache[tb_jmp_cache_hash_func(uc, pc)];
++
++    QEMU_BUILD_BUG_ON(TARGET_PAGE_BITS < 12);
++    if (tb->page_addr[0] == -1 || tb->page_addr[1] != -1 ||
++        entry->addr_code != (pc & TARGET_PAGE_MASK) || flags >> 29) {
++        return;
++    }
++    if (cflags & CF_COUNT_MASK) {
++        VitaShortJump *other = &cpu->vita_short_jumps[vita_short_jump_hash(pc, cflags)];
++
++        other->cflags = cflags;
++        jump = &other->jump;
++    }
++    cpu->vita_code_base = uc->tcg_ctx->code_gen_buffer;
++    jump->pc = pc;
++    jump->memory = vita_jump_memory(entry->addend, flags);
++    jump->code = (uint32_t)((uint8_t *)tb->tc.ptr - cpu->vita_code_base);
++}
++
++/* VitaEMU: takes it out */
++static inline void vita_jump_remove(CPUState *cpu, TranslationBlock *tb)
++{
++    const uint32_t code = (uint32_t)((uint8_t *)tb->tc.ptr - cpu->vita_code_base);
++    VitaJump *jump = &cpu->tb_jmp_cache[tb_jmp_cache_hash_func(cpu->uc, tb->pc)];
++
++    if (tb->cflags & CF_COUNT_MASK) {
++        jump = &cpu->vita_short_jumps[vita_short_jump_hash(tb->pc, tb->cflags)].jump;
++    }
++    if (jump->pc == tb->pc && jump->code == code) {
++        jump->pc = 1;
++    }
++}
++
++/* VitaEMU: the same from the table of all blocks, NULL if there is none */
++TranslationBlock *vita_jump_miss(CPUState *cpu, target_ulong pc, target_ulong cs_base,
++                                 uint32_t flags, uint32_t cflags);
++
++/* VitaEMU: what a block depends on. For the one kind of core of the system mode it is little. */
++static inline void vita_tb_state(CPUArchState *env, target_ulong *pc, target_ulong *cs_base, uint32_t *flags)
++{
++#if defined(TARGET_ARM) && !defined(TARGET_AARCH64)
++    if (likely(env->uc->vita_system && !(env->hflags & (R_TBFLAG_ANY_AARCH64_STATE_MASK | R_TBFLAG_ANY_SS_ACTIVE_MASK)))) {
++        uint32_t f = env->hflags;
++
++        FIELD_DP32(f, TBFLAG_A32, VECLEN, env->vfp.vec_len, f);
++        FIELD_DP32(f, TBFLAG_A32, VECSTRIDE, env->vfp.vec_stride, f);
++        if (env->vfp.xregs[ARM_VFP_FPEXC] & (1 << 30)) {
++            FIELD_DP32(f, TBFLAG_A32, VFPEN, 1, f);
++        }
++        FIELD_DP32(f, TBFLAG_AM32, THUMB, env->thumb, f);
++        FIELD_DP32(f, TBFLAG_AM32, CONDEXEC, env->condexec_bits, f);
++        *pc = env->regs[15];
++        *cs_base = 0;
++        *flags = f;
++        return;
++    }
++#endif
++    cpu_get_tb_cpu_state(env, pc, cs_base, flags);
++}
++
+ /* Might cause an exception, so have a longjmp destination ready */
+ static inline TranslationBlock *
+ tb_lookup__cpu_state(CPUState *cpu, target_ulong *pc, target_ulong *cs_base,
+                      uint32_t *flags, uint32_t cf_mask)
+ {
+     CPUArchState *env = (CPUArchState *)cpu->env_ptr;
+-    TranslationBlock *tb;
+-    uint32_t hash;
++    void *code;
+ 
+-    cpu_get_tb_cpu_state(env, pc, cs_base, flags);
+-    /* VitaEMU: shorter forms of a block (for the end of a count) have places of their own */
+-    hash = tb_jmp_cache_hash_func(env->uc, *pc) ^ (cf_mask & CF_COUNT_MASK & TB_JMP_ADDR_MASK);
+-    tb = cpu->tb_jmp_cache[hash];
+-
+-    cf_mask &= ~CF_CLUSTER_MASK;
+-    cf_mask |= ((uint32_t)cpu->cluster_index) << CF_CLUSTER_SHIFT;
+-
+-    if (likely(tb &&
+-               tb->pc == *pc &&
+-               tb->cs_base == *cs_base &&
+-               tb->flags == *flags &&
+-               tb->trace_vcpu_dstate == *cpu->trace_dstate &&
+-               (tb_cflags(tb) & (CF_HASH_MASK | CF_INVALID)) == cf_mask)) {
+-        return tb;
+-    }
+-    tb = tb_htable_lookup(cpu, *pc, *cs_base, *flags, cf_mask);
+-    if (tb == NULL) {
+-        return NULL;
++    vita_tb_state(env, pc, cs_base, flags);
++    code = vita_jump_find(cpu, *pc, *flags, cf_mask);
++    if (likely(code)) {
++        return vita_block_at(env->uc, code);
+     }
+-    cpu->tb_jmp_cache[hash] = tb;
+-    return tb;
++    return vita_jump_miss(cpu, *pc, *cs_base, *flags, cf_mask);
+ }
+ 
+ #endif /* EXEC_TB_LOOKUP_H */
+diff --git a/qemu/include/hw/core/cpu.h b/qemu/include/hw/core/cpu.h
+index 815d8f58..5519dccc 100644
+--- a/qemu/include/hw/core/cpu.h
++++ b/qemu/include/hw/core/cpu.h
+@@ -244,6 +244,28 @@ struct qemu_work_item;
+  *
+  * State of one CPU core or thread.
+  */
++/*
++ * VitaEMU: where the block for an address is, with all that has to agree, so that one look
++ * needs neither the block itself nor another table for each address space. That the address
++ * still means the same memory is asked of the TLB every time: an entry outlives a change of
++ * the translations, and goes only with its block. "pc" is odd if there is nothing.
++ *
++ * Mostly the entry is not in the host's nearest caches and has to be waited for, so it is
++ * small. The flags have 29 bits (blocks with one of the others set are not entered), and what
++ * the TLB adds to an address is a multiple of the page size and has no more than 48.
++ */
++typedef struct VitaJump {
++    uint64_t memory; /* vita_jump_memory(): what the TLB adds, and the flags */
++    uint32_t pc;
++    uint32_t code;   /* from vita_code_base */
++} VitaJump;
++/* The shorter forms of blocks, for the end of a count, have a table of their own */
++typedef struct VitaShortJump {
++    VitaJump jump;
++    uint32_t cflags;
++} VitaShortJump;
++#define VITA_SHORT_JUMP_BITS 10
++
+ struct CPUState {
+     int nr_cores;
+     int nr_threads;
+@@ -283,8 +305,10 @@ struct CPUState {
+     IcountDecr *icount_decr_ptr;
+ 
+     /* Accessed in parallel; all accesses must be atomic */
+-    /* VitaEMU: TB_JMP_CACHE_SIZE of them, in the space that is current */
+-    struct TranslationBlock **tb_jmp_cache;
++    /* VitaEMU: TB_JMP_CACHE_SIZE of them; see VitaJump */
++    struct VitaJump *tb_jmp_cache;
++    struct VitaShortJump *vita_short_jumps;
++    uint8_t *vita_code_base;
+     /* VitaEMU: the address spaces whose translations are kept (accel/tcg/cputlb.c) */
+     struct VitaSpace *vita_spaces, *vita_space;
+     uint64_t vita_space_turns;
+@@ -334,7 +358,10 @@ static inline void cpu_tb_jmp_cache_clear(CPUState *cpu)
+     unsigned int i;
+ 
+     for (i = 0; i < TB_JMP_CACHE_SIZE; i++) {
+-        cpu->tb_jmp_cache[i] = NULL;
++        cpu->tb_jmp_cache[i].pc = 1;
++    }
++    for (i = 0; i < 1u << VITA_SHORT_JUMP_BITS; i++) {
++        cpu->vita_short_jumps[i].jump.pc = 1;
+     }
+ }
+ 

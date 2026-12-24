@@ -457,8 +457,8 @@ foreach(t
         aes_cmac_vectors aes_xts_vectors
         console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
         install_unknown_loader console_data_real_365
-        ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
-        diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle
+        ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks bus_last_mapping scheduler_order scheduler_first_due
+        diag_mask diag_stuck_wait diag_stop_report diag_busy_without_reads diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle
         install_refuses_unknown_loader
         keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets
         bigmac_memset_copy bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes bigmac_aes_ctr gpio_output_edge_on_direction
@@ -478,7 +478,7 @@ foreach(t
         machine_stage0_reload_refusals secure_kernel_handover_state
         run_command_arm_fresh input_script_reads connector_takes_one_plug run_command_ends_in_time run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console syscon_keyset_matches_image stage3_traces_masked
-        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_decode_total
+        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
@@ -487,7 +487,7 @@ foreach(t
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
         ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_start_buttons ernie_real_sleep ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
-        arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
+        arm_runs_counted arm_thumb_it_block_counts arm_counts_at_any_length arm_long_chains arm_shorter_forms_apart arm_ram_then_device arm_code_on_two_pages arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops
         arm_reset_state arm_exceptions_to_guest arm_trustzone arm_lines_and_sleep arm_thumb2_vfp_neon
         arm_mmu_short_descriptors arm_ldrex_strex arm_strex_same_register arm_impdef_registers arm_domain_register_aliases arm_cache_ops_accepted arm_exception_storm_ends
         arm_unmodelled_sysreg_stops

@@ -385,6 +385,64 @@ void arm_counts_at_any_length() {
             throw TestFailure("not the same in runs of " + std::to_string(length));
 }
 
+// Code that has only met RAM reaches a device, in a chain after an access to one and in a run
+// that ends with it: the device sees the right count.
+void arm_ram_then_device() {
+    const auto what = [](std::uint64_t before, std::uint64_t after) {
+        Rig rig;
+        rig.load(0, {str(2, 1, 0x10), add_imm(2, 2, 1), b(8, 0x10), kUdf,
+                     add_imm(2, 2, 1), str(2, 3, 0), add_imm(2, 2, 1), b(0x1C, 0)});
+        std::vector<std::uint64_t> seen;
+        rig.dev->on_write = [&] { seen.push_back(rig.core.instructions()); };
+        rig.core.set_reg(1, kDevice);
+        rig.core.set_reg(3, 0x8000);
+        for (std::uint64_t left = 70; left; left -= std::min(before, left))  // seven to a round
+            CHECK(rig.core.run(std::min(before, left)).cycles == std::min(before, left));
+        rig.core.set_reg(3, kDevice + 0x10);
+        for (std::uint64_t left = 35; left; left -= std::min(after, left))
+            CHECK(rig.core.run(std::min(after, left)).cycles == std::min(after, left));
+        CHECK(!rig.diag.stopped());
+        return seen;
+    };
+    const std::vector<std::uint64_t> whole = what(1, 1);
+    CHECK(whole.size() == 20);
+    for (const std::uint64_t length : {2, 3, 5, 7, 70})
+        CHECK(what(length, length) == whole && what(70, length) == whole && what(length, 35) == whole);
+}
+
+// Runs that end inside a long block, each at another place: the table of shorter forms has one
+// place for several of them (180 and 5 at address 0 among others), and must not mix them up.
+void arm_shorter_forms_apart() {
+    Rig rig;
+    for (std::uint32_t at = 0; at < 0x400; at += 4)
+        rig.load(at, {add_imm(0, 0, 1)});
+    rig.load(0x400, {b(0x400, 0x400)});
+    for (unsigned round = 0; round < 3; round++)
+        for (const std::uint32_t count : {180, 5, 1, 176, 180, 9, 184}) {
+            rig.core.set_reg(0, 0);
+            rig.core.set_reg(15, 0);
+            CHECK(rig.core.run(count).cycles == count && rig.core.reg(0) == count && rig.core.pc() == 4 * count);
+        }
+}
+
+// More instructions than 16 bits count, in one chain of blocks that nothing interrupts.
+void arm_long_chains() {
+    Rig rig;
+    rig.load(0, {add_imm(0, 0, 1), add_imm(1, 1, 1), b(8, 0x10), kUdf, add_imm(2, 2, 1), b(0x14, 0)});
+    RunResult r = rig.core.run(500'004);  // five to a round
+    CHECK(r.cycles == 500'004 && r.reason == StopReason::Budget && rig.core.instructions() == 500'004);
+    CHECK(rig.core.reg(0) == 100'001 && rig.core.reg(1) == 100'001 && rig.core.reg(2) == 100'001 && rig.core.pc() == 0x14);
+    // One that may go on ends with a branch, and does not do more than it may.
+    r = rig.core.run_to_branch(70'000, 200'000);  // from 14: the branch, 13999 rounds and 4, and the branch
+    CHECK(r.cycles == 70'001 && rig.core.pc() == 0);
+    r = rig.core.run_to_branch(1, 200'000);
+    CHECK(r.cycles == 3 && rig.core.pc() == 0x10);
+    r = rig.core.run_to_branch(69'997, 200'000);  // 2 and 13999 rounds: it is at a branch already
+    CHECK(r.cycles == 69'997 && rig.core.pc() == 0);
+    r = rig.core.run_to_branch(69'996, 69'997);  // 13999 rounds and 1; one more, which is no branch
+    CHECK(r.cycles == 69'997 && rig.core.pc() == 8 && !rig.diag.stopped());
+}
+
 // A Thumb block that ends inside an IT block (a conditional return) and goes on in ARM
 // state: the ARM code that follows is counted and stopped as exactly as any other.
 void arm_it_block_return_to_arm() {
@@ -503,6 +561,9 @@ void arm_bus_device_access() {
                     });
         CHECK(throws<std::runtime_error>([&] { bug.core.run(100); }));
         CHECK(bug.core.reg(5) == 0 && bug.core.pc() == 8 && bug.core.instructions() == 2);
+        // It has come out once: the next run is one like any other.
+        bug.core.set_reg(15, 0xC);
+        CHECK(bug.core.run(3).cycles == 3 && bug.core.reg(5) == 1 && bug.core.pc() == 0x10);
     }
 }
 
@@ -1947,6 +2008,39 @@ void arm_code_of_remapped_page() {
     CHECK(rig.core.pc() == 0x28 && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
 }
 
+// An instruction on two pages, and the second is given other memory.
+void arm_code_on_two_pages() {
+    Rig rig;
+    const std::uint32_t one = t2_movw(5, 1), two = t2_movw(5, 2);
+    rig.load(0x4000, {0xC02, 0x5001});
+    rig.load(0x5000, {0x6012, 0x7012});  // 0x00100xxx -> 0x00006xxx, 0x00101xxx -> 0x00007xxx
+    rig.load(0x6FFC, {thumb(0xBF00, one & 0xFFFF)});
+    rig.load(0x7000, {thumb(one >> 16, 0x4770)});  // and bx lr
+    rig.load(0x9000, {thumb(two >> 16, 0x4770)});
+    rig.load(0, {
+                    mcr(15, 0, 0, 2, 0, 0),  // 00: TTBR0 from r0
+                    mcr(15, 0, 1, 3, 0, 0),  // 04: DACR from r1
+                    mrc(15, 0, 2, 1, 0, 0),  // 08
+                    orr_imm(2, 2, 1),        // 0C: M
+                    mcr(15, 0, 2, 1, 0, 0),  // 10: SCTLR
+                    0xE12FFF39,              // 14: blx r9
+                    0xE12FFF39,              // 18
+                    add_imm(6, 5, 0),        // 1C
+                    str(3, 7, 4),            // 20: 0x00101xxx -> 0x00009xxx
+                    mcr(15, 0, 8, 8, 7, 1),  // 24: TLBIMVA from r8
+                    0xE12FFF39,              // 28
+                    b(0x2C, 0x2C),           // 2C
+                });
+    rig.core.set_reg(0, 0x4000);
+    rig.core.set_reg(1, 1);
+    rig.core.set_reg(3, 0x9012);
+    rig.core.set_reg(7, 0x5000);
+    rig.core.set_reg(8, 0x10'1000);
+    rig.core.set_reg(9, 0x10'0FFF);
+    rig.core.run(30);
+    CHECK(rig.core.pc() == 0x2C && rig.core.reg(6) == 1 && rig.core.reg(5) == 2 && !rig.diag.stopped());
+}
+
 // Two blocks of one page, made before and after the host changed what both cover, and then
 // the change is undone: each is compared with what it was made from, not the page alone.
 void arm_code_dropped_when_mixed() {
@@ -2399,6 +2493,10 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
     tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
+    tests["arm_long_chains"] = arm_long_chains;
+    tests["arm_shorter_forms_apart"] = arm_shorter_forms_apart;
+    tests["arm_ram_then_device"] = arm_ram_then_device;
+    tests["arm_code_on_two_pages"] = arm_code_on_two_pages;
     tests["arm_turns_end_at_branches"] = arm_turns_end_at_branches;
     tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
     tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;

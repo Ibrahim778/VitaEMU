@@ -465,6 +465,30 @@ void bus_unmapped() {
     CHECK(!bus.read(0x1000, 3, v, &fault));  // only 1, 2 and 4
 }
 
+// The bus tries the mapping of the last access first: it must be the right one, and still be there.
+void bus_last_mapping() {
+    Bus bus;
+    auto low = std::make_shared<Ram>(0x100), high = std::make_shared<Ram>(0x100);
+    low->bytes()[0xFF] = 1;
+    high->bytes()[0] = 2;
+    high->bytes()[0xFF] = 3;
+    bus.map_ram(0x2000, high, 0, 0x100, "high");
+    std::uint32_t v = 0;
+    CHECK(bus.read(0x2000, 1, v) && v == 2);
+    CHECK(bus.window(0x2080).has(0x20FC, 4) && !bus.window(0x2080).has(0x20FE, 4) && !bus.window(0x2080).has(0x1FFF, 1));
+    CHECK(!bus.window(0x20FF).has(0xFFFFFFFE, 4) && !bus.window(0x1000).bytes);
+    const std::size_t mappings = bus.mappings();
+    bus.map_ram(0x1000, low, 0, 0x100, "low");  // it takes the place of the other in the list
+    CHECK(bus.mappings() != mappings);
+    CHECK(bus.read(0x2000, 1, v) && v == 2);
+    CHECK(bus.read(0x10FF, 1, v) && v == 1);
+    CHECK(bus.read(0x20FF, 1, v) && v == 3);
+    CHECK(!bus.read(0x10FD, 4, v) && !bus.read(0x1100, 1, v) && !bus.read(0x1FFF, 1, v) && !bus.read(0x20FD, 4, v));
+    CHECK(bus.read(0x20FF, 1, v) && v == 3 && bus.window(0x20FF).bytes == high->bytes().data());
+    bus.map_device(0x3000, 0x100, std::make_shared<CountingDevice>());
+    CHECK(!bus.window(0x3000).bytes);  // a device is asked every time
+}
+
 void bus_overlap_throws() {
     Bus bus;
     bus.map_ram(0x1000, std::make_shared<Ram>(0x100), 0, 0x100, "a");
@@ -512,6 +536,28 @@ void scheduler_order() {
     s.advance(950);
     CHECK(log == "abdecf");
     CHECK(s.until_next_event() == UINT64_MAX);
+}
+
+// When the first event is due is kept beside the list of them.
+void scheduler_first_due() {
+    Scheduler s;
+    unsigned fired = 0;
+    const std::uint64_t first = s.schedule(100, [&] { fired += 1; });
+    s.schedule(200, [&] { fired += 10; });
+    s.cancel(first);
+    CHECK(s.until_next_event() == 200);
+    s.schedule(50, [&] {
+        fired += 100;
+        CHECK(s.until_next_event() == 150);  // this one is no longer among them
+        s.schedule(0, [&] { fired += 1000; });
+        CHECK(s.until_next_event() == 0);
+    });
+    s.advance(49);
+    CHECK(fired == 0 && s.until_next_event() == 1);
+    s.advance(1);  // to the very moment
+    CHECK(fired == 1100 && s.now() == 50 && s.until_next_event() == 150);
+    s.advance(150);
+    CHECK(fired == 1110 && s.until_next_event() == UINT64_MAX);
 }
 
 // ---- Task 5: diagnostics ----
@@ -737,6 +783,26 @@ void diag_busy_between_looks() {
     CHECK(d.report().detail.ends_with("; core 1 was busy all along"));
 }
 
+// One that read a device, got on and has read nothing since is busy at every look, not only at
+// the first one after that.
+void diag_busy_without_reads() {
+    Diagnostics d;
+    d.set_stuck_window(1000);
+    d.name_processor(2, "core 1");
+    d.set_processors_running(~0u, 1u << 1 | 1u << 2);
+    d.select_processor(2);
+    d.on_access(0x200, 0xE20A0000, 4, false, 0);
+    d.on_access(0x204, 0xE20A000C, 4, true, 1);
+    d.select_processor(1);
+    std::uint64_t waited = 0;
+    for (; waited < 10000 && !d.stopped(); waited += 100) {
+        d.on_access(0x100, 0xE3100030, 4, false, 0);
+        d.note_instructions(100);
+    }
+    CHECK(d.stopped() && waited >= 4000 && waited <= 4100);
+    CHECK(d.report().detail.ends_with("; core 1 was busy all along"));
+}
+
 void diag_stop_report() {
     Diagnostics d;
     for (std::uint32_t i = 0; i < 20; i++)
@@ -774,6 +840,8 @@ void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["bus_overlap_throws"] = bus_overlap_throws;
     tests["bus_blocks"] = bus_blocks;
     tests["scheduler_order"] = scheduler_order;
+    tests["scheduler_first_due"] = scheduler_first_due;
+    tests["bus_last_mapping"] = bus_last_mapping;
     tests["diag_mask"] = diag_mask;
     tests["diag_stuck_wait"] = diag_stuck_wait;
     tests["diag_stale_read"] = diag_stale_read;
@@ -782,4 +850,5 @@ void register_m3_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["diag_busy_between_looks"] = diag_busy_between_looks;
     tests["diag_mask_straddle"] = diag_mask_straddle;
     tests["diag_stop_report"] = diag_stop_report;
+    tests["diag_busy_without_reads"] = diag_busy_without_reads;
 }

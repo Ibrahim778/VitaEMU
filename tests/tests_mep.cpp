@@ -599,6 +599,31 @@ void mep_unknown_stops() {
           rig2.diag.report().detail.find("00ff") != std::string::npos);
 }
 
+// The core keeps the RAM that its instructions come from at hand: what is written there is run
+// all the same, a new mapping does not mislead it, and it goes no further than the RAM does.
+void mep_code_at_hand() {
+    Rig rig;
+    Asm a(kMain);
+    a.movi8(r1, 1);
+    a.movi8(r1, 2);
+    rig.load(a, kMain);
+    CHECK(rig.cpu.run(1).cycles == 1 && rig.cpu.gpr[1] == 1);
+    Asm b(kMain + 2);
+    b.movi8(r1, 3);
+    rig.load(b, kMain + 2);
+    auto other = std::make_shared<Ram>(0x100);
+    rig.bus.map_ram(0x1000, other, 0, 0x100, "first in the list");
+    CHECK(rig.cpu.run(1).cycles == 1 && rig.cpu.gpr[1] == 3);
+
+    Asm c(0x10FE);
+    c.movi8(r2, 7);
+    rig.load(c, 0x10FE);
+    rig.cpu.set_pc(0x10FE);
+    const RunResult r = rig.cpu.run(2);
+    CHECK(rig.cpu.gpr[2] == 7 && r.cycles == 1 && r.reason == StopReason::Fault);
+    CHECK(rig.diag.report().kind == "unmapped access" && rig.diag.report().pc == 0x1100);
+}
+
 void mep_fetch_fault() {
     {
         Rig rig;
@@ -1578,6 +1603,7 @@ void register_mep_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["mep_ctrl_regs"] = mep_ctrl_regs;
     tests["mep_unknown_stops"] = mep_unknown_stops;
     tests["mep_fetch_fault"] = mep_fetch_fault;
+    tests["mep_code_at_hand"] = mep_code_at_hand;
     tests["mep_decode_total"] = mep_decode_total;
     tests["mep_stuck_wait"] = mep_stuck_wait;
     tests["mep_trace_masked"] = mep_trace_masked;

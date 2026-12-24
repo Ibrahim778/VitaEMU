@@ -1,0 +1,32 @@
+diff --git a/qemu/include/exec/cpu-all.h b/qemu/include/exec/cpu-all.h
+index ddac7207..a84b257a 100644
+--- a/qemu/include/exec/cpu-all.h
++++ b/qemu/include/exec/cpu-all.h
+@@ -238,7 +238,7 @@ extern TargetPageBits target_page;
+ #else
+ #define TARGET_PAGE_BITS_MIN TARGET_PAGE_BITS
+ #define TARGET_PAGE_SIZE   (1 << TARGET_PAGE_BITS)
+-#define TARGET_PAGE_MASK   ((target_ulong)-1 << TARGET_PAGE_BITS)
++#define TARGET_PAGE_MASK   ((target_long)-1 << TARGET_PAGE_BITS) /* VitaEMU: signed, as with ..._VARY */
+ #endif
+ 
+ #define TARGET_PAGE_ALIGN(addr) ROUND_UP((addr), TARGET_PAGE_SIZE)
+diff --git a/qemu/target/arm/cpu-param.h b/qemu/target/arm/cpu-param.h
+index 208858c7..9d498d7f 100644
+--- a/qemu/target/arm/cpu-param.h
++++ b/qemu/target/arm/cpu-param.h
+@@ -19,11 +19,10 @@
+ #endif
+ 
+ /*
+- * ARMv7 and later CPUs have 4K pages minimum, but ARMv5 and v6
+- * have to support 1K tiny pages.
++ * VitaEMU: ARMv7 and later CPUs have 4K pages minimum, and nothing older is used. Only
++ * ARMv5 and v6 have 1K tiny pages, for which this was 10.
+  */
+-# define TARGET_PAGE_BITS_VARY
+-# define TARGET_PAGE_BITS_MIN  10
++# define TARGET_PAGE_BITS 12
+ 
+ #define NB_MMU_MODES 12
+ 
