@@ -285,7 +285,7 @@ add_library(vitaemu_machine STATIC
     src/machine/vita_machine.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp src/machine/input_script.cpp)
-target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_usb_host)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_motion vitaemu_usb_host)
 
 # The PC's end of the emulated USB cable.
 add_library(vitaemu_usb_host STATIC

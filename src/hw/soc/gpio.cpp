@@ -63,8 +63,11 @@ std::uint32_t Gpio::read(Addr offset, unsigned size) {
         throw UnmappedOffset(name(), offset);
     if (offset == 0x00)
         return direction_;
-    if (offset == 0x04 || offset == 0x34)
+    if (offset == 0x04 || offset == 0x34) {
+        if (on_look)
+            on_look();
         return levels();
+    }
     if (offset == 0x10 && port_ == 0)
         return enable_;
     if (offset == 0x14 || offset == 0x18)

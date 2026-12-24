@@ -60,6 +60,11 @@ public:
     void on_byte(std::function<std::uint8_t(std::uint8_t from_syscon)> other_end);
     void on_frame_done(std::function<void(bool level)> line);
     void on_soc(std::function<void(bool on)> line);  // P1.7
+    // The motion sensor chip's supply (bit 7 of the power controller's register 0xA2) and
+    // its reset (P6.3, low). At the syscon's own time.
+    void on_motion(std::function<void(bool power, bool reset)> lines);
+    bool motion_power() const;
+    bool motion_reset() const { return !drives_high(6, 3); }
 
     TouchPanel& touch(unsigned panel);  // 0 the front, 1 the back
     // What the user holds from now on. The button that switched the console on is let go by

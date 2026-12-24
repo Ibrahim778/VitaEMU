@@ -23,12 +23,14 @@
 #include "hw/devkit/debug_sdio.h"
 #include "hw/psp/kermit.h"
 #include "hw/gpu/sgx.h"
+#include "hw/motion/motion_board.h"
 #include "hw/venezia/venezia.h"
 #include "hw/board/oled_panel.h"
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
 #include "hw/soc/cmep_control.h"
 #include "hw/soc/i2c.h"
+#include "hw/soc/spi_master.h"
 #include "hw/syscon/ernie_board.h"
 #include "hw/usb/host_ports.h"
 #include "hw/usb/udc.h"
@@ -111,6 +113,14 @@ public:
     KeptMemory kept_memory() const;
     std::unique_ptr<ErnieBoard> take_ernie();
     void attach_ernie(std::unique_ptr<ErnieBoard> board);
+
+    // The motion sensor chip, on SPI 1 and GPIO 0's pins 27 and 28, with its reset and its
+    // supply at the syscon: std::logic_error without attach_ernie. Its time is the syscon's. It
+    // is caught up before anybody sees something of it, and as the syscon goes over to the
+    // next machine, this board does. Without it nobody is on SPI 1.
+    void attach_motion(std::unique_ptr<MotionBoard> board);
+    std::unique_ptr<MotionBoard> take_motion();
+    const MotionBoard* motion() const { return motion_.get(); }
 
     // What the user holds from this moment on (ErnieBoard::set_controls). std::logic_error
     // without attach_ernie: only the real syscon has pins.
@@ -264,6 +274,9 @@ private:
     End run_loop(std::uint64_t max_instructions);
     void power_on_syscon();
     void run_syscon(Picoseconds until);   // in the machine's time
+    class MotionLink;
+    void run_motion(Picoseconds until);   // the same, the syscon first
+    void catch_up_motion(Picoseconds until);  // in the syscon's
     void finish_frame();
     void on_syscon_request(bool level);
 
@@ -277,6 +290,8 @@ private:
     bool ernie_ready_ = false;            // the SoC has been let go
     bool frame_open_ = false;             // asked for, and not over
     std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
+    std::unique_ptr<MotionBoard> motion_;
+    std::shared_ptr<SpiMaster> motion_spi_;
 
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;

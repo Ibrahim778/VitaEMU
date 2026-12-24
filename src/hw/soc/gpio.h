@@ -25,6 +25,8 @@ public:
     // The port's five interrupts, one for each status word: high while a bit is set there
     // whose mask bit is not.
     std::function<void(unsigned word, bool level)> on_interrupt;
+    // The pins are about to be read: whoever drives one from a clock of its own catches up.
+    std::function<void()> on_look;
     // Called when an output pin changes.
     std::function<void(unsigned pin, bool level)> on_output;
 

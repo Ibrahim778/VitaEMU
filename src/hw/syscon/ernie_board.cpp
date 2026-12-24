@@ -116,6 +116,8 @@ struct ErnieBoard::Parts {
     std::uint8_t pins[kPorts];  // what an input reads
     bool power = false, link = false, soc = false, held = false, early = false, done = false, memory_kept = false;
     std::function<void(bool)> on_done, on_soc;
+    std::function<void(bool, bool)> on_motion;
+    bool motion_power = false, motion_reset = true;
     Controls controls;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
@@ -138,6 +140,7 @@ struct ErnieBoard::Parts {
             adc.set_level(kFirstStick - axis, static_cast<std::uint16_t>(controls.sticks[axis] * 4));
         cpu.set_interrupts(&interrupts);
         battery_chip.set_battery(config.battery);
+        power_controller.on_change = [this] { motion_changed(); };
         i2c.attach(0xD0, power_controller);
         i2c.attach(0xA4, battery_chip);
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
@@ -194,7 +197,18 @@ struct ErnieBoard::Parts {
         }
     }
 
+    void motion_changed() {
+        const bool power_now = power_controller.value(0xA2) & 0x80, reset_now = !drives_high(6, 3);
+        if (power_now == motion_power && reset_now == motion_reset)
+            return;
+        motion_power = power_now;
+        motion_reset = reset_now;
+        if (on_motion)
+            on_motion(motion_power, motion_reset);
+    }
+
     void outputs_changed() {
+        motion_changed();
         for (unsigned n = 0; n < 2; n++)  // P0.1 the front one, P0.0 the back one, low
             touch[n].select(!(registers.value(kMode) & 2u >> n) && !(registers.value(kPort) & 2u >> n));
         if (drives_high(9, 5) != power) {
@@ -339,6 +353,8 @@ bool ErnieBoard::drives_high(unsigned port, unsigned bit) const { return parts_-
 void ErnieBoard::on_byte(std::function<std::uint8_t(std::uint8_t)> other_end) { parts_->host.on_byte = std::move(other_end); }
 void ErnieBoard::on_frame_done(std::function<void(bool)> line) { parts_->on_done = std::move(line); }
 void ErnieBoard::on_soc(std::function<void(bool)> line) { parts_->on_soc = std::move(line); }
+void ErnieBoard::on_motion(std::function<void(bool, bool)> lines) { parts_->on_motion = std::move(lines); }
+bool ErnieBoard::motion_power() const { return parts_->motion_power; }
 void ErnieBoard::request(bool level) { parts_->request(level); }
 void ErnieBoard::set_controls(const Controls& controls) { parts_->set_controls(controls); }
 void ErnieBoard::set_battery(const Battery& battery) { parts_->battery_chip.set_battery(battery); }

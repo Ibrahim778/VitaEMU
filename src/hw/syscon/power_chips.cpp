@@ -61,7 +61,10 @@ void PowerController::write(std::uint8_t byte) {
                 throw UnmappedOffset(kController, number_);
             registers_[number_] = static_cast<std::uint16_t>(byte << 8 | (registers_[number_] & 0xFF));
             return;
-        default: registers_[number_] = static_cast<std::uint16_t>((registers_[number_] & 0xFF00) | byte);
+        default:
+            registers_[number_] = static_cast<std::uint16_t>((registers_[number_] & 0xFF00) | byte);
+            if (on_change)
+                on_change();
     }
 }
 

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 
 #include "hw/board/battery.h"
 #include "hw/soc/i2c.h"  // I2cDevice
@@ -21,6 +22,7 @@ public:
     void stop() override;
 
     std::uint16_t value(std::uint8_t number) const;  // what a register holds
+    std::function<void()> on_change;                 // a register was written
 
 private:
     std::array<std::uint16_t, 256> registers_{};
