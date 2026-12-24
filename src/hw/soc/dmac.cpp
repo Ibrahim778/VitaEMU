@@ -200,8 +200,8 @@ bool Dmac::done(Channel& channel, const Tag& tag) {
 
 bool Dmac::paced(const Tag& tag) { return channels_.size() == 16 && (tag.command & kAsks); }
 
-// What the sound devices play is heard as memory gives it to them, and what they record is
-// silence. S/PDIF is not listened to: it plays what the speakers do.
+// What the sound devices play is heard as memory gives it to them. S/PDIF is not listened to:
+// it plays what the speakers do.
 bool Dmac::sound(const Tag& tag, Picoseconds began) {
     const std::uint32_t length = tag.length & kLength, from = tag.length >> 24 & 0xF, to = tag.length >> 28;
     if ((tag.command & ~kIgnored & ~kAsks) || (from && from != kWraps) || (to && to != kWraps) ||
@@ -210,7 +210,9 @@ bool Dmac::sound(const Tag& tag, Picoseconds began) {
     Bytes data(length);
     if (!from && !bus_.read_block(tag.src, data))
         return stop(tag, "its source is not all memory"), false;
-    if (!to && !bus_.write_block(tag.dst, Bytes(length)))
+    if (!to && on_sound_taken)
+        data = on_sound_taken(tag.src, began, length);
+    if (!to && !bus_.write_block(tag.dst, data))
         return stop(tag, "its target is not all memory"), false;
     if (!from && tag.dst < 0xE04C0000 && tag.dst != kNothing && on_sound)
         on_sound(began, data);
@@ -220,6 +222,8 @@ bool Dmac::sound(const Tag& tag, Picoseconds began) {
 void Dmac::start(Channel& channel, const Tag& tag) {
     const Picoseconds from = channel.event ? channel.ends : now_(), clock = scheduler_.now();
     channel.ends = from + (tag.length & kLength) * kSoundByte;
+    if (on_sound_passes && tag.length >> 28 && (tag.length >> 24 & 0xF))
+        on_sound_passes(tag.src, tag.dst, from, channel.ends);
     channel.event = scheduler_.schedule(std::max(channel.ends, clock) - clock, [this, &channel, tag, from] {
         if (!sound(tag, from))
             return;

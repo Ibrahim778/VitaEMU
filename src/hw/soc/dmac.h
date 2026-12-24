@@ -42,6 +42,10 @@ public:
     std::function<std::optional<Bytes>(Addr at, std::size_t size)> on_fifo_read;
     // What memory gave a sound device, and when it began to play; said once it is over.
     std::function<void(Picoseconds from, ByteSpan samples)> on_sound;
+    // A transfer from one sound device to another begins, and will last until then.
+    std::function<void(Addr from, Addr to, Picoseconds began, Picoseconds ends)> on_sound_passes;
+    // What a sound device recorded since then, asked for once it is over; none: silence.
+    std::function<Bytes(Addr from, Picoseconds began, std::size_t size)> on_sound_taken;
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;

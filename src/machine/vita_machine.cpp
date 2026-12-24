@@ -16,6 +16,7 @@
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/soc_timer.h"
+#include "hw/soc/sound_input.h"
 #include "hw/soc/spi_master.h"
 
 namespace vitaemu {
@@ -260,7 +261,19 @@ void VitaMachine::map_lowio() {
         time_[kVenezia] = now();
     };
     map_vip();
-    i2c_[0]->attach(AudioCodec::kAddress, std::make_shared<AudioCodec>());
+    const auto codec = std::make_shared<AudioCodec>();
+    i2c_[0]->attach(AudioCodec::kAddress, codec);
+    const auto sound_input = std::make_shared<SoundInput>(cmep.diag);
+    sound_input->port_on = [this] {
+        std::uint32_t control = 0;
+        return arm_bus.read(SoundInput::kPort - 0x100 + 0x04, 4, control) && (control & 1);
+    };
+    sound_input->codec = [this, codec](Picoseconds from, std::size_t frames) {
+        std::vector<std::int16_t> heard(frames);
+        for (std::size_t i = 0; microphone && i < frames; i++)
+            heard[i] = microphone(from + i * 1'000'000'000'000 / 48'000);
+        return codec->record(heard);
+    };
     i2c_[0]->attach(ClockGenerator::kAddress, std::make_shared<ClockGenerator>());
     // On this board the camera at the back is on bus 0 and port 0, the one at the front on 1.
     for (unsigned n = 0; n < 2; n++) {
@@ -281,11 +294,18 @@ void VitaMachine::map_lowio() {
         const auto dmac = std::make_shared<Dmac>(n, arm_bus, cmep.diag, scheduler, [this] { return now(); }, n == 5 ? &random_ : nullptr);
         if (n == 5)
             dmac->keys = cmep.dma_keyring;
-        if (n == 4)
+        if (n == 4) {
             dmac->on_sound = [this](Picoseconds from, ByteSpan samples) {
                 if (on_sound)
                     on_sound(from, samples);
             };
+            dmac->on_sound_passes = [sound_input](Addr from, Addr to, Picoseconds began, Picoseconds ends) {
+                sound_input->passes(from, to, began, ends);
+            };
+            dmac->on_sound_taken = [sound_input](Addr from, Picoseconds began, std::size_t size) {
+                return sound_input->taken(from, began, size);
+            };
+        }
         if (n == 6)
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
                 if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0

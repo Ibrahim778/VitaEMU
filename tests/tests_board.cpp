@@ -7,6 +7,7 @@
 #include "hw/board/audio_codec.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
+#include "hw/board/microphone.h"
 #include "hw/board/oled_panel.h"
 #include "hw/board/sound_track.h"
 #include "hw/board/touch_panel.h"
@@ -16,6 +17,7 @@
 #include "hw/soc/dma_keyring.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/i2c.h"
+#include "hw/soc/sound_input.h"
 #include "hw/soc/spi_master.h"
 #include "test_util.h"
 
@@ -211,6 +213,156 @@ void audio_codec_registers() {
     codec.write(0x02);
     codec.start(true);
     CHECK(codec.read() == 0xAB && codec.read() == 0xCD && codec.read() == 0x12 && codec.read() == 0x34);
+}
+
+// A WAV file: its format from the kind to the bits, and its samples.
+Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, const std::vector<std::int16_t>& samples, std::uint32_t says = 0) {
+    Bytes b = hex("524946460000000057415645" "4c49535403000000414243ff" "666d742010000000");  // with a list of 3 bytes in front
+    const auto put = [&b](std::uint32_t v, int bytes) {
+        for (int n = 0; n < bytes; n++)
+            b.push_back(static_cast<std::uint8_t>(v >> 8 * n));
+    };
+    put(kind, 2), put(channels, 2), put(rate, 4), put(rate * channels * bits / 8, 4), put(channels * bits / 8, 2), put(bits, 2);
+    put(0x61746164, 4), put(says ? says : static_cast<std::uint32_t>(2 * samples.size()), 4);
+    for (const std::int16_t s : samples)
+        put(static_cast<std::uint16_t>(s), 2);
+    return b;
+}
+
+void microphone_plays_file() {
+    constexpr Picoseconds kSecond = 1'000'000'000'000;
+    const Microphone one(wav(1, 1, 8000, 16, {1000, -1000, 3000}));
+    CHECK(one.at(0) == 1000 && one.at(kSecond / 16000) == 0 && one.at(kSecond / 8000) == -1000 && one.at(kSecond / 32000) == 500);
+    CHECK(one.at(2 * kSecond / 8000) == 3000 && one.at(5 * kSecond / 16000) == 1500 && one.at(3 * kSecond / 8000) == 0);
+    CHECK(one.at(1000 * kSecond) == 0 && one.at(1'000'000 * kSecond) == 0);
+    // Two channels are heard as one; a file that says it is longer than it is
+    const Microphone two(wav(1, 2, 48000, 16, {100, 300, -32768, -32768, 7}, 0xFFFF'FFFF));
+    CHECK(two.at(0) == 200 && two.at(kSecond / 48000 + 1) == -32768 && two.at(2 * kSecond / 48000 + 1) == 0);
+    // What comes behind the sound is not heard.
+    Bytes behind = wav(1, 1, 8000, 16, {9});
+    behind.insert(behind.end(), 12, 0x40);
+    CHECK(Microphone(behind).at(0) == 9 && Microphone(behind).at(kSecond / 8000) == 0);
+    const std::vector<std::int16_t> late(8001, 5);
+    CHECK(Microphone(wav(1, 1, 8000, 16, late)).at(kSecond) == 5);
+    const Bytes good = wav(1, 1, 8000, 16, {1});
+    for (const Bytes& bad : {wav(1, 1, 8000, 8, {1}), wav(3, 1, 8000, 16, {1}), wav(1, 0, 8000, 16, {1}), wav(1, 1, 7999, 16, {1}),
+                             wav(1, 1, 192001, 16, {1}), wav(1, 9, 8000, 16, {1}), Bytes(good.begin(), good.end() - 10), Bytes(good.begin(), good.begin() + 40),
+                             Bytes(), Bytes(64)})
+        CHECK(throws<std::runtime_error>([&] { Microphone{bad}; }));
+}
+
+void audio_codec_records() {
+    AudioCodec codec;
+    const auto set = [&](unsigned at, unsigned value) {
+        codec.start(false);
+        for (const unsigned b : {at >> 8, at, value >> 8, value})
+            codec.write(static_cast<std::uint8_t>(b));
+    };
+    const std::vector<std::int16_t> heard{1000, -1000, 32767};
+    using Pair = std::pair<int, int>;
+    const auto get = [&](std::size_t frame = 0) {
+        const Bytes b = codec.record(heard);
+        CHECK(b.size() == 12);
+        return Pair(static_cast<std::int16_t>(rd16(b, 4 * frame)), static_cast<std::int16_t>(rd16(b, 4 * frame + 2)));
+    };
+    // As the driver sets it up for the console's own microphone: as loud as it was.
+    const auto own = [&] {
+        for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x26u, 0u}, {0x22u, 8u}})
+            set(at, value);
+    };
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(1000, 0) && get(1) == Pair(-1000, 0) && get(2) == Pair(32767, 0));
+    // Each switch on the way, open and closed again
+    for (const auto& [at, value] : {std::pair{0x19u, 0xC8u}, {0x19u, 0xE0u}, {0x25u, 0x08u}, {0x25u, 0x11u}, {0x22u, 0x01u}, {0x1Fu, 0x01u}, {0x1Fu, 0x0Au},
+                                    {0x00u, 0x1A7u}, {0x15u, 0x100u}}) {
+        set(at, value);
+        CHECK(get() == Pair(0, 0));
+        set(0x15, 0x1C0);
+        own();
+        CHECK(get() == Pair(1000, 0));
+    }
+    // Volumes: 6 dB less, first of the amplifier, then of the mixer; then 6 more in the converter.
+    set(0x00, 0x11F);
+    CHECK(get() == Pair(501, 0));
+    set(0x20, 0x10);
+    CHECK(get() == Pair(224, 0));
+    set(0x15, 0x1D0);
+    CHECK(get() == Pair(447, 0));
+    // One without bit 8 waits for the next with it, of either side.
+    set(0x00, 0x027);
+    CHECK(get() == Pair(447, 0));
+    set(0x01, 0x100);
+    CHECK(get() == Pair(891, 0));
+    set(0x15, 0x0C0);
+    CHECK(get() == Pair(891, 0));
+    set(0x16, 0x1C0);
+    CHECK(get() == Pair(447, 0));
+    // No louder than can be; turned over; on the other side
+    set(0x00, 0x13F), set(0x20, 0x38);
+    CHECK(get(1) == Pair(-25119, 0) && get(2) == Pair(32767, 0));
+    own();
+    set(0x05, 0x20);
+    CHECK(get() == Pair(-1000, 0));
+    set(0x07, 0x100);
+    CHECK(get() == Pair(0, -1000));
+    // Down with the whole chip, and back to its beginnings
+    set(0x5A, 0x9B);
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(0, -1000));
+    set(0x0F, 0);
+    CHECK(get() == Pair(0, 0));
+    own();
+    CHECK(get() == Pair(1000, 0));
+    codec.start(false), codec.write(0), codec.write(1), codec.start(true);
+    CHECK(codec.read() == 0x10 && codec.read() == 0x00);
+}
+
+void sound_input_follows_clock() {
+    constexpr Picoseconds kMillisecond = 1'000'000'000;
+    Diagnostics diag;
+    SoundInput input(diag);
+    std::vector<std::pair<Picoseconds, std::size_t>> asked;
+    input.codec = [&](Picoseconds from, std::size_t frames) {
+        asked.emplace_back(from, frames);
+        return Bytes(4 * frames, 0x11);
+    };
+    input.port_on = [] { return true; };
+    const auto sum = [&](Addr from, Picoseconds began) {
+        const Bytes b = input.taken(from, began, 192);
+        CHECK(b.size() == 192);
+        std::size_t first = 0, last = b.size();
+        while (first < last && !b[first])
+            first++;
+        while (last > first && !b[last - 1])
+            last--;
+        return std::make_pair(first / 4, last / 4);
+    };
+    using Part = std::pair<std::size_t, std::size_t>;
+    CHECK(sum(SoundInput::kMixerOut, 0) == Part(48, 48));  // nothing comes to the mixer
+    input.passes(SoundInput::kPort, SoundInput::kMixerIn, 10 * kMillisecond, 11 * kMillisecond);
+    input.passes(SoundInput::kPort, SoundInput::kMixerIn, 11 * kMillisecond, 12 * kMillisecond);
+    CHECK(sum(SoundInput::kMixerOut, 10 * kMillisecond + kMillisecond / 2) == Part(0, 48) && asked.back() == std::make_pair(10 * kMillisecond + kMillisecond / 2, std::size_t{48}));
+    CHECK(sum(SoundInput::kMixerOut, 9 * kMillisecond + kMillisecond / 2) == Part(24, 48) && asked.back() == std::make_pair(10 * kMillisecond, std::size_t{24}));
+    CHECK(sum(SoundInput::kMixerOut, 11 * kMillisecond + kMillisecond / 2) == Part(0, 24));
+    const std::size_t before = asked.size();
+    CHECK(sum(SoundInput::kMixerOut, 8 * kMillisecond) == Part(48, 48) && sum(SoundInput::kMixerOut, 12 * kMillisecond) == Part(48, 48));
+    CHECK(sum(0xE0420100, 10 * kMillisecond) == Part(48, 48) && asked.size() == before);  // another port
+    // Another device comes to the mixer; what goes to the other mixers is nothing to it.
+    input.passes(SoundInput::kPort, 0xE04A'0100, 14 * kMillisecond, 15 * kMillisecond);
+    CHECK(sum(SoundInput::kMixerOut, 14 * kMillisecond) == Part(48, 48));
+    input.passes(0x1D00'0000, SoundInput::kMixerIn, 11 * kMillisecond, 13 * kMillisecond);
+    CHECK(sum(SoundInput::kMixerOut, 11 * kMillisecond) == Part(48, 48) && sum(SoundInput::kMixerOut, 10 * kMillisecond) == Part(0, 48));
+    // After a gap it is only what came since.
+    input.passes(SoundInput::kPort, SoundInput::kMixerIn, 20 * kMillisecond, 21 * kMillisecond);
+    CHECK(sum(SoundInput::kMixerOut, 10 * kMillisecond) == Part(48, 48) && sum(SoundInput::kMixerOut, 20 * kMillisecond) == Part(0, 48) && !diag.stopped());
+    // A frame that began before the codec's sound came is silence.
+    input.passes(SoundInput::kPort, SoundInput::kMixerIn, 30 * kMillisecond + 1, 31 * kMillisecond);
+    CHECK(sum(SoundInput::kMixerOut, 30 * kMillisecond) == Part(1, 48));
+    input.port_on = [] { return false; };
+    input.passes(SoundInput::kPort, SoundInput::kMixerIn, 21 * kMillisecond, 22 * kMillisecond);
+    CHECK(diag.stopped());
 }
 
 struct Dma {
@@ -527,6 +679,23 @@ void dmac_paces_sound() {
     d.dmac.write(0x20, 4, 0x1000'1000);
     d.scheduler.advance(kMillisecond);
     CHECK(d.word(0x1000'2000) == 0 && !d.diag.stopped());
+    // Or what somebody has for it. From device to device, it is said as it begins.
+    Picoseconds asked = 0;
+    std::vector<std::array<Picoseconds, 4>> passed;
+    d.dmac.on_sound_passes = [&](Addr from, Addr to, Picoseconds began, Picoseconds ends) { passed.push_back({from, to, began, ends}); };
+    d.dmac.on_sound_taken = [&](Addr from, Picoseconds began, std::size_t size) {
+        CHECK(from == 0xE04C'0200 && began == asked && size == 192);
+        return Bytes(size, 0x5A);
+    };
+    const Picoseconds now = asked = d.scheduler.now();
+    d.tag(0x1000'1000, 0xE04C'0200, 0x1000'2000, 0x0500'0000 | 192, 1u << 18, 0xFFFF'FFFF);
+    d.tag(0x1000'1020, 0xE043'0100, 0xE04C'0100, 0x5500'0000 | 384, 1u << 14, 0xFFFF'FFFF);
+    d.dmac.write(0x20, 4, 0x1000'1000);
+    d.dmac.write(0x80 + 0x20, 4, 0x1000'1020);
+    CHECK((passed == std::vector<std::array<Picoseconds, 4>>{{0xE043'0100, 0xE04C'0100, now, now + 384 * Picoseconds{5'208'333}}}));
+    d.scheduler.advance(kMillisecond);
+    CHECK(d.word(0x1000'2000) == 0x5A5A'5A5A && d.word(0x1000'20BC) == 0x5A5A'5A5A && d.word(0x1000'20C0) == 0 && !d.diag.stopped());
+    d.dmac.write(0x80 + 0x1C, 4, 0);
     // Stopped in the middle, it says nothing more.
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0xFFFF'FFFF);
     d.dmac.write(0x20, 4, 0x1000'1000);
@@ -566,6 +735,9 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["oled_panel_commands"] = oled_panel_commands;
     tests["touch_panel_registers"] = touch_panel_registers;
     tests["audio_codec_registers"] = audio_codec_registers;
+    tests["audio_codec_records"] = audio_codec_records;
+    tests["microphone_plays_file"] = microphone_plays_file;
+    tests["sound_input_follows_clock"] = sound_input_follows_clock;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["sound_track_places_and_mixes"] = sound_track_places_and_mixes;
