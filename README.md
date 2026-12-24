@@ -16,13 +16,13 @@ The firmware boots from the first loader to the home screen, which answers to to
 Its own applications start from there: Settings, Browser, Trophies, Videos, Music, Photos with the
 cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tried yet.
 
+Content Manager reaches a PC over an emulated USB cable (`--usb`, below): Videos, Music and Photos play
+and show what is there.
+
 **What does not work yet**
 
 - **Speed.** The emulator runs 2 to 7 times slower than the console. On a fast PC the home screen is
   there after about a minute. Screens that move little are the fastest.
-- **Videos.** Content Manager reaches a PC over USB (`--usb`, below), and Music and Photos show what is
-  there. Videos lists a film and then stops: its player uses the second video chip in a way that is
-  not emulated yet.
 - **Network.** There is none.
 - **A memory card in the slot.** A card inside the console's own storage works.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
@@ -46,7 +46,7 @@ processor, runs its own firmware on eight MeP cores with their vector unit
 H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, runs its own firmware
 too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)); interlaced ones stop it for now.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)).
-The cameras see a test card.
+The cameras see a test card; films they take are recorded and played back.
 
 A device or a register the emulator does not know stops the run and is named; nothing is
 passed over in silence.
@@ -87,7 +87,7 @@ firmware's own complaint: the console's backup battery is not emulated.
 | ![Settings](docs/images/settings.png) Settings | ![Trophies](docs/images/trophies.png) Trophies |
 | ![Videos](docs/images/videos.png) Videos | ![Music](docs/images/music.png) Music |
 | ![Browser](docs/images/browser.png) Browser | ![Content Manager](docs/images/content-manager.png) Content Manager |
-| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | |
+| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
 
 ## Key files
 
