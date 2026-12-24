@@ -146,6 +146,10 @@ that call them. Only controller 5 has these.
 | `0x3B` | AES-CMAC, 16 bytes | 128, 192, 256 | `pfsmgr`: 128 bits | yes |
 | `0x04` | random numbers | none | `ss_mgr`, `msif` | yes |
 
+The start and the opening of Content Manager, and of Videos with a PC on the cable, use only the random numbers of these.
+Opening Trophies uses `0x181`, `0x182` and, 60 times, `0x3A3`. AES-CTR, DES and AES-CMAC have not been seen in a run:
+they need a package, a memory card's check or a game's files. What is known of them is from the modules.
+
 These stop the run by name:
 
 - SHA-224 and its HMAC, `0x0B` and `0x2B`. The driver has no size for their result and refuses them to
