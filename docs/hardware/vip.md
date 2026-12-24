@@ -3,7 +3,10 @@
 The decoder of H.264 video: two Toshiba MeP cores, **PU0** and **PU1**, and the units they drive.
 The ARM's kernel loads a firmware for them, and VitaEMU runs that firmware (`src/hw/vip/`). Everything
 here was seen in what the firmware of 3.65 and the ARM's driver do; there is no description of the
-hardware. The image holds a second firmware in its other half, which nothing was seen to use.
+hardware.
+
+There are two firmwares, each half of one image. The first is the one below. The second, **fw2**, is what
+the player of Videos uses: see "The second firmware".
 
 PU0 takes the stream apart: start codes, parameter sets, slice headers. PU1 decodes: it gives the
 picture units one macroblock at a time and moves what they made to memory. VitaEMU has the units as
@@ -37,7 +40,7 @@ Everything else goes through shared memory, which the cores poll.
 
 | Address | What |
 |---|---|
-| `0x00000000`, `0x00800000` | the image: its first 0x3000 bytes, all of it |
+| `0x00000000`, `0x00800000` | the image, all of it at both |
 | `0x00200000` | bank 0, 16 KB: code, and the vectors (`0x00200030 + 4n`, one for each interrupt) |
 | `0x00600000` | bank 1, 64 KB: PU0's stream buffers; the RAM of PU1's units |
 | `0x40000000` and up | memory as it is; the mailbox and the locks |
@@ -57,11 +60,14 @@ the line's high four at 25-28.
 ## Registers on the control bus
 
 Both cores: interrupts 0000-0007, the DMA 1000-1006 (a second request can wait behind the first; forms
-with columns, fills and lists), a timer 4000-4004, some words that are only kept.
+with columns, fills and lists), a timer 4000-4007, some words that are only kept.
+
+The timer counts down from `0xFFFFFFFF` at 4004. 4007 is a number of ticks, and writing 1 to 4005 asks for
+interrupt 4 once so many have gone by; writing 0 takes that back.
 
 | PU0 | What |
 |---|---|
-| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, copies, stops after a count. The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
+| 9000-9011 | the scanner: finds `00 00 01` in the 8 KB from `0x00202000`, or with bit 16 of a place set in the 1 KB from `0x00601600`; copies, stops after a count. The zeros at the end of a range count for the next one. After a find it begins anew: the firmware goes back and has it scan the same zeros again |
 | 7001-7021 | the bitstream unit: bits, Exp-Golomb codes, parameter sets and slice headers to words at bank 1 + 0x800, slice data through a buffer of two halves to memory. Interrupts 5, 6, 7, 9, 10 |
 
 | PU1 | What |
@@ -75,6 +81,20 @@ with columns, fills and lists), a timer 4000-4004, some words that are only kept
 | 7500 | channels: the addresses of what goes to memory for a macroblock |
 | 7600, 7700 | reference lists, weights |
 
+## The second firmware
+
+It drives the same units, but is built another way:
+
+- The ARM gives each core commands in a block of shared memory and rings its mailbox. A core with nothing
+  to do sleeps. A core that waits for data asks the timer for an interrupt and halts with interrupts off:
+  a request ends the halt all the same. The mailbox interrupts by level: it asks until the core has written
+  back what it read.
+- Its programs are listed near the start of the image, by addresses from 0, and it copies their code and
+  data from there, by itself or by DMA. That is why the whole image has to be seen at 0.
+- PU0's DMA writes the stream to `0x1A00`-`0x1DFF` of bank 1, the turned view: this reverses each 8 bytes on
+  the way in, as the first firmware does when it copies out.
+- The scanner works in bank 1, on the 1 KB that view shows.
+
 ## How the units are made here
 
 - The decoder decodes from the slice's data as PU1 gives it, and reports one macroblock at a time.
@@ -85,7 +105,7 @@ with columns, fills and lists), a timer 4000-4004, some words that are only kept
 - What PU0 and PU1 hand each other for the arithmetic code, the weights and the motion is our own
   form: both ends of it are ours.
 
-`docs/STANDINS.md`, 131-145. Tested by `vip_*`, `mep_swapped_lanes`, `mep_own_vectors`,
+`docs/STANDINS.md`, 131-145 and 187. Tested by `vip_*`, `mep_swapped_lanes`, `mep_own_vectors`,
 `picture_from_the_vip`, `vita_machine_vip`. On a bench with the real firmware, 150 pictures of 5 streams
 (Baseline, Main with CABAC and B pictures, High) and 60 of a 720p film are equal to those of
 Windows' decoder to the bit.

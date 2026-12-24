@@ -12,7 +12,7 @@
 namespace vitaemu {
 namespace {
 constexpr Addr kFrom = 0x50, kTaken = 0xD0, kTo = 0x150;  // a word for each core
-constexpr Addr kStart = 0, kStartSize = 0x3000, kImage = 0x0080'0000, kImageSize = 0x10'0000;
+constexpr Addr kStart = 0, kImage = 0x0080'0000, kImageSize = 0x10'0000;
 constexpr Addr kMemory = 0x4000'0000;
 constexpr Addr kMailbox = 0xE310'6000, kLocks = 0xE310'8000, kLocksSize = 0x8000;
 constexpr std::size_t kBank0Size = 0x4000, kBank1Size = 0x1'0000;
@@ -53,10 +53,8 @@ public:
         for (unsigned core = 0; core < kCores && size == 4; core++) {
             if (offset == kFrom + 4 * core)
                 return owner_.set_from(core, owner_.from_[core] | value);
-            if (offset == kTo + 4 * core) {
-                owner_.to_[core] &= ~value;
-                return;
-            }
+            if (offset == kTo + 4 * core)
+                return owner_.taken(core, value);
         }
         throw UnmappedOffset(name(), offset);
     }
@@ -94,7 +92,7 @@ public:
 
     VipParser(Ram& bank0, Ram& bank1, Diagnostics& diag, std::function<void(unsigned)> raise)
         : diag_(diag),
-          scanner_(bank0.bytes().subspan(kWindow, kWindow), [raise] { raise(kScannerInterrupt); }),
+          scanner_(bank0.bytes().subspan(kWindow, kWindow), bank1.bytes().subspan(VipControl::kTurned, VipControl::kTurnedSize), [raise] { raise(kScannerInterrupt); }),
           bits_(bank1.bytes(), [raise] { raise(kBitsInterrupt); }, [raise](bool written, unsigned half) { raise((written ? kWriteInterrupt : kReadInterrupt) + half); }) {}
 
     bool read(std::uint32_t reg, std::uint32_t& value) override {
@@ -145,7 +143,7 @@ Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
                 bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base), static_cast<std::size_t>(end - first), what);
         }
     };
-    map(kStart, w.image, kStartSize, "image");
+    map(kStart, w.image, kImageSize, "image");
     map(kImage, w.image, kImageSize, "image");
     map(kMemory, kMemory, kMailbox - kMemory, "memory");
     bus.map_ram(VipControl::kBank0, bank0, 0, kBank0Size, "local ram");
@@ -220,6 +218,7 @@ RunResult Vip::run(std::uint64_t count) {
         bool asleep = true;
         for (unsigned n = 0; n < kCores && reason != StopReason::Fault; n++) {
             Core& core = *(*running_)[n];
+            core.control.tick(began + done);
             if (core.cpu.stays_asleep())
                 continue;
             diag_.select_processor(first_processor_ + n);
@@ -233,6 +232,14 @@ RunResult Vip::run(std::uint64_t count) {
             if (r.reason == StopReason::Fault)
                 reason = StopReason::Fault;
         }
+        if (reason == StopReason::Budget && std::all_of(running_->begin(), running_->end(), [](const auto& core) { return core->cpu.stays_asleep(); })) {
+            // Both sleep: on to where a timer wakes one.
+            std::uint64_t rest = 0;
+            for (const auto& core : *running_)
+                if (const auto due = core->control.due())
+                    rest = std::min(rest ? rest : count - done, *due > began + done ? *due - (began + done) : 1);
+            most = std::max(most, rest);
+        }
         done += most;
         instructions_ += most;
         if (reason == StopReason::Budget && asleep && stays_asleep())
@@ -242,10 +249,16 @@ RunResult Vip::run(std::uint64_t count) {
     return {done, reason};
 }
 
+void Vip::taken(unsigned core, std::uint32_t bits) {
+    to_[core] &= ~bits;
+    if (!to_[core])
+        (*running_)[core]->control.set_line(kMailboxInterrupt, false);
+}
+
 std::uint32_t Vip::pc(unsigned core) const { return running_ ? (*running_)[core]->cpu.pc() : 0; }
 
 bool Vip::stays_asleep() const {
-    return !running_ || std::all_of(running_->begin(), running_->end(), [](const auto& core) { return core->cpu.stays_asleep(); });
+    return !running_ || std::all_of(running_->begin(), running_->end(), [](const auto& core) { return core->cpu.stays_asleep() && !core->control.due(); });
 }
 
 std::uint32_t Vip::read(Addr offset, unsigned size) {
@@ -267,7 +280,7 @@ void Vip::write(Addr offset, unsigned size, std::uint32_t value) {
                 return diag_.stop("vip", "the ARM rings a core, and nobody is there to hear it");
             to_[core] |= value;
             if (value) {
-                (*running_)[core]->control.raise(kMailboxInterrupt);
+                (*running_)[core]->control.set_line(kMailboxInterrupt, true);
                 if (on_work)
                     on_work();
             }

@@ -19,11 +19,11 @@ constexpr unsigned kZeroShift = 9;
 
 }  // namespace
 
-VipScanner::VipScanner(std::span<std::uint8_t> window, std::function<void()> finished, std::uint32_t base)
-    : window_(window), finished_(std::move(finished)), base_(base),
-      mask_(static_cast<std::uint32_t>(window.size() - 1)) {
-    if (window.size() < 8 || !std::has_single_bit(window.size()))
-        throw std::invalid_argument("VipScanner: a window's size is a power of two");
+VipScanner::VipScanner(std::span<std::uint8_t> bank0, std::span<std::uint8_t> bank1, std::function<void()> finished)
+    : window_{bank0, bank1}, finished_(std::move(finished)) {
+    for (const auto& window : window_)
+        if (window.size() < 8 || !std::has_single_bit(window.size()))
+            throw std::invalid_argument("VipScanner: a window's size is a power of two");
 }
 
 void VipScanner::reset() {
@@ -34,7 +34,8 @@ void VipScanner::reset() {
 
 // A place after `place`: it wraps inside the window.
 std::uint32_t VipScanner::next(std::uint32_t place) const {
-    return (place & ~mask_) | ((place + 1) & mask_);
+    const std::uint32_t m = mask(place);
+    return (place & ~m) | ((place + 1) & m);
 }
 
 void VipScanner::see(std::uint8_t byte) {
@@ -50,7 +51,7 @@ void VipScanner::run() {
     if (find && (stop_after_ != 1 || pattern_mask_ != 0xff))
         throw UnmappedOffset("VipScanner: stop or mask", 0x9006);
     status_ = kStopped;
-    while ((read_ - end_) & mask_) {
+    while ((read_ - end_) & mask(read_)) {
         const std::uint8_t byte = at(read_);
         read_ = next(read_);
         if (copy) {

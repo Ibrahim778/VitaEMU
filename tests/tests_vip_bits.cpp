@@ -170,7 +170,8 @@ struct Rig {
 struct Scan {
     Data ram = Data(0x2000);
     unsigned finishes = 0;
-    VipScanner scanner{ram, [this] { finishes++; }};
+    Data other = Data(0x400);
+    VipScanner scanner{ram, other, [this] { finishes++; }};
     Scan() { scanner.write(0x9000, 1); }
     void put(std::uint32_t at, std::initializer_list<int> bytes) {
         for (int b : bytes)
@@ -224,8 +225,8 @@ void vip_scanner() {
         CHECK(s.run(2, 0x100, 0x105) == 1 && s.byte(0x904) == 0xe0 && s.scanner.read(0x9005) == 0x905);
     }
     {
-        Data ram(0x400);  // fw2: a code with the byte after it, then the next code
-        VipScanner s{ram, {}, 0x10000};
+        Data other(0x2000), ram(0x400);  // fw2: a code with the byte after it, then the next code
+        VipScanner s{other, ram, {}};     // bit 16 of a place chooses the second window
         std::uint32_t at = 0;
         for (int b : {9, 0, 0, 0, 1, 0x68, 4, 0, 0, 1, 0x65, 0, 0, 0, 2})
             ram[at++ ^ 7] = static_cast<std::uint8_t>(b);

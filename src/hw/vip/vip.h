@@ -18,7 +18,7 @@ namespace vitaemu {
 
 // Pervasive2's registers, as the ARM's driver writes them before it lets the cores go.
 struct VipWindows {
-    Addr image = 0;                 // 1 MiB, at 0x00800000; its start also at 0
+    Addr image = 0;                 // 1 MiB, at 0x00800000 and at 0
     std::array<Addr, 2> work = {};  // the two spaces of the work memory
 };
 
@@ -65,6 +65,7 @@ private:
     class TurnedView;
 
     void set_from(unsigned core, std::uint32_t value);
+    void taken(unsigned core, std::uint32_t bits);  // of what the ARM told it
 
     std::vector<Memory> memory_;
     Diagnostics& diag_;

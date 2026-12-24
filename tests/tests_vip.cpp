@@ -166,8 +166,9 @@ void vip_cores() {
     CHECK(c.vip.read(0x54, 4) == 0 && c.line.back() == std::pair(1u, false));
 }
 
-// The ARM rings core 1, which sleeps; its interrupt is number 1.
-void vip_mailbox() {
+// The ARM rings core 1, which sleeps; its interrupt is number 1. With 0 for it in register 3 it
+// asks as long as the mailbox holds something, else once, until the core takes it back.
+void vip_mailbox_taken(bool by_level) {
     Chip c;
     Asm jump(0x0020'0034);
     jump.jmp24(0x0080'0100);
@@ -177,13 +178,16 @@ void vip_mailbox() {
     a.li(r1, 0x0020'0034); a.movu16(r2, j[0] | j[1] << 8); a.sh(r2, r1);
     a.addi(r1, 2); a.movu16(r2, j[2] | j[3] << 8); a.sh(r2, r1);
     a.movi8(r1, 0x30); a.stcb(r1, 4);
+    a.movi8(r1, by_level ? ~2 : ~0); a.stcb(r1, 3);
     a.movi8(r1, 2); a.stcb(r1, 2);
     a.movu16(r1, 0x101); a.stc(r1, c_psw);
     a.label("again"); a.halt(); a.bra("again");
     a.org(0x0080'0100);
     a.li(r1, 0xE310'6150); a.lw(r2, r1); a.sw(r2, r1);  // what is written back is gone
-    a.movi8(r3, -3); a.stcb(r3, 1);
-    a.li(r1, 0x4000'0000); a.sw(r2, r1);
+    if (!by_level) {
+        a.movi8(r3, -3); a.stcb(r3, 1);
+    }
+    a.li(r1, 0x4000'0000); a.lw(r3, r1); a.add3(r2, r2, r3); a.sw(r2, r1);  // summed: once for each
     a.reti();
     c.load(a);
     c.vip.hold(false);
@@ -194,6 +198,14 @@ void vip_mailbox() {
     c.vip.run(1000);
     CHECK(!c.diag.stopped() && c.vip.stays_asleep());
     CHECK(c.vip.read(0x154, 4) == 0 && c.word(0x4000'0004) == 0x21);
+    c.vip.write(0x154, 4, 0x100);
+    c.vip.run(1000);
+    CHECK(!c.diag.stopped() && c.vip.stays_asleep() && c.word(0x4000'0004) == 0x121);
+}
+
+void vip_mailbox() {
+    vip_mailbox_taken(false);
+    vip_mailbox_taken(true);
 }
 
 struct Control {
@@ -313,6 +325,24 @@ void vip_turned_view() {
     c.put(0x1000, 1);
     for (unsigned i = 0; i < 16; i++)
         CHECK(c.bank0->bytes()[(0x2100 + i) ^ 7] == 0x40 + i);
+    // The second firmware has the engine write there, from memory. Beside it nothing turns, nor in bank 0.
+    for (unsigned i = 0; i < 16; i++)
+        c.memory->bytes()[0x40 + i] = static_cast<std::uint8_t>(0x80 + i);
+    c.word0(0x80, kMemory + 0x40); c.word0(0x84, 0x1A00u << 16 | 16);
+    c.word0(0x88, kMemory + 0x40); c.word0(0x8C, 0x1E00u << 16 | 16);
+    c.dma(0x803, 0, 0x80u << 16 | 16);
+    c.put(0x1000, 1);
+    c.dma(1, kMemory + 0x40, 0x1A00u << 16 | 16);
+    c.put(0x1000, 1);
+    for (unsigned i = 0; i < 16; i++) {
+        CHECK(c.bank1->bytes()[(0x1600 + i) ^ 7] == 0x80 + i);
+        CHECK(c.bank1->bytes()[0x1E00 + i] == 0x80 + i && c.bank0->bytes()[0x1A00 + i] == 0x80 + i);
+    }
+    Control second(1);
+    second.memory->bytes()[0x40] = 0x77;
+    second.dma(3, kMemory + 0x40, 0x1A00u << 16 | 8);
+    second.put(0x1000, 1);
+    CHECK(second.bank1->bytes()[0x1A00] == 0x77);
 }
 
 void vip_timer_and_kept() {
@@ -333,7 +363,84 @@ void vip_timer_and_kept() {
     c.put(1, ~0u);
     CHECK(c.raised == std::vector<unsigned>{6} && c.get(1) == 0x40);
     std::uint32_t v = 0;
-    CHECK(!c.regs->read(0x4010, v) && !c.regs->write(0x4005, 1));
+    CHECK(!c.regs->read(0x4010, v));
+}
+
+// A line by level is as its source has it, whatever is written to register 1; by edge it is kept.
+void vip_interrupt_levels() {
+    Control c;
+    std::vector<bool> line;
+    c.regs->on_interrupt = [&](unsigned n, bool level) { CHECK(n == 1); line.push_back(level); };
+    c.put(3, ~2u);
+    c.regs->set_line(1, true);
+    CHECK(c.get(1) == 2);
+    c.put(1, 0);
+    CHECK(c.get(1) == 2 && line == std::vector<bool>{true});
+    c.regs->set_line(1, false);
+    CHECK(c.get(1) == 0 && line == (std::vector<bool>{true, false}));
+    c.put(3, ~0u);
+    c.regs->set_line(1, true);
+    c.regs->set_line(1, false);
+    CHECK(c.get(1) == 2 && line.size() == 3 && line.back());
+    c.put(1, ~2u);
+    CHECK(c.get(1) == 0 && line.size() == 4 && !line.back());
+    // One kept by edge is gone as the line goes by level.
+    c.regs->set_line(1, true);
+    c.regs->set_line(1, false);
+    c.put(3, ~2u);
+    CHECK(c.get(1) == 0 && line.size() == 6 && !line.back());
+}
+
+// The timer's interrupt comes so many ticks after it is asked for, once.
+void vip_timer_interrupt() {
+    Control c;
+    CHECK(!c.regs->write(0x4005, 1));  // the timer stands
+    c.put(0x4000, 1); c.put(0x4002, 1);
+    c.now = 1000;
+    c.put(0x4007, 0x2000);
+    CHECK(!c.regs->due());
+    c.put(0x4005, 1);
+    CHECK(c.regs->due() == 1000 + 0x2000);
+    c.regs->tick(1000 + 0x1FFF);
+    CHECK(c.raised.empty());
+    c.regs->tick(1000 + 0x2000);
+    CHECK(c.raised == std::vector<unsigned>{4} && !c.regs->due());
+    c.regs->tick(1'000'000);
+    CHECK(c.raised.size() == 1);
+    c.put(0x4005, 1);
+    c.put(0x4005, 0);
+    CHECK(!c.regs->due());
+}
+
+// A core rests by it: with interrupts off it halts, and goes on as the time has come, though
+// both cores sleep. The image is all there at 0 as well.
+void vip_rests() {
+    Chip c;
+    Asm a(0x0080'0000);
+    a.ldc(r1, c_id); a.srli(r1, 16);
+    a.bnei(r1, 0, "other");
+    a.li(r3, 0x3'0000); a.stcb(r3, 4);
+    a.movi8(r3, 0x10); a.stcb(r3, 2);
+    a.movi8(r3, 1); a.stcb(r3, 0x4000); a.stcb(r3, 0x4002);
+    a.li(r2, 5000); a.stcb(r2, 0x4007); a.stcb(r3, 0x4005);
+    a.halt();
+    a.li(r4, 0x0000'5000); a.lw(r5, r4);
+    a.li(r2, 0x4000'0100); a.sw(r5, r2);
+    a.movi8(r3, 0); a.stcb(r3, 1);
+    a.halt();
+    a.label("other");
+    a.halt();
+    c.load(a);
+    c.memory->bytes()[kImageAt - kMemory + 0x5004] = 0x5A;
+    c.vip.hold(false);
+    RunResult r = c.vip.run(1000);
+    CHECK(!c.diag.stopped());
+    CHECK(r.reason == StopReason::Budget && r.cycles == 1000 && !c.vip.stays_asleep());
+    r = c.vip.run(3000);
+    CHECK(r.cycles == 3000 && c.word(0x4000'0104) == 0);
+    r = c.vip.run(10'000);
+    CHECK(!c.diag.stopped() && c.word(0x4000'0104) == 0x5A);
+    CHECK(r.reason == StopReason::Sleep && r.cycles > 900 && r.cycles < 1200 && c.vip.stays_asleep());
 }
 
 }  // namespace
@@ -349,4 +456,7 @@ void register_vip_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["vip_dma_fill"] = vip_dma_fill;
     tests["vip_turned_view"] = vip_turned_view;
     tests["vip_timer_and_kept"] = vip_timer_and_kept;
+    tests["vip_interrupt_levels"] = vip_interrupt_levels;
+    tests["vip_timer_interrupt"] = vip_timer_interrupt;
+    tests["vip_rests"] = vip_rests;
 }

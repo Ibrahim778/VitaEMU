@@ -58,7 +58,7 @@ also be seen 0x400 higher with each 8 bytes reversed: `X + 0x400` is `X ^ 7`. [s
 
 | Address | What | Shown by |
 |---|---|---|
-| 0x00000000, 0x3000 bytes | the start of the image again | `F1/common/boot.S` |
+| 0x00000000 | the image again: fw1 needs its first 0x3000 bytes, fw2 all of it | `F1/common/boot.S` |
 | 0x00200000 | local RAM bank 0: 4 KB code, vectors from 0x30, data at 0x2000 | `vip.h:15-18` |
 | 0x00310000 | the cache's tags; not used if `$ccfg` says there is no cache | `boot.S:29-67` |
 | 0x00600000 | local RAM bank 1. PU0: stream buffers, below 0x1E00. PU1: the units' RAM, 64 KB | `F1/pu0/bitstream.h:36-42`, `F1/pu1/units.h:143-169` |
