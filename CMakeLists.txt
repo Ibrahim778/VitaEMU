@@ -250,7 +250,7 @@ target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_stor
 
 # The motion sensor chip: its processor, its peripherals and the sensors.
 add_library(vitaemu_cortexm STATIC
-    src/cpu/cortexm/cortex_m3.cpp)
+    src/cpu/cortexm/cortex_m3.cpp src/cpu/cortexm/cortex_m3_decode.cpp src/cpu/cortexm/cortex_m3_system.cpp)
 target_link_libraries(vitaemu_cortexm PUBLIC vitaemu_core)
 
 add_library(vitaemu_motion_sensors STATIC
@@ -347,7 +347,16 @@ target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_me
 
 # The motion chip's, a list for each part of it.
 set(cortexm_tests
-    )
+     cortexm_moves_and_arithmetic cortexm_logic_and_shifts cortexm_modified_immediates
+     cortexm_bit_fields_and_extends cortexm_multiply_and_divide cortexm_loads_and_stores
+     cortexm_literals_and_addresses cortexm_wide_loads_and_stores cortexm_load_and_store_several
+     cortexm_push_pop_and_sp cortexm_load_and_store_double cortexm_conditions
+     cortexm_branches_and_calls cortexm_if_then cortexm_unknown_encodings cortexm_faults
+     cortexm_code_in_ram_and_flash cortexm_bit_band cortexm_ends_a_run cortexm_cycles cortexm_slices
+     cortexm_entry_and_return cortexm_interrupted_if_then cortexm_priorities_and_nesting
+     cortexm_pending_together cortexm_lines_and_masks cortexm_primask_in_a_handler
+     cortexm_bad_returns cortexm_systick cortexm_wait_for_interrupt cortexm_wait_for_event
+     cortexm_deep_sleep cortexm_system_control cortexm_unknown_registers cortexm_walk_images)
 
 # Its peripherals.
 set(motion_chip_tests

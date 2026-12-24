@@ -33,6 +33,7 @@ public:
     std::uint32_t pc() const override;
     std::uint32_t reg(unsigned n) const;
     void set_reg(unsigned n, std::uint32_t value);
+    std::uint32_t xpsr() const;  // flags, ITSTATE and the exception being handled
     void end_run();  // a device wants the board to look: run returns after this instruction
 
     // The program in flash changed: what was decoded of it is stale.
