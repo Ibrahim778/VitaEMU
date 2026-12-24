@@ -260,7 +260,9 @@ add_library(vitaemu_motion_sensors STATIC
 target_link_libraries(vitaemu_motion_sensors PUBLIC vitaemu_core)
 
 add_library(vitaemu_motion STATIC
-    src/hw/motion/motion_board.cpp)
+    src/hw/motion/stm32_block.cpp src/hw/motion/stm32_rcc.cpp src/hw/motion/stm32_gpio.cpp
+    src/hw/motion/stm32_dma.cpp src/hw/motion/stm32_adc.cpp src/hw/motion/stm32_spi.cpp
+    src/hw/motion/stm32_i2c.cpp src/hw/motion/stm32_misc.cpp src/hw/motion/motion_board.cpp)
 target_link_libraries(vitaemu_motion PUBLIC vitaemu_cortexm vitaemu_motion_sensors vitaemu_hw)
 
 add_library(vitaemu_ge STATIC
@@ -353,7 +355,9 @@ set(cortexm_tests
 
 # Its peripherals.
 set(motion_chip_tests
-    )
+    motion_chip_clocks motion_chip_gates motion_chip_unknown motion_chip_gpio motion_chip_exti motion_chip_sampling
+    motion_chip_spi_frame motion_chip_spi_lengths motion_chip_i2c_write motion_chip_i2c_read motion_chip_i2c_nobody
+    motion_chip_flash motion_chip_watchdog motion_chip_stop motion_chip_reset motion_chip_serial)
 
 # Pose, sensors, calibration.
 set(motion_sensors_tests
