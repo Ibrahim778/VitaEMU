@@ -47,8 +47,10 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 One part is a *model*: the GPU's microkernel, whose commands are answered as it would, without
 running it. The GPU's shader programs are run for what they are, in software. Venezia, the media
 processor, runs its own firmware on eight MeP cores with their vector unit
-([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC and ATRAC9 sound, MPEG-4 and
-H.264 decoding and H.264 encoding work on it. The VIP, the second video chip, runs its own firmware
+([venezia.md](docs/hardware/venezia.md)): JPEG pictures, MP3, AAC, ATRAC9, CELP
+and SILK sound, MPEG-4 and H.264 decoding, H.264 encoding, the synthesizer NGS and the echo canceller work
+on it, and the tests check them with that firmware. An H.264 recording with CABAC that gets larger than its
+level allows stops the run. The VIP, the second video chip, runs its own firmware
 too and decodes H.264 pictures exactly ([vip.md](docs/hardware/vip.md)), interlaced ones too.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
@@ -162,7 +164,8 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
             [--kit-port <n>] [--usb qcma|<folder>]
-            [--network test|internet|<recording> [--network-lan] [--network-record <file>] [--usb-hub]]
+            [--network test|internet|<recording> [--network-lan] [--network-record <file>]
+             [--network-adapter smsc|realtek] [--usb-hub]]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -215,6 +218,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   in an `--input` file. It shares the connector with the USB cable: with `--usb` too, it begins out. More under "Network" below.
 - `--network-record <file>` keeps all that passes over the network in a new file, and `--network <file>` plays it back: the same run
   again, without the network. The file holds what you did there; do not give it away.
+- `--network-adapter smsc|realtek` chooses the chip in the network adapter; SMSC is the default. A recording needs the adapter it was made with. `realtek` does not go with `--usb-hub`.
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the

@@ -444,7 +444,7 @@ struct Mpeg4 {
                     static constexpr unsigned kScan[] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20};
                     for (unsigned i = 0, place = 1; i < 3; i++) {
                         const unsigned run = random() % 7;
-                        const int value = (static_cast<int>(random() % 12) + 1) * (random() % 2 ? 1 : -1);
+                        const int amount = static_cast<int>(random() % 12) + 1, value = random() % 2 ? amount : -amount;
                         place += run;
                         b.code("000001111");  // written out
                         b.u(1, i == 2);
