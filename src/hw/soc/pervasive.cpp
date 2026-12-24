@@ -261,7 +261,7 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset == kVeneziaReset && on_venezia_reset)
         on_venezia_reset(value & 1);
     if ((offset == kPspHold || offset == kPspReset || offset == kPspGate || offset == kPspClockOn ||
-         offset == kPspBusClockOn || offset == kCompatClock) && on_psp)
+         offset == kPspBusClockOn || offset == kCompatClock || offset == kRegbusReset) && on_psp)
         on_psp();
     if (offset == kArmReset && events_)
         events_("arm reset", hex32(value));

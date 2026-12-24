@@ -97,6 +97,7 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
 void register_hdmi_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_firmware_tests(std::map<std::string, std::function<void()>>& tests);
+void register_dmac_driver_tests(std::map<std::string, std::function<void()>>& tests);
 void register_avcenc_tests(std::map<std::string, std::function<void()>>& tests);
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests);
 void register_video_tests(std::map<std::string, std::function<void()>>& tests);
@@ -107,6 +108,7 @@ void register_usb_ports_tests(std::map<std::string, std::function<void()>>& test
 void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests);
 void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ehci_tests(std::map<std::string, std::function<void()>>& tests);
+void register_ohci_tests(std::map<std::string, std::function<void()>>& tests);
 void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests);
 void register_router_tests(std::map<std::string, std::function<void()>>& tests);
 void register_network_tests(std::map<std::string, std::function<void()>>& tests);
@@ -123,3 +125,4 @@ void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_psp_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ge_tests(std::map<std::string, std::function<void()>>& tests);
 void register_kirk_tests(std::map<std::string, std::function<void()>>& tests);
+void register_sound_tests(std::map<std::string, std::function<void()>>& tests);

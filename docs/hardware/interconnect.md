@@ -13,7 +13,7 @@ as. RW: gives back what was written. Any other offset stops the run
 | Base | Name in reports | Registers | What SKBL writes |
 |---|---|---|---|
 | `0xE8000000` | `sonyregbus` | `+0x10` W | `0xA` |
-| `0xE8301000` | `grab` | `+0x210` W | 1, with default DIP switches only |
+| `0xE8301000` | `grab` | `+0x210` W | 1, with default DIP switches only; `+0x200 +0x204`, the port stops, are in [psp.md](psp.md) |
 | | | `+0x880 +0x980 +0xA80 +0xB80 +0x80C +0x90C +0xA0C +0xB0C` W | the secure world's share of four blocks of memory, after `0x88` |
 | `0xE3000000` and six more | `dmac n` | see [dmac.md](dmac.md) | set up after `0x88`, not used |
 | `0xEC070000 + n * 0x100000`, n = 0-5 | `interconnect n` | `+0x78 +0x7C` W | `0x400` and 0 for n = 5, zeros for the others |

@@ -18,7 +18,6 @@ constexpr std::uint32_t kPing = 0x01, kTransactionError = 0x08, kHalted = 0x40, 
 constexpr std::uint32_t kOut = 0, kIn = 1, kSetup = 2;
 constexpr std::uint32_t kPage = 0x1000, kPages = 5;
 constexpr unsigned kRing = 256;  // more queue heads than this and the ring does not come round
-constexpr unsigned kSetAddress = 5;
 
 // The words of a queue head: its link, characteristics, capabilities and current descriptor,
 // then the overlay, which begins like a transfer descriptor.
@@ -191,7 +190,9 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         head[kToken] ^= kToggle;
     };
     UsbLink::Answer answer = UsbLink::Answer::Ack;
-    if (!device || (what & 0x7F) != address_) {
+    node_.link = device;
+    UsbNode* const node = node_.find(what & 0x7F);
+    if (!node) {
         // No answer: the error count runs down, unless it began at 0.
         pass.packets--;
         pass.moved = true;
@@ -204,7 +205,7 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
     } else {
         Bytes data;
         if (pid == kIn) {
-            answer = device->in(endpoint, data);
+            answer = node->in(endpoint, data);
             if (answer == UsbLink::Answer::Ack) {
                 if (data.size() > largest || data.size() > left)
                     fault("the device sent more than there is room for", static_cast<std::uint32_t>(data.size()));
@@ -212,19 +213,15 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
                 advance(static_cast<std::uint32_t>(data.size()));
                 small = data.size() < largest && left > data.size();
                 finished = small || left == data.size();
-                if (!endpoint && next_address_ != kNone)  // the status stage of SET_ADDRESS
-                    address_ = next_address_, next_address_ = kNone;
             }
         } else {
             data.resize(std::min<std::uint32_t>(left, largest));
             auto moved = head;
             buffer(moved, data.data(), static_cast<std::uint32_t>(data.size()), false);
-            if (pid == kSetup) {
-                next_address_ = data[0] == 0 && data[1] == kSetAddress ? data[2] & 0x7F : kNone;
-                answer = device->setup(std::span<const std::uint8_t, 8>(data.data(), 8));
-            } else {
-                answer = device->out(endpoint, data);
-            }
+            if (pid == kSetup)
+                answer = node->setup(std::span<const std::uint8_t, 8>(data.data(), 8));
+            else
+                answer = node->out(endpoint, data);
             if (answer == UsbLink::Answer::Ack) {
                 head = moved;
                 head[kToken] &= ~kPing;

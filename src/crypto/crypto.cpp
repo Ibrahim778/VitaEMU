@@ -11,6 +11,7 @@
 #include <mbedtls/bignum.h>
 #include <mbedtls/cipher.h>
 #include <mbedtls/cmac.h>
+#include <mbedtls/des.h>
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/entropy.h>
@@ -67,10 +68,16 @@ Bytes aes_cbc_decrypt(ByteSpan key, ByteSpan iv, ByteSpan data) { return aes_cbc
 Bytes aes_cbc_encrypt(ByteSpan key, ByteSpan iv, ByteSpan data) { return aes_cbc(key, iv, data, true); }
 
 Bytes aes128_ctr(ByteSpan key, ByteSpan iv, ByteSpan data) {
-    if (key.size() != 16 || iv.size() != 16)
-        throw std::invalid_argument("AES-128-CTR needs a 16-byte key and IV");
+    if (key.size() != 16)
+        throw std::invalid_argument("AES-128-CTR needs a 16-byte key");
+    return aes_ctr_crypt(key, iv, data);
+}
+
+Bytes aes_ctr_crypt(ByteSpan key, ByteSpan iv, ByteSpan data) {
+    if (iv.size() != 16)
+        throw std::invalid_argument("AES-CTR needs a 16-byte IV");
     AesContext aes;
-    if (mbedtls_aes_setkey_enc(&aes.ctx, key.data(), 128) != 0)
+    if (mbedtls_aes_setkey_enc(&aes.ctx, key.data(), static_cast<unsigned>(key.size() * 8)) != 0)
         throw std::runtime_error("AES key setup failed");
     std::array<unsigned char, 16> counter;
     std::array<unsigned char, 16> stream{};
@@ -118,6 +125,54 @@ Bytes aes_cmac(ByteSpan key, ByteSpan data) {
         throw std::runtime_error("AES-CMAC failed");
     return out;
 }
+
+Bytes aes_cmac_end(ByteSpan key, ByteSpan chain, ByteSpan rest) {
+    if ((key.size() != 16 && key.size() != 24 && key.size() != 32) || chain.size() != 16)
+        throw std::invalid_argument("AES-CMAC takes a key of 16, 24 or 32 bytes and a state of 16");
+    const int bits = static_cast<int>(key.size() * 8);
+    Bytes out(16);
+    mbedtls_cipher_context_t ctx;
+    mbedtls_cipher_init(&ctx);
+    bool good = mbedtls_cipher_setup(&ctx, mbedtls_cipher_info_from_values(MBEDTLS_CIPHER_ID_AES, bits, MBEDTLS_MODE_ECB)) == 0 &&
+                mbedtls_cipher_cmac_starts(&ctx, key.data(), key.size() * 8) == 0;
+    if (good) {
+        std::memcpy(ctx.cmac_ctx->state, chain.data(), 16);
+        static const std::uint8_t none = 0;
+        good = mbedtls_cipher_cmac_update(&ctx, rest.empty() ? &none : rest.data(), rest.size()) == 0 &&
+               mbedtls_cipher_cmac_finish(&ctx, out.data()) == 0;
+    }
+    mbedtls_cipher_free(&ctx);
+    if (!good)
+        throw std::runtime_error("AES-CMAC failed");
+    return out;
+}
+
+namespace {
+Bytes des(ByteSpan key, ByteSpan data, ByteSpan iv, bool encrypt) {
+    if ((key.size() != 8 && key.size() != 16 && key.size() != 24) || (!iv.empty() && iv.size() != 8) || data.size() % 8)
+        throw std::invalid_argument("DES takes a key of 8, 16 or 24 bytes, an IV of 8 and whole blocks");
+    // With one key three times, triple DES is DES.
+    std::uint8_t keys[24];
+    for (std::size_t n = 0; n < sizeof keys; n++)
+        keys[n] = key[n % key.size()];
+    mbedtls_des3_context ctx;
+    mbedtls_des3_init(&ctx);
+    int rc = encrypt ? mbedtls_des3_set3key_enc(&ctx, keys) : mbedtls_des3_set3key_dec(&ctx, keys);
+    Bytes out(data.size()), chain(iv.begin(), iv.end());
+    if (rc == 0 && !iv.empty())
+        rc = mbedtls_des3_crypt_cbc(&ctx, encrypt ? MBEDTLS_DES_ENCRYPT : MBEDTLS_DES_DECRYPT, data.size(), chain.data(), data.data(), out.data());
+    for (std::size_t at = 0; rc == 0 && iv.empty() && at < data.size(); at += 8)
+        rc = mbedtls_des3_crypt_ecb(&ctx, data.data() + at, out.data() + at);
+    mbedtls_des3_free(&ctx);
+    std::memset(keys, 0, sizeof keys);
+    if (rc != 0)
+        throw std::runtime_error("DES failed");
+    return out;
+}
+}  // namespace
+
+Bytes des_encrypt(ByteSpan key, ByteSpan data, ByteSpan iv) { return des(key, data, iv, true); }
+Bytes des_decrypt(ByteSpan key, ByteSpan data, ByteSpan iv) { return des(key, data, iv, false); }
 
 namespace {
 Bytes aes_xts128(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSpan data, bool encrypt) {
@@ -563,6 +618,21 @@ bool ecdsa_verify(const EcCurve& curve, ByteSpan public_point, ByteSpan hash, By
         return false;
     const Number r(rs.first(rs.size() / 2)), s(rs.subspan(rs.size() / 2));
     return mbedtls_ecdsa_verify(&group.v, hash.data(), hash.size(), &q.v, &r.v, &s.v) == 0;
+}
+
+Bytes ecdsa_sign(const EcCurve& curve, ByteSpan private_number, ByteSpan hash, Random& random) {
+    Group group;
+    load_curve(curve, group);
+    const Number d(private_number);
+    if (mbedtls_ecp_check_privkey(&group.v, &d.v) != 0)
+        return {};
+    Number r, s;
+    const std::size_t half = private_number.size();
+    Bytes rs(2 * half);
+    if (mbedtls_ecdsa_sign(&group.v, &r.v, &s.v, &d.v, hash.data(), hash.size(), random_callback, &random) != 0 ||
+        mbedtls_mpi_write_binary(&r.v, rs.data(), half) != 0 || mbedtls_mpi_write_binary(&s.v, rs.data() + half, half) != 0)
+        throw std::runtime_error("elliptic curve signing failed");
+    return rs;
 }
 
 Bytes rsa_private(const RsaPrivateKey& key, ByteSpan block) {

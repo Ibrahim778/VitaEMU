@@ -25,7 +25,7 @@ bus error.
 | Bits | Mask | Meaning |
 |---|---|---|
 | 0-2 | `0x00000007` | function: 0 copy, 1 encrypt, 2 decrypt, 3 hash, 4 random numbers |
-| 3-5 | `0x00000038` | mode: for ciphers `0x08` CBC, `0x10` CTR, none ECB; for hashes none SHA-1, `0x08` SHA-224, `0x10` SHA-256, plus `0x20` HMAC |
+| 3-5 | `0x00000038` | mode: for ciphers `0x08` CBC, `0x20` CTR (the wiki has `0x10`; the loader uses `0x20`), none ECB; for hashes none SHA-1, `0x08` SHA-224, `0x10` SHA-256, plus `0x20` HMAC |
 | 6 | `0x00000040` | DES. Not supported by Bigmac; said to hang. Ignored when a hash is selected |
 | 7 | `0x00000080` | use the external key register instead of a keyring slot |
 | 8-9 | `0x00000300` | key size: `0x000` 64, `0x100` 128, `0x200` 192, `0x300` 256 bits |

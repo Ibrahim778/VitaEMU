@@ -713,6 +713,7 @@ int main(int argc, char** argv) {
     register_psp_kernel_tests(all);
     register_ge_tests(all);
     register_kirk_tests(all);
+    register_sound_tests(all);
     register_hw_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);
@@ -742,6 +743,7 @@ int main(int argc, char** argv) {
     register_avcenc_tests(all);
     register_vip_tests(all);
     register_vip_firmware_tests(all);
+    register_dmac_driver_tests(all);
     register_vip_bits_tests(all);
     register_ivc2_tests(all);
     register_m4v_tests(all);
@@ -754,6 +756,7 @@ int main(int argc, char** argv) {
     register_usb_bridge_tests(all);
     register_usb_folder_tests(all);
     register_ehci_tests(all);
+    register_ohci_tests(all);
     register_lan9500_tests(all);
     register_router_tests(all);
     register_network_tests(all);

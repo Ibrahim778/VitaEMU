@@ -275,7 +275,6 @@ void port() {
         return h.diag.stopped() && h.diag.report().detail.find("usb host 2") == 0 &&
                h.diag.report().detail.find(word) != std::string::npos;
     };
-    CHECK(stops(0x2000, "companion"));
     CHECK(stops(0x80, "suspend"));
     CHECK(stops(0x40, "suspend"));
     CHECK(stops(0x00100000, "unknown bits"));

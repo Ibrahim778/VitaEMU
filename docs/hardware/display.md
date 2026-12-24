@@ -77,5 +77,45 @@ changes nothing; an unknown command stops the run.
 
 `vitaemu run --picture FILE` writes what the panel shows at the end of a run, `--window` shows it.
 
+## OLED or LCD
+
+The later handhelds have an LCD. VitaEMU has none, because no console it can be has one. This is
+how the firmware chooses, read in the 3.65 development kit's own modules.
+
+`psp2bootconfig` loads one of the two drivers, before any of them has seen a panel: `lcd` when bit
+0 or bit 3 of the first byte of the **second hardware info** is set, `oled` otherwise. No other module in `os0` names
+either file, `lcd` does not start beside `oled`, and `oled` without its panel does not hand over
+to `lcd`. No DIP switch takes part. The second hardware info is 16 bytes that second_loader asks
+the syscon for (command `0x0006`) and leaves in the KBL parameters at `+0xE8`; when the syscon refuses, they are 0.
+
+So the panel is a property of the syscon's firmware, and that belongs to a board:
+
+- The 3.65 update for development kits has syscon firmware for `0x00102603`, `0x00415200`,
+  `0x00416000` (the board VitaEMU is) and `0x00601000`. In all four, command 6 is missing from the
+  table of commands, and bit 5 of the hardware info ("there is a second") is clear. The first
+  three, run here, answer it with `0x3F`, no such command; the last writes a register (`0xFFFAB`)
+  that our board does not have, and stops. `ernie_real_no_lcd_board` shows it.
+- The boards with an LCD are USS-1001 and USS-1002 (hardware info `0x0080xxxx` and
+  `0x0082xxxx`). The kit's update has no firmware for them, so the flash of such a syscon could
+  not be filled.
+
+An answer to command 6 that the board's firmware does not give would bring up the LCD driver, and
+be a console that does not exist. What a real one needs first:
+
+| | Fat consoles and kits | USS boards |
+|---|---|---|
+| Syscon | 78K0R/Kx3, 256 KiB of flash | RL78/G13, 384 KiB: other instructions, timers, serial units, pins; its firmware from an update for these boards |
+| Power | the chips in [board-power.md](board-power.md) | another power controller (MB44C032, by the wiki) |
+| Motion | the sensor board's own processor | USS-1002: none, the ARM reads the sensors itself |
+| Connector | multi connector | micro-USB: other syscon commands for what is plugged in, and other settings of the USB port |
+| Also different by the board number | | speed of I2C, memory card's voltage, LEDs, codec's settings, Bluetooth, remote control |
+
+What the LCD itself would be, for whoever gets that far. The driver also uses SPI controller 2 with nine
+bits, but there are two reset pins, GPIO 0 pin 0 and GPIO 1 pin 7. The answer to `0xA1` has 0 for the supplier, then a revision that picks one
+of three scripts (below `0x25`, below `0x32`, above), then `0xFF`. The commands are `0x0A`,
+`0x10`, `0x11`, `0x28`, `0x29`, `0xA1` and, between two `0xB0`, `0xB8`, `0xBB`, `0xC0` and `0xC9`. The
+backlight is a chip at `0xC8` on I2C bus 1, not the PWM block: register 5 is the level, raised in steps of
+64 every 16 ms, register 14 switches it on. DSI has 1120 clocks in a line and 585 lines, where the OLED has 1050 and 594 (the wiki).
+
 Tested by `picture_formats`, `iftu_planes`, `iftu_converts`, `dsi_timing`, `oled_panel_commands`
-and `png_layout`.
+`png_layout` and `ernie_real_no_lcd_board`.

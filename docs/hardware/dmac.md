@@ -80,10 +80,11 @@ set by mgkm_sm.
 
 ## Commands
 
-Low bits: `0x00` copy, `0x0C` set, `0x04` random, `0x03` SHA-1, `0x0B` SHA-224, `0x13`
+Low bits, as the page has them: `0x00` copy, `0x0C` set, `0x04` random, `0x03` SHA-1, `0x0B` SHA-224, `0x13`
 SHA-256, `0x23`/`0x2B`/`0x33` the HMAC forms, `0x01`/`0x02` AES-ECB encrypt/decrypt,
 `0x09`/`0x0A` AES-CBC, `0x11`/`0x12` AES-CTR, `0x41`/`0x42`/`0x49`/`0x4A` DES (not on
-Bigmac).
+Bigmac). For AES-CTR the 3.65 driver has `0x21`/`0x22`, as the loader has on Bigmac, and none of
+its modules whose imports can be read asks for the page's values. The driver's own table is below, under "The driver's modes".
 
 Flags: `0x80` external key; `0x000`/`0x100`/`0x200`/`0x300` key size 64/128/192/256;
 hash stage `0x000` one-shot digest, `0x400` init, `0xC00` update, `0x800` result;
@@ -110,21 +111,74 @@ tag.
 ## What the emulator has
 
 Bigmac, and `Dmac` for controllers 0 to 6: copy and fill, one at a time or in a chain, with
-their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, AES in
-blocks by themselves and chained blocks, SHA-1, SHA-256 and the HMACs of both. All are done as
-they are started. The other ciphers and hashes, addresses that wrap and anything else stop the
+their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, and the
+ciphers and hashes of the next section. All are done as
+they are started. Anything else, and addresses that wrap, stop the
 run, with the command in the message; so does an address that is not memory.
-
-A key is the controller's own (`0x80`), or a slot's; one that was never filled stops the run.
-The length of a hash has bit 28 set, for a result that goes to one place. Chained blocks leave
-the last block of cipher text at the IV. A hash in pieces keeps eight words and a length of 64
-bits there, 40 bytes; how the hardware writes them is not known (`docs/STANDINS.md`, 114).
 
 A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
 its time ([audio.md](audio.md)).
 
 Controller 5's keyring is on both buses: the Cmep's side has the 32 slots, and the ARM's
-`+0x400`, `+0x404` and the slots that `+0x400` opens. Nothing of it can be read. What is written to a key slot, and controller 5's own key registers, are never shown in a
+`+0x400`, `+0x404` and the slots that `+0x400` opens. `+0x404` takes all ones, which the firmware writes once, and
+nothing else. Nothing of it can be read. What is written to a key slot, and controller 5's own key registers, are never shown in a
 trace.
 
-Tested by `dmac_copies_and_fills`, `dmac_ciphers_and_hashes`, `vita_machine_dmac_keyring_masked` and `dmac_paces_sound`.
+Tested by `dmac_copies_and_fills`, `dmac_ciphers_and_hashes`, `dmac_counter_mode`, `dmac_des`, `dmac_cmac`,
+`dmac_chains_ciphers`, `dma_keyring_words`, `vita_machine_dmac_keyring_masked` and `dmac_paces_sound`.
+`dmac_driver_ciphers` and `dmac_driver_hashes` run the user's own `ss_mgr` on an ARM core with the rest of the
+kernel made up: its functions, given the published examples, have to bring the published answers.
+
+## The driver's modes
+
+Read in 3.65's `ss_mgr`, which makes the commands, `dmacmgr`, which makes the tags, and the modules
+that call them. Only controller 5 has these.
+
+| Low bits | Mode | Keys | Who asks for it in 3.65 | Here |
+|---|---|---|---|---|
+| `0x01`, `0x02` | AES, blocks by themselves | 128, 192, 256 | `pfsmgr`, `mgkeymgr` | yes |
+| `0x09`, `0x0A` | AES-CBC | same | `pfsmgr`, programs of the system, the crash dump | yes |
+| `0x21`, `0x22` | AES-CTR | same | `npdrm`, for packages: `0x21`, 128 bits | yes |
+| `0x41`, `0x42` | DES, blocks by themselves | 64, 128, 192 | `mgkeymgr`; `msif`, for the memory card's check: `0x41`. Both with 192 bits | yes |
+| `0x49`, `0x4A` | DES-CBC | same | nobody | yes |
+| `0x03`, `0x13` | SHA-1, SHA-256 | none | `pfsmgr`, `npdrm`, Content Manager | yes |
+| `0x23`, `0x33` | HMAC of the two | 256 | `pfsmgr`, programs of the system | yes |
+| `0x3B` | AES-CMAC, 16 bytes | 128, 192, 256 | `pfsmgr`: 128 bits | yes |
+| `0x04` | random numbers | none | `ss_mgr`, `msif` | yes |
+
+The start and the opening of Content Manager, and of Videos with a PC on the cable, use only the random numbers of these.
+Opening Trophies uses `0x181`, `0x182` and, 60 times, `0x3A3`. AES-CTR, DES and AES-CMAC have not been seen in a run:
+they need a package, a memory card's check or a game's files. What is known of them is from the modules.
+
+These stop the run by name:
+
+- SHA-224 and its HMAC, `0x0B` and `0x2B`. The driver has no size for their result and refuses them to
+  programs. Only the wiki tells of them; how their state is kept is not known.
+- `0x11` and `0x12`, the wiki's AES-CTR, and any other mode of a cipher. A program of the system may ask the
+  driver for them, since it looks only at bits 0-2 and 6; what the hardware does then is not known.
+- DES with a counter, or with 256 bits, and AES with 64 bits: the driver would pass these on as well.
+- A result that goes into a key slot, `0x10000000`: no driver of the ARM asks for it.
+- Part of a block. `pfsmgr` does the rest of a sector in software. Whether hardware rounds a length up, as
+  the wiki says of Bigmac and its key slots, is not known for memory.
+
+**The key** is the controller's own (`0x80`), or a slot's. The driver fills all 0x40 bytes of its own key,
+with zeros behind the 8, 16, 24 or 32 that count. Of the slots, `ss_mgr` takes 0x0C to 0x17
+for keys that a secure module puts there on request; the others are asked for by number, as 0x1C by `msif` and
+0x1D by `mgkeymgr`, which fills it from the ARM. A short key fills only the beginning of a slot. A key that needs words that were never
+written stops the run (`docs/STANDINS.md`, 249).
+
+**DES** with 128 bits is triple DES with the first key once more as the third, with 192 bits with three keys.
+`mgkeymgr` writes a key of 128 bits twice into its slot and asks for 192 bits, which is the same. Bytes
+are in the order of the standard: `msif` makes a CMAC out of single blocks in software, and
+takes its first byte as the highest (`docs/STANDINS.md`, 247).
+
+**What is at the IV.** A chain (CBC) leaves the last block of cipher text there, 16 bytes or DES's 8. A counter
+is there with its lowest byte first, and is left where the next piece goes on (`docs/STANDINS.md`, 246). A
+hash in pieces keeps eight words and a length of 64 bits, 40 bytes (`docs/STANDINS.md`, 114), a CMAC the last block
+of its chain, 16 bytes (`docs/STANDINS.md`, 248). A hash or a CMAC in one piece does not use the IV.
+
+**Chains of tags.** For a buffer that is not in one piece of memory `dmacmgr` makes a tag for each piece, all
+with the same IV. So the hardware has to leave there what the next tag needs, and does so between tags as
+between operations. A hash in one piece is changed on the way: its first tag gets `0x400`, the next ones `0xC00`, the last `0x800`.
+The command's bits 12 and 13 are only in the last tag. The length of a hash has bit 28 set, for a result that goes to one place,
+when `ss_mgr` gives it to `dmacmgr`; `dmacmgr` leaves it out of the tags. Both forms are taken.

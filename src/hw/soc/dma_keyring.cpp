@@ -1,5 +1,7 @@
 #include "hw/soc/dma_keyring.h"
 
+#include <bit>
+
 namespace vitaemu {
 
 class DmaKeyring::ArmSide : public Device {
@@ -8,7 +10,8 @@ public:
     const char* name() const override { return ring_.name(); }
     std::uint32_t read(Addr offset, unsigned size) override { return ring_.read(offset, size); }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
-        if (size == 4 && (offset == 0x400 || offset == 0x404))
+        // What the second one does is not known; the firmware writes all ones once.
+        if (size == 4 && (offset == 0x400 || (offset == 0x404 && value == 0xFFFFFFFF)))
             ring_.settings_[(offset - 0x400) / 4] = value;
         else if (offset < kSlots * kSlotSize && (ring_.settings_[0] >> offset / kSlotSize & 1))
             ring_.write(offset, size, value);
@@ -30,16 +33,17 @@ void DmaKeyring::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     for (unsigned n = 0; n < 4; n++)
         slots_[offset / kSlotSize][offset % kSlotSize + n] = static_cast<std::uint8_t>(value >> 8 * n);
-    filled_ |= 1u << offset / kSlotSize;
+    filled_[offset / kSlotSize] |= 1u << offset % kSlotSize / 4;
 }
 
 void DmaKeyring::reset() {
     slots_ = {};
-    filled_ = settings_[0] = settings_[1] = 0;
+    filled_ = {};
+    settings_[0] = settings_[1] = 0;
 }
 
 ByteSpan DmaKeyring::key(std::uint32_t slot) const {
-    return slot < kSlots && (filled_ >> slot & 1) ? ByteSpan(slots_[slot]) : ByteSpan();
+    return slot < kSlots ? ByteSpan(slots_[slot]).first(4 * std::countr_one(filled_[slot])) : ByteSpan();
 }
 
 }  // namespace vitaemu

@@ -108,7 +108,7 @@ neither side is refused a register only the other is known to use.
 ## The PSP side's core
 
 The words the drivers give the Allegrex its power, clock and reset with, as psp2 has them.
-Tested by `vita_machine_psp` and `vita_machine_psp_words`.
+Tested by `vita_machine_psp`, `vita_machine_psp_words` and `vita_machine_psp_driver`.
 
 | Offset | Behaviour |
 |---|---|
@@ -116,11 +116,13 @@ Tested by `vita_machine_psp` and `vita_machine_psp_words`.
 | `0x02FC` | the flag beside it (1 while it is held, by the drivers' routine): bit 0 makes the core stand still |
 | `0x2020` | its clock gate: the core runs with both of bits 0-1 |
 | `0x30A0`, `0x30C0` | its core clock and bus clock: the core runs with bit 0 of both |
+| `0x1024` | the SonyRegbus's reset: bit 0 puts its access words back to 4, and an access while it is held stops the run. Its gate, `0x2024`, is storage |
 | `0x30C4` | the compat and GPU crossbar clock: 0 is 333 MHz, 2 is 222 MHz; another value while the core is let go stops the run |
 | `0x31E0` | low byte `0x0A` or `0x0F`, and other users' bits: storage |
 
 The rest of what the ARM has of the PSP side is in `src/hw/psp`: the SonyRegbus words at
 `0xE8000000` (the Cmep has them too), the bank words of Grab's secure page at `0xE8300000`,
+the port stops of its other page at `0xE8301000` (bits 6 and 7 are the PSP's, whose core waits),
 the lines at `0xE5070000`, the LCD DMA at `0xE5071000` and the shared SRAM at `0xE8100000`
 (the Cmep has it too). Line n from the PSP is a pulse on ARM interrupt 64 + n; from line 16 it
 stops the run, since 80 to 95 are Venezia's.
