@@ -69,6 +69,12 @@ public:
     void set_dip_switch(unsigned n, bool on);
     static void check_dip_switch_can_be_set(unsigned n);  // throws what set_dip_switch would
     bool dip_switch(unsigned n) const;
+    // What the communication processor puts there before the kit starts: the time with and
+    // without the difference its user has set, and its version and board. A console that
+    // has never heard of one also gets the switches a CP is shipped with: development mode
+    // and the memory size.
+    static void give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds);
+    void set_release_mode();  // as if its CP had been told so
     // The memory card that is a partition of the eMMC (bit 0 of the syscon's setting 0x486,
     // clear when it is used). Without it ux0 is a card in the slot, and there is none.
     void set_memory_card(bool on);

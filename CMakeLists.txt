@@ -327,7 +327,7 @@ foreach(t
         blockdev_memory blockdev_file blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults
-        console_create console_save_load console_dip_switches console_memory_card console_install_version
+        console_create console_save_load console_dip_switches console_cp_words console_memory_card console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
         slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat volume_files install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
@@ -400,7 +400,7 @@ foreach(t
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
         kirk_elliptic kirk_missing_keys kirk_stops
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
-        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
+        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices dmac_to_debug_sdio perf_monitor_timebase global_timer_counts
         vip_cores vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
         vip_second_firmware vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops

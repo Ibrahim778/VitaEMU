@@ -15,14 +15,15 @@ constexpr std::size_t kEchoLeast = deci4p::kHeader + kMessage + 4 + 32;  // an I
 constexpr std::uint8_t kTsmpNotice = 6;
 // CPUP: a code, two words that identify the request, then its own.
 constexpr std::size_t kCpupWords = 12;
-constexpr std::uint32_t kInquireVersion = 0x00, kGetClock = 0x10, kAnswer = 1;
+constexpr std::uint32_t kInquireVersion = 0x00, kGetClock = 0x10, kSetClock = 0x12, kAnswer = 1;
+constexpr std::uint32_t kClockItself = 1, kWithKey = 2;
 // What the CP says of itself (docs/STANDINS.md): the protocol's version, its firmware
 // 1.3.0.1, which its recovery bank holds too, and the board, a PDEL-1000.
 constexpr std::uint32_t kProtocolVersion = 0x01000700, kFirmware = 0x01030001, kBoard = 4;
 }  // namespace
 
-Cp::Cp(std::uint32_t seconds, Scheduler& scheduler, Diagnostics& diag, std::function<Picoseconds()> now)
-    : seconds_(seconds), scheduler_(scheduler), diag_(diag), now_(std::move(now)) {}
+Cp::Cp(const CpClock& clock, Scheduler& scheduler, Diagnostics& diag, std::function<Picoseconds()> now)
+    : clock_(clock), scheduler_(scheduler), diag_(diag), now_(std::move(now)) {}
 
 void Cp::answer(unsigned link, unsigned channel, Bytes packet) {
     const Picoseconds at = now_() + kAnswerAfter;
@@ -101,9 +102,19 @@ void Cp::cpup(unsigned link, unsigned channel, ByteSpan packet) {
     };
     if (code == kInquireVersion && packet.size() >= body)
         return reply({0, kProtocolVersion, kFirmware, kBoard, kFirmware, 0});
+    const auto passed = static_cast<std::uint32_t>(now_() / kSecond);
     if (code == kGetClock && packet.size() >= body + 4)
-        // No difference has been set, so the clock with it and without it are one.
-        return reply({0, seconds_ + static_cast<std::uint32_t>(now_() / kSecond), 0});
+        return reply({0, clock_.seconds + passed + (rd32(packet, body) ? 0 : clock_.difference), 0});
+    if (code == kSetClock && packet.size() >= body + 8) {
+        const std::uint32_t flags = rd32(packet, body), time = rd32(packet, body + 4);
+        if (flags & kWithKey)
+            return diag_.stop("unknown cp message", "cp: an activation key comes with the time: it is not kept");
+        if (time && (flags & kClockItself))
+            clock_ = {time - passed, 0};
+        else if (time)
+            clock_.difference = time - passed - clock_.seconds;
+        return reply({0});
+    }
     diag_.stop("unknown cp message", "cp: a CPUP request that is not answered: code " + std::to_string(code));
 }
 

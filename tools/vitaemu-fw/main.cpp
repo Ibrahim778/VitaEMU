@@ -41,7 +41,7 @@ void usage(std::FILE* to) {
         "  vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]\n"
         "  vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]\n"
-        "  vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...\n"
+        "  vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...\n"
         "  vitaemu-fw console card <console-dir> on|off\n"
         "  vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]\n"
         "  vitaemu-fw stage0  --console <dir> (--image <file> | --pup <PUP> --overlay <file>)\n"
@@ -53,13 +53,12 @@ void usage(std::FILE* to) {
         "             against its own checksum. It writes nothing.\n"
         "console new  creates an emulated console: its own keys, idstorage and syscon storage.\n"
         "             --seed makes the result reproducible; use it for tests only.\n"
-        "             --dip <n> turns DIP switch n (0-255) on, and may be given several times.\n"
-        "             A console made without it has every switch off, and the kernel boot\n"
-        "             loader then turns its own default switches on, so its messages are on\n"
-        "             UART 1. Any switch in 32-63 stops that: with --dip 32 alone its secure\n"
-        "             part prints nothing (second_loader still sends its one warning line).\n"
-        "             Switches 96-127 cannot be set: they are the ASLR seed, which\n"
-        "             second_loader draws itself.\n"
+        "             It is a development kit in development mode. --release makes one in\n"
+        "             release mode, whose loaders print next to nothing and which starts none of\n"
+        "             the kit's debug modules.\n"
+        "             --dip <n> turns DIP switch n (128-255) on, and may be given several times.\n"
+        "             The kit's communication processor writes 0-95 itself as the console is\n"
+        "             switched on, and 96-127 are drawn by second_loader.\n"
         "console card gives a console its memory card, or takes it away: 992 MiB of the eMMC,\n"
         "             which install lays out and formats either way.\n"
         "install      puts an update on a console. --image writes a complete eMMC image.\n"
@@ -188,14 +187,17 @@ struct UsageError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-int console_new(const std::string& dir, const Options& options, const std::vector<std::string>& dips) {
+int console_new(const std::string& dir, const Options& options, bool release, const std::vector<std::string>& dips) {
     // The switches first: a console is not made, nor its keys generated, for a bad one.
     std::vector<unsigned> switches;
     for (const std::string& text : dips) {
         char* end = nullptr;
         const unsigned long n = std::strtoul(text.c_str(), &end, 10);
         if (text.empty() || text.size() > 3 || text[0] < '0' || text[0] > '9' || *end != 0 || n > 255)
-            throw UsageError("--dip takes a switch number, 0 to 255; \"" + text + "\" is not one");
+            throw UsageError("--dip takes a switch number, 128 to 255; \"" + text + "\" is not one");
+        if (n < 96)
+            throw UsageError("--dip takes 128 to 255: the kit's communication processor writes switches 0-95 itself, the time "
+                             "and what it is; for a console in release mode there is --release");
         try {
             Console::check_dip_switch_can_be_set(static_cast<unsigned>(n));
         } catch (const std::invalid_argument& e) {
@@ -214,6 +216,8 @@ int console_new(const std::string& dir, const Options& options, const std::vecto
         std::printf("note: a seeded console is reproducible by anyone who knows the seed\n");
     std::printf("generating keys...\n");
     Console console = Console::create(random);
+    if (release)
+        console.set_release_mode();
     for (unsigned n : switches)
         console.set_dip_switch(n, true);
     console.save(dir);
@@ -362,12 +366,15 @@ int main(int argc, char** argv) {
     std::vector<std::string> positional;
     Options options;
     std::vector<std::string> dips;  // --dip may be given several times
+    bool release = false;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
             usage(stdout);
             return 0;
         }
-        if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
+        if (std::strcmp(argv[i], "--release") == 0) {
+            release = true;
+        } else if (std::strncmp(argv[i], "--", 2) == 0 && argv[i][2] != 0) {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;
@@ -389,8 +396,8 @@ int main(int argc, char** argv) {
 
     try {
         const std::string& command = positional[0];
-        if (!dips.empty() && !(command == "console" && positional.size() == 3 && positional[1] == "new"))
-            throw UsageError("--dip goes with console new: the switches are set when a console is made");
+        if ((!dips.empty() || release) && !(command == "console" && positional.size() == 3 && positional[1] == "new"))
+            throw UsageError("--dip and --release go with console new: they are set when a console is made");
         if (command == "info" && positional.size() == 2) {
             const Bytes file = read_file(positional[1]);
             const Pup pup = parse_pup(file);
@@ -410,7 +417,7 @@ int main(int argc, char** argv) {
         if (command == "syscon" && positional.size() == 2)
             return syscon(positional[1], keys_dir);
         if (command == "console" && positional.size() == 3 && positional[1] == "new")
-            return console_new(positional[2], options, dips);
+            return console_new(positional[2], options, release, dips);
         if (command == "console" && positional.size() == 4 && positional[1] == "card")
             return console_card(positional[2], positional[3]);
         if (command == "install" && positional.size() == 2)

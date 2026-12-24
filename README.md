@@ -69,8 +69,7 @@ $env:VITAEMU_KEYS = "D:\vita\keys"
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
 ```
 
-The first start asks for the date: click OK, and the home screen follows. Click a bubble to open
-it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
+The home screen comes by itself, with the PC's time on its clock. Click a bubble to open it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
 console saves. Restarting, and switching off and on again, work as on a console.
 
 A console installed with an earlier version of this tool must be installed again: the
@@ -79,15 +78,16 @@ package versions in its sealed storage and the formatted user partitions are new
 ## Pictures
 
 What the panel showed, from the emulator's own picture files. The red line at the bottom is the
-firmware's own complaint: the console's backup battery is not emulated.
+firmware's own: a development kit has to be activated by Sony, and this one never was. The system's applications open
+all the same.
 
 | | |
 |---|---|
-| ![The date page](docs/images/first-start.png) The first start | ![The live area of Settings](docs/images/live-area.png) An application's live area |
-| ![Settings](docs/images/settings.png) Settings | ![Trophies](docs/images/trophies.png) Trophies |
+| ![The live area of Settings](docs/images/live-area.png) An application's live area | ![Settings](docs/images/settings.png) Settings |
+| ![Trophies](docs/images/trophies.png) Trophies | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
 | ![Videos](docs/images/videos.png) Videos | ![Music](docs/images/music.png) Music |
 | ![Browser](docs/images/browser.png) Browser | ![Content Manager](docs/images/content-manager.png) Content Manager |
-| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | ![A film](docs/images/videos-film.png) Videos, playing a film from the PC |
+| ![The camera](docs/images/camera.png) Photos, with the camera on the test card | |
 
 ## Key files
 
@@ -122,7 +122,7 @@ vitaemu-fw info    <PSP2UPDAT.PUP>
 vitaemu-fw unpack  <PSP2UPDAT.PUP> <out-dir> [--keys <dir>]
 vitaemu-fw slb2    <slb2-image>    <out-dir> [--keys <dir>]
 vitaemu-fw syscon  <PSP2UPDAT.PUP> [--keys <dir>]
-vitaemu-fw console new <console-dir> [--seed <text>] [--dip <n>]...
+vitaemu-fw console new <console-dir> [--seed <text>] [--release] [--dip <n>]...
 vitaemu-fw console card <console-dir> on|off
 vitaemu-fw install <PSP2UPDAT.PUP> --console <dir> (--image <file> | --overlay <file>) [--keys <dir>]
 vitaemu-fw put     <file> <path> (--image <file> | --console <dir> --pup <PUP> --overlay <file>)
@@ -141,7 +141,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--keys <dir>] [--trace <channels>] [--max-instructions <n>]
             [--until <code>] [--arm-slice <n>] [--arm-fresh]
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
-            [--seconds <n>] [--input <file>] [--keep-writes] [--measure]
+            [--seconds <n>] [--input <file>] [--keep-writes] [--measure] [--cp-time <seconds>]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -188,6 +188,8 @@ reported as information ("stopped beyond what this build models"). Anything else
   speed, because the machine is slower than that.
 - `--picture <file>` writes what the panel shows at the end of the run to a PNG file.
 - `--seconds <n>` ends the run after so many seconds on the machine's own clock.
+- `--cp-time` is the time on the clock of the kit's communication processor as the run begins, in seconds since 1970;
+  without it, the PC's. Two runs are alike only with the same one.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
@@ -240,18 +242,14 @@ sound and JPEG and PNG pictures are offered as they are. Nothing is converted.
 | `smi_key.der` | the key the console signs its own SMI leaf with |
 
 `--seed` makes the console reproducible, for tests. `--dip <n>` turns DIP switch `n`
-(0-255) on and may be given several times; without it every switch is off. The
-switches are bits of `scratchpad.bin`, where `second_loader` reads them
-([docs/boot/kbl-param.md](docs/boot/kbl-param.md), "DIP switches"). 96-127 are refused:
-that word is the ASLR seed, which the loader draws itself. A console with no switch
-in 32-63 looks to the boot loader like a development kit whose switches were never
-written, and it turns its default switches on, the serial banner among them;
-`--dip 32` alone makes a console on which the secure kernel boot loader prints
-nothing; second_loader still sends its one warning line.
+(128-255) on and may be given several times. The switches are bits of `scratchpad.bin`, where `second_loader` reads them
+([docs/boot/kbl-param.md](docs/boot/kbl-param.md), "DIP switches"). 0-95 are written by the
+kit's communication processor as the console is switched on, the PC's time among them; 96-127 are the ASLR seed, which
+the loader draws itself.
 
-**The home screen.** A console made with no switch is a development kit in development mode, and reaches the home screen
+**The home screen.** A console as made is a development kit in development mode, and reaches the home screen
 with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
-other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--dip 32` makes a console in release mode,
+other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--release` makes a console in release mode,
 which starts none of the kit's debug modules.
 
 Consoles are format 2. One made by an earlier build (format 1) is refused: create a new

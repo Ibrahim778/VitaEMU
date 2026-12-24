@@ -127,6 +127,21 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
     return out;
 }
 
+namespace {
+std::string date_text(std::uint32_t seconds) {
+    using namespace std::chrono;
+    const sys_seconds time{std::chrono::seconds(seconds)};
+    const auto day = floor<days>(time);
+    const year_month_day date{day};
+    const hh_mm_ss clock{time - day};
+    char text[40];
+    std::snprintf(text, sizeof text, "%04d-%02u-%02u %02d:%02d:%02d UTC", static_cast<int>(date.year()), static_cast<unsigned>(date.month()),
+                  static_cast<unsigned>(date.day()), static_cast<int>(clock.hours().count()), static_cast<int>(clock.minutes().count()),
+                  static_cast<int>(clock.seconds().count()));
+    return text;
+}
+}  // namespace
+
 unsigned parse_progress_code(const std::string& text) {
     const bool hex = text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
     const std::string digits = hex ? text.substr(2) : text;
@@ -249,10 +264,22 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     Meter meter;
     bool time_is_up = false;
+    // The communication processor goes on while the console is off. It says the time when the
+    // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
+    CpClock cp_clock = request.machine.cp_clock;
+    std::uint32_t cp_ahead = 0;  // seconds from the first start to this machine's
+    const std::uint32_t told_time = cp_clock.seconds + cp_clock.difference;
 
     const auto switch_on = [&](std::unique_ptr<ErnieBoard> syscon) {
         const LoadedLoader loader = run_stage0(storage, console, keys.loader);
+        if (on) {
+            cp_clock = on->cp_clock();
+            cp_clock.seconds -= cp_ahead;
+        }
         on.reset();  // its memory, before there is another
+        cp_ahead = static_cast<std::uint32_t>(before / 1'000'000'000'000);
+        options.cp_clock = cp_clock;
+        options.cp_clock.seconds += cp_ahead;
         on = std::make_unique<VitaMachine>(options);
         meter.another_machine();
         machine_stage0(on->cmep, Stage0Inputs{console, keys, loader, request.swap_smi_modulus});
@@ -262,16 +289,23 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->psp().set_keys(*request.psp_keys, console.fingerprint());
         if (syscon)
             on->attach_ernie(std::move(syscon));
-        else if (request.syscon)
-            on->attach_ernie(*request.syscon);
-        else
-            on->cmep.attach_syscon(syscon_inputs_for(console, keys));
+        else if (request.syscon) {
+            ErnieConfig config = *request.syscon;
+            Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
+            on->attach_ernie(std::move(config));
+        } else {
+            SysconInputs inputs = syscon_inputs_for(console, keys);
+            Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
+            on->cmep.attach_syscon(std::move(inputs));
+        }
         if (request.usb) {
             on->attach_usb(request.usb(on->scheduler, say), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart
         }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
             " bytes at 00040000");
+        if (before == 0)
+            say("the communication processor's clock is at " + date_text(told_time));
 
         // Events are always shown, each with the processor that caused it; with their trace
         // channel on they arrive through the sink, tagged the same way (CmepMachine::event).

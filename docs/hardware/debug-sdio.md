@@ -68,7 +68,8 @@ It speaks 0.1 ms after what it answers.
 | DCMP, other power and protocol notices | none |
 | DCMP echo | the echo |
 | CPUP (`0x3000`) version | protocol 1.0.7.0, firmware 1.3.0.1 (also as recovery version), board ID 4 |
-| CPUP clock, with or without the difference | the CP's time: a fixed date (the start of 2026) plus the machine's time |
+| CPUP clock, with or without the difference | the CP's time: the PC's as the run begins, or that of `--cp-time`, plus the machine's; plus the difference, if one was set |
+| CPUP set clock | the difference, or the clock itself, for as long as the run lasts. With an activation key it stops the run |
 | TSMP (`0x2000`) notices (type 6): the kit's settings | none; nothing is kept |
 | The kernel's text (`0x90030080`-`0x90030083`, one for each core) | none; nobody reads it |
 

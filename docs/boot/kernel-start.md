@@ -63,16 +63,16 @@ firmware here; **psp2** and **wiki** are those sources' claims.
     one block and CMD25 for more.
 11. **The shell (seen).** `SceShell` starts as a user process about two seconds in, loads its
     libraries, starts the GPU's microkernel and draws with it. What it draws is laid over the
-    logo's plane by the IFTU. A new console first shows a warning and asks for the date (at
-    seven seconds, on `--dip 32`); after that comes the home screen, and what is started from it
-    runs as a process of its own.
+    logo's plane by the IFTU. A console whose clock has never been set takes the time of its communication
+    processor; the home screen is there after ten seconds, and what is started from it runs as a
+    process of its own.
 
 ## What runs today
 
 | Console | What happens |
 |---|---|
-| as generated | the home screen, marked as a kit in development mode, after the date has been entered: 3,653,217,988 instructions of all processors (74,987,276 on the Cmep, 3,578,230,712 on the ARM cores) for 15 emulated seconds |
-| `--dip 32` | logo, then the shell's own start. How far it gets is in the [README](../../README.md) |
+| as generated | the home screen, marked as a kit in development mode: 3,002,272,460 instructions of all processors (107,198,939 on the Cmep, 2,895,073,521 on the ARM cores) for 15 emulated seconds with `--cp-time 1790000000` |
+| `--release` | the home screen: 2,978,583,470 instructions with the same time |
 
 On the first console the serial port says so: a line for `psp2bootconfig`, one for each
 of the 13 and one for each module after them. The other prints nothing, and is known to have started them by the writes in
@@ -80,8 +80,8 @@ the table above and the `0x87`, which come in that order.
 
 **An activation is missing.** The console is a development kit, and the shell asks the kernel
 whether the kit is activated. The answer needs the time from the kit's communication
-processor. The one here has no clock of the kit's to give (a fixed date): the shell then says in a corner of its screens that a
-battery is flat. It goes on all the same.
+processor, and files that only Sony can make. There are none, none are made up here, and the shell says in a corner of
+its screens that the kit is not activated. It goes on all the same, and the system's applications start.
 
 Tests, all on the real firmware, skipped without `VITAEMU_KEYS` and `VITAEMU_FW_365`:
 

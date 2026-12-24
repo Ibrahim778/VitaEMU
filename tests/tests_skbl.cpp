@@ -640,6 +640,7 @@ void run_command_real_to_a9() {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
+    Bytes kept;
     const auto run = [&](std::optional<unsigned> until, std::vector<std::string>& lines) {
         RunRequest request;
         request.max_instructions = until ? kLimit : kWholeLimit;
@@ -647,6 +648,8 @@ void run_command_real_to_a9() {
             request.time_limit = kEndAt;
         request.until = until;
         request.syscon = ernie_config_for(real.console, real.page);
+        request.machine.cp_clock = {1'800'000'000, 60};
+        request.keep_syscon = [&](const ErnieBoard::Memory& memory) { kept = memory.scratchpad; };
         request.out = [&](const std::string& line) { lines.push_back(line); };
         return run_second_loader(real.dev, real.console, real.keys, request);
     };
@@ -660,6 +663,9 @@ void run_command_real_to_a9() {
 
     std::vector<std::string> to_a9;
     CHECK(run(0xA9, to_a9) == 0 && !to_a9.empty());
+    // The syscon has what the communication processor said, and development mode with it.
+    CHECK(kept.size() == kScratchpadSize && rd32(kept, kDipSwitchOffset) == 1'800'000'060 && rd32(kept, kDipSwitchOffset + 8) == 1'800'000'000);
+    CHECK((rd32(kept, kDipSwitchOffset + 4) & 0xFFFF) != 0 && kept[kDipSwitchOffset + 19] >> 7);
     std::size_t last = index_of(to_a9, "cmep: progress: 0x40");
     for (const char* code : {"0x81", "0x82", "0x83", "0x84", "0x85", "0x86", "0x87", "0x88", "0x89",
                              "0xa1", "0xa2", "0xa3", "0xa4", "0xa5", "0xa6", "0xa7", "0xa8"}) {

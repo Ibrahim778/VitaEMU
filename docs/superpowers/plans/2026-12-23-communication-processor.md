@@ -99,17 +99,21 @@ Independent of all other stages. The CP is there and has no PC.
 
 ## Stage 2: the CP tells the kit who and when it is (about 200 lines, 200 of tests)
 
-- [ ] `Console`: at the start of a run the CP writes words 0-2 of the scratchpad: seconds, 0x1301 and board ID 4, raw seconds. The rest of the switches stay as the console has them.
+- [x] `Console`: at the start of a run the CP writes words 0-2 of the scratchpad: seconds, 0x1301 and board ID 4, raw seconds. The rest of the switches stay as the console has them.
   - All words zero (a console as generated): 159 and 128 are put in, as the CP is shipped.
   - Switches in 32-95 set by hand: refused from now on with a message that names `--release`; a console that has them gets the true words. What `--dip 32` meant, no 159, stays: it *is* release mode.
-- [ ] `vitaemu-fw console new --release`: 159 off, nothing else. `--dip` for 128-255 as before.
-- [ ] `--cp-time <seconds since 1970>`; without it the PC's clock. The report says which. The kept difference (CPUP "set clock", bit 0 off) goes into the console's directory. A "set clock" with a key stops the run.
-- [ ] Tests: `console_cp_words` (both kinds of console, with and without `--release`), `cp_clock_runs`, `cp_clock_set`; all tests that boot give a fixed time. **Instruction counts change here** (`console_dip_switches`, the skbl tests): expected, once.
-- [ ] Check in a run: the switches the kernel sees in development mode are the same as in stage 1, but for words 0-2 (the design says so from the source). The date and time screen: does the shell still ask?
-- [ ] The shell's activation text before and after. Expected: "not activated" still, the battery text perhaps gone. Write down what is seen, whichever it is.
-- [ ] STANDINS: row 62 rewritten, rows 1 and 10 of the design.
+- [x] `vitaemu-fw console new --release`: 159 off, nothing else. `--dip` for 128-255 as before.
+- [x] `--cp-time <seconds since 1970>`; without it the PC's clock. The report says which. The kept difference (CPUP "set clock", bit 0 off) goes into the console's directory. A "set clock" with a key stops the run.
+- [x] Tests: `console_cp_words` (both kinds of console, with and without `--release`), `cp_clock_runs`, `cp_clock_set`; all tests that boot give a fixed time. **Instruction counts change here** (`console_dip_switches`, the skbl tests): expected, once.
+- [x] Check in a run: the switches the kernel sees in development mode are the same as in stage 1, but for words 0-2 (the design says so from the source). The date and time screen: does the shell still ask?
+- [x] The shell's activation text before and after. Expected: "not activated" still, the battery text perhaps gone. Write down what is seen, whichever it is.
+- [x] STANDINS: row 62 rewritten, rows 1 and 10 of the design.
 
 **Done when** the console's clock is the PC's at the first start without anyone setting it, a run with `--cp-time` repeats, and the activation is still "not activated".
+
+**Done, 2026-12-23.** The date page no longer comes: the home screen is there after 10 s, with the PC's time. The red text changed from the battery's to the true one, that the kit
+was never activated; the system's applications start as before. Differences from this plan: `--dip` refuses 0-95, not 32-95 only; a time that the kit sets
+lasts as long as the run and is not kept with the console (nothing in the firmware was seen to set one); a restart within a run finds the words of the first start.
 
 ## Stage 3: a PC on a TCP port; console text (about 650 lines, 350 of tests)
 

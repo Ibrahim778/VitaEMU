@@ -43,6 +43,7 @@ struct RunRequest {
     std::function<void(const std::string& line)> out;  // every line of the report
     // What the syscon holds when the run is over, to be kept with the storage's writes.
     std::function<void(const ErnieBoard::Memory&)> keep_syscon;
+    // The communication processor's clock as the console is switched on is `machine.cp_clock`.
     // The panel. A new picture begins: is it wanted; here it is; and does the user want
     // the run to end.
     std::function<bool()> picture_wanted;

@@ -92,9 +92,6 @@ constexpr Picoseconds kVipClock = kSecond / Vip::kClockHz;
 constexpr std::uint64_t kVipMhz[] = {0, 41, 55, 83, 111, 166, 222};
 constexpr Picoseconds kIdleSyscon = kSecond / 1000;    // how far it may be behind while no frame is open
 constexpr Picoseconds kSocPatience = 5 * kSecond;  // the syscon lets the SoC go after 1.77 s
-// The communication processor's clock when the machine's is 0: the start of 2026. A fixed
-// date, so that runs repeat (docs/STANDINS.md).
-constexpr std::uint32_t kCpDate = 1'767'225'600;
 constexpr unsigned kDebugSdioInterrupt[2] = {176, 184};  // of the first channel of each function
 }  // namespace
 
@@ -365,7 +362,7 @@ void VitaMachine::map_gpu() {
 // debug SDIO functions: a channel for each core, and two.
 void VitaMachine::map_devkit() {
     static constexpr Addr kAt[2] = {armmap::debug_sdio0, armmap::debug_sdio1};
-    cp_ = std::make_unique<Cp>(kCpDate, scheduler, cmep.diag, [this] { return now(); });
+    cp_ = std::make_unique<Cp>(options_.cp_clock, scheduler, cmep.diag, [this] { return now(); });
     cp_->send = [this](unsigned link, unsigned channel, Bytes packet) { debug_sdio_[link]->send(channel, std::move(packet)); };
     cp_->on_alarm_set = [this] { wake_ends_slice(); };
     for (unsigned function = 0; function < 2; function++) {
