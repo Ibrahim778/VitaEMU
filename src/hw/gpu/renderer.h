@@ -80,10 +80,11 @@ private:
     void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned words);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words);
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
-    std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms);
-    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of);
+    std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, TextureCache::Later* later);
+    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later);
     // depth_step: the unit of a depth bias
     void set_up(const Draw& draw, unsigned number, float depth_step, Picture& picture);
+    void prepare(Job& job);  // its triangles, from the vertices
     void draw_picture(Job& job);
     void hand_over(std::unique_ptr<Job> job);
     void wait_for(std::uint64_t picture);
@@ -93,11 +94,15 @@ private:
     Bus& bus_;
     std::map<std::uint32_t, Target> targets_;  // by where the render target's own data are
     TextureCache textures_;
-    std::unique_ptr<UsseMachine> machine_;  // for vertices and what is the same for all pixels
+    // For vertices, on threads of their own: others may be drawing meanwhile. The first is
+    // also for what is the same for all of a draw.
+    struct Corners;
+    std::unique_ptr<Workers> corner_workers_;
+    std::vector<std::unique_ptr<Corners>> corner_machines_;  // one for each worker
     std::unique_ptr<Workers> workers_;
     std::vector<std::unique_ptr<Tile>> tiles_;  // one for each worker
     std::vector<std::uint32_t> known_;           // of draw
-    std::vector<float> corners_;                 // of set_up: their values, and where those that are left and kept start
+    std::vector<float> corners_;                 // of set_up, for whoever draws: their values, and where those that are left and kept start
     std::vector<std::size_t> corners_left_, corners_kept_;
 
     // The pictures that are drawn apart, numbered from 1 on.

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <memory>
 #include <stdexcept>
@@ -104,8 +105,36 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
 std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height);
 
 class TextureCache {
+    struct Kept;
+    // Memory as the pages it is in
+    struct Pieces {
+        std::vector<std::uint8_t*> pages;  // each from its start
+        std::size_t start = 0, size = 0;   // where in the first one it begins
+        std::unique_ptr<std::uint8_t[]> copies;  // some of the pages, as they were
+        template <typename Work>
+        bool all(Work&& work) const;  // work(done, bytes, length), until one says no
+        bool same(const std::vector<std::uint8_t>& as) const;
+        void read(std::vector<std::uint8_t>& to) const;
+    };
+
 public:
-    const Texture& get(GpuView& memory, const TextureWords& words);
+    // What a picture that is drawn by another thread leaves to it: textures of which some
+    // memory is still closed (core/ram_gate.h), because the pictures before it are drawn
+    // there, or that those have not read yet. The closed pages have to stay so until load()
+    // has run, which has to be after those pictures; of the others there is a copy.
+    struct Later {
+        std::uint64_t picture = 0, drawn = 0;  // this one's number, and up to which they are drawn
+        struct Waiting {
+            Kept* kept;
+            Pieces stored, palette;
+        };
+        std::vector<Waiting> waiting;
+        std::vector<std::uint8_t*> pages;  // to close, as others see them
+        void load();
+    };
+    // With later, the pixels may come only then; all else about the texture is there at once.
+    const Texture& get(GpuView& memory, const TextureWords& words, Later* later = nullptr);
+    std::function<void(std::uint64_t)> wait;  // until that picture is drawn
     std::array<ColourWords, 2> conversions{};  // of the scene
     void next_scene();
     void clear() { kept_.clear(); }
@@ -119,7 +148,10 @@ private:
         std::vector<std::uint8_t> stored, palette;
         std::shared_ptr<Texture> texture = std::make_shared<Texture>();
         unsigned unused = 0;
+        std::uint64_t picture = 0;  // the last one that it was left to: until that is drawn, it belongs to the other thread
     };
+    static void leave(Pieces& pieces, const std::vector<bool>& closed, Later& later);
+    static void update(Kept& kept, const Pieces& stored, const Pieces& palette);
     std::list<Kept> kept_;
 };
 

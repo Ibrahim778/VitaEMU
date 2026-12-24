@@ -46,9 +46,9 @@ public:
     GpuView(Bus& bus, Addr directory) : bus_(bus), memory_(bus, directory) {}
 
     static constexpr std::uint32_t kPage = 0x1000;
+    Addr directory() const { return memory_.directory(); }
     std::uint8_t* page(std::uint32_t at);  // the page of 4 KiB which at is in, from its start
     void read(std::uint32_t at, void* out, std::size_t size);
-    bool same(std::uint32_t at, const void* data, std::size_t size);
     std::uint32_t word(std::uint32_t at);
     template <std::size_t N>
     std::array<std::uint32_t, N> words(std::uint32_t at) {

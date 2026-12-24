@@ -106,6 +106,8 @@ struct Scene : World {
     // A texture that is fetched for the pixels, and how: bits of the instruction that does it
     Words texture;
     std::uint32_t sampling = 0;
+    // The vertices' program: their eight registers as they are
+    std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
@@ -135,8 +137,7 @@ struct Scene : World {
         const std::uint32_t block = put(words);
         const auto state = small({block, static_cast<std::uint32_t>(words.size() - 1), 0, 0}, {0x0700'0103});
         stream.insert(stream.end(), {0x4000'0000 | state.at >> 4, state.size << 27 | 0x2000});
-        // For the vertices: their eight registers as they are
-        const std::uint32_t copy = shader({kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex});
+        const std::uint32_t copy = shader(corners_program);
         const auto fetch = small({put(vertices), 7, 32, 0, copy, 0, 0, 0}, {0x6780'0070, 0x2F01'81A3, 0x0304'0185});
         stream.insert(stream.end(), {0x81C0'0000 | shape << 26 | static_cast<std::uint32_t>(indices.size()), put(indices), 0x0100'0000, 0, fetch.at >> 4, 0x100 | fetch.size});
     }

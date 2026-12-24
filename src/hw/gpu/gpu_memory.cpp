@@ -100,17 +100,6 @@ void GpuView::read(std::uint32_t at, void* out, std::size_t size) {
     }
 }
 
-bool GpuView::same(std::uint32_t at, const void* data, std::size_t size) {
-    for (std::size_t done = 0; done < size;) {
-        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % kPage;
-        const std::size_t length = std::min<std::size_t>(size - done, kPage - inside);
-        if (std::memcmp(static_cast<const std::uint8_t*>(data) + done, page(here) + inside, length))
-            return false;
-        done += length;
-    }
-    return true;
-}
-
 std::uint32_t GpuView::word(std::uint32_t at) {
     std::uint8_t bytes[4];
     read(at, bytes, 4);

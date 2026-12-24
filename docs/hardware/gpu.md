@@ -304,3 +304,22 @@ Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp`
 - Two-sided drawing takes the back words for faces that run with the clock. The depth bias is
   its units in the least step of the stored depth plus its slope factor in the steeper slope.
 - Visibility counts the samples that pass, into the first core's table.
+
+## Which thread does what
+
+A scene is complete, for the console, in the instruction that asks for it. On the host it is
+drawn while the console goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
+
+- The thread that runs the console reads the commands, runs the vertex programs (large draws
+  in groups of 64 on up to 8 threads) and looks up what the pixels need.
+- One other thread sets up the triangles and shares the tiles out among up to 24 workers. It
+  takes the pictures in the order in which they were asked for.
+- The pages that a picture is drawn to are closed until it is drawn (`src/core/ram_gate.h`):
+  whoever touches one, emulated processor or device, waits.
+- A texture with closed pages, because it is still being drawn, is left to the drawing thread,
+  which finds it finished when its turn comes. Of its open pages that thread gets a copy.
+- What fails there is thrown when the frame after the next begins, always the same one.
+
+A pixel or vertex program runs for 64 lanes, eight at a time where all of an instruction's
+operands allow it (`usse_eights.cpp`); a test compares every such form with the plain way, bit
+for bit.

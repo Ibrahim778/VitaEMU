@@ -1,4 +1,5 @@
 // Pictures that the GPU draws. docs/hardware/gpu.md.
+#include <future>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -56,6 +57,123 @@ void gpu_picture_apart() {
         return seen;
     };
     CHECK(scenes(false) == scenes(true));
+}
+
+// A texture that is still being drawn does not hold up whoever asks for the next picture.
+void gpu_picture_apart_textures() {
+    Scene s;
+    s.renderer.apart(true);
+    const std::uint32_t first = s.picture, second = s.put(Words(Scene::kWidth * Scene::kHeight, 0), 4096);
+    s.put(Words(4, 0), 4096);  // what follows is in other pages
+    std::vector<std::uint8_t*> pages;
+    for (std::uint32_t at = first; at < first + 4 * Scene::kWidth * Scene::kHeight; at += ram_gate::kPage)
+        pages.push_back(s.ram->bytes().data() + (kData - kDram) + (at - kGpu));
+    if (!ram_gate::inside(pages[0]))
+        return;  // a host without gates
+    pages.pop_back();
+    for (const bool red : {true, false}) {  // the second time the texture is known, and has changed
+        s.picture = first;
+        s.texture.clear();
+        s.iterator = 0, s.iterate = 0x0700'0052, s.outputs = 8u << 24 | 0x1800, s.coordinates = 0;
+        s.pixels = Scene().pixels;
+        s.draw(sheet(-1, -1, 0, 1, 0, red ? 1.0f : 0.0f, red ? 0.0f : 1.0f, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        s.picture = second;
+        s.texture = {2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (Scene::kWidth - 1) << 12 | (Scene::kHeight - 1), first, 0x8000'0000u};
+        s.iterator = 0xF100, s.iterate = 0x0700'0002, s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+        s.pixels = {kStart, show(0, 0), kEnd};
+        s.draw(corners({corner(-1, -1, 0, 1, 0, 1, 0, 1), corner(1, -1, 0, 1, 1, 1, 0, 1), corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(1, 1, 0, 1, 1, 0, 0, 1)}), {0, 1, 2, 3}, 3);
+        const Renderer::Command c = s.command();
+        s.renderer.finish();
+        ram_gate::close(pages);  // as if the first picture took for ever
+        auto asked = std::async(std::launch::async, [&] {
+            s.renderer.geometry(kDirectory, c, s.bases);
+            s.renderer.scene(kDirectory, c, s.bases);
+        });
+        const bool at_once = asked.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        if (at_once)  // what the texture has in open pages is taken as it was
+            s.memory().set_word(first + 4 * (47 * Scene::kWidth + 70), 0xFFFF'FFFF);
+        ram_gate::open(pages);
+        asked.get();
+        CHECK(at_once);
+        CHECK(s.at(70, 47) == 0xFF00'0000);
+        CHECK(s.at(5, 5) == (red ? 0xFF00'00FF : 0xFF00'FF00) && s.at(60, 5) == 0xFF00'0000);
+        s.renderer.finish();
+    }
+}
+
+// More vertices than one thread takes: 960 squares of 2 x 2 pixels, each with its own colour.
+void gpu_picture_many_vertices() {
+    Scene s;
+    Words vertices, indices;
+    const auto shade = [](unsigned n) { return std::pair{n % 256, n / 256 * 60}; };
+    for (unsigned n = 0; n < 960; n++) {
+        const float x = static_cast<float>(n % 40) / 20.0f - 1.0f, y = 1.0f - static_cast<float>(n / 40) / 12.0f;
+        const auto [red, green] = shade(n);
+        const Words one = sheet(x, y - 1.0f / 12, x + 1.0f / 20, y, 0, static_cast<float>(red) / 255.0f, static_cast<float>(green) / 255.0f, 0, 1);
+        vertices.insert(vertices.end(), one.begin(), one.end());
+        for (const unsigned corner : {0u, 1u, 2u, 2u, 1u, 3u})
+            indices.push_back(4 * n + corner);
+    }
+    Words pairs;  // two to a word
+    for (std::size_t n = 0; n < indices.size(); n += 2)
+        pairs.push_back(indices[n] | indices[n + 1] << 16);
+    s.draw(vertices, indices);
+    s.stream[s.stream.size() - 5] = s.put(pairs);
+    s.stream[s.stream.size() - 4] = 0;
+    s.render();
+    for (unsigned n = 0; n < 960; n++) {
+        const auto [red, green] = shade(n);
+        CHECK(s.at(n % 40 * 2 + 1, n / 40 * 2) == (0xFF00'0000 | green << 8 | red));
+    }
+    // The first group that fails says how: here all from the 700th vertex on are in no memory.
+    Scene other;
+    other.draw(vertices, indices);
+    const std::uint32_t fetch = (other.stream[other.stream.size() - 2] & 0x0FFF'FFFF) << 4, end = kGpu + 0x40'0000;
+    other.memory().set_word(fetch, end - 700 * 32);
+    CHECK(throws<GpuFault>([&] { other.render(); }));
+}
+
+// A texture that the vertices read, which changes from one picture to the next
+void gpu_picture_vertex_texture() {
+    Scene s;
+    const std::uint32_t texel = s.put({0}, 4096);
+    const std::uint32_t words = s.put({2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24, texel, 0x8000'0000u});
+    // pa4 to pa7: the texture at sa0, where pa4 and pa5 say
+    s.corners_program.insert(s.corners_program.begin() + 1, op(0x1C, {{46, 3}, {42, 1}, {39, 1}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 4}, {14, 2}}));
+    const auto draw = [&](std::uint32_t colour) {
+        s.memory().set_word(texel, colour);
+        const auto load = s.small({words, 3, 0, 0}, {0x0700'0103});
+        s.stream = {0x4000'0000 | load.at >> 4, load.size << 27 | 0xE000};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+    };
+    for (const std::uint32_t colour : {0xFF00'00FFu, 0xFF00'FF00u}) {
+        draw(colour);
+        s.render();
+        CHECK(s.at(9, 9) == colour);
+    }
+    // Also when the vertices of another picture come between
+    draw(0xFFFF'0000);
+    s.command_words = {{19, 2}};
+    s.renderer.geometry(kDirectory, s.command(), s.bases);
+    s.command_words.clear();
+    draw(0xFF00'FFFF);
+    s.render();
+    CHECK(s.at(9, 9) == 0xFF00'FFFF);
+}
+
+// What a draw would need does not matter if none of its triangles is seen.
+void gpu_picture_unseen_texture() {
+    const auto draw = [](std::uint32_t cull) {
+        Scene s;
+        s.cull = cull;
+        s.texture = {0x2000, 3u << 29 | 0x0Cu << 24, s.put({0}, 4096), 0x8000'0000u};  // no such filter
+        s.iterator = 0xF100, s.iterate = 0x0700'0002, s.pixels = {kStart, show(0, 0), kEnd};
+        s.outputs = 8u << 24 | 0x1000, s.coordinates = 7;
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2});
+        return throws<GpuUnknown>([&] { s.render(); });
+    };
+    CHECK(draw(0) && draw(1) != draw(2));
 }
 
 void gpu_picture_apart_fails() {
@@ -620,6 +738,14 @@ void gpu_picture_two_sides_and_bias() {
     s.draw(sheet(0, -1, 1, 1, 0, 1, 0, 0, 1), {0, 2, 1}, 0);
     s.render();
     CHECK((s.at(5, 40) == 0xFF00'00FF) != (s.at(45, 40) == 0xFF00'00FF));
+    // Only the back faces have a program.
+    Scene o;
+    o.front = 0x00C0'0000 | 0x10'0000 | 0x800 | 0x20'0000;
+    o.state_words = {{3, 0x00C0'0000 | 0x10'0000}};
+    o.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), {0, 1, 2}, 0);
+    o.draw(sheet(0, -1, 1, 1, 0, 1, 0, 0, 1), {0, 2, 1}, 0);
+    o.render();
+    CHECK((o.at(5, 40) == 0xFF00'00FF) != (o.at(45, 40) == 0xFF00'00FF));
     // Bias: at the same depth a later sheet that must be nearer passes only with units below zero.
     for (const std::uint32_t bias : {0u, 31u << 16}) {
         Scene b;
@@ -639,6 +765,10 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture"] = gpu_picture;
     tests["gpu_picture_copies"] = gpu_picture_copies;
     tests["gpu_picture_apart"] = gpu_picture_apart;
+    tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;
+    tests["gpu_picture_many_vertices"] = gpu_picture_many_vertices;
+    tests["gpu_picture_vertex_texture"] = gpu_picture_vertex_texture;
+    tests["gpu_picture_unseen_texture"] = gpu_picture_unseen_texture;
     tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
     tests["ram_gate_waits"] = ram_gate_waits;
     tests["gpu_picture_samples"] = gpu_picture_samples;

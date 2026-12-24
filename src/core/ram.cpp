@@ -118,8 +118,23 @@ void ram_gate::open(std::span<std::uint8_t* const> pages) {
     }
     gates().opened.notify_all();
 }
+
+std::vector<bool> ram_gate::closed(std::span<std::uint8_t* const> pages) {
+    std::vector<bool> out;
+    out.reserve(pages.size());
+    Gates& all = gates();
+    const std::lock_guard lock(all.mutex);
+    const Gated* g = nullptr;
+    for (const std::uint8_t* page : pages) {
+        if (!g || page < g->outside || page >= g->outside + g->size)
+            g = all.of(page);
+        out.push_back(g && g->closed[static_cast<std::size_t>(page - g->outside) / ram_gate::kPage]);
+    }
+    return out;
+}
 #else
 std::uint8_t* ram_gate::inside(std::uint8_t*) { return nullptr; }
+std::vector<bool> ram_gate::closed(std::span<std::uint8_t* const> pages) { return std::vector<bool>(pages.size()); }
 void ram_gate::close(std::span<std::uint8_t* const>) {}
 void ram_gate::open(std::span<std::uint8_t* const>) {}
 #endif
