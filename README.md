@@ -18,8 +18,8 @@ cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tr
 
 **What does not work yet**
 
-- **Speed.** A boot takes roughly 5 to 10 times as long as on the console, so expect a few minutes to
-  the home screen. Screens that move little are the fastest.
+- **Speed.** The emulator runs 2 to 7 times slower than the console. On a fast PC the home screen is
+  there after about a minute. Screens that move little are the fastest.
 - **USB and network.** Content Manager cannot reach a PC yet, and that is how videos, music and
   photos get onto a console, so those applications are empty. The media chips behind them work.
 - **A memory card in the slot.** A card inside the console's own storage works.
