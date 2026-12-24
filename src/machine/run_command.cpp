@@ -178,6 +178,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
+    if (!request.usb)
+        for (const InputStep& s : request.input)
+            if (s.controls.usb_cable)
+                throw std::invalid_argument("the USB cable goes in, and there is nothing at its other end: say what with --usb");
     MachineOptions options = request.machine;
     if (request.arm_slice)
         options.arm_slice = *request.arm_slice;
@@ -224,12 +228,22 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     constexpr Picoseconds kLongestPiece = 1'000'000'000'000;
     std::size_t step = 0;
     Controls user;
+    bool told_of_usb = false, cable_left_in = false;
     const auto take_input = [&] {
         Controls next = user;
         while (step < request.input.size() && request.input[step].at <= time())
             next = request.input[step++].controls;
-        if (request.controls && step == request.input.size())
+        if (step && step == request.input.size())
+            cable_left_in = request.input.back().controls.usb_cable;
+        if (request.controls && step == request.input.size()) {
             next = request.controls();
+            next.usb_cable ^= cable_left_in;  // the key moves it from where the steps left it
+        }
+        if (next.usb_cable && !request.usb) {
+            if (!std::exchange(told_of_usb, true))
+                say("usb: there is nothing at the other end of the cable; --usb says what is");
+            next.usb_cable = false;
+        }
         if (next != user)
             on->set_controls(user = next);
     };
@@ -252,6 +266,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->attach_ernie(*request.syscon);
         else
             on->cmep.attach_syscon(syscon_inputs_for(console, keys));
+        if (request.usb) {
+            on->attach_usb(request.usb(on->scheduler, say), say);
+            on->set_usb_cable(user.usb_cable);  // it stays in over a restart
+        }
         say("stage 0: second_loader passed the first loader's checks; " + std::to_string(loader.body.size()) +
             " bytes at 00040000");
 

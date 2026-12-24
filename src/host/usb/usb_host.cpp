@@ -1,5 +1,6 @@
 #include "host/usb/usb_host.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -63,8 +64,8 @@ std::string ids(std::uint16_t vendor, std::uint16_t product) {
 
 }  // namespace
 
-UsbHost::UsbHost(UsbLink& device, Scheduler& scheduler, MtpProgram& program, UsbLog log)
-    : device_(device), scheduler_(scheduler), program_(program), log_(std::move(log)) {
+UsbHost::UsbHost(UsbLink& device, Scheduler& scheduler, MtpProgram& program, UsbLog log, Turn turn)
+    : device_(device), scheduler_(scheduler), program_(program), log_(std::move(log)), turn_(std::move(turn)) {
     device_.on_change = [this] { changed(); };
     if (device_.pulled_up())
         changed();
@@ -81,11 +82,15 @@ UsbHost::~UsbHost() {
 void UsbHost::changed() { wake(kPacket); }
 
 void UsbHost::wake(Picoseconds delay) {
-    if (!wake_)
-        wake_ = scheduler_.schedule(delay, [this] {
-            wake_ = 0;
-            service();
-        });
+    if (wake_)
+        return;
+    const Picoseconds clock = scheduler_.now(), now = turn_.now ? std::max(turn_.now(), clock) : clock;
+    wake_ = scheduler_.schedule(now - clock + delay, [this] {
+        wake_ = 0;
+        service();
+    });
+    if (turn_.on_alarm_set)
+        turn_.on_alarm_set();
 }
 
 void UsbHost::after(Picoseconds delay, void (UsbHost::*next)()) {

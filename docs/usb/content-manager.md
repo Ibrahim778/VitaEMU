@@ -119,7 +119,7 @@ Root `objectMetadata`, one child per object: `folder`, `video`, `music` or `phot
 | dateTimeCreated | all | `YYYY-MM-DDThh:mm:ss+00:00` |
 | title | all | |
 | name, type, numOfItems | folder | type: 0x01000000 music, 0x02000000 photo, 0x04000000 video, ORed with 1 (folder) |
-| fileName, fileFormatType, statusType | objects | format: 1 MP4, 2 WAV, 3 MP3, 4 JPEG, 5 PNG, 6 GIF, 7 BMP, 8 TIFF |
+| fileName, fileFormatType, statusType | objects | status 1 (what QCMA sends for every file); format: 1 MP4, 2 WAV, 3 MP3, 4 JPEG, 5 PNG, 6 GIF, 7 BMP, 8 TIFF |
 | album, artist | music | |
 | dateTimeOriginal | photo | |
 | dateTimeUpdated, parentalLevel | video | |
@@ -132,8 +132,8 @@ The console's own file-format table does not list the values 2 to 8, so it may t
 as unknown.
 
 A thumbnail's document has one `thumbnail` element with `codecType` 17, `width`,
-`height`, `type` 1, `orientationType` 1, `aspectRatio` with a comma ("1,000000") and
-`fromType` 0 (type, orientation and fromType are guesses). The console takes at most 1 MiB.
+`height`, `type` 0, `orientationType` 1, `aspectRatio` with a comma ("1,000000") and
+`fromType` 2 (as QCMA sends them). The console takes at most 1 MiB.
 
 ## Sending a file to the console
 
@@ -142,7 +142,7 @@ SendObjectInfo (0x100C) with parameters (storage, target folder), then SendObjec
 `((handle >> 27 & 3) + 1) | (((handle >> 29 & 3) + 1) << 16)`. The console answers the
 first with (storage, parent, new handle). The dataset: storage u32 at 0, format u16 at 4
 (0x3000 undefined), size u32 at 8, parent u32 at 38, then from 52 the file name, the
-creation date, the modification date (`YYYYMMDDThhmmss`) and keywords as PTP strings
+creation date, the modification date (`YYYYMMDDThhmmssZ`; the console wants the Z) and keywords as PTP strings
 (count of UTF-16 units with the NUL, then the units). An object of 4 GiB or more is not
 sent.
 

@@ -219,7 +219,7 @@ void folder_host_lists() {
     const std::size_t a = videos.find("a.mp4"), b = videos.find("b.mp4"), s = videos.find("name=\"sub\"");
     CHECK(a < b && b < s && s != std::string::npos && !has(videos, "note.txt") && !has(videos, "c.mp4"));
     CHECK(has(videos, "<video index=\"0\" ohfiParent=\"3\" ohfi=\"257\""));
-    CHECK(has(videos, "title=\"a\" fileName=\"a.mp4\" fileFormatType=\"1\""));
+    CHECK(has(videos, "title=\"a\" fileName=\"a.mp4\" fileFormatType=\"1\" statusType=\"1\""));
     CHECK(has(videos, "dateTimeCreated=\"2020-09-13T12:26:40+00:00\""));
     CHECK(has(videos, "codecType=\"3\" width=\"640\" height=\"360\"") && has(videos, "duration=\"2500\""));
     CHECK(has(videos, "<folder index=\"2\" ohfiParent=\"3\" ohfi=\"259\" size=\"300\""));
@@ -271,6 +271,8 @@ void folder_host_sends_object() {
     CHECK(rd16(*info->data, 4) == 0x3000 && rd32(*info->data, 8) == big.size() && rd32(*info->data, 38) == kTarget);
     CHECK(rd8(*info->data, 52) == 6 && rd16(*info->data, 53) == 'q');  // "q.png" and its NUL
     CHECK(object->data == big);
+    const std::size_t date = 53 + 2 * 6;  // its letters: "20200913T122640Z" and the NUL
+    CHECK(rd8(*info->data, date) == 17 && rd16(*info->data, date + 1) == '2' && rd16(*info->data, date + 1 + 2 * 15) == 'Z');
     CHECK(c.reported(0x2001) && c.sent.back().parameters == (std::vector<std::uint32_t>{7, 0x2001, 0x1234}));
     CHECK(has(c.log.back(), "q.png"));
 
@@ -283,6 +285,7 @@ void folder_host_sends_object() {
     const Bytes thumb = *c.request(0x9516)->data;
     const std::size_t at = 4 + rd32(thumb, 0);
     CHECK(has(c.xml(0x9516), "<thumbnail") && has(c.xml(0x9516), "width=\"64\""));
+    CHECK(has(c.xml(0x9516), " type=\"0\"") && has(c.xml(0x9516), "fromType=\"2\""));
     CHECK(rd64(thumb, at) == jpeg(64, 48).size() && Bytes(thumb.begin() + at + 8, thumb.end()) == jpeg(64, 48));
     CHECK(c.reported(0x2001));
     c.event(0xC110, {7, 257, 0});  // a PNG: there is none

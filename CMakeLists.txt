@@ -270,7 +270,7 @@ add_library(vitaemu_machine STATIC
     src/machine/vita_machine.cpp
     src/machine/stage0.cpp
     src/machine/run_command.cpp src/machine/input_script.cpp)
-target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp)
+target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_usb_host)
 
 # The PC's end of the emulated USB cable.
 add_library(vitaemu_usb_host STATIC
@@ -285,7 +285,7 @@ add_library(vitaemu_usb_bridge STATIC
 target_link_libraries(vitaemu_usb_bridge PUBLIC vitaemu_core $<$<PLATFORM_ID:Windows>:ws2_32>)
 
 add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
@@ -412,7 +412,7 @@ foreach(t
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_vip vita_machine_usb vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_unmodelled_register_stops
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words

@@ -96,11 +96,14 @@ neither side is refused a register only the other is known to use.
 | `0x0188` | the motion sensors' SPI, off or on: storage. The kernel reads it as its motion driver starts; with a battery to report that is before the logo |
 | `0x3100`-`0x31C8` | the pixel clocks: storage |
 | `0x10F30` | a bit for each USB port that is ready: once its gate (`0x2090 + 4n`) is open |
-| `0x10F34`, `0x10F44`, `0x10F54` | what happened on the memory card and the USB ports: nothing |
-| `0x10F40`, `0x10F50` | what is plugged in: nothing |
+| `0x10F34`, `0x10F44` | what happened on the memory card: nothing |
+| `0x10F40` | what is plugged in there: nothing |
+| `0x10F50` | a bit for each USB port with voltage on its cable |
+| `0x10F54` | two bits a port, from bit 4n: that it came, that it went; a one clears one. While one is set and not masked, the port's interrupt (171 for port 2) is up |
+| `0x10F58` | the mask: a one keeps that bit from the interrupt |
 | `0x1000` + n, `0x2000` + n | resets and gates of those blocks: storage |
 
-`docs/STANDINS.md`, 95 and 109. Tested by `pervasive_live` and `pervasive_readback`.
+`docs/STANDINS.md`, 95, 109 and 181. Tested by `pervasive_live` and `pervasive_readback`.
 
 ## The PSP side's core
 

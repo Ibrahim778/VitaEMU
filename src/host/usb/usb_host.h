@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -14,8 +15,14 @@ namespace vitaemu {
 
 class UsbHost {
 public:
+    // For a device that a processor drives in the middle of its turn, when the scheduler's
+    // clock is behind: that processor's time, and who is told that something is due soon.
+    struct Turn {
+        std::function<Picoseconds()> now;
+        std::function<void()> on_alarm_set;
+    };
     // Takes `device.on_change`. The device, scheduler and program outlive the host.
-    UsbHost(UsbLink& device, Scheduler& scheduler, MtpProgram& program, UsbLog log);
+    UsbHost(UsbLink& device, Scheduler& scheduler, MtpProgram& program, UsbLog log, Turn turn = {});
     ~UsbHost();
     UsbHost(const UsbHost&) = delete;
     UsbHost& operator=(const UsbHost&) = delete;
@@ -53,6 +60,7 @@ private:
     Scheduler& scheduler_;
     MtpProgram& program_;
     UsbLog log_;
+    Turn turn_;
 
     State state_ = State::Out;
     UsbControl control_;

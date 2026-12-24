@@ -83,6 +83,7 @@ constexpr std::uint64_t kClose = 8, kCloseFor = 64;
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr std::uint64_t kVeneziaSlice = 64;        // of each of its cores
 constexpr std::uint64_t kPspSlice = 256;
+constexpr unsigned kUsbPort = 2;
 constexpr unsigned kPspInterrupt = 64;             // of line 0 from the PSP
 constexpr unsigned kPspArmLines = 16;              // from 80 the numbers are Venezia's
 constexpr Picoseconds kSecond = 1'000'000'000'000ull;
@@ -161,6 +162,7 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     map_gpu();
     map_devkit();
     map_psp();
+    map_usb();
     arm_bus.set_observer(&cmep.diag);
 
     cmep.diag.name_processor(kCmep, "cmep");
@@ -383,6 +385,39 @@ void VitaMachine::map_devkit() {
 
 // The PSP side: src/hw/psp. Its video RAM is the compatibility RAM; its banks and its
 // LCD DMA reach into the video memory and the DRAM.
+// Port 2 is the connector's: a console on a PC's cable. The other two ports' controllers are
+// not modelled, and nothing can be plugged into them.
+void VitaMachine::map_usb() {
+    udc_ = std::make_shared<Udc>(arm_bus, cmep.diag);
+    udc_->on_interrupt = [this](bool level) { gic_->set_line(155, level); };
+    udc_->on_dma_interrupt = [this](bool level) { gic_->set_line(156, level); };
+    arm_bus.map_device(armmap::usb_device, Udc::kSize, udc_);
+    Pervasive& p = cmep.pervasive();
+    p.on_vbus_interrupt = [this](unsigned port, bool level) {
+        if (port == kUsbPort)
+            gic_->set_line(171, level);
+    };
+    p.on_usb_device = [this](unsigned port, bool held, bool) {
+        if (port == kUsbPort && held)
+            udc_->reset();
+    };
+}
+
+void VitaMachine::attach_usb(std::unique_ptr<MtpProgram> program, UsbLog log) {
+    if (usb_host_)
+        throw std::logic_error("VitaMachine: there is a PC already");
+    usb_program_ = std::move(program);
+    usb_host_ = std::make_unique<UsbHost>(*udc_, scheduler, *usb_program_, std::move(log),
+                                          UsbHost::Turn{[this] { return now(); }, [this] { wake_ends_slice(); }});
+}
+
+void VitaMachine::set_usb_cable(bool in) {
+    if (in && !usb_host_)
+        throw std::logic_error("VitaMachine: nothing at the other end of the USB cable");
+    cmep.pervasive().set_vbus(kUsbPort, in);
+    udc_->set_cable(in);
+}
+
 void VitaMachine::map_psp() {
     kermit_ = std::make_unique<Kermit>(scheduler, cmep.diag, compat_ram_,
                                        std::vector<PspBus::Memory>{{armmap::video_ram, video_ram_}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}});
@@ -513,6 +548,7 @@ void VitaMachine::set_controls(const Controls& controls) {
     if (ernie_ready_)
         run_syscon(now());
     ernie_->set_controls(controls);
+    set_usb_cable(controls.usb_cable);
 }
 
 void VitaMachine::on_syscon_request(bool level) {

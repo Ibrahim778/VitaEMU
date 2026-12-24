@@ -90,7 +90,7 @@ std::string attribute(const char* name, const std::string& value) {
 }
 std::string attribute(const char* name, std::uint64_t value) { return attribute(name, std::to_string(value)); }
 
-// "2012-01-31T10:20:30+00:00", or with `ptp` "20120131T102030".
+// "2012-01-31T10:20:30+00:00", or with `ptp` "20120131T102030Z".
 std::string date(std::int64_t seconds, bool ptp = false) {
     using namespace std::chrono;
     seconds = std::clamp<std::int64_t>(seconds, 0, 253402300799);  // the years 1970 to 9999
@@ -99,7 +99,7 @@ std::string date(std::int64_t seconds, bool ptp = false) {
     const year_month_day d{day};
     const hh_mm_ss<std::chrono::seconds> t{at - day};
     char text[32];
-    std::snprintf(text, sizeof text, ptp ? "%04d%02u%02uT%02d%02d%02d" : "%04d-%02u-%02uT%02d:%02d:%02d+00:00",
+    std::snprintf(text, sizeof text, ptp ? "%04d%02u%02uT%02d%02d%02dZ" : "%04d-%02u-%02uT%02d:%02d:%02d+00:00",
                   int(d.year()), unsigned(d.month()), unsigned(d.day()), int(t.hours().count()),
                   int(t.minutes().count()), int(t.seconds().count()));
     return text;
@@ -408,7 +408,7 @@ std::string FolderHost::element(const Item& item, std::size_t index) const {
     const MediaInfo info = media_info(type.ext, head, item.size);
 
     common += attribute("title", utf8(item.path.stem())) + attribute("fileName", item.name) +
-              attribute("fileFormatType", static_cast<std::uint64_t>(type.format)) + attribute("statusType", 0ull);
+              attribute("fileFormatType", static_cast<std::uint64_t>(type.format)) + attribute("statusType", 1ull);
     std::string track = "<track" + attribute("index", 1ull) + attribute("codecType", std::uint64_t(info.codec));
     if (type.category == 1)
         return "<music" + common + attribute("album", "") + attribute("artist", "") + ">" + track +
@@ -734,9 +734,9 @@ void FolderHost::send_thumbnail(std::uint32_t ohfi) {
                           attribute("ohfiParent", item->parent) + attribute("ohfi", item->ohfi) +
                           attribute("size", image.size()) + attribute("dateTimeCreated", date(item->time)) +
                           attribute("codecType", 17ull) + attribute("width", info.width) +
-                          attribute("height", info.height) + attribute("type", 1ull) +
+                          attribute("height", info.height) + attribute("type", 0ull) +
                           attribute("orientationType", 1ull) + attribute("aspectRatio", "1,000000") +
-                          attribute("fromType", 0ull) + "/></objectMetadata>");
+                          attribute("fromType", 2ull) + "/></objectMetadata>");
     put64(data, image.size());
     data.insert(data.end(), image.begin(), image.end());
     send_data(kThumbnail, {context_}, data, [this](const MtpLink::Result&) { report(kOk); });
