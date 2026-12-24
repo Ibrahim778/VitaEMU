@@ -106,7 +106,8 @@ void usage(std::FILE* to) {
         "       smsc, a LAN9500 (the default), or realtek, an RTL8152. A recording needs the one it was\n"
         "       made with.\n"
         "--usb-hub puts a USB 1.1 hub between the console and the network adapter, which then runs\n"
-        "       at full speed, 12 Mbit/s, over the console's other host controller.\n"
+        "       at full speed, 12 Mbit/s, over the console's other host controller. Not with realtek,\n"
+        "       which the console's own drivers cannot use at that speed.\n"
         "--sound writes what the machine plays to a WAV file, on the machine's own clock.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
@@ -234,6 +235,11 @@ RunRequest request_from(const Options& options) {
             else if (adapter->second != "smsc")
                 throw UsageError("--network-adapter takes smsc or realtek");
         }
+        // On a console too: its driver asks this adapter for 16 KB at a time, and at full speed its
+        // USB driver ends such a request only with every second frame (kernel_finds_realtek_hub).
+        if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek)
+            throw UsageError("--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
+                             "drivers get each frame from it only when the next one comes");
     } else if (options.count("network-lan") || options.count("network-record") || options.count("network-adapter") || options.count("usb-hub")) {
         throw UsageError("--network-lan, --network-record, --network-adapter and --usb-hub need --network");
     }

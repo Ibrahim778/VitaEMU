@@ -140,4 +140,11 @@ With unmodified 3.65 firmware: an address by DHCP; the test host's page and `htt
 again from their recordings with the same memory at the end; the adapter out and in; sleep and wake.
 With Realtek's adapter: an address, the test host's page, that run again from its recording, out and in with the page loaded anew, sleep and wake.
 The saved "USB Ethernet" profile serves both adapters.
+
+Realtek's adapter behind a USB 1.1 hub is found and gets an address, but no page loads: the firmware's own drivers cannot use it there. The
+adapter's driver asks for 16 KB at a time at any speed. For the OHCI controller the USB driver makes two transfers of 8 KB of that; a short frame
+ends the first, which gives no interrupt, and the request is over only when the next frame ends the second. So each frame comes one frame late.
+SMSC's driver asks for 0x1EC0 bytes at that speed, which is one transfer. The transfers were read from the memory of a running console
+(`kernel_finds_realtek_hub`), and `vitaemu` refuses `--usb-hub` with `--network-adapter realtek`.
+
 Assumptions are rows 218 to 227 and 274 to 279 of [STANDINS](../STANDINS.md).

@@ -23,6 +23,7 @@ using VipMemory = std::function<Addr(unsigned space)>;
 class IftuEngine {
 public:
     static bool has(Addr offset);       // a register that keeps what is written
+    static bool knows(Addr offset, std::uint32_t value);  // a value with a meaning here
     std::uint32_t& at(Addr offset) { return regs_[offset / 4]; }
     std::uint32_t at(Addr offset) const { return regs_[offset / 4]; }
     void clear() { regs_.fill(0); }
@@ -30,12 +31,16 @@ public:
     bool shows(unsigned bank) const;    // the bank is not switched off
     Surface source(unsigned bank) const;
     Surface target(unsigned bank) const;
-    // The target's pixels: the source scaled, placed on the background, and through the
-    // matrix when the formats are of two kinds. Null, or why it cannot be done.
     // The same as words of 8 bits a component, red the lowest and the alpha on top: quicker,
     // for a source of 32 bits a pixel that is shown as it is. False: use convert().
     bool words(Bus& bus, unsigned bank, std::vector<std::uint32_t>& out) const;
-    const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory) const;
+    // The target's pixels: the source scaled, placed on the background, and through the
+    // matrix when the formats are of two kinds. Null, or why it cannot be done. Of one field
+    // the target is half as high as its registers say.
+    const char* convert(Bus& bus, unsigned bank, std::vector<Pixel>& out, const VipMemory& vip_memory, Lines lines = Lines::All) const;
+    // Two formats of one kind take no matrix, as measured on the converter. For a panel the
+    // driver has one ready all the same: whether it is used there is not known (docs/STANDINS.md, 251).
+    bool matrix_in_doubt(unsigned bank) const;
 
 private:
     // What converts from one kind of format to the other. Null, or why it cannot be done.
