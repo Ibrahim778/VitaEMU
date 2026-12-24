@@ -91,6 +91,7 @@ It drives the same units, but is built another way:
   back what it read.
 - Its programs are listed near the start of the image, by addresses from 0, and it copies their code and
   data from there, by itself or by DMA. That is why the whole image has to be seen at 0.
+- A run is of one picture. The two fields of a frame take two.
 - PU0's DMA writes the stream to `0x1A00`-`0x1DFF` of bank 1, the turned view: this reverses each 8 bytes on
   the way in, as the first firmware does when it copies out.
 - The scanner works in bank 1, on the 1 KB that view shows.
@@ -102,11 +103,11 @@ It drives the same units, but is built another way:
 - References are read from memory as a slice begins; they may have been written by anybody.
 - Each finished macroblock is put in its slot, from where the firmware moves it to memory. What the
   firmware moves there from elsewhere goes back into the decoder's picture: it hides errors this way.
-- Fields and MBAFF stop the run with a plain reason.
+- The lines of a picture lie in memory by fields, so fields and macroblock pairs differ only in how a slot
+  is laid out and in its views: a field's macroblock has 24 rows in one column of a field, a pair has 48,
+  its two macroblocks one after the other.
 - What PU0 and PU1 hand each other for the arithmetic code, the weights and the motion is our own
-  form: both ends of it are ours.
-
-  For the variable length codes it is the slice's data as it was, with one to eight bits in front that keep
+  form: both ends of it are ours. For the variable length codes it is the slice's data as it was, with one to eight bits in front that keep
   its place within a byte: macroblocks of plain samples start at whole bytes.
 
 `docs/STANDINS.md`, 131-145 and 187. Tested by `vip_*` (`vip_second_firmware`: the real one, on a made-up stream), `mep_swapped_lanes`, `mep_own_vectors`,
@@ -114,3 +115,6 @@ It drives the same units, but is built another way:
 (Baseline, Main with CABAC and B pictures, High) and 60 of a 720p film are equal to those of
 Windows' decoder to the bit. The second firmware, driven by its commands on such a bench, gives the same 300
 pictures of a film as the first (High, CAVLC, B pictures).
+It also gives Windows' pictures for 236 random streams of frames, fields and macroblock pairs, alone and mixed, with
+several slices, weights and scaling lists; the first firmware does so for 87 of them. Of 1,308 runs with slices cut,
+left out or changed, none stopped or hung.
