@@ -65,4 +65,44 @@ std::array<std::uint8_t, 8> card_media_mac(ByteSpan key24, ByteSpan message) {
     return encrypt(last);
 }
 
+CardAuth::CardAuth(ByteSpan seed, const Identity& identity) : identity_(identity) {
+    if (seed.size() != 32)
+        throw std::invalid_argument("CardAuth needs a 32-byte seed");
+    std::copy(seed.begin(), seed.end(), seed_.begin());
+}
+
+void CardAuth::begin(ByteSpan request) {
+    if (request.size() != 32)
+        throw std::invalid_argument("command 0x48 takes 32 bytes");
+    std::copy_n(request.begin(), 8, host_challenge_.begin());
+    begun_ = true;
+}
+
+std::array<std::uint8_t, 64> CardAuth::answer(ByteSpan card_challenge) {
+    if (card_challenge.size() != 8)
+        throw std::invalid_argument("the card challenge is 8 bytes");
+    if (!begun_)
+        throw std::logic_error("command 0x49 before 0x48");
+    std::array<std::uint8_t, 64> out{};
+    std::copy(identity_.media_id.begin(), identity_.media_id.end(), out.begin());
+    std::copy(identity_.media_parameters.begin(), identity_.media_parameters.end(), out.begin() + 16);
+    out[23] = identity_.capacity_exponent;
+    std::copy(card_challenge.begin(), card_challenge.end(), out.begin() + 24);
+    // mac over card(32) || hostChallenge(8), keyed by the derived media key; service data stays 0.
+    const auto key = card_media_key(seed_, identity_.media_id);
+    std::array<std::uint8_t, 40> message{};
+    std::copy_n(out.begin(), 32, message.begin());
+    std::copy(host_challenge_.begin(), host_challenge_.end(), message.begin() + 32);
+    const auto mac = card_media_mac(key, message);
+    std::copy(mac.begin(), mac.end(), out.begin() + 32);
+    return out;
+}
+
+void CardAuth::accept_proof(ByteSpan proof) {
+    if (proof.size() != 32)
+        throw std::invalid_argument("command 0x4A takes 32 bytes");
+    // The emulated card accepts the host's proof; there is nothing to verify on this side.
+    (void)proof;
+}
+
 }  // namespace vitaemu

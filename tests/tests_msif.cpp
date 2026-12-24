@@ -654,6 +654,33 @@ void card_media_mac_reference() {
     CHECK(Bytes(mac2.begin(), mac2.end()) == hex("5eae5e0e4a19703d"));
 }
 
+// The card's answer to the console's MAC challenge: 0x48 (host challenge) then 0x49 (the card's
+// identity and MAC). The whole 64-byte answer is checked against an independent vector.
+void card_auth_mac_challenge() {
+    const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    vitaemu::CardAuth::Identity id{};
+    const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    const Bytes params = hex("20212223242526");
+    std::copy(params.begin(), params.end(), id.media_parameters.begin());
+    id.capacity_exponent = 0x1d;
+
+    vitaemu::CardAuth auth(seed, id);
+    Bytes request(32, 0);  // 0x48: hostChallenge[8], generation[1], reserved[23]
+    put(request, 0, hex("0102030405060708"));
+    request[8] = 0x05;  // a generation; the card does not use it
+    auth.begin(request);
+
+    const auto answer = auth.answer(hex("1112131415161718"));  // 0x49, with this card challenge
+    const Bytes want = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"     // media id
+                           "20212223242526" "1d"                 // parameters, capacity exponent
+                           "1112131415161718"                    // card challenge
+                           "d4aa8572ba6dd13c"                    // MAC over card||hostChallenge
+                           "000000000000000000000000000000000000000000000000");  // service data
+    CHECK(Bytes(answer.begin(), answer.end()) == want);
+    auth.accept_proof(Bytes(32, 0));  // 0x4A: the host's proof, accepted
+}
+
 }  // namespace
 
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -669,4 +696,5 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["memory_stick_script"] = memory_stick_script;
     tests["card_media_key_derivation"] = card_media_key_derivation;
     tests["card_media_mac_reference"] = card_media_mac_reference;
+    tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
 }
