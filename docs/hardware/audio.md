@@ -25,8 +25,8 @@ volume counts from the sample that plays when it is written. `AudioPath` is what
 The driver adds to a chain while it runs, in the word at `+0x1C` of its last tag, so that word is
 read when a tag is done and not before.
 
-The driver sends 64 frames of nothing to I2S before the first sound, so all is heard 64 frames
-(1.3 ms) after memory gives it. An input holds what waits (`SoundLine`).
+The driver sends some frames of nothing first, 8 from mixer 0 to mixer 1 and 64 to I2S, so all is heard
+71 frames (1.5 ms) after memory gives it. An input holds what waits (`SoundLine`).
 
 ## The mixers
 
@@ -71,6 +71,9 @@ Its registers are those of the public WM8962 as far as the driver writes them:
 
 The volume keys write both pairs. Near the middle one press is 1 dB on the speakers and 2 dB on the
 headphones. What is heard is the speakers while they are on, else the headphones.
+
+Seen with firmware 3.65: the sound of the unlocked screen is 11 dB below what memory holds at the volume
+the console starts with, 13 dB after two presses of "volume down", and silent at volume 0.
 
 The machine is slower than a console. The window therefore plays each sound once it is over,
 at its right speed; the file has every sound at its place on the machine's clock.

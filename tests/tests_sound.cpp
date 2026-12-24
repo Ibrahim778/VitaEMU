@@ -345,6 +345,18 @@ void sound_goes_its_way() {
     w.rest(48);
     w.scheduler.advance(2 * kMillisecond);
     CHECK(w.heard.size() == 48 && (w.heard[0].second == SoundFrame{4096 + 17, -256 + 17}));
+    // What has been played when a channel is stopped, or given another chain, is heard.
+    w.heard.clear();
+    w.transfer(5, 0x1000'0000, 0xE049'0100, Way::kIn | 192);
+    w.scheduler.advance(kMillisecond / 2);
+    w.dmac.write(5 * 0x80 + 0x1C, 4, 0);
+    CHECK(w.heard.size() == 24);
+    w.transfer(5, 0x1000'0000, 0xE049'0100, Way::kIn | 192);
+    w.scheduler.advance(kMillisecond / 4);
+    w.transfer(5, 0x1000'0000, 0xE049'0100, Way::kIn | 192);
+    CHECK(w.heard.size() == 24 + 12);
+    w.scheduler.advance(2 * kMillisecond);
+    CHECK(w.heard.size() == 24 + 12 + 48);
     // The port is off: nothing comes to the codec.
     w.heard.clear();
     w.port->write(0x24, 4, 0);
