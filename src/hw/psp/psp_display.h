@@ -3,6 +3,7 @@
 // fed with into the ARM's memory, once a frame.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -37,7 +38,7 @@ public:
     void reset() override;
 
 private:
-    std::uint32_t reg(Addr offset) const;
+    std::uint32_t reg(Addr offset) const { return words_[offset / 4]; }
     std::uint64_t line_dots() const;  // 0x10 to 0x1C
     std::uint64_t lines() const;      // 0x20 to 0x2C
     void schedule();                  // the next vertical blank
@@ -47,7 +48,7 @@ private:
     PspClock& clock_;
     PspInterrupts& irq_;
     Diagnostics& diag_;
-    std::map<Addr, std::uint32_t> words_;
+    std::array<std::uint32_t, 0x204 / 4> words_ = {};
     Picoseconds started_ = 0;
     std::uint64_t frame_ = 0;  // the dot the present frame began at, from started_
     std::uint64_t event_ = 0;

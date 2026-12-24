@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "common/bytes.h"
 #include "core/device.h"
@@ -114,9 +115,12 @@ class PspSysreg : public Device {
 public:
     static constexpr std::uint32_t kVersion = 0xF0000000;
 
-    explicit PspSysreg(Diagnostics& diag) : diag_(diag) {}
+    explicit PspSysreg(Diagnostics& diag) : diag_(diag) { reset(); }
 
     std::function<void()> on_core_reset;  // the bit "SC" was set
+    std::function<void()> on_pll;         // it was set
+    // What the PLL gives of its 333 MHz, as a fraction.
+    std::pair<std::uint32_t, std::uint32_t> pll() const;
     // What peripheral timer n counts: 7, the lines of the display.
     unsigned timer_source(unsigned n) const { return words_[0x60 / 4] >> 4 * n & 7; }
 
@@ -126,7 +130,7 @@ public:
     const char* name() const override { return "PSP system control"; }
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
-    void reset() override { words_ = {}; }
+    void reset() override;
 
 private:
     static bool plain(Addr offset);

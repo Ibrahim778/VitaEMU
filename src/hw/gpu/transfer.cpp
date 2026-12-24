@@ -123,12 +123,8 @@ struct Side {
             return at + static_cast<std::uint32_t>(static_cast<std::int32_t>(y + row) * stride) + (x + px) / f.pixels * f.bytes;
         if (layout == kTiled)  // tiles of 32 x 32 pixels, row by row
             index = (px / 32 + row / 32 * (w / 32)) * 1024 + row % 32 * 32 + px % 32;
-        else {  // the bits of x and y in turns, y first, for as long as both have some
-            const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(w, h)));
-            index = (w > h ? px : row) >> shared << (2 * shared);
-            for (unsigned bit = 0; bit < shared; bit++)
-                index |= ((row >> bit & 1) | (px >> bit & 1) << 1) << (2 * bit);
-        }
+        else
+            index = static_cast<std::uint32_t>(swizzled(px, row, w, h));
         return at + index / f.pixels * f.bytes;
     }
 };

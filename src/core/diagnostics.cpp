@@ -8,8 +8,6 @@ static_assert(kChannels == static_cast<int>(Channel::Net) + 1);  // Net is the l
 
 namespace {
 
-constexpr std::size_t kRecent = 16;
-
 std::string hex8(std::uint32_t v) {
     char buf[12];
     std::snprintf(buf, sizeof buf, "%08x", v);
@@ -124,18 +122,22 @@ const Diagnostics::Window* Diagnostics::busy_other() {
     return busy;
 }
 
-void Diagnostics::note(MmioRecord r) {
+std::vector<MmioRecord> Diagnostics::Recent::list() const {
+    std::vector<MmioRecord> out;
+    for (std::uint64_t i = count_ < ring_.size() ? 0 : count_ - ring_.size(); i < count_; i++)
+        out.push_back(ring_[i % ring_.size()]);
+    return out;
+}
+
+void Diagnostics::note(MmioRecord& r) {
     r.processor = static_cast<std::uint8_t>(selected_);
     const bool apart = windows_[selected_].apart;
-    std::deque<MmioRecord>& recent = apart ? windows_[selected_].recent : recent_;
-    if (recent.size() == kRecent)
-        recent.pop_front();
-    recent.push_back(r);
+    (apart ? windows_[selected_].recent : recent_).add(r);
     if (!apart && sink_ && enabled_[static_cast<int>(Channel::Mmio)])
         sink_(describe(r));
 }
 
-void Diagnostics::record(const MmioRecord& r) {
+void Diagnostics::record(MmioRecord& r) {
     note(r);
     Window& w = windows_[selected_];
 
@@ -231,8 +233,7 @@ void Diagnostics::stop(std::string kind, std::uint32_t pc, std::string detail) {
     report_.kind = std::move(kind);
     report_.pc = pc;
     report_.detail = std::move(detail);
-    const std::deque<MmioRecord>& recent = windows_[selected_].apart ? windows_[selected_].recent : recent_;
-    report_.recent.assign(recent.begin(), recent.end());
+    report_.recent = (windows_[selected_].apart ? windows_[selected_].recent : recent_).list();
 }
 
 }  // namespace vitaemu

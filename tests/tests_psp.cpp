@@ -173,6 +173,9 @@ void psp_refusals() {
         {pspmap::interrupts, 1u << 25, "PSP interrupt controller"},
         {pspmap::sysreg + 0x80, 0, "PSP system control"},
         {pspmap::sysreg + 0x4C, 1, "whole PSP"},
+        {pspmap::sysreg + 0x68, 6, "PLL"},
+        {pspmap::sysreg + 0x68, 0x15, "PLL"},
+        {pspmap::sysreg + 0x48, 3, "semaphore"},
         {pspmap::dividers, 0, "not a ratio"},
         {pspmap::lines + 4, 0, "PSP lines"},
         {pspmap::lcdc + 0x180, 1, "scaler"},
@@ -232,6 +235,40 @@ void psp_system() {
     CHECK(rig.kermit.cpu().clock_hz() == 111'000'000);
     rig.kermit.set_compat_clock(222'000'000);
     CHECK(rig.kermit.cpu().clock_hz() == 74'000'000);
+    rig.kermit.set_compat_clock(333'000'000);
+    rig.pw(pspmap::dividers, 511u << 16 | 511);
+    // So does the PLL, for which the kernel has a table in MHz: 37, 148, 190.3, 222, 266.4 and
+    // 333, and with bit 3 the half of each. Bit 7 starts the change, which is over at once.
+    CHECK(rig.pr(pspmap::sysreg + 0x68) == 5);
+    const std::uint64_t hz[] = {37'000'000, 148'000'000, 190'285'714, 222'000'000, 266'400'000, 333'000'000};
+    for (std::uint32_t n = 0; n < 6; n++) {
+        rig.pw(pspmap::sysreg + 0x68, 0x80 | n);
+        CHECK(rig.pr(pspmap::sysreg + 0x68) == n && rig.kermit.cpu().clock_hz() == hz[n]);
+        rig.pw(pspmap::sysreg + 0x68, 0x88 | n);
+        CHECK(rig.pr(pspmap::sysreg + 0x68) == (8 | n) && rig.kermit.cpu().clock_hz() == hz[n] / 2);
+    }
+    rig.pw(pspmap::sysreg + 0x68, 0x83);  // 222 MHz and two thirds of it
+    rig.pw(pspmap::dividers, 2u << 16 | 3);
+    CHECK(rig.kermit.cpu().clock_hz() == 148'000'000);
+    rig.kermit.set_reset(false);
+    rig.kermit.set_reset(true);  // both are new after a reset
+    CHECK(rig.pr(pspmap::sysreg + 0x68) == 5 && rig.kermit.cpu().clock_hz() == 333'000'000);
+    // The words that go with it in the memory controller. Bit 8 of +0x40 is never set.
+    for (const Addr at : {0x30u, 0x34u, 0x44u})
+        rig.pw(pspmap::memory_control + at, 0x1234);
+    CHECK(rig.pr(pspmap::memory_control + 0x30) == 0x1234);
+    rig.pw(pspmap::memory_control + 0x40, 0x2B);
+    CHECK(rig.pr(pspmap::memory_control + 0x40) == 0x2B);
+    // The semaphore between the chip's two processors: who has it keeps it until a 0.
+    const Addr semaphore = pspmap::sysreg + 0x48;
+    CHECK(rig.pr(semaphore) == 0);
+    rig.pw(semaphore, 1);
+    rig.pw(semaphore, 2);
+    CHECK(rig.pr(semaphore) == 1);
+    rig.pw(semaphore, 0);
+    CHECK(rig.pr(semaphore) == 0);
+    rig.pw(semaphore, 2);
+    CHECK(rig.pr(semaphore) == 2);
     rig.healthy();
     CHECK(rig.stops([&] { rig.pw(pspmap::sysreg + 0x3C, 4); }, "timer event"));
 
@@ -453,6 +490,37 @@ void psp_timers() {
     core.kermit.run(kMicrosecond * 1050);
     core.healthy();
     CHECK(core.ar(kVideo) == 10);
+}
+
+// A program that polls a timer's word, which also takes the rounds, gets no further and no
+// less far than one that polls the copy of it: looking does not break up the core's turn.
+void psp_timer_poll() {
+    const auto cycles = [](Addr word, bool rounds_too) {
+        Rig rig;
+        rig.banks();
+        Asm a(kBoot);
+        set(a, pspmap::timers + 8, 1);
+        set(a, pspmap::timers + 12, 48);
+        // A round of 4 seconds or, with the rounds, of 500 microseconds.
+        set(a, pspmap::timers, 0x80000000 | 1u << 22 | 1u << 23 | (rounds_too ? 499 : 0x3FFFFF));
+        a.li(t0, 0xA0000000u | word);
+        a.li(t3, 0);
+        a.li(t4, kUncachedMain);
+        a.label("poll");
+        a.lw(t1, 0, t0);
+        a.srl(t2, t1, 24);  // the rounds since the last look
+        a.addu(t3, t3, t2);
+        a.b("poll");
+        a.sw(t3, 0, t4);
+        rig.boot(a);
+        rig.kermit.run(kMillisecond * 5 + 250 * kMicrosecond);
+        rig.healthy();
+        if (rounds_too)
+            CHECK(rig.ar(kVideo) == 10);  // each was seen once
+        return rig.kermit.cpu().cycles();
+    };
+    CHECK(cycles(pspmap::timers, false) == cycles(pspmap::timers + 0x100, false));
+    cycles(pspmap::timers, true);
 }
 
 void psp_system_time() {
@@ -875,6 +943,7 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_power);
     T(psp_lines);
     T(psp_timers);
+    T(psp_timer_poll);
     T(psp_system_time);
     T(psp_line_timer);
     T(psp_ports);

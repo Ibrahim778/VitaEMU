@@ -4820,11 +4820,72 @@ void vita_machine_psp_driver() {
     CHECK(digests[1] == digests[2]);
 }
 
+// The PSP side is switched off while its core sleeps, and started again: it begins at the
+// moment of the write that lets it go, as the first time, and not when the ARM's turn is over.
+arm::Prog psp_starts(std::uint32_t rounds) {
+    constexpr std::uint32_t pv = armmap::pervasive;
+    arm::Prog p;
+    p.b(0x80);
+    pad_to(p, 0x80);
+    p.op(arm::mrc15(12, 0, 0, 5));
+    p.op(arm::ands_imm(12, 12, 3));
+    const std::uint32_t park = p.here();
+    p.op(arm::kWfiNe);
+    p.bne(park);
+    put(p, armmap::grab + 0x120, kPspVideo | 1);
+    for (const auto& [at, value] : std::initializer_list<std::pair<Addr, std::uint32_t>>{{0x30A0, 1}, {0x30C0, 1}, {0x2020, 3}})
+        put(p, pv + at, value);
+    for (std::uint32_t round = 1; round <= rounds; round++) {
+        put(p, pv + 0x1020, 0);
+        p.li(2, kPspVideo + 0x100);
+        const std::uint32_t again = p.here();
+        p.op(arm::ldr(3, 2, 0));
+        p.op(arm::cmp_imm(3, round));
+        p.bne(again);
+        compute(p, 1000);  // it is asleep by now
+        if (round < rounds)
+            put(p, pv + 0x1020, 1);
+    }
+    p.op(arm::mov_imm(12, 0));  // core 0
+    show_code_and_number(p, 0x40);
+    p.op(arm::kWfi);
+    return p;
+}
+
+void vita_machine_psp_again() {
+    constexpr Picoseconds kArmInstruction = 1000;
+    Picoseconds first = 0;
+    for (const std::uint32_t rounds : {1u, 2u})
+        for (const std::uint64_t slice : {1u, 7u, 256u, 4096u}) {
+            MachineOptions o = small();
+            o.arm_slice = slice;
+            VitaMachine m(o);
+            CHECK(m.psp().bus().bus().write_block(pspmap::sram, vitaemu::pspprograms::sleeper()));
+            load_arm(m, psp_starts(rounds));
+            // Core 0 never sleeps, so its instructions tell the time.
+            Picoseconds let_go = 0;
+            m.psp().on_let_go = [&, was = m.psp().on_let_go] {
+                let_go = m.core(0).instructions() * kArmInstruction;
+                was();
+            };
+            start_releasing_cmep(m);
+            CHECK(m.run(200'000'000, 0x40) == VitaMachine::End::Reached && !m.cmep.diag.stopped());
+            CHECK(word_at(m, kPspVideo + 0x100) == rounds && m.psp().running() && m.psp().stays_asleep());
+            std::uint32_t since = 0;
+            CHECK(m.psp().bus().bus().read(pspmap::system_time, 4, since) && let_go);
+            // From the write to the program's clock, and what core 0 did not run from the start.
+            const Picoseconds took = m.scheduler.now() - std::uint64_t{since} * 1'000'000 / (0xFFFF * 48) - let_go;
+            if (!first)
+                first = took;
+            CHECK(took + 1 >= first && took <= first + 1);
+        }
+}
+
 // A machine whose PSP side is never started, and what it will not guess at.
 void vita_machine_psp_words() {
     VitaMachine m(small());
     std::uint32_t v = 0;
-    CHECK(!m.psp().running());
+    CHECK(!m.psp().running() && !m.psp().ge().has_threads());
     CHECK(m.arm_bus.read(armmap::pervasive + 0x1020, 4, v) && v == 1);  // held from the start
     CHECK(m.memory().size() == 6);
     // What SKBL writes on the SonyRegbus goes on working, from both sides.
@@ -4855,11 +4916,31 @@ void vita_machine_psp_words() {
     CHECK(m.arm_bus.write(armmap::pervasive + 0x30C4, 4, 3));
     CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().kind == "unknown clock setting");
 
-    // A line whose interrupt would be Venezia's.
-    VitaMachine high(small());
-    CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << 15) && !high.cmep.diag.stopped());
-    CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << 16));
-    CHECK(high.cmep.diag.stopped() && high.cmep.diag.report().kind == "unknown line");
+    // Whatever is no known clock stops the start, too, and the core stays where it is.
+    for (const std::uint32_t clock : {1u, 3u, 4u, 0x80000002u}) {
+        VitaMachine c(small());
+        for (const auto& [at, value] : std::vector<std::pair<Addr, std::uint32_t>>{{0x30C4, clock}, {0x30A0, 1}, {0x30C0, 1}, {0x2020, 3}})
+            CHECK(c.arm_bus.write(armmap::pervasive + at, 4, value));
+        CHECK(!c.cmep.diag.stopped());
+        CHECK(c.arm_bus.write(armmap::pervasive + 0x1020, 4, 0));
+        CHECK(c.cmep.diag.stopped() && !c.psp().running());
+        CHECK(c.cmep.diag.report().kind == "unknown clock setting");
+        CHECK(c.cmep.diag.report().detail.find("holds " + std::to_string(clock)) != std::string::npos);
+    }
+
+    // A line whose interrupt would be Venezia's: 80 and up, for the ARM.
+    for (const unsigned line : {16u, 17u, 31u}) {
+        VitaMachine high(small());
+        CHECK(high.arm_bus.write(armmap::gic_distributor, 4, 1) && high.arm_bus.write(armmap::gic_distributor + 0x108, 4, ~0u));
+        for (const Addr edges : {0xC10u, 0xC14u})
+            CHECK(high.arm_bus.write(armmap::gic_distributor + edges, 4, 0xAAAAAAAA));
+        CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << 15) && !high.cmep.diag.stopped());
+        CHECK(high.arm_bus.read(armmap::gic_distributor + 0x208, 4, v) && v == 1u << 15);
+        CHECK(high.psp().bus().bus().write(pspmap::lines + 0x20, 4, 1u << line));
+        CHECK(high.cmep.diag.stopped() && high.cmep.diag.report().kind == "unknown line");
+        CHECK(high.cmep.diag.report().detail.find("line " + std::to_string(line) + " ") != std::string::npos);
+        CHECK(high.arm_bus.read(armmap::gic_distributor + 0x208, 4, v) && v == 1u << 15);  // nothing came of it
+    }
 }
 
 }  // namespace
@@ -4933,6 +5014,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_psp"] = vita_machine_psp;
     tests["vita_machine_psp_words"] = vita_machine_psp_words;
     tests["vita_machine_psp_driver"] = vita_machine_psp_driver;
+    tests["vita_machine_psp_again"] = vita_machine_psp_again;
     tests["run_command_synthetic"] = [] { run_command_tests(false); };
     tests["run_command_exit_status"] = [] { run_command_tests(true); };
     tests["run_command_until"] = run_command_until;

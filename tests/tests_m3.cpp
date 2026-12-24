@@ -749,6 +749,18 @@ void diag_stop_report() {
     CHECK(d.report().recent.size() == 16);
     CHECK(d.report().recent.front().value == 4 && d.report().recent.back().value == 19);
     CHECK(Diagnostics::format(d.report().recent.back()).find("e000004c") != std::string::npos);
+
+    // One that is apart has its own last accesses, and its own report shows only those.
+    for (const unsigned stopping : {0u, 2u}) {
+        Diagnostics two;
+        two.set_apart(2);
+        two.on_access(0x100, 0xE0000000, 4, false, 7);
+        two.select_processor(2);
+        two.on_access(0x200, 0xE0000004, 4, false, 8);
+        two.select_processor(stopping);
+        two.stop("unknown value", "x");
+        CHECK(two.report().recent.size() == 1 && two.report().recent[0].value == (stopping ? 8u : 7u));
+    }
 }
 
 }  // namespace
