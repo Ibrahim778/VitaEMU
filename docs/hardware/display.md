@@ -18,9 +18,9 @@ A plane:
 | `0x40`, `0x50` | status, interrupts on. Bit 0: a picture has begun |
 | `0x58` | `0x108`, always |
 | `0x80`-`0x88` | background, three components of 10 bits, a colour of the source's kind (`STANDINS.md`, 253) |
-| `0x8C` | alpha for the whole plane, 0-255 |
+| `0x8C` | alpha for the whole plane, 0-255; the alpha of all that the converter writes. Plane A is always opaque: another alpha for it stops |
 | `0x90` | a mode for fields that no driver asks for: stops when the converter is started |
-| `0xA0` | bit 0: use each pixel's own alpha instead |
+| `0xA0` | bit 0: use each pixel's own alpha instead. Only for plane B, stops elsewhere |
 | `0x104`-`0x12C` | the matrix for a source of Y, Cb and Cr: what is taken off Y, and off Cb and Cr, then nine coefficients of 12 bits, 512 is 1 |
 | `0x130`-`0x168` | the matrix for a source of red, green and blue: what is added, nine coefficients, limits |
 | `0x100` | bit 0 turns conversion on by the driver's account; on a console it was measured to change nothing |

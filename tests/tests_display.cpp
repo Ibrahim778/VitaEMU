@@ -520,11 +520,11 @@ void iftu_places() {
 // A value that no driver writes is not kept without a word; words that a driver leaves unset are.
 void iftu_values() {
     Bus bus;
-    constexpr std::pair<Addr, std::uint32_t> kGood[] = {{0x50, 3}, {0x58, 0x108}, {0x80, 0x3FF}, {0x88, 0x3FF}, {0x8C, 0xFF}, {0xA0, 1}, {0x100, 1}, {0x180, 1}, {0x24C, 1},
+    constexpr std::pair<Addr, std::uint32_t> kGood[] = {{0x50, 3}, {0x58, 0x108}, {0x80, 0x3FF}, {0x88, 0x3FF}, {0x8C, 0xFF}, {0xA0, 0}, {0x100, 1}, {0x180, 1}, {0x24C, 1},
         {0x220, 0xFFFF'FFFF}, {0x224, 0xFFFF'FFFF}, {0x228, 0xFFFF'FFFF}, {0x208, 0xFFFF'FFFF}, {0x10C, 0xFFFF'FE00}};
     constexpr std::pair<Addr, std::uint32_t> kBad[] = {{0x50, 4}, {0x58, 0x109}, {0x80, 0x400}, {0x84, 0x400}, {0x88, 0x400}, {0x8C, 0x100}, {0x90, 2}, {0xA0, 2}, {0x100, 2}, {0x180, 2}, {0x24C, 2}};
-    constexpr std::pair<Addr, std::uint32_t> kGoodHead[] = {{0x2000, 1}, {0x2004, 0x15}, {0x2010, 1}, {0x2014, 0}, {0x2018, 1}, {0x201C, 0}, {0x2020, 0x80}, {0x134C, 1}};
-    constexpr std::pair<Addr, std::uint32_t> kBadHead[] = {{0x90, 1}, {0x1090, 1}, {0x2000, 2}, {0x2004, 2}, {0x2004, 8}, {0x2010, 2}, {0x2014, 1}, {0x2018, 2}, {0x201C, 1}, {0x134C, 2}};
+    constexpr std::pair<Addr, std::uint32_t> kGoodHead[] = {{0x2000, 1}, {0x2004, 0x15}, {0x2010, 1}, {0x2014, 0}, {0x2018, 1}, {0x201C, 0}, {0x2020, 0x80}, {0x134C, 1}, {0x8C, 0}, {0x108C, 0x7F}, {0x10A0, 1}};
+    constexpr std::pair<Addr, std::uint32_t> kBadHead[] = {{0x90, 1}, {0x1090, 1}, {0x2000, 2}, {0x2004, 2}, {0x2004, 8}, {0x2010, 2}, {0x2014, 1}, {0x2018, 2}, {0x201C, 1}, {0x134C, 2}, {0x8C, 0x7F}, {0xA0, 1}};  // the driver makes only plane B transparent
     const auto stops = [&](bool head, const std::pair<Addr, std::uint32_t>& what) {
         Diagnostics diag;
         IftuHead planes(1, bus, diag);
@@ -542,6 +542,7 @@ void iftu_values() {
         CHECK(!stops(true, one));
     for (const auto& one : kBadHead)
         CHECK(stops(true, one));
+    CHECK(!stops(false, {0x8C, 0x7F}) && stops(false, {0xA0, 1}));  // one alpha for all the converter writes
     CHECK(!stops(false, {0x90, 1}));  // the converter keeps it, and stops when it is started
 }
 

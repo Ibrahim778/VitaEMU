@@ -364,7 +364,8 @@ void IftuHead::write(Addr offset, unsigned size, std::uint32_t value) {
             p.status = 0;  // whatever is written: the driver writes 0
         else if (!IftuEngine::has(o))
             throw UnmappedOffset(name(), offset);
-        else if (IftuEngine::knows(o, value) && !(o == kField && value))
+        // Only plane B is ever made transparent: the driver refuses to for the other.
+        else if (IftuEngine::knows(o, value) && !(o == kField && value) && !(offset == kOwnAlpha && value) && !(offset == kAlpha && value && value != 0xFF))
             p.engine.at(o) = value;
         else
             return unknown_value(diag_, name(), offset, value);
@@ -436,7 +437,7 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && offset == kStatus)
         status_ = 0;
     else if (size == 4 && IftuEngine::has(offset) && offset < 0x300) {
-        if (!IftuEngine::knows(offset, value))
+        if (!IftuEngine::knows(offset, value) || (offset == kOwnAlpha && value))  // it writes one alpha for all
             return unknown_value(diag_, name(), offset, value);
         engine_.at(offset) = value;
     } else
