@@ -1509,16 +1509,18 @@ void ernie_real_sleep() {
             CHECK(!soc.rig.diag.stopped());
             return b.soc_on() == on;
         };
+        b.set_controls({.battery = {50, 1}});
         CHECK(soc_goes(false, 1'000 * kMs) && b.memory_kept() == (mode != 0));
         if (mode != 0x11) {  // that one is not to stay
             must_run(soc.rig, b.now() + 2'000 * kMs);
             CHECK(!b.soc_on() && !b.board_power() && b.memory_kept() == (mode != 0));
-            b.set_controls({.buttons = button::power});
+            CHECK(b.battery().milliamps == (mode ? -5 : -1));
+            b.set_controls({.buttons = button::power, .battery = {50, 1}});
         }
         const Picoseconds asked = b.now();
         CHECK(soc_goes(true, 5'000 * kMs) && b.memory_kept() == (mode != 0));
         std::printf("mode %x: on again after %.0f ms\n", mode, (b.now() - asked) / 1e9);
-        b.set_controls({});
+        b.set_controls({.battery = {50, 1}});
         must_run(soc.rig, b.now() + 100 * kMs);
         soc.long_frames();
         const Bytes why = soc.good(0x0010);  // bit 7: from its sleep
@@ -1529,6 +1531,22 @@ void ernie_real_sleep() {
 // A battery that empties, as the syscon's own firmware takes it: it says that it charges, from the
 // charger or the USB cable, says when it is low, and switches the console off before it is empty.
 void ernie_real_charge() {
+    // From the start, and with the charger alone. What is plugged in shows at once.
+    {
+        ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), false);
+        BoardRig plain(config);
+        plain.board.set_controls({.usb_cable = true});
+        CHECK(plain.board.battery() == Battery{});
+        plain.board.set_controls({.usb_cable = true, .charger = true});
+        CHECK(plain.board.battery().percent == 80 && plain.board.battery().charger && plain.board.battery().usb);
+        plain.board.set_controls({.usb_cable = true});
+        CHECK(!plain.board.battery().charger && plain.board.battery().usb && plain.board.battery().left_mah);
+        config.battery_percent = 15;
+        BoardRig given(config);
+        CHECK(given.board.battery().percent == 15);
+        must_run(given, 1500 * kMs);
+        CHECK(given.board.battery().milliamps == -1);  // off
+    }
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);

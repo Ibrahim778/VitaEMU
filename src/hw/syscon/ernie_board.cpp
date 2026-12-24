@@ -289,13 +289,12 @@ struct ErnieBoard::Parts {
             adc.set_level(kConnector, next.network_adapter ? kAdapterIn : kNothingIn);
         }
         const bool charged = next.battery.turn != controls.battery.turn;
-        const bool supply = next.charger != controls.charger || next.usb_cable != controls.usb_cable;
         if (!cell && (charged || next.charger != controls.charger))
             use_cell(charged ? next.battery.percent : config.battery.percent);
         else if (charged)
             cell->set_percent(next.battery.percent);
         controls = next;
-        if (cell && (charged || supply))
+        if (cell)
             show_cell();
     }
 
