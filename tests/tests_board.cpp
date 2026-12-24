@@ -1,5 +1,6 @@
 // The buses of the board and what is on them, and the DMA controllers.
 // docs/hardware/lowio-blocks.md, display.md, touch.md, audio.md, dmac.md.
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -346,15 +347,245 @@ void dmac_ciphers_and_hashes() {
         const std::size_t size = what & 0x10 ? 32 : 20;
         CHECK(get(d, kOut, size) == Bytes(whole.begin(), whole.begin() + size));
     }
-    // What is not modelled, or makes no sense: DES, SHA-224, half a block, part of a block with
+    // What is not modelled, or makes no sense: DES with 256 bits, SHA-224, half a block, part of a block with
     // more to come, a slot with nothing in it, a result that goes into a slot
-    for (const auto& [command, length, slot] : {std::tuple{0x1C1u, 16u, 0u}, {0x0Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
+    for (const auto& [command, length, slot] : {std::tuple{0x3C1u, 16u, 0u}, {0x0Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
         Dma bad(5);
         bad.dmac.keys = keys;
         CHECK(!run(bad, command, length, slot) && bad.diag.stopped());
     }
     Dma plain_one(2);
     CHECK(!run(plain_one, 0x181, 16));  // a controller without ciphers
+}
+
+// Controller 5 with keys, and memory for one operation after the other.
+struct Crypto : Dma {
+    static constexpr Addr kIn = 0x1000'0000, kOut = 0x1000'0400, kState = 0x1000'0800, kTags = 0x1000'1000;
+    std::shared_ptr<DmaKeyring> keys = std::make_shared<DmaKeyring>();
+    Crypto() : Dma(5) { dmac.keys = keys; }
+    void put(Addr at, ByteSpan bytes) { CHECK(bus.write_block(at, bytes)); }
+    Bytes get(Addr at, std::size_t size) {
+        Bytes out(size);
+        CHECK(bus.read_block(at, out));
+        return out;
+    }
+    void external(ByteSpan key) {
+        for (std::uint32_t at = 0; at < 0x40; at += 4)
+            dmac.write(0x200 + at, 4, at < key.size() ? rd32(key, at) : 0);
+    }
+    void slot(unsigned number, ByteSpan key) {
+        for (std::uint32_t at = 0; at < key.size(); at += 4)
+            keys->write(number * 0x20 + at, 4, rd32(key, at));
+    }
+    bool done() {
+        const bool said = !line.empty() && line.back().second;
+        dmac.write(0x28, 4, 1);
+        return said && !diag.stopped();
+    }
+    bool run(std::uint32_t command, std::uint32_t length, std::uint32_t slot = 0) {
+        for (const auto& [at, value] : {std::pair{0x00u, kIn}, {0x04u, kOut}, {0x08u, length}, {0x0Cu, command | 0x0F00'3000}, {0x10u, slot}, {0x14u, kState}, {0x1Cu, 1u}})
+            dmac.write(at, 4, value);
+        return done();
+    }
+    // As the driver does it for a buffer that is not in one piece: one tag for each piece, all
+    // with the same IV; only the last says that it is done.
+    bool chain(const std::vector<std::pair<std::uint32_t, std::uint32_t>>& pieces, bool one_target) {
+        std::uint32_t at = 0;
+        for (std::size_t n = 0; n < pieces.size(); n++) {
+            const auto [command, length] = pieces[n];
+            const bool last = n + 1 == pieces.size();
+            const Addr tag = kTags + 0x20 * static_cast<Addr>(n);
+            const std::uint32_t words[8] = {kIn + at, one_target ? kOut : kOut + at, length, command | 0x0F00'0000 | (last ? 0x3000 : 0), 0, kState, 0, last ? 0xFFFF'FFFF : tag + 0x20};
+            for (unsigned w = 0; w < 8; w++)
+                CHECK(bus.write(tag + 4 * w, 4, words[w]));
+            at += length;
+        }
+        dmac.write(0x20, 4, kTags);
+        return done();
+    }
+};
+
+const Bytes kNistPlain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                             "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710");
+const Bytes kNist128 = hex("2b7e151628aed2a6abf7158809cf4f3c"), kNist192 = hex("8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b");
+const Bytes kNist256 = hex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+
+Bytes reversed(Bytes bytes) {
+    std::reverse(bytes.begin(), bytes.end());
+    return bytes;
+}
+
+// NIST SP 800-38A, F.5: the counter is in memory with its lowest byte first, and is left
+// where the next piece goes on.
+void dmac_counter_mode() {
+    const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+    for (const auto& [size, key, cipher] : {std::tuple{0x100u, kNist128, hex("874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee")},
+                                            {0x200u, kNist192, hex("1abc932417521ca24f2b0459fe7e6e0b090339ec0aa6faefd5ccc2c6f4ce8e941e36b26bd1ebc670d1bd1d665620abf74f78a7f6d29809585a97daec58c6b050")},
+                                            {0x300u, kNist256, hex("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6")}}) {
+        Crypto d;
+        d.external(key);
+        d.put(d.kIn, kNistPlain);
+        d.put(d.kState, reversed(counter));
+        CHECK(d.run(0xA1 | size, 64) && d.get(d.kOut, 64) == cipher);
+        CHECK(d.get(d.kState, 16) == reversed(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdff03")));
+        // The other way, in two pieces, each its own operation
+        for (const auto& [from, length] : {std::pair{0u, 16u}, {16u, 48u}}) {
+            if (!from)
+                d.put(d.kState, reversed(counter));
+            d.put(d.kIn, ByteSpan(cipher).subspan(from, length));
+            CHECK(d.run(0xA2 | size, length) && d.get(d.kOut, length) == Bytes(kNistPlain.begin() + from, kNistPlain.begin() + from + length));
+        }
+    }
+    // From one half of the counter into the other, and round
+    for (const auto& [from, to] : {std::pair{"0000000000000001ffffffffffffffff", "00000000000000020000000000000001"}, {"ffffffffffffffffffffffffffffffff", "00000000000000000000000000000001"}}) {
+        Crypto d;
+        d.external(kNist128);
+        d.put(d.kIn, Bytes(32));
+        d.put(d.kState, reversed(hex(from)));
+        Bytes blocks = hex(from);
+        const Bytes next = [&] { Bytes b = hex(to); b.back() = 0; return b; }();
+        blocks.insert(blocks.end(), next.begin(), next.end());
+        CHECK(d.run(0x1A1, 32) && d.get(d.kOut, 32) == aes_ecb_encrypt(kNist128, blocks) && d.get(d.kState, 16) == reversed(hex(to)));
+    }
+    // The value that is told of outside the firmware, no key size, part of a block
+    for (const auto& [command, length] : {std::pair{0x191u, 16u}, {0x192u, 16u}, {0x0A1u, 16u}, {0x1A1u, 20u}, {0x1B1u, 16u}, {0x1A9u, 16u}, {0x5A1u, 16u}}) {
+        Crypto bad;
+        CHECK(!bad.run(command, length) && bad.diag.stopped());
+    }
+}
+
+// FIPS 81 for one key; SP 800-67, appendix B, for three; SP 800-38B, D.5, for two.
+void dmac_des() {
+    const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20"), iv = hex("1234567890abcdef");
+    const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53"), cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
+    const Bytes after = hex("aaaaaaaaaaaaaaaa");  // behind the IV, of which only 8 bytes are used
+    Crypto d;
+    d.external(hex("0123456789abcdef"));
+    d.put(d.kIn, text);
+    CHECK(d.run(0xC1, 24) && d.get(d.kOut, 24) == ecb);
+    d.put(d.kState, iv);
+    d.put(d.kState + 8, after);
+    CHECK(d.run(0xC9, 24) && d.get(d.kOut, 24) == cbc && d.get(d.kState, 8) == Bytes(cbc.begin() + 16, cbc.end()) && d.get(d.kState + 8, 8) == after);
+    d.put(d.kIn, ecb);
+    CHECK(d.run(0xC2, 24) && d.get(d.kOut, 24) == text);
+    d.put(d.kIn, cbc);
+    d.put(d.kState, iv);
+    CHECK(d.run(0xCA, 16) && d.get(d.kOut, 16) == Bytes(text.begin(), text.begin() + 16) && d.get(d.kState, 8) == Bytes(cbc.begin() + 8, cbc.begin() + 16));
+    d.put(d.kIn, ByteSpan(cbc).subspan(16));
+    CHECK(d.run(0xCA, 8) && d.get(d.kOut, 8) == Bytes(text.begin() + 16, text.end()) && d.get(d.kState + 8, 8) == after);
+
+    // Out of a slot, as the kernel's users of it do
+    const Bytes three = hex("0123456789abcdef23456789abcdef01456789abcdef0123"), fox = hex("54686520717566636b2062726f776e20666f78206a756d70");
+    const Bytes hidden = hex("a826fd8ce53b855fcce21c8112256fe668d5c05dd9b6b900");
+    d.slot(0x1D, three);
+    d.put(d.kIn, fox);
+    CHECK(d.run(0x241, 24, 0x1D) && d.get(d.kOut, 24) == hidden);
+    d.put(d.kIn, hidden);
+    CHECK(d.run(0x242, 24, 0x1D) && d.get(d.kOut, 24) == fox);
+    // Two keys: the first once more as the third. The key manager writes it out like that.
+    const Bytes two = hex("4cf15134a2850dd58a3d10ba80570d38");
+    d.slot(0x1C, two);
+    d.put(d.kIn, Bytes(8));
+    CHECK(d.run(0x141, 8, 0x1C) && d.get(d.kOut, 8) == hex("c7679b9f6b8d7d7a"));
+    CHECK(d.run(0x142, 8, 0x1C));
+    const Bytes back = d.get(d.kOut, 8);
+    Bytes both(two);
+    both.insert(both.end(), two.begin(), two.end());
+    d.slot(0x1C, both);
+    CHECK(d.run(0x242, 8, 0x1C) && d.get(d.kOut, 8) == back && back != Bytes(8));
+    // A key of 256 bits, a counter, part of a block, a hash
+    for (const auto& [command, length] : {std::pair{0x3C1u, 8u}, {0xE1u, 8u}, {0xC1u, 12u}, {0xC1u, 0u}, {0x43u, 64u}, {0x4C1u, 8u}, {0xD1u, 8u}}) {
+        Crypto bad;
+        CHECK(!bad.run(command, length) && bad.diag.stopped());
+    }
+}
+
+// RFC 4493 and SP 800-38B; 16 bytes come out, whatever the key.
+void dmac_cmac() {
+    constexpr std::uint32_t kOnePlace = 0x1000'0000;
+    const Bytes beyond(16, 0xEE);
+    for (const auto& [size, key, one, some, all] : {std::tuple{0x100u, kNist128, hex("070a16b46b4d4144f79bdd9dd04a287c"), hex("dfa66747de9ae63030ca32611497c827"), hex("51f0bebf7e3b9d92fc49741779363cfe")},
+                                                     {0x200u, kNist192, hex("9e99a7bf31e710900662f65e617c5184"), hex("8a1de5be2eb31aad089a82e6ee908b0e"), hex("a1d5df0eed790f794d77589659f39a11")},
+                                                     {0x300u, kNist256, hex("28a7023f452e8f82bd4bf28d8c37c35c"), hex("aaf3d8f1de5640c232f5b169b9c911e6"), hex("e1992190549f6ed5696a2c056c315410")}}) {
+        Crypto d;
+        d.external(key);
+        d.slot(0x1C, key);
+        d.put(d.kIn, kNistPlain);
+        d.put(d.kState, beyond);
+        d.put(d.kOut + 16, beyond);
+        for (const auto& [length, mac] : {std::pair{16u, one}, {40u, some}, {64u, all}})
+            CHECK(d.run(0xBB | size, length | kOnePlace) && d.get(d.kOut, 16) == mac && d.run(0x3B | size, length, 0x1C) && d.get(d.kOut, 16) == mac);
+        CHECK(d.get(d.kState, 16) == beyond && d.get(d.kOut + 16, 16) == beyond);
+        // In pieces: only the last gives a result, and 16 bytes are kept between them.
+        for (const std::uint32_t length : {40u, 64u}) {
+            d.put(d.kOut, beyond);
+            d.put(d.kState, beyond);
+            d.put(d.kState + 16, beyond);
+            d.put(d.kIn, kNistPlain);
+            CHECK(d.run(0x4BB | size, 16) && d.get(d.kState, 16) == aes_ecb_encrypt(key, ByteSpan(kNistPlain).first(16)));
+            d.put(d.kIn, ByteSpan(kNistPlain).subspan(16));
+            CHECK(d.run(0xCBB | size, 16) && d.get(d.kOut, 16) == beyond);
+            d.put(d.kIn, ByteSpan(kNistPlain).subspan(32));
+            CHECK(d.run(0x8BB | size, length - 32) && d.get(d.kOut, 16) == (length == 40 ? some : all) && d.get(d.kState + 16, 16) == beyond);
+        }
+    }
+    for (const auto& [command, length] : {std::pair{0xBBu, 16u}, {0x1BBu, 0u}, {0x5BBu, 24u}, {0xDBBu, 8u}, {0x19Bu, 16u}, {0x1ABu, 16u}}) {
+        Crypto bad;
+        CHECK(!bad.run(command, length) && bad.diag.stopped());
+    }
+}
+
+// The driver makes one tag for each piece of a buffer: the result has to be that of one piece.
+void dmac_chains_ciphers() {
+    for (const auto& [command, block] : {std::pair{0x1A1u, 16u}, {0x1A2u, 16u}, {0x189u, 16u}, {0x18Au, 16u}, {0x181u, 16u}, {0xC9u, 8u}, {0xCAu, 8u}, {0x2C9u, 8u}}) {
+        Crypto d;
+        d.external(kNist192);
+        d.put(d.kIn, kNistPlain);
+        const Bytes iv(kNist256.begin(), kNist256.begin() + 16);
+        d.put(d.kState, iv);
+        CHECK(d.run(command, 64));
+        const Bytes whole = d.get(d.kOut, 64), left = d.get(d.kState, 16);
+        d.put(d.kOut, Bytes(64));
+        d.put(d.kState, iv);
+        CHECK(d.chain({{command, block}, {command, 64 - 2 * block}, {command, block}}, false));
+        CHECK(d.get(d.kOut, 64) == whole && d.get(d.kState, 16) == left);
+    }
+    for (const auto& [command, size] : {std::pair{0x1BBu, 16u}, {0x3A3u, 20u}, {0x3B3u, 32u}, {0x03u, 20u}, {0x13u, 32u}}) {
+        Crypto d;
+        d.external(kNist256);
+        Bytes text(200);
+        for (std::size_t n = 0; n < text.size(); n++)
+            text[n] = static_cast<std::uint8_t>(n * 5);
+        d.put(d.kIn, text);
+        CHECK(d.run(command, 200));
+        const Bytes whole = d.get(d.kOut, size);
+        d.put(d.kOut, Bytes(32));
+        CHECK(d.chain({{command | 0x400, 64}, {command | 0xC00, 64}, {command | 0x800, 72}}, true));
+        CHECK(d.get(d.kOut, size) == whole);
+    }
+}
+
+// A key of 128 bits fills half a slot; what is behind it was never written.
+void dma_keyring_words() {
+    Crypto d;
+    d.put(d.kIn, kNistPlain);
+    d.slot(4, kNist128);
+    CHECK(d.keys->key(4).size() == 16 && d.keys->key(5).empty() && d.run(0x101, 16, 4) && d.get(d.kOut, 16) == hex("3ad77bb40d7a3660a89ecaf32466ef97"));
+    d.keys->write(4 * 0x20 + 0x14, 4, 1);  // not the word that is next
+    CHECK(d.keys->key(4).size() == 16);
+    d.keys->write(4 * 0x20 + 0x10, 4, 1);
+    CHECK(d.keys->key(4).size() == 24);
+    for (const std::uint32_t command : {0x301u, 0x333u, 0x33Bu}) {
+        Crypto bad;
+        bad.slot(4, kNist192);
+        CHECK(!bad.run(command, 16, 4) && bad.diag.stopped());
+    }
+    d.keys->reset();
+    CHECK(d.keys->key(4).empty());
+    // What the second setting does is known only for the value that the firmware gives it.
+    const auto arm = d.keys->arm_side();
+    arm->write(0x404, 4, 0xFFFF'FFFF);
+    CHECK(throws<UnmappedOffset>([&] { arm->write(0x404, 4, 0xFFFF'FFFE); }));
 }
 
 Bytes frames(std::vector<std::int16_t> samples) {
@@ -568,6 +799,11 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["audio_codec_registers"] = audio_codec_registers;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
+    tests["dmac_counter_mode"] = dmac_counter_mode;
+    tests["dmac_des"] = dmac_des;
+    tests["dmac_cmac"] = dmac_cmac;
+    tests["dmac_chains_ciphers"] = dmac_chains_ciphers;
+    tests["dma_keyring_words"] = dma_keyring_words;
     tests["sound_track_places_and_mixes"] = sound_track_places_and_mixes;
     tests["sound_file_is_wav"] = sound_file_is_wav;
     tests["clock_generator_registers"] = clock_generator_registers;

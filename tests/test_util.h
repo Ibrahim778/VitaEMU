@@ -96,6 +96,7 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests);
 void register_display_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vip_firmware_tests(std::map<std::string, std::function<void()>>& tests);
+void register_dmac_driver_tests(std::map<std::string, std::function<void()>>& tests);
 void register_avcenc_tests(std::map<std::string, std::function<void()>>& tests);
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests);
 void register_video_tests(std::map<std::string, std::function<void()>>& tests);
