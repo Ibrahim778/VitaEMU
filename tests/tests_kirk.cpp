@@ -590,7 +590,7 @@ void kirk_command18() {
 // The keys of a console: one for each use, and others on another console.
 void kirk_own_keys() {
     std::vector<Bytes> seen;
-    for (const std::uint8_t console : {1, 2})
+    for (const std::uint8_t console : {std::uint8_t{1}, std::uint8_t{2}})
         for (const KirkOwnKey use : {KirkOwnKey::Cipher, KirkOwnKey::Block, KirkOwnKey::PrivateKey, KirkOwnKey::Certificate}) {
             const Bytes key = kirk_own_key(seed_of(console), use);
             CHECK(key.size() == 16 && std::ranges::find(seen, key) == seen.end());
