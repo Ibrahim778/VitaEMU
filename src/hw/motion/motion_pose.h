@@ -1,0 +1,27 @@
+// How the console lies, and how it turns there: from where the user wants it to what its
+// sensors feel. No host time and no host mathematics: a run repeats on every compiler.
+#pragma once
+
+#include "core/scheduler.h"
+#include "hw/board/controls.h"
+
+namespace vitaemu {
+
+// The console's axes: x to the right, y to the top edge, z out of the screen.
+struct Vec3 {
+    double x = 0, y = 0, z = 0;
+};
+
+class MotionPose {
+public:
+    void set(const Controls::Motion& target);
+    void advance(Picoseconds dt);
+    Vec3 gravity() const;  // in g, less the console's own acceleration; on its back 0, 0, -1
+    Vec3 rate() const;     // in degrees a second, right-handed
+    Vec3 field() const;    // the Earth's, in microtesla
+
+private:
+    Controls::Motion target_{};
+};
+
+}  // namespace vitaemu

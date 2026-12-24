@@ -87,7 +87,7 @@ add_library(vitaemu_firmware STATIC
     src/firmware/sce.cpp
     src/firmware/slb2.cpp
     src/firmware/slsk.cpp
-    src/firmware/installer.cpp)
+    src/firmware/installer.cpp src/firmware/motion_update.cpp)
 target_link_libraries(vitaemu_firmware PUBLIC vitaemu_common vitaemu_crypto)
 
 add_library(vitaemu_storage STATIC
@@ -248,6 +248,20 @@ add_library(vitaemu_hw STATIC
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
+# The motion sensor chip: its processor, its peripherals and the sensors.
+add_library(vitaemu_cortexm STATIC
+    src/cpu/cortexm/cortex_m3.cpp)
+target_link_libraries(vitaemu_cortexm PUBLIC vitaemu_core)
+
+add_library(vitaemu_motion_sensors STATIC
+    src/hw/motion/motion_pose.cpp src/hw/motion/motion_sensors.cpp src/hw/motion/ak8975.cpp
+    src/hw/motion/motion_calibration.cpp)
+target_link_libraries(vitaemu_motion_sensors PUBLIC vitaemu_core)
+
+add_library(vitaemu_motion STATIC
+    src/hw/motion/motion_board.cpp)
+target_link_libraries(vitaemu_motion PUBLIC vitaemu_cortexm vitaemu_motion_sensors vitaemu_hw)
+
 add_library(vitaemu_ge STATIC
     src/hw/psp/ge.cpp
     src/hw/psp/ge_vertex.cpp
@@ -326,11 +340,29 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
     tests/tests_psp_bench.cpp tests/tests_h264.cpp
+    tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp)
 target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
-        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit)
+        vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion)
+
+# The motion chip's, a list for each part of it.
+set(cortexm_tests
+    )
+
+# Its peripherals.
+set(motion_chip_tests
+    )
+
+# Pose, sensors, calibration.
+set(motion_sensors_tests
+    )
+
+# Package, console folder, controls.
+set(motion_update_tests
+    )
 
 foreach(t
+        ${cortexm_tests} ${motion_chip_tests} ${motion_sensors_tests} ${motion_update_tests}
         bytes_bounds aes_cbc aes_ctr inflate_roundtrip
         keys_parse
         pup_names pup_truncated

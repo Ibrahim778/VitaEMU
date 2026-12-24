@@ -213,8 +213,9 @@ public:
 private:
     // Venezia's eight cores have one turn together, and so have the VIP's two.
     enum : unsigned { kCmep = 0, kArm0 = 1, kArmEnd = 5, kVenezia = 5, kVip = 6, kPsp = 7, kProcessors = 8, kNobody = kProcessors };
-    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores, kPsp0 = kVip0 + Vip::kCores;  // for diagnostics, where each core counts
-    static_assert(kPsp0 + 1 == Diagnostics::kProcessors);
+    static constexpr unsigned kSyscon = 5, kVenezia0 = 6, kVip0 = kVenezia0 + Venezia::kCores, kPsp0 = kVip0 + Vip::kCores,
+                              kMotion = kPsp0 + 1;  // for diagnostics, where each core counts
+    static_assert(kMotion + 1 == Diagnostics::kProcessors);
     static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
     enum class ResetWrite { None, Release, Hold };

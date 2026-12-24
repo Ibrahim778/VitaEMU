@@ -723,6 +723,10 @@ int main(int argc, char** argv) {
     register_k0r_tests(all);
     register_ernie_tests(all);
     register_gpu_tests(all);
+    register_cortexm_tests(all);
+    register_motion_chip_tests(all);
+    register_motion_sensors_tests(all);
+    register_motion_update_tests(all);
     register_gpu_transfer_tests(all);
     register_gpu_texture_tests(all);
     register_usse_tests(all);

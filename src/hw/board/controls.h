@@ -1,5 +1,5 @@
 // What the user does to the console: the buttons, the sticks, the fingers on the front panel,
-// and the cable at the bottom.
+// the cable at the bottom, and how it is held.
 #pragma once
 
 #include <array>
@@ -20,10 +20,19 @@ struct Controls {
         std::uint16_t x = 0, y = 0;  // 0-1919, 0-1087: twice the picture's
         bool operator==(const Finger&) const = default;
     };
+    // Where it shall be, in tenths of a degree; it turns there. All 0: on its back, screen up.
+    struct Motion {
+        std::int16_t pitch = 0;  // the top edge up; 90 degrees is upright
+        std::int16_t roll = 0;   // the right edge down
+        std::int16_t yaw = 0;    // to the left
+        bool shake = false;
+        bool operator==(const Motion&) const = default;
+    };
     std::uint32_t buttons = 0;                                    // the ones that are down
     std::array<std::uint8_t, 4> sticks{0x80, 0x80, 0x80, 0x80};  // left x and y, right x and y; 0 is left or up
     std::array<Finger, 6> front{};
     bool usb_cable = false;  // to a PC
+    Motion motion{};
     bool operator==(const Controls&) const = default;
 };
 

@@ -26,10 +26,8 @@ void Diagnostics::mask_range(Addr base, Addr size) { masks_.emplace_back(base, s
 
 void Diagnostics::begin_anew() {
     recent_.clear();
-    recent_apart_.clear();
     windows_ = {};
     selected_ = 0;
-    apart_ = kProcessors;
     pc_ = 0;
 }
 
@@ -128,8 +126,8 @@ const Diagnostics::Window* Diagnostics::busy_other() {
 
 void Diagnostics::note(MmioRecord r) {
     r.processor = static_cast<std::uint8_t>(selected_);
-    const bool apart = selected_ == apart_;
-    std::deque<MmioRecord>& recent = apart ? recent_apart_ : recent_;
+    const bool apart = windows_[selected_].apart;
+    std::deque<MmioRecord>& recent = apart ? windows_[selected_].recent : recent_;
     if (recent.size() == kRecent)
         recent.pop_front();
     recent.push_back(r);
@@ -233,7 +231,7 @@ void Diagnostics::stop(std::string kind, std::uint32_t pc, std::string detail) {
     report_.kind = std::move(kind);
     report_.pc = pc;
     report_.detail = std::move(detail);
-    const std::deque<MmioRecord>& recent = selected_ == apart_ ? recent_apart_ : recent_;
+    const std::deque<MmioRecord>& recent = windows_[selected_].apart ? windows_[selected_].recent : recent_;
     report_.recent.assign(recent.begin(), recent.end());
 }
 
