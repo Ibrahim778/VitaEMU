@@ -23,6 +23,7 @@ public:
     void set_cable(bool in);    // the network's: the PHY's link
     std::function<void(ByteSpan frame)> on_send;  // to the wire, without its check sequence
     void receive(ByteSpan frame);                 // from the wire, the same
+    std::uint64_t dropped() const;                // received frames the full queue has lost
 
     bool pulled_up() const override;
     void begin_bus_reset() override;

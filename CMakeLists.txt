@@ -393,7 +393,8 @@ set(ehci_tests
     )
 
 set(lan9500_tests
-    )
+    lan9500_descriptors lan9500_start lan9500_eeprom lan9500_phy lan9500_send
+    lan9500_receive lan9500_filter lan9500_queue lan9500_unknown lan9500_power)
 
 set(router_tests
     )
