@@ -240,3 +240,50 @@ Remaining, in order:
   Use that MAC as the oracle to confirm which 24 bytes of `ind_key` key the triple-DES and the
   EDE order. Then the 0x4B certificate seam (Stage D): refuse until a captured `{id, cert}` is
   imported.
+
+## Findings while wiring the integration (2026-12-24)
+
+Four discoveries that reshape the remaining plan:
+
+1. **The secure-module channel already works -- Stage A is effectively done.** The passing
+   `kernel_refuses_memory_stick` test boots the real 3.65 firmware with an ordinary stick and
+   observes the refusal sequence `{power on, command 24, command 48, power off}`. The firmware
+   reaches **command 0x48**. In `MsifAuthenticateMedia`, `call_get_key_master_gen_no` runs *before*
+   the 0x48 write, and it goes through `invoke_rm_auth_secure_module` ->
+   `SceSblSmCommForKernel_039C73B1` (loads rmauth_sm via the 0x500201 channel) ->
+   `sceSblSmCommCallFunc(gMsifSmId, 1, ...)` -> `sceSblSmCommStopSm`. For the driver to reach the
+   0x48 write, that whole channel round-trip must have returned >= 0. So the emulator already loads,
+   runs (command 1), and stops rmauth_sm in the Cmep secure kernel today. Earlier "secure modules
+   never run" notes are superseded. `call_set_ind_key` (command 2) uses the same channel, so it
+   works too, and writes the real ind_key to the Bigmac keyslot that the emulator already models.
+
+2. **The MAC key derivation is confirmed.** `rmauthCmd2SetupKey` (rmauth_sm.cpp:219) does
+   `rmauthAes128CbcEncryptZeroIv(mgr, userKey, derivedKey, seed[0:16], 16)` then the same with
+   `seed[16:32] -> derivedKey[16:32]`, i.e. AES-128-CBC with a zero IV over a single 16-byte block,
+   which equals AES-128-ECB. `userKey` is the mediaId. So
+   `ind_key[0:16] = AES-ECB(seed[0:16], mediaId)`, `ind_key[16:32] = AES-ECB(seed[16:32], mediaId)`
+   -- exactly what `card_media_key` computes. The one still-unconfirmed hypothesis is the 3DES MAC
+   key mapping (which 24 of the 32 ind_key bytes, and the EDE order); only the boot-with-card MAC
+   oracle settles it.
+
+3. **The seed's location is pinned.** `s_rmauthSeedTable` is at vaddr **0x80bba8** (module base
+   0x80b000; comment at rmauth_sm.cpp:45), a 256-byte table whose first 32 bytes are the media-key
+   seed. The decrypted module is a single LOAD segment (vaddr 0x80b000, filesz 0xcc0), so the seed
+   is at **segment-relative offset 0xba8** -- i.e. `sce_decrypt(rmauth_sm.self)[0].data[0xba8:0xba8+32]`.
+   In the sceutils `fs_dec/os0/sm/rmauth_sm.elf` the same bytes are at **file offset 0x1ba8**
+   (LOAD p_offset 0x1000 + 0xba8), which gives a key-material-free cross-check: the seed VitaEMU
+   extracts must equal `fs_dec` ELF[0x1ba8:+32]. (Seed BYTES are firmware key material: never
+   committed, logged, or printed -- only the offset, a structural fact, is recorded.)
+
+4. **Host-side SELF decryption exists.** `sce_decrypt(ByteSpan, const KeyStore&)` (firmware/sce.cpp)
+   decrypts a SELF to its segments; `KeyStore::load_sceutils_dir` loads the keys. So the seed can be
+   read at load time from the firmware the user already supplies to the emulator -- never built in.
+
+**Revised remaining plan** (Stage A struck; the channel works):
+- Increment 5 -- seed extraction: `rmauth_media_seed(module)` reads offset 0xba8; a firmware-gated
+  test cross-checks it against `fs_dec` ELF[0x1ba8]. Then `--memory-card`: decrypt os0:/sm/rmauth_sm.self,
+  extract the seed, attach a `CardAuth` card with it (+ the imported identity/cert).
+- Increment 6 -- boot-with-card integration: boot the real firmware with the auth card and confirm
+  it reaches and passes 0x49 (the MAC) and 0x4B (the cert). This is the MAC-mapping oracle: if the
+  console's recomputed MAC rejects the card (-202), adjust the 3DES key mapping in `card_media_mac`
+  until the real driver accepts it. Slow loop (~minutes/boot).

@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "hw/board/card_auth.h"
+#include "firmware/card_seed.h"
+#include "firmware/sce.h"
+#include "firmware/keys.h"
+#include "common/io.h"
+#include <filesystem>
 #include "hw/board/memory_stick.h"
 #include "hw/soc/msif.h"
 #include "hw/soc/pervasive.h"
@@ -14,6 +19,8 @@
 #include "machine/plugs.h"
 #include "machine/vita_machine.h"
 #include "test_util.h"
+
+using fs_path = std::filesystem::path;
 
 using namespace vitaemu;
 
@@ -776,6 +783,32 @@ void card_presents_certificate() {
     CHECK(!diag.stopped());
 }
 
+// The media-key seed sits at offset 0xba8 in the decrypted rmauth_sm LOAD segment (vaddr 0x80bba8,
+// base 0x80b000). rmauth_media_seed must read those 32 bytes, and refuse a module too small.
+void card_seed_from_module() {
+    Bytes module(0xcc0, 0x11);
+    for (int i = 0; i < 32; i++)
+        module[vitaemu::kRmauthSeedOffset + i] = static_cast<std::uint8_t>(0x30 + i);
+    const auto seed = vitaemu::rmauth_media_seed(module);
+    CHECK(Bytes(seed.begin(), seed.end()) == Bytes(module.begin() + vitaemu::kRmauthSeedOffset,
+                                                   module.begin() + vitaemu::kRmauthSeedOffset + 32));
+    CHECK(throws<std::out_of_range>([] { vitaemu::rmauth_media_seed(Bytes(vitaemu::kRmauthSeedOffset + 8, 0)); }));
+}
+
+// The seed VitaEMU decrypts from the real rmauth_sm.self must equal the same bytes in sceutils'
+// own decrypted ELF (fs_dec, file offset 0x1ba8) -- a key-material-free check that pins the offset
+// and VitaEMU's SELF decryption. Skips without the firmware.
+void card_seed_matches_firmware() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    const vitaemu::KeyStore keys = vitaemu::KeyStore::load_sceutils_dir(key_dir);
+    const Bytes self = vitaemu::read_file(fw / "fs" / "os0" / "sm" / "rmauth_sm.self");
+    const auto seed = vitaemu::rmauth_media_seed_from_self(self, keys);
+    const Bytes elf = vitaemu::read_file(fw / "fs_dec" / "os0" / "sm" / "rmauth_sm.elf");
+    CHECK(elf.size() >= 0x1ba8 + 32);
+    CHECK(Bytes(seed.begin(), seed.end()) == Bytes(elf.begin() + 0x1ba8, elf.begin() + 0x1ba8 + 32));
+}
+
 }  // namespace
 
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -794,4 +827,6 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
     tests["card_authenticates"] = card_authenticates;
     tests["card_presents_certificate"] = card_presents_certificate;
+    tests["card_seed_from_module"] = card_seed_from_module;
+    tests["card_seed_matches_firmware"] = card_seed_matches_firmware;
 }
