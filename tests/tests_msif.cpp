@@ -248,7 +248,7 @@ void memory_stick_answers() {
 
 // What an ordinary stick could do and this one does not have stops the run by its name.
 void memory_stick_not_modelled() {
-    for (const unsigned code : {0x10u, 0x11u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
+    for (const unsigned code : {0x10u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
         Rig rig;
         rig.w(0x30, 2, 0xE001);
         rig.w(0x34, 4, code);
@@ -1131,11 +1131,28 @@ void memory_stick_power_class() {
     CHECK(!diag.stopped());
 }
 
+// A mounted card is told to sleep when the console suspends: command 17 (0x11). It takes it and
+// reports done, as it does for a STOP. The model does not track a sleeping card and keeps answering
+// afterward (docs/STANDINS.md). A plain Memory Stick is never sent it.
+void memory_stick_sleeps() {
+    Diagnostics diag;
+    MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
+    stick.set_power(true);
+    (void)stick.begun();
+    stick.finish();
+    CHECK(stick.take(tpc::command, Bytes{0x11}));
+    CHECK(stick.begun() == MemoryStick::kThink);
+    stick.finish();
+    CHECK(stick.interrupt() == MemoryStick::kDone);
+    CHECK(!diag.stopped());
+}
+
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["memory_stick_sizes"] = memory_stick_sizes;
     tests["memory_stick_answers"] = memory_stick_answers;
     tests["memory_stick_not_modelled"] = memory_stick_not_modelled;
     tests["memory_stick_power_class"] = memory_stick_power_class;
+    tests["memory_stick_sleeps"] = memory_stick_sleeps;
     tests["msif_registers"] = msif_registers;
     tests["msif_packets"] = msif_packets;
     tests["msif_programs"] = msif_programs;

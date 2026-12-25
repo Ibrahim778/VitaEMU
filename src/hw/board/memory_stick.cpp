@@ -223,6 +223,9 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     // performance mode the console picked from what the card advertised, and reports done.
     // It reads and writes nothing; the value is not checked here (docs/STANDINS.md).
     case 0x16: return later(kDone, kThink);
+    // SLEEP: a mounted card is told to sleep when the console suspends. It reports done. The
+    // model keeps answering afterward: it tracks no sleeping card (docs/STANDINS.md).
+    case 0x11: return later(kDone, kThink);
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
     // The last is for its certificate, which a card may lack here.
     case 0x48: case 0x49: case 0x4A: case 0x4B:
