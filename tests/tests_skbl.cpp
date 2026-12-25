@@ -918,6 +918,47 @@ void kernel_refuses_memory_stick() {
 
 }  // namespace
 
+// The real firmware and an ordinary SD card in the memory card slot (--sd-card). The kernel mounts it
+// without the proof of a Vita memory card, and keeps the slot's supply on.
+void kernel_takes_sd_card() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    std::vector<std::string> said;
+    s.vm.cmep.diag.set_sink([&](const std::string& line) {
+        const std::size_t at = line.find("memory stick: ");
+        if (at != std::string::npos)
+            said.push_back(line.substr(at + 14));
+    });
+    s.vm.cmep.diag.enable(Channel::Emmc, true);
+    constexpr std::uint32_t kSectors = 65536, kFirst = 0x800;
+    auto file = std::make_shared<MemoryBlockDevice>(kSectors);
+    Bytes mbr(512);
+    mbr[0x1BE + 4] = 7;
+    wr32(mbr, 0x1BE + 8, kFirst);
+    wr32(mbr, 0x1BE + 12, kSectors - kFirst);
+    wr16(mbr, 0x1FE, 0xAA55);
+    file->write_bytes(0, mbr);
+    format_exfat(*file, kFirst, kSectors - kFirst, 1);
+    s.vm.attach_sd_card(file);
+    Controls in;
+    in.memory_stick = true;
+    s.vm.set_controls(in);
+    for (unsigned i = 0; i < 30000 && said.size() < 4 && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);
+    for (unsigned i = 0; i < 500 && !s.vm.cmep.diag.stopped(); i++)
+        s.vm.run(1'000'000);  // it would have taken the supply away by now
+    for (const std::string& line : said)
+        std::printf("%s\n", line.c_str());
+    CHECK(!s.vm.cmep.diag.stopped());
+    const std::vector<MachineEvent>& events = s.vm.cmep.events();
+    CHECK(std::count_if(events.begin(), events.end(), [](const MachineEvent& e) { return e.kind == "sd card" && e.text == "the firmware's memory card driver takes it"; }) == 1);
+    CHECK(said.size() >= 4 && said[0] == "power on" && said[1] == "command 24" && said[2] == "command 20");
+    for (const char* never : {"power off", "command 48", "command 4b"})
+        CHECK(std::find(said.begin(), said.end(), never) == said.end());
+}
+
 // The real firmware and a Vita memory card without a certificate. With the seed from the firmware and
 // any media id the card passes the console's challenge: command 0x4A is the console's own proof, which
 // it sends only when the card's MAC is the one it worked out. Then it looks at the exFAT volume and
@@ -993,6 +1034,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
     tests["kernel_refuses_memory_stick"] = kernel_refuses_memory_stick;
     tests["kernel_memory_card_authenticates"] = kernel_memory_card_authenticates;
+    tests["kernel_takes_sd_card"] = kernel_takes_sd_card;
     tests["card_seed_from_emmc"] = card_seed_from_emmc;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };

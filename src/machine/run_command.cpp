@@ -205,6 +205,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the monitor needs the syscon's firmware");
     if (request.memory_stick && !request.syscon)
         throw std::invalid_argument("the memory stick needs the syscon's firmware");
+    if (request.sd_card && (request.memory_card || !request.memory_stick))
+        throw std::invalid_argument("the SD card needs a file, and is no memory card of the Vita's");
     if (request.memory_card && !request.memory_stick)
         throw std::invalid_argument("the memory card has nothing on it: it needs a memory stick's file");
     Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value(), request.memory_stick != nullptr);
@@ -305,7 +307,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (next.hdmi_cable != user.hdmi_cable)
             say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
         if (next.memory_stick != user.memory_stick)
-            say(next.memory_stick ? "memory stick: it is in" : "memory stick: it is out");
+            say(std::string(request.sd_card ? "sd card" : "memory stick") + (next.memory_stick ? ": it is in" : ": it is out"));
         if (next != user)
             on->set_controls(user = next);
     };
@@ -372,6 +374,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.memory_stick) {
             if (request.memory_card)
                 on->attach_memory_card(request.memory_stick, *request.memory_card);
+            else if (request.sd_card)
+                on->attach_sd_card(request.memory_stick);
             else
                 on->attach_memory_stick(request.memory_stick);
             on->set_memory_stick(user.memory_stick);

@@ -13,6 +13,7 @@
 #include "common/io.h"
 #include <filesystem>
 #include "hw/board/memory_stick.h"
+#include "machine/card_check.h"
 #include "hw/soc/msif.h"
 #include "hw/soc/pervasive.h"
 #include "machine/input_script.h"
@@ -788,6 +789,87 @@ void memory_stick_in_the_machine() {
     }
 }
 
+// An SD card in this slot: the controller shows its sectors to the driver as the extended kind of
+// card, which has room for its size, and never as a card that can prove itself.
+void sd_card_in_the_slot() {
+    Diagnostics diag;
+    auto file = std::make_shared<MemoryBlockDevice>(2048);
+    MemoryStick card(file, diag, MemoryStick::SdCard{});
+    card.set_power(true);
+    (void)card.begun();
+    card.finish();
+    const auto command = [&](const Bytes& bytes) {
+        CHECK(card.take(tpc::long_command, bytes));
+        (void)card.begun();
+        card.finish();
+        return card.interrupt();
+    };
+    CHECK(command({0x24, 0, 1, 0, 0, 0, 0}) == MemoryStick::kData);
+    Bytes a(512);
+    CHECK(card.give(tpc::read_long_data, a));
+    const auto big = [&](std::size_t at) { return std::uint64_t{a[at]} << 24 | a[at + 1] << 16 | a[at + 2] << 8 | a[at + 3]; };
+    const std::size_t info = big(0x10);
+    CHECK(a[0x18] == 0x13 && a[info] == 3 && big(info + 6) * big(info + 32) == 2048);
+    CHECK(std::string(a.begin() + info + 64, a.begin() + info + 80) == std::string("VitaEMU SD card\0", 16));
+    for (unsigned code = 0x48; code <= 0x4B; code++)
+        CHECK(command({static_cast<std::uint8_t>(code), 0, 0, 0, 0, 0, 0}) == MemoryStick::kRefused);
+    CHECK(command({0x21, 0, 1, 0, 0, 7, 0xFF}) == MemoryStick::kData);
+    CHECK(card.take(tpc::write_long_data, pattern(9)));
+    (void)card.begun();
+    card.finish();
+    CHECK(command({0x20, 0, 1, 0, 0, 7, 0xFF}) == MemoryStick::kData);
+    CHECK(card.give(tpc::read_long_data, a) && a == pattern(9) && file->read_bytes(2047 * 512, 512) == a);
+    CHECK(!diag.stopped());
+    // Larger than any Memory Stick PRO, and what no such card can be.
+    struct Sized : BlockDevice {
+        explicit Sized(std::uint64_t n) : sectors(n) {}
+        std::uint64_t sectors;
+        std::uint64_t sector_count() const override { return sectors; }
+        void read(std::uint64_t, std::uint32_t, std::span<std::uint8_t>) override {}
+        void write(std::uint64_t, std::uint32_t, ByteSpan) override {}
+    };
+    const auto make = [&](std::uint64_t n) { MemoryStick c(std::make_shared<Sized>(n), diag, MemoryStick::SdCard{}); };
+    CHECK(!throws<FormatError>([&] { make(1ull << 29); }) && !throws<FormatError>([&] { make((1ull << 32) - 32); }));
+    for (const std::uint64_t n : {0ull, 33ull, 1ull << 32})
+        CHECK(throws<FormatError>([&] { make(n); }));
+}
+
+// The driver's function that asks a card for its proof, by the numbers of the commands it sends.
+void card_check_found() {
+    const auto put = [](Bytes& m, std::size_t at, std::initializer_list<std::uint8_t> b) { std::copy(b.begin(), b.end(), m.begin() + at); };
+    const auto function = [&](Bytes& m, std::size_t at) {
+        put(m, at, {0x2D, 0xE9, 0xF0, 0x4F});
+        put(m, at + 0x64, {0x48, 0x21, 0x20, 0x22});
+        put(m, at + 0x80, {0x49, 0x21, 0x40, 0x22});
+        put(m, at + 0x150, {0x4A, 0x21});
+    };
+    const Bytes answer = {0x00, 0x20, 0x70, 0x47};  // movs r0, #0; bx lr
+    Bytes m(0x4000);
+    CHECK(skip_card_check(m).empty() && m == Bytes(0x4000));
+    function(m, 0x15FC);
+    function(m, 0x4000 - 0x152);  // up to the very end; not at a multiple of 4
+    function(m, 0x2984);
+    m[0x2984 + 0x80] = 0x4B;  // another function
+    const Bytes before = m;
+    CHECK(skip_card_check(m) == std::vector<std::size_t>{0x15FC});
+    CHECK(std::equal(answer.begin(), answer.end(), m.begin() + 0x15FC));
+    std::copy_n(before.begin() + 0x15FC, 4, m.begin() + 0x15FC);
+    CHECK(m == before);  // nothing else changed
+    skip_card_check(m);
+    CHECK(skip_card_check(m) == std::vector<std::size_t>{0x15FC});  // it still stands
+    for (const std::size_t size : {0u, 3u, 0x151u}) {
+        Bytes small(size);
+        CHECK(skip_card_check(small).empty());
+    }
+}
+
+void sd_card_script() {
+    const auto steps = parse_input_script("100 sd card in\n200 sd card out\n");
+    CHECK(steps.size() == 2 && steps[0].controls.memory_stick && !steps[1].controls.memory_stick);
+    for (const char* wrong : {"100 sd card", "100 sd in", "100 sd card up"})
+        CHECK(throws<std::invalid_argument>([&] { parse_input_script(wrong); }));
+}
+
 void memory_stick_script() {
     Controls start;
     start.memory_stick = true;
@@ -1189,6 +1271,9 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["pervasive_memory_card"] = pervasive_memory_card;
     tests["memory_stick_in_the_machine"] = memory_stick_in_the_machine;
     tests["memory_stick_script"] = memory_stick_script;
+    tests["sd_card_in_the_slot"] = sd_card_in_the_slot;
+    tests["card_check_found"] = card_check_found;
+    tests["sd_card_script"] = sd_card_script;
     tests["card_media_key_derivation"] = card_media_key_derivation;
     tests["card_media_mac_reference"] = card_media_mac_reference;
     tests["card_auth_mac_challenge"] = card_auth_mac_challenge;

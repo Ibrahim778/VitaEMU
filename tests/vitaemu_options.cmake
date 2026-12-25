@@ -13,6 +13,8 @@ foreach(case
         "--scene;garden"
         "--trace;mmio,keys"
         "--memory-stick;stick.img;--syscon;model"
+        "--sd-card;card.img;--syscon;model"
+        "--sd-card;card.img;--memory-stick;stick.img"
         "--usb-hub;--network;test;--network-adapter;realtek"
         "--arm-script")
     list(GET case 0 option)

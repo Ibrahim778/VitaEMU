@@ -1,5 +1,6 @@
 // An ordinary Memory Stick PRO, with a file behind it: what it says when the host's packets
 // (TPCs) come. It has no certificate of a Vita memory card and says so to whoever asks for one.
+// The slot takes an SD card too: then the same packets reach that card's sectors.
 // docs/hardware/msif.md.
 #pragma once
 
@@ -36,6 +37,10 @@ public:
     // `card` it is a Vita memory card: it answers the console's challenge (commands 0x48-0x4A), and
     // presents its certificate at 0x4B, or refuses that if it has none.
     MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::optional<CardAuth> card = std::nullopt);
+    // An ordinary SD card instead, of up to 2 TB less a block. No real slot takes one: the adapter
+    // that would be between them is part of this. It has no proof either.
+    struct SdCard {};
+    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, SdCard);
 
     void set_power(bool on);  // it begins anew with each supply: on the serial bus
     bool powered() const { return power_; }
@@ -51,6 +56,7 @@ public:
     std::uint8_t interrupt() const { return interrupt_; }
 
 private:
+    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, Bytes attributes);
     void run(unsigned command, std::uint32_t count, std::uint32_t address);
     void later(std::uint8_t interrupt, Picoseconds time);
     void not_modelled(const std::string& what);

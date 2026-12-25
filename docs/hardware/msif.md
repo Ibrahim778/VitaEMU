@@ -1,4 +1,4 @@
-# The memory card slot: its controller (MSIF), an ordinary Memory Stick and a Vita memory card
+# The memory card slot: its controller (MSIF), an ordinary Memory Stick, a Vita memory card and an SD card
 
 Sources: `msif.elf`, `sdstor.elf`, `lowio.elf` and `syscon.elf` of 3.65, read as specification; psp2
 `sys/internal/driver/src/msif` and the wiki's pages on MSIF for names and for what consoles showed,
@@ -14,8 +14,8 @@ of an ordinary stick, which answers "command refused". The driver gives up, the 
 (`SceSdstor`) takes the slot's supply away, and there is no `ux0:` from it. There is no other way
 through the driver for a stick without the proof: the code for sticks with FAT comes after it.
 
-A Vita memory card proves itself with a certificate signed by Sony. There is none here, nothing
-passes that check without one, and nothing goes round it.
+A Vita memory card proves itself with a certificate signed by Sony. There is none here, and nothing
+passes that check without one. Only `--sd-card` leaves it out, below.
 
 `vitaemu run --memory-stick <file>` puts such a stick in the slot. It is off by default. With
 `--input`, `<ms> memory stick in` and `out` move it. The file is only read. It has 32 sectors or
@@ -63,6 +63,31 @@ takes the supply away, as there is no certificate. In a run it tries several tim
 stick it tries once. What it does after a certificate that is right has not been seen: that needs a
 real card's. The card can be written to: the two programs with which the 3.65 driver writes, one for
 each width of the bus, run on the model as they are in the firmware (`msif_driver_writes`).
+
+## An SD card instead
+
+`--sd-card <file>` makes this controller take an ordinary SD card in place of Sony's. It is optional, and
+without it nothing in this section happens. Two things make it work:
+
+- **The card.** The controller is given the SD card's sectors as a card of the extended kind, whose sizes have
+  32 bits: whole blocks of 16 KB, less than 2 TB. It refuses `0x48` to `0x4B` like any card without Sony's proof.
+- **The driver.** One function sends `0x48` to `0x4A` and returns the capacity from the card's identity. Both of its
+  callers, the mount and the reading of the media id, take 0 for "no certificate to ask for", and go on without `0x4B`. When
+  the slot gets its supply, that function is found in DRAM by the commands it sends and made to return 0 at once.
+  It is the same in 3.65 and 4.00. With another firmware nothing is changed, the run says so, and the card is refused.
+
+What the 3.65 firmware does then, seen in runs with cards of 8, 32 and 64 GB:
+
+| When | What it does |
+|---|---|
+| the card is empty, or comes from a PC | offers to format it. After that it restarts, and uses the card |
+| it was formatted by a console | mounts it at once: `ux0:`, with the usual directories |
+| taken out while it runs | "The memory card has been removed", and a restart, even if the card is back in the slot by then |
+| the console's card in its own eMMC is on | that one is `ux0:`; the SD card is not |
+
+The console formats a card from a PC for a reason: it looks for Sony's own partition table in sector 0, with a
+partition for the media id (code 13, at sector `0x8000`) and the exFAT one (code 8, at `0x10000`). Beside it stands an
+ordinary entry of a PC's table for the exFAT partition, so a PC should be able to read the card; that was not tried.
 
 ## Around it
 

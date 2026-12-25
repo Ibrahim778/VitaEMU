@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace vitaemu {
@@ -11,7 +12,7 @@ namespace {
 constexpr unsigned kType = 0x04, kParameters = 0x10, kCount = 0x11, kAddress = 0x13;
 constexpr std::uint8_t kTypePro = 1;           // the class beside it, 0: a Memory Stick PRO
 constexpr std::uint8_t kSerial = 0x80;         // of the first parameter; 0: four bits
-constexpr std::size_t kInfoAt = 0x1A0, kInfoSize = 96;
+constexpr std::size_t kInfoAt = 0x1A0, kInfoSize = 96, kIdAt = 64;
 constexpr std::uint64_t kMostSectors = 1ull << 26;  // 32 GB
 constexpr std::uint32_t kMostBlocks = 0xF800;
 constexpr std::uint32_t kCardBlock = 32;  // sectors
@@ -56,18 +57,8 @@ Bytes attributes_for(std::uint64_t sectors) {
     return a;
 }
 
-// The same of a Vita memory card. It is the extended kind, whose sizes have 32 bits. The driver asks
-// only that kind for its certificate: a card that called itself ordinary would get by without one.
-// Which of the two entries a real card has, 0x13 or 0x14, is not known; the driver takes both.
-Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
-    // The driver's own rule: no more than the card's identity says, and at least half of it.
-    const std::uint64_t most = exponent >= 10 && exponent <= 40 ? (1ull << exponent) / kSectorSize : 0;
-    if (!most)
-        throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) + " bytes, as this one's identity says");
-    if (sectors > most || sectors < most / 2 || sectors % kCardBlock)
-        throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) + " bytes: its file must have " +
-                          std::to_string(most / 2) + " to " + std::to_string(most) + " sectors of 512 bytes, in blocks of " +
-                          std::to_string(kCardBlock));
+// The extended kind, whose sizes have 32 bits.
+Bytes extended_attributes_for(std::uint64_t sectors) {
     const auto put32 = [](Bytes& out, std::size_t at, std::uint32_t v) {
         put16(out, at, v >> 16);
         put16(out, at + 2, v & 0xFFFF);
@@ -86,7 +77,40 @@ Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
     return a;
 }
 
+// An SD card in this slot. The driver counts its sectors in 32 bits. The name stands where a card has
+// its media id, which the firmware takes from here when there is no proof.
+Bytes sd_attributes_for(std::uint64_t sectors) {
+    if (!sectors || sectors % kCardBlock || sectors >> 32)
+        throw FormatError("the SD card's file must be a whole number of " + std::to_string(kCardBlock / 2) +
+                          " KB blocks, and less than 2 TB");
+    Bytes a = extended_attributes_for(sectors);
+    constexpr std::string_view kName = "VitaEMU SD card";
+    std::copy(kName.begin(), kName.end(), a.begin() + kInfoAt + kIdAt);
+    return a;
+}
+
+// The same of a Vita memory card. It is the extended kind, whose sizes have 32 bits. The driver asks
+// only that kind for its certificate: a card that called itself ordinary would get by without one.
+// Which of the two entries a real card has, 0x13 or 0x14, is not known; the driver takes both.
+Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
+    // The driver's own rule: no more than the card's identity says, and at least half of it.
+    const std::uint64_t most = exponent >= 10 && exponent <= 40 ? (1ull << exponent) / kSectorSize : 0;
+    if (!most)
+        throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) + " bytes, as this one's identity says");
+    if (sectors > most || sectors < most / 2 || sectors % kCardBlock)
+        throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) + " bytes: its file must have " +
+                          std::to_string(most / 2) + " to " + std::to_string(most) + " sectors of 512 bytes, in blocks of " +
+                          std::to_string(kCardBlock));
+    return extended_attributes_for(sectors);
+}
+
 }  // namespace
+
+MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, Bytes attributes)
+    : storage_(std::move(storage)), diag_(diag), attributes_(std::move(attributes)) {}
+
+MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, SdCard)
+    : MemoryStick(storage, diag, sd_attributes_for(storage->sector_count())) {}
 
 MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::optional<CardAuth> card)
     : storage_(std::move(storage)),

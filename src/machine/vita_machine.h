@@ -167,7 +167,10 @@ public:
     void attach_memory_stick(std::shared_ptr<BlockDevice> storage);
     // The same with a Vita memory card, which `card` proves itself as.
     void attach_memory_card(std::shared_ptr<BlockDevice> storage, CardAuth card);
-    // In or out, which set_controls does too. std::logic_error if it goes in without attach_memory_stick.
+    // An ordinary SD card in that slot. Whenever the slot gets its supply the firmware's driver is
+    // changed in memory so that it takes the card (card_check.h).
+    void attach_sd_card(std::shared_ptr<BlockDevice> storage);
+    // In or out, which set_controls does too. std::logic_error if it goes in and there is none.
     void set_memory_stick(bool in);
     Msif& msif() { return *msif_; }
 
@@ -355,6 +358,10 @@ private:
     std::shared_ptr<OledPanel> oled_;
     std::unique_ptr<HdmiTransmitter> hdmi_;
     std::shared_ptr<Msif> msif_;
+    void let_sd_card_in();
+    bool sd_card_ = false;                 // what is in the slot is one
+    std::vector<std::size_t> card_check_;  // where in DRAM the driver was changed for it
+    bool sd_card_said_ = false;
     std::unique_ptr<MemoryStick> stick_;
     std::shared_ptr<Venezia> venezia_;
     std::shared_ptr<Vip> vip_;

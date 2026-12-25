@@ -16,6 +16,8 @@ The firmware boots from the first loader to the home screen, which answers to to
 Its own applications start from there: Settings, Browser, Trophies, Videos, Music, Photos with the
 cameras, Email, Calendar, Content Manager, near. No game or homebrew has been tried yet.
 
+An ordinary SD card, as a file, can take the place of Sony's memory card (`--sd-card`, "A memory card" below). It is optional.
+
 Content Manager reaches a PC over an emulated USB cable (`--usb`, below): Videos, Music and Photos play
 and show what is there. With `--network` the console has a wired network, and its Browser opens web pages.
 
@@ -25,12 +27,12 @@ and show what is there. With `--network` the console has a wired network, and it
   Starting up does not: the home screen is there after 20 to 25 seconds, while the console's own clock counts 13.
   Opening an application can be up to 3 times slower than on the console for a second or two.
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
-- **A memory card in the slot.** The slot and its controller are emulated, and `--memory-stick` puts
-  an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65 firmware
-  does, since only a Vita card with its Sony certificate passes. `--memory-card` makes a Vita card of
+- **Sony's own memory cards.** Without `--sd-card` the firmware's check of the card in the slot is untouched.
+  `--memory-stick` puts an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65
+  firmware does, since only a Vita card with its Sony certificate passes. `--memory-card` makes a Vita card of
   it: that one passes the console's challenge, and is then asked for its certificate. The certificate
-  has to come from a card of your own, and nothing here reads it off one yet; without it the console
-  turns the card away. A card inside the console's own storage works.
+  has to come from a card of your own, and nothing here reads it off one; without it the console
+  turns the card away.
 - **Anything in the game card slot.** Firmware 3.65 takes an ordinary SD card there only in manufacturing
   mode, which VitaEMU does not switch on.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs
@@ -178,6 +180,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
             [--battery <percent>] [--hdmi <file>] [--scene room]
+            [--sd-card <file> | --memory-stick <file> [--memory-card <file>]]
 ```
 
 `run` puts the security processor in the state its boot ROM leaves it in (the loader
@@ -244,6 +247,8 @@ reported as information ("stopped beyond what this build models"). Anything else
   battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %.
 - `--hdmi <file>` connects a monitor to the kit's HDMI socket and writes what it shows at the end of the run to a PNG file.
   The firmware switches HDMI on by itself, at 720p, and sends its sound there. There is no HDCP.
+- `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
+  `sd card in` in an `--input` file move it.
 - `--scene room` puts a made-up room round the console. Both cameras see it from how the console is held; without it they
   see a test card. A console installed earlier needs `vitaemu-fw console motion` once, for the right calibration of the
   accelerometer: without it a panorama stays at its first picture.
@@ -255,7 +260,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   `vitaemu-kit` (below). It sets the kit's DIP switch 195, so such a run differs from one without it. A console made with
   `--release` says nothing there.
 - `--keep-writes` puts what the console writes to its storage into the image or the overlay, and what
-  it writes to a memory card into `--memory-stick`'s file.
+  it writes to a card in the slot into the file of `--sd-card` or `--memory-stick`.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
 - `--measure` prints, for each second of the machine's clock, how long it took and what each processor
@@ -287,11 +292,27 @@ another console is refused. The new console's keys are generated, like any other
 only with `--network-imported` as well, because the real kit has the same identity. PlayStation Network's names are refused for it
 as for every console. Do not pass its folder on.
 
-`console card D:\vita\console1 on` gives the console a memory card: a partition of its own eMMC,
-as the consoles with built-in storage have. Photos and Music need one. A card for the slot is
-not emulated: a real one holds a certificate that Sony signed.
+**A memory card.** Photos, Music and others need one. There are two ways to have it; use one of them.
 
-`vitaemu-fw put holiday.mp4 video/holiday.mp4 --image D:\vita\emmc.img` copies a file onto that card,
+*An SD card in the slot.* The card is a file with all of its sectors. Make an empty one (here 32 GB, which takes
+room on the PC only as it fills up), and start with it:
+
+```powershell
+$null = New-Item D:\vita\card.img; fsutil sparse setflag D:\vita\card.img; fsutil file seteof D:\vita\card.img 34359738368
+.\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window --keep-writes --sd-card D:\vita\card.img
+```
+
+The console offers to format it, restarts, and from then on it is the memory card, `ux0:`. It does the same with
+an image of a real SD card that no Vita has formatted, and all that was on it is lost, as with any new card. The file
+can have up to 2 TB. Sony's driver for the slot asks each card for a proof that only Sony's cards have. With
+`--sd-card`, and only then, the emulator leaves that question out in the running console's memory (firmware 3.65 and
+4.00, tried with 3.65); its storage does not change ([STANDINS](docs/STANDINS.md), 375).
+
+*A card inside the console.* `console card D:\vita\console1 on` gives the console a partition of its own eMMC
+as its memory card, as the consoles with built-in storage have. While it is on, it is `ux0:` and an SD card in the slot is not:
+`console card D:\vita\console1 off` changes that.
+
+`vitaemu-fw put holiday.mp4 video/holiday.mp4 --image D:\vita\emmc.img` copies a file onto the card inside the console,
 while the console is not running (pictures to `picture/`, music to `music/`). Videos does not list
 a file that arrived this way, not even after Safe Mode has rebuilt the database: it shows what Content
 Manager brought from a PC.

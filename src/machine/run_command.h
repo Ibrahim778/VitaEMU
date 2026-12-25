@@ -97,6 +97,8 @@ struct RunRequest {
     std::shared_ptr<BlockDevice> memory_stick;
     // Makes a Vita memory card of `memory_stick`, which holds what is on it.
     std::optional<CardAuth> memory_card;
+    // `memory_stick` is what an ordinary SD card holds, and the firmware is made to take it there.
+    bool sd_card = false;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;

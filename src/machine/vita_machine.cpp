@@ -19,6 +19,7 @@
 #include "hw/soc/soc_timer.h"
 #include "hw/soc/spi_master.h"
 #include "machine/audio_path.h"
+#include "machine/card_check.h"
 
 namespace vitaemu {
 
@@ -612,6 +613,30 @@ void VitaMachine::attach_memory_card(std::shared_ptr<BlockDevice> storage, CardA
     stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, std::move(card));
 }
 
+void VitaMachine::attach_sd_card(std::shared_ptr<BlockDevice> storage) {
+    if (stick_)
+        throw std::logic_error("VitaMachine: there is a memory stick already");
+    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, MemoryStick::SdCard{});
+    sd_card_ = true;
+}
+
+// The driver is there by the time it gives the slot its supply, and the card is not ready yet.
+void VitaMachine::let_sd_card_in() {
+    const std::span<std::uint8_t> dram = cmep.dram()->bytes();
+    const auto stands = [&](std::size_t at) {
+        const std::size_t end = std::min(at + 0x200, dram.size());
+        return !skip_card_check(dram.subspan(at, end - at)).empty();
+    };
+    if (card_check_.empty() || !std::all_of(card_check_.begin(), card_check_.end(), stands))
+        card_check_ = skip_card_check(dram);
+    for (const std::size_t at : card_check_)
+        for (const auto& core : cores_)
+            core->apply({ArmMaintenance::What::Code, static_cast<Addr>(armmap::dram + (at & ~std::size_t{31}))});
+    if (!std::exchange(sd_card_said_, true))
+        cmep.event("sd card", card_check_.empty() ? "this firmware's memory card driver is not the one of 3.65 or 4.00: it will refuse the card"
+                                                  : "the firmware's memory card driver takes it");
+}
+
 void VitaMachine::set_memory_stick(bool in) {
     if (in && !stick_)
         throw std::logic_error("VitaMachine: there is no memory stick to put in");
@@ -681,7 +706,13 @@ void VitaMachine::attach_ernie(std::unique_ptr<ErnieBoard> board) {
         cmep.gpio(0).set_input(4, !done);  // the board inverts the line (docs/STANDINS.md)
     });
     ernie_->on_soc([this](bool on) { powered_off_ = powered_off_ || !on; });
-    ernie_->on_card_power([this](bool on) { msif_->set_power(on); });
+    ernie_->on_card_power([this](bool on) {
+        msif_->set_power(on);
+        if (!on || !sd_card_)
+            return;
+        scheduler.schedule(now() - scheduler.now(), [this] { let_sd_card_in(); });  // when no core is running
+        wake_ends_slice();
+    });
     msif_->set_power(ernie_->card_power());
     cmep.gpio(0).set_input(4, !ernie_->drives_high(5, 7));
 }

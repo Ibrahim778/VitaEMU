@@ -131,6 +131,12 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (stick != "stick" || (where != "in" && where != "out"))
             throw std::invalid_argument("the memory stick goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
+    } else if (what == "sd") {  // in the same slot
+        std::string card, where;
+        in >> card >> where;
+        if (card != "card" || (where != "in" && where != "out"))
+            throw std::invalid_argument("the SD card goes in or out");
+        out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
     } else if (what == "tilt") {
         const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
         move(out, at, duration(in), [pitch, roll](Controls::Motion& m, int left) {
