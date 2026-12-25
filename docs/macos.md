@@ -11,6 +11,7 @@ way, and what has been tried.
 | A touch of a closed page | An access violation, caught by a vectored handler | `SIGBUS` (`SIGSEGV` on Linux), caught by a signal handler that waits in the same way. Signals for other places go to the handler that was there before | `src/core/ram.cpp` |
 | Eight pixels at a time | AVX2 and F16C | The same code, in NEON through SIMDe | `src/common/simd.h` |
 | The lesser and the greater of two numbers | The second one if either is not a number | The same. Clang would make instructions of SIMDe's that differ for a signalling NaN, so `simd.h` has its own | `src/common/simd.h` |
+| A float that an int cannot hold, or that is not a number, made an int | The least int | The nearest int, or 0 if it is not a number. The PSP's graphics engine reads the level of a texture and a vertex's colour from numbers the guest chooses, so it looks at them first | `src/hw/psp/ge_draw.cpp`, `src/hw/gpu/texture.cpp` |
 | The video decoder | SSE2 | The same code, in NEON through SIMDe | `src/video/h264` |
 | Products and sums | Two steps, each rounded | An ARM compiler makes one of them, with other last bits. `-ffp-contract=off` forbids it | `CMakeLists.txt` |
 | The window | Win32, on a thread of its own | Cocoa, on the program's first thread, as macOS demands; the emulator goes on another one | `tools/vitaemu/window_mac.mm` |

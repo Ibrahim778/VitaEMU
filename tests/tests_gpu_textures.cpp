@@ -127,6 +127,12 @@ void gpu_texture_numbers() {
     CHECK(is(m, 0x9A, 0, {3u << 30 | 448u << 20 | 512u << 10 | 480}, {1, 2, 0.5f, 1}));
     CHECK(is(m, 0x9A, 1, {3u << 30 | 448u << 20 | 512u << 10 | 480}, {0.5f, 2, 1, 1}));
     CHECK(is(m, 0x0F, 0, {0x0000'FFFF}, {1, 0, 0, 0}) && is(m, 0x10, 0, {0x8001'7FFF}, {1, -1, 0, 0}) && is(m, 0x11, 0, {0xC000'3C00}, {1, -2, 0, 0}));
+    {  // given as stored, what is no number is 0
+        const float no_number = pixel(one(m, 0x1A, 0, {31u << 6 | 1}), 0)[0];
+        float from[4][64] = {{no_number}, {no_number}, {1}, {no_number}};
+        std::uint32_t out[4][64];
+        CHECK(std::isnan(no_number) && one(m, 0x0C, 0, {}).registers(Texture::As::Stored, 4, from, out, 1) == 1 && out[0][0] == 0xFF'0000);
+    }
     CHECK(is(m, 0x12, 0, {0xBFC0'0000}, {-1.5f, 0, 0, 0}) && is(m, 0x13, 0, {0xBFC0'0000}, {1.5f, 0, 0, 0}));
     CHECK(is(m, 0x1E, 0, {0x3F80'0000, 0xC040'0000}, {1, -3, 0, 0}));
     // Three mantissas and one exponent
