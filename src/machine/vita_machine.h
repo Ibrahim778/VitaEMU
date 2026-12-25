@@ -296,6 +296,9 @@ private:
                (psp_started_ && kermit_->running() ? 1u << kPsp : 0);
     }
     bool stays_asleep(unsigned processor) const;  // one that is asleep: nothing can have woken it
+    // Those that something has woken are awake from `at` on, before their first turn: the turns of
+    // the others depend on who is. Not those in `but`, a bit for each.
+    void wake(Picoseconds at, std::uint32_t but);
     bool awake(unsigned processor) const { return runnable(processor) && !asleep_[processor]; }
     // The time of the processor that is running, as it has it; between slices, the clock.
     Picoseconds now();
@@ -369,6 +372,7 @@ private:
 
     Picoseconds time_[kProcessors] = {};  // each processor's own time
     bool asleep_[kProcessors] = {};
+    std::uint32_t woken_ = 0;  // a bit for each that `wake` found and that has had no turn since
     std::uint64_t cmep_remainder_ = 0;    // of the Cmep's time: see elapsed
     unsigned running_ = kNobody;          // whose slice it is
     std::uint64_t slice_start_ = 0;       // that processor's instruction count when the slice began

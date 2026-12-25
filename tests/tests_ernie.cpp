@@ -172,6 +172,8 @@ void k0r_register_table() {
     rig.w(0xF0190, 0x66);
     CHECK((seen == std::vector<std::pair<unsigned, unsigned>>{{0xABCD, 0x1234}, {0x55CD, 0xABCD}, {0x5566, 0x55CD}}));
     CHECK(rig.registers.value(0xF0190) == 0x5566);
+    const std::uint16_t& stored = rig.registers.stored(0xF0190);
+    CHECK(stored == 0x5566 && throws<std::logic_error>([&] { (void)rig.registers.stored(0xF0500); }));
     CHECK(!rig.readable(0xF0192, 2) && !rig.bus.write(0xF0192, 2, 0) && !rig.readable(0xF0191, 2));
     CHECK(!rig.readable(0xF0194) && rig.bus.write(0xF0194, 1, 5));
     CHECK(!rig.readable(0xF0196) && !rig.bus.write(0xF0197, 1, 0) && rig.readable(0xF0196, 2));
@@ -200,6 +202,10 @@ void k0r_register_table() {
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF0191, {.name = "AGAIN"}); }));
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF0501, {.name = "ODD", .size = 2}); }));
     CHECK(throws<std::logic_error>([&] { rig.registers.add(0xF1000, {.name = "OUTSIDE"}); }));
+    rig.w(0xF0191, 0x13);
+    CHECK(stored == 0x1366);
+    rig.registers.set(0xF0190, 0x2468);
+    CHECK(stored == 0x2468);
     rig.registers.unsupported(0xF0196, "why");
     CHECK(rig.diag.report().kind == "unsupported register use" && rig.diag.report().detail == "WHOLE: why");
 }

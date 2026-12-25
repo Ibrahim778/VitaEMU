@@ -12,7 +12,7 @@ public:
     ~Window();  // closes it
     void show(const vitaemu::Picture& picture);
     vitaemu::Controls controls() const;  // what the keys and the mouse hold now
-    bool wants_more() const;  // open, and the last picture has been up for 1/60 of a second
+    bool wants_more() const;  // open, and the last picture has been up for half of 1/60 of a second
     bool closed() const;      // by the user
 
 private:

@@ -301,18 +301,17 @@ bool IftuHead::picture(Picture& out) {
         out.width = screen.width;
         out.height = screen.height;
         const auto wide = [](std::uint32_t w, unsigned k) { return (w >> 8 * k & 0xFF) << 2 | (w >> 8 * k & 0xFF) >> 6; };
-        for (std::size_t i = 0; i < out.pixels.size(); i++) {
+        for (std::size_t i = 0; b_shows && i < out.pixels.size(); i++) {
             std::uint32_t& p = out.pixels[i];
-            if (b_shows) {
-                const std::uint32_t w = above_[i], alpha = !blend ? 255 : own ? w >> 24 : all;
-                if (alpha == 255)
-                    p = w;
-                else if (alpha != 0 || (way == kAdded && (w & 0xFFFFFF)))
-                    p = over(wide(w, 0), wide(p, 0), alpha) >> 2 | over(wide(w, 1), wide(p, 1), alpha) >> 2 << 8 |
-                        over(wide(w, 2), wide(p, 2), alpha) >> 2 << 16;
-            }
-            p |= 0xFF000000;
+            const std::uint32_t w = above_[i], alpha = !blend ? 255 : own ? w >> 24 : all;
+            if (alpha == 255)
+                p = w;
+            else if (alpha != 0 || (way == kAdded && (w & 0xFFFFFF)))
+                p = over(wide(w, 0), wide(p, 0), alpha) >> 2 | over(wide(w, 1), wide(p, 1), alpha) >> 2 << 8 |
+                    over(wide(w, 2), wide(p, 2), alpha) >> 2 << 16;
         }
+        for (std::uint32_t& p : out.pixels)
+            p |= 0xFF000000;
         return true;
     }
 

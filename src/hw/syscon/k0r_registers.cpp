@@ -57,6 +57,7 @@ void K0rRegisters::add(std::uint32_t address, K0rRegister reg) {
 }
 
 std::uint16_t K0rRegisters::value(std::uint32_t address) const { return at(address).stored; }
+const std::uint16_t& K0rRegisters::stored(std::uint32_t address) const { return at(address).stored; }
 void K0rRegisters::set(std::uint32_t address, std::uint16_t value) { at(address).stored = value; }
 
 void K0rRegisters::map(Bus& bus) {

@@ -1076,10 +1076,14 @@ void arm_wfe_event_register() {
         CHECK(r.cycles == 1 && r.reason == StopReason::Sleep && rig.core.halted() && rig.core.pc() == 4);
         CHECK(rig.traced("sleep: wfe at 00000000") && !rig.traced("wake"));
         for (int i = 0; i < 3; i++) {
+            CHECK(rig.core.stays_asleep());
             r = rig.core.run(100);
             CHECK(r.cycles == 0 && r.reason == StopReason::Sleep && rig.core.halted() && rig.core.reg(0) == 0);
+            rig.core.set_irq(0, i == 0);  // a line that the core masks does not end a wfe
+            rig.core.set_irq(1, i == 1);
         }
         rig.core.signal_event();
+        CHECK(!rig.core.stays_asleep());
         r = rig.core.run(1);
         CHECK(r.cycles == 1 && r.reason == StopReason::Budget && rig.core.reg(0) == 1 && !rig.core.halted());
         CHECK(rig.traced("wake: event"));

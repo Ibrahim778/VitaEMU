@@ -85,7 +85,10 @@ constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is 
 // How far an ARM core may get ahead of another that is awake, and for how many instructions,
 // after an event was sent. The firmware's meeting of four cores needs it: the last to come sets
 // a counter back that the others wait for, and none may be back there before all have looked.
-constexpr std::uint64_t kClose = 8, kCloseFor = 64;
+// To look takes the others three instructions, and a turn has eight, so what counts is how far
+// one gets ahead: kClose, and up to kCloseOn more to end at a branch. The next meeting is about
+// 30 on. A turn cut inside a block costs a translation of its own.
+constexpr std::uint64_t kClose = 8, kCloseFor = 64, kCloseOn = 8;
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
 constexpr std::uint64_t kVeneziaSlice = 64;        // of each of its cores
 constexpr std::uint64_t kPspSlice = 256;
@@ -1124,6 +1127,19 @@ bool VitaMachine::stays_asleep(unsigned p) const {
     }
 }
 
+void VitaMachine::wake(Picoseconds at, std::uint32_t but) {
+    const std::uint32_t can_run = runnable_ones() & ~but;
+    for (unsigned p = 0; p < kProcessors; p++) {
+        if (!asleep_[p])
+            continue;
+        time_[p] = std::max(time_[p], at);
+        if (can_run >> p & 1 && !stays_asleep(p)) {
+            asleep_[p] = false;
+            woken_ |= 1u << p;
+        }
+    }
+}
+
 VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
     std::uint64_t done = 0;
     bool ticked = false;  // nothing has run since the clock went to an event
@@ -1155,31 +1171,31 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 run_motion(time - time % kIdleSyscon);
             return !cmep.diag.stopped() && !powered_off_;
         };
-        // Smallest time first; a processor that is asleep has the machine's, and is only looked
-        // at if something may wake it. At equal times one that is asleep goes first (or it would
-        // never have its turn), and then the lowest number. The PSP's, the last, counts once it
-        // has been let go.
+        // Smallest time first; at equal times one that was woken, before the one that woke it goes
+        // on, and then the lowest number.
         const Picoseconds now = scheduler.now();
-        const unsigned processors = psp_started_ ? kProcessors : kPsp;
-        unsigned asleep_still = 0;  // a bit for each
+        std::uint32_t asleep_still = 0;  // a bit for each
         bool ran = false, on = syscon_until(now);
         while (on) {
+            wake(now, asleep_still);
             unsigned p = kNobody;
             const std::uint32_t can_run = runnable_ones();
-            for (unsigned n = 0; n < processors; n++) {
-                if (asleep_[n])
-                    time_[n] = std::max(time_[n], now);
-                if (!(can_run >> n & 1) || (asleep_[n] && (asleep_still >> n & 1 || stays_asleep(n))))
-                    continue;
-                if (p == kNobody || time_[n] < time_[p] || (time_[n] == time_[p] && asleep_[n] && !asleep_[p]))
+            for (unsigned n = 0; n < kProcessors; n++)
+                if (can_run >> n & 1 && !asleep_[n] &&
+                    (p == kNobody || time_[n] < time_[p] || (time_[n] == time_[p] && (woken_ >> n & 1) > (woken_ >> p & 1))))
                     p = n;
-            }
-            // It has been brought to `now` already, and only an open frame has more to do there.
-            if (p == kNobody || ((time_[p] != now || frame_open_) && !syscon_until(time_[p])))
+            if (p == kNobody)
                 break;
+            // It has been brought to `now` already, and only an open frame has more to do there.
+            if (time_[p] != now || frame_open_) {
+                if (!syscon_until(time_[p]))
+                    break;
+                wake(time_[p], asleep_still);
+            }
+            woken_ &= ~(1u << p);
             // What is due on the clock comes after the same instruction however long the turns are.
             const std::uint64_t wanted = slice(p), left = std::min(until_event(p), max_instructions - done);
-            const RunResult result = run_slice(p, std::min(wanted, left), time_[p] < close_until_ ? std::min(wanted, left) : left);
+            const RunResult result = run_slice(p, std::min(wanted, left), time_[p] < close_until_ ? std::min(wanted + kCloseOn, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 asleep_still |= 1u << p;

@@ -19,6 +19,7 @@
 #include "machine/cmep_machine.h"
 #include "machine/input_script.h"
 #include "machine/plugs.h"
+#include "machine/pace.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
 #include "machine/vita_machine.h"
@@ -3534,6 +3535,37 @@ void vita_machine_sev_wakes() {
         }
 }
 
+// Two that one event wakes both go on from it: neither waits for the other's turn to end.
+void vita_machine_woken_together() {
+    for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
+        MachineOptions o = small();
+        o.arm_slice = slice;
+        VitaMachine m(o);
+        arm::Prog p = per_core_prologue();
+        p.op(arm::kWfi);
+        show_code_and_number(p, 0x10);
+        compute(p, 250);
+        show_code_and_number(p, 0x20);
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep);
+        const auto lines = [&m](bool level) { return [&m, level] { m.core(0).set_irq(0, level), m.core(2).set_irq(0, level); }; };
+        const Picoseconds at = m.scheduler.now() + 5'000'000;
+        m.scheduler.schedule(5'000'000, lines(true));
+        m.scheduler.schedule(5'000'000 + 20 * o.arm_ps_per_instruction, lines(false));
+        CHECK(m.run(100'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(m.core(1).halted() && !find_progress(m, "0x11") && !find_progress(m, "0x13"));
+        for (const char* code : {"0x10", "0x20"}) {
+            const MachineEvent* const one = find_progress(m, code);
+            const MachineEvent* const other = find_progress(m, std::string(code).replace(3, 1, "2"));
+            CHECK(one && other && one->source == "arm0" && other->source == "arm2");
+            CHECK(one->time == other->time && one->time > at);
+            CHECK(one->time < at + (code[2] == '1' ? 10 : 600) * o.arm_ps_per_instruction);
+        }
+    }
+}
+
 // A barrier as boot code writes it: the last of four to arrive sets the count back and
 // signals, the others sleep until they see it. It works because the cores keep step:
 // one that ran far ahead would count down again before a slow one had seen the four.
@@ -3615,7 +3647,8 @@ void vita_machine_barrier() {
 // they have looked leaves them asleep for good.
 void vita_machine_meeting() {
     constexpr Addr count = 0x40002000, counters = 0x40002100;
-    for (const std::uint64_t together : {8u, 64u, 1000u}) {
+    // The firmware's next meeting is 30 instructions on. It holds from half of that.
+    for (const auto& [together, gap] : {std::pair{8u, 20}, {64u, 20}, {1000u, 20}, {64u, 8}, {64u, 11}, {64u, 14}, {64u, 17}}) {
         MachineOptions o = small();
         o.arm_together = together;
         VitaMachine m(o);
@@ -3659,7 +3692,7 @@ void vita_machine_meeting() {
         p.words[to_met / 4] = arm::branch(arm::kEq, to_met, p.here());
         p.op(arm::add_imm(3, 3, 1));
         p.op(arm::str(3, 1, 0));
-        for (int i = 0; i < 20; i++)
+        for (int i = 0; i < gap; i++)
             p.op(arm::kNop);
         p.op(arm::subs_imm(2, 2, 1));
         p.bne(again);
@@ -3671,6 +3704,34 @@ void vita_machine_meeting() {
         for (unsigned n = 0; n < 4; n++)
             CHECK(word_at(m, counters + 4 * n) == 200);
     }
+}
+
+// The turns after an event are short, and end at a branch like any others: a loop of 11
+// instructions is not cut into eights.
+void vita_machine_close_turns() {
+    VitaMachine m(small());
+    arm::Prog p = per_core_prologue();
+    p.op(arm::mov_imm(2, 200));
+    const std::uint32_t again = p.here();
+    p.op(arm::kSev);
+    p.op(arm::mov_imm(3, 5));
+    const std::uint32_t inner = p.here();
+    for (int i = 0; i < 9; i++)
+        p.op(arm::kNop);
+    p.op(arm::subs_imm(3, 3, 1));
+    p.bne(inner);
+    p.op(arm::subs_imm(2, 2, 1));
+    p.bne(again);
+    p.op(arm::kWfi);
+    load_arm(m, p);
+    start_releasing_cmep(m);
+    CHECK(m.run(3'000'000) == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+    std::uint64_t turns = 0, instructions = 0;
+    for (unsigned n = 0; n < 4; n++) {
+        turns += m.work().turns[1 + n];  // behind the Cmep's
+        instructions += m.work().instructions[1 + n];
+    }
+    CHECK(instructions > 4 * 200 * 5 * 11 && turns <= 4 * 200 * 5);
 }
 
 // The guest's choice of clock, and its divider, from inside a slice.
@@ -4366,6 +4427,23 @@ void run_command_arm_fresh() {
 
 // The boot has got as far as a code when core 0 shows it: the others show the same ones,
 // some of them earlier.
+void pace_follows_the_clock() {
+    using namespace std::chrono_literals;
+    constexpr Picoseconds ms = 1'000'000'000;
+    Pace pace;
+    CHECK(pace.wait(700 * ms, 5000ms) == 0ms);  // whenever it begins, that is on time
+    CHECK(pace.wait(716 * ms, 5004ms) == 12ms);
+    CHECK(pace.wait(732 * ms, 5032ms) == 0ms);
+    // A little late: it may make up for that.
+    CHECK(pace.wait(748 * ms, 5088ms) == 0ms && pace.wait(764 * ms, 5090ms) == 0ms && pace.wait(796 * ms, 5092ms) == 4ms);
+    // Half a second late: it goes on from there, and only the slack is made up for.
+    CHECK(pace.wait(812 * ms, 5612ms) == 0ms);
+    CHECK(pace.wait(912 * ms, 5612ms) == 50ms);
+    // The machine slept, and its clock went on in one step.
+    CHECK(pace.wait(1912 * ms, 5662ms) == 1000ms);
+    CHECK(pace.wait(9000 * ms, 6662ms) == 0ms && pace.wait(9010 * ms, 6662ms) == 10ms);
+}
+
 void input_script_reads() {
     const auto steps = parse_input_script("# a walk through the menu\n"
                                           "4000 press cross   # held\r\n"
@@ -4471,6 +4549,23 @@ void run_command_ends_in_time() {
         r.picture_file = file;
     });
     CHECK(dark.has("the panel shows nothing: no picture was written") && !std::filesystem::exists(file));
+}
+
+// Whoever holds the run to a clock hears of each second, picture or not, and changes nothing.
+void run_command_tells_its_time() {
+    arm::Prog p = arm::park_other_cores();
+    p.op(arm::branch(arm::kAlways, p.here(), p.here()));
+    std::vector<Picoseconds> told;
+    const auto ran = [&](bool tell) {
+        return run_made_up_loader(loader_releasing(p), [&](RunRequest& r) {
+            r.time_limit = 1'010'000'000'000;
+            r.max_instructions = UINT64_MAX;
+            if (tell)
+                r.pace = [&told](Picoseconds time) { told.push_back(time); };
+        });
+    };
+    CHECK(ran(true).lines == ran(false).lines);
+    CHECK(told.size() == 1 && told[0] >= 1'000'000'000'000 && told[0] < 1'001'000'000'000);
 }
 
 void run_command_counts_core_0() {
@@ -5024,6 +5119,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["secure_kernel_handover_state"] = secure_kernel_handover_state;
     tests["run_command_arm_fresh"] = run_command_arm_fresh;
     tests["input_script_reads"] = input_script_reads;
+    tests["pace_follows_the_clock"] = pace_follows_the_clock;
+    tests["run_command_tells_its_time"] = run_command_tells_its_time;
     tests["connector_takes_one_plug"] = connector_takes_one_plug;
     tests["run_command_ends_in_time"] = run_command_ends_in_time;
     tests["run_command_counts_core_0"] = run_command_counts_core_0;
@@ -5048,6 +5145,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
     tests["vita_machine_barrier"] = vita_machine_barrier;
     tests["vita_machine_meeting"] = vita_machine_meeting;
+    tests["vita_machine_close_turns"] = vita_machine_close_turns;
+    tests["vita_machine_woken_together"] = vita_machine_woken_together;
     tests["vita_machine_arm_clock"] = vita_machine_arm_clock;
     tests["vita_machine_deadlock_reported"] = vita_machine_deadlock_reported;
     tests["vita_machine_code_rewritten"] = vita_machine_code_rewritten;

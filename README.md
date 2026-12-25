@@ -21,8 +21,9 @@ and show what is there. With `--network` the console has a wired network, and it
 
 **What does not work yet**
 
-- **Speed.** On a fast PC the home screen and Settings run about 1.5 times slower than on the console,
-  and starting up 3 to 5 times slower: the home screen is there after about half a minute.
+- **Speed.** On a fast PC with nothing else to do, the home screen and Settings run at the console's speed.
+  Starting up does not: the home screen is there after 20 to 25 seconds, while the console's own clock counts 13.
+  Opening an application can be up to 3 times slower than on the console for a second or two.
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **A memory card in the slot.** The slot and its controller are emulated, and `--memory-stick` puts
   an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65 firmware
@@ -196,14 +197,15 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--arm-slice <n>` is how many instructions an ARM core runs at a time while no other
   processor is awake (default 256). Beside the security processor a lone core always
   runs 256 at a time, and cores that are awake together 64 each in turn, or 8 just after an event.
-  A turn then goes on to the code's next branch. The result of a run must not depend on this option.
+  A turn then goes on to the code's next branch, after an event for 8 more at most. The result of a run must not depend on this option.
 - `--arm-fresh` makes the cores forget translated code and address translations before
   every turn. It is a check, and slow: a run that goes differently with it depends on
   something the guest did not invalidate.
 - `--syscon firmware` (the default) runs the system controller's own firmware, on an emulated
   78K0R. The console needs `syscon_update.bin`, which `install` puts there; a console installed
   before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
-- `--window` shows the panel's picture as it changes. Closing the window ends the run. The
+- `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
+  keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
   L and R; Enter start, Backspace select, `H` the PS button, `P` power, `+` `-` volume;
   `W` `A` `S` `D` and `I` `J` `K` `L` the sticks. The mouse is a finger on the front.
@@ -234,8 +236,8 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--usb-hub` puts a USB 1.1 hub between the console and the network adapter, which then runs at full speed instead of high speed.
   USB keyboards, mice and storage sticks are not offered: a kit's firmware has no driver for them.
 - `--sound <file>` writes what the machine plays to a WAV file, each sound at its place on the
-  machine's own clock. With `--window` it is heard: each sound once it is over, at its right
-  speed, because the machine is slower than that.
+  machine's own clock. With `--window` it is heard: each sound once it is over, so that it has its
+  right speed where the machine is slower than that.
 - `--microphone <file>` is what the console's microphone hears: a WAV file of 16 bits, from the start of the run, and
   silence after it. Without it the console hears silence. The microphone of your PC is never used.
 - `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The
@@ -257,7 +259,7 @@ reported as information ("stopped beyond what this build models"). Anything else
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
 - `--measure` prints, for each second of the machine's clock, how long it took and what each processor
-  did, and at the end a hash of the memory.
+  did, and at the end a hash of the memory. With `--window` it is not held to the PC's clock.
 - `--max-instructions <n>` is the limit for all processors together. With `--window` or
   `--seconds` there is none unless you give one.
 - `--trace` takes any of `mmio`, `uart`, `mailbox`, `emmc`, `syscon`, `event`, `arm`,

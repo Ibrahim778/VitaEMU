@@ -6,9 +6,8 @@
 namespace vitaemu {
 namespace {
 
-constexpr unsigned kWords = 3;
-constexpr std::uint32_t kIf[kWords] = {0xFFFE0, 0xFFFE2, 0xFFFD0}, kMk[kWords] = {0xFFFE4, 0xFFFE6, 0xFFFD4};
-constexpr std::uint32_t kPr0[kWords] = {0xFFFE8, 0xFFFEA, 0xFFFD8}, kPr1[kWords] = {0xFFFEC, 0xFFFEE, 0xFFFDC};
+constexpr std::uint32_t kIf[] = {0xFFFE0, 0xFFFE2, 0xFFFD0}, kMk[] = {0xFFFE4, 0xFFFE6, 0xFFFD4};
+constexpr std::uint32_t kPr0[] = {0xFFFE8, 0xFFFEA, 0xFFFD8}, kPr1[] = {0xFFFEC, 0xFFFEE, 0xFFFDC};
 constexpr std::uint32_t kEgp0 = 0xFFF38, kEgn0 = 0xFFF39, kEgp1 = 0xFFF3A, kEgn1 = 0xFFF3B;
 
 }  // namespace
@@ -22,6 +21,12 @@ K0rInterruptUnit::K0rInterruptUnit(K0rRegisters& registers, std::function<void()
                                                    .size = 2,
                                                    .reset = static_cast<std::uint16_t>(kind ? 0xFFFF : 0),
                                                    .write = [hold](std::uint16_t, std::uint16_t) { hold(); }});
+    for (unsigned word = 0; word < kWords; ++word) {
+        requests_[word] = &registers_.stored(kIf[word]);
+        masks_[word] = &registers_.stored(kMk[word]);
+        levels_low_[word] = &registers_.stored(kPr0[word]);
+        levels_high_[word] = &registers_.stored(kPr1[word]);
+    }
     registers_.add(kEgp0, {.name = "EGP0"});
     registers_.add(kEgn0, {.name = "EGN0"});
     registers_.add(kEgp1, {.name = "EGP1"});
@@ -57,7 +62,7 @@ void K0rInterruptUnit::pin_edge(unsigned intp, bool rising) {
 }
 
 std::uint16_t K0rInterruptUnit::waiting(unsigned word) const {
-    return static_cast<std::uint16_t>(registers_.value(kIf[word]) & ~registers_.value(kMk[word]));
+    return static_cast<std::uint16_t>(*requests_[word] & ~*masks_[word]);
 }
 
 bool K0rInterruptUnit::pending() const { return waiting(0) || waiting(1) || waiting(2); }
@@ -67,7 +72,7 @@ std::optional<K0rInterrupt> K0rInterruptUnit::highest() const {
     for (unsigned word = 0; word < kWords; ++word)
         for (std::uint16_t left = waiting(word); left; left &= left - 1) {
             const unsigned bit = static_cast<unsigned>(std::countr_zero(left));
-            const unsigned level = (registers_.value(kPr1[word]) >> bit & 1u) << 1 | (registers_.value(kPr0[word]) >> bit & 1u);
+            const unsigned level = (*levels_high_[word] >> bit & 1u) << 1 | (*levels_low_[word] >> bit & 1u);
             if (!best || level < best->level)
                 best = K0rInterrupt{static_cast<std::uint16_t>(4 + 2 * (16 * word + bit)), level};
         }

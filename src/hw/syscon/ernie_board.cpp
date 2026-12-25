@@ -206,9 +206,9 @@ struct ErnieBoard::Parts {
         diag.event(Channel::Syscon, text);
     }
 
-    bool drives_high(unsigned port, unsigned bit) const {
-        return registers.value(kPort + port) & ~registers.value(kMode + port) & 1u << bit;
-    }
+    // Asked for the SoC's reset with every step, so not by the registers' addresses.
+    const std::uint16_t *ports[kPorts] = {}, *modes[kPorts] = {};
+    bool drives_high(unsigned port, unsigned bit) const { return *ports[port] & ~*modes[port] & 1u << bit; }
 
     void add_ports() {
         const auto changed = [this](std::uint16_t, std::uint16_t) { outputs_changed(); };
@@ -220,6 +220,8 @@ struct ErnieBoard::Parts {
                                           return static_cast<std::uint16_t>((registers.value(kPort + n) & ~mode) | (pins[n] & mode));
                                       }, .write = changed});
             registers.add(kMode + n, {.name = kModeNames[n], .reset = 0xFF, .write = changed});
+            ports[n] = &registers.stored(kPort + n);
+            modes[n] = &registers.stored(kMode + n);
         }
     }
 

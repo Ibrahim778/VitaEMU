@@ -12,6 +12,7 @@
 #include <cstdlib>
 #endif
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "boot/install.h"
@@ -35,6 +37,7 @@
 #include "host/net/router.h"
 #include "host/usb/folder_host.h"
 #include "host/usb/qcma_bridge.h"
+#include "machine/pace.h"
 #include "machine/plugs.h"
 #include "machine/run_command.h"
 
@@ -147,7 +150,8 @@ void usage(std::FILE* to) {
         "--scene room puts a made-up room round the console. Its cameras look into it from where\n"
         "       the console points; without it they see a test card.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
-        "       gives a hash of the machine's memory, to compare two runs by.\n"
+        "       gives a hash of the machine's memory, to compare two runs by. With --window it\n"
+        "       runs as fast as it can; without --measure a window keeps to the PC's clock.\n"
         "--trace prints device activity as it happens: any of mmio, uart, mailbox, emmc,\n"
         "       syscon, event, arm, irq, cp, net, separated by commas. arm is what a core does:\n"
         "       leaving reset, exceptions, changes of world, sleep and wake. irq is what the\n"
@@ -448,6 +452,10 @@ int run(const Options& options) {
         window = std::make_unique<Window>();
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
+        if (!request.measure)
+            request.pace = [pace = Pace()](Picoseconds time) mutable {
+                std::this_thread::sleep_for(pace.wait(time, std::chrono::steady_clock::now().time_since_epoch()));
+            };
         if (syscon_firmware)
             request.controls = [&window] { return window->controls(); };
         speaker = std::make_unique<Speaker>();

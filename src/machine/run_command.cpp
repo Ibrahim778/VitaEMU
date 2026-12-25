@@ -310,6 +310,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->set_controls(user = next);
     };
     Meter meter;
+    Picture shown;  // kept from one frame to the next: it is 2 MB
     bool time_is_up = false;
     // The communication processor goes on while the console is off. It says the time when the
     // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
@@ -405,22 +406,28 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         if (request.microphone)
             on->microphone = [&](Picoseconds at) { return request.microphone->at(before + at); };
         on->on_picture = [&] {
+            if (request.pace)
+                request.pace(time());
             if (time() > kLongestPiece)
                 listen(time() - kLongestPiece);
             take_input();
             if (request.quit && request.quit())
                 on->end_run();
-            Picture picture;
-            if (request.show && (!request.picture_wanted || request.picture_wanted()) && on->picture(picture))
-                request.show(picture);
+            if (request.show && (!request.picture_wanted || request.picture_wanted()) && on->picture(shown))
+                request.show(shown);
         };
         if (request.time_limit)
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
                 time_is_up = true;
                 on->end_run();
             });
-        if (request.measure)
-            on->on_second = [&] { say(meter.second(*on, time())); };
+        if (request.measure || request.pace)
+            on->on_second = [&] {
+                if (request.measure)
+                    say(meter.second(*on, time()));
+                if (request.pace)
+                    request.pace(time());
+            };
     };
     // The SoC is in reset. True once the syscon has let it go: at once for a restart, or
     // when somebody presses the button.

@@ -36,6 +36,8 @@ public:
     // and 0xFFF00-0xFFFFF, and for a word at an odd one.
     void add(std::uint32_t address, K0rRegister reg);
     std::uint16_t value(std::uint32_t address) const;  // what is stored; std::logic_error if there is none
+    // The same, to be kept and looked at again: as good as this object.
+    const std::uint16_t& stored(std::uint32_t address) const;
     void set(std::uint32_t address, std::uint16_t value);  // stores it and calls nobody
     void map(Bus& bus);  // both areas; this object must outlive the bus
 

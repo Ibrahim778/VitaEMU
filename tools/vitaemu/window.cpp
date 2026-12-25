@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <timeapi.h>
 
 #include "motion_keys.h"
 
@@ -245,9 +246,11 @@ Window::Window() : state_(std::make_unique<State>()) {
         state_->thread.join();
         throw std::runtime_error("no window could be opened");
     }
+    timeBeginPeriod(1);  // a machine held to the PC's clock waits for a few milliseconds at a time
 }
 
 Window::~Window() {
+    timeEndPeriod(1);
     if (!state_->closed)
         PostMessageA(state_->window, WM_CLOSE, 0, 0);
     state_->thread.join();
@@ -259,10 +262,10 @@ void Window::show(const vitaemu::Picture& picture) {
         state_->width = picture.width;
         state_->height = picture.height;
         state_->pixels.resize(picture.pixels.size());
-        for (std::size_t i = 0; i < picture.pixels.size(); i++) {
-            const std::uint32_t p = picture.pixels[i];  // red is the low byte; Windows wants blue there
-            state_->pixels[i] = (p & 0xFF00) | (p & 0xFF) << 16 | (p >> 16 & 0xFF);
-        }
+        const std::uint32_t* from = picture.pixels.data();
+        std::uint32_t* to = state_->pixels.data();
+        for (std::size_t i = 0, n = picture.pixels.size(); i < n; i++)  // red is the low byte; Windows wants blue there
+            to[i] = (from[i] & 0xFF00) | (from[i] & 0xFF) << 16 | (from[i] >> 16 & 0xFF);
         state_->shown = Clock::now();
     }
     if (!state_->closed)
@@ -273,7 +276,7 @@ vitaemu::Controls Window::controls() const {
     const std::lock_guard hold(state_->lock);
     return state_->controls;
 }
-bool Window::wants_more() const { return !state_->closed && Clock::now() - state_->shown >= std::chrono::microseconds(16600); }
+bool Window::wants_more() const { return !state_->closed && Clock::now() - state_->shown >= std::chrono::milliseconds(8); }
 bool Window::closed() const { return state_->closed; }
 
 #else

@@ -493,6 +493,10 @@ struct ArmCore::Impl {
         return false;
     }
 
+    // Whether that line ends the sleep: a wfi's whatever the core masks.
+    bool wakes(unsigned n) const { return line[n] && !(asleep == Asleep::Event && read_reg(UC_ARM_REG_CPSR) & (n ? kCpsrFiq : kCpsrIrq)); }
+    bool stays_asleep() const { return asleep != Asleep::No && !(asleep == Asleep::Event && event) && !wakes(0) && !wakes(1); }
+
     // `count` of them, and then as far as the next branch, but not more than `max_instructions`.
     RunResult run(std::uint64_t count, std::uint64_t max_instructions) {
         if (diag.stopped())
@@ -500,11 +504,9 @@ struct ArmCore::Impl {
         if (max_instructions == 0)
             return RunResult{0, StopReason::Budget};
         if (asleep != Asleep::No) {
-            const std::uint32_t masks = asleep == Asleep::Event ? read_reg(UC_ARM_REG_CPSR) : 0;
-            const bool irq = line[0] && !(masks & kCpsrIrq), fiq = line[1] && !(masks & kCpsrFiq);
-            const bool by_event = asleep == Asleep::Event && event;
-            if (!irq && !fiq && !by_event)
+            if (stays_asleep())
                 return RunResult{0, StopReason::Sleep};
+            const bool fiq = wakes(1), by_event = asleep == Asleep::Event && event;
             asleep = Asleep::No;
             if (by_event)
                 event = false;  // what the wfe was waiting for
@@ -646,7 +648,7 @@ void ArmCore::end_run() {
     must(uc_emu_stop(impl_->uc), "stop");
 }
 bool ArmCore::stays_asleep() const {
-    return impl_->asleep != Impl::Asleep::No && !impl_->line[0] && !impl_->line[1] && !(impl_->asleep == Impl::Asleep::Event && impl_->event);
+    return impl_->stays_asleep();
 }
 bool ArmCore::halted() const { return impl_->asleep != Impl::Asleep::No; }
 bool ArmCore::secure() const { return impl_->secure(); }

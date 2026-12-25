@@ -308,7 +308,7 @@ add_library(vitaemu_machine STATIC
     src/machine/vita_machine.cpp
     src/machine/audio_path.cpp
     src/machine/stage0.cpp
-    src/machine/run_command.cpp src/machine/input_script.cpp src/machine/plugs.cpp)
+    src/machine/run_command.cpp src/machine/input_script.cpp src/machine/pace.cpp src/machine/plugs.cpp)
 target_link_libraries(vitaemu_machine PUBLIC vitaemu_hw vitaemu_mep vitaemu_arm vitaemu_boot vitaemu_ernie vitaemu_psp vitaemu_motion vitaemu_usb_host)
 
 # The PC's end of the emulated USB cable.
@@ -353,7 +353,7 @@ target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
 add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
 target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
-target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp $<$<PLATFORM_ID:Windows>:winmm>)
 
 add_executable(vitaemu-kit tools/vitaemu-kit/main.cpp)
 target_link_libraries(vitaemu-kit PRIVATE vitaemu_kit)
@@ -510,7 +510,7 @@ foreach(t
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers soc_timer_counts soc_timer_interrupts soc_timer_unknown_settings soc_timer_repeats_without_limit vita_machine_alarm bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state
-        run_command_arm_fresh input_script_reads connector_takes_one_plug run_command_ends_in_time run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
+        run_command_arm_fresh input_script_reads pace_follows_the_clock run_command_tells_its_time connector_takes_one_plug run_command_ends_in_time run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
@@ -577,7 +577,7 @@ foreach(t
         gic_registers gic_unaligned gic_views gic_delivery gic_preemption gic_sgi gic_pending gic_special_ids gic_bad_end gic_end_after_reset
         scu_registers pl310_registers register_list_kinds pervasive_bus_operations pervasive_usb_ports pervasive_kept_words pervasive_told pervasive_skbl_registers
         ddrc_second_controller gpio_arm_side uart_idle_status pervasive_arm_side pervasive_storage_controllers
-        vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_arm_clock vita_machine_deadlock_reported
+        vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_close_turns vita_machine_woken_together vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
         vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused

@@ -27,7 +27,10 @@ private:
     std::uint16_t waiting(unsigned word) const;
     static unsigned bit_of(std::uint16_t vector);
 
+    static constexpr unsigned kWords = 3;
     K0rRegisters& registers_;
+    // Looked at before every instruction, so not by their addresses.
+    const std::uint16_t *requests_[kWords], *masks_[kWords], *levels_low_[kWords], *levels_high_[kWords];
 };
 
 }  // namespace vitaemu
