@@ -50,8 +50,10 @@ public:
 
     // Make this an authenticating Vita memory card: it answers the console's MAC challenge
     // (commands 0x48-0x4A) from `identity` and the 32-byte shared `seed` instead of refusing.
-    // It still presents no certificate, so command 0x4B stays refused. Call before use.
-    void set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity);
+    // `certificate`, if given (512 bytes), is presented at command 0x4B; without one 0x4B stays
+    // refused. Call before use.
+    void set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity,
+                                 ByteSpan certificate = {});
 
 private:
     void run(unsigned command, std::uint32_t count, std::uint32_t address);
@@ -72,6 +74,7 @@ private:
     std::optional<CardAuth> auth_;      // present only for a genuine, authenticating card
     std::optional<Random> rng_;         // the card challenge it offers
     unsigned auth_command_ = 0;         // the auth command a short-data packet now serves
+    bool cert_phase_ = false;           // command 0x4B is presenting the certificate
 };
 
 }  // namespace vitaemu

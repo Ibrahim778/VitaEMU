@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 #include "common/bytes.h"
 
@@ -32,9 +33,10 @@ public:
         std::array<std::uint8_t, 7> media_parameters{};
         std::uint8_t capacity_exponent = 0;
     };
-    // `seed` is the 32-byte shared seed, supplied at runtime. Throws std::invalid_argument
-    // unless it is 32 bytes.
-    CardAuth(ByteSpan seed, const Identity& identity);
+    // `seed` is the 32-byte shared seed, supplied at runtime; `certificate`, if given, is the
+    // card's 512-byte ECDSA certificate (empty: none, so command 0x4B is refused). Throws
+    // std::invalid_argument unless the seed is 32 bytes and the certificate 0 or 512.
+    CardAuth(ByteSpan seed, const Identity& identity, ByteSpan certificate = {});
 
     // Command 0x48: the host's challenge {hostChallenge[8], generation[1], reserved[23]} (32
     // bytes). Throws std::invalid_argument for another size.
@@ -45,12 +47,15 @@ public:
     std::array<std::uint8_t, 64> answer(ByteSpan card_challenge);
     // Command 0x4A: the host's proof {mac[8], reserved[24]} (32 bytes). The card accepts it.
     void accept_proof(ByteSpan proof);
+    // The 512-byte certificate the card presents at command 0x4B, or nullopt if it has none.
+    const std::optional<std::array<std::uint8_t, 512>>& certificate() const { return certificate_; }
 
 private:
     std::array<std::uint8_t, 32> seed_{};
     Identity identity_;
     std::array<std::uint8_t, 8> host_challenge_{};
     bool begun_ = false;
+    std::optional<std::array<std::uint8_t, 512>> certificate_;
 };
 
 }  // namespace vitaemu

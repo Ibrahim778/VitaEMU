@@ -65,10 +65,16 @@ std::array<std::uint8_t, 8> card_media_mac(ByteSpan key24, ByteSpan message) {
     return encrypt(last);
 }
 
-CardAuth::CardAuth(ByteSpan seed, const Identity& identity) : identity_(identity) {
+CardAuth::CardAuth(ByteSpan seed, const Identity& identity, ByteSpan certificate) : identity_(identity) {
     if (seed.size() != 32)
         throw std::invalid_argument("CardAuth needs a 32-byte seed");
     std::copy(seed.begin(), seed.end(), seed_.begin());
+    if (!certificate.empty()) {
+        if (certificate.size() != 512)
+            throw std::invalid_argument("a card certificate is 512 bytes");
+        certificate_.emplace();
+        std::copy(certificate.begin(), certificate.end(), certificate_->begin());
+    }
 }
 
 void CardAuth::begin(ByteSpan request) {

@@ -70,6 +70,8 @@ void MemoryStick::set_power(bool on) {
     width_ = 1;
     interrupt_ = 0;
     left_ = 0;
+    auth_command_ = 0;
+    cert_phase_ = false;
     begun_.reset();
     starts_ = on;
     if (diag_.wants(Channel::Emmc))
@@ -91,8 +93,9 @@ bool MemoryStick::finish() {
     return !std::exchange(starts_, false);
 }
 
-void MemoryStick::set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity) {
-    auth_.emplace(seed, identity);
+void MemoryStick::set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity,
+                                          ByteSpan certificate) {
+    auth_.emplace(seed, identity, certificate);
     rng_ = Random::from_host();
 }
 
@@ -176,9 +179,12 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
         }
         return later(kRefused, kThink);
     case 0x4B:
-        // The certificate read. A genuine card answers it, but this one has no certificate to
-        // present, so it is refused -- the card is rejected at the certificate stage until one
-        // is imported.
+        // The certificate read. A card given a certificate presents it; without one the card is
+        // refused here -- rejected at the certificate stage until a genuine certificate is imported.
+        if (auth_ && auth_->certificate()) {
+            cert_phase_ = true;
+            return later(kData, kThink);
+        }
         return later(kRefused, kThink);
     default: not_modelled("its command " + hex2(command));
     }
@@ -221,6 +227,13 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
             break;
         if (!(interrupt_ & kData))
             return false;  // it has nothing to give
+        if (cert_phase_) {
+            const auto& cert = *auth_->certificate();
+            std::copy(cert.begin(), cert.end(), out.begin());
+            cert_phase_ = false;
+            later(kDone, kGap);
+            return true;
+        }
         if (attribute_)
             std::copy_n(attributes_.begin() + at_ * kSectorSize, kSectorSize, out.begin());
         else

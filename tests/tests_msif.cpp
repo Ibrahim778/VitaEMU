@@ -734,6 +734,48 @@ void card_authenticates() {
     CHECK(!diag.stopped());
 }
 
+// The certificate seam (command 0x4B): a card given a certificate presents it; a card without
+// one refuses -- so a card is accepted only once a genuine certificate is imported.
+void card_presents_certificate() {
+    Diagnostics diag;
+    auto file = std::make_shared<MemoryBlockDevice>(4096);
+    const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    vitaemu::CardAuth::Identity id{};
+    const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    id.capacity_exponent = 0x1d;
+    Bytes certificate(512, 0);  // {version[4], r[28], s[28], serviceData[452]}
+    put(certificate, 0, hex("00000001"));
+    for (int i = 0; i < 28; i++) {
+        certificate[4 + i] = static_cast<std::uint8_t>(0x40 + i);
+        certificate[32 + i] = static_cast<std::uint8_t>(0x80 + i);
+    }
+
+    MemoryStick card(file, diag);
+    card.set_card_authentication(seed, id, certificate);
+    card.set_power(true);
+    card.begun();
+    CHECK(!card.finish());
+    CHECK(card.take(tpc::long_command, Bytes{0x4b, 0, 0, 0, 0, 0, 1}));
+    card.begun();
+    card.finish();
+    CHECK(card.interrupt() == MemoryStick::kData);
+    std::array<std::uint8_t, 512> out{};
+    CHECK(card.give(tpc::read_long_data, out));
+    CHECK(Bytes(out.begin(), out.end()) == certificate);
+
+    MemoryStick plain(file, diag);
+    plain.set_card_authentication(seed, id);  // no certificate
+    plain.set_power(true);
+    plain.begun();
+    plain.finish();
+    CHECK(plain.take(tpc::long_command, Bytes{0x4b, 0, 0, 0, 0, 0, 1}));
+    plain.begun();
+    plain.finish();
+    CHECK(plain.interrupt() == MemoryStick::kRefused);
+    CHECK(!diag.stopped());
+}
+
 }  // namespace
 
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -751,4 +793,5 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["card_media_mac_reference"] = card_media_mac_reference;
     tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
     tests["card_authenticates"] = card_authenticates;
+    tests["card_presents_certificate"] = card_presents_certificate;
 }
