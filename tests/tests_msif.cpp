@@ -1113,10 +1113,29 @@ void card_seed_matches_firmware() {
 
 }  // namespace
 
+// A Vita card, once it has mounted, is told a power (performance) class: extended command 22
+// (0x16), picking a mode the card advertised. The card takes it and reports done, reading and
+// writing nothing, as it does for a STOP. A plain Memory Stick is never sent it. The class the
+// console asks for is not checked here, and formatting a card (extended command 16) is not
+// modelled: docs/STANDINS.md.
+void memory_stick_power_class() {
+    Diagnostics diag;
+    MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
+    stick.set_power(true);
+    (void)stick.begun();
+    stick.finish();
+    CHECK(stick.take(tpc::long_command, Bytes{0x16, 0, 0, 0, 0, 0, 2}));
+    CHECK(stick.begun() == MemoryStick::kThink);
+    stick.finish();
+    CHECK(stick.interrupt() == MemoryStick::kDone);
+    CHECK(!diag.stopped());
+}
+
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["memory_stick_sizes"] = memory_stick_sizes;
     tests["memory_stick_answers"] = memory_stick_answers;
     tests["memory_stick_not_modelled"] = memory_stick_not_modelled;
+    tests["memory_stick_power_class"] = memory_stick_power_class;
     tests["msif_registers"] = msif_registers;
     tests["msif_packets"] = msif_packets;
     tests["msif_programs"] = msif_programs;

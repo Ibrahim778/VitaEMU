@@ -149,7 +149,8 @@ It has registers (interrupt 1, status 2, type 4, category 6, class 7, bus `0x10`
 | `0x24` | read attributes: one entry, the system information, with class 2 (PRO), its size and nothing about a maker |
 | `0x25` | stop |
 | `0x48`-`0x4B` | refused; a Vita memory card answers them (above) |
-| others | stop the run: the firmware never gets to them |
+| `0x16` | set the power class: a mounted card takes it and reports done, reading nothing (STANDINS 374). Reached only once a card with a certificate has mounted |
+| others | stop the run. A card's format is `0x10`, which a mounted card is sent; it is not modelled |
 
 With each supply it begins anew on one line, and is ready after 5 ms. On another number of lines
 than the controller's it does not answer.
