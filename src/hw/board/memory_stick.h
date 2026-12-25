@@ -10,6 +10,8 @@
 #include <span>
 
 #include "common/bytes.h"
+#include "crypto/crypto.h"
+#include "hw/board/card_auth.h"
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "storage/block_device.h"
@@ -46,6 +48,11 @@ public:
     bool finish();
     std::uint8_t interrupt() const { return interrupt_; }
 
+    // Make this an authenticating Vita memory card: it answers the console's MAC challenge
+    // (commands 0x48-0x4A) from `identity` and the 32-byte shared `seed` instead of refusing.
+    // It still presents no certificate, so command 0x4B stays refused. Call before use.
+    void set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity);
+
 private:
     void run(unsigned command, std::uint32_t count, std::uint32_t address);
     void later(std::uint8_t interrupt, Picoseconds time);
@@ -62,6 +69,9 @@ private:
     std::optional<Picoseconds> begun_;
     bool attribute_ = false;  // what is read: that area, or the sectors
     std::uint32_t at_ = 0, left_ = 0;
+    std::optional<CardAuth> auth_;      // present only for a genuine, authenticating card
+    std::optional<Random> rng_;         // the card challenge it offers
+    unsigned auth_command_ = 0;         // the auth command a short-data packet now serves
 };
 
 }  // namespace vitaemu

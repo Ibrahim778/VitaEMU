@@ -681,6 +681,59 @@ void card_auth_mac_challenge() {
     auth.accept_proof(Bytes(32, 0));  // 0x4A: the host's proof, accepted
 }
 
+// An authenticating card, driven through its packets: 0x48 (host challenge) enters a data phase
+// instead of refusing, 0x49 returns a valid auth answer, 0x4A is accepted, and 0x4B -- with no
+// certificate -- is still refused. docs/hardware/msif.md.
+void card_authenticates() {
+    Diagnostics diag;
+    auto file = std::make_shared<MemoryBlockDevice>(4096);
+    MemoryStick card(file, diag);
+    const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    vitaemu::CardAuth::Identity id{};
+    const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    id.capacity_exponent = 0x1d;
+    card.set_card_authentication(seed, id);
+    card.set_power(true);
+    card.begun();
+    CHECK(!card.finish());  // its supply start: the stick calls
+
+    const auto run_command = [&](std::uint8_t code) {
+        CHECK(card.take(tpc::long_command, Bytes{code, 0, 0, 0, 0, 0, 0}));
+        card.begun();
+        card.finish();
+        return card.interrupt();
+    };
+
+    // 0x48: ready for the data phase (kData, not kRefused), then take the 32-byte host challenge.
+    CHECK(run_command(0x48) == MemoryStick::kData);
+    Bytes request(32, 0);
+    put(request, 0, hex("0102030405060708"));
+    request[8] = 0x05;  // a generation
+    CHECK(card.take(tpc::write_short_data, request));
+    card.begun();
+    card.finish();
+    CHECK(card.interrupt() == MemoryStick::kDone);
+
+    // 0x49: the card's 64-byte answer; its identity and a MAC the console will recompute.
+    CHECK(run_command(0x49) == MemoryStick::kData);
+    std::array<std::uint8_t, 64> answer{};
+    CHECK(card.give(tpc::read_short_data, answer));
+    CHECK(std::equal(mid.begin(), mid.end(), answer.begin()));
+    const auto key = vitaemu::card_media_key(seed, mid);
+    Bytes message(answer.begin(), answer.begin() + 32);
+    const Bytes host = hex("0102030405060708");
+    message.insert(message.end(), host.begin(), host.end());
+    const auto mac = vitaemu::card_media_mac(key, message);
+    CHECK(std::equal(mac.begin(), mac.end(), answer.begin() + 32));
+
+    // 0x4A: the host's proof, accepted. 0x4B: refused, since the card has no certificate.
+    CHECK(run_command(0x4a) == MemoryStick::kData);
+    CHECK(card.take(tpc::write_short_data, Bytes(32, 0)));
+    CHECK(run_command(0x4b) == MemoryStick::kRefused);
+    CHECK(!diag.stopped());
+}
+
 }  // namespace
 
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -697,4 +750,5 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["card_media_key_derivation"] = card_media_key_derivation;
     tests["card_media_mac_reference"] = card_media_mac_reference;
     tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
+    tests["card_authenticates"] = card_authenticates;
 }

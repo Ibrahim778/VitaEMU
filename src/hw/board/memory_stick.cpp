@@ -91,6 +91,11 @@ bool MemoryStick::finish() {
     return !std::exchange(starts_, false);
 }
 
+void MemoryStick::set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity) {
+    auth_.emplace(seed, identity);
+    rng_ = Random::from_host();
+}
+
 void MemoryStick::not_modelled(const std::string& what) { diag_.stop("memory stick", what + " is not modelled"); }
 
 bool MemoryStick::take(unsigned packet, ByteSpan data) {
@@ -125,6 +130,17 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         run(data[0], r[kCount] << 8 | r[kCount + 1], big32(r + kAddress));
         return true;
     }
+    case tpc::write_short_data:
+        if (auth_ && (auth_command_ == 0x48 || auth_command_ == 0x4A)) {
+            if (auth_command_ == 0x48)
+                auth_->begin(data);  // the host challenge
+            else
+                auth_->accept_proof(data);  // the host proof, accepted
+            auth_command_ = 0;
+            later(kDone, kThink);
+            return true;
+        }
+        break;
     case tpc::long_command:
         if (data.size() != 7)
             break;
@@ -153,7 +169,17 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     }
     case 0x25: return later(kDone, kThink);  // STOP
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
-    case 0x48: case 0x49: case 0x4A: case 0x4B: return later(kRefused, kThink);
+    case 0x48: case 0x49: case 0x4A:
+        if (auth_) {  // a genuine card enters the data phase for the challenge
+            auth_command_ = command;
+            return later(kData, kThink);
+        }
+        return later(kRefused, kThink);
+    case 0x4B:
+        // The certificate read. A genuine card answers it, but this one has no certificate to
+        // present, so it is refused -- the card is rejected at the certificate stage until one
+        // is imported.
+        return later(kRefused, kThink);
     default: not_modelled("its command " + hex2(command));
     }
 }
@@ -179,6 +205,17 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
         std::copy_n(registers_.begin() + first, out.size(), out.begin());
         return true;
     }
+    case tpc::read_short_data:
+        if (auth_ && auth_command_ == 0x49) {
+            if (out.size() != 64 || !(interrupt_ & kData))
+                break;
+            const auto answer = auth_->answer(rng_->bytes(8));
+            std::copy(answer.begin(), answer.end(), out.begin());
+            auth_command_ = 0;
+            later(kDone, kThink);
+            return true;
+        }
+        break;
     case tpc::read_long_data: {
         if (out.size() != kSectorSize)
             break;
