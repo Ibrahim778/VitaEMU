@@ -205,7 +205,28 @@ are not circular with our own crypto:
 
 Remaining:
 
-- **Increment 3 -- wire `CardAuth` into `MemoryStick` + the `--memory-card` seam.** The driver's
+- **Increment 3 (`8271027`, `62c16a5`): wired into the memory stick.** `set_card_authentication`
+  makes a stick a genuine card (media id + shared seed); commands 0x48-0x4A enter a data phase
+  and the `write_short_data` (0xC) / `read_short_data` (0x3) TPCs carry the challenge to and the
+  answer from `CardAuth`, with 0x4B still refused. A packet-level test drives the whole exchange.
+  An ordinary stick is unchanged. (Still to do in this increment: the `--memory-card` CLI seam,
+  which needs the runtime seed below.)
+
+Remaining, in order:
+
+- **Increment 4 -- exercise the secure-module channel (Stage A), the gating dependency.** The
+  driver's *first* auth step, `call_get_key_master_gen_no`, already goes through rmauth_sm in the
+  secure module -- so a boot-with-card test reaches the unexercised `0x500201` load before it ever
+  reaches 0x48. Bring that channel up first (the hardware -- mailbox, IRQ 8/9 -- is already there;
+  the work is the load path and whatever gaps it surfaces).
+- **Increment 5 -- the runtime seed + `--memory-card`.** Read the 32-byte shared seed from the
+  decrypted `rmauth_sm.self` at load time (never built in), hand it to the card, and add
+  `--memory-card`. Then the boot-with-card integration confirms the triple-DES key mapping against
+  the real driver's own MAC.
+- **Increment 6 -- the 0x4B certificate seam (Stage D).** Refuse until a captured `{id, cert}` is
+  imported from a private local file.
+
+~~Old increment 3 note (superseded):~~ The driver's
   short-data command is: `MsproalWriteMediaRegisters(23, transferSize)` (register 23 = size code:
   0=32B, 1=64B) -> `MsproalExecuteCommand(0x48)` (the command TPC -> `MemoryStick::run`) ->
   `Msproal{Write,Read}ShortData` carrying the payload through the **`write_short_data` (0xC)** /
