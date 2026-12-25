@@ -877,7 +877,10 @@ void test_outside_resets() {
 void test_outside_connect() {
     const auto outside = make_outside(false);
     // Nobody listens: refused.
-    const Local closed = Local::bound(SOCK_STREAM);
+    Local closed = Local::bound(SOCK_STREAM);
+#ifdef __APPLE__
+    closed.close();  // macOS says nothing for a port that is taken and does not listen
+#endif
     auto stream = net::open_stream(kHere, closed.port);
     Bytes in;
     CHECK(stream->send(Bytes{1}) == 0 && stream->receive(in, 10) == 0 && !stream->ended());

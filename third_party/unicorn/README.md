@@ -370,6 +370,13 @@ three rounds: 46.8 before, 45.3 with 0025, 43.6 with 0026 as well, 41.9 with all
 of one run, but every round had them in this order; memory and picture were the same in all. A second place for displaced
 entries and a table twice as large were tried as well: fewer misses, no less time.
 
+### 0028-declared-before-use.patch
+
+`unicorn_arm.c` calls `vita_space_free` (patch 0012) and `vita_cp_given_up` (patch 0019) and did not include the headers
+that declare them. Clang takes that for an error, not a warning.
+
+- `qemu/target/arm/unicorn_arm.c`.
+
 ## Changing a patch
 
 Work in a clone of Unicorn at the pinned commit, apply the patches, edit, and write
