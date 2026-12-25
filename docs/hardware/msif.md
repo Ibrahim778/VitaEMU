@@ -146,6 +146,7 @@ It has registers (interrupt 1, status 2, type 4, category 6, class 7, bus `0x10`
 | Command | |
 |---|---|
 | `0x20` | read sectors, with their count and address from the long command or the registers |
+| `0x21` | write sectors, count and address as for a read; the console sends the data, which goes to the card's file (STANDINS 373) |
 | `0x24` | read attributes: one entry, the system information, with class 2 (PRO), its size and nothing about a maker |
 | `0x25` | stop |
 | `0x48`-`0x4B` | refused; a Vita memory card answers them (above) |
