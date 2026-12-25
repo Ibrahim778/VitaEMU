@@ -37,6 +37,10 @@ public:
     // card's 512-byte ECDSA certificate (empty: none, so command 0x4B is refused). Throws
     // std::invalid_argument unless the seed is 32 bytes and the certificate 0 or 512.
     CardAuth(ByteSpan seed, const Identity& identity, ByteSpan certificate = {});
+    // A card as it was read from a real one, in a file: what it answers to command 0x49 up to its
+    // challenge (media id, parameters, capacity: 24 bytes), then, if there is one, its certificate
+    // (512 bytes). Throws FormatError for a file of another size.
+    static CardAuth from_file(ByteSpan seed, ByteSpan file);
 
     // Command 0x48: the host's challenge {hostChallenge[8], generation[1], reserved[23]} (32
     // bytes). Throws std::invalid_argument for another size.
@@ -47,6 +51,7 @@ public:
     std::array<std::uint8_t, 64> answer(ByteSpan card_challenge);
     // Command 0x4A: the host's proof {mac[8], reserved[24]} (32 bytes). The card accepts it.
     void accept_proof(ByteSpan proof);
+    const Identity& identity() const { return identity_; }
     // The 512-byte certificate the card presents at command 0x4B, or nullopt if it has none.
     const std::optional<std::array<std::uint8_t, 512>>& certificate() const { return certificate_; }
 

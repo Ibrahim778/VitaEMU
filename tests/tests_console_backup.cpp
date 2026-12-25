@@ -202,6 +202,16 @@ void console_from_backup_online_if_told() {
     CHECK(!has(refusal(true), "imported"));
 }
 
+// A card's identity by itself is not a card: there must be something on it.
+void memory_card_needs_contents() {
+    Random random = Random::from_seed(hex("54"));
+    const Console c = Console::create(random);
+    MemoryBlockDevice dev(16);
+    RunRequest request;
+    request.memory_card.emplace(Bytes(32, 1), CardAuth::Identity{});
+    CHECK(throws<std::invalid_argument>([&] { (void)run_second_loader(dev, c, MachineKeys{}, request); }));
+}
+
 struct LoaderRun {
     CmepMachine::End end;
     Bytes flags;    // key slot 0x50A
@@ -265,6 +275,7 @@ void register_console_backup_tests(std::map<std::string, std::function<void()>>&
     tests["console_backup_refuses"] = console_backup_refuses;
     tests["console_from_backup"] = console_from_backup;
     tests["console_from_backup_online_if_told"] = console_from_backup_online_if_told;
+    tests["memory_card_needs_contents"] = memory_card_needs_contents;
     tests["second_loader_refuses_made_up_token"] = second_loader_refuses_made_up_token;
     tests["second_loader_takes_own_token"] = second_loader_takes_own_token;
 }

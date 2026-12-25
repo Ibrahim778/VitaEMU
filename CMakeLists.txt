@@ -461,7 +461,7 @@ set(net_record_tests
 
 # What an update adds to vs0.
 set(vs0patch_tests
-    vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
+    vs0_tar vs0_chmod_list vs0_unpack fat16_write fat16_read fat16_modes fat16_refuses fat16_interrupted vs0_apply vs0_real_365)
 
 foreach(t
         ${ehci_tests} ${ohci_tests} ${lan9500_tests} ${rtl8152_tests} ${router_tests} ${router_udp_tests} ${router_tcp_tests} ${net_record_tests} ${network_tests}
@@ -488,7 +488,7 @@ foreach(t
         aes_cmac_vectors aes_xts_vectors
         console_keys_derive leaf_section_roundtrip snvs_seal_open console_format2 console_format1_refused
         install_unknown_loader console_data_real_365
-        console_backup_reads console_backup_refuses console_from_backup console_from_backup_online_if_told
+        console_backup_reads console_backup_refuses console_from_backup console_from_backup_online_if_told memory_card_needs_contents
         second_loader_refuses_made_up_token second_loader_takes_own_token
         ram_costs_what_it_uses bus_ram_alias bus_device bus_unmapped bus_overlap_throws bus_blocks scheduler_order
         diag_mask diag_stuck_wait diag_stop_report diag_stale_read diag_accesses_name_processor diag_stuck_wait_bounded diag_busy_between_looks diag_mask_straddle
@@ -544,7 +544,7 @@ foreach(t
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_inverted iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
         sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script memory_stick_sizes memory_stick_answers memory_stick_not_modelled msif_registers msif_packets msif_programs msif_reads_sectors
-        pervasive_memory_card memory_stick_in_the_machine memory_stick_script card_media_key_derivation card_media_mac_reference card_auth_mac_challenge card_authenticates card_presents_certificate card_seed_from_module card_seed_matches_firmware pixel_clocks dsi_clock_of_the_mode
+        pervasive_memory_card memory_stick_in_the_machine memory_stick_script card_media_key_derivation card_media_mac_reference card_auth_mac_challenge card_authenticates card_presents_certificate card_is_the_extended_kind card_challenges_repeat card_from_file card_out_of_turn card_seed_from_module card_seed_matches_firmware pixel_clocks dsi_clock_of_the_mode
         scene_directions camera_sees_the_scene camera_exposes
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
@@ -584,7 +584,7 @@ foreach(t
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time
         vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
-        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub kernel_refuses_memory_stick kernel_memory_card_authenticates skbl_repeatable
+        skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub kernel_refuses_memory_stick kernel_memory_card_authenticates card_seed_from_emmc skbl_repeatable
         vita_machine_psp_again
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365
         h264_transforms h264_cavlc_round_trip h264_cabac_engine h264_cabac_tables h264_field_pictures h264_macroblock_pairs h264_field_deblocking h264_entropy_macroblocks h264_intra_modes

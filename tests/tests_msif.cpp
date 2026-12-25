@@ -694,13 +694,12 @@ void card_auth_mac_challenge() {
 void card_authenticates() {
     Diagnostics diag;
     auto file = std::make_shared<MemoryBlockDevice>(4096);
-    MemoryStick card(file, diag);
     const Bytes seed = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     vitaemu::CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
     std::copy(mid.begin(), mid.end(), id.media_id.begin());
-    id.capacity_exponent = 0x1d;
-    card.set_card_authentication(seed, id);
+    id.capacity_exponent = 21;  // 2 MB
+    MemoryStick card(file, diag, vitaemu::CardAuth(seed, id));
     card.set_power(true);
     card.begun();
     CHECK(!card.finish());  // its supply start: the stick calls
@@ -750,7 +749,7 @@ void card_presents_certificate() {
     vitaemu::CardAuth::Identity id{};
     const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
     std::copy(mid.begin(), mid.end(), id.media_id.begin());
-    id.capacity_exponent = 0x1d;
+    id.capacity_exponent = 21;  // 2 MB
     Bytes certificate(512, 0);  // {version[4], r[28], s[28], serviceData[452]}
     put(certificate, 0, hex("00000001"));
     for (int i = 0; i < 28; i++) {
@@ -758,8 +757,7 @@ void card_presents_certificate() {
         certificate[32 + i] = static_cast<std::uint8_t>(0x80 + i);
     }
 
-    MemoryStick card(file, diag);
-    card.set_card_authentication(seed, id, certificate);
+    MemoryStick card(file, diag, vitaemu::CardAuth(seed, id, certificate));
     card.set_power(true);
     card.begun();
     CHECK(!card.finish());
@@ -771,8 +769,7 @@ void card_presents_certificate() {
     CHECK(card.give(tpc::read_long_data, out));
     CHECK(Bytes(out.begin(), out.end()) == certificate);
 
-    MemoryStick plain(file, diag);
-    plain.set_card_authentication(seed, id);  // no certificate
+    MemoryStick plain(file, diag, vitaemu::CardAuth(seed, id));  // no certificate
     plain.set_power(true);
     plain.begun();
     plain.finish();
@@ -781,6 +778,142 @@ void card_presents_certificate() {
     plain.finish();
     CHECK(plain.interrupt() == MemoryStick::kRefused);
     CHECK(!diag.stopped());
+}
+
+// A Vita memory card is the extended kind (attribute 0x13, class 3, sizes of 32 bits). The driver
+// asks only that kind for its certificate, and takes one that authenticates as the ordinary kind
+// without: so a card must never say it is ordinary. Its size must fit what its identity says, too.
+void card_is_the_extended_kind() {
+    Diagnostics diag;
+    const auto told = [&](std::uint64_t sectors, unsigned exponent) {
+        vitaemu::CardAuth::Identity id{};
+        id.capacity_exponent = static_cast<std::uint8_t>(exponent);
+        MemoryStick card(std::make_shared<MemoryBlockDevice>(sectors), diag, vitaemu::CardAuth(Bytes(32, 1), id));
+        card.set_power(true);
+        (void)card.begun();
+        card.finish();
+        CHECK(card.take(tpc::long_command, Bytes{0x24, 0, 1, 0, 0, 0, 0}));
+        (void)card.begun();
+        card.finish();
+        Bytes a(512);
+        CHECK(card.give(tpc::read_long_data, a));
+        const auto big16 = [&](std::size_t at) { return static_cast<std::uint32_t>(a[at] << 8 | a[at + 1]); };
+        const auto big32 = [&](std::size_t at) { return big16(at) << 16 | big16(at + 2); };
+        CHECK(big16(0) == 0xA5C3 && a[4] == 1 && a[0x18] == 0x13);
+        const std::size_t info = big32(0x10);
+        CHECK(info >= 0x1A0 && big32(0x14) == 96 && info + 96 <= a.size());
+        CHECK(a[info] == 3 && big16(info + 44) == 512 && a[info + 56] == 0 && !(a[info + 46] & 0xC0));
+        return std::uint64_t{big32(info + 32)} * big32(info + 6);
+    };
+    CHECK(told(4096, 21) == 4096);
+    CHECK(told(65536, 25) == 65536);
+    CHECK(told(1ull << 27, 36) == 1ull << 27);  // 64 GB: more than an ordinary stick can have
+    CHECK(told(4096, 22) == 4096);              // half of what it says is the least
+    for (const unsigned exponent : {0u, 20u, 23u, 64u, 255u})
+        CHECK(throws<FormatError>([&] { told(4096, exponent); }));
+    CHECK(throws<FormatError>([&] { told(4097, 22); }));
+    CHECK(!diag.stopped());
+}
+
+// What a console could send that the driver never does. A command ends the one before it, whatever
+// that was still waiting for; and nothing the console sends may do more than stop the run.
+void card_out_of_turn() {
+    vitaemu::CardAuth::Identity id{};
+    id.capacity_exponent = 21;
+    const auto file = std::make_shared<MemoryBlockDevice>(4096);
+    file->write_bytes(0, Bytes(512, 0x5A));
+    struct Rig {
+        Diagnostics diag;
+        MemoryStick card;
+        Rig(std::shared_ptr<BlockDevice> f, const vitaemu::CardAuth::Identity& i)
+            : card(std::move(f), diag, vitaemu::CardAuth(Bytes(32, 1), i, Bytes(512, 0xCE))) { power(); }
+        void power() {
+            card.set_power(false);
+            card.set_power(true);
+            (void)card.begun();
+            card.finish();
+        }
+        void run(std::uint8_t code, std::uint8_t count = 0) {
+            CHECK(card.take(tpc::long_command, Bytes{code, 0, count, 0, 0, 0, 0}));
+            (void)card.begun();
+            card.finish();
+        }
+    };
+    Bytes sector(512), answer(64);
+    {
+        Rig rig(file, id);
+        rig.run(0x4B);
+        rig.run(0x20, 1);  // instead of taking the certificate
+        CHECK(rig.card.give(tpc::read_long_data, sector) && sector == Bytes(512, 0x5A));
+        rig.run(0x48);
+        rig.run(0x20, 1);  // instead of the challenge, which then belongs to no command
+        CHECK(!rig.card.take(tpc::write_short_data, Bytes(32)) && rig.diag.stopped());
+    }
+    {
+        Rig rig(file, id);
+        rig.run(0x48);
+        CHECK(!rig.card.take(tpc::write_short_data, Bytes(16)) && rig.diag.stopped());
+    }
+    {
+        Rig rig(file, id);
+        rig.run(0x49);  // no challenge yet
+        CHECK(!rig.card.give(tpc::read_short_data, answer) && rig.diag.stopped());
+    }
+    {
+        Rig rig(file, id);
+        rig.run(0x48);
+        CHECK(rig.card.take(tpc::write_short_data, Bytes(32)));
+        rig.power();
+        rig.run(0x49);  // the challenge went with the supply
+        CHECK(!rig.card.give(tpc::read_short_data, answer) && rig.diag.stopped());
+    }
+}
+
+void card_from_file() {
+    const Bytes seed(32, 1);
+    Bytes file(24 + 512);
+    for (std::size_t i = 0; i < file.size(); i++)
+        file[i] = static_cast<std::uint8_t>(i * 7 + i / 256);
+    const auto card = vitaemu::CardAuth::from_file(seed, file);
+    CHECK(std::equal(file.begin(), file.begin() + 16, card.identity().media_id.begin()));
+    CHECK(std::equal(file.begin() + 16, file.begin() + 23, card.identity().media_parameters.begin()));
+    CHECK(card.identity().capacity_exponent == file[23]);
+    CHECK(card.certificate() && std::equal(file.begin() + 24, file.end(), card.certificate()->begin()));
+
+    const auto without = vitaemu::CardAuth::from_file(seed, ByteSpan(file).first(24));
+    CHECK(!without.certificate() && without.identity().capacity_exponent == file[23]);
+    for (const std::size_t size : {0u, 16u, 23u, 25u, 512u, 535u, 537u})
+        CHECK(throws<FormatError>([&] { (void)vitaemu::CardAuth::from_file(seed, Bytes(size)); }));
+}
+
+// Two runs with the same card are the same run: its challenges do not come from the host.
+void card_challenges_repeat() {
+    Diagnostics diag;
+    const auto challenge = [&] {
+        vitaemu::CardAuth::Identity id{};
+        id.capacity_exponent = 21;
+        MemoryStick card(std::make_shared<MemoryBlockDevice>(4096), diag, vitaemu::CardAuth(Bytes(32, 1), id));
+        card.set_power(true);
+        (void)card.begun();
+        card.finish();
+        std::vector<Bytes> out;
+        for (int i = 0; i < 2; i++) {
+            const auto run = [&](std::uint8_t code) {
+                CHECK(card.take(tpc::long_command, Bytes{code, 0, 0, 0, 0, 0, 0}));
+                (void)card.begun();
+                card.finish();
+            };
+            run(0x48);
+            CHECK(card.take(tpc::write_short_data, Bytes(32, 0)));
+            run(0x49);
+            Bytes answer(64);
+            CHECK(card.give(tpc::read_short_data, answer));
+            out.emplace_back(answer.begin() + 24, answer.begin() + 32);
+        }
+        return out;
+    };
+    const auto first = challenge();
+    CHECK(first == challenge() && first[0] != first[1]);
 }
 
 // The media-key seed sits at offset 0xba8 in the decrypted rmauth_sm LOAD segment (vaddr 0x80bba8,
@@ -792,7 +925,9 @@ void card_seed_from_module() {
     const auto seed = vitaemu::rmauth_media_seed(module);
     CHECK(Bytes(seed.begin(), seed.end()) == Bytes(module.begin() + vitaemu::kRmauthSeedOffset,
                                                    module.begin() + vitaemu::kRmauthSeedOffset + 32));
-    CHECK(throws<std::out_of_range>([] { vitaemu::rmauth_media_seed(Bytes(vitaemu::kRmauthSeedOffset + 8, 0)); }));
+    // Another firmware's module has it who knows where: no seed is better than a wrong one.
+    for (const std::size_t size : {std::size_t{0}, vitaemu::kRmauthSeedOffset + 8, std::size_t{0xcbc}, std::size_t{0xcc4}})
+        CHECK(throws<FormatError>([&] { vitaemu::rmauth_media_seed(Bytes(size, 0)); }));
 }
 
 // The seed VitaEMU decrypts from the real rmauth_sm.self must equal the same bytes in sceutils'
@@ -827,6 +962,10 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["card_auth_mac_challenge"] = card_auth_mac_challenge;
     tests["card_authenticates"] = card_authenticates;
     tests["card_presents_certificate"] = card_presents_certificate;
+    tests["card_is_the_extended_kind"] = card_is_the_extended_kind;
+    tests["card_challenges_repeat"] = card_challenges_repeat;
+    tests["card_from_file"] = card_from_file;
+    tests["card_out_of_turn"] = card_out_of_turn;
     tests["card_seed_from_module"] = card_seed_from_module;
     tests["card_seed_matches_firmware"] = card_seed_matches_firmware;
 }

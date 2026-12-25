@@ -366,6 +366,24 @@ void fat16_write() {
     CHECK(again.free_bytes() < fat.free_bytes() + 8192);
 }
 
+void fat16_read() {
+    const auto dev = volume();
+    const std::uint32_t when = fat_time(kMtime);
+    {
+        Fat16Volume fat(*dev, kFirst);
+        fat.write_file("sm/rmauth_sm.self", pattern(9684, 11), 0755, when);
+        fat.write_file("app/README.TXT", pattern(2, 3), 0750, when);
+        fat.write_file("app/empty.bin", {}, 0750, when);
+    }
+    Fat16Volume fat(*dev, kFirst);
+    CHECK(fat.read_file("sm/rmauth_sm.self") == pattern(9684, 11));  // several clusters, nested
+    CHECK(fat.read_file("app/README.TXT") == pattern(2, 3));
+    CHECK(fat.read_file("app/empty.bin") == Bytes{});               // an empty file
+    CHECK(fat.read_file("SM/RMAUTH_SM.SELF") == pattern(9684, 11)); // found whatever the case
+    CHECK(!fat.read_file("sm/missing.self").has_value());           // no such file
+    CHECK(!fat.read_file("sm").has_value());                        // a directory is not a file
+}
+
 void fat16_modes() {
     const auto dev = volume();
     Fat16Volume fat(*dev, kFirst);
@@ -594,6 +612,7 @@ void register_vs0patch_tests(std::map<std::string, std::function<void()>>& tests
     tests["vs0_chmod_list"] = vs0_chmod_list;
     tests["vs0_unpack"] = vs0_unpack;
     tests["fat16_write"] = fat16_write;
+    tests["fat16_read"] = fat16_read;
     tests["fat16_modes"] = fat16_modes;
     tests["fat16_refuses"] = fat16_refuses;
     tests["fat16_interrupted"] = fat16_interrupted;

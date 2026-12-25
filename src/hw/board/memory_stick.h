@@ -32,8 +32,10 @@ public:
     // one sector to the next.
     static constexpr Picoseconds kStart = 5'000'000'000, kAccess = 200'000'000, kThink = 10'000'000, kGap = 3'000'000;
 
-    // Throws FormatError for a size that no stick can have; the text says what would do.
-    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag);
+    // Throws FormatError for a size that no stick can have; the text says what would do. With
+    // `card` it is a Vita memory card: it answers the console's challenge (commands 0x48-0x4A), and
+    // presents its certificate at 0x4B, or refuses that if it has none.
+    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::optional<CardAuth> card = std::nullopt);
 
     void set_power(bool on);  // it begins anew with each supply: on the serial bus
     bool powered() const { return power_; }
@@ -47,13 +49,6 @@ public:
     std::optional<Picoseconds> begun();
     bool finish();
     std::uint8_t interrupt() const { return interrupt_; }
-
-    // Make this an authenticating Vita memory card: it answers the console's MAC challenge
-    // (commands 0x48-0x4A) from `identity` and the 32-byte shared `seed` instead of refusing.
-    // `certificate`, if given (512 bytes), is presented at command 0x4B; without one 0x4B stays
-    // refused. Call before use.
-    void set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity,
-                                 ByteSpan certificate = {});
 
 private:
     void run(unsigned command, std::uint32_t count, std::uint32_t address);
@@ -71,10 +66,10 @@ private:
     std::optional<Picoseconds> begun_;
     bool attribute_ = false;  // what is read: that area, or the sectors
     std::uint32_t at_ = 0, left_ = 0;
-    std::optional<CardAuth> auth_;      // present only for a genuine, authenticating card
-    std::optional<Random> rng_;         // the card challenge it offers
-    unsigned auth_command_ = 0;         // the auth command a short-data packet now serves
-    bool cert_phase_ = false;           // command 0x4B is presenting the certificate
+    std::optional<CardAuth> auth_;      // of a Vita memory card
+    std::optional<Random> rng_;         // for its challenges: the same in every run
+    unsigned auth_command_ = 0;         // the one of 0x48 to 0x4B whose data are still to pass, or 0
+    bool challenged_ = false;           // the console's challenge came since the supply did
 };
 
 }  // namespace vitaemu

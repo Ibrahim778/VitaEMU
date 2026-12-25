@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 
 #include "crypto/crypto.h"
 
@@ -75,6 +76,18 @@ CardAuth::CardAuth(ByteSpan seed, const Identity& identity, ByteSpan certificate
         certificate_.emplace();
         std::copy(certificate.begin(), certificate.end(), certificate_->begin());
     }
+}
+
+CardAuth CardAuth::from_file(ByteSpan seed, ByteSpan file) {
+    constexpr std::size_t kIdentity = 24, kCertificate = 512;
+    if (file.size() != kIdentity && file.size() != kIdentity + kCertificate)
+        throw FormatError("a memory card's file has 24 bytes, or 536 with its certificate; this one has " +
+                          std::to_string(file.size()));
+    Identity id;
+    std::copy_n(file.begin(), id.media_id.size(), id.media_id.begin());
+    std::copy_n(file.begin() + 16, id.media_parameters.size(), id.media_parameters.begin());
+    id.capacity_exponent = file[23];
+    return CardAuth(seed, id, file.subspan(kIdentity));
 }
 
 void CardAuth::begin(ByteSpan request) {

@@ -603,10 +603,10 @@ void VitaMachine::attach_memory_stick(std::shared_ptr<BlockDevice> storage) {
     stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag);
 }
 
-void VitaMachine::attach_memory_card(std::shared_ptr<BlockDevice> storage, ByteSpan seed,
-                                     const CardAuth::Identity& identity, ByteSpan certificate) {
-    attach_memory_stick(std::move(storage));
-    stick_->set_card_authentication(seed, identity, certificate);
+void VitaMachine::attach_memory_card(std::shared_ptr<BlockDevice> storage, CardAuth card) {
+    if (stick_)
+        throw std::logic_error("VitaMachine: there is a memory stick already");
+    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, std::move(card));
 }
 
 void VitaMachine::set_memory_stick(bool in) {

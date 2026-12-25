@@ -263,6 +263,38 @@ void Fat16Volume::put_entries(const Directory& dir, std::size_t at, std::size_t 
         put(dir.sectors[s], ByteSpan(dir.entries).subspan(s * kSectorSize, kSectorSize));
 }
 
+std::optional<Bytes> Fat16Volume::read_file(std::string_view path) const {
+    const std::vector<std::string> parts = split(path);
+    if (parts.empty())
+        return std::nullopt;
+    Directory dir = open(0);
+    Found found{};
+    for (std::size_t depth = 0; depth < parts.size(); depth++) {
+        if (!find(dir, parts[depth], found))
+            return std::nullopt;
+        const bool is_directory = (found.attributes & kIsDirectory) != 0;
+        if (depth + 1 < parts.size()) {
+            if (!is_directory)
+                return std::nullopt;  // a file stands where a directory was named
+            dir = open(found.cluster);
+            continue;
+        }
+        if (is_directory)
+            return std::nullopt;  // a directory is not a file
+        Bytes out;
+        for (const std::uint32_t c : chain(found.cluster)) {
+            const Bytes cluster = dev_.read_bytes(std::uint64_t{first_ + sector_of(c)} * kSectorSize,
+                                                  std::uint64_t{per_cluster_} * kSectorSize);
+            out.insert(out.end(), cluster.begin(), cluster.end());
+            if (out.size() >= found.size)
+                break;
+        }
+        out.resize(found.size);
+        return out;
+    }
+    return std::nullopt;
+}
+
 Fat16Volume::Directory Fat16Volume::open(std::uint32_t cluster) const {
     Directory dir;
     dir.cluster = cluster;

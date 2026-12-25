@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -32,6 +33,9 @@ public:
     void make_directory(std::string_view path, unsigned mode, std::uint32_t when);
     // False when there is no file (or, with `directory`, directory) at that path.
     bool set_mode(std::string_view path, bool directory, unsigned mode);
+    // The bytes of the file at that path, or nothing when there is no file there (a directory
+    // is not a file). Names are matched whatever their case, as find does.
+    std::optional<Bytes> read_file(std::string_view path) const;
 
     std::uint64_t free_bytes() const;
 

@@ -316,7 +316,9 @@ chaining, or output order). Then fix `card_media_mac` (and/or `card_media_key`) 
 re-boot to confirm it reaches 0x4a. Only after that does the 0x4b certificate (needing the captured
 real card) gate full acceptance.
 
-## RESOLVED: the card authenticates on real firmware (2026-12-24)
+## RESOLVED: the card passes the MAC on real firmware (2026-12-24)
+
+(Corrected below: passing the MAC is not being accepted.)
 
 The earlier "MAC value to match" section is superseded. The MAC was never wrong -- the panic after
 0x49 was a VitaEMU hardware gap, and once fixed the MAC matched on the first try.
@@ -343,8 +345,21 @@ wrote back its proof and accepted the card, then began reading data (0x20). So `
 written; the 3DES mapping hypothesis is confirmed by the real driver. Test:
 `kernel_memory_card_authenticates`.
 
-Open: the certificate read (0x4b) was not seen in the captured window -- the firmware went from
-0x4a to data reads (0x20). Either `msif_check_mid` runs later or this path does not gate on it;
-worth confirming. The 0x4b certificate seam is built (`card_presents_certificate`) and still needs
-a captured genuine certificate to exercise for real. Remaining for the milestone: the `--memory-card`
-CLI to attach a real card to a running emulator, the full suite, and merge.
+## Correction: the certificate, and which kind of stick asks for it (2026-12-24)
+
+The section above, and the message of commit 8d551dc, say the card was accepted. It was not shown.
+The card still called itself an ordinary PRO stick, and `MsproalInitializePro` asks for the
+certificate only from the extended kind (mediaType 0x100) with a capacity that is not 0. An ordinary
+one that passes the MAC goes on to its FAT volume, with no certificate. That is a way round the check
+this design says must hold, so it is closed: a card is now always the extended kind, and its capacity
+must fit its file.
+
+With that the real 3.65 kernel does what stage D predicts: 24, 48, 49, 4a, 20, 20, **4b**, power off.
+
+Built since: `Fat16Volume::read_file`; `rmauth_seed_from_emmc`, which reads the seed from the os0 of
+the console that is run; `CardAuth::from_file`; and `--memory-card <file>` beside `--memory-stick`.
+
+Left:
+- A genuine `{media id, parameters, capacity, certificate}`. Reading it off the kit needs a method that
+  is safe for a shared kit. A sweep of its memory is not: one made it panic.
+- Writes. Once a card is accepted the console will write to it, and the stick has no write commands.

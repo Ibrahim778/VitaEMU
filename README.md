@@ -26,8 +26,10 @@ and show what is there. With `--network` the console has a wired network, and it
 - **Wi-Fi, Bluetooth and PlayStation Network.** The network is a wired one (below).
 - **A memory card in the slot.** The slot and its controller are emulated, and `--memory-stick` puts
   an ordinary Memory Stick there: the console finds it and refuses it, exactly as the 3.65 firmware
-  does, since only a Vita card with its Sony certificate passes. A genuine card is not presented yet.
-  A card inside the console's own storage works.
+  does, since only a Vita card with its Sony certificate passes. `--memory-card` makes a Vita card of
+  it: that one passes the console's challenge, and is then asked for its certificate. The certificate
+  has to come from a card of your own, and nothing here reads it off one yet; without it the console
+  turns the card away. A card inside the console's own storage works.
 - **Anything in the game card slot.** Firmware 3.65 takes an ordinary SD card there only in manufacturing
   mode, which VitaEMU does not switch on.
 - **PSP games.** The PSP side's processor, graphics and crypto engine are there and run test programs

@@ -1,9 +1,13 @@
 #include "boot/install.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
+#include <optional>
+#include <stdexcept>
 
 #include "crypto/crypto.h"
+#include "firmware/card_seed.h"
 #include "firmware/motion_update.h"
 #include "firmware/slb2.h"
 #include "firmware/syscon_update.h"
@@ -325,6 +329,19 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
         image = slb2_read(slb2, "secure_kernel.enp");
     }
     return load_loader(image, console.slot(0x206), keys);
+}
+
+std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyStore& keys) {
+    const MasterBlock mb = MasterBlock::parse(emmc.read_bytes(0, kSectorSize, "the master block"));
+    for (const Partition& p : mb.partitions)
+        if (p.code == PartCode::Os0) {
+            Fat16Volume os0(emmc, p.offset, p.size);
+            const std::optional<Bytes> self = os0.read_file("sm/rmauth_sm.self");
+            if (!self)
+                throw std::runtime_error("os0 has no sm/rmauth_sm.self");
+            return rmauth_media_seed_from_self(*self, keys);
+        }
+    throw std::runtime_error("this storage image has no os0 partition");
 }
 
 }  // namespace vitaemu

@@ -205,6 +205,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the monitor needs the syscon's firmware");
     if (request.memory_stick && !request.syscon)
         throw std::invalid_argument("the memory stick needs the syscon's firmware");
+    if (request.memory_card && !request.memory_stick)
+        throw std::invalid_argument("the memory card has nothing on it: it needs a memory stick's file");
     Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value(), request.memory_stick != nullptr);
     plugs.check(request.input);
     MachineOptions options = request.machine;
@@ -367,7 +369,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->set_hdmi_cable(user.hdmi_cable);
         }
         if (request.memory_stick) {
-            on->attach_memory_stick(request.memory_stick);
+            if (request.memory_card)
+                on->attach_memory_card(request.memory_stick, *request.memory_card);
+            else
+                on->attach_memory_stick(request.memory_stick);
             on->set_memory_stick(user.memory_stick);
         }
         if (network) {

@@ -14,6 +14,7 @@
 #include "console/console.h"
 #include "core/diagnostics.h"
 #include "firmware/keys_page.h"
+#include "hw/board/card_auth.h"
 #include "hw/board/microphone.h"
 #include "hw/display/picture.h"
 #include "hw/syscon/ernie_board.h"
@@ -91,6 +92,8 @@ struct RunRequest {
     // What an ordinary Memory Stick holds, in the memory card slot from the start; none: the slot
     // is empty. It needs `syscon`. An `input` may take it out and put it in.
     std::shared_ptr<BlockDevice> memory_stick;
+    // Makes a Vita memory card of `memory_stick`, which holds what is on it.
+    std::optional<CardAuth> memory_card;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;

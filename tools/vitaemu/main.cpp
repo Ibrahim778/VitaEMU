@@ -58,7 +58,8 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
-        "              [--hdmi <file>] [--memory-stick <file>] [--scene room] [--keep-writes]\n"
+        "              [--hdmi <file>] [--memory-stick <file> [--memory-card <file>]]\n"
+        "              [--scene room] [--keep-writes]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
         "              [--measure]\n"
         "\n"
@@ -125,6 +126,10 @@ void usage(std::FILE* to) {
         "       file it is given, up to 32 GB. It is in from the start; the input moves it. Without it\n"
         "       the slot is empty. The console's 3.65 firmware finds such a stick and refuses it: it\n"
         "       takes only the Vita's own memory cards, which prove themselves with a certificate.\n"
+        "--memory-card makes such a card of --memory-stick's file. It is given what was read from a\n"
+        "       card of your own: its media id, parameters and capacity (24 bytes), then its\n"
+        "       certificate (512 bytes). Without the certificate the console asks for it and turns\n"
+        "       the card away. The file is your card's identity: do not pass it on.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
         "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
@@ -165,7 +170,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"scene", true}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"memory-card", true}, {"scene", true}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -356,6 +361,8 @@ int run(const Options& options) {
         throw UsageError("--memory-stick needs --syscon firmware");
     if (const auto it = options.find("memory-stick"); it != options.end())  // it is only read
         request.memory_stick = FileBlockDevice::open(it->second, false);
+    if (options.count("memory-card") && !request.memory_stick)
+        throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
@@ -422,6 +429,11 @@ int run(const Options& options) {
         storage = std::make_shared<OverlayBlockDevice>(base, options.at("overlay"), base_fingerprint(installed, console));
     } else {
         throw std::runtime_error("give --image <file>, or --pup <PUP> with --overlay <file>");
+    }
+    if (const auto it = options.find("memory-card"); it != options.end()) {
+        // The card shares a secret with the console, which is read from the console's own firmware.
+        const auto seed = rmauth_seed_from_emmc(*storage, KeyStore::load_sceutils_dir(keys_at.string()));
+        request.memory_card = CardAuth::from_file(seed, read_file(it->second));
     }
     if (!options.count("keep-writes"))
         storage = std::make_shared<ScratchBlockDevice>(storage);

@@ -14,6 +14,7 @@ constexpr std::uint8_t kSerial = 0x80;         // of the first parameter; 0: fou
 constexpr std::size_t kInfoAt = 0x1A0, kInfoSize = 96;
 constexpr std::uint64_t kMostSectors = 1ull << 26;  // 32 GB
 constexpr std::uint32_t kMostBlocks = 0xF800;
+constexpr std::uint32_t kCardBlock = 32;  // sectors
 
 std::string hex2(unsigned v) {
     char buf[8];
@@ -55,10 +56,47 @@ Bytes attributes_for(std::uint64_t sectors) {
     return a;
 }
 
+// The same of a Vita memory card. It is the extended kind, whose sizes have 32 bits. The driver asks
+// only that kind for its certificate: a card that called itself ordinary would get by without one.
+// Which of the two entries a real card has, 0x13 or 0x14, is not known; the driver takes both.
+Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
+    // The driver's own rule: no more than the card's identity says, and at least half of it.
+    const std::uint64_t most = exponent >= 10 && exponent <= 40 ? (1ull << exponent) / kSectorSize : 0;
+    if (!most)
+        throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) + " bytes, as this one's identity says");
+    if (sectors > most || sectors < most / 2 || sectors % kCardBlock)
+        throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) + " bytes: its file must have " +
+                          std::to_string(most / 2) + " to " + std::to_string(most) + " sectors of 512 bytes, in blocks of " +
+                          std::to_string(kCardBlock));
+    const auto put32 = [](Bytes& out, std::size_t at, std::uint32_t v) {
+        put16(out, at, v >> 16);
+        put16(out, at + 2, v & 0xFFFF);
+    };
+    Bytes a(kSectorSize);
+    put16(a, 0, 0xA5C3);
+    put16(a, 2, 0x0100);
+    a[4] = 1;
+    put32(a, 0x10, kInfoAt);
+    put32(a, 0x14, kInfoSize);
+    a[0x18] = 0x13;
+    a[kInfoAt] = 3;  // the extended kind
+    put32(a, kInfoAt + 6, static_cast<std::uint32_t>(sectors / kCardBlock));
+    put32(a, kInfoAt + 32, kCardBlock);
+    put16(a, kInfoAt + 44, kSectorSize);
+    return a;
+}
+
 }  // namespace
 
-MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag)
-    : storage_(std::move(storage)), diag_(diag), attributes_(attributes_for(storage_->sector_count())) {}
+MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::optional<CardAuth> card)
+    : storage_(std::move(storage)),
+      diag_(diag),
+      attributes_(card ? card_attributes_for(storage_->sector_count(), card->identity().capacity_exponent)
+                       : attributes_for(storage_->sector_count())),
+      auth_(std::move(card)) {
+    if (auth_)
+        rng_ = Random::from_seed(auth_->identity().media_id);
+}
 
 void MemoryStick::set_power(bool on) {
     if (std::exchange(power_, on) == on)
@@ -71,7 +109,7 @@ void MemoryStick::set_power(bool on) {
     interrupt_ = 0;
     left_ = 0;
     auth_command_ = 0;
-    cert_phase_ = false;
+    challenged_ = false;
     begun_.reset();
     starts_ = on;
     if (diag_.wants(Channel::Emmc))
@@ -91,12 +129,6 @@ std::optional<Picoseconds> MemoryStick::begun() { return std::exchange(begun_, s
 bool MemoryStick::finish() {
     interrupt_ = next_;
     return !std::exchange(starts_, false);
-}
-
-void MemoryStick::set_card_authentication(ByteSpan seed, const CardAuth::Identity& identity,
-                                          ByteSpan certificate) {
-    auth_.emplace(seed, identity, certificate);
-    rng_ = Random::from_host();
 }
 
 void MemoryStick::not_modelled(const std::string& what) { diag_.stop("memory stick", what + " is not modelled"); }
@@ -134,16 +166,17 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         return true;
     }
     case tpc::write_short_data:
-        if (auth_ && (auth_command_ == 0x48 || auth_command_ == 0x4A)) {
-            if (auth_command_ == 0x48)
-                auth_->begin(data);  // the host challenge
-            else
-                auth_->accept_proof(data);  // the host proof, accepted
-            auth_command_ = 0;
-            later(kDone, kThink);
-            return true;
+        if (data.size() != 32 || (auth_command_ != 0x48 && auth_command_ != 0x4A))
+            break;
+        if (auth_command_ == 0x48) {
+            auth_->begin(data);
+            challenged_ = true;
+        } else {
+            auth_->accept_proof(data);
         }
-        break;
+        auth_command_ = 0;
+        later(kDone, kThink);
+        return true;
     case tpc::long_command:
         if (data.size() != 7)
             break;
@@ -159,6 +192,7 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     if (diag_.wants(Channel::Emmc))
         diag_.event(Channel::Emmc, "memory stick: command " + hex2(command));
     left_ = 0;
+    auth_command_ = 0;
     switch (command) {
     case 0x20:    // READ_DATA
     case 0x24: {  // READ_ATRB
@@ -172,20 +206,12 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     }
     case 0x25: return later(kDone, kThink);  // STOP
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
-    case 0x48: case 0x49: case 0x4A:
-        if (auth_) {  // a genuine card enters the data phase for the challenge
-            auth_command_ = command;
-            return later(kData, kThink);
-        }
-        return later(kRefused, kThink);
-    case 0x4B:
-        // The certificate read. A card given a certificate presents it; without one the card is
-        // refused here -- rejected at the certificate stage until a genuine certificate is imported.
-        if (auth_ && auth_->certificate()) {
-            cert_phase_ = true;
-            return later(kData, kThink);
-        }
-        return later(kRefused, kThink);
+    // The last is for its certificate, which a card may lack here.
+    case 0x48: case 0x49: case 0x4A: case 0x4B:
+        if (!auth_ || (command == 0x4B && !auth_->certificate()))
+            return later(kRefused, kThink);
+        auth_command_ = command;
+        return later(kData, kThink);
     default: not_modelled("its command " + hex2(command));
     }
 }
@@ -211,26 +237,30 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
         std::copy_n(registers_.begin() + first, out.size(), out.begin());
         return true;
     }
-    case tpc::read_short_data:
-        if (auth_ && auth_command_ == 0x49) {
-            if (out.size() != 64 || !(interrupt_ & kData))
-                break;
-            const auto answer = auth_->answer(rng_->bytes(8));
-            std::copy(answer.begin(), answer.end(), out.begin());
-            auth_command_ = 0;
-            later(kDone, kThink);
-            return true;
+    case tpc::read_short_data: {
+        if (auth_command_ != 0x49 || out.size() != 64)
+            break;
+        if (!challenged_) {
+            not_modelled("a memory card's answer without a challenge");
+            return false;
         }
-        break;
+        if (!(interrupt_ & kData))
+            return false;
+        const auto answer = auth_->answer(rng_->bytes(8));
+        std::copy(answer.begin(), answer.end(), out.begin());
+        auth_command_ = 0;
+        later(kDone, kThink);
+        return true;
+    }
     case tpc::read_long_data: {
         if (out.size() != kSectorSize)
             break;
         if (!(interrupt_ & kData))
             return false;  // it has nothing to give
-        if (cert_phase_) {
+        if (auth_command_ == 0x4B) {
             const auto& cert = *auth_->certificate();
             std::copy(cert.begin(), cert.end(), out.begin());
-            cert_phase_ = false;
+            auth_command_ = 0;
             later(kDone, kGap);
             return true;
         }

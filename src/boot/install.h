@@ -7,11 +7,13 @@
 #include <string>
 
 #include "boot/image_constants.h"
+#include <array>
 #include <vector>
 
 #include "boot/loader_image.h"
 #include "console/console.h"
 #include "firmware/installer.h"
+#include "firmware/keys.h"
 #include "storage/block_device.h"
 #include "storage/emmc_layout.h"
 
@@ -80,5 +82,11 @@ enum class LoaderName { SecondLoader, SecureKernel };
 // image, Stage0Error when a check on the loader fails.
 LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKeys& keys,
                         LoaderName which = LoaderName::SecondLoader);
+
+// The removable-media key seed read from os0:sm/rmauth_sm.self on an installed eMMC image,
+// decrypted with `keys` (firmware/card_seed). Throws when the image has no os0, no
+// rmauth_sm.self there, or no key fits. The only key material it yields is these 32 bytes,
+// which an emulated genuine card needs; they never belong in the repo, a log, or output.
+std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyStore& keys);
 
 }  // namespace vitaemu
