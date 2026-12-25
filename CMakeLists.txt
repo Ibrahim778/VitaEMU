@@ -543,7 +543,7 @@ foreach(t
         png_layout picture_formats picture_from_the_vip picture_by_macroblocks iftu_planes iftu_quick_planes iftu_inverted iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_values dsi_timing venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
         sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_script memory_stick_sizes memory_stick_answers memory_stick_not_modelled msif_registers msif_packets msif_programs msif_reads_sectors
-        pervasive_memory_card memory_stick_in_the_machine memory_stick_script pixel_clocks dsi_clock_of_the_mode
+        pervasive_memory_card memory_stick_in_the_machine memory_stick_script card_media_key_derivation card_media_mac_reference card_auth_mac_challenge card_authenticates pixel_clocks dsi_clock_of_the_mode
         scene_directions camera_sees_the_scene camera_exposes
         video_intra video_between video_bits video_stops avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
