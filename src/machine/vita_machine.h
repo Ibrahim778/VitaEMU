@@ -24,6 +24,7 @@
 #include "hw/arm/pl310.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
+#include "hw/board/card_auth.h"
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
 #include "hw/psp/kermit.h"
@@ -164,6 +165,12 @@ public:
     // An ordinary Memory Stick for the memory card slot, as large as `storage`. Before the first
     // `run`; without it the slot stays empty. FormatError for a size that no stick has.
     void attach_memory_stick(std::shared_ptr<BlockDevice> storage);
+    // Attaches a stick that authenticates as a genuine memory card: `seed` is the 32-byte
+    // rmauth media-key seed (rmauth_media_seed), `identity` the card's media id/parameters, and
+    // `certificate` its 512-byte ECDSA certificate if one was imported (empty: command 0x4B is
+    // refused). std::logic_error if a stick is already attached.
+    void attach_memory_card(std::shared_ptr<BlockDevice> storage, ByteSpan seed,
+                            const CardAuth::Identity& identity, ByteSpan certificate = {});
     // In or out, which set_controls does too. std::logic_error if it goes in without attach_memory_stick.
     void set_memory_stick(bool in);
     Msif& msif() { return *msif_; }

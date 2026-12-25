@@ -287,3 +287,64 @@ Four discoveries that reshape the remaining plan:
   it reaches and passes 0x49 (the MAC) and 0x4B (the cert). This is the MAC-mapping oracle: if the
   console's recomputed MAC rejects the card (-202), adjust the 3DES key mapping in `card_media_mac`
   until the real driver accepts it. Slow loop (~minutes/boot).
+
+## Boot-with-card result: infrastructure proven, MAC value to match (2026-12-24)
+
+Attached an authenticating card to the real 3.65 firmware (`attach_memory_card` on the machine;
+seed from `rmauth_media_seed_from_self`, a synthetic media id, no certificate) and booted. The card
+diagnostic sequence was **`power on | command 24 | command 48 | command 49`**, then the firmware
+stopped. So the whole integration works end-to-end: the firmware runs `call_get_key_master_gen_no`
+(secure-module channel), writes 0x48 (host challenge), and reads 0x49 (the card's response + MAC).
+It then runs `call_set_ind_key` + `MsifComputeMediaMac`, the recomputed MAC did **not** equal the
+card's (`mac != receivedMac` -> -202), and it aborted before 0x4a. (`tests/tests_skbl.cpp`
+`kernel_memory_card_mac_handshake` now asserts the proven part: reaches 0x48 and 0x49, no panic.)
+
+**Why the MAC differs is the one open problem.** Confirmed not-the-cause: the Bigmac AES-ECB/CBC
+that derives `ind_key` uses plain `aes_ecb_encrypt`/`aes_cbc_encrypt` with no byte-swap
+(bigmac.cpp:280,302), matching `card_media_key`; and the DMAC 3DES uses the same `des_encrypt` the
+card uses (dmac.cpp:171). The subtlety: **`call_set_ind_key` (rmauth_sm cmd 2) and the
+`SceSblSsMgrForDriver_37DD5CBF` MAC over keyslot 28 are exercised for the first time ever** -- the
+ordinary-stick boot stops at the 0x48 refusal, so cmd 2 and the 3DES-CMAC path never ran before.
+Either the card's MAC detail is off, or VitaEMU's first-time modeling of the cmd-2 keyslot-28 write
+or of `37DD5CBF` (3DES over slot 28) is incomplete.
+
+**Next step -- oracle, don't guess.** Instrument VitaEMU's keyslot-28 / `37DD5CBF` path to dump, on
+one boot, the console's actual 3DES key (what cmd 2 wrote to slot 28), the 40-byte message, and the
+MAC it computes. Compare against `card_media_mac` run on the same key+message. That reveals whether
+the console side is self-consistent and exactly where the card diverges (key bytes/order, message,
+chaining, or output order). Then fix `card_media_mac` (and/or `card_media_key`) to match and
+re-boot to confirm it reaches 0x4a. Only after that does the 0x4b certificate (needing the captured
+real card) gate full acceptance.
+
+## RESOLVED: the card authenticates on real firmware (2026-12-24)
+
+The earlier "MAC value to match" section is superseded. The MAC was never wrong -- the panic after
+0x49 was a VitaEMU hardware gap, and once fixed the MAC matched on the first try.
+
+Root cause: `set_ind_key` (rmauth_sm cmd 2) derives `ind_key` and then DMA-copies it (Bigmac
+function 0x2080, a plain copy) straight into the DMAC5 keyring at 0xE04E0380 -- keyslot 28, a
+memory-mapped *device* (`DmaKeyring`), not RAM. VitaEMU's Bigmac copy wrote RAM only
+(`bus_.write_block`), so it refused the device destination and stopped ("bigmac bus error ... not
+all memory", pc 0x0080b85e). This path had never run before: the ordinary-stick boot stops at the
+0x48 refusal, so cmd 2 was exercised for the first time by card auth.
+
+Fix (committed): `Bigmac::store` now falls back to word writes through the bus when `write_block`
+fails, so a device destination (the keyring) receives the copy; and a new `Bus::maps(addr, size)`
+pre-check validates the whole destination is within one mapping (RAM or one device) before any
+write, preserving the "no partial work before a stop" invariant (a regression in
+`bigmac_review_fixes` caught the need). Unit test `bigmac_copy_to_dma_keyring` pins it.
+
+Result -- boot with the authenticating card now runs
+`power on | command 24 | command 48 | command 49 | command 4a | command 20 | command 20 | command 20`.
+Reaching **0x4a** means the console ran `call_set_ind_key` (populating keyslot 28 via the fixed
+path), recomputed the MAC with `MsifComputeMediaMac`, and it **equalled the card's MAC** -- so it
+wrote back its proof and accepted the card, then began reading data (0x20). So `card_media_key`
+(AES-ECB halves) and `card_media_mac` (CMAC over 3DES-192 with `ind_key[0:24]`) were correct as
+written; the 3DES mapping hypothesis is confirmed by the real driver. Test:
+`kernel_memory_card_authenticates`.
+
+Open: the certificate read (0x4b) was not seen in the captured window -- the firmware went from
+0x4a to data reads (0x20). Either `msif_check_mid` runs later or this path does not gate on it;
+worth confirming. The 0x4b certificate seam is built (`card_presents_certificate`) and still needs
+a captured genuine certificate to exercise for real. Remaining for the milestone: the `--memory-card`
+CLI to attach a real card to a running emulator, the full suite, and merge.

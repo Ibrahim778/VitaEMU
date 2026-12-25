@@ -144,6 +144,15 @@ bool Bigmac::in_ram(Chan& ch, Addr addr, std::uint32_t size, const char* what) {
     return false;
 }
 
+bool Bigmac::writable(Chan& ch, Addr addr, std::uint32_t size, const char* what) {
+    if (size == 0 || bus_.maps(addr, size))
+        return true;
+    ch.status = kStatusRefused;
+    diag_.stop("bigmac bus error", std::string(what) + " of " + std::to_string(size) + " bytes at " + hex32(addr) +
+                                       " is not all memory, function " + hex32(ch.func));
+    return false;
+}
+
 bool Bigmac::fetch(Chan& ch, Addr addr, std::size_t size, Bytes& out) {
     out.assign(size, 0);
     if (bus_.read_block(addr, out))
@@ -157,6 +166,15 @@ bool Bigmac::fetch(Chan& ch, Addr addr, std::size_t size, Bytes& out) {
 bool Bigmac::store(Chan& ch, Addr addr, ByteSpan data) {
     if (bus_.write_block(addr, data))
         return true;
+    // Not plain memory: write through the bus a word at a time, so a device destination -- the
+    // DMAC5 keyring that set_ind_key copies the derived card key into -- receives it.
+    if (addr % 4 == 0 && data.size() % 4 == 0) {
+        bool ok = true;
+        for (std::size_t i = 0; ok && i < data.size(); i += 4)
+            ok = bus_.write(addr + static_cast<Addr>(i), 4, rd32(data, i));
+        if (ok)
+            return true;
+    }
     ch.status = kStatusRefused;
     diag_.stop("bigmac bus error", "write of " + std::to_string(data.size()) + " bytes at " + hex32(addr) +
                                        ", function " + hex32(ch.func));
@@ -231,7 +249,9 @@ void Bigmac::run(Chan& ch) {
             unknown(ch);
             return;
         }
-        if ((fn == 0 && !in_ram(ch, ch.src, ch.length, "source")) || !in_ram(ch, ch.dst, ch.length, "destination"))
+        // The destination may be a device (the DMAC5 keyring that set_ind_key fills), not only
+        // RAM; writable() accepts either, and the whole range, before store() writes any of it.
+        if ((fn == 0 && !in_ram(ch, ch.src, ch.length, "source")) || !writable(ch, ch.dst, ch.length, "destination"))
             return;
         if (fn == 0) {
             if (!fetch(ch, ch.src, ch.length, data))

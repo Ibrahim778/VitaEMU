@@ -22,7 +22,10 @@
 #include "crypto/crypto.h"
 #include "firmware/keys.h"
 #include "firmware/sce.h"
+#include "firmware/card_seed.h"
 #include "firmware/slb2.h"
+#include "hw/board/card_auth.h"
+#include "common/io.h"
 #include "host/kit/kit_text.h"
 #include "machine/run_command.h"
 #include "machine/stage0.h"
@@ -913,6 +916,54 @@ void kernel_refuses_memory_stick() {
 
 }  // namespace
 
+// A memory card authenticates against the real firmware. With the real rmauth media-key seed
+// (read from the firmware) and any media id, the card's MAC matches the one the secure module
+// makes the console recompute, so the firmware completes the MAC challenge (0x48 write, 0x49 read,
+// 0x4a proof) and accepts the card. Proves seed extraction, the secure-module channel, the
+// Bigmac->keyring path, the card wiring, and the 3DES-CMAC all agree with real firmware. Skips
+// without the firmware.
+void kernel_memory_card_authenticates() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    RealFirmware real(fw, key_dir, {32});
+    Skbl s(real);
+    std::vector<std::string> said;
+    s.vm.cmep.diag.set_sink([&](const std::string& line) {
+        const std::size_t at = line.find("memory stick: ");
+        if (at != std::string::npos)
+            said.push_back(line.substr(at + 14));
+    });
+    s.vm.cmep.diag.enable(Channel::Emmc, true);
+
+    const KeyStore keys = KeyStore::load_sceutils_dir(key_dir);
+    const Bytes self = read_file(fw / "fs" / "os0" / "sm" / "rmauth_sm.self");
+    const auto seed = rmauth_media_seed_from_self(self, keys);
+    CardAuth::Identity id{};
+    const Bytes mid = hex("a0a1a2a3a4a5a6a7a8a9aaabacadaeaf");
+    std::copy(mid.begin(), mid.end(), id.media_id.begin());
+    id.capacity_exponent = 0x1d;
+    auto file = std::make_shared<MemoryBlockDevice>(65536);
+    s.vm.attach_memory_card(file, seed, id);
+
+    Controls in;
+    in.memory_stick = true;
+    s.vm.set_controls(in);
+    const auto run = [&](unsigned ms) {
+        for (unsigned i = 0; i < ms && !s.vm.cmep.diag.stopped(); i++)
+            s.vm.run(1'000'000);
+    };
+    for (unsigned i = 0; i < 300 && said.size() < 8 && !s.vm.cmep.diag.stopped(); i++)
+        run(100);
+    run(500);
+
+    // Reaching command 0x4a means the console recomputed the MAC over the card's 0x49 response,
+    // it equalled the card's MAC, and the firmware wrote back its proof -- the card is authenticated.
+    CHECK(std::find(said.begin(), said.end(), "command 48") != said.end());
+    CHECK(std::find(said.begin(), said.end(), "command 49") != said.end());
+    CHECK(std::find(said.begin(), said.end(), "command 4a") != said.end());
+    CHECK(!s.vm.cmep.diag.stopped());
+}
+
 void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["skbl_reaches_83"] = skbl_reaches_83;
     tests["skbl_silent_console"] = skbl_silent_console;
@@ -927,6 +978,7 @@ void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
     tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
     tests["kernel_refuses_memory_stick"] = kernel_refuses_memory_stick;
+    tests["kernel_memory_card_authenticates"] = kernel_memory_card_authenticates;
     tests["skbl_slice_1"] = [] { skbl_slice(1); };
     tests["skbl_slice_16"] = [] { skbl_slice(16); };
     tests["skbl_slice_4096"] = [] { skbl_slice(4096); };

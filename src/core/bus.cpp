@@ -76,6 +76,10 @@ const Bus::Region* Bus::find(Addr addr, std::uint64_t size) const {
     return &*it;
 }
 
+bool Bus::maps(Addr addr, std::uint64_t size) const {
+    return size == 0 || (std::uint64_t{addr} + size - 1 <= 0xFFFFFFFFu && find(addr, size) != nullptr);
+}
+
 bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault) {
     const Region* r = (size == 1 || size == 2 || size == 4) ? find(addr, size) : nullptr;
     if (r && r->ram) {

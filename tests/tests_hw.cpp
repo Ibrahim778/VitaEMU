@@ -21,6 +21,7 @@
 #include "hw/soc/soc_timer.h"
 #include "hw/soc/uart.h"
 #include "hw/cmep/keyring.h"
+#include "hw/soc/dma_keyring.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -200,6 +201,7 @@ struct BigmacRig {
     Keyring keyring;
     Random random = Random::from_seed(hex("00112233"));
     std::shared_ptr<Ram> ram = std::make_shared<Ram>(0x10000);
+    std::shared_ptr<DmaKeyring> dma_keyring = std::make_shared<DmaKeyring>();
     std::vector<std::string> refusals;
     std::shared_ptr<Bigmac> bigmac;
 
@@ -212,6 +214,7 @@ struct BigmacRig {
             bigmac = std::make_shared<Bigmac>(bus, keyring, diag, random);
         bus.map_ram(kRam, ram, 0, 0x10000, "ram");
         bus.map_device(kBigmac, 0x300, bigmac);
+        bus.map_device(0xE04E0000, 0x1000, dma_keyring);  // DMA controller 5's key slots
         bus.set_observer(&diag);
     }
     void w(Addr offset, std::uint32_t value) { CHECK(bus.write(kBigmac + offset, 4, value)); }
@@ -266,6 +269,17 @@ void bigmac_memset_copy() {
     CHECK(rig.get(kRam + 0x2000, 8) == Bytes(8, 0xAA));
     CHECK(rig.r(0x04) == kRam + 0x1000 && rig.r(0x84) == kRam + 0x2000 && rig.r(0x08) == 0x40);
     CHECK(rig.r(0x104) == 0);  // nothing is ever seen busy
+    CHECK(!rig.diag.stopped());
+}
+
+// set_ind_key derives the card key and copies it (function 0x2080) straight into a DMAC5 keyring
+// slot, a device -- not RAM. The Bigmac copy must reach it.
+void bigmac_copy_to_dma_keyring() {
+    BigmacRig rig;
+    const Bytes key = ramp(0x20, 0x40);
+    rig.put(kRam, key);
+    CHECK(rig.op(0x2080, kRam, 0xE04E0000 + 28 * 0x20, 0x20) == 0);  // slot 28
+    CHECK(span_copy(rig.dma_keyring->key(28)) == key);
     CHECK(!rig.diag.stopped());
 }
 
@@ -2079,6 +2093,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["soc_timer_repeats_without_limit"] = soc_timer_repeats_without_limit;
     tests["bigmac_channel_word"] = bigmac_channel_word;
     tests["bigmac_memset_copy"] = bigmac_memset_copy;
+    tests["bigmac_copy_to_dma_keyring"] = bigmac_copy_to_dma_keyring;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;
     tests["bigmac_sha_hmac_vectors"] = bigmac_sha_hmac_vectors;

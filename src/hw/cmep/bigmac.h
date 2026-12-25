@@ -44,6 +44,7 @@ private:
     bool unknown(Chan& ch, const char* what = nullptr);
     bool key_for(Chan& ch, std::uint32_t needed_flag, std::size_t bytes, Bytes& key, std::uint32_t& key_flags);
     bool in_ram(Chan& ch, Addr addr, std::uint32_t size, const char* what);
+    bool writable(Chan& ch, Addr addr, std::uint32_t size, const char* what);
     bool fetch(Chan& ch, Addr addr, std::size_t size, Bytes& out);
     bool store(Chan& ch, Addr addr, ByteSpan data);
     bool deliver(Chan& ch, std::uint32_t key_flags, ByteSpan result);
