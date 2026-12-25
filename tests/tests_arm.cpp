@@ -1375,6 +1375,60 @@ void arm_thumb2_vfp_neon() {
     }
 }
 
+// NEON on doublewords, one at a time: an ARM host has other instructions for a single one than
+// for two, and none that takes one as a vector.
+void arm_neon_doublewords() {
+    Rig rig;
+    rig.load(0, {
+                    mov_imm(0, 0x60F),          // 00: mov r0, #0x00F00000
+                    mcr(15, 0, 0, 1, 0, 2),     // 04: mcr p15, 0, r0, c1, c0, 2   (CPACR)
+                    mov_imm(0, 0x101),          // 08: mov r0, #0x40000000
+                    0xEEE80A10u,                // 0C: vmsr fpexc, r0              (FPEXC.EN)
+                    movw(1, 0x9000),            // 10: movw r1, #0x9000
+                    movw(2, 0x9100),            // 14: movw r2, #0x9100
+                    0xED910B00u,                // 18: vldr d0, [r1]
+                    0xED911B02u,                // 1C: vldr d1, [r1, #8]
+                    0xED912B04u,                // 20: vldr d2, [r1, #16]
+                    0xED913B06u,                // 24: vldr d3, [r1, #24]
+                    0xF2700801u,                // 28: vadd.i64 d16, d0, d1
+                    0xF3701801u,                // 2C: vsub.i64 d17, d0, d1
+                    0xF2C52590u,                // 30: vshl.i64 d18, d0, #5
+                    0xF3F93090u,                // 34: vshr.u64 d19, d0, #7
+                    0xF2F94090u,                // 38: vshr.s64 d20, d0, #7
+                    0xF2B73190u,                // 3C: vsra.s64 d3, d0, #9
+                    0xF3725400u,                // 40: vshl.u64 d21, d0, d2
+                    0xF2726400u,                // 44: vshl.s64 d22, d0, d2
+                    0xF3717400u,                // 48: vshl.u64 d23, d0, d1
+                    0xF2708010u,                // 4C: vqadd.s64 d24, d0, d0
+                    0xF3719210u,                // 50: vqsub.u64 d25, d1, d0
+                    0xF370A010u,                // 54: vqadd.u64 d26, d0, d0
+                    0xF272B210u,                // 58: vqsub.s64 d27, d2, d0
+                    0xF3B42490u,                // 5C: vsri.64 d2, d0, #12
+                    0xF44202CDu,                // 60: vst1.64 {d16-d19}, [r2]!
+                    0xF44242CDu,                // 64: vst1.64 {d20-d23}, [r2]!
+                    0xF44282CDu,                // 68: vst1.64 {d24-d27}, [r2]!
+                    0xF4022ACDu,                // 6C: vst1.64 {d2-d3}, [r2]!
+                    b(0x70, 0x70),              // 70: b .
+                });
+    const std::uint64_t a = 0x9123456789ABCDEFu, left = 3, right = 0xFFFFFFFFFFFFFFFBu, sum = 0x1000000000000001u;
+    std::uint32_t at = 0x9000;
+    for (const std::uint64_t v : {a, left, right, sum}) {  // d0 to d3; d2 shifts by -5
+        rig.load(at, {static_cast<std::uint32_t>(v), static_cast<std::uint32_t>(v >> 32)});
+        at += 8;
+    }
+    const RunResult r = rig.core.run(28);
+    CHECK(r.cycles == 28 && r.reason == StopReason::Budget && rig.core.pc() == 0x70 && !rig.diag.stopped());
+    const auto arithmetic = [&](unsigned by) { return a >> by | ~std::uint64_t{0} << (64 - by); };  // of a, which is negative
+    at = 0x9100;
+    for (const std::uint64_t want : {a + left, a - left, a << 5, a >> 7,
+                                     arithmetic(7), a >> 5, arithmetic(5), a << 3,
+                                     std::uint64_t{1} << 63, std::uint64_t{0}, ~std::uint64_t{0}, right - a,
+                                     (right & ~(~std::uint64_t{0} >> 12)) | a >> 12, sum + arithmetic(9)}) {
+        CHECK((rig.mem32(at) | std::uint64_t{rig.mem32(at + 4)} << 32) == want);
+        at += 8;
+    }
+}
+
 // The MMU with short descriptors: the address space split between TTBR0 and TTBR1,
 // the simplified access model (AFE), domains as clients.
 // Going from one address space, or one set of domain rights, to another and back: each
@@ -2922,6 +2976,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_trustzone"] = arm_trustzone;
     tests["arm_lines_and_sleep"] = arm_lines_and_sleep;
     tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
+    tests["arm_neon_doublewords"] = arm_neon_doublewords;
     tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
     tests["arm_mmu_on_unmapped"] = arm_mmu_on_unmapped;
     tests["arm_section_outlives_its_table"] = arm_section_outlives_its_table;
