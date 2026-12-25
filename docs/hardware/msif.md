@@ -89,6 +89,11 @@ The console formats a card from a PC for a reason: it looks for Sony's own parti
 partition for the media id (code 13, at sector `0x8000`) and the exFAT one (code 8, at `0x10000`). Beside it stands an
 ordinary entry of a PC's table for the exFAT partition, so a PC should be able to read the card; that was not tried.
 
+The kind of card does not matter once the proof is left out. In a trial build the card said that it was an ordinary
+Memory Stick PRO (attribute `0x10`, class 2, 8 GB, no id), as an adapter from microSD to Memory Stick PRO Duo may do:
+the 3.65 driver took it too, the console formatted it, restarted, and used it. An SD card's own contacts cannot go to
+this slot, since it has no command line for one and its controller waits for a Memory Stick's answers.
+
 ## Around it
 
 | What | Where |
