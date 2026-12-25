@@ -26,8 +26,10 @@ On an M3 Pro with macOS 27.3 and Apple clang 21, on 25 December 2026:
 - `vitaemu-psp --window` with two of the tests' programs, the colour bars and the turning cube: 599 pictures in 10 seconds.
   Without the window the cube makes 592 a second.
 
-Not tried yet: a start with real firmware, sound, the keys and the mouse, closing the window by hand, and a look
-at the window itself. The pictures were looked at in the files that `--picture` writes.
+- A start of firmware 3.60 (build 567072) with its own window: the home screen comes within 20 seconds of the console's
+  clock. Starting takes 1 to 2.6 seconds for each of those, the idle home screen about 0.6.
+
+Not tried yet: firmware 3.65, sound, the keys, sleep, and most applications.
 
 ## The window
 
