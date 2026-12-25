@@ -248,7 +248,7 @@ void memory_stick_answers() {
 
 // What an ordinary stick could do and this one does not have stops the run by its name.
 void memory_stick_not_modelled() {
-    for (const unsigned code : {0x10u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
+    for (const unsigned code : {0x26u, 0x40u, 0x47u, 0x4Cu}) {
         Rig rig;
         rig.w(0x30, 2, 0xE001);
         rig.w(0x34, 4, code);
@@ -1147,12 +1147,38 @@ void memory_stick_sleeps() {
     CHECK(!diag.stopped());
 }
 
+// Formatting a mounted card: the console writes media register 23, then sends extended command 16
+// (0x10). The model accepts the register write and reports the format done, as it does for a STOP;
+// it does not erase or re-lay the card, because the console writes the fresh filesystem itself with
+// ordinary sector writes, and reads the existing master boot record first (docs/STANDINS.md). The
+// mode (quick or full) and any progress are not distinguished. A plain Memory Stick is never sent
+// it. The card goes on answering afterward, as the console's read of the MBR needs.
+void memory_stick_formats() {
+    Diagnostics diag;
+    MemoryStick stick(std::make_shared<MemoryBlockDevice>(65536), diag);
+    stick.set_power(true);
+    (void)stick.begun();
+    stick.finish();
+    // The driver's first step: a one-byte write to media register 23.
+    CHECK(stick.take(tpc::set_registers, Bytes{0, 1, 23, 1}));
+    CHECK(stick.take(tpc::write_register, Bytes{0}));
+    // Then the format command itself.
+    CHECK(stick.take(tpc::long_command, Bytes{0x10, 0, 0, 0, 0, 0, 0}));
+    CHECK(stick.begun() == MemoryStick::kThink);
+    stick.finish();
+    CHECK(stick.interrupt() == MemoryStick::kDone);
+    // It still takes commands: the console next reads the MBR and lays down the new filesystem.
+    CHECK(stick.take(tpc::command, Bytes{0x25}));  // STOP, as between transfers
+    CHECK(!diag.stopped());
+}
+
 void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["memory_stick_sizes"] = memory_stick_sizes;
     tests["memory_stick_answers"] = memory_stick_answers;
     tests["memory_stick_not_modelled"] = memory_stick_not_modelled;
     tests["memory_stick_power_class"] = memory_stick_power_class;
     tests["memory_stick_sleeps"] = memory_stick_sleeps;
+    tests["memory_stick_formats"] = memory_stick_formats;
     tests["msif_registers"] = msif_registers;
     tests["msif_packets"] = msif_packets;
     tests["msif_programs"] = msif_programs;

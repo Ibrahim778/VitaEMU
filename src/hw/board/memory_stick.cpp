@@ -226,6 +226,11 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     // SLEEP: a mounted card is told to sleep when the console suspends. It reports done. The
     // model keeps answering afterward: it tracks no sleeping card (docs/STANDINS.md).
     case 0x11: return later(kDone, kThink);
+    // FORMAT, an extended command a mounted card is sent (the console writes register 23 first). It
+    // reports done, as for a STOP. The model neither erases nor re-lays the card: the console reads
+    // the existing MBR and writes the fresh filesystem itself with ordinary sector writes. Quick and
+    // full, and any progress, are not told apart (docs/STANDINS.md).
+    case 0x10: return later(kDone, kThink);
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
     // The last is for its certificate, which a card may lack here.
     case 0x48: case 0x49: case 0x4A: case 0x4B:

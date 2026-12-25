@@ -152,7 +152,8 @@ It has registers (interrupt 1, status 2, type 4, category 6, class 7, bus `0x10`
 | `0x48`-`0x4B` | refused; a Vita memory card answers them (above) |
 | `0x11` | sleep: a mounted card is told to sleep on suspend and reports done (STANDINS 374) |
 | `0x16` | set the power class: a mounted card takes it and reports done, reading nothing (STANDINS 374). Reached only once a card with a certificate has mounted |
-| others | stop the run. A card's format is `0x10`, which a mounted card is sent; it is not modelled |
+| `0x10` | format: a mounted card takes it and reports done. The model neither erases nor re-lays the card — the console reads the existing MBR and writes the fresh filesystem itself; quick and full, and any progress, are not told apart (STANDINS 374). Reached only once a card with a certificate has mounted |
+| others | stop the run |
 
 With each supply it begins anew on one line, and is ready after 5 ms. On another number of lines
 than the controller's it does not answer.
