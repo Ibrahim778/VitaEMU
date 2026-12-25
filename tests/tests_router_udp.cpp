@@ -523,7 +523,7 @@ void test_random() {
                 back[2] |= 0x80;
             if (random() % 2 && !back.empty())
                 back[random() % back.size()] = static_cast<std::uint8_t>(random());
-            socket->coming.push_back({random() % 2 ? kServer : kFar + random() % 4, static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
+            socket->coming.push_back({random() % 2 ? kServer : kFar + static_cast<std::uint32_t>(random() % 4), static_cast<std::uint16_t>(random() % 2 ? 53 : 9), back});
         }
         rig.tick(random() % 100 * kMs);
         rig.got.clear(), rig.drops.clear(), rig.log.clear();
@@ -651,6 +651,12 @@ bool readable(Fd s, int ms) {
     return select(static_cast<int>(s) + 1, &set, nullptr, nullptr, &wait) == 1;
 }
 
+#ifdef MSG_NOSIGNAL
+constexpr int kSendFlags = MSG_NOSIGNAL;  // an error, not the end of the program
+#else
+constexpr int kSendFlags = 0;
+#endif
+
 sockaddr_in here(std::uint16_t port) {
     sockaddr_in a{};
     a.sin_family = AF_INET;
@@ -684,6 +690,10 @@ struct Local {
         Local l;
         l.s = socket(AF_INET, type, 0);
         CHECK(l.s != kNoFd);
+#ifdef __APPLE__
+        if (const int most = 65535; type == SOCK_DGRAM)  // else a datagram may have 9,216 bytes
+            CHECK(setsockopt(l.s, SOL_SOCKET, SO_SNDBUF, &most, sizeof most) == 0);
+#endif
         sockaddr_in at = here(0);
         socklen_t size = sizeof at;
         CHECK(bind(l.s, reinterpret_cast<sockaddr*>(&at), size) == 0);
@@ -704,7 +714,7 @@ struct Local {
         return l;
     }
     void write(const Bytes& data) const {
-        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0) == static_cast<int>(data.size()));
+        CHECK(::send(s, reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), kSendFlags) == static_cast<int>(data.size()));
     }
     // -1: reset; -2: nothing came; else the number of bytes, 0 for an end in order.
     int read(Bytes& in, int ms = 10000) const {
@@ -838,7 +848,7 @@ void test_outside_resets() {
     CHECK(peer.read(in) == 0);
     stream.reset();
     // (The end has been read; a send finds the reset.)
-    CHECK(eventually([&] { return ::send(peer.s, "x", 1, 0) < 0; }));
+    CHECK(eventually([&] { return ::send(peer.s, "x", 1, kSendFlags) < 0; }));
     stream = connected(listener, peer);
     peer.end();
     CHECK(eventually([&] { return stream->ended(); }));

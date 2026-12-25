@@ -57,4 +57,11 @@ inline void wr64(Bytes& out, std::size_t off, std::uint64_t v) {
         out.at(off + i) = static_cast<std::uint8_t>(v >> (8 * i));
 }
 
+// The bytes the other way round.
+constexpr std::uint64_t swapped(std::uint64_t v) {
+    v = (v & 0x00FF'00FF'00FF'00FF) << 8 | (v >> 8 & 0x00FF'00FF'00FF'00FF);
+    v = (v & 0x0000'FFFF'0000'FFFF) << 16 | (v >> 16 & 0x0000'FFFF'0000'FFFF);
+    return v << 32 | v >> 32;
+}
+
 }  // namespace vitaemu

@@ -290,3 +290,5 @@ bool Window::wants_more() const { return false; }
 bool Window::closed() const { return false; }
 
 #endif
+
+int run_beside_window(const std::function<int()>& work) { return work(); }

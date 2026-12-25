@@ -384,7 +384,7 @@ void gpu_texture_changes() {
 void gpu_texture_failed_later() {
     World w;
     GpuView view = w.view();
-    const std::uint32_t at = w.put(Words(1024, 1), 4096);
+    const std::uint32_t at = w.put(Words(1024, 1), static_cast<std::uint32_t>(ram_gate::grain()));
     std::uint8_t* const page[] = {w.ram->bytes().data() + (kData - kDram) + (at - kGpu)};
     if (!ram_gate::inside(page[0]))
         return;  // a host without gates

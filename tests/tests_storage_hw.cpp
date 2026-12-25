@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <string>
@@ -34,7 +35,7 @@ struct CardRig {
     Diagnostics diag;
     EmmcCard card{dev, diag};
     CardRig() {
-        for (std::uint64_t lba : {0ull, 1ull, 5ull, 6ull, 7ull, kSectors - 1})
+        for (const std::uint64_t lba : std::initializer_list<std::uint64_t>{0, 1, 5, 6, 7, kSectors - 1})
             dev.write(lba, 1, sector_pattern(lba));
     }
     EmmcCard::Reply ok(unsigned index, std::uint32_t arg) {

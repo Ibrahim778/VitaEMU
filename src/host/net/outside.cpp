@@ -53,14 +53,24 @@ bool make_non_blocking(Socket s) {
 #else
 using Socket = int;
 constexpr Socket kNone = -1;
+#ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
 constexpr int kShutSend = SHUT_WR;
 void start() {}
 int error() { return errno; }
 bool would_block(int e) { return e == EWOULDBLOCK || e == EAGAIN || e == EINPROGRESS; }
 bool refused_by_it(int e) { return e == ECONNREFUSED; }
 void shut(Socket s) { ::close(s); }
-bool make_non_blocking(Socket s) { return fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0; }
+bool make_non_blocking(Socket s) {
+#ifdef SO_NOSIGPIPE  // older versions of macOS have only this against the signal of a closed connection
+    const int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    return fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK) == 0;
+}
 #endif
 
 void set(Socket s, int level, int name, const void* value, std::size_t size) {
@@ -88,7 +98,8 @@ Socket open_socket(int type, int protocol) {
 class SocketStream : public Outside::Stream {
 public:
     SocketStream() = default;  // lost from the start
-    SocketStream(std::uint32_t to, std::uint16_t port) : s_(open_socket(SOCK_STREAM, IPPROTO_TCP)) {
+    // There is no port 0: some systems would say that it refuses.
+    SocketStream(std::uint32_t to, std::uint16_t port) : s_(port ? open_socket(SOCK_STREAM, IPPROTO_TCP) : kNone) {
         if (s_ == kNone)
             return;
         const int on = 1;
@@ -229,6 +240,9 @@ public:
         DWORD done = 0;
         for (const DWORD code : {SIO_UDP_CONNRESET, SIO_UDP_NETRESET})
             WSAIoctl(s_, code, &off, sizeof off, nullptr, 0, &done, nullptr, nullptr);
+#elif defined(__APPLE__)
+        const int most = 65535;  // else a datagram may have 9,216 bytes
+        set(s_, SOL_SOCKET, SO_SNDBUF, &most, sizeof most);
 #endif
     }
     ~SocketDatagrams() override { shut(s_); }

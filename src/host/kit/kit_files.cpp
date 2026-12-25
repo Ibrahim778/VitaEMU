@@ -5,6 +5,7 @@
 #include <system_error>
 #include <utility>
 
+#include "common/file_time.h"
 #include "hw/devkit/deci4p.h"
 
 namespace vitaemu {
@@ -53,18 +54,39 @@ std::uint32_t code_of(const std::error_code& ec) {
 // Microseconds since the first day of year 1.
 constexpr std::int64_t kTo1970 = 62'135'596'800'000'000;
 std::uint64_t to_kit(fs::file_time_type time) {
-    const auto since = std::chrono::clock_cast<std::chrono::system_clock>(time).time_since_epoch();
+    const auto since = system_time(time).time_since_epoch();
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(since).count() + kTo1970);
 }
 fs::file_time_type from_kit(std::uint64_t time) {
     const std::chrono::microseconds since(static_cast<std::int64_t>(time) - kTo1970);
-    return std::chrono::time_point_cast<fs::file_time_type::duration>(
-        std::chrono::clock_cast<std::chrono::file_clock>(std::chrono::sys_time<std::chrono::microseconds>(since)));
+    return file_time(std::chrono::sys_time<std::chrono::microseconds>(since));
 }
 
 std::string utf8(const fs::path& path) {
     const std::u8string s = path.u8string();
     return std::string(s.begin(), s.end());
+}
+
+// Not every system minds a name that is no UTF-8.
+bool is_utf8(const std::string& s) {
+    for (std::size_t at = 0; at < s.size();) {
+        const auto byte = [&](std::size_t n) { return at + n < s.size() ? static_cast<unsigned char>(s[at + n]) : 0u; };
+        const std::uint32_t first = byte(0);
+        const std::size_t more = first < 0x80 ? 0 : first >> 5 == 6 ? 1 : first >> 4 == 14 ? 2 : first >> 3 == 30 ? 3 : 4;
+        if (more == 4)
+            return false;
+        std::uint32_t c = more ? first & (0x3F >> more) : first;
+        for (std::size_t n = 1; n <= more; n++) {
+            if (byte(n) >> 6 != 2)
+                return false;
+            c = c << 6 | (byte(n) & 0x3F);
+        }
+        constexpr std::uint32_t kLeast[] = {0, 0x80, 0x800, 0x1'0000};
+        if (c < kLeast[more] || c > 0x10'FFFF || (c >= 0xD800 && c < 0xE000))
+            return false;
+        at += more + 1;
+    }
+    return true;
 }
 
 // Names that Windows does not take as they are written, or takes for a device.
@@ -123,6 +145,8 @@ bool KitFiles::is_request(ByteSpan packet) {
 
 std::uint32_t KitFiles::find(const std::string& name, fs::path& path) const {
     path = folder_;
+    if (!is_utf8(name))
+        return kInvalid;
     try {
         for (std::size_t at = 0; at < name.size();) {
             const std::size_t end = std::min(name.find('/', at), name.size());
@@ -141,7 +165,7 @@ std::uint32_t KitFiles::find(const std::string& name, fs::path& path) const {
     } catch (const fs::filesystem_error& e) {
         return code_of(e.code());
     } catch (const std::exception&) {
-        return kInvalid;  // no UTF-8
+        return kInvalid;
     }
     return 0;
 }

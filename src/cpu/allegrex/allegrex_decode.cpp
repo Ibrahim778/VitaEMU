@@ -9,7 +9,9 @@
 
 #include "cpu/allegrex/allegrex.h"
 
-#pragma fenv_access(on)
+#ifdef _MSC_VER
+#pragma fenv_access(on)  // others are told by -frounding-math
+#endif
 
 namespace vitaemu {
 namespace {

@@ -145,10 +145,13 @@ int main(int argc, char** argv) {
     }
     if (!seconds && !window)
         seconds = kSecondsWithoutWindow;
-    try {
-        return run(program, window, static_cast<unsigned>(seconds), picture);
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "error: %s\n", e.what());
-        return 1;
-    }
+    const auto work = [&] {
+        try {
+            return run(program, window, static_cast<unsigned>(seconds), picture);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "error: %s\n", e.what());
+            return 1;
+        }
+    };
+    return window ? run_beside_window(work) : work();
 }

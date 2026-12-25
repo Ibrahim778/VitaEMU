@@ -8,6 +8,8 @@
 #include <memory>
 #include <system_error>
 
+#include "common/file_time.h"
+
 namespace vitaemu {
 namespace {
 
@@ -349,8 +351,7 @@ std::uint32_t FolderHost::add(const fs::path& path, std::uint32_t parent, int ca
     const std::int64_t now = clock_();
     item.time = ec ? now
                    : std::min<std::int64_t>(now, std::chrono::duration_cast<std::chrono::seconds>(
-                                                     std::chrono::clock_cast<std::chrono::system_clock>(written)
-                                                         .time_since_epoch())
+                                                     system_time(written).time_since_epoch())
                                                      .count());
     items_.push_back(std::move(item));
     return items_.back().ohfi;

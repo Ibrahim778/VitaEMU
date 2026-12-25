@@ -1,0 +1,39 @@
+# On a Mac with Apple Silicon
+
+How to build is in the [README](../README.md#build). This page says what the port does in its own
+way, and what has been tried.
+
+## What is different
+
+| | Windows on x64 | A Mac with Apple Silicon | Where |
+|---|---|---|---|
+| Pages of the host | 4 KiB | 16 KiB. A page of the emulated RAM that is closed while the GPU's picture is drawn closes the three beside it. Whoever touches one of those waits a little longer; what a run does stays the same | `src/core/ram.cpp`, `ram_gate::grain()` |
+| A touch of a closed page | An access violation, caught by a vectored handler | `SIGBUS` (`SIGSEGV` on Linux), caught by a signal handler that waits in the same way. Signals for other places go to the handler that was there before | `src/core/ram.cpp` |
+| Eight pixels at a time | AVX2 and F16C | The same code, in NEON through SIMDe | `src/common/simd.h` |
+| The video decoder | SSE2 | The same code, in NEON through SIMDe | `src/video/h264` |
+| Products and sums | Two steps, each rounded | An ARM compiler makes one of them, with other last bits. `-ffp-contract=off` forbids it | `CMakeLists.txt` |
+| The window | Win32, on a thread of its own | Cocoa, on the program's first thread, as macOS demands; the emulator goes on another one | `tools/vitaemu/window_mac.mm` |
+| Sound | waveOut | AudioQueue | `tools/vitaemu/speaker.cpp` |
+| Translated code | Pages that may be written and run | macOS lets a thread do one or the other at a time. Unicorn sees to that itself | Unicorn's `tcg-apple-jit.h` |
+
+## The window
+
+The keys are the README's, by their place on the keyboard: on a French one, the left stick is where W, A, S and D
+are on an American one. Backspace is the key that Apple calls delete. On a trackpad, two fingers
+turn the console, and Control with a drag tilts it like the right button. Command-Q closes the window, which ends the run.
+
+## Under a debugger
+
+lldb stops at each touch of a closed page before the program sees it. To let them through:
+
+```
+settings set platform.plugin.darwin.ignored-exceptions EXC_BAD_ACCESS
+process handle SIGBUS -n false -p true -s false
+```
+
+The hardened runtime must stay off if the program is signed: it lets a program have one place for
+translated code, and VitaEMU has one for each of the four ARM cores.
+
+## Larger pages on another host
+
+`-DCMAKE_CXX_FLAGS=-DVITAEMU_GATE_GRAIN=16384` closes pages in Apple's size on a host with smaller ones, to test that part there.

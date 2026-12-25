@@ -95,6 +95,16 @@ $env:VITAEMU_KEYS = "D:\vita\keys"
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window
 ```
 
+On a Mac it is the same in zsh, from `build`:
+
+```zsh
+export VITAEMU_KEYS=~/vita/keys
+./vitaemu-fw console new ~/vita/console1
+./vitaemu-fw console card ~/vita/console1 on
+./vitaemu-fw install PSP2UPDAT.PUP --console ~/vita/console1 --image ~/vita/emmc.img
+./vitaemu run --console ~/vita/console1 --image ~/vita/emmc.img --window
+```
+
 The home screen comes by itself, with the PC's time on its clock. Click a bubble to open it. Use the Release build: a Debug one is many times slower. Add `--keep-writes` to keep what the
 console saves. Restarting, and switching off and on again, work as on a console. So does sleep: press `P`, and about
 15 seconds later the console sleeps with its memory kept; `P` again wakes it.
@@ -141,8 +151,20 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-The first configure downloads mbedTLS, miniz and Unicorn, and patches Unicorn
-([third_party/unicorn](third_party/unicorn)); it needs `git`. The first build compiles
+A Mac with Apple Silicon, with Xcode's command line tools (`xcode-select --install`), CMake 3.24 or
+later and Ninja (`brew install cmake ninja`):
+
+```zsh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build -j8
+```
+
+The programs are then in `build` itself. [docs/macos.md](docs/macos.md) says what is different there
+and what has been tried. Linux builds the same way, but has no window and no sound yet.
+
+The first configure downloads mbedTLS, miniz and Unicorn, and SIMDe for an ARM processor, and patches
+Unicorn ([third_party/unicorn](third_party/unicorn)); it needs `git`. The first build compiles
 Unicorn, which takes a few minutes.
 
 ## vitaemu-fw
@@ -301,6 +323,8 @@ room on the PC only as it fills up), and start with it:
 $null = New-Item D:\vita\card.img; fsutil sparse setflag D:\vita\card.img; fsutil file seteof D:\vita\card.img 34359738368
 .\vitaemu run --console D:\vita\console1 --image D:\vita\emmc.img --window --keep-writes --sd-card D:\vita\card.img
 ```
+
+On a Mac `mkfile -n 32g ~/vita/card.img` makes the empty one.
 
 The console offers to format it, restarts, and from then on it is the memory card, `ux0:`. It does the same with
 an image of a real SD card that no Vita has formatted, and all that was on it is lost, as with any new card. The file

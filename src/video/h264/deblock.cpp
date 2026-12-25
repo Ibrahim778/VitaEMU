@@ -1,8 +1,7 @@
 // The deblocking filter (ITU-T H.264, 8.7), eight lines of an edge at a time.
-#include <emmintrin.h>
-
 #include <cstdlib>
 
+#include "common/simd.h"
 #include "video/h264/internal.h"
 
 namespace vitaemu::h264 {

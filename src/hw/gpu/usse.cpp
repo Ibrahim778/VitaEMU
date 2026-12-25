@@ -8,11 +8,6 @@
 #include <cstring>
 #include <utility>
 
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
-#define VITAEMU_F16C 1
-#endif
-
 namespace vitaemu {
 
 namespace {
@@ -35,15 +30,6 @@ constexpr std::uint32_t kConstants[64][2] = {
     {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000},
     {0x00000000, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000},
     {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}};
-
-#if VITAEMU_F16C
-const bool kConverts = [] {  // the processor has instructions for 16-bit floats, and the system keeps their registers
-    int info[4];
-    __cpuid(info, 1);
-    const int needed = 1 << 29 | 1 << 28 | 1 << 27;
-    return (info[2] & needed) == needed && (_xgetbv(0) & 6) == 6;
-}();
-#endif
 
 // What a format's whole numbers go up to.
 float largest(UsseFormat format) {
@@ -111,36 +97,39 @@ std::uint32_t to_half(float value) {  // to the nearest, and to the even one of 
     return sign | round((rest & 0x7F'FFFF) | 0x80'0000, 126 - exponent);
 }
 
-void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
+namespace {
+// As many as there are whole eights of; gives how many.
+VITAEMU_AVX2 unsigned from_halves_eights(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
     unsigned n = 0;
-#if VITAEMU_F16C
-    if (eights()) {
-        const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
-        for (; n + 8 <= count; n += 8) {
-            const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
-            const __m128i b = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n + 4)), shift), low);
-            _mm256_storeu_ps(out + n, _mm256_cvtph_ps(_mm_packus_epi32(a, b)));
-        }
-        _mm256_zeroupper();
+    const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
+    for (; n + 8 <= count; n += 8) {
+        const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
+        const __m128i b = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n + 4)), shift), low);
+        _mm256_storeu_ps(out + n, _mm256_cvtph_ps(_mm_packus_epi32(a, b)));
     }
-#endif
-    for (; n < count; n++)
+    _mm256_zeroupper();
+    return n;
+}
+
+VITAEMU_AVX2 unsigned to_halves_eights(const float* values, std::uint32_t* out, unsigned count) {
+    unsigned n = 0;
+    for (; n + 8 <= count; n += 8) {
+        const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n + 4), _mm_unpackhi_epi16(halves, _mm_setzero_si128()));
+    }
+    _mm256_zeroupper();
+    return n;
+}
+}  // namespace
+
+void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
+    for (unsigned n = eights() ? from_halves_eights(words, half, out, count) : 0; n < count; n++)
         out[n] = from_half(words[n] >> (half ? 16 : 0) & 0xFFFF);
 }
 
 void to_halves(const float* values, std::uint32_t* out, unsigned count) {
-    unsigned n = 0;
-#if VITAEMU_F16C
-    if (eights()) {
-        for (; n + 8 <= count; n += 8) {
-            const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n + 4), _mm_unpackhi_epi16(halves, _mm_setzero_si128()));
-        }
-        _mm256_zeroupper();
-    }
-#endif
-    for (; n < count; n++)
+    for (unsigned n = eights() ? to_halves_eights(values, out, count) : 0; n < count; n++)
         out[n] = to_half(values[n]);
 }
 
@@ -273,13 +262,11 @@ void UsseMachine::pack(const UsseInstruction& op) {
             for (unsigned n = 0; n < lanes_; n++)
                 v[n] *= scale;
         unsigned done = 0;
-#if VITAEMU_F16C
         for (; whole(op.to) && done + 4 <= lanes_; done += 4) {  // the same steps as below
             const __m128 held = _mm_min_ps(_mm_max_ps(_mm_loadu_ps(v + done), _mm_set1_ps(least)), _mm_set1_ps(most));
             const __m128 half = _mm_or_ps(_mm_set1_ps(0.5f), _mm_and_ps(_mm_cmplt_ps(held, _mm_setzero_ps()), _mm_set1_ps(-0.0f)));
             _mm_storeu_ps(v + done, _mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_add_ps(held, half))));
         }
-#endif
         if (whole(op.to))
             for (unsigned n = done; n < lanes_; n++) {
                 const float held = v[n] > least ? (v[n] < most ? v[n] : most) : least;  // not a number is the least
@@ -348,7 +335,6 @@ void UsseMachine::blend(const UsseInstruction& op) {
         for (unsigned c = 0; c < 4; c++)
             bits |= op.mask >> c & 1 ? 255u << (8 * c) : 0;
         unsigned done = 0;
-#if VITAEMU_F16C
         const __m128i low = _mm_set1_epi32(255), rounding = _mm_set1_epi32(127);
         for (; done + 4 <= lanes_; done += 4) {  // four at once, by the same rules as below
             const __m128i first = _mm_loadu_si128(reinterpret_cast<const __m128i*>(x + done)), second = _mm_loadu_si128(reinterpret_cast<const __m128i*>(y + done));
@@ -383,7 +369,6 @@ void UsseMachine::blend(const UsseInstruction& op) {
             }
             _mm_storeu_si128(reinterpret_cast<__m128i*>(&blended[done]), out);
         }
-#endif
         for (unsigned n = done; n < lanes_; n++) {
             const std::uint32_t first = x[n], second = y[n];
             const auto factor = [&](const UsseInstruction::Factor& f, unsigned c) {
