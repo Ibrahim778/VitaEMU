@@ -362,4 +362,6 @@ the console that is run; `CardAuth::from_file`; and `--memory-card <file>` besid
 Left:
 - A genuine `{media id, parameters, capacity, certificate}`. Reading it off the kit needs a method that
   is safe for a shared kit. A sweep of its memory is not: one made it panic.
-- Writes. Once a card is accepted the console will write to it, and the stick has no write commands.
+- Writes: done after this was written (`0x21`). The driver's own programs run on the model, but no console
+  has written to the card yet, as that takes an accepted one. Formatting (`0x10`) and the power class
+  (`0x16`) are not modelled and stop the run.

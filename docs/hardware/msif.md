@@ -61,7 +61,8 @@ capacity that fits its file, and one without a certificate is turned away at `0x
 In the test `kernel_memory_card_authenticates` the 3.65 kernel goes through all of the table and then
 takes the supply away, as there is no certificate. In a run it tries several times more; an ordinary
 stick it tries once. What it does after a certificate that is right has not been seen: that needs a
-real card's. It will write to the card then, which the model cannot do yet and which stops the run.
+real card's. The card can be written to: the two programs with which the 3.65 driver writes, one for
+each width of the bus, run on the model as they are in the firmware (`msif_driver_writes`).
 
 ## Around it
 
@@ -103,7 +104,7 @@ and so do unknown bits, packets and instructions.
 | `0x34` | 32 | the FIFO, two words at a time, however few bytes are left |
 | `0x38` | 16/32 | status: bit 8 no answer, bit 12 the packet is over, bit 13 the stick calls, bit 14 the FIFO is ready, bits 0-7 the stick's four lines when it calls. Ones written clear bits 8-13; with bit 14 of `0x3C` a read does |
 | `0x3C` | 16/32 | bit 15 reset (clears itself), bit 14 reading the status clears it, bit 13 hear the stick, bit 7 one line, not four. `0x20A5` after a reset |
-| `0x80`, `0x90` | 4 x 32 | the two DMA channels: address, next descriptor, control, and a word that is stored. Only `0x90` (from the stick) is used |
+| `0x80`, `0x90` | 4 x 32 | the two DMA channels: address, next descriptor, control, and a word that is stored. Only `0x90` is used, both ways |
 
 A DMA control word: bits 0-15 the length in words (0 means 65,536), bit 30 a descriptor of three
 words follows at "next", bit 31 valid.
@@ -118,7 +119,8 @@ The instructions that are known; the driver's others stop the run.
 | `02nn` | wait nn times 100 us |
 | `0301` | end with the code that `4700` set |
 | `0308` | wait until the stick calls |
-| `24A1`, `2721`, `27A2`, `3421` | a packet: the stick's interrupt register; the long command; a sector by DMA; a command with its data in the program |
+| `030B` | the same in the programs that write. What its two other bits wait for is not known; it has to be over when the stick calls, as they look at what it calls for right after |
+| `24A1`, `2721`, `27A2`, `27A4`, `3421` | a packet: the stick's interrupt register; the long command; a sector by DMA into memory; one out of memory; a command with its data in the program |
 | `4400`, `4700` | the next word goes to the counter, or to the end's code |
 | `4600` with `62A9` | the write protection to `0x28` |
 | `8460` | subtract one from the counter and compare it with the next word |

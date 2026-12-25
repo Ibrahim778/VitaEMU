@@ -219,6 +219,7 @@ struct SpkgShape {
     int payload_section = 0;      // sections before it are unencrypted and produce no segment
     std::uint8_t kind = 1;        // package type: os0
     std::uint64_t part_index = 3, total_parts = 5;
+    bool nothing = false;         // the section has no bytes at all, and is still marked compressed
 };
 
 // A system package whose payload is one compressed AES-CTR section, encrypted with made-up keys.
@@ -230,7 +231,7 @@ Bytes build_spkg(const Bytes& payload, const Bytes& store_key, const Bytes& stor
     const std::size_t metadata_offset = 0x20, header_length = metadata_offset + 48 + 64 + body_size;
     const std::size_t data_at = header_length + 0x80;
 
-    const Bytes packed = zlib_deflate(payload);
+    const Bytes packed = shape.nothing ? Bytes() : zlib_deflate(payload);
     const Bytes segment = aes128_ctr(seg_key, seg_iv, packed);
 
     Bytes info(64, 0);
@@ -302,6 +303,15 @@ void sce_roundtrip() {
     // Cut off inside the segment data: a format error, not a crash.
     CHECK(throws<FormatError>([&] { sce_decrypt(ByteSpan(file).first(file.size() - 8), keys); }));
     CHECK(throws<FormatError>([&] { sce_decrypt(ByteSpan(file).first(0x30), keys); }));
+}
+
+// A module without initialized data has such a segment, as the 3.65 msif.skprx.
+void sce_empty_section() {
+    SpkgShape shape;
+    shape.nothing = true;
+    const Bytes file = build_spkg({}, hex(kFakeKey32), hex(kFakeIv), shape);
+    const auto segments = sce_decrypt(file, store_with_spkg_key(kFakeKey32));
+    CHECK(segments.size() == 1 && segments[0].index == 0 && segments[0].data.empty());
 }
 
 void sce_no_matching_key() {
@@ -675,6 +685,7 @@ const std::map<std::string, std::function<void()>> kTests = {
     {"pup_truncated", pup_truncated},
     {"sce_roundtrip", sce_roundtrip},
     {"sce_no_matching_key", sce_no_matching_key},
+    {"sce_empty_section", sce_empty_section},
     {"slb2_parse", slb2_parse},
     {"slsk_roundtrip", slsk_roundtrip},
     {"slsk_wrong_key", slsk_wrong_key},

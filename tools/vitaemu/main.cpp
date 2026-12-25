@@ -132,7 +132,8 @@ void usage(std::FILE* to) {
         "       the card away. The file is your card's identity: do not pass it on.\n"
         "--image is an eMMC image made by `vitaemu-fw install --image`; --pup with --overlay\n"
         "       rebuilds the storage from the update and applies the overlay file.\n"
-        "--keep-writes puts what the console writes to its storage into the image or the overlay.\n"
+        "--keep-writes puts what the console writes to its storage into the image or the overlay,\n"
+        "       and what it writes to a memory card into --memory-stick's file.\n"
         "       Without it the writes last as long as the run.\n"
         "--cp-time is the time on the clock of the kit's communication processor as the run\n"
         "       begins, in seconds since 1970; without it, the PC's. A console that has no time\n"
@@ -359,8 +360,12 @@ int run(const Options& options) {
         throw UsageError("--hdmi needs --syscon firmware");
     if (!syscon_firmware && options.count("memory-stick"))
         throw UsageError("--memory-stick needs --syscon firmware");
-    if (const auto it = options.find("memory-stick"); it != options.end())  // it is only read
-        request.memory_stick = FileBlockDevice::open(it->second, false);
+    if (const auto it = options.find("memory-stick"); it != options.end()) {
+        const bool keep = options.count("keep-writes") != 0;
+        request.memory_stick = FileBlockDevice::open(it->second, keep);
+        if (!keep)
+            request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
+    }
     if (options.count("memory-card") && !request.memory_stick)
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));

@@ -119,7 +119,7 @@ std::vector<SceSegment> sce_decrypt(ByteSpan file, const KeyStore& keys) {
         if (encryption != kEncryptionAes128Ctr)
             continue;
         Bytes data = aes128_ctr(vault(key_index), vault(iv_index), sub(file, offset, size));
-        if (compression == kCompressionDeflate)
+        if (compression == kCompressionDeflate && !data.empty())  // an empty one is marked so too
             data = zlib_inflate(data);
         segments.push_back({static_cast<int>(i), std::move(data)});
     }

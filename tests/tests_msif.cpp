@@ -248,7 +248,7 @@ void memory_stick_answers() {
 
 // What an ordinary stick could do and this one does not have stops the run by its name.
 void memory_stick_not_modelled() {
-    for (const unsigned code : {0x10u, 0x11u, 0x21u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
+    for (const unsigned code : {0x10u, 0x11u, 0x26u, 0x40u, 0x47u, 0x4Cu}) {
         Rig rig;
         rig.w(0x30, 2, 0xE001);
         rig.w(0x34, 4, code);
@@ -441,9 +441,10 @@ void msif_programs() {
         bad.start();
         return bad.stopped_for(why);
     };
-    for (const int code : {0x0010, 0x0100, 0x0300, 0x030B, 0x24A2, 0x27A4, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461, 0x89B5, 0xA002, 0xA380, 0xE000})
+    for (const int code : {0x0010, 0x0100, 0x0300, 0x0309, 0x24A2, 0x27A8, 0x2722, 0x3420, 0x4401, 0x4600, 0x8461, 0x89B5, 0xA002, 0xA380, 0xE000})
         CHECK(stops({static_cast<std::uint16_t>(code), 0, 0}, "is not known"));
     CHECK(stops({0x4700, 0x0010}, "is not known") && stops({0x24A1, 0x7002}, "is not known"));
+    CHECK(stops({0x27A4, 0x2A00}, "is not known") && stops({0x27A2, 0xDA00}, "is not known"));  // the wrong way
     CHECK(stops({0xA280}, "never ends") && stops({0x2721, 0x9807}, "not written"));
     const auto during = [](Addr o, unsigned value, const char* why) {
         Rig bad;
@@ -549,6 +550,167 @@ void msif_reads_sectors() {
     full.long_command(0x20, 1, 0);
     full.w(0x24, 1, 0);
     CHECK(full.stopped_for("more than 7"));
+}
+
+// Sends sectors as long as the stick wants some, and asks at the end whether it is done.
+const std::initializer_list<std::uint16_t> kWriter = {
+    0x2721, 0x9807, 0x030B, 0x89B8, 0x0020, 0xFFDF,  // 0: the command; 3: does it want data?
+    0xA18C, 0x27A4, 0xDA00, 0x030B,                  // 6: no, to 18; 7: a sector
+    0x8460, 0x0000, 0xA1F7,                          // 10: one less; 12: some are left, to 3
+    0x89B8, 0x0080, 0xFF7F, 0xA182, 0x0000,          // 13: is it done? 16: no, to 18
+    0x4700, 0x0004, 0x0301};                         // 18: code 4
+
+void memory_stick_writes() {
+    Rig rig;
+    rig.four_bits();
+    const auto numbers = [&](const Bytes& n) {
+        CHECK((rig.send(tpc::set_registers, {0x10, 8, 0x11, 6}) & 0xFF00) == kReady);
+        CHECK((rig.send(tpc::write_register, n) & 0xFF00) == kReady);
+    };
+    const auto sector = [&](std::uint64_t lba) {
+        Bytes out(512);
+        rig.file->read(lba, 1, out);
+        return out;
+    };
+    numbers({0, 2, 0, 0, 0, 3});
+    CHECK(rig.command(0x21) == (kCalls | 0x20));
+    CHECK((rig.send(tpc::write_long_data, pattern(100)) & 0xFF00) == kReady);
+    rig.next();
+    CHECK(rig.r(0x38, 2) == (kCalls | 0x20));  // it wants the other
+    CHECK((rig.send(tpc::write_long_data, pattern(101)) & 0xFF00) == kReady);
+    rig.next();
+    CHECK(rig.r(0x38, 2) == (kCalls | 0x80));
+    CHECK(sector(2) == pattern(2) && sector(3) == pattern(100) && sector(4) == pattern(101) && sector(5) == pattern(5));
+    // It has what it asked for, and takes no more.
+    CHECK((rig.send(tpc::write_long_data, pattern(102)) & (kTimeout | kReady)) == kTimeout);
+    // Past its end, and none at all: nothing is written, not even the part that would fit
+    for (const Bytes& n : {Bytes{0, 2, 0, 0, 0x0F, 0xFF}, Bytes{0, 0, 0, 0, 0, 0}}) {
+        numbers(n);
+        CHECK(rig.command(0x21) == (kCalls | 0xC0));
+        CHECK((rig.send(tpc::write_long_data, pattern(102)) & (kTimeout | kReady)) == kTimeout);
+    }
+    CHECK(sector(4095) == Bytes(512) && sector(0) == pattern(0) && sector(5) == pattern(5));
+    // Data go the way the command said, and no other.
+    numbers({0, 1, 0, 0, 0, 6});
+    CHECK(rig.command(0x20) == (kCalls | 0x20));
+    CHECK((rig.send(tpc::write_long_data, pattern(103)) & (kTimeout | kReady)) == kTimeout);
+    CHECK(rig.command(0x21) == (kCalls | 0x20));
+    rig.w(0x30, 2, 0x2200);
+    rig.next();
+    CHECK((rig.r(0x38, 2) & (kTimeout | kReady)) == kTimeout);
+    CHECK(sector(6) == pattern(6) && !rig.diag.stopped());
+}
+
+void msif_writes_sectors() {
+    Rig rig;
+    rig.four_bits();
+    const Addr one = kRam + 0x1000, two = kRam + 0x3000, list = kRam + 0x100;
+    const auto sector = [&](std::uint64_t lba) {
+        Bytes out(512);
+        rig.file->read(lba, 1, out);
+        return out;
+    };
+    const auto run = [&](unsigned count, unsigned at) {
+        rig.program(kWriter, 0x90);
+        rig.long_command(0x21, count, at);
+        rig.start();
+        return rig.finish();
+    };
+    // Three sectors from two pieces of memory, the first of which ends within a sector
+    Bytes all;
+    for (const unsigned p : {200u, 201u, 202u}) {
+        const Bytes one_sector = pattern(p);
+        all.insert(all.end(), one_sector.begin(), one_sector.end());
+    }
+    CHECK(rig.bus.write_block(one, ByteSpan(all).first(0x100)) && rig.bus.write_block(two, ByteSpan(all).subspan(0x100)));
+    Addr at = list;
+    for (const std::uint32_t v : {two, Addr{0}, 0x8000'0140u}) {
+        CHECK(rig.bus.write(at, 4, v));
+        at += 4;
+    }
+    rig.channel(one, list, 0xC000'0000 | 0x40);
+    CHECK(run(3, 10) == 0x4040 && rig.r(0x10, 2) == 0);
+    CHECK(sector(9) == Bytes(512) && sector(10) == pattern(200) && sector(11) == pattern(201) && sector(12) == pattern(202) &&
+          sector(13) == Bytes(512));
+    // What was written is read again.
+    rig.channel(kRam + 0x8000, 0, 0x8000'0080);
+    rig.program(kReader);
+    rig.long_command(0x20, 1, 11);
+    rig.start();
+    Bytes back(512);
+    CHECK(rig.finish() == 0x5040 && rig.bus.read_block(kRam + 0x8000, back) && back == pattern(201));
+    // Past the end: it wants no data, so the program goes its other way.
+    rig.channel(two, 0, 0x8000'0080);
+    CHECK(run(1, 4096) == 0x4044);
+
+    const auto stops = [](Addr data, Addr next, std::uint32_t control, const char* why) {
+        Rig bad;
+        bad.four_bits();
+        bad.channel(data, next, control);
+        bad.program(kWriter, 0x90);
+        bad.long_command(0x21, 1, 0);
+        bad.start();
+        while (!bad.diag.stopped())
+            bad.next();
+        Bytes first(512);
+        bad.file->read(0, 1, first);
+        return bad.stopped_for(why) && first == pattern(0);
+    };
+    CHECK(stops(kRam, 0, 0, "is not set") && stops(kRam, 0, 0x8000'0010, "longer"));
+    CHECK(stops(0x1000'0000, 0, 0x8000'0080, "leaves the memory") && stops(kRam, 0x1000'0000, 0xC000'0010, "descriptor"));
+}
+
+// The two programs with which the 3.65 driver writes, from the firmware itself. The console does not
+// get as far as using them without a card that has its certificate.
+void msif_driver_writes() {
+    const fs_path fw = env_or_skip("VITAEMU_FW_365");
+    const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
+    const auto segments = sce_decrypt(read_file(fw / "fs" / "os0" / "kd" / "msif.skprx"), KeyStore::load_sceutils_dir(key_dir));
+    // They begin like nothing else: a jump, the way out, the long command, and the wait of a write.
+    const Bytes begin = {0x82, 0xA2, 0x01, 0x03, 0x21, 0x27, 0x07, 0x98, 0x0B, 0x03};
+    std::vector<std::vector<std::uint16_t>> programs;
+    for (const SceSegment& s : segments)
+        for (auto at = s.data.begin(); (at = std::search(at, s.data.end(), begin.begin(), begin.end())) != s.data.end(); ++at) {
+            CHECK(s.data.end() - at >= 112);  // 56 words: the longer one's
+            std::vector<std::uint16_t> words;
+            for (int i = 0; i < 112; i += 2)
+                words.push_back(static_cast<std::uint16_t>(at[i] | at[i + 1] << 8));
+            programs.push_back(words);
+        }
+    CHECK(programs.size() == 2);
+    unsigned serial = 0;
+    for (const auto& words : programs) {
+        Rig rig;
+        if (words[5] == 0x24A1)
+            serial++;  // it asks the stick what it wants, as one line cannot say it
+        else
+            rig.four_bits();
+        const auto run = [&](unsigned count, unsigned sector) {
+            rig.w(0x02, 2, 0);
+            for (const std::uint16_t word : words)
+                rig.w(0x20, 2, word);
+            rig.w(0x00, 2, 0x90);
+            rig.w(0x02, 2, 0);
+            rig.long_command(0x21, count, sector);
+            rig.channel(kRam + 0x1000, 0, 0x8007'0000 | count * 128);
+            rig.start();
+            return rig.finish();
+        };
+        for (unsigned i = 0; i < 5; i++)
+            CHECK(rig.bus.write_block(kRam + 0x1000 + i * 512, pattern(300 + i)));
+        CHECK(run(5, 20) == 0x4040);
+        Bytes sector(512);
+        for (unsigned i = 0; i < 5; i++) {
+            rig.file->read(20 + i, 1, sector);
+            CHECK(sector == pattern(300 + i));
+        }
+        rig.file->read(25, 1, sector);
+        CHECK(sector == Bytes(512));
+        CHECK(run(2, 4095) == 0x4043);  // past the end: its code for an error
+        rig.file->read(4095, 1, sector);
+        CHECK(sector == Bytes(512) && !rig.diag.stopped());
+    }
+    CHECK(serial == 1);
 }
 
 void pervasive_memory_card() {
@@ -856,6 +1018,11 @@ void card_out_of_turn() {
     }
     {
         Rig rig(file, id);
+        for (const std::uint8_t code : Bytes{0x48, 0x49, 0x4A}) {  // their data are no sectors
+            rig.run(code);
+            CHECK(!rig.card.give(tpc::read_long_data, sector) && !rig.card.take(tpc::write_long_data, Bytes(512, 1)));
+        }
+        CHECK(!rig.diag.stopped());
         rig.run(0x49);  // no challenge yet
         CHECK(!rig.card.give(tpc::read_short_data, answer) && rig.diag.stopped());
     }
@@ -954,6 +1121,9 @@ void register_msif_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["msif_packets"] = msif_packets;
     tests["msif_programs"] = msif_programs;
     tests["msif_reads_sectors"] = msif_reads_sectors;
+    tests["memory_stick_writes"] = memory_stick_writes;
+    tests["msif_writes_sectors"] = msif_writes_sectors;
+    tests["msif_driver_writes"] = msif_driver_writes;
     tests["pervasive_memory_card"] = pervasive_memory_card;
     tests["memory_stick_in_the_machine"] = memory_stick_in_the_machine;
     tests["memory_stick_script"] = memory_stick_script;

@@ -252,7 +252,8 @@ reported as information ("stopped beyond what this build models"). Anything else
 - `--kit-port <n>` opens the network plug of the kit's communication processor as a TCP port of this PC alone, for
   `vitaemu-kit` (below). It sets the kit's DIP switch 195, so such a run differs from one without it. A console made with
   `--release` says nothing there.
-- `--keep-writes` puts what the console writes to its storage into the image or the overlay.
+- `--keep-writes` puts what the console writes to its storage into the image or the overlay, and what
+  it writes to a memory card into `--memory-stick`'s file.
   Without it the writes last as long as the run. The console's clock is kept too, and goes on by
   the PC's time while the emulator is off.
 - `--measure` prints, for each second of the machine's clock, how long it took and what each processor

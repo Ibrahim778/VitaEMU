@@ -71,7 +71,10 @@ private:
     bool instruction();           // false: it waits, or is over
     void run_packet(unsigned words, std::function<void()> then);
     void end_program(std::uint16_t result);
+    // DMA channel 1's memory for that many bytes, piece by piece: where, how far it is, how much.
+    bool by_dma(std::size_t size, const std::function<bool(Addr, std::size_t, std::size_t)>& piece);
     bool to_memory(ByteSpan data);
+    bool from_memory(std::span<std::uint8_t> data);
     void bad(const std::string& what);
 
     Bus& bus_;

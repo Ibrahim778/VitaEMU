@@ -108,6 +108,7 @@ void MemoryStick::set_power(bool on) {
     width_ = 1;
     interrupt_ = 0;
     left_ = 0;
+    writing_ = false;
     auth_command_ = 0;
     challenged_ = false;
     begun_.reset();
@@ -177,6 +178,16 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         auth_command_ = 0;
         later(kDone, kThink);
         return true;
+    case tpc::write_long_data:
+        if (data.size() != kSectorSize)
+            break;
+        if (!writing_ || !(interrupt_ & kData))
+            return false;  // it did not ask for any
+        storage_->write(at_, 1, data);
+        at_++;
+        left_--;
+        later(left_ ? kData : kDone, kGap);
+        return true;
     case tpc::long_command:
         if (data.size() != 7)
             break;
@@ -192,9 +203,11 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     if (diag_.wants(Channel::Emmc))
         diag_.event(Channel::Emmc, "memory stick: command " + hex2(command));
     left_ = 0;
+    writing_ = false;
     auth_command_ = 0;
     switch (command) {
     case 0x20:    // READ_DATA
+    case 0x21:    // WRITE_DATA
     case 0x24: {  // READ_ATRB
         attribute_ = command == 0x24;
         const std::uint64_t size = attribute_ ? attributes_.size() / kSectorSize : storage_->sector_count();
@@ -202,6 +215,7 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
             return later(kDone | kError, kAccess);
         at_ = address;
         left_ = count;
+        writing_ = command == 0x21;
         return later(kData, kAccess);
     }
     case 0x25: return later(kDone, kThink);  // STOP
@@ -264,6 +278,8 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
             later(kDone, kGap);
             return true;
         }
+        if (writing_ || !left_)
+            return false;  // the data that it waits for are others
         if (attribute_)
             std::copy_n(attributes_.begin() + at_ * kSectorSize, kSectorSize, out.begin());
         else

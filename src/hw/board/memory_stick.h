@@ -65,6 +65,7 @@ private:
     std::uint8_t interrupt_ = 0, next_ = 0;
     std::optional<Picoseconds> begun_;
     bool attribute_ = false;  // what is read: that area, or the sectors
+    bool writing_ = false;    // the sectors come from the console
     std::uint32_t at_ = 0, left_ = 0;
     std::optional<CardAuth> auth_;      // of a Vita memory card
     std::optional<Random> rng_;         // for its challenges: the same in every run

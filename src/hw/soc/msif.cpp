@@ -240,9 +240,9 @@ void Msif::Channel::begin(std::uint32_t value) {
     left = 4 * (value & 0xFFFF ? value & 0xFFFF : 0x10000);
 }
 
-bool Msif::to_memory(ByteSpan data) {
+bool Msif::by_dma(std::size_t size, const std::function<bool(Addr, std::size_t, std::size_t)>& piece) {
     Channel& c = dma_[1];
-    while (!data.empty()) {
+    for (std::size_t done = 0; done < size;) {
         if (!(c.control & kValid)) {
             bad("a program's data have no place: DMA channel 1 is not set");
             return false;
@@ -262,16 +262,28 @@ bool Msif::to_memory(ByteSpan data) {
             c.begin(rd32(next, 8));
             continue;
         }
-        const std::size_t size = std::min<std::size_t>(c.left, data.size());
-        if (!bus_.write_block(c.address, data.first(size))) {
+        const std::size_t now = std::min<std::size_t>(c.left, size - done);
+        if (!piece(c.address, done, now)) {
             bad("DMA channel 1 leaves the memory");
             return false;
         }
-        c.address += static_cast<std::uint32_t>(size);
-        c.left -= static_cast<std::uint32_t>(size);
-        data = data.subspan(size);
+        c.address += static_cast<std::uint32_t>(now);
+        c.left -= static_cast<std::uint32_t>(now);
+        done += now;
     }
     return true;
+}
+
+bool Msif::to_memory(ByteSpan data) {
+    return by_dma(data.size(), [&](Addr at, std::size_t done, std::size_t size) {
+        return bus_.write_block(at, data.subspan(done, size));
+    });
+}
+
+bool Msif::from_memory(std::span<std::uint8_t> data) {
+    return by_dma(data.size(), [&](Addr at, std::size_t done, std::size_t size) {
+        return bus_.read_block(at, data.subspan(done, size));
+    });
 }
 
 void Msif::end_program(std::uint16_t result) {
@@ -304,7 +316,7 @@ void Msif::run_packet(unsigned words, std::function<void()> then) {
         return;
     stick_called_ = false;
     Picoseconds time = on_the_bus(packet_.size);
-    if (packet_.kind == tpc::read_long_data)
+    if (packet_.kind == tpc::read_long_data || packet_.kind == tpc::write_long_data)
         time = std::max(time, kSectorDma);
     after(packet_event_, time, [this, then = std::move(then)] {
         const bool answered = exchange();
@@ -348,7 +360,9 @@ bool Msif::instruction() {
             end_program(ended(mode_) | kHalted | (code_ & 0xF));
             return false;
         }
-        if (code != 0x0308)
+        // The programs that write wait with 030B. Its other two bits have to be things that are over
+        // by the time the stick calls: the programs look at what it calls for right after.
+        if (code != 0x0308 && code != 0x030B)
             return stop();
         if (!stick_called_) {
             waits_ = true;
@@ -372,6 +386,11 @@ bool Msif::instruction() {
             std::copy(long_command_.begin(), long_command_.end(), packet_.data.begin());
             long_command_size_ = 0;
             run_packet(2, [] {});
+            return false;
+        }
+        if (code == 0x27A4 && is(tpc::write_long_data)) {
+            if (from_memory(std::span(packet_.data).first(word(1) & 0x7FF)))
+                run_packet(2, [] {});
             return false;
         }
         if (code != 0x27A2 || !is(tpc::read_long_data))
