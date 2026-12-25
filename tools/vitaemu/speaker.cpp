@@ -1,5 +1,12 @@
 #include "speaker.h"
 
+#include "hw/board/sound_track.h"
+
+namespace {
+constexpr std::size_t kPause = vitaemu::kSoundRate / 10 * 2;    // samples: a tenth of a second of silence ends a sound
+constexpr std::size_t kLongest = vitaemu::kSoundRate * 5 * 2;   // and so do five seconds
+}  // namespace
+
 #ifdef _WIN32
 
 #include <algorithm>
@@ -11,13 +18,6 @@
 #endif
 #include <windows.h>
 #include <mmsystem.h>
-
-#include "hw/board/sound_track.h"
-
-namespace {
-constexpr std::size_t kPause = vitaemu::kSoundRate / 10 * 2;    // samples: a tenth of a second of silence ends a sound
-constexpr std::size_t kLongest = vitaemu::kSoundRate * 5 * 2;   // and so do five seconds
-}  // namespace
 
 struct Speaker::State {
     struct Piece {
@@ -71,6 +71,63 @@ Speaker::~Speaker() {
     waveOutClose(state_->out);
 }
 
+#elif defined(__APPLE__)
+
+#include <AudioToolbox/AudioToolbox.h>
+
+#include <cstring>
+
+struct Speaker::State {
+    AudioQueueRef out = nullptr;
+    std::vector<std::int16_t> sound;
+    std::size_t quiet = 0;  // samples of silence at the end of it
+
+    void send() {
+        sound.resize(sound.size() - quiet);
+        quiet = 0;
+        const UInt32 size = static_cast<UInt32>(sound.size() * 2);
+        AudioQueueBufferRef piece = nullptr;
+        if (AudioQueueAllocateBuffer(out, size, &piece) == noErr) {
+            std::memcpy(piece->mAudioData, sound.data(), size);
+            piece->mAudioDataByteSize = size;
+            if (AudioQueueEnqueueBuffer(out, piece, 0, nullptr) != noErr)
+                AudioQueueFreeBuffer(out, piece);
+            else
+                AudioQueueStart(out, nullptr);  // which changes nothing if it plays already
+        }
+        sound.clear();
+    }
+};
+
+Speaker::Speaker() : state_(std::make_unique<State>()) {
+    AudioStreamBasicDescription format{};
+    format.mFormatID = kAudioFormatLinearPCM;
+    format.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    format.mSampleRate = vitaemu::kSoundRate;
+    format.mChannelsPerFrame = 2;
+    format.mBitsPerChannel = 16;
+    format.mBytesPerFrame = format.mBytesPerPacket = 4;
+    format.mFramesPerPacket = 1;
+    const auto played = [](void*, AudioQueueRef queue, AudioQueueBufferRef piece) { AudioQueueFreeBuffer(queue, piece); };
+    if (AudioQueueNewOutput(&format, played, nullptr, nullptr, nullptr, 0, &state_->out) != noErr)
+        state_->out = nullptr;
+}
+
+Speaker::~Speaker() {
+    if (state_->out)
+        AudioQueueDispose(state_->out, true);
+}
+
+#else
+
+struct Speaker::State {};
+Speaker::Speaker() = default;
+Speaker::~Speaker() = default;
+void Speaker::play(const std::vector<std::int16_t>&) {}
+
+#endif
+
+#if defined(_WIN32) || defined(__APPLE__)
 void Speaker::play(const std::vector<std::int16_t>& samples) {
     State& s = *state_;
     if (!s.out)
@@ -85,12 +142,4 @@ void Speaker::play(const std::vector<std::int16_t>& samples) {
             s.send();
     }
 }
-
-#else
-
-struct Speaker::State {};
-Speaker::Speaker() = default;
-Speaker::~Speaker() = default;
-void Speaker::play(const std::vector<std::int16_t>&) {}
-
 #endif

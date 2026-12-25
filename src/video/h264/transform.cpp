@@ -1,7 +1,6 @@
 // Scaling and the inverse transforms (ITU-T H.264, 8.5). Conforming streams keep every value
 // inside 16 bits.
-#include <emmintrin.h>
-
+#include "common/simd.h"
 #include "video/h264/internal.h"
 
 namespace vitaemu::h264 {

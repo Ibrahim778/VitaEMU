@@ -14,8 +14,8 @@ namespace vitaemu {
 
 namespace {
 const bool kThere = [] {
-#if !VITAEMU_EIGHTS
-    return false;
+#if !defined(_M_X64) && !defined(__x86_64__)
+    return true;
 #elif defined(_MSC_VER)
     int info[4];
     __cpuid(info, 1);

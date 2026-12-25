@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <random>
@@ -619,6 +620,17 @@ void ge_transform() {
         rig.run();
         CHECK(at(rig) == std::make_pair(180, 68));
     }
+    {
+        Rig rig;  // a colour morphed far past what a whole number holds is none
+        rig.f(c::weight0, 1);
+        rig.f(c::weight0 + 1, 1e20f);
+        rig.clear(kBlue);
+        rig.cmd(c::vtype, kColor | kPosF | kThrough | 1u << 18);
+        rig.pointer(c::vadr, rig.store(std::vector<Flat>{{kRed, 0, 0, 0}, {kRed, 0, 0, 0}, {kRed, 4, 4, 0}, {kRed, 0, 0, 0}}));
+        rig.cmd(c::prim, kSprites << 16 | 2);
+        rig.run();
+        CHECK(rig.rgb(1, 1) == 0 && rig.rgb(5, 5) == 0xFF0000);
+    }
     // Culling: the square's corners go clockwise on the screen.
     for (unsigned side = 0; side < 2; side++)
         for (const unsigned enabled : {0u, 1u}) {
@@ -925,6 +937,24 @@ void ge_sampling() {
     CHECK(level(4, 16 << 16, 8) == 0x00FF00);      // bias of one
     CHECK(level(6, 1 | 8 << 16, 8) == 0x007F7F);   // half way between 0 and 1
     CHECK(level(0, 1 | 32 << 16, 8) == 0x0000FF);  // no mipmap filter: level 0
+    // A level that is no number, or is without end, is the first one, whatever the bias.
+    const auto endless = [](float slope, std::uint32_t bias) {
+        Rig r;
+        r.texture(r.store(std::vector<std::uint32_t>(16, kRed)), 2, 2, 4);
+        r.cmd(c::tbp0 + 1, r.store(std::vector<std::uint32_t>(4, kGreen)));
+        r.cmd(c::tbw0 + 1, 0x080002), r.cmd(c::tsize0 + 1, 1 | 1 << 8);
+        r.cmd(c::tmode, 1 << 16);
+        r.cmd(c::tfilter, 4);
+        r.cmd(c::tlevel, 2 | bias << 16);
+        r.f(c::tslope, slope);
+        r.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {4, 4, kWhite, 8, 8, 0}});
+        r.run();
+        return r.rgb(3, 3);
+    };
+    const float infinite = std::numeric_limits<float>::infinity(), no_number = std::numeric_limits<float>::quiet_NaN();
+    for (const std::uint32_t bias : {0u, 16u, 0xF0u})
+        CHECK(endless(infinite, bias) == 0x0000FF && endless(no_number, bias) == 0x0000FF);
+    CHECK(endless(1, 0) == 0x00FF00);  // a level like any other
 
     // In clip space a whole texture is 1, and it goes with the distance: of a floor that runs from
     // w = 1 to w = 3 the middle of the texture is three quarters up the screen's span.

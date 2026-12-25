@@ -1,6 +1,7 @@
 // One address space: RAM regions and devices.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <span>
@@ -100,9 +101,14 @@ private:
     void insert(Region region);
 
     std::vector<Region> regions_;  // sorted by base
-    // The one found last: most accesses go where the one before went. Used as an atomic, because the
-    // threads that draw for the GPU ask too; any index does, as what it names is checked.
-    mutable std::size_t last_ = 0;
+    // The one found last: most accesses go where the one before went. An atomic, because the threads
+    // that draw for the GPU ask too; any index does, as what it names is checked.
+    struct Last : std::atomic<std::size_t> {
+        Last() : std::atomic<std::size_t>(0) {}
+        Last(const Last&) : Last() {}  // a bus that is copied or moved begins anew
+        Last& operator=(const Last&) { return store(0), *this; }
+    };
+    mutable Last last_;
     BusObserver* observer_ = nullptr;
     std::uint32_t pc_ = 0;
 };

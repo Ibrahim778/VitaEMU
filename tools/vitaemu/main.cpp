@@ -520,13 +520,16 @@ int main(int argc, char** argv) {
         usage(stderr);
         return 2;
     }
-    try {
-        return run(options);
-    } catch (const UsageError& e) {
-        std::fprintf(stderr, "error: %s\n", e.what());
-        return 2;
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "error: %s\n", e.what());
-        return 1;
-    }
+    const auto work = [&options] {
+        try {
+            return run(options);
+        } catch (const UsageError& e) {
+            std::fprintf(stderr, "error: %s\n", e.what());
+            return 2;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "error: %s\n", e.what());
+            return 1;
+        }
+    };
+    return options.count("window") ? run_beside_window(work) : work();
 }

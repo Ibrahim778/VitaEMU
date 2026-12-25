@@ -108,7 +108,10 @@ int level_of(const State& s, float rho, float w) {
         lod = std::log2(std::max(rho, 1.0f / 1024));
     else if (s.level_mode == 2)
         lod = 1 + std::log2(std::max(std::fabs(s.slope * w), 1.0f / 1024));
-    return static_cast<int>(std::floor(lod * 16)) + s.bias;
+    lod *= 16;
+    // A slope can be anything. What is no number a level could have is below the first one:
+    // processors do not agree on what it is as an int.
+    return lod > -1e6f && lod < 1e6f ? static_cast<int>(std::floor(lod)) + s.bias : -1;
 }
 
 bool wants_level(const State& s) { return s.textured && (s.levels.size() > 1 || (s.min_filter & 1) != s.mag_filter); }
@@ -223,7 +226,8 @@ int factor(unsigned code, bool source, int i, const int* src, const int* dst, st
     }
 }
 
-int byte_of(float v) { return std::clamp(static_cast<int>(v + 0.5f), 0, 255); }
+// What an int does not hold is 0, on every processor.
+int byte_of(float v) { return v > 0.0f && v < 2147483648.0f ? std::min(static_cast<int>(v + 0.5f), 255) : 0; }
 
 void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f) {
     const unsigned z = static_cast<unsigned>(std::clamp(f.z, 0.0f, 65535.0f));

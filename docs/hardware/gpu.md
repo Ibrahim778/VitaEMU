@@ -346,7 +346,7 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
   Where a program needs the neighbours of a pixel, for slopes and for the levels of textures,
   they come in pieces of 8 x 2 instead: 16 lanes, the upper line, then the lower one.
   A vertex has no neighbours: its slopes and levels are 0.
-- With AVX2 the common instructions go eight lanes at a time (`usse_eights.cpp`), two 16-bit
+- With AVX2 (on ARM processors NEON, by way of SIMDe) the common instructions go eight lanes at a time (`usse_eights.cpp`), two 16-bit
   floats of one register at once. Where the operands are is looked up when the program is read.
   Textures are read in the same way (`texture_eights.cpp`), and so are the values between the
   corners, the depth test and the samples' mean (`lanes.cpp`).

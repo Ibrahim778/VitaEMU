@@ -4,6 +4,7 @@
 #include <fstream>
 #include <optional>
 
+#include "common/file_time.h"
 #include "host/usb/folder_host.h"
 #include "test_util.h"
 
@@ -119,7 +120,7 @@ void write_file(const fs::path& path, const Bytes& data) {
     out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
     out.close();
     const auto at = std::chrono::sys_seconds(std::chrono::seconds(1'600'000'000));  // 2020-09-13 12:26:40
-    fs::last_write_time(path, std::chrono::clock_cast<std::chrono::file_clock>(at));
+    fs::last_write_time(path, file_time(at));
 }
 
 Bytes read_all(const fs::path& path) {

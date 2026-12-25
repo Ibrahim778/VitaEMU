@@ -976,8 +976,10 @@ unsigned Texture::registers(As as, unsigned values, const float (*from)[64], std
     if (raw == Raw::Byte) {  // the usual one
         for (unsigned n = 0; n < count; n++) {
             std::uint32_t word = 0;
-            for (unsigned c = 0; c < 4; c++)
-                word |= static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(from[c][n], 0.0f, 1.0f) * 255.0f + 0.5f)) << (8 * c);
+            for (unsigned c = 0; c < 4; c++) {
+                const float held = from[c][n] > 0.0f ? std::min(from[c][n], 1.0f) : 0.0f;  // not a number is 0
+                word |= static_cast<std::uint32_t>(static_cast<std::int32_t>(held * 255.0f + 0.5f)) << (8 * c);
+            }
             out[0][n] = word;
         }
         return 1;

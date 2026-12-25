@@ -63,6 +63,7 @@ SOFTWARE.
 
 - Mbed TLS (https://github.com/Mbed-TLS/mbedtls), Apache-2.0 or GPL-2.0-or-later.
 - miniz (https://github.com/richgel999/miniz), MIT.
+- SIMDe (https://github.com/simd-everywhere/simde), MIT, for ARM processors only.
 - Unicorn (https://github.com/unicorn-engine/unicorn), GPL-2.0 (it is QEMU 5.0.1's
   translator; some of its files are LGPL-2.1 or BSD/MIT, as its own notices say).
   Commit `7c5db94191defc1e04a4f66f4eb1220903cba837`. It is **patched** before it is built:

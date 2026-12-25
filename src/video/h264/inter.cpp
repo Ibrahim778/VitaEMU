@@ -1,10 +1,9 @@
 // Inter prediction: the quarter and eighth sample filters and the weights (ITU-T H.264, 8.4.2).
 // SSE2, eight samples at a time.
-#include <emmintrin.h>
-
 #include <algorithm>
 #include <cstdlib>
 
+#include "common/simd.h"
 #include "video/h264/internal.h"
 
 namespace vitaemu::h264 {

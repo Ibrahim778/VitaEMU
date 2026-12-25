@@ -5,22 +5,24 @@
 #include <cstdint>
 #include <limits>
 
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
+#include "common/simd.h"
+
 #define VITAEMU_EIGHTS 1
 #ifdef _MSC_VER
-#define VITAEMU_AVX2
 #define VITAEMU_ALWAYS __forceinline
 #else
-#define VITAEMU_AVX2 __attribute__((target("avx2,f16c")))
 #define VITAEMU_ALWAYS inline __attribute__((always_inline))
 #endif
+#if defined(__x86_64__) && !defined(_MSC_VER)
+#define VITAEMU_AVX2 __attribute__((target("avx2,f16c")))
+#else
+#define VITAEMU_AVX2
 #endif
 
 namespace vitaemu {
 
 // The processor has AVX2 and 16-bit floats, the system keeps their registers, and nobody has
-// asked to do without them.
+// asked to do without them. A 64-bit ARM always has what stands for them.
 bool eights();
 void allow_eights(bool allowed);  // for tests, while nothing is drawn
 

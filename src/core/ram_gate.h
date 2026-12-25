@@ -13,6 +13,10 @@ namespace vitaemu::ram_gate {
 
 inline constexpr std::size_t kPage = 0x1000;
 
+// What this host can take away: a page of its own, which on a Mac with Apple Silicon is four of
+// these. Closing a page closes all that lies in the same one.
+std::size_t grain();
+
 // The same byte as the other thread has to name it, which no gate closes. nullptr: not of a
 // Ram::Gated, or this host has no gates.
 std::uint8_t* inside(std::uint8_t* p);

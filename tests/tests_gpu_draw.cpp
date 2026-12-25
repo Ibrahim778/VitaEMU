@@ -66,8 +66,14 @@ void gpu_picture_apart() {
 void gpu_picture_apart_textures() {
     Scene s;
     s.renderer.apart(true);
-    const std::uint32_t first = s.picture, second = s.put(Words(Scene::kWidth * Scene::kHeight, 0), 4096);
-    s.put(Words(4, 0), 4096);  // what follows is in other pages
+    // The first picture's last page is not closed with the others, nor is anything else: where the
+    // host's pages are larger, it begins one of them.
+    const std::uint32_t grain = static_cast<std::uint32_t>(ram_gate::grain()), before = (grain - 3 * 4096 % grain) % grain;
+    if (before)
+        s.put(Words(before / 4, 0), grain);
+    const std::uint32_t first = s.put(Words(Scene::kWidth * Scene::kHeight, 0), before ? 4096 : grain);
+    const std::uint32_t second = s.put(Words(Scene::kWidth * Scene::kHeight, 0), grain);
+    s.put(Words(4, 0), grain);  // what follows is in other pages
     std::vector<std::uint8_t*> pages;
     for (std::uint32_t at = first; at < first + 4 * Scene::kWidth * Scene::kHeight; at += ram_gate::kPage)
         pages.push_back(s.ram->bytes().data() + (kData - kDram) + (at - kGpu));
@@ -253,30 +259,31 @@ void gpu_picture_apart_fails() {
 
 // A closed page makes others wait, a page that is closed twice is opened twice.
 void ram_gate_waits() {
-    const auto ram = std::make_shared<Ram>(0x8000, Ram::Kind::Gated), plain = std::make_shared<Ram>(0x8000);
+    const std::size_t page = ram_gate::grain();
+    const auto ram = std::make_shared<Ram>(8 * page, Ram::Kind::Gated), plain = std::make_shared<Ram>(8 * page);
     std::uint8_t* const at = ram->bytes().data();
     CHECK(!ram_gate::inside(plain->bytes().data()));
     if (!ram_gate::inside(at))
         return;  // a host without gates
-    at[0x1234] = 5;
-    CHECK(ram_gate::inside(at) != at && ram_gate::inside(at + 0x1234)[0] == 5);
-    std::uint8_t* const three[] = {at + 0x1000, at + 0x2000, at + 0x4000};
-    std::uint8_t* const one[] = {at + 0x1000};
+    at[page + 0x234] = 5;
+    CHECK(ram_gate::inside(at) != at && ram_gate::inside(at + page + 0x234)[0] == 5);
+    std::uint8_t* const three[] = {at + page, at + 2 * page, at + 4 * page};
+    std::uint8_t* const one[] = {at + page};
     ram_gate::close(three);
     ram_gate::close(one);
-    at[0x3000] = 7;  // between them
+    at[3 * page] = 7;  // between them
     std::thread other([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         ram_gate::open(three);
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        ram_gate::inside(at + 0x1234)[0] = 9;
+        ram_gate::inside(at + page + 0x234)[0] = 9;
         ram_gate::open(one);
     });
-    at[0x2000] = 1;
-    at[0x4FFF] = 1;
-    CHECK(at[0x1234] == 9);
-    at[0x1234] = 11;
-    CHECK(ram_gate::inside(at + 0x1234)[0] == 11 && ram_gate::inside(at + 0x3000)[0] == 7);
+    at[2 * page] = 1;
+    at[5 * page - 1] = 1;
+    CHECK(at[page + 0x234] == 9);
+    at[page + 0x234] = 11;
+    CHECK(ram_gate::inside(at + page + 0x234)[0] == 11 && ram_gate::inside(at + 3 * page)[0] == 7);
     other.join();
 }
 

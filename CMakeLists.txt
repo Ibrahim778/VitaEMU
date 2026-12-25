@@ -7,6 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(FetchContent)
 
+# CMake 4 no longer takes the oldest version that some of these projects name.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
 # mbedTLS: AES now; SHA, HMAC and bignum for the Cmep devices later.
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -25,6 +28,34 @@ FetchContent_Declare(miniz
     GIT_REPOSITORY https://github.com/richgel999/miniz.git
     GIT_TAG 3.0.2
     GIT_SHALLOW TRUE)
+
+# SIMDe: x86's SIMD instructions in ARM's, for the video decoder and the GPU's drawing.
+# Headers only.
+string(TOLOWER "${CMAKE_OSX_ARCHITECTURES};${CMAKE_SYSTEM_PROCESSOR}" processors)
+set(needs_simde OFF)
+if(processors MATCHES "arm64|aarch64")
+    set(needs_simde ON)
+    FetchContent_Declare(simde
+        GIT_REPOSITORY https://github.com/simd-everywhere/simde.git
+        GIT_TAG v0.8.4
+        GIT_SHALLOW TRUE
+        GIT_SUBMODULES "")
+    FetchContent_MakeAvailable(simde)
+endif()
+
+# Unicorn builds itself for both kinds of Mac at once, which its translator cannot do here,
+# unless it is told in this way which one it is for.
+if(APPLE AND NOT DEFINED ENV{ARCHFLAGS})
+    if(CMAKE_OSX_ARCHITECTURES)
+        list(LENGTH CMAKE_OSX_ARCHITECTURES kinds)
+        if(kinds GREATER 1)
+            message(FATAL_ERROR "build for one of CMAKE_OSX_ARCHITECTURES at a time")
+        endif()
+        set(ENV{ARCHFLAGS} "-arch ${CMAKE_OSX_ARCHITECTURES}")
+    else()
+        set(ENV{ARCHFLAGS} "-arch ${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+endif()
 
 # Unicorn (QEMU 5.0.1's translator): the ARM cores. ARM only, static, at a pinned commit,
 # with the patches in third_party/unicorn applied. It is declared here, before /W4, so
@@ -67,13 +98,17 @@ if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
-    add_compile_options(-Wall -Wextra)
+    # Products and sums stay two steps, each rounded, as on x86: a run comes out the same on every host.
+    add_compile_options(-Wall -Wextra -Wno-missing-field-initializers -ffp-contract=off)
 endif()
 
 add_library(vitaemu_common STATIC
     src/common/io.cpp
     src/common/png.cpp)
 target_include_directories(vitaemu_common PUBLIC src)
+if(needs_simde)
+    target_include_directories(vitaemu_common SYSTEM PUBLIC ${simde_SOURCE_DIR})
+endif()
 
 add_library(vitaemu_crypto STATIC
     src/crypto/crypto.cpp)
@@ -134,6 +169,9 @@ add_library(vitaemu_allegrex STATIC
     src/cpu/allegrex/allegrex_decode.cpp
     src/cpu/allegrex/vfpu.cpp)
 target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core)
+if(NOT MSVC)  # the FPU's instructions set the host's rounding
+    set_source_files_properties(src/cpu/allegrex/allegrex_decode.cpp PROPERTIES COMPILE_OPTIONS -frounding-math)
+endif()
 
 # The PSP inside the Vita, around that core.
 add_library(vitaemu_psp STATIC
@@ -348,13 +386,26 @@ add_library(vitaemu_kit STATIC
     src/host/kit/kit_text.cpp)
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
-add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_outside vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
+if(APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    set(CMAKE_OBJCXX_EXTENSIONS OFF)
+    set(window_sources tools/vitaemu/window_mac.mm)
+    set_source_files_properties(${window_sources} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    set(window_libraries "-framework Cocoa" "-framework QuartzCore" "-framework AudioToolbox")
+else()
+    set(window_sources tools/vitaemu/window.cpp)
+    set(window_libraries $<$<PLATFORM_ID:Windows>:winmm>)
+endif()
+
+add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp ${window_sources})
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_outside vitaemu_usb_bridge vitaemu_usb_folder ${window_libraries})
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
-add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
+add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp ${window_sources})
 target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
-target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp ${window_libraries})
 
 add_executable(vitaemu-kit tools/vitaemu-kit/main.cpp)
 target_link_libraries(vitaemu-kit PRIVATE vitaemu_kit)

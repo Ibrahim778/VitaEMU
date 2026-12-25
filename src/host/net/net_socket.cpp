@@ -41,12 +41,22 @@ void make_non_blocking(Socket s) {
 }
 #else
 using Socket = int;
+#ifdef MSG_NOSIGNAL
 constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
 constexpr int kShutSend = SHUT_WR;
 void start() {}
 bool would_block() { return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS; }
 void shut(Socket s) { ::close(s); }
-void make_non_blocking(Socket s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); }
+void make_non_blocking(Socket s) {
+#ifdef SO_NOSIGPIPE  // older versions of macOS have only this against the signal of a closed connection
+    const int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
+}
 #endif
 
 Socket sock(std::intptr_t handle) { return static_cast<Socket>(handle); }
