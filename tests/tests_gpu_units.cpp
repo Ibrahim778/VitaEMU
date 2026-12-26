@@ -63,10 +63,23 @@ struct Units : Scene {
         words.push_back(0);
         memory().write(memory().word(state), words.data(), words.size() * 4);
     }
-    void start() { gpu.write(0x8AC0, 4, 1); }
+    // Until all tasks have ended, as the driver sees it
+    bool works() { return !(gpu.read(0xB10, 4) & 0x1'0000); }
+    void settle() {
+        for (unsigned n = 0; n < 1000 && works() && !diag.stopped(); n++)
+            scheduler.advance(1'000'000);
+    }
+    void start() {
+        gpu.write(0x8AC0, 4, 1);
+        settle();
+    }
+    void again() {  // the driver's event, with what was said to be next
+        gpu.write(0x8AC8, 4, 1);
+        settle();
+    }
     void kick(const std::vector<Do>& what = {}) {
         next({what});
-        gpu.write(0x8AC8, 4, 1);
+        again();
     }
     std::uint32_t read(Addr offset) {  // as the microkernel sees it
         kick({read_to(offset, found)});
@@ -115,7 +128,14 @@ void gpu_units_start() {
     CHECK(w.diag.stopped() && w.diag.report().kind == "gpu");
 }
 
-// What it asks for is answered at once, each with its bit
+// Passes the time of a few answers
+std::vector<Do> a_while() { return std::vector<Do>(8, put_in(0x410, 0)); }
+std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+// What it asks for is answered a little later, each with its bit
 void gpu_units_answers() {
     Units w;
     w.start();
@@ -129,7 +149,8 @@ void gpu_units_answers() {
                   {0x24C, 1, 0x12C, 0x10'0000, 0x134}, {0x224, 0x4000'0000, 0x12C, 0x400, 0x134}, {0x810, 1, 0x118, 0x80, 0x114},
                   {0xAD0, 1, 0x138, 2, 0x140}, {0x4D2C, 0x40, 0x4D10, 2, 0x4D14}, {0x4D28, 0x44, 0x4D10, 1, 0x4D14}, {0x4368, 1, 0x436C, 1, 0x4370}};
     for (const auto& a : kAsked) {
-        w.kick({read_to(a.status, w.found), put_in(a.asked, a.with), read_to(a.status, w.found + 4), put_in(a.clear, a.bit), read_to(a.status, w.found + 8)});
+        w.kick(std::vector<Do>{put_in(a.asked, a.with), read_to(a.status, w.found)} + a_while() +
+               std::vector<Do>{read_to(a.status, w.found + 4), put_in(a.clear, a.bit), read_to(a.status, w.found + 8)});
         CHECK(!w.diag.stopped() && w.memory().word(w.found) == 0 && w.memory().word(w.found + 4) == a.bit && w.memory().word(w.found + 8) == 0);
     }
     // One that keeps what it is given, for each core too
@@ -167,8 +188,8 @@ void gpu_units_timer() {
 void gpu_units_page_lists() {
     Units w;
     w.start();
-    w.kick({put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000), put_in(0x638, 0x0007'0009), put_in(0x684, 1),
-            put_in(0x604, 0x0078'009A), put_in(0x64C, 0x00BC'0000), put_in(0x660, 0x0003'0005), put_in(0x680, 1), read_to(0x118, w.found)});
+    w.kick(std::vector<Do>{put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000), put_in(0x638, 0x0007'0009), put_in(0x684, 1),
+                           put_in(0x604, 0x0078'009A), put_in(0x64C, 0x00BC'0000), put_in(0x660, 0x0003'0005), put_in(0x680, 1)} + a_while() + std::vector<Do>{read_to(0x118, w.found)});
     CHECK(w.memory().word(w.found) == 3);
     CHECK(w.read(0x700) == 0x0012'0034 && w.read(0x710) == 0x56 && w.read(0x724) == 0x0009'0000 && w.read(0x72C) == 0x0007'0000);
     CHECK(w.read(0x70C) == 0x0078'009A && w.read(0x71C) == 0xBC && w.read(0x728) == 5 && w.read(0x730) == 3 && w.read(0x4754) == 7);
@@ -180,6 +201,38 @@ void gpu_units_page_lists() {
     // Apart again, the picture still has it
     w.kick({put_in(0x664, 3), put_in(0x61C, 0x0066'0055), put_in(0x638, 1), put_in(0x684, 1)});
     CHECK(w.read(0x700) == 0x0066'0055 && w.read(0x70C) == 0x0044'0033 && w.read(0x728) == 6 && !w.diag.stopped());
+}
+
+// The microkernel's instructions take their time: what it says to others comes when all before it is done
+void gpu_units_time_of_instructions() {
+    Units w;
+    w.start();
+    std::vector<Do> what(100, put_in(0x410, 1));
+    what.push_back(put_in(0x12C, 0x4000));
+    what.push_back(put_in(0x410, 2));
+    w.next({what, {read_to(0x410, w.found), put_in(0x12C, 0x8000)}});
+    w.gpu.write(0x130, 4, 0xC000);
+    const std::uint32_t before = w.gpu.read(0x144, 4);
+    w.gpu.write(0x8AC8, 4, 1);
+    // The first of a core's clocks is the pixels', and the microkernel waits for that one itself
+    CHECK(w.works() && !w.line && w.gpu.read(0x8010, 4) != 0 && w.gpu.read(0x8008, 4) == 0xFFFF'FFFE && w.gpu.read(0x4008, 4) != 0);
+    w.scheduler.advance(5'000'000);
+    w.gpu.write(0x8AC8, 4, 1);  // which it is told once it is done
+    CHECK(w.works() && !w.line && w.seen().size() == 2);
+    // About ten instructions for each of these, of 4 clocks each
+    while (!w.line && w.scheduler.now() < kMillisecond)
+        w.scheduler.advance(100'000);
+    const double clocks = static_cast<double>(w.scheduler.now()) / (1e12 / 111e6);
+    CHECK(clocks > 100 * 8 * 4 && clocks < 102 * 14 * 4 && w.gpu.read(0x12C, 4) == 0x4000);
+    w.settle();
+    CHECK(w.gpu.read(0x12C, 4) == 0xC000 && w.memory().word(w.found) == 2 && w.seen().size() == 6);
+    CHECK(!w.works() && w.gpu.read(0x8010, 4) == 0 && w.gpu.read(0x8008, 4) == 0 && w.gpu.read(0x4008, 4) == 0 && w.read(0x8008) == 0xFFFF'FFFE && w.gpu.read(0x144, 4) > before);
+    // A reset ends whatever it is at
+    w.next({what});
+    w.gpu.write(0x8AC8, 4, 1);
+    w.gpu.reset();
+    w.scheduler.advance(kMillisecond);
+    CHECK(!w.works() && w.gpu.read(0x12C, 4) == 0 && !w.diag.stopped());
 }
 
 // The unit that copies begins once the task has ended, with the memory of the directory that is chosen
@@ -212,7 +265,7 @@ void gpu_units_pages() {
     const auto program = w.small({0, 0x100, name, 1}, {0x0702'0806, 0x0702'1906, 0x0700'0B85});
     const auto look = [&] {
         w.gpu.write(0x8A68, 4, program.at);
-        w.gpu.write(0x8AC8, 4, 1);
+        w.again();
         return w.memory().word(w.found);
     };
     const Addr entry = kTable + 4 * page, other = kDram + 0x4F'F000;
@@ -268,10 +321,6 @@ struct PageTable {
                 put_in(0x624, most), put_in(0x664, 0), put_in(0x684, 1)};
     }
 };
-std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
-    a.insert(a.end(), b.begin(), b.end());
-    return a;
-}
 
 // The registers for a scene from the words of a command and of its details, as the microkernel moves them
 struct Drawing {
@@ -340,6 +389,60 @@ void gpu_units_scene() {
     CHECK(w.read(0x8AA4) == 0xAAAA'AAAB && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8AA8) == 0xAAAA'AAAA);
 }
 
+// The microkernel stops what goes on for the shader cores: then nothing changes, no task runs, and it takes longer
+void gpu_units_held() {
+    const auto ends = [](bool holds) {
+        Units w;
+        w.start();
+        w.draw(sheet(-0.5f, -0.5f, 0.5f, 0.75f, 0.25f, 1, 0.5f, 0.25f, 1), {0, 1, 2, 2, 1, 3});
+        const Drawing d = drawing(w);
+        w.kick(PageTable(w, 64).load(64) + d.geometry);
+        CHECK(w.read(0xCAA4) == 0xAAAA'AAA6 && w.read(0x8AA4) == 0xAAAA'AAA7 && w.read(0x8B80) == 0xAAAA'AAA6 && !(w.read(0x8B18) >> 16));
+        const std::uint32_t masters = w.read(0xA74);
+        if (holds) {
+            w.kick({put_in(0xA74, masters | 7)});
+            const std::uint32_t before = w.read(0x904);
+            w.scheduler.advance(kMillisecond);
+            CHECK(w.read(0x904) == before && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8B80) == 0xAAAA'AAAA && w.read(0x8B18) >> 16 == 1);
+            w.kick({put_in(0xA74, masters)});
+        }
+        const std::size_t so_far = w.seen().size();
+        while (w.seen().size() == so_far && w.scheduler.now() < 100 * kMillisecond)
+            w.scheduler.advance(1'000'000);
+        CHECK(w.seen()[so_far] == 0x10 && !w.diag.stopped());
+        return w.scheduler.now();
+    };
+    const Picoseconds at_once = ends(false), held = ends(true);
+    CHECK(held > at_once + kMillisecond && held < at_once + kMillisecond + kMillisecond / 5);
+    CHECK(stops(put_in(0xA74, 2)));  // one without the other
+}
+
+// How long a scene takes was measured with what the microkernel does for it: that does not come on top
+void gpu_units_not_twice() {
+    const auto ends = [](unsigned more) {
+        Units w;
+        w.start();
+        w.draw(sheet(-0.5f, -0.5f, 0.5f, 0.75f, 0.25f, 1, 0.5f, 0.25f, 1), {0, 1, 2, 2, 1, 3});
+        const Drawing d = drawing(w);
+        const std::vector<Do> load = PageTable(w, 64).load(64);
+        std::array<Picoseconds, 2> took{};
+        for (unsigned part = 0; part < 2; part++) {
+            const Picoseconds from = w.scheduler.now();
+            const std::size_t so_far = w.seen().size();
+            w.next({std::vector<Do>(more, put_in(0x410, 0)) + (part ? d.picture : load + d.geometry)});
+            w.gpu.write(0x8AC8, 4, 1);
+            while (w.seen().size() < so_far + 4 && w.scheduler.now() < 100 * kMillisecond)
+                w.scheduler.advance(100'000);
+            CHECK(w.seen().back() == 0 && w.seen()[so_far + 2] == (part ? 0xCu : 0x10u) && !w.diag.stopped());
+            took[part] = w.scheduler.now() - from;
+        }
+        return took;
+    };
+    const auto few = ends(1), many = ends(200);  // 8,000 clocks, 72 microseconds
+    for (unsigned part = 0; part < 2; part++)
+        CHECK(few[part] > 200'000'000 && many[part] <= few[part] + 300'000 && few[part] <= many[part] + 300'000);
+}
+
 // Shapes that lie over each other everywhere, as many as there are to be: with what each does to the
 // colours that are there, and nearer ones first or last by turns, so that the order and the depth both count
 Words layers(unsigned count, Words& indices) {
@@ -362,33 +465,43 @@ struct InParts {
     std::uint32_t more = 0;  // pages that may be taken from one part to the next
     unsigned parts = 0;
 
+    // What the event after this one is answered with is said at once, for it may come while this one is at work
+    std::size_t events = 0;
+    static std::vector<Do> taken() { return {put_in(0x134, 0x4'3007), put_in(0x114, 0xFF)}; }
+    void kick(const std::vector<std::vector<Do>>& what) {
+        events = w.seen().size() + 2 * what.size();
+        std::vector<std::vector<Do>> all = what;
+        all.push_back(taken());
+        w.next(all);
+        w.again();
+    }
     void wait() {
-        const std::size_t so_far = w.seen().size();
-        w.next({{put_in(0x134, 0x4'3007), put_in(0x114, 0xFF)}});
-        for (unsigned n = 0; n < 1000 && w.seen().size() == so_far; n++)
+        for (unsigned n = 0; n < 1000 && w.seen().size() == events; n++)
             w.scheduler.advance(kMillisecond / 10);
+        w.settle();
         if (w.diag.stopped())
             throw std::runtime_error(w.diag.report().detail);
-        CHECK(w.seen().size() == so_far + 2);
+        CHECK(w.seen().size() == events + 2);
     }
     std::uint32_t last() const { return w.memory().word(w.memory().word(w.state + 4) - 8); }
     // with: what each picture is told beside the registers of d
     void picture(const std::vector<Do>& with) {
-        w.kick(std::vector<Do>(d.picture.begin(), d.picture.end() - 1) + with + std::vector<Do>{d.picture.back()});
+        kick({std::vector<Do>(d.picture.begin(), d.picture.end() - 1) + with + std::vector<Do>{d.picture.back()}});
         wait();
         CHECK(last() == 0xC);
     }
     // The geometry has begun. first and then: what the first part and the others are told
     void run(const std::vector<Do>& first, const std::vector<Do>& then) {
         const std::vector<Do> part{put_in(0x4800, 0x8000'0000), put_in(0x658, 1)};
+        events = w.seen().size();
+        w.next({taken()});
         for (wait(); last() == 0x200; wait()) {
             const Addr core = 0x8000 + 0x4000 * (w.read(0x720) >> 5 & 3);
-            w.next({{put_in(core + 0x69C, 4), read_to(core + 0x260, w.found), put_in(0x469C, 4)}, {}});  // an event comes of it at once
-            w.gpu.write(0x8AC8, 4, 1);
+            kick({{put_in(core + 0x69C, 4), read_to(core + 0x260, w.found), put_in(0x469C, 4)}, {}});  // an event comes of it at once
             CHECK(w.memory().word(w.found) == 1 && last() == 0x20);
             picture((parts++ ? then : first) + part);
             CHECK(parts < 100 && w.read(0x724) == 0);
-            w.kick({put_in(0x4800, 0), put_in(0x658, 0), put_in(0x624, w.read(0x624) + more), put_in(core + 0x69C, 1), put_in(0x69C, 1)});
+            kick({{put_in(0x4800, 0), put_in(0x658, 0), put_in(0x624, w.read(0x624) + more), put_in(core + 0x69C, 1), put_in(0x69C, 1)}});
         }
         CHECK(last() == 0x10);
         picture(parts ? then : first);
@@ -603,4 +716,7 @@ void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_units_picture_in_parts"] = gpu_units_picture_in_parts;
     tests["gpu_units_depth_of_parts"] = gpu_units_depth_of_parts;
     tests["gpu_units_geometry_size"] = gpu_units_geometry_size;
+    tests["gpu_units_time_of_instructions"] = gpu_units_time_of_instructions;
+    tests["gpu_units_held"] = gpu_units_held;
+    tests["gpu_units_not_twice"] = gpu_units_not_twice;
 }

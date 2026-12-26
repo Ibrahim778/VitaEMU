@@ -35,6 +35,8 @@ public:
     std::function<void(std::function<void()> work)> on_later = [](std::function<void()> work) { work(); };
 
     std::uint64_t instructions() const { return instructions_; }
+    // How long an instruction of the microkernel takes: STANDINS row 502
+    static constexpr std::uint64_t kInstruction = 4;
 
 private:
     std::uint32_t read_register(std::uint32_t offset) override;
@@ -42,9 +44,17 @@ private:
     std::uint32_t word(std::uint32_t at) override;
     void set_word(std::uint32_t at, std::uint32_t value) override;
     std::uint64_t instruction(std::uint32_t at) override;
+    bool timed(std::uint32_t offset) const override;
 
     void raise(std::uint32_t first, std::uint32_t second);  // events, by their bits in the two words of the PDS
-    void deliver();
+    void run();  // the microkernel, as far as its time has come
+    bool more() const { return core_.stopped() || waiting_ || !copy_.empty(); }  // for it to do
+    bool works() const { return more() || now_() < free_; }
+    Picoseconds time() const;                         // for the instruction at hand
+    void answer(Addr status, std::uint32_t bit);      // in a little while
+    void take_answers();                              // those that have come
+    Picoseconds clock() const { return 1'000'000'000'000 / hz_; }
+    std::uint64_t spent() const;                      // clocks since the event that led to what is done now
     void set_timer(std::uint32_t value);
     void timer();
     bool work(std::uint32_t offset, std::uint32_t value);  // what a write of the microkernel's sets off; false: nothing
@@ -58,7 +68,9 @@ private:
     void copy();
     CodeBases code_bases() const;
     // The end of what a part did: bits of a status, and an event
-    void begin(GpuPart part, std::uint64_t clocks, Addr status, std::uint32_t bits, std::uint32_t event);
+    void begin(GpuPart part, std::uint64_t clocks, std::uint64_t before, Addr status, std::uint32_t bits, std::uint32_t event);
+    std::uint32_t progress(GpuPart part) const;       // something that changes while it works
+    std::uint32_t tasks() const;                      // of the shader cores: two bits for each that say what it does
     static constexpr Addr of_core(Addr offset, unsigned core) { return offset + 0x4000 * (core + 2); }
     std::uint32_t& reg(Addr offset) { return regs_[offset / 4]; }
     std::uint32_t reg(Addr offset) const { return regs_[offset / 4]; }
@@ -80,7 +92,14 @@ private:
     GpuView* view_ = nullptr;                      // the one that it uses now
     const std::uint8_t* code_ = nullptr;  // the page with the last instruction, and its number
     std::uint32_t code_page_ = 0;
-    std::array<std::uint32_t, 2> pending_{};
+    std::array<std::uint32_t, 2> pending_{};  // what has happened, and whether that is still to be told
+    bool waiting_ = false;
+    struct Coming {
+        Picoseconds at;
+        Addr status;
+        std::uint32_t bit;
+    };
+    std::vector<Coming> answers_;
     std::vector<std::uint32_t> copy_;  // what the unit that copies was told so far
     bool fresh_ = false;               // the next geometry is the first of its scene
     PageLists lists_;
@@ -96,6 +115,11 @@ private:
     } making_;
     bool running_ = false, inside_ = false;
     std::uint64_t hz_ = 111'000'000, timer_ = 0, events_ = 0, instructions_ = 0;
+    // When the microkernel has done what it did so far, when the event came that it is at work on, and, if there
+    // is more to do, the scheduler's event for it
+    Picoseconds free_ = 0, began_ = 0;
+    bool runs_ = false;  // an instruction is at hand
+    std::uint64_t next_ = 0;
 };
 
 }  // namespace vitaemu

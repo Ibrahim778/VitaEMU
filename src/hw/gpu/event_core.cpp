@@ -3,11 +3,12 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <utility>
 
 namespace vitaemu {
 
 namespace {
-constexpr std::uint64_t kMost = 10'000'000;  // instructions in one go
+constexpr std::uint64_t kMost = 10'000'000;  // instructions for one event
 constexpr unsigned kTurn = 4096;             // that a task has before others get their turn
 // Constants that tell where a task runs: its place among those of its core, its pipe and its core
 constexpr std::uint32_t kPlace = 64 + 22, kPipe = 64 + 17, kCore = 64 + 45;
@@ -25,6 +26,10 @@ void EventCore::reset() {
     shared_ = {};
     locks_ = {};
     tasks_.clear();
+    turn_of_ = 0;
+    turn_ = 0;
+    done_ = all_ = 0;
+    any_ = stopped_ = early_ = false;
 }
 
 void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what) const {
@@ -50,26 +55,39 @@ void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint
     task.at = start.shader >> 4 & 0xF'FFFF;
 }
 
-std::uint64_t EventCore::run() {
-    std::uint64_t done = 0;
-    for (bool any = true; any;) {
-        any = false;
+std::uint64_t EventCore::run(std::uint64_t most) {
+    done_ = 0;
+    stopped_ = false;
+    for (;;) {
         // One that is started meanwhile comes after those that are there
-        for (std::size_t n = 0; n < tasks_.size(); n++) {
-            for (unsigned turn = 0; turn < kTurn; turn++) {
-                const bool goes_on = step(tasks_[n]);
-                if (tasks_[n].waits)
+        for (; turn_of_ < tasks_.size(); turn_of_++, turn_ = 0) {
+            for (; turn_ < kTurn; turn_++) {
+                if (done_ >= most) {
+                    stopped_ = true;
+                    return done_;
+                }
+                const bool goes_on = step(tasks_[turn_of_]);
+                if (std::exchange(early_, false)) {
+                    stopped_ = true;
+                    return done_;
+                }
+                if (tasks_[turn_of_].waits)
                     break;
-                any = true;
-                if (++done > kMost)
-                    throw GpuUnknown("a task of the microkernel that does not end, at " + hex(tasks_[n].at));
+                any_ = true;
+                done_++;
+                if (++all_ > kMost)
+                    throw GpuUnknown("a task of the microkernel that does not end, at " + hex(tasks_[turn_of_].at));
                 if (!goes_on)
                     break;
             }
         }
+        turn_of_ = 0;
         std::erase_if(tasks_, [](const Task& task) { return task.ended; });
+        if (!std::exchange(any_, false)) {
+            all_ = 0;
+            return done_;
+        }
     }
-    return done;
 }
 
 std::uint32_t& EventCore::reg(Task& task, const Operand& o, int more) {
@@ -385,12 +403,16 @@ bool EventCore::step(Task& task) {
             if (!now)
                 return true;
             const std::uint32_t number = bit(16) && l(29, 28) == 2 ? l(20, 14) << 7 | l(6, 0) : value(task, third()) + l(20, 14);
-            if (!bit(19))
+            if (!bit(19)) {
                 task.temporary[l(27, 21)] = world_.read_register(4 * number);
-            else if (l(27, 21))
+            } else if (l(27, 21)) {
                 fail("an option of it");
-            else
+            } else if (done_ && world_.timed(4 * number)) {
+                early_ = true;
+                task.at--;
+            } else {
                 world_.write_register(4 * number, value(task, second()));
+            }
             return true;
         }
         default:

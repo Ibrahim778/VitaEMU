@@ -44,11 +44,25 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   primary registers, four predicates, two index registers and a link for calls. It reads and writes
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
   instruction that is not known stops the run.
-- **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is done
-  at once and answered with a bit in a status register. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
+- **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is
+  answered with a bit in a status register, 100 clocks later. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
   the words of a copy (`0x4180`) go to the renderer and the 2D engine with what the registers
   say, and an event tells when the time for them is over. Counters that the microkernel compares
   with what they were 1 ms ago, to see whether a part hangs, go on while the part works.
+- **Its time.** An instruction takes 4 clocks, for a pipe takes turns between four tasks and this one is alone:
+  assumed, not measured. A tick of its timer is 60 instructions, a scene of the home screen about 3,000. What
+  happens meanwhile waits until the task has ended. It works ahead by up to 256 instructions, but what others see
+  at once waits for its time: the bits for the driver, the start of a geometry or a picture, the stop of the
+  shader cores. So the driver may find a word in memory 9 microseconds early, no more.
+- **Who works.** Two bits for each task of a core (`0xAA4`, `0xAA8`, `0xB80`, `0xB84`) say that it is at rest or
+  runs: one runs for geometry that is being made, one for a picture, and the microkernel's own is seen in the
+  first core only. The counters of a core's tasks have a bit for "all have ended". Before the microkernel
+  changes the geometry memory of the one side while the other works it stops what feeds the shader cores
+  (`0xA74`: bit 0 for geometry, bits 0 to 2 for all), waits until nothing changes any more and all are at rest,
+  and lets them go on afterwards. Here the part then stands still for as long. The status of the clocks
+  (`0x8008`, `0x8010`, `0x4008`, `0x4024`) reads as all on while anything works, and as off otherwise: the driver
+  waits for that before it takes the power away. The first of them goes with the picture alone, for the
+  microkernel waits for it itself.
 - **Memory** is seen through one of the page directories, by a number for each unit in `0xC78`. The pages
   are remembered until a write to `0xC34`, as on the chip. A page can be a device's: that is how the microkernel
   leaves marks in the [performance monitor](interconnect.md#the-performance-monitor-0xe50d0000-size-0x2000).
@@ -59,8 +73,9 @@ these applications is the same to the bit as with the model below. With the cons
 start, up to the choice of a language in the first setup. The driver's copies were tried with a fill, a
 copy and a halving that were put into the shell's own ring, since nothing in the firmware copies.
 
-It costs about 2 % of a PC's time. Its own instructions take no time of the console's: that is in the
-fixed parts of the [formulas](#what-takes-how-long).
+It costs about 2 % of a PC's time. Its own instructions are contained in the fixed parts of the
+[formulas](#what-takes-how-long), which were measured from outside. So what it took before a part began,
+and what it will take from the end of the part to the bit for the driver, is taken off that part's time.
 
 Tests: `gpu_events_*` for the processor and `gpu_units_*` for the units, with programs of our own.
 
@@ -724,7 +739,8 @@ the register `0x3010` of the [pervasive block](pervasive.md). The home screen's 
 it to 41 MHz between a finished picture and the next refresh.
 
 Tested by `gpu_time_as_measured` (against numbers from the kit), `gpu_time_vertices_fetched`,
-`gpu_parts_together`, `gpu_time_of_pictures` and `gpu_time_kick`.
+`gpu_parts_together`, `gpu_time_of_pictures` and `gpu_time_kick`; that the microkernel's share is not counted twice by
+`gpu_units_not_twice`.
 
 ## What was measured
 
