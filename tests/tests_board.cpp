@@ -72,6 +72,62 @@ void i2c_talks() {
     CHECK(diag.stopped());
 }
 
+// Where there is a clock, each byte takes its time, and so do a start, a start again and a stop.
+void i2c_takes_time() {
+    Diagnostics diag;
+    Scheduler scheduler;
+    I2c bus(1, diag);
+    unsigned alarms = 0;
+    bus.take_time(scheduler, [&] { return scheduler.now(); }, [&] { alarms++; });
+    const auto device = std::make_shared<Talker>();
+    bus.attach(0x1A, device);
+    std::vector<bool> line;
+    bus.on_interrupt = [&](bool level) { line.push_back(level); };
+    bus.write(0x10, 4, 0x1A);
+    bus.write(0x2C, 4, 0);
+    // Not a moment sooner than after `time`, and then with this status
+    const auto takes = [&](std::uint32_t command, Picoseconds time, std::uint32_t status) {
+        bus.write(0x28, 4, 0xF);
+        const std::string before = device->said;
+        bus.write(0x14, 4, command);
+        const bool busy = bus.read(0x1C, 4) == 1 && bus.read(0x28, 4) == 0;
+        scheduler.advance(time - 1);
+        const bool still = bus.read(0x1C, 4) == 1 && bus.read(0x28, 4) == 0 && device->said == before && !line.back();
+        scheduler.advance(1);
+        return busy && still && bus.read(0x1C, 4) == 0 && bus.read(0x28, 4) == status && line.back();
+    };
+    line.push_back(false);
+    for (const unsigned byte : {7u, 8u, 9u})
+        bus.write(0x00, 4, byte);
+    CHECK(takes(0x202, I2c::kEdge + 3 * I2c::kByte, 1) && device->said == "W.7.8" && alarms == 1);  // the address is a byte too
+    CHECK(takes(0x10A, I2c::kByte, 1) && device->said == "W.7.8.9");
+    CHECK(takes(0x05, I2c::kEdge, 8));
+    CHECK(takes(0x213, 3 * I2c::kByte, 1) && device->said == "W.7.8.9R" && bus.read(0x20, 4) == 0x200);  // the start was the one before
+    CHECK(takes(0x04, I2c::kEdge, 4) && device->said == "W.7.8.9R|");
+    CHECK(takes(0x113, I2c::kEdge + 2 * I2c::kByte, 1) && takes(0x04, I2c::kEdge, 4));
+    // Nobody: known after the address
+    bus.write(0x10, 4, 0x33);
+    bus.write(0x00, 4, 1);
+    bus.write(0x00, 4, 2);
+    CHECK(takes(0x202, I2c::kEdge + I2c::kByte, 2));
+    // Let go in the middle, or reset: nothing comes of it
+    bus.write(0x28, 4, 0xF);
+    bus.write(0x10, 4, 0x1A);
+    const std::string before = device->said;
+    bus.write(0x14, 4, 0x202);
+    bus.write(0x14, 4, 0x07);
+    CHECK(bus.read(0x1C, 4) == 0);
+    bus.write(0x14, 4, 0x113);
+    bus.reset();
+    scheduler.advance(100 * I2c::kByte);
+    CHECK(device->said == before && bus.read(0x28, 4) == 0 && bus.read(0x1C, 4) == 0 && !scheduler.events() && !diag.stopped());
+    // One at a time
+    bus.write(0x10, 4, 0x1A);
+    bus.write(0x14, 4, 0x113);
+    bus.write(0x14, 4, 0x04);
+    CHECK(diag.stopped());
+}
+
 struct Echo : SpiDevice {
     std::string said;
     void begin() override { said += "<"; }
@@ -1206,6 +1262,7 @@ void register_list_starts() {
 
 void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["i2c_talks"] = i2c_talks;
+    tests["i2c_takes_time"] = i2c_takes_time;
     tests["spi_master_transfers"] = spi_master_transfers;
     tests["oled_panel_commands"] = oled_panel_commands;
     tests["touch_panel_registers"] = touch_panel_registers;

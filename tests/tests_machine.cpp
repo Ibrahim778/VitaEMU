@@ -3426,12 +3426,8 @@ void vita_machine_records() {
         CHECK(m.arm_bus.read(at, 4, v));
         return v;
     };
-    write(armmap::i2c0 + 0x10, 0x1A);
-    for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 8u}}) {
-        for (const unsigned byte : {0u, at, value >> 8, value & 0xFF})
-            write(armmap::i2c0, byte);
-        write(armmap::i2c0 + 0x14, 0x402), write(armmap::i2c0 + 0x14, 0x04);
-    }
+    for (const auto& [at, value] : {std::pair{0x5Au, 0x92u}, {0x19u, 0xE8u}, {0x00u, 0x127u}, {0x20u, 0x20u}, {0x25u, 0x18u}, {0x22u, 8u}})
+        i2c_write(m, 0, 0x1A, {0, at, value >> 8, value & 0xFF});
     // Straight from the codec's port to memory: mixer 2 gives nothing without the driver's program (sound_records).
     const Addr tag = 0x40002000, sound = 0x40003000;
     const auto record = [&](Addr port) {
@@ -3445,7 +3441,7 @@ void vita_machine_records() {
         return std::array{word(sound), word(sound + 0xBC), word(sound + 0xC4), word(sound + 0x17C)};
     };
     using Words = std::array<std::uint32_t, 4>;
-    m.scheduler.advance(5 * kMillisecond);
+    m.scheduler.advance(5 * kMillisecond - m.scheduler.now());
     CHECK(record(0xE0430100) == Words{});  // the port is off
     m.scheduler.advance(5 * kMillisecond / 2);
     write(0xE0430004, 1);

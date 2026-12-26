@@ -648,12 +648,7 @@ void vita_machine_sound() {
     options.dram_bytes = 0x100000;
     VitaMachine m(options);
     const auto write = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
-    const auto codec = [&](unsigned at, unsigned value) {
-        write(armmap::i2c0 + 0x10, AudioCodec::kAddress);
-        for (const unsigned byte : {at >> 8, at & 0xFF, value >> 8, value & 0xFF})
-            write(armmap::i2c0, byte);
-        write(armmap::i2c0 + 0x14, 0x402), write(armmap::i2c0 + 0x14, 0x04);
-    };
+    const auto codec = [&](unsigned at, unsigned value) { i2c_write(m, 0, AudioCodec::kAddress, {at >> 8, at & 0xFF, value >> 8, value & 0xFF}); };
     std::vector<std::pair<std::uint64_t, SoundFrame>> pieces;  // how long each is, and its first frame
     m.on_sound = [&](Picoseconds, ByteSpan samples) {
         const std::uint32_t both = rd32(samples, 0);
@@ -671,9 +666,10 @@ void vita_machine_sound() {
         write(dmac + 0x80 * channel + 0x20, tags + 0x20 * channel);
     };
     play(5, 0xE0490100, 192);
+    const Picoseconds begun = m.scheduler.now();
     m.scheduler.advance(kMillisecond);
-    codec(0x29, 0x1F9 - 6);
-    m.scheduler.advance(kMillisecond);
+    codec(0x29, 0x1F9 - 6);  // is there after five bytes on the bus, 430 us
+    m.scheduler.advance(begun + 2 * kMillisecond - m.scheduler.now());
     for (const Addr mixer : {0xE04A0000, 0xE04B0000, 0xE04C0000}) {
         write(mixer + 0x90, 0);  // whatever changes a mixer comes after what has been played
         m.scheduler.advance(kMillisecond / 2);
@@ -681,7 +677,7 @@ void vita_machine_sound() {
     m.scheduler.advance(kMillisecond);
     codec(0x29, 0x1F9 - 6);  // the last of it is told of with the next change, or a little later
     const SoundFrame loud{256, 256}, low{256, 128};
-    CHECK((pieces == std::vector<std::pair<std::uint64_t, SoundFrame>>{{48, loud}, {48, low}, {24, low}, {24, low}, {48, low}}));
+    CHECK((pieces == std::vector<std::pair<std::uint64_t, SoundFrame>>{{68, loud}, {28, low}, {24, low}, {24, low}, {48, low}}));
     // The clock of an input of mixer 1, at 24,000: 48 frames take two milliseconds.
     write(0xE04DC020, 1 << 16 | 1024), write(0xE04DC024, 1 << 16 | 1024), write(0xE04DC000, 8);
     play(0, 0xE04B0100, 48);

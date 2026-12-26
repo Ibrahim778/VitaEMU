@@ -380,14 +380,7 @@ void hdmi_in_the_machine() {
         CHECK(m.arm_bus.read(at, 4, v));
         return v;
     };
-    const auto chip = [&](unsigned map, unsigned at, unsigned value) {
-        w(armmap::i2c0 + 0x10010, map >> 1);
-        w(armmap::i2c0 + 0x10000, at);
-        w(armmap::i2c0 + 0x10000, value);
-        w(armmap::i2c0 + 0x10014, 0x202);
-        CHECK(r(armmap::i2c0 + 0x10028) & 1);
-        w(armmap::i2c0 + 0x10014, 0x04);
-    };
+    const auto chip = [&](unsigned map, unsigned at, unsigned value) { i2c_write(m, 1, map >> 1, {at, value}); };
     m.set_hdmi_cable(true);
     CHECK(m.cmep.gpio(0).level(13));
     chip(kMain, 0x96, 0xFF);
@@ -479,13 +472,7 @@ void hdmi_fields() {
     m.attach_hdmi();
     m.set_hdmi_cable(true);
     const auto w = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
-    const auto chip = [&](unsigned map, unsigned at, unsigned value) {
-        w(armmap::i2c0 + 0x10010, map >> 1);
-        w(armmap::i2c0 + 0x10000, at);
-        w(armmap::i2c0 + 0x10000, value);
-        w(armmap::i2c0 + 0x10014, 0x202);
-        w(armmap::i2c0 + 0x10014, 0x04);
-    };
+    const auto chip = [&](unsigned map, unsigned at, unsigned value) { i2c_write(m, 1, map >> 1, {at, value}); };
     chip(kMain, 0xE1, kCec);
     chip(kMain, 0x41, 0x10);
     chip(kCec, 0x03, 0x89);

@@ -260,6 +260,7 @@ void VitaMachine::map_lowio() {
     for (unsigned n = 0; n < i2c_.size(); n++) {
         i2c_[n] = std::make_shared<I2c>(n, cmep.diag);
         i2c_[n]->on_interrupt = line(142 + n);
+        i2c_[n]->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
         arm_bus.map_device(armmap::i2c0 + 0x10000 * n, 0x1000, i2c_[n]);
     }
     venezia_ = std::make_shared<Venezia>(std::vector<Venezia::Memory>{{armmap::venezia_ram, cmep.secure_ram1()}, {armmap::dram, cmep.dram()}, {armmap::dram2, dram2_}, {armmap::video_ram, video_ram_}},

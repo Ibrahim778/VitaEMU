@@ -32,14 +32,22 @@ and acknowledge.
 | `0x08`, `0x0C` | empty the FIFOs | |
 | `0x10` | address | 7 bits |
 | `0x14` | command | see below |
-| `0x18` | speed | kept |
-| `0x1C` | busy | always 0: a command is done as it is written |
+| `0x18` | speed | kept; the kernel writes 5, or 4 on later boards |
+| `0x1C` | busy | 1 while a command is under way |
 | `0x20`, `0x24` | bytes in the FIFOs; bytes moved | |
 | `0x28`, `0x2C` | status, mask | 1 done, 2 nobody answered, 4 stopped, 8 started again |
 
 Commands: `0x02` write, `0x0A` write on, `0x03` and `0x13` read, `0x0B` and `0x1B` read on,
-`0x04` stop, `0x05` start again, `0x07` let go. The audio codec is on bus 0 (`audio.md`);
-nothing else is on either bus, and what is not there does not acknowledge.
+`0x04` stop, `0x05` start again, `0x07` let go. On bus 0 are the audio codec (`audio.md`), the clock
+generator and the camera at the back (`camera.md`), on bus 1 the camera at the front and the HDMI
+transmitter (`hdmi.md`). What is not there does not acknowledge.
+
+A byte takes 85 us with its acknowledge, a clock of 106 kHz, and the address is a byte too. This was measured on a dev kit, in a
+program that called the camera library while a camera ran: the setting that writes eight registers in one transfer took
+510 us longer on bus 1 than the one that writes two, 514 us on bus 0. Reading a register (five bytes in two
+parts) took 530 us and a short write of five bytes 488 us. The kernel's own share, about 50 us for a write and 90 us for a read, is
+from the same driver running here. What then remains is 5 us for a start, a start again or a stop, half a bit.
+Nothing but the speed 5 was measured: 4 is given the same time (`STANDINS.md`, 96).
 
 ## SPI
 
@@ -65,5 +73,5 @@ These keep what is written and do nothing (`STANDINS.md`, 72 and 95): PWM (`0xE2
 video memory's controller (`0xE8200000`), GRAB (`0xE8301000`) and the audio blocks
 (`audio.md`). `map_settings_blocks` in `src/machine/vita_machine.cpp` lists every register.
 
-Tested by `i2c_talks`, `spi_master_transfers`, `gpio_pins`, `gpio_interrupts`,
+Tested by `i2c_talks`, `i2c_takes_time`, `spi_master_transfers`, `gpio_pins`, `gpio_interrupts`,
 `register_list_starts` and `vita_machine_set_up_blocks`.

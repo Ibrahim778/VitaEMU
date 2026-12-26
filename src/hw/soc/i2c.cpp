@@ -1,5 +1,6 @@
 #include "hw/soc/i2c.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
@@ -17,7 +18,31 @@ void I2c::attach(unsigned address, std::shared_ptr<I2cDevice> device) {
         throw std::logic_error("i2c: no such address, or it is taken");
 }
 
+void I2c::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> alarm_set) {
+    scheduler_ = &scheduler;
+    now_ = std::move(now);
+    alarm_set_ = std::move(alarm_set);
+}
+
+void I2c::after(Picoseconds time, std::function<void()> what) {
+    if (!scheduler_)
+        return what();
+    const Picoseconds clock = scheduler_->now(), ends = now_() + time;
+    event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, what = std::move(what)] {
+        event_ = 0;
+        what();
+    });
+    alarm_set_();
+}
+
+void I2c::give_up() {
+    if (event_)
+        scheduler_->cancel(std::exchange(event_, 0));
+    restarted_ = false;
+}
+
 void I2c::reset() {
+    give_up();
     if (talking_)
         talking_->stop();
     talking_ = nullptr;
@@ -54,37 +79,54 @@ void I2c::command(std::uint32_t value) {
         std::snprintf(text, sizeof text, "%s: command 0x%08x, %s", name(), static_cast<unsigned>(value), why);
         diag_.stop("unknown i2c command", text);
     };
+    if (event_ && what != 0x07)
+        return unknown("while another is under way");
+    const bool goes_on = what & 8;
+    // Who is not there does not acknowledge the address, and no more is sent.
+    const auto transfer = [&](std::function<void()> bytes) {
+        const bool somebody = goes_on ? talking_ != nullptr : devices_.contains(address_);
+        const Picoseconds begins = goes_on ? 0 : kByte + (std::exchange(restarted_, false) ? 0 : kEdge);
+        after(begins + (somebody ? count * kByte : 0), [this, goes_on, read = (what & 1) != 0, bytes = std::move(bytes)] {
+            if (goes_on ? !talking_ : !address(read)) {
+                count_ = 0;
+                return finish(kNobody);
+            }
+            bytes();
+            finish(kDone);
+        });
+    };
     switch (what) {
     case 0x02: case 0x0A:  // write; the second goes on with the same transfer
         if (count == 0 || count > tx_.size())
             return unknown("with fewer bytes in the FIFO");
-        if (what == 0x02 ? !address(false) : !talking_) {
-            count_ = 0;
-            return finish(kNobody);
-        }
-        for (std::uint32_t i = 0; i < count; i++) {
-            talking_->write(tx_.front());
-            tx_.pop_front();
-        }
-        count_ = count;
-        return finish(kDone);
+        return transfer([this, count] {
+            for (std::uint32_t i = 0; i < count; i++) {
+                talking_->write(tx_.front());
+                tx_.pop_front();
+            }
+            count_ = count;
+        });
     case 0x03: case 0x0B: case 0x13: case 0x1B:  // read; bit 3 goes on, bit 4 ends it
         if (count == 0 || count + rx_.size() > kFifo)
             return unknown("which does not fit the FIFO");
-        if (what & 8 ? !talking_ : !address(true)) {
-            count_ = 0;
-            return finish(kNobody);
-        }
-        for (std::uint32_t i = 0; i < count; i++)
-            rx_.push_back(talking_->read());
-        count_ = count << 8;
-        return finish(kDone);
+        return transfer([this, count] {
+            for (std::uint32_t i = 0; i < count; i++)
+                rx_.push_back(talking_->read());
+            count_ = count << 8;
+        });
     case 0x04:
-        if (talking_)
-            std::exchange(talking_, nullptr)->stop();
-        return finish(kStopped);
-    case 0x05: return finish(kRestarted);
-    case 0x07: talking_ = nullptr; return;
+        return after(kEdge, [this] {
+            if (talking_)
+                std::exchange(talking_, nullptr)->stop();
+            finish(kStopped);
+        });
+    case 0x05:
+        restarted_ = true;
+        return after(kEdge, [this] { finish(kRestarted); });
+    case 0x07:
+        give_up();
+        talking_ = nullptr;
+        return;
     default: return unknown("not one that is modelled");
     }
 }
@@ -102,7 +144,7 @@ std::uint32_t I2c::read(Addr offset, unsigned size) {
     }
     case 0x10: return address_;
     case 0x18: return speed_;
-    case 0x1C: return 0;  // never busy
+    case 0x1C: return event_ != 0;
     case 0x20: return static_cast<std::uint32_t>(tx_.size() | rx_.size() << 8);
     case 0x24: return count_;
     case 0x28: return status_;
