@@ -171,7 +171,7 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 | W buffering | which depth it gives |
 | The depth of a pixel, or 1 / w, for its program (`WPOS.zw`) | in what form it is given |
 | Shader programs that write memory for others, and the fence that a program can put between vertices | the writing instructions, and what waits for what |
-| Indexed registers in instructions for floats | whether they count registers or pairs |
+| Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
 | The corners of a triangle with marked edges as points | whether the marks count for them |
 | Dither on `U8U3U3U2` and `U8U8U8`, `S5S5U6` from 16-bit floats, the mean of 32-bit floats | how they are rounded; the library refuses the last |
@@ -254,7 +254,7 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 | `04`, `05` | two operations at once, on three and on four channels: one writes any register, the other an internal one |
 | `06` | reciprocal, reciprocal root, logarithm and power of 2, of one value |
 | `07` | move; or choose one of two by a test of a third, for each channel |
-| `09` | test a value, a sum or a difference, and keep the answer in one of four predicates |
+| `09` | test a value, a sum, a difference or a product, and keep the answer in one of four predicates |
 | `0F` | the same kept as a mask for each channel: a byte each, all ones, or the number 1 |
 | `08` | convert between formats |
 | `0A`-`0D` | and, or, xor, shifts |
@@ -269,13 +269,21 @@ Of the blends, bit 14 of the lower word of `10` has the alphas' difference the o
 Where `12` has the saturated factor for all four channels, that of the alpha is 1, as the library's other form of the
 same blend says it.
 
-Two index registers, which the microkernel has as well, hold a number for each lane. `0A`-`0D` set them (target bank 2
-with bit 51, a bit for each in the number), and take or change the register that lies so many past the one they name:
-bank 0 or 3 with the bit of an operand, the lower or the higher of the two; two bits of the number are then the bank,
-five the place. What lies past register 127 stops, and so does any other instruction with an indexed register.
+Two index registers, which the microkernel has as well, hold a number for each lane, of which the lower 16 bits count.
+Whatever works on whole registers can set them (target bank 2 with bit 51, a bit for each in the number). A register
+that lies so many past the one an instruction names: bank 0 or 3 with the bit of an operand, the lower or the higher
+of the two, or bank 3 of a target, the lower one; two bits of the number are then the bank, the others the place. The
+number counts pairs of registers in an instruction for floats, single ones in any other; a conversion counts pairs on
+the side where floats or 10-bit fixed point are. What lies past register 127 stops the run if a pixel that is drawn
+asks for it. In the model other instructions, which take no time, fetch such a register before and put it back after.
 
-A constant above 63 is no number but tells something: 81 the pipe, 109 the core, 84 for which sample of its pixels the
-program runs, as a bit. Only the background's program may ask for that, see "Samples".
+A constant above 63 is no number but tells something: 80, in bit 0, whether the triangle is seen from behind (it runs
+against the clock on the screen; points and lines never are), 81 the pipe, 109 the core, 84 for which sample of its
+pixels the program runs, as a bit. Only the background's program may ask for that, see "Samples".
+
+A test of floats can keep the value that it tested in a register as well (bit 20), and then also takes the lesser or
+the greater of two. `1C` with bits 38:37 set gives, for a shadow that is worked out in the program, the four pixels
+that would be mixed there, a register each, and then how much each counts as four 16-bit floats, in the opposite order.
 
 A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
@@ -284,12 +292,16 @@ itself, which finds the colour that is there in its first output register.
 Most instructions can be made to count only where a predicate is true, or is not. A branch says how
 many instructions on, or back, from itself. Vertices and pixels run 64 at once: when they part
 at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
-two registers each time, or by the steps that an instruction before it gives; a dot product that
-repeats takes the next four registers and writes the next channel. An address for a load is one
-word short of the first word, unless the instruction says that it is not.
+two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the
+same). A dot product that repeats writes the next channel each time, of the next four registers,
+the next internal register or both (bits 48:47). A choice between whole numbers, which has only six
+bits for a register, finds its second and third operand so many registers further on as an
+instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
+is one word short of the first word, unless the instruction says that it is not.
 
-Of the 4,840 instructions in the 199 shader programs of the 3.65 firmware's modules all but one,
-a conversion that repeats, are known.
+Every instruction in the shader programs of the 3.65 firmware's modules is known (163 different ones), and
+in all but three of the SDK's 251 sample programs: those three write memory for others. The same was looked at in
+OWNCOUNT small programs that were written to have the SDK's compiler use all that it can.
 
 ## Textures
 

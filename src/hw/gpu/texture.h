@@ -109,6 +109,8 @@ struct Texture {
     void sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64], unsigned count) const;
     // sample() and registers() in one
     unsigned read(As as, const Share& share, const float* at_u, const float* at_v, const float* levels, std::uint32_t (*out)[64], unsigned count) const;
+    // The four pixels that would be mixed at a place, line by line, and how much of each. One channel
+    void four_pixels(float at_u, float at_v, float (&values)[4], float (&shares)[4]) const;
     std::uint32_t pixel(unsigned x, unsigned y) const { return pixels[std::size_t{y} * width + x]; }
     void pixel(unsigned x, unsigned y, unsigned n, float (*out)[64]) const {
         const std::size_t at = std::size_t{y} * width + x;

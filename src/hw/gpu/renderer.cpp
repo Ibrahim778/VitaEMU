@@ -114,6 +114,7 @@ struct Renderer::Shading {
     bool needs_there = true;    // what it gives depends on the colour that is there
     bool plain = false;         // it gives one colour, or none, whatever comes in
     bool reads_memory = false;
+    bool asks_side = false;     // it is another one for triangles that are seen from behind
     std::shared_ptr<const UsseProgram> program;
     std::uint64_t number = 0;   // of the program with these uniforms
     bool sprites = false;       // one of the inputs is the place in a point
@@ -136,7 +137,7 @@ struct Renderer::Shading {
     std::uint32_t width = 0, height = 0;  // of a background
 
     PictureTime::Draw time(const Draw& draw, bool opaque) const {
-        PictureTime::Draw out{.pixels = draw.pixels, .shapes = draw.seen, .instructions = static_cast<std::uint32_t>(program->instructions.size()), .asked = !textures.empty(), .late = late, .opaque = opaque};
+        PictureTime::Draw out{.pixels = draw.pixels, .shapes = draw.seen, .instructions = static_cast<std::uint32_t>(program->instructions.size() - program->added), .asked = !textures.empty(), .late = late, .opaque = opaque};
         const auto reads = [&](const Texture* from) {
             const double all = double{1} * from->width * from->height;
             out.textures++;
@@ -156,6 +157,7 @@ struct Renderer::Triangle {
     std::uint32_t front, stencil;   // of the face that is seen
     std::uint32_t index;            // of its visibility counter, the low bits
     const Shading* shading;
+    bool behind;                    // it is seen from there
     int x[3], y[3];                 // in steps of a sixteenth of a pixel, clockwise
     int left, top, right, bottom;   // pixels, the last ones included
     const State* kept_out;          // that names tiles which it is not in, or nullptr
@@ -228,6 +230,7 @@ struct Renderer::Job {
     std::vector<Draw> draws;
     struct Shaded {
         const Shading* shading = nullptr;
+        const Shading* behind = nullptr;  // for the triangles that are seen from there, if that is another one
         std::exception_ptr failure;  // which only matters if one of its triangles is seen
     };
     std::vector<Shaded> shaded;  // for each draw
@@ -463,8 +466,8 @@ void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t s
     const UsseProgram& program = *known.program;
     if (program.textures)
         throw GpuUnknown("a texture that is read once for all pixels");
-    if (program.asks_sample)
-        throw GpuUnknown("a program that runs once and asks for which sample");
+    if (program.asks_sample || program.asks_side)
+        throw GpuUnknown("a program that runs once and asks for which sample or side");
     if (program.asks_where)  // every pipe has uniforms of its own, and runs it for them
         spread(uniforms, elsewhere);
     UsseMachine& machine = corner_machines_[0]->machine;
@@ -653,8 +656,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         throw GpuUnknown("a vertex program that does not start one");
     const ProgramCache::Known known = programs_.get(memory, bases, fetch.shader, false);
     const UsseProgram& program = *known.program;
-    if (program.asks_sample)
-        throw GpuUnknown("a vertex program that asks for which sample it runs");
+    if (program.asks_sample || program.asks_side)
+        throw GpuUnknown("a vertex program that asks for which sample or side it runs");
     if (program.asks_where)
         spread(target.uniforms, target.elsewhere);
     const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms, target.elsewhere, nullptr);
@@ -731,7 +734,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         }
     work.shapes = static_cast<std::uint32_t>(draw.corners.size() / draw.ends);
     work.vertices = vertices_fetched(order);
-    work.instructions = static_cast<std::uint32_t>(program.instructions.size());
+    work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
 }
 
 // Without cutting anything: a triangle has as much of its area in the picture as the box round it,
@@ -838,8 +841,9 @@ std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
 }
 
 Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
-                                     TextureCache::Later& later, const Picture* own, const Background* background) {
+                                     TextureCache::Later& later, const Picture* own, const Background* background, bool behind) {
     Shading out;
+    out.uniforms[UsseMachine::kBack] = behind;
     const auto place = [&](unsigned word, std::uint32_t top) { return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0); };
     const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
     only_vertices_have_numbers(once);
@@ -856,6 +860,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
     if (read.program->asks_sample && (!own || read.program->asks_where))
         throw GpuUnknown("a pixel program that asks for which sample it runs");
+    out.asks_side = read.program->asks_side;
     out.uniforms[UsseMachine::kSample] = 1;
     const ProgramCache::Known known = programs_.settled(read, out.uniforms, corner_machines_[0]->machine);
     out.program = known.program;
@@ -1132,6 +1137,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         std::array<Corner, 3> c;
         std::array<int, 3> x, y;
     };
+    bool behind = false;  // whether what follows is seen from there
     // A shape that has the words of this face, its values from three corners and its depth from
     // three
     const auto shape_of = [&](const Face& face, const Three& corner, const Three& deep) {
@@ -1140,6 +1146,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         t.front = face.front;
         t.stencil = face.stencil;
         t.index = face.bias & 0xFFF;
+        t.behind = behind;
         t.between = Between(x, y);
         // A bias: so many of the least steps of each corner's own depth, and so much of the slopes.
         const auto signed_five = [](std::uint32_t v) { return static_cast<int>(v & 31) - static_cast<int>(v & 16) * 2; };
@@ -1281,7 +1288,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         const std::uint32_t culled = placed ? 0 : state.cull & 3;
         if ((culled == 1 && area > 0) || (culled == 2 && area < 0))
             continue;
-        const Face& face = (state.front & kTwoSided) && area < 0 ? back : front;
+        behind = area < 0;
+        const Face& face = (state.front & kTwoSided) && behind ? back : front;
         if (const std::uint32_t mode = face.front & kLines) {
             // Its sides or its corners, in the way they go round, with the values that the triangle
             // has there. One without an area has them too if its corners are three; its values are none.
@@ -1407,7 +1415,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
     // draws the picture, so it is not known yet which of a draw's sides are seen.
     job->draws = part ? first_draws(target, *part) : std::move(target.draws);
     job->shaded.resize(job->draws.size());
-    picture.shadings.reserve(job->draws.size());
+    picture.shadings.reserve(2 * job->draws.size());
     PictureTime time;
     job->none.shades = false;
     for (std::size_t n = 0; n < job->draws.size(); n++) {
@@ -1434,6 +1442,8 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
             continue;
         try {
             job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later));
+            if (job->shaded[n].shading->asks_side)
+                job->shaded[n].behind = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, true));
             time.draw(job->shaded[n].shading->time(draw, (state.front >> 25 & 7) == 0));
             picture.reads_memory |= job->shaded[n].shading->reads_memory;
             job->draws[n].sprites = job->shaded[n].shading->sprites;
@@ -1514,7 +1524,7 @@ void Renderer::prepare(Job& job, Hand& hand) {
                 } else {
                     if (job.shaded[d].failure)
                         std::rethrow_exception(job.shaded[d].failure);
-                    t.shading = job.shaded[d].shading;
+                    t.shading = t.behind && job.shaded[d].behind ? job.shaded[d].behind : job.shaded[d].shading;
                 }
                 if (t.front & kVisibility)
                     job.counters.at(counter_of(t.front, t.index)).set = (t.front & kSetVisible) != 0;
@@ -1824,8 +1834,6 @@ void Renderer::Tile::groups(const Shading& shading, unsigned first, unsigned las
         std::uint32_t upper = bits(line) & columns, lower = bits(line + 1) & columns;
         if (!(upper | lower))
             continue;
-        if (shading.reads_memory)  // it runs for all pixels, for it could fail for any
-            upper = lower = columns;
         for (unsigned x = 0; x < kTile; x += 8) {
             const bool any = (upper | lower) >> x & 255;
             const bool above = shading.pieces ? any : upper >> x & 255, below = shading.pieces ? any : lower >> x & 255;
@@ -2080,7 +2088,16 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         group.eights([&](unsigned lane, unsigned line, unsigned first) {
             std::memcpy(&machine.output[o][lane], &there.colour[(o * kTile + line) * kTile + first], 8 * sizeof(std::uint32_t));
         });
-    machine.run(*program, const_cast<UsseMachine::Uniforms&>(*uniforms), s.textures, lanes, view ? &*view : nullptr);
+    alignas(32) UsseMachine::Register counts;  // which of them are drawn: the others can have numbers that name nothing
+    if (program->reaches)
+        group.eights([&](unsigned lane, unsigned line, unsigned first) {
+            std::uint32_t drawn = 0;
+            for (unsigned k = 0; k < samples; k++)
+                drawn |= covered[k][line];
+            for (unsigned n = 0; n < 8; n++)
+                counts[lane + n] = drawn >> (first + n) & 1 ? ~0u : 0;
+        });
+    machine.run(*program, const_cast<UsseMachine::Uniforms&>(*uniforms), s.textures, lanes, view ? &*view : nullptr, true, program->reaches ? &counts : nullptr);
 }
 
 namespace {

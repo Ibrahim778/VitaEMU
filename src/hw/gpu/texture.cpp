@@ -1026,6 +1026,19 @@ std::uint32_t Texture::bytes_at(float at_u, float at_v, bool smooth) const {
     return between(between(data[p.at[0]], data[p.at[1]], p.across), between(data[p.at[2]], data[p.at[3]], p.across), p.down);
 }
 
+void Texture::four_pixels(float at_u, float at_v, float (&values)[4], float (&shares)[4]) const {
+    if (asks_level() || !smooth_large || !sides.empty() || for_fewer.floats.count != 1)
+        throw GpuUnknown("the pixels around a place of a texture that is not mixed, has copies or more than one channel");
+    const Picks p = picks_of(*this, at_u, at_v, true);
+    const Texture& from = rim.empty() ? *this : rim[0];
+    const unsigned channel = for_fewer.floats.of[0];
+    for (unsigned k = 0; k < 4; k++) {
+        const auto at = static_cast<std::size_t>(p.at[k]);
+        values[k] = given(from.floats.empty() ? static_cast<float>(from.pixels[at] >> (8 * channel) & 255) : from.floats[at][channel], channel);
+        shares[k] = static_cast<float>((k & 1 ? p.across : 64 - p.across) * (k & 2 ? p.down : 64 - p.down)) / 4096.0f;
+    }
+}
+
 void Texture::values_at(float at_u, float at_v, bool smooth, bool all_whole, float (&out)[4]) const {
     smooth &= kind != Kind::Words;
     const Picks p = picks_of(*this, at_u, at_v, smooth);

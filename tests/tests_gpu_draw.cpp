@@ -1337,6 +1337,75 @@ void gpu_picture_where() {
     CHECK(where(2) == 0 && where(29) == 1 && where(56) == 4);  // vertices 0, 66 and 1026
 }
 
+// A vertex of a line, where on the screen it is
+Words dot(float x, float y, float r, float g, float b, float a = 1, float z = 0) {
+    return corner((x - Scene::kWidth / 2) / (Scene::kWidth / 2), (Scene::kHeight / 2 - y) / (Scene::kHeight / 2), z, 1, r, g, b, a);
+}
+// The front word of a line list: polygon mode Line, and a width
+std::uint32_t line_front(unsigned width = 1) { return 0x00C0'0000 | 0x10'0000 | 0x8000 | (width - 1) << 28; }
+
+// A pixel's program can ask from which side its triangle is seen, however that is drawn
+void gpu_picture_which_side() {
+    const auto drawn = [](std::uint32_t front, const Words& order, std::uint32_t shape = 0) {
+        Scene s;
+        s.front = front;
+        s.state_words = {{3, front}};
+        s.iterate = 0;
+        s.pixels = {kStart, op(0x0A, {{32, 1}, {49, 1}, {30, 1}, {7, 80}, {48, 1}, {28, kImmediate}, {0, 1}}), kEnd};  // o0 = the side & 1
+        s.draw(corners({dot(10.5f, 5.5f, 1, 0, 0), dot(40.5f, 5.5f, 1, 0, 0), dot(10.5f, 35.5f, 1, 0, 0), dot(40.5f, 35.5f, 1, 0, 0)}), order, shape);
+        s.render();
+        return std::array{s.at(12, 7), s.at(39, 34), s.at(20, 5)};
+    };
+    constexpr std::uint32_t kFront = 0x00D0'0000, kTwo = 0x800, kNone = 0xFF00'0000;
+    for (const std::uint32_t two : {0u, kTwo}) {
+        CHECK((drawn(kFront | two, {0, 1, 2}) == std::array{0u, kNone, 0u}));  // with the clock
+        CHECK((drawn(kFront | two, {0, 2, 1}) == std::array{1u, kNone, 1u}));
+        CHECK((drawn(kFront | two, {0, 1, 2, 1, 2, 3}) == std::array{0u, 1u, 0u}));
+        CHECK((drawn(kFront | two, {0, 1, 2, 3}, 3) == std::array{0u, 0u, 0u}));  // every second one of a strip is turned
+    }
+    CHECK(drawn(line_front(), {1, 0}, 1)[2] == 0 && drawn(line_front(), {0, 1}, 1)[2] == 0);  // lines have only a front
+    CHECK(drawn(line_front() ^ 0x2'0000, {0, 1, 2})[2] == 0 && drawn(line_front() ^ 0x2'0000, {0, 2, 1})[2] == 1);  // but not the sides of a triangle
+}
+
+// An array of uniforms, or of memory, that a pixel reads by a number of its own. The pixels beside the
+// triangle that are worked out with it have numbers past its end, where nothing is: they do not matter.
+void gpu_picture_array() {
+    constexpr std::uint32_t kMany = 104, kLastWords = kGpu + 0x40'0000 - 4 * kMany;
+    for (const bool memory : {false, true}) {
+        Scene s;
+        for (std::uint32_t n = 0; n < kMany; n++)
+            s.constants.push_back(0x1000 + n);
+        const auto number = [&](bool index) {  // a whole number of 16 bits from the first of pa0: r0, or the lower index
+            return op(0x08, {{34, 1}, {38, 3}, {41, 5}, {30, kPrimary}, {51, index}, {32, index ? 2 : 0}, {21, index}});
+        };
+        if (memory) {
+            s.memory().write(kLastWords, s.constants.data(), 4 * kMany);
+            s.constants = {kLastWords};
+            s.pixels = {kStart, number(false), op(0x0C, {{48, 1}, {28, kImmediate}, {0, 2}}),  // r0 = r0 << 2
+                        op(0x1D, {{53, 1}, {50, 1}, {48, 1}, {39, 1}, {34, 1}, {28, kImmediate}, {21, 4}, {14, 16}}),  // pa4 = the word at sa16 + r0
+                        op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 1}, {6, 2}}), kEnd};
+        } else {
+            s.pixels = {kStart, number(true), op(0x0A, {{35, 1}, {32, 1}, {49, 1}, {30, 0}, {7, kSecondary << 5 | 16}, {48, 1}, {28, kImmediate}}), kEnd};
+        }
+        s.draw(corners({dot(0, 0, 0, 0, 0), dot(40.5f, 0, 100, 0, 0), dot(0, 40.5f, 0, 0, 0)}), {0, 1, 2}, 0);
+        s.render();
+        for (const unsigned x : {0u, 5u, 20u, 39u})
+            CHECK(s.at(x, 0) == 0x1000 + static_cast<std::uint32_t>(std::lround((x + 0.5) * 100 / 40.5)));
+        CHECK(s.at(42, 0) == 0xFF00'0000);
+        // One that does matter stops it
+        s.draw(corners({dot(0, 0, 0, 0, 0), dot(40.5f, 0, 140, 0, 0), dot(0, 40.5f, 0, 0, 0)}), {0, 1, 2}, 0);
+        const Renderer::Command c = s.command();
+        s.renderer.geometry(kDirectory, c, s.bases);
+        bool stops = false;
+        try {
+            s.renderer.scene(kDirectory, c, s.bases);
+        } catch (const std::exception&) {
+            stops = true;
+        }
+        CHECK(stops);
+    }
+}
+
 // Two samples, one lower and further right than the other: an edge between their places either way
 void gpu_picture_two_samples() {
     const auto drawn = [](float left, float top, unsigned x, unsigned y) {
@@ -1726,13 +1795,6 @@ void gpu_picture_two_sides_and_bias() {
         CHECK(b.at(5, 5) == (bias ? 0xFFFF'0000 : 0xFF00'00FF));
     }
 }
-
-// A vertex of a line, where on the screen it is
-Words dot(float x, float y, float r, float g, float b, float a = 1, float z = 0) {
-    return corner((x - Scene::kWidth / 2) / (Scene::kWidth / 2), (Scene::kHeight / 2 - y) / (Scene::kHeight / 2), z, 1, r, g, b, a);
-}
-// The front word of a line list: polygon mode Line, and a width
-std::uint32_t line_front(unsigned width = 1) { return 0x00C0'0000 | 0x10'0000 | 0x8000 | (width - 1) << 28; }
 
 // Draws red lines between pairs of places, and gives which pixels they made
 std::vector<bool> lit(std::initializer_list<std::pair<float, float>> ends, unsigned width = 1, std::uint32_t cull = 0, std::uint32_t more = 0, std::uint32_t shape = 1) {
@@ -2291,6 +2353,8 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_only_depth"] = gpu_picture_only_depth;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
     tests["gpu_picture_where"] = gpu_picture_where;
+    tests["gpu_picture_which_side"] = gpu_picture_which_side;
+    tests["gpu_picture_array"] = gpu_picture_array;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;
