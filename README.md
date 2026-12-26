@@ -80,6 +80,7 @@ are is fitted to the same kit ([vip.md](docs/hardware/vip.md#time)); pictures pr
 ones are still done sooner than there.
 A development kit's communication processor is a model ([debug-sdio.md](docs/hardware/debug-sdio.md)); its network plug is
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
+A kit can also do as a PlayStation TV ([below](#an-emulated-console)), with a controller, a LAN cable and a monitor.
 Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
 Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
 codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
@@ -422,6 +423,13 @@ the loader draws itself.
 with the kit's "DevMode" mark: the debug channel to the kit's communication processor is modelled, with no PC at its
 other end ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md)). `--release` makes a console in release mode,
 which starts none of the kit's debug modules.
+
+**As a PlayStation TV.** `console new --dip 152`, without `--release`, makes a kit that does as a PS TV: its firmware asks for a
+LAN cable (`--network`), offers Standby and Power Off, and leaves out what a PS TV cannot do. Such a kit hears wireless
+controllers and not its own buttons or touchscreen, so VitaEMU presses for it the way a PC can press a kit's buttons: the keys, a
+controller at the PC and `--input` work as ever, but nothing can be touched. On the home screen press the PS button (`H`) first. `--hdmi`
+shows the picture where a PS TV shows it. With `--kit-port` it is the PC there that would have to press
+([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md), "A controller on the PC").
 
 A console installed before VitaEMU had the motion sensor chip has no `motion_flash.bin`.
 `vitaemu-fw console motion` gives it one without touching its storage.

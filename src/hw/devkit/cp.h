@@ -10,6 +10,7 @@
 
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
+#include "hw/board/controls.h"
 #include "hw/devkit/deci4p.h"
 
 namespace vitaemu {
@@ -28,6 +29,7 @@ public:
     virtual ~CpNetwork() = default;
     virtual void attached(Cp& cp, Scheduler& scheduler) = 0;
     virtual void detached() = 0;
+    virtual void controls(const Controls&) {}  // what the user holds
 };
 
 class Cp {
@@ -48,6 +50,8 @@ public:
     void from_pc(ByteSpan packet);             // whole; what nobody takes comes back behind an error
     std::function<void(ByteSpan packet)> to_pc;
     std::function<std::size_t()> waiting;      // of what `send` got, the packets the kit has not taken
+    bool takes(std::uint32_t protocol) const;  // the kit has it, and is awake
+    bool kit_ready() const;                    // it said so, or that it is awake again; the kernel's links do not count
     std::size_t on_the_way() const { return scheduled_ + (waiting ? waiting() : 0); }
 
 private:
@@ -55,6 +59,7 @@ private:
         unsigned link, channel;
         std::uint16_t node;
         bool sleeps = false;  // it is told that it is down, and no more until it wakes
+        bool ready = false;
     };
     void dcmp(unsigned link, unsigned channel, ByteSpan packet);
     void cpup(unsigned link, unsigned channel, ByteSpan packet);
@@ -69,7 +74,7 @@ private:
         std::uint32_t owner;  // itself, or the protocol whose second number it is
         Bytes notice;         // the kit's packet that said so
     };
-    std::vector<Link> ready_;                // the links that said so
+    std::vector<Link> links_;                // that told of their power; the kernel's only once they are ready
     std::map<std::uint32_t, Route> routes_;  // by protocol
     bool pc_ = false, pc_was_there_ = false;
     std::size_t scheduled_ = 0;

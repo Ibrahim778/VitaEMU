@@ -97,11 +97,11 @@ Switches that matter early:
 |---|---|
 | 128 | memory size: 1 console size, 0 development tool size |
 | 129 | release check mode console |
-| 152 | PS TV emulation |
+| 152 | PS TV emulation, in development mode only: the console hears wireless controllers and not its own buttons ([../hardware/debug-sdio.md](../hardware/debug-sdio.md), "A controller on the PC") |
 | 159 | 1 development mode, 0 release mode |
 | 196 | kernel and NSKBL logging on UART0 |
 | 197 | kernel and NSKBL logging on UART1 |
-| 203 | stop SKBL from reconfiguring switches |
+| 203 | stop SKBL from reconfiguring switches. Development mode then needs 210 set by hand, or the 3.65 kernel stops and starts again and again; `console new` says so |
 | 204, 205 | default debug level 1, 2 |
 | 206, 212 | among those SKBL sets and clears with development mode (below) |
 | 210 | devkit 512 MiB DRAM budget |

@@ -43,4 +43,17 @@ struct Notice {
 std::optional<Notice> notice(ByteSpan packet);  // none: another packet
 Bytes start_order(std::uint32_t protocol);      // from the PC
 
+// The PC's side of starting one of them. An order has no answer: the kit repeats its notices each
+// time the connection comes up, so one that comes again was sent over a connection.
+class Starter {
+public:
+    explicit Starter(std::uint32_t protocol) : protocol_(protocol) {}
+    std::optional<Bytes> packet(ByteSpan from_kit);  // the order to send, if any
+    bool started() const { return started_; }
+
+private:
+    std::uint32_t protocol_;
+    bool seen_ = false, started_ = false;
+};
+
 }  // namespace vitaemu::deci4p

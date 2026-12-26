@@ -10,6 +10,7 @@
 
 #include "host/kit/kit_files.h"
 #include "host/kit/kit_text.h"
+#include "hw/devkit/deci4p.h"
 
 namespace vitaemu {
 
@@ -33,12 +34,13 @@ public:
     std::optional<int> result() const { return result_; }
 
 private:
+    deci4p::Starter files_there_, loader_there_;
     KitFiles files_;
     const std::string program_;
     const std::vector<std::string> arguments_;
     Line note_;
     KitText text_;
-    bool files_started_ = false, loader_started_ = false, asked_ = false, again_ = false;
+    bool asked_ = false, again_ = false;
     std::optional<std::uint32_t> process_;
     std::optional<int> result_;
 };

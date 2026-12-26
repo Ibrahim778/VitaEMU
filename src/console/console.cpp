@@ -15,7 +15,7 @@ namespace {
 constexpr std::size_t kSlotSize = 32;
 constexpr int kFormat = 2;
 constexpr std::size_t kClockSize = 12;
-constexpr unsigned kMemorySizeSwitch = 128, kDevelopmentSwitch = 159;
+constexpr unsigned kMemorySizeSwitch = 128, kPsTvSwitch = 152, kDevelopmentSwitch = 159;
 constexpr std::uint32_t kCpVersion = 0x0004'1301;  // board 4, a PDEL-1000, with firmware 1.3.0.1
 
 Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t expected) {
@@ -182,6 +182,13 @@ void Console::set_release_mode() {
     wr32(scratchpad_, kDipSwitchOffset + 4, kCpVersion);
     set_dip_switch(kMemorySizeSwitch, true);
     set_dip_switch(kDevelopmentSwitch, false);
+}
+
+bool Console::plays_ps_tv() const {
+    Bytes as_started = scratchpad_;  // a new one gets some of its switches then
+    give_cp_words(as_started, 0, 0);
+    const auto on = [&](unsigned n) { return as_started[kDipSwitchOffset + n / 8] >> (n % 8) & 1; };
+    return on(kPsTvSwitch) && on(kDevelopmentSwitch);
 }
 
 Bytes Console::ps_code() const {

@@ -95,21 +95,47 @@ the port once in each millisecond of its clock, so what a PC sends arrives when 
 
 | Event | The CP |
 |---|---|
-| A PC comes | connection "up" on every link that said it is ready; to the PC, the kit's notices of its protocols |
+| A PC comes | connection "up" on every link that has told of its power, ready or not, but for the kernel's own, which hear of it once they are ready; to the PC, the kit's notices of its protocols |
 | It goes | connection "down" on the same links; what was on its way to it is dropped |
+| The kit starts, and a PC is there | "up" when the link says it is ready |
 | A packet from the kit, not CPUP | to the PC. CPUP is answered as before |
 | A DCMP echo from the PC | the echo |
 | A DCMP "start" or "stop" from the PC | to the link of the protocol it names |
 | Another packet from the PC | to the link whose notice had that protocol, or its second number |
 | A protocol that nobody has | back to the PC behind a DCMP error (type 3, code 2) |
 
-`--kit-port` puts in DIP switch 195 as well, with which the kit's file service and program loader use this link and not USB. A console in
+A notice has bit 0 for a protocol that is there and bit 1 for one that is started, and a protocol answers only once it is started
+and the connection is up. A start order has no answer. The kit repeats its notices each time the connection comes up,
+and only then do they show what was started before. So an order for a notice that came again is taken as heard
+(`deci4p::Starter`).
+
+`--kit-port` puts in DIP switch 195 as well, with which the kit's file service, its program loader and most of the protocols below use this
+link and not USB. A console in
 release mode (`console new --release`) starts none of the kit's modules, and says nothing here.
 
 The kit of firmware 3.65 announces, on function 1: `0x2000`, `0x3000`, `0x11100` (second number `0x11000`, files), `0x12000`, `0x20000`
 (debugger), `0x24000` (programs), `0x28000`, `0x29000`-`0x29003`, `0x2B000`, `0x2C000`, `0x2E000` and the programs' text
 `0x80030000`-`0x80030007`; on function 0 the kernel's text, `0x90030080`-`0x90030083`. The kernel's text begins by itself with "up"; that of programs once
 the PC has sent "start" for it.
+
+## A controller on the PC
+
+With DIP switch 152, in development mode, the kit does as a PS TV. Its controller driver then takes port 0 from the wireless
+controllers and a television's remote, and of the console's own buttons only the power button. There is no radio here, so
+`src/hw/devkit/pc_controller.*` is a PC on this link that has nothing but a controller (`CTRLP`, protocol `0x2C000`). It is there unless
+`--kit-port` is given, needs switch 195 as well, and works on the machine's clock: runs with it are repeatable.
+
+After the DECI4P header comes the length from here on (16 bits), a code (16 bits) and a number (32 bits). Code `0x10` presses:
+the port, 16 as the length of what follows, the buttons as programs see them, and eight bytes of sticks: left x and y, right x and y, twice.
+The answer has code `0x11`, the same number and an error, 0 for none. The kit takes port 0 alone (error 7 for another), holds what it was told
+for 3600 of its samples, about a minute, and has room for one request: while an answer waits, the next one comes back behind a DCMP
+error (type 3, code 3). So the controller waits for each answer, sends again what came back or had none for a second, and repeats
+every 30 s what is held.
+
+The PC comes as soon as the kit has the protocol, not when it is ready: a consumer firmware in its first setup is not ready before the end of it.
+After a sleep it comes when the kit says it is awake.
+
+## Text and programs
 
 A packet of text has after its header: port (16 bits: `0x1000` a process, `0x8000` the kernel), kind (0 text, 2 a process has ended), a zero, process, thread, tag, time (64 bits),
 length, and the text. `vitaemu-kit console --port <n>` shows it, each line with who wrote it.

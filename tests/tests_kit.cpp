@@ -301,6 +301,12 @@ void kit_tool_runs() {
     CHECK(!run.result());
     run.packet(news(0x81, w({0x10005, 42, 0, 0})));
     CHECK(run.result() == 42 && lines == std::vector<std::string>{"[process 10005] hi"} && notes.size() == 2 && !run.kill());
+    // A kit that was up before the PC came: it repeats what it speaks, and no order has an answer.
+    KitRun late = make();
+    CHECK(late.packet(notice(0x11100, 5)).size() == 1 && late.packet(notice(0x24000, 1)).size() == 1);
+    CHECK(late.packet(notice(0x11100, 5)).size() == 1);
+    const std::vector<Bytes> last = late.packet(notice(0x24000, 1));
+    CHECK(last.size() == 2 && last[0] == deci4p::start_order(0x24000) && last[1] == asked[0]);
     // Refused; killed.
     KitRun refused = make();
     refused.packet(notice(0x11100, 7));

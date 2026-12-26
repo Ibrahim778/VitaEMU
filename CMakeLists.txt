@@ -286,7 +286,7 @@ add_library(vitaemu_hw STATIC
     src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/ohci_lists.cpp src/hw/usb/usb_hub.cpp
     src/hw/usb/net_adapter.cpp src/hw/usb/lan9500.cpp src/hw/usb/rtl8152.cpp
     src/hw/usb/udc.cpp
-    src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
+    src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/devkit/pc_controller.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
@@ -530,7 +530,7 @@ foreach(t
         blockdev_memory blockdev_file held_file crash_report_names_the_place blockdev_overlay
         mbr_roundtrip mbr_rejects layout_basic
         idstorage_table smi_roundtrip idstorage_defaults
-        console_create console_save_load console_dip_switches console_cp_words console_memory_card console_install_version
+        console_create console_save_load console_dip_switches console_plays_ps_tv console_cp_words console_memory_card console_install_version
         personalise_roundtrip loader_checks_pass loader_checks_fail slsk_limits loader_real_365
         slb2_replace unpack_memory_matches_disk volume_fat16 volume_exfat volume_files install_synthetic install_errors install_is_safe
         stage0_synthetic stage0_365
@@ -617,7 +617,8 @@ foreach(t
         kirk_command2 kirk_command3 kirk_command10 kirk_command16 kirk_command18 kirk_own_keys
         kirk_elliptic kirk_missing_keys kirk_stops
         debug_sdio_short_out debug_sdio_long_out debug_sdio_in debug_sdio_both_ways debug_sdio_interrupts debug_sdio_unknown_stops
-        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_passes_packets
+        debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_up_before_ready cp_passes_packets
+        deci4p_starter pc_controller_presses pc_controller_holds pc_controller_one_at_a_time pc_controller_waits pc_controller_refused
         kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
         dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase perf_monitor_marks global_timer_counts global_timer_comparators
         vip_cores vip_long_turns vip_timer_clocks vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests

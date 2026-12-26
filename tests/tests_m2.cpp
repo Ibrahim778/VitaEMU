@@ -786,6 +786,21 @@ void console_cp_words() {
     CHECK(is(old, {5, 0x00041301, 5, 0, 0, 0, 0, 0}));
 }
 
+// Switch 152 counts in development mode, which a new console has once it was switched on.
+void console_plays_ps_tv() {
+    Console c = console_a();
+    CHECK(!c.plays_ps_tv());
+    c.set_dip_switch(152, true);
+    CHECK(c.plays_ps_tv());
+    CHECK(!c.dip_switch(159));  // asking changes nothing
+    c.set_release_mode();
+    CHECK(!c.plays_ps_tv());
+    c.set_dip_switch(159, true);
+    CHECK(c.plays_ps_tv());
+    c.set_dip_switch(152, false);
+    CHECK(!c.plays_ps_tv());
+}
+
 void console_dip_switches() {
     const fs::path dir = scratch_dir("console_dip_switches");
     Console c = console_a();
@@ -1877,6 +1892,7 @@ void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["console_memory_card"] = console_memory_card;
     tests["console_cp_words"] = console_cp_words;
     tests["console_dip_switches"] = console_dip_switches;
+    tests["console_plays_ps_tv"] = console_plays_ps_tv;
     tests["console_install_version"] = console_install_version;
     tests["personalise_roundtrip"] = personalise_roundtrip;
     tests["loader_checks_pass"] = loader_checks_pass;

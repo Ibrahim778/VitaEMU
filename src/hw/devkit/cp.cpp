@@ -54,14 +54,18 @@ void Cp::connection(const Link& to, bool up) {
 void Cp::power(unsigned link, unsigned channel, ByteSpan packet) {
     const std::uint8_t kind = packet[20], state = packet[21];
     const bool sleeps = (kind == kPowerSuspends || kind == kPowerGoesOff) && state == 0;
-    if (!sleeps && !((kind == kPowerOn || kind == kPowerReady || kind == kPowerWakes) && state == 1))
+    const bool asks = sleeps || ((kind == kPowerOn || kind == kPowerReady || kind == kPowerWakes) && state == 1);
+    if (link == kKernelLink && !asks)
         return;
     if (link == kKernelLink && kind != kPowerOn && kind != kPowerReady)
         return connection({link, channel, deci4p::source(packet)}, !sleeps);
-    auto here = std::find_if(ready_.begin(), ready_.end(), [&](const Link& l) { return l.link == link && l.channel == channel; });
-    if (here == ready_.end())
-        here = ready_.insert(here, Link{link, channel, deci4p::source(packet)});
+    auto here = std::find_if(links_.begin(), links_.end(), [&](const Link& l) { return l.link == link && l.channel == channel; });
+    if (here == links_.end())
+        here = links_.insert(here, Link{link, channel, deci4p::source(packet)});
+    if (!asks)
+        return;  // it is there, and hears of a PC that comes
     here->sleeps = sleeps;
+    here->ready = !sleeps;
     connection(*here, pc_ && !sleeps);
 }
 
@@ -70,12 +74,23 @@ void Cp::pc(bool there) {
         return;
     pc_ = there;
     pc_was_there_ = true;
-    for (const Link& l : ready_)
+    for (const Link& l : links_)
         if (!l.sleeps)
             connection(l, pc_);
     if (there && to_pc)
         for (const auto& [protocol, route] : routes_)
             to_pc(route.notice);
+}
+
+bool Cp::takes(std::uint32_t protocol) const {
+    const auto route = routes_.find(protocol);
+    return route != routes_.end() && std::none_of(links_.begin(), links_.end(), [&](const Link& l) {
+               return l.sleeps && l.link == route->second.link && l.channel == route->second.channel;
+           });
+}
+
+bool Cp::kit_ready() const {
+    return std::any_of(links_.begin(), links_.end(), [](const Link& l) { return l.ready && l.link != kKernelLink; });
 }
 
 void Cp::from_pc(ByteSpan packet) {
@@ -149,6 +164,10 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
         line += " type " + std::to_string(packet[16]) + " code " + std::to_string(packet[17]);
     if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusPower && packet.size() >= 22)
         line += " power " + std::to_string(packet[20]) + " " + std::to_string(packet[21]);
+    else if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusProtocol && packet.size() >= 40) {
+        std::snprintf(text, sizeof text, " of 0x%08x: 0x%x", static_cast<unsigned>(rd32(packet, 20)), static_cast<unsigned>(rd32(packet, 36)));
+        line += text;
+    }
     else if (protocol == deci4p::kCpup && packet.size() >= deci4p::kHeader + 4)
         line += " code " + std::to_string(rd32(packet, deci4p::kHeader));
     diag_.event(Channel::Cp, line);

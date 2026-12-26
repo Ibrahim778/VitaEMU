@@ -22,6 +22,7 @@
 #include "crypto/crypto.h"
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
+#include "hw/devkit/pc_controller.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
 #include "machine/plugs.h"
@@ -211,6 +212,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("the SD card needs a file, and is no memory card of the Vita's");
     if (request.memory_card && !request.memory_stick)
         throw std::invalid_argument("the memory card has nothing on it: it needs a memory stick's file");
+    // Made to do as a PS TV does, the kit does not hear its own buttons. Without another PC on its cable
+    // there is one that has a controller, and what is held here is held on that.
+    std::shared_ptr<CpNetwork> kit = request.kit;
+    if (console.plays_ps_tv()) {
+        if (!kit)
+            kit = std::make_shared<PcController>(say);
+        say(request.kit ? "controller: the kit does as a PS TV and does not hear its own buttons; the PC on --kit-port has to press them"
+                        : "controller: the kit does as a PS TV; the buttons and sticks come from a controller on a PC");
+    }
     Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value(), request.memory_stick != nullptr);
     plugs.check(request.input);
     MachineOptions options = request.machine;
@@ -255,7 +265,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             if (kit)
                 kit->detached();
         }
-    } let_go{request.kit.get()};  // before the machine goes, however the run ends
+    } let_go{kit.get()};  // before the machine goes, however the run ends
     Picoseconds before = 0;  // from the first start to the last one, or to now while it is off
     bool is_off = false;
     const auto time = [&] { return is_off ? before : before + on->scheduler.now(); };
@@ -332,6 +342,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say(std::string(request.sd_adapter ? "sd adapter" : request.sd_card ? "sd card" : "memory stick") + (next.memory_stick ? ": it is in" : ": it is out"));
         if (next != user)
             on->set_controls(user = next);
+        if (kit)
+            kit->controls(user);
     };
     Meter meter;
     Picture shown;  // kept from one frame to the next: it is 2 MB
@@ -348,8 +360,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             cp_clock = on->cp_clock();
             cp_clock.seconds -= cp_ahead;
         }
-        if (request.kit)
-            request.kit->detached();
+        if (kit)
+            kit->detached();
         on.reset();  // its memory, before there is another
         started = before;
         woken = kept.dram != nullptr;
@@ -371,13 +383,13 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
-            if (request.kit)
+            if (kit)
                 Console::set_switch(config.scratchpad, kKitPortSwitch, true);
             on->attach_ernie(std::move(config));
         } else {
             SysconInputs inputs = syscon_inputs_for(console, keys);
             Console::give_cp_words(inputs.scratchpad, told_time, cp_clock.seconds);
-            if (request.kit)
+            if (kit)
                 Console::set_switch(inputs.scratchpad, kKitPortSwitch, true);
             on->cmep.attach_syscon(std::move(inputs));
         }
@@ -385,8 +397,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             motion = std::make_unique<MotionBoard>(request.motion_flash, on->cmep.diag);
         if (motion)
             on->attach_motion(std::move(motion));
-        if (request.kit)
-            on->attach_kit(*request.kit);
+        if (kit)
+            on->attach_kit(*kit);
         if (request.usb) {
             on->attach_usb(request.usb(on->scheduler, say, std::int64_t{cp_clock.seconds} + cp_ahead), say);
             on->set_usb_cable(user.usb_cable);  // it stays in over a restart

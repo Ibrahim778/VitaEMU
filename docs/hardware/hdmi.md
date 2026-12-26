@@ -55,6 +55,7 @@ What has an effect, in the main map:
 In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
 The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
 do an interlaced picture, a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
+The driver uses CEC only on a real PS TV, or on a kit that does as one (DIP switch 152) and has QA flags. A console made here has none.
 
 ## The monitor
 

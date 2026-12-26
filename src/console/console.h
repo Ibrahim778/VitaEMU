@@ -18,7 +18,8 @@ namespace vitaemu {
 
 inline constexpr std::size_t kNvsSize = 0xB60;
 inline constexpr std::size_t kScratchpadSize = 0x100;
-// Files and programs come from the PC through the communication processor, not over USB.
+// Files, programs and a controller's buttons come from the PC through the communication processor,
+// not over USB.
 inline constexpr unsigned kKitPortSwitch = 195;
 inline constexpr std::size_t kDipSwitchOffset = 0xE0;  // 32 bytes: eight words of switches
 // Where second_loader reads the console's identity (docs/boot/idstorage.md).
@@ -93,6 +94,9 @@ public:
     // and the memory size.
     static void give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds);
     void set_release_mode();  // as if its CP had been told so
+    // The kit does as a PS TV does, in development mode only (switch 152): it hears wireless controllers
+    // and not its own buttons.
+    bool plays_ps_tv() const;
     // The memory card that is a partition of the eMMC (bit 0 of the syscon's setting 0x486,
     // clear when it is used). Without it ux0 is a card in the slot, and there is none.
     void set_memory_card(bool on);

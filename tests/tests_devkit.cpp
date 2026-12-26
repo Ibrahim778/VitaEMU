@@ -17,6 +17,7 @@
 #include "hw/soc/dmac.h"
 #include "hw/soc/perf_monitor.h"
 #include "host/kit/kit_port.h"
+#include "hw/devkit/pc_controller.h"
 #include "host/kit/kit_text.h"
 #include "test_util.h"
 
@@ -503,6 +504,30 @@ void cp_says_up() {
     CHECK(k.sent.empty() && k.at_pc.empty() && !k.diag.stopped());
 }
 
+// A PC that comes is told of at once on each link that is there, whether the kit has said yet that
+// it is ready or not. The kernel's own count as up without.
+void cp_up_before_ready() {
+    KitWithPc k;
+    k.give(0, 1, power(0xF, 1));
+    k.give(1, 0, power(0xF, 1));
+    k.give(1, 0, power(0, 2));
+    k.cp.pc(true);
+    k.wait();
+    CHECK(k.sent.size() == 1 && k.sent[0].link == 1 && k.sent[0].channel == 0 && k.sent[0].packet == connection(true));
+    k.cp.pc(false);
+    k.wait();
+    CHECK(k.sent.size() == 2 && k.sent[1].packet == connection(false));
+    // It was there before the kit: the kit hears of it when it is ready.
+    KitWithPc later;
+    later.cp.pc(true);
+    later.give(1, 0, power(0xF, 1));
+    later.wait();
+    CHECK(later.sent.empty());
+    later.give(1, 0, power(0, 1));
+    later.wait();
+    CHECK(later.sent.size() == 1 && later.sent[0].packet == connection(true) && !later.diag.stopped());
+}
+
 void cp_passes_packets() {
     KitWithPc k;
     k.give(1, 0, power(0, 1));
@@ -549,6 +574,207 @@ void cp_passes_packets() {
     Bytes longest = deci4p::packet(deci4p::kLargest, 0x4000, 0x8000, 0x24000);
     k.cp.from_pc(longest);
     CHECK(k.at_pc.back().size() == deci4p::kLargest);
+}
+
+// A start order has no answer. The kit repeats its notices when the connection comes up, and only
+// those show what was started before; an order for a repeated notice counts.
+void deci4p_starter() {
+    deci4p::Starter s(0x24000);
+    const auto state = [](std::uint32_t protocol, std::uint32_t bits) {
+        Bytes n = notice(protocol, true);
+        wr32(n, 36, bits);
+        return n;
+    };
+    const Bytes order = start(0x24000);
+    CHECK(!s.packet(state(0x11100, 3)) && !s.packet(words(0x24000, {1})) && !s.started());
+    CHECK(s.packet(state(0x24000, 1)) == order && !s.started());  // the kit is still starting
+    CHECK(!s.packet(state(0x24000, 3)) && s.started());           // and is up: the order was heard
+    CHECK(!s.packet(state(0x24000, 0)) && !s.started());          // the protocol has gone
+    CHECK(s.packet(state(0x24000, 5)) == order && !s.started());  // it was up before the PC came
+    CHECK(s.packet(state(0x24000, 1)) == order && s.started());
+    CHECK(!s.packet(power(0, 1)) && s.started());
+    CHECK(!s.packet(power(0xF, 1)) && !s.started());  // another start of the kit
+    CHECK(s.packet(state(0x24000, 1)) == order && !s.started());
+}
+
+// ---------------------------------------------------------------- a PC with a controller
+
+struct KitWithController : Kit {
+    std::vector<std::string> said;
+    PcController pc{[this](const std::string& line) { said.push_back(line); }};
+    bool answers = true;
+    std::uint32_t result = 0;
+    unsigned starts = 0, ups = 0;
+    KitWithController() { pc.attached(cp, scheduler); }
+    ~KitWithController() { pc.detached(); }
+    bool runs = false;
+    void tells() {
+        Bytes n = notice(0x2C000, true);
+        wr32(n, 36, runs ? 3 : 1);
+        give(1, 0, n);
+    }
+    void ready() {
+        give(1, 0, power(0, 1));
+        tells();
+    }
+    // What has gone to the controller's protocol in the time that follows. As the kit does, it
+    // starts on the order to, repeats its notice when the connection comes up, and has an answer for each request, with the request's number.
+    std::vector<Bytes> presses(unsigned ms = 40) {
+        std::vector<Bytes> out;
+        for (unsigned i = 0; i < ms; i++) {
+            scheduler.advance(1'000 * kMicrosecond);
+            for (const Sent& s : std::exchange(sent, {})) {
+                if (s.packet == words(0x100, {0 | 4 << 8, 0x2C000}, 0x6000, 0x8000)) {
+                    starts++;
+                    runs = true;
+                } else if (s.packet == connection(true)) {
+                    ups++;
+                    tells();
+                } else if (deci4p::protocol(s.packet) == 0x2C000) {
+                    out.push_back(s.packet);
+                    if (answers)
+                        give(1, 0, words(0x2C000, {12u | 0x11u << 16, rd32(s.packet, 20), result}));
+                }
+            }
+        }
+        return out;
+    }
+};
+
+// A press: length and code, a number, port 0, 16 bytes with the buttons and the sticks, these twice.
+bool is_press(const Bytes& p, std::uint32_t buttons, std::uint32_t sticks) {
+    return p.size() == 44 && deci4p::size_of(p) == 44 && deci4p::source(p) == 0x4000 && deci4p::destination(p) == 0x8000 && rd32(p, 16) == (28u | 0x10u << 16) &&
+           rd32(p, 24) == 0 && rd32(p, 28) == 16 && rd32(p, 32) == buttons && rd32(p, 36) == sticks && rd32(p, 40) == sticks;
+}
+Controls holding(std::uint32_t buttons) {
+    Controls c;
+    c.buttons = buttons;
+    return c;
+}
+
+void pc_controller_presses() {
+    KitWithController k;
+    k.give(1, 0, power(0xF, 1));  // it starts, and may be long about it
+    CHECK(k.presses().empty() && k.starts == 0);
+    k.tells();
+    CHECK(k.presses().empty() && k.starts == 2 && k.ups == 1);  // nothing is held, and nothing said
+    Controls held = holding(button::ps | button::cross);
+    held.sticks = {0x01, 0x80, 0xFF, 0x40};
+    k.pc.controls(held);
+    CHECK(k.sent.empty());  // not at once
+    std::vector<Bytes> got = k.presses();
+    CHECK(got.size() == 1 && is_press(got[0], 0x14000, 0x40FF8001));
+    const std::uint32_t number = rd32(got[0], 20);
+    CHECK(k.presses().empty());  // once is enough
+    held.usb_cable = true;       // nothing of a controller's
+    k.pc.controls(held);
+    CHECK(k.presses().empty());
+    k.pc.controls({});
+    got = k.presses();
+    CHECK(got.size() == 1 && is_press(got[0], 0, 0x80808080) && rd32(got[0], 20) != number);
+    k.pc.controls(holding(button::power));  // the console's own
+    CHECK(k.presses().empty() && k.said.empty() && k.starts == 2 && !k.diag.stopped());
+}
+
+// The kit lets go of what it hears nothing more about for a minute.
+void pc_controller_holds() {
+    KitWithController k;
+    k.ready();
+    k.pc.controls(holding(button::up));
+    CHECK(k.presses().size() == 1);
+    CHECK(k.presses(50'000).size() == 1);
+    k.pc.controls({});
+    CHECK(k.presses().size() == 1);
+    CHECK(k.presses(70'000).empty());
+}
+
+// The kit has room for one request, and refuses the next one until its answer has gone.
+void pc_controller_one_at_a_time() {
+    KitWithController k;
+    k.ready();
+    (void)k.presses();
+    k.answers = false;
+    k.pc.controls(holding(button::up));
+    std::vector<Bytes> got = k.presses(500);
+    CHECK(got.size() == 1 && is_press(got[0], 0x10, 0x80808080));
+    k.pc.controls(holding(button::down));  // meanwhile
+    CHECK(k.presses(100).empty());
+    k.answers = true;
+    k.give(1, 0, words(0x2C000, {12u | 0x11u << 16, rd32(got[0], 20), 0}));
+    got = k.presses();
+    CHECK(got.size() == 1 && is_press(got[0], 0x40, 0x80808080));
+    // Refused all the same: it comes again.
+    k.answers = false;
+    k.pc.controls({});
+    got = k.presses();
+    CHECK(got.size() == 1);
+    Bytes error = words(0x100, {3 | 3 << 8}, 0x8000, 0x4000);
+    error.insert(error.end(), got[0].begin(), got[0].end());
+    wr32(error, 0, static_cast<std::uint32_t>(error.size()) | 0x40000000);
+    k.answers = true;
+    k.give(1, 0, error);
+    CHECK(k.presses().size() == 1);
+    CHECK(k.presses().empty());
+    // And so does what has no answer for a second.
+    k.answers = false;
+    k.pc.controls(holding(button::left));
+    CHECK(k.presses(900).size() == 1);
+    k.answers = true;
+    CHECK(k.presses(200).size() == 1 && k.presses().empty());
+}
+
+void pc_controller_waits() {
+    KitWithController k;
+    k.pc.controls(holding(button::start));
+    CHECK(k.presses().empty());  // the kit has not started yet
+    k.ready();
+    CHECK(k.presses().size() == 1);
+    // It sleeps, and hears of it when it is awake.
+    k.give(1, 0, power(0x8F, 0));
+    k.pc.controls({});
+    CHECK(k.presses().empty());
+    k.give(1, 0, power(0xE, 1));
+    std::vector<Bytes> got = k.presses();
+    CHECK(got.size() == 1 && is_press(got[0], 0, 0x80808080));
+    // What was pressed and let go meanwhile does not count.
+    k.give(1, 0, power(0x8F, 0));
+    k.pc.controls(holding(button::start));
+    CHECK(k.presses(100).empty());
+    k.pc.controls({});
+    k.give(1, 0, power(0xE, 1));
+    CHECK(k.presses().empty());
+    // The protocol is stopped: it is started anew.
+    k.runs = false;
+    k.starts = 0;
+    k.tells();
+    k.pc.controls(holding(button::start));
+    CHECK(k.presses().size() == 1 && k.starts == 1);
+    // Another machine: it is told anew what is held.
+    k.pc.detached();
+    KitWithController other;
+    other.pc.detached();
+    k.pc.attached(other.cp, other.scheduler);
+    CHECK(other.presses().empty());
+    other.ready();
+    CHECK(other.presses().size() == 1);
+    k.pc.detached();
+    // One that sleeps goes on with another communication processor, which has heard no notices. The kit
+    // still knows what was started, and says so when the connection is up.
+    KitWithController woken;
+    woken.runs = true;
+    woken.pc.controls(holding(button::start));
+    CHECK(woken.presses().empty());
+    woken.give(1, 0, power(0xE, 1));
+    CHECK(woken.presses().size() == 1 && woken.ups == 1 && woken.starts == 0);
+}
+
+void pc_controller_refused() {
+    KitWithController k;
+    k.ready();
+    k.result = 7;
+    k.pc.controls(holding(button::left));
+    CHECK(k.presses().size() == 1 && k.presses().empty());  // it is not asked again
+    CHECK(k.said.size() == 1 && k.said[0].find("error 0x7") != std::string::npos);
 }
 
 // ---------------------------------------------------------------- the port for the PC
@@ -1059,8 +1285,15 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["cp_takes_notices"] = cp_takes_notices;
     tests["cp_says_up"] = cp_says_up;
     tests["cp_kit_sleeps"] = cp_kit_sleeps;
+    tests["cp_up_before_ready"] = cp_up_before_ready;
     tests["cp_passes_packets"] = cp_passes_packets;
     tests["kit_packets_split"] = kit_packets_split;
+    tests["deci4p_starter"] = deci4p_starter;
+    tests["pc_controller_presses"] = pc_controller_presses;
+    tests["pc_controller_holds"] = pc_controller_holds;
+    tests["pc_controller_one_at_a_time"] = pc_controller_one_at_a_time;
+    tests["pc_controller_waits"] = pc_controller_waits;
+    tests["pc_controller_refused"] = pc_controller_refused;
     tests["kit_port_local_only"] = kit_port_local_only;
     tests["kit_port_connects"] = kit_port_connects;
     tests["kit_port_bad_packet"] = kit_port_bad_packet;

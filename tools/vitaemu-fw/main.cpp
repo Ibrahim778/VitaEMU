@@ -252,6 +252,9 @@ int console_new(const std::string& dir, const Options& options, bool release, co
             if (console.dip_switch(n))
                 std::printf(" %u", n);
         std::printf("\n");
+        // docs/boot/kbl-param.md: with 203 the loader sets none of the switches of development mode itself
+        if (!release && console.dip_switch(203) && !console.dip_switch(210))
+            std::printf("note: with 203, development mode needs 210 as well, or the 3.65 kernel stops and starts again and again\n");
     }
     if (backup) {
         std::printf("taken from the backup: ConsoleID, OpenPSID%s\n",
