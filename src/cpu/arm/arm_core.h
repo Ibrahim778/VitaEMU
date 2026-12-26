@@ -24,8 +24,26 @@ struct ArmMaintenance {
     std::optional<Addr> line;  // Code only: physical address of a 32-byte line; none: everything
 };
 
+// How the code of an instruction is written. Of a Thumb instruction in two halves the first one is on top.
+enum class ArmCode { Arm, Thumb16, Thumb32 };
+
+struct ArmInstruction {
+    std::uint32_t code = 0;
+    ArmCode written = ArmCode::Arm;
+    std::uint32_t address = 0;
+    bool privileged = false;
+    const std::uint8_t* page = nullptr;  // the 4 KiB of code it is in; null if a device answers there
+};
+
+// What an instruction takes whenever the core comes to it, also when its condition fails, in parts of a
+// clock (ArmCore::kParts), 1 to 4095. Asked when the code is translated. It may go by the code around
+// the instruction and by nothing else; when only that changes, the answer may stay as it was.
+using ArmCost = unsigned (*)(const ArmInstruction& at);
+
 class ArmCore : public Cpu {
 public:
+    static constexpr unsigned kParts = 8;
+
     // Cortex-A9; index 0-3 is the core number. `with` is one that has not run yet: the two have the
     // same memory then, and share the code that is translated, which is one thing for all of them:
     // what one drops of it, all drop. `code_memory` is how many bytes of the host's it may fill before
@@ -41,8 +59,9 @@ public:
     // if the range overlaps an earlier one, or after the first run.
     void map_ram(Addr base, std::uint8_t* host, std::size_t size);
 
-    // cycles = instructions executed: max_instructions, or fewer. A conditional one
-    // that is skipped counts.
+    // Runs until `clocks` has gone up by so many: with no cost set, that is as many instructions. The
+    // instruction with which it does is the last, and may take longer than was left. The result's
+    // cycles are the instructions executed. A conditional one that is skipped counts.
     // An access the bus does not answer stops the run through Diagnostics ("bus
     // fault"). Code is only ever fetched from RAM given to map_ram. When a run stops
     // during a device access (a bus fault, or the device stopping the run), that
@@ -66,7 +85,7 @@ public:
     // again between two runs wakes nothing. wfe does the same unless the event register
     // is set, which it then clears instead; that sleep ends at a run that finds the
     // register set (see signal_event) or a line high that CPSR does not mask.
-    RunResult run(std::uint64_t max_instructions) override;
+    RunResult run(std::uint64_t clocks) override;
     // As run(count), and then on until the guest's code branches, but not for more than `most` in
     // all. The translator makes a copy of a stretch of code for every place where a run ends in its
     // middle, so turns that need no exact end are better ended here. Where that is depends on the
@@ -90,12 +109,12 @@ public:
     // Completed since construction. Asked from inside a run (by a device the core is
     // accessing), it counts the instructions before the one making the access.
     std::uint64_t instructions() const;
-    // How many of the core's clocks that took, as the costs were at the time. set_cost says what an
-    // instruction takes, and as how many instructions a read of a device counts besides (1 and 0
-    // without it). The private devices of the processor, at 0x1Axxxxxx, answer at once, and nobody
-    // waits for a write. A run is shorter by the instructions it waited for.
+    // How many of the core's clocks that took. set_cost says what an instruction takes, null a clock
+    // each, from the next run on, for all cores that share their code (each is to be told); and how many
+    // clocks a read of a device takes besides, from now on. Without it, they are null and 0. The private
+    // devices of the processor, at 0x1Axxxxxx, answer at once, and nobody waits for a write.
     // Both may be called by a device the core is accessing.
-    void set_cost(unsigned clocks_each, unsigned device_read);
+    void set_cost(ArmCost each, unsigned device_read);
     std::uint64_t clocks() const;
     unsigned index() const;
 

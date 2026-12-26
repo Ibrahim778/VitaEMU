@@ -30,6 +30,7 @@ constexpr std::uint32_t kCpsrThumb = 0x20, kCpsrFiq = 0x40, kCpsrIrq = 0x80, kCp
 // be real (an abort, then an interrupt at its vector); a guest whose vector cannot be
 // fetched through its own page tables takes them for ever.
 constexpr unsigned kExceptionLoop = 16;
+constexpr std::uint64_t kLongestRun = 1ull << 56;  // clocks
 constexpr std::uint32_t kLineMask = ~31u;  // an instruction cache line is 32 bytes
 
 std::string hex8(std::uint32_t value) {
@@ -76,6 +77,7 @@ struct ArmCore::Impl {
         bool has_run = false;
         unsigned to_count = 0;  // of the cores: for as many the translated code is to count what it does
         bool counting = false;  // and it does
+        ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
         ~Shared() {
             if (uc)
                 uc_close(uc);
@@ -127,13 +129,13 @@ struct ArmCore::Impl {
     bool to_count = false;  // the translated code is to count what it does
     bool cold = true;       // has not run since its reset
     std::uint64_t instructions = 0;
-    unsigned cost = 1, read_cost = 0;          // set_cost
-    std::uint64_t waited = 0;                  // for devices: as many clocks
-    std::uint64_t settled = 0, settled_at = 0;  // the clocks of so many instructions, by earlier costs
+    std::uint64_t spent = 0;  // in parts of a clock
+    unsigned read_cost = 0;   // in clocks
 
-    // The run in progress, or the last one. Unicorn counts the instructions.
-    std::uint64_t budget = 0;
-    std::uint64_t waited_now = 0;  // for devices: as long as so many instructions
+    // The run in progress, or the last one. Unicorn counts the instructions, and what they take.
+    std::uint64_t budget = 0;      // in parts of a clock
+    std::uint64_t waited_now = 0;  // for devices, in parts of a clock
+    std::uint64_t begun = 0;       // instructions, but for those since Unicorn was started last
     bool waits = false;
     std::uint64_t reported = 0;    // how many Diagnostics has been told about
     unsigned exceptions = 0;       // exceptions taken in a row, with no instruction between them,
@@ -165,6 +167,7 @@ struct ArmCore::Impl {
         must(uc_vita_system(uc, static_cast<int>(index)), "system mode");
         // No stop address: a run ends by its count, a sleep or a stop from here.
         must(uc_ctl_exits_enable(uc), "exits");
+        must(uc_vita_set_cost(uc, &on_cost, shared.get()), "costs");
         must(uc_vita_set_trace(uc, &on_cpu_event, shared.get()), "trace");
         must(uc_vita_set_monitor(uc, &on_monitor, shared.get()), "performance monitor");
         uc_hook hook = 0;
@@ -304,13 +307,19 @@ struct ArmCore::Impl {
     // access or taking an exception, and where that one is.
     struct Progress {
         std::uint64_t started;
+        std::uint64_t took;  // all but the one that is making an access, in parts of a clock
         std::uint32_t pc;
     };
     Progress progress() const {
-        std::uint64_t left = 0;
-        std::uint32_t pc = 0;
-        must(uc_vita_progress(get(), &left, &pc), "progress");
-        return {budget - left, pc};
+        uc_vita_progress_t now{};
+        must(uc_vita_progress(get(), &now), "progress");
+        return {begun + now.ran, budget - static_cast<std::uint64_t>(now.left) - now.cost, now.pc};
+    }
+
+    static std::uint32_t on_cost(const uc_vita_instruction_t* it, void* user) {
+        const ArmCost cost = static_cast<const Shared*>(user)->cost_in_code;
+        const ArmCode written = it->code == UC_VITA_CODE_ARM ? ArmCode::Arm : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16 : ArmCode::Thumb32;
+        return cost ? cost({it->instruction, written, it->address, it->privileged != 0, it->page}) : kParts;
     }
 
     // Tells on_trace, with the core's number in front. It is called from inside a run,
@@ -504,8 +513,7 @@ struct ArmCore::Impl {
     // run that is shorter by that: what is due on the machine's clock must come after the same
     // instruction however long the runs are.
     void wait() {
-        waited += std::uint64_t{read_cost} * cost;
-        waited_now += read_cost;
+        waited_now += std::uint64_t{read_cost} * kParts;
         waits = true;
         uc_emu_stop(get());
     }
@@ -580,12 +588,16 @@ struct ArmCore::Impl {
     bool wakes(unsigned n) const { return line[n] && !(asleep == Asleep::Event && read_reg(UC_ARM_REG_CPSR) & (n ? kCpsrFiq : kCpsrIrq)); }
     bool stays_asleep() const { return asleep != Asleep::No && !(asleep == Asleep::Event && event) && !wakes(0) && !wakes(1); }
 
-    // `count` of them, and then as far as the next branch, but not more than `max_instructions`.
-    RunResult run(std::uint64_t count, std::uint64_t max_instructions) {
+    // So many clocks, and then as far as the next branch, but not more than `most`.
+    RunResult run(std::uint64_t count, std::uint64_t most) {
         if (diag.stopped())
             return RunResult{0, StopReason::Fault};
-        if (max_instructions == 0)
+        if (most == 0)
             return RunResult{0, StopReason::Budget};
+        // From here on in parts of a clock, and the part that has gone already is one of them.
+        const auto parts = [this](std::uint64_t clocks) { return clocks ? std::min(clocks, kLongestRun) * kParts - spent % kParts : 0; };
+        count = parts(count);
+        most = parts(most);
         if (asleep != Asleep::No) {
             if (stays_asleep())
                 return RunResult{0, StopReason::Sleep};
@@ -614,7 +626,13 @@ struct ArmCore::Impl {
             drop({ArmMaintenance::What::Translations, {}});
         }
 
-        budget = max_instructions;
+        if (shared->cost != shared->cost_in_code) {
+            shared->cost_in_code = shared->cost;
+            must(uc_vita_set_cost(get(), &on_cost, shared.get()), "costs");
+        }
+
+        budget = most;
+        begun = 0;
         waited_now = 0;
         reported = 0;
         waits = dead = bad_fetch = sent_event = ended = false;
@@ -628,11 +646,13 @@ struct ArmCore::Impl {
             running = true;
             shared->runs = this;
             const std::uint64_t gone = done + waited_now;
-            std::uint64_t left = max_instructions - gone;
-            budget = done + left;
-            err = uc_vita_run(get(), count > gone ? count - gone : 0, left, &left);
+            std::int64_t left = 0;
+            std::uint64_t ran = 0;
+            budget = most - waited_now;
+            err = uc_vita_run(get(), count > gone ? count - gone : 0, most - gone, &left, &ran);
             running = false;
-            done = budget - left;
+            done = budget - static_cast<std::uint64_t>(left);
+            begun += ran;
             must(uc_vita_halted(get(), &halted), "halted");
             if (bad_fetch)  // the program counter is left on what could not be fetched
                 write_reg(UC_ARM_REG_PC, fetch_pc | ((read_reg(UC_ARM_REG_CPSR) & kCpsrThumb) ? 1u : 0u));
@@ -642,13 +662,14 @@ struct ArmCore::Impl {
                 set_counting(true);
             // A stop that was only for something the guest invalidated, or for a device: go on.
             const bool waited_here = std::exchange(waits, false);
-            if ((maintained || waited_here) && done + waited_now < (waited_now ? count : max_instructions) && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
+            if ((maintained || waited_here) && done + waited_now < (waited_now ? count : most) && !sent_event && !ended && !dead && !halted && !thrown && err == UC_ERR_OK && !diag.stopped())
                 continue;
             break;
         }
-        instructions += done;
-        if (done > reported)
-            diag.note_instructions(done - reported);
+        spent += done + waited_now;
+        instructions += begun;
+        if (begun > reported)
+            diag.note_instructions(begun - reported);
         if (thrown)
             std::rethrow_exception(*thrown);
         if (!refused.empty())
@@ -658,20 +679,20 @@ struct ArmCore::Impl {
                       "core " + std::to_string(index) + ": the translator gave up: " + uc_strerror(err));
 
         if (diag.stopped())
-            return RunResult{done, StopReason::Fault};
+            return RunResult{begun, StopReason::Fault};
         if (halted) {
             // The core ran wfi or wfe (perhaps as the last instruction of the count).
             // Unicorn forgets the halt when it is started again, so it is remembered here.
             asleep = halted == 2 ? Asleep::Event : Asleep::Interrupt;
             say([&] { return std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc); });
-            return RunResult{done, StopReason::Sleep};
+            return RunResult{begun, StopReason::Sleep};
         }
         if (sent_event || ended || done + waited_now >= count)
-            return RunResult{done, StopReason::Budget};
+            return RunResult{begun, StopReason::Budget};
         // Unicorn has no other reason to return. If it finds one, that is not a sleep.
         diag.stop("cpu error", read_reg(UC_ARM_REG_PC),
                   "core " + std::to_string(index) + ": the translator stopped with nothing asking it to");
-        return RunResult{done, StopReason::Fault};
+        return RunResult{begun, StopReason::Fault};
     }
 };
 
@@ -702,7 +723,7 @@ void ArmCore::map_ram(Addr base, std::uint8_t* host, std::size_t size) {
     s.ram.insert(it, Impl::RamRange{base, host, size});
 }
 
-RunResult ArmCore::run(std::uint64_t max_instructions) { return impl_->run(max_instructions, max_instructions); }
+RunResult ArmCore::run(std::uint64_t clocks) { return impl_->run(clocks, clocks); }
 RunResult ArmCore::run_to_branch(std::uint64_t count, std::uint64_t most) { return impl_->run(std::min(count, most), most); }
 
 void ArmCore::set_irq(unsigned line, bool level) {
@@ -732,14 +753,11 @@ std::uint64_t ArmCore::instructions() const {
 }
 std::uint64_t ArmCore::clocks() const {
     const Impl& s = *impl_;
-    return s.settled + (instructions() - s.settled_at) * s.cost + s.waited;
+    return (s.spent + (s.running ? s.progress().took + s.waited_now : 0)) / kParts;
 }
-void ArmCore::set_cost(unsigned clocks_each, unsigned device_read) {
-    Impl& s = *impl_;
-    s.settled = clocks() - s.waited;
-    s.settled_at = instructions();
-    s.cost = clocks_each;
-    s.read_cost = device_read;
+void ArmCore::set_cost(ArmCost each, unsigned device_read) {
+    impl_->shared->cost = each;
+    impl_->read_cost = device_read;
 }
 void ArmCore::apply(const ArmMaintenance& maintenance) {
     const Impl* const runs = impl_->shared->runs;

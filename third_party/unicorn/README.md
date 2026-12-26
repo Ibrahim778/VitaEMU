@@ -400,6 +400,25 @@ memory (`uc_ctl_set_tcg_buffer_size`).
 
 - `qemu/accel/tcg/translate-all.c`.
 
+### 0030-instructions-take-their-time.patch
+
+A run was so many instructions, and each took the same time. Now a run is so much *cost* (`uc_vita_run`), and the host says what an instruction costs
+(`uc_vita_set_cost`): it is asked when the instruction is translated, with its code, its address, its privilege and the 4 KiB
+of code around it. Without that, each costs 1 and a run is so many instructions as before.
+
+The count that a block takes its share of at its start (0011, 0027) is now two numbers in one word of 64 bits: what the
+run may still cost in the upper half, and how many instructions have begun in the lower one. So one addition does both. A block that costs more than what is left is run in a shorter form, as before; how many of its instructions that is
+is read from the table that every block has for finding the guest's pc, which now also has what the ones before cost. The run ends
+after the instruction with which the cost is used up. That one may cost more than was left, and `uc_vita_run` says how much. `uc_vita_progress` says, for a
+device access, how far the run is, what the access costs and where it is. Tested by `arm_costs`, `arm_clocks`,
+`arm_counts_at_any_length` and the machine's tests. With a cost of two clocks for all, the first 30 seconds of a console left the same memory
+as before the patch, in the same time but for 2 %.
+
+- `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/arm.h`, `qemu/unicorn_common.h`;
+  `qemu/include/exec/cpu-all.h`, `cpu-defs.h`, `exec-all.h`, `gen-icount.h`, `translator.h`; `qemu/include/hw/core/cpu.h`;
+  `qemu/accel/tcg/cpu-exec.c`, `translate-all.c`, `translator.c`; `qemu/softmmu/cpus.c`; `qemu/target/arm/translate.c`,
+  `translate-vfp.inc.c`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of

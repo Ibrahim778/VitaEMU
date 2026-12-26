@@ -9,6 +9,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -63,17 +64,20 @@ public:
         const auto host = std::chrono::steady_clock::now();
         const double busy = thread_seconds();
         const VitaMachine::Work& work = vm.work();
-        std::uint64_t arm = 0, arm_turns = 0;
+        std::uint64_t arm = 0, arm_turns = 0, arm_clocks = 0;
+        std::array<double, 4> load{};
         for (unsigned p = 1; p < 5; p++) {
             arm += work.instructions[p] - last_.instructions[p];
             arm_turns += work.turns[p] - last_.turns[p];
+            arm_clocks += work.clocks[p] - last_.clocks[p];
+            load[p - 1] = (work.busy[p] - last_.busy[p]) / 1e10;
         }
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
-        char text[320];
+        char text[400];
         std::snprintf(text, sizeof text,
-                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
+                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, %5.2f clocks each, cores %3.0f %3.0f %3.0f %3.0f %% busy, cmep %6.1f M in %5.2f M, venezia %6.1f M in %5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
                       static_cast<unsigned long long>(time / 1'000'000'000'000), std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6,
-                      arm_turns / 1e6, (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
+                      arm_turns / 1e6, arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0], load[1], load[2], load[3], (work.instructions[0] - last_.instructions[0]) / 1e6, (work.turns[0] - last_.turns[0]) / 1e6,
                       (work.instructions[5] - last_.instructions[5]) / 1e6, (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6, (motion - motion_) / 1e6, (work.slept - last_.slept) / 1e9);
         host_ = host;
         busy_ = busy;

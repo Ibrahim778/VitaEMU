@@ -13,7 +13,7 @@ still a guess. The console has four of these cores, each an `ArmCore` of its own
 - `tests/tests_arm.cpp`: every statement here that says "tested" is a test there, run
   on hand-assembled code.
 
-No Vita has been asked for any of the values on this page. Where the model and a real
+Only for "How long things take" was a Vita asked, a dev kit. Where the model and a real
 console may differ, the difference is a row in `docs/STANDINS.md`.
 
 ## The model
@@ -162,13 +162,35 @@ made by reading all of `os0`'s modules, is the table of `arm_kernel_registers_ar
 
 ## How long things take
 
-Once the guest has chosen its clock, an instruction takes **two clocks**, whatever it is, and a read of a device
-**0.2 us** besides, in which the core stands still (`ArmCore::set_cost`, `ArmCore::clocks`; `kArmClocks` and `kDeviceRead` in
-`src/machine/vita_machine.cpp`). The processor's private devices (`0x1A000000` on) answer at once, and nobody waits for a write.
-There are no caches to miss. Tested by `arm_clocks` and `vita_machine_arm_clock`.
+Once the guest has chosen its clock, an instruction takes what `arm_cost` says (`src/cpu/arm/arm_cost.cpp`), and a read of a
+device **0.2 us** besides, in which the core stands still (`kDeviceRead` in `src/machine/vita_machine.cpp`). The processor's
+private devices (`0x1A000000` on) answer at once, and nobody waits for a write.
 
-The two numbers are from a dev kit, where two programs of our own read the performance monitor through `libperf`. One core
-went at 444 MHz; each row is the thread's own clocks, without what it slept:
+**An instruction's cost** is asked once, when the code is translated, so it takes no time as the code runs. The core
+takes in two instructions a clock and begins each as soon as its registers are there and the unit that does it is free, two of
+them for plain arithmetic and one each for products, memory, floating point and branches. `arm_step` says what an instruction of ARM, Thumb, VFP or
+NEON reads and writes and which kind it is; for each of 63 kinds a table has how long the unit is busy and when the result can be used. The cost is what this
+instruction and the six after it take together, along the way that the code is likely to go (back at a conditional branch that
+goes back, on at one that goes forward), less what the six take without it. It is counted in eighths of a clock
+(`ArmCore::kParts`). Tested by `arm_steps`, `arm_costs`, `arm_costs_as_measured`, `arm_clocks` and `vita_machine_arm_clock`.
+
+**There are no caches to miss.** For what they would, each instruction has a share: an eighth of a clock in user code, and 1.25
+clocks in the kernel. The second one is set so that a start takes two clocks an instruction in the mean, as the table below says.
+
+The table of kinds is from a dev kit too. A program of our own ran 206 loops there, of one kind of instruction each, and 97 ordinary
+routines (sorting, searching, checksums, copying, matrices, sound, text), in ARM and in Thumb, and read the performance
+monitor. The loops gave the table; the routines are what it was checked with, and a few of its values were set by them:
+
+| Clocks an instruction, routines | Typically off by |
+|---|---|
+| Two for all, as it was before | a factor of 1.97 |
+| This table | a factor of 1.15, and none in the mean |
+
+That comparison had the misses that the kit counted added to it. What is still far off are loops of nothing but one odd thing: branches that do nothing but jump to the
+next few (up to 9 clocks there, 1 here), calls of an empty function (3.9 and 1.2), a load of what was stored just before (2.9 and 1.0), and
+`nop` and what is skipped by its condition (1 to 1.9 and 0.5).
+
+Whole pieces of work, from two more programs. One core went at 444 MHz; each row is the thread's own clocks, without what it slept:
 
 | Work | Clocks an instruction |
 |---|---|
@@ -183,8 +205,9 @@ went at 444 MHz; each row is the thread's own clocks, without what it slept:
 | Asking for a file's state; reading a folder | 6.1 to 6.8; 16 to 21, mostly standing still; why was not looked at |
 
 So user code takes about 1.2 and the kernel 1.5 to 3. During a start and while an application opens, nearly three quarters of the
-instructions here are the kernel's, and at rest on the home screen a little more than a third. Two is the mean for a start; it is too much for
-a program that only computes, and too little for one that misses the caches a lot.
+instructions here are the kernel's, and at rest on the home screen a little more than a third. With 1.2 and 2.3 for the two a start
+has two in the mean; here it is 1.98, and 1.7 at rest on the home screen, 1.9 to 2 in a film. What misses the caches a lot is too fast here.
+`--measure` prints the clocks an instruction took, and how busy each core was.
 
 A system call that reads a timer three times takes 887 clocks where one that reads nothing takes 627: 87 clocks a read,
 0.2 us. The user's own time functions, which read the same registers once or three times, differ by 80 clocks a read.

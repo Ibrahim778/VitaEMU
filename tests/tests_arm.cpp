@@ -13,7 +13,9 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
+#include "cpu/arm/arm_step.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -91,11 +93,14 @@ struct TestDevice : Device {
     Diagnostics* diag = nullptr;
     std::vector<Access> calls;  // pc unused
     std::function<void()> on_write;  // called for each write to 0x10, if set
+    std::function<void()> on_read;   // and for each read
     const char* name() const override { return "test device"; }
     std::uint32_t read(Addr offset, unsigned size) override {
         if (offset != 0x21)
             throw UnmappedOffset("test device", offset);
         calls.push_back({0, offset, size, false, 0x5A});
+        if (on_read)
+            on_read();
         return 0x5A;
     }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
@@ -169,9 +174,11 @@ struct Rig {
     bool said(const char* text) const { return diag.report().detail.find(text) != std::string::npos; }
 };
 
-// What the core takes, in its own clocks: two for an instruction and 25 times that to read a device,
-// but not one of its private ones. A run is shorter by what it waited.
+// What the core takes, in its own clocks: here two for any instruction and 50 to read a device,
+// but not one of its private ones. A run lasts so many clocks, with those that it waited.
 void arm_clocks() {
+    const ArmCost two = [](const ArmInstruction&) { return 2 * ArmCore::kParts; };
+    const ArmCost three = [](const ArmInstruction&) { return 3 * ArmCore::kParts; };
     const auto ldrb = [](unsigned rt, unsigned rn) { return 0xE5D0'0021u | rn << 16 | rt << 12; };
     Rig rig;
     rig.bus.map_device(0x1A00'0000, 0x100, rig.dev);
@@ -180,27 +187,27 @@ void arm_clocks() {
     rig.core.set_reg(4, 0x1A00'0000);
     rig.core.run(8);
     CHECK(rig.core.clocks() == 8 && rig.core.reg(0) == 2);  // one each, until it is told
-    rig.core.set_cost(2, 25);
+    rig.core.set_cost(two, 50);
     CHECK(rig.core.clocks() == 8);
     rig.core.run(1);
     CHECK(rig.core.clocks() == 8 + 52 && rig.core.instructions() == 9);
-    rig.core.run(3);
+    rig.core.run(6);
     CHECK(rig.core.clocks() == 8 + 58);
-    const RunResult r = rig.core.run(100);  // 52, 110, 168, 226: more than 200
+    const RunResult r = rig.core.run(200);  // 52, 110, 168, 226: more than 200
     CHECK(r.reason == StopReason::Budget && r.cycles == 13 && rig.core.instructions() == 25 && rig.core.clocks() == 66 + 226);
     CHECK(rig.core.reg(2) == 0x5A && rig.core.reg(0) == 6);
-    CHECK(rig.core.run(3).cycles == 3 && rig.core.run(28).cycles == 3);  // two more after the read
-    CHECK(rig.core.run(1).cycles == 1 && rig.core.run_to_branch(28, 100).cycles == 4 &&  // and to the branch
+    CHECK(rig.core.run(6).cycles == 3 && rig.core.run(56).cycles == 3);  // two more after the read
+    CHECK(rig.core.run(1).cycles == 1 && rig.core.run_to_branch(56, 200).cycles == 4 &&  // and to the branch
           !rig.diag.stopped());
 
-    // A write does not wait. What it changes counts from the next instruction on.
+    // A write does not wait. What it changes: a read from then on, an instruction from the next run on.
     Rig other;
-    other.dev->on_write = [&] { other.core.set_cost(3, 0); };
+    other.dev->on_write = [&] { other.core.set_cost(three, 0); };
     other.load(0, {0xE581'0010u /* str r0, [r1, #0x10] */, ldrb(2, 1), b(8, 8)});
     other.core.set_reg(1, kDevice);
-    other.core.set_cost(2, 25);
-    other.core.run(4);
-    CHECK(other.core.clocks() == 4 * 3 && other.core.instructions() == 4);
+    other.core.set_cost(two, 50);
+    CHECK(other.core.run(4).cycles == 2 && other.core.clocks() == 4);
+    CHECK(other.core.run(6).cycles == 2 && other.core.clocks() == 4 + 6);
 
     // The performance monitor's cycles are these; its instructions are not.
     const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
@@ -209,10 +216,167 @@ void arm_clocks() {
     seen.load(0, {mov_imm(0, 0), w(0, 12, 5), mov_imm(0, 0x68), w(0, 13, 1), 0xE3E0'0000u /* mvn r0, #0 */, w(0, 12, 1), mov_imm(0, 1), w(0, 12, 0),
                   get(5, 13, 0), get(6, 13, 2), ldrb(2, 1), get(7, 13, 0), get(8, 13, 2), b(0x34, 0x34)});
     seen.core.set_reg(1, kDevice);
-    seen.core.set_cost(2, 25);
+    seen.core.set_cost(two, 50);
     for (int n = 0; n < 14; n++)
         seen.core.run(1);
     CHECK(!seen.diag.stopped() && seen.core.reg(7) - seen.core.reg(5) == 3 * 2 + 50 && seen.core.reg(8) - seen.core.reg(6) == 3);
+}
+
+// Instructions that take different times. A run ends after the one with which its clocks are over, and
+// what comes when does not depend on how long the runs are.
+// What each instruction reads and writes, for its timing.
+void arm_steps() {
+    using K = ArmKind;
+    constexpr std::uint32_t f = ArmStep::kFlags;
+    const auto regs = [](std::initializer_list<unsigned> l) { std::uint32_t v = 0; for (unsigned n : l) v |= 1u << n; return v; };
+    const auto is = [](const ArmStep& s, K kind, std::uint32_t reads, std::uint32_t late, std::uint32_t writes, std::uint32_t base = 0) {
+        return s.kind == kind && s.reads == reads && s.late == late && s.writes == writes && s.base == base;
+    };
+    const auto arm = [](std::uint32_t code) { return arm_step(code, ArmCode::Arm, 0x1000); };
+    const auto t16 = [](std::uint32_t code) { return arm_step(code, ArmCode::Thumb16, 0x1000); };
+    const auto t32 = [](std::uint32_t code) { return arm_step(code, ArmCode::Thumb32, 0x1000); };
+    CHECK(is(arm(0xE082'2003), K::Alu, regs({2, 3}), 0, regs({2})));                          // add r2, r2, r3
+    CHECK(is(arm(0xE092'2103), K::AluShifted, regs({2, 3}), 0, regs({2}) | f));               // adds r2, r2, r3, lsl #2
+    CHECK(is(arm(0xE1A0'2315), K::AluByRegister, regs({3, 5}), 0, regs({2})));                // lsl r2, r5, r3
+    CHECK(is(arm(0x0285'2001), K::Alu, regs({2, 5}) | f, 0, regs({2})));                      // addeq r2, r5, #1: r2 may stay
+    CHECK(is(arm(0xE150'0002), K::Alu, regs({0, 2}), 0, f));                                  // cmp r0, r2
+    CHECK(is(arm(0xE022'6695), K::Multiply, regs({5, 6}), 0, regs({2})) || is(arm(0xE022'6695), K::Multiply, regs({5, 6}), regs({6}), regs({2})));  // mla r2, r5, r6, r6
+    CHECK(is(arm(0xE083'2695), K::MultiplyLong, regs({5, 6}), 0, regs({2, 3})));              // umull r2, r3, r5, r6
+    CHECK(is(arm(0xE4D1'3001), K::LoadNarrow, regs({1}), 0, regs({3}), regs({1})));           // ldrb r3, [r1], #1
+    CHECK(is(arm(0xE580'3004), K::Store, regs({0}), regs({3}), 0));                           // str r3, [r0, #4]
+    CHECK(is(arm(0xE92D'4070), K::StoreMany, regs({13}), regs({4, 5, 6, 14}), 0, regs({13})));  // push {r4-r6, lr}
+    CHECK(arm(0xE92D'4070).registers == 4 && arm(0xE8BD'8070).ends && arm(0xE8BD'8070).registers == 4);  // pop {r4-r6, pc}
+    CHECK(arm(0xEAFF'FFFE).goes && arm(0xEAFF'FFFE).next == 0x1000 && !arm(0xEAFF'FFFE).thumb);  // b .
+    CHECK(arm(0x1AFF'FFFB).goes && arm(0x1AFF'FFFB).next == 0xFF4);                           // bne, back: likely taken
+    CHECK(!arm(0x1A00'0002).goes && arm(0x1A00'0002).next == 0x1004);                         // bne, on: likely not
+    CHECK(arm(0xFA00'0000).goes && arm(0xFA00'0000).thumb && arm(0xFA00'0000).next == 0x1008);  // blx to Thumb
+    CHECK(arm(0xE12F'FF1E).ends && arm(0xE12F'FF1E).reads == regs({14}));                     // bx lr
+    CHECK(is(arm(0xEE1D'2F70), K::Coprocessor, 0, 0, regs({2})));                             // mrc p15, 0, r2, c13, c0, 3
+    const ArmStep add = arm(0xEE30'0A20), mla = arm(0xEE40'0AA1), load = arm(0xED94'4B02), many = arm(0xEC94'4B08), quad = arm(0xF240'8DE2);
+    CHECK(add.kind == K::FloatAdd && add.reads_f == 3 && add.writes_f == 1);                   // vadd.f32 s0, s0, s1
+    CHECK(mla.kind == K::FloatMultiplyAdd && mla.reads_f == 0xA && mla.late_f == 2 && mla.writes_f == 2);  // vmla.f32 s1, s1, s3
+    CHECK(load.kind == K::FloatLoad && load.reads == regs({4}) && load.writes_f == 0x300);     // vldr d4, [r4, #8]
+    CHECK(many.kind == K::FloatLoadMany && many.registers == 8 && many.writes_f == 0xFF00);    // vldmia r4, {d4-d7}
+    CHECK(quad.kind == K::VectorFloatAddQ && quad.reads_f == 0xFFull << 32 && quad.writes_f == 0xFull << 48);  // vadd.f32 q12, q8, q9
+    CHECK(is(t16(0x18D2), K::Alu, regs({2, 3}), 0, regs({2}) | f) && t16(0x18D2).size == 2);    // adds r2, r2, r3
+    CHECK(is(t16(0xB570), K::StoreMany, regs({13}), regs({4, 5, 6, 14}), 0, regs({13})));       // push {r4-r6, lr}
+    CHECK(t16(0xD1FB).goes && t16(0xD1FB).next == 0xFFA && t16(0xD1FB).thumb);                  // bne
+    CHECK(is(t32(0xF851'2B04), K::Load, regs({1}), 0, regs({2}), regs({1})));                   // ldr r2, [r1], #4
+    CHECK(is(t32(0xF8C1'0010), K::Store, regs({1}), regs({0}), 0));                             // str.w r0, [r1, #0x10]
+    CHECK(t32(0xF000'F800).kind == K::Call && t32(0xF000'F800).next == 0x1004 && t32(0xF000'F800).writes == regs({14}));  // bl
+    const ArmStep same = t32(0xEF40'8DE2);
+    CHECK(same.kind == quad.kind && same.reads_f == quad.reads_f && same.writes_f == quad.writes_f);
+}
+
+// Clocks an instruction, as programs of our own took on a dev kit.
+void arm_costs_as_measured() {
+    // The middle of a page full of the same few instructions, which end with a branch back when they are a loop.
+    const auto clocks = [](std::vector<std::uint32_t> code, ArmCode written = ArmCode::Arm) {
+        std::vector<std::uint8_t> page;
+        const auto put = [&page](std::uint32_t v) { page.push_back(static_cast<std::uint8_t>(v)), page.push_back(static_cast<std::uint8_t>(v >> 8)); };
+        const std::size_t size = written == ArmCode::Thumb16 ? 2 : 4, round = code.size() * size;
+        while (page.size() < 0x1000)
+            for (std::uint32_t c : code) {
+                put(written == ArmCode::Thumb32 ? c >> 16 : c);
+                if (size == 4)
+                    put(written == ArmCode::Thumb32 ? c : c >> 16);
+            }
+        page.resize(0x1000);
+        unsigned parts = 0;
+        for (std::size_t i = 0; i < code.size(); i++)
+            parts += arm_work({code[i], written, static_cast<std::uint32_t>(0x8000 + 0x800 / round * round + i * size), false, page.data()});
+        return parts / 8.0 / static_cast<double>(code.size());
+    };
+    const auto near = [](double here, double kit, double within) { return here > kit * (1 - within) && here < kit * (1 + within); };
+    CHECK(near(clocks({0xE282'2001, 0xE283'3001, 0xE287'7001, 0xE288'8001}), 0.50, 0.05));  // add r2, r2, #1 and so on: two at once
+    CHECK(near(clocks({0xE082'2003}), 0.99, 0.05));                                         // add r2, r2, r3: each waits for the last
+    CHECK(near(clocks({0x18D2}, ArmCode::Thumb16), 0.99, 0.05));                            // the same in Thumb
+    CHECK(near(clocks({0xE1A0'2312}), 1.97, 0.05));                                         // lsl r2, r2, r3
+    CHECK(near(clocks({0xE002'0392}), 3.88, 0.1));                                          // mul r2, r2, r3
+    CHECK(near(clocks({0xE002'0695, 0xE003'0695}), 1.94, 0.1));                             // mul r2, r5, r6; mul r3, r5, r6
+    CHECK(near(clocks({0xE594'2004, 0xE594'3008}), 0.98, 0.05));                            // ldr r2, [r4, #4]; ldr r3, [r4, #8]
+    CHECK(near(clocks({0xE599'9000}), 3.88, 0.1));                                          // ldr r9, [r9]
+    CHECK(near(clocks({0xE584'2004, 0xE584'3008}), 0.98, 0.05));                            // str, str
+    CHECK(near(clocks({0xE894'006C}), 1.92, 0.1));                                          // ldm r4, {r2, r3, r5, r6}
+    CHECK(near(clocks({0xEE30'0A20}), 4.85, 0.1));                                          // vadd.f32 s0, s0, s1
+    CHECK(near(clocks({0xEE80'0A20}), 14.77, 0.1));                                         // vdiv.f32 s0, s0, s1
+    CHECK(near(clocks({0xF240'8DE2, 0xF240'ADE2}), 1.94, 0.1));                             // vadd.f32 q12, q8, q9; vadd.f32 q13, q8, q9
+    CHECK(near(clocks({0xF3BF'8F5F}, ArmCode::Thumb32), 8.34, 0.1));                        // dmb sy
+    CHECK(near(clocks({0xE594'0000, 0xE594'4004, 0xE081'1000, 0xE354'0000, 0x1AFF'FFFA}), 0.84, 0.3));  // a loop that adds up a list
+    // Without the code around it, at the end of a page, and with bytes that are no code, it still has an answer.
+    const std::vector<std::uint8_t> ones(0x1000, 0xFF);
+    CHECK(arm_work({0xE082'2003, ArmCode::Arm, 0x8000, false, nullptr}) >= 1);
+    for (std::uint32_t at = 0xFF0; at < 0x1000; at += 2)
+        CHECK(arm_work({0x18D2, ArmCode::Thumb16, 0x8000 + at, false, ones.data()}) >= 1 && arm_work({0xF000'F800, ArmCode::Thumb32, 0x8000 + at, true, ones.data()}) >= 1);
+    // What the caches miss is more in the kernel than elsewhere.
+    const ArmInstruction user{0xE082'2003, ArmCode::Arm, 0x8000, false, ones.data()}, kernel{0xE082'2003, ArmCode::Arm, 0x8000, true, ones.data()};
+    CHECK(arm_work(user) == arm_work(kernel) && arm_cost(user) > arm_work(user) && arm_cost(kernel) > arm_cost(user) && arm_cost(kernel) < 4096);
+}
+
+void arm_costs() {
+    const ArmCost cost = [](const ArmInstruction& at) -> unsigned {
+        const auto [code, written, address, privileged, page] = at;
+        // The page is the one that the instruction is in.
+        const std::uint8_t* here = page + address % 0x1000;
+        CHECK((written == ArmCode::Arm ? here[0] | here[1] << 8 | here[2] << 16 | std::uint32_t{here[3]} << 24
+               : written == ArmCode::Thumb16 ? here[0] | std::uint32_t{here[1]} << 8 : here[2] | here[3] << 8 | here[0] << 16 | std::uint32_t{here[1]} << 24) == code);
+        if (written == ArmCode::Thumb16)
+            return code == 0x3001 ? 5 : 9;  // adds r0, #1
+        if (written == ArmCode::Thumb32)
+            return code == 0xF8C1'0010u ? 21 : 13;  // str.w r0, [r1, #0x10]
+        const unsigned more = privileged ? 0 : 1;
+        switch (code >> 24 & 0xF) {
+        case 2: return 4 + more;    // add, sub, movs
+        case 0xA: return 11 + more;  // b
+        case 0xF: return 100;       // svc
+        default: return 30 + more;
+        }
+    };
+    // Half a clock, half a clock, 11 eighths: 19 eighths a round.
+    Rig rig;
+    rig.load(0, {add_imm(0, 0, 1), add_imm(2, 2, 1), b(8, 0)});
+    rig.core.set_cost(cost, 0);
+    CHECK(rig.core.run(1).cycles == 2 && rig.core.clocks() == 1);
+    CHECK(rig.core.run(1).cycles == 1 && rig.core.clocks() == 2 && rig.core.pc() == 0);                       // 19: the branch takes more
+    CHECK(rig.core.run(1).cycles == 2 && rig.core.clocks() == 3);                                             // 27
+    CHECK(rig.core.run(100).cycles == 126 && rig.core.clocks() == 103);                                       // 43 rounds and 2 are 825, 103 clocks
+    CHECK(rig.core.instructions() == 131 && rig.core.reg(0) == 44 && rig.core.reg(2) == 44);
+    CHECK(rig.core.run_to_branch(1, 100).cycles == 1 && rig.core.pc() == 0 && rig.core.clocks() == 104);      // 836
+    CHECK(rig.core.run_to_branch(2, 3).cycles == 3 && rig.core.pc() == 0 && rig.core.clocks() == 106);        // 855
+    CHECK(rig.core.run_to_branch(1, 1).cycles == 1 && rig.core.pc() == 4 && rig.core.clocks() == 107);        // 859
+    CHECK(rig.core.run_to_branch(1, 1).cycles == 2 && rig.core.pc() == 0 && rig.core.clocks() == 109);        // 874
+    rig.core.reset();
+    rig.core.set_cost(nullptr, 0);
+    CHECK(rig.core.run(6).cycles == 6 && rig.core.clocks() == 115 && rig.core.instructions() == 138 + 6);
+
+    // Exceptions, an abort and a device in the middle of a stretch, in both instruction sets.
+    const auto seen = [&](std::uint64_t (*length)(std::uint32_t& state), std::uint32_t state) {
+        Rig r;
+        r.load(0, {b(0, 0x100), b(4, 4), 0xE1B0'F00Eu /* svc: movs pc, lr */, b(0xC, 0xC), 0xE25E'F004u /* data abort: subs pc, lr, #4 */});
+        r.load(0x100, {add_imm(0, 0, 1), 0xE5D1'4021u /* ldrb r4, [r1, #0x21] */, add_imm(2, 2, 1), 0xEF00'0000u, add_imm(2, 2, 1), 0xE581'2010u /* str r2, [r1, #0x10] */,
+                       add_imm(3, 3, 1), 0xE28F'C001u /* add r12, pc, #1 */, 0xE12F'FF1Cu /* bx r12 */,
+                       0xF8C1'3001u /* adds r0, #1; str.w r0, [r1, #0x10] */, 0x3001'0010u /* adds */, 0x3001'DF00u /* svc; adds */, 0x46C0'3001u /* adds; nop */, 0x46C0'4778u /* bx pc; nop */,
+                       add_imm(3, 3, 1), 0xE195'6F9Fu /* ldrex r6, [r5], not aligned */, add_imm(3, 3, 1), b(0x144, 0x100)});
+        r.core.set_reg(1, kDevice);
+        r.core.set_reg(5, 0x202);
+        r.core.set_cost(cost, 7);
+        std::vector<std::uint64_t> when;
+        r.dev->on_write = r.dev->on_read = [&] { when.push_back(r.core.instructions()), when.push_back(r.core.clocks()), when.push_back(r.core.reg(0)); };
+        while (r.core.clocks() < 20'000 && !r.diag.stopped())
+            r.core.run(length(state));
+        CHECK(!r.diag.stopped() && when.size() > 1000);
+        when.resize(900);
+        return when;
+    };
+    const std::vector<std::uint64_t> whole = seen([](std::uint32_t&) -> std::uint64_t { return 100'000; }, 0);
+    CHECK(seen([](std::uint32_t&) -> std::uint64_t { return 1; }, 0) == whole);
+    for (std::uint32_t seed = 1; seed < 20; seed++)
+        CHECK(seen([](std::uint32_t& s) -> std::uint64_t { return (s = s * 1'103'515'245 + 12'345) >> 16 & 63; }, seed) == whole);
+    CHECK(whole[0] == 2 && whole[1] == (11 + 4) / 8 && whole[2] == 1);                                // b, add; and then the read, which takes 7 clocks more
+    CHECK(whole[3] == 7 && whole[4] == (15 + 30 + 56 + 4 + 100 + 30 + 4) / 8);                        // add, svc, movs, add
+    CHECK(whole[6] == 12 && whole[7] == (239 + 30 + 4 + 4 + 30 + 5) / 8 && whole[8] == 2);            // str, two adds, bx, adds
+    const std::uint64_t thumb = 5 + 21 + 5 + 9 + 30 + 5 + 5 + 9 + 9, last = 4 + 30 + 4 + 4 + 11;
+    CHECK(whole[9] == 2 + 24 && whole[10] == (239 + 30 + 4 + 4 + 30 + thumb + last + 4) / 8);      // a round later
 }
 
 void arm_runs_counted() {
@@ -3105,6 +3269,9 @@ void arm_exception_storm_ends() {
 void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_runs_counted"] = arm_runs_counted;
     tests["arm_clocks"] = arm_clocks;
+    tests["arm_costs"] = arm_costs;
+    tests["arm_steps"] = arm_steps;
+    tests["arm_costs_as_measured"] = arm_costs_as_measured;
     tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
     tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
     tests["arm_long_chains"] = arm_long_chains;

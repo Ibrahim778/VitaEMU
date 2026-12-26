@@ -93,8 +93,10 @@ constexpr unsigned kMailboxInterrupt = 200;       // the Cmep's mailbox word is 
 // 30 on. A turn cut inside a block costs a translation of its own. (kLook 4 passes
 // vita_machine_meeting too, 0 does not.)
 constexpr std::uint64_t kClose = 8, kLook = 16, kCloseOn = 8;
-// What an ARM instruction takes on average, and a read of a device besides, once the guest has
-// chosen its clock. Measured on a dev kit (docs/hardware/cortex-a9.md, "How long things take").
+// An ARM instruction takes a clock until the guest has chosen the clock, and what arm_cost says from
+// then on: about kArmClocks, which only the length of the turns goes by, and half a clock at least. A
+// read of a device takes kDeviceRead besides. Measured on a dev kit (docs/hardware/cortex-a9.md, "How
+// long things take").
 constexpr unsigned kArmClocks = 2;
 constexpr Picoseconds kDeviceRead = 200'000;
 constexpr std::uint64_t kSharedSlice = 256;       // a lone ARM core's slice while the Cmep is awake
@@ -420,7 +422,7 @@ void VitaMachine::map_vip() {
         arm_clock_ = kSecond / hz;
         arm_instruction_ = kArmClocks * arm_clock_;
         for (const auto& core : cores_)
-            core->set_cost(kArmClocks, static_cast<unsigned>(kDeviceRead / arm_instruction_));
+            core->set_cost(&arm_cost, static_cast<unsigned>(kDeviceRead / arm_clock_));
     };
     p.on_venezia_clock = [this](unsigned mhz) {
         const Picoseconds at = std::max(time_[kVenezia], now());
@@ -1020,7 +1022,7 @@ std::uint64_t VitaMachine::until_event(unsigned processor) const {
                              : processor == kVenezia ? std::max<Picoseconds>(venezia_instruction_, 1)
                              : processor == kVip     ? std::max<Picoseconds>(vip_instruction_, 1)
                              : processor == kPsp     ? kermit_->cycle_time()
-                                                     : arm_instruction_;
+                                                     : arm_clock_;
     return (at - time_[processor] + each - 1) / each;
 }
 
@@ -1217,7 +1219,7 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
                                             : "arm: the four cores are held in reset");
 }
 
-// `count` instructions; an ARM core goes on from there to the next branch, but not beyond `most`.
+// `count` instructions, or clocks for an ARM core, which goes on from there to the next branch, but not beyond `most`.
 RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::uint64_t most) {
     running_ = processor;
     sev_ = false;
@@ -1243,10 +1245,13 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
         cmep.diag.select_processor(0);
         throw;
     }
-    time_[processor] += processor == kPsp ? psp_time
-                                          : elapsed(processor, is_arm(processor) ? spent(processor) - slice_start_ : result.cycles, cmep_remainder_);
+    const std::uint64_t clocks = is_arm(processor) ? spent(processor) - slice_start_ : result.cycles;
+    const Picoseconds took = processor == kPsp ? psp_time : elapsed(processor, clocks, cmep_remainder_);
+    time_[processor] += took;
     work_.turns[processor]++;
     work_.instructions[processor] += result.cycles;
+    work_.clocks[processor] += clocks;
+    work_.busy[processor] += took;
     if (is_arm(processor)) {
         std::uint64_t& left = unlooked_[processor - kArm0];
         left = result.reason == StopReason::Sleep ? 0 : left - std::min(left, result.cycles);
@@ -1374,8 +1379,11 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             }
             woken_ &= ~(1u << p);
             // What is due on the clock comes after the same instruction however long the turns are.
-            const std::uint64_t wanted = (p == kVenezia || p == kVip) && !asleep_still ? turns_alone(p) : slice(p), left = std::min(until_event(p), max_instructions - done);
-            const RunResult result = run_slice(p, std::min(wanted, left), is_arm(p) && stays_close() ? std::min(wanted + kCloseOn, left) : left);
+            // An ARM core's turn is so many clocks, those of the instructions that it is to have.
+            const std::uint64_t each = is_arm(p) ? arm_instruction_ / arm_clock_ : 1, allowed = max_instructions - done;
+            const std::uint64_t wanted = each * ((p == kVenezia || p == kVip) && !asleep_still ? turns_alone(p) : slice(p));
+            const std::uint64_t left = std::min(until_event(p), each == 1 ? allowed : std::max<std::uint64_t>(allowed / 2, 1));
+            const RunResult result = run_slice(p, std::min(wanted, left), is_arm(p) && stays_close() ? std::min(wanted + each * kCloseOn, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it
                 asleep_still |= 1u << p;

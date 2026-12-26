@@ -20,6 +20,7 @@
 #include "core/bus.h"
 #include "core/scheduler.h"
 #include "cpu/arm/arm_core.h"
+#include "cpu/arm/arm_cost.h"
 #include "hw/arm/gic.h"
 #include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
@@ -210,7 +211,8 @@ public:
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
     struct Work {
-        std::array<std::uint64_t, 8> turns = {}, instructions = {};
+        std::array<std::uint64_t, 8> turns = {}, instructions = {}, clocks = {};
+        std::array<Picoseconds, 8> busy = {};  // awake, by the machine's clock
         std::uint64_t sleeps = 0;
         Picoseconds slept = 0;
     };
@@ -245,9 +247,9 @@ public:
     // cores working together stay as close as they do on hardware (the secure kernel boot
     // loader's barriers follow each other after 30 instructions, and count on it). When it is the only one its slice is 256 instructions while the Cmep is awake,
     // so that what it sees of the Cmep does not depend on the options, and
-    // options.arm_slice when nothing else is awake at all. An ARM slice can end up to
-    // four instructions late (ArmCore::run), so the total can pass max_instructions by
-    // that.
+    // options.arm_slice when nothing else is awake at all. These are numbers of average
+    // instructions: an ARM core is given so many clocks (ArmCore::run). As an instruction may
+    // take only half of one, the total can pass max_instructions by one.
     // A processor's time advances by what it ran. One that is asleep, or an ARM core in
     // reset, has the machine's time, and is looked at again before each slice of
     // another. `scheduler` is advanced to the smallest time of the processors that are

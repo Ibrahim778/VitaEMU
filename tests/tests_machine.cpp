@@ -3846,8 +3846,8 @@ void vita_machine_event_for_nobody() {
         throw TestFailure(std::to_string(m.work().turns[1]) + " turns for " + std::to_string(m.work().instructions[1]) + " instructions");
 }
 
-// The guest's choice of clock, and its divider, from inside a slice: two clocks an instruction, and
-// 0.2 us more for a read of a device that is not one of the processor's own.
+// The guest's choice of clock, and its divider, from inside a slice: the instructions take their clocks
+// at each, and a read of a device that is not one of the processor's own 0.2 us more.
 void vita_machine_arm_clock() {
     const auto time_of = [](std::uint32_t selector, std::uint32_t divider, std::uint64_t slice, std::uint32_t device = 0) {
         MachineOptions o = small();
@@ -3884,20 +3884,23 @@ void vita_machine_arm_clock() {
     };
     for (const std::uint64_t slice : {7u, 256u}) {
         const Picoseconds fast = time_of(14, 0, slice), slow = time_of(7, 0, slice), half = time_of(7, 8, slice);
-        CHECK(slow - fast > 2000 * (3003 - 2252) && slow - fast < 2020 * (3003 - 2252));
-        CHECK(half - slow > 2000 * 3003 && half - slow < 2020 * 3003);
+        const Picoseconds clocks = (half - slow) / 3003;  // of a thousand `nop` in the kernel
+        CHECK(clocks > 1700 && clocks < 1800 && half - slow == clocks * 3003);
+        // The clock is chosen a few instructions before the divider.
+        const auto fits = [clocks](Picoseconds more, Picoseconds ps) { return more >= clocks * ps && more < (clocks + 20) * ps; };
+        CHECK(fits(slow - fast, 3003 - 2252));
         CHECK(half == time_of(7, 8, 1000));
         CHECK(time_of(8, 0, slice) == fast && time_of(10, 0, slice) == slow);
         for (const auto& [selector, ps] : {std::pair{12u, 8000}, {13u, 4000}})
-            CHECK(time_of(selector, 0, slice) - slow > 2000 * (ps - 3003) && time_of(selector, 0, slice) - slow < 2020 * (ps - 3003));
+            CHECK(fits(time_of(selector, 0, slice) - slow, ps - 3003));
         for (const std::uint32_t selector : {9u, 15u})
-            CHECK(slow - time_of(selector, 0, slice) > 2000 * (3003 - 2000) && slow - time_of(selector, 0, slice) < 2020 * (3003 - 2000));
+            CHECK(fits(slow - time_of(selector, 0, slice), 3003 - 2000));
         for (const std::uint32_t selector : {0u, 2u, 11u, 16u})
             CHECK(time_of(selector, 0, slice) == 0);  // nobody knows these
         CHECK(time_of(7, 16, slice) == 0);
         // The level 2 cache's controller, then a timer: 66 and 88 whole clocks make 0.2 us.
         const Picoseconds own = time_of(7, 0, slice, 0x1A00'2000);
-        CHECK(own - slow > 200 * 3003 && own - slow < 210 * 3003);
+        CHECK(own - slow > 200 * 3003 && own - slow < 250 * 3003);
         CHECK(time_of(7, 0, slice, 0xE20B'6000) - own == 100 * 66 * 3003);
         CHECK(time_of(14, 0, slice, 0xE20B'6000) - time_of(14, 0, slice, 0x1A00'2000) == 100 * 88 * 2252);
     }
