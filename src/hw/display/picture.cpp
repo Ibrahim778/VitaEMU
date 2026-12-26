@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "common/bytes.h"
+#include "hw/display/pixel_rows.h"
 
 namespace vitaemu {
 
@@ -170,6 +171,30 @@ bool fits(const Surface& s) { return s.width && s.height && s.width <= kLargest 
 
 }  // namespace
 
+std::vector<Stretch> stretches(const Surface& s) {
+    if (!fits(s))
+        return {};
+    const std::uint64_t width = s.width;
+    const auto rows = [](Addr at, std::uint64_t bytes, unsigned padding, std::uint64_t count) { return Stretch{at, (bytes + padding) * (count - 1) + bytes}; };
+    if (s.format == kVipPicture) {
+        Addr first = 0;
+        if (!vip_place(s, first))
+            return {};
+        return {rows(first, width * 2, 0x2000 - s.width * 2, (s.height + 15) / 16 * 12)};
+    }
+    if (s.format == kMacroblocks)
+        return macroblocks_fit(s) ? std::vector{rows(s.at[0], width * 16, s.padding * 16, s.height / 16), rows(s.at[1], width * 8, s.chroma_padding * 8, s.height / 16)} : std::vector<Stretch>{};
+    if (const Packed* p = packed(s.format))
+        return {rows(s.at[0], width * p->bytes, s.padding, s.height)};
+    Chroma c;
+    if (!chroma_of(s.format, c) || s.width < c.across || s.height < c.down)
+        return {};
+    std::vector<Stretch> out{rows(s.at[0], width, s.padding, s.height)};
+    for (unsigned plane = 1; plane <= c.planes; plane++)
+        out.push_back(rows(s.at[plane], width / c.across * (c.planes == 1 ? 2 : 1), s.chroma_padding, s.height / c.down));
+    return out;
+}
+
 PixelKind kind_of(std::uint32_t format) {
     Chroma c;
     if (format == kVipPicture || format == kMacroblocks)
@@ -195,6 +220,12 @@ bool load_surface(Bus& bus, const Surface& from, Planes& to) {
         for (unsigned y = 0; y < from.height; y++) {
             if (!bus.read_block(from.at[0] + static_cast<Addr>(y * (row.size() + from.padding)), row))
                 return false;
+            if (p->alpha_bits == 8) {  // all of 8 bits, green in the middle
+                const std::size_t start = y * width;
+                split_row(row.data(), p->shift[0], p->shift[2],
+                          {&to.c[0][start], &to.c[1][start], &to.c[2][start], &to.alpha[start]}, width);
+                continue;
+            }
             for (std::size_t x = 0; x < width; x++) {
                 const std::uint32_t v = p->bytes == 4 ? rd32(row, 4 * x) : row[2 * x] | std::uint32_t{row[2 * x + 1]} << 8;
                 for (unsigned i = 0; i < 3; i++)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -365,13 +366,11 @@ void VitaMachine::map_lowio() {
 }
 
 void VitaMachine::map_display() {
-    // The panel's picture is 1050 by 594 clocks of 37.385 MHz, of which three counts of a
-    // line are one: 59.9 pictures a second. Nothing is connected to HDMI before attach_hdmi.
-    constexpr Picoseconds kPanelClock = 8916;
+    // Each head's clock is made by its words in pervasive. Nothing is connected to HDMI before attach_hdmi.
     static constexpr unsigned kDsiInterrupt[2] = {213, 210}, kIftuInterrupt[2] = {204, 206};
     for (unsigned head = 0; head < 2; head++) {
         iftu_[head] = std::make_shared<IftuHead>(head, arm_bus, cmep.diag);
-        dsi_[head] = std::make_shared<Dsi>(head, head ? 0 : kPanelClock, cmep.diag, scheduler, [this] { return now(); });
+        dsi_[head] = std::make_shared<Dsi>(head, 0, cmep.diag, scheduler, [this] { return now(); });
         iftu_[head]->on_interrupt = [this, head](unsigned plane, bool level) { gic_->set_line(kIftuInterrupt[head] + plane, level); };
         iftu_[head]->scanning = [dsi = dsi_[head].get()] { return dsi->scanning(); };
         dsi_[head]->on_interrupt = [this, head](bool level) { gic_->set_line(kDsiInterrupt[head], level); };
@@ -383,13 +382,14 @@ void VitaMachine::map_display() {
                 gpu_->frame();
             if (head == 0)
                 sound_->hand_out(sound_frame(now()));
-            if (head == 0 && on_picture)
-                on_picture();
+            if (const auto& begins = head ? on_monitor_picture : on_picture)
+                begins();
         };
         dsi_[head]->on_alarm_set = [this] { wake_ends_slice(); };
         arm_bus.map_device(armmap::iftu0 + 0x10000 * head, 0x3000, iftu_[head]);
         arm_bus.map_device(armmap::dsi0 + 0x10000 * head, 0x1000, dsi_[head]);
     }
+    set_pixel_clock(0);
     const auto converter = std::make_shared<IftuConverter>(arm_bus, cmep.diag);
     const VipMemory pictures = [this](unsigned space) { return Addr{cmep.pervasive().peek(space ? 0x10F60 : 0x10F64)}; };
     converter->vip_memory = iftu_[0]->vip_memory = iftu_[1]->vip_memory = pictures;
@@ -704,8 +704,12 @@ void VitaMachine::attach_hdmi() {
     hdmi_->on_interrupt = [this](bool level) { cmep.gpio(0).set_input(kHdmiLine, level); };
     hdmi_->on_alarm_set = [this] { wake_ends_slice(); };
     hdmi_->stream = [dsi = dsi_[1].get()] { return dsi->running(); };
-    dsi_[1]->count_clock = [&p = std::as_const(cmep.pervasive())] {
-        const auto word = [&p](Addr offset) { return p.peek(0x3100 + offset); };
+    set_pixel_clock(1);
+}
+
+void VitaMachine::set_pixel_clock(unsigned head) {
+    dsi_[head]->count_clock = [&p = std::as_const(cmep.pervasive()), begin = Addr{head ? 0x3100u : 0x3180u}] {
+        const auto word = [&](Addr offset) { return p.peek(begin + offset); };
         return count_time({{word(0x00), word(0x04), word(0x08)}, word(0x24), {word(0x30), word(0x34), word(0x38)}, {word(0x40), word(0x44), word(0x48)}});
     };
 }
@@ -724,13 +728,53 @@ const char* VitaMachine::hdmi_dark() const { return hdmi_ ? hdmi_->dark() : "the
 bool VitaMachine::hdmi_picture(Picture& out) {
     if (hdmi_dark() || !shown_by(1, out))
         return false;
-    const bool limited = hdmi_->limited();
-    for (std::uint32_t& pixel : out.pixels) {
-        pixel = hdmi_->sent(pixel);
-        if (limited)
-            pixel = hdmi_full_range(pixel);
-    }
+    hdmi_->colours().show(out.pixels);
     return true;
+}
+
+std::function<bool(Picture&)> VitaMachine::hdmi_later() const {
+    if (hdmi_dark())
+        return nullptr;
+    // A head of its own, with the registers as they are now, and only the memory that they name.
+    struct Drawing {
+        struct Part {
+            Addr at;
+            std::size_t size;
+            std::shared_ptr<const std::uint8_t> bytes;
+        };
+        std::vector<Part> parts;
+        Bus bus;
+        Diagnostics diag;
+        IftuHead head{1, bus, diag};
+        HdmiColours colours;
+    };
+    const auto it = std::make_shared<Drawing>();
+    it->head.vip_memory = [begins = std::array{iftu_[1]->vip_memory(0), iftu_[1]->vip_memory(1)}](unsigned space) { return begins[space]; };
+    std::vector<Stretch> parts = it->head.take(*iftu_[1]);
+    std::ranges::sort(parts, {}, &Stretch::at);
+    for (std::size_t n = 0; n < parts.size();) {
+        const Addr at = parts[n].at;
+        std::uint64_t size = 0;
+        for (; n < parts.size() && parts[n].at - at <= size; n++)  // those that overlap are one
+            size = std::max(size, parts[n].at - at + parts[n].size);
+        if (auto bytes = arm_bus.kept_ram(at, static_cast<std::size_t>(size)))  // otherwise the drawing says so
+            it->parts.push_back({at, static_cast<std::size_t>(size), std::move(bytes)});
+    }
+    it->colours = hdmi_->colours();
+    return [it](Picture& out) {
+        // To scale it takes a while, and the machine soon draws the next one there. It is copied here
+        // because the GPU may still be at it, which the machine need not wait for.
+        for (const Drawing::Part& part : it->parts) {
+            const auto copy = std::make_shared<Ram>(part.size);
+            std::memcpy(copy->bytes().data(), part.bytes.get(), part.size);
+            it->bus.map_ram(part.at, copy, 0, part.size, "picture");
+        }
+        it->parts.clear();
+        if (!it->head.picture(out))
+            return false;
+        it->colours.show(out.pixels);
+        return true;
+    };
 }
 
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && shown_by(0, out); }

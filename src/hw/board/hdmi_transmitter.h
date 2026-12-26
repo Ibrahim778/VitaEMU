@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
@@ -15,6 +16,14 @@
 #include "hw/soc/i2c.h"
 
 namespace vitaemu {
+
+// What becomes of the colours between DSI and the monitor's screen.
+struct HdmiColours {
+    std::array<std::uint8_t, 24> converter{};
+    bool limited = false;  // black is 16 and white 235 on the cable
+    std::uint32_t sent(std::uint32_t pixel) const;  // a pixel of DSI's as it goes down the cable
+    void show(std::span<std::uint32_t> pixels) const;  // a whole picture, to what the screen has
+};
 
 class HdmiTransmitter {
 public:
@@ -37,7 +46,8 @@ public:
     // Is black 16 and white 235 in what it sends, by its own packet about the picture?
     bool limited() const;
     // A pixel of DSI's as it goes down the cable, after the chip's colour converter.
-    std::uint32_t sent(std::uint32_t pixel) const;
+    std::uint32_t sent(std::uint32_t pixel) const { return colours().sent(pixel); }
+    HdmiColours colours() const;
 
 private:
     struct Port;

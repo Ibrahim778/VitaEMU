@@ -801,11 +801,11 @@ void console_sleeps_between_runs() {
         request.out = [&](const std::string& line) { lines.push_back(line); };
         request.pace = [&](Picoseconds time) { now = time; };
         request.show = [&](const Picture&) { pictures++; };
-        request.show_later = [&](Glance it) {  // every other one is drawn here, and the others not at all
+        request.show_later = [&](RunRequest::Draw draw) {  // every other one is drawn here, and the others not at all
             Picture picture;
             if (pictures++ % 2)
-                it.draw(picture);
-            CHECK(it.width == 960 && it.height == 544 && (picture.pixels.empty() || picture.pixels.size() == 960 * 544));
+                draw(picture);
+            CHECK(picture.pixels.empty() || (picture.width == 960 && picture.height == 544 && picture.pixels.size() == 960 * 544));
         };
         request.quit = [&] { return now >= closed_at; };
         request.sleeping = asleep;

@@ -68,7 +68,11 @@ struct RunRequest {
     std::function<void(const Picture&)> show;
     // If it is there, it gets what can be drawn without the machine in place of `show`, and may do so
     // on another thread while the run goes on.
-    std::function<void(Glance)> show_later;
+    using Draw = std::function<void(Picture&)>;
+    std::function<void(Draw)> show_later;
+    // With `hdmi` and `show_later`: is the monitor's picture wanted in place of the panel's? A dark
+    // monitor's is black.
+    std::function<bool()> monitor_wanted;
     std::function<bool()> quit;
     // The machine's clock, told with each picture and each second: it may wait, to hold the
     // machine to the PC's clock (machine/pace.h). What the run does stays the same.
@@ -100,8 +104,9 @@ struct RunRequest {
     std::shared_ptr<CpNetwork> kit;
     // Where the last picture goes when the run is over, as a PNG file.
     std::optional<std::filesystem::path> picture_file;
-    // A monitor on HDMI, in from the start, and where the last picture on it goes. None: there is
-    // no transmitter either, and the firmware finds none. It needs `syscon`.
+    // A monitor on HDMI, in from the start. Without it there is no transmitter either, and the firmware
+    // finds none. It needs `syscon`. And where the last picture on it goes, if anywhere.
+    bool hdmi = false;
     std::optional<std::filesystem::path> hdmi_file;
     // What an ordinary Memory Stick holds, in the memory card slot from the start; none: the slot
     // is empty. It needs `syscon`. An `input` may take it out and put it in.

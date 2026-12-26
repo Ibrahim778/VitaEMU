@@ -1,20 +1,23 @@
 // A window with the panel's picture in it, on a thread of its own.
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "hw/board/controls.h"
-#include "hw/display/iftu.h"
 #include "hw/display/picture.h"
 
 class Window {
 public:
-    Window();   // throws std::runtime_error if there cannot be one
+    // With a monitor on HDMI, M goes over to its picture and back; `monitor_first` begins with it.
+    // Throws std::runtime_error if there cannot be a window.
+    explicit Window(bool has_monitor = false, bool monitor_first = false);
     ~Window();  // closes it
     void show(const vitaemu::Picture& picture);
-    void show_later(vitaemu::Glance picture);  // drawn on a thread of the window's
+    void show_later(std::function<void(vitaemu::Picture&)> draw);  // on a thread of the window's
     vitaemu::Controls controls() const;  // what the keys and the mouse hold now
     bool wants_more() const;  // open, and the last picture has been up for half of 1/60 of a second
+    bool monitor() const;     // its picture is wanted, not the panel's
     bool closed() const;      // by the user
 
 private:

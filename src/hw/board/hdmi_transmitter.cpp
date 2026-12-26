@@ -206,12 +206,12 @@ bool HdmiTransmitter::limited() const {
 
 // Bit 7 of the first byte has it on, and bits 5 and 6 double what comes out once or twice. For
 // red, green and blue each three factors, 4096 is 1, and what is added, in steps of a sixteenth.
-std::uint32_t HdmiTransmitter::sent(std::uint32_t pixel) const {
-    if (!(main_[kConverter] & 0x80))
+std::uint32_t HdmiColours::sent(std::uint32_t pixel) const {
+    if (!(converter[0] & 0x80))
         return pixel;
-    const unsigned doubled = main_[kConverter] >> 5 & 3;
+    const unsigned doubled = converter[0] >> 5 & 3;
     const auto number = [&](unsigned n) {  // 13 bits with a sign
-        const int v = (main_[kConverter + 2 * n] & 0x1F) << 8 | main_[kConverter + 2 * n + 1];
+        const int v = (converter[2 * n] & 0x1F) << 8 | converter[2 * n + 1];
         return v & 0x1000 ? v - 0x2000 : v;
     };
     std::uint32_t out = pixel & 0xFF000000;
@@ -222,6 +222,34 @@ std::uint32_t HdmiTransmitter::sent(std::uint32_t pixel) const {
         out |= static_cast<std::uint32_t>(std::clamp((sum * (1 << doubled) + 2048) >> 12, 0, 255)) << 8 * to;
     }
     return out;
+}
+
+void HdmiColours::show(std::span<std::uint32_t> pixels) const {
+    const auto one = [&](std::uint32_t pixel) { return limited ? hdmi_full_range(sent(pixel)) : sent(pixel); };
+    // The firmware's converter does not mix the colours: then each of the three has a table.
+    bool apart = true;
+    for (unsigned n = 0; n < 11 && converter[0] & 0x80; n++)
+        apart = apart && (n % 4 == 3 || n % 5 == 0 || !((converter[2 * n] & 0x1F) | converter[2 * n + 1]));
+    if (!apart) {
+        for (std::uint32_t& pixel : pixels)
+            pixel = one(pixel);
+        return;
+    }
+    std::array<std::array<std::uint32_t, 256>, 3> table;
+    for (std::uint32_t v = 0; v < 256; v++) {
+        const std::uint32_t grey = one(v * 0x01'0101);
+        for (unsigned c = 0; c < 3; c++)
+            table[c][v] = grey & 0xFFu << 8 * c;
+    }
+    for (std::uint32_t& pixel : pixels)
+        pixel = (pixel & 0xFF00'0000) | table[0][pixel & 0xFF] | table[1][pixel >> 8 & 0xFF] | table[2][pixel >> 16 & 0xFF];
+}
+
+HdmiColours HdmiTransmitter::colours() const {
+    HdmiColours c;
+    std::copy_n(main_.begin() + kConverter, c.converter.size(), c.converter.begin());
+    c.limited = limited();
+    return c;
 }
 
 std::uint8_t HdmiTransmitter::read(unsigned map, std::uint8_t at) {

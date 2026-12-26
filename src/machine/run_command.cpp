@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -206,7 +207,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         throw std::invalid_argument("this console has the identity of a real one: it goes on the internet only with --network-imported");
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
-    if (request.hdmi_file && !request.syscon)
+    if (request.hdmi && !request.syscon)
         throw std::invalid_argument("the monitor needs the syscon's firmware");
     if (request.memory_stick && !request.syscon)
         throw std::invalid_argument("the memory stick needs the syscon's firmware");
@@ -225,7 +226,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say(request.kit ? "controller: the kit does as a PS TV and does not hear its own buttons; the PC on --kit-port has to press them"
                         : "controller: the kit does as a PS TV; the buttons and sticks come from a controller on a PC");
     }
-    Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi_file.has_value(), request.memory_stick != nullptr);
+    Plugs plugs(request.usb != nullptr, request.network != nullptr, request.hdmi, request.memory_stick != nullptr);
     plugs.check(request.input);
     MachineOptions options = request.machine;
     if (request.arm_slice)
@@ -351,6 +352,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     Meter meter;
     Picture shown;  // kept from one frame to the next: it is 2 MB
+    const auto picture_wanted = [&] { return request.show && !leaving && (!request.picture_wanted || request.picture_wanted()); };
+    const auto monitor_wanted = [&] { return request.hdmi && request.show_later && request.monitor_wanted && request.monitor_wanted(); };
+    static constexpr auto black = [](Picture& out) { out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)}; };
     bool time_is_up = false;
     // The communication processor goes on while the console is off. It says the time when the
     // console first gets its power; a restart finds what it said then (docs/STANDINS.md).
@@ -412,7 +416,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->model_gpu_microkernel();
         if (request.mixer_model)
             on->model_mixers();
-        if (request.hdmi_file) {
+        if (request.hdmi) {
             on->attach_hdmi();
             on->set_hdmi_cable(user.hdmi_cable);
         }
@@ -483,12 +487,27 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 }
             }
             take_input();
-            if (request.show && !leaving && (!request.picture_wanted || request.picture_wanted())) {
-                if (Glance it; request.show_later && on->glance(it))
-                    request.show_later(std::move(it));
+            if (picture_wanted()) {
+                if (monitor_wanted()) {
+                    if (on->hdmi_dark())  // otherwise it has its own beat
+                        request.show_later(black);
+                } else if (Glance it; request.show_later && on->glance(it))
+                    request.show_later([it = std::move(it)](Picture& out) { it.draw(out); });
                 else if (on->picture(shown))
                     request.show(shown);
             }
+        };
+        on->on_monitor_picture = [&, unknown_there = std::make_shared<std::atomic<bool>>(false)] {
+            if (!monitor_wanted() || !picture_wanted() || on->hdmi_dark())
+                return;
+            if (unknown_there->exchange(false))  // from the thread that draws
+                on->hdmi_picture(shown);         // which says what it is
+            request.show_later([draw = on->hdmi_later(), unknown_there](Picture& out) {
+                if (draw(out))
+                    return;
+                *unknown_there = true;
+                black(out);
+            });
         };
         if (request.time_limit)
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
@@ -697,7 +716,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say("the panel shows nothing: no picture was written");
         }
     }
-    if (request.hdmi_file) {
+    if (request.hdmi && request.hdmi_file) {
         Picture picture;
         if (vm.hdmi_picture(picture)) {
             write_file(*request.hdmi_file, png_file(picture.width, picture.height, picture.pixels));

@@ -247,17 +247,29 @@ void hdmi_range() {
     CHECK(t.chip.limited() && !t.diag.stopped());
     // The converter: as it is, then red from blue and a quarter of green, less 16
     const std::uint32_t pixel = 0xFF30'2010;
-    CHECK(t.chip.sent(pixel) == pixel);
+    // A whole picture is the same as each of its pixels by itself
+    const auto whole = [&t] {
+        std::vector<std::uint32_t> picture, each;
+        for (std::uint32_t n = 0; n < 0x100'0000; n += 0x01'0305)
+            picture.push_back(0xFF00'0000 | n);
+        for (const std::uint32_t p : picture)
+            each.push_back(t.chip.limited() ? hdmi_full_range(t.chip.sent(p)) : t.chip.sent(p));
+        t.chip.colours().show(picture);
+        return picture == each;
+    };
+    CHECK(t.chip.sent(pixel) == pixel && whole());
     std::vector<unsigned> how(24, 0);
     how[0] = 0xA8, how[10] = 0x08, how[20] = 0x08;
     t.w(kMain, 0x18, how);
-    CHECK(t.chip.sent(pixel) == pixel);
+    CHECK(t.chip.sent(pixel) == pixel && whole());
     how[0] = 0xA0, how[2] = 0x02, how[4] = 0x08, how[6] = 0x1F, how[7] = 0x80;
     t.w(kMain, 0x18, how);
-    CHECK(t.chip.sent(pixel) == 0xFF30'2028 && t.chip.sent(0xFF00'0000) == 0xFF00'0000 && t.chip.sent(0xFFFF'FF00) == 0xFFFF'FFFF);
+    CHECK(t.chip.sent(pixel) == 0xFF30'2028 && t.chip.sent(0xFF00'0000) == 0xFF00'0000 && t.chip.sent(0xFFFF'FF00) == 0xFFFF'FFFF && whole());
     how[0] = 0x20;
     t.w(kMain, 0x18, how);
-    CHECK(t.chip.sent(pixel) == pixel);  // off
+    CHECK(t.chip.sent(pixel) == pixel && whole());  // off
+    t.w(kMain, 0x57, 0x08);
+    CHECK(!t.chip.limited() && whole());
     CHECK(hdmi_full_range(0xFF10'EB10) == 0xFF00'FF00 && hdmi_full_range(0x0000'FFFF) == 0x0000'FFFF);
     CHECK(hdmi_full_range(0x1211'7E0F) == 0x1201'8000);
 }
@@ -304,6 +316,31 @@ void pixel_clocks() {
     CHECK(count_time({{1, 0, 0}, 0x10, {0x31, 0xC00, 0}, {0x6004F, 0, 0}}).over == 0 && count_time({{1, 0, 0}, 0, {}, {0x2B, 0, 0}}).over != 0);
     CHECK(count_time({{}, 0x10, {0x2014F, 0xA00, 0}, {0x140713, 0x100, 0}}).over == 0);  // not understood
     CHECK(count_time({{0, 1, 0}, 0, {}, {0x2B, 0, 0}}).over == 0 && count_time({{0, 0, 1}, 0, {}, {0x2B, 0, 0}}).over == 0);
+}
+
+// The panel's own words, as the firmware sets them: 60 pictures take 1.001 s. Without them its head has no clock.
+void panel_clock() {
+    VitaMachine m;
+    const auto w = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
+    const std::pair<Addr, std::uint32_t> clock[] = {{0x24, 0x10}, {0x30, 0x1A}, {0x34, 0xC01}, {0x40, 0x1001F}, {0x44, 0}};
+    for (const auto& [offset, value] : clock)
+        w(0xE3103180 + offset, value);
+    const std::pair<Addr, std::uint32_t> timing[] = {{0x08, 3150}, {0x0C, 594}, {0x40, 1}};
+    for (const auto& [offset, value] : timing)
+        w(armmap::dsi0 + offset, value);
+    std::vector<Picoseconds> begun;
+    m.on_picture = [&] { begun.push_back(m.scheduler.now()); };
+    w(armmap::dsi0, 1);
+    while (begun.size() < 601 && !m.cmep.diag.stopped())
+        m.scheduler.advance(5 * kMs);
+    CHECK(!m.cmep.diag.stopped() && begun[600] - begun[0] <= 10'010 * kMs && begun[600] - begun[0] >= 10'010 * kMs - 600);  // each is cut to whole picoseconds
+    w(armmap::dsi0, 0);
+    w(0xE3103180 + 0x24, 0);
+    w(0xE3103180 + 0x40, 0);
+    w(0xE3103180 + 0x00, 1);
+    w(0xE3103180 + 0x04, 1);
+    w(armmap::dsi0, 1);
+    CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail == "cmep: dsi 0: started without a clock");
 }
 
 void dsi_clock_of_the_mode() {
@@ -358,7 +395,7 @@ void hdmi_in_the_machine() {
     chip(kMain, 0xE1, kCec);
     chip(kMain, 0x41, 0x10);
     chip(kCec, 0x03, 0x89);
-    CHECK(std::string(m.hdmi_dark()) == "no picture comes to the transmitter");
+    CHECK(std::string(m.hdmi_dark()) == "no picture comes to the transmitter" && !m.hdmi_later());
     // 74.25 MHz, a small picture, and a head that shows a surface of one colour
     w(0xE3103140, 0x2B);
     w(armmap::dsi0 + 0x10008, 3300);
@@ -388,6 +425,17 @@ void hdmi_in_the_machine() {
     m.scheduler.advance(17 * kMs);
     w(armmap::dram, 0xFF65'4321);
     CHECK(shows(0xFF65'4321));
+    // To be drawn later: what the registers say now, and what is in memory then
+    const auto later = m.hdmi_later();
+    chip(kMain, 0x18, 0x88);
+    w(armmap::iftu0 + 0x10240, 0x99);
+    w(armmap::dram, 0xFF12'3456);
+    CHECK((later(p) && p.width == 1 && p.pixels == std::vector<std::uint32_t>{0xFF12'3456}));
+    // One that is not modelled: whoever draws it only hears that, and hdmi_picture stops the run
+    CHECK(!m.hdmi_later()(p) && !m.cmep.diag.stopped());
+    w(armmap::iftu0 + 0x10240, 0x10);
+    chip(kMain, 0x18, 0);
+    w(armmap::dram, 0xFF65'4321);
     m.keep_pictures_from = m.scheduler.now() + 20 * kMs;
     m.scheduler.advance(17 * kMs);
     w(armmap::dram, 0xFF12'3456);
@@ -464,6 +512,9 @@ void hdmi_fields() {
     w(armmap::iftu0 + 0x12000, 1);
     w(armmap::dsi0 + 0x10000, 1);
     m.keep_pictures_from = 0;
+    unsigned begun = 0, on_the_panel = 0;
+    m.on_monitor_picture = [&] { begun++; };
+    m.on_picture = [&] { on_the_panel++; };
     Picture p;
     using Pixels = std::vector<std::uint32_t>;
     m.scheduler.advance(10 * kMs);
@@ -472,8 +523,14 @@ void hdmi_fields() {
     CHECK((m.hdmi_picture(p) && p.pixels == Pixels{one, one, one, one}));
     m.scheduler.advance(10 * kMs);
     CHECK((m.hdmi_picture(p) && p.pixels == Pixels{one, two, one, two}));
+    CHECK(begun == 2 && !on_the_panel);
     m.scheduler.advance(17 * kMs);
     CHECK((m.hdmi_picture(p) && p.pixels == Pixels{two, two, two, two} && !m.cmep.diag.stopped()));
+    // Whoever watches it gets the whole of the buffer whose field is on its way
+    w(armmap::iftu0 + 0x12010, 0);
+    CHECK((m.hdmi_later()(p) && p.pixels == Pixels{two, two, two, two}));
+    m.scheduler.advance(17 * kMs);
+    CHECK((m.hdmi_later()(p) && p.pixels == Pixels{one, one, one, one} && !m.cmep.diag.stopped()));
     // One side with fields and the other without: nobody asks for that
     w(armmap::iftu0 + 0x12004, 0);
     m.scheduler.advance(17 * kMs);
@@ -504,6 +561,7 @@ void register_hdmi_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["hdmi_monitor"] = hdmi_monitor;
     tests["pixel_clocks"] = pixel_clocks;
     tests["dsi_clock_of_the_mode"] = dsi_clock_of_the_mode;
+    tests["panel_clock"] = panel_clock;
     tests["hdmi_in_the_machine"] = hdmi_in_the_machine;
     tests["hdmi_fields"] = hdmi_fields;
     tests["hdmi_script"] = hdmi_script;

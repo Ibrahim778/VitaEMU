@@ -39,15 +39,17 @@ inline void upright(Motion& m) {
     m.roll = 0;
 }
 
-// The window's title: pitch and roll in degrees while the console is not level.
-inline std::string title(const Motion& m) {
+// The window's title: whose picture it is if not the panel's, and pitch and roll in degrees while the
+// console is not level.
+inline std::string title(const Motion& m, bool monitor = false) {
+    const std::string name = monitor ? "VitaEMU - the monitor on HDMI" : "VitaEMU";
     if (m.pitch == 0 && m.roll == 0)
-        return "VitaEMU";
+        return name;
     const auto degrees = [](int tenths) {
         const int a = tenths < 0 ? -tenths : tenths;
         return (tenths < 0 ? "-" : "") + std::to_string(a / 10) + (a % 10 ? "." + std::to_string(a % 10) : "");
     };
-    return "VitaEMU - pitch " + degrees(m.pitch) + ", roll " + degrees(m.roll);
+    return name + " - pitch " + degrees(m.pitch) + ", roll " + degrees(m.roll);
 }
 
 }  // namespace motion_keys

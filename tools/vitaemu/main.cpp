@@ -65,7 +65,7 @@ void usage(std::FILE* to) {
         "              [--network test|internet|<recording> [--network-lan] [--network-imported]\n"
         "               [--network-record <file>]\n"
         "               [--network-adapter smsc|realtek] [--usb-hub]]\n"
-        "              [--hdmi <file>] [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
+        "              [--hdmi [<file>]] [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |\n"
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
@@ -95,6 +95,7 @@ void usage(std::FILE* to) {
         "       Keys: arrows; X, C, V, Z for cross, circle, triangle, square; Q and E for L and R;\n"
         "       Enter start, Backspace select, H the PS button, P power, + and - volume; WASD and\n"
         "       IJKL the sticks; U puts the USB cable in and out, N the network's adapter, O headphones.\n"
+        "       With --hdmi, M goes over to the monitor's picture and back.\n"
         "       The mouse is a finger on the front, or with Shift on the back; Ctrl makes a second one, opposite,\n"
         "       to zoom. A game controller works too. F11, or Alt and Enter, fills the screen.\n"
         "--input presses buttons and touches the screen as a file says, one action a line:\n"
@@ -130,9 +131,10 @@ void usage(std::FILE* to) {
         "       start of the run on the machine's clock, and silence after it. Without it the\n"
         "       console hears silence. The PC's microphone is never used.\n"
         "--picture writes what the panel shows at the end of the run to a PNG file.\n"
-        "--hdmi connects a monitor to the kit's HDMI socket, and writes what it shows at the end of\n"
-        "       the run to a PNG file. The cable is in from the start; the input's hdmi in|out moves\n"
-        "       it. The sound then goes there, and is heard like any other. Without it there is no HDMI.\n"
+        "--hdmi connects a monitor to the kit's HDMI socket: with --window, M shows its picture in\n"
+        "       place of the panel's, and with a file, that gets what it shows at the end of the run\n"
+        "       as PNG. The cable is in from the start; the input's hdmi in|out moves it. The sound then\n"
+        "       goes there, and is heard like any other. Without it there is no HDMI.\n"
         "--sd-card puts an ordinary SD card into the memory card slot, in place of Sony's own card: a\n"
         "       file with all of the card's sectors, up to 2 TB. Its memory card driver checks for Sony's\n"
         "       cards; the run leaves that check out, in memory (3.65 and 4.00). A card that no console\n"
@@ -403,8 +405,11 @@ RunRequest request_from(const Options& options) {
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
         request.picture_file = it->second;
-    if (const auto it = options.find("hdmi"); it != options.end())
-        request.hdmi_file = it->second;
+    if (const auto it = options.find("hdmi"); it != options.end()) {
+        request.hdmi = true;
+        if (!it->second.empty())
+            request.hdmi_file = it->second;
+    }
     if (const auto it = options.find("sound"); it != options.end())
         request.sound_file = it->second;
     if (const auto it = options.find("microphone"); it != options.end())
@@ -560,10 +565,12 @@ int run(const Options& options) {
     std::unique_ptr<Window> window;
     std::unique_ptr<Speaker> speaker;
     if (options.count("window")) {
-        window = std::make_unique<Window>();
+        // Nobody touches the panel of a kit that does as a PS TV, and the monitor is where one looks.
+        window = std::make_unique<Window>(request.hdmi, request.hdmi && console.plays_ps_tv());
+        request.monitor_wanted = [&window] { return window->monitor(); };
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
-        request.show_later = [&window](Glance picture) { window->show_later(std::move(picture)); };
+        request.show_later = [&window](RunRequest::Draw draw) { window->show_later(std::move(draw)); };
         if (!request.measure)
             request.pace = [pace = Pace()](Picoseconds time) mutable {
                 std::this_thread::sleep_for(pace.wait(time, std::chrono::steady_clock::now().time_since_epoch()));
@@ -630,6 +637,11 @@ int main(int argc, char** argv) {
             }
             if (!known->second) {
                 options[known->first] = "";
+                continue;
+            }
+            // A monitor without a file for its last picture.
+            if (known->first == "hdmi" && (i + 1 >= argc || std::string_view(argv[i + 1]).starts_with("--"))) {
+                options["hdmi"] = "";
                 continue;
             }
             if (i + 1 >= argc) {

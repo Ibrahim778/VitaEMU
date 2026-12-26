@@ -9,6 +9,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -99,13 +100,17 @@ struct Window::State {
     std::thread thread;
     HWND window = nullptr;
     std::atomic<bool> closed = false;
+    bool has_monitor = false;
+    std::atomic<bool> monitor = false;  // its picture is shown
     std::mutex lock;  // for what is below
     vitaemu::Controls controls;
     unsigned width = 960, height = 544;
     std::vector<std::uint32_t> pixels;
+    bool fresh = false;                   // `pixels` is not `painted` yet
+    std::vector<std::uint32_t> painted;   // the window's thread's own
     Clock::time_point shown{};
     std::vector<std::uint32_t> turned;    // of put(), which one thread is in at a time
-    std::optional<vitaemu::Glance> next;  // for `artist`
+    std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
     std::condition_variable changed;      // of these three
     std::thread artist;                   // there once it had something to draw
@@ -126,11 +131,10 @@ struct Window::State {
             if (ending)
                 return;
             {
-                const vitaemu::Glance it = std::move(*next);
-                next.reset();
+                const auto draw = std::exchange(next, nullptr);
                 drawing = true;
                 hold.unlock();
-                it.draw(picture);
+                draw(picture);
             }  // and the machine's memory is let go
             put(picture);
             hold.lock();
@@ -149,6 +153,7 @@ struct Window::State {
             width = picture.width;
             height = picture.height;
             pixels.swap(turned);
+            fresh = true;
         }
         if (!closed)
             InvalidateRect(window, nullptr, FALSE);
@@ -156,6 +161,10 @@ struct Window::State {
 
     void key(int code, bool down, bool again) {
         const std::lock_guard hold(lock);
+        if (code == 'M' && down && !again && has_monitor) {
+            monitor = !monitor;
+            mouse.lift(controls);
+        }
         if (code == 'U' && down && !again)
             controls.usb_cable = !controls.usb_cable;
         if (code == 'N' && down && !again)
@@ -269,7 +278,7 @@ struct Window::State {
         std::string text;
         {
             const std::lock_guard hold(lock);
-            text = motion_keys::title(controls.motion);
+            text = motion_keys::title(controls.motion, monitor);
         }
         SetWindowTextA(of, text.c_str());
     }
@@ -293,25 +302,30 @@ struct Window::State {
     }
 
     void paint(HDC to, const RECT& area) {
-        const std::lock_guard hold(lock);
-        const RECT at = place(area);
+        BITMAPINFO info{};
+        RECT at;
+        {   // Not for longer: to paint takes milliseconds, and the machine asks for its buttons meanwhile.
+            const std::lock_guard hold(lock);
+            if (std::exchange(fresh, false))
+                painted.swap(pixels);
+            info.bmiHeader.biWidth = static_cast<LONG>(width);
+            info.bmiHeader.biHeight = -static_cast<LONG>(height);
+            at = place(area);
+        }
         const int w = area.right, h = area.bottom, x = at.left, y = at.top, pw = at.right - at.left, ph = at.bottom - at.top;
         const HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         for (const RECT& edge : {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
             FillRect(to, &edge, black);
-        if (pixels.empty()) {
+        if (painted.empty()) {
             const RECT all{x, y, x + pw, y + ph};
             FillRect(to, &all, black);
             return;
         }
-        BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof info.bmiHeader;
-        info.bmiHeader.biWidth = static_cast<LONG>(width);
-        info.bmiHeader.biHeight = -static_cast<LONG>(height);
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         SetStretchBltMode(to, HALFTONE);
-        StretchDIBits(to, x, y, pw, ph, 0, 0, static_cast<int>(width), static_cast<int>(height), pixels.data(), &info, DIB_RGB_COLORS, SRCCOPY);
+        StretchDIBits(to, x, y, pw, ph, 0, 0, info.bmiHeader.biWidth, -info.bmiHeader.biHeight, painted.data(), &info, DIB_RGB_COLORS, SRCCOPY);
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -386,7 +400,7 @@ struct Window::State {
             }
             [[fallthrough]];
         case WM_MOUSEMOVE:
-            if (self && (w & MK_LBUTTON))
+            if (self && (w & MK_LBUTTON) && !self->monitor)  // that is no touchscreen
                 self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), (w & MK_CONTROL) != 0);
             if (self && (w & MK_RBUTTON)) {
                 self->tilt(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), false);
@@ -412,7 +426,9 @@ struct Window::State {
     }
 };
 
-Window::Window() : state_(std::make_unique<State>()) {
+Window::Window(bool has_monitor, bool monitor_first) : state_(std::make_unique<State>()) {
+    state_->has_monitor = has_monitor;
+    state_->monitor = monitor_first;
     std::promise<bool> opened;
     std::future<bool> result = opened.get_future();
     state_->thread = std::thread([s = state_.get(), opened = std::move(opened)]() mutable {
@@ -431,6 +447,7 @@ Window::Window() : state_(std::make_unique<State>()) {
             SetWindowLongPtrA(s->window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
             ShowWindow(s->window, SW_SHOWNORMAL);
             SetTimer(s->window, 1, 10, nullptr);
+            s->retitle(s->window);
             const RAWINPUTDEVICE pads{1, 5, RIDEV_DEVNOTIFY, s->window};  // HID's generic desktop, game pads
             RegisterRawInputDevices(&pads, 1, sizeof pads);
         }
@@ -470,10 +487,10 @@ void Window::show(const vitaemu::Picture& picture) {
     state_->put(picture);
 }
 
-void Window::show_later(vitaemu::Glance picture) {
+void Window::show_later(std::function<void(vitaemu::Picture&)> draw) {
     {
         const std::lock_guard hold(state_->lock);
-        state_->next = std::move(picture);
+        state_->next = std::move(draw);
         state_->shown = Clock::now();
         if (!state_->artist.joinable())
             state_->artist = std::thread([s = state_.get()] { s->draw_all(); });
@@ -493,17 +510,19 @@ bool Window::wants_more() const {
     const std::lock_guard hold(state_->lock);
     return !state_->closed && !state_->next && !state_->drawing && Clock::now() - state_->shown >= std::chrono::milliseconds(8);
 }
+bool Window::monitor() const { return state_->monitor; }
 bool Window::closed() const { return state_->closed; }
 
 #else
 
 struct Window::State {};
-Window::Window() { throw std::runtime_error("there is no window on this system yet; use --picture"); }
+Window::Window(bool, bool) { throw std::runtime_error("there is no window on this system yet; use --picture"); }
 Window::~Window() = default;
 void Window::show(const vitaemu::Picture&) {}
-void Window::show_later(vitaemu::Glance) {}
+void Window::show_later(std::function<void(vitaemu::Picture&)>) {}
 vitaemu::Controls Window::controls() const { return {}; }
 bool Window::wants_more() const { return false; }
+bool Window::monitor() const { return false; }
 bool Window::closed() const { return false; }
 
 #endif

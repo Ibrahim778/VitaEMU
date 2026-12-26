@@ -113,8 +113,9 @@ slow enough for this not to happen (an inference: applications do show there); h
 
 ## DSI
 
-Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's, with a
-clock of its own ([hdmi.md](hdmi.md)).
+Head 0 at `0xE5050000` (interrupt 213) is the panel's, head 1 at `0xE5060000` (210) HDMI's. Each has a clock of its own, which
+its words in pervasive make ([hdmi.md](hdmi.md#the-clock-of-the-picture)). The firmware's for the panel is 37.385 MHz a pixel, of which
+three counts of a line are one: with 1050 by 594 clocks a picture 60 pictures take 1.001 s, the 59.94005 a second that the SDK names.
 
 | Offset | |
 |---|---|
@@ -155,7 +156,7 @@ for a command and 1 for a parameter. It shows what comes over DSI once it is awa
 and on (`0x29`). GPIO 0 pin 0 is its reset. What sets brightness or colour is taken and
 changes nothing; an unknown command stops the run.
 
-`vitaemu run --picture FILE` writes what the panel shows at the end of a run, `--window` shows it. Both are
+`vitaemu run --picture FILE` writes what the panel shows at the end of a run, `--window` shows it, or the monitor on HDMI ([hdmi.md](hdmi.md#the-monitor)). Both are
 copies made as a picture begins. The home screen has two buffers, and draws the next picture into the one just shown
 as soon as its last line is out: in the millisecond before the next one begins, its memory holds half a picture.
 
@@ -199,6 +200,6 @@ of three scripts (below `0x25`, below `0x32`, above), then `0xFF`. The commands 
 backlight is a chip at `0xC8` on I2C bus 1, not the PWM block: register 5 is the level, raised in steps of
 64 every 16 ms, register 14 switches it on. DSI has 1120 clocks in a line and 585 lines, where the OLED has 1050 and 594 (the wiki).
 
-Tested by `picture_formats`, `iftu_planes`, `iftu_quick_planes`, `iftu_mixes`, `iftu_converts`, `iftu_matrices`,
-`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_colours`, `iftu_as_on_a_kit`, `iftu_fields_as_on_a_kit`, `iftu_values`, `dsi_timing`, `dsi_fields`, `oled_panel_commands`,
+Tested by `picture_formats`, `picture_stretches`, `iftu_planes`, `iftu_quick_planes`, `iftu_mixes`, `iftu_rows`, `iftu_converts`, `iftu_matrices`,
+`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_colours`, `iftu_as_on_a_kit`, `iftu_fields_as_on_a_kit`, `iftu_values`, `dsi_timing`, `dsi_fields`, `panel_clock`, `oled_panel_commands`,
 `png_layout` and `ernie_real_no_lcd_board`.

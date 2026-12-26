@@ -5,6 +5,7 @@
 #include <cstring>
 #include <utility>
 
+#include "hw/display/pixel_rows.h"
 #include "hw/gpu/lanes.h"
 
 namespace vitaemu {
@@ -34,6 +35,22 @@ struct Places {
     std::vector<std::uint32_t> first, second;
     std::vector<std::int32_t> share;  // in 256ths
 
+    // The same for whole rows. Where both are one sample, at an end, it is the second of the two there.
+    Neighbours neighbours() const {
+        Neighbours out;
+        out.apart = true;
+        for (std::size_t n = 0; n < share.size(); n++) {
+            std::uint32_t one = first[n], two = second[n], shares = (256 - share[n]) | static_cast<std::uint32_t>(share[n]) << 16;
+            if (one == two && one)
+                one--, shares = 256u << 16;
+            out.apart = out.apart && two == one + 1;
+            out.first.push_back(static_cast<std::int32_t>(one));
+            out.second.push_back(static_cast<std::int32_t>(two));
+            out.shares.push_back(shares);
+        }
+        return out;
+    }
+
     // From `start` on in steps, both 16.16 of the source's pixels, of which `low` to `high` are there. Of a plane
     // with one sample for two pixels it lies on the first of them, or between both. All of it as measured on a
     // dev kit (docs/hardware/display.md): the first pixel on the first, and the place rounded to 256ths.
@@ -54,15 +71,13 @@ struct Places {
 // needed at a time, and as a rule the next row needs them again.
 class MixedRows {
 public:
-    MixedRows(const std::vector<std::uint16_t>& plane, std::size_t width, const Places& across) : plane_(plane), width_(width), across_(across) {}
+    MixedRows(const std::vector<std::uint16_t>& plane, std::size_t width, const Neighbours& across) : plane_(plane), width_(width), across_(across) {}
     const std::int32_t* at(std::uint32_t row) {
         Row& r = rows_[row & 1];
         if (r.mixed.empty() || r.number != row) {
             r.number = row;
-            r.mixed.resize(across_.share.size());
-            const std::uint16_t* const from = plane_.data() + row * width_;
-            for (std::size_t x = 0; x < r.mixed.size(); x++)
-                r.mixed[x] = from[across_.first[x]] * (256 - across_.share[x]) + from[across_.second[x]] * across_.share[x];
+            r.mixed.resize(across_.first.size());
+            mix_across(plane_.data() + row * width_, across_, r.mixed.data());
         }
         return r.mixed.data();
     }
@@ -74,7 +89,7 @@ private:
     };
     const std::vector<std::uint16_t>& plane_;
     const std::size_t width_;
-    const Places& across_;
+    const Neighbours& across_;
     Row rows_[2];
 };
 
@@ -147,17 +162,6 @@ const char* IftuEngine::matrix(bool to_rgb, Matrix& k) const {
     return nullptr;
 }
 
-// The brightness is not less than nothing once its offset is off, and the sum is rounded.
-void IftuEngine::Matrix::apply(std::int32_t* const (&c)[3], std::size_t count) const {
-    for (std::size_t x = 0; x < count; x++) {
-        const std::int32_t v[3] = {std::max(c[0][x] - less[0], 0), c[1][x] - less[1], c[2][x] - less[2]};
-        for (unsigned i = 0; i < 3; i++) {
-            const std::int32_t sum = ((m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2] + 256) >> 9) + add[i];
-            c[i][x] = std::min(std::max(sum, low[i]), high[i]);
-        }
-    }
-}
-
 Colours IftuEngine::colours() const { return at(kColours) & 1 ? Colours::OnFirst : Colours::Between; }
 
 bool IftuEngine::matrix_in_doubt(unsigned bank) const {
@@ -195,7 +199,7 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipM
         if (const char* why = matrix(kind_of(from.format) == PixelKind::Converted, k))
             return why;
     if (!k.nothing)
-        k.apply({&background[0], &background[1], &background[2]}, 1);
+        through_matrix(k, {&background[0], &background[1], &background[2]}, 1);
 
     const std::uint32_t top = at(b + 0x60), bottom = at(b + 0x64), left = at(b + 0x68), right = at(b + 0x6C);
     if (top + bottom >= from.height || left + right >= from.width)
@@ -227,7 +231,8 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipM
     const auto rows = [&](unsigned pixels) {
         return Places(high, start_y, step_y, top, from.height - bottom - 1, pixels, pixels == 2, smooth && !(pixels == 2 && as_it_is));
     };
-    const Places bright_x = columns(1), bright_y = rows(1), colour_x = columns(in.across), colour_y = rows(in.down);
+    const Neighbours bright_x = columns(1).neighbours(), colour_x = columns(in.across).neighbours();
+    const Places bright_y = rows(1), colour_y = rows(in.down);
 
     out.width = to.width, out.height = to.height, out.across = out.down = 1;
     const std::size_t all = std::size_t{to.width} * to.height;
@@ -246,16 +251,12 @@ const char* IftuEngine::convert(Bus& bus, unsigned bank, Planes& out, const VipM
         for (unsigned i = 0; i < used; i++) {
             const Places& places = i == 1 || i == 2 ? colour_y : bright_y;
             const std::int32_t *const upper = planes[i].at(places.first[y]), *const lower = planes[i].at(places.second[y]);
-            const std::int32_t share = places.share[y];
-            for (std::size_t x = 0; x < wide; x++)
-                line[i][x] = (upper[x] * (256 - share) + lower[x] * share) >> 16;
+            mix_down(upper, lower, places.share[y], line[i].data(), wide);
         }
         if (!k.nothing)
-            k.apply({line[0].data(), line[1].data(), line[2].data()}, wide);
+            through_matrix(k, {line[0].data(), line[1].data(), line[2].data()}, wide);
         for (unsigned i = 0; i < used; i++) {
-            std::uint16_t* const pixels = (i == 3 ? out.alpha : out.c[i]).data() + start;
-            for (std::size_t x = 0; x < wide; x++)
-                pixels[x] = static_cast<std::uint16_t>(line[i][x]);
+            to_words(line[i].data(), (i == 3 ? out.alpha : out.c[i]).data() + start, wide);
         }
     }
     return nullptr;
@@ -321,6 +322,21 @@ void IftuHead::reset() {
         line(p);
     }
     control_.fill(0);
+}
+
+std::vector<Stretch> IftuHead::take(const IftuHead& of) {
+    planes_ = of.planes_;
+    control_ = of.control_;
+    std::vector<Stretch> all;
+    for (const Plane& p : planes_)
+        if (p.engine.shows(p.bank)) {
+            Surface from = p.engine.source(p.bank);
+            if (from.format == kVipPicture)
+                from.at[1] = vip_memory && from.at[0] >> 29 < 2 ? vip_memory(static_cast<unsigned>(from.at[0] >> 29)) : 0;
+            for (const Stretch& one : stretches(from))
+                all.push_back(one);
+        }
+    return all;
 }
 
 void IftuHead::line(unsigned plane) {
@@ -425,7 +441,10 @@ bool IftuHead::picture(Picture& out) {
             return stop(1, "planes of two sizes"), false;
         if (blend && !known)
             return stop(1, ("a way of blending that is not modelled: way " + std::to_string(way)).c_str()), false;
-        for (std::size_t i = 0; i < shown.c[0].size(); i++) {
+        const bool alone = !a_shows && (!blend || way == kAdded);  // B over nothing is B
+        if (alone)
+            std::swap(shown, above);
+        for (std::size_t i = 0; !alone && i < shown.c[0].size(); i++) {
             const unsigned alpha = !blend ? 255 : !own ? all : above.alpha.empty() ? 255 : above.alpha[i];
             for (unsigned k = 0; k < 3; k++)
                 shown.c[k][i] = static_cast<std::uint16_t>(over(above.c[k][i], shown.c[k][i], alpha));
@@ -434,8 +453,7 @@ bool IftuHead::picture(Picture& out) {
     out.width = screen.width;
     out.height = screen.height;
     out.pixels.resize(shown.c[0].size());
-    for (std::size_t i = 0; i < out.pixels.size(); i++)
-        out.pixels[i] = shown.c[0][i] >> 2 | std::uint32_t{shown.c[1][i]} >> 2 << 8 | std::uint32_t{shown.c[2][i]} >> 2 << 16 | 0xFF000000;
+    join_row(shown.c[0].data(), shown.c[1].data(), shown.c[2].data(), out.pixels.data(), out.pixels.size());
     return !out.pixels.empty();
 }
 

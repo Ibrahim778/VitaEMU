@@ -10,6 +10,7 @@
 #include "hw/display/dsi.h"
 #include "hw/display/iftu.h"
 #include "hw/display/picture.h"
+#include "hw/display/pixel_rows.h"
 #include "hw/gpu/lanes.h"
 #include "test_util.h"
 
@@ -424,6 +425,103 @@ void iftu_mixes() {
     }
 }
 
+// Rows of pixels, eight at a time and one by one: the same, for every length and at both ends.
+void iftu_rows() {
+    std::uint32_t seed = 7;
+    const auto any = [&seed](std::uint32_t below) { return static_cast<std::int32_t>((seed = seed * 1664525 + 1013904223) / 65536 % below); };
+    for (std::size_t count = 2; count < 70; count += count < 36 ? 1 : 7) {
+        Bytes pixels(4 * count);
+        for (std::uint8_t& b : pixels)
+            b = static_cast<std::uint8_t>(any(256));
+        Neighbours places;
+        places.apart = true;
+        for (std::size_t n = 0; n < count; n++) {
+            const std::int32_t first = n + 1 < count ? any(static_cast<std::uint32_t>(count) - 1) : static_cast<std::int32_t>(count) - 2, share = any(257);
+            places.first.push_back(first);
+            places.second.push_back(first + 1);
+            places.shares.push_back(static_cast<std::uint32_t>((256 - share) | share << 16));
+        }
+        ColourMatrix k{};
+        for (std::int32_t& m : k.m)
+            m = any(4096) - 2048;
+        for (unsigned i = 0; i < 3; i++)
+            k.less[i] = any(1024), k.add[i] = any(1024), k.low[i] = any(100), k.high[i] = 1023 - k.low[i];
+        const std::int32_t share = any(257);
+        struct Run {
+            std::vector<std::uint16_t> split[4], narrow;
+            std::vector<std::int32_t> across[2], mixed[3];
+            std::vector<std::uint32_t> joined;
+        } runs[2];
+        // Each result has room for one more, which stays as it is.
+        for (Run& r : runs) {
+            allow_eights(&r == runs);
+            for (auto& one : r.split)
+                one.resize(count + 1, 0xABCD);
+            split_row(pixels.data(), 16, 0, {r.split[0].data(), r.split[1].data(), r.split[2].data(), r.split[3].data()}, count);
+            for (std::size_t n = 0; n < count; n++) {
+                const auto ten = [&](unsigned byte) { return pixels[4 * n + byte] << 2 | pixels[4 * n + byte] >> 6; };
+                CHECK(r.split[0][n] == ten(2) && r.split[1][n] == ten(1) && r.split[2][n] == ten(0) && r.split[3][n] == pixels[4 * n + 3]);
+            }
+            CHECK(r.split[0][count] == 0xABCD && r.split[3][count] == 0xABCD);
+            for (unsigned i = 0; i < 2; i++) {
+                r.across[i].resize(count + 1, -5);
+                mix_across(r.split[i].data(), places, r.across[i].data());
+                const std::int32_t last = static_cast<std::int32_t>(places.shares[count - 1] >> 16);
+                CHECK(r.across[i][count - 1] == r.split[i][count - 2] * (256 - last) + r.split[i][count - 1] * last && r.across[i][count] == -5);
+            }
+            for (unsigned i = 0; i < 3; i++) {
+                r.mixed[i].resize(count + 1, -5);
+                const auto &upper = r.across[i % 2], &lower = r.across[(i + 1) % 2];
+                mix_down(upper.data(), lower.data(), share, r.mixed[i].data(), count);
+                for (std::size_t n = 0; n < count; n++)
+                    CHECK(r.mixed[i][n] == (upper[n] * (256 - share) + lower[n] * share) >> 16);
+                CHECK(r.mixed[i][count] == -5);
+            }
+            through_matrix(k, {r.mixed[0].data(), r.mixed[1].data(), r.mixed[2].data()}, count);
+            CHECK(r.mixed[0][count] == -5);
+            r.narrow.resize(count + 1, 0xABCD);
+            to_words(r.mixed[0].data(), r.narrow.data(), count);
+            r.joined.resize(count + 1, 5);
+            join_row(r.narrow.data(), r.split[1].data(), r.split[2].data(), r.joined.data(), count);
+            for (std::size_t n = 0; n < count; n++)
+                CHECK((r.narrow[n] == r.mixed[0][n] && r.joined[n] == (0xFF00'0000u | r.narrow[n] >> 2 | r.split[1][n] >> 2 << 8 | r.split[2][n] >> 2 << 16)));
+            CHECK(r.narrow[count] == 0xABCD && r.joined[count] == 5);
+        }
+        CHECK(runs[0].joined == runs[1].joined);
+        for (unsigned i = 0; i < 3; i++)
+            CHECK(runs[0].mixed[i] == runs[1].mixed[i] && runs[0].across[i % 2] == runs[1].across[i % 2]);
+    }
+    allow_eights(true);
+}
+
+// The memory a surface is in: with that and nothing else it can be read, and not with a byte less.
+void picture_stretches() {
+    const Surface all[] = {{0x10, 32, 6, {0x1000}, 8, 0},
+                           {0x1, 32, 6, {0x1000}, 8, 0},
+                           {0x100, 32, 6, {0x1000, 0x2000, 0x3000}, 4, 2},
+                           {0x10000, 32, 6, {0x1000, 0x2000}, 4, 2},
+                           {0x20000, 32, 6, {0x1000, 0x2000, 0x3000}, 4, 2},
+                           {0x200000, 32, 6, {0x1000, 0x2000, 0x3000}, 4, 2},
+                           {0x80020000, 32, 32, {0x1000, 0x2000}, 16, 16},
+                           {kVipPicture, 32, 32, {0x8, 0x4000}, 0, 0}};
+    for (const Surface& s : all) {
+        const std::vector<Stretch> parts = stretches(s);
+        CHECK(!parts.empty());
+        for (std::size_t less = 0; less <= 2 * parts.size(); less++) {  // 0: all; then a byte at an end of each
+            Bus bus;
+            for (std::size_t n = 0; n < parts.size(); n++) {
+                const bool front = less == 2 * n + 1, back = less == 2 * n + 2;
+                const std::size_t size = static_cast<std::size_t>(parts[n].size) - front - back;
+                bus.map_ram(parts[n].at + front, std::make_shared<Ram>(size), 0, size, "part");
+            }
+            Planes to;
+            CHECK(load_surface(bus, s, to) == (less == 0));
+        }
+    }
+    CHECK(stretches({0x12345, 32, 6, {0x1000}, 0, 0}).empty() && stretches({0x10, 0, 6, {0x1000}, 0, 0}).empty());
+    CHECK(stretches({0x10000, 32, 1, {0x1000, 0x2000}, 0, 0}).empty());
+}
+
 void iftu_converts() {
     Screen s;
     IftuConverter iftu(s.bus, s.diag);
@@ -707,7 +805,9 @@ void iftu_as_on_a_kit() {
         const std::uint32_t second = at + width * height;
         return std::array{at, second, second + width / 2 * (format == 0x20'0000 ? height : height / 2)};
     };
+    for (const bool at_once : {false, true})
     for (const Case& one : kCases) {
+        allow_eights(at_once);
         const bool rgb = one.from < 0x100;
         for (std::uint32_t i = 0, x = rgb ? 1 : 2; i < kSide * kSide * 4; i++) {
             x = x * 1103515245 + 12345;
@@ -780,7 +880,9 @@ void iftu_fields_as_on_a_kit() {
             const unsigned row = colour ? field * 3 + 1 : field / 2 * 3 + field % 2 * 2, column = x / 16 * 4 + x % 16 / 8 * 2 + line % 2;
             ram->bytes()[row * 0x2000 + column * 8 + 7 - x % 8] = static_cast<std::uint8_t>((random >> 16) % 220 + 16);
         }
+    for (const bool at_once : {false, true})
     for (const Case& one : kCases) {
+        allow_eights(at_once);
         Diagnostics diag;
         IftuConverter iftu(bus, diag);
         iftu.vip_memory = [](unsigned) { return kRam; };
@@ -1033,6 +1135,8 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["iftu_planes"] = iftu_planes;
     tests["iftu_quick_planes"] = iftu_quick_planes;
     tests["iftu_mixes"] = iftu_mixes;
+    tests["iftu_rows"] = iftu_rows;
+    tests["picture_stretches"] = picture_stretches;
     tests["iftu_inverted"] = iftu_inverted;
     tests["iftu_converts"] = iftu_converts;
     tests["iftu_matrices"] = iftu_matrices;

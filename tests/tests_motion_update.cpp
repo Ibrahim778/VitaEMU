@@ -210,7 +210,8 @@ void motion_drag() {
     keys::upright(m);
     CHECK(m == (Controls::Motion{0, 0, 300, false}));
 
-    CHECK(keys::title(m) == "VitaEMU");
+    CHECK(keys::title(m) == "VitaEMU" && keys::title(m, true) == "VitaEMU - the monitor on HDMI");
+    CHECK(keys::title({125, 0, 0, false}, true) == "VitaEMU - the monitor on HDMI - pitch 12.5, roll 0");
     CHECK(keys::title({125, -5, 0, false}) == "VitaEMU - pitch 12.5, roll -0.5");
     CHECK(keys::title({0, -900, 0, false}) == "VitaEMU - pitch 0, roll -90");
 }

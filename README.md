@@ -90,7 +90,7 @@ Sound goes the way it does in the console, through its two mixers to the codec, 
 The mixers run the firmware's program ([audio.md](docs/hardware/audio.md#the-mixers)). The codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
 The cameras see a test card, or a made-up room round the console (`--scene room`), where Panoramic Camera takes and saves a full
 round. Films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
-The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p, 1080i or 480p.
+The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor (`--hdmi`), live in the window or in a file, at 720p, 1080i or 480p.
 When the kernel crashes, its own crash screen comes up, and its memory dump and restart work.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
@@ -224,7 +224,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
-            [--battery <percent>] [--hdmi <file>] [--scene room]
+            [--battery <percent>] [--hdmi [<file>]] [--scene room]
             [--sd-card <file> | --memory-stick <file> [--memory-card <file>] |
              --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]
 ```
@@ -308,7 +308,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--battery <percent>` starts with a battery that is so full, from 1 to 100; without it the charge stays at 80 %. The
   battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %,
   and below about 12 % it only switches on with the charger: `0 charger in` in the input.
-- `--hdmi <file>` connects a monitor to the kit's HDMI socket and writes what it shows at the end of the run to a PNG file.
+- `--hdmi` connects a monitor to the kit's HDMI socket. With `--window`, `M` shows its picture in place of the panel's, and the
+  panel's again; the mouse is no finger there. `--hdmi <file>` also writes what it shows at the end of the run to a PNG file.
   The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
   480p, in Settings under Sound & Display. There is no HDCP.
 - `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
@@ -434,8 +435,8 @@ which starts none of the kit's debug modules.
 **As a PlayStation TV.** `console new --dip 152`, without `--release`, makes a kit that does as a PS TV: its firmware asks for a
 LAN cable (`--network`), offers Standby and Power Off, and leaves out what a PS TV cannot do. Such a kit hears wireless
 controllers and not its own buttons or touchscreen, so VitaEMU presses for it the way a PC can press a kit's buttons: the keys, a
-controller at the PC and `--input` work as ever, but nothing can be touched. On the home screen press the PS button (`H`) first. `--hdmi`
-shows the picture where a PS TV shows it. With `--kit-port` it is the PC there that would have to press
+controller at the PC and `--input` work as ever, but nothing can be touched. On the home screen press the PS button (`H`) first. With `--hdmi`
+the window begins with the monitor's picture, where a PS TV shows it. With `--kit-port` it is the PC there that would have to press
 ([docs/hardware/debug-sdio.md](docs/hardware/debug-sdio.md), "A controller on the PC").
 
 A console installed before VitaEMU had the motion sensor chip has no `motion_flash.bin`.

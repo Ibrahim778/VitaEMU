@@ -5,8 +5,8 @@ A development kit has an HDMI socket. The picture goes from an IFTU through DSI 
 and from there down the cable. Sources: the henkaku wiki's pages on HDMI, I2C and DSI, the
 instructions of `hdmi.elf`, and runs of the 3.65 TOOL firmware.
 
-`vitaemu run --hdmi FILE` puts the transmitter on its bus and a monitor on the cable, and writes
-what the monitor shows at the end of the run. An input script moves the cable: `hdmi out`,
+`vitaemu run --hdmi` puts the transmitter on its bus and a monitor on the cable. With `--window` its picture can be
+seen live (`M`), and with `--hdmi FILE` what it shows at the end of the run is written. An input script moves the cable: `hdmi out`,
 `hdmi in`. Without `--hdmi` nobody answers on the bus, as if the chip were missing, and the firmware
 goes on without HDMI.
 
@@ -69,6 +69,12 @@ shows nothing without it; such a console would stay dark here.
 The firmware sends television colours, black at 16 and white at 235; the monitor makes the full range of
 them again (`STANDINS.md`, 238).
 
+In the window the monitor's picture is drawn beside the machine, on another thread, and begins with a copy of
+the buffer. This has to begin when head 1 takes the buffer, not when the panel does: the two heads run apart, and the home
+screen draws into a buffer again as soon as it is no longer shown. Of a picture in fields the window shows all lines of the
+buffer whose field is on its way, where the file has the last two fields as they were sent. What the machine does
+is the same whether anybody looks or not.
+
 ## The clock of the picture
 
 Pervasive has thirteen words for each head, at `0x3180` (head 0) and `0x3100` (head 1): the resets at
@@ -82,8 +88,8 @@ bits 8-11 are P - 1. A count of a DSI line is two of these clocks. The formula w
 from the twenty settings in the kernel. Seventeen carry the frequency it gives, and two more, whose own
 number is another one, agree with their name; for one of those the wiki has it measured (39.273 MHz a
 pixel). The last has bits 9 and 10 in a first word, whose meaning is not known: with them, or a reset
-held, there is no clock, and starting the head stops the run. Only head 1 uses the formula here
-(`STANDINS.md`, 235).
+held, there is no clock, and starting the head stops the run. The panel's clock
+is made the same way (`STANDINS.md`, 235; `pixel_clocks`, `panel_clock`).
 
 ## Sound
 

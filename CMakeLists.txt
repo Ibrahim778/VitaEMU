@@ -258,6 +258,7 @@ add_library(vitaemu_hw STATIC
     src/hw/soc/soc_timer.cpp
     src/hw/soc/i2c.cpp
     src/hw/display/picture.cpp
+    src/hw/display/pixel_rows.cpp
     src/hw/display/iftu.cpp
     src/hw/display/dsi.cpp
     src/hw/display/pixel_clock.cpp
@@ -590,7 +591,7 @@ foreach(t
         gpu_units_start gpu_units_answers gpu_units_unknown gpu_units_timer gpu_units_page_lists gpu_units_copy gpu_units_pages gpu_units_device_pages gpu_units_scene
         gpu_view gpu_half_floats gpu_workers gpu_programs_known gpu_kept_tiles gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_fixed_sums gpu_usse_four_bytes gpu_usse_packs_as_measured gpu_usse_shorts gpu_usse_local_memory gpu_usse_byte_tests gpu_usse_unknown
-        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_usse_special_values gpu_usse_moved_halves gpu_usse_which_core gpu_usse_settled gpu_usse_powers gpu_shader_floats gpu_corner_reciprocal gpu_lanes gpu_picture gpu_picture_same_every_way gpu_picture_again gpu_kept_tiles_limit gpu_picture_over_itself gpu_picture_only_places gpu_picture_copies gpu_picture_samples gpu_samples_mean gpu_picture_interpolates gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_cut gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_textures gpu_picture_apart_small gpu_picture_many_vertices gpu_picture_vertex_texture gpu_picture_vertex_registers gpu_picture_one_colour gpu_picture_unseen_texture gpu_picture_apart_fails ram_gate_waits
+        gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_usse_special_values gpu_usse_moved_halves gpu_usse_which_core gpu_usse_settled gpu_usse_powers gpu_shader_floats gpu_corner_reciprocal gpu_lanes gpu_picture gpu_picture_same_every_way gpu_picture_again gpu_kept_tiles_limit gpu_picture_over_itself gpu_picture_only_places gpu_picture_copies gpu_picture_samples gpu_samples_mean gpu_picture_interpolates gpu_picture_to_the_bit gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_cut gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_textures gpu_picture_apart_small gpu_picture_many_vertices gpu_picture_vertex_texture gpu_picture_vertex_registers gpu_picture_one_colour gpu_picture_unseen_texture gpu_picture_apart_fails ram_gate_waits
         gpu_texture_failed_later gpu_texture_forgotten_meanwhile
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick
@@ -600,10 +601,10 @@ foreach(t
         gpu_picture_unknown_words gpu_picture_discard_and_depth_replace gpu_picture_depth_in_memory
         gpu_picture_mask_and_visibility gpu_picture_two_sides_and_bias gpu_picture_lines gpu_picture_lines_values gpu_picture_lines_unknown gpu_picture_outlines gpu_picture_points gpu_picture_centroids gpu_picture_sprites gpu_picture_depth_kept gpu_picture_texture_fetch gpu_picture_surfaces gpu_surface_packs gpu_picture_packed gpu_picture_two_samples gpu_picture_samples_depth gpu_picture_no_viewport gpu_picture_memory_set_and_link
         i2c_talks spi_master_transfers oled_panel_commands touch_panel_registers audio_codec_registers audio_codec_records audio_codec_hears_headset microphone_plays_file dmac_copies_and_fills dmac_ciphers_and_hashes dmac_counter_mode dmac_des dmac_cmac dmac_chains_ciphers dma_keyring_words dmac_paces_sound sound_track_places_and_mixes sound_file_is_wav sound_line_is_a_fifo sound_line_changes_the_rate mixer_core_moves mixer_core_pointers mixer_core_multiplies mixer_core_loads_beside mixer_core_arithmetic mixer_core_branches mixer_core_repeats mixer_core_frames mixer_core_unknown lane_keeps_the_order lane_waits_for_another audio_mixer_gains audio_mixer_unknown audio_mixer_runs_a_program audio_mixer_clocks audio_mixer_program_unknown audio_codec_volumes sound_goes_its_way sound_goes_through_programs sound_changes_in_time sound_records sound_rates vita_machine_sound clock_generator_registers camera_sensor_registers camera_port_fills_buffers register_list_starts register_list_refreshes
-        png_layout picture_formats picture_from_the_vip picture_rearranged picture_by_macroblocks iftu_planes iftu_glance iftu_quick_planes iftu_inverted iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_colours iftu_as_on_a_kit iftu_fields_as_on_a_kit iftu_values dsi_timing dsi_fields venezia_cores venezia_locks venezia_stops
+        png_layout picture_formats picture_stretches picture_from_the_vip picture_rearranged picture_by_macroblocks iftu_planes iftu_glance iftu_quick_planes iftu_mixes iftu_rows iftu_inverted iftu_converts iftu_matrices iftu_kinds iftu_fields iftu_places iftu_colours iftu_as_on_a_kit iftu_fields_as_on_a_kit iftu_values dsi_timing dsi_fields venezia_cores venezia_locks venezia_stops
         venezia_counters venezia_long_turns venezia_mp3 venezia_aac venezia_atrac9 venezia_atrac9_books venezia_jpeg venezia_jpeg_progressive venezia_jpeg_in_pieces venezia_jpeg_colours venezia_jpeg_encoder venezia_h264 venezia_mpeg4 venezia_encoder venezia_encoder_as_measured venezia_encoder_overflows venezia_celp venezia_silk venezia_echo venezia_firmware_counters venezia_ngs_generator venezia_ngs_player venezia_ngs_effects venezia_ngs_pitch venezia_ngs_reverb venezia_ngs_patches
         sound_over_hdmi hdmi_registers hdmi_hot_plug hdmi_interrupt_enables hdmi_without_hdcp hdmi_shows hdmi_range hdmi_monitor hdmi_in_the_machine hdmi_fields hdmi_script memory_stick_sizes memory_stick_answers memory_stick_not_modelled memory_stick_power_class memory_stick_sleeps memory_stick_formats msif_registers msif_packets msif_programs msif_reads_sectors memory_stick_writes msif_writes_sectors msif_driver_writes
-        pervasive_memory_card memory_stick_in_the_machine memory_stick_script sd_card_begins sd_card_reads sd_card_writes adapter_wiring adapter_packets adapter_straight adapter_driver adapter_in_the_machine adapter_driver_source adapter_driver_put adapter_driver_code sd_card_in_the_slot sd_card_script card_check_found card_media_key_derivation card_media_mac_reference card_auth_mac_challenge card_authenticates card_presents_certificate card_is_the_extended_kind card_challenges_repeat card_from_file card_out_of_turn card_seed_from_module card_seed_matches_firmware pixel_clocks dsi_clock_of_the_mode
+        pervasive_memory_card memory_stick_in_the_machine memory_stick_script sd_card_begins sd_card_reads sd_card_writes adapter_wiring adapter_packets adapter_straight adapter_driver adapter_in_the_machine adapter_driver_source adapter_driver_put adapter_driver_code sd_card_in_the_slot sd_card_script card_check_found card_media_key_derivation card_media_mac_reference card_auth_mac_challenge card_authenticates card_presents_certificate card_is_the_extended_kind card_challenges_repeat card_from_file card_out_of_turn card_seed_from_module card_seed_matches_firmware pixel_clocks dsi_clock_of_the_mode panel_clock
         scene_directions camera_sees_the_scene camera_exposes
         video_intra video_between video_bits video_stops video_hardly_there avcenc_bins avcenc_cabac avcenc_cavlc
         mep_swapped_lanes mep_own_vectors mep_control_registers
@@ -654,9 +655,14 @@ foreach(t
         net_socket_loopback qcma_bridge_session qcma_bridge_refused qcma_bridge_large qcma_bridge_malformed
         folder_host_connects folder_host_lists folder_host_sends_object folder_host_receives_object folder_host_mixed_lists folder_host_flat folder_host_cannot_write folder_host_unknown_event folder_host_paths folder_host_repeatable folder_host_parsers)
     add_test(NAME ${t} COMMAND vitaemu_tests ${t})
+    list(APPEND listed_tests ${t})
     set_tests_properties(${t} PROPERTIES TIMEOUT 300)
     set_tests_properties(${t} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+list(JOIN listed_tests "\n" listed_tests)
+file(WRITE ${CMAKE_BINARY_DIR}/listed_tests.txt "${listed_tests}\n")
+add_test(NAME all_tests_are_listed
+         COMMAND ${CMAKE_COMMAND} -DTESTS=$<TARGET_FILE:vitaemu_tests> -DLISTED=${CMAKE_BINARY_DIR}/listed_tests.txt -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/all_listed.cmake)
 # The tool itself: what it refuses before it opens anything.
 add_test(NAME vitaemu_rejects_unknown_options
          COMMAND ${CMAKE_COMMAND} -DVITAEMU=$<TARGET_FILE:vitaemu> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vitaemu_options.cmake)

@@ -172,6 +172,10 @@ public:
     void set_jack(Jack jack);
     // What the monitor shows: see keep_pictures_from. False: nothing.
     bool hdmi_picture(Picture& out);
+    // The same, to be drawn later, once and on any thread, from the memory as it is then; of a picture
+    // in two fields all lines of the buffer that is being sent. Empty: the monitor is dark. The drawing
+    // gives false where hdmi_picture would stop the run.
+    std::function<bool(Picture&)> hdmi_later() const;
     const char* hdmi_dark() const;  // why nothing, as far as it is the cable's or the transmitter's doing; or null
 
     // An ordinary Memory Stick for the memory card slot, as large as `storage`. Before the first
@@ -208,6 +212,7 @@ public:
     // How strong the sound at the console's own microphone is at a time; none: silence.
     std::function<std::int16_t(Picoseconds at)> microphone;
     std::function<void()> on_picture;  // the next one begins, about 60 times a second
+    std::function<void()> on_monitor_picture;  // the same for HDMI, which has a beat of its own; or the next field
     // What a run has cost so far, for whoever measures it: turns and instructions of the
     // Cmep, the four cores, Venezia, the VIP and the PSP's, and how often and how long every processor slept.
     struct Work {
@@ -342,6 +347,7 @@ private:
     void map_timers();
     void map_lowio();
     void map_display();
+    void set_pixel_clock(unsigned head);  // from now on it has one
     void map_gpu();
     void map_vip();
     void map_devkit();

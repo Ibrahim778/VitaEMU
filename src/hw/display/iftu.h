@@ -14,6 +14,7 @@
 #include "core/device.h"
 #include "core/diagnostics.h"
 #include "hw/display/picture.h"
+#include "hw/display/pixel_rows.h"
 
 namespace vitaemu {
 
@@ -62,10 +63,8 @@ public:
 
 private:
     // What converts from one kind of format to the other. Null, or why it cannot be done.
-    struct Matrix {
-        std::int32_t less[3], m[9], add[3], high[3], low[3];  // less: taken off before
+    struct Matrix : ColourMatrix {
         bool nothing;  // it changes nothing, as most
-        void apply(std::int32_t* const (&c)[3], std::size_t count) const;
     };
     const char* matrix(bool to_rgb, Matrix& k) const;  // to_rgb: from Y, Cb and Cr
 
@@ -86,6 +85,8 @@ public:
     bool picture(Picture& out);
     // The same, to be drawn later. False: nothing is shown, or it is for picture() to say.
     bool glance(Glance& out) const;
+    // Its registers and the banks that it shows. What comes back is the memory that its picture is in.
+    std::vector<Stretch> take(const IftuHead& of);
 
     const char* name() const override { return name_.c_str(); }
     std::uint32_t read(Addr offset, unsigned size) override;

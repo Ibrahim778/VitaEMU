@@ -43,6 +43,13 @@ struct Surface {
 enum class PixelKind { Unknown, Plain, Converted };
 PixelKind kind_of(std::uint32_t format);
 
+// The memory that load_surface reads, with what is between the rows. None: it cannot.
+struct Stretch {
+    Addr at;
+    std::uint64_t size;
+};
+std::vector<Stretch> stretches(const Surface& s);
+
 // Whole surfaces. False: a format or a size that is not modelled, or not all of it is memory.
 // What is stored has all three components for every pixel; the format may keep fewer. The size is that of the
 // whole picture for one field too, which is never stored by macroblocks.
