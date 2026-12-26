@@ -100,7 +100,9 @@ private:
         State state;
         std::vector<float> vertices;  // stride floats each: x, y, z, w, then what is interpolated
         unsigned stride = 0;
+        unsigned values = 0;                 // how many are interpolated: those after the place
         unsigned size_at = 0;                // of a point's size among them, if they have one
+        unsigned planes_at = 0, planes = 0;  // of the distances to the planes that it is cut at
         unsigned ends = 3;                   // of a triangle; 2 of a line, 1 of a point
         bool sprites = false;                // its pixels ask for their place in a point
         std::vector<std::uint32_t> corners;  // so many vertices for each

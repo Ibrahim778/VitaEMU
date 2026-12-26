@@ -230,7 +230,12 @@ struct Decoder {
             return 1;
         }
         i.operation = Operation::Dot;
-        only(0x1F9F'FFE3);
+        // Of a vertex: the distance to a plane that shapes are cut at, and to which. It is written like any
+        // other, and the plane follows from where: docs/hardware/gpu.md (Clip planes).
+        const bool distance = h(22);
+        only(distance ? 0x1FDF'FFFF : 0x1F9F'FFE3);
+        if (distance && (repeat > 1 || !h(20) || h(1, 0) != 1 || h(19)))
+            unknown("the distance to a plane");
         i.channels = h(20) ? 4 : 3;
         const Swizzle first = {static_cast<std::uint8_t>(l(8, 6)), static_cast<std::uint8_t>(l(11, 9)), static_cast<std::uint8_t>(l(14, 12)),
                                static_cast<std::uint8_t>(l(17, 15))};

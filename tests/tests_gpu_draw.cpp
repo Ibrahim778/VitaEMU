@@ -1011,8 +1011,8 @@ void gpu_picture_formats() {
             std::printf("  %u: %08x %08x\n", n, s.memory().word(at), s.memory().word(at + 4));
         CHECK(s.memory().word(at) == orders[n][0] && s.memory().word(at + 4) == orders[n][1]);
     }
-    // Too few registers, a fixed-point value, a depth
-    for (const auto& [iterator, iterate] : {std::pair{0x0ED0'A00Fu, 0x0700'0012u}, {0x1EC0'A00Fu, 0x0700'0032u}, {0x0E80'D00Fu, 0x0700'0022u}}) {
+    // Too few registers, a fixed-point value
+    for (const auto& [iterator, iterate] : {std::pair{0x0ED0'A00Fu, 0x0700'0012u}, {0x1EC0'A00Fu, 0x0700'0032u}}) {
         Scene s;
         s.iterator = iterator, s.iterate = iterate;
         s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 1, 1), {0, 1, 2, 3}, 3);
@@ -1171,7 +1171,7 @@ void gpu_picture_unknown_words() {
     CHECK(stops({{9, 1}}, {}, {}) && stops({{13, 1}}, {}, {}));
     CHECK(stops({{7, 0}}, {}, {}));  // one word in place of the two of the region
     CHECK(stops({}, {}, {}, 0, 0x00D0'0400));  // a bit of the front word that nothing sets
-    CHECK(stops({{10, 8u << 24 | 0x3800}}, {}, {}) && stops({{12, 4}}, {}, {}) && stops({{12, 0x4000}}, {}, {}) && stops({{14, 0x4000'0000}}, {}, {}));
+    CHECK(stops({{10, 8u << 24 | 0x3800}}, {}, {}) && stops({{12, 4}}, {}, {}) && stops({{12, 0x2000}}, {}, {}) && stops({{14, 0x4000'0000}}, {}, {}));
     for (const auto& [at, value] : {std::pair{7u, 0u}, {147u, 0x1u}, {149u, 0x22u}, {158u, 0u}, {159u, 0u}, {161u, 1u}, {162u, 1u}})
         CHECK(stops({}, {{at, value}}, {}));
     CHECK(!stops({}, {{147, 0x0240'0000}}, {{7, 0x100}}));
@@ -1365,6 +1365,125 @@ void gpu_picture_which_side() {
     }
     CHECK(drawn(line_front(), {1, 0}, 1)[2] == 0 && drawn(line_front(), {0, 1}, 1)[2] == 0);  // lines have only a front
     CHECK(drawn(line_front() ^ 0x2'0000, {0, 1, 2})[2] == 0 && drawn(line_front() ^ 0x2'0000, {0, 2, 1})[2] == 1);  // but not the sides of a triangle
+}
+
+// o(to) = four times this channel of pa(from) to pa(from + 3) times the last of the colour: the distance to one of the eight planes
+std::array<std::uint32_t, 2> distance(unsigned plane, unsigned to, unsigned from, unsigned channel) {
+    return op(0x03, {{54, 1}, {52, 1}, {47, 3}, {39 + to % 2, 1}, {34, plane}, {32, 1}, {30, kPrimary}, {22, to / 2}, {18, 3}, {6, channel * 0x249}, {0, from / 2}});
+}
+// For that: i0 = pa4 to pa7
+constexpr std::array<std::uint32_t, 2> kColourInside{0x3800'0520, 0x8FF0'0080};
+
+// A shape is cut at up to eight planes that the vertices give their distances to.
+void gpu_picture_clip_planes() {
+    constexpr std::uint32_t kNone = 0xFF00'0000;
+    struct Plane {
+        unsigned number, channel;  // 0: what is right of the middle stays, 1: what is above it
+    };
+    const auto prepared = [](Scene& s, const std::vector<Plane>& planes, std::uint32_t more = 0) {
+        s.coordinates = 7, s.colour = 0, s.outputs = (8 + static_cast<std::uint32_t>(planes.size()) + (more ? 1 : 0)) << 24 | 0x1000 | more;
+        unsigned at = more ? 9 : 8;  // a point's size comes before them
+        s.corners_program.pop_back();
+        s.corners_program.push_back(kColourInside);
+        for (const Plane& plane : planes) {
+            s.outputs |= 1u << plane.number;
+            s.corners_program.push_back(distance(plane.number, at++, 0, plane.channel));
+        }
+        s.corners_program.push_back(kEmitVertex);
+    };
+    const auto all = corners({corner(-1, -1, 0, 1, 0, 0, 0.25f, 1), corner(3, -3, 0, 3, 1, 0, 0.5f, 1), corner(-1, 1, 0, 1, 0, 1, 0.75f, 1), corner(3, 3, 0, 3, 1, 1, 1, 1)});
+    Scene whole;
+    whole.coordinates = 7, whole.colour = 0, whole.outputs = 8u << 24 | 0x1000;
+    whole.draw(all, {0, 1, 2, 3}, 3);
+    whole.render();
+    for (const std::vector<Plane>& planes : {std::vector<Plane>{{0, 0}}, {{7, 0}}, {{3, 1}}, {{2, 0}, {5, 1}}, {{1, 1}, {6, 0}}, {{0, 0}, {1, 1}, {2, 0}, {3, 0}, {4, 1}, {5, 0}, {6, 0}, {7, 1}}}) {
+        Scene s;
+        prepared(s, planes);
+        s.draw(all, {0, 1, 2, 3}, 3);
+        s.render();
+        bool right = false, upper = false;
+        for (const Plane& plane : planes)
+            (plane.channel ? upper : right) = true;
+        for (unsigned y = 0; y < s.kHeight; y++)
+            for (unsigned x = 0; x < s.kWidth; x++)
+                if ((right && x < 40) || (upper && y >= 24))
+                    CHECK(s.at(x, y) == kNone);
+                else  // the same values, which are worked out anew
+                    for (unsigned c = 0; c < 32; c += 8)
+                        CHECK(std::abs(static_cast<int>(s.at(x, y) >> c & 255) - static_cast<int>(whole.at(x, y) >> c & 255)) <= 1);
+    }
+    // Lines are cut as well. A point is there as a whole, or not at all.
+    Scene lines;
+    prepared(lines, {{4, 0}});
+    lines.front = 0x00D0'0000 | 0x8000;
+    lines.draw(sheet(-1, 0, 1, 1, 0, 1, 1, 1, 1), {0, 1}, 1);
+    lines.render();
+    CHECK(lines.at(38, 23) == kNone && lines.at(41, 23) == 0xFFFF'FFFF && lines.at(78, 23) == 0xFFFF'FFFF);
+    Scene points;
+    prepared(points, {{4, 0}}, 0x100);
+    points.front = 0x00D0'0000 | 0x1'8000;
+    points.corners_program.insert(points.corners_program.end() - 1, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {21, 8}, {7, 7}, {48, 1}, {28, kImmediate}}));  // o8 = pa7
+    points.draw(corners({corner(-0.1f, 0, 0, 1, 1, 1, 1, 9), corner(0.1f, 0, 0, 1, 1, 1, 1, 9)}), {0, 1}, 2);
+    points.render();
+    CHECK(points.at(38, 24) == kNone && points.at(40, 24) == 0xFFFF'FFFF && points.at(47, 24) == 0xFFFF'FFFF && points.at(48, 24) == kNone);
+    // Without the viewport nothing is cut
+    Scene placed;
+    prepared(placed, {{0, 0}});
+    placed.cull = 0x1'0000;
+    placed.corners_program.back() = distance(0, 8, 4, 0);
+    placed.corners_program.push_back(kEmitVertex);
+    placed.draw(corners({corner(0, 0, 0.5f, 1, -1, 1, 0, 1), corner(80, 0, 0.5f, 1, -1, 1, 0, 1), corner(0, 48, 0.5f, 1, -1, 1, 0, 1)}), {0, 1, 2});
+    placed.render();
+    CHECK(placed.at(1, 1) == 0xFF00'FF00);
+}
+
+// A vertex may have a fog, which a pixel is given like the other values.
+void gpu_picture_fog() {
+    const auto drawn = [](std::uint32_t iterator) {
+        Scene s;  // colour 0, the fog, and two coordinates
+        s.outputs = 12u << 24 | 0x1A00, s.coordinates = 1;
+        s.iterator = iterator, s.iterate = 0x0700'0002, s.pixels = {kStart, show(0, 0), kEnd};
+        s.corners_program = {kStart, show(0, 0), show(2, 2), show(4, 4), show(6, 4), show(8, 6), show(10, 4), kEmitVertex};
+        s.draw(corners({corner(-1, -1, 0, 1, 7, 0, 1, 9), corner(1, -1, 0, 1, 7, 0, 5, 9), corner(-1, 1, 0, 1, 7, 0, 1, 9), corner(1, 1, 0, 1, 7, 0, 5, 9)}), {0, 1, 2, 3}, 3);
+        s.render();
+        return std::array{std::bit_cast<float>(s.at(0, 20)), std::bit_cast<float>(s.at(50, 20))};
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    const auto fog = drawn(0x0E00'C00F), other = drawn(0x0E00'000F);
+    CHECK(near(fog[0], 1 + 4 * 0.5f / 80) && near(fog[1], 1 + 4 * 50.5f / 80) && near(other[0], 7) && near(other[1], 7));
+    CHECK(throws<GpuUnknown>([&] { drawn(0x0E40'C00F); }));  // two of it
+    Scene s;
+    s.iterator = 0x0E00'C00F, s.iterate = 0x0700'0002;
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 1, 1, 1), {0, 1, 2});
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));  // that no vertex has
+}
+
+// A pixel's place on the screen has a depth and a 1 / w too. The depth is z / w, or with W buffering 1 / w.
+void gpu_picture_place_of_a_pixel() {
+    for (const bool by_w : {false, true})
+        for (const unsigned which : {2u, 3u}) {
+            Scene s;
+            s.cull = by_w ? 0x4000 : 0;
+            s.viewport[4] = 0.25f, s.viewport[5] = 0.5f;
+            s.iterator = 0x0EC0'D00F, s.iterate = 0x0700'0032;
+            s.pixels = {kStart, op(0x0A, {{35, 1}, {32, 1}, {30, kPrimary}, {7, which}, {48, 1}, {28, kImmediate}}), kEnd};  // o0 = pa(which)
+            s.draw(corners({corner(-1, -1, 0.5f, 1, 0, 0, 0, 0), corner(4, -4, 1, 4, 0, 0, 0, 0), corner(-1, 1, 0.5f, 1, 0, 0, 0, 0), corner(4, 4, 1, 4, 0, 0, 0, 0)}), {0, 1, 2, 3}, 3);
+            s.render();
+            for (const unsigned x : {0u, 13u, 40u, 79u}) {
+                const float across = (static_cast<float>(x) + 0.5f) / 80, over = 1 - 0.75f * across, depth = 0.25f + 0.5f * (by_w ? over : 0.5f - 0.25f * across);
+                CHECK(std::abs(std::bit_cast<float>(s.at(x, 20)) - (which == 2 ? depth : over)) < 1e-4f);
+            }
+        }
+    // What lies nearer by the one is farther by the other
+    for (const bool by_w : {false, true}) {
+        Scene s;
+        s.front = 0x0040'0000;  // nearer passes, and the depth changes
+        s.cull = by_w ? 0x4000 : 0;
+        s.draw(corners({corner(-2, -2, 1, 2, 1, 0, 0, 1), corner(2, -2, 1, 2, 1, 0, 0, 1), corner(-2, 2, 1, 2, 1, 0, 0, 1), corner(2, 2, 1, 2, 1, 0, 0, 1)}), {0, 1, 2, 3}, 3);
+        s.draw(corners({corner(-1, -1, 0, 1, 0, 1, 0, 1), corner(1, -1, 0, 1, 0, 1, 0, 1), corner(-1, 1, 0, 1, 0, 1, 0, 1), corner(1, 1, 0, 1, 0, 1, 0, 1)}), {0, 1, 2, 3}, 3);
+        s.render();
+        CHECK(s.at(30, 20) == (by_w ? 0xFF00'00FF : 0xFF00'FF00));
+    }
 }
 
 // An array of uniforms, or of memory, that a pixel reads by a number of its own. The pixels beside the
@@ -2355,6 +2474,9 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_where"] = gpu_picture_where;
     tests["gpu_picture_which_side"] = gpu_picture_which_side;
     tests["gpu_picture_array"] = gpu_picture_array;
+    tests["gpu_picture_clip_planes"] = gpu_picture_clip_planes;
+    tests["gpu_picture_fog"] = gpu_picture_fog;
+    tests["gpu_picture_place_of_a_pixel"] = gpu_picture_place_of_a_pixel;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;

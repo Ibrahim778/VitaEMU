@@ -153,7 +153,7 @@ measures of a triangle that stands on edge, and the tiler's samples, which must 
 picture's.
 
 Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
-side and the least *w* only; a vertex has no other values than those named below; bit 10 of the
+side, the least *w* and what the depth is made from only; a vertex has no other values than those named below; bit 10 of the
 depth word is 0. A picture starts at its corner.
 
 Read, and without any effect on a picture here: the frame and scene numbers; how many vertex partitions and how large the split of primitives; the layout
@@ -167,9 +167,6 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 
 | | Why |
 |---|---|
-| User clip planes (`CLP0`-`CLP7`) and `FOG` as outputs of a vertex program | where they are among a vertex's values is not known |
-| W buffering | which depth it gives |
-| The depth of a pixel, or 1 / w, for its program (`WPOS.zw`) | in what form it is given |
 | Shader programs that write memory for others, and the fence that a program can put between vertices | the writing instructions, and what waits for what |
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
@@ -215,6 +212,16 @@ the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has 
 least *w* (11), culling (12), and which texture coordinates are kept as 16-bit floats between the
 vertices and the pixels (15, a bit each: read from what the firmware's programs do, not proven).
 
+**What a vertex has** (word 10), in the order in which its program gives it: its place, four values; colour 0
+(bit 11) and colour 1 (bit 10), four each; the fog (bit 9), two registers of which only the first is
+used; texture coordinates 0 to 9, two to four each, as word 14 says, three bits for each; a point's size (bit 8); and for each
+of the eight planes that shapes are cut at (bits 7:0, the first one lowest) its distance to that. The top eight
+bits say how many registers it all takes, bit 12 is always set. The size and the distances are not kept for the pixels.
+Seen in small programs of our own that the SDK's compiler translated.
+
+Of the cull word (12): bits 1:0 the side, bit 14 the depth is made from 1 / w, bit 15 there is a least
+*w* (word 11), bit 16 no viewport.
+
 Of the depth word: bits 24:22 the test (1 nearer, 2 the same, 4 farther, and their sums), bit 20
 the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass,
 bits 17:15 the polygon mode, bit 19 the last pixel of a line is filled, bits 31:28 the width of
@@ -227,7 +234,7 @@ and textures for a pixel, and then they start a USSE program. Their data come fi
 banks of two words in turns.
 
 What a pixel is given is one word each: bits 15:12 the value (0-9 texture coordinates, 10 and 11
-the colours, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
+the colours, 12 the fog, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
 bits 29:28 and 20 the format (coordinates: 0 32-bit floats; colours: 0 bytes, bit 20 32-bit
 floats; both: bit 29 16-bit floats), bits 3:0 the coordinates at which a texture is read (15
 none). Bits 25 and 11 say that no more values, or textures, follow. Bit 16 asks for the value, and bit
@@ -474,6 +481,16 @@ whole or not at all. A corner is placed with 1 / w as a 32-bit float (see below)
 that and with the viewport are not rounded in between. Places are then rounded to 1/16 of a pixel. Front
 faces are those that run **with** the clock on the screen; cull mode 1 leaves those out, 2 the others.
 A sample right on a left or an upper side belongs to the triangle, one right on another side does not.
+
+**Clip planes.** A vertex program can give the distances to eight planes of its own (`CLP0` to `CLP7`). What has a
+distance below 0 to one of them is cut off, in the same way as at the near and the far plane, and after those,
+plane by plane. The instruction that works a distance out is a dot product with bit 54 set and the plane's number in bits 36:34,
+and writes it where the vertex has it; the compiler's programs have the two always agree, and only the place counts here.
+Without the viewport nothing is cut.
+
+**The depth** of a corner is z / w times the viewport's third scale, plus its offset. With W buffering 1 / w takes the place of
+z / w; the shape is cut by z as before. A pixel's program can ask for the depth and for 1 / w at its place, as the third and the
+fourth value of its place on the screen (`WPOS`).
 
 A triangle that is cut may have four corners or five. The chip draws what is left as a fan of
 triangles round one corner, each with its own values, for the new corners are rounded to 1/16 of a

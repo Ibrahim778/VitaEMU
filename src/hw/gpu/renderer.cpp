@@ -42,8 +42,12 @@ constexpr unsigned kWidthAt = 28;
 constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
 constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;   // of the bias word: an index, then units and slope
 constexpr std::uint32_t kNoViewport = 0x1'0000;     // of the cull word: the vertices are on the screen already
-constexpr std::uint32_t kCullKnown = 0x3 | 0x8000 | kNoViewport;  // which side is culled, and the least w
+constexpr std::uint32_t kLeastW = 0x8000, kDepthByW = 0x4000;  // of the same: there is a least w; the depth is made from 1 / w
+constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
+// What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
+constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
 constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
+constexpr unsigned kFogRegisters = 2;               // that a vertex has for its fog, of which only the first counts
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
 // The registers that the driver sets for the tiler with every command, as it always does.
@@ -64,7 +68,7 @@ constexpr struct {
 constexpr unsigned kLanes = UsseMachine::kLanes, kTile = Renderer::kTile;
 constexpr int kFine = 16;             // steps of a pixel that a corner is moved to
 constexpr int kInPoint = 64;          // as a vertex's value: across the point that the pixel is in, and one more down it
-constexpr int kInPicture = 2;         // the same: across a background, from 0 to 1, and one more down it
+constexpr int kInPicture = 128;       // the same: across a background, from 0 to 1, and one more down it
 constexpr float kGuard = 8192.0f;     // corners further out than this are cut off first
 constexpr float kMostPoint = 511.0f;  // the widest point that there is
 
@@ -95,7 +99,7 @@ std::uint32_t counter_of(std::uint32_t front, std::uint32_t bias) { return (fron
 // What a draw's pixels need, all of it the same for each of them.
 struct Renderer::Shading {
     struct Input {
-        int value = -1;             // where among a vertex's floats it starts, or -1; 0 is the pixel's place on the screen, kInPoint that in a point, kInPicture in a background
+        int value = -1;             // where among a vertex's floats it starts, or -1; 0 is the pixel's place on the screen with its depth and 1 / w, kInPoint that in a point, kInPicture in a background
         unsigned channels = 0;      // that are wanted of it
         unsigned given = 0;         // that there are
         UsseFormat format = UsseFormat::F32;  // and how: bytes, 16-bit or 32-bit floats
@@ -583,8 +587,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     const unsigned each = words[3] ? words[3] : count;
     if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
-    // A point's size comes last, and only points have a use for it.
-    const bool sized = state.outputs & 0x100;
+    // Only points have a use for a size.
+    const bool sized = state.outputs & kSize;
     const bool two_sided = state.front & kTwoSided;
     // Lines and points have polygon modes of their own, triangles are filled or drawn as lines or
     // points by others.
@@ -594,14 +598,14 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     };
     const bool any_side = shape == Lines || shape == Points;  // which have none, whatever the state says
     if (!fits(state.front) || (two_sided && !any_side && !fits(state.back[0])) || (shape == Points && !sized) ||
-        (state.outputs & (kNoOutputs | 0x2FF)) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
+        (state.outputs & kNoOutputs) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
         (two_sided && (state.back[1] & ~kBiasKnown)))
         throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.bias) + ", " + hex(state.outputs) + " and " + hex(state.cull));
 
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
     draw.ends = shape == Lines ? 2 : shape == Points ? 1 : 3;
-    draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0);
+    draw.stride = 4 + (state.outputs & kColour0 ? 4 : 0) + (state.outputs & kColour1 ? 4 : 0) + (state.outputs & kFog ? kFogRegisters : 0);
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     for (unsigned n = 0; n < 10; n++)
         if (const unsigned kind = state.coordinates >> (3 * n) & 7)
@@ -609,8 +613,13 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                 if (state.halves >> n & 1)
                     halves.push_back(draw.stride);
     draw.halves = static_cast<unsigned>(halves.size());
+    // What is not interpolated comes last: a point's size, then the distances in the order of their planes.
+    draw.values = draw.stride - 4;
     draw.size_at = draw.stride;
     draw.stride += sized ? 1 : 0;
+    draw.planes_at = draw.stride;
+    draw.planes = static_cast<unsigned>(std::popcount(state.outputs & kPlanes));
+    draw.stride += draw.planes;
     if (draw.stride > state.outputs >> 24)
         throw GpuUnknown("a vertex of " + std::to_string(state.outputs >> 24) + " values that should be " + std::to_string(draw.stride));
 
@@ -779,7 +788,7 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
                           });
     };
     if (pages)
-        target.size.draw(draw.stride - 4, draw.halves);
+        target.size.draw(draw.values, draw.halves);
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
         std::array<std::array<float, 2>, 3> c;
         unsigned behind = 0;
@@ -873,18 +882,27 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         out.reads_memory |= op.operation == UsseInstruction::Operation::Load;
     }
 
-    // Where a vertex has the n-th of its texture coordinates, or its colours.
+    // Where a vertex has the n-th of its texture coordinates, its colours or its fog.
     const auto varying = [&](std::uint32_t which, int& at, unsigned& given) {
         const std::uint32_t outputs = of ? of->outputs : 0, coordinates = of ? of->coordinates : 0;
         int from = 4;
+        const int colour0 = outputs & kColour0 ? 4 : 0, colour1 = outputs & kColour1 ? 4 : 0;
         if (which == 0xA || which == 0xB) {
-            if (!(outputs & (which == 0xA ? 0x800 : 0x400)))
+            if (!(outputs & (which == 0xA ? kColour0 : kColour1)))
                 throw GpuUnknown("a colour that no vertex has");
-            at = from + (which == 0xB && (outputs & 0x800) ? 4 : 0);
+            at = from + (which == 0xB ? colour0 : 0);
             given = 4;
             return;
         }
-        from += (outputs & 0x800 ? 4 : 0) + (outputs & 0x400 ? 4 : 0);
+        from += colour0 + colour1;
+        if (which == 0xC) {
+            if (!(outputs & kFog))
+                throw GpuUnknown("a fog that no vertex has");
+            at = from;
+            given = 1;
+            return;
+        }
+        from += outputs & kFog ? kFogRegisters : 0;
         std::uint32_t n = 0;
         for (unsigned c = 0; c < 10; c++)
             if (const unsigned kind = coordinates >> (3 * c) & 7) {
@@ -929,10 +947,10 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 else
                     throw GpuUnknown("an interpolation " + hex(it));
                 if (value == 0xD) {
-                    if (i.channels > 2)
-                        throw GpuUnknown("the depth of a pixel for its program");
+                    if (i.channels > 2 && !of)
+                        throw GpuUnknown("the depth of a background for its program");
                     i.value = 0;
-                    i.given = 2;
+                    i.given = 4;
                 } else if (value_in_point) {
                     i.value = kInPoint;
                     i.given = 2;
@@ -942,6 +960,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                     out.width = background->width, out.height = background->height;
                 } else {
                     varying(value, i.value, i.given);
+                    if (value == 0xC && i.channels > 1)
+                        throw GpuUnknown("more than one value of a fog");
                 }
                 const unsigned registers = i.format == UsseFormat::F32 ? i.channels : i.format == UsseFormat::F16 ? (i.channels + 1) / 2 : 1;
                 if (registers != input.value_registers)
@@ -1028,7 +1048,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             if (!std::isfinite(v[k]))
                 return;
     }
-    const float least = state.cull & 0x8000 && state.least_w > 0 ? state.least_w : 1e-6f;
+    const float least = state.cull & kLeastW && state.least_w > 0 ? state.least_w : 1e-6f;
     // A new corner is worked out from the two of the triangle's own that its side runs between, also if
     // that was cut before, and rounded once: so two triangles have the same one on a side they share.
     const auto cut_if = [&](auto&& inside) {
@@ -1108,6 +1128,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         cut_if([&](const float* c) { return c[3] - c[2]; });
         cut_if([&](const float* c) { return c[3] + c[2]; });
         cut_if([&](const float* c) { return c[3] - least; });
+        for (unsigned n = 0; n < draw.planes; n++)
+            cut_if([&](const float* c) { return c[draw.planes_at + n]; });
         if (corners.size() > 3)
             turn_fan();
         for (unsigned axis = 0; axis < 2; axis++)
@@ -1123,7 +1145,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         const float& operator[](unsigned n) const { return at[n]; }
     };
     const auto corner_at = [&](const float* c) { return Corner{c, placed ? c[3] : one_over_w(c[3])}; };
+    const bool by_w = state.cull & kDepthByW;
     const auto place_of = [&](const Corner& c, unsigned axis) {
+        if (axis == 2 && by_w && !placed)
+            return static_cast<float>(static_cast<double>(c.over) * vp[5] + vp[4]);
         return placed ? c[axis] : static_cast<float>(static_cast<double>(c[axis]) * c.over * vp[2 * axis + 1] + vp[2 * axis]);
     };
     const auto snapped = [](float at) { return static_cast<int>(std::floor(at * kFine + 0.5f)); };
@@ -1165,10 +1190,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         int up = 0;
         t.flat = c[0][3] == c[1][3] && c[0][3] == c[2][3] && std::frexp(c[0][3], &up) == 0.5f;
         t.values = picture.values.size();
-        t.held = (stride - 4) * 3 + (draw.sprites ? 6 : 0);
+        t.held = draw.values * 3 + (draw.sprites ? 6 : 0);
         picture.values.resize(t.values + t.held);
         float* const values = picture.values.data() + t.values;
-        for (unsigned k = 4; k < stride; k++)
+        for (unsigned k = 4; k < 4 + draw.values; k++)
             for (unsigned n = 0; n < 3; n++)
                 values[(k - 4) * 3 + n] = t.flat ? c[n][k] : c[n][k] * t.w[n];
         return t;
@@ -1815,7 +1840,7 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
         if ((t.front & kVisibility) || key.size() > kMost)
             return false;
         add(t.shading->look, t.shading->look >> 32, t.front, t.stencil, t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2], t.left, t.top, t.right, t.bottom,
-            std::uint32_t{t.flat} << 8 | std::uint32_t{t.kind});
+            (t.flat ? std::bit_cast<std::uint32_t>(t.w[0]) >> 23 << 16 | 1u << 8 : 0) | std::uint32_t{t.kind});
         add_all(t.between);
         add_all(t.depth);
         if (!t.flat)
@@ -1993,7 +2018,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
     const auto interpolate = [&](int from, float* to, bool inside) {
         inside = inside && apart;
         const Places& at = inside ? insides : middles_of;
-        if (from >= 4) {
+        if (from >= 4 && from < kInPicture) {
             const bool in_point = from >= kInPoint;
             vitaemu::interpolate(planes[static_cast<std::size_t>(in_point ? from - kInPoint : from - 4) + (in_point ? planes.size() - 2 : 0)], at.x, at.y, to, lanes);
             if (!t->flat && !in_point)
@@ -2005,6 +2030,13 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         if (from >= kInPicture) {
             for (unsigned n = 0; n < lanes; n++)
                 to[n] = from == kInPicture ? x[n] / static_cast<float>(s.width) : y[n] / static_cast<float>(s.height);
+            return;
+        }
+        if (from >= 2) {  // the depth, and 1 / w
+            if (from == 3 && t->flat)
+                std::fill_n(to, lanes, t->w[0]);
+            else
+                vitaemu::interpolate(from == 2 ? t->depth.in_tile(tile_x * kTile, tile_y * kTile) : w, at.x, at.y, to, lanes);
             return;
         }
         std::copy_n(from ? y : x, lanes, to);
