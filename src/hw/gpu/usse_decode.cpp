@@ -35,8 +35,8 @@ constexpr Swizzle kMad16[3][8] = {{{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W,
                                   {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Y, Y, Z}, {Y, Y, W, W}, {W, Y, Z, W}},
                                   {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W}, {X, Y, Z, W}, {X, Z, W, W}, {X, X, Y, Z}, {X, Y, Z, Z}}};
 
-// Constants that are no numbers but tell where a program runs
-constexpr std::uint32_t kPipeNumber = 64 + 17, kCoreNumber = 64 + 45;
+// Constants that are no numbers but tell where a program runs, and for which sample of its pixels
+constexpr std::uint32_t kPipeNumber = 64 + 17, kSampleNumber = 64 + 20, kCoreNumber = 64 + 45;
 
 struct Decoder {
     std::uint32_t high, low, at;
@@ -74,9 +74,9 @@ struct Decoder {
         if (secondary && (bank == Bank::Primary || bank == Bank::Secondary))
             bank = bank == Bank::Primary ? Bank::Secondary : Bank::Primary;
         const std::uint32_t first = doubled && !long_number ? 60 : 124;
-        if (bank == Bank::Constant && !doubled && (n == kPipeNumber || n == kCoreNumber)) {
+        if (bank == Bank::Constant && !doubled && (n == kPipeNumber || n == kSampleNumber || n == kCoreNumber)) {
             o.bank = Bank::Secondary;
-            o.reg = static_cast<std::uint8_t>(n == kPipeNumber ? UsseMachine::kPipe : UsseMachine::kCore);
+            o.reg = static_cast<std::uint8_t>(n == kPipeNumber ? UsseMachine::kPipe : n == kSampleNumber ? UsseMachine::kSample : UsseMachine::kCore);
             return o;
         }
         if (bank == Bank::Temporary && n >= first) {
@@ -106,6 +106,12 @@ struct Decoder {
             return o;
         }
         unknown("an indexed register");
+    }
+    // One whose number is counted from an index register: two bits of the bank, five of the number
+    UsseOperand indexed(std::uint32_t n, unsigned index) const {
+        UsseOperand o = source(false, n >> 5 & 3, n & 31, false);
+        o.index = static_cast<std::uint8_t>(index);
+        return o;
     }
     // A register number of six bits that counts single registers: the last four are the internal ones.
     UsseOperand six(UsseOperand o) const {
@@ -624,9 +630,19 @@ struct Decoder {
         if (halves && group > 0x0B)  // the others do the same for both halves as for the whole
             i.from = i.to = UsseFormat::U16;
         i.repeat = static_cast<std::uint8_t>(h(15, 12) + 1);
-        i.target = target(h(19), h(1, 0), l(27, 21), false);
-        i.source[0] = source(h(17), l(31, 30), l(13, 7), false);
-        i.source[1] = source(h(16), l(29, 28), l(6, 0), false);
+        const auto any = [&](bool extended, std::uint32_t bank, std::uint32_t n) {
+            return extended && (bank == 0 || bank == 3) ? indexed(n, bank ? 2 : 1) : source(extended, bank, n, false);
+        };
+        if (h(19) && h(1, 0) == 2) {
+            i.target.bank = Bank::Index;
+            i.target.reg = static_cast<std::uint8_t>(l(27, 21));
+            if (!i.target.reg || i.target.reg > 3 || i.repeat > 1)
+                unknown("its target");
+        } else {
+            i.target = !h(19) && h(1, 0) == 3 ? indexed(l(27, 21), 1) : target(h(19), h(1, 0), l(27, 21), false);
+        }
+        i.source[0] = any(h(17), l(31, 30), l(13, 7));
+        i.source[1] = any(h(16), l(29, 28), l(6, 0));
         if (i.source[1].bank == Bank::Immediate) {
             std::uint32_t v = l(6, 0) | l(20, 14) << 7 | h(5, 4) << 14;
             const unsigned by = h(10, 6);
@@ -827,14 +843,21 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.with_next = false;
             // The most that one instruction reads or writes from a register on, and more
             constexpr unsigned kReach = 16;
-            for (const UsseOperand* o : {&i.target, &i.source[0], &i.source[1], &i.source[2]})
-                if (o->bank == Bank::Primary) {
+            for (const UsseOperand* o : {&i.target, &i.source[0], &i.source[1], &i.source[2]}) {
+                out.indexes |= o->index || o->bank == Bank::Index;
+                if (o->index) {  // any of the bank
+                    if (o->bank == Bank::Primary)
+                        out.primaries = kUsseRegisters;
+                    else if (o->bank == Bank::Temporary)
+                        out.temporaries = kUsseRegisters;
+                } else if (o->bank == Bank::Primary) {
                     out.primaries = std::min(std::max(out.primaries, o->reg + i.repeat + kReach), kUsseRegisters);
                 } else if (o->bank == Bank::Secondary && o->reg >= kUsseRegisters) {
                     if (o == &i.target || i.repeat > 1)
                         throw GpuUnknown("a shader that does more than read where it runs");
-                    out.asks_where = true;
+                    (o->reg == UsseMachine::kSample ? out.asks_sample : out.asks_where) = true;
                 }
+            }
         }
         UsseMachine::prepare(out);
     };

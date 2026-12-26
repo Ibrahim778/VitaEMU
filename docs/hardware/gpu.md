@@ -156,13 +156,30 @@ Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull
 side and the least *w* only; a vertex has no other values than those named below; bit 10 of the
 depth word is 0. A picture starts at its corner.
 
-Read, and without any effect on a picture here: the frame and scene numbers; the size of the
-background object; how many vertex partitions and how large the split of primitives; the layout
+Read, and without any effect on a picture here: the frame and scene numbers; how many vertex partitions and how large the split of primitives; the layout
 of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
 cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
 back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
 library always sets; the back face's three words while drawing is one-sided; the width in bits
 31:28 of the depth word for triangles that are filled.
+
+What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops with a message:
+
+| | Why |
+|---|---|
+| User clip planes (`CLP0`-`CLP7`) and `FOG` as outputs of a vertex program | where they are among a vertex's values is not known |
+| W buffering | which depth it gives |
+| The depth of a pixel, or 1 / w, for its program (`WPOS.zw`) | in what form it is given |
+| Shader programs that write memory for others, and the fence that a program can put between vertices | the writing instructions, and what waits for what |
+| Indexed registers in instructions for floats | whether they count registers or pairs |
+| A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
+| The corners of a triangle with marked edges as points | whether the marks count for them |
+| Dither on `U8U3U3U2` and `U8U8U8`, `S5S5U6` from 16-bit floats, the mean of 32-bit floats | how they are rounded; the library refuses the last |
+| A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
+| Transfers of swizzled Y, Cb and Cr | how the pairs lie |
+| Texture coordinates or colours that the pixel program wants and the vertex program does not give | what is there instead; the library only warns |
+
+`STANDINS.md`, 507, says what programs on a dev kit would settle it.
 
 ## Geometry
 
@@ -251,6 +268,14 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 Of the blends, bit 14 of the lower word of `10` has the alphas' difference the other way round than the colours'.
 Where `12` has the saturated factor for all four channels, that of the alpha is 1, as the library's other form of the
 same blend says it.
+
+Two index registers, which the microkernel has as well, hold a number for each lane. `0A`-`0D` set them (target bank 2
+with bit 51, a bit for each in the number), and take or change the register that lies so many past the one they name:
+bank 0 or 3 with the bit of an operand, the lower or the higher of the two; two bits of the number are then the bank,
+five the place. What lies past register 127 stops, and so does any other instruction with an indexed register.
+
+A constant above 63 is no number but tells something: 81 the pipe, 109 the core, 84 for which sample of its pixels the
+program runs, as a bit. Only the background's program may ask for that, see "Samples".
 
 A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
@@ -544,6 +569,13 @@ tile gives memory the mean of the samples. Each sample has its own depth, stenci
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each, with the same values.
 
+Where memory gets every sample, the background has to be taken from there for each sample by itself. Its program runs once
+for each. It is given its place in the picture from 0 to 1 (`0240000F`, a form that only the background has: the
+object for it names three corners and their coordinates), adds how far that sample lies from the middle, which
+it finds by the sample's number in a list of constants, and reads the surface there as a texture. The library makes such
+a program for every scene of that kind. The numbers are 1, 2, 4 and 8 in the order of the four samples; for the second of
+two samples 4 is assumed (`STANDINS.md`, 506).
+
 A value, or a texture's place, that is asked for inside the shape (bits 16 and 4 of an iterator's
 word) is taken at the first covered sample in the order 1, 2, 3, 0, and at the middle if all four
 are covered. A sample that the depth test hides is not covered, if the test comes before the
@@ -592,13 +624,13 @@ always reads them. The chip keeps the depth by itself if the program gave a plac
 with something in them, or of all of them if `0x414` has bit 8 (which the microkernel sets if the depth was in memory
 from the start, and the library for a scene that it divides itself). The next part loads the depth where one was
 kept. So the picture is what it would have been, but that of several samples a pixel only their mean stays from one
-part to the next, and that colours are rounded to what the surface holds. That is so on the chip too.
+part to the next (unless all of them go to memory), and that colours are rounded to what the surface holds. That is so on the chip too.
 
 Seen with the microkernel of 3.65 on the home screen, with shapes that were made to take 16 times the memory: 2,000
 pictures in parts in 30 s, and at the end the same screen but for the edges.
 
 Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_apart`, `gpu_units_out_of_memory`,
-`gpu_units_picture_in_parts`, `gpu_units_depth_of_parts`.
+`gpu_units_picture_in_parts`, `gpu_units_samples_in_parts`, `gpu_units_depth_of_parts`.
 
 ## Pass types, depth in memory and the other states of a primitive
 
@@ -640,6 +672,25 @@ The word at `0x20` names the design of the chip, not the core. The microkernel h
 does not look at it. It is 0 here, for its value is not known.
 
 Tests: `gpu_usse_which_core`, `gpu_picture_where`, `gpu_picture_mask_and_visibility`.
+
+## What is no unit of its own
+
+The chip has units that sort shapes into tiles, find out what is hidden, and keep parts of memory at hand. Here they are
+not built one by one, for nothing in the machine can tell:
+
+- **Tiling.** The lists of what is in each tile lie in the geometry memory. Only the chip reads them, so they are not
+  written; `Renderer` has its own. What can be noticed is there: how many pages are taken, that they run out, which
+  registers say how far it has got, and the time.
+- **What is hidden.** The chip finds the nearest opaque shape of each pixel first and runs a program only for that one.
+  Here the shapes of a tile are drawn in their order, each over the last. The colours, the depth and the counts of
+  visible samples are the same; that hidden pixels cost nothing is in the formula for the time. One thing differs: a hidden
+  pixel's program does run here, and if it reads memory that is not there, that is a fault, on the chip not.
+- **Caches** of memory, tables, code, textures and constants. The microkernel and the driver have them emptied by registers, which
+  answer as if it had been done. What is in memory counts at once, as if they were always empty. Only a program
+  that changes something and forgets to say so would see old data on a console.
+- **The scheduler of the shader cores**, with its partitions and priorities. Programs share nothing but memory that they only read, so
+  their order is of no effect; the time is in the formula. The microkernel's own tasks run one at a time in the order
+  of their events ("The microkernel").
 
 ## Which thread does what
 

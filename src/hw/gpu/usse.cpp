@@ -230,6 +230,17 @@ std::uint32_t* UsseMachine::target(const UsseOperand& o, unsigned offset) {
     }
 }
 
+std::uint32_t& UsseMachine::indexed(const UsseOperand& o, unsigned offset, unsigned lane) {
+    const std::uint32_t from = index_[o.index - 1u][lane];
+    const unsigned reg = o.reg + offset + std::min(from, kRegisters);
+    if (reg >= 128)
+        throw GpuUnknown("a shader that reaches for register " + std::to_string(o.reg + offset) + " past number " + std::to_string(from));
+    return o.bank == Bank::Primary     ? primary[reg][lane]
+           : o.bank == Bank::Output    ? output[reg][lane]
+           : o.bank == Bank::Secondary ? (*secondary_)[reg]
+                                       : temporary[reg][lane];
+}
+
 void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel, float* out) const {
     const unsigned from = o.swizzle[channel];
     if (from >= 4) {
@@ -361,9 +372,16 @@ void UsseMachine::bits(const UsseInstruction& op) {
     alignas(32) Register a, b, out;
     const std::uint32_t turned = op.source[1].negate ? ~0u : 0;
     const bool halves = op.from == UsseFormat::U16;
+    const auto from = [&](const UsseOperand& o, unsigned offset, Register& scratch) -> const std::uint32_t* {
+        if (!o.index)
+            return words(o, offset, scratch);
+        for (unsigned n = 0; n < lanes_; n++)
+            scratch[n] = all_ || active_[n] ? indexed(o, offset, n) : 0;
+        return scratch.data();
+    };
     for (unsigned r = 0; r < op.repeat; r++) {
-        const std::uint32_t* const x = words(op.source[0], r, a);
-        const std::uint32_t* const y = words(op.source[1], op.source[1].bank == Bank::Immediate ? 0 : r, b);
+        const std::uint32_t* const x = from(op.source[0], r, a);
+        const std::uint32_t* const y = from(op.source[1], op.source[1].bank == Bank::Immediate ? 0 : r, b);
         for (unsigned n = 0; n < lanes_; n++) {
             const std::uint32_t v = x[n], w = y[n] ^ turned;
             switch (op.operation) {
@@ -382,7 +400,17 @@ void UsseMachine::bits(const UsseInstruction& op) {
                 break;
             }
         }
-        put(target(op.target, r), out.data());
+        if (op.target.bank == Bank::Index) {
+            for (unsigned k = 0; k < 2; k++)
+                if (op.target.reg >> k & 1)
+                    put(index_[k].data(), out.data());
+        } else if (op.target.index) {
+            for (unsigned n = 0; n < lanes_; n++)
+                if (all_ || active_[n])
+                    indexed(op.target, r, n) = out[n];
+        } else {
+            put(target(op.target, r), out.data());
+        }
     }
 }
 
@@ -1185,6 +1213,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     }
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         std::fill_n(temporary[n].begin(), wide, 0u);
+    for (unsigned k = 0; k < 2 && program.indexes; k++)
+        std::fill_n(index_[k].begin(), wide, 0u);
     if (program.internals)
         for (auto& reg : internal_)
             for (Values& channel : reg)

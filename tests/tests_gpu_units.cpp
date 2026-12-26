@@ -1,5 +1,6 @@
 // The GPU with a microkernel of our own, which does what a list in memory says each time that
 // something happens. docs/hardware/gpu.md (The microkernel).
+#include <algorithm>
 #include <vector>
 
 #include "core/diagnostics.h"
@@ -342,7 +343,10 @@ Drawing drawing(Units& w) {
                                  0x004B8, 0x004BC, 0x004C4, 0x004CC, 0x04C8, 0x04DC, 0x0800, 0x0A5C, 0x0A60};
     for (unsigned n = 0; n < std::size(kDetails); n++)
         d.picture.push_back(put_in(kDetails[n], w.memory().word(c[16] + 4 * n)));
-    const std::uint32_t background = w.put({c[2], c[3], c[4]});
+    // The object for what is behind all: its programs, three texture coordinates, flags, three corners
+    constexpr std::uint32_t kFar = 0x3F80'0000, kFirst = 0x4000;
+    const std::uint32_t background = w.put({c[2], c[3], c[4], 0, 0, kFar, 0, 0, kFar, 2, 0, kFirst << 16 | kFirst, kFar,
+                                            (kFirst + 16 * Scene::kWidth) << 16 | kFirst, kFar, kFirst << 16 | (kFirst + 16 * Scene::kHeight), kFar});
     d.picture.push_back(put_in(0x4C4, background >> 4));
     d.picture.push_back(put_in(0x408, c[19]));
     d.picture.push_back(put_in(0x428, 1));
@@ -644,6 +648,37 @@ void gpu_units_picture_in_parts() {
         }
 }
 
+// The same where every sample goes to memory: then nothing at all is lost from one part to the next
+void gpu_units_samples_in_parts() {
+    for (const bool four : {false, true}) {
+        const Words nothing(std::size_t{4} * Scene::kWidth * Scene::kHeight, 0xFF20'4060);
+        Words indices;
+        const Words shapes = layers(200, indices);
+        Scene plain;
+        plain.front = kNearerAndKept;
+        plain.keep_every(four, nothing);
+        plain.draw(shapes, indices);
+        plain.render();
+
+        Units w;
+        w.front = kNearerAndKept;
+        w.keep_every(four, nothing);
+        const std::uint32_t depths = w.put(Words(160 * 96, 0), 4096);
+        w.detail_words = {{27, 0x10'0000 | 2u << 13 | 2u << 17 | ((four ? 160 : 96) / 32 - 1) << 3}, {28, depths}, {29, depths}};
+        w.start();
+        w.draw(shapes, indices);
+        const Drawing d = drawing(w);
+        w.kick(PageTable(w, 64).load(3) + d.geometry);
+        InParts it{w, d};
+        it.run({}, {});
+        CHECK(it.parts >= 2);
+        Words one(nothing.size() / (four ? 1 : 2)), other(one.size());
+        plain.memory().read(plain.picture, one.data(), one.size() * 4);
+        w.memory().read(w.picture, other.data(), other.size() * 4);
+        CHECK(one == other && std::count(one.begin(), one.end(), 0xFF20'4060u) < std::ssize(one));
+    }
+}
+
 // Depth stays only where something was drawn before, unless every tile is gone through
 void gpu_units_geometry_size() {
     std::array<std::array<unsigned, 16>, GeometrySize::kCores> pages{};
@@ -724,6 +759,7 @@ void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_units_scenes_apart"] = gpu_units_scenes_apart;
     tests["gpu_units_out_of_memory"] = gpu_units_out_of_memory;
     tests["gpu_units_picture_in_parts"] = gpu_units_picture_in_parts;
+    tests["gpu_units_samples_in_parts"] = gpu_units_samples_in_parts;
     tests["gpu_units_depth_of_parts"] = gpu_units_depth_of_parts;
     tests["gpu_units_geometry_size"] = gpu_units_geometry_size;
     tests["gpu_units_time_of_instructions"] = gpu_units_time_of_instructions;

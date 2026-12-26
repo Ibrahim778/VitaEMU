@@ -1368,6 +1368,35 @@ void gpu_picture_samples_depth() {
     }
 }
 
+// Every sample goes to memory, and is what the next picture has there: its background is drawn for
+// each of them, and finds by the sample's number which pixel of the surface that is.
+void gpu_picture_every_sample() {
+    for (const bool four : {false, true}) {
+        Scene s;
+        const unsigned across = four ? 2 : 1, wide = across * Scene::kWidth, high = 2 * Scene::kHeight;
+        std::mt19937 random(7);
+        Words before(std::size_t{wide} * high);
+        for (std::uint32_t& p : before)
+            p = random();
+        s.keep_every(four, before);
+        const auto at = [&](unsigned x, unsigned y) { return s.memory().word(s.picture + 4 * (y * wide + x)); };
+        s.draw(sheet(0, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        for (unsigned py = 0; py < high; py++)
+            for (unsigned px = 0; px < wide; px++)
+                CHECK(at(px, py) == (px < wide / 2 ? before[std::size_t{py} * wide + px] : 0xFF00'00FF));
+    }
+    // Only a background knows for which sample it runs, and only it has its place in the picture
+    Scene s;
+    s.pixels.insert(s.pixels.begin() + 1, op(0x0A, {{35, 1}, {32, 1}, {21, 4}, {49, 1}, {30, 1}, {7, 84}, {48, 1}, {28, kImmediate}}));
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    Scene other;
+    other.iterator = 0x0240'000F, other.iterate = 0x0700'0012;
+    other.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { other.render(); }));
+}
+
 // Positions that are on the screen already.
 void gpu_picture_no_viewport() {
     Scene s;
@@ -2268,6 +2297,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_vertex_numbers"] = gpu_picture_vertex_numbers;
     tests["gpu_picture_region"] = gpu_picture_region;
     tests["gpu_picture_sample_place"] = gpu_picture_sample_place;
+    tests["gpu_picture_every_sample"] = gpu_picture_every_sample;
     tests["gpu_picture_marked_edges"] = gpu_picture_marked_edges;
     tests["gpu_picture_packed"] = gpu_picture_packed;
     tests["gpu_picture_two_samples"] = gpu_picture_two_samples;

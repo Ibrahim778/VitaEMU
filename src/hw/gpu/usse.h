@@ -19,9 +19,11 @@ namespace vitaemu {
 using CodeBases = std::array<std::uint32_t, 16>;
 
 struct UsseOperand {
-    enum class Bank : std::uint8_t { Temporary, Output, Primary, Secondary, Internal, Constant, Immediate };
+    // Index: only as a target, a bit of reg for each of the two
+    enum class Bank : std::uint8_t { Temporary, Output, Primary, Secondary, Internal, Constant, Immediate, Index };
     Bank bank = Bank::Temporary;
     std::uint8_t reg = 0;                              // counts 32-bit registers; internal ones have four channels
+    std::uint8_t index = 0;                            // 1 or 2: from what that index register holds, a number for each lane
     std::array<std::uint8_t, 4> swizzle{0, 1, 2, 3};  // for each channel: 0-3 a channel of the source, then 0, 1, 2 and 0.5
     bool negate = false, absolute = false;             // where bits are worked on, negate turns every one of them
     // Of four bytes: whether they are of 10-bit fixed point instead, and whether what counts of
@@ -153,6 +155,8 @@ struct UsseProgram {
     unsigned textures = 0;     // how many of its instructions read one
     bool splits = false;       // it branches, or does something only for some of the lanes
     bool asks_where = false;   // it reads the number of the pipe or of the core that it runs on
+    bool asks_sample = false;  // or for which of a pixel's samples it runs
+    bool indexes = false;      // it uses the index registers
 
     // If each instruction is one of `eights` and is done for all lanes: those that are left to do,
     // and where the first two output registers are found then. UsseMachine::settle leaves out
@@ -200,8 +204,9 @@ public:
     static constexpr unsigned kCores = 4, kPipes = 4;  // four pipes in each core
     // Behind the uniforms: which pipe and which core the lanes of a run are on, all of them the same
     static constexpr unsigned kPipe = kRegisters, kCore = kRegisters + 2;
+    static constexpr unsigned kSample = kRegisters + 4;  // and which sample of the pixels they are for, as a bit
     using Register = std::array<std::uint32_t, kLanes>;
-    using Uniforms = std::array<std::uint32_t, kRegisters + 4>;
+    using Uniforms = std::array<std::uint32_t, kRegisters + 6>;
 
     alignas(32) std::array<Register, kRegisters> temporary{}, primary{};
     alignas(32) std::array<Register, kRegisters> output{};
@@ -247,8 +252,9 @@ private:
     void mad_whole(const UsseInstruction& op);
     void load_memory(const UsseInstruction& op);
     void local_memory(const UsseInstruction& op);
-    const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
+    const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;  // not of indexed ones
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);
+    std::uint32_t& indexed(const UsseOperand& operand, unsigned offset, unsigned lane);
     void pack(const UsseInstruction& op);
     void bits(const UsseInstruction& op);
     void blend(const UsseInstruction& op);
@@ -266,6 +272,7 @@ private:
     alignas(32) Results result_{}, held_{};
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
     std::array<Register, 4> predicate_{};
+    std::array<Register, 2> index_{};
     Register killed_{}, deep_{}, depth_{};
     bool all_ = true, neighbours_ = true, marked_ = false;  // marked_: some of killed_ or deep_ are not 0
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_

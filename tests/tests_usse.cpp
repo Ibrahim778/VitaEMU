@@ -438,6 +438,56 @@ void gpu_usse_which_core() {
     CHECK(lab.uniforms[17] == 2 * 0x1234 + 3);
 }
 
+// The two index registers: a number for each lane, that the number of another register is counted from
+void gpu_usse_index_registers() {
+    // Which of them get pa(from), 1 the lower and 2 the higher; and o(to) = the bank's register `at` past one of them
+    const auto set = [](unsigned which, unsigned from) { return op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, which}, {30, kPrimary}, {7, from}, {48, 1}, {28, kImmediate}}); };
+    const auto get = [](unsigned to, unsigned bank, unsigned at, bool higher) {
+        return op(0x0A, {{35, 1}, {32, 1}, {21, to}, {49, 1}, {30, higher ? 3 : 0}, {7, bank << 5 | at}, {48, 1}, {28, kImmediate}});
+    };
+    for (const bool quick : {false, true}) {
+        Lab lab;
+        GpuView view = lab.w.view();
+        const auto run = [&](std::vector<std::array<std::uint32_t, 2>> steps) {
+            steps.insert(steps.begin(), kStart);
+            steps.push_back(kEnd);
+            UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader(steps), false);
+            if (quick)
+                UsseMachine::prepare(program);
+            for (unsigned n = 0; n < 16; n++) {
+                lab.machine.primary[0][n] = n % 4, lab.machine.primary[1][n] = 8 - n % 3;
+                for (unsigned r = 2; r < 32; r++)
+                    lab.machine.primary[r][n] = r << 8 | n;
+            }
+            for (unsigned r = 0; r < 64; r++)
+                lab.uniforms[r] = 0x1'0000 + r;
+            lab.machine.run(program, lab.uniforms, {}, 16, &view);
+        };
+        run({set(1, 0), set(2, 1), get(0, kSecondary, 5, false), get(1, kPrimary, 12, true), get(2, kPrimary, 31, false)});
+        for (unsigned n = 0; n < 16; n++) {
+            CHECK(lab.machine.output[0][n] == 0x1'0005 + n % 4 && lab.machine.output[1][n] == ((20 - n % 3) << 8 | n));
+            CHECK(lab.machine.output[2][n] == (n % 4 ? lab.machine.primary[31 + n % 4][n] : 31u << 8 | n));
+        }
+        // Both at once, and as the place of a result
+        run({set(3, 0), get(4, kSecondary, 0, true), op(0x0A, {{35, 1}, {32, 3}, {21, kPrimary << 5 | 20}, {30, kPrimary}, {7, 9}, {48, 1}, {28, kImmediate}})});
+        for (unsigned n = 0; n < 16; n++) {
+            CHECK(lab.machine.output[4][n] == 0x1'0000 + n % 4);
+            for (unsigned r = 20; r < 24; r++)
+                CHECK(lab.machine.primary[r][n] == ((r == 20 + n % 4 ? 9 : r) << 8 | n));
+        }
+        // What is past the last register is none; and what works with floats has them not
+        CHECK(throws<GpuUnknown>([&] { run({op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, 1}, {30, kPrimary}, {7, 2}, {48, 1}, {28, kImmediate}}), get(0, kSecondary, 0, false)}); }));
+        CHECK(throws<GpuUnknown>([&] { run({op(0x01, {{44, 1}, {39, 1}, {49, 1}, {30, 0}, {28, kPrimary}, {32, 1}, {12, 1}})}); }));
+    }
+    // The number that tells for which of a pixel's samples it runs: whoever runs it says that
+    Lab lab;
+    GpuView view = lab.w.view();
+    const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, op(0x0A, {{35, 1}, {32, 1}, {49, 1}, {30, 1}, {7, 84}, {48, 1}, {28, kImmediate}}), kEnd}), false);
+    lab.uniforms[UsseMachine::kSample] = 4;
+    lab.machine.run(program, lab.uniforms, {}, 1, &view);
+    CHECK(program.asks_sample && !program.asks_where && lab.out(0) == 4);
+}
+
 // Sums, products and functions of 32-bit floats: hashes of what a dev kit's shaders gave for the same
 // numbers, by programs of our own, for one number at a time and for eight. Of the products and sums
 // that is every fourth of 65,536 answers to each of five sets of numbers.
@@ -1740,5 +1790,6 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
     tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
     tests["gpu_usse_phases"] = gpu_usse_phases;
+    tests["gpu_usse_index_registers"] = gpu_usse_index_registers;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }

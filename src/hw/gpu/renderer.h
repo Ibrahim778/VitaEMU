@@ -51,13 +51,17 @@ public:
     // The same as the units have it. target: which geometry; details: what the registers of the pixels'
     // part are set to, in the driver's order; background: what the picture has where nothing is drawn.
     using Details = std::array<std::uint32_t, 64>;
+    struct Background {
+        std::array<std::uint32_t, 3> state;     // its programs
+        std::uint32_t width = 0, height = 0;    // in pixels, across which its texture coordinates go from 0 to 1; 0: not so
+    };
     // Of a picture that is drawn in parts: only what comes before this shape of this draw is, and the
     // rest waits. keeps: the depth of what is drawn goes to memory, for the parts that follow.
     struct Part {
         std::uint32_t draw, shape;
         bool keeps;
     };
-    std::uint64_t scene(Addr directory, std::uint32_t target, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases,
+    std::uint64_t scene(Addr directory, std::uint32_t target, const Background& background, const Details& details, const CodeBases& bases,
                         const Part* part = nullptr);
     // The pages that the draws need which wait, on their own
     std::vector<Page> pages(Addr directory, std::uint32_t target);
@@ -139,9 +143,9 @@ private:
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere);
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, const Elsewhere& elsewhere,
                                             TextureCache::Later* later);
-    // own: the picture that is given this as its background
+    // own: the picture that is given this as its background, and that
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later,
-                    const Picture* own = nullptr);
+                    const Picture* own = nullptr, const Background* background = nullptr);
     // depth_step: the unit of a depth bias
     void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
     void prepare(Job& job, Hand& hand);  // its triangles, from the vertices

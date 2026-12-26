@@ -612,9 +612,18 @@ void GpuUnits::draw_picture() {
     static_assert(std::size(kDetails) == std::tuple_size_v<Renderer::Details>);
     for (unsigned n = 0; n < details.size(); n++)
         details[n] = reg(kDetails[n]);
-    // What is where nothing is drawn has the form of any other object
+    // What is where nothing is drawn has the form of any other object: its programs, texture coordinates for
+    // three corners, two words of flags, and the corners' places and depths. The places are in sixteenths of a pixel.
     const Addr from = directory(reg(kBanks) >> 12 & 15);
-    const auto background = GpuView(bus_, from).words<3>(reg(kBackground) << 4);
+    const auto object = GpuView(bus_, from).words<17>(reg(kBackground) << 4);
+    Renderer::Background background{{object[0], object[1], object[2]}};
+    constexpr std::uint32_t kOrigin = 1024 * 16, kOne = 0x3F80'0000;
+    const std::uint32_t corner = object[11], right = object[13], lower = object[15];
+    if (std::equal(&object[3], &object[9], std::array<std::uint32_t, 6>{0, 0, kOne, 0, 0, kOne}.begin()) && corner == (kOrigin << 16 | kOrigin) &&
+        right >> 16 > kOrigin && (lower & 0xFFFF) > kOrigin) {
+        background.width = ((right >> 16) - kOrigin) / 16;
+        background.height = ((lower & 0xFFFF) - kOrigin) / 16;
+    }
     const std::uint32_t name = reg(kPictureOf);
     std::uint64_t clocks;
     if (reg(kInParts) & kIsPart) {  // of what is being made that for which there was memory

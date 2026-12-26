@@ -451,6 +451,9 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
         return word_of(o, first / 2, f);
     };
 
+    for (const UsseOperand* o : {&op.target, &op.source[0], &op.source[1], &op.source[2]})
+        if (o->index || o->bank == Bank::Index)
+            return false;
     if (op.operation == Operation::Blend) {
         if (!op.blends_bytes() || op.repeat != 1 || op.target.bank == Bank::Secondary || op.target.bank == Bank::Internal || !word_of(op.source[0], 0, out.from[0]) ||
             !word_of(op.source[1], 0, out.from[1]))
