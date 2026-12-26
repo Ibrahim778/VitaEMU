@@ -154,7 +154,8 @@ struct Decoder {
         i.target = target(h(19), h(1, 0), l(27, 22), true);
         i.mask = static_cast<std::uint8_t>(h(10, 7));
         if (i.target.bank != Bank::Internal) {
-            if (halves ? h(8) || h(10) : h(9) || h(10))
+            // Of 16-bit floats one bit stands for the two that share a register; all four bits are also written
+            if (halves ? (h(8) || h(10)) && i.mask != 15 : h(9) || h(10))
                 unknown("channels that the target does not have");
             i.mask = static_cast<std::uint8_t>(halves ? (h(7) ? 3 : 0) | (h(9) ? 12 : 0) : h(8, 7));
         }
@@ -661,6 +662,10 @@ struct Decoder {
             const Of of = f.of == Of::FirstColour ? Of::FirstAlpha : f.of == Of::SecondColour ? Of::SecondAlpha : f.of == Of::ThirdColour ? Of::ThirdAlpha : f.of;
             return {of == Of::Saturated ? Of::Zero : of, f.inverted};
         };
+        // Where colour and alpha share a factor and it is the saturated one, an alpha's is 1 (docs/STANDINS.md, row 503)
+        const auto shared = [&](const UsseInstruction::Factor& f) -> UsseInstruction::Factor {
+            return f.of == Of::Saturated ? UsseInstruction::Factor{Of::Zero, !f.inverted} : of_alpha(f);
+        };
         const unsigned group = high >> 27;
         if (group == 0x10) {
             const auto colour = {Of::Zero, Of::FirstColour, Of::SecondColour, Of::FirstAlpha, Of::SecondAlpha, Of::Saturated};
@@ -671,7 +676,11 @@ struct Decoder {
             i.colour_meets = static_cast<std::uint8_t>(l(19, 18));
             i.alpha_meets = static_cast<std::uint8_t>(l(17, 16));
             i.source[0].less_colour = l(20);
-            if (l(15, 14) || (l(20) && (i.colour[0].of == Of::FirstColour || i.colour[1].of == Of::FirstColour)))
+            if (l(14) && i.alpha_meets == 1)
+                i.alpha_meets = 4;
+            else if (l(14))
+                unknown("an option of it");
+            if (l(15) || (l(20) && (i.colour[0].of == Of::FirstColour || i.colour[1].of == Of::FirstColour)))
                 unknown("an option of it");
             if (i.repeat > 1 && (i.target.ten || i.source[0].ten || i.source[1].ten))
                 unknown("a repeat of 10-bit fixed point");
@@ -691,7 +700,7 @@ struct Decoder {
                 unknown("an option of it");
             i.mask = static_cast<std::uint8_t>(h(14, 12) | h(11) << 3);
             i.colour = {{among(colour, h(8, 6), h(24)), among(colour, h(5, 3), h(15))}};
-            i.alpha = {{of_alpha(i.colour[0]), of_alpha(i.colour[1])}};
+            i.alpha = {{shared(i.colour[0]), shared(i.colour[1])}};
             i.colour_meets = static_cast<std::uint8_t>(h(21, 20));
             i.alpha_meets = static_cast<std::uint8_t>(h(10, 9));
         }
@@ -842,17 +851,24 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
         UsseInstruction i{};
         // What says how a program runs beside others, and what waits for a texture: here
         // every program has the processor for itself and nothing takes any time.
-        switch (d.high) {
+        constexpr std::uint32_t kNoCode = 0x0008'0000;  // in the head of a phase: it has no instructions of its own
+        switch (d.high & ~(d.high >> 20 == 0xFA4 ? kNoCode : 0)) {
         case 0xFA44'0000:
         case 0xFA44'0100:  // the first of two, of which the first may kill
         case 0xFA44'2100:
-        case 0xFA44'0800:
+        case 0xFA44'0800:  // the first is the shader itself, what blends comes for each sample
+        case 0xFA44'2800:
         case 0xFA44'2000:  // for one pixel after the other: those that branch
             next_phase = bases[program & 15] + d.low * 8;
+            if (d.high & kNoCode)
+                at = next_phase - 8;
             continue;
-        case 0xFA44'0700:
+        case 0xFA44'0700:  // the last
             next_phase = 0;
-            continue;
+            if (!(d.high & kNoCode))
+                continue;
+            finish();
+            return out;
         case 0xF800'0140:
         case 0xF800'0940:
         case 0xF880'0140:

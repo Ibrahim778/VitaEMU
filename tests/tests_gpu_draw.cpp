@@ -754,7 +754,7 @@ void gpu_picture_samples() {
         s.samples = samples, s.places = places, s.mean = mean;
         return throws<GpuUnknown>([&] { s.render(); });
     };
-    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && stops(0, 0x88, 0x40'0000) && stops(0, 0x84, 0) && !stops(0, 0x88, 0));
+    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && stops(0, 0x88, 0x40'0000) && !stops(0, 0x84, 0) && !stops(0, 0x88, 0));
 }
 
 // The mean as a dev kit makes it
@@ -1550,6 +1550,7 @@ void gpu_surface_packs() {
     CHECK(packed(0x2301'0000, kLow, kHigh) == 0x82D6'8000 && packed(0x2311'0000, kLess, kLeast) == 0x0045'985B);
     CHECK(packed(0x3301'0000, kLow, kHigh) == 0x995C'0400 && packed(0x3301'0000, kLess, kLeast) == 0x30EF'3008 && packed(0x3311'0000, kLess, kLeast) == 0x3023'303B);
     CHECK(packed(0x0201'0000, kLow, kHigh) == 0x00FF'1400 && packed(0x3201'0000, kLow, kHigh) == 0xF8A0 && packed(0x5201'0000, kLow, kHigh) == 0x0F10);
+    CHECK(packed(0x6201'0000, kLow, kHigh) == 0x0003 && packed(0x6201'0000, 0x3800'3C00, 0x3800'3A00) == 0x80F3);
     // What is not a number is the largest pattern of a small float but 0 with a shared exponent, which infinity makes the largest
     CHECK(packed(0x2301'0000, 0x7E00'7C01, 0xFE00) == 0x003F'FFFF && packed(0x4301'0000, 0x7C00'FC00, 0x7E00'7FFF) == 0x3FFF'8000 && packed(0x6281'0000, 0x7C00'7E00) == 0x000F'FC00);
     CHECK(packed(0x3301'0000, 0x7E00) == 0x0402'0000 && packed(0x3301'0000, 0x7C00'7BFF) == 0xF803'FEFF && packed(0x3301'0000, 0) == 0x0402'0100);
@@ -1935,6 +1936,120 @@ void gpu_picture_points() {
     }
 }
 
+// What a vertex program can ask for beside its attributes: which vertex it is, and of which copy.
+void gpu_picture_vertex_numbers() {
+    // Red and green are the two numbers, over 255, and there is nothing under them
+    const auto drawn = [](std::uint32_t copies, bool swapped) {
+        Scene s;
+        const auto to_colour = [](unsigned to, unsigned from) { return op(0x08, {{41, 0}, {38, 6}, {34, 1}, {32, 1}, {30, kPrimary}, {28, kPrimary}, {21, to}, {18, 1}, {7, from}}); };
+        s.pixels = {kStart, {0x40A4'0A3D, 0xA01D'8000}};
+        const Words all = sheet(-1, -1, 1, 1, 0, 0, 0, 0, 0);
+        s.draw(all, {0, 1, 2, 3}, 3);
+        const std::uint32_t numbered = s.shader({kStart, {0x3800'0521, 0x8F00'0000}, to_colour(4, 8), to_colour(5, 9), kEmitVertex});
+        const std::uint32_t vertex = swapped ? 0x0784'0000 : 0x0780'0000, copy = vertex ^ 0x4'0000;
+        const auto fetch = s.small({s.put(all), 3, 32, 8 << 8, numbered, 0, 9 << 8, 0}, {0x6780'0070, 0x2F01'81A3, vertex | 0x336, copy | 0x1226, copy | 0x1226, copy | 0x1226, 0x0304'0185});
+        std::uint32_t* const words = &s.stream[s.stream.size() - 6];
+        words[0] += 4 * (copies - 1);
+        words[3] = copies > 1 ? 4 : 0;
+        words[4] = fetch.at >> 4;
+        words[5] = 0x100 | fetch.size;
+        s.render();
+        return std::array{s.at(1, 46), s.at(78, 46), s.at(1, 1), s.at(78, 1)};
+    };
+    CHECK((drawn(1, false) == std::array{0u, 1u, 2u, 3u}));
+    CHECK((drawn(3, false) == std::array{0x200u, 0x201u, 0x202u, 0x203u}));  // the last copy lies on top
+    CHECK((drawn(3, true) == std::array{0x002u, 0x102u, 0x202u, 0x302u}));
+}
+
+// The tiles that a draw is kept to, or kept out of.
+void gpu_picture_region() {
+    const auto lit = [](std::uint32_t mode, unsigned left, unsigned top, unsigned right, unsigned bottom) {
+        Scene s;
+        s.clip = {mode << 30 | left << 16 | right, top << 16 | bottom};
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.clip = {0, 0};
+        s.render();
+        std::vector<bool> out;
+        for (unsigned y = 0; y < s.kHeight; y++)
+            for (unsigned x = 0; x < s.kWidth; x++)
+                out.push_back(s.at(x, y) == 0xFF00'00FF);
+        return out;
+    };
+    const auto in = [](int left, int top, int right, int bottom) { return [=](int x, int y) { return x / 32 >= left && x / 32 <= right && y / 32 >= top && y / 32 <= bottom; }; };
+    CHECK(only(lit(0, 1, 0, 1, 0), [](int, int) { return true; }) && only(lit(1, 0, 0, 2, 1), [](int, int) { return false; }));
+    CHECK(only(lit(2, 1, 0, 2, 0), in(1, 0, 2, 0)));
+    CHECK(only(lit(3, 1, 0, 2, 0), [&](int x, int y) { return !in(1, 0, 2, 0)(x, y); }));
+    CHECK(only(lit(3, 1, 0, 1, 1), [](int x, int) { return x < 32 || x >= 64; }));
+    CHECK(only(lit(3, 0, 0, 255, 255), [](int, int) { return false; }));
+}
+
+// Without several samples the one of each pixel need not be in its middle. The values stay those of the middle.
+void gpu_picture_sample_place() {
+    const auto columns = [](std::uint32_t place) {
+        Scene s;
+        s.places = place;
+        s.draw(corners({corner(10.25f / 40 - 1, 1 - 10.25f / 24, 0, 1, 1, 0, 0, 1), corner(20.75f / 40 - 1, 1 - 10.25f / 24, 0, 1, 1, 0, 0, 1),
+                        corner(10.25f / 40 - 1, 1 - 20.75f / 24, 0, 1, 1, 0, 0, 1), corner(20.75f / 40 - 1, 1 - 20.75f / 24, 0, 1, 1, 0, 0, 1)}), {0, 1, 2, 3}, 3);
+        s.render();
+        std::array<unsigned, 4> out{99, 99, 0, 0};  // the first and the last that is lit, across and down
+        for (unsigned y = 0; y < s.kHeight; y++)
+            for (unsigned x = 0; x < s.kWidth; x++)
+                if (s.at(x, y) == 0xFF00'00FF)
+                    out = {std::min(out[0], x), std::min(out[1], y), std::max(out[2], x), std::max(out[3], y)};
+        return out;
+    };
+    CHECK((columns(0x88) == std::array{10u, 10u, 20u, 20u}));
+    CHECK((columns(0x82) == std::array{11u, 10u, 20u, 20u}));  // near the left side of the pixel
+    CHECK((columns(0xE8) == std::array{10u, 10u, 20u, 19u}));  // near its lower side
+    CHECK((columns(0x0F) == std::array{10u, 11u, 19u, 20u}));
+    CHECK((columns(0x1234'5682) == columns(0x82)));  // the places of samples that there are not
+    // A slope of colour is the same wherever the sample is
+    const auto sloped = [](std::uint32_t place) {
+        Scene s;
+        s.places = place;
+        s.draw(corners({corner(-1, -1, 0, 1, 0, 0, 0, 1), corner(1, -1, 0, 1, 1, 0, 0, 1), corner(-1, 1, 0, 1, 0, 0, 0, 1), corner(1, 1, 0, 1, 1, 0, 0, 1)}), {0, 1, 2, 3}, 3);
+        s.render();
+        return std::array{s.at(20, 20), s.at(41, 7)};
+    };
+    CHECK(sloped(0x88) == sloped(0x22));
+}
+
+// Triangles of four indices, of which the last says which sides are there when only the sides are drawn.
+void gpu_picture_marked_edges() {
+    constexpr std::uint32_t kEdges = 5, kSides = 0x2'8000 ^ 0x8000, kCorners = 0x3'0000 ^ 0x8000;
+    const auto lit_with = [](const Words& indices, std::uint32_t front) {
+        Scene s;
+        s.front = front;
+        s.draw(corners({dot(10.5f, 5.5f, 1, 0, 0), dot(40.5f, 5.5f, 1, 0, 0), dot(10.5f, 35.5f, 1, 0, 0), dot(40.5f, 35.5f, 1, 0, 0)}), indices, kEdges);
+        s.render();
+        std::vector<bool> out;
+        for (unsigned y = 0; y < s.kHeight; y++)
+            for (unsigned x = 0; x < s.kWidth; x++)
+                out.push_back(s.at(x, y) == 0xFF00'00FF);
+        return out;
+    };
+    const std::uint32_t sides = line_front(1) ^ kSides;
+    // Each goes round with the triangle, and without its last pixel as any line
+    const auto upper = [](int x, int y) { return y == 5 && x >= 10 && x < 40; };
+    const auto left = [](int x, int y) { return x == 10 && y > 5 && y <= 35; };
+    const auto lower = [](int x, int y) { return y == 35 && x > 10 && x <= 40; };
+    const auto right = [](int x, int y) { return x == 40 && y >= 5 && y < 35; };
+    CHECK(only(lit_with({0, 1, 2, 0x100}, sides), upper));
+    CHECK(only(lit_with({0, 1, 2, 0x400}, sides), left));
+    CHECK(only(lit_with({0, 1, 2, 0x200}, sides), [](int x, int y) { return x + y == 45 && x > 10 && x <= 40; }));
+    CHECK(only(lit_with({0, 1, 2, 0}, sides), [](int, int) { return false; }));
+    // A rectangle of two without the side that they share
+    CHECK(only(lit_with({0, 1, 2, 0x500, 1, 3, 2, 0x300}, sides), [&](int x, int y) { return upper(x, y) || left(x, y) || lower(x, y) || right(x, y); }));
+    // Filled ones are whole
+    CHECK(only(lit_with({0, 1, 2, 0, 1, 3, 2, 0}, 0x00C0'0000 | 0x10'0000), [](int x, int y) { return x >= 10 && x < 40 && y >= 5 && y < 35; }));
+    CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2, 0x800}, sides); }) && throws<GpuUnknown>([&] { lit_with({0, 1, 2, 1}, sides); }));
+    CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2}, sides); }));
+    // As points: not known, unless all are marked
+    const std::uint32_t points = (line_front(1) ^ kCorners) & 0x0FFF'FFFF;
+    CHECK(only(lit_with({0, 1, 2, 0x700}, points), [](int x, int y) { return (x == 10 && (y == 5 || y == 35)) || (x == 40 && y == 5); }));
+    CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2, 0x300}, points); }));
+}
+
 // A value, or the place of a texel, that is not that of the pixel's middle where that lies outside of
 // a triangle: of the second of four samples, or the third, the fourth, the first, if it is inside. As
 // a dev kit has it.
@@ -2107,7 +2222,7 @@ void gpu_picture_lines_unknown() {
         for (const std::uint32_t mode : {0x8000u, 0x1'0000u, 0x1'8000u, 0x2'0000u, 0x3'8000u})
             CHECK(stops((line_front() & ~0x3'8000u) | mode, shape));  // triangles as what they are not
     CHECK(stops(line_front(), 2) && stops(line_front() ^ 0x8000 ^ 0x1'8000, 2));  // points as lines, and without a size
-    CHECK(stops(line_front(), 5));
+    CHECK(stops(line_front(), 5) && stops(line_front(), 6));
 }
 
 }  // namespace
@@ -2150,6 +2265,10 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;
+    tests["gpu_picture_vertex_numbers"] = gpu_picture_vertex_numbers;
+    tests["gpu_picture_region"] = gpu_picture_region;
+    tests["gpu_picture_sample_place"] = gpu_picture_sample_place;
+    tests["gpu_picture_marked_edges"] = gpu_picture_marked_edges;
     tests["gpu_picture_packed"] = gpu_picture_packed;
     tests["gpu_picture_two_samples"] = gpu_picture_two_samples;
     tests["gpu_picture_samples_depth"] = gpu_picture_samples_depth;

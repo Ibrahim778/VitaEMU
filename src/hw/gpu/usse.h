@@ -88,7 +88,7 @@ struct UsseInstruction {
         bool inverted = false;
     };
     std::array<Factor, 2> colour, alpha;
-    std::uint8_t colour_meets = 0, alpha_meets = 0;  // add, subtract, the smaller, the larger
+    std::uint8_t colour_meets = 0, alpha_meets = 0;  // add, subtract, the smaller, the larger; 4: subtract the first
     // Of MadFour: the colour that is added is the third source's, the first's, or the alpha of
     // either; its alpha is the third source's or the first's. And the result is held at the largest.
     std::uint8_t adds_colour = 0;
@@ -96,7 +96,7 @@ struct UsseInstruction {
     // Whether a blend is of bytes alone, and of two sources as they are: the usual one.
     bool blends_bytes() const {
         const auto simple = [](const Factor& f) { return f.of < Factor::Of::Saturated; };
-        return !target.ten && !source[0].ten && !source[1].ten && !source[0].less_colour && simple(colour[0]) && simple(colour[1]) && simple(alpha[0]) && simple(alpha[1]);
+        return !target.ten && !source[0].ten && !source[1].ten && !source[0].less_colour && alpha_meets < 4 && simple(colour[0]) && simple(colour[1]) && simple(alpha[0]) && simple(alpha[1]);
     }
 
     // Whether what is not a number keeps its bits: 16-bit floats that are only moved

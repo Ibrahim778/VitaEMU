@@ -656,12 +656,12 @@ void gpu_units_geometry_size() {
         return sum;
     };
     GeometrySize size;
-    size.divide(8u << 22, 0);  // two parts, side by side, the second from tile 8 on
+    size.divide(1u << 31 | 8u << 22, 0);  // two parts, side by side, the second from tile 8 on
     size.draw(4, 0);
     size.shape(0, 0, 0, 0, 3, 3, more);
     CHECK(pages[0][0] == 2 && all() == 2);  // one for the corners, one for the tiles
     size.shape(7, 0, 8, 0, 3, 3, more);
-    CHECK(pages[0][0] == 2 && pages[0][1] == 2 && all() == 4);  // in both
+    CHECK(pages[0][0] == 2 && pages[0][4] == 2 && all() == 4);  // in both; they are numbered down first
     // 28 bytes a corner: 88 a shape and 16 for every 32 make 46 shapes a page
     for (unsigned n = 2; n < 44; n++)
         size.shape(0, 0, 0, 0, 3, 3, more);
@@ -675,6 +675,16 @@ void gpu_units_geometry_size() {
     size.forget();
     size.shape(0, 0, 0, 0, 3, 3, more);
     CHECK(pages[1][0] == before + 2);
+    // Without the uppermost bit there are 2 x 2: a small picture, or one that the program divided itself.
+    // The driver has the same place three times then.
+    pages = {};
+    GeometrySize small;
+    small.divide(8u << 22 | 8u << 12 | 8, 4u << 22 | 4u << 12 | 4);
+    small.draw(4, 0);
+    small.shape(7, 3, 8, 3, 3, 3, more);
+    CHECK(pages[0][0] == 2 && pages[0][2] == 2 && all() == 4);
+    small.shape(0, 0, 30, 20, 3, 3, more);
+    CHECK(pages[0][1] == 2 && pages[0][3] == 2 && all() == 8);
 }
 
 void gpu_units_depth_of_parts() {
@@ -687,7 +697,7 @@ void gpu_units_depth_of_parts() {
         w.background = w.held(w.picture);
         w.draw(sheet(-1, 0.5f, -0.75f, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 2, 1, 3});  // in the first tile
         w.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 2, 1, 3});          // and all over, behind it
-        w.command_words = {{143, 1u << 22}};  // the second part of the picture starts with the second tile
+        w.command_words = {{143, 1u << 31 | 1u << 22}};  // the second part of the picture starts with the second tile
         const Drawing d = drawing(w);
         w.kick(PageTable(w, 64).load(3) + d.geometry);
         InParts it{w, d, 2};

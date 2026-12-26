@@ -90,6 +90,17 @@ void gpu_usse_arithmetic() {
     const Words halves{0x4000'3C00, 0x4400'4200, 0x4600'C500, 0x4800'4700};  // 1 2 3 4, -5 6 7 8
     lab.run({{0x1000'0000 | (high & 0x07FF'FFFF) | w3 | 1u << 5, (low & ~2u) | 1u | 1u << 12}}, halves);
     CHECK(lab.out(0) == (0x4400u << 16 | 0xC600) && lab.out(1) == (0x4400u << 16 | 0x4400));
+    // o0 = pa0 * pa2 + pa4 of 16-bit floats: a bit for each pair of channels, or for all four
+    const auto fused = [&](unsigned mask) {
+        for (auto& reg : lab.machine.output)
+            reg.fill(0);
+        lab.run({op(0x00, {{58, 1}, {53, 1}, {44, 1}, {47, 1}, {39, mask}, {34, 1}, {32, 1}, {30, kPrimary}, {28, kPrimary}, {6, 1}, {0, 2}})},
+                {0x4000'3C00, 0x4400'4200, 0x4000'4000, 0xBC00'4000, 0x3C00'3800, 0x3C00'0000});  // 1 2 3 4, 2 2 2 -1, 0.5 1 0 1
+        return std::array{lab.out(0), lab.out(1)};
+    };
+    CHECK((fused(1) == std::array{0x4500'4100u, 0u}) && (fused(4) == std::array{0u, 0xC200'4600u}));
+    CHECK((fused(5) == std::array{0x4500'4100u, 0xC200'4600u}) && fused(15) == fused(5));
+    CHECK(throws<GpuUnknown>([&] { fused(3); }) && throws<GpuUnknown>([&] { fused(6); }));
 }
 
 void gpu_usse_slopes() {
@@ -1487,8 +1498,49 @@ void gpu_usse_four_bytes() {
     CHECK(is([&](unsigned n) { return over(byte(a, n) * (n < 3 ? std::min(byte(a, 3), 255 - byte(b, 3)) : byte(a, 3))); }));
     separate({{20, 1}, {38, 2}, {52, 2}});
     CHECK(is([&](unsigned n) { return over((n < 3 ? 255 - byte(a, n) : byte(a, n)) * byte(b, n)); }));
+    // The colours' difference one way, that of the alphas the other way
+    separate({{18, 1}, {16, 1}, {14, 1}, {56, 1}, {47, 1}, {43, 1}, {34, 1}});
+    CHECK(is([&](unsigned n) { return std::max(n < 3 ? byte(a, n) - byte(b, n) : byte(b, n) - byte(a, n), 0); }));
+    separate({{16, 1}, {14, 1}, {43, 1}, {34, 1}});
+    CHECK(byte(lab.out(0), 3) == 0);
+    lab.run({op(0x10, {{32, 1}, {30, kPrimary}, {28, kPrimary}, {0, 1}, {16, 1}, {14, 1}, {43, 1}, {34, 1}})}, {b, a});
+    CHECK(byte(lab.out(0), 3) == byte(a, 3) - byte(b, 3));
     CHECK(throws<GpuUnknown>([&] { separate({{38, 6}}); }));
-    CHECK(throws<GpuUnknown>([&] { separate({{14, 1}}); }));
+    CHECK(throws<GpuUnknown>([&] { separate({{14, 1}}); }));  // nothing is taken from anything
+    CHECK(throws<GpuUnknown>([&] { separate({{15, 1}}); }));
+    // The saturated factor for all four: that of an alpha is 1
+    shared(1, 0);
+    CHECK(is([&](unsigned n) { return n < 3 ? over(byte(a, n) * std::min(byte(a, 3), 255 - byte(b, 3))) : byte(a, 3); }));
+    run(op(0x12, {{32, 1}, {30, kPrimary}, {28, kPrimary}, {0, 1}, {43, 15}, {38, 1}, {56, 1}, {35, 0}}));
+    CHECK(is([&](unsigned n) { return n < 3 ? over(byte(a, n) * (255 - std::min(byte(a, 3), 255 - byte(b, 3)))) : 0; }));
+}
+
+// The word in front of each phase of a program: what it says of how the phase runs changes nothing
+// here, but a phase may have no instructions of its own, and the last one as well.
+void gpu_usse_phases() {
+    Lab lab;
+    const auto put = [](unsigned to, unsigned number) { return op(0x1F, {{58, 1}, {53, 1}, {55, 1}, {32, 1}, {21, to}, {0, number}}); };
+    const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& program) {
+        for (auto& reg : lab.machine.output)
+            reg.fill(0);
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(program), false), lab.uniforms, {}, 1);
+        return lab.out(0) | lab.out(1) << 8 | lab.out(2) << 16;
+    };
+    // Three phases, each naming the place of the next, that put 1, 2 and 3 into a byte each
+    const auto phases = [&](std::uint32_t first, std::uint32_t middle) {
+        const std::uint32_t at = (lab.w.code - kCode) / 8;
+        return run({{first, at + 3}, put(0, 1), kEnd, {middle, at + 6}, put(1, 2), kEnd, kStart, put(2, 3), kEnd});
+    };
+    for (const std::uint32_t kind : {0xFA44'0000u, 0xFA44'0100u, 0xFA44'2100u, 0xFA44'0800u, 0xFA44'2000u, 0xFA44'2800u})
+        CHECK(phases(kind, kind) == 0x0003'0201);
+    for (const std::uint32_t kind : {0xFA4C'0000u, 0xFA4C'0100u, 0xFA4C'0800u, 0xFA4C'2800u})
+        CHECK(phases(0xFA44'0000, kind) == 0x0003'0001);
+    // The last without instructions: the program is over
+    CHECK(run({{0xFA4C'0700, 0}, put(0, 1), kEnd}) == 0);
+    CHECK(phases(0xFA44'0100, 0xFA4C'0700) == 1);
+    CHECK(throws<GpuUnknown>([&] { run({{0xFA44'0900, 0}, kEnd}); }));
+    CHECK(throws<GpuUnknown>([&] { run({{0xFA54'0700, 0}, kEnd}); }));
 }
 
 // What a dev kit gave: the order in which a pack names its channels, how it rounds, and where the
@@ -1687,5 +1739,6 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_shorts"] = gpu_usse_shorts;
     tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
     tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
+    tests["gpu_usse_phases"] = gpu_usse_phases;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }

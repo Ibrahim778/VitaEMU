@@ -24,7 +24,7 @@ namespace {
 // A geometry command, in words, and the details of its picture, which it points at.
 constexpr unsigned kFlags = 1, kBackground = 2, kDetails = 16, kTarget = 19, kSamples = 142, kStream = 148, kScreen = 160, kPlaces = 165;
 // Samples: a bit for twice as many across, one for twice as many down.
-constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000, kMiddle = 0x88;
+constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000;
 constexpr unsigned kVisibilityAt = 0, kDepthBase = 5, kDepthControl = 27, kDepthAt = 28, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40, kConversions = 52;
 constexpr std::uint32_t kMaskStart = 0x100;    // of the word that has the stencil's start
 constexpr std::uint32_t kDepthKept = 6;        // of the depth control: read before the scene, written after it
@@ -77,6 +77,11 @@ unsigned samples_of(std::uint32_t word) {
     if (word && word != kTwoSamples && word != kFourSamples)
         throw GpuUnknown("a picture with " + hex(word) + " for its samples");
     return !word ? 1 : word == kTwoSamples ? 2 : 4;
+}
+
+void only_vertices_have_numbers(const PdsProgram& program) {
+    if (!program.numbers.empty())
+        throw GpuUnknown("the number of a vertex where there is none");
 }
 
 // Which of the counters of visible samples a primitive has
@@ -146,6 +151,7 @@ struct Renderer::Triangle {
     const Shading* shading;
     int x[3], y[3];                 // in steps of a sixteenth of a pixel, clockwise
     int left, top, right, bottom;   // pixels, the last ones included
+    const State* kept_out;          // that names tiles which it is not in, or nullptr
     bool flat;                      // the same w everywhere, a power of two
     // A line has two sides: from the first corner to the second, and beside it one through the
     // third that runs back. It has the samples between those from the first corner's column on,
@@ -476,7 +482,8 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     target.screen = command[kScreen];
     target.samples = command[kSamples];
     target.places = command[kPlaces];
-    target.size.divide(command[kDivided], command[kDivided + 1]);
+    const unsigned samples = samples_of(target.samples);
+    target.size.divide(command[kDivided], command[kDivided + 1], samples == 4 ? 2 : 1, samples > 1 ? 2 : 1);
     textures_.next_scene();      // what it reads may have changed since the last picture
     textures_.conversions = {};  // which come with the picture
     if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) || command[kCutControl] != kCutting ||
@@ -507,6 +514,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0x6: {  // run a program that sets something up
             const std::uint32_t how = memory.word(at + 4);
             const PdsProgram program = read_pds(memory, (word & 0x0FFF'FFFF) << 4, how >> 27);
+            only_vertices_have_numbers(program);
             if ((how & 0xF000) == 0x2000) {
                 for (const PdsLoad& load : program.loads)
                     state_block(memory, target.state, load.at, load.words);
@@ -552,12 +560,12 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
 }
 
 void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words, GeometryTime::Draw& work) {
-    enum Shape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4 };
+    enum Shape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4, Marked = 5 };
     const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF;
     const State& state = target.state;
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
-    if (shape > Fan || (words[2] & 0x0EFF'FFFF))
+    if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
     // A point's size comes last, and only points have a use for it.
     const bool sized = state.outputs & 0x100;
@@ -601,7 +609,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // not above where the copy at hand began.
     known_.clear();
     std::vector<Number> numbers;
-    std::vector<std::uint32_t> order(count);
+    std::vector<std::uint32_t> order;
+    order.reserve(count);
     std::uint32_t began = 0;
     for (unsigned all = 0; all < count; all++) {
         const unsigned n = all % each;
@@ -609,6 +618,12 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                                  : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8), all / each};
         if (n == 0)
             began = static_cast<std::uint32_t>(numbers.size());
+        if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
+            if (number.vertex & ~0x700u)
+                throw GpuUnknown("a triangle whose sides are marked by " + hex(number.vertex));
+            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
+            continue;
+        }
         if (number.vertex >= known_.size())
             known_.resize(number.vertex + 1);
         std::uint32_t& found = known_[number.vertex];  // one more than its place
@@ -616,8 +631,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             numbers.push_back(number);
             found = static_cast<std::uint32_t>(numbers.size());
         }
-        order[all] = found - 1;
+        order.push_back(found - 1);
     }
+    const unsigned corners = static_cast<unsigned>(order.size()), corners_each = shape == Marked ? each / 4 * 3 : each;
 
     const PdsProgram fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
     if (!fetch.has_shader || !fetch.inputs.empty())
@@ -634,6 +650,11 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         if (load.reg + load.words > UsseMachine::kRegisters)
             throw GpuUnknown("a vertex with too many registers");
         std::fill_n(loaded.begin() + load.reg, load.words, true);
+    }
+    for (const PdsNumber& number : fetch.numbers) {
+        if (number.reg >= UsseMachine::kRegisters)
+            throw GpuUnknown("a vertex with too many registers");
+        loaded[number.reg] = true;
     }
     const auto group = [&](unsigned worker, std::size_t number) {
         Corners& corners = *corner_machines_[worker];
@@ -656,6 +677,9 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                 for (unsigned w = 0; w < load.words; w++)
                     machine.primary[load.reg + w][lane] = words[w];
             }
+        for (const PdsNumber& own : fetch.numbers)
+            for (unsigned lane = 0; lane < lanes; lane++)
+                machine.primary[own.reg][lane] = own.by_copy ? numbers[first + lane].copy : numbers[first + lane].vertex;
         // The cores take turns after so many shapes, counted here as if each vertex began one, and in a core the
         // pipes after so many vertices as go through this machine at once.
         const std::size_t pipe = target.size.core_of(static_cast<std::uint32_t>(first)) * UsseMachine::kPipes + number % UsseMachine::kPipes;
@@ -676,14 +700,14 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         for (std::size_t n = 0; n < groups; n++)
             group(0, n);
 
-    for (unsigned first = 0; first < count; first += each)  // each copy is a shape of its own
-        if (shape == Points) {
-            draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + std::min(each, count - first));
+    for (unsigned first = 0; first < corners; first += corners_each)  // each copy is a shape of its own
+        if (const unsigned many = std::min(corners_each, corners - first); shape == Points) {
+            draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + many);
         } else if (shape == Lines) {
-            for (unsigned n = 0; n + 1 < std::min(each, count - first); n += 2)
+            for (unsigned n = 0; n + 1 < many; n += 2)
                 draw.corners.insert(draw.corners.end(), {order[first + n], order[first + n + 1]});
         } else {
-            for (unsigned n = 0; n + 2 < std::min(each, count - first); n += shape == Triangles ? 3 : 1) {
+            for (unsigned n = 0; n + 2 < many; n += shape == Triangles || shape == Marked ? 3 : 1) {
                 const unsigned turned = shape == Strip && (n & 1);  // every second one of a strip runs the other way
                 draw.corners.push_back(order[first + (shape == Fan ? 0 : n + turned)]);
                 draw.corners.push_back(order[first + (shape == Fan ? n + 1 : n + 1 - turned)]);
@@ -803,6 +827,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     Shading out;
     const auto place = [&](unsigned word, std::uint32_t top) { return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0); };
     const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
+    only_vertices_have_numbers(once);
     for (const PdsLoad& load : once.loads)
         memory.read(load.at, &out.uniforms[load.reg], std::min(load.words, UsseMachine::kRegisters - load.reg) * 4);
     Elsewhere elsewhere;
@@ -810,6 +835,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         run_once(memory, bases, once.shader, out.uniforms, elsewhere);
 
     const PdsProgram fetch = read_pds(memory, place(2, 0x2000), words[2] >> 27);
+    only_vertices_have_numbers(fetch);
     if (!fetch.has_shader || !fetch.loads.empty())
         throw GpuUnknown("a pixel program that does not start one");
     const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
@@ -1232,8 +1258,13 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             held.assign(a.at, a.at + stride);
             held.insert(held.end(), b.at, b.at + stride);
             held.insert(held.end(), c.at, c.at + stride);
+            const unsigned sides = draw.sides.empty() ? 7 : draw.sides[number];
+            if (mode == kCornersAsPoints && sides != 7)
+                throw GpuUnknown("the corners of a triangle whose sides are marked");
             const Three values{{Corner{&held[0], a.over}, Corner{&held[stride], b.over}, Corner{&held[std::size_t{2} * stride], c.over}}, x, y};
             for (unsigned n = 0; n < 3; n++) {
+                if (!(sides >> n & 1))
+                    continue;
                 if (mode == kSidesAsLines)
                     cut({n, (n + 1) % 3});
                 else
@@ -1289,9 +1320,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
     picture.mask = details[kStencilStart] & kMaskStart;
     picture.directory = directory;
     picture.samples = samples_of(target.samples);
-    if (picture.samples == 1 && target.places != kMiddle)
-        throw GpuUnknown("a sample at " + hex(target.places));
-    for (unsigned n = 0; n < picture.samples; n++) {
+    for (unsigned n = 0; n < picture.samples; n++) {  // the places of others that the word may have count for nothing
         picture.sample_x[n] = static_cast<int>(target.places >> (8 * n) & 15);
         picture.sample_y[n] = static_cast<int>(target.places >> (8 * n + 4) & 15);
     }
@@ -1412,6 +1441,10 @@ std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& pa
     begun.ended = rest.began = rest.at(part.shape);
     begun.corners.erase(begun.corners.begin() + cut, begun.corners.end());
     rest.corners.erase(rest.corners.begin(), rest.corners.begin() + cut);
+    if (const auto marks = std::min<std::ptrdiff_t>(part.shape, std::ssize(rest.sides)); marks) {
+        begun.sides.erase(begun.sides.begin() + marks, begun.sides.end());
+        rest.sides.erase(rest.sides.begin(), rest.sides.begin() + marks);
+    }
     measure(target, 0, nullptr);
     std::swap(all.front(), begun);
     measure(target, 0, nullptr);
@@ -1426,11 +1459,10 @@ void Renderer::prepare(Job& job, Hand& hand) {
     for (std::size_t d = 0; d < job.draws.size(); d++) {
         const Draw& draw = job.draws[d];
         const State& state = draw.state;
+        // The rectangle of tiles: not looked at, nothing is drawn at all, nothing outside of it, or nothing inside
         const std::uint32_t clip = state.clip[0] >> 30;
-        if (clip == 3)
-            throw GpuUnknown("a primitive that is clipped by " + hex(state.clip[0]));
         if (clip == 1)
-            continue;  // to nothing
+            continue;
         for (unsigned n = 0; n < draw.corners.size() / draw.ends; n++) {
             const std::size_t first = picture.triangles.size();
             set_up(draw, n, picture, hand);
@@ -1453,6 +1485,7 @@ void Renderer::prepare(Job& job, Hand& hand) {
                     job.counters.at(counter_of(t.front, t.index)).set = (t.front & kSetVisible) != 0;
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
+                t.kept_out = clip == 3 ? &state : nullptr;
                 if (clip == 2) {
                     t.left = std::max(t.left, static_cast<int>((state.clip[0] >> 16 & 0xFF) * kTile));
                     t.top = std::max(t.top, static_cast<int>((state.clip[1] >> 16 & 0xFF) * kTile));
@@ -1464,9 +1497,14 @@ void Renderer::prepare(Job& job, Hand& hand) {
     }
     // Counted, then put in place
     const auto tiles_of = [&](const Triangle& t, auto&& work) {
+        const auto kept_out = [&](unsigned x, unsigned y) {
+            const auto in = [](std::uint32_t range, unsigned v) { return v >= (range >> 16 & 0xFF) && v <= (range & 0xFF); };
+            return in(t.kept_out->clip[0], x) && in(t.kept_out->clip[1], y);
+        };
         for (int y = t.top / 32; y <= t.bottom / 32 && t.top <= t.bottom; y++)
             for (int x = t.left / 32; x <= t.right / 32 && t.left <= t.right; x++)
-                work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
+                if (!t.kept_out || !kept_out(static_cast<unsigned>(x), static_cast<unsigned>(y)))
+                    work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
     };
     picture.starts.assign(std::size_t{across} * down + 1, 0);
     for (const Triangle& t : picture.triangles)

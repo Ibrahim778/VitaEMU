@@ -80,8 +80,18 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             program.shader = moved(0);
             program.has_shader = true;
             break;
-        case kState:
-            break;  // the tiles that the end of a scene concerns
+        case kState: {
+            constexpr std::uint32_t kNumber = 0x0080'0000;  // what is moved is no data, but a number that the program is started with
+            if (!(code & kNumber))
+                break;  // the tiles that the end of a scene concerns
+            const std::uint32_t which = code >> 18 & 31, to = moved(1);
+            if (which > 1 || (code & 0xCC0) || (code >> 4 & 3) != (code >> 8 & 3) || !(code & 0x200) || (to & ~0xFF00u))
+                throw GpuUnknown("PDS instruction " + hex(code) + " with " + hex(to));
+            const PdsNumber number{to >> 8, which == 1};
+            if (program.numbers.empty() || program.numbers.back() != number)  // the library has the last one three times
+                program.numbers.push_back(number);
+            break;
+        }
         default:
             throw GpuUnknown("PDS instruction " + hex(code));
         }

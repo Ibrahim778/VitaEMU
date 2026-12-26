@@ -100,6 +100,7 @@ private:
         unsigned ends = 3;                   // of a triangle; 2 of a line, 1 of a point
         bool sprites = false;                // its pixels ask for their place in a point
         std::vector<std::uint32_t> corners;  // so many vertices for each
+        std::vector<std::uint8_t> sides;     // of triangles with marked edges: which are there, a bit each
         // Of the picture, about: how many of its shapes are in it, their pixels and the tiles that they touch
         std::uint32_t seen = 0;
         double pixels = 0, tiles = 0;

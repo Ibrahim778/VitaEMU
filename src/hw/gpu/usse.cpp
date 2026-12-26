@@ -470,7 +470,7 @@ void UsseMachine::blend_any(const UsseInstruction& op) {
             const std::int32_t a = in[0][c][n], b = in[1][c][n];
             const std::int32_t v = how == 2   ? std::min(a, b)
                                    : how == 3 ? std::max(a, b)
-                                              : over_255(a * factor(factors[0]) + (how ? -b : b) * factor(factors[1]));
+                                              : over_255((how == 4 ? -a : a) * factor(factors[0]) + (how == 1 ? -b : b) * factor(factors[1]));
             out[c][n] = std::clamp(v, least, most);
         }
     }

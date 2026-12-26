@@ -172,7 +172,7 @@ A stream of words, by the top four bits of each:
 |---|---|
 | `0`-`3` | goes on at that address over 4 |
 | `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices |
-| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 2 points, 3 a strip, 4 a fan; 5, triangles with marked edges, stops), the indices, and the PDS program that loads a vertex |
+| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 2 points, 3 a strip, 4 a fan, 5 triangles with marked edges), the indices, and the PDS program that loads a vertex |
 | `C` | ends |
 
 The fourth word of a draw, if it is not 0, is how many indices there are: they are gone through
@@ -180,6 +180,18 @@ again and again until the count is reached, and each time makes a copy of the sh
 program that loads a vertex goes by the vertex's number, or, with bit 17 of `67800070`, by the
 copy's. That instruction multiplies 16 bits of the number by the stride. For numbers of 32 bits
 three more follow: `67810030` (the upper half), `F7301030` (moved up by 16) and `47606070` (added).
+
+A vertex program can also ask for the two numbers themselves (the semantics `INDEX` and `INSTANCE`). They are
+not in memory: `07800006` moves the vertex's to a register, `07840006` the copy's. Bits 9:8 and 5:4, which are
+alike, and 17:12 say which word of the data has the register's number, in its bits 15:8. The library
+repeats the last of them twice, which changes nothing.
+
+Triangles with marked edges take four indices each: three corners, and which sides are there (`0x100` from the
+first corner to the second, `0x200` from there to the third, `0x400` back). It only matters where the sides
+are drawn as lines.
+
+The rectangle of tiles has its mode in the top two bits: 0 it does not count, 1 nothing is drawn, 2 nothing
+outside of it, 3 nothing inside.
 
 A block of state is a word that says which words follow: depth and stencil (0-5), the programs of
 the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has (10, 14), the
@@ -206,6 +218,11 @@ none). Bits 25 and 11 say that no more values, or textures, follow. Bit 16 asks 
 instruction says how many registers the value and the texture take, and the next one the format of
 what a texture gives. How the values come about is in "Values between the corners".
 
+A program has one phase or more. Each begins with a head, `FA44` in its upper half, and names the place of the next
+one; the last one's kind is `0700`. The others (`0000`, `0100`, `0800`, each with `2000` or without) say how it
+runs beside other pixels, which is of no effect here. Bit 19 says that a phase has no instructions of its own: the
+library makes such heads where a program is blended for each sample, or leaves the colour as it is.
+
 A picture is written as four bytes a pixel, or, with bit 24 of the first word that the end of a
 tile gives, as four 16-bit floats, eight bytes a pixel: then a pixel program has two output
 registers. Bits 21:20 are the order of the channels, as for textures (format 0x1B; 0x0B is one
@@ -230,6 +247,10 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 | `1C` | read a texture: smaller or larger by the pixel's neighbours, by a level, or by slopes that the program gives |
 | `1D`, `1E` | read up to 16 words of memory; write a word of the program's own |
 | `1F` | phases, waits, branches, steps of repeats, the end |
+
+Of the blends, bit 14 of the lower word of `10` has the alphas' difference the other way round than the colours'.
+Where `12` has the saturated factor for all four channels, that of the alpha is 1, as the library's other form of the
+same blend says it.
 
 A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
@@ -379,8 +400,8 @@ A pixel is the first bytes of its output registers: of 8, 16 or 32 bits a channe
 channels, in the order of the swizzle. Or it is packed from them (`colours.cpp`): from four bytes,
 or from 16-bit floats for the formats that need more than eight bits.
 
-- Bytes to fewer bits are cut off. Floats become whole numbers rounded to the nearest, what is not
-  a number 0. The small floats of `F11F11F10` and the shared exponent of `SE5M9M9M9` are made from
+- Bytes to fewer bits are cut off, and so are floats that become whole numbers; what is not
+  a number is 0. The small floats of `F11F11F10` and the shared exponent of `SE5M9M9M9` are made from
   16-bit floats.
 - Gamma (sRGB) is put on red, green and blue; of one channel on that, of two on the first or on
   both. The registers then hold 16-bit floats.
@@ -388,8 +409,8 @@ or from 16-bit floats for the formats that need more than eight bits.
   channel, is added before the bits are cut off.
 
 A tiled surface is tiles of 32 x 32 along its stride; a swizzled one takes the bits of x and y in
-turns and must be written whole. The downscale stops, and so do dither on `U3U3U2` and on
-`U8U8U8`.
+turns and must be written whole. The downscale stops, and so do dither on `U8U3U3U2` and on
+`U8U8U8`, and `S5S5U6` from 16-bit floats.
 
 The last word that the end of a tile gives says what memory gets of several samples: their mean,
 or every one of them, as if the picture had so many more pixels. The mean of whole numbers is their
@@ -510,13 +531,14 @@ Polygon mode 5 draws a triangle's sides as lines, mode 6 its corners as points, 
 triangle goes round, if it is not culled. The width of either is in bits 31:28 of the depth word,
 less one. The values are those that the triangle has at that place, not those of the ends. A
 triangle whose corners are three on one line is drawn so too; one with two corners in the same place
-is not.
+is not. Where a triangle's edges are marked, only the sides that are there are drawn. Whether that counts for its
+corners as points is not known, so that stops.
 
 ### Samples
 
 Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
 samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
-middle, `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
+middle (a program may choose another place), `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
 142 is two samples. Bit 22 of the instruction that ends the program for the end of a
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
@@ -547,8 +569,9 @@ not ask for less. It is handed out in pages of 4 KiB, whose numbers count from `
 - Pages are taken from the front as shapes need them, and go back to the end of the list when the picture
   is done, if `0x63C` says so. Which pages belong to a scene the unit knows for two scenes at a time
   (`0x630`); others are stored and fetched (`0x694`).
-- **How much a shape takes** is an estimate of ours (`GeometrySize`): a picture has up to 16 parts, each
-  with pages of its own, for each of the four cores. A corner takes 12 bytes and what is interpolated, unless
+- **How much a shape takes** is an estimate of ours (`GeometrySize`): a picture has 4 x 4 parts, or 2 x 2 with fewer
+  than 307,200 pixels, or as many as a program divides it into for itself (`MACROTILE_SYNC`). Each has pages of its
+  own, for each of the four cores. A corner takes 12 bytes and what is interpolated, unless
   the shape before had it; a shape 4, a block of up to 32 of them 16; and each tile that a block may be in 8 in
   pages of another kind. What the chip writes there is not known, and nobody reads it: the pages stay as
   they are, only the lists change. The home screen's largest scene takes some 100 pages of the 384 that

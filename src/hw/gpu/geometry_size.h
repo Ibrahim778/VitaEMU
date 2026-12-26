@@ -11,12 +11,18 @@ namespace vitaemu {
 class GeometrySize {
 public:
     static constexpr unsigned kPage = 4096, kCores = 4, kPortion = 1024;  // shapes that a core has at a time
-    // A picture is divided into up to 4 x 4 parts, and the memory for the shapes of each is apart. The two
-    // registers have where the second to the fourth of them start, across and down, in tiles of 32 x 32 samples.
-    void divide(std::uint32_t across, std::uint32_t down) {
-        const auto starts = [](std::uint32_t v) { return std::array<int, 3>{static_cast<int>(v >> 22 & 0x1FF), static_cast<int>(v >> 12 & 0x3FF), static_cast<int>(v & 0xFFF)}; };
-        across_ = starts(across);
-        down_ = starts(down);
+    // A picture is divided into 4 x 4 parts, or 2 x 2 if it is small, and the memory for the shapes of each is
+    // apart. The two registers have where the second to the fourth of them start, across and down, in tiles of
+    // 32 x 32 pixels; the uppermost bit of the first says that there are so many. Samples: for each pixel.
+    void divide(std::uint32_t across, std::uint32_t down, int samples_across = 1, int samples_down = 1) {
+        const bool many = across >> 31;
+        const auto starts = [&](std::uint32_t v, int samples) {
+            const int second = static_cast<int>(v >> 22 & 0x1FF) * samples, third = static_cast<int>(v >> 12 & 0x3FF) * samples, fourth = static_cast<int>(v & 0xFFF) * samples;
+            return many ? std::array<int, 3>{second, third, fourth} : std::array<int, 3>{third, 0, 0};
+        };
+        across_ = starts(across, samples_across);
+        down_ = starts(down, samples_down);
+        parts_down_ = many ? 4 : 2;
     }
     // values: 32-bit words that a vertex has beside its place; halves: how many values take half a word
     void draw(unsigned values, unsigned halves) {
@@ -31,7 +37,7 @@ public:
         shapes_++;
         for (int down = part_of(down_, top); down <= part_of(down_, bottom); down++)
             for (int across = part_of(across_, left); across <= part_of(across_, right); across++) {
-                const unsigned part = static_cast<unsigned>(down * 4 + across);
+                const unsigned part = static_cast<unsigned>(across * parts_down_ + down);  // as the driver numbers them
                 add(parts_[core][part], {std::max(left, start_of(across_, across)), std::max(top, start_of(down_, down)), std::min(right, end_of(across_, across)), std::min(bottom, end_of(down_, down))},
                     corners, added, [&] { more(core, part); });
             }
@@ -86,6 +92,7 @@ private:
     }
 
     std::array<int, 3> across_{}, down_{};
+    int parts_down_ = 4;
     std::array<std::array<Part, 16>, kCores> parts_{};
     std::uint32_t draws_ = 0, shapes_ = 0;
     unsigned vertex_ = 0;

@@ -192,6 +192,16 @@ void gpu_pds() {
     program = read_pds(view, wide.at, wide.size);
     CHECK(program.loads.size() == 1 && program.loads[0].stride == 20 && program.loads[0].words == 3 && !program.loads[0].by_copy);
 
+    // The number of the vertex and that of its copy, as the library puts them into registers of their own
+    const auto numbers = w.small({kGpu + 8, 0x0402, 20, 9 << 8, 0, 0, 11 << 8, 0}, {0x6780'0070, 0x2F01'81A3, 0x0780'0336, 0x0784'1226, 0x0784'1226, 0x0784'1226});
+    program = read_pds(view, numbers.at, numbers.size);
+    CHECK(program.loads.size() == 1 && program.numbers.size() == 2 && program.numbers[0].reg == 9 && !program.numbers[0].by_copy && program.numbers[1].reg == 11 && program.numbers[1].by_copy);
+    // Another such register, other halves of the data, and more than the number of a register
+    for (const Words& bad : {Words{0x0788'0226, 0, 0, 0}, Words{0x0780'0326, 0, 0, 0}, Words{0x0780'0626, 0, 0, 0}, Words{0x0780'0226, 0, 0, 1}, Words{0x0780'0226, 0, 0, 0x1'0000}}) {
+        const auto unknown = w.small({0, 0, bad[3], 0}, {bad[0]});
+        CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));
+    }
+
     for (const Words& bad : {Words{0x6780'0070, 0x6781'0030, 0x2F01'81A3}, Words{0x6780'0070, 0x6781'0230}, Words{0x6781'0030}, Words{0x9000'0000}, Words{0x0700'0009}, Words{0x0704'0103}, Words{0x0700'0004}}) {
         const auto unknown = w.small({0, 0, 0, 0}, bad);
         CHECK(throws<GpuUnknown>([&] { read_pds(view, unknown.at, unknown.size); }));

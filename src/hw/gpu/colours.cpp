@@ -20,7 +20,8 @@ constexpr Format kFormats[] = {
     {0x3000'0000, 0, 2, Format::Fixed, {5, 6, 5, 0}},     {0x4000'0000, 0, 4, Format::Fixed, {5, 5, 5, 1}},     {0x5000'0000, 0, 4, Format::Fixed, {4, 4, 4, 4}},
     {0x6000'0000, 0, 1, Format::Fixed, {3, 3, 2, 8}},     {0xA080'0000, 0, 1, Format::Fixed, {5, 5, 6, 0}},     {0x0200'0000, 4, 4, Format::Fixed, {8, 8, 8, 8}},
     {0x1200'0000, 4, 2, Format::Fixed, {8, 8, 8, 0}},     {0x3200'0000, 4, 2, Format::Fixed, {5, 6, 5, 0}},     {0x4200'0000, 4, 4, Format::Fixed, {5, 5, 5, 1}},
-    {0x5200'0000, 4, 4, Format::Fixed, {4, 4, 4, 4}},     {0x6280'0000, 4, 4, Format::Fixed, {10, 10, 10, 2}},  {0x4300'0000, 4, 4, Format::Floats, {10, 10, 10, 2}},
+    {0x5200'0000, 4, 4, Format::Fixed, {4, 4, 4, 4}},     {0x6200'0000, 4, 1, Format::Fixed, {3, 3, 2, 8}},     {0x6280'0000, 4, 4, Format::Fixed, {10, 10, 10, 2}},
+    {0x4300'0000, 4, 4, Format::Floats, {10, 10, 10, 2}},
     {0x2300'0000, 4, 2, Format::Floats, {11, 11, 10, 0}}, {0x3300'0000, 4, 2, Format::Shared, {9, 9, 9, 5}},
 };
 constexpr std::uint32_t kOneByte = 0x8080'0000, kTwoBytes = 0xB080'0000;
