@@ -72,10 +72,14 @@ public:
     };
 
     // control, and the four addresses: the depth before and after, the stencil before and
-    // after. width and height are of the picture in samples. Throws GpuUnknown.
-    void set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height);
+    // after. width and height are of the picture in samples. begun and goes_on: the picture is drawn in
+    // parts, there are some before this one, or some that follow; then it may be read or written if
+    // control does not say so too. Throws GpuUnknown.
+    void set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height, bool begun = false,
+                bool goes_on = false);
 
     bool loads() const { return load_.planes != 0; }
+    bool loads_all() const { return loads() && all_; }  // not only what the parts before have left
     bool stores() const { return store_.planes != 0; }
     bool keeps_mask() const { return load_.planes & kMask; }
 
@@ -110,6 +114,7 @@ private:
     std::uint8_t* sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const;
 
     Side load_, store_;
+    bool all_ = false;
     unsigned stride_ = 0;  // samples
 };
 

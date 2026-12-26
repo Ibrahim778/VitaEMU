@@ -13,6 +13,7 @@
 #include "hw/gpu/event_core.h"
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_parts.h"
+#include "hw/gpu/page_lists.h"
 #include "hw/gpu/renderer.h"
 
 namespace vitaemu {
@@ -47,12 +48,18 @@ private:
     void set_timer(std::uint32_t value);
     void timer();
     bool work(std::uint32_t offset, std::uint32_t value);  // what a write of the microkernel's sets off; false: nothing
+    bool work_on_memory(std::uint32_t offset, std::uint32_t value);  // the same for geometry memory
+    void show_lists();                                               // in the registers that tell of them
     void draw_geometry();
+    void go_on();         // with the geometry, as far as there is memory for it
+    bool page_for_it();   // takes the next page that it needs
+    void out_of_memory();
     void draw_picture();
     void copy();
     CodeBases code_bases() const;
     // The end of what a part did: bits of a status, and an event
     void begin(GpuPart part, std::uint64_t clocks, Addr status, std::uint32_t bits, std::uint32_t event);
+    static constexpr Addr of_core(Addr offset, unsigned core) { return offset + 0x4000 * (core + 2); }
     std::uint32_t& reg(Addr offset) { return regs_[offset / 4]; }
     std::uint32_t reg(Addr offset) const { return regs_[offset / 4]; }
     Addr directory(unsigned which) const;  // of its number in the registers of the memory unit
@@ -76,6 +83,17 @@ private:
     std::array<std::uint32_t, 2> pending_{};
     std::vector<std::uint32_t> copy_;  // what the unit that copies was told so far
     bool fresh_ = false;               // the next geometry is the first of its scene
+    PageLists lists_;
+    // The geometry that is being made, and how far it is
+    struct Making {
+        Addr directory = 0;
+        std::uint32_t target = 0;
+        std::vector<Renderer::Page> pages;  // that it needs, and how many of them it has
+        std::size_t has = 0;
+        std::uint64_t clocks = 0, done = 0;
+        bool waits = false;                 // for memory
+        bool is(Addr from, std::uint32_t name) const { return from == directory && name == target; }
+    } making_;
     bool running_ = false, inside_ = false;
     std::uint64_t hz_ = 111'000'000, timer_ = 0, events_ = 0, instructions_ = 0;
 };

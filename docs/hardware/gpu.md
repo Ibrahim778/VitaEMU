@@ -45,7 +45,7 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
   instruction that is not known stops the run.
 - **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is done
-  at once and answered with a bit in a status register. Geometry (`0x200`), a picture (`0x428`) and
+  at once and answered with a bit in a status register. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
   the words of a copy (`0x4180`) go to the renderer and the 2D engine with what the registers
   say, and an event tells when the time for them is over. Counters that the microkernel compares
   with what they were 1 ms ago, to see whether a part hangs, go on while the part works.
@@ -133,7 +133,7 @@ and anything else stops: the flags (`0x17C00477` may be set) and the control wor
 geometry command; how many sources, statuses, patches and transfer words it has (8, 32 and 4,
 12, 26); what the tiler is set up with (primitives `0x04000000`, control bits `0x02C80000` at
 most, `0xA2` for the near clip, the two sample words, nothing redirected); and of the details of a
-picture the pixel back end, the drawn-in-parts bit, the bias of the scene (`0xE9`), the two
+picture the pixel back end, the bias of the scene (`0xE9`), the two
 measures of a triangle that stands on edge, and the tiler's samples, which must be the
 picture's.
 
@@ -516,6 +516,52 @@ samples was not measured.
 Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp` and
 `tests/tests_gpu_textures.cpp`, and by `tests/tests_usse.cpp`.
 
+## Geometry memory
+
+The tiler leaves transformed shapes in memory, sorted by where they are in the picture, and the picture
+is drawn from there. A program gives the library this memory once for all of its scenes, 16 MiB if it does
+not ask for less. It is handed out in pages of 4 KiB, whose numbers count from `0x20000000`.
+
+- A table that the driver makes has a word for each page: the next page of its list and, in the upper
+  half, the one before it. The free ones are one list, of which the chip knows the first, the last and
+  the one before the last.
+- `PageLists` (`src/hw/gpu/page_lists.h`) is the unit that hands them out. The microkernel gives it a list for
+  what is made (`0x684`) and one for what is drawn (`0x680`), which are one and the same (bit 1 of
+  `0x664` clear) as long as both belong to one program. It reads back how the list is now and how many are
+  taken (`0x700`-`0x730`), when another program's turn comes.
+- Pages are taken from the front as shapes need them, and go back to the end of the list when the picture
+  is done, if `0x63C` says so. Which pages belong to a scene the unit knows for two scenes at a time
+  (`0x630`); others are stored and fetched (`0x694`).
+- **How much a shape takes** is an estimate of ours (`GeometrySize`): a picture has up to 16 parts, each
+  with pages of its own, for each of the four cores. A corner takes 12 bytes and what is interpolated, unless
+  the shape before had it; a shape 4, a block of up to 32 of them 16; and each tile that a block may be in 8 in
+  pages of another kind. What the chip writes there is not known, and nobody reads it: the pages stay as
+  they are, only the lists change. The home screen's largest scene takes some 100 pages of the 384 that
+  its program has.
+
+When as many are taken as `0x624` allows, or none is free, the tiler stops at that shape. It looks once
+more when it would have got there, for a picture may have given some back meanwhile, and then tells
+the microkernel (event `0x200`). That may
+
+- allow more: it keeps back 256 pages at first, and 32 for a shape that needs more than there is;
+- wait for the picture that is being drawn, whose pages it gets back;
+- or have what there is drawn: it ends what was begun (`0x69C`, answered by event `0x20`), kicks a picture with
+  the upper bit of `0x4800` set, and lets the tiler go on, now with empty lists.
+
+Such a part of a picture has the shapes that came before the tiler stopped, if need be the first ones
+of a draw. The colours go to memory, and the background of the next part has them from there: the library's
+always reads them. The chip keeps the depth by itself if the program gave a place for it: of the parts of 32 x 32 samples
+with something in them, or of all of them if `0x414` has bit 8 (which the microkernel sets if the depth was in memory
+from the start, and the library for a scene that it divides itself). The next part loads the depth where one was
+kept. So the picture is what it would have been, but that of several samples a pixel only their mean stays from one
+part to the next, and that colours are rounded to what the surface holds. That is so on the chip too.
+
+Seen with the microkernel of 3.65 on the home screen, with shapes that were made to take 16 times the memory: 2,000
+pictures in parts in 30 s, and at the end the same screen but for the edges.
+
+Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_apart`, `gpu_units_out_of_memory`,
+`gpu_units_picture_in_parts`, `gpu_units_depth_of_parts`.
+
 ## Pass types, depth in memory and the other states of a primitive
 
 - Discard and depth replace: the pixel program runs first, then depth and stencil are tested
@@ -528,7 +574,10 @@ Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp`
   bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
 - Depth of 16 and 24 bits is cut off, not rounded; the largest number stands for 1.
 - Only those parts of 32 x 32 samples are stored in which there is some shape, if only at its edge
-  and whether or not it has a pixel there. The others stay as they are in memory.
+  and whether or not it has a pixel there. The others stay as they are in memory, unless bit 8 of the
+  word for `0x414` has every tile gone through.
+- Bit 0 of the control word says that the picture has no colour, as for a shadow map. The microkernel sets it; no
+  effect of it is known.
 - Two-sided drawing takes the back words for faces that run against the clock.
 - Visibility counts the samples that pass, into the first core's table. On a kit all four cores
   count, each its own; the sum is the same.

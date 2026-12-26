@@ -163,15 +163,23 @@ void gpu_units_timer() {
     CHECK(w.seen().size() == so_far && !w.diag.stopped());
 }
 
-// The lists of geometry memory come back as they were given: no page is ever taken
+// The lists of geometry memory come back as they were given: one for what is made and one for what is drawn
 void gpu_units_page_lists() {
     Units w;
     w.start();
-    w.kick({put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000), put_in(0x638, 0x0007'0009), put_in(0x684, 1),
+    w.kick({put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000), put_in(0x638, 0x0007'0009), put_in(0x684, 1),
             put_in(0x604, 0x0078'009A), put_in(0x64C, 0x00BC'0000), put_in(0x660, 0x0003'0005), put_in(0x680, 1), read_to(0x118, w.found)});
     CHECK(w.memory().word(w.found) == 3);
     CHECK(w.read(0x700) == 0x0012'0034 && w.read(0x710) == 0x56 && w.read(0x724) == 0x0009'0000 && w.read(0x72C) == 0x0007'0000);
     CHECK(w.read(0x70C) == 0x0078'009A && w.read(0x71C) == 0xBC && w.read(0x728) == 5 && w.read(0x730) == 3 && w.read(0x4754) == 7);
+    // One for both, which each of them may load
+    w.kick({put_in(0x664, 5), put_in(0x61C, 0x0022'0011), put_in(0x638, 4), put_in(0x684, 1)});
+    CHECK(w.read(0x700) == 0x0022'0011 && w.read(0x70C) == 0x0022'0011 && w.read(0x724) == 0x0004'0000 && w.read(0x728) == 4);
+    w.kick({put_in(0x604, 0x0044'0033), put_in(0x660, 6), put_in(0x680, 1)});
+    CHECK(w.read(0x700) == 0x0044'0033 && w.read(0x70C) == 0x0044'0033 && w.read(0x724) == 0x0006'0000 && w.read(0x728) == 6);
+    // Apart again, the picture still has it
+    w.kick({put_in(0x664, 3), put_in(0x61C, 0x0066'0055), put_in(0x638, 1), put_in(0x684, 1)});
+    CHECK(w.read(0x700) == 0x0066'0055 && w.read(0x70C) == 0x0044'0033 && w.read(0x728) == 6 && !w.diag.stopped());
 }
 
 // The unit that copies begins once the task has ended, with the memory of the directory that is chosen
@@ -246,6 +254,25 @@ void gpu_units_device_pages() {
     }
 }
 
+// Geometry memory of so many pages, all free: the table of their lists as the driver makes it, and the
+// registers for it. most: how many of them may be taken.
+struct PageTable {
+    std::uint32_t at, count, first = 0x40;
+    PageTable(Units& w, std::uint32_t pages) : at(w.put(Words(0x40 + pages), 4096)), count(pages) {
+        for (std::uint32_t n = 0; n < count; n++)
+            w.memory().set_word(at + 4 * (first + n), (n + 1 < count ? first + n + 1 : 0xFFFF) | (n ? first + n - 1 : 0xFFFF) << 16);
+    }
+    std::uint32_t last() const { return first + count - 1; }
+    std::vector<Do> load(std::uint32_t most) const {
+        return {put_in(0x618, at), put_in(0x600, at), put_in(0x61C, first | last() << 16), put_in(0x648, (last() - 1) << 16), put_in(0x638, 0),
+                put_in(0x624, most), put_in(0x664, 0), put_in(0x684, 1)};
+    }
+};
+std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
 // The registers for a scene from the words of a command and of its details, as the microkernel moves them
 struct Drawing {
     std::vector<Do> geometry, picture;
@@ -255,9 +282,9 @@ Drawing drawing(Units& w) {
     constexpr struct {
         unsigned word;
         Addr offset;
-    } kCommand[] = {{19, 0x821C}, {142, 0x204}, {148, 0x238}, {149, 0x23C}, {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
+    } kCommand[] = {{19, 0x821C}, {142, 0x204}, {143, 0x208}, {144, 0x20C}, {148, 0x238}, {149, 0x23C}, {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
     Drawing d;
-    d.geometry = {put_in(0x24C, 1), put_in(0xA74, c[7] | 0x800'0000), put_in(0x218, c[147] | 0x0130'0000)};
+    d.geometry = {put_in(0x63C, 3), put_in(0x24C, 1), put_in(0xA74, c[7] | 0x800'0000), put_in(0x218, c[147] | 0x0130'0000)};
     for (const auto& [word, offset] : kCommand)
         d.geometry.push_back(put_in(offset, c[word]));
     d.geometry.push_back(put_in(0x200, 1));
@@ -283,7 +310,7 @@ void gpu_units_scene() {
     w.start();
     w.draw(sheets, {0, 1, 2, 2, 1, 3});
     const Drawing d = drawing(w);
-    w.kick(d.geometry);
+    w.kick(PageTable(w, 64).load(64) + d.geometry);
     if (w.diag.stopped())
         throw std::runtime_error(w.diag.report().detail);
     // While it is made something goes on in it
@@ -312,6 +339,252 @@ void gpu_units_scene() {
     // Nobody is at work
     CHECK(w.read(0x8AA4) == 0xAAAA'AAAB && w.read(0xCAA4) == 0xAAAA'AAAA && w.read(0x8AA8) == 0xAAAA'AAAA);
 }
+
+// Shapes that lie over each other everywhere, as many as there are to be: with what each does to the
+// colours that are there, and nearer ones first or last by turns, so that the order and the depth both count
+Words layers(unsigned count, Words& indices) {
+    Words all;
+    for (unsigned n = 0; n < count; n++) {
+        const float x = -1.0f + 0.17f * static_cast<float>(n % 9), y = -1.0f + 0.13f * static_cast<float>(n % 11), z = 0.25f + 0.5f * static_cast<float>((n * 7) % 16) / 16;
+        const Words one = sheet(x, y, x + 0.6f, y + 0.7f, z, static_cast<float>(n % 3) / 2, static_cast<float>(n % 5) / 4, static_cast<float>(n % 7) / 6, 1);
+        all.insert(all.end(), one.begin(), one.end());
+        for (const std::uint32_t k : {0u, 1u, 2u, 2u, 1u, 3u})
+            indices.push_back(4 * n + k);
+    }
+    return all;
+}
+constexpr std::uint32_t kNearerAndKept = 0x00C0'0000;  // as Scene's front, and the depth changes
+
+// What a microkernel does when it has run out: it ends what was begun, has that drawn and goes on
+struct InParts {
+    Units& w;
+    const Drawing& d;
+    std::uint32_t more = 0;  // pages that may be taken from one part to the next
+    unsigned parts = 0;
+
+    void wait() {
+        const std::size_t so_far = w.seen().size();
+        w.next({{put_in(0x134, 0x4'3007), put_in(0x114, 0xFF)}});
+        for (unsigned n = 0; n < 1000 && w.seen().size() == so_far; n++)
+            w.scheduler.advance(kMillisecond / 10);
+        if (w.diag.stopped())
+            throw std::runtime_error(w.diag.report().detail);
+        CHECK(w.seen().size() == so_far + 2);
+    }
+    std::uint32_t last() const { return w.memory().word(w.memory().word(w.state + 4) - 8); }
+    // with: what each picture is told beside the registers of d
+    void picture(const std::vector<Do>& with) {
+        w.kick(std::vector<Do>(d.picture.begin(), d.picture.end() - 1) + with + std::vector<Do>{d.picture.back()});
+        wait();
+        CHECK(last() == 0xC);
+    }
+    // The geometry has begun. first and then: what the first part and the others are told
+    void run(const std::vector<Do>& first, const std::vector<Do>& then) {
+        const std::vector<Do> part{put_in(0x4800, 0x8000'0000), put_in(0x658, 1)};
+        for (wait(); last() == 0x200; wait()) {
+            const Addr core = 0x8000 + 0x4000 * (w.read(0x720) >> 5 & 3);
+            w.next({{put_in(core + 0x69C, 4), read_to(core + 0x260, w.found), put_in(0x469C, 4)}, {}});  // an event comes of it at once
+            w.gpu.write(0x8AC8, 4, 1);
+            CHECK(w.memory().word(w.found) == 1 && last() == 0x20);
+            picture((parts++ ? then : first) + part);
+            CHECK(parts < 100 && w.read(0x724) == 0);
+            w.kick({put_in(0x4800, 0), put_in(0x658, 0), put_in(0x624, w.read(0x624) + more), put_in(core + 0x69C, 1), put_in(0x69C, 1)});
+        }
+        CHECK(last() == 0x10);
+        picture(parts ? then : first);
+    }
+};
+
+// Pages are taken as shapes come, from the front of the list, and go back to its end once they are drawn
+void gpu_units_geometry_memory() {
+    Units w;
+    w.start();
+    w.front = kNearerAndKept;
+    Words indices;
+    const Words shapes = layers(200, indices);
+    w.draw(shapes, indices);
+    const Drawing d = drawing(w);
+    const PageTable table(w, 64);
+    w.kick(table.load(64) + d.geometry);
+    w.scheduler.advance(100 * kMillisecond);
+    const std::uint32_t taken = w.read(0x724) >> 16;
+    // Four vertices of 28 bytes at least for each two shapes, and two kinds of pages for what is in one part of the picture
+    CHECK(taken >= 200 * 4 * 28 / 4096 + 1 && taken < 40 && !w.diag.stopped());
+    CHECK(w.read(0x700) == (table.first + taken | table.last() << 16) && w.read(0x710) == table.last() - 1 && w.read(0x728) == taken);
+    w.kick(d.picture);
+    CHECK(w.read(0x724) >> 16 == taken);
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(w.read(0x724) == 0 && w.read(0x700) == (table.first + taken | (table.first + taken - 1) << 16) && w.read(0x710) == table.first + taken - 2);
+    // The list goes on behind its old end
+    CHECK(w.memory().word(table.at + 4 * table.last()) == (table.first | (table.last() - 1) << 16) && w.memory().word(table.at + 4 * table.first) == (table.first + 1 | table.last() << 16));
+    CHECK(!w.diag.stopped());
+
+    // A picture that gives nothing back, and then the scene's all at once
+    const Words again = layers(200, indices);
+    w.draw(again, indices);
+    const Drawing e = drawing(w);
+    w.kick(e.geometry);
+    w.scheduler.advance(100 * kMillisecond);
+    const std::uint32_t more = w.read(0x724) >> 16;
+    w.kick(std::vector<Do>{put_in(0x63C, 0)} + e.picture);
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(more && w.read(0x724) >> 16 == more);
+    w.kick({put_in(0x6A0, 1)});
+    CHECK(w.read(0x724) == 0 && (w.read(0x12C) & 0x100'0000) && !w.diag.stopped());
+}
+
+// A scene's pages wait where the driver has room for them while another one is at hand
+void gpu_units_scenes_apart() {
+    Units w;
+    w.start();
+    const PageTable table(w, 64);
+    w.draw(sheet(-1, -1, 1, 1, 0.5f, 1, 0, 0, 1), {0, 1, 2, 2, 1, 3});
+    const Drawing d = drawing(w);
+    w.kick(table.load(64) + d.geometry);
+    w.scheduler.advance(100 * kMillisecond);
+    const std::uint32_t taken = w.read(0x724) >> 16, elsewhere = w.put(Words(64));
+    w.kick({put_in(0x62C, elsewhere), put_in(0x694, 1), put_in(0x694, 2), put_in(0x6A0, 1)});  // stored, none, given back
+    CHECK(taken && w.read(0x724) >> 16 == taken);
+    w.kick({put_in(0x630, 1), put_in(0x62C, elsewhere + 64), put_in(0x694, 4), put_in(0x630, 5), put_in(0x6A0, 1)});  // another's: none
+    CHECK(w.read(0x724) >> 16 == taken);
+    w.kick({put_in(0x62C, elsewhere), put_in(0x694, 4), put_in(0x6A0, 1)});  // the other of the two at hand
+    CHECK(w.read(0x724) == 0 && !w.diag.stopped());
+}
+
+// It has run out: it says so and stops, and goes on when it may take more or when a picture has given some back
+void gpu_units_out_of_memory() {
+    Scene plain;
+    Words indices;
+    const Words shapes = layers(200, indices);
+    plain.front = kNearerAndKept;
+    plain.draw(shapes, indices);
+    plain.render();
+
+    Units w;
+    w.start();
+    w.front = kNearerAndKept;
+    w.draw(shapes, indices);
+    const Drawing d = drawing(w);
+    w.kick(PageTable(w, 64).load(4) + d.geometry);
+    const std::size_t so_far = w.seen().size();
+    w.next({{read_to(0x12C, w.found)}, {read_to(0x12C, w.found + 4)}});
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(w.seen().size() == so_far + 2 && w.seen()[so_far] == 0x200 && (w.memory().word(w.found) & 0x2004) == 4 && w.read(0x724) >> 16 == 4);
+    CHECK((w.read(0x720) & ~0xEFu) == 0);
+    w.kick({put_in(0x134, 6), put_in(0x69C, 1)});  // still no more: it says so again
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(w.seen()[w.seen().size() - 2] == 0x200 && w.read(0x724) >> 16 == 4);
+    w.kick({put_in(0x134, 6), put_in(0x624, 64), put_in(0x69C, 1)});
+    w.next({{read_to(0x12C, w.found)}});
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(w.seen()[w.seen().size() - 2] == 0x10 && (w.memory().word(w.found) & 0x2004) == 0x2000 && w.read(0x724) >> 16 > 4);
+    w.kick(d.picture);
+    w.scheduler.advance(100 * kMillisecond);
+    CHECK(!w.diag.stopped() && w.read(0x724) == 0);
+    for (unsigned y = 0; y < Scene::kHeight; y++)
+        for (unsigned x = 0; x < Scene::kWidth; x++)
+            CHECK(w.at(x, y) == plain.at(x, y));
+}
+
+// A scene that does not fit into its memory is drawn in parts, and looks as if it had been drawn at once
+void gpu_units_picture_in_parts() {
+    constexpr std::uint32_t kLoads = 2, kStores = 4, kPlanes = 2u << 13 | 2u << 17, kThere = 0x10'0000;
+    // Depth that is nobody's business outside; that is kept; that was there already and goes elsewhere
+    for (const std::uint32_t kept : {0u, kStores, kLoads | kStores})
+        for (const bool samples : {false, true}) {
+            const unsigned across = samples ? 160 : 96, down = samples ? 96 : 64;
+            std::uint32_t before = 0, after = 0;
+            const auto prepare = [&](Scene& s) {
+                s.front = 0x00C0'0000;  // nearer or as near passes, and the depth changes
+                if (samples)
+                    s.samples = 0xC000'0000, s.places = 0xEAA6'2E62, s.mean = 0x40'0000;
+                before = s.put(Words(std::size_t{across} * down, bits(0.5f)), 4096), after = s.put(Words(std::size_t{across} * down, 0xABAB'ABAB), 4096);
+                s.detail_words = {{27, kThere | kPlanes | kept | (across / 32 - 1) << 3}, {28, before}, {29, after}};
+                s.background = s.held(s.picture);  // as the library has it, for scenes in parts too
+            };
+            Words indices;
+            const Words shapes = layers(200, indices);
+            Scene plain;
+            prepare(plain);
+            plain.draw(shapes, indices);
+            plain.render();
+            const std::uint32_t depths = after;
+
+            Units w;
+            prepare(w);
+            w.start();
+            w.draw(shapes, indices);
+            const Drawing d = drawing(w);
+            w.kick(PageTable(w, 64).load(3) + d.geometry);
+            const std::vector<Do> every{put_in(0x414, 0x100)}, from_there{put_in(0x484, after)};
+            InParts it{w, d};
+            it.run(kept & kLoads ? every : std::vector<Do>{}, from_there);
+            CHECK(it.parts >= 2);
+            unsigned others = 0;
+            for (unsigned y = 0; y < Scene::kHeight; y++)
+                for (unsigned x = 0; x < Scene::kWidth; x++)
+                    others += w.at(x, y) != plain.at(x, y);
+            // Of four samples only their mean is kept from one part to the next
+            CHECK(samples ? others < Scene::kWidth * Scene::kHeight / 5 : !others);
+            for (std::uint32_t n = 0; kept && n < across * down; n++)
+                CHECK(w.memory().word(after + 4 * n) == plain.memory().word(depths + 4 * n));
+        }
+}
+
+// Depth stays only where something was drawn before, unless every tile is gone through
+void gpu_units_geometry_size() {
+    std::array<std::array<unsigned, 16>, GeometrySize::kCores> pages{};
+    const auto more = [&](unsigned core, unsigned part) { pages[core][part]++; };
+    const auto all = [&] {
+        unsigned sum = 0;
+        for (const auto& core : pages)
+            for (const unsigned part : core)
+                sum += part;
+        return sum;
+    };
+    GeometrySize size;
+    size.divide(8u << 22, 0);  // two parts, side by side, the second from tile 8 on
+    size.draw(4, 0);
+    size.shape(0, 0, 0, 0, 3, 3, more);
+    CHECK(pages[0][0] == 2 && all() == 2);  // one for the corners, one for the tiles
+    size.shape(7, 0, 8, 0, 3, 3, more);
+    CHECK(pages[0][0] == 2 && pages[0][1] == 2 && all() == 4);  // in both
+    // 28 bytes a corner: 88 a shape and 16 for every 32 make 46 shapes a page
+    for (unsigned n = 2; n < 44; n++)
+        size.shape(0, 0, 0, 0, 3, 3, more);
+    CHECK(all() == 4);
+    for (unsigned n = 44; n < 1024; n++)
+        size.shape(0, 0, 0, 0, 3, 3, more);
+    CHECK(pages[0][0] > 20 && pages[1][0] == 0);
+    size.shape(0, 0, 0, 0, 3, 3, more);  // the next core's portion
+    CHECK(pages[1][0] == 2);
+    const unsigned before = pages[1][0];
+    size.forget();
+    size.shape(0, 0, 0, 0, 3, 3, more);
+    CHECK(pages[1][0] == before + 2);
+}
+
+void gpu_units_depth_of_parts() {
+    for (const bool every : {false, true}) {
+        Units w;
+        w.start();
+        w.front = 0x00C0'0000;
+        const std::uint32_t depth = w.put(Words(96 * 64, bits(0.125f)), 4096);
+        w.detail_words = {{27, 0x10'0000 | 2u << 13 | 2u << 17 | 2u << 3}, {28, depth}, {29, depth}, {7, every ? 0x100 : 0}};
+        w.background = w.held(w.picture);
+        w.draw(sheet(-1, 0.5f, -0.75f, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 2, 1, 3});  // in the first tile
+        w.draw(sheet(-1, -1, 1, 1, 0.5f, 0, 1, 0, 1), {0, 1, 2, 2, 1, 3});          // and all over, behind it
+        w.command_words = {{143, 1u << 22}};  // the second part of the picture starts with the second tile
+        const Drawing d = drawing(w);
+        w.kick(PageTable(w, 64).load(3) + d.geometry);
+        InParts it{w, d, 2};
+        it.run({}, {});
+        CHECK(it.parts == 1 && w.at(5, 5) == 0xFF00'00FF && w.at(20, 5) == 0xFF00'FF00 && w.at(70, 40) == 0xFF00'FF00);
+        // The second tile was only gone through, if at all: then its depth is what the picture starts with
+        CHECK(w.memory().word(depth) == bits(0.625f) && w.memory().word(depth + 4 * 31) == bits(1.0f));
+        CHECK(w.memory().word(depth + 4 * 40) == (every ? bits(1.0f) : bits(0.125f)));
+    }
+}
 }  // namespace
 
 void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -324,4 +597,10 @@ void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_units_pages"] = gpu_units_pages;
     tests["gpu_units_device_pages"] = gpu_units_device_pages;
     tests["gpu_units_scene"] = gpu_units_scene;
+    tests["gpu_units_geometry_memory"] = gpu_units_geometry_memory;
+    tests["gpu_units_scenes_apart"] = gpu_units_scenes_apart;
+    tests["gpu_units_out_of_memory"] = gpu_units_out_of_memory;
+    tests["gpu_units_picture_in_parts"] = gpu_units_picture_in_parts;
+    tests["gpu_units_depth_of_parts"] = gpu_units_depth_of_parts;
+    tests["gpu_units_geometry_size"] = gpu_units_geometry_size;
 }

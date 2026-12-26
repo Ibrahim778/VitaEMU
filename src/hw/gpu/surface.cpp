@@ -15,16 +15,18 @@ namespace vitaemu {
 namespace {
 // The control word.
 constexpr std::uint32_t kLoadForced = 0x2, kStoreForced = 0x4, kLoadTiled = 0x1000, kStoreTiled = 0x1'0000, kEnabled = 0x10'0000;
-constexpr std::uint32_t kKnown = 0x07FF'F7FE;
+// The lowest bit: there is no colour, only depth is drawn. Nothing comes of it here.
+constexpr std::uint32_t kKnown = 0x07FF'F7FF;
 }  // namespace
 
-void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height) {
+void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height, bool begun, bool goes_on) {
     load_ = {};
     store_ = {};
     if (control & ~kKnown)
         throw GpuUnknown("a depth surface with control " + std::to_string(control));
     const unsigned format = control >> 24 & 7;
-    const bool loads = control & kLoadForced, stores = control & kStoreForced;
+    all_ = control & kLoadForced;
+    const bool loads = all_ || (begun && (control & kEnabled)), stores = (control & kStoreForced) || (goes_on && (control & kEnabled));
     if (!loads && !stores)
         return;
     stride_ = ((control >> 3 & 0xFF) + 1) * kTile;

@@ -47,14 +47,16 @@ constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
 // The registers that the driver sets for the tiler with every command, as it always does.
-constexpr unsigned kPrimitiveControl = 7, kTilerControl = 147, kCutControl = 149, kTileSampling = 158, kRedirect = 161;
+constexpr unsigned kDivided = 143, kPrimitiveControl = 7, kTilerControl = 147, kCutControl = 149, kTileSampling = 158, kRedirect = 161;
 constexpr std::uint32_t kPrimitives = 0x0400'0000, kTilerKnown = 0x02C8'0000, kCutting = 0xA2, kTileSamples = 0x3586'37BD;
+constexpr unsigned kTiles = 7;                  // of the details:
+constexpr std::uint32_t kEveryTile = 0x100;     // those that nothing was drawn in are gone through too
 // The words of the details that have one value in all that the library sends.
 constexpr struct {
     unsigned at;
     std::uint32_t value, loose;  // bits that may be set
 } kAlways[] = {{6, 0x80, 0},                                // the pixel back end
-               {7, 0, 0x100},                               // of a picture that is drawn in parts
+               {7, 0, kEveryTile},                          // of a picture that is drawn in parts
                {9, 0xE9, 0},                                // the bias of a whole scene
                {21, 0x1E3C'E508, 0}, {22, 0x1E3C'E508, 0},  // what counts as standing on edge
                {35, 0x188, 0},       {38, 0x10, 0}};
@@ -169,6 +171,13 @@ struct Renderer::Picture {
     bool masked = false;            // some pixel may be masked
     ColourSurface colour;
     DepthSurface surface;
+    // Of the depth in memory: every part of it is written, not only where something is drawn; and, of a
+    // picture that is drawn in parts, what the ones before have left there, and what is there afterwards
+    bool every_tile = false;
+    std::shared_ptr<const DepthParts> depths_before;
+    std::shared_ptr<DepthParts> depths_after;
+    unsigned depth_parts_across() const { return (width * fine_x() + kTile - 1) / kTile; }
+    std::size_t depth_parts() const { return std::size_t{depth_parts_across()} * ((height * fine_y() + kTile - 1) / kTile); }
     Addr directory = 0;
     bool reads_memory = false;
     std::atomic<std::uint32_t>* counts = nullptr;  // of visible samples
@@ -427,13 +436,14 @@ std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UssePro
     return out;
 }
 
-std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases) {
+std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases, std::vector<Page>* pages) {
     Target& target = targets_[{directory, command[kTarget]}];
     if (command[kFlags] & kFirst)
         target = {};
     target.screen = command[kScreen];
     target.samples = command[kSamples];
     target.places = command[kPlaces];
+    target.size.divide(command[kDivided], command[kDivided + 1]);
     textures_.next_scene();      // what it reads may have changed since the last picture
     textures_.conversions = {};  // which come with the picture
     if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) || command[kCutControl] != kCutting ||
@@ -446,12 +456,13 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     std::uint32_t at = command[kStream];
     const unsigned width = (command[kScreen] & 0xFFF) + 1, height = (command[kScreen] >> 12 & 0xFFF) + 1;
     GeometryTime time;
+    const auto clocks = [&] { return time.clocks(width, height, samples_of(command[kSamples])); };
     bool changed = false;
     constexpr unsigned kLongest = 1'000'000;
     for (unsigned n = 0; n < kLongest; n++) {
         const std::uint32_t word = memory.word(at);
         if (word == 0xC000'0000)
-            return time.clocks(width, height, samples_of(command[kSamples]));
+            return clocks();
         switch (word >> 28) {
         case 0x0:
         case 0x1:
@@ -484,9 +495,15 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0xB: {
             GeometryTime::Draw work{.changed = std::exchange(changed, false)};
             draw(memory, bases, target, memory.words<6>(at), work);
-            measure(target.draws.back(), width, height);
-            work.tiles = target.draws.back().tiles;
+            Draw& last = target.draws.back();
+            const std::size_t so_far = pages ? pages->size() : 0;
+            measure(target, target.draws.size() - 1, pages);
+            work.tiles = last.tiles;
+            last.began = clocks();
             time.draw(work);
+            last.ended = clocks();
+            for (std::size_t p = so_far; pages && p < pages->size(); p++)
+                (*pages)[p].clocks = last.at((*pages)[p].shape);
             at += 24;
             break;
         }
@@ -530,6 +547,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             for (const unsigned end = draw.stride + coordinate_values(kind); draw.stride < end; draw.stride++)
                 if (state.halves >> n & 1)
                     halves.push_back(draw.stride);
+    draw.halves = static_cast<unsigned>(halves.size());
     draw.size_at = draw.stride;
     draw.stride += sized ? 1 : 0;
     if (draw.stride > state.outputs >> 24)
@@ -637,8 +655,10 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
 
 // Without cutting anything: a triangle has as much of its area in the picture as the box round it,
 // and one that is partly behind the eye covers half of the picture.
-void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
+void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pages) {
+    Draw& draw = target.draws[number];
     const State& state = draw.state;
+    const unsigned width = (target.screen & 0xFFF) + 1, height = (target.screen >> 12 & 0xFFF) + 1;
     const bool placed = state.cull & kNoViewport;
     const std::uint32_t culled = placed ? 0 : state.cull & 3, front = state.front;
     const float w = static_cast<float>(width), h = static_cast<float>(height), wide = static_cast<float>((front >> kWidthAt) + 1);
@@ -654,6 +674,28 @@ void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
             to = {std::clamp(at[0], -kFar, kFar), std::clamp(at[1], -kFar, kFar)};
     }
     const auto tiles = [](float from, float to) { return std::ceil(to / kTile) - std::floor(from / kTile); };
+    draw.seen = 0;
+    draw.pixels = draw.tiles = 0;
+    // The tiler's tiles are of samples
+    const unsigned samples = samples_of(target.samples);
+    const auto tile_wide = static_cast<float>(samples == 4 ? kTile / 2 : kTile), tile_high = static_cast<float>(samples > 1 ? kTile / 2 : kTile);
+    const auto keep = [&](std::size_t n, float left, float top, float right, float bottom) {
+        const auto tile = [](float at, float size) { return static_cast<int>(at / size); };
+        unsigned added = draw.ends;
+        for (unsigned k = 0; k < draw.ends && n; k++)
+            for (unsigned of = 0; of < draw.ends; of++)
+                if (draw.corners[n + k] == draw.corners[n - draw.ends + of]) {
+                    added--;
+                    break;
+                }
+        const int least_x = tile(left, tile_wide), least_y = tile(top, tile_high);
+        target.size.shape(least_x, least_y, std::max(least_x, tile(std::ceil(right) - 1, tile_wide)), std::max(least_y, tile(std::ceil(bottom) - 1, tile_high)), draw.ends, added,
+                          [&](unsigned core, unsigned part) {
+                              pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
+                          });
+    };
+    if (pages)
+        target.size.draw(draw.stride - 4, draw.halves);
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
         std::array<std::array<float, 2>, 3> c;
         unsigned behind = 0;
@@ -666,6 +708,8 @@ void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
                 draw.seen++;
                 draw.pixels += 0.5 * w * h;
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
+                if (pages)
+                    keep(n, 0, 0, w, h);
             }
             continue;
         }
@@ -693,7 +737,23 @@ void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
         const double across = std::max(tiles(in_left, in_right), 1.0f), down = std::max(tiles(in_top, in_bottom), 1.0f);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
+        if (pages)
+            keep(n, in_left, in_top, in_right, in_bottom);
     }
+}
+
+std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
+    std::vector<Page> pages;
+    const auto found = targets_.find({directory, of});
+    if (found == targets_.end())
+        return pages;
+    Target& target = found->second;
+    target.size.forget();
+    for (std::size_t n = 0; n < target.draws.size(); n++)
+        measure(target, n, &pages);
+    for (Page& page : pages)
+        page.clocks = target.draws[page.draw].at(page.shape);
+    return pages;
 }
 
 Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
@@ -1143,7 +1203,7 @@ std::uint64_t Renderer::scene(Addr directory, const Command& command, const Code
                  GpuView(bus_, directory).words<64>(command[kDetails]), bases);
 }
 
-std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases) {
+std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases, const Part* part) {
     const auto found = targets_.find({directory, of});
     if (found == targets_.end())
         throw GpuUnknown("a picture without any geometry");
@@ -1214,13 +1274,20 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
         throw GpuUnknown("a depth surface from " + hex(details[kDepthBase]));
     picture.surface.set_up(memory, details[kDepthControl], {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
-                           picture.width * picture.fine_x(), picture.height * picture.fine_y());
+                           picture.width * picture.fine_x(), picture.height * picture.fine_y(), target.depths != nullptr, part && part->keeps);
+    picture.every_tile = details[kTiles] & kEveryTile;
+    if (picture.surface.loads())
+        picture.depths_before = target.depths;
+    if (part && part->keeps && picture.surface.stores()) {
+        target.depths = target.depths ? std::make_shared<DepthParts>(*target.depths) : std::make_shared<DepthParts>(picture.depth_parts());
+        picture.depths_after = target.depths;
+    }
     picture.masked = !picture.mask || picture.surface.keeps_mask();
 
     picture.background = shading(memory, bases, background, nullptr, job->later, &picture);
     // What the triangles need of the memory. The triangles themselves are set up by whoever
     // draws the picture, so it is not known yet which of a draw's sides are seen.
-    job->draws = std::move(target.draws);
+    job->draws = part ? first_draws(target, *part) : std::move(target.draws);
     job->shaded.resize(job->draws.size());
     picture.shadings.reserve(job->draws.size());
     PictureTime time;
@@ -1268,10 +1335,35 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
             } catch (const GpuFault&) {  // which only matters if there is something to write
             }
         }
-    targets_.erase(found);
+    if (!part)
+        targets_.erase(found);
     const std::uint64_t clocks = time.clocks({picture.width, picture.height, picture.samples, picture.words > 1, picture.surface.loads(), picture.surface.stores()});
     hand_over(std::move(job));
+    if (part)  // the next one has to know what this one leaves
+        finish();
     return clocks;
+}
+
+std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& part) {
+    std::vector<Draw>& all = target.draws;
+    const std::size_t whole = std::min<std::size_t>(part.draw, all.size());
+    std::vector<Draw> first(std::make_move_iterator(all.begin()), std::make_move_iterator(all.begin() + static_cast<std::ptrdiff_t>(whole)));
+    all.erase(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(whole));
+    if (all.empty() || !part.shape)
+        return first;
+    // One of them is divided: both have all of its vertices.
+    Draw& rest = all.front();
+    const auto cut = static_cast<std::ptrdiff_t>(std::min<std::size_t>(std::size_t{part.shape} * rest.ends, rest.corners.size()));
+    Draw begun = rest;
+    begun.ended = rest.began = rest.at(part.shape);
+    begun.corners.erase(begun.corners.begin() + cut, begun.corners.end());
+    rest.corners.erase(rest.corners.begin(), rest.corners.begin() + cut);
+    measure(target, 0, nullptr);
+    std::swap(all.front(), begun);
+    measure(target, 0, nullptr);
+    std::swap(all.front(), begun);
+    first.push_back(std::move(begun));
+    return first;
 }
 
 void Renderer::prepare(Job& job, Hand& hand) {
@@ -1855,8 +1947,20 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
     if (picture.background.own)
         picture.colour.fetch(tile_x, tile_y);
     const std::size_t here = std::size_t{tile_y} * ((picture.width + kTile - 1) / kTile) + tile_x;
+    // Depth goes to memory and comes from there in parts of 32 x 32 samples. Which of the tile's come from there
+    const unsigned parts = picture.fine_x() * picture.fine_y(), part_wide = kTile / picture.fine_x(), part_high = kTile / picture.fine_y();
+    const auto part_at = [&](unsigned p) {
+        const std::size_t x = tile_x * picture.fine_x() + p % picture.fine_x(), y = tile_y * picture.fine_y() + p / picture.fine_x(), across = picture.depth_parts_across();
+        return x < across ? y * across + x : SIZE_MAX;  // past the edge there is none
+    };
+    const auto part_of = [&](std::size_t at) { return at / kTile / part_high * picture.fine_x() + at % kTile / part_wide; };
+    unsigned loaded = picture.surface.loads_all() ? ~0u : 0;
+    if (picture.depths_before)
+        for (unsigned p = 0; p < parts; p++)
+            if (part_at(p) < picture.depths_before->size())
+                loaded |= unsigned{(*picture.depths_before)[part_at(p)]} << p;
     // What of the samples is looked at at all. The background gives every pixel its colour.
-    bool depths = picture.surface.loads() || picture.surface.stores(), marks = depths;
+    bool depths = loaded || picture.surface.stores(), marks = depths;
     for (std::uint32_t at = picture.starts[here]; at < picture.starts[here + 1] && !(depths && marks); at++) {
         const Triangle& t = picture.triangles[picture.binned[at]];
         const std::uint32_t front = t.front;
@@ -1888,8 +1992,10 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                     work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine_x + right, (tile_y * kTile + y) * fine_y + lower);
         }
     };
-    if (picture.surface.loads())
+    if (loaded)
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) {
+            if (!(loaded >> part_of(at) & 1))
+                return;
             DepthSurface::Sample value{s.depth[at], s.stencil[at], s.mask[at]};
             picture.surface.load(x, y, value);
             s.depth[at] = value.depth;
@@ -1926,10 +2032,8 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
 
     const int left = static_cast<int>(tile_x * kTile), top = static_cast<int>(tile_y * kTile);
     tile.values = picture.values.data();
-    // Depth goes to memory in parts of 32 x 32 samples: of each, whether some shape is in it, if
-    // only at its edge and whether or not a pixel is
-    const unsigned parts = picture.fine_x() * picture.fine_y(), part_wide = kTile / picture.fine_x(), part_high = kTile / picture.fine_y();
-    unsigned touched = 0;
+    // Of each part for the depth, whether some shape is in it, if only at its edge and whether or not a pixel is
+    unsigned touched = picture.every_tile ? (1u << parts) - 1 : 0;
     const auto touch = [&](const Triangle& t, const std::int64_t (&at_corner)[3], const std::int64_t (&across)[3], const std::int64_t (&down)[3]) {
         for (unsigned p = 0; p < parts; p++) {
             const int x = static_cast<int>(p % picture.fine_x() * part_wide), y = static_cast<int>(p / picture.fine_x() * part_high);
@@ -2098,9 +2202,13 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
 
     if (picture.surface.stores() && touched)
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) {
-            if (touched >> (at / kTile / part_high * picture.fine_x() + at % kTile / part_wide) & 1)
+            if (touched >> part_of(at) & 1)
                 picture.surface.store(x, y, {s.depth[at], s.stencil[at], s.mask[at]});
         });
+    if (picture.depths_after)
+        for (unsigned p = 0; p < parts; p++)
+            if (touched >> p & 1 && part_at(p) < picture.depths_after->size())
+                (*picture.depths_after)[part_at(p)] = 1;
     if (!picture.colour.written())
         return;
     if (picture.every) {

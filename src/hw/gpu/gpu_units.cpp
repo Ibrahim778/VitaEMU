@@ -34,6 +34,29 @@ constexpr std::uint32_t kCounts = 1u << 24;  // of the countdown
 // Events, in the first word of the PDS, and in the second
 constexpr std::uint32_t kTimerEvent = 0x2, kHostEvent = 0x40;
 
+// The unit that hands out geometry memory (page_lists.h), for what is being made and for what is being
+// drawn. The lists of free pages come from the first registers and are read back from the others.
+constexpr Addr kListLoads[2] = {0x684, 0x680}, kListAt[2] = {0x61C, 0x604}, kListBefore[2] = {0x648, 0x64C}, kListTaken[2] = {0x638, 0x660};
+constexpr Addr kListNow[2] = {0x700, 0x70C}, kListNowBefore[2] = {0x710, 0x71C}, kListPages[2] = {0x724, 0x728}, kListAllPages[2] = {0x72C, 0x730};
+constexpr Addr kTables[2] = {0x618, 0x600}, kListsDiffer = 0x664;
+constexpr std::uint32_t kBothDiffer = 2;  // the other bits are for a third user, the driver, which has none
+// How many pages may be taken; and where a scene's pages are noted, and which of the two scenes at hand
+// that is about, is drawn, and is made
+constexpr Addr kMostPages = 0x624, kStates = 0x694, kStatesAt = 0x62C, kScenes = 0x630, kStatesOf = 0xC74;
+constexpr std::uint32_t kOfPicture = 0x200;  // the address space there is that of the picture
+constexpr unsigned state_scene(std::uint32_t v) { return v & 1; }
+constexpr unsigned drawn_scene(std::uint32_t v) { return v >> 1 & 1; }
+constexpr unsigned made_scene(std::uint32_t v) { return v >> 2 & 1; }
+// Which pages a picture gives back at its end; and a scene's all at once
+constexpr Addr kPictureGives = 0x63C, kGivesBack = 0x6A0;
+// The picture is one part of several, by a bit; and the depth is kept for the next one
+constexpr Addr kInParts = 0x4800, kKeepsDepth = 0x658;
+constexpr std::uint32_t kIsPart = 0x8000'0000;
+// It has run out: where that was, by the part of the picture and the core. What is done about it is said to
+// the core, and to all of them: to go on, or to end what was begun so that it can be drawn.
+constexpr Addr kRanOut = 0x720, kThen = 0x69C, kSharedThen = 0x469C, kEndsReady = 0x260;
+constexpr std::uint32_t kGoOn = 1, kEnd = 4, kOutStatus = 4, kOutEvent = 0x200, kEndStatus = 0x1000, kEndEvent = 0x20;
+
 // What a request is answered with: a bit in a status register, once it is done, which is at once here.
 struct Answer {
     Addr asked;
@@ -43,13 +66,13 @@ struct Answer {
 };
 constexpr Answer kAnswers[] = {
     {0x380, 1, kStatus2, 0x20},  // the region headers are ready
-    // The state of the geometry memory stored, cleared, loaded; the same for the control stream, and
-    // for the transformation of vertices
+    // What a scene has of the geometry memory (kStates) stored, cleared, loaded; the same for the control
+    // stream, and for the transformation of vertices
     {0x694, 1, kStatus, 0x10}, {0x694, 2, kStatus, 0x40}, {0x694, 4, kStatus, 0x20},
     {0x698, 1, kStatus, 0x80}, {0x698, 2, kStatus, 0x200}, {0x698, 4, kStatus, 0x100},
     {0x24C, 4, kStatus, 0x8'0000}, {0x24C, 1, kStatus, 0x10'0000}, {0x24C, 2, kStatus, 0x20'0000},
-    // Where the tail of each tile's list is, written back or forgotten; and a context's memory given back
-    {0x224, 0x4000'0000, kStatus, 0x400}, {0x224, 0x8000'0000, kStatus, 0x800}, {0x6A0, 1, kStatus, 0x100'0000},
+    // Where the tail of each tile's list is, written back or forgotten; and a scene's memory given back
+    {0x224, 0x4000'0000, kStatus, 0x400}, {0x224, 0x8000'0000, kStatus, 0x800}, {kGivesBack, 1, kStatus, 0x100'0000},
     // Caches: of what was fetched for textures, for the shaders' memory
     {0x810, 1, kStatus2, 0x80}, {0x808, 1, kStatus, 0x400'0000},
     // Those of the data masters: programs' code, constants, and what is kept of either for pixels
@@ -57,26 +80,22 @@ constexpr Answer kAnswers[] = {
     // The counters of the control stream's batches
     {0x435C, 1, 0x4360, 1}, {0x4368, 1, kSharedTilerStatus, 1},
 };
-// What needs no answer: resets, caches that are forgotten at once, counters, and geometry memory's way back
+// Those that each core may be asked on its own, with the answer in a status of its own
+constexpr Addr kAskedOfCore[] = {0x24C, 0x698};
+// What needs no answer: resets, caches that are forgotten at once, counters
 constexpr Addr kRevision = 0x024;  // of the chip, which the driver compares with what the microkernel is made for
-constexpr Addr kNoMatter[] = {0x040, 0x080, 0x320, 0x43C, 0x658, 0x65C, 0x69C, 0xA08, 0xE80, 0x4320};
-
-// The unit that hands out geometry memory: the lists of free pages, for what is being made and what
-// is being drawn, come from the first registers and are read back from the others. The renderer
-// keeps geometry for itself, so no page is ever taken. STANDINS row 103.
-constexpr Addr kListLoads[2] = {0x684, 0x680}, kListAt[2] = {0x61C, 0x604}, kListBefore[2] = {0x648, 0x64C}, kListTaken[2] = {0x638, 0x660};
-constexpr Addr kListNow[2] = {0x700, 0x70C}, kListNowBefore[2] = {0x710, 0x71C}, kListPages[2] = {0x724, 0x728}, kListAllPages[2] = {0x72C, 0x730};
+constexpr Addr kNoMatter[] = {0x040, 0x080, 0x320, 0x43C, 0xA08, 0xE80, 0x4320};
 
 constexpr Addr kGeometryStarts = 0x200, kPictureStarts = 0x428, kCopies = 0x4180, kStateStarts = 0x24C;
 constexpr std::uint32_t kGeometryDone = 0x2000, kGeometryEvent = 0x10, kPictureDone = 0x4'0000 | 1, kPictureEvent = 0x4 | 0x8;
 constexpr std::uint32_t kCopyDone = 0x800'0000, kCopyEvent = 0x1000;
 
 // The words of a geometry command that the registers have, for the renderer
+constexpr unsigned kFlags = 1, kPrimitiveControl = 7, kTarget = 19, kTilerControl = 147;
 constexpr struct {
     unsigned word;
     Addr offset;
-} kGeometry[] = {{19, 0x821C}, {142, 0x204}, {147, 0x218}, {148, 0x238}, {149, 0x23C}, {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
-constexpr unsigned kFlags = 1, kPrimitiveControl = 7, kTilerControl = 147;
+} kGeometry[] = {{kTarget, 0x821C}, {142, 0x204}, {143, 0x208}, {144, 0x20C}, {147, 0x218}, {148, 0x238}, {149, 0x23C}, {158, 0x240}, {159, 0x244}, {160, 0x248}, {161, 0xA04}, {165, 0x250}};
 constexpr Addr kMasters = 0xA74;
 // A command has two values for these: for geometry that starts, with one bit more, and for what is taken
 // up again. And what the microkernel adds to the tiler's: how it starts.
@@ -94,14 +113,14 @@ constexpr Addr kPictureOf = 0x408, kBackground = 0x4C4;
 constexpr Addr kKept[][2] = {
     {0x000, 0x004}, {0x01C, 0x01C}, {0x020, 0x024}, {0x078, 0x078}, {0x090, 0x09C}, {kEnable2, kEnable2}, {kEnable, kEnable}, {0x13C, 0x13C},
     {0x148, 0x148}, {0x204, 0x220}, {0x228, 0x248}, {0x250, 0x250}, {0x388, 0x388}, {0x400, 0x424}, {0x42C, 0x42C}, {0x44C, 0x44C}, {0x480, 0x490},
-    {0x4B8, 0x4DC}, {0x50C, 0x50C}, {0x520, 0x528}, {0x600, 0x604}, {0x614, 0x63C}, {0x648, 0x64C}, {0x660, 0x664}, {0x700, 0x750}, {0x800, 0x804},
+    {0x4B8, 0x4DC}, {0x50C, 0x50C}, {0x520, 0x528}, {0x600, 0x604}, {0x614, 0x63C}, {0x648, 0x64C}, {0x658, 0x664}, {0x700, 0x750}, {0x800, 0x804},
     {0x814, 0x848}, {0xA00, 0xA04}, {0xA0C, 0xA48}, {0xA58, 0xA74}, {0xA7C, 0xA80}, {0xA84, 0xAA0}, {0xAB8, 0xABC}, {0xAC4, 0xAC4}, {0xB20, 0xB30},
     {0xBB4, 0xBB4}, {0xC00, 0xC04}, {kDirectory1, 0xC50}, {0xC74, 0xC78}, {kDirectory0, kDirectory0}, {0xC90, 0xC90}, {0xCAC, 0xCB0},
-    {0x4000, 0x4004}, {0x4020, 0x4020}, {0x4080, 0x4080}, {0x4144, 0x4144}, {0x414C, 0x414C}, {0x4324, 0x4324}, {0x4360, 0x4360}, {0x4408, 0x4408},
+    {0x4000, 0x4004}, {0x4020, 0x4020}, {0x4080, 0x4080}, {0x4144, 0x4144}, {0x414C, 0x414C}, {0x4258, 0x425C}, {0x4324, 0x4324}, {0x4360, 0x4360}, {0x4408, 0x4408},
     {0x4510, 0x451C}, {0x4670, 0x4670}, {0x4754, 0x4754}, {0x4800, 0x4830}, {0x4A58, 0x4A58}, {0x4C00, 0x4C00}, {0x4D00, 0x4D04},
 };
-constexpr Addr kKeptByCores[][2] = {{0x090, 0x09C}, {0x21C, 0x23C}, {0x274, 0x274}, {0x310, 0x310}, {0x4C0, 0x4C0}, {0x50C, 0x50C}, {0x634, 0x634},
-                                    {0xA44, 0xA44}, {0xA58, 0xA58}, {0xA68, 0xA70}, {0xAE8, 0xAE8}, {0xB44, 0xB44}, {0xB7C, 0xB7C}, {0xBA0, 0xBA0}};
+constexpr Addr kKeptByCores[][2] = {{0x090, 0x09C}, {kStatus, kStatus}, {0x21C, 0x23C}, {0x258, 0x260}, {0x274, 0x274}, {0x310, 0x310}, {0x4C0, 0x4C0}, {0x50C, 0x50C}, {0x634, 0x634},
+                                    {kRanOut, kRanOut}, {0xA44, 0xA44}, {0xA58, 0xA58}, {0xA68, 0xA70}, {0xAE8, 0xAE8}, {0xB44, 0xB44}, {0xB7C, 0xB7C}, {0xBA0, 0xBA0}};
 
 // What changes while a part works, by which the microkernel tells that it still does: within the
 // first bank or one of a core's. The counters of a core's tasks say above whether all have ended,
@@ -154,6 +173,8 @@ void GpuUnits::reset() {
     forget_pages();
     pending_ = {};
     copy_.clear();
+    lists_.reset();
+    making_ = {};
     running_ = inside_ = fresh_ = false;
     reg(0x4754) = 7;  // the unit for geometry memory has nothing to do
     reg(kRevision) = 0x20106;
@@ -306,13 +327,19 @@ void GpuUnits::write_register(std::uint32_t offset, std::uint32_t value) {
     for (const auto& [clear, status] : kCleared)
         if (offset == clear) {
             reg(status) &= ~value;
+            for (unsigned core = 0; clear == kClear && core < kCores; core++)  // what is said to all
+                reg(of_core(status, core)) &= ~value;
             return;
         }
+    if (offset >= of_core(0, 0) && offset % kBankSize == kClear) {
+        reg(offset - kClear + kStatus) &= ~value;
+        return;
+    }
     if (offset == kStatus || offset == kStatus2) {  // for the driver to see
         reg(offset) |= value;
         return;
     }
-    if (work(offset, value))
+    if (work_on_memory(offset, value) || work(offset, value))
         return;
     if (offset >= kSize || !known_[offset / 4])
         throw GpuUnknown("the microkernel sets register " + hex(offset) + " to " + hex(value));
@@ -322,25 +349,16 @@ void GpuUnits::write_register(std::uint32_t offset, std::uint32_t value) {
 bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
     if (offset == kStateStarts && value == 1)
         fresh_ = true;
+    const Addr in_bank = offset % kBankSize;
+    const bool of_one = offset >= of_core(0, 0) && std::ranges::find(kAskedOfCore, in_bank) != std::end(kAskedOfCore);
     for (const Answer& answer : kAnswers)
-        if (offset == answer.asked && value == answer.with) {
-            reg(answer.status) |= answer.bit;
+        if ((of_one ? in_bank : offset) == answer.asked && value == answer.with) {
+            reg(answer.status + (of_one ? offset - in_bank : 0)) |= answer.bit;
             return true;
         }
     for (const Addr at : kNoMatter)
         if (offset == at)
             return true;
-    for (unsigned n = 0; n < 2; n++)
-        if (offset == kListLoads[n] && value == 1) {
-            const std::uint32_t taken = reg(kListTaken[n]);
-            reg(kListNow[n]) = reg(kListAt[n]);
-            reg(kListNowBefore[n]) = reg(kListBefore[n]) >> 16;
-            // How many pages, for this scene and for all: above, or below for a picture
-            reg(kListPages[n]) = n ? taken & 0xFFFF : taken << 16;
-            reg(kListAllPages[n]) = n ? taken >> 16 : taken & 0xFFFF'0000;
-            reg(kStatus2) |= n + 1;
-            return true;
-        }
     switch (offset) {
     case kGeometryStarts:
         draw_geometry();
@@ -372,6 +390,72 @@ bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
     }
 }
 
+bool GpuUnits::work_on_memory(std::uint32_t offset, std::uint32_t value) {
+    const std::uint32_t scenes = reg(kScenes);
+    for (const PageLists::Side side : {PageLists::Geometry, PageLists::Picture})
+        if (offset == kListLoads[side] && value == 1) {
+            const std::uint32_t at = reg(kListAt[side]), taken = reg(kListTaken[side]);
+            lists_.load(side, {at & 0xFFFF, at >> 16, reg(kListBefore[side]) >> 16, taken & 0xFFFF, taken >> 16});
+            show_lists();
+            reg(kStatus2) |= side + 1;
+            return true;
+        }
+    switch (offset) {
+    case kListsDiffer:
+        reg(offset) = value;
+        lists_.split(value & kBothDiffer);
+        show_lists();
+        return true;
+    case kStates: {
+        const PageLists::Place where{static_cast<std::uint32_t>(directory(reg(kBanks) >> (reg(kStatesOf) & kOfPicture ? 12 : 4) & 15)), reg(kStatesAt)};
+        if (value == 1)
+            lists_.store(state_scene(scenes), where);
+        else if (value == 2)
+            lists_.clear(made_scene(scenes));
+        else if (value == 4)
+            lists_.fetch(state_scene(scenes), where);
+        return false;  // the answer is with the others
+    }
+    case kGivesBack: {
+        GpuMemory memory(bus_, directory(reg(kBanks) >> 4 & 15));
+        lists_.give_back(made_scene(scenes), PageLists::Picture, memory, reg(kTables[PageLists::Picture]));
+        show_lists();
+        return false;
+    }
+    case kThen:
+        if (value != kGoOn)
+            return false;
+        if (std::exchange(making_.waits, false))
+            go_on();
+        return true;
+    case kSharedThen:
+        if (value != kEnd)
+            return false;
+        reg(kStatus) |= kEndStatus;
+        reg(of_core(kStatus, reg(kRanOut) >> 5 & 3)) |= kEndStatus;
+        raise(kEndEvent, 0);
+        return true;
+    default:
+        break;
+    }
+    if (offset >= of_core(0, 0) && offset % kBankSize == kThen && (value == kGoOn || value == kEnd)) {
+        reg(offset - kThen + kEndsReady) = value == kEnd;
+        return true;
+    }
+    return false;
+}
+
+void GpuUnits::show_lists() {
+    for (const PageLists::Side side : {PageLists::Geometry, PageLists::Picture}) {
+        const PageLists::List& list = lists_.list(side);
+        const unsigned half = side == PageLists::Geometry ? 16 : 0;  // of two registers
+        reg(kListNow[side]) = list.first | list.last << 16;
+        reg(kListNowBefore[side]) = list.before;
+        reg(kListPages[side]) = list.taken << half;
+        reg(kListAllPages[side]) = list.outside << half;
+    }
+}
+
 void GpuUnits::begin(GpuPart part, std::uint64_t clocks, Addr status, std::uint32_t bits, std::uint32_t event) {
     parts_.begin(part, clocks, [this, status, bits, event] {
         on_later([&] {
@@ -388,7 +472,43 @@ void GpuUnits::draw_geometry() {
     command[kFlags] = std::exchange(fresh_, false);
     command[kPrimitiveControl] = reg(kMasters) & kMastersOfPrimitives;
     command[kTilerControl] &= ~kTilerStarts;
-    begin(GpuPart::Geometry, renderer_.geometry(directory(reg(kBanks) >> 4 & 15), command, code_bases()), kStatus, kGeometryDone, kGeometryEvent);
+    making_ = {.directory = directory(reg(kBanks) >> 4 & 15), .target = command[kTarget]};
+    making_.clocks = renderer_.geometry(making_.directory, command, code_bases(), &making_.pages);
+    go_on();
+}
+
+void GpuUnits::go_on() {
+    while (making_.has < making_.pages.size() && page_for_it()) {
+    }
+    show_lists();
+    const bool all = making_.has == making_.pages.size();
+    const std::uint64_t until = std::max(all ? making_.clocks : making_.pages[making_.has].clocks, making_.done);
+    if (all)
+        return begin(GpuPart::Geometry, until - making_.done, kStatus, kGeometryDone, kGeometryEvent);
+    parts_.begin(GpuPart::Geometry, until - making_.done, [this, until] {
+        making_.done = until;
+        on_later([this] {
+            if (page_for_it())  // a picture has given some back meanwhile
+                go_on();
+            else
+                out_of_memory();
+        });
+    });
+}
+
+bool GpuUnits::page_for_it() {
+    GpuMemory memory(bus_, making_.directory);
+    const bool there = lists_.take(made_scene(reg(kScenes)), memory, reg(kTables[PageLists::Geometry]), reg(kMostPages));
+    making_.has += there;
+    return there;
+}
+
+void GpuUnits::out_of_memory() {
+    const Renderer::Page& next = making_.pages[making_.has];
+    making_.waits = true;
+    reg(kRanOut) = std::uint32_t{next.core} << 5 | next.part;
+    reg(kStatus) |= kOutStatus;
+    raise(kOutEvent, 0);
 }
 
 void GpuUnits::draw_picture() {
@@ -399,7 +519,31 @@ void GpuUnits::draw_picture() {
     // What is where nothing is drawn has the form of any other object
     const Addr from = directory(reg(kBanks) >> 12 & 15);
     const auto background = GpuView(bus_, from).words<3>(reg(kBackground) << 4);
-    begin(GpuPart::Pixels, renderer_.scene(from, reg(kPictureOf), background, details, code_bases()), kStatus, kPictureDone, kPictureEvent);
+    const std::uint32_t name = reg(kPictureOf);
+    std::uint64_t clocks;
+    if (reg(kInParts) & kIsPart) {  // of what is being made that for which there was memory
+        const bool more = making_.is(from, name) && making_.has < making_.pages.size();
+        const Renderer::Page end = more ? making_.pages[making_.has] : Renderer::Page{UINT32_MAX, 0, 0, 0, 0};
+        const Renderer::Part part{end.draw, end.shape, (reg(kKeepsDepth) & 1) != 0};
+        clocks = renderer_.scene(from, name, background, details, code_bases(), &part);
+        if (more) {
+            making_.pages = renderer_.pages(from, name);
+            making_.has = 0;
+        }
+    } else {
+        clocks = renderer_.scene(from, name, background, details, code_bases());
+    }
+    parts_.begin(GpuPart::Pixels, clocks, [this, from, scene = drawn_scene(reg(kScenes)), gives = reg(kPictureGives), table = reg(kTables[PageLists::Picture])] {
+        on_later([&] {
+            if (gives) {
+                GpuMemory memory(bus_, from);
+                lists_.give_back(scene, PageLists::Picture, memory, table);
+                show_lists();
+            }
+            reg(kStatus) |= kPictureDone;
+            raise(kPictureEvent, 0);
+        });
+    });
 }
 
 void GpuUnits::copy() {

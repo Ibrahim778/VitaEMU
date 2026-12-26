@@ -1260,6 +1260,18 @@ void gpu_picture_depth_in_memory() {
     }
 }
 
+// A picture that has only depth, as for a shadow map: the microkernel says so in the control word
+void gpu_picture_only_depth() {
+    Scene s;
+    const std::uint32_t depth = s.put(Words(96 * 64, 0), 4096);
+    s.front = 0x00C0'0000;
+    s.format = 0;  // no colour is written
+    s.detail_words = {{27, 0x10'0000 | 2 << 3 | 2u << 17 | 4 | 1}, {29, depth}};
+    s.draw(sheet(-1, -1, 0, 1, 0.25f, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    s.render();
+    CHECK(s.at(5, 5) == 0x1234'5678 && s.memory().word(depth + 4 * 5) == bits(0.625f) && s.memory().word(depth + 4 * 50) == bits(1.0f));
+}
+
 void gpu_picture_mask_and_visibility() {
     Scene s;
     // Mask: cleared everywhere, set in the left half, then a sheet over all.
@@ -2084,6 +2096,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_unknown_words"] = gpu_picture_unknown_words;
     tests["gpu_picture_discard_and_depth_replace"] = gpu_picture_discard_and_depth_replace;
     tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
+    tests["gpu_picture_only_depth"] = gpu_picture_only_depth;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;

@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "hw/gpu/geometry_size.h"
 #include "hw/gpu/gpu_memory.h"
 #include "hw/gpu/gpu_queues.h"
 #include "hw/gpu/gpu_time.h"
@@ -36,14 +37,30 @@ public:
     explicit Renderer(Bus& bus, unsigned workers = 0);
     ~Renderer();
     void reset();
+    // A page of geometry memory that the tiler needs: before which shape of which of the draws that its
+    // target has so far, after how many of the clocks, for which core and which part of the picture.
+    struct Page {
+        std::uint32_t draw, shape;
+        std::uint64_t clocks;
+        std::uint8_t core, part;
+    };
     // Both throw GpuFault for memory that is not there and GpuUnknown for whatever is asked
-    // that is not known. How many clocks it takes the GPU, by gpu_time.h.
-    std::uint64_t geometry(Addr directory, const Command& command, const CodeBases& bases);
+    // that is not known. How many clocks it takes the GPU, by gpu_time.h. pages: gets those that it needs.
+    std::uint64_t geometry(Addr directory, const Command& command, const CodeBases& bases, std::vector<Page>* pages = nullptr);
     std::uint64_t scene(Addr directory, const Command& command, const CodeBases& bases);
     // The same as the units have it. target: which geometry; details: what the registers of the pixels'
     // part are set to, in the driver's order; background: what the picture has where nothing is drawn.
     using Details = std::array<std::uint32_t, 64>;
-    std::uint64_t scene(Addr directory, std::uint32_t target, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases);
+    // Of a picture that is drawn in parts: only what comes before this shape of this draw is, and the
+    // rest waits. keeps: the depth of what is drawn goes to memory, for the parts that follow.
+    struct Part {
+        std::uint32_t draw, shape;
+        bool keeps;
+    };
+    std::uint64_t scene(Addr directory, std::uint32_t target, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases,
+                        const Part* part = nullptr);
+    // The pages that the draws need which wait, on their own
+    std::vector<Page> pages(Addr directory, std::uint32_t target);
 
     // Apart: scene() only prepares a picture, and another thread draws it: one the small ones (quick),
     // which geometry is made from, one all others. A picture waits for those before it that it
@@ -86,12 +103,19 @@ private:
         // Of the picture, about: how many of its shapes are in it, their pixels and the tiles that they touch
         std::uint32_t seen = 0;
         double pixels = 0, tiles = 0;
+        unsigned halves = 0;                   // of its values, how many are 16-bit floats
+        std::uint64_t began = 0, ended = 0;    // in clocks of its geometry
+        std::uint64_t at(std::size_t shape) const { return began + (corners.empty() ? 0 : (ended - began) * shape * ends / corners.size()); }
     };
+    // Of a picture that is drawn in parts: whether memory has the depth of 32 x 32 samples, line by line
+    using DepthParts = std::vector<std::uint8_t>;
     struct Target {
         State state;
         UsseMachine::Uniforms uniforms{};  // of the vertices
         std::vector<Draw> draws;
         std::uint32_t screen = 0, samples = 0, places = 0;
+        GeometrySize size;
+        std::shared_ptr<DepthParts> depths;  // what of the depth the parts before this one have left
     };
     struct Shading;
     struct Triangle;
@@ -102,7 +126,10 @@ private:
 
     void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned words);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words, GeometryTime::Draw& work);
-    void measure(Draw& draw, unsigned width, unsigned height);
+    // Of the last draw or of any; pages: gets those that it needs
+    void measure(Target& target, std::size_t draw, std::vector<Page>* pages);
+    // Takes those that come before a part's end from a target
+    std::vector<Draw> first_draws(Target& target, const Part& part);
     void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, TextureCache::Later* later);
     // own: the picture that is given this as its background
