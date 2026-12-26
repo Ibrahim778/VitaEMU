@@ -167,7 +167,7 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 
 | | Why |
 |---|---|
-| Shader programs that write memory for others, and the fence that a program can put between vertices | the writing instructions, and what waits for what |
+| The fence that a program can put between vertices, after which earlier ones have written what later ones read | its program works on all pipes at once, takes locks, and reads and writes registers of the GPU |
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
 | A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
 | The corners of a triangle with marked edges as points | whether the marks count for them |
@@ -269,12 +269,12 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 | `13` | multiply and add four bytes |
 | `14`, `15`, `1A` | multiply and add whole numbers: of 16 bits, two of 16 bits, of 32 bits |
 | `1C` | read a texture: smaller or larger by the pixel's neighbours, by a level, or by slopes that the program gives |
-| `1D`, `1E` | read up to 16 words of memory; write a word of the program's own |
+| `1D`, `1E` | read up to 16 words of memory; write a word, a half or a byte |
 | `1F` | phases, waits, branches, steps of repeats, the end |
 
 Of the blends, bit 14 of the lower word of `10` has the alphas' difference the other way round than the colours'.
-Where `12` has the saturated factor for all four channels, that of the alpha is 1, as the library's other form of the
-same blend says it.
+Where `12` has the saturated factor for all four channels, that of the alpha is 1. All of the library's blends of four
+bytes, with every factor on either side, give what a dev kit gives.
 
 Two index registers, which the microkernel has as well, hold a number for each lane, of which the lower 16 bits count.
 Whatever works on whole registers can set them (target bank 2 with bit 51, a bit for each in the number). A register
@@ -285,8 +285,12 @@ the side where floats or 10-bit fixed point are. What lies past register 127 sto
 asks for it. In the model other instructions, which take no time, fetch such a register before and put it back after.
 
 A constant above 63 is no number but tells something: 80, in bit 0, whether the triangle is seen from behind (it runs
-against the clock on the screen; points and lines never are), 81 the pipe, 109 the core, 84 for which sample of its
-pixels the program runs, as a bit. Only the background's program may ask for that, see "Samples".
+against the clock on the screen; points and lines never are), 81 the pipe, 109 the core. 87 and 88 are a pixel's x and
+y in its tile, and 107 names the tile, x in the lowest byte and y in the next, both in steps of 16 pixels. The chip's
+tiles are 32 x 32 samples, so that with four samples a pixel the place in one goes up to 15, and with two only y does.
+A program that runs once for all pixels may ask for the tile too: it then runs for each tile
+(`gpu_picture_tile_and_pixel`). 84 has a bit for each sample of a pixel that the program runs for. Only the background's
+program may ask for that here, see "Samples".
 
 A test of floats can keep the value that it tested in a register as well (bit 20), and then also takes the lesser or
 the greater of two. `1C` with bits 38:37 set gives, for a shadow that is worked out in the program, the four pixels
@@ -304,11 +308,22 @@ same). A dot product that repeats writes the next channel each time, of the next
 the next internal register or both (bits 48:47). A choice between whole numbers, which has only six
 bits for a register, finds its second and third operand so many registers further on as an
 instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
-is one word short of the first word, unless the instruction says that it is not.
+is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
+number counts what is written, words, halves or bytes, one in a register counts bytes.
+
+What a program writes (`gpu_picture_vertices_write`, `gpu_picture_pixels_write`):
+
+- Vertices write in their order, and one reads what those before it wrote, if they are more than 64 apart. A program
+  that writes and reads the same place in one run finds what it wrote itself.
+- The chip shades an opaque pixel only when nothing opaque lies over it any more. So what an opaque pixel's program
+  writes waits here until the tile is done, and is dropped if another opaque pixel covers all of its samples. Where
+  something is drawn that needs the colour below it, what lies there is written first (`STANDINS.md`, 511).
+- Tiles write line by line, one after the other, so that it is the same every time. On the chip they do not.
+- A pixel that is taken away by its program, or fails a test that comes after it, writes nothing.
 
 Every instruction in the shader programs of the 3.65 firmware's modules is known (163 different ones), and
-in all but three of the SDK's 251 sample programs: those three write memory for others. The same was looked at in
-OWNCOUNT small programs that were written to have the SDK's compiler use all that it can.
+in the SDK's 251 sample programs. The same was looked at in 910 small programs that were written to have the SDK's
+compiler use all that it can: eight of them stop, for a sum of products of `fixed` numbers.
 
 ## Textures
 
@@ -602,8 +617,8 @@ Where memory gets every sample, the background has to be taken from there for ea
 for each. It is given its place in the picture from 0 to 1 (`0240000F`, a form that only the background has: the
 object for it names three corners and their coordinates), adds how far that sample lies from the middle, which
 it finds by the sample's number in a list of constants, and reads the surface there as a texture. The library makes such
-a program for every scene of that kind. The numbers are 1, 2, 4 and 8 in the order of the four samples; for the second of
-two samples 4 is assumed (`STANDINS.md`, 506).
+a program for every scene of that kind. The numbers are 1, 2, 4 and 8 in the order of the four samples. Two samples are 1
+and 2, as a dev kit has it; the library refuses to keep both of them.
 
 A value, or a texture's place, that is asked for inside the shape (bits 16 and 4 of an iterator's
 word) is taken at the first covered sample in the order 1, 2, 3, 0, and at the middle if all four
@@ -688,14 +703,15 @@ things can tell the cores apart, and for those it is settled who does what:
 
 - The counts of visible samples: a table for each core (`0x4C0` of its registers).
 - Programs that ask for the number of their core, or of the pipe in it, by a constant. The compiler does so where
-  a program needs memory of its own. A tile's four quarters of 16 x 16 pixels each have one of the core's four
+  a program needs memory of its own. The four quarters of a tile, of 16 x 16 samples each, have one of the core's four
   pipes: from left to right, then from top to bottom. What a program computes once for all
   pixels or vertices, every pipe computes for itself. So such a program is run for each quarter by itself, with the
   numbers and constants of that pipe (`Shading::pipes`).
 
 The chip gives the next tile, and the next 1,024 shapes, to a core that is free. Here they are given in turns,
-tiles line by line, so that it is the same every time. The pipes of a core take turns with vertices after 64 of
-them.
+tiles of 32 x 32 samples line by line, so that it is the same every time. A dev kit gives them in just that order as long
+as the tiles are alike: each of eight small pictures of 4, 8 and 16 tiles, and the quarters to the pipes as above. The
+pipes of a core take turns with vertices after 64 of them.
 
 The word at `0x20` names the design of the chip, not the core. The microkernel hands it to the driver, which
 does not look at it. It is 0 here, for its value is not known.
@@ -729,7 +745,7 @@ moment that part begins, and both are told when they end. On the host it is draw
 goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
 
 - The thread that runs the console reads the commands, runs the vertex programs (large draws
-  in groups of 64 on up to 8 threads) and looks up what the pixels need.
+  in groups of 64 on up to 8 threads, unless they write memory) and looks up what the pixels need.
 - Another thread sets up the triangles and shares the tiles out among up to 24 workers. A third one
   does that alone for pictures of up to four tiles, so that they need not wait for a large one: the
   home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order

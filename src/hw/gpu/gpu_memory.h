@@ -49,6 +49,7 @@ public:
     Addr directory() const { return memory_.directory(); }
     std::uint8_t* page(std::uint32_t at);  // the page of 4 KiB which at is in, from its start
     void read(std::uint32_t at, void* out, std::size_t size);
+    void write(std::uint32_t at, std::uint32_t value, unsigned size);  // 1, 2 or 4 bytes, all in one page
     std::uint32_t word(std::uint32_t at);
     template <std::size_t N>
     std::array<std::uint32_t, N> words(std::uint32_t at) {

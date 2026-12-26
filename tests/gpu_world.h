@@ -185,8 +185,8 @@ struct Scene : World {
         under_constants = background;
         under_constants.resize(24);
         for (unsigned n = 0; n < 4; n++) {
-            under_constants[4 + (1u << n)] = bits((n % 2 ? 0.25f : -0.25f) / kWidth);
-            under_constants[14 + (1u << n)] = bits((n / 2 ? 0.25f : -0.25f) / kHeight);
+            under_constants[4 + (1u << n)] = bits((!four ? 0 : n % 2 ? 0.25f : -0.25f) / kWidth);
+            under_constants[14 + (1u << n)] = bits((n / (four ? 2 : 1) ? 0.25f : -0.25f) / kHeight);
         }
         const auto apart = [](unsigned to, unsigned from) {  // pa(to) = sa[the lower index + from]
             return op(0x0A, {{35, 1}, {32, kPrimary}, {21, to}, {49, 1}, {30, 0}, {7, kSecondary << 5 | from}, {48, 1}, {28, kImmediate}});

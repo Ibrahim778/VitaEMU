@@ -38,6 +38,7 @@ constexpr Swizzle kMad16[3][8] = {{{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W,
 // Constants that are no numbers but tell where a program runs, for which sample of its pixels, and
 // from which side a triangle is seen
 constexpr std::uint32_t kSideNumber = 64 + 16, kPipeNumber = 64 + 17, kSampleNumber = 64 + 20, kCoreNumber = 64 + 45;
+constexpr std::uint32_t kAcrossNumber = 64 + 23, kDownNumber = 64 + 24, kTileNumber = 64 + 43;
 constexpr std::uint8_t kBothIndexes = 3;  // as the index of a target
 
 struct Decoder {
@@ -82,6 +83,10 @@ struct Decoder {
                                               : n == kSampleNumber ? UsseMachine::kSample
                                               : n == kSideNumber   ? UsseMachine::kBack
                                                                    : UsseMachine::kCore);
+            return o;
+        }
+        if (bank == Bank::Constant && !doubled && (n == kAcrossNumber || n == kDownNumber || n == kTileNumber)) {
+            o.reg = static_cast<std::uint8_t>(n == kTileNumber ? kUsseTile : kUssePlace + (n == kDownNumber));
             return o;
         }
         if (bank == Bank::Temporary && n >= first) {
@@ -608,12 +613,14 @@ struct Decoder {
             i.source[1].value = local_number(l(13, 7)), i.offset = 0;
     }
 
+    // A word, a half or a byte, at the sum of two operands. As for loads a number counts how many
+    // of them, and a register bytes.
     void store(UsseInstruction& i) const {
         i.operation = Operation::Store;
-        i.local = true;
-        only(0xF8E7'F404);
+        i.local = h(10);
+        only(i.local ? 0xF8E7'F404 : 0xFFE7'F034);
         when(i, h(26, 24), 4);
-        if (!h(21) || !h(10))
+        if (!h(21) || h(5, 4) == 3)
             unknown("a kind of store");
         i.source[0] = first_source(h(18), h(2), l(20, 14), false);
         i.source[1] = source(h(17), l(31, 30), l(13, 7), false);
@@ -622,8 +629,9 @@ struct Decoder {
             unknown("a kind of store");
         if (i.source[1].bank == Bank::Immediate && h(15, 12))
             unknown("how it repeats");
+        i.channels = static_cast<std::uint8_t>(4 >> h(5, 4));
         if (i.source[1].bank == Bank::Immediate)
-            i.source[1].value = local_number(i.source[1].value);
+            i.source[1].value = i.local ? local_number(i.source[1].value) : i.source[1].value * i.channels;
         for (const UsseOperand& o : i.source)
             if (o.bank == Bank::Internal || o.bank == Bank::Constant)
                 unknown("what it stores, or where");
@@ -724,7 +732,7 @@ struct Decoder {
             const Of of = f.of == Of::FirstColour ? Of::FirstAlpha : f.of == Of::SecondColour ? Of::SecondAlpha : f.of == Of::ThirdColour ? Of::ThirdAlpha : f.of;
             return {of == Of::Saturated ? Of::Zero : of, f.inverted};
         };
-        // Where colour and alpha share a factor and it is the saturated one, an alpha's is 1 (docs/STANDINS.md, row 503)
+        // Where colour and alpha share a factor and it is the saturated one, an alpha's is 1
         const auto shared = [&](const UsseInstruction::Factor& f) -> UsseInstruction::Factor {
             return f.of == Of::Saturated ? UsseInstruction::Factor{Of::Zero, !f.inverted} : of_alpha(f);
         };
@@ -966,9 +974,14 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                     if (o == &i.target || i.repeat > 1)
                         throw GpuUnknown("a shader that does more than read where it runs");
                     (o->reg == UsseMachine::kSample ? out.asks_sample : o->reg == UsseMachine::kBack ? out.asks_side : out.asks_where) = true;
+                } else if (o->bank == Bank::Temporary && o->reg >= kUssePlace) {
+                    if (o == &i.target || i.repeat > 1)
+                        throw GpuUnknown("a shader that does more than read where a pixel is");
+                    (o->reg == kUsseTile ? out.asks_tile : out.asks_place) = true;
                 }
             }
             out.reaches |= i.operation == Operation::Gather || i.operation == Operation::Scatter || (i.operation == Operation::Load && !i.local);
+            out.writes |= i.operation == Operation::Store && !i.local;
         }
         UsseMachine::prepare(out);
     };

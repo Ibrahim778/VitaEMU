@@ -991,11 +991,25 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
                 throw;
             std::fill_n(loaded, op.channels, 0u);
         }
+        for (const Write& before : writes_)  // of its own
+            for (unsigned b = 0; b < before.size && before.lane == n; b++)
+                if (const std::uint32_t byte = before.at + b - (from[n] + first[n] + second[n] + op.offset); byte < op.channels * 4u)
+                    reinterpret_cast<std::uint8_t*>(loaded)[byte] = static_cast<std::uint8_t>(before.value >> (8 * b));
         for (unsigned w = 0; w < op.channels; w++)
             out[w][n] = loaded[w];
     }
     for (unsigned w = 0; w < op.channels; w++)
         put(target(op.target, w), out[w].data());
+}
+
+void UsseMachine::store_memory(const UsseInstruction& op) {
+    alignas(32) Register scratch[3];
+    const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const by = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const value = words(op.source[2], 0, scratch[2]);
+    for (unsigned n = 0; n < lanes_; n++)
+        if (all_ || active_[n])
+            writes_.push_back({from[n] + by[n], value[n], op.channels, static_cast<std::uint8_t>(n)});
 }
 
 namespace {
@@ -1166,7 +1180,7 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
     case Operation::Load:
         return load_memory(op);
     case Operation::Store:
-        return local_memory(op);
+        return op.local ? local_memory(op) : store_memory(op);
     case Operation::Gather:
         return gather(op);
     case Operation::Scatter:
@@ -1246,6 +1260,7 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     pending_ = nullptr;
     if (!local_.empty())
         local_.clear();
+    writes_.clear();
     const unsigned wide = (lanes + 7) & ~7u;  // what is looked at of a register
     if (std::exchange(marked_, false)) {
         killed_.fill(0);

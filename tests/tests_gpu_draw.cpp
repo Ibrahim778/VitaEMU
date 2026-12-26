@@ -1292,6 +1292,16 @@ void gpu_picture_mask_and_visibility() {
     const auto seen = [&](unsigned core) { return s.memory().word(counts + 32 * core + 4 * 7) - 5; };
     CHECK(seen(0) == 32 * 32 + 8 * 16 && seen(1) == 8 * 32 && seen(2) == 0 && seen(3) == 32 * 16);
     CHECK(seen(0) + seen(1) + seen(2) + seen(3) == 40 * 48 && s.memory().word(counts) == 5);
+    // With four samples a pixel they are of 16 x 16 pixels, five in each line
+    Scene fine;
+    fine.samples = 0xC000'0000, fine.places = 0xEAA2'6E26, fine.mean = 0x40'0000;
+    const std::uint32_t tables = fine.put(Words(32, 0), 16);
+    fine.front = 0x00D0'0000 | 0x4000;
+    fine.detail_words = {{0, tables}, {1, tables + 32}, {2, tables + 64}, {3, tables + 96}};
+    fine.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    fine.render();
+    for (unsigned core = 0; core < 4; core++)
+        CHECK(fine.memory().word(tables + 32 * core) == (core < 3 ? 4u : 3u) * 32 * 32);
 }
 
 // Programs that ask which core and which pipe they run on: a quarter of a tile is a pipe's
@@ -1301,8 +1311,13 @@ void gpu_picture_where() {
     const auto move = [](unsigned to, unsigned bank, unsigned from) {  // four registers
         return op(0x07, {{40, 5}, {35, 4}, {32, to < 16 ? 1 : kPrimary}, {30, bank}, {24, to < 16 ? 1 : 15}, {18, to / 2}, {6, from / 2}});
     };
-    for (const bool once : {true, false}) {
+    for (unsigned way = 0; way < 6; way++) {
+        const unsigned samples = 1u << way / 2;
+        const bool once = way % 2;
         Scene s;
+        const int wide = samples == 4 ? 16 : 32, high = samples > 1 ? 16 : 32;  // pixels of the chip's tiles
+        if (samples > 1)
+            s.samples = samples == 2 ? 0x4000'0000 : 0xC000'0000, s.places = samples == 2 ? 0xCC44 : 0xEAA2'6E26, s.mean = 0x40'0000;
         s.iterate = 0;
         s.constants = {0x100};
         if (once)
@@ -1311,9 +1326,10 @@ void gpu_picture_where() {
             s.pixels = {kStart, move(16, kSecondary, 16), kWhere, move(0, kPrimary, 18), kEnd};
         s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
         s.render();
-        for (unsigned y = 0; y < Scene::kHeight; y++)
-            for (unsigned x = 0; x < Scene::kWidth; x++)
-                CHECK(s.at(x, y) == (y / 32 * 3 + x / 32) % 4 * 0x100 + y % 32 / 16 * 2 + x % 32 / 16);
+        const int across = (80 + wide - 1) / wide;
+        for (int y = 0; y < 48; y++)
+            for (int x = 0; x < 80; x++)
+                CHECK(s.at(static_cast<unsigned>(x), static_cast<unsigned>(y)) == static_cast<unsigned>((y / high * across + x / wide) % 4 * 0x100 + y % high / (high / 2) * 2 + x % wide / (wide / 2)));
     }
     // And of vertices: the red of each is 1/2 + (4 * core + pipe) / 64
     Scene s;
@@ -1459,6 +1475,47 @@ void gpu_picture_fog() {
 }
 
 // A pixel's place on the screen has a depth and a 1 / w too. The depth is z / w, or with W buffering 1 / w.
+// A program can ask which of the chip's tiles a pixel is in, and where in that tile. Those are 32 x 32 samples large.
+void gpu_picture_tile_and_pixel() {
+    constexpr unsigned kAcross = 87, kDown = 88, kTile = 107;
+    const auto constant = [](unsigned number, unsigned bank, unsigned to) {  // a register = that constant
+        return op(0x0A, {{35, 1}, {32, bank}, {49, 1}, {30, 1}, {7, number}, {21, to}, {48, 1}, {28, kImmediate}});
+    };
+    for (const unsigned samples : {1u, 2u, 4u}) {
+        const unsigned wide = samples == 4 ? 16 : 32, high = samples > 1 ? 16 : 32;
+        const auto drawn = [&](unsigned number, bool once) {
+            Scene s;
+            if (samples > 1)
+                s.samples = samples == 2 ? 0x4000'0000 : 0xC000'0000, s.places = samples == 2 ? 0xCC44 : 0xEAA2'6E26, s.mean = 0x40'0000;
+            s.iterate = 0;
+            s.pixels = {kStart, constant(number, 1, 0), kEnd};
+            if (once) {  // sa20 = the constant, and o0 = sa20
+                s.constants = {0};
+                s.once = {kStart, constant(number, kPrimary, 20), kEnd};
+                s.pixels[1] = op(0x0A, {{35, 1}, {32, 1}, {30, kSecondary}, {7, 20}, {48, 1}, {28, kImmediate}});
+            }
+            s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+            s.render();
+            Words out;
+            for (unsigned y = 0; y < s.kHeight; y++)
+                for (unsigned x = 0; x < s.kWidth; x++)
+                    out.push_back(s.at(x, y));
+            return out;
+        };
+        const Words across = drawn(kAcross, false), down = drawn(kDown, false), tile = drawn(kTile, false), again = drawn(kTile, true);
+        for (unsigned y = 0; y < Scene::kHeight; y++)
+            for (unsigned x = 0; x < Scene::kWidth; x++) {
+                const std::size_t at = std::size_t{y} * Scene::kWidth + x;
+                CHECK(across[at] == x % wide && down[at] == y % high && tile[at] == (x / wide * wide / 16 | y / high * high / 16 << 8) && again[at] == tile[at]);
+            }
+        CHECK(throws<GpuUnknown>([&] { drawn(kAcross, true); }));  // no pixel is there yet
+    }
+    Scene s;  // nor for a vertex
+    s.corners_program.insert(s.corners_program.begin() + 1, constant(kAcross, 0, 0));
+    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+}
+
 void gpu_picture_place_of_a_pixel() {
     for (const bool by_w : {false, true})
         for (const unsigned which : {2u, 3u}) {
@@ -1522,6 +1579,108 @@ void gpu_picture_array() {
             stops = true;
         }
         CHECK(stops);
+    }
+}
+
+// A word, a half or a byte that a program leaves in memory: at a base, further by a number or a register, or by one
+// register after the other
+std::array<std::uint32_t, 2> store(unsigned size, unsigned base, unsigned by, unsigned value, bool number = true, unsigned more = 0) {
+    return op(0x1E, {{55, 1}, {53, 1}, {49, number}, {44, more}, {36, size}, {34, 1}, {30, number ? kImmediate : kPrimary}, {28, kPrimary}, {14, base}, {7, by}, {0, value}});
+}
+
+// A vertex's program leaves values in memory, at once and vertex after vertex
+void gpu_picture_vertices_write() {
+    constexpr std::uint32_t kMany = 999, kThere = kGpu + 0x30'0000;
+    const auto made = [&](std::vector<std::array<std::uint32_t, 2>> stores, const auto& vertex) {
+        Scene s;
+        s.memory().write(kThere, Words(4 * kMany + 64, 0xEEEE'EEEE).data(), 16 * kMany + 256);
+        s.corners_program.insert(s.corners_program.end() - 1, stores.begin(), stores.end());
+        Words vertices, indices;
+        for (std::uint32_t n = 0; n < kMany; n++) {
+            const std::array<std::uint32_t, 4> rest = vertex(n);
+            vertices.insert(vertices.end(), {bits(0), bits(0), bits(0), bits(1), rest[0], rest[1], rest[2], rest[3]});
+            indices.push_back(n);
+        }
+        s.draw(vertices, indices);
+        const Renderer::Command c = s.command();
+        s.renderer.geometry(kDirectory, c, s.bases);
+        std::vector<std::uint32_t> after(4 * kMany + 64);
+        s.memory().read(kThere, after.data(), after.size() * 4);
+        return after;
+    };
+    // Four words each, then all of them in one place, where the last one stays
+    const Words after = made({store(0, 7, 1, 4), store(0, 7, 2, 5), store(0, 7, 0, 6)}, [](std::uint32_t n) { return std::array<std::uint32_t, 4>{0x1000 + n, 0x2000 + n, 0x3000 + n, kThere + 16 * n}; });
+    for (const std::uint32_t n : {0u, 1u, 63u, 64u, 500u, 998u})
+        CHECK(after[4 * n + 1] == 0x1000 + n && after[4 * n + 2] == 0x2000 + n && after[4 * n] == 0x3000 + n && after[4 * n + 3] == 0xEEEE'EEEE);
+    const Words last = made({store(0, 7, 0, 4)}, [](std::uint32_t n) { return std::array<std::uint32_t, 4>{n, 0, 0, kThere}; });
+    CHECK(last[0] == 998 && last[1] == 0xEEEE'EEEE);
+    // Smaller ones: a number counts as many of them, a register bytes
+    const Words small = made({store(1, 7, 1, 4), store(2, 7, 5, 4), store(1, 7, 5, 4, false), store(2, 7, 6, 4, false)},
+                             [](std::uint32_t n) { return std::array<std::uint32_t, 4>{0x1234'5678 + n, 8, 13, kThere + 16 * n}; });
+    for (const std::uint32_t n : {0u, 77u})
+        CHECK(small[4 * n] == ((0x5678 + n) << 16 | 0xEEEE) && small[4 * n + 1] == (0xEEEE'00EE | ((0x78 + n) & 0xFF) << 8) && small[4 * n + 2] == (0xEEEE'0000 | (0x5678 + n)) && small[4 * n + 3] == (0xEEEE'00EE | ((0x78 + n) & 0xFF) << 8));
+    // One value in two places: only the register that says how far steps on
+    const Words both = made({{0xFA10'0000, 0x0000'0100}, store(0, 7, 5, 4, false, 1)}, [](std::uint32_t n) { return std::array<std::uint32_t, 4>{0x1000 + n, 0, 8, kThere + 16 * n}; });
+    CHECK(both[0] == 0x1000 && both[1] == 0xEEEE'EEEE && both[2] == 0x1000 && both[4 * 80] == 0x1050 && both[4 * 80 + 2] == 0x1050);
+    // Where there is nothing, or not at a place for its size
+    for (const std::uint32_t at : {0x7000'0000u, kThere + 2}) {
+        bool stops = false;
+        try {
+            made({store(0, 7, 0, 4)}, [&](std::uint32_t) { return std::array<std::uint32_t, 4>{0, 0, 0, at}; });
+        } catch (const std::exception&) {
+            stops = true;
+        }
+        CHECK(stops);
+    }
+}
+
+// A pixel's program does it for the pixels that are drawn, and of what is opaque only for those that stay
+void gpu_picture_pixels_write() {
+    constexpr std::uint32_t kThere = kGpu + 0x30'0000, kNothing = 0xEEEE'EEEE;
+    // r0 = the first of a pixel's colour as a whole number, times 4; the word at sa16 + r0 = sa17
+    const std::vector<std::array<std::uint32_t, 2>> writes{op(0x08, {{34, 1}, {38, 3}, {41, 5}, {30, kPrimary}}), op(0x0C, {{48, 1}, {28, kImmediate}, {0, 2}}),
+                                                          op(0x1E, {{55, 1}, {53, 1}, {50, 1}, {34, 1}, {28, kSecondary}, {14, 16}, {0, 17}})};
+    const auto line = [](float from, float to, float z) {  // whose colour is the column's number
+        return corners({dot(from, 0, from - 0.5f, 0, 0, 1, z), dot(to, 0, to - 0.5f, 0, 0, 1, z), dot(from, 48, from - 0.5f, 0, 0, 1, z), dot(to, 48, to - 0.5f, 0, 0, 1, z)});
+    };
+    enum Second { None, Opaque, OpaqueWrites, Translucent, Behind, Late };
+    const auto drawn = [&](Second second, bool four = false) {
+        Scene s;
+        if (four)
+            s.samples = 0xC000'0000, s.places = 0xEAA2'6E26, s.mean = 0x40'0000;
+        s.memory().write(kThere, Words(128, kNothing).data(), 512);
+        s.front = 0x00C0'0000;  // as near passes, and the depth changes
+        const auto usual = s.pixels;
+        auto both = usual;
+        both.insert(both.begin() + 1, writes.begin(), writes.end());
+        s.constants = {kThere, 0x11};
+        s.pixels = both;
+        s.draw(line(0, 60, 0), {0, 1, 2, 3}, 3);
+        s.constants = {kThere, 0x22};
+        s.pixels = second == OpaqueWrites || second == Late ? both : usual;
+        if (second == Translucent)
+            s.front |= 1u << 25;
+        if (second == Late) {  // its depth is 1, behind all that is there
+            s.front |= 5u << 25;
+            s.pixels.insert(s.pixels.begin() + 1, {{0xFCA0'F1C0, 0x20'0000}, {0xFB30'0000, 0xF000'4000}});
+        }
+        if (second != None)
+            s.draw(line(20, 80, second == Behind ? 0.5f : -0.5f), {0, 1, 2, 3}, 3);
+        s.render();
+        Words after(128);
+        s.memory().read(kThere, after.data(), 512);
+        return after;
+    };
+    const auto is = [&](const Words& after, std::uint32_t left, std::uint32_t middle, std::uint32_t right) {
+        return after[0] == left && after[19] == left && after[20] == middle && after[40] == middle && after[59] == middle && after[60] == right && after[79] == right && after[80] == kNothing;
+    };
+    for (const bool four : {false, true}) {
+        CHECK(is(drawn(None, four), 0x11, 0x11, kNothing));
+        CHECK(is(drawn(Opaque, four), 0x11, kNothing, kNothing));
+        CHECK(is(drawn(OpaqueWrites, four), 0x11, 0x22, 0x22));
+        CHECK(is(drawn(Translucent, four), 0x11, 0x11, kNothing));
+        CHECK(is(drawn(Behind, four), 0x11, 0x11, kNothing));
+        CHECK(is(drawn(Late, four), 0x11, 0x11, 0x22));  // which only stays where nothing is but the background
     }
 }
 
@@ -2477,6 +2636,9 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_clip_planes"] = gpu_picture_clip_planes;
     tests["gpu_picture_fog"] = gpu_picture_fog;
     tests["gpu_picture_place_of_a_pixel"] = gpu_picture_place_of_a_pixel;
+    tests["gpu_picture_vertices_write"] = gpu_picture_vertices_write;
+    tests["gpu_picture_pixels_write"] = gpu_picture_pixels_write;
+    tests["gpu_picture_tile_and_pixel"] = gpu_picture_tile_and_pixel;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;

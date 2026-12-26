@@ -48,7 +48,7 @@ struct UsseInstruction {
         Pack, And, Or, Xor, ShiftLeft, RotateLeft, ShiftRight, ShiftRightSigned, MadShort, Blend, Texture,
         MadFour,                            // a * b + c of four bytes each
         Load,                               // words of memory: where, and offset
-        Store,                              // a word to the memory that is each instance's own
+        Store,                              // a word, or `channels` bytes, to memory: where is the sum of two sources
         Branch,                             // go on at instruction `offset`
         // No instructions of their own: read_usse puts them around those that name a register by an
         // index register. `channels` registers from the one that each lane chooses into temporaries, and back.
@@ -63,7 +63,7 @@ struct UsseInstruction {
     UsseFormat from = UsseFormat::F32, to = UsseFormat::F32;
     std::uint8_t mask = 15;    // the channels of the target that are written
     std::uint8_t repeat = 1;   // once for each of as many registers
-    std::uint8_t channels = 4; // that a dot product sums, or that a load reads
+    std::uint8_t channels = 4; // that a dot product sums, or that a load reads; of a store the bytes
     // A test: zero (1) or not (2), below zero (1) or above (2); one of them, or both.
     std::uint8_t zero = 0, sign = 0;
     bool both = false;
@@ -81,7 +81,7 @@ struct UsseInstruction {
     std::uint8_t dimension = 2;  // of the coordinates of a texture: 1, 2, or 3 of a cube map
     bool partial = false;        // a query of fewer than four channels
     bool four_pixels = false;    // it gives the four pixels around the place as they are, and how much each counts
-    bool local = false;          // of a load: each instance has its own
+    bool local = false;          // of a load or a store: each instance has its own
     std::uint8_t texture = 0;  // which of those that the program reads
     std::uint32_t offset = 0;
     bool normalize = false;
@@ -146,7 +146,10 @@ inline constexpr unsigned kUsseRegisters = 128 + 20;  // room for what starts at
 // Temporaries behind those of a program, which it has no numbers for: the two index registers, what a
 // test has worked out, and what Gather puts there, four for each operand of both of a pair
 inline constexpr unsigned kUsseIndexes = kUsseRegisters, kUsseKept = kUsseIndexes + 2, kUsseGathered = kUsseKept + 2;
-inline constexpr unsigned kUsseTemporaries = kUsseGathered + 2 * 4 * 4;
+// And where a pixel is, which whoever runs a program that asks for it puts there: its x and y in the
+// chip's tile, and that tile's x and, 8 bits up, y in steps of 16 pixels
+inline constexpr unsigned kUssePlace = kUsseGathered + 2 * 4 * 4, kUsseTile = kUssePlace + 2;
+inline constexpr unsigned kUsseTemporaries = kUsseTile + 1;
 
 struct UsseProgram {
     std::vector<UsseInstruction> instructions;
@@ -165,7 +168,10 @@ struct UsseProgram {
     bool asks_where = false;   // it reads the number of the pipe or of the core that it runs on
     bool asks_sample = false;  // or for which of a pixel's samples it runs
     bool asks_side = false;    // or whether it sees a triangle's back
+    bool asks_place = false;   // or where a pixel is in its tile (kUssePlace)
+    bool asks_tile = false;    // or which tile that is (kUsseTile)
     bool reaches = false;      // it reads what a number names that it has worked out: a register, or memory
+    bool writes = false;       // it leaves values in memory, for whoever reads them
     unsigned added = 0;        // how many of `instructions` are none on the chip, but help another
 
     // If each instruction is one of `eights` and is done for all lanes: those that are left to do,
@@ -236,6 +242,12 @@ public:
     void run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory = nullptr,
              bool neighbours = true, const Register* counts = nullptr);
     bool killed(unsigned lane) const { return killed_[lane] != 0; }  // by the last run
+    // What the last run is to leave in memory, in order. Whoever ran it does so, as far as the lanes count.
+    struct Write {
+        std::uint32_t at, value;
+        std::uint8_t size, lane;  // the size in bytes
+    };
+    const std::vector<Write>& writes() const { return writes_; }
     // The depth that the last run gave a pixel in place of its own, if it did.
     bool replaced(unsigned lane, float& depth) const {
         if (deep_[lane])
@@ -264,6 +276,7 @@ private:
     void mad_whole(const UsseInstruction& op);
     void load_memory(const UsseInstruction& op);
     void local_memory(const UsseInstruction& op);
+    void store_memory(const UsseInstruction& op);
     const std::uint32_t* words(const UsseOperand& operand, unsigned offset, Register& scratch) const;
     std::uint32_t* target(const UsseOperand& operand, unsigned offset);
     void gather(const UsseInstruction& op);
@@ -292,6 +305,7 @@ private:
     const UsseInstruction* pending_ = nullptr;  // the first of a pair: its result is in held_
     Uniforms* secondary_ = nullptr;
     std::unordered_map<std::uint64_t, std::uint32_t> local_;  // by address and lane
+    std::vector<Write> writes_;
     GpuView* memory_ = nullptr;
     unsigned lanes_ = 0;
 };

@@ -70,8 +70,8 @@ public:
     // which geometry is made from, one all others. A picture waits for those before it that it
     // has memory or a texture in common with. Until it is drawn, the memory that it is drawn to
     // is closed (core/ram_gate.h), so that nobody can tell.
-    // A picture whose programs read memory, or that goes to memory without gates, is drawn
-    // at once.
+    // A picture whose programs read memory or write to it, or that goes to memory without gates,
+    // is drawn at once.
     void apart(bool on);
     // The start of a new frame: waits for the pictures from before the last one, and throws
     // what was thrown for the first of them that failed. The same for all pictures.
@@ -142,7 +142,9 @@ private:
     void measure(Target& target, std::size_t draw, std::vector<Page>* pages);
     // Takes those that come before a part's end from a target
     std::vector<Draw> first_draws(Target& target, const Part& part);
-    void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere);
+    // each_tile: gets the program if it asks for the tile, so that it has to run again for each
+    void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere,
+                  std::shared_ptr<const UsseProgram>* each_tile = nullptr);
     std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, const Elsewhere& elsewhere,
                                             TextureCache::Later* later);
     // own: the picture that is given this as its background, and that
