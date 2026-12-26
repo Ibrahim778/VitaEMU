@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 
 #include "core/device.h"
@@ -26,6 +27,8 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override;
     void write(Addr offset, unsigned size, std::uint32_t value) override;
     void reset() override;
+
+    std::function<void()> before_write;  // what goes by them is still as it was
 
     // What was last written, of any kind; 0 if nothing was.
     std::uint32_t peek(Addr offset) const;

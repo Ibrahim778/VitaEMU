@@ -246,6 +246,11 @@ bool Dmac::move(Channel& channel, std::uint32_t until) {
     const std::optional<Addr> from = source_port(tag), to = target_port(tag);
     // At another rate only the first one's place counts: the others follow it.
     const std::uint64_t at = sound_frame(channel.began) + channel.before + channel.moved;
+    if (from && to) {
+        sound->pass(*from, *to, at, channel.rate, channel.before + channel.moved != 0, count);
+        channel.moved = until;
+        return true;
+    }
     std::vector<SoundFrame> frames(count);
     Bytes data(std::size_t{4} * count);
     if (from) {
@@ -257,7 +262,7 @@ bool Dmac::move(Channel& channel, std::uint32_t until) {
             frames[n / 2][n % 2] = static_cast<std::int16_t>(data[2 * n] | data[2 * n + 1] << 8);
     }
     if (to) {
-        sound->give(*to, at, channel.rate, channel.before + channel.moved != 0, frames);
+        sound->give(*to, at, channel.rate, channel.before + channel.moved != 0, std::move(frames));
     } else {
         for (std::size_t n = 0; n < 2 * std::size_t{count}; n++) {
             data[2 * n] = static_cast<std::uint8_t>(frames[n / 2][n % 2]);

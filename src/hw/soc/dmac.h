@@ -34,7 +34,11 @@ public:
     virtual unsigned order(std::optional<Addr> from) const = 0;
     // Frames that go over from this one on (sound_frame).
     virtual std::vector<SoundFrame> take(Addr from, std::uint64_t at, std::size_t count) = 0;
-    virtual void give(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, const std::vector<SoundFrame>& frames) = 0;
+    virtual void give(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, std::vector<SoundFrame> frames) = 0;
+    // From one device to another: nobody else sees these.
+    virtual void pass(Addr from, Addr to, std::uint64_t at, SoundRate rate, bool goes_on, std::size_t count) {
+        give(to, at, rate, goes_on, take(from, at, count));
+    }
 };
 
 class Dmac : public Device {

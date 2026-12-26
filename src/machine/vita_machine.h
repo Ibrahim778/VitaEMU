@@ -47,6 +47,7 @@
 #include "hw/usb/udc.h"
 #include "hw/usb/usb_hub.h"
 #include "host/usb/usb_host.h"
+#include "machine/audio_path.h"
 #include "machine/cmep_machine.h"
 
 namespace vitaemu {
@@ -158,6 +159,8 @@ public:
 
     // A model answers in the place of the GPU's own control program, its microkernel. Before the first `run`.
     void model_gpu_microkernel();
+    // The same for the program of the three audio mixers.
+    void model_mixers();
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
@@ -381,6 +384,7 @@ private:
     std::array<std::shared_ptr<I2c>, 2> i2c_;
     std::shared_ptr<OledPanel> oled_;
     std::shared_ptr<AudioCodec> codec_;
+    std::shared_ptr<AudioPath> sound_;
     std::unique_ptr<HdmiTransmitter> hdmi_;
     std::shared_ptr<Msif> msif_;
     void slot_is_free() const;  // std::logic_error if it is not

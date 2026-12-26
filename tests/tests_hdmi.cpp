@@ -416,9 +416,9 @@ void hdmi_in_the_machine() {
         CHECK(!m.cmep.diag.stopped());
     };
     play();
-    CHECK(heard == 192);
     chip(kMain, 0xD5, 1);
     play();
+    w(0xE0490024, 0);  // a change on the way of the sound: what was played until now is told of
     CHECK(heard == 192);
     CHECK(std::string(m.hdmi_dark()) == "the transmitter sends black" && !m.hdmi_picture(p));
     m.set_hdmi_cable(false);

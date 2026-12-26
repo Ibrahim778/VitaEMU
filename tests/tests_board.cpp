@@ -1112,7 +1112,7 @@ struct Ports : SoundPorts {
         taken.emplace_back(at, count);
         return std::vector<SoundFrame>(count, SoundFrame{0x0102, -2});
     }
-    void give(Addr, std::uint64_t at, SoundRate, bool, const std::vector<SoundFrame>& frames) override {
+    void give(Addr, std::uint64_t at, SoundRate, bool, std::vector<SoundFrame> frames) override {
         given.emplace_back(at, frames.size());
         first = frames[0];
     }

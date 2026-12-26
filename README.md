@@ -63,6 +63,11 @@ lists the milestones; 1 to 7 are done and 8 is under way. In the order of a boot
 | ARM, kernel | the kernel's modules, threads and drivers; the boot logo | [kernel-start.md](docs/boot/kernel-start.md) |
 | Shell | `SceShell` and the applications it starts, as user processes, drawing with the GPU | [gpu.md](docs/hardware/gpu.md) |
 
+Three parts can run the firmware's own program or let a model answer in its place: the system controller
+(`--syscon model`), the GPU's microkernel (`--gpu-model`) and the audio mixers (`--mixer-model`). The program is what runs
+if nothing is said. The other processors only run their firmware, and parts whose firmware is not in the update, such as
+the touch controllers and the kit's communication processor, are only models.
+
 The GPU's microkernel, a program of the firmware's that runs on the GPU itself and takes the driver's
 commands, runs too ([gpu.md](docs/hardware/gpu.md#the-microkernel)). The GPU's shader programs are run for
 what they are, in software, and what it draws was compared bit by bit with a dev kit's ([gpu.md](docs/hardware/gpu.md#what-was-measured)). How long that
@@ -82,8 +87,7 @@ A development kit's communication processor is a model ([debug-sdio.md](docs/har
 a port of this PC, where `vitaemu-kit` shows what the kernel and programs print.
 A kit can also do as a PlayStation TV ([below](#an-emulated-console)), with a controller, a LAN cable and a monitor.
 Sound goes the way it does in the console, through its two mixers to the codec, so the volume keys and mute work.
-Two parts of that are simplified: the mixers' program is recognised and only its volumes are applied, and the
-codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
+The mixers run the firmware's program ([audio.md](docs/hardware/audio.md#the-mixers)). The codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
 The cameras see a test card, or a made-up room round the console (`--scene room`), where Panoramic Camera takes and saves a full
 round. Films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
 The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p, 1080i or 480p.
@@ -216,7 +220,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
-            [--gpu-model]
+            [--gpu-model] [--mixer-model]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
@@ -255,6 +259,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   before that is installed again, or run with `--syscon model`, a stand-in that answers at once.
 - `--gpu-model` lets a model answer in the place of the GPU's microkernel. It knows less than the program
   does; use it only if a run stops in the program.
+- `--mixer-model` lets a model answer in the place of the audio mixers' program. The program needs a thread of
+  the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
   keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`

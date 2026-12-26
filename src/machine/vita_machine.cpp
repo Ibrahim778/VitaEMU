@@ -288,15 +288,16 @@ void VitaMachine::map_lowio() {
     i2c_[0]->attach(AudioCodec::kAddress, codec);
     arm_bus.map_device(0xE04DC000, 0x1000, clocks);
     arm_bus.map_device(0xE0490000, 0x1000, speakers);
-    const auto sound = std::make_shared<AudioPath>(cmep.diag, codec, clocks, speakers);
+    const auto sound = sound_ = std::make_shared<AudioPath>(cmep.diag, codec, clocks, speakers);
     sound->on_sound = [this](Picoseconds from, ByteSpan samples) {
         if (on_sound)
             on_sound(from, samples);
     };
     sound->on_digital_sound = [this](Picoseconds from, ByteSpan samples) {
-        if (on_hdmi_sound && !hdmi_dark())
+        if (on_hdmi_sound)
             on_hdmi_sound(from, samples);
     };
+    sound->digital_is_heard = [this] { return !hdmi_dark(); };
     // The codec sends to I2S port 1 while bit 0 of the port's 0x04 is set. Bluetooth's port and the modem's bring nothing.
     sound->on_record = [this, codec](Addr port, std::uint64_t at, std::size_t count) {
         std::uint32_t control = 0;
@@ -338,9 +339,13 @@ void VitaMachine::map_lowio() {
             dmac->keys = cmep.dma_keyring;
         if (n == 4) {
             dmac->sound = sound;
-            codec->before_change = [all = dmac.get()] { all->catch_up_sound(); };
+            const auto catch_up = [all = dmac.get(), path = sound.get()] {
+                all->catch_up_sound();
+                path->finish();
+            };
+            codec->before_change = clocks->before_write = speakers->before_write = catch_up;
             for (const auto& mixer : sound->mixers)
-                mixer->before_change = codec->before_change;
+                mixer->before_change = catch_up;
         }
         if (n == 6)
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
@@ -374,6 +379,8 @@ void VitaMachine::map_display() {
                 keep(head, lines);
             if (head == 0)
                 gpu_->frame();
+            if (head == 0)
+                sound_->hand_out(sound_frame(now()));
             if (head == 0 && on_picture)
                 on_picture();
         };
@@ -428,6 +435,7 @@ void VitaMachine::map_vip() {
 }
 
 void VitaMachine::model_gpu_microkernel() { gpu_->run_microkernel(false); }
+void VitaMachine::model_mixers() { sound_->run_programs(false); }
 
 void VitaMachine::map_gpu() {
     gpu_ = std::make_shared<Sgx>(arm_bus, cmep.diag, scheduler, [this] { return now(); });
@@ -1280,7 +1288,7 @@ VitaMachine::End VitaMachine::run(std::uint64_t max_instructions, std::optional<
     }
     until_.reset();
     if (end != End::Budget)
-        gpu_->finish();
+        gpu_->finish(), sound_->finish();
     return cmep.diag.stopped() ? End::Stopped : end;
 }
 

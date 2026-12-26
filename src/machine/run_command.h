@@ -117,6 +117,8 @@ struct RunRequest {
     bool sd_driver = false;
     // A model answers in the place of the GPU's own control program.
     bool gpu_model = false;
+    // The same for the program of the audio mixers.
+    bool mixer_model = false;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;

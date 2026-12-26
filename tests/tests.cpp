@@ -761,6 +761,8 @@ int main(int argc, char** argv) {
     register_ge_tests(all);
     register_kirk_tests(all);
     register_sound_tests(all);
+    register_lane_tests(all);
+    register_mixer_core_tests(all);
     register_hw_tests(all);
     register_gic_tests(all);
     register_machine_tests(all);

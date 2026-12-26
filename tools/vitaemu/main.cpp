@@ -69,7 +69,7 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--measure]\n"
+        "              [--gpu-model] [--mixer-model] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -178,6 +178,8 @@ void usage(std::FILE* to) {
         "--gpu-model lets a model answer in the place of the GPU's microkernel, the firmware's program\n"
         "       that runs on the GPU itself. It knows less than the program does: use it only if a run\n"
         "       stops in the program.\n"
+        "--mixer-model does the same for the program of the audio mixers. The program needs a thread\n"
+        "       of the PC for each mixer, the model next to nothing.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by. With --window it\n"
         "       runs as fast as it can; without --measure a window keeps to the PC's clock.\n"
@@ -204,7 +206,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -455,6 +457,7 @@ int run(const Options& options) {
         throw UsageError("--resume needs --keep-writes: a sleeping system counts on what it wrote to its storage");
     request.sd_card = options.count("sd-card") != 0;
     request.gpu_model = options.count("gpu-model") != 0;
+    request.mixer_model = options.count("mixer-model") != 0;
     if (options.count("sd-card") + options.count("sd-adapter") + options.count("memory-stick") > 1)
         throw UsageError("--sd-card, --sd-adapter and --memory-stick are for the same slot: it takes one of them");
     if (options.count("sd-wiring") && !options.count("sd-adapter"))

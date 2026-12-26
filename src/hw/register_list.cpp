@@ -26,6 +26,8 @@ std::uint32_t RegisterList::read(Addr offset, unsigned size) {
 void RegisterList::write(Addr offset, unsigned size, std::uint32_t value) {
     if (kind(offset, size) == Kind::ReadZero)
         throw UnmappedOffset(name_, offset);
+    if (before_write)
+        before_write();
     values_[offset] = value;
 }
 

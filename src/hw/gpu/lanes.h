@@ -7,15 +7,15 @@
 #include <cstdint>
 #include <limits>
 
+#include "common/always.h"
+
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>
 #define VITAEMU_EIGHTS 1
 #ifdef _MSC_VER
 #define VITAEMU_AVX2
-#define VITAEMU_ALWAYS __forceinline
 #else
 #define VITAEMU_AVX2 __attribute__((target("avx2,f16c")))
-#define VITAEMU_ALWAYS inline __attribute__((always_inline))
 #endif
 #endif
 
