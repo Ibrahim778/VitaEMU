@@ -368,10 +368,10 @@ void VitaMachine::map_display() {
         iftu_[head]->on_interrupt = [this, head](unsigned plane, bool level) { gic_->set_line(kIftuInterrupt[head] + plane, level); };
         iftu_[head]->scanning = [dsi = dsi_[head].get()] { return dsi->scanning(); };
         dsi_[head]->on_interrupt = [this, head](bool level) { gic_->set_line(kDsiInterrupt[head], level); };
-        dsi_[head]->on_fetch = [this, head] {
-            iftu_[head]->fetch();
-            if (now() >= keep_pictures_from && !iftu_[head]->picture(sent_[head]))
-                sent_[head] = {};
+        dsi_[head]->on_fetch = [this, head](Lines lines) {
+            iftu_[head]->fetch(lines);
+            if (now() >= keep_pictures_from)
+                keep(head, lines);
             if (head == 0)
                 gpu_->frame();
             if (head == 0 && on_picture)
@@ -726,6 +726,25 @@ bool VitaMachine::hdmi_picture(Picture& out) {
 bool VitaMachine::picture(Picture& out) { return oled_->shown() && dsi_[0]->running() && shown_by(0, out); }
 
 bool VitaMachine::glance(Glance& out) const { return oled_->shown() && dsi_[0]->running() && sent_[0].pixels.empty() && iftu_[0]->glance(out); }
+
+// Of a field only its own lines are new.
+void VitaMachine::keep(unsigned head, Lines lines) {
+    Picture& kept = sent_[head];
+    if (lines == Lines::All) {
+        if (!iftu_[head]->picture(kept))
+            kept = {};
+        return;
+    }
+    Picture now;
+    if (!iftu_[head]->picture(now)) {
+        kept = {};
+    } else if (kept.width != now.width || kept.height != now.height) {
+        kept = std::move(now);
+    } else {
+        for (std::size_t row = lines == Lines::Lower; row < now.height; row += 2)
+            std::copy_n(now.pixels.begin() + static_cast<std::ptrdiff_t>(row * now.width), now.width, kept.pixels.begin() + static_cast<std::ptrdiff_t>(row * now.width));
+    }
+}
 
 bool VitaMachine::shown_by(unsigned head, Picture& out) {
     if (sent_[head].pixels.empty())

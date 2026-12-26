@@ -19,6 +19,7 @@ constexpr Addr kToRgb = 0x104, kFromRgb = 0x130;
 constexpr std::uint32_t kFrame = 1;  // of the status: which bit it is is not known (docs/STANDINS.md, 99)
 constexpr std::uint32_t kUpperField = 5, kLowerField = 13;  // what starts the converter for one field; 1 for all
 constexpr Addr kSelect[2] = {0x10, 0x18};
+constexpr std::uint32_t kByFields[2] = {4, 0x10};  // of the word at 4: the plane is fetched field by field
 constexpr Addr kBlend = 0x20;
 // The lower two bits are the way, to the display driver too (docs/STANDINS.md, 343): 0 mixes by the
 // alpha, 2 adds what is multiplied already. Bit 2 only comes with the boot logo and changes nothing.
@@ -337,10 +338,12 @@ void IftuHead::stop(unsigned plane, const char* why) {
     diag_.stop("unknown picture", text);
 }
 
-void IftuHead::fetch() {
+void IftuHead::fetch(Lines lines) {
     if (!(control_[0] & 1))
         return;
     for (unsigned p = 0; p < 2; p++) {
+        if (planes_[p].engine.shows(control_[kSelect[p] / 4] & 1) && bool(control_[1] & kByFields[p]) != (lines != Lines::All))
+            return stop(p, "fields on one side of the head, and whole pictures on the other");
         planes_[p].bank = control_[kSelect[p] / 4] & 1;
         planes_[p].status |= kFrame;
         line(p);

@@ -931,7 +931,7 @@ void dsi_timing() {
     std::vector<std::pair<Picoseconds, bool>> line;
     std::vector<Picoseconds> fetched;
     dsi.on_interrupt = [&](bool level) { line.emplace_back(scheduler.now(), level); };
-    dsi.on_fetch = [&] { fetched.push_back(scheduler.now()); };
+    dsi.on_fetch = [&](Lines lines) { fetched.push_back(lines == Lines::All ? scheduler.now() : 0); };
     dsi.write(0x08, 4, 20);              // counts of a line
     dsi.write(0x0C, 4, 10);              // lines
     dsi.write(0x1C, 4, 2u << 16 | 9);    // the ones that show are between these
@@ -961,6 +961,68 @@ void dsi_timing() {
     CHECK(diag.stopped());
 }
 
+// Two fields make a picture of 1080 lines: each is fetched, and tells of its start, by itself. The words
+// for the second are left as they are when a picture without fields comes after.
+void dsi_fields() {
+    Diagnostics diag;
+    Scheduler scheduler;
+    Dsi dsi(1, 100, diag, scheduler, [&] { return scheduler.now(); });
+    using Times = std::vector<Picoseconds>;
+    std::map<unsigned, Times> told;
+    std::vector<std::pair<Picoseconds, Lines>> fetched;
+    dsi.on_interrupt = [&](bool level) {
+        if (!level)
+            return;
+        const std::uint32_t status = dsi.read(0x50, 4);
+        told[status].push_back(scheduler.now());
+        dsi.write(0x50, 4, status);
+    };
+    dsi.on_fetch = [&](Lines lines) { fetched.emplace_back(scheduler.now(), lines); };
+    dsi.write(0x04, 4, 3);
+    dsi.write(0x08, 4, 20);              // counts of a line
+    dsi.write(0x0C, 4, 13u << 16 | 7);   // lines of both, and of one
+    dsi.write(0x14, 4, 1u << 16 | 20);
+    dsi.write(0x1C, 4, 2u << 16 | 6);    // the ones that show: 3 to 5
+    dsi.write(0x20, 4, 9u << 16 | 13);   // and 10 to 12
+    dsi.write(0x40, 4, 8u << 16 | 2);
+    dsi.write(0x5C, 4, 7u << 16 | 1);
+    dsi.write(0x64, 4, 13u << 16 | 1);
+    dsi.write(0x60, 4, 9u << 16 | 1);
+    dsi.write(0x68, 4, 2u << 16 | 1);
+    dsi.write(0x6C, 4, 4u << 16 | 1);
+    dsi.write(0x70, 4, 11u << 16 | 1);
+    dsi.write(0x54, 4, 0xE);
+    dsi.write(0x00, 4, 1);
+    CHECK(!diag.stopped() && dsi.running() && !dsi.scanning());
+    scheduler.advance(8'100);            // line 5
+    CHECK(dsi.scanning() && dsi.read(0x4C, 4) == (1u << 31 | 5u << 16 | 2));
+    scheduler.advance(4'000);            // line 7, between the two
+    CHECK(!dsi.scanning() && dsi.read(0x4C, 4) == (7u << 16 | 2));
+    scheduler.advance(8'000);            // line 11
+    CHECK(dsi.scanning() && dsi.read(0x4C, 4) == (1u << 31 | 11u << 16 | 2));
+    scheduler.advance(27'900);           // into the second picture
+    CHECK((fetched == std::vector<std::pair<Picoseconds, Lines>>{{2'000, Lines::Upper}, {14'000, Lines::Lower}, {28'000, Lines::Upper}, {40'000, Lines::Lower}}));
+    CHECK((told[2] == Times{12'000, 24'000, 38'000} && told[4] == Times{2'000, 16'000, 28'000, 42'000} && told[8] == Times{6'000, 20'000, 32'000, 46'000}));
+    dsi.write(0x00, 4, 0);
+    dsi.write(0x04, 4, 0);
+    dsi.write(0x0C, 4, 13);
+    told.clear(), fetched.clear();
+    const Picoseconds from = scheduler.now();
+    dsi.write(0x00, 4, 1);
+    scheduler.advance(26'000);
+    CHECK((fetched == std::vector<std::pair<Picoseconds, Lines>>{{from + 2'000, Lines::All}}));
+    CHECK((told[2] == Times{from + 12'000} && told[4] == Times{from + 16'000} && told[8] == Times{from + 6'000} && !diag.stopped()));
+    for (const std::uint32_t mode : {1u, 2u}) {  // no driver asks for one of the two bits alone
+        Diagnostics other;
+        Dsi one(1, 100, other, scheduler, [&] { return scheduler.now(); });
+        one.write(0x04, 4, mode);
+        one.write(0x08, 4, 20);
+        one.write(0x0C, 4, 13u << 16 | 7);
+        one.write(0x00, 4, 1);
+        CHECK(other.stopped());
+    }
+}
+
 }  // namespace
 
 void register_display_tests(std::map<std::string, std::function<void()>>& tests) {
@@ -984,4 +1046,5 @@ void register_display_tests(std::map<std::string, std::function<void()>>& tests)
     tests["iftu_fields_as_on_a_kit"] = iftu_fields_as_on_a_kit;
     tests["iftu_values"] = iftu_values;
     tests["dsi_timing"] = dsi_timing;
+    tests["dsi_fields"] = dsi_fields;
 }

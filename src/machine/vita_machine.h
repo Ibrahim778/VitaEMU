@@ -405,6 +405,7 @@ private:
     std::unique_ptr<Kermit> kermit_;
     bool psp_started_ = false;            // its core has been let go at least once
     std::array<std::shared_ptr<IftuHead>, 2> iftu_;
+    void keep(unsigned head, Lines lines);
     bool shown_by(unsigned head, Picture& out);
     std::array<Picture, 2> sent_;  // the last of each head, if it is kept
     std::shared_ptr<Sgx> gpu_;

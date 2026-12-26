@@ -91,7 +91,6 @@ void hdmi_registers() {
     CHECK(stops([](Rig& r) { r.w(kMain, 0xE1, 0x78); }, "address"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0xFE, 1); }, "CEC map, register 0xfe"));
     CHECK(stops([](Rig& r) { r.r(kCec, 0xFE); }, "CEC map, register 0xfe"));
-    CHECK(stops([](Rig& r) { r.w(kCec, 0x25, 0x92); }, "interlaced"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0x81, 1); }, "message"));
     CHECK(stops([](Rig& r) { r.w(kCec, 0x55, 0x80); }, "test picture"));
     CHECK(stops([](Rig& r) { r.w(kEdid, 0, 1); }, "EDID map"));
@@ -222,6 +221,8 @@ void hdmi_shows() {
     CHECK(why() == "the transmitter sends black");
     t.w(kMain, 0xD5, 0);
     CHECK(why().empty());
+    t.w(kCec, 0x25, 0x92);  // two fields to a picture
+    CHECK(why().empty() && !t.diag.stopped());
     t.w(kMain, 0x41, 0x50);
     CHECK(why() == "the transmitter is off" && t.r(kMain, 0x9E) == 0);
     // Colours go as they come. The other ways of sending them are not modelled
@@ -275,10 +276,14 @@ void hdmi_monitor() {
     while (at < 128u + e[130]) {
         const unsigned tag = e[at] >> 5, size = e[at] & 0x1F;
         hdmi += tag == 3 && size == 5 && e[at + 1] == 0x03 && e[at + 2] == 0x0C && e[at + 3] == 0x00;
-        pictures += tag == 2 && (e[at + 1] & 0x7F) == 4 && e[at + 2] == 2;
+        pictures += tag == 2 && size == 3 && (e[at + 1] & 0x7F) == 4 && e[at + 2] == 2 && e[at + 3] == 5;  // 720p, 480p, 1080i
         at += 1 + size;
     }
     CHECK(at == 128u + e[130] && hdmi == 1 && pictures == 1 && Bytes(t, t + 18) == Bytes(e.begin() + at, e.begin() + at + 18));
+    // Then the one with fields, whose lines are those of one: 2200 x 562.5, of which 1920 x 540 show
+    const std::uint8_t* i = e.data() + at + 18;
+    CHECK((i[0] | i[1] << 8) == 7425 && (i[2] | (i[4] >> 4) << 8) == 1920 && (i[3] | (i[4] & 0xF) << 8) == 280 && (i[5] | (i[7] >> 4) << 8) == 540 && i[6] == 22);
+    CHECK(i[8] == 88 && i[9] == 44 && i[10] == 0x25 && i[17] == 0x9E);
 }
 
 void pixel_clocks() {
@@ -308,7 +313,7 @@ void dsi_clock_of_the_mode() {
     CountTime clock{};
     dsi.count_clock = [&] { return clock; };
     std::vector<Picoseconds> fetched;
-    dsi.on_fetch = [&] { fetched.push_back(scheduler.now()); };
+    dsi.on_fetch = [&](Lines) { fetched.push_back(scheduler.now()); };
     dsi.write(0x08, 4, 3300);  // 1280 x 720 with its blanking
     dsi.write(0x0C, 4, 750);
     dsi.write(0x40, 4, 1);
@@ -420,6 +425,61 @@ void hdmi_in_the_machine() {
     CHECK(m.cmep.gpio(0).level(13) && std::string(m.hdmi_dark()) == "nothing is plugged in");
 }
 
+// A picture in two fields: each takes the buffer that is chosen as it begins, and its own lines of it.
+void hdmi_fields() {
+    VitaMachine m;
+    m.attach_hdmi();
+    m.set_hdmi_cable(true);
+    const auto w = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
+    const auto chip = [&](unsigned map, unsigned at, unsigned value) {
+        w(armmap::i2c0 + 0x10010, map >> 1);
+        w(armmap::i2c0 + 0x10000, at);
+        w(armmap::i2c0 + 0x10000, value);
+        w(armmap::i2c0 + 0x10014, 0x202);
+        w(armmap::i2c0 + 0x10014, 0x04);
+    };
+    chip(kMain, 0xE1, kCec);
+    chip(kMain, 0x41, 0x10);
+    chip(kCec, 0x03, 0x89);
+    chip(kCec, 0x25, 0x92);
+    chip(kMain, 0x57, 0x08);
+    w(0xE3103140, 0x2B);  // 74.25 MHz: 1920 x 1080 with its blanking, 60 fields a second
+    const std::pair<Addr, std::uint32_t> timing[] = {{0x04, 3}, {0x08, 4400}, {0x0C, 1125u << 16 | 563}, {0x1C, 20u << 16 | 561}, {0x20, 583u << 16 | 1124}, {0x40, 576u << 16 | 13}};
+    for (const auto& [offset, value] : timing)
+        w(armmap::dsi0 + 0x10000 + offset, value);
+    // Two buffers of 1 x 4, each of one colour
+    const std::uint32_t one = 0xFF11'1111, two = 0xFF22'2222;
+    for (Addr n = 0; n < 4; n++)
+        w(armmap::dram + 4 * n, one), w(armmap::dram + 0x100 + 4 * n, two);
+    for (Addr bank = 0; bank < 2; bank++) {
+        const std::pair<Addr, std::uint32_t> all[] = {{0x00, armmap::dram + 0x100 * bank}, {0x40, 0x10}, {0x44, 1}, {0x48, 4}, {0xA0, 0x2000}, {0xA4, 1}, {0xA8, 4}, {0xC0, 0x10000}, {0xC4, 0x10000}};
+        for (const auto& [offset, value] : all)
+            w(armmap::iftu0 + 0x10200 + 0x100 * bank + offset, value);
+    }
+    for (const Addr factor : {0x138, 0x148, 0x158})
+        w(armmap::iftu0 + 0x10000 + factor, 0x200);
+    w(armmap::iftu0 + 0x1015C, 0x3FF);
+    w(armmap::iftu0 + 0x10164, 0x3FF);
+    w(armmap::iftu0 + 0x12004, 4);  // plane A by fields
+    w(armmap::iftu0 + 0x12000, 1);
+    w(armmap::dsi0 + 0x10000, 1);
+    m.keep_pictures_from = 0;
+    Picture p;
+    using Pixels = std::vector<std::uint32_t>;
+    m.scheduler.advance(10 * kMs);
+    CHECK((!m.cmep.diag.stopped() && m.hdmi_picture(p) && p.height == 4 && p.pixels == Pixels{one, one, one, one}));
+    w(armmap::iftu0 + 0x12010, 1);  // the other buffer, from the second field on
+    CHECK((m.hdmi_picture(p) && p.pixels == Pixels{one, one, one, one}));
+    m.scheduler.advance(10 * kMs);
+    CHECK((m.hdmi_picture(p) && p.pixels == Pixels{one, two, one, two}));
+    m.scheduler.advance(17 * kMs);
+    CHECK((m.hdmi_picture(p) && p.pixels == Pixels{two, two, two, two} && !m.cmep.diag.stopped()));
+    // One side with fields and the other without: nobody asks for that
+    w(armmap::iftu0 + 0x12004, 0);
+    m.scheduler.advance(17 * kMs);
+    CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail.find("fields") != std::string::npos);
+}
+
 void hdmi_script() {
     Controls start;
     start.hdmi_cable = true;
@@ -445,5 +505,6 @@ void register_hdmi_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["pixel_clocks"] = pixel_clocks;
     tests["dsi_clock_of_the_mode"] = dsi_clock_of_the_mode;
     tests["hdmi_in_the_machine"] = hdmi_in_the_machine;
+    tests["hdmi_fields"] = hdmi_fields;
     tests["hdmi_script"] = hdmi_script;
 }

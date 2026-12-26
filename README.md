@@ -86,7 +86,7 @@ Two parts of that are simplified: the mixers' program is recognised and only its
 codec's own sound processor is left out. Headphones can be plugged in and take the sound over; a headset's microphone is heard too.
 The cameras see a test card, or a made-up room round the console (`--scene room`), where Panoramic Camera takes and saves a full
 round. Films they take are recorded and played back, with the sound of a file you choose (`--microphone`).
-The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p.
+The battery can empty and charge (`--battery`), and the kit's HDMI socket shows its picture on a monitor made of a file (`--hdmi`), at 720p, 1080i or 480p.
 When the kernel crashes, its own crash screen comes up, and its memory dump and restart work.
 The motion sensor chip runs its own firmware on a Cortex-M3 core ([motion.md](docs/hardware/motion.md)) and feels how you
 hold the console, which the mouse, `T` and `G` decide.
@@ -303,7 +303,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   battery then empties, and charges with the USB cable or the charger. The console sleeps by itself at about 11 %,
   and below about 12 % it only switches on with the charger: `0 charger in` in the input.
 - `--hdmi <file>` connects a monitor to the kit's HDMI socket and writes what it shows at the end of the run to a PNG file.
-  The firmware switches HDMI on by itself, at 720p, and sends its sound there. There is no HDCP.
+  The firmware switches HDMI on by itself, at 720p, and sends its sound there. As a PlayStation TV it also has 1080i and
+  480p, in Settings under Sound & Display. There is no HDCP.
 - `--sd-card <file>` puts an ordinary SD card into the memory card slot; see "A memory card" below. `sd card out` and
   `sd card in` in an `--input` file move it.
 - `--sd-adapter <file>` puts an SD card there on a passive adapter, which is wires, resistors and a diode. The console's own

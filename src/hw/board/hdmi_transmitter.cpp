@@ -259,8 +259,6 @@ void HdmiTransmitter::write_cec(std::uint8_t at, std::uint8_t value) {
         return unknown(kCec, at, "before the map has its address", value);
     if (!cec_setting(at))
         return unknown(kCec, at, "not one that is modelled", value);
-    if (at == kFormat && (value & 0x80))
-        return unknown(kCec, at, "an interlaced picture", value);
     if (at == kTest && (value & 0x80))
         return unknown(kCec, at, "a test picture of its own", value);
     if (at == kTransmit && (value & 1))

@@ -54,13 +54,14 @@ What has an effect, in the main map:
 
 In the other, `0x03` bit 7 switches the output on, and the numbers in `0x28`-`0x37` say what the timing is.
 The other registers that the driver has are kept, and do nothing here. Any further one stops the run, as
-do an interlaced picture, a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
+do a test picture, a message over CEC, and colours sent as Y, Cb and Cr (`0x16`, `0x55`).
 The driver uses CEC only on a real PS TV, or on a kit that does as one (DIP switch 152) and has QA flags. A console made here has none.
 
 ## The monitor
 
-Nobody's: maker `ZZZ`, made up. It takes 1280 x 720 and 720 x 480 at 60 Hz and stereo sound, and says it
-is HDMI. It has no HDCP, and the transmitter no key: nothing is made up for either
+Nobody's: maker `ZZZ`, made up. It takes 1280 x 720, 720 x 480 and, in two fields, 1920 x 1080, all at 60 Hz, and stereo
+sound, and says it is HDMI. A picture in fields is written as the last two of them, line by line
+([display.md](display.md#pictures-in-two-fields)). It has no HDCP, and the transmitter no key: nothing is made up for either
 (`STANDINS.md`, 237). The kit's firmware does not ask for HDCP: in a run it never sets `0xAF` bit 7, and it
 lets the picture through. A retail PlayStation TV always asks, by the wiki, and its transmitter
 shows nothing without it; such a console would stay dark here.
@@ -91,5 +92,5 @@ gets silence. `--sound` and `--window` have both, so nothing is lost when the ca
 ([audio.md](audio.md); `STANDINS.md`, 239).
 
 Tested by `hdmi_registers`, `hdmi_hot_plug`, `hdmi_interrupt_enables`, `hdmi_without_hdcp`, `hdmi_shows`,
-`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
+`hdmi_range`, `hdmi_monitor`, `hdmi_in_the_machine`, `hdmi_fields`, `hdmi_script`, `pixel_clocks`, `dsi_clock_of_the_mode`,
 `sound_over_hdmi` and `gpio_level_interrupts`.

@@ -81,7 +81,7 @@ public:
     std::function<bool()> scanning;     // a picture is on its way out
     VipMemory vip_memory;
 
-    void fetch();                       // a new picture begins: the chosen banks are taken
+    void fetch(Lines lines = Lines::All);  // a new picture or field begins: the chosen banks are taken
     // What is shown now, from the memory as it is. Nothing: false.
     bool picture(Picture& out);
     // The same, to be drawn later. False: nothing is shown, or it is for picture() to say.

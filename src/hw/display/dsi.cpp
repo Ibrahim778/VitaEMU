@@ -7,8 +7,8 @@ namespace vitaemu {
 
 namespace {
 
-constexpr Addr kControl = 0x000, kMode = 0x004, kAcross = 0x008, kDown = 0x00C, kActive = 0x01C, kFetch = 0x040, kPending = 0x048,
-               kPosition = 0x04C, kStatus = 0x050, kEnable = 0x054, kFieldStart = 0x05C, kActiveStart = 0x060, kFieldControl = 0x06C,
+constexpr Addr kControl = 0x000, kMode = 0x004, kAcross = 0x008, kDown = 0x00C, kActive = 0x01C, kActiveSecond = 0x020, kFetch = 0x040, kPending = 0x048,
+               kPosition = 0x04C, kStatus = 0x050, kEnable = 0x054, kFieldStart = 0x05C, kActiveStart = 0x060, kSecond = 0x008, kFieldControl = 0x06C, kFieldControlSecond = 0x070,
                kLink = 0x410, kLinkInterrupt = 0x414, kProgram = 0x500, kReset = 0x504, kProgramStart = 0x508, kLinkClear = 0x50C,
                kCommand = 0x510, kDrop = 0x514, kCommandMode = 0x51C;
 constexpr std::uint32_t kReady = 0x100000, kNothingReceived = 0x20;
@@ -16,11 +16,12 @@ constexpr std::uint32_t kBlanked = 1u << 24, kBlank = 0x18000001;  // the end of
 constexpr std::uint32_t kLine = 0x1FFF;
 constexpr std::size_t kLongestProgram = 1024;
 
+// Where a status comes: once in a picture, or once in each of its two fields.
 struct Mark {
-    Addr word;
+    Addr word, second;
     std::uint32_t status;
 };
-constexpr Mark kMarks[] = {{kFieldStart, 2}, {kActiveStart, 4}, {kFieldControl, 8}};
+constexpr Mark kMarks[] = {{kFieldStart, kFieldStart + kSecond, 2}, {kActiveStart, kActiveStart + kSecond, 4}, {kFieldControl, kFieldControlSecond, 8}};
 
 std::string hex(std::uint32_t v) {
     char text[16];
@@ -69,11 +70,16 @@ std::uint64_t Dsi::count() const {
     return now < began_ ? 0 : (now - began_) * clock_.under / clock_.over;
 }
 
+std::uint32_t Dsi::rows() const { return (fields() ? at(kDown) >> 16 : at(kDown)) & kLine; }
+
 bool Dsi::scanning() const {
     if (!running_)
         return false;
     const std::uint64_t at_now = count();
-    return at_now >= place((at(kFetch) & kLine) << 16) && at_now < std::uint64_t{at(kActive) & kLine} * at(kAcross);
+    const auto between = [&](std::uint32_t fetch, std::uint32_t active) {
+        return at_now >= place((fetch & kLine) << 16) && at_now < std::uint64_t{active & kLine} * at(kAcross);
+    };
+    return between(at(kFetch), at(kActive)) || (fields() && between(at(kFetch) >> 16, at(kActiveSecond)));
 }
 
 // The next place at which something happens, after the one that was last.
@@ -89,9 +95,12 @@ void Dsi::arrange() {
             to = p;
     };
     for (const Mark& m : kMarks)
-        if (at(m.word))
-            consider(place(at(m.word)));
+        for (const Addr word : {m.word, m.second})
+            if (at(word) && (word == m.word || fields()))
+                consider(place(at(word)));
     consider(place((at(kFetch) & kLine) << 16));
+    if (fields())
+        consider(place(at(kFetch) & kLine << 16));
     next_ = to;
     const Picoseconds when = began_ + span(to), now = scheduler_.now();
     event_ = scheduler_.schedule(when > now ? when - now : 0, [this] { due(); });
@@ -104,17 +113,20 @@ void Dsi::due() {
     const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross);
     if (next_ >= whole) {
         began_ += span(whole);
-        lines_ = at(kDown) & kLine;
+        lines_ = rows();
         next_ = 0;
         return arrange();
     }
     const std::uint64_t here = next_++;
+    const auto comes = [&](Addr word) { return at(word) && place(at(word)) == here; };
     for (const Mark& m : kMarks)
-        if (at(m.word) && place(at(m.word)) == here)
+        if (comes(m.word) || (fields() && comes(m.second)))
             status_ |= m.status;
     line();
     if (place((at(kFetch) & kLine) << 16) == here && on_fetch)
-        on_fetch();
+        on_fetch(fields() ? Lines::Upper : Lines::All);
+    if (fields() && place(at(kFetch) & kLine << 16) == here && on_fetch)
+        on_fetch(Lines::Lower);
     arrange();
 }
 
@@ -123,13 +135,13 @@ void Dsi::start() {
         clock_ = count_clock();
     if (!clock_.over)
         return unknown(count_clock ? "started without a clock" : "started, and nothing is connected to it");
-    if (at(kMode) & 3)
-        return unknown("an interlaced picture");
-    if (at(kAcross) < 16 || (at(kDown) & kLine) < 2)
+    if ((at(kMode) & 3) == 1 || (at(kMode) & 3) == 2)
+        return unknown("one of the two bits for a picture in fields");
+    if (at(kAcross) < 16 || rows() < 2)
         return unknown("started without a size");
     running_ = true;
     began_ = now_();
-    lines_ = at(kDown) & kLine;
+    lines_ = rows();
     next_ = 0;
     arrange();
 }
@@ -151,7 +163,8 @@ std::uint32_t Dsi::read(Addr offset, unsigned size) {
             return 0;
         const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross), p = count() % whole;
         const std::uint32_t row = static_cast<std::uint32_t>(p / at(kAcross)) + 1, column = static_cast<std::uint32_t>(p % at(kAcross)) + 1;
-        const bool shows = row > (at(kActive) >> 16 & kLine) && row < (at(kActive) & kLine) && column > (at(0x14) >> 16) && column < (at(0x14) & 0xFFFF);
+        const auto within = [&](std::uint32_t active) { return row > (active >> 16 & kLine) && row < (active & kLine); };
+        const bool shows = (within(at(kActive)) || (fields() && within(at(kActiveSecond)))) && column > (at(0x14) >> 16) && column < (at(0x14) & 0xFFFF);
         return (shows ? 1u << 31 : 0) | row << 16 | column;
     }
     case kStatus: return status_;

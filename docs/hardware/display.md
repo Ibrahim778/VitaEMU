@@ -130,6 +130,24 @@ clock of its own ([hdmi.md](hdmi.md)).
 The events come at their places in simulated time, for the panel 59.9 pictures a second
 (`STANDINS.md`, 98).
 
+### Pictures in two fields
+
+A television's 1080i has 1125 lines for a picture, and sends the lines 0, 2, ... first and 1, 3, ... half a picture later. With
+bits 0 and 1 of `0x004` set, which only come together, head 1 does so. The upper half of `0x00C` then has the lines of
+the picture, the lower half those of a field, and most places come twice:
+
+| | Upper field | Lower field |
+|---|---|---|
+| lines that show | `0x01C` | `0x020` |
+| the IFTU begins to fetch | `0x040`, lower half | `0x040`, upper half |
+| bit 1 of the status | `0x064` | `0x05C` |
+| bit 2 | `0x068` | `0x060` |
+| bit 3 | `0x06C` | `0x070` |
+
+So each field counts as a picture for whoever waits for one: 59.94 in a second. With a picture that is not in fields the words for
+the second one keep what they had, and have no effect. The IFTU has to fetch by field too, and takes the
+bank that is chosen for each field by itself; only one of the two set that way stops the run.
+
 ## The panel
 
 An OLED panel by its command side: SPI controller 2, units of nine bits, the first of them 0
@@ -182,5 +200,5 @@ backlight is a chip at `0xC8` on I2C bus 1, not the PWM block: register 5 is the
 64 every 16 ms, register 14 switches it on. DSI has 1120 clocks in a line and 585 lines, where the OLED has 1050 and 594 (the wiki).
 
 Tested by `picture_formats`, `iftu_planes`, `iftu_quick_planes`, `iftu_mixes`, `iftu_converts`, `iftu_matrices`,
-`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_colours`, `iftu_as_on_a_kit`, `iftu_fields_as_on_a_kit`, `iftu_values`, `dsi_timing`, `oled_panel_commands`,
+`iftu_kinds`, `iftu_fields`, `iftu_places`, `iftu_colours`, `iftu_as_on_a_kit`, `iftu_fields_as_on_a_kit`, `iftu_values`, `dsi_timing`, `dsi_fields`, `oled_panel_commands`,
 `png_layout` and `ernie_real_no_lcd_board`.
