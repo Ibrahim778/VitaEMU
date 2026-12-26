@@ -421,7 +421,10 @@ void gpu_usse_which_core() {
     const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({{0xA883'0086, 0x5224'36D1}, kEnd}), true);
     lab.uniforms[16] = 0x1234, lab.uniforms[17] = ~0u;
     lab.machine.run(program, lab.uniforms, {}, 1, &view, false);
-    CHECK(lab.uniforms[17] == 0);
+    CHECK(program.asks_where && lab.uniforms[17] == 0);
+    lab.uniforms[UsseMachine::kCore] = 2, lab.uniforms[UsseMachine::kPipe] = 3;
+    lab.machine.run(program, lab.uniforms, {}, 1, &view, false);
+    CHECK(lab.uniforms[17] == 2 * 0x1234 + 3);
 }
 
 // Sums, products and functions of 32-bit floats: hashes of what a dev kit's shaders gave for the same

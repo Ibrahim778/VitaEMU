@@ -27,7 +27,8 @@ public:
     // shape before it. more(core, part) is called for each page that it needs.
     template <typename More>
     void shape(int left, int top, int right, int bottom, unsigned corners, unsigned added, More&& more) {
-        const unsigned core = shapes_++ / kPortion % kCores;
+        const unsigned core = core_of(0);
+        shapes_++;
         for (int down = part_of(down_, top); down <= part_of(down_, bottom); down++)
             for (int across = part_of(across_, left); across <= part_of(across_, right); across++) {
                 const unsigned part = static_cast<unsigned>(down * 4 + across);
@@ -35,6 +36,8 @@ public:
                     corners, added, [&] { more(core, part); });
             }
     }
+    // Which core has the shape that is so many after the last one
+    unsigned core_of(std::uint32_t after) const { return (shapes_ + after) / kPortion % kCores; }
     // All is drawn: whatever comes starts pages of its own.
     void forget() { parts_ = {}; }
 

@@ -75,7 +75,8 @@ struct Decoder {
             bank = bank == Bank::Primary ? Bank::Secondary : Bank::Primary;
         const std::uint32_t first = doubled && !long_number ? 60 : 124;
         if (bank == Bank::Constant && !doubled && (n == kPipeNumber || n == kCoreNumber)) {
-            o.bank = Bank::Immediate;  // there is one of each, number 0
+            o.bank = Bank::Secondary;
+            o.reg = static_cast<std::uint8_t>(n == kPipeNumber ? UsseMachine::kPipe : UsseMachine::kCore);
             return o;
         }
         if (bank == Bank::Temporary && n >= first) {
@@ -818,8 +819,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             // The most that one instruction reads or writes from a register on, and more
             constexpr unsigned kReach = 16;
             for (const UsseOperand* o : {&i.target, &i.source[0], &i.source[1], &i.source[2]})
-                if (o->bank == Bank::Primary)
+                if (o->bank == Bank::Primary) {
                     out.primaries = std::min(std::max(out.primaries, o->reg + i.repeat + kReach), kUsseRegisters);
+                } else if (o->bank == Bank::Secondary && o->reg >= kUsseRegisters) {
+                    if (o == &i.target || i.repeat > 1)
+                        throw GpuUnknown("a shader that does more than read where it runs");
+                    out.asks_where = true;
+                }
         }
         UsseMachine::prepare(out);
     };

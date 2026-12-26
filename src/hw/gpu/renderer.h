@@ -107,11 +107,16 @@ private:
         std::uint64_t began = 0, ended = 0;    // in clocks of its geometry
         std::uint64_t at(std::size_t shape) const { return began + (corners.empty() ? 0 : (ended - began) * shape * ends / corners.size()); }
     };
+    // Once a program asks where it runs: its uniforms on every other pipe, for they may follow from that. Those of
+    // pipe 0 of core 0 are apart, and all there is for programs that do not ask.
+    using Elsewhere = std::vector<UsseMachine::Uniforms>;
+    static void spread(const UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere);
     // Of a picture that is drawn in parts: whether memory has the depth of 32 x 32 samples, line by line
     using DepthParts = std::vector<std::uint8_t>;
     struct Target {
         State state;
         UsseMachine::Uniforms uniforms{};  // of the vertices
+        Elsewhere elsewhere;
         std::vector<Draw> draws;
         std::uint32_t screen = 0, samples = 0, places = 0;
         GeometrySize size;
@@ -130,8 +135,9 @@ private:
     void measure(Target& target, std::size_t draw, std::vector<Page>* pages);
     // Takes those that come before a part's end from a target
     std::vector<Draw> first_draws(Target& target, const Part& part);
-    void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms);
-    std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, TextureCache::Later* later);
+    void run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere);
+    std::vector<const Texture*> textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, const Elsewhere& elsewhere,
+                                            TextureCache::Later* later);
     // own: the picture that is given this as its background
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later,
                     const Picture* own = nullptr);

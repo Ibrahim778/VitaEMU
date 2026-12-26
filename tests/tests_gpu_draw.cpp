@@ -468,7 +468,7 @@ void gpu_picture_same_every_way() {
             }
             s.draw(vertices, indices);
         }
-        s.detail_words = {{0, counts}};
+        s.detail_words = {{0, counts}, {1, counts}, {2, counts}, {3, counts}};  // one table for all four cores
         s.render();
         Words out;
         for (std::uint32_t n = 0; n < Scene::kWidth * Scene::kHeight; n++)
@@ -1283,11 +1283,58 @@ void gpu_picture_mask_and_visibility() {
     const std::uint32_t counts = s.put(Words(32, 5), 16);
     s.state_words = {{1, 7}};
     s.front = 0x00C0'0000 | 0x10'0000 | 0x4000;  // counted into counter 7
-    s.detail_words = {{0, counts}};
+    // Four tables of eight
+    s.detail_words = {{0, counts}, {1, counts + 32}, {2, counts + 64}, {3, counts + 96}};
     s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
     s.render();
     CHECK(s.at(5, 5) == 0xFF00'00FF && s.at(60, 5) == 0xFF00'0000);
-    CHECK(s.memory().word(counts + 4 * 7) == 5 + 40 * 48 && s.memory().word(counts) == 5);
+    // The tiles go to the cores in turns, three in each of two lines, and each counts what it saw
+    const auto seen = [&](unsigned core) { return s.memory().word(counts + 32 * core + 4 * 7) - 5; };
+    CHECK(seen(0) == 32 * 32 + 8 * 16 && seen(1) == 8 * 32 && seen(2) == 0 && seen(3) == 32 * 16);
+    CHECK(seen(0) + seen(1) + seen(2) + seen(3) == 40 * 48 && s.memory().word(counts) == 5);
+}
+
+// Programs that ask which core and which pipe they run on: a quarter of a tile is a pipe's
+void gpu_picture_where() {
+    // sa18, or pa18, = the low half of sa16, or pa16, * the core's number + the pipe's
+    constexpr std::array<std::uint32_t, 2> kWhere{0xA883'0086, 0x5244'36D1};
+    const auto move = [](unsigned to, unsigned bank, unsigned from) {  // four registers
+        return op(0x07, {{40, 5}, {35, 4}, {32, to < 16 ? 1 : kPrimary}, {30, bank}, {24, to < 16 ? 1 : 15}, {18, to / 2}, {6, from / 2}});
+    };
+    for (const bool once : {true, false}) {
+        Scene s;
+        s.iterate = 0;
+        s.constants = {0x100};
+        if (once)
+            s.once = {kStart, kWhere, kEnd}, s.pixels = {kStart, move(0, kSecondary, 18), kEnd};
+        else
+            s.pixels = {kStart, move(16, kSecondary, 16), kWhere, move(0, kPrimary, 18), kEnd};
+        s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
+        s.render();
+        for (unsigned y = 0; y < Scene::kHeight; y++)
+            for (unsigned x = 0; x < Scene::kWidth; x++)
+                CHECK(s.at(x, y) == (y / 32 * 3 + x / 32) % 4 * 0x100 + y % 32 / 16 * 2 + x % 32 / 16);
+    }
+    // And of vertices: the red of each is 1/2 + (4 * core + pipe) / 64
+    Scene s;
+    s.corners_program = {kStart, move(16, kSecondary, 16), kWhere,
+                         op(0x1A, {{32, kPrimary}, {21, 4}, {34, 1}, {30, kPrimary}, {28, kPrimary}, {14, 18}, {7, 17}, {0, 19}}),  // pa4 = pa18 * pa17 + pa19
+                         {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
+    const auto load = s.small({s.put({4, 0x4'0000, 0, 0x3F00'0000}), 3 | 16 << 8, 0, 0}, {0x0700'0103});
+    s.stream = {0x4000'0000 | load.at >> 4, load.size << 27 | 0xE000};
+    Words vertices, indices;
+    for (unsigned n = 0; n < 400; n++) {
+        // Three of them cover a third of the picture each, the others nothing
+        const int third = n == 0 ? 0 : n == 22 ? 1 : n == 342 ? 2 : -1;
+        const float left = third < 0 ? 5.0f : -1.0f + static_cast<float>(third) * 2 / 3;
+        const Words shape = corners({corner(left, -1, 0, 1, 0, 0, 0, 1), corner(left + 0.6f, -1, 0, 1, 0, 0, 0, 1), corner(left, 1, 0, 1, 0, 0, 0, 1)});
+        vertices.insert(vertices.end(), shape.begin(), shape.end());
+        indices.insert(indices.end(), {3 * n, 3 * n + 1, 3 * n + 2});
+    }
+    s.draw(vertices, indices);
+    s.render();
+    const auto where = [&](unsigned x) { return static_cast<int>(std::lround((static_cast<double>(s.at(x, 40) & 0xFF) / 255 - 0.5) * 64)); };
+    CHECK(where(2) == 0 && where(29) == 1 && where(56) == 4);  // vertices 0, 66 and 1026
 }
 
 // Two samples, one lower and further right than the other: an edge between their places either way
@@ -1358,7 +1405,7 @@ void gpu_picture_memory_set_and_link() {
     s.outputs = 8u << 24 | 0x1800;
     s.state_words = {{1, 7}};
     s.front = 0x00C0'0000 | 0x10'0000 | 0x4000 | 0x4'0000;
-    s.detail_words = {{0, counts}};
+    s.detail_words = {{0, counts}, {1, counts + 32}, {2, counts + 64}, {3, counts + 96}};
     s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
     // The drawing is in a list of its own, which the stream goes to and which goes back
     const std::uint32_t main = s.put({0, 0xC000'0000});
@@ -1369,6 +1416,7 @@ void gpu_picture_memory_set_and_link() {
     s.render();
     CHECK(s.at(40, 20) == 0xFF33'2211);
     CHECK(s.memory().word(counts + 4 * 7) == 1 && s.memory().word(counts) == 5);
+    CHECK(s.memory().word(counts + 32 + 4 * 7) == 1 && s.memory().word(counts + 96 + 4 * 7) == 1);  // by each core that saw it
 }
 
 // What is drawn to a surface is what the texture of the same format reads: every format that is
@@ -2098,6 +2146,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
     tests["gpu_picture_only_depth"] = gpu_picture_only_depth;
     tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
+    tests["gpu_picture_where"] = gpu_picture_where;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;

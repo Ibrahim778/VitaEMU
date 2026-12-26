@@ -105,6 +105,9 @@ struct Scene : World {
     // What a pixel is given instead, how (0: it is given nothing), and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
+    // Constants of the pixels' program, from sa16 on, and a program that runs once and may change them
+    Words constants;
+    std::vector<std::array<std::uint32_t, 2>> once;
     // A texture that is fetched for the pixels, and how: bits of the instruction that does it
     Words texture;
     std::uint32_t sampling = 0;
@@ -119,7 +122,11 @@ struct Scene : World {
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
-        const auto nothing = small({}, {});
+        auto nothing = small({}, {});
+        if (!constants.empty()) {
+            const std::uint32_t from = put(constants), many = static_cast<std::uint32_t>(constants.size() - 1) | 16 << 8;
+            nothing = once.empty() ? small({from, many, 0, 0}, {0x0700'0103}) : small({from, many, 0, 0, shader(once), 0, 0, 0}, {0x0700'0103, 0x0704'0185});
+        }
         const std::uint32_t shade = shader(pixels);
         const std::uint32_t taken = iterator ? iterator : 0x2EC0'000F | colour << 12;
         const auto pixel = !iterate          ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {0x0704'0185})

@@ -152,6 +152,7 @@ struct UsseProgram {
     unsigned primaries = kUsseRegisters;  // and none from this one on
     unsigned textures = 0;     // how many of its instructions read one
     bool splits = false;       // it branches, or does something only for some of the lanes
+    bool asks_where = false;   // it reads the number of the pipe or of the core that it runs on
 
     // If each instruction is one of `eights` and is done for all lanes: those that are left to do,
     // and where the first two output registers are found then. UsseMachine::settle leaves out
@@ -196,8 +197,11 @@ class UsseMachine {
 public:
     static constexpr unsigned kLanes = 64;  // of pixels: up to four pieces of 8 x 2 (lanes.h)
     static constexpr unsigned kRegisters = kUsseRegisters;
+    static constexpr unsigned kCores = 4, kPipes = 4;  // four pipes in each core
+    // Behind the uniforms: which pipe and which core the lanes of a run are on, all of them the same
+    static constexpr unsigned kPipe = kRegisters, kCore = kRegisters + 2;
     using Register = std::array<std::uint32_t, kLanes>;
-    using Uniforms = std::array<std::uint32_t, kRegisters>;
+    using Uniforms = std::array<std::uint32_t, kRegisters + 4>;
 
     alignas(32) std::array<Register, kRegisters> temporary{}, primary{};
     alignas(32) std::array<Register, kRegisters> output{};

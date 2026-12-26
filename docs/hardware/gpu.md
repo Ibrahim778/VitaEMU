@@ -579,8 +579,29 @@ Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_ap
 - Bit 0 of the control word says that the picture has no colour, as for a shadow map. The microkernel sets it; no
   effect of it is known.
 - Two-sided drawing takes the back words for faces that run against the clock.
-- Visibility counts the samples that pass, into the first core's table. On a kit all four cores
-  count, each its own; the sum is the same.
+- Visibility counts the samples that pass. Each core has a table of its own for what it saw, and a program
+  adds them up.
+
+## The four cores
+
+Nothing that a core draws depends on which one it is, so the host's threads share the work as it suits them. Two
+things can tell the cores apart, and for those it is settled who does what:
+
+- The counts of visible samples: a table for each core (`0x4C0` of its registers).
+- Programs that ask for the number of their core, or of the pipe in it, by a constant. The compiler does so where
+  a program needs memory of its own. A tile's four quarters of 16 x 16 pixels each have one of the core's four
+  pipes: from left to right, then from top to bottom. What a program computes once for all
+  pixels or vertices, every pipe computes for itself. So such a program is run for each quarter by itself, with the
+  numbers and constants of that pipe (`Shading::pipes`).
+
+The chip gives the next tile, and the next 1,024 shapes, to a core that is free. Here they are given in turns,
+tiles line by line, so that it is the same every time. The pipes of a core take turns with vertices after 64 of
+them.
+
+The word at `0x20` names the design of the chip, not the core. The microkernel hands it to the driver, which
+does not look at it. It is 0 here, for its value is not known.
+
+Tests: `gpu_usse_which_core`, `gpu_picture_where`, `gpu_picture_mask_and_visibility`.
 
 ## Which thread does what
 
@@ -631,8 +652,7 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
   0. The compiler makes `(int)` for an index of such a step, so that 7.6 is 8 there.
 - Shifts by more bits than there are leave nothing, or the sign. Whole numbers of 16 bits are
   worked on by halves, each by itself.
-- Which core and which pipe a program runs in it can ask for by a constant. Both are 0 here, where
-  there is one of each.
+- Which core and which pipe a program runs in it can ask for by a constant, see "The four cores".
 - A result of 16 bits is worked out in full and rounded to the nearest, to the even one of two. What
   is 65,536 or more is the largest number, `0x7BFF`; an infinity stays one, and what only rounds up to
   65,536 becomes one. What is not a number is `0x7FFF` with its sign; a move leaves it as it is.
