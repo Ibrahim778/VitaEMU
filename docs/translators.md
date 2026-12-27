@@ -10,7 +10,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Cortex-A9, four cores | the applications' processor | always, by QEMU's translator | |
 | Toshiba MeP, eleven cores | the security processor; Venezia (sound, pictures, films); the VIP (H.264) | yes | `mep` |
 | 78K0R | the system controller | yes | `syscon` |
-| the mixers' processor | the audio mixers | not yet | |
+| the mixers' processor | the audio mixers | yes | `mixers` |
 | Cortex-M3 | the motion sensor chip | not yet | |
 | Allegrex | the PSP's processor | not yet | |
 | USSE | the GPU's shader cores, and its microkernel | not yet | |
@@ -88,3 +88,25 @@ something was made from are compared with what they were, and if one is differen
 
 **Left to the interpreter** are accesses to the chip's registers, HALT, STOP and BRK, changes of the bank and priority bits in
 PSW one by one, and everything that would stop the run.
+
+## How the mixers' program is translated
+
+`src/hw/soc/mixer_translator.cpp`. Blocks and jumps are as for the others. What is different:
+
+**A product that is late.** What the multiplier gives is in its accumulator only after the next instruction. Inside a block
+the translator knows when that is, and the value waits in a register of the PC. Between two blocks it matters where it goes: so
+a place can have three translations, for a product on its way to one accumulator, to the other, or none.
+
+**Registers.** Both accumulators, the multiplier's own one, both factors and the flags stay in the PC's registers. The other registers
+and both memories stay where they are.
+
+**Filters**, one sum of products after the other, are a function of the emulator, which the interpreter has too. It goes through a ring in
+pieces from end to end, and no longer asks for every word whether the ring ends there.
+
+**The program** changes only when the driver loads another one and starts the mixer again. Then everything is forgotten.
+
+**Left to the interpreter** are the words of a command, and what brings the processor into trouble. One that never
+waits is stopped after a million instructions, after the same one both ways.
+
+A second of sound with one input takes about 0.06 s of a thread of the PC, and 0.29 s interpreted. The console itself is no faster for it, because
+each mixer has a thread of its own.

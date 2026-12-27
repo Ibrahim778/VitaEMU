@@ -68,7 +68,7 @@ Three parts can run the firmware's own program or let a model answer in its plac
 if nothing is said. The other processors only run their firmware, and parts whose firmware is not in the update, such as
 the touch controllers and the kit's communication processor, are only models.
 
-How a processor's program is run is a choice of its own: the programs of the ARM and MeP cores and of the system controller are
+How a processor's program is run is a choice of its own: the programs of the ARM and MeP cores, of the system controller and of the audio mixers are
 translated into the PC's machine code, the others interpreted ([translators.md](docs/translators.md)); `--interpreter all` has everything but the
 ARM interpreted.
 
@@ -266,7 +266,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--mixer-model` lets a model answer in the place of the audio mixers' program. The program needs a thread of
   the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
-  of translated into the PC's own code, `--interpreter syscon` the system controller. That is slower and otherwise the
+  of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound. That is slower and otherwise the
   same, to the last bit ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
   keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The

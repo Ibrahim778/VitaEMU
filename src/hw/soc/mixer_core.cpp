@@ -6,23 +6,14 @@
 #include <utility>
 
 #include "common/always.h"
+#include "hw/soc/mixer_registers.h"
+#include "hw/soc/mixer_translator.h"
 
 namespace vitaemu {
+using namespace mixer;
 
 namespace {
 using Wide = std::int64_t;
-
-// Registers by their numbers. 0 and 1 are always 0 and 1.
-constexpr unsigned kX = 0x02, kY = 0x03;  // what the multiplier and the ALU work with
-constexpr unsigned kP = 0x08, kPLow = 0x09, kPWord = 0x0A, kPTop = 0x0B, kA = 0x0C, kALow = 0x0D, kAWord = 0x0E, kATop = 0x0F;
-constexpr unsigned kPointer[4] = {0x12, 0x13, 0x1A, 0x1B}, kRing[4] = {0x16, 0x17, 0x1E, 0x1F};  // two for x memory, two for y memory
-constexpr unsigned kStep[4] = {0x14, 0x14, 0x1C, 0x1C}, kSecondStep[4] = {0x15, 0x15, 0x1D, 0x1D};
-constexpr unsigned kMemoryOperand = 0x20, kInput = 0x40, kOutput = 0x42, kEnables = 0x58, kJump = 0x5B, kTimes = 0x5C, kLoop = 0x5D, kLoopEnd = 0x5E;
-constexpr unsigned kMode = 0x60, kClearedOnce = 0x62, kCommand = 0x64, kPort = 0x65, kFlags = 0x66;
-
-// Flags, by the numbers that conditions have for them.
-constexpr unsigned kIsZero = 1, kIsNegative = 2, kIsLimited = 3, kHasCommand = 6, kIsRead = 7;
-constexpr std::int32_t flag(unsigned number) { return 1 << number; }
 
 constexpr unsigned kFrameInterrupt = 2;
 constexpr unsigned kLongest = 1'000'000;  // instructions until it has to wait
@@ -37,6 +28,16 @@ constexpr Wide kBehind = kOne - 1, kBelowTop = (Wide{1} << 48) - 1;
 std::int32_t low_of(Wide v) { return static_cast<std::int32_t>((v & kBehind) >> 1); }
 std::int32_t top_of(Wide v) { return static_cast<std::int32_t>(v >> 48); }
 }  // namespace
+
+MixerCore::MixerCore() { reset(); }
+MixerCore::~MixerCore() = default;
+MixerCore::MixerCore(MixerCore&&) noexcept = default;
+MixerCore& MixerCore::operator=(MixerCore&&) noexcept = default;
+
+void MixerCore::translated(bool on) {
+    translated_ = on;
+    translator_.reset();
+}
 
 void MixerCore::reset() {
     code_.assign(kMemory, 0);
@@ -56,6 +57,8 @@ void MixerCore::reset() {
     in_ = {};
     out_.clear();
     trouble_.clear();
+    if (translator_)
+        translator_->forget();
 }
 
 bool MixerCore::load(unsigned at, const std::vector<std::uint32_t>& words) {
@@ -112,8 +115,10 @@ MixerCore::Place MixerCore::place_of(unsigned r) {
     }
 }
 
-MixerCore::Step MixerCore::taken_apart(unsigned at) const {
-    const unsigned h = code_[at], w = is_wide(h) && at + 1 < kMemory ? code_[at + 1] : 0, low = h & 0xFF;
+bool MixerCore::knows(std::uint16_t first, std::uint16_t second) { return taken_apart({first, second, 0, 0}, 0).kind != Kind::Unknown; }
+
+MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, unsigned at) {
+    const unsigned h = code[at], w = is_wide(h) && at + 1 < code.size() ? code[at + 1] : 0, low = h & 0xFF;
     const auto byte = [](unsigned v) { return static_cast<std::uint8_t>(v); };
     const auto half = [](unsigned v) { return static_cast<std::uint16_t>(v); };
     Step s;
@@ -159,12 +164,12 @@ MixerCore::Step MixerCore::taken_apart(unsigned at) const {
     } else if (h >> 8 == 0xEC || h == 0xED00) {
         s.value = h == 0xED00 ? -1 : static_cast<std::int32_t>(low);
         s.to = half(w);
-        if (s.value && w >= at + 2 && w < kMemory) {
+        if (s.value && w >= at + 2 && w < code.size()) {
             s.kind = Kind::Repeat;
             // Most of all its work is one sum of products after the other: those go in one piece.
-            const unsigned first = code_[at + 2];
-            if (std::all_of(code_.begin() + at + 2, code_.begin() + w + 1, [&](unsigned one) { return one == first; }))
-                if (const Step sum = taken_apart(at + 2); sum.kind == Kind::SumOn)
+            const unsigned first = code[at + 2];
+            if (std::all_of(code.begin() + at + 2, code.begin() + w + 1, [&](unsigned one) { return one == first; }))
+                if (const Step sum = taken_apart(code, at + 2); sum.kind == Kind::SumOn)
                     s.kind = Kind::Filter, s.x = sum.x, s.y = sum.y;
         }
     } else if (h >> 8 >= 0xF0 && h >> 8 <= 0xF3) {
@@ -196,10 +201,12 @@ MixerCore::Step MixerCore::taken_apart(unsigned at) const {
 
 void MixerCore::take_apart() {
     for (unsigned at = 0; at < kMemory; at++)
-        steps_[at] = taken_apart(at);
+        steps_[at] = taken_apart(code_, at);
     for (unsigned at = 0; at < kMemory; at++)
         if (steps_[at].kind == Kind::Repeat)
             steps_[steps_[at].to].ends = true;
+    if (translated_ && MixerTranslator::possible())
+        translator_ ? translator_->forget() : void(translator_ = std::make_unique<MixerTranslator>());
 }
 
 // One of the registers that say how pointers go on has a new value. A ring begins at a multiple of a power of two.
@@ -256,49 +263,79 @@ std::int32_t MixerCore::command_word(bool first) {
     return 0;
 }
 
+// How a pointer goes on for a while: from `at` on in the ring that begins at `base`.
+struct MixerCore::Walk {
+    std::int32_t base, at, last, by;
+    unsigned until_around(unsigned most) const {  // accesses
+        const std::int32_t n = by > 0 ? (last - at) / by + 1 : by < 0 ? at / -by + 1 : INT32_MAX;
+        return std::min(most, static_cast<unsigned>(n));
+    }
+    void go(unsigned n) {
+        at += static_cast<std::int32_t>(n) * by;
+        at += at > last ? -(last + 1) : at < 0 ? last + 1 : 0;
+    }
+};
+
 // The same product, sum and two loads over and over.
 void MixerCore::filter(const Step& s, unsigned times) {
-    const unsigned count = times * (block_end_ - block_ + 1);
-    const std::int32_t *const x_memory = x_.data(), *const y_memory = y_.data();
+    unsigned left = times * (block_end_ - block_ + 1);
     std::int32_t x = quick_.x, y = quick_.y;
     Wide sum = 0;
-    const unsigned xp = s.x >> 3, yp = s.y >> 3;
-    if (r_[kRing[xp]] == ring_[xp] && r_[kRing[yp]] == ring_[yp]) {
-        const std::int32_t x_by = goes_[xp][s.x & 7], y_by = goes_[yp][s.y & 7], x_around = ring_[xp], y_around = ring_[yp];
-        std::int32_t &x_pointer = r_[kPointer[xp]], &y_pointer = r_[kPointer[yp]];
-        std::int32_t x_place = x_pointer, y_place = y_pointer;
-        const std::int32_t x_base = x_pointer & ~x_around, y_base = y_pointer & ~y_around;
-        for (unsigned n = 0; n < count; n++) {
-            sum += Wide{x} * y;
-            x = x_memory[x_base | (x_place & x_around)];
-            y = y_memory[y_base | (y_place & y_around)];
-            x_place += x_by, y_place += y_by;
+    const auto walk = [&](unsigned how) {
+        const unsigned p = how >> 3;
+        const std::int32_t at = r_[kPointer[p]], around = ring_[p];
+        return Walk{at & ~around, at & around, r_[kRing[p]], goes_[p][how & 7]};
+    };
+    const auto simple = [](const Walk& w) { return w.at <= w.last && w.by <= w.last + 1 && -w.by <= w.last + 1; };  // never around twice
+    Walk xs = walk(s.x), ys = walk(s.y);
+    if (simple(xs) && simple(ys)) {
+        while (left) {
+            const unsigned n = ys.until_around(xs.until_around(left));
+            const std::int32_t *xp = &x_[xs.base | xs.at], *yp = &y_[ys.base | ys.at];
+            for (unsigned i = 0; i < n; i++) {
+                sum += Wide{x} * y;
+                x = xp[static_cast<std::int32_t>(i) * xs.by];
+                y = yp[static_cast<std::int32_t>(i) * ys.by];
+            }
+            xs.go(n), ys.go(n);
+            left -= n;
         }
-        x_pointer = x_base | (x_place & x_around), y_pointer = y_base | (y_place & y_around);
+        r_[kPointer[s.x >> 3]] = xs.base | xs.at, r_[kPointer[s.y >> 3]] = ys.base | ys.at;
     } else {
-        for (unsigned n = 0; n < count; n++) {
+        for (; left; left--) {
             sum += Wide{x} * y;
-            x = x_memory[access(s.x)];
-            y = y_memory[access(s.y)];
+            x = x_[access(s.x)];
+            y = y_[access(s.y)];
         }
     }
     quick_.x = x, quick_.y = y;
     quick_.sum += 2 * sum;
 }
 
-// Until an interrupt is over, or until the program asks for a command and there is none. What every step
-// changes is in variables here, none of which anybody else sees: that is what makes it fast.
+// Until an interrupt is over, or until the program asks for a command and there is none.
 void MixerCore::go(bool interrupt) {
     if (!trouble_.empty())
         return;
+    left_ = kLongest + 1;
+    host_.interrupt = interrupt;
+    if (!translator_)
+        go_on(interrupt, ~0u);
+    else
+        while (!translator_->run(*this) && !go_on(interrupt, 1)) {
+        }
+}
+
+// The interpreter: that many instructions, and what a branch lets go first. The result: whether go() is done.
+// What every step changes is in variables here, none of which anybody else sees: that is what makes it fast.
+bool MixerCore::go_on(bool interrupt, unsigned most) {
     const Step* const steps = steps_.data();
     std::int32_t *const r = r_.data(), *const x = x_.data(), *const y = y_.data();
     Wide first = quick_.wide[0], second = quick_.wide[1], sum = quick_.sum, late = quick_.late;
     unsigned late_to = quick_.late_to, pc = quick_.pc;
     std::int32_t rx = quick_.x, ry = quick_.y, flags = quick_.flags;
-    unsigned slot = 0, slot_to = 0;  // 1: the last one was a branch that lets one more instruction go first, and is taken
+    unsigned left = left_, slot = 0, slot_to = 0;  // slot 1: the last one was a branch that lets one more instruction go first, and is taken
     bool over = false;
-    for (unsigned done = 0; !over; done++) {
+    for (unsigned done = 0; !over && (done < most || slot); done++) {
         const unsigned at = pc & (kMemory - 1);
         const Step& s = steps[at];
         // How long it is follows from the kind: so the next one can be begun before this one was read.
@@ -420,11 +457,7 @@ void MixerCore::go(bool interrupt) {
             case Place::Low: into = (into & ~kBehind) | (Wide{v} << 1 & kBehind); break;
             case Place::Middle: into = v * kOne | (into & kBehind); break;
             case Place::Top: into = static_cast<std::int8_t>(v) * (kBelowTop + 1) | (into & kBelowTop); break;
-            case Place::Flags: {
-                constexpr std::int32_t kOutside = flag(kHasCommand) | flag(kIsRead);  // the ARM's side sets these
-                flags = (v & ~kOutside) | (flags & kOutside);
-                break;
-            }
+            case Place::Flags: flags = (v & ~kOutside) | (flags & kOutside); break;
             case Place::Port: out_.push_back(v); break;
             default: break;
             }
@@ -495,10 +528,12 @@ void MixerCore::go(bool interrupt) {
             pc = slot_to;
         else if (s.ends && block_left_ && at == block_end_ && --block_left_)
             pc = block_;
-        if (done == kLongest)
+        if (!--left)
             stop("it does not come to an end"), over = true;
     }
-    quick_ = {{first, second}, sum, late, late_to, rx, ry, flags, pc};
+    quick_ = {{first, second}, sum, late, late_to, rx, ry, flags, pc & (kMemory - 1)};
+    left_ = left;
+    return over;
 }
 
 void MixerCore::start() {

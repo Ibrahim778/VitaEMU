@@ -165,3 +165,4 @@ void register_kirk_tests(std::map<std::string, std::function<void()>>& tests);
 void register_sound_tests(std::map<std::string, std::function<void()>>& tests);
 void register_lane_tests(std::map<std::string, std::function<void()>>& tests);
 void register_mixer_core_tests(std::map<std::string, std::function<void()>>& tests);
+void register_mixer_run_tests(std::map<std::string, std::function<void()>>& tests);

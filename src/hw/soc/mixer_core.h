@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,12 +16,23 @@
 
 namespace vitaemu {
 
+class MixerTranslator;
+
 class MixerCore {
 public:
     static constexpr unsigned kMemory = 0x1000;  // words in each of the two memories, and halfwords of a program
 
-    MixerCore() { reset(); }
+    MixerCore();
+    ~MixerCore();
+    MixerCore(MixerCore&&) noexcept;
+    MixerCore& operator=(MixerCore&&) noexcept;
     void reset();
+
+    // Whether its programs are translated for the PC, where that is possible, or interpreted.
+    static inline bool translated_by_default = true;
+    void translated(bool on);  // before start()
+    const MixerTranslator* translator() const { return translator_.get(); }  // once a program has been started
+
     // Words of the program, and of y memory, from this one on. False: they do not fit.
     bool load(unsigned at, const std::vector<std::uint32_t>& words);
     bool load_y(unsigned at, const std::vector<std::uint32_t>& words);
@@ -42,7 +54,26 @@ public:
     std::int32_t x(unsigned at) const { return x_.at(at); }
     std::int32_t y(unsigned at) const { return y_.at(at); }
 
+    // An accumulator: 24 bits, 24 more behind the point, and what goes over at the top.
+    using Wide = std::int64_t;
+    // The state that every step changes; go_on() has it in variables of its own.
+    struct Quick {
+        std::array<Wide, 2> wide{};           // the two accumulators
+        Wide sum = 0;                         // the multiplier's own one
+        // What the multiplier gives is in its accumulator after the next instruction.
+        Wide late = 0;
+        unsigned late_to = 0;                 // 1 or 2, 0: nowhere
+        std::int32_t x = 0, y = 0;            // r02 and r03
+        std::int32_t flags = 0;               // r66
+        unsigned pc = 0;
+    };
+    const Quick& quick() const { return quick_; }
+    // What a program that begins with these two halfwords does first is known.
+    static bool knows(std::uint16_t first, std::uint16_t second);
+
 private:
+    friend class MixerTranslator;
+    friend class MixerWriter;
     enum class Kind : std::uint8_t {
         Unknown, Nothing, Multiply, SumOn, Arithmetic, Move, MoveWide, SetPair, LoadBoth, Change, Jump, Only, Return, Branch, BranchLate, Repeat, Filter
     };
@@ -61,24 +92,13 @@ private:
         std::uint16_t to = 0;
         std::int32_t value = 0;
     };
-    // An accumulator: 24 bits, 24 more behind the point, and what goes over at the top.
-    using Wide = std::int64_t;
-    // The state that every step changes; go() has it in variables of its own.
-    struct Quick {
-        std::array<Wide, 2> wide{};           // the two accumulators
-        Wide sum = 0;                         // the multiplier's own one
-        // What the multiplier gives is in its accumulator after the next instruction.
-        Wide late = 0;
-        unsigned late_to = 0;                 // 1 or 2, 0: nowhere
-        std::int32_t x = 0, y = 0;            // r02 and r03
-        std::int32_t flags = 0;               // r66
-        unsigned pc = 0;
-    };
+    struct Walk;
 
     static Place place_of(unsigned operand);
-    Step taken_apart(unsigned at) const;
+    static Step taken_apart(const std::vector<std::uint16_t>& code, unsigned at);
     void take_apart();
     void go(bool interrupt);
+    bool go_on(bool interrupt, unsigned most);
     void interrupt(unsigned number);
     void pointer_changed(unsigned a_register);
     unsigned access(unsigned pointer_and_how);
@@ -100,6 +120,16 @@ private:
     std::array<std::deque<std::int16_t>, 2> in_;
     std::vector<std::int32_t> out_;
     std::string trouble_;
+
+    unsigned left_ = 0;  // instructions until it has to wait
+    bool translated_ = translated_by_default;
+    std::unique_ptr<MixerTranslator> translator_;
+    struct Host {  // for translated code
+        const std::uint8_t* go = nullptr;
+        std::uint8_t* link = nullptr;
+        std::int32_t *x = nullptr, *y = nullptr;
+        std::uint32_t interrupt = 0;
+    } host_;
 };
 
 }  // namespace vitaemu

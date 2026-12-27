@@ -28,6 +28,7 @@
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
 #include "hw/devkit/pc_controller.h"
+#include "hw/soc/mixer_core.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
 #include "machine/plugs.h"
@@ -147,10 +148,12 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        if (name != "mep" && name != "syscon" && name != "all")
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon or all");
-        out.mep = out.mep || name != "syscon";
-        out.syscon = out.syscon || name != "mep";
+        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers";
+        if (!(all || mep || syscon || mixers))
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers or all");
+        out.mep |= all || mep;
+        out.syscon |= all || syscon;
+        out.mixers |= all || mixers;
     }
     return out;
 }
@@ -215,6 +218,7 @@ ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
     MepCpu::translated_by_default = !request.interpreted.mep;
     K0rCpu::translated_by_default = !request.interpreted.syscon;
+    MixerCore::translated_by_default = !request.interpreted.mixers;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {
