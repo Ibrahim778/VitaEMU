@@ -472,6 +472,8 @@ bool MepCpu::run_some(std::uint64_t most, std::uint32_t& at, std::uint64_t& befo
         else
             step.exec(*this, step.op, step.ext);
         if (last || branched_ || elsewhere_ || faulted_) {
+            if (clock) [[unlikely]]
+                spent_ = clock->ran(step.length, step.op, step.ext, branched_);
             at = pc_;
             before = n;
             return true;
@@ -495,8 +497,14 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
     StopReason reason = StopReason::Budget;
     budget_ = max_cycles;
     began_ = noted_ = instructions_;
-    if (translate_ && !translator_ && CodeMemory::possible())
+    if (translate_ && !translator_ && !clock && CodeMemory::possible())
         translator_ = std::make_shared<MepTranslator>(*this);
+    if (clock) {
+        done = std::min(clock->owed, max_cycles);
+        clock->owed -= done;
+        instructions_ += done;
+        note_progress();
+    }
     for (;;) {
         if (faulted_ || sleeping_ || diag_.stopped()) [[unlikely]] {
             if (faulted_ || diag_.stopped()) {
@@ -519,9 +527,9 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
 
         std::uint32_t at = pc_;  // of the last one
         std::uint64_t before = 0;
-        std::uint64_t most = repeat_tail_ || cbus_.timer_enabled() ? 1 : std::min(budget_ - done, 64 - done % 64);
+        std::uint64_t most = repeat_tail_ || cbus_.timer_enabled() || clock ? 1 : std::min(budget_ - done, 64 - done % 64);
         bool fetched = true, finish = false;
-        if (translator_ && !repeat_tail_ && !cbus_.timer_enabled()) {
+        if (translator_ && !clock && !repeat_tail_ && !cbus_.timer_enabled()) {
             if (diag_.instructions_before_stop() > budget_ - done + 64)
                 most = std::min<std::uint64_t>(budget_ - done, 1 << 30);
             auto left = static_cast<std::uint32_t>(most);
@@ -564,10 +572,17 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
         }
 
         pc_ = next_pc_;
-        if (cbus_.timer_enabled())
+        // What an instruction takes beyond this run is owed to the next.
+        std::uint64_t spent = 1;
+        if (clock) [[unlikely]] {
+            spent = std::min<std::uint64_t>(spent_, budget_ > done ? budget_ - done : 1);
+            clock->owed += spent_ - spent;
+            spent_ = 1;
+        }
+        for (std::uint64_t n = 0; n < spent && cbus_.timer_enabled(); n++)
             cbus_.tick();
-        ++instructions_;
-        ++done;
+        instructions_ += spent;
+        done += spent;
         note_progress();
     }
     if (done % 64)

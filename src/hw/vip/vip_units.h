@@ -32,6 +32,9 @@ public:
     bool write(std::uint32_t reg, std::uint32_t value) override;
     void before_sending(std::uint32_t external, std::uint32_t local) override;
 
+    // With one, the motion unit is busy for as long as it reads the reference pictures; without, it is done at once.
+    std::function<std::uint64_t()> clock;
+
 private:
     struct Entry {  // of a reference list
         std::uint32_t picture = 0, order = 0, number = 0, second_order = 0;
@@ -87,6 +90,7 @@ private:
     std::unique_ptr<Frame> unfiltered_;
     std::vector<bool> decoded_;  // which macroblocks of the picture came from the decoder
     h264::Decoder decoder_;
+    std::uint64_t motion_ready_ = 0;  // on `clock`
 
     // The slice.
     std::vector<std::uint8_t> data_;

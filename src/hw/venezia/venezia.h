@@ -28,6 +28,10 @@ public:
     // The clocks that 16 instructions or bundles take on average, with what waits for the caches and for
     // results: measured on a dev kit (docs/hardware/venezia.md, "Time").
     static constexpr std::uint64_t kClocksOf16 = 21;
+    // Before the cores are let go: each has a data cache, and waits for memory and for its results. Then what
+    // run(), instructions() and `clock` count are clocks.
+    void take_time() { timed_ = true; }
+    std::uint64_t clocks_of_16() const { return timed_ ? 16 : kClocksOf16; }  // of what they count
     struct Memory {
         Addr base = 0;
         std::shared_ptr<Ram> ram;
@@ -75,6 +79,7 @@ private:
     std::shared_ptr<Ram> work_;
     std::unique_ptr<Cores> running_;
     std::array<std::uint32_t, kSlots> ring_ = {}, back_ = {};
+    bool timed_ = false;
     std::uint64_t instructions_ = 0;  // before this turn
     MepTurns turns_;
     std::uint64_t turn_began_ = 0;    // the time as the count of the core that runs now was 0

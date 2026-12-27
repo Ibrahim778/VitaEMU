@@ -445,6 +445,7 @@ bool Decoder::macroblock() {
     if (s.done)
         return false;
     try {
+        s.fetched = {};
         const bool ends = decode(s);
         s.address++;
         s.good++;
@@ -531,6 +532,7 @@ bool Decoder::ended() const { return s_->done && !s_->broken; }
 bool Decoder::fault() const { return s_->broken; }
 unsigned Decoder::next_address() const { return s_->address; }
 int Decoder::qp() const { return s_->qp; }
+Decoder::Fetched Decoder::fetched() const { return s_->fetched; }
 std::size_t Decoder::bit_position() const { return s_->set.cabac ? s_->cabac.position() : s_->bits.position(); }
 
 void Decoder::set_data(std::span<const std::uint8_t> bytes) {

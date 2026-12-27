@@ -16,6 +16,7 @@
 #include "cpu/mep/bin_writer.h"
 #include "cpu/mep/bit_reader.h"
 #include "cpu/mep/ivc2.h"
+#include "cpu/mep/mep_clock.h"
 #include "cpu/mep/mep_control_bus.h"
 
 namespace vitaemu {
@@ -128,6 +129,8 @@ public:
         virtual bool write(std::uint32_t reg, std::uint32_t value) = 0;
     };
     ControlRegisters* control_registers = nullptr;
+    // With one, run() and instructions() count its clocks instead of instructions, and the core is interpreted.
+    MepClock* clock = nullptr;
 
 private:
     friend struct MepOps;
@@ -222,6 +225,7 @@ private:
     std::uint64_t noted_ = 0;   // instructions_ up to which the diagnostics know
     std::uint64_t began_ = 0;   // instructions_ as the run began
     std::uint64_t budget_ = 0;  // of the run that is going on
+    unsigned spent_ = 1;        // the clocks of the last instruction, by `clock`
     std::uint64_t clock_hz_ = 56'000'000;
 
     // What translated code needs, and leaves behind.
@@ -253,6 +257,8 @@ inline std::uint8_t* MepCpu::memory(Addr at, unsigned size) {
 inline std::uint32_t MepCpu::load(std::uint32_t addr, unsigned size) {
     const Addr at = lane(addr & ~(size - 1), size);
     show_pc();
+    if (clock) [[unlikely]]
+        clock->reaches(addr);
     const std::uint8_t* const from = memory(at, size);
     if (!from) [[unlikely]]
         return load_slowly(at, size);
@@ -266,6 +272,8 @@ inline void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value
         return;  // the load half of a read-modify-write already failed
     const Addr at = lane(addr & ~(size - 1), size);
     show_pc();
+    if (clock) [[unlikely]]
+        clock->reaches(addr);
     std::uint8_t* const to = memory(at, size);
     if (!to) [[unlikely]]
         return store_slowly(at, size, value);

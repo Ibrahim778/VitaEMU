@@ -20,7 +20,9 @@ constexpr std::size_t kBank0Size = 0x4000, kBank1Size = 0x1'0000;
 constexpr std::uint32_t kRamConfiguration = kBank0Size / 1024 << 16 | 4 << 12 | kBank1Size / 1024;
 constexpr unsigned kMailboxInterrupt = 1;
 
-std::uint64_t clocks(std::uint64_t instructions) { return instructions * Vip::kClocksOf16 / 16; }
+// The banks are at hand; nothing else goes through a cache, not even the image. The clocks are what fits a dev kit's times
+// best (docs/hardware/vip.md, "Time").
+constexpr MepClock::Kind kTimes = {.reach = [](std::uint32_t addr) { return addr >= VipControl::kBank0 && addr < kImage ? 0 : 72; }};
 
 class Locks : public Device {
 public:
@@ -130,6 +132,7 @@ struct Vip::Core {
     std::shared_ptr<Ram> bank0 = std::make_shared<Ram>(kBank0Size), bank1 = std::make_shared<Ram>(kBank1Size);
     VipControl control;
     std::unique_ptr<VipControl::Units> units;
+    MepClock mep_clock{kTimes};
     MepCpu cpu;
     std::uint64_t turn_began = 0;  // the time as its own count of instructions was 0
 };
@@ -166,12 +169,18 @@ Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
     };
     control.on_due = [&turns = owner.turns_] { turns.end_step(); };
     const auto raise = [this](unsigned n) { control.raise(n); };
-    if (number == 0)
+    control.clock = [this, of_16 = owner.clocks_of_16()] { return (turn_began + cpu.instructions()) * of_16 / 16; };
+    if (number == 0) {
         units = std::make_unique<VipParser>(*bank0, *bank1, owner.diag_, raise);
-    else
-        units = std::make_unique<VipUnits>(bus, *bank1, w.work, owner.diag_, raise);
+    } else {
+        auto picture = std::make_unique<VipUnits>(bus, *bank1, w.work, owner.diag_, raise);
+        if (owner.timed_)
+            picture->clock = control.clock;
+        units = std::move(picture);
+    }
     control.units = units.get();
-    control.clock = [this] { return clocks(turn_began + cpu.instructions()); };
+    if (owner.timed_)
+        cpu.clock = &mep_clock;
     cpu.swapped_lanes = cpu.own_vectors = true;
     cpu.control_registers = &control;
     cpu.ctrl[mepreg::id] = number << 16;
@@ -213,8 +222,10 @@ void Vip::set_from(unsigned core, std::uint32_t value) {
 
 RunResult Vip::run(std::uint64_t count) {
     // How many instructions there are to where a timer is due, from so many on; at least one.
-    const auto until = [](std::uint64_t due, std::uint64_t from) {
-        const std::uint64_t at = (due * 16 + kClocksOf16 - 1) / kClocksOf16;
+    const std::uint64_t of_16 = clocks_of_16();
+    const auto clocks = [of_16](std::uint64_t instructions) { return instructions * of_16 / 16; };
+    const auto until = [of_16](std::uint64_t due, std::uint64_t from) {
+        const std::uint64_t at = (due * 16 + of_16 - 1) / of_16;
         return at > from ? at - from : 1;
     };
     if (!running_)

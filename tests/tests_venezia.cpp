@@ -125,6 +125,37 @@ void venezia_locks() {
     CHECK(m.word(0x44) == 0 && m.word(0x48) == 0 && m.word(0x4C) == 1 && m.word(0x50) == 0);
 }
 
+// With their time taken, what they count are clocks: memory that the data cache is for is read once a line, and every
+// read of what it is not for waits.
+void venezia_takes_time() {
+    const auto clocks = [](std::uint32_t from, bool timed) {
+        Media m;
+        Asm a(kStart);
+        a.ldc(r1, c_id); a.srli(r1, 16); a.and3(r1, r1, 7);
+        a.bnei(r1, 0, "others");
+        a.li(r6, 0x004F'D080); a.li(r4, from);
+        a.lw(r7, r6);
+        a.li(r5, 1000); a.label("wait"); a.addi(r5, -1); a.lw(r3, r4); a.nop(); a.bnei(r5, 0, "wait");
+        a.lw(r8, r6); a.sub(r8, r7);
+        a.li(r4, kShared + 0x40); a.sw(r8, r4);
+        a.label("others"); a.sleep(); a.bra("others");
+        m.load(a);
+        if (timed)
+            m.venezia.take_time();
+        CHECK(m.venezia.clocks_of_16() == (timed ? 16u : 21u));
+        m.venezia.clock = [&m] { return m.venezia.instructions(); };
+        m.venezia.hold(false);
+        while (!m.venezia.stays_asleep())
+            CHECK(m.venezia.run(64).reason != StopReason::Fault);
+        CHECK(!m.diag.stopped());
+        return m.word(0x40);
+    };
+    const std::uint32_t cached = clocks(kStart + 0x800, true), shared = clocks(0x004E'0000, true);
+    CHECK(cached > 5000 && cached < 5200);
+    CHECK(shared - cached == 1000 * 67 - 40);
+    CHECK(clocks(0x004E'0000, false) < 5400);
+}
+
 // The counters: the clocks that passed, and those in which each core was awake. Started, stopped, cleared, chosen.
 void venezia_counters() {
     Media m;
@@ -259,6 +290,7 @@ void venezia_stops() {
 void register_venezia_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["venezia_cores"] = venezia_cores;
     tests["venezia_locks"] = venezia_locks;
+    tests["venezia_takes_time"] = venezia_takes_time;
     tests["venezia_counters"] = venezia_counters;
     tests["venezia_long_turns"] = venezia_long_turns;
     tests["venezia_stops"] = venezia_stops;

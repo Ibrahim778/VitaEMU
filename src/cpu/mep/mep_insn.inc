@@ -157,13 +157,17 @@ MEP_INSN(break_insn,  "0111_0000_0011_0010", "", c.enter_exception(PC, 4, 0x10);
 // instruction boundary if $psw enables it (mepulator: taken at once).
 MEP_INSN(swi,         "0111_0000_00ii_0110", "", CR(exc) |= 1u << (4 + ((op >> 4) & 3));)
 MEP_PLAIN(syncm,       "0111_0000_0001_0001", "", )
-// Prefetch hints: nothing to do without a cache.
-MEP_PLAIN(pref,        "0111_iiii_mmmm_0101", "", )
-MEP_PLAIN(prefd,       "1111_iiii_mmmm_0011", "dddd_dddd_dddd_dddd", )
+// Prefetch hints: a matter of time only.
+MEP_PLAIN(pref,        "0111_iiii_mmmm_0101", "", if (c.clock) c.clock->prefetch(RM);)
+MEP_PLAIN(prefd,       "1111_iiii_mmmm_0011", "dddd_dddd_dddd_dddd", if (c.clock) c.clock->prefetch(RM + SIMM16);)
 // These belong to options (coprocessor, cache, debug unit) that the Cmep is modelled
 // without; the description makes them reserved instructions then.
 MEP_INSN(synccp,      "0111_0000_0010_0001", "", if (!c.media_core) c.reserved_instruction(op);)
-MEP_INSN(cache,       "0111_iiii_mmmm_0100", "", if (!c.media_core) c.reserved_instruction(op);)
+MEP_INSN(cache,       "0111_iiii_mmmm_0100", "",
+         if (!c.media_core)
+             c.reserved_instruction(op);
+         else if (c.clock)
+             c.clock->command((op >> 8) & 15, RM);)
 MEP_INSN(dret,        "0111_0000_0001_0011", "", c.reserved_instruction(op);)
 MEP_INSN(dbreak,      "0111_0000_0011_0011", "", c.reserved_instruction(op);)
 MEP_INSN(jsrv,        "0001_1000_mmmm_1111", "",

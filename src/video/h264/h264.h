@@ -128,6 +128,12 @@ public:
     unsigned next_address() const;  // CurrMbAddr of the next macroblock
     int qp() const;                 // QPy as it stands
     std::size_t bit_position() const;  // read so far, without the escapes
+    // What inter prediction read for the last good macroblock: the areas of reference pictures, one for each
+    // block and list, and their samples, with the margins that fractions of a sample need.
+    struct Fetched {
+        unsigned areas = 0, samples = 0;
+    };
+    Fetched fetched() const;
     // New bytes (without escapes) behind the same position: the data came in parts.
     void set_data(std::span<const std::uint8_t> bytes);
 

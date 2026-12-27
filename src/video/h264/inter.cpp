@@ -206,6 +206,9 @@ void block(State& s, int x, int y, int w, int h) {
     const int ref0 = info.ref[0][quarter], ref1 = info.ref[1][quarter];
     const int left = static_cast<int>(s.mbx) * 16 + x, top = static_cast<int>(s.mby) * 16 + y;
     const int width = static_cast<int>(s.width) * 16;
+    const unsigned areas = (ref0 >= 0) + (ref1 >= 0);
+    s.fetched.areas += areas;
+    s.fetched.samples += areas * static_cast<unsigned>((w + 5) * (h + 5) + 2 * (w / 2 + 1) * (h / 2 + 1));
     alignas(16) std::uint8_t held[2][kRow * 16];
     for (int plane = 0; plane < 3; plane++) {
         const Plane& out = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;

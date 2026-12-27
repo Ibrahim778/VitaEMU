@@ -1937,8 +1937,10 @@ void vita_machine_usb_hosts() {
 
 void vita_machine_vip() {
     constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000, kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
-    const auto timed = [&](std::uint32_t level) {
+    const auto timed = [&](std::uint32_t level, bool media_times = false) {
         VitaMachine m(small());
+        if (media_times)
+            m.time_media();
         std::uint32_t v = 0;
         const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
         const auto get = [&](Addr at) { CHECK(m.arm_bus.read(at, 4, v)); return v; };
@@ -2003,6 +2005,9 @@ void vita_machine_vip() {
     const Picoseconds fast = timed(6), slow = timed(2);
     CHECK(fast > 312'000'000 && fast < 330'000'000);
     CHECK(slow > 1'260'000'000 && slow < 1'330'000'000);
+    // With their time taken: 10,000 rounds of 5 clocks, the fifth for the jump.
+    const Picoseconds taken = timed(6, true);
+    CHECK(taken > 224'000'000 && taken < 240'000'000);
 
     // A level that is none, with the cores let go.
     VitaMachine m(small());
@@ -2021,8 +2026,10 @@ void vita_machine_venezia_clock() {
         Picoseconds time;
         std::uint32_t clocks;
     };
-    const auto timed = [&](std::uint32_t level, std::uint32_t later) {
+    const auto timed = [&](std::uint32_t level, std::uint32_t later, bool media_times = false) {
         VitaMachine m(small());
+        if (media_times)
+            m.time_media();
         const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
         Asm a(0x0080'0000);
         a.ldc(r1, c_id); a.srli(r1, 16); a.and3(r1, r1, 7); a.bnei(r1, 0, "rest");
@@ -2060,6 +2067,8 @@ void vita_machine_venezia_clock() {
     CHECK(alike(down.time, time(kClocks / 2, 166) + time(kClocks / 2, 41)) && alike(down.clocks, kClocks));
     CHECK(alike(up.time, down.time) && alike(up.clocks, kClocks));
     CHECK(alike(late.time, time(kClocks, 166)) && alike(late.clocks, kClocks));
+    const Took taken = timed(5, 5, true);  // a fifth clock for each jump
+    CHECK(alike(taken.time, time(kInstructions / 4 * 5, 166)) && alike(taken.clocks, kInstructions / 4 * 5));
 }
 
 // ---- the eMMC from the ARM

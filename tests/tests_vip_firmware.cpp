@@ -160,7 +160,7 @@ struct Console {
     Vip vip{{{kMemory, memory}}, diag, 6};
     std::uint32_t written = kInput;
 
-    explicit Console(const std::filesystem::path& image) {
+    explicit Console(const std::filesystem::path& image, bool timed) {
         std::ifstream in(image, std::ios::binary);
         const std::vector<char> elf((std::istreambuf_iterator<char>(in)), {});
         std::uint32_t at, size;  // of its second segment, which holds both firmwares
@@ -171,6 +171,8 @@ struct Console {
         std::memcpy(byte(kMemory), &elf[at], size);
         diag.set_stuck_window(~0ull);
         vip.windows = [] { return VipWindows{kImage, {kWork, kWork}}; };
+        if (timed)
+            vip.take_time();
         vip.hold(false);
         run_until([&] { return get(block(0) + 0xf8) == 5 && get(block(1) + 0xf8) == 5; });
     }
@@ -259,14 +261,14 @@ struct Console {
 };
 
 // `rows`: the lines to be right; with fewer than all, the first picture's data ends early.
-void second_firmware(Coding coding, unsigned rows = kHeight * 16) {
+void second_firmware(Coding coding, unsigned rows = kHeight * 16, bool timed = false) {
     const auto image = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec" / "os0" / "kd" / "vipimg.elf";
     if (!std::filesystem::exists(image))
         throw TestSkip("no fs_dec/os0/kd/vipimg.elf");
     Film film(coding);
     if (rows < kHeight * 16)
         film.key.resize(film.key.size() / 2);
-    Console c(image);
+    Console c(image, timed);
     c.open();
     c.decode(packet(film.key, 0x9'0003, 0x9'0001));
     c.decode(packet(film.repeat, 0xa'0005, 0xa'0002));
@@ -292,6 +294,7 @@ void second_firmware(Coding coding, unsigned rows = kHeight * 16) {
 
 void register_vip_firmware_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["vip_second_firmware"] = [] { second_firmware(Coding::Frames); };
+    tests["vip_second_firmware_timed"] = [] { second_firmware(Coding::Frames, kHeight * 16, true); };
     tests["vip_second_firmware_fields"] = [] { second_firmware(Coding::Fields); };
     tests["vip_second_firmware_broken"] = [] { second_firmware(Coding::Frames, 16); };
     tests["vip_second_firmware_pairs"] = [] { second_firmware(Coding::Pairs); };

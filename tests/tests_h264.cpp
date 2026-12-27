@@ -562,6 +562,7 @@ void p_and_b() {
     CHECK(result.macroblocks == 4 && !result.fault);
     CHECK(p.y == first.y && p.cb == first.cb);
     CHECK(p.motion[0].mv[0][0] == 5 && p.motion[0].mv[0][1] == -3 && p.motion[0].index[0] == 0);
+    CHECK(d.fetched().areas == 1 && d.fetched().samples == 21 * 21 + 2 * 9 * 9);
 
     // B: both lists with vectors (the mean), then direct, then two skipped.
     Frame b(2, 2, 4);
@@ -586,6 +587,7 @@ void p_and_b() {
     for (std::uint8_t sample : b.y)
         CHECK(sample == 75);
     CHECK(b.cr[0] == 75 && b.cr[255] == 75);
+    CHECK(d.fetched().areas == 2 && d.fetched().samples == 2 * (21 * 21 + 2 * 9 * 9));  // from both
 }
 
 void deblocking() {

@@ -95,6 +95,7 @@ void register_psp_kernel_tests(std::map<std::string, std::function<void()>>& tes
 void register_m2_tests(std::map<std::string, std::function<void()>>& tests);
 void register_m3_tests(std::map<std::string, std::function<void()>>& tests);
 void register_mep_tests(std::map<std::string, std::function<void()>>& tests);
+void register_mep_clock_tests(std::map<std::string, std::function<void()>>& tests);
 void register_jit_tests(std::map<std::string, std::function<void()>>& tests);
 void register_mep_run_tests(std::map<std::string, std::function<void()>>& tests);
 void register_hw_tests(std::map<std::string, std::function<void()>>& tests);

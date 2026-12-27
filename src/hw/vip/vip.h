@@ -30,6 +30,10 @@ public:
     // The clocks that 16 instructions take on average, with what the cores wait for: measured on a dev
     // kit (docs/hardware/vip.md, "Time").
     static constexpr std::uint64_t kClocksOf16 = 28;
+    // Before the cores are let go: they wait for memory and for their results, and the motion unit takes time. Then
+    // what run() and instructions() count are clocks.
+    void take_time() { timed_ = true; }
+    std::uint64_t clocks_of_16() const { return timed_ ? 16 : kClocksOf16; }  // of what they count
     struct Memory {
         Addr base = 0;
         std::shared_ptr<Ram> ram;
@@ -43,7 +47,7 @@ public:
     std::function<VipWindows()> windows;                          // asked for as the cores are let go
     std::function<void(unsigned core, bool level)> on_interrupt;  // to the ARM
     std::function<void()> on_work;                                // the cores have something to do
-    std::function<std::uint64_t()> clock;                         // the time as a turn begins, in instructions at kClockHz
+    std::function<std::uint64_t()> clock;                         // the time as a turn begins, as instructions() counts, at kClockHz
 
     void hold(bool held);  // in reset
     bool held() const { return !running_; }
@@ -78,6 +82,7 @@ private:
     std::shared_ptr<Device> locks_;
     std::unique_ptr<std::array<std::unique_ptr<Core>, kCores>> running_;
     std::array<std::uint32_t, kCores> from_ = {}, to_ = {};
+    bool timed_ = false;
     std::uint64_t instructions_ = 0;  // before this turn
     MepTurns turns_;
 };

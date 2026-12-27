@@ -403,6 +403,43 @@ void vip_unit_slots() {
     CHECK(!units.write(0x601B, 0) && !units.write(0x601C, 0) && !units.write(0x601E, 0));
 }
 
+// With a clock the motion unit is busy after a command, by what it reads for the macroblock: here one
+// that a P slice skips, a whole one from the picture before.
+void vip_motion_time() {
+    for (const bool timed : {true, false}) {
+        Control c;
+        VipUnits units(c.bus, *c.bank1, {kMemory + 0x10'0000, kMemory}, c.diag, [](unsigned) {});
+        if (timed)
+            units.clock = [&c] { return c.now; };
+        const auto put = [&](std::uint32_t reg, std::uint32_t v) { CHECK(units.write(reg, v)); };
+        const auto busy = [&] { std::uint32_t v = 9; CHECK(units.read(0x7301, v) && v < 2); return v != 0; };
+        c.now = 1000;
+        put(0x7301, 2);
+        CHECK(!busy());  // nothing was decoded
+        const auto byte = [&](std::uint32_t at, std::uint8_t v) { c.bank1->bytes()[at ^ 7] = v; };
+        put(0x7010, 1u << 23 | 1u << 15);     // two macroblocks beside each other
+        put(0x7011, 0);                       // P, from the first
+        put(0x7014, 26);
+        put(0x7411, 1);
+        put(0x7551 + 1, 0x3F'FFE8 + 0x8000);  // the picture; the other is at 0
+        put(0x7611, 0); put(0x7614, 0); put(0x7601, 2);
+        byte(0, 0b1'011'1000);                // the unit's mark, both skipped, the end
+        put(0x7018, 8);
+        put(0x7001, 2);
+        put(0x7019, 1);
+        put(0x7001, 3);
+        std::uint32_t v = 0;
+        CHECK(!c.diag.stopped() && units.read(0x7210, v) && v == 1);
+        put(0x7301, 2);
+        const unsigned clocks = 216 + (21 * 21 + 2 * 9 * 9) * 11 / 16;
+        CHECK(busy() == timed);
+        c.now += clocks - 1;
+        CHECK(busy() == timed);
+        c.now++;
+        CHECK(!busy());
+    }
+}
+
 // A line by level is as its source has it, whatever is written to register 1; by edge it is kept.
 void vip_interrupt_levels() {
     Control c;
@@ -507,6 +544,40 @@ void vip_timer_clocks() {
     }
 }
 
+// With their time taken, what they count are clocks: a jump takes two, a read of the image or of the memory waits,
+// one of a bank does not. How long the turns are changes nothing.
+void vip_takes_time() {
+    const auto clocks = [](std::uint32_t from, std::uint64_t length, bool timed) {
+        Asm a(0x0080'0000);
+        a.ldc(r1, c_id); a.srli(r1, 16); a.bnez(r1, "rest");
+        a.li(r1, 0xFFFF'FFFF); a.stcb(r1, 0x4004);
+        a.movi8(r1, 1); a.stcb(r1, 0x4000); a.stcb(r1, 0x4002);
+        a.li(r10, 0x4000'0100); a.li(r4, from);
+        a.ldcb(r2, 0x4004);
+        a.li(r6, 1000); a.label("wait"); a.addi(r6, -1); a.lw(r5, r4); a.nop(); a.bnei(r6, 0, "wait");
+        a.ldcb(r3, 0x4004);
+        a.sub(r2, r3); a.sw(r2, r10);
+        a.label("rest"); a.halt();
+        Chip c;
+        c.load(a);
+        if (timed)
+            c.vip.take_time();
+        CHECK(c.vip.clocks_of_16() == (timed ? 16u : 28u));
+        c.vip.clock = [&] { return c.vip.instructions(); };
+        c.vip.hold(false);
+        while (!c.vip.stays_asleep())
+            CHECK(c.vip.run(length).reason != StopReason::Fault);
+        CHECK(!c.diag.stopped());
+        return c.word(0x4000'0104);
+    };
+    for (const std::uint64_t length : {64, 50'000}) {
+        const std::uint32_t bank = clocks(0x0020'0000, length, true), image = clocks(0x0080'2000, length, true), memory = clocks(0x4000'2000, length, true);
+        CHECK(bank >= 5000 && bank < 5010);
+        CHECK(image - bank == 72'000 && memory == image);
+        CHECK(clocks(0x0080'2000, length, false) < 7020);
+    }
+}
+
 // Whole turns can be of any length, as Venezia's can (venezia_long_turns): each core has a timer
 // that it starts again and again beside its work, rings the ARM and hears it.
 void vip_long_turns() {
@@ -602,5 +673,7 @@ void register_vip_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["vip_unit_slots"] = vip_unit_slots;
     tests["vip_long_turns"] = vip_long_turns;
     tests["vip_timer_clocks"] = vip_timer_clocks;
+    tests["vip_takes_time"] = vip_takes_time;
+    tests["vip_motion_time"] = vip_motion_time;
     tests["vip_rests"] = vip_rests;
 }

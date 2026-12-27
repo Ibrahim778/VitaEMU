@@ -74,13 +74,47 @@ what fits best as the part of a call that the library and the kernel need, one n
 
 With 21/16 for all of them a call takes between 11 % less and 13 % more than on the kit. Only the product is
 measured: that the clock is 166 MHz is what the driver asks for, and the frequencies are from the wiki. What makes
-the difference between the calls are mostly the caches: with one of 8 KiB for data (two ways, lines of 64 bytes)
-and about 55 clocks for a miss, the largest error is 10 %, and with one for code as well 7 %. That
-would cost the host time at every access, so it is not modelled.
+the difference between the calls are mostly the waits for memory, which cost the host time to follow and
+are left to an option (below).
 
 Video was timed afterwards, and 21/16 is too little for it. Encoding H.264 takes 3 to 9 % less time than on the kit with CABAC (14 % at the least rate) and 19 to 26 %
 less with CAVLC. Decoding MPEG-4 takes about 45 % less: 1.9 instead of 3.3 ms for a picture of 128x96, 18.7 instead of
 34 ms for one of 320x240. The kit's times have the library's part in them.
+
+### With `--media-times`
+
+Then nothing is flat: an instruction or bundle takes one clock and what it waits (`MepClock`, `src/cpu/mep/mep_clock.cpp`).
+
+| What | Clocks more | From |
+|---|---|---|
+| using what the instruction before loaded | 1 | GCC's description of the MeP: a result after 2 clocks |
+| using what it multiplied | 2 | the same: after 3 |
+| using what it read from the control bus | 2 | the same: after 3 |
+| dividing | 33 | the same: after 34 |
+| a jump that is taken | 1 | assumed |
+| a line that is not in the data cache: 8 KiB, 64 bytes a line, 2 ways | 40 | fitted |
+| any load or store that does not go through the cache: the shared RAM, the units, uncached memory | 67 | fitted |
+
+GCC had the MeP until version 6 (`gcc/config/mep/`: `mep.md`, `mep.c`, `intrinsics.md`). That each core has 8 KiB for data is from a talk
+about another chip of the maker's with eight of these cores (Toshiba's T6G, ASP-DAC 2011, session 8D-2); the size also fits the Vita's times
+better than 4 or 16 KiB. The talk also names a cache of 16 KiB for code and one of 256 KiB for all cores.
+Neither leaves a trace in the times, nor do the macroblock and CABAC units: a fit gives them 0 clocks. So they are not there.
+
+The two fitted numbers are what comes closest to 40 kinds of calls on the kit, sound, pictures and video. Beside them the fit has the part
+of the ARM in a call, one number for each of four groups:
+
+| | Of the ARM | Error with 21/16 | With `--media-times` |
+|---|---|---|---|
+| sound | 0.09 ms | 7.9 % | 5.3 % |
+| JPEG | 0.23 ms | 4.6 % | 2.8 % |
+| decoding MPEG-4 | 0.42 ms | 16.1 % | 4.4 % |
+| encoding H.264 | 0 | 6.0 % | 4.6 % |
+| all, root mean square | | 11.0 % | 4.7 % |
+| the largest | | 41 % | 11 % |
+
+The column with 21/16 has a part of the ARM of its own, up to 1.6 ms for MPEG-4, which is more than it can be: that is why its errors are smaller
+than those above. The cores are interpreted then, one instruction at a time, so a film or a song costs the PC much more.
+Tested by `mep_clock_*`, `venezia_takes_time` and `vita_machine_venezia_clock`.
 
 ## What the firmware can do
 

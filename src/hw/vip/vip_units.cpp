@@ -15,6 +15,9 @@ constexpr std::uint32_t kPredictionCommand = 0x5001, kSpace = 0x5100, kDivider =
 constexpr std::uint32_t kSlot = 0x601A, kLastSlot = 0x601D;
 constexpr std::uint32_t kParameters = 0x7010, kPosition = 0x7011, kTopOrder = 0x7012, kBottomOrder = 0x7013, kQp = 0x7014, kDataBits = 0x7018,
                         kReady = 0x7019, kRunning = 0x701D, kFieldMacroblock = 0x7020, kMotion = 0x7040, kMotionEnd = 0x7070;
+constexpr std::uint32_t kMotionCommand = 0x7301;
+// Measured on a dev kit (docs/hardware/vip.md, "Time").
+constexpr unsigned kClocksOfArea = 216, kClocksOf16Samples = 11;
 constexpr std::uint32_t kEntropy = 0x7001, kEntropyFault = 0x7003, kScalingMatrix = 0x7110, kCount = 0x7210;
 constexpr std::uint32_t kLumaDenominator = 0x7314, kChromaDenominator = 0x7315;
 constexpr std::uint32_t kFilterOff = 0x7411, kAlpha = 0x7412, kBeta = 0x7413;
@@ -134,7 +137,6 @@ bool VipUnits::read(std::uint32_t n, std::uint32_t& value) {
     case 0x7103:
     case 0x7201:
     case 0x7203:
-    case 0x7301:
     case 0x7303:
     case 0x7401:
     case 0x7403:
@@ -145,6 +147,9 @@ bool VipUnits::read(std::uint32_t n, std::uint32_t& value) {
     case kLists:
     case kWeights:
         return true;  // done, and all is well
+    case kMotionCommand:
+        value = clock && clock() < motion_ready_;
+        return true;
     case 0x6212:
     case 0x6213:
     case kEntropyFault:
@@ -178,8 +183,15 @@ bool VipUnits::write(std::uint32_t n, std::uint32_t value) {
     case kDivider:
         divide();
         return value == kStart;
+    case kMotionCommand:
+        // For the macroblock that was decoded last. The firmware has the units work on several at a time, so it is
+        // another's turn by one or two: over a picture that is the same.
+        if (clock) {
+            const h264::Decoder::Fetched read = decoder_.fetched();
+            motion_ready_ = clock() + read.areas * kClocksOfArea + read.samples * kClocksOf16Samples / 16;
+        }
+        return value == kStart;
     case 0x7101:
-    case 0x7301:
         return value == kStart;
     case 0x7401:
         return value == kStart || value == kPair;

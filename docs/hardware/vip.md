@@ -113,6 +113,41 @@ for each picture:
   timer counts at 222 MHz.
 - The second firmware, the one of Videos, has not been timed.
 
+### With `--media-times`
+
+Then nothing is flat, and what is missing above has its places. The pipeline's waits are those of Venezia's cores
+([venezia.md](venezia.md#with---media-times)), and:
+
+| What | Clocks |
+|---|---|
+| any load or store outside the cores' banks: the image, shared memory, the mailbox, the locks | 72 |
+| the banks | 0 |
+| the motion unit (command `7301`), for each area of a reference picture that a macroblock is made from | 216 |
+| and for 16 samples of the area, luma and chroma, with the 5 lines and columns (1 of chroma) that fractions of a sample need | 11 |
+
+The image is not cached: a cache for it changes nothing in the fit, a wait for each access explains the 1.26 ms, which are the tables that the second
+core reads from the image for each picture, whatever its size. 72 clocks are 0.32 us; Venezia's cores wait 0.40 us.
+
+The motion unit explains the B pictures. Every unit gets one command a macroblock, and the firmware looks at all of them together, so
+that a macroblock takes as long as its slowest unit. B pictures have the same commands and the same DMA as P pictures and twice the areas.
+For the DMA and the other units the fit has no use: with a time for the DMA it gets worse. They are done at once.
+
+| Film | On the kit | With `--media-times` |
+|---|---|---|
+| 640x480, I and P | 5.74 ms | 5.56 ms |
+| 640x368, I | 4.74 ms | 4.71 ms |
+| 640x368, I and P | 4.81 ms | 4.72 ms |
+| 640x368, every other picture B | 5.74 ms | 5.80 ms |
+| 320x240 | 2.56 ms | 2.55 ms |
+| 128x96 | 1.71 ms | 1.73 ms |
+| 128x96, cut | 1.76 ms | 1.74 ms |
+| 128x96, noise | 1.69 ms | 1.67 ms |
+
+Three numbers for eight films, and in these films nearly every macroblock is one area for each list. What small blocks take is therefore not known: with
+other shares for the area and the samples (320 and 8, 0 and 17) the films come out as well within 2 %. The unit's time counts from the command and goes by the
+macroblock that was decoded last, one or two ahead of the one the command is for. Tested by `vip_takes_time`, `vip_motion_time`,
+`vip_second_firmware_timed` and `vita_machine_vip`.
+
 ## The second firmware
 
 It drives the same units, but is built another way:

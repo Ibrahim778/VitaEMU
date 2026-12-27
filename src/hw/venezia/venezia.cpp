@@ -26,6 +26,13 @@ constexpr Addr kDoorbells = 0xE310'6000;
 constexpr Addr kVideo = 0x004F'5000;
 constexpr unsigned kDoorbellChannel = 15, kEachOtherChannel = 17, kVideoChannel = 21;
 constexpr std::uint32_t kFirstId = 0x0030'0500;
+
+// The data cache is that of a chip of the same maker with the same eight cores (Toshiba's T6G, ASP-DAC 2011). The ways
+// and the clocks are what fits a dev kit's times best (docs/hardware/venezia.md, "Time").
+constexpr MepClock::Kind kTimes = {.cache = 8 << 10, .ways = 2, .miss = 40, .reach = [](std::uint32_t addr) {
+    const bool cached = (addr >= kImage && addr < kImage + kImageSize) || (addr >= kCached && addr < kPublic + 4 * kPublicSize);
+    return cached ? MepClock::kCached : 67;
+}};
 }  // namespace
 
 // The doorbells from the cores' side: what the ARM rings they clear, and the other way.
@@ -72,6 +79,7 @@ struct Venezia::Cores {
 
     MepTurns& turns;
     Bus bus;
+    std::vector<MepClock> clocks;  // one for each core, or none
     std::array<std::unique_ptr<MepCpu>, kCores> cpu;
 };
 
@@ -119,7 +127,7 @@ private:
 
     // The clock, or what core `n` has run of it.
     std::uint64_t now(unsigned n) const {
-        return (n == kCores ? owner_.turn_began_ + owner_.turns_.core()->instructions() : owner_.running_->cpu[n]->instructions()) * kClocksOf16 / 16;
+        return (n == kCores ? owner_.turn_began_ + owner_.turns_.core()->instructions() : owner_.running_->cpu[n]->instructions()) * owner_.clocks_of_16() / 16;
     }
     std::uint64_t counted(unsigned n) const { return kept_[n] + (counting_ && (chosen_ >> n & 1) ? now(n) - since_[n] : 0); }
     void settle() {
@@ -235,9 +243,12 @@ Venezia::Cores::Cores(Venezia& owner) : turns(owner.turns_) {
     bus.map_device(kVideo, 0x400, std::make_shared<VideoUnit>(bus, [this](bool level) { set_irq_of_all(kVideoChannel, level); }));
     bus.map_device(kDoorbells, 0x1000, std::make_shared<Bells>(owner));
     bus.set_observer(&owner.diag_);
+    if (owner.timed_)
+        clocks.assign(kCores, MepClock(kTimes));
     for (unsigned n = 0; n < kCores; n++) {
         cpu[n] = std::make_unique<MepCpu>(bus, owner.diag_);
         cpu[n]->media_core = true;
+        cpu[n]->clock = clocks.empty() ? nullptr : &clocks[n];
         cpu[n]->ctrl[mepreg::id] = kFirstId | n << 16;
         cpu[n]->ctrl[mepreg::cfg] = 0;
         cpu[n]->set_pc(kImage);
