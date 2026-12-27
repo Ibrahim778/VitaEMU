@@ -68,6 +68,9 @@ Three parts can run the firmware's own program or let a model answer in its plac
 if nothing is said. The other processors only run their firmware, and parts whose firmware is not in the update, such as
 the touch controllers and the kit's communication processor, are only models.
 
+How a processor's program is run is a choice of its own: the ARM and MeP cores' programs are translated into the PC's machine
+code, the others interpreted ([translators.md](docs/translators.md)); `--interpreter mep` has the MeP cores interpreted too.
+
 The GPU's microkernel, a program of the firmware's that runs on the GPU itself and takes the driver's
 commands, runs too ([gpu.md](docs/hardware/gpu.md#the-microkernel)). The GPU's shader programs are run for
 what they are, in software, and what it draws was compared bit by bit with a dev kit's ([gpu.md](docs/hardware/gpu.md#what-was-measured)). How long that
@@ -220,7 +223,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
-            [--gpu-model] [--mixer-model]
+            [--gpu-model] [--mixer-model] [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
              [--network-adapter smsc|realtek] [--usb-hub]]
@@ -261,6 +264,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   does; use it only if a run stops in the program.
 - `--mixer-model` lets a model answer in the place of the audio mixers' program. The program needs a thread of
   the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
+- `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
+  of translated into the PC's own code. That is slower and otherwise the same, to the last bit
+  ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
   keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The
   keys are the console's: arrows; `X` `C` `V` `Z` cross, circle, triangle, square; `Q` `E`
@@ -515,6 +521,7 @@ skipped otherwise:
 
 - [docs/STANDINS.md](docs/STANDINS.md): every assumption, model and generated value, and what would replace it.
 - [docs/boot](docs/boot) and [docs/hardware](docs/hardware): what each stage of the boot and each chip does.
+- [docs/translators.md](docs/translators.md): which processors are translated for the PC, how, and how that is checked.
 - [docs/superpowers](docs/superpowers): the designs and plans, a pair for each stage.
 - [Research](Research): notes, and pages of the henkaku wiki, included with its owner's permission.
 

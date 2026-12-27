@@ -157,5 +157,5 @@ instruction; a minimal timer and controller; no NMI source. The clock rate
 (`set_clock_hz`, default 56 MHz) is carried for the machine to convert time; the core
 itself counts instructions.
 
-Nothing here has yet run a Sony program. Whatever second_loader and secure_kernel
-disagree with shows up in stage 2 and gets corrected here.
+The programs are translated into the PC's machine code; the interpreter that this page describes is the
+reference and the choice of `--interpreter mep` ([translators.md](../translators.md)).

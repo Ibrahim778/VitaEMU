@@ -1,0 +1,65 @@
+# Interpreters and translators
+
+The console has several kinds of processor. A program for one of them can be interpreted, which takes
+each instruction apart whenever it runs, or translated once into the PC's own machine code and run as that.
+Translated is what happens if nothing is said; `--interpreter` has processors interpreted.
+The interpreter is the reference: whatever is translated has to do the same, to the last register.
+
+| Processor | Where | Translated | `--interpreter` |
+|---|---|---|---|
+| Cortex-A9, four cores | the applications' processor | always, by QEMU's translator | |
+| Toshiba MeP, eleven cores | the security processor; Venezia (sound, pictures, films); the VIP (H.264) | yes | `mep` |
+| 78K0R | the system controller | not yet | |
+| the mixers' processor | the audio mixers | not yet | |
+| Cortex-M3 | the motion sensor chip | not yet | |
+| Allegrex | the PSP's processor | not yet | |
+| USSE | the GPU's shader cores, and its microkernel | not yet | |
+
+`--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
+Windows; elsewhere everything but the ARM is interpreted.
+
+## The same, to the last register
+
+A run of the console gives the same memory in the end with and without a translator
+(`--measure` prints a hash of it). That is checked in three ways:
+
+- Tests run programs made at random on two cores, one translated and one interpreted an instruction at a
+  time, in turns of random length, and compare every register and all memory after each turn.
+- One goes through every row of the instruction table, another through every operation of the vector unit
+  in each of its slots, on numbers at which something overflows. Both also make sure that translated code
+  is what ran.
+- The reference start and a film with sound, on the real firmware, end with the same hash both ways.
+
+## How a MeP program is translated
+
+`src/cpu/mep/mep_translator.cpp`, with the core's instructions in `mep_native.cpp` and the vector unit's
+in `mep_vector.cpp`; `src/cpu/jit` writes the machine code and holds the memory for it.
+
+**A block** is up to 32 instructions, from where the program is up to an instruction that always goes elsewhere.
+Conditional branches lead out of the middle of one. The general registers it uses are kept in the PC's, and
+are back in their place wherever somebody could look at them.
+
+**Is it still the same program?** The way into a block compares the program's bytes with those it
+was made from, and `$rpe` with what it was then, for a repeat block may end inside. If they
+differ, the next translation of the same place is tried, and in the end a new one is made. So nothing
+has to be told when memory is written. A block that writes into its own instructions is left after that instruction.
+
+**From block to block** the jump is filled in when it is first taken. Returns and other jumps
+to an address in a register look the block up in a table.
+
+**The end of a turn.** The way in also counts: a block for which not enough instructions are left is not entered, and
+the interpreter does the rest one by one. So a turn is exactly as long as before.
+
+**Memory.** Plain memory is read and written in place: a core has the last four ranges at hand. For everything
+else, such as a device's registers, the block calls the interpreter's function for that one
+instruction, with every register and the program counter in its place. It goes on after that if nothing has
+happened that the processor would have to look at first: an interrupt, sleep, a timer, a stop, a shorter turn.
+
+**The vector unit.** Both slots of a bundle and the core's instruction see the registers as they
+were before it. So both slots are worked out first, in SSE registers, then the core's instruction is done,
+which may still turn out to be one for the interpreter, and only then the results are stored. It needs
+SSE4.1. A few operations that hardly occur are left to the interpreter's functions: counts of leading
+bits, shifts with an amount for each element, limits for a whole register.
+
+A place is translated when it is reached for the ninth time. Venezia's eight cores share their translations.
+When the 32 MB for them are full, or a place has had twelve different programs, all are thrown away.
