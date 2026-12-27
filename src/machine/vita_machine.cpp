@@ -10,7 +10,6 @@
 
 #include "boot/loader_image.h"
 #include "common/bytes.h"
-#include "common/numbers.h"
 #include "hw/arm/global_timer.h"
 #include "hw/board/camera_sensor.h"
 #include "hw/board/clock_generator.h"
@@ -1545,14 +1544,14 @@ void VitaMachine::annotate(MachineEvent& event) {
         event.time = now();
     }
     if (event.kind == "progress") {
-        const auto code = read_hex(event.text).value();
+        const auto code = number_of(event);
         progress_.push_back(Progress{event.source, code, event.instruction, event.time});
         if (until_ && code == *until_)
             reached_ = true;
     } else if (event.kind == "arm reset") {
         // Acted on when the slice is over: a core cannot be reset from inside its own
         // run, and the ARM can reach this register too.
-        const auto value = read_hex(event.text).value();
+        const auto value = number_of(event);
         if (value == kHoldValue) {
             reset_write_ = ResetWrite::Hold;
         } else if (value != 0) {

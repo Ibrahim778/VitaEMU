@@ -129,9 +129,10 @@ Bytes syscon_flash_image(const SysconUpdate& update) {
         bad("the firmware is for board " + hex_number(rd32(flash, kInfo)) + ", the package for " +
             hex_number(update.header.hardware_info));
     }
-    if (rd32(flash, kInfo + 4) != update.header.version)
+    if (rd32(flash, kInfo + 4) != update.header.version) {
         bad(std::format("the firmware has version 0x{:08x}, the package 0x{:08x}", rd32(flash, kInfo + 4),
                         update.header.version));
+    }
     const std::uint16_t reset = rd16(flash, 0);
     if (!update.blocks.contains(reset / static_cast<std::uint32_t>(kSysconBlockSize)))
         bad("the reset vector " + hex_number(reset, 4) + " points at nothing the package holds");

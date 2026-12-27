@@ -33,9 +33,10 @@ std::optional<Bytes> parse_quoted_hex(const std::string& s) {
 std::optional<std::uint64_t> parse_int(std::string_view text) {
     const bool hex = marked_as_hex(text);
     text.remove_prefix(hex ? 2 : 0);
-    const char* const end = text.data() + text.size();
+    const char* const begin = text.data();
+    const char* const end = begin + text.size();
     std::uint64_t value = 0;
-    const auto [rest, error] = std::from_chars(text.data(), end, value, hex ? 16 : 10);
+    const auto [rest, error] = std::from_chars(begin, end, value, hex ? 16 : 10);
     if (error == std::errc::invalid_argument || rest != end)
         return std::nullopt;
     return error == std::errc::result_out_of_range ? ~0ull : value;

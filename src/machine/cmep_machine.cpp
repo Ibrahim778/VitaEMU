@@ -1,6 +1,16 @@
 #include "machine/cmep_machine.h"
 
+#include <stdexcept>
+
+#include "common/numbers.h"
+
 namespace vitaemu {
+
+std::uint32_t number_of(const MachineEvent& event) {
+    if (const auto number = read_hex(event.text))
+        return *number;
+    throw std::logic_error("the event \"" + event.kind + "\" tells no number: " + event.text);
+}
 
 namespace {
 Random seeded(std::uint64_t seed) {

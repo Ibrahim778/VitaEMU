@@ -96,14 +96,14 @@ struct Skbl {
         const std::vector<MachineEvent>& events = vm.cmep.events();
         for (std::size_t i = events_at_release; i < events.size(); i++) {
             if (events[i].kind == "progress")
-                out.emplace_back(events[i].source, static_cast<unsigned>(std::stoul(events[i].text, nullptr, 16)));
+                out.emplace_back(events[i].source, number_of(events[i]));
         }
         return out;
     }
     // Core 0's event for `code`: it carries the core's instruction count and its time.
     const MachineEvent& arm_event(unsigned code) const {
         for (const MachineEvent& e : vm.cmep.events()) {
-            if (e.kind == "progress" && e.source == "arm0" && std::stoul(e.text, nullptr, 16) == code)
+            if (e.kind == "progress" && e.source == "arm0" && number_of(e) == code)
                 return e;
         }
         throw TestFailure("core 0 never showed progress code " + std::to_string(code));

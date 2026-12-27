@@ -24,9 +24,10 @@ inline std::string hex_number(std::uint32_t value, int digits = 8) { return std:
 // too large for its type.
 template <std::unsigned_integral Number = std::uint32_t>
 std::optional<Number> read_number(std::string_view text, int base = 10) {
-    const char* const end = text.data() + text.size();
+    const char* const begin = text.data();
+    const char* const end = begin + text.size();
     Number value{};
-    const auto [rest, error] = std::from_chars(text.data(), end, value, base);
+    const auto [rest, error] = std::from_chars(begin, end, value, base);
     return error == std::errc{} && rest == end ? std::optional(value) : std::nullopt;
 }
 

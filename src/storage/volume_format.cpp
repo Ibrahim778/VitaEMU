@@ -9,7 +9,9 @@ namespace {
 
 std::uint32_t divide_up(std::uint32_t value, std::uint32_t by) { return value / by + (value % by != 0); }
 
-void put_text(Bytes& out, std::size_t at, std::string_view text) { std::ranges::copy(text, out.begin() + at); }
+void put_text(Bytes& out, std::size_t at, std::string_view text) {
+    std::ranges::copy(text, out.begin() + static_cast<std::ptrdiff_t>(at));
+}
 
 void put_boot_signature(Bytes& out) {
     out[0x1FE] = 0x55;

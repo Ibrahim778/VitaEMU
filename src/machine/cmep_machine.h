@@ -100,6 +100,9 @@ struct MachineEvent {
     std::string source = "cmep";  // the processor that was running: "cmep", "arm0"...
 };
 
+// The number that the text of an event is, of those that tell one: "progress", "arm reset".
+std::uint32_t number_of(const MachineEvent& event);
+
 class CmepMachine {
 public:
     explicit CmepMachine(const MachineOptions& options = {});

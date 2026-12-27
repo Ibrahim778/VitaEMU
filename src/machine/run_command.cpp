@@ -676,7 +676,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     const auto booted = [&] {
         const auto& events = on->cmep.events();
         return std::ranges::any_of(events, [](const MachineEvent& e) {
-            return e.kind == "progress" && e.source == "arm0" && read_hex(e.text) == kLastKnownProgress;
+            return e.kind == "progress" && e.source == "arm0" && number_of(e) == kLastKnownProgress;
         });
     };
     // What is kept of a console that sleeps. It may be in the middle of something small.
@@ -760,7 +760,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     for (const MachineEvent& e : machine.events()) {
         if (e.kind != "progress")
             continue;
-        reached_until = reached_until || (request.until && read_hex(e.text) == request.until);
+        reached_until = reached_until || (request.until && number_of(e) == request.until);
         last_code = "the last progress code shown was " + e.text + ", by " + e.source;
     }
     // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the
