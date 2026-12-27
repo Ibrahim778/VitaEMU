@@ -95,6 +95,7 @@ private:
     std::uint32_t code_page_ = 0;
     std::array<std::uint32_t, 2> pending_{};  // what has happened, and whether that is still to be told
     bool waiting_ = false;
+    std::uint64_t kicks_ = 0;  // the driver's events that no task has been told of: each is told on its own
     struct Coming {
         Picoseconds at;
         Addr status;

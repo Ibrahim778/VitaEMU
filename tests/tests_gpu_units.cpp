@@ -137,6 +137,21 @@ std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
 }
 
 // What it asks for is answered a little later, each with its bit
+// The driver's events are counted: the microkernel takes one command from its queue for each, so one that comes
+// while it is still at work on another is not the same as none.
+void gpu_units_kicks() {
+    Units w;
+    w.start();
+    w.next({{}, {}, {}, {}});
+    for (unsigned n = 0; n < 4; n++)
+        w.gpu.write(0x8AC8, 4, 1);
+    w.scheduler.advance(1'000'000'000);
+    CHECK((w.seen() == Words{0, 0, 0, 0x40, 0, 0x40, 0, 0x40, 0, 0x40}) && !w.works() && !w.diag.stopped());
+    // None is left for later, nor after a reset
+    w.kick();
+    CHECK(w.seen().size() == 12);
+}
+
 void gpu_units_answers() {
     Units w;
     w.start();
@@ -789,6 +804,7 @@ void gpu_units_depth_of_parts() {
 
 void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_units_start"] = gpu_units_start;
+    tests["gpu_units_kicks"] = gpu_units_kicks;
     tests["gpu_units_answers"] = gpu_units_answers;
     tests["gpu_units_unknown"] = gpu_units_unknown;
     tests["gpu_units_timer"] = gpu_units_timer;

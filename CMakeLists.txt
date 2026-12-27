@@ -647,7 +647,7 @@ foreach(t
         arm_shared_maintenance_reported arm_fresh_mode
         arm_core_number arm_sctlr_fixed_bits arm_mmu_on_unmapped arm_section_outlives_its_table arm_mmu_large_page arm_preload_engine_idle arm_preload_engine_works arm_jazelle_identity arm_preload_lines arm_preload_channels
         gpu_events_numbers gpu_events_tests_and_calls gpu_events_memory gpu_events_registers gpu_events_programs gpu_events_tasks gpu_events_ends gpu_events_translated
-        gpu_units_start gpu_units_answers gpu_units_unknown gpu_units_timer gpu_units_page_lists gpu_units_copy gpu_units_pages gpu_units_device_pages gpu_units_scene
+        gpu_units_start gpu_units_kicks gpu_units_answers gpu_units_unknown gpu_units_timer gpu_units_page_lists gpu_units_copy gpu_units_pages gpu_units_device_pages gpu_units_scene
         gpu_units_geometry_memory gpu_units_scenes_apart gpu_units_out_of_memory gpu_units_picture_in_parts gpu_units_samples_in_parts gpu_units_depth_of_parts
         gpu_units_geometry_size gpu_units_time_of_instructions gpu_units_held gpu_units_not_twice
         gpu_view gpu_half_floats gpu_workers gpu_programs_known gpu_kept_tiles gpu_pds gpu_usse_arithmetic gpu_usse_slopes gpu_usse_pack_and_bits gpu_usse_blend
