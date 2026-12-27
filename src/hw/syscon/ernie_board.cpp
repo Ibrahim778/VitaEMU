@@ -125,6 +125,7 @@ struct ErnieBoard::Parts {
     BatteryChip battery_chip;
     std::optional<BatteryCell> cell;  // none: the battery stays as it was set
     std::uint64_t next_second = 0;
+    Picoseconds began = 0;  // the processor's run
     bool light = false;
     K0rHostLink host{ram, registers, interrupts, scheduler, diag};
     K0rSerial touch_link{registers, interrupts, scheduler, diag};
@@ -160,6 +161,10 @@ struct ErnieBoard::Parts {
         for (unsigned axis = 0; axis < controls.sticks.size(); axis++)
             adc.set_level(kSticks[axis].channel, stick_level(axis, controls.sticks[axis]));
         cpu.set_interrupts(&interrupts);
+        cpu.set_clock([this](std::uint64_t clocks) {  // no event is due yet: the run would have ended
+            if (const Picoseconds more = began + clocks * kK0rClock - scheduler.now())
+                scheduler.advance(more);
+        });
         battery_chip.set_battery(config.battery);
         if (config.battery_percent)
             use_cell(*config.battery_percent);
@@ -410,7 +415,8 @@ struct ErnieBoard::Parts {
                                 }});
     }
 
-    // `limit`: how far it may go while it sleeps.
+    // One instruction, or a sleep. With a `limit` as many instructions as there is time for until then,
+    // or until something may happen that they do not do themselves: an event, or an access to a register.
     bool step(Picoseconds limit = UINT64_MAX) {
         if (diag.stopped())
             return false;
@@ -427,15 +433,21 @@ struct ErnieBoard::Parts {
             scheduler.advance(next);
             return !diag.stopped();
         }
-        const RunResult result = cpu.run(1);
+        began = scheduler.now();
+        const Picoseconds time = limit == UINT64_MAX ? 0 : std::min(scheduler.until_next_event(), limit - began);
+        const RunResult result = cpu.run(time / kK0rClock + (time % kK0rClock != 0));
+        const Picoseconds more = began + result.cycles * kK0rClock - scheduler.now();
         if (result.reason == StopReason::Requested) {
             const std::uint32_t block = cpu.pc() / FlashLibrary::kBlockSize;
             const bool blank = all_erased(sub(config.flash, block * FlashLibrary::kBlockSize, FlashLibrary::kBlockSize));
             diag.stop(blank ? "erased flash executed" : "syscon reset", cpu.pc(), "in block " + std::to_string(block));
         }
-        if (diag.stopped())
+        if (diag.stopped()) {
+            if (more < scheduler.until_next_event())
+                scheduler.advance(more);
             return false;
-        scheduler.advance(result.cycles * kK0rClock);
+        }
+        scheduler.advance(more);
         return !diag.stopped();
     }
 };

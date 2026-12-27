@@ -4488,7 +4488,9 @@ void run_command_tests(bool exit_status_only) {
     CHECK(parse_trace_channels("arm") == std::vector<Channel>{Channel::Arm});
     CHECK(parse_trace_channels("irq") == std::vector<Channel>{Channel::Irq});
     CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
-    CHECK(!parse_interpreted("").mep && parse_interpreted("mep").mep && parse_interpreted("all").mep);
+    using Interpreted = RunRequest::Interpreted;
+    CHECK(parse_interpreted("") == Interpreted{} && parse_interpreted("mep") == Interpreted{.mep = true} && parse_interpreted("syscon") == Interpreted{.syscon = true});
+    CHECK(parse_interpreted("syscon,mep") == parse_interpreted("all") && parse_interpreted("all").mep && parse_interpreted("all").syscon);
     CHECK(throws<std::invalid_argument>([] { parse_interpreted("mep,arm"); }));
     // With the swap asked for and no modulus in the image, nothing runs.
     {

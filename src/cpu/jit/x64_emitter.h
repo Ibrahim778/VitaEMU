@@ -93,6 +93,12 @@ public:
         rm(0, false, {static_cast<std::uint8_t>(small ? 0x83 : 0x81)}, static_cast<Reg>(op), m, false, small ? 1 : 4);
         small ? byte(static_cast<std::uint8_t>(v)) : word(v);
     }
+    // On the lowest 8 or 16 bits, for their flags; the rest of `to` is nobody's business.
+    void alu8(Alu op, Reg to, Reg from) { rr(false, 0x02 | static_cast<unsigned>(op) << 3, to, from, to >= rsp || from >= rsp); }
+    void alu8(Alu op, Reg to, std::uint32_t v) { rr(false, 0x80, static_cast<Reg>(op), to, to >= rsp); byte(v & 0xFF); }
+    void alu16(Alu op, Reg to, Reg from) { byte(0x66); alu(op, to, from); }
+    void bit_test(Reg r, unsigned bit) { rr(false, 0x0FBA, rsp, r); byte(bit); }  // into the carry flag
+    void flags_into_eax() { byte(0x9F); rr(false, 0x0FB6, rax, rsp); }  // as LAHF has them: sign, zero, 0, half carry, 0, parity, 1, carry
     void test(Reg a, Reg b) { rr(false, 0x85, b, a); }
     void test64(Reg a, Reg b) { rr(true, 0x85, b, a); }
     void test(Reg a, std::uint32_t v) { rr(false, 0xF7, rax, a); word(v); }

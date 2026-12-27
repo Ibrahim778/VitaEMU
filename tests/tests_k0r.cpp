@@ -616,6 +616,7 @@ void k0r_same_in_slices() {
         InterruptRig rig;
         AtInstruction500 at;
         at.cpu = &rig.cpu;
+        rig.cpu.translated(false);  // a request in the middle of a run: only the interpreter would see it
         rig.cpu.set_interrupts(&at);
         rig.code(0x02000, hex("717AFA36000032C800"      // EI; HL = 0; BC = 200
                               "625007D6C1FD0032C4"   // 0x02009: A = C, X = 7, MULU, PUSH AX, CALL, POP DE

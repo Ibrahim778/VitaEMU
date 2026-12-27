@@ -167,8 +167,9 @@ target_link_libraries(vitaemu_psp PUBLIC vitaemu_allegrex vitaemu_ge vitaemu_kir
 
 add_library(vitaemu_k0r STATIC
     src/cpu/rl78/k0r.cpp
-    src/cpu/rl78/k0r_table.cpp)
-target_link_libraries(vitaemu_k0r PUBLIC vitaemu_core)
+    src/cpu/rl78/k0r_table.cpp
+    src/cpu/rl78/k0r_translator.cpp)
+target_link_libraries(vitaemu_k0r PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 add_library(vitaemu_ernie STATIC
     src/hw/syscon/nvs_journal.cpp
@@ -425,7 +426,7 @@ target_link_libraries(vitaemu-fw PRIVATE vitaemu_boot)
 enable_testing()
 add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.cpp tests/tests_mep.cpp
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
-    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
+    tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/tests_k0r_runs.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
     tests/tests_gpu.cpp tests/tests_gpu_events.cpp tests/tests_gpu_units.cpp tests/tests_gpu_time.cpp
     tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
@@ -578,12 +579,12 @@ foreach(t
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_translated_vector_unit mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
-        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call
+        k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call k0r_translated_programs k0r_translated_flags k0r_translated_programs_on_a_board k0r_translated_every_instruction k0r_translated_flash_changes
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges
         k0r_timer_repeats k0r_timer_counts_once k0r_timer_stop_and_restart k0r_timer_refusals k0r_timer_channels_1_and_4 ernie_plain_registers k0r_rtc k0r_i2c_nobody k0r_i2c_transfer power_chips
         flash_library_commands flash_library_refusals flash_mode_sequence
         k0r_link_byte k0r_link_dma k0r_link_refusals ernie_link_lines ernie_ports ernie_clock_start ernie_tick_wakes_halt ernie_event_at_the_edge_of_halt ernie_button ernie_stops ernie_bad_input ernie_kept_ram
-        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_journal ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_touch ernie_real_headphones ernie_real_sticks ernie_real_start_buttons ernie_real_sleep ernie_real_state state_both_ways ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
+        ernie_real_button_up ernie_real_button_held ernie_real_same_twice ernie_real_long_runs ernie_real_journal ernie_real_commands ernie_real_no_lcd_board ernie_real_battery ernie_real_connector ernie_real_controls ernie_real_touch ernie_real_headphones ernie_real_sticks ernie_real_start_buttons ernie_real_sleep ernie_real_state state_both_ways ernie_machine_sleep ernie_real_restart ernie_real_kept_clock ernie_real_too_early ernie_real_sealed ernie_machine_power ernie_machine_restart ernie_machine_frame
         battery_cell ernie_real_charge
         mep_repeat_basic mep_repeat_tail_branch mep_repeat_context_switch mep_sleep_wake mep_timer mep_cfg_vector_base
         arm_runs_counted arm_clocks arm_costs arm_steps arm_costs_as_measured arm_thumb_it_block_counts arm_counts_at_any_length arm_long_chains arm_shorter_forms_apart arm_ram_then_device arm_code_on_two_pages arm_turns_end_at_branches arm_address_spaces_kept arm_it_block_return_to_arm arm_shares_ram arm_bus_device_access arm_end_run arm_unmapped_stops

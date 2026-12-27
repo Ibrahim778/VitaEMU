@@ -1,9 +1,12 @@
 #include "cpu/rl78/k0r.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
+#include <utility>
 
 #include "cpu/rl78/k0r_table.h"
+#include "cpu/rl78/k0r_translator.h"
 
 namespace vitaemu {
 namespace {
@@ -23,6 +26,8 @@ bool is_flash(std::uint32_t addr) {
 }
 bool is_ram(std::uint32_t addr) { return addr >= K0rCpu::kRamBase && addr < kRamEnd; }
 
+constexpr std::uint64_t kWorthIt = 16;  // clocks: shorter runs are the interpreter's
+
 }  // namespace
 
 K0rCpu::K0rCpu(ByteSpan flash, std::span<std::uint8_t> ram, Bus& registers, Diagnostics& diagnostics)
@@ -30,6 +35,19 @@ K0rCpu::K0rCpu(ByteSpan flash, std::span<std::uint8_t> ram, Bus& registers, Diag
     if (flash.size() != kFlashSize || ram.size() != kRamSize)
         throw std::logic_error("K0rCpu: flash or RAM of the wrong size");
     reset();
+}
+
+K0rCpu::~K0rCpu() = default;
+
+void K0rCpu::translated(bool on) {
+    translate_ = on;
+    translator_.reset();
+}
+
+void K0rCpu::set_rom_call(std::uint32_t entry, std::function<void()> call) {
+    rom_entry_ = entry;
+    rom_call_ = std::move(call);
+    translator_.reset();
 }
 
 void K0rCpu::set_irq(unsigned, bool) { throw std::logic_error("K0rCpu has no lines: use set_interrupts"); }
@@ -42,6 +60,8 @@ void K0rCpu::reset() {
     cs_ = pmc_ = 0;
     sleeping_ = reset_requested_ = failed_ = hold_ = false;
     instructions_ = cycles_ = 0;
+    if (translator_)
+        translator_->look_at_flash();
 }
 
 void K0rCpu::state(State& s) {
@@ -58,6 +78,8 @@ void K0rCpu::state(State& s) {
     s.value(instructions_);
     s.value(cycles_);
     sleeping_ = true;
+    if (translator_)
+        translator_->look_at_flash();
 }
 
 void K0rCpu::set_psw(std::uint8_t value) {
@@ -73,8 +95,12 @@ void K0rCpu::fail(const char* kind, const std::string& detail) {
 }
 
 RunResult K0rCpu::run(std::uint64_t max_cycles) {
-    const std::uint64_t start = cycles_;
-    std::uint64_t reported = instructions_;
+    if (translate_ && !translator_ && max_cycles >= kWorthIt && K0rTranslator::possible())
+        translator_ = std::make_unique<K0rTranslator>(*this);
+    bool interpret = !translator_ || max_cycles < kWorthIt;
+    began_ = cycles_;
+    reported_ = instructions_;
+    accessed_ = false;
     StopReason reason = StopReason::Budget;
     for (bool first = true;; first = false) {
         if (failed_ || diag_.stopped()) {
@@ -93,37 +119,57 @@ RunResult K0rCpu::run(std::uint64_t max_cycles) {
             }
             sleeping_ = false;
         }
-        if (!first && cycles_ - start >= max_cycles)
+        if (!first && (cycles_ - began_ >= max_cycles || (accessed_ && clock_)))
             break;
-        if (!take_interrupt())
-            step();
-        if (instructions_ - reported >= 64) {
-            diag_.note_instructions(instructions_ - reported);
-            reported = instructions_;
+        const std::optional<K0rInterrupt> request = due();
+        if (request && !hold_) {
+            take(*request);
+            continue;
         }
+        if (!interpret && !request) {
+            auto left = static_cast<std::int64_t>(std::min<std::uint64_t>(max_cycles - (cycles_ - began_), INT64_MAX));
+            const K0rTranslator::Then then = translator_->run(*this, left);
+            if (then == K0rTranslator::Then::Look)
+                continue;
+            interpret = then == K0rTranslator::Then::Rest;
+        }
+        step();
     }
-    if (instructions_ != reported)
-        diag_.note_instructions(instructions_ - reported);
-    return {cycles_ - start, reason};
+    if (instructions_ != reported_)
+        diag_.note_instructions(instructions_ - reported_);
+    return {cycles_ - began_, reason};
 }
 
-bool K0rCpu::take_interrupt() {
-    if (!interrupts_ || hold_ || !(psw_ & 0x80))
-        return false;
+std::optional<K0rInterrupt> K0rCpu::due() const {
+    if (!interrupts_ || !(psw_ & 0x80))
+        return std::nullopt;
     const std::optional<K0rInterrupt> request = interrupts_->highest();
-    if (!request || request->level > (psw_ >> 1 & 3u))
-        return false;
+    return request && request->level <= (psw_ >> 1 & 3u) ? request : std::nullopt;
+}
+
+void K0rCpu::take(const K0rInterrupt& request) {
     next_ = pc_;
     push_pc(psw_);
     if (failed_)
-        return true;
-    interrupts_->accept(request->vector);
+        return;
+    interrupts_->accept(request.vector);
     // The bank stays; only more urgent ones can interrupt the handler.
-    const unsigned isp = request->level ? request->level - 1 : 0;
+    const unsigned isp = request.level ? request.level - 1 : 0;
     set_psw(static_cast<std::uint8_t>((psw_ & ~0x86) | isp << 1));
-    pc_ = vector(request->vector);
+    pc_ = vector(request.vector);
     cycles_ += 9;
-    return true;
+}
+
+// What was done before it is told first, so that it does not matter how long the runs are.
+void K0rCpu::before_access() {
+    bus_.set_pc(pc_);
+    diag_.set_pc(pc_);
+    if (instructions_ != reported_)
+        diag_.note_instructions(instructions_ - reported_);
+    reported_ = instructions_;
+    accessed_ = true;
+    if (clock_)
+        clock_(cycles_ - began_);
 }
 
 void K0rCpu::step() {
@@ -155,6 +201,8 @@ void K0rCpu::step() {
 void K0rCpu::run_rom_call() {
     diag_.set_pc(pc_);
     rom_call_();
+    if (translator_)
+        translator_->look_at_flash();
     if (diag_.stopped())
         failed_ = true;
     const std::uint32_t back = pop_pc();
@@ -291,8 +339,7 @@ void K0rCpu::write16(std::uint32_t addr, std::uint16_t value) {
 
 // The processor's own registers besides SP have no 16-bit form in the manual.
 std::uint32_t K0rCpu::bus_read(std::uint32_t addr, unsigned size) {
-    bus_.set_pc(pc_);
-    diag_.set_pc(pc_);
+    before_access();
     std::uint32_t value = 0;
     if ((size == 2 && addr > kSpl) || !bus_.read(addr, size, value)) {
         fail("unmapped access", "read of size " + std::to_string(size) + " at " + hex5(addr));
@@ -302,8 +349,7 @@ std::uint32_t K0rCpu::bus_read(std::uint32_t addr, unsigned size) {
 }
 
 void K0rCpu::bus_write(std::uint32_t addr, unsigned size, std::uint32_t value) {
-    bus_.set_pc(pc_);
-    diag_.set_pc(pc_);
+    before_access();
     if ((size == 2 && addr > kSpl) || !bus_.write(addr, size, value))
         fail("unmapped access", "write of size " + std::to_string(size) + " at " + hex5(addr));
 }

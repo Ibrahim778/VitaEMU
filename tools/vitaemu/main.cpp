@@ -184,7 +184,7 @@ void usage(std::FILE* to) {
         "       of the PC for each mixer, the model next to nothing.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
-        "       sound and video) or all, separated by commas.\n"
+        "       sound and video), syscon (the system controller) or all, separated by commas.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by. With --window it\n"
         "       runs as fast as it can; without --measure a window keeps to the PC's clock.\n"

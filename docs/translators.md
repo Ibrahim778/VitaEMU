@@ -9,7 +9,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 |---|---|---|---|
 | Cortex-A9, four cores | the applications' processor | always, by QEMU's translator | |
 | Toshiba MeP, eleven cores | the security processor; Venezia (sound, pictures, films); the VIP (H.264) | yes | `mep` |
-| 78K0R | the system controller | not yet | |
+| 78K0R | the system controller | yes | `syscon` |
 | the mixers' processor | the audio mixers | not yet | |
 | Cortex-M3 | the motion sensor chip | not yet | |
 | Allegrex | the PSP's processor | not yet | |
@@ -29,6 +29,9 @@ A run of the console gives the same memory in the end with and without a transla
   in each of its slots, on numbers at which something overflows. Both also make sure that translated code
   is what ran.
 - The reference start and a film with sound, on the real firmware, end with the same hash both ways.
+
+For the system controller a fourth: a conversation with it on the real firmware, driven an instruction at a time,
+is given once more to boards that run as far as they can in one go, interpreted and translated.
 
 ## How a MeP program is translated
 
@@ -63,3 +66,25 @@ bits, shifts with an amount for each element, limits for a whole register.
 
 A place is translated when it is reached for the ninth time. Venezia's eight cores share their translations.
 When the 32 MB for them are full, or a place has had twelve different programs, all are thrown away.
+
+## How the system controller's program is translated
+
+`src/cpu/rl78/k0r_translator.cpp`. Much is as for the MeP: blocks of up to 32 instructions, jumps that are filled in,
+a table for returns, and the interpreter for what is left of a turn. What is different:
+
+**Long runs.** The controller's clock is slow (8 MHz), and its board used to look at everything between two instructions.
+Now a run goes on until something may happen that the program does not do itself: until an
+event of the board is due, or up to the end of the first instruction that reaches a register of the chip. The board's clock is moved
+to the beginning of that instruction before the access (`K0rCpu::set_clock`). That helps the interpreter as well.
+
+**Registers in memory.** The general registers are in RAM, in four banks, and stay there. Only PSW and the counts are in
+the PC's registers. A block is made for one bank.
+
+**Flags** are the PC's own, which are at the same bits. They are only taken over if somebody may look at them
+before they are changed again.
+
+**The program** is in flash, which only the flash library writes. After each of its calls the pages that
+something was made from are compared with what they were, and if one is different, all is thrown away.
+
+**Left to the interpreter** are accesses to the chip's registers, HALT, STOP and BRK, changes of the bank and priority bits in
+PSW one by one, and everything that would stop the run.

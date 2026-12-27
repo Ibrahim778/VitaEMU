@@ -78,6 +78,14 @@ void jit_arithmetic() {
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.imul64(a, b); }) == x * y);
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.neg(a); }) == static_cast<std::uint32_t>(0 - x32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.neg64(a); }) == 0 - x);
+            CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Sub, a, b); }) & 0xFF) == ((x - y) & 0xFF));
+            CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Xor, a, 0xA5u); }) & 0xFF) == ((x ^ 0xA5) & 0xFF));
+            CHECK((two(a, b, x, y, [&](Emitter& e) { e.alu16(Alu::Add, a, b); }) & 0xFFFF) == ((x + y) & 0xFFFF));
+            CHECK((two(a, b, x, y, [&](Emitter& e) { e.bit_test(b, 13); e.alu8(Alu::Adc, a, 0u); }) & 0xFF) == ((x + (y >> 13 & 1)) & 0xFF));
+            if (a == rax) {  // sign, zero, half carry, parity, carry
+                const unsigned d = (x - y) & 0xFF, f = (d & 0x80) | (d ? 0 : 0x40) | ((x ^ y ^ d) & 0x10) | (std::popcount(d) & 1 ? 0 : 4) | 2 | ((x & 0xFF) < (y & 0xFF));
+                CHECK(two(a, b, x, y, [&](Emitter& e) { e.alu8(Alu::Sub, a, b); e.flags_into_eax(); }) == f);
+            }
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.invert(a); }) == static_cast<std::uint32_t>(~x32));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.shift(Shift::Sar, a, 5); }) == static_cast<std::uint32_t>(static_cast<std::int32_t>(x32) >> 5));
             CHECK(two(a, b, x, y, [&](Emitter& e) { e.shift64(Shift::Shr, a, 33); }) == x >> 33);

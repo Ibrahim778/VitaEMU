@@ -127,7 +127,7 @@ struct RunRequest {
     // Which processors are interpreted an instruction at a time, instead of translated for the PC.
     // What a run does is the same (docs/translators.md).
     struct Interpreted {
-        bool mep = false;
+        bool mep = false, syscon = false;
         bool operator==(const Interpreted&) const = default;
     } interpreted;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever

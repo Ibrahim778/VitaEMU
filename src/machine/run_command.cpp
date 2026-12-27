@@ -23,6 +23,7 @@
 #include "common/io.h"
 #include "common/png.h"
 #include "cpu/mep/mep.h"
+#include "cpu/rl78/k0r.h"
 #include "crypto/crypto.h"
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
@@ -146,9 +147,10 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        if (name != "mep" && name != "all")
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep or all");
-        out.mep = true;
+        if (name != "mep" && name != "syscon" && name != "all")
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon or all");
+        out.mep = out.mep || name != "syscon";
+        out.syscon = out.syscon || name != "mep";
     }
     return out;
 }
@@ -212,6 +214,7 @@ ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
 
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
     MepCpu::translated_by_default = !request.interpreted.mep;
+    K0rCpu::translated_by_default = !request.interpreted.syscon;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

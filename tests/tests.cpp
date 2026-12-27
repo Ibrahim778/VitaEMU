@@ -774,6 +774,7 @@ int main(int argc, char** argv) {
     register_skbl_tests(all);
     register_syscon_update_tests(all);
     register_k0r_tests(all);
+    register_k0r_run_tests(all);
     register_ernie_tests(all);
     register_gpu_tests(all);
     register_cortexm_tests(all);

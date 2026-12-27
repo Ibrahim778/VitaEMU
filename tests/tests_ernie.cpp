@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <memory>
 #include <numeric>
+#include <random>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -13,6 +15,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "core/state.h"
+#include "cpu/rl78/k0r.h"
 #include "crypto/crypto.h"
 #include "firmware/installer.h"
 #include "firmware/keys.h"
@@ -1395,6 +1398,21 @@ struct Soc {
     Bytes tx, rx;
     bool done = false;
     Picoseconds longest = 0;
+    // What came to the syscon from outside, for another board that is to hear the same.
+    struct Event {
+        std::function<void(ErnieBoard&)> what;
+        Picoseconds time;
+        std::uint64_t instructions;
+        Bytes ram;
+    };
+    std::vector<Event> events;
+    Bytes given;  // the bytes that it received
+
+    void happens(std::function<void(ErnieBoard&)> what) {
+        const ErnieBoard& b = rig.board;
+        events.push_back({std::move(what), b.now(), b.instructions(), Bytes(b.ram().begin(), b.ram().end())});
+        events.back().what(rig.board);
+    }
 
     // `held`: the buttons down from `pressed` on.
     explicit Soc(ErnieConfig config, std::uint32_t held = 0, Picoseconds pressed = 0) : rig(std::move(config)) {
@@ -1404,7 +1422,8 @@ struct Soc {
         }
         rig.board.on_byte([this](std::uint8_t b) {
             rx.push_back(b);
-            return rx.size() <= tx.size() ? tx[rx.size() - 1] : std::uint8_t{0xFF};
+            given.push_back(rx.size() <= tx.size() ? tx[rx.size() - 1] : std::uint8_t{0xFF});
+            return given.back();
         });
         rig.board.on_frame_done([this](bool level) { done = level; });
         while (!rig.board.link_open() && rig.board.now() < pressed + 3500 * kMs && rig.board.step()) {
@@ -1417,14 +1436,14 @@ struct Soc {
         tx.assign(request.begin(), request.end());
         rx.clear();
         const Picoseconds start = rig.board.now();
-        rig.board.request(true);
+        happens([](ErnieBoard& b) { b.request(true); });
         while (done && rig.board.step()) {  // it starts: low
         }
         while (!done && rig.board.now() < start + 100 * kMs && rig.board.step()) {
         }
         CHECK(done && !rig.diag.stopped());
         longest = std::max(longest, rig.board.now() - start);
-        rig.board.request(false);
+        happens([](ErnieBoard& b) { b.request(false); });
         must_run(rig, rig.board.now() + kMs / 2);
         CHECK(rx.size() > 4 && rx[2] >= 2 && rx.size() >= rx[2] + 3u && packet_sum(ByteSpan(rx).first(rx[2] + 2)) == rx[rx[2] + 2]);
         return {rx[3], part(rx, 4, rx[2] - 2), 1};
@@ -1665,6 +1684,60 @@ void ernie_real_restart() {
         soc.long_frames();
         soc.handshake(real_keys().keyset(0xB), 0xB);
         CHECK(soc.good(0x0100).size() == 4);
+    }
+}
+
+// Everything that a board goes through an instruction at a time, once more on boards that go as far as
+// they can in one go (ErnieBoard::run_until), one of them interpreted and one translated.
+void ernie_real_long_runs() {
+    const auto made = [](bool translated, auto&& make) {
+        const bool before = std::exchange(K0rCpu::translated_by_default, translated);
+        auto out = make(real(make_nvs_journal(ramp(0xB60, 7)), true));
+        K0rCpu::translated_by_default = before;
+        return out;
+    };
+    const auto soc = made(false, [](ErnieConfig config) { return std::make_unique<Soc>(std::move(config)); });
+    ErnieBoard& first = soc->rig.board;
+    std::mt19937 random(1);
+    soc->long_frames();
+    soc->handshake(real_keys().keyset(0xB), 0xB);
+    must_run(soc->rig, first.now() + 100 * kMs);
+    for (unsigned n = 0; n < 40; n++) {
+        soc->good(n % 3 ? 0x0100 : 0x0010);
+        if (n % 5 == 0)
+            soc->happens([n](ErnieBoard& b) { b.set_controls({.buttons = n % 2 ? button::up : 0u, .battery = {50, 1}}); });
+        must_run(soc->rig, first.now() + kMs / 1000 * (random() % 20'000));
+    }
+    soc->happens([](ErnieBoard& b) { b.set_controls({.battery = {50, 1}}); });
+    soc->frame(Soc::packet(0x00C0, Bytes{1, 0, 0, 0}));
+    const auto nothing = [](ErnieBoard&) {};
+    for (const bool on : {false, true}) {
+        while (first.soc_on() != on && first.now() < 10'000 * kMs && first.step()) {
+        }
+        CHECK(first.soc_on() == on && first.memory_kept());
+        soc->happens(nothing);
+        must_run(soc->rig, first.now() + 1'500 * kMs);  // it does not hear its button at once
+        if (!on)
+            soc->happens([](ErnieBoard& b) { b.press_power(); });
+    }
+    soc->happens(nothing);
+    std::printf("%zu events, %llu instructions in %.1f s\n", soc->events.size(), static_cast<unsigned long long>(first.instructions()), first.now() / 1e12);
+
+    for (const bool translated : {false, true}) {
+        const auto rig = made(translated, [](ErnieConfig config) { return std::make_unique<BoardRig>(std::move(config)); });
+        ErnieBoard& b = rig->board;
+        std::size_t heard = 0;
+        b.on_byte([&](std::uint8_t) { return heard < soc->given.size() ? soc->given[heard++] : std::uint8_t{0}; });
+        for (const Soc::Event& e : soc->events) {
+            while (b.now() < e.time && b.run_until(e.time)) {  // it ends early where the SoC goes into reset
+            }
+            if (rig->diag.stopped() || b.now() != e.time || b.instructions() != e.instructions || !std::ranges::equal(b.ram(), e.ram))
+                throw TestFailure((translated ? "translated, at " : "interpreted, at ") + std::to_string(e.time / 1'000'000) + " us: " + std::to_string(b.now() / 1'000'000) + " us, " +
+                                  std::to_string(b.instructions()) + " instructions, not " + std::to_string(e.instructions));
+            e.what(b);
+        }
+        CHECK(heard == soc->given.size() && rig->trace == soc->rig.trace);
+        CHECK(std::ranges::equal(b.flash(), first.flash()) && b.battery() == first.battery() && b.sleeping() == first.sleeping());
     }
 }
 
@@ -2242,6 +2315,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_restart"] = ernie_real_restart;
     tests["ernie_real_sleep"] = ernie_real_sleep;
     tests["ernie_real_state"] = ernie_real_state;
+    tests["ernie_real_long_runs"] = ernie_real_long_runs;
     tests["state_both_ways"] = state_both_ways;
     tests["ernie_real_kept_clock"] = ernie_real_kept_clock;
     tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
