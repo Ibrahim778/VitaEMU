@@ -1,0 +1,13 @@
+diff --git a/qemu/target/arm/unicorn_arm.c b/qemu/target/arm/unicorn_arm.c
+index db4accb..c6fcc42 100644
+--- a/qemu/target/arm/unicorn_arm.c
++++ b/qemu/target/arm/unicorn_arm.c
+@@ -7,6 +7,8 @@
+ #include "sysemu/cpus.h"
+ #include "sysemu/tcg.h"
+ #include "cpu.h"
++#include "exec/exec-all.h"
++#include "internals.h"
+ #include "exec/ram_addr.h"
+ #include "uc_priv.h"
+ #include "unicorn_common.h"

@@ -193,6 +193,17 @@ tools\fast-build.ps1 --console D:\vita\console1 --image D:\vita\emmc.img
 
 The result is `build-fast\Release\vitaemu.exe`. Run the script again after a change of the source.
 
+### On a Mac
+
+```sh
+tools/mac-build.sh
+```
+
+It needs Xcode's command line tools, CMake, Ninja and Git, and says at the end where the programs are. They are for the Mac's own
+processor. `VITAEMU_ARCH=x86_64 tools/mac-build.sh` makes ones for Intel's, which Apple silicon runs with Rosetta 2, several times
+more slowly. There is no sound on a Mac yet, its window
+knows no game controllers, and only the emulated ARM processors are translated: the others are interpreted.
+
 ## vitaemu-fw
 
 ```
@@ -313,6 +324,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   and the DualSense, whose touch pad is the pad on the back. Both triggers are L and R too; the middle button is the PS button, as
   are both sticks pressed together on an Xbox controller. This was written from the controllers' descriptions and has not been
   tried with a real one. `F11`, or Alt and Enter, fills the screen; again, or Esc, goes back.
+  Below the picture, unless it fills the screen, are buttons: PS, SELECT and START, down for as long as the mouse holds them; `Touch`, or `B`,
+  for whether the mouse touches the front or the back (with Shift the other one); and `Screenshot`, or `F`, which keeps the
+  console's picture as a PNG file in the user's `Pictures/VitaEMU`.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544

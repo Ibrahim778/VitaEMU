@@ -334,14 +334,14 @@ the row.
 21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
 171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (198). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (199). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
 1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
 82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
 153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
 211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
 277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
-363-374, 377-381, 385, 387-398.
+363-374, 377-381, 385, 387-399.
 
 **Not described anywhere, and no program we have uses it** (30). There is nothing to build from and
 nothing to try it with yet.
@@ -386,3 +386,4 @@ are right. On the 3.65 TOOL update, with the user's key file:
 | 396 | Where a picture of one sample a pixel goes to a surface half as large, the background gives each pixel what the surface has at half its place | What the chip gives a background from a smaller surface; it could mix four pixels, or take the one of the same place | `coarse` in `src/hw/gpu/renderer.cpp`; `gpu_picture_half_as_large`; `docs/hardware/gpu.md`, "Samples" | A program on a dev kit that draws nothing into such a scene, over a surface that has another colour in every pixel. It only shows where a program does not cover the picture, or draws one in parts |
 | 397 | With `--arm-caches` the cores wait by numbers measured at one clock (333 MHz) with one core at work. The memory is as fast at every setting of its own clock, each core has all of it and of the level 2 cache's bandwidth, and nobody else (GPU, display, DMA, films) takes any. Barriers written as `p15, 0, c7, c10, 4` and `5` are not waited for, a TLB invalidation of one core forgets only what it would find at once, and the level 2 cache has a line that a core drops without writing it back | What the memory controller does with several who ask, at the clocks that the kernel chooses; the level 2 cache's own buffers | `src/cpu/arm/arm_caches.cpp`; `arm_caches_*`; `docs/hardware/cortex-a9.md`, "The caches" | The same loops on a dev kit with two to four cores at work, with the GPU drawing, and at other clocks |
 | 398 | A core's own timer that is at 0 already, or goes round with 0 to load, does not come to 0 again. A watchdog that is not fed stops the run. They count at the rate that DTrace takes for the global timer, at every clock of the cores | Whether such a one asks again; what the console does with the request for a reset; the rate at other clocks | `src/hw/arm/private_timers.cpp`; `docs/hardware/arm-mpcore.md` | A program on a console. Nothing in the firmware uses them |
+| 399 | Shaders: a pack from float to float gives each channel the component named at its own place; every other pack hands out the names in order. A dev kit was measured to do that from 32-bit floats to bytes and from bytes to bytes, both without normalizing; the rest is assumed | Float to float was not measured: the names in order make the home screen's bubbles flicker as they fade, and Vita3K reads it this way too. Vita3K gives normalized packs from or to bytes their own places as well; no program seen here tells the two apart | `Decoder::pack`; `gpu_usse_packs_as_measured` | A measurement of a float to float pack that writes only z or w |

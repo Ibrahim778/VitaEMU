@@ -676,6 +676,15 @@ struct Local {
             close_fd(s);
         s = kNoFd;
     }
+    // A Mac sends datagrams of 9216 bytes at most, unless told, and a signal for a send after a reset.
+    void as_elsewhere([[maybe_unused]] int type) const {
+#ifdef __APPLE__
+        const int on = 1, whole = 65535;
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+        if (type == SOCK_DGRAM)
+            setsockopt(s, SOL_SOCKET, SO_SNDBUF, &whole, sizeof whole);
+#endif
+    }
     static Local bound(int type) {
 #ifdef _WIN32
         WSADATA data;
@@ -684,6 +693,7 @@ struct Local {
         Local l;
         l.s = socket(AF_INET, type, 0);
         CHECK(l.s != kNoFd);
+        l.as_elsewhere(type);
         sockaddr_in at = here(0);
         socklen_t size = sizeof at;
         CHECK(bind(l.s, reinterpret_cast<sockaddr*>(&at), size) == 0);
@@ -701,6 +711,7 @@ struct Local {
         Local l;
         l.s = accept(s, nullptr, nullptr);
         CHECK(l.s != kNoFd);
+        l.as_elsewhere(SOCK_STREAM);
         return l;
     }
     void write(const Bytes& data) const {
@@ -867,7 +878,10 @@ void test_outside_resets() {
 void test_outside_connect() {
     const auto outside = make_outside(false);
     // Nobody listens: refused.
-    const Local closed = Local::bound(SOCK_STREAM);
+    Local closed = Local::bound(SOCK_STREAM);
+#ifdef __APPLE__
+    closed.close();  // a Mac answers nothing for a port that is taken and not listened to
+#endif
     auto stream = net::open_stream(kHere, closed.port);
     Bytes in;
     CHECK(stream->send(Bytes{1}) == 0 && stream->receive(in, 10) == 0 && !stream->ended());

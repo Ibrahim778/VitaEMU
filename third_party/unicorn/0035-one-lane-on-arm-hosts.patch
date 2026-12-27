@@ -1,0 +1,37 @@
+diff --git a/qemu/tcg/aarch64/tcg-target.inc.c b/qemu/tcg/aarch64/tcg-target.inc.c
+index 50c9e59..25c8e06 100644
+--- a/qemu/tcg/aarch64/tcg-target.inc.c
++++ b/qemu/tcg/aarch64/tcg-target.inc.c
+@@ -771,6 +771,10 @@ static void tcg_out_insn_3606(TCGContext *s, AArch64Insn insn, bool q,
+ static void tcg_out_insn_3614(TCGContext *s, AArch64Insn insn, bool q,
+                               TCGReg rd, TCGReg rn, unsigned immhb)
+ {
++    /* VitaEMU: one lane of 64 bits has an encoding of its own.  */
++    if (!q && immhb >= 64) {
++        insn |= 0x50000000;
++    }
+     tcg_out32(s, insn | q << 30 | immhb << 16
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }
+@@ -778,6 +782,10 @@ static void tcg_out_insn_3614(TCGContext *s, AArch64Insn insn, bool q,
+ static void tcg_out_insn_3616(TCGContext *s, AArch64Insn insn, bool q,
+                               unsigned size, TCGReg rd, TCGReg rn, TCGReg rm)
+ {
++    /* VitaEMU: one lane of 64 bits has an encoding of its own.  */
++    if (!q && size == MO_64) {
++        insn |= 0x50000000;
++    }
+     tcg_out32(s, insn | q << 30 | (size << 22) | (rm & 0x1f) << 16
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }
+@@ -785,6 +793,10 @@ static void tcg_out_insn_3616(TCGContext *s, AArch64Insn insn, bool q,
+ static void tcg_out_insn_3617(TCGContext *s, AArch64Insn insn, bool q,
+                               unsigned size, TCGReg rd, TCGReg rn)
+ {
++    /* VitaEMU: one lane of 64 bits has an encoding of its own.  */
++    if (!q && size == MO_64) {
++        insn |= 0x50000000;
++    }
+     tcg_out32(s, insn | q << 30 | (size << 22)
+               | (rn & 0x1f) << 5 | (rd & 0x1f));
+ }

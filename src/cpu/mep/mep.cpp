@@ -259,7 +259,7 @@ void MepCpu::return_from_exception() {
     psw |= (psw & meppsw::iep) >> 1 | (psw & meppsw::ump) >> 1;
 }
 
-inline bool MepCpu::interrupted() const {
+bool MepCpu::interrupted() const {
     const std::uint32_t psw = ctrl[mepreg::psw];
     return (psw & meppsw::iec) && (cbus_.request() >= 0 || (psw & ctrl[mepreg::exc] & meppsw::swi_enable));
 }

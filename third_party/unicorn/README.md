@@ -460,6 +460,31 @@ physical address of a page as the page tables are at that moment. JIDR reads wha
 
 - `include/uc_priv.h`, `include/unicorn/unicorn.h`, `uc.c`; `qemu/target/arm/helper.c`, `internals.h`, `unicorn_arm.c`.
 
+### 0034-declared-before-use.patch
+
+`unicorn_arm.c` calls functions that 0012 and 0019 add, without the headers that declare them. Visual Studio only
+warns about that; clang on macOS refuses it.
+
+- `qemu/target/arm/unicorn_arm.c`.
+
+### 0035-one-lane-on-arm-hosts.patch
+
+On a 64-bit ARM host, sums, negations, shifts and comparisons of one number of 64 bits in a vector register were
+written as the form for several, which that size does not have: the host stopped at an instruction it does not know, or
+did another. They have an encoding of their own.
+
+- `qemu/tcg/aarch64/tcg-target.inc.c`.
+
+### 0036-jit-area-stays-executable.patch
+
+A Mac with Apple silicon lets a thread either write to the memory of translated code or run it. Unicorn made it
+writable after each run of a block and executable before the next, and asked the processor which it was at each call:
+a quarter of the time the firmware's start took. In system mode it now stays executable; what writes there (a new
+block, a link between two, a block that goes) already unlocks it itself. Two blocks that are linked are not linked again.
+The thread's state is asked for once, as each call leaves it as it was.
+
+- `qemu/accel/tcg/cpu-exec.c`, `cpu-exec-common.c`, `tcg-runtime.c`, `translate-all.c`, `uc.c`, `include/uc_priv.h`.
+
 ### What 0025 to 0027 brought
 
 Measured on the first 7 seconds of a start, side by side on a loaded PC, CPU seconds of the emulator's thread, means of

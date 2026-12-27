@@ -12,6 +12,7 @@
 #include "core/diagnostics.h"
 #include "cpu/allegrex/allegrex.h"
 #include "cpu/allegrex/allegrex_clock.h"
+#include "cpu/allegrex/allegrex_translator.h"
 #include "hw/psp/kermit.h"
 #include "test_util.h"
 
@@ -383,7 +384,7 @@ void allegrex_clock_same_results() {
         a.halt();
         rig.load(a);
         CHECK(rig.cpu.run(1'000'000).reason == StopReason::Sleep);
-        CHECK(timed == !rig.cpu.translator());
+        CHECK((!timed && AllegrexTranslator::possible()) == !!rig.cpu.translator());
         return std::pair{rig.cpu.gpr[v0], rig.cpu.instructions()};
     };
     CHECK(run(true) == run(false));

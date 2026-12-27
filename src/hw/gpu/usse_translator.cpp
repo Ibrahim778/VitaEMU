@@ -22,7 +22,7 @@ const UsseTranslation* UsseRuns::again(const UsseProgram& program) {
     return kept_.get();
 }
 
-#if VITAEMU_EIGHTS
+#if VITAEMU_EIGHTS && !defined(__aarch64__)  // it writes x86-64's instructions
 namespace {
 // Where all of them put their code: a piece of memory goes when the last program in it does.
 class Shelf {

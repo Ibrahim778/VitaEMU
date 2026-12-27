@@ -1764,6 +1764,13 @@ void gpu_usse_packs_as_measured() {
     lab.machine.output[0].fill(0x1111'1111);
     lab.run({packing(U8, U8, 9, {2, 1, 3, 3})}, {0x4433'2211});
     CHECK(lab.out(0) == 0x2211'1133);
+    // From float to float (not measured: what the home screen's bubbles need) w gets the fourth name, not the first
+    lab.machine.output[0].fill(0x1111'1111), lab.machine.output[1].fill(0x1111'1111);
+    lab.run({packing(F16, F16, 8, {0, 0, 0, 3})}, {0x2222'3333, 0x4444'5555});
+    CHECK(lab.out(0) == 0x1111'1111 && lab.out(1) == 0x4444'1111);
+    lab.machine.output[1].fill(0x1111'1111);
+    lab.run({packing(F32, F16, 12, {0, 0, 1, 2})}, {bits(1.0f), bits(2.0f), bits(-1.0f), bits(0.5f)});
+    CHECK(lab.out(1) == 0xBC00'4000);
     // To the nearest, of two to the even one
     CHECK(of_floats(U8, 0.5f, 1.5f) == 0x0200 && of_floats(U8, 2.5f, 254.5f) == 0xFE02);
     CHECK(of_floats(U16, 31528.5f, 3.5f) == 0x0004'7B28 && of_floats(S16, -0.5f, -1.5f) == 0xFFFE'0000);

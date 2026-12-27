@@ -1,5 +1,6 @@
 // Tests of the Cmep machine and of stage 0 in its machine form.
 #include <map>
+#include <set>
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -19,7 +20,9 @@
 #include "boot/loader_image.h"
 #include "machine/cmep_machine.h"
 #include "../tools/vitaemu/gamepads.h"
+#include "../tools/vitaemu/button_bar.h"
 #include "../tools/vitaemu/mouse_fingers.h"
+#include "../tools/vitaemu/screenshot.h"
 #include "machine/input_script.h"
 #include "machine/plugs.h"
 #include "machine/pace.h"
@@ -4918,6 +4921,49 @@ void mouse_is_fingers() {
     CHECK(c.back[0] == (Finger{true, 1919, 889}) && c.back[1] == (Finger{true, 0, 108}) && !c.front[0].down);
     mouse.lift(c);
     CHECK(!c.back[0].down && !c.back[1].down);
+    CHECK(mouse.turn());  // now it is on the back without being asked for, and on the front if it is
+    mouse.press(false);
+    mouse.move(c, 5, 200, false);
+    CHECK(c.back[0].down && !c.front[0].down);
+    CHECK(!mouse.turn());  // not for a finger that is there
+    mouse.move(c, 6, 200, false);
+    CHECK(c.back[0] == (Finger{true, 6, 200}) && !c.front[0].down);
+    mouse.lift(c);
+    mouse.press(false);
+    mouse.move(c, 5, 200, false);
+    CHECK(c.front[0].down && !c.back[0].down);
+}
+
+// The buttons below the window's picture: in the middle, none over another, and found where they are.
+void window_buttons() {
+    for (const int dpi : {96, 144, 192}) {
+        const int least = button_bar::kLeastWidth * dpi / 96, height = button_bar::kHeight * dpi / 96;
+        for (const int width : {least, 960 * dpi / 96, 3001}) {
+            int before = 0;
+            for (unsigned n = 0; n < button_bar::kItems.size(); n++) {
+                const button_bar::Box box = button_bar::place(n, width, 500, dpi);
+                CHECK(box.left > before && box.right < width && box.top > 500 && box.bottom < 500 + height);
+                CHECK(button_bar::at(box.left, box.top, width, 500, dpi) == n && button_bar::at(box.right - 1, box.bottom - 1, width, 500, dpi) == n);
+                CHECK(!button_bar::at(box.right, box.top, width, 500, dpi) && !button_bar::at(box.left, box.top - 1, width, 500, dpi));
+                before = box.right;
+            }
+            CHECK(std::abs(button_bar::place(0, width, 0, dpi).left - (width - before)) <= 3);
+        }
+    }
+    CHECK(button_bar::kItems[0].button == button::ps && button_bar::kItems[1].button == button::select && button_bar::kItems[2].button == button::start);
+}
+
+void window_screenshots() {
+    const std::filesystem::path dir = scratch_dir("window_screenshots");
+    const std::vector<std::uint32_t> pixels = {0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFFFFFFFF};
+    std::set<std::filesystem::path> names;
+    for (unsigned n = 0; n < 5; n++) {  // some of them within the same thousandth
+        const std::filesystem::path file = keep_screenshot(dir, 2, 2, pixels);
+        CHECK(file.parent_path() == dir / "VitaEMU" && read_file(file) == png_file(2, 2, pixels));
+        names.insert(file);
+    }
+    CHECK(names.size() == 5);
+    CHECK(throws<std::runtime_error>([&] { (void)keep_screenshot(dir, 960, 544, {}); }));
 }
 
 // A controller beside the keys: its buttons join theirs, and a stick that is not at rest goes before them.
@@ -5697,6 +5743,8 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["input_script_fingers"] = input_script_fingers;
     tests["input_script_headphones"] = input_script_headphones;
     tests["mouse_is_fingers"] = mouse_is_fingers;
+    tests["window_buttons"] = window_buttons;
+    tests["window_screenshots"] = window_screenshots;
     tests["gamepad_joins_keys"] = gamepad_joins_keys;
     tests["gamepad_xbox"] = gamepad_xbox;
     tests["gamepad_sony"] = gamepad_sony;

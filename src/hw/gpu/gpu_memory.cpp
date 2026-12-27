@@ -1,5 +1,7 @@
 #include "hw/gpu/gpu_memory.h"
 
+#include "core/ram_gate.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -95,7 +97,7 @@ void GpuView::read(std::uint32_t at, void* out, std::size_t size) {
     for (std::size_t done = 0; done < size;) {
         const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % kPage;
         const std::size_t length = std::min<std::size_t>(size - done, kPage - inside);
-        std::memcpy(static_cast<std::uint8_t*>(out) + done, page(here) + inside, length);
+        std::memcpy(static_cast<std::uint8_t*>(out) + done, ram_gate::readable(page(here) + inside), length);
         done += length;
     }
 }
@@ -106,7 +108,7 @@ void GpuView::write(std::uint32_t at, std::uint32_t value, unsigned size) {
 
 std::uint32_t GpuView::word(std::uint32_t at) {
     if (at % kPage <= kPage - 4)
-        return little(page(at) + at % kPage);
+        return little(ram_gate::readable(page(at) + at % kPage));
     std::uint8_t bytes[4];
     read(at, bytes, 4);
     return little(bytes);

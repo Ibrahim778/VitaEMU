@@ -8,16 +8,9 @@
 #include <limits>
 
 #include "common/always.h"
+#include "common/simd.h"
 
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
-#define VITAEMU_EIGHTS 1
-#ifdef _MSC_VER
-#define VITAEMU_AVX2
-#else
-#define VITAEMU_AVX2 __attribute__((target("avx2,f16c")))
-#endif
-#endif
+#define VITAEMU_EIGHTS VITAEMU_SIMD
 
 namespace vitaemu {
 
@@ -30,7 +23,15 @@ void allow_eights(bool allowed);  // for tests, while nothing is drawn
 // how the shader processor works with them.
 class FlushDenormals {
 public:
-#if VITAEMU_EIGHTS
+#if defined(__aarch64__)
+    FlushDenormals() : before_(__builtin_arm_rsr64("fpcr")) { __builtin_arm_wsr64("fpcr", before_ | 1 << 24); }
+    ~FlushDenormals() { __builtin_arm_wsr64("fpcr", before_); }
+    FlushDenormals(const FlushDenormals&) = delete;
+    FlushDenormals& operator=(const FlushDenormals&) = delete;
+
+private:
+    std::uint64_t before_;
+#elif VITAEMU_EIGHTS
     FlushDenormals() : before_(_mm_getcsr()) { _mm_setcsr(before_ | 0x8040); }
     ~FlushDenormals() { _mm_setcsr(before_); }
     FlushDenormals(const FlushDenormals&) = delete;

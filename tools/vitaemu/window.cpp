@@ -17,9 +17,13 @@
 #include <windows.h>
 #include <timeapi.h>
 
+#include <shlobj.h>
+
+#include "button_bar.h"
 #include "gamepads.h"
 #include "motion_keys.h"
 #include "mouse_fingers.h"
+#include "screenshot.h"
 
 using Clock = std::chrono::steady_clock;
 
@@ -122,6 +126,13 @@ struct Window::State {
     HANDLE sony_device = nullptr;
     XInput xinput;                 // for the window's thread, as the next one is
     std::optional<WINDOWPLACEMENT> small_place;  // where the window goes back to, while it fills the screen
+    // The row of buttons, for the window's thread
+    std::optional<unsigned> pressed;      // the one that the mouse went down on
+    std::uint32_t held = 0;               // the console's button that it holds
+    bool letting_go = false;              // as soon as it was down for long enough
+    Clock::time_point pressed_at{}, said{};
+    const char* says = nullptr;           // what became of the last screenshot
+    bool on_the_back = false;             // as `mouse` has it
 
     void draw_all() {
         vitaemu::Picture picture;
@@ -155,8 +166,10 @@ struct Window::State {
             pixels.swap(turned);
             fresh = true;
         }
-        if (!closed)
-            InvalidateRect(window, nullptr, FALSE);
+        if (!closed) {
+            const RECT area = picture_area(window);
+            InvalidateRect(window, &area, FALSE);
+        }
     }
 
     void key(int code, bool down, bool again) {
@@ -235,6 +248,127 @@ struct Window::State {
         SetWindowLongPtrA(of, GWL_STYLE, style & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
         SetWindowPos(of, HWND_TOP, all.left, all.top, all.right - all.left, all.bottom - all.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
+    // The row of buttons below the picture is there unless the picture has the whole screen. Any thread may ask.
+    static int bar_height(HWND of) {
+        return (GetWindowLongPtrA(of, GWL_STYLE) & WS_CAPTION) == WS_CAPTION ? MulDiv(button_bar::kHeight, static_cast<int>(GetDpiForWindow(of)), 96) : 0;
+    }
+    static RECT picture_area(HWND of) {
+        RECT area{};
+        GetClientRect(of, &area);
+        area.bottom = std::max(area.bottom - bar_height(of), 0L);
+        return area;
+    }
+    void repaint_bar(HWND of) {
+        RECT area{};
+        GetClientRect(of, &area);
+        area.top = picture_area(of).bottom;
+        InvalidateRect(of, &area, FALSE);
+    }
+    std::optional<unsigned> button_at(HWND of, int x, int y) const {
+        if (!bar_height(of))
+            return std::nullopt;
+        const RECT area = picture_area(of);
+        return button_bar::at(x, y, area.right, area.bottom, static_cast<int>(GetDpiForWindow(of)));
+    }
+    void let_go_of_button() {
+        const std::lock_guard hold(lock);
+        controls.buttons &= ~held;
+        held = 0;
+        letting_go = false;
+    }
+    // The left button went down; true if that was below the picture.
+    bool press_button(HWND of, int x, int y) {
+        if (y < picture_area(of).bottom || !bar_height(of))
+            return false;
+        let_go_of_button();
+        pressed = button_at(of, x, y);
+        if (pressed && button_bar::kItems[*pressed].what == button_bar::What::Console) {
+            const std::lock_guard hold(lock);
+            held = button_bar::kItems[*pressed].button;
+            controls.buttons |= held;
+            pressed_at = Clock::now();
+        }
+        repaint_bar(of);
+        return true;
+    }
+    void release_button(HWND of, int x, int y) {
+        if (!pressed)
+            return;
+        const unsigned which = *std::exchange(pressed, std::nullopt);
+        letting_go = held != 0;
+        if (button_at(of, x, y) == which) {
+            if (button_bar::kItems[which].what == button_bar::What::Side)
+                turn_side(of);
+            else if (button_bar::kItems[which].what == button_bar::What::Picture)
+                keep_picture(of);
+        }
+        repaint_bar(of);
+    }
+    void turn_side(HWND of) {
+        const std::lock_guard hold(lock);
+        on_the_back = mouse.turn();
+        repaint_bar(of);
+    }
+    void keep_picture(HWND of) {
+        std::vector<std::uint32_t> now;
+        unsigned across, down;
+        {
+            const std::lock_guard hold(lock);
+            now = fresh ? pixels : painted;
+            across = width, down = height;
+        }
+        for (std::uint32_t& v : now)  // back to red in the low byte
+            v = (v & 0xFF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
+        PWSTR pictures = nullptr;
+        says = "Not saved";
+        if (SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures) == S_OK) {
+            try {
+                keep_screenshot(pictures, across, down, now);
+                says = "Saved";
+            } catch (const std::exception&) {  // the button says so
+            }
+        }
+        CoTaskMemFree(pictures);
+        said = Clock::now();
+        repaint_bar(of);
+    }
+    void look_at_bar(HWND of) {  // every few milliseconds
+        const auto now = Clock::now();
+        if (letting_go && now - pressed_at >= std::chrono::milliseconds(button_bar::kLeastPress))
+            let_go_of_button();
+        if (says && now - said >= std::chrono::milliseconds(1500)) {
+            says = nullptr;
+            repaint_bar(of);
+        }
+    }
+    void paint_bar(HDC to, HWND of) const {
+        const int tall = bar_height(of), dpi = static_cast<int>(GetDpiForWindow(of));
+        if (!tall)
+            return;
+        const RECT area = picture_area(of), all{0, area.bottom, area.right, area.bottom + tall};
+        const auto fill = [&](const RECT& where, COLORREF colour) {
+            const HBRUSH brush = CreateSolidBrush(colour);
+            FillRect(to, &where, brush);
+            DeleteObject(brush);
+        };
+        fill(all, RGB(32, 32, 32));
+        const HFONT font = CreateFontA(-MulDiv(13, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                       CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        const HGDIOBJ before = SelectObject(to, font);
+        SetBkMode(to, TRANSPARENT);
+        SetTextColor(to, RGB(240, 240, 240));
+        for (unsigned n = 0; n < button_bar::kItems.size(); n++) {
+            const auto& item = button_bar::kItems[n];
+            const button_bar::Box box = button_bar::place(n, area.right, area.bottom, dpi);
+            RECT where{box.left, box.top, box.right, box.bottom};
+            const bool back = item.what == button_bar::What::Side && on_the_back;
+            fill(where, pressed == n ? RGB(104, 104, 104) : back ? RGB(0, 103, 192) : RGB(60, 60, 60));
+            const char* const text = back ? button_bar::kBack : item.what == button_bar::What::Picture && says ? says : item.text;
+            DrawTextA(to, text, -1, &where, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+        SelectObject(to, before);
+        DeleteObject(font);
+    }
     // The picture's place in the window: as large as it fits, in its own proportions.
     RECT place(const RECT& area) const {
         const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
@@ -243,8 +377,7 @@ struct Window::State {
     }
     // The left button is down; with `two` there is a second finger, opposite.
     void finger(HWND of, int x, int y, bool two) {
-        RECT area;
-        GetClientRect(of, &area);
+        const RECT area = picture_area(of);
         const std::lock_guard hold(lock);
         const RECT at = place(area);
         if (at.right <= at.left || at.bottom <= at.top)
@@ -257,8 +390,7 @@ struct Window::State {
     }
     // The right button pressed (`begins`) or moved with it held.
     void tilt(HWND of, int x, int y, bool begins) {
-        RECT area;
-        GetClientRect(of, &area);
+        const RECT area = picture_area(of);
         const std::lock_guard hold(lock);
         const RECT at = place(area);
         if (at.right <= at.left || at.bottom <= at.top || (!begins && !dragged))
@@ -334,14 +466,25 @@ struct Window::State {
         case WM_PAINT: {
             PAINTSTRUCT ps;
             const HDC to = BeginPaint(window, &ps);
-            RECT area;
-            GetClientRect(window, &area);
-            if (self)
-                self->paint(to, area);
+            if (self) {
+                self->paint(to, picture_area(window));
+                self->paint_bar(to, window);
+            }
             EndPaint(window, &ps);
             return 0;
         }
         case WM_ERASEBKGND: return 1;
+        case WM_SIZE:
+        case WM_DPICHANGED:  // the buttons are elsewhere now; a new picture only draws over its own part
+            InvalidateRect(window, nullptr, FALSE);
+            return DefWindowProcA(window, message, w, l);
+        case WM_GETMINMAXINFO: {
+            const int dpi = static_cast<int>(GetDpiForWindow(window));
+            RECT least{0, 0, MulDiv(button_bar::kLeastWidth, dpi, 96), MulDiv(button_bar::kLeastHeight + button_bar::kHeight, dpi, 96)};
+            AdjustWindowRect(&least, WS_OVERLAPPEDWINDOW, FALSE);
+            reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
+            return 0;
+        }
         case WM_SYSKEYDOWN:
             if (self && w == VK_RETURN && !(l & 1 << 30)) {
                 self->whole_screen(window);
@@ -349,8 +492,10 @@ struct Window::State {
             }
             return DefWindowProcA(window, message, w, l);
         case WM_TIMER:
-            if (self)
+            if (self) {
                 self->look_at_xbox(window);
+                self->look_at_bar(window);
+            }
             return 0;
         case WM_INPUT:
             if (self)
@@ -371,6 +516,10 @@ struct Window::State {
             [[fallthrough]];
         case WM_KEYUP:
             if (self) {
+                if (message == WM_KEYDOWN && !(l & 1 << 30) && w == 'B')
+                    self->turn_side(window);
+                if (message == WM_KEYDOWN && !(l & 1 << 30) && w == 'F')
+                    self->keep_picture(window);
                 self->key(static_cast<int>(w), message == WM_KEYDOWN, l & 1 << 30);
                 self->retitle(window);
             }
@@ -394,9 +543,11 @@ struct Window::State {
             return 0;
         case WM_LBUTTONDOWN:
             SetCapture(window);
+            if (self && self->press_button(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))))
+                return 0;
             if (self) {
                 const std::lock_guard hold(self->lock);
-                self->mouse.press((w & MK_SHIFT) != 0);  // with Shift on the back
+                self->mouse.press((w & MK_SHIFT) != 0);  // with Shift on the other side
             }
             [[fallthrough]];
         case WM_MOUSEMOVE:
@@ -410,10 +561,17 @@ struct Window::State {
         case WM_LBUTTONUP:
             if (!(w & MK_RBUTTON))
                 ReleaseCapture();
+            if (self)
+                self->release_button(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)));
             [[fallthrough]];
         case WM_KILLFOCUS:  // what is held then would stay held
             if (self)
                 self->let_go(message == WM_KILLFOCUS);
+            if (self && message == WM_KILLFOCUS) {
+                self->pressed.reset();
+                self->let_go_of_button();
+                self->repaint_bar(window);
+            }
             return 0;
         case WM_CLOSE:
             if (self)
@@ -444,6 +602,9 @@ Window::Window(bool has_monitor, bool monitor_first) : state_(std::make_unique<S
         s->window = CreateWindowExA(0, "VitaEMU", "VitaEMU", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, area.right - area.left,
                                     area.bottom - area.top, nullptr, nullptr, kind.hInstance, nullptr);
         if (s->window) {
+            area = {0, 0, 960, 544 + State::bar_height(s->window)};  // which its screen decides
+            AdjustWindowRect(&area, WS_OVERLAPPEDWINDOW, FALSE);
+            SetWindowPos(s->window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             SetWindowLongPtrA(s->window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(s));
             ShowWindow(s->window, SW_SHOWNORMAL);
             SetTimer(s->window, 1, 10, nullptr);
@@ -526,3 +687,5 @@ bool Window::monitor() const { return false; }
 bool Window::closed() const { return false; }
 
 #endif
+
+int beside_the_window(bool, const std::function<int()>& program) { return program(); }

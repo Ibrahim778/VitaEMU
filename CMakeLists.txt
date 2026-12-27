@@ -75,6 +75,20 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
     add_compile_options(-Wall -Wextra)
+    # A product and a sum stay two steps, each rounded, as on x86-64: ARM's compilers else make one of them.
+    add_compile_options(-ffp-contract=off)
+endif()
+
+# The x86-64 instructions of the fast paths for 64-bit ARM (src/common/simd.h). Headers only.
+if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$"))
+    FetchContent_Declare(simde
+        GIT_REPOSITORY https://github.com/simd-everywhere/simde.git
+        GIT_TAG v0.8.4
+        GIT_SHALLOW TRUE
+        GIT_SUBMODULES ""
+        SOURCE_SUBDIR none)  # nothing in it is built
+    FetchContent_MakeAvailable(simde)
+    include_directories(SYSTEM ${simde_SOURCE_DIR})
 endif()
 
 add_library(vitaemu_common STATIC
@@ -403,8 +417,17 @@ add_library(vitaemu_kit STATIC
     src/host/kit/kit_text.cpp)
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
-add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp tools/vitaemu/window.cpp)
-target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_outside vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>)
+if(APPLE)
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(window_source tools/vitaemu/window_mac.mm)
+    set_source_files_properties(${window_source} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+else()
+    set(window_source tools/vitaemu/window.cpp)
+endif()
+add_executable(vitaemu tools/vitaemu/main.cpp tools/vitaemu/speaker.cpp ${window_source})
+target_link_libraries(vitaemu PRIVATE vitaemu_machine vitaemu_kit vitaemu_router vitaemu_outside vitaemu_usb_bridge vitaemu_usb_folder $<$<PLATFORM_ID:Windows>:winmm>
+                      "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
 
 # A faster vitaemu, which tools/fast-build.ps1 makes: built to record, run once, and built again with the record.
 # Only the parts that every run spends its time in take part, as the linker makes small and slow what the
@@ -433,9 +456,9 @@ if(VITAEMU_PROFILE)
 endif()
 
 # The bench for the PSP hardware: our own programs only; the window is vitaemu's.
-add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp tools/vitaemu/window.cpp)
+add_executable(vitaemu-psp tools/vitaemu-psp/main.cpp ${window_source})
 target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
-target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp $<$<PLATFORM_ID:Windows>:winmm>)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp $<$<PLATFORM_ID:Windows>:winmm> "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
 
 add_executable(vitaemu-kit tools/vitaemu-kit/main.cpp)
 target_link_libraries(vitaemu-kit PRIVATE vitaemu_kit)
@@ -603,7 +626,7 @@ foreach(t
         machine_stage0_synthetic machine_trace_masked machine_stage0_smi_swap second_loader_reaches_success run_command_synthetic run_command_exit_status run_command_until run_command_arm_trace
         mailbox_arm_words mailbox_arm_side mailbox_second_word mailbox_unused_words cmep_control_registers soc_timer_counts soc_timer_interrupts soc_timer_unknown_settings soc_timer_repeats_without_limit vita_machine_alarm bigmac_channel_word machine_int8_wakes_sleeper machine_idle_vs_waiting machine_cmep_reset machine_stage0_reload_synthetic
         machine_stage0_reload_refusals secure_kernel_handover_state
-        run_command_arm_fresh input_script_reads input_script_fingers input_script_headphones mouse_is_fingers gamepad_joins_keys gamepad_xbox gamepad_sony pace_follows_the_clock run_command_tells_its_time connector_takes_one_plug run_command_ends_in_time sleeping_console_file run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
+        run_command_arm_fresh input_script_reads input_script_fingers input_script_headphones mouse_is_fingers window_buttons window_screenshots gamepad_joins_keys gamepad_xbox gamepad_sony pace_follows_the_clock run_command_tells_its_time connector_takes_one_plug run_command_ends_in_time sleeping_console_file run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
         mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_translated_vector_unit mep_decode_total mep_clock_lines mep_clock_waits mep_clock_memory mep_clock_turns mep_clock_uses cmep_takes_time
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number

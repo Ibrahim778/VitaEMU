@@ -10,10 +10,9 @@
 #include <cstring>
 #include <utility>
 
-#if defined(_M_X64) || defined(__x86_64__)
-#include <immintrin.h>
-#define VITAEMU_F16C 1
-#endif
+#include "common/simd.h"
+
+#define VITAEMU_F16C VITAEMU_SIMD
 
 namespace vitaemu {
 
@@ -37,15 +36,6 @@ constexpr std::uint32_t kConstants[64][2] = {
     {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000}, {0x00000000, 0x00000000},
     {0x00000000, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000}, {0xffffffff, 0x00000000},
     {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}, {0x7fff7fff, 0x00000000}};
-
-#if VITAEMU_F16C
-const bool kConverts = [] {  // the processor has instructions for 16-bit floats, and the system keeps their registers
-    int info[4];
-    __cpuid(info, 1);
-    const int needed = 1 << 29 | 1 << 28 | 1 << 27;
-    return (info[2] & needed) == needed && (_xgetbv(0) & 6) == 6;
-}();
-#endif
 
 // What a format's whole numbers go up to.
 float largest(UsseFormat format) {
@@ -117,18 +107,39 @@ std::uint32_t to_shader_half(float value) {
     return value != value ? sign | 0x7FFF : beyond ? sign | 0x7BFF : half;
 }
 
+#if VITAEMU_F16C
+namespace {
+// Eight at a time, as far as that goes; how many were done.
+VITAEMU_AVX2 unsigned from_halves_eights(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
+    unsigned n = 0;
+    const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
+    for (; n + 8 <= count; n += 8) {
+        const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
+        const __m128i b = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n + 4)), shift), low);
+        _mm256_storeu_ps(out + n, _mm256_cvtph_ps(_mm_packus_epi32(a, b)));
+    }
+    _mm256_zeroupper();
+    return n;
+}
+
+VITAEMU_AVX2 unsigned to_halves_eights(const float* values, std::uint32_t* out, unsigned count) {
+    unsigned n = 0;
+    for (; n + 8 <= count; n += 8) {
+        const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n + 4), _mm_unpackhi_epi16(halves, _mm_setzero_si128()));
+    }
+    _mm256_zeroupper();
+    return n;
+}
+}  // namespace
+#endif
+
 void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned count) {
     unsigned n = 0;
 #if VITAEMU_F16C
-    if (eights()) {
-        const __m128i shift = _mm_cvtsi32_si128(half ? 16 : 0), low = _mm_set1_epi32(0xFFFF);
-        for (; n + 8 <= count; n += 8) {
-            const __m128i a = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n)), shift), low);
-            const __m128i b = _mm_and_si128(_mm_srl_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(words + n + 4)), shift), low);
-            _mm256_storeu_ps(out + n, _mm256_cvtph_ps(_mm_packus_epi32(a, b)));
-        }
-        _mm256_zeroupper();
-    }
+    if (eights())
+        n = from_halves_eights(words, half, out, count);
 #endif
     for (; n < count; n++)
         out[n] = from_half(words[n] >> (half ? 16 : 0) & 0xFFFF);
@@ -137,14 +148,8 @@ void from_halves(const std::uint32_t* words, unsigned half, float* out, unsigned
 void to_halves(const float* values, std::uint32_t* out, unsigned count) {
     unsigned n = 0;
 #if VITAEMU_F16C
-    if (eights()) {
-        for (; n + 8 <= count; n += 8) {
-            const __m128i halves = _mm256_cvtps_ph(_mm256_loadu_ps(values + n), 0);
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n), _mm_unpacklo_epi16(halves, _mm_setzero_si128()));
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(out + n + 4), _mm_unpackhi_epi16(halves, _mm_setzero_si128()));
-        }
-        _mm256_zeroupper();
-    }
+    if (eights())
+        n = to_halves_eights(values, out, count);
 #endif
     for (; n < count; n++)
         out[n] = to_half(values[n]);
