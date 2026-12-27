@@ -15,16 +15,18 @@ namespace vitaemu {
 namespace {
 // The control word.
 constexpr std::uint32_t kLoadForced = 0x2, kStoreForced = 0x4, kLoadTiled = 0x1000, kStoreTiled = 0x1'0000, kEnabled = 0x10'0000;
-constexpr std::uint32_t kKnown = 0x07FF'F7FE;
+// The lowest bit: there is no colour, only depth is drawn. Nothing comes of it here.
+constexpr std::uint32_t kKnown = 0x07FF'F7FF;
 }  // namespace
 
-void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height) {
+void DepthSurface::set_up(GpuView& memory, std::uint32_t control, const std::array<std::uint32_t, 4>& at, unsigned width, unsigned height, bool begun, bool goes_on) {
     load_ = {};
     store_ = {};
     if (control & ~kKnown)
         throw GpuUnknown("a depth surface with control " + std::to_string(control));
     const unsigned format = control >> 24 & 7;
-    const bool loads = control & kLoadForced, stores = control & kStoreForced;
+    all_ = control & kLoadForced;
+    const bool loads = all_ || (begun && (control & kEnabled)), stores = (control & kStoreForced) || (goes_on && (control & kEnabled));
     if (!loads && !stores)
         return;
     stride_ = ((control >> 3 & 0xFF) + 1) * kTile;
@@ -217,12 +219,12 @@ void ColourSurface::fetch([[maybe_unused]] unsigned tile_x, [[maybe_unused]] uns
 #endif
 }
 
-void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const {
+void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y, const Square& square) const {
     const unsigned x0 = tile_x * kTile, y0 = tile_y * kTile;
-    const unsigned first = std::max(left_, x0), end = std::min(right_, x0 + kTile);
+    const unsigned first = std::max(left_, x0 + square.left), end = std::min(right_, x0 + square.left + square.size);
     if (!written_ || first >= end)
         return;
-    for (unsigned y = std::max(top_, y0); y < std::min(bottom_, y0 + kTile); y++) {
+    for (unsigned y = std::max(top_, y0 + square.top); y < std::min(bottom_, y0 + square.top + square.size); y++) {
         const std::uint32_t* const line = pixels + (y - y0) * kTile;
         std::uint32_t turned[2 * kTile];
         const std::uint8_t* from = reinterpret_cast<const std::uint8_t*>(line);

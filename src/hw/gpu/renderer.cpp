@@ -24,7 +24,7 @@ namespace {
 // A geometry command, in words, and the details of its picture, which it points at.
 constexpr unsigned kFlags = 1, kBackground = 2, kDetails = 16, kTarget = 19, kSamples = 142, kStream = 148, kScreen = 160, kPlaces = 165;
 // Samples: a bit for twice as many across, one for twice as many down.
-constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000, kMiddle = 0x88;
+constexpr std::uint32_t kFirst = 1, kTwoSamples = 0x4000'0000, kFourSamples = 0xC000'0000;
 constexpr unsigned kVisibilityAt = 0, kDepthBase = 5, kDepthControl = 27, kDepthAt = 28, kDepthStart = 32, kStencilStart = 33, kTileProgram = 39, kTileData = 40, kConversions = 52;
 constexpr std::uint32_t kMaskStart = 0x100;    // of the word that has the stencil's start
 constexpr std::uint32_t kDepthKept = 6;        // of the depth control: read before the scene, written after it
@@ -42,26 +42,38 @@ constexpr unsigned kWidthAt = 28;
 constexpr std::uint32_t kUnnamedFront = 0x400;      // a bit of it that nothing sets
 constexpr std::uint32_t kBiasKnown = 0x03FF'0FFF;   // of the bias word: an index, then units and slope
 constexpr std::uint32_t kNoViewport = 0x1'0000;     // of the cull word: the vertices are on the screen already
-constexpr std::uint32_t kCullKnown = 0x3 | 0x8000 | kNoViewport;  // which side is culled, and the least w
-constexpr std::uint32_t kNoOutputs = 0x00FF'E000;   // no vertex has these
+constexpr std::uint32_t kLeastW = 0x8000, kDepthByW = 0x4000;  // of the same: there is a least w; the depth is made from 1 / w
+constexpr std::uint32_t kCullKnown = 0x3 | kLeastW | kDepthByW | kNoViewport;  // the first two: which side is culled
+// What a vertex has, beside its place and texture coordinates: a bit for each plane that it gives its distance to, and
+constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 0x400, kColour0 = 0x800;
+constexpr std::uint32_t kNoOutputs = 0x00FF'E0F0;   // no vertex has these; bits 7:4 are planes that are not known well enough
+// The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
+constexpr unsigned end_of_colours(std::uint32_t outputs) { return 4 + (outputs & kColour0 ? 4 : 0) + (outputs & kColour1 ? 4 : 0); }
+float in_a_byte(float v) { return v > 0 ? static_cast<float>(static_cast<int>(std::min(v, 1.0f) * 255 + 0.5f)) / 255 : 0; }
+constexpr unsigned kFogRegisters = 2;               // that a vertex has for its fog, of which only the first counts
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
 // The registers that the driver sets for the tiler with every command, as it always does.
-constexpr unsigned kPrimitiveControl = 7, kTilerControl = 147, kCutControl = 149, kTileSampling = 158, kRedirect = 161;
+constexpr unsigned kDivided = 143, kPrimitiveControl = 7, kTilerControl = 147, kCutControl = 149, kTileSampling = 158, kRedirect = 161;
 constexpr std::uint32_t kPrimitives = 0x0400'0000, kTilerKnown = 0x02C8'0000, kCutting = 0xA2, kTileSamples = 0x3586'37BD;
+constexpr unsigned kTiles = 7;                  // of the details:
+constexpr std::uint32_t kEveryTile = 0x100;     // those that nothing was drawn in are gone through too
 // The words of the details that have one value in all that the library sends.
 constexpr struct {
     unsigned at;
     std::uint32_t value, loose;  // bits that may be set
 } kAlways[] = {{6, 0x80, 0},                                // the pixel back end
-               {7, 0, 0x100},                               // of a picture that is drawn in parts
+               {7, 0, kEveryTile},                          // of a picture that is drawn in parts
                {9, 0xE9, 0},                                // the bias of a whole scene
                {21, 0x1E3C'E508, 0}, {22, 0x1E3C'E508, 0},  // what counts as standing on edge
                {35, 0x188, 0},       {38, 0x10, 0}};
 
+constexpr unsigned kFilter = 42;  // nine words: how the pixel back end makes a picture smaller, 0 for the mean
+
 constexpr unsigned kLanes = UsseMachine::kLanes, kTile = Renderer::kTile;
 constexpr int kFine = 16;             // steps of a pixel that a corner is moved to
 constexpr int kInPoint = 64;          // as a vertex's value: across the point that the pixel is in, and one more down it
+constexpr int kInPicture = 128;       // the same: across a background, from 0 to 1, and one more down it
 constexpr float kGuard = 8192.0f;     // corners further out than this are cut off first
 constexpr float kMostPoint = 511.0f;  // the widest point that there is
 
@@ -77,6 +89,21 @@ unsigned samples_of(std::uint32_t word) {
     return !word ? 1 : word == kTwoSamples ? 2 : 4;
 }
 
+// Its texture coordinates as a background has them given: two floats, and no texture
+constexpr std::uint32_t kPlaceInPicture = 0x0240'000F;
+
+void only_vertices_have_numbers(const PdsProgram& program) {
+    if (!program.numbers.empty())
+        throw GpuUnknown("the number of a vertex where there is none");
+}
+
+// What a program leaves in memory
+void leave(GpuView& view, const UsseMachine::Write& what) {
+    if (what.at % what.size)
+        throw GpuUnknown("a program that writes " + std::to_string(what.size) + " bytes to " + hex(what.at));
+    view.write(what.at, what.value, what.size);
+}
+
 // Which of the counters of visible samples a primitive has
 std::uint32_t counter_of(std::uint32_t front, std::uint32_t bias) { return (front >> 12 & 3) << 12 | (bias & 0xFFF); }
 }  // namespace
@@ -84,7 +111,7 @@ std::uint32_t counter_of(std::uint32_t front, std::uint32_t bias) { return (fron
 // What a draw's pixels need, all of it the same for each of them.
 struct Renderer::Shading {
     struct Input {
-        int value = -1;             // where among a vertex's floats it starts, or -1; 0 is the pixel's place on the screen, kInPoint that in a point
+        int value = -1;             // where among a vertex's floats it starts, or -1; 0 is the pixel's place on the screen with its depth and 1 / w, kInPoint that in a point, kInPicture in a background
         unsigned channels = 0;      // that are wanted of it
         unsigned given = 0;         // that there are
         UsseFormat format = UsseFormat::F32;  // and how: bytes, 16-bit or 32-bit floats
@@ -94,6 +121,7 @@ struct Renderer::Shading {
         bool cube = false;
         bool value_inside = false, place_inside = false;  // never taken outside of the triangle ("centroid")
         bool own = false;           // no texture but what the picture's own surface has at the pixel's place
+        unsigned coarse = 0;        // 1: that surface is half as large as the picture, each of its pixels for 2 x 2
         Texture::As as = Texture::As::Stored;
         Texture::Share share;       // of the texel that is wanted
         unsigned registers = 0;     // that it takes
@@ -102,7 +130,8 @@ struct Renderer::Shading {
     bool late = false;          // the program says which pixels stay, or how deep they are
     bool needs_there = true;    // what it gives depends on the colour that is there
     bool plain = false;         // it gives one colour, or none, whatever comes in
-    bool reads_memory = false;
+    bool reads_memory = false, writes_memory = false;
+    bool asks_side = false;     // it is another one for triangles that are seen from behind
     std::shared_ptr<const UsseProgram> program;
     std::uint64_t number = 0;   // of the program with these uniforms
     bool sprites = false;       // one of the inputs is the place in a point
@@ -114,9 +143,23 @@ struct Renderer::Shading {
     UsseMachine::Uniforms uniforms{};
     std::vector<const Texture*> textures;
     std::vector<Input> inputs;
+    // If it asks where it runs, what program and uniforms are on each pipe, those of the first core first
+    struct OnPipe {
+        std::shared_ptr<const UsseProgram> program;
+        UsseMachine::Uniforms uniforms;
+    };
+    std::vector<OnPipe> pipes;
+    // The same for each number that the samples it runs for can make, if it asks for them: a bit for each.
+    // For a background only those of one sample, for each of which it runs by itself.
+    std::vector<OnPipe> per_sample;
+    // What is to run once for all pixels but asks which tile they are in, so that it runs for every tile,
+    // and what it finds. `uniforms` are what it leaves for the first tile.
+    std::shared_ptr<const UsseProgram> each_tile;
+    UsseMachine::Uniforms before{};
+    std::uint32_t width = 0, height = 0;  // of a background
 
     PictureTime::Draw time(const Draw& draw, bool opaque) const {
-        PictureTime::Draw out{.pixels = draw.pixels, .shapes = draw.seen, .instructions = static_cast<std::uint32_t>(program->instructions.size()), .asked = !textures.empty(), .late = late, .opaque = opaque};
+        PictureTime::Draw out{.pixels = draw.pixels, .shapes = draw.seen, .instructions = static_cast<std::uint32_t>(program->instructions.size() - program->added), .asked = !textures.empty(), .late = late, .opaque = opaque};
         const auto reads = [&](const Texture* from) {
             const double all = double{1} * from->width * from->height;
             out.textures++;
@@ -136,8 +179,10 @@ struct Renderer::Triangle {
     std::uint32_t front, stencil;   // of the face that is seen
     std::uint32_t index;            // of its visibility counter, the low bits
     const Shading* shading;
+    bool behind;                    // it is seen from there
     int x[3], y[3];                 // in steps of a sixteenth of a pixel, clockwise
     int left, top, right, bottom;   // pixels, the last ones included
+    const State* kept_out;          // that names tiles which it is not in, or nullptr
     bool flat;                      // the same w everywhere, a power of two
     // A line has two sides: from the first corner to the second, and beside it one through the
     // third that runs back. It has the samples between those from the first corner's column on,
@@ -159,6 +204,8 @@ struct Renderer::Picture {
     unsigned words = 1;             // of the output registers that make one pixel
     unsigned samples = 1;           // of a pixel
     bool every = false;             // memory gets all of those, not their mean
+    bool halved = false;            // memory gets the mean of 2 x 2 pixels, which have one sample each
+    bool asks_samples = false;      // a triangle's program asks for which of them it runs
     // How much finer than the pixels the samples lie
     unsigned fine_x() const { return samples == 4 ? 2 : 1; }
     unsigned fine_y() const { return samples > 1 ? 2 : 1; }
@@ -169,9 +216,22 @@ struct Renderer::Picture {
     bool masked = false;            // some pixel may be masked
     ColourSurface colour;
     DepthSurface surface;
+    // Of the depth in memory: every part of it is written, not only where something is drawn; and, of a
+    // picture that is drawn in parts, what the ones before have left there, and what is there afterwards
+    bool every_tile = false;
+    std::shared_ptr<const DepthParts> depths_before;
+    std::shared_ptr<DepthParts> depths_after;
+    unsigned depth_parts_across() const { return (width * fine_x() + kTile - 1) / kTile; }
+    std::size_t depth_parts() const { return std::size_t{depth_parts_across()} * ((height * fine_y() + kTile - 1) / kTile); }
     Addr directory = 0;
-    bool reads_memory = false;
-    std::atomic<std::uint32_t>* counts = nullptr;  // of visible samples
+    bool reads_memory = false, writes_memory = false;
+    std::atomic<std::uint32_t>* counts = nullptr;  // of visible samples, for each counter those of the four cores
+    // The chip's tiles are 32 x 32 samples: how many pixels that is
+    unsigned chip_wide() const { return kTile / fine_x(); }
+    unsigned chip_high() const { return kTile / fine_y(); }
+    // The core that draws the one of these with a pixel: they take turns, line by line, as on the chip for as
+    // long as none of them is behind the others.
+    unsigned core_of(unsigned x, unsigned y) const { return (y / chip_high() * ((width + chip_wide() - 1) / chip_wide()) + x / chip_wide()) % UsseMachine::kCores; }
     Shading background;
     std::vector<Shading> shadings;
     std::vector<Triangle> triangles;
@@ -188,15 +248,17 @@ struct Renderer::Job {
     Picture picture;
     Shading none;  // for what only changes the mask or the depth
     struct Counter {
-        std::uint8_t* at = nullptr;  // nullptr: there is no memory
-        std::uint32_t address = 0;
-        bool used = false, set = false;  // set to 1 rather than added to
+        std::uint32_t number;
+        std::array<std::uint32_t, UsseMachine::kCores> address{};  // each core has a table of its own
+        std::array<std::uint8_t*, UsseMachine::kCores> at{};       // nullptr: there is no memory
+        bool set = false;  // to 1 rather than added to
     };
     std::vector<std::atomic<std::uint32_t>> counts;
-    std::vector<Counter> counters;
+    std::map<std::uint32_t, Counter> counters;  // those that are used, by their number
     std::vector<Draw> draws;
     struct Shaded {
         const Shading* shading = nullptr;
+        const Shading* behind = nullptr;  // for the triangles that are seen from there, if that is another one
         std::exception_ptr failure;  // which only matters if one of its triangles is seen
     };
     std::vector<Shaded> shaded;  // for each draw
@@ -260,12 +322,13 @@ struct Renderer::Tile {
         std::array<float, kTile * kTile> depth;
         std::array<std::uint8_t, kTile * kTile> stencil, mask;
     };
-    std::optional<GpuView> view;  // for programs that read memory
+    std::optional<GpuView> view;  // for programs that read memory or write to it
     std::array<Sample, kSamples> sample;
     std::array<Covered, kSamples> covered;
     std::array<Covered, kSamples> shape;  // the same before the program takes any away, where an input is to be taken inside
     std::array<int, kSamples> sample_x, sample_y;  // of the picture
     Group group;           // that the program ran for last
+    Covered parted;        // where not one shape alone gave all the samples what is there
     std::uint32_t inside[kSamples][kTile];  // of the triangle at hand, line by line
     float texels[4][kLanes];
     unsigned words = 1;    // of a pixel
@@ -274,17 +337,41 @@ struct Renderer::Tile {
     TilePlane w;                    // of the triangle at hand in this tile, and all of its values
     std::vector<TilePlane> planes;
     const ColourSurface* surface = nullptr;
+    unsigned wide = kTile, high = kTile;   // pixels of the chip's tiles, of which up to four are in this one
+    std::array<unsigned, 4> cores{};       // that draw these
+    const UsseProgram* program = nullptr;  // that runs, with these
+    const UsseMachine::Uniforms* uniforms = nullptr;
+    UsseMachine::Uniforms of_tile;         // if they are not the same in all tiles
+    std::uint32_t name_of(unsigned x, unsigned y) const { return y / high * high / 16 << 8 | x / wide * wide / 16; }  // of the chip's tile at a pixel
 
     // The pixels of these lines, an even one to an odd one, where they are covered. The pixels of
     // a triangle do not lie over each other, so those of all lines can be done together. after is
     // called for a sample of the group each time the program has run for it, and may take pixels away.
     template <typename After>
     void shade(const Shading& shading, const Triangle* triangle, unsigned x, unsigned y, unsigned first, unsigned last, After&& after);
+    // The same for those of these columns, with the program and the uniforms at hand
+    template <typename After>
+    void shade_on(const Shading& shading, const Triangle* triangle, unsigned x, unsigned y, unsigned first, unsigned last, std::uint32_t columns, After&& after);
+    template <typename After>
+    void shade_samples(const Shading& shading, const Triangle* triangle, unsigned x, unsigned y, unsigned first, unsigned last, After&& after);
+    template <typename After>
+    void place(unsigned sample, After&& after);
     // Calls work() with one group after the other of the pixels whose bits are set.
     template <typename Bits, typename Work>
-    void groups(const Shading& shading, unsigned first, unsigned last, Bits&& bits, Work&& work);
+    void groups(const Shading& shading, unsigned first, unsigned last, std::uint32_t columns, Bits&& bits, Work&& work);
     // The colours that they get where those of one sample are there
     void run(const Shading& shading, const Triangle* triangle, unsigned x, unsigned y, const Sample& there);
+    // What pixels are to leave in memory, once it is known that they stay: the chip only shades an opaque
+    // pixel when nothing opaque lies over it any more.
+    struct Held {
+        UsseMachine::Write what;
+        std::uint16_t pixel;
+        std::uint8_t samples;  // a bit for each that it is seen at
+    };
+    std::vector<Held> held;
+    void hold(unsigned samples);  // what the program gave the group's pixels, as far as they are covered at these samples
+    void hide(bool opaque);       // the covered pixels lie over what is held: that is gone, or done before them
+    void leave_held(std::size_t from);
     bool same_in_all(unsigned line) const;  // this line and the next
 
     // All that the colours of a tile follow from, once its background is there. False if it is
@@ -407,33 +494,64 @@ void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsi
         throw GpuUnknown("state " + hex(what) + " with " + hex(state.halves) + " " + hex(none) + " " + hex(state.clip[0]) + " " + hex(state.clip[1]));
 }
 
-void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms) {
+void Renderer::spread(const UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere) {
+    if (!elsewhere.empty())
+        return;
+    for (std::uint32_t n = 1; n < UsseMachine::kCores * UsseMachine::kPipes; n++) {
+        UsseMachine::Uniforms& there = elsewhere.emplace_back(uniforms);
+        there[UsseMachine::kPipe] = n % UsseMachine::kPipes;
+        there[UsseMachine::kCore] = n / UsseMachine::kPipes;
+    }
+}
+
+void Renderer::run_once(GpuView& memory, const CodeBases& bases, std::uint32_t shader, UsseMachine::Uniforms& uniforms, Elsewhere& elsewhere,
+                        std::shared_ptr<const UsseProgram>* each_tile) {
     const ProgramCache::Known known = programs_.get(memory, bases, shader, true);
     const UsseProgram& program = *known.program;
     if (program.textures)
         throw GpuUnknown("a texture that is read once for all pixels");
-    corner_machines_[0]->machine.run(program, uniforms, {}, 1, &memory, false);
+    if (program.asks_sample || program.asks_side)
+        throw GpuUnknown("a program that runs once and asks for which sample or side");
+    if (program.writes)
+        throw GpuUnknown("a program that runs once and writes to memory");
+    if (program.asks_place || (program.asks_tile && (!each_tile || program.asks_where)))
+        throw GpuUnknown("a program that runs once and asks for the place of a pixel");
+    if (program.asks_where)  // every pipe has uniforms of its own, and runs it for them
+        spread(uniforms, elsewhere);
+    UsseMachine& machine = corner_machines_[0]->machine;
+    if (program.asks_tile) {
+        *each_tile = known.program;
+        machine.temporary[kUsseTile][0] = 0;
+    }
+    machine.run(program, uniforms, {}, 1, &memory, false);
+    for (UsseMachine::Uniforms& there : elsewhere)
+        machine.run(program, there, {}, 1, &memory, false);
 }
 
-std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms,
+std::vector<const Texture*> Renderer::textures_of(GpuView& memory, const UsseProgram& program, const UsseMachine::Uniforms& uniforms, const Elsewhere& elsewhere,
                                                   TextureCache::Later* later) {
     std::vector<const Texture*> out;
     for (const UsseInstruction& op : program.instructions)
         if (op.operation == UsseInstruction::Operation::Texture) {
             TextureWords texture;
             std::copy_n(&uniforms[op.source[1].reg], 4, texture.begin());
+            for (const UsseMachine::Uniforms& there : elsewhere)
+                if (!std::equal(texture.begin(), texture.end(), &there[op.source[1].reg]))
+                    throw GpuUnknown("a texture that depends on where a program runs");
             out.push_back(&textures_.get(memory, texture, later));
         }
     return out;
 }
 
-std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases) {
+std::uint64_t Renderer::geometry(Addr directory, const Command& command, const CodeBases& bases, std::vector<Page>* pages) {
     Target& target = targets_[{directory, command[kTarget]}];
     if (command[kFlags] & kFirst)
         target = {};
     target.screen = command[kScreen];
     target.samples = command[kSamples];
     target.places = command[kPlaces];
+    const unsigned samples = samples_of(target.samples);
+    target.size.divide(command[kDivided], command[kDivided + 1], samples == 4 ? 2 : 1, samples > 1 ? 2 : 1);
     textures_.next_scene();      // what it reads may have changed since the last picture
     textures_.conversions = {};  // which come with the picture
     if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) || command[kCutControl] != kCutting ||
@@ -446,12 +564,13 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     std::uint32_t at = command[kStream];
     const unsigned width = (command[kScreen] & 0xFFF) + 1, height = (command[kScreen] >> 12 & 0xFFF) + 1;
     GeometryTime time;
+    const auto clocks = [&] { return time.clocks(width, height, samples_of(command[kSamples])); };
     bool changed = false;
     constexpr unsigned kLongest = 1'000'000;
     for (unsigned n = 0; n < kLongest; n++) {
         const std::uint32_t word = memory.word(at);
         if (word == 0xC000'0000)
-            return time.clocks(width, height, samples_of(command[kSamples]));
+            return clocks();
         switch (word >> 28) {
         case 0x0:
         case 0x1:
@@ -463,14 +582,19 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0x6: {  // run a program that sets something up
             const std::uint32_t how = memory.word(at + 4);
             const PdsProgram program = read_pds(memory, (word & 0x0FFF'FFFF) << 4, how >> 27);
+            only_vertices_have_numbers(program);
             if ((how & 0xF000) == 0x2000) {
                 for (const PdsLoad& load : program.loads)
                     state_block(memory, target.state, load.at, load.words);
             } else if ((how & 0xF000) == 0xE000) {
-                for (const PdsLoad& load : program.loads)
-                    memory.read(load.at, &target.uniforms[load.reg], std::min(load.words, UsseMachine::kRegisters - load.reg) * 4);
+                for (const PdsLoad& load : program.loads) {
+                    const unsigned count = std::min(load.words, UsseMachine::kRegisters - load.reg);
+                    memory.read(load.at, &target.uniforms[load.reg], count * 4);
+                    for (UsseMachine::Uniforms& there : target.elsewhere)
+                        std::copy_n(&target.uniforms[load.reg], count, &there[load.reg]);
+                }
                 if (program.has_shader)
-                    run_once(memory, bases, program.shader, target.uniforms);
+                    run_once(memory, bases, program.shader, target.uniforms, target.elsewhere);
             } else {
                 throw GpuUnknown("a state command " + hex(how));
             }
@@ -484,9 +608,15 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
         case 0xB: {
             GeometryTime::Draw work{.changed = std::exchange(changed, false)};
             draw(memory, bases, target, memory.words<6>(at), work);
-            measure(target.draws.back(), width, height);
-            work.tiles = target.draws.back().tiles;
+            Draw& last = target.draws.back();
+            const std::size_t so_far = pages ? pages->size() : 0;
+            measure(target, target.draws.size() - 1, pages);
+            work.tiles = last.tiles;
+            last.began = clocks();
             time.draw(work);
+            last.ended = clocks();
+            for (std::size_t p = so_far; pages && p < pages->size(); p++)
+                (*pages)[p].clocks = last.at((*pages)[p].shape);
             at += 24;
             break;
         }
@@ -498,15 +628,15 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
 }
 
 void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words, GeometryTime::Draw& work) {
-    enum Shape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4 };
+    enum Shape { Triangles = 0, Lines = 1, Points = 2, Strip = 3, Fan = 4, Marked = 5 };
     const unsigned shape = words[0] >> 26 & 15, count = words[0] & 0x3F'FFFF;
     const State& state = target.state;
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
-    if (shape > Fan || (words[2] & 0x0EFF'FFFF))
+    if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
         throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
-    // A point's size comes last, and only points have a use for it.
-    const bool sized = state.outputs & 0x100;
+    // Only points have a use for a size.
+    const bool sized = state.outputs & kSize;
     const bool two_sided = state.front & kTwoSided;
     // Lines and points have polygon modes of their own, triangles are filled or drawn as lines or
     // points by others.
@@ -516,22 +646,29 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     };
     const bool any_side = shape == Lines || shape == Points;  // which have none, whatever the state says
     if (!fits(state.front) || (two_sided && !any_side && !fits(state.back[0])) || (shape == Points && !sized) ||
-        (state.outputs & (kNoOutputs | 0x2FF)) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
+        (state.outputs & kNoOutputs) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
         (two_sided && (state.back[1] & ~kBiasKnown)))
         throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.bias) + ", " + hex(state.outputs) + " and " + hex(state.cull));
 
     Draw& draw = target.draws.emplace_back();
     draw.state = state;
     draw.ends = shape == Lines ? 2 : shape == Points ? 1 : 3;
-    draw.stride = 4 + (state.outputs & 0x800 ? 4 : 0) + (state.outputs & 0x400 ? 4 : 0);
+    draw.stride = 4 + (state.outputs & kColour0 ? 4 : 0) + (state.outputs & kColour1 ? 4 : 0) + (state.outputs & kFog ? kFogRegisters : 0);
     std::vector<unsigned> halves;  // the values that are kept as 16-bit floats
     for (unsigned n = 0; n < 10; n++)
         if (const unsigned kind = state.coordinates >> (3 * n) & 7)
             for (const unsigned end = draw.stride + coordinate_values(kind); draw.stride < end; draw.stride++)
                 if (state.halves >> n & 1)
                     halves.push_back(draw.stride);
+    // In memory a colour is four bytes and the fog one value.
+    draw.bytes = 4 * draw.stride - 16 - (state.outputs & kColour0 ? 12 : 0) - (state.outputs & kColour1 ? 12 : 0) - (state.outputs & kFog ? 4 * (kFogRegisters - 1) : 0) - 2 * static_cast<unsigned>(halves.size());
+    // What is not interpolated comes last: a point's size, then the distances in the order of their planes.
+    draw.values = draw.stride - 4;
     draw.size_at = draw.stride;
     draw.stride += sized ? 1 : 0;
+    draw.planes_at = draw.stride;
+    draw.planes = static_cast<unsigned>(std::popcount(state.outputs & kPlanes));
+    draw.stride += draw.planes;
     if (draw.stride > state.outputs >> 24)
         throw GpuUnknown("a vertex of " + std::to_string(state.outputs >> 24) + " values that should be " + std::to_string(draw.stride));
 
@@ -546,7 +683,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // not above where the copy at hand began.
     known_.clear();
     std::vector<Number> numbers;
-    std::vector<std::uint32_t> order(count);
+    std::vector<std::uint32_t> order;
+    order.reserve(count);
     std::uint32_t began = 0;
     for (unsigned all = 0; all < count; all++) {
         const unsigned n = all % each;
@@ -554,6 +692,12 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                                  : static_cast<std::uint32_t>(raw[2 * n] | raw[2 * n + 1] << 8), all / each};
         if (n == 0)
             began = static_cast<std::uint32_t>(numbers.size());
+        if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
+            if (number.vertex & ~0x700u)
+                throw GpuUnknown("a triangle whose sides are marked by " + hex(number.vertex));
+            draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
+            continue;
+        }
         if (number.vertex >= known_.size())
             known_.resize(number.vertex + 1);
         std::uint32_t& found = known_[number.vertex];  // one more than its place
@@ -561,15 +705,22 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             numbers.push_back(number);
             found = static_cast<std::uint32_t>(numbers.size());
         }
-        order[all] = found - 1;
+        order.push_back(found - 1);
     }
+    const unsigned corners = static_cast<unsigned>(order.size()), corners_each = shape == Marked ? each / 4 * 3 : each;
 
     const PdsProgram fetch = read_pds(memory, (words[4] & 0x0FFF'FFFF) << 4, words[5] & 0xFF);
     if (!fetch.has_shader || !fetch.inputs.empty())
         throw GpuUnknown("a vertex program that does not start one");
     const ProgramCache::Known known = programs_.get(memory, bases, fetch.shader, false);
     const UsseProgram& program = *known.program;
-    const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms, nullptr);
+    if (program.asks_sample || program.asks_side)
+        throw GpuUnknown("a vertex program that asks for which sample or side it runs");
+    if (program.asks_place || program.asks_tile)
+        throw GpuUnknown("a vertex program that asks for the place of a pixel");
+    if (program.asks_where)
+        spread(target.uniforms, target.elsewhere);
+    const std::vector<const Texture*> textures = textures_of(memory, program, target.uniforms, target.elsewhere, nullptr);
     draw.vertices.resize(numbers.size() * draw.stride);
     // Registers that nothing is loaded into are 0, whoever had the machine before.
     std::array<bool, UsseMachine::kRegisters> loaded{};
@@ -578,6 +729,12 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             throw GpuUnknown("a vertex with too many registers");
         std::fill_n(loaded.begin() + load.reg, load.words, true);
     }
+    for (const PdsNumber& number : fetch.numbers) {
+        if (number.reg >= UsseMachine::kRegisters)
+            throw GpuUnknown("a vertex with too many registers");
+        loaded[number.reg] = true;
+    }
+    const unsigned colours_end = end_of_colours(state.outputs);
     const auto group = [&](unsigned worker, std::size_t number) {
         Corners& corners = *corner_machines_[worker];
         if (!corners.view)
@@ -599,31 +756,41 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
                 for (unsigned w = 0; w < load.words; w++)
                     machine.primary[load.reg + w][lane] = words[w];
             }
-        machine.run(program, target.uniforms, textures, lanes, &view, false);
+        for (const PdsNumber& own : fetch.numbers)
+            for (unsigned lane = 0; lane < lanes; lane++)
+                machine.primary[own.reg][lane] = own.by_copy ? numbers[first + lane].copy : numbers[first + lane].vertex;
+        // The cores take turns after so many shapes, counted here as if each vertex began one, and in a core the
+        // pipes after so many vertices as go through this machine at once.
+        const std::size_t pipe = target.size.core_of(static_cast<std::uint32_t>(first)) * UsseMachine::kPipes + number % UsseMachine::kPipes;
+        machine.run(program, target.elsewhere.empty() || !pipe ? target.uniforms : target.elsewhere[pipe - 1], textures, lanes, &view, false);
+        for (const UsseMachine::Write& what : machine.writes())
+            leave(view, what);
         for (unsigned lane = 0; lane < lanes; lane++) {
             float* const to = &draw.vertices[(first + lane) * draw.stride];
             for (unsigned v = 0; v < draw.stride; v++)
                 to[v] = std::bit_cast<float>(machine.output[v][lane]);
             for (const unsigned v : halves)
                 to[v] = from_half(to_half(to[v]));
+            for (unsigned v = 4; v < colours_end; v++)
+                to[v] = in_a_byte(to[v]);
         }
     };
     constexpr std::size_t kFew = 4;  // groups that are done before another thread is awake
     const std::size_t groups = (numbers.size() + kLanes - 1) / kLanes;
-    if (groups > kFew)
+    if (groups > kFew && !program.writes)  // which go to memory in the vertices' order
         corner_workers_->run(groups, group);
     else
         for (std::size_t n = 0; n < groups; n++)
             group(0, n);
 
-    for (unsigned first = 0; first < count; first += each)  // each copy is a shape of its own
-        if (shape == Points) {
-            draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + std::min(each, count - first));
+    for (unsigned first = 0; first < corners; first += corners_each)  // each copy is a shape of its own
+        if (const unsigned many = std::min(corners_each, corners - first); shape == Points) {
+            draw.corners.insert(draw.corners.end(), order.begin() + first, order.begin() + first + many);
         } else if (shape == Lines) {
-            for (unsigned n = 0; n + 1 < std::min(each, count - first); n += 2)
+            for (unsigned n = 0; n + 1 < many; n += 2)
                 draw.corners.insert(draw.corners.end(), {order[first + n], order[first + n + 1]});
         } else {
-            for (unsigned n = 0; n + 2 < std::min(each, count - first); n += shape == Triangles ? 3 : 1) {
+            for (unsigned n = 0; n + 2 < many; n += shape == Triangles || shape == Marked ? 3 : 1) {
                 const unsigned turned = shape == Strip && (n & 1);  // every second one of a strip runs the other way
                 draw.corners.push_back(order[first + (shape == Fan ? 0 : n + turned)]);
                 draw.corners.push_back(order[first + (shape == Fan ? n + 1 : n + 1 - turned)]);
@@ -632,13 +799,15 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
         }
     work.shapes = static_cast<std::uint32_t>(draw.corners.size() / draw.ends);
     work.vertices = vertices_fetched(order);
-    work.instructions = static_cast<std::uint32_t>(program.instructions.size());
+    work.instructions = static_cast<std::uint32_t>(program.instructions.size() - program.added);
 }
 
 // Without cutting anything: a triangle has as much of its area in the picture as the box round it,
 // and one that is partly behind the eye covers half of the picture.
-void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
+void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pages) {
+    Draw& draw = target.draws[number];
     const State& state = draw.state;
+    const unsigned width = (target.screen & 0xFFF) + 1, height = (target.screen >> 12 & 0xFFF) + 1;
     const bool placed = state.cull & kNoViewport;
     const std::uint32_t culled = placed ? 0 : state.cull & 3, front = state.front;
     const float w = static_cast<float>(width), h = static_cast<float>(height), wide = static_cast<float>((front >> kWidthAt) + 1);
@@ -654,92 +823,177 @@ void Renderer::measure(Draw& draw, unsigned width, unsigned height) {
             to = {std::clamp(at[0], -kFar, kFar), std::clamp(at[1], -kFar, kFar)};
     }
     const auto tiles = [](float from, float to) { return std::ceil(to / kTile) - std::floor(from / kTile); };
+    draw.seen = 0;
+    draw.pixels = draw.tiles = 0;
+    // The tiler's tiles are of samples: 16 or 32 pixels
+    const unsigned samples = samples_of(target.samples);
+    const int across_by = samples == 4 ? 4 : 5, down_by = samples > 1 ? 4 : 5;
+    const auto keep = [&](std::size_t n, int left, int top, int right, int bottom, const std::array<std::array<float, 2>, 3>* at) {
+        target.size.shape({left, top, right, bottom, {&draw.corners[n], draw.ends}, at}, [&](unsigned core, unsigned part) {
+            pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
+        });
+    };
+    if (pages)
+        target.size.draw(draw.bytes, places_.size());
+    // There are up to a million shapes a second, and which is the least of three numbers changes from one to the
+    // next: so both directions at once, and without branches.
+    const auto pair = [](const std::array<float, 2>& of) { return _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(of.data()))); };
+    const auto extent = [](__m128 from, __m128 to) { return _mm_sub_pd(_mm_cvtps_pd(to), _mm_cvtps_pd(from)); };
+    const auto area_of = [](__m128d box) { return _mm_cvtsd_f64(_mm_mul_sd(box, _mm_unpackhi_pd(box, box))); };
+    const __m128 behind = _mm_set1_ps(kBehind), none = _mm_setzero_ps(), size = pair({w, h});
+    const __m128 in_tiles = _mm_setr_ps(1.0f / (1 << across_by), 1.0f / (1 << down_by), 1.0f / (1 << across_by), 1.0f / (1 << down_by));
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
-        std::array<std::array<float, 2>, 3> c;
-        unsigned behind = 0;
-        for (unsigned k = 0; k < 3; k++) {
-            c[k] = places_[draw.corners[n + std::min(k, draw.ends - 1)]];
-            behind += c[k][0] == kBehind;
-        }
-        if (behind) {
-            if (behind < 3) {
+        const auto place = [&](unsigned k) { return pair(places_[draw.corners[n + std::min(k, draw.ends - 1)]]); };
+        const __m128 a = place(0), b = place(1), c = place(2);
+        __m128 from = _mm_min_ps(_mm_min_ps(a, b), c), to = _mm_max_ps(_mm_max_ps(a, b), c);
+        if (_mm_comieq_ss(from, behind)) {  // nothing else is as small
+            if (!_mm_comieq_ss(to, behind)) {
                 draw.seen++;
                 draw.pixels += 0.5 * w * h;
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
+                if (pages)
+                    keep(n, 0, 0, static_cast<int>(width - 1) >> across_by, static_cast<int>(height - 1) >> down_by, nullptr);
             }
             continue;
         }
-        const double area = (double{c[1][0]} - c[0][0]) * (double{c[2][1]} - c[0][1]) - (double{c[2][0]} - c[0][0]) * (double{c[1][1]} - c[0][1]);
-        if (draw.ends == 3 && (area == 0 || (culled == 1 && area > 0) || (culled == 2 && area < 0)))
+        const __m128d second = extent(a, b), third = extent(a, c), products = _mm_mul_pd(second, _mm_shuffle_pd(third, third, 1));
+        const double area = _mm_cvtsd_f64(_mm_sub_sd(products, _mm_unpackhi_pd(products, products)));
+        const bool seen = draw.ends != 3 || (area != 0 && (culled != 1 || area <= 0) && (culled != 2 || area >= 0));
+        if (!seen && !pages)
             continue;
-        float left = std::min(std::min(c[0][0], c[1][0]), c[2][0]), right = std::max(std::max(c[0][0], c[1][0]), c[2][0]);
-        float top = std::min(std::min(c[0][1], c[1][1]), c[2][1]), bottom = std::max(std::max(c[0][1], c[1][1]), c[2][1]);
         double pixels = std::abs(area) / 2;
-        if (draw.ends == 2) {
-            pixels = double{std::max(right - left, bottom - top)} * wide;
-        } else if (draw.ends == 1) {
-            const float given = draw.vertices[std::size_t{draw.corners[n]} * draw.stride + draw.size_at];
-            const float size = given > 1.0f ? std::min(given, kMostPoint) : 1.0f;
-            left -= size / 2, right += size / 2, top -= size / 2, bottom += size / 2;
-            pixels = double{size} * size;
-        } else if (front & kLines) {
-            pixels = double{(right - left) + (bottom - top)} * 1.5 * wide;
+        if (draw.ends != 3 || front & kLines) {
+            std::array<float, 4> sides;
+            _mm_storeu_ps(sides.data(), _mm_sub_ps(to, from));
+            if (draw.ends == 2) {
+                pixels = double{std::max(sides[0], sides[1])} * wide;
+            } else if (draw.ends == 1) {
+                const float given = draw.vertices[std::size_t{draw.corners[n]} * draw.stride + draw.size_at];
+                const float point = given > 1.0f ? std::min(given, kMostPoint) : 1.0f;
+                from = _mm_sub_ps(from, _mm_set1_ps(point / 2)), to = _mm_add_ps(to, _mm_set1_ps(point / 2));
+                pixels = double{point} * point;
+            } else {
+                pixels = double{sides[0] + sides[1]} * 1.5 * wide;
+            }
         }
-        if (right <= 0 || left >= w || bottom <= 0 || top >= h)
+        if (_mm_movemask_ps(_mm_or_ps(_mm_cmple_ps(to, none), _mm_cmpge_ps(from, size))) & 3)
             continue;
-        const float in_left = std::max(left, 0.0f), in_right = std::min(right, w), in_top = std::max(top, 0.0f), in_bottom = std::min(bottom, h);
-        const double box = (double{right} - left) * (double{bottom} - top), inside = (double{in_right} - in_left) * (double{in_bottom} - in_top);
+        // What is in the picture: the pixels from the first one to the one behind the last
+        const __m128 in_from = _mm_max_ps(from, none), in_to = _mm_min_ps(to, size);
+        const __m128i last = _mm_cvttps_epi32(in_to), end = _mm_sub_epi32(last, _mm_castps_si128(_mm_cmplt_ps(_mm_cvtepi32_ps(last), in_to)));
+        alignas(16) std::array<int, 4> at;
+        _mm_store_si128(reinterpret_cast<__m128i*>(at.data()), _mm_unpacklo_epi64(_mm_cvttps_epi32(in_from), end));
+        // The tiler takes memory for that, whether or not any of it is seen.
+        if (pages) {
+            const int left = at[0] >> across_by, top = at[1] >> down_by, right = std::max(left, (at[2] - 1) >> across_by), bottom = std::max(top, (at[3] - 1) >> down_by);
+            const bool several = draw.ends == 3 && right > left && bottom > top;
+            std::array<std::array<float, 2>, 3> corners;
+            if (several) {
+                _mm_storeu_ps(corners[0].data(), _mm_mul_ps(_mm_movelh_ps(a, b), in_tiles));
+                _mm_storel_epi64(reinterpret_cast<__m128i*>(corners[2].data()), _mm_castps_si128(_mm_mul_ps(c, in_tiles)));
+            }
+            keep(n, left, top, right, bottom, several ? &corners : nullptr);
+        }
+        if (!seen)
+            continue;
+        const double box = area_of(extent(from, to)), inside = area_of(extent(in_from, in_to));
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
-        const double across = std::max(tiles(in_left, in_right), 1.0f), down = std::max(tiles(in_top, in_bottom), 1.0f);
+        constexpr int kWide = kTile;
+        const double across = std::max((at[2] + kWide - 1) / kWide - at[0] / kWide, 1), down = std::max((at[3] + kWide - 1) / kWide - at[1] / kWide, 1);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
     }
 }
 
+std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
+    std::vector<Page> pages;
+    const auto found = targets_.find({directory, of});
+    if (found == targets_.end())
+        return pages;
+    Target& target = found->second;
+    target.size.forget();
+    for (std::size_t n = 0; n < target.draws.size(); n++)
+        measure(target, n, &pages);
+    for (Page& page : pages)
+        page.clocks = target.draws[page.draw].at(page.shape);
+    return pages;
+}
+
 Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
-                                     TextureCache::Later& later, const Picture* own) {
+                                     TextureCache::Later& later, const Picture* own, const Background* background, bool behind, unsigned samples) {
     Shading out;
+    out.uniforms[UsseMachine::kBack] = behind;
     const auto place = [&](unsigned word, std::uint32_t top) { return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0); };
     const PdsProgram once = read_pds(memory, place(0, 0x4000), words[0] >> 27);
+    only_vertices_have_numbers(once);
     for (const PdsLoad& load : once.loads)
         memory.read(load.at, &out.uniforms[load.reg], std::min(load.words, UsseMachine::kRegisters - load.reg) * 4);
+    Elsewhere elsewhere;
+    out.before = out.uniforms;
     if (once.has_shader)
-        run_once(memory, bases, once.shader, out.uniforms);
+        run_once(memory, bases, once.shader, out.uniforms, elsewhere, &out.each_tile);
 
     const PdsProgram fetch = read_pds(memory, place(2, 0x2000), words[2] >> 27);
+    only_vertices_have_numbers(fetch);
     if (!fetch.has_shader || !fetch.loads.empty())
         throw GpuUnknown("a pixel program that does not start one");
-    const ProgramCache::Known known = programs_.settled(programs_.get(memory, bases, fetch.shader, false), out.uniforms, corner_machines_[0]->machine);
+    const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
+    if (read.program->asks_sample && read.program->asks_where)
+        throw GpuUnknown("a pixel program that asks for which samples and where it runs");
+    out.asks_side = read.program->asks_side;
+    out.uniforms[UsseMachine::kSample] = 1;
+    if (out.each_tile && (read.program->asks_sample || read.program->asks_where))
+        throw GpuUnknown("a program that runs once and asks for the tile, before one that asks where it runs");
+    out.before[UsseMachine::kBack] = behind, out.before[UsseMachine::kSample] = 1;
+    const ProgramCache::Known known = out.each_tile ? read : programs_.settled(read, out.uniforms, corner_machines_[0]->machine);
     out.program = known.program;
     out.number = known.number;
-    out.textures = textures_of(memory, *out.program, out.uniforms, &later);
+    if (read.program->asks_where)
+        spread(out.uniforms, elsewhere);
+    out.textures = textures_of(memory, *out.program, out.uniforms, elsewhere, &later);
     for (const UsseInstruction& op : out.program->instructions) {
         out.late |= op.operation == UsseInstruction::Operation::Kill || op.operation == UsseInstruction::Operation::Depth;
         out.reads_memory |= op.operation == UsseInstruction::Operation::Load;
     }
+    for (std::size_t n = 0; out.each_tile && n < out.each_tile->instructions.size(); n++)
+        out.reads_memory |= out.each_tile->instructions[n].operation == UsseInstruction::Operation::Load;
+    out.writes_memory = out.program->writes;
+    if (out.writes_memory && !of)
+        throw GpuUnknown("a background whose program writes to memory");
 
-    // Where a vertex has the n-th of its texture coordinates, or its colours.
+    // Where a vertex has the n-th of its texture coordinates, its colours or its fog. Of coordinates or a colour that it
+    // does not have none are given.
     const auto varying = [&](std::uint32_t which, int& at, unsigned& given) {
         const std::uint32_t outputs = of ? of->outputs : 0, coordinates = of ? of->coordinates : 0;
         int from = 4;
+        at = from, given = 0;
+        const int colour0 = outputs & kColour0 ? 4 : 0, colour1 = outputs & kColour1 ? 4 : 0;
         if (which == 0xA || which == 0xB) {
-            if (!(outputs & (which == 0xA ? 0x800 : 0x400)))
-                throw GpuUnknown("a colour that no vertex has");
-            at = from + (which == 0xB && (outputs & 0x800) ? 4 : 0);
+            if (!(outputs & (which == 0xA ? kColour0 : kColour1)))
+                return;
+            at = from + (which == 0xB ? colour0 : 0);
             given = 4;
             return;
         }
-        from += (outputs & 0x800 ? 4 : 0) + (outputs & 0x400 ? 4 : 0);
+        from += colour0 + colour1;
+        if (which == 0xC) {
+            if (!(outputs & kFog))
+                throw GpuUnknown("a fog that no vertex has");
+            at = from;
+            given = 1;
+            return;
+        }
+        from += outputs & kFog ? kFogRegisters : 0;
         std::uint32_t n = 0;
         for (unsigned c = 0; c < 10; c++)
             if (const unsigned kind = coordinates >> (3 * c) & 7) {
-                given = coordinate_values(kind);
-                at = from;
-                if (n++ == which)
+                if (n++ == which) {
+                    given = coordinate_values(kind);
+                    at = from;
                     return;
-                from += static_cast<int>(given);
+                }
+                from += static_cast<int>(coordinate_values(kind));
             }
-        throw GpuUnknown("texture coordinates that no vertex has: " + std::to_string(which));
     };
     for (const PdsInput& input : fetch.inputs) {
         const std::uint32_t it = input.iterator;
@@ -753,7 +1007,9 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             const std::uint32_t taken = it >> 8 & 3;
             // Instead of the first texture coordinates of the vertices the place in a point
             const bool value_in_point = top & 0x4000, texel_in_point = it & 0x400;
-            if (input.textured != (sampled != 15) || (it & 0xE0) || input.textured != (taken != 0) || (iterated ? (top & 0x8D2E) != 0x0C00 : top != 0) ||
+            // A background's only values: its texture coordinates. Two bits are off that all others have.
+            const bool in_picture = background && background->width && background->height && it == kPlaceInPicture;
+            if (input.textured != (sampled != 15) || (it & 0xE0) || input.textured != (taken != 0) || (iterated ? (top & 0x8D2E) != 0x0C00 && !in_picture : top != 0) ||
                 (value_in_point && (value || (it >> 22 & 3) > 1)) || (texel_in_point && (sampled || taken != 1)))
                 throw GpuUnknown("an interpolation " + hex(it));
             out.sprites |= value_in_point || texel_in_point;
@@ -772,15 +1028,23 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 else
                     throw GpuUnknown("an interpolation " + hex(it));
                 if (value == 0xD) {
-                    if (i.channels > 2)
-                        throw GpuUnknown("the depth of a pixel for its program");
+                    if (i.channels > 2 && !of)
+                        throw GpuUnknown("the depth of a background for its program");
                     i.value = 0;
-                    i.given = 2;
+                    i.given = 4;
                 } else if (value_in_point) {
                     i.value = kInPoint;
                     i.given = 2;
+                } else if (in_picture) {
+                    i.value = kInPicture;
+                    i.given = 2;
+                    out.width = background->width, out.height = background->height;
                 } else {
                     varying(value, i.value, i.given);
+                    if (i.given == 0 && (background || i.channels > 3))
+                        throw GpuUnknown("values that no vertex has: " + std::to_string(value) + (background ? " of a background" : ", four of them"));
+                    if (value == 0xC && i.channels > 1)
+                        throw GpuUnknown("more than one value of a fog");
                 }
                 const unsigned registers = i.format == UsseFormat::F32 ? i.channels : i.format == UsseFormat::F16 ? (i.channels + 1) / 2 : 1;
                 if (registers != input.value_registers)
@@ -792,6 +1056,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                     i.place = kInPoint;
                 else
                     varying(sampled, i.place, given);
+                if (given == 0)
+                    throw GpuUnknown("a texture at coordinates that no vertex has: " + std::to_string(sampled));
                 i.cube = taken == 3;
                 i.divisor = taken == 2 ? 3 : 0;
                 if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
@@ -800,7 +1066,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         }
         // The usual background: what the target held. Nothing else touches a tile's pixels before
         // it reads them, so they are read from where they lie.
-        if (whole_screen && own && input.format == 0 && input.texture_registers)
+        if (whole_screen && own && !own->halved && input.format == 0 && input.texture_registers)
             if (const auto lies = plain_pixels(input.texture))
                 i.own = own->colour.lies_at(lies->at, lies->stride, lies->width, lies->height) && own->width == lies->width && own->height == lies->height;
         if (i.own) {
@@ -816,6 +1082,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             i.share = i.texture->share(i.as, input.partial || whole_screen);
             while (whole_screen && i.as != Texture::As::Stored && i.share.count > 1 && i.texture->registers(i.as, i.share.count) > i.registers)
                 i.share.count--;
+            i.coarse = whole_screen && own && own->halved ? 1 : 0;
             if (i.texture->registers(i.as, i.share.count) > i.registers)
                 throw GpuUnknown("a texture of format " + std::to_string(input.format) + " for " + std::to_string(input.texture_registers) + " registers");
         }
@@ -827,6 +1094,30 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     const UsseMachine& machine = corner_machines_[0]->machine;
     out.as_it_was = out.own && out.inputs.size() == 1 && out.program->direct && out.program->steps.empty() && !results[0].same && !results[0].untouched &&
                     machine.result(*out.program, 0) == machine.primary[0].data();
+    if (out.each_tile)
+        out.plain = out.as_it_was = false;
+    if (!elsewhere.empty()) {
+        out.plain = out.as_it_was = false;
+        out.pipes.push_back({out.program, out.uniforms});
+        for (const UsseMachine::Uniforms& there : elsewhere) {
+            const auto& on = out.pipes.emplace_back(programs_.settled(read, there, corner_machines_[0]->machine).program, there);
+            out.needs_there |= on.program->results[0].needs_there || on.program->results[1].needs_there;
+        }
+    }
+    if (own)
+        samples = own->samples;
+    if (read.program->asks_sample && samples > 1) {
+        out.plain = out.as_it_was = false;
+        out.per_sample.resize(std::size_t{1} << samples);
+        for (std::uint32_t these = 1; these < out.per_sample.size(); these++) {
+            if (own && !std::has_single_bit(these))
+                continue;
+            UsseMachine::Uniforms there = out.uniforms;
+            there[UsseMachine::kSample] = these;
+            const auto& on = out.per_sample[these] = {programs_.settled(read, there, corner_machines_[0]->machine).program, there};
+            out.needs_there |= on.program->results[0].needs_there || on.program->results[1].needs_there;
+        }
+    }
     return out;
 }
 
@@ -849,7 +1140,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             if (!std::isfinite(v[k]))
                 return;
     }
-    const float least = state.cull & 0x8000 && state.least_w > 0 ? state.least_w : 1e-6f;
+    const unsigned colours_end = end_of_colours(state.outputs);
+    const float least = state.cull & kLeastW && state.least_w > 0 ? state.least_w : 1e-6f;
     // A new corner is worked out from the two of the triangle's own that its side runs between, also if
     // that was cut before, and rounded once: so two triangles have the same one on a side they share.
     const auto cut_if = [&](auto&& inside) {
@@ -879,44 +1171,15 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
                 }
                 for (unsigned k = 0; k < stride; k++)
                     places[c + k] = static_cast<float>((places[to + k] * df - places[from + k] * dt) / (df - dt));
+                for (unsigned k = 4; k < colours_end; k++)
+                    places[c + k] = in_a_byte(places[c + k]);
             }
         }
         corners.swap(left);
     };
-    // What is left of a triangle is drawn as a fan round one of its corners: with its vertices in
-    // their order that is where the side from the first to the last was cut, nearest the first; or if
-    // it was not, where the one from the first to the second was, nearest the second. The order is
-    // that of y by size, before the division by w; of two alike the one above 0 is first, then the
-    // one with the lesser x by size.
-    const auto turn_fan = [&] {
-        std::array<std::size_t, 3> by_y{0, 1, 2};
-        const auto key = [&](std::size_t n) {
-            const float x = places[n * stride], y = places[n * stride + 1];
-            return std::tuple(std::abs(y), y < 0, std::abs(x), x < 0);
-        };
-        std::stable_sort(by_y.begin(), by_y.end(), [&](std::size_t a, std::size_t b) { return key(a) < key(b); });
-        const auto turned = [&](std::size_t across, std::size_t nearest) {
-            const float* const from = &places[nearest * stride];
-            auto best = corners.end();
-            float least_way = 0;
-            for (auto at = corners.begin(); at != corners.end(); ++at) {
-                if (hand.sides_of[*at / stride] != 1u << across)
-                    continue;
-                float way = 0;
-                for (unsigned k = 0; k < 4; k++)
-                    way += std::abs(places[*at + k] - from[k]);
-                if (best == corners.end() || way < least_way)
-                    best = at, least_way = way;
-            }
-            if (best == corners.end())
-                return false;
-            std::rotate(corners.begin(), best, corners.end());
-            return true;
-        };
-        if (!turned(by_y[1], by_y[0]))
-            turned(by_y[2], by_y[1]);
-    };
-    // What is left of the shape between these of the vertices
+    // What is left of the shape between these of the vertices. Of a triangle it is drawn as a fan round the corner that
+    // comes last when it is gone round from its first vertex on. The order of those is that of y by size, before the
+    // division by w; of two alike the one above 0 is first, then the one with the lesser x by size.
     const auto cut = [&](std::initializer_list<unsigned> vertices) {
         corners.clear();
         for (const unsigned n : vertices)
@@ -926,11 +1189,22 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         places.resize(std::size_t{stride} * draw.ends);
         hand.sides_of.assign({6, 5, 3});
         hand.sides_of.resize(draw.ends);
+        const auto key = [&](std::size_t c) { return std::tuple(std::abs(places[c + 1]), places[c + 1] < 0, std::abs(places[c]), places[c] < 0); };
+        if (corners.size() == 3)
+            std::stable_sort(corners.begin(), corners.end(), [&](std::size_t a, std::size_t b) { return key(a) < key(b); });
+        const bool turned = corners.size() == 3 && (corners[1] + 2 * std::size_t{stride} - corners[0]) % (3 * std::size_t{stride}) == stride;
         cut_if([&](const float* c) { return c[3] - c[2]; });
         cut_if([&](const float* c) { return c[3] + c[2]; });
         cut_if([&](const float* c) { return c[3] - least; });
-        if (corners.size() > 3)
-            turn_fan();
+        for (unsigned n = 0; n < draw.planes; n++)
+            cut_if([&](const float* c) { return c[draw.planes_at + n]; });
+        if (corners.size() == 3 && places.size() == std::size_t{3} * stride) {  // nothing was cut off
+            corners.assign({0, stride, std::size_t{2} * stride});
+        } else if (corners.size() > 2) {
+            std::rotate(corners.begin(), corners.end() - 1, corners.end());
+            if (turned)
+                std::reverse(corners.begin() + 1, corners.end());
+        }
         for (unsigned axis = 0; axis < 2; axis++)
             for (const float edge : {kGuard, -kGuard})
                 cut_if([&](const float* c) { return std::copysign(1.0f, edge) * (c[axis] * vp[2 * axis + 1] + c[3] * vp[2 * axis]) + kGuard * c[3]; });
@@ -944,7 +1218,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         const float& operator[](unsigned n) const { return at[n]; }
     };
     const auto corner_at = [&](const float* c) { return Corner{c, placed ? c[3] : one_over_w(c[3])}; };
+    const bool by_w = state.cull & kDepthByW;
     const auto place_of = [&](const Corner& c, unsigned axis) {
+        if (axis == 2 && by_w && !placed)
+            return static_cast<float>(static_cast<double>(c.over) * vp[5] + vp[4]);
         return placed ? c[axis] : static_cast<float>(static_cast<double>(c[axis]) * c.over * vp[2 * axis + 1] + vp[2 * axis]);
     };
     const auto snapped = [](float at) { return static_cast<int>(std::floor(at * kFine + 0.5f)); };
@@ -958,6 +1235,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         std::array<Corner, 3> c;
         std::array<int, 3> x, y;
     };
+    bool behind = false;  // whether what follows is seen from there
     // A shape that has the words of this face, its values from three corners and its depth from
     // three
     const auto shape_of = [&](const Face& face, const Three& corner, const Three& deep) {
@@ -966,6 +1244,7 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         t.front = face.front;
         t.stencil = face.stencil;
         t.index = face.bias & 0xFFF;
+        t.behind = behind;
         t.between = Between(x, y);
         // A bias: so many of the least steps of each corner's own depth, and so much of the slopes.
         const auto signed_five = [](std::uint32_t v) { return static_cast<int>(v & 31) - static_cast<int>(v & 16) * 2; };
@@ -984,10 +1263,10 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         int up = 0;
         t.flat = c[0][3] == c[1][3] && c[0][3] == c[2][3] && std::frexp(c[0][3], &up) == 0.5f;
         t.values = picture.values.size();
-        t.held = (stride - 4) * 3 + (draw.sprites ? 6 : 0);
+        t.held = draw.values * 3 + (draw.sprites ? 6 : 0);
         picture.values.resize(t.values + t.held);
         float* const values = picture.values.data() + t.values;
-        for (unsigned k = 4; k < stride; k++)
+        for (unsigned k = 4; k < 4 + draw.values; k++)
             for (unsigned n = 0; n < 3; n++)
                 values[(k - 4) * 3 + n] = t.flat ? c[n][k] : c[n][k] * t.w[n];
         return t;
@@ -1107,7 +1386,8 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
         const std::uint32_t culled = placed ? 0 : state.cull & 3;
         if ((culled == 1 && area > 0) || (culled == 2 && area < 0))
             continue;
-        const Face& face = (state.front & kTwoSided) && area < 0 ? back : front;
+        behind = area < 0;
+        const Face& face = (state.front & kTwoSided) && behind ? back : front;
         if (const std::uint32_t mode = face.front & kLines) {
             // Its sides or its corners, in the way they go round, with the values that the triangle
             // has there. One without an area has them too if its corners are three; its values are none.
@@ -1118,8 +1398,11 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             held.assign(a.at, a.at + stride);
             held.insert(held.end(), b.at, b.at + stride);
             held.insert(held.end(), c.at, c.at + stride);
+            const unsigned sides = draw.sides.empty() ? 7 : draw.sides[number];
             const Three values{{Corner{&held[0], a.over}, Corner{&held[stride], b.over}, Corner{&held[std::size_t{2} * stride], c.over}}, x, y};
             for (unsigned n = 0; n < 3; n++) {
+                if (!(sides >> n & 1))
+                    continue;
                 if (mode == kSidesAsLines)
                     cut({n, (n + 1) % 3});
                 else
@@ -1139,11 +1422,12 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
 }
 
 std::uint64_t Renderer::scene(Addr directory, const Command& command, const CodeBases& bases) {
-    return scene(directory, command[kTarget], {command[kBackground], command[kBackground + 1], command[kBackground + 2]},
+    const std::uint32_t size = command[kBackground + 3];  // each and 1024, the second in sixteenths
+    return scene(directory, command[kTarget], {{command[kBackground], command[kBackground + 1], command[kBackground + 2]}, (size >> 20) - 1024, (size >> 4 & 0xFFFF) - 1024},
                  GpuView(bus_, directory).words<64>(command[kDetails]), bases);
 }
 
-std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array<std::uint32_t, 3>& background, const Details& details, const CodeBases& bases) {
+std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background& background, const Details& details, const CodeBases& bases, const Part* part) {
     const auto found = targets_.find({directory, of});
     if (found == targets_.end())
         throw GpuUnknown("a picture without any geometry");
@@ -1175,9 +1459,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
     picture.mask = details[kStencilStart] & kMaskStart;
     picture.directory = directory;
     picture.samples = samples_of(target.samples);
-    if (picture.samples == 1 && target.places != kMiddle)
-        throw GpuUnknown("a sample at " + hex(target.places));
-    for (unsigned n = 0; n < picture.samples; n++) {
+    for (unsigned n = 0; n < picture.samples; n++) {  // the places of others that the word may have count for nothing
         picture.sample_x[n] = static_cast<int>(target.places >> (8 * n) & 15);
         picture.sample_y[n] = static_cast<int>(target.places >> (8 * n + 4) & 15);
     }
@@ -1200,12 +1482,17 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
         const auto [low, high] = memory.words<2>(at + 8);
         const std::uint32_t gamma = high >> 22 & 3;
         const bool mean = low & 0x0040'0000, dither = low & 0x0200'0000;
-        if ((low & ~0x0240'0000u) != 0x0120'0082 || (high & ~0x00C0'0000u) != 0xFB24'0000 || gamma == 2 || (mean && picture.samples == 1))
+        if ((low & ~0x0240'0000u) != 0x0120'0082 || (high & ~0x00C0'0000u) != 0xFB24'0000 || gamma == 2)
             throw GpuUnknown("how the program for the end of a tile ends: " + hex(high) + " " + hex(low));
         picture.every = picture.samples > 1 && !mean;
+        picture.halved = picture.samples == 1 && mean;
+        if (picture.halved && ((picture.width | picture.height) & 1))
+            throw GpuUnknown("the mean of 2 x 2 pixels of a picture with an odd size");
+        if (picture.halved && std::any_of(&details[kFilter], &details[kFilter] + 9, [](std::uint32_t word) { return word; }))
+            throw GpuUnknown("a picture that is made smaller by a filter of its own");
         const unsigned fine_x = picture.every ? picture.fine_x() : 1, fine_y = picture.every ? picture.fine_y() : 1;
         picture.colour.set_up(memory, surface, gamma == 0 ? ColourPacking::Gamma::None : gamma == 1 ? ColourPacking::Gamma::First : ColourPacking::Gamma::Both, dither,
-                              picture.width * fine_x, picture.height * fine_y);
+                              picture.width * fine_x / (picture.halved ? 2 : 1), picture.height * fine_y / (picture.halved ? 2 : 1));
         picture.words = picture.colour.registers();
         if (mean && picture.colour.written() && picture.colour.channels() == Channels::Floats)
             throw GpuUnknown("the mean of samples of a picture of format " + hex(surface[0]));
@@ -1214,15 +1501,22 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
         throw GpuUnknown("a depth surface from " + hex(details[kDepthBase]));
     picture.surface.set_up(memory, details[kDepthControl], {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
-                           picture.width * picture.fine_x(), picture.height * picture.fine_y());
+                           picture.width * picture.fine_x(), picture.height * picture.fine_y(), target.depths != nullptr, part && part->keeps);
+    picture.every_tile = details[kTiles] & kEveryTile;
+    if (picture.surface.loads())
+        picture.depths_before = target.depths;
+    if (part && part->keeps && picture.surface.stores()) {
+        target.depths = target.depths ? std::make_shared<DepthParts>(*target.depths) : std::make_shared<DepthParts>(picture.depth_parts());
+        picture.depths_after = target.depths;
+    }
     picture.masked = !picture.mask || picture.surface.keeps_mask();
 
-    picture.background = shading(memory, bases, background, nullptr, job->later, &picture);
+    picture.background = shading(memory, bases, background.state, nullptr, job->later, &picture, &background);
     // What the triangles need of the memory. The triangles themselves are set up by whoever
     // draws the picture, so it is not known yet which of a draw's sides are seen.
-    job->draws = std::move(target.draws);
+    job->draws = part ? first_draws(target, *part) : std::move(target.draws);
     job->shaded.resize(job->draws.size());
-    picture.shadings.reserve(job->draws.size());
+    picture.shadings.reserve(2 * job->draws.size());
     PictureTime time;
     job->none.shades = false;
     for (std::size_t n = 0; n < job->draws.size(); n++) {
@@ -1236,11 +1530,11 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
             if (!(front & kVisibility))
                 return;
             if (job->counts.empty()) {
-                job->counts = std::vector<std::atomic<std::uint32_t>>(kCounters);
-                job->counters.resize(kCounters);
+                job->counts = std::vector<std::atomic<std::uint32_t>>(kCounters * UsseMachine::kCores);
                 picture.counts = job->counts.data();
             }
-            job->counters[counter_of(front, bias)].used = true;
+            const std::uint32_t number = counter_of(front, bias);
+            job->counters.try_emplace(number, Job::Counter{number});
         };
         side(state.front, state.bias);
         if (state.front & kTwoSided)
@@ -1248,9 +1542,13 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
         if (!shades)
             continue;
         try {
-            job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later));
+            job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, false, picture.samples));
+            if (job->shaded[n].shading->asks_side)
+                job->shaded[n].behind = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, true, picture.samples));
             time.draw(job->shaded[n].shading->time(draw, (state.front >> 25 & 7) == 0));
+            picture.asks_samples |= !job->shaded[n].shading->per_sample.empty();
             picture.reads_memory |= job->shaded[n].shading->reads_memory;
+            picture.writes_memory |= job->shaded[n].shading->writes_memory;
             job->draws[n].sprites = job->shaded[n].shading->sprites;
             const auto points = [&](std::uint32_t mode) { return draw.ends == 1 || (draw.ends == 3 && (mode & kLines) == kCornersAsPoints); };
             if (draw.sprites && !(points(state.front) && (!(state.front & kTwoSided) || points(state.back[0]))))
@@ -1259,19 +1557,48 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const std::array
             job->shaded[n].failure = std::current_exception();
         }
     }
-    // Visibility goes to the first core's table.
-    for (std::uint32_t n = 0; n < job->counters.size(); n++)
-        if (Job::Counter& counter = job->counters[n]; counter.used) {
-            counter.address = details[kVisibilityAt] + 4 * n;
+    // Each core has a table for what is visible in its tiles.
+    for (auto& [number, counter] : job->counters)
+        for (unsigned core = 0; core < UsseMachine::kCores; core++) {
+            counter.address[core] = details[kVisibilityAt + core] + 4 * number;
             try {
-                counter.at = memory.page(counter.address) + counter.address % GpuView::kPage;
+                counter.at[core] = memory.page(counter.address[core]) + counter.address[core] % GpuView::kPage;
             } catch (const GpuFault&) {  // which only matters if there is something to write
             }
         }
-    targets_.erase(found);
+    if (!part)
+        targets_.erase(found);
     const std::uint64_t clocks = time.clocks({picture.width, picture.height, picture.samples, picture.words > 1, picture.surface.loads(), picture.surface.stores()});
     hand_over(std::move(job));
+    if (part)  // the next one has to know what this one leaves
+        finish();
     return clocks;
+}
+
+std::vector<Renderer::Draw> Renderer::first_draws(Target& target, const Part& part) {
+    std::vector<Draw>& all = target.draws;
+    const std::size_t whole = std::min<std::size_t>(part.draw, all.size());
+    std::vector<Draw> first(std::make_move_iterator(all.begin()), std::make_move_iterator(all.begin() + static_cast<std::ptrdiff_t>(whole)));
+    all.erase(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(whole));
+    if (all.empty() || !part.shape)
+        return first;
+    // One of them is divided: both have all of its vertices.
+    Draw& rest = all.front();
+    const auto cut = static_cast<std::ptrdiff_t>(std::min<std::size_t>(std::size_t{part.shape} * rest.ends, rest.corners.size()));
+    Draw begun = rest;
+    begun.ended = rest.began = rest.at(part.shape);
+    begun.corners.erase(begun.corners.begin() + cut, begun.corners.end());
+    rest.corners.erase(rest.corners.begin(), rest.corners.begin() + cut);
+    if (const auto marks = std::min<std::ptrdiff_t>(part.shape, std::ssize(rest.sides)); marks) {
+        begun.sides.erase(begun.sides.begin() + marks, begun.sides.end());
+        rest.sides.erase(rest.sides.begin(), rest.sides.begin() + marks);
+    }
+    measure(target, 0, nullptr);
+    std::swap(all.front(), begun);
+    measure(target, 0, nullptr);
+    std::swap(all.front(), begun);
+    first.push_back(std::move(begun));
+    return first;
 }
 
 void Renderer::prepare(Job& job, Hand& hand) {
@@ -1280,11 +1607,10 @@ void Renderer::prepare(Job& job, Hand& hand) {
     for (std::size_t d = 0; d < job.draws.size(); d++) {
         const Draw& draw = job.draws[d];
         const State& state = draw.state;
+        // The rectangle of tiles: not looked at, nothing is drawn at all, nothing outside of it, or nothing inside
         const std::uint32_t clip = state.clip[0] >> 30;
-        if (clip == 3)
-            throw GpuUnknown("a primitive that is clipped by " + hex(state.clip[0]));
         if (clip == 1)
-            continue;  // to nothing
+            continue;
         for (unsigned n = 0; n < draw.corners.size() / draw.ends; n++) {
             const std::size_t first = picture.triangles.size();
             set_up(draw, n, picture, hand);
@@ -1301,12 +1627,13 @@ void Renderer::prepare(Job& job, Hand& hand) {
                 } else {
                     if (job.shaded[d].failure)
                         std::rethrow_exception(job.shaded[d].failure);
-                    t.shading = job.shaded[d].shading;
+                    t.shading = t.behind && job.shaded[d].behind ? job.shaded[d].behind : job.shaded[d].shading;
                 }
                 if (t.front & kVisibility)
-                    job.counters[counter_of(t.front, t.index)].set = (t.front & kSetVisible) != 0;
+                    job.counters.at(counter_of(t.front, t.index)).set = (t.front & kSetVisible) != 0;
                 t.right = std::min(t.right, static_cast<int>(picture.width) - 1);
                 t.bottom = std::min(t.bottom, static_cast<int>(picture.height) - 1);
+                t.kept_out = clip == 3 ? &state : nullptr;
                 if (clip == 2) {
                     t.left = std::max(t.left, static_cast<int>((state.clip[0] >> 16 & 0xFF) * kTile));
                     t.top = std::max(t.top, static_cast<int>((state.clip[1] >> 16 & 0xFF) * kTile));
@@ -1318,9 +1645,14 @@ void Renderer::prepare(Job& job, Hand& hand) {
     }
     // Counted, then put in place
     const auto tiles_of = [&](const Triangle& t, auto&& work) {
+        const auto kept_out = [&](unsigned x, unsigned y) {
+            const auto in = [](std::uint32_t range, unsigned v) { return v >= (range >> 16 & 0xFF) && v <= (range & 0xFF); };
+            return in(t.kept_out->clip[0], x) && in(t.kept_out->clip[1], y);
+        };
         for (int y = t.top / 32; y <= t.bottom / 32 && t.top <= t.bottom; y++)
             for (int x = t.left / 32; x <= t.right / 32 && t.left <= t.right; x++)
-                work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
+                if (!t.kept_out || !kept_out(static_cast<unsigned>(x), static_cast<unsigned>(y)))
+                    work(static_cast<std::size_t>(y) * across + static_cast<std::size_t>(x));
     };
     picture.starts.assign(std::size_t{across} * down + 1, 0);
     for (const Triangle& t : picture.triangles)
@@ -1348,7 +1680,8 @@ void Renderer::number_looks(Job& job) {
     };
     Picture& p = job.picture;
     p.number = looks_.now();
-    p.repeats = p.colour.written() && !p.every && !p.surface.loads() && !p.surface.stores() && !p.reads_memory && !p.background.reads_memory;
+    p.repeats = p.colour.written() && !p.every && !p.halved && !p.surface.loads() && !p.surface.stores() && !p.reads_memory && !p.writes_memory && !p.background.reads_memory && p.background.pipes.empty() && p.background.per_sample.empty() && !p.background.each_tile &&
+                std::all_of(p.shadings.begin(), p.shadings.end(), [](const Shading& s) { return s.pipes.empty() && !s.each_tile; });
     if (!p.repeats)
         return;
     add(0, p.width, p.height, p.words, p.samples, std::bit_cast<std::uint32_t>(p.depth), p.stencil, p.mask, p.masked);
@@ -1405,21 +1738,27 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
     const auto kept_at = [&](unsigned x, unsigned y) { return std::size_t{y} * kTilesAcross + x; };
     if (const std::size_t all = kept_at(0, (picture.height + kTile - 1) / kTile); picture.repeats && kept_tiles_.size() < all)
         kept_tiles_.resize(all);
-    hand.workers.run(picture.starts.size() - 1, [&](unsigned worker, std::size_t n) {
+    const auto draw_one = [&](unsigned worker, std::size_t n) {
         const auto x = static_cast<unsigned>(n % across), y = static_cast<unsigned>(n / across);
         draw_tile(picture, x, y, *hand.tiles[worker], picture.repeats ? &kept_tiles_[kept_at(x, y)] : nullptr);
-    });
-    for (std::size_t n = 0; n < job.counts.size(); n++)
-        if (const std::uint32_t seen = job.counts[n].load()) {
-            const Job::Counter& counter = job.counters[n];
-            if (!counter.at)
-                throw GpuFault("it needs " + hex(counter.address) + " for what is visible, which is no memory");
+    };
+    if (!picture.writes_memory)
+        hand.workers.run(picture.starts.size() - 1, draw_one);
+    for (std::size_t n = 0; n + 1 < picture.starts.size() && picture.writes_memory; n++)  // what they leave in memory goes there in their order
+        draw_one(0, n);
+    for (const auto& [number, counter] : job.counters)
+        for (unsigned core = 0; core < UsseMachine::kCores; core++) {
+            const std::uint32_t seen = job.counts[number * UsseMachine::kCores + core].load();
+            if (!seen)
+                continue;
+            if (!counter.at[core])
+                throw GpuFault("it needs " + hex(counter.address[core]) + " for what is visible, which is no memory");
             std::uint32_t value = 1;
             if (!counter.set) {
-                std::memcpy(&value, counter.at, 4);
+                std::memcpy(&value, counter.at[core], 4);
                 value += seen;
             }
-            std::memcpy(counter.at, &value, 4);
+            std::memcpy(counter.at[core], &value, 4);
         }
     swap_lists();
 }
@@ -1430,11 +1769,12 @@ void Renderer::hand_over(std::unique_ptr<Job> job) {
     const auto for_places = [&](auto&& work) {
         picture.colour.for_pages(work);
         picture.surface.for_pages(work);
-        for (Job::Counter& counter : job->counters)
-            if (counter.at)
-                work(counter.at);
+        for (auto& [number, counter] : job->counters)
+            for (std::uint8_t*& at : counter.at)
+                if (at)
+                    work(at);
     };
-    bool gated = apart_ && !picture.reads_memory && !picture.background.reads_memory;
+    bool gated = apart_ && !picture.reads_memory && !picture.writes_memory && !picture.background.reads_memory;
     if (gated)
         for_places([&](std::uint8_t*& at) { gated = gated && ram_gate::inside(at); });
     if (!gated) {
@@ -1582,7 +1922,7 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
         if ((t.front & kVisibility) || key.size() > kMost)
             return false;
         add(t.shading->look, t.shading->look >> 32, t.front, t.stencil, t.x[0], t.y[0], t.x[1], t.y[1], t.x[2], t.y[2], t.left, t.top, t.right, t.bottom,
-            std::uint32_t{t.flat} << 8 | std::uint32_t{t.kind});
+            (t.flat ? std::bit_cast<std::uint32_t>(t.w[0]) >> 23 << 16 | 1u << 8 : 0) | std::uint32_t{t.kind});
         add_all(t.between);
         add_all(t.depth);
         if (!t.flat)
@@ -1595,14 +1935,12 @@ bool Renderer::Tile::describe(const Picture& picture, std::size_t tile) {
 }
 
 template <typename Bits, typename Work>
-void Renderer::Tile::groups(const Shading& shading, unsigned first, unsigned last, Bits&& bits, Work&& work) {
+void Renderer::Tile::groups(const Shading& shading, unsigned first, unsigned last, std::uint32_t columns, Bits&& bits, Work&& work) {
     group.count = 0;
     for (unsigned line = first; line <= last; line += 2) {
-        std::uint32_t upper = bits(line), lower = bits(line + 1);
+        std::uint32_t upper = bits(line) & columns, lower = bits(line + 1) & columns;
         if (!(upper | lower))
             continue;
-        if (shading.reads_memory)  // it runs for all pixels, for it could fail for any
-            upper = lower = ~0u;
         for (unsigned x = 0; x < kTile; x += 8) {
             const bool any = (upper | lower) >> x & 255;
             const bool above = shading.pieces ? any : upper >> x & 255, below = shading.pieces ? any : lower >> x & 255;
@@ -1618,6 +1956,60 @@ void Renderer::Tile::groups(const Shading& shading, unsigned first, unsigned las
     }
     if (group.count)
         work();
+}
+
+void Renderer::Tile::hold(unsigned at_samples) {
+    for (const UsseMachine::Write& what : machine.writes()) {
+        const unsigned line = group.line[what.lane / 8], x = group.first[what.lane / 8] + what.lane % 8;
+        unsigned seen = 0;
+        for (unsigned k = 0; k < samples; k++)
+            seen |= (covered[k][line] >> x & 1) << k;
+        if (seen &= at_samples)
+            held.push_back({what, static_cast<std::uint16_t>(line * kTile + x), static_cast<std::uint8_t>(seen)});
+    }
+}
+
+void Renderer::Tile::hide(bool opaque) {
+    std::erase_if(held, [&](Held& h) {
+        unsigned over = 0;
+        for (unsigned k = 0; k < samples; k++)
+            over |= (covered[k][h.pixel / kTile] >> h.pixel % kTile & 1) << k;
+        if (!opaque && (h.samples & over)) {
+            leave(*view, h.what);
+            return true;
+        }
+        h.samples &= static_cast<std::uint8_t>(~over);
+        return !h.samples;
+    });
+}
+
+void Renderer::Tile::leave_held(std::size_t from) {
+    for (std::size_t n = from; n < held.size(); n++)
+        leave(*view, held[n].what);
+    held.resize(std::min(from, held.size()));
+}
+
+// What the program gave the group's pixels goes to one of their samples.
+template <typename After>
+void Renderer::Tile::place(unsigned k, After&& after) {
+    const auto& results = program->results;
+    after(k);
+    const Covered& here = covered[k];
+    for (unsigned o = 0; o < words; o++) {
+        if (results[o].untouched)
+            continue;
+        const std::uint32_t* const colours = results[o].same ? nullptr : machine.result(*program, o);
+        group.eights([&](unsigned lane, unsigned line, unsigned x) {
+            std::uint32_t* const to = &sample[k].colour[(o * kTile + line) * kTile + x];
+            const unsigned bits = here[line] >> x & 255;
+            if (!colours)
+                place_colour(to - x, results[o].value, bits << x);
+            else if (bits == 255)
+                std::memcpy(to, colours + lane, 8 * sizeof *to);
+            else if (bits)
+                place_eight(to, colours + lane, bits);
+        });
+    }
 }
 
 template <typename After>
@@ -1638,31 +2030,86 @@ void Renderer::Tile::shade(const Shading& shading, const Triangle* t, unsigned t
         for (std::size_t n = 0; n < planes.size(); n++)
             planes[n] = t->between.value(values + t->values + 3 * n, left, top);
     }
-    const auto place = [&](unsigned k) {
-        after(k);
-        const Covered& here = covered[k];
-        for (unsigned o = 0; o < words; o++) {
-            if (results[o].untouched)
-                continue;
-            const std::uint32_t* const colours = results[o].same ? nullptr : machine.result(*shading.program, o);
-            group.eights([&](unsigned lane, unsigned line, unsigned x) {
-                std::uint32_t* const to = &sample[k].colour[(o * kTile + line) * kTile + x];
-                const unsigned bits = here[line] >> x & 255;
-                if (!colours)
-                    place_colour(to - x, results[o].value, bits << x);
-                else if (bits == 255)
-                    std::memcpy(to, colours + lane, 8 * sizeof *to);
-                else if (bits)
-                    place_eight(to, colours + lane, bits);
-            });
-        }
+    program = shading.program.get();
+    uniforms = &shading.uniforms;
+    if (!shading.per_sample.empty())
+        return shade_samples(shading, t, tile_x, tile_y, first, last, after);
+    if (shading.pipes.empty() && !shading.each_tile)
+        return shade_on(shading, t, tile_x, tile_y, first, last, ~0u, after);
+    // One of the chip's tiles after the other, and of these each quarter, which has a pipe of its own
+    const auto shade_part = [&](unsigned x, unsigned y, unsigned across, unsigned down) {
+        const unsigned from = std::max(first, y), to = std::min(last, y + down - 1);
+        if (from < to)
+            shade_on(shading, t, tile_x, tile_y, from, to, ~0u >> (32 - across) << x, after);
     };
+    for (unsigned y = 0; y < kTile; y += high)
+        for (unsigned x = 0; x < kTile; x += wide) {
+            if (last < y || first >= y + high)
+                continue;
+            for (unsigned pipe = 0; pipe < UsseMachine::kPipes && !shading.pipes.empty(); pipe++) {
+                const Shading::OnPipe& on = shading.pipes[cores[y / high * (kTile / wide) + x / wide] * UsseMachine::kPipes + pipe];
+                program = on.program.get();
+                uniforms = &on.uniforms;
+                shade_part(x + pipe % 2 * (wide / 2), y + pipe / 2 * (high / 2), wide / 2, high / 2);
+            }
+            if (!shading.each_tile)
+                continue;
+            of_tile = shading.before;
+            machine.temporary[kUsseTile][0] = name_of(tile_x * kTile + x, tile_y * kTile + y);
+            machine.run(*shading.each_tile, of_tile, {}, 1, view ? &*view : nullptr, false);
+            for (const UsseInstruction& op : program->instructions)
+                if (op.operation == UsseInstruction::Operation::Texture && !std::equal(&of_tile[op.source[1].reg], &of_tile[op.source[1].reg] + 4, &shading.uniforms[op.source[1].reg]))
+                    throw GpuUnknown("a texture that depends on the tile");
+            uniforms = &of_tile;
+            shade_part(x, y, wide, high);
+        }
+}
+
+// A program that asks for which samples it runs. Where one shape gave all of a pixel's samples what is there, it runs
+// once for those that are covered, else for each by itself; a background always does that.
+template <typename After>
+void Renderer::Tile::shade_samples(const Shading& shading, const Triangle* t, unsigned tile_x, unsigned tile_y, unsigned first, unsigned last, After&& after) {
+    const std::array<Covered, kSamples> all = covered;
+    std::array<Covered, kSamples> stay{};
+    for (std::uint32_t these = 1; these < shading.per_sample.size(); these++) {
+        const bool alone = std::has_single_bit(these);
+        if (!t && !alone)
+            continue;
+        for (unsigned line = first; line <= last; line++) {
+            const std::uint32_t each = !t ? ~0u : shading.needs_there ? parted[line] : 0;
+            std::uint32_t whole = ~each;
+            for (unsigned k = 0; k < samples; k++)
+                whole &= these >> k & 1 ? all[k][line] : ~all[k][line];
+            for (unsigned k = 0; k < samples; k++)
+                covered[k][line] = these >> k & 1 ? whole | (alone ? all[k][line] & each : 0) : 0;
+        }
+        program = shading.per_sample[these].program.get();
+        uniforms = &shading.per_sample[these].uniforms;
+        const auto one = static_cast<unsigned>(std::countr_zero(these));
+        groups(shading, first, last, ~0u, [&](unsigned line) { return covered[one][line]; }, [&] {
+            run(shading, t, tile_x, tile_y, sample[one]);
+            for (unsigned k = one; k < samples; k++)
+                if (these >> k & 1)
+                    place(k, after);
+            if (shading.writes_memory)
+                hold(these);
+        });
+        for (unsigned k = 0; k < samples; k++)
+            for (unsigned line = first; line <= last; line++)
+                stay[k][line] |= covered[k][line];
+    }
+    for (unsigned k = 0; k < samples; k++)
+        std::copy(stay[k].begin() + first, stay[k].begin() + last + 1, covered[k].begin() + first);
+}
+
+template <typename After>
+void Renderer::Tile::shade_on(const Shading& shading, const Triangle* t, unsigned tile_x, unsigned tile_y, unsigned first, unsigned last, std::uint32_t columns, After&& after) {
     // A pixel's samples only differ in what is there already: mostly they are shaded once.
     std::uint32_t once = ~0u;  // a bit for each line
     for (unsigned line = first; line <= last && samples > 1 && shading.needs_there; line += 2)
         if (!same_in_all(line))
             once &= ~(3u << line);
-    groups(shading, first, last, [&](unsigned line) {
+    groups(shading, first, last, columns, [&](unsigned line) {
         std::uint32_t any = 0;
         for (unsigned k = 0; k < samples && (once >> line & 1); k++)
             any |= covered[k][line];
@@ -1670,12 +2117,16 @@ void Renderer::Tile::shade(const Shading& shading, const Triangle* t, unsigned t
     }, [&] {
         run(shading, t, tile_x, tile_y, sample[0]);
         for (unsigned k = 0; k < samples; k++)
-            place(k);
+            place(k, after);
+        if (shading.writes_memory)
+            hold(~0u);
     });
     for (unsigned k = 0; k < samples && once != ~0u; k++)
-        groups(shading, first, last, [&](unsigned line) { return once >> line & 1 ? 0 : covered[k][line]; }, [&] {
+        groups(shading, first, last, columns, [&](unsigned line) { return once >> line & 1 ? 0 : covered[k][line]; }, [&] {
             run(shading, t, tile_x, tile_y, sample[k]);
-            place(k);
+            place(k, after);
+            if (shading.writes_memory)
+                hold(1u << k);
         });
 }
 
@@ -1725,7 +2176,7 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
     const auto interpolate = [&](int from, float* to, bool inside) {
         inside = inside && apart;
         const Places& at = inside ? insides : middles_of;
-        if (from >= 4) {
+        if (from >= 4 && from < kInPicture) {
             const bool in_point = from >= kInPoint;
             vitaemu::interpolate(planes[static_cast<std::size_t>(in_point ? from - kInPoint : from - 4) + (in_point ? planes.size() - 2 : 0)], at.x, at.y, to, lanes);
             if (!t->flat && !in_point)
@@ -1734,6 +2185,18 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         }
         alignas(32) float x[kLanes], y[kLanes];
         places(tile_x * kTile, tile_y * kTile, x, y);
+        if (from >= kInPicture) {
+            for (unsigned n = 0; n < lanes; n++)
+                to[n] = from == kInPicture ? x[n] / static_cast<float>(s.width) : y[n] / static_cast<float>(s.height);
+            return;
+        }
+        if (from >= 2) {  // the depth, and 1 / w
+            if (from == 3 && t->flat)
+                std::fill_n(to, lanes, t->w[0]);
+            else
+                vitaemu::interpolate(from == 2 ? t->depth.in_tile(tile_x * kTile, tile_y * kTile) : w, at.x, at.y, to, lanes);
+            return;
+        }
         std::copy_n(from ? y : x, lanes, to);
         for (unsigned n = 0; n < lanes && inside; n++)
             to[n] += (from ? below : over)[n];
@@ -1772,13 +2235,13 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         if (i.place < 0) {  // the pixel of the same place
             const bool as_is = i.as == Texture::As::Stored && texture.raw == Texture::Raw::Byte && texture.floats.empty();
             group.eights([&](unsigned lane, unsigned line, unsigned first) {
-                const unsigned y = std::min(tile_y * kTile + line, texture.height - 1), left = tile_x * kTile + first;
-                if (as_is && left + 8 <= texture.width) {
+                const unsigned y = std::min((tile_y * kTile + line) >> i.coarse, texture.height - 1), left = tile_x * kTile + first;
+                if (as_is && !i.coarse && left + 8 <= texture.width) {
                     std::memcpy(&machine.primary[reg][lane], &texture.pixels[std::size_t{y} * texture.width + left], 8 * sizeof(std::uint32_t));
                     return;
                 }
                 for (unsigned n = 0; n < 8; n++) {
-                    const unsigned x = std::min(left + n, texture.width - 1);
+                    const unsigned x = std::min((left + n) >> i.coarse, texture.width - 1);
                     if (as_is)
                         machine.primary[reg][lane + n] = texture.pixel(x, y);
                     else
@@ -1815,7 +2278,24 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         group.eights([&](unsigned lane, unsigned line, unsigned first) {
             std::memcpy(&machine.output[o][lane], &there.colour[(o * kTile + line) * kTile + first], 8 * sizeof(std::uint32_t));
         });
-    machine.run(*s.program, const_cast<UsseMachine::Uniforms&>(s.uniforms), s.textures, lanes, view ? &*view : nullptr);
+    if (program->asks_place || program->asks_tile)
+        group.eights([&](unsigned lane, unsigned line, unsigned first) {
+            for (unsigned n = 0; n < 8; n++) {
+                machine.temporary[kUssePlace][lane + n] = (first + n) % wide;
+                machine.temporary[kUssePlace + 1][lane + n] = line % high;
+                machine.temporary[kUsseTile][lane + n] = name_of(tile_x * kTile + first, tile_y * kTile + line);
+            }
+        });
+    alignas(32) UsseMachine::Register counts;  // which of them are drawn: the others can have numbers that name nothing
+    if (program->reaches)
+        group.eights([&](unsigned lane, unsigned line, unsigned first) {
+            std::uint32_t drawn = 0;
+            for (unsigned k = 0; k < samples; k++)
+                drawn |= covered[k][line];
+            for (unsigned n = 0; n < 8; n++)
+                counts[lane + n] = drawn >> (first + n) & 1 ? ~0u : 0;
+        });
+    machine.run(*program, const_cast<UsseMachine::Uniforms&>(*uniforms), s.textures, lanes, view ? &*view : nullptr, true, program->reaches ? &counts : nullptr);
 }
 
 namespace {
@@ -1852,11 +2332,26 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
     tile.samples = picture.samples;
     tile.sample_x = picture.sample_x, tile.sample_y = picture.sample_y;
     tile.surface = &picture.colour;
+    tile.wide = picture.chip_wide(), tile.high = picture.chip_high();
+    for (unsigned n = 0; n < tile.cores.size(); n++)
+        tile.cores[n] = picture.core_of(tile_x * kTile + n % picture.fine_x() * tile.wide, tile_y * kTile + n / picture.fine_x() * tile.high);
     if (picture.background.own)
         picture.colour.fetch(tile_x, tile_y);
     const std::size_t here = std::size_t{tile_y} * ((picture.width + kTile - 1) / kTile) + tile_x;
+    // Depth goes to memory and comes from there in parts of 32 x 32 samples. Which of the tile's come from there
+    const unsigned parts = picture.fine_x() * picture.fine_y(), part_wide = kTile / picture.fine_x(), part_high = kTile / picture.fine_y();
+    const auto part_at = [&](unsigned p) {
+        const std::size_t x = tile_x * picture.fine_x() + p % picture.fine_x(), y = tile_y * picture.fine_y() + p / picture.fine_x(), across = picture.depth_parts_across();
+        return x < across ? y * across + x : SIZE_MAX;  // past the edge there is none
+    };
+    const auto part_of = [&](std::size_t at) { return at / kTile / part_high * picture.fine_x() + at % kTile / part_wide; };
+    unsigned loaded = picture.surface.loads_all() ? ~0u : 0;
+    if (picture.depths_before)
+        for (unsigned p = 0; p < parts; p++)
+            if (part_at(p) < picture.depths_before->size())
+                loaded |= unsigned{(*picture.depths_before)[part_at(p)]} << p;
     // What of the samples is looked at at all. The background gives every pixel its colour.
-    bool depths = picture.surface.loads() || picture.surface.stores(), marks = depths;
+    bool depths = loaded || picture.surface.stores(), marks = depths;
     for (std::uint32_t at = picture.starts[here]; at < picture.starts[here + 1] && !(depths && marks); at++) {
         const Triangle& t = picture.triangles[picture.binned[at]];
         const std::uint32_t front = t.front;
@@ -1875,8 +2370,9 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         }
     }
     tile.view.reset();
-    if (picture.reads_memory || picture.background.reads_memory)
+    if (picture.reads_memory || picture.writes_memory || picture.background.reads_memory)
         tile.view.emplace(bus_, picture.directory);
+    tile.held.clear();
     // The samples of the tile's pixels, and where the surface in memory has them.
     const unsigned wide = std::min(kTile, picture.width - tile_x * kTile), high = std::min(kTile, picture.height - tile_y * kTile);
     const auto for_samples = [&](auto&& work) {
@@ -1888,8 +2384,10 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                     work(tile.sample[k], y * kTile + x, (tile_x * kTile + x) * fine_x + right, (tile_y * kTile + y) * fine_y + lower);
         }
     };
-    if (picture.surface.loads())
+    if (loaded)
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) {
+            if (!(loaded >> part_of(at) & 1))
+                return;
             DepthSurface::Sample value{s.depth[at], s.stencil[at], s.mask[at]};
             picture.surface.load(x, y, value);
             s.depth[at] = value.depth;
@@ -1911,6 +2409,8 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         tile.shade(picture.background, nullptr, tile_x, tile_y, 0, kTile - 1, nothing);
     }
 
+    tile.parted.fill(picture.background.per_sample.empty() ? 0 : ~0u);
+
     // The same background under the same triangles was drawn before: then the colours are known.
     if (kept && picture.starts[here] != picture.starts[here + 1] && tile.describe(picture, here)) {
         if (const std::uint32_t* const colours = kept->find(tile.key, picture.number)) {
@@ -1926,10 +2426,8 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
 
     const int left = static_cast<int>(tile_x * kTile), top = static_cast<int>(tile_y * kTile);
     tile.values = picture.values.data();
-    // Depth goes to memory in parts of 32 x 32 samples: of each, whether some shape is in it, if
-    // only at its edge and whether or not a pixel is
-    const unsigned parts = picture.fine_x() * picture.fine_y(), part_wide = kTile / picture.fine_x(), part_high = kTile / picture.fine_y();
-    unsigned touched = 0;
+    // Of each part for the depth, whether some shape is in it, if only at its edge and whether or not a pixel is
+    unsigned touched = picture.every_tile ? (1u << parts) - 1 : 0;
     const auto touch = [&](const Triangle& t, const std::int64_t (&at_corner)[3], const std::int64_t (&across)[3], const std::int64_t (&down)[3]) {
         for (unsigned p = 0; p < parts; p++) {
             const int x = static_cast<int>(p % picture.fine_x() * part_wide), y = static_cast<int>(p / picture.fine_x() * part_high);
@@ -1985,9 +2483,11 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         const auto row_of = [&](unsigned k, unsigned line) {
             return DepthRow{depth, static_cast<float>(picture.sample_x[k]) / kFine, static_cast<float>(line) + static_cast<float>(picture.sample_y[k]) / kFine, compare, (front & kDepthStays) != 0};
         };
-        const auto see = [&](std::uint32_t bits) {
-            if (visible && bits)
-                picture.counts[counter | t.index].fetch_add(static_cast<std::uint32_t>(std::popcount(bits)), std::memory_order_relaxed);
+        const auto see = [&](unsigned line, std::uint32_t bits) {
+            for (unsigned x = 0; x < kTile && visible && bits; x += tile.wide)
+                if (const std::uint32_t here = bits & ~0u >> (32 - tile.wide) << x)
+                    picture.counts[(counter | t.index) * UsseMachine::kCores + tile.cores[line / tile.high * picture.fine_x() + x / tile.wide]].fetch_add(static_cast<std::uint32_t>(std::popcount(here)),
+                                                                                                                                                         std::memory_order_relaxed);
         };
         const auto masked_out = [&](unsigned k, unsigned line, unsigned from, unsigned count) {
             std::uint32_t out = 0;
@@ -2032,7 +2532,7 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                         stay |= 1u << n;
                 covered = stay;
             }
-            see(covered);
+            see(line, covered);
         };
         // The same for the pixels that the program has just run for
         const auto test_group = [&](unsigned k) {
@@ -2043,7 +2543,7 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                     if (const auto n = static_cast<unsigned>(std::countr_zero(rest)); one(k, line, n, static_cast<int>(lane + n - from)))
                         stay |= 1u << n;
                 covered = (covered & ~(255u << from)) | stay;
-                see(stay);
+                see(line, stay);
             });
         };
 
@@ -2090,17 +2590,39 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         }
         if (!any || !t.shading->shades)
             continue;
+        const bool opaque = pass == 0;
+        if (!tile.held.empty()) {
+            for (unsigned k = 0; k < picture.samples; k++) {  // the lines that it is not in
+                std::fill_n(tile.covered[k].begin(), upper, 0u);
+                std::fill(tile.covered[k].begin() + lower + 1, tile.covered[k].end(), 0u);
+            }
+            tile.hide(opaque);
+        }
+        const std::size_t held = tile.held.size();
         if (t.shading->late)  // the program first, then the tests
             tile.shade(*t.shading, &t, tile_x, tile_y, upper, lower, test_group);
         else
             tile.shade(*t.shading, &t, tile_x, tile_y, upper, lower, nothing);
+        for (unsigned line = upper; line <= lower && picture.asks_samples; line++) {
+            std::uint32_t whole = ~0u, some = 0;
+            for (unsigned k = 0; k < picture.samples; k++)
+                whole &= tile.covered[k][line], some |= tile.covered[k][line];
+            tile.parted[line] = (t.shading->needs_there ? tile.parted[line] : tile.parted[line] & ~whole) | (some & ~whole);
+        }
+        if (!opaque)
+            tile.leave_held(held);
     }
+    tile.leave_held(0);
 
     if (picture.surface.stores() && touched)
         for_samples([&](Tile::Sample& s, std::size_t at, unsigned x, unsigned y) {
-            if (touched >> (at / kTile / part_high * picture.fine_x() + at % kTile / part_wide) & 1)
+            if (touched >> part_of(at) & 1)
                 picture.surface.store(x, y, {s.depth[at], s.stencil[at], s.mask[at]});
         });
+    if (picture.depths_after)
+        for (unsigned p = 0; p < parts; p++)
+            if (touched >> p & 1 && part_at(p) < picture.depths_after->size())
+                (*picture.depths_after)[part_at(p)] = 1;
     if (!picture.colour.written())
         return;
     if (picture.every) {
@@ -2134,6 +2656,19 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                         of[k] = tile.sample[k].colour[at];
                     tile.sample[0].colour[at] = mean_of_samples(picture.colour.channels(), tile.words == 1, {of, picture.samples});
                 }
+    }
+    if (picture.halved) {  // a quarter of a tile there
+        const unsigned half = kTile / 2, right = tile_x % 2 * half, below = tile_y % 2 * half;
+        std::array<std::uint32_t, 2 * kTile * kTile> part;
+        for (unsigned o = 0; o < tile.words; o++)
+            for (unsigned y = 0; y < half; y++)
+                for (unsigned x = 0; x < half; x++) {
+                    const std::uint32_t* const from = &tile.sample[0].colour[std::size_t{o * kTile + 2 * y} * kTile + 2 * x];
+                    const std::uint32_t of[4]{from[0], from[1], from[kTile], from[kTile + 1]};
+                    part[std::size_t{o * kTile + below + y} * kTile + right + x] = mean_of_samples(picture.colour.channels(), tile.words == 1, of);
+                }
+        picture.colour.store(part.data(), tile_x / 2, tile_y / 2, {right, below, half});
+        return;
     }
     if (kept)
         kept_words_.fetch_add(kept->keep(tile.key, {tile.sample[0].colour.data(), std::size_t{tile.words} * kTile * kTile}), std::memory_order_relaxed);

@@ -22,8 +22,12 @@ public:
 
     void reset();  // nothing is done any more, and no end is told
     void set_clock(std::uint64_t hz);
-    // The part has nothing to do. end: is called when it is done, and may begin something else.
-    void begin(GpuPart part, std::uint64_t clocks, std::function<void()> end);
+    // The part has nothing to do. end: is called when it is done, and may begin something else. before: clocks
+    // that went by for it already, on top of the others.
+    void begin(GpuPart part, std::uint64_t clocks, std::function<void()> end, std::uint64_t before = 0);
+    // Whatever the part has to do stands still, or goes on.
+    void hold(GpuPart part, bool on);
+    bool held(GpuPart part) const { return parts_[static_cast<unsigned>(part)].held; }
     bool busy(GpuPart part) const { return static_cast<bool>(parts_[static_cast<unsigned>(part)].end); }
 
     // Pixels come first: geometry beside them gets so far ahead, in clocks from its own start, and
@@ -36,6 +40,7 @@ private:
         Picoseconds since = 0, clock = 0;  // what one takes now; 0: it stands still
         std::uint64_t event = 0;
         std::function<void()> end;         // none: nothing to do
+        bool held = false;
     };
     void count();  // what was done until now
     void plan();   // when each part is to be looked at next

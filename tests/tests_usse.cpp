@@ -90,6 +90,17 @@ void gpu_usse_arithmetic() {
     const Words halves{0x4000'3C00, 0x4400'4200, 0x4600'C500, 0x4800'4700};  // 1 2 3 4, -5 6 7 8
     lab.run({{0x1000'0000 | (high & 0x07FF'FFFF) | w3 | 1u << 5, (low & ~2u) | 1u | 1u << 12}}, halves);
     CHECK(lab.out(0) == (0x4400u << 16 | 0xC600) && lab.out(1) == (0x4400u << 16 | 0x4400));
+    // o0 = pa0 * pa2 + pa4 of 16-bit floats: a bit for each pair of channels, or for all four
+    const auto fused = [&](unsigned mask) {
+        for (auto& reg : lab.machine.output)
+            reg.fill(0);
+        lab.run({op(0x00, {{58, 1}, {53, 1}, {44, 1}, {47, 1}, {39, mask}, {34, 1}, {32, 1}, {30, kPrimary}, {28, kPrimary}, {6, 1}, {0, 2}})},
+                {0x4000'3C00, 0x4400'4200, 0x4000'4000, 0xBC00'4000, 0x3C00'3800, 0x3C00'0000});  // 1 2 3 4, 2 2 2 -1, 0.5 1 0 1
+        return std::array{lab.out(0), lab.out(1)};
+    };
+    CHECK((fused(1) == std::array{0x4500'4100u, 0u}) && (fused(4) == std::array{0u, 0xC200'4600u}));
+    CHECK((fused(5) == std::array{0x4500'4100u, 0xC200'4600u}) && fused(15) == fused(5));
+    CHECK(throws<GpuUnknown>([&] { fused(3); }) && throws<GpuUnknown>([&] { fused(6); }));
 }
 
 void gpu_usse_slopes() {
@@ -421,7 +432,216 @@ void gpu_usse_which_core() {
     const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({{0xA883'0086, 0x5224'36D1}, kEnd}), true);
     lab.uniforms[16] = 0x1234, lab.uniforms[17] = ~0u;
     lab.machine.run(program, lab.uniforms, {}, 1, &view, false);
-    CHECK(lab.uniforms[17] == 0);
+    CHECK(program.asks_where && lab.uniforms[17] == 0);
+    lab.uniforms[UsseMachine::kCore] = 2, lab.uniforms[UsseMachine::kPipe] = 3;
+    lab.machine.run(program, lab.uniforms, {}, 1, &view, false);
+    CHECK(lab.uniforms[17] == 2 * 0x1234 + 3);
+}
+
+// The two index registers: a number for each lane, that the number of another register is counted from
+void gpu_usse_index_registers() {
+    // Which of them get pa(from), 1 the lower and 2 the higher; and o(to) = the bank's register `at` past one of them
+    const auto set = [](unsigned which, unsigned from) { return op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, which}, {30, kPrimary}, {7, from}, {48, 1}, {28, kImmediate}}); };
+    const auto get = [](unsigned to, unsigned bank, unsigned at, bool higher) {
+        return op(0x0A, {{35, 1}, {32, 1}, {21, to}, {49, 1}, {30, higher ? 3 : 0}, {7, bank << 5 | at}, {48, 1}, {28, kImmediate}});
+    };
+    for (const bool quick : {false, true}) {
+        Lab lab;
+        GpuView view = lab.w.view();
+        const auto run = [&](std::vector<std::array<std::uint32_t, 2>> steps) {
+            steps.insert(steps.begin(), kStart);
+            steps.push_back(kEnd);
+            UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader(steps), false);
+            if (quick)
+                UsseMachine::prepare(program);
+            for (unsigned n = 0; n < 16; n++) {
+                lab.machine.primary[0][n] = n % 4, lab.machine.primary[1][n] = 8 - n % 3;
+                for (unsigned r = 2; r < 32; r++)
+                    lab.machine.primary[r][n] = r << 8 | n;
+            }
+            for (unsigned r = 0; r < 64; r++)
+                lab.uniforms[r] = 0x1'0000 + r;
+            lab.machine.run(program, lab.uniforms, {}, 16, &view);
+        };
+        run({set(1, 0), set(2, 1), get(0, kSecondary, 5, false), get(1, kPrimary, 12, true), get(2, kPrimary, 31, false)});
+        for (unsigned n = 0; n < 16; n++) {
+            CHECK(lab.machine.output[0][n] == 0x1'0005 + n % 4 && lab.machine.output[1][n] == ((20 - n % 3) << 8 | n));
+            CHECK(lab.machine.output[2][n] == (n % 4 ? lab.machine.primary[31 + n % 4][n] : 31u << 8 | n));
+        }
+        // Both at once, and as the place of a result
+        run({set(3, 0), get(4, kSecondary, 0, true), op(0x0A, {{35, 1}, {32, 3}, {21, kPrimary << 5 | 20}, {30, kPrimary}, {7, 9}, {48, 1}, {28, kImmediate}})});
+        for (unsigned n = 0; n < 16; n++) {
+            CHECK(lab.machine.output[4][n] == 0x1'0000 + n % 4);
+            for (unsigned r = 20; r < 24; r++)
+                CHECK(lab.machine.primary[r][n] == ((r == 20 + n % 4 ? 9 : r) << 8 | n));
+        }
+        // What is past the last register is none
+        const std::vector<std::array<std::uint32_t, 2>> beyond{set(1, 2), get(0, kSecondary, 0, false)};
+        CHECK(throws<GpuUnknown>([&] { run(beyond); }));
+        // Unless a lane asks for it that does not matter
+        UsseMachine::Register counts{};
+        counts[1] = ~0u;
+        lab.machine.primary[2].fill(500);
+        lab.machine.primary[2][1] = 7;
+        const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, beyond[0], beyond[1], kEnd}), false);
+        lab.machine.run(program, lab.uniforms, {}, 8, &view, true, &counts);
+        CHECK(lab.machine.output[0][1] == 0x1'0007 && lab.machine.output[0][0] == 0);
+    }
+    // The number that tells for which of a pixel's samples it runs: whoever runs it says that
+    Lab lab;
+    GpuView view = lab.w.view();
+    const UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, op(0x0A, {{35, 1}, {32, 1}, {49, 1}, {30, 1}, {7, 84}, {48, 1}, {28, kImmediate}}), kEnd}), false);
+    lab.uniforms[UsseMachine::kSample] = 4;
+    lab.machine.run(program, lab.uniforms, {}, 1, &view);
+    CHECK(program.asks_sample && !program.asks_where && lab.out(0) == 4);
+}
+
+// Whatever works with floats counts pairs of registers from an index register, whole numbers count single ones
+void gpu_usse_index_of_floats() {
+    Lab lab;
+    GpuView view = lab.w.view();
+    constexpr unsigned kLanes = 16;
+    const auto number = [](unsigned r) { return bits(static_cast<float>(r) + 0.5f); };
+    const auto run = [&](std::vector<std::array<std::uint32_t, 2>> steps) {
+        steps.insert(steps.begin(), kStart);
+        steps.push_back(kEnd);
+        for (unsigned n = 0; n < kLanes; n++) {
+            lab.machine.primary[0][n] = 0x7000'0000 | n % 4;            // the upper half does not count
+            lab.machine.primary[1][n] = 0x10000 - n % 3;                // 0, -1, -2
+            lab.machine.primary[2][n] = bits(static_cast<float>(n % 5));
+            lab.machine.primary[3][n] = bits(0.0f);
+            for (unsigned r = 4; r < 64; r++)
+                lab.machine.primary[r][n] = bits(static_cast<float>(100 * r + n));
+        }
+        for (unsigned r = 0; r < 128; r++)
+            lab.uniforms[r] = number(r);
+        for (auto& reg : lab.machine.output)
+            reg.fill(0);
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(steps), false), lab.uniforms, {}, kLanes, &view);
+    };
+    const auto all = [&](auto&& right) {
+        for (unsigned n = 0; n < kLanes; n++)
+            if (!right(n))
+                return false;
+        return true;
+    };
+    const auto out = [&](unsigned r, unsigned n) { return lab.machine.output[r][n]; };
+    const auto pa = [](unsigned r, unsigned n) { return static_cast<float>(100 * r + n); };
+    // The lower or the higher one = pa(from), by three kinds of instructions
+    const auto low = op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, 1}, {30, kPrimary}, {7, 0}, {48, 1}, {28, kImmediate}});
+    const auto high = op(0x14, {{51, 1}, {32, 2}, {21, 2}, {34, 1}, {14, 1}, {49, 1}, {30, kImmediate}, {7, 1}, {48, 1}, {28, kImmediate}});  // pa1 * 1 + 0
+    const auto packed = op(0x08, {{51, 1}, {32, 2}, {21, 1}, {34, 3}, {38, 3}, {41, 6}, {30, kPrimary}, {8, 1}, {28, kPrimary}, {1, 1}});         // of pa2.xx
+    // o0.xy = sa[low * 2 + 10].xy + pa4.xy, and the same with sa[high * 2 + 10]
+    const auto add = [](unsigned to, unsigned bank, unsigned number) {
+        return op(0x01, {{39, 3}, {32, 1}, {22, to / 2}, {18, 1}, {49, 1}, {30, bank}, {6, number}, {12, 1}, {44, 4}, {28, kPrimary}, {0, 2}});
+    };
+    run({low, high, add(0, 0, 3 << 4 | 5), add(2, 3, 3 << 4 | 5)});
+    CHECK(all([&](unsigned n) {
+        const unsigned at = 10 + 2 * (n % 4), back = 10 - 2 * (n % 3);
+        return out(0, n) == bits(static_cast<float>(at) + 0.5f + pa(4, n)) && out(1, n) == bits(static_cast<float>(at) + 1.5f + pa(5, n)) &&
+               out(2, n) == bits(static_cast<float>(back) + 0.5f + pa(4, n)) && out(3, n) == bits(static_cast<float>(back) + 1.5f + pa(5, n));
+    }));
+    // Moves that repeat, of primary registers: o0 to o3 = pa[low * 2 + 8] to [... + 11]
+    run({packed, op(0x07, {{44, 1}, {40, 5}, {35, 4}, {49, 1}, {30, 0}, {6, 2 << 4 | 4}, {24, 3}, {32, 1}})});
+    CHECK(all([&](unsigned n) { return out(0, n) == bits(pa(8 + 2 * (n % 5), n)) && out(3, n) == bits(pa(11 + 2 * (n % 5), n)); }));
+    // The first multiply-and-add, one function of one value, and bytes, which count single registers
+    run({low, op(0x00, {{39, 1}, {32, 1}, {34, 1}, {12, 2}, {49, 1}, {30, 0}, {6, 3 << 4 | 1}, {28, kPrimary}, {0, 3}}),           // o0.x = pa4.x * sa[... + 2].x + pa6.x
+         op(0x06, {{32, 1}, {21, 2}, {0, 1}, {49, 1}, {30, 0}, {7, 3 << 5 | 6}}),                                                  // o4.x = 1 / sa[... + 12].x
+         op(0x08, {{32, 1}, {21, 6}, {34, 1}, {38, 6}, {41, 0}, {49, 1}, {30, 0}, {7, 3 << 5 | 7}, {0, 2}})});                      // o6.x = the third byte of sa[low + 7]
+    CHECK(all([&](unsigned n) {
+        const unsigned i = n % 4;
+        return out(0, n) == bits(pa(4, n) * (static_cast<float>(2 + 2 * i) + 0.5f) + pa(6, n)) && std::fabs(std::bit_cast<float>(out(4, n)) * (static_cast<float>(12 + 2 * i) + 0.5f) - 1.0f) < 1e-6f &&
+               out(6, n) == bits(static_cast<float>(number(7 + i) >> 16 & 255));
+    }));
+    // A test of a float. Only where it holds the next is done, and there it puts its result
+    run({low, op(0x09, {{47, 1}, {42, 1}, {40, 2}, {39, 1}, {49, 1}, {30, 0}, {7, 3 << 5}, {28, kPrimary}, {0, 1}, {14, 14}}),  // p0 = sa[low * 2].x < pa2.x
+         op(0x07, {{56, 1}, {40, 5}, {35, 4}, {32, 3}, {18, 1 << 4 | 3}, {30, kPrimary}, {6, 4}, {24, 3}})});                 // o[low * 2 + 6].xy = pa8.xy
+    CHECK(all([&](unsigned n) {
+        for (unsigned r = 0; r < 20; r++) {
+            const unsigned at = 6 + 2 * (n % 4);
+            const bool there = 2 * (n % 4) < n % 5 && (r == at || r == at + 1);
+            if (out(r, n) != (there ? bits(pa(8 + r - at, n)) : 0))
+                return false;
+        }
+        return true;
+    }));
+    // As the place of one of a pair: i0 = i0 + i1, o[low * 2 + 4].xy = sa0.xy
+    run({low, op(0x05, {{38, 4}, {34, 4}, {48, 4}, {44, 4}, {42, 0}, {32, 3}, {30, kSecondary}, {28, 0}, {21, 1 << 5 | 2}, {18, 5}, {16, 2}, {7, 7}, {12, 1}})});
+    CHECK(all([&](unsigned n) { return out(4 + 2 * (n % 4), n) == number(0) && out(5 + 2 * (n % 4), n) == number(1) && out(0, n) == 0; }));
+    // Which texture is read cannot depend on the lane, and no index register takes a float
+    CHECK(throws<GpuUnknown>([&] { run({low, op(0x1C, {{49, 1}, {30, 0}, {46, 3}, {42, 1}, {39, 1}, {7, 3 << 5}})}); }));
+    CHECK(throws<GpuUnknown>([&] { run({op(0x07, {{40, 5}, {35, 4}, {51, 1}, {32, 2}, {18, 1}, {30, kPrimary}, {24, 3}})}); }));
+}
+
+// A test can keep what it has worked out as well; and bits, functions and stores repeat with steps of their own
+void gpu_usse_kept_and_stepped() {
+    for (const bool quick : {false, true}) {
+        Lab lab;
+        GpuView view = lab.w.view();
+        const auto run = [&](std::vector<std::array<std::uint32_t, 2>> steps, const Words& in) {
+            steps.insert(steps.begin(), kStart);
+            steps.push_back(kEnd);
+            UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader(steps), false);
+            if (!quick)
+                program.eights.clear(), program.steps.clear(), program.direct = false;
+            for (std::size_t r = 0; r < in.size(); r++)
+                lab.machine.primary[r].fill(in[r]);
+            for (auto& reg : lab.machine.output)
+                reg.fill(0xAAAA'AAAA);
+            lab.machine.run(program, lab.uniforms, {}, 8, &view);
+        };
+        const auto tested = [](unsigned what, bool wide, unsigned to) {  // p0 = (pa0 what pa2) < 0, and o(to) = that
+            return op(0x09, {{47, wide ? 1 : 0}, {42, 1}, {40, 2}, {39, 1}, {32, 1}, {21, to / 2}, {30, kPrimary}, {28, kPrimary}, {20, 1}, {14, what}, {0, 1}});
+        };
+        const auto shows = op(0x0A, {{56, 1}, {35, 1}, {32, 1}, {21, 8}, {30, kPrimary}, {7, 4}, {48, 1}, {28, kImmediate}});  // p0: o8 = pa4
+        const Words in{bits(-3.0f), 0, bits(2.0f), 0, 55, 66, 77, 88, 99};
+        const std::pair<unsigned, float> each[] = {{2, -1.0f}, {9, -3.0f}, {10, 2.0f}, {13, -6.0f}, {14, -5.0f}};
+        for (const auto& [what, result] : each) {
+            run({tested(what, true, 0), shows}, in);
+            CHECK(lab.out(0) == bits(result) && lab.out(1) == 0xAAAA'AAAA && lab.out(8) == (result < 0 ? 55 : 0xAAAA'AAAA));
+        }
+        run({tested(13, false, 0), shows}, {0x4000'C200, 0, 0x4400'4000, 0, 55});  // -3 * 2 of 16-bit floats
+        CHECK((lab.out(0) & 0xFFFF) == 0xC600 && lab.out(8) == 55);
+        // It writes one of its own operands, and is itself only done where the predicate says so that it sets
+        run({op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 3}}), op(0x09, {{47, 1}, {42, 1}, {40, 2}, {39, 1}, {30, 0}, {28, kPrimary}, {20, 1}, {14, 13}, {0, 1}}),
+             op(0x09, {{56, 1}, {47, 1}, {42, 2}, {40, 2}, {39, 1}, {30, 0}, {28, kPrimary}, {20, 1}, {14, 13}, {0, 0}}),
+             op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 3}}), shows}, in);  // r0 = -3, * 2 < 0, * -3 > 0
+        CHECK(lab.out(0) == bits(18.0f) && lab.out(8) == 55);
+        // o0, o2, o4 = pa6, pa5, pa4 | 0; then by lists: o0, o3, o1 = pa5, pa4, pa7
+        const auto thrice = [](unsigned from) { return op(0x0A, {{44, 2}, {35, 1}, {32, 1}, {30, kPrimary}, {7, from}, {48, 1}, {28, kImmediate}}); };
+        run({{0xFA10'0000, 0x0201'FF01}, thrice(6)}, in);
+        CHECK(lab.out(0) == 77 && lab.out(2) == 66 && lab.out(4) == 55 && lab.out(1) == 0xAAAA'AAAA);
+        run({{0xFA10'000A, 0x1C01'3101}, thrice(4)}, in);
+        CHECK(lab.out(0) == 66 && lab.out(3) == 55 && lab.out(1) == 88);
+        // o0.x = 1 / pa2.x and o2.x = 1 / pa2.x; without steps the second is of pa4
+        const auto twice = op(0x06, {{44, 1}, {32, 1}, {30, kPrimary}, {7, 1}, {0, 1}});
+        run({{0xFA10'0000, 0x0101'0001}, twice, {0xFA10'0000, 0x0101'0101}, op(0x06, {{44, 1}, {32, 1}, {21, 2}, {30, kPrimary}, {7, 1}, {0, 1}})},
+            {0, 0, bits(2.0f), 0, bits(4.0f)});
+        CHECK(lab.out(0) == bits(0.5f) && lab.out(2) == bits(0.5f) && lab.out(4) == bits(0.5f) && lab.out(6) == bits(0.25f));
+        // Three words to local memory: one base, places and values one after the other; and read again
+        lab.uniforms[8] = 0x1000;
+        for (unsigned n = 0; n < 3; n++)
+            lab.uniforms[10 + n] = 0x0100'0000 | 4 * n;
+        std::vector<std::array<std::uint32_t, 2>> local{{0xFA10'0000, 0x0100'0101}, {0xF0A4'2404 | 0x1'0000, 3u << 30 | 2u << 28 | 8u << 14 | 10u << 7 | 4u}, {0xFA10'0000, 0x0101'0101}};
+        local[1][0] &= ~0x1'0000u;
+        for (unsigned n = 0; n < 3; n++) {
+            local.push_back({0xE8A5'0404, 3u << 30 | 2u << 28 | n << 21 | 8u << 14 | (10 + n) << 7});
+            local.push_back(op(0x0A, {{35, 1}, {32, 1}, {21, n}, {7, n}, {48, 1}, {28, kImmediate}}));
+        }
+        run(local, in);
+        CHECK(lab.out(0) == 55 && lab.out(1) == 66 && lab.out(2) == 77);
+        // Registers further on for the second and third operand of a choice: o0 = pa0 ? pa(1 + 4) : pa(2 + 6)
+        const auto choice = op(0x07, {{46, 2}, {40, 2}, {39, 1}, {35, 4}, {32, 1}, {24, 15}, {34, 1}, {30, kPrimary}, {6, 1}, {28, kPrimary}, {0, 2}});
+        for (const std::uint32_t first : {0u, 1u}) {
+            run({{0xFB10'0000, 4u << 12 | 6}, choice, {0xFB10'0000, 0}, op(0x0A, {{35, 1}, {32, 1}, {21, 1}, {30, kPrimary}, {7, 6}, {48, 1}, {28, kImmediate}})}, {first, 11, 22, 33, 44, 55, 66, 77, 88});
+            CHECK((lab.out(0) == 55 || lab.out(0) == 88) && lab.out(1) == 66);
+        }
+        CHECK(throws<GpuUnknown>([&] { run({{0xFB10'0000, 4u << 12}, thrice(4)}, in); }));
+        // What has no such operand does not mind, and a list of steps can wait for what repeats
+        run({{0xFB10'0000, 6}, {0xFA10'0002, 0x0101'5401}, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 3}, {30, kPrimary}, {6, 2}})}, in);
+        CHECK(lab.out(0) == 55 && lab.out(1) == 66);
+        CHECK(throws<GpuUnknown>([&] { run({{0xFA10'0002, 0x0101'5501}, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 3}, {30, kPrimary}, {6, 2}})}, in); }));
+    }
 }
 
 // Sums, products and functions of 32-bit floats: hashes of what a dev kit's shaders gave for the same
@@ -912,6 +1132,13 @@ void gpu_usse_repeats() {
             sum += static_cast<float>((4 * row + n) * (4 * row + n)) * static_cast<float>(n + 1);
         CHECK(lab.out(row) == bits(sum));
     }
+    // The other operand goes on instead, or both do: o0.x = pa0.xyz . i0, o0.y = pa0.xyz . i1 or pa4.xyz . i1
+    const auto keep = [](unsigned internal, unsigned from) { return op(0x07, {{40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60 + internal}, {6, from / 2}}); };
+    for (const unsigned way : {1u, 2u}) {
+        lab.run({keep(0, 8), keep(1, 12), op(0x03, {{47, way}, {44, 1}, {39, 1}, {32, 1}, {30, kPrimary}, {18, 4}, {12, 2}, {9, 1}})}, in);
+        const float row = way == 1 ? 1.0f : 5.0f;
+        CHECK(lab.out(0) == bits(1.0f * 9 + 2.0f * 10 + 3.0f * 11) && lab.out(1) == bits(row * 13 + (row + 1) * 14 + (row + 2) * 15));
+    }
     // Into internal ones, which move one by one: i1 = pa2 to pa5, then o4 to o7 = i1
     lab.run({op(0x07, {{44, 1}, {40, 5}, {35, 4}, {30, kPrimary}, {24, 15}, {18, 60}}), op(0x07, {{40, 5}, {35, 4}, {32, 1}, {24, 15}, {18, 2}, {6, 61}})}, in);
     for (unsigned n = 0; n < 4; n++)
@@ -1169,6 +1396,35 @@ void gpu_usse_texture_forms() {
     const auto set = [&](unsigned reg, float value) { lab.machine.primary[reg].fill(bits(value)); };
     const auto got = [&](unsigned n) { return lab.machine.primary[10 + n][0]; };
     const auto clamped = [](Texture& t) { t.u = t.v = Texture::Outside::Clamp; };
+    // The four pixels around a place, and how much each counts: as a shadow is asked for. What
+    // counts comes in the opposite order. Here of 32-bit depths, which are mixed nowhere else.
+    {
+        Texture depths;
+        depths.width = 4, depths.height = 2;
+        clamped(depths);
+        depths.kind = Texture::Kind::Words;
+        depths.smooth_small = depths.smooth_large = true;
+        depths.for_four = depths.for_fewer = {{1, {0}}, {2, {0, 1}}};
+        for (unsigned n = 0; n < 8; n++)
+            depths.floats.push_back({static_cast<float>(n * n), 9, 9, 9});
+        depths.most = {1, 1, 1, 1};
+        const auto shadow = [&](const Texture& texture, float u, float v, unsigned format = 3) {
+            GpuView view = lab.w.view();
+            set(0, u), set(1, v);
+            const auto read = op(0x1C, {{46, format}, {42, 1}, {39, 1}, {37, 3}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 10}});
+            lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader({kStart, read, kEnd}), false), lab.uniforms, {&texture}, 1);
+        };
+        shadow(depths, 0.5f, 0.375f);  // between the second and third across, a quarter into the first line
+        const float across = 0.5f, down = 0.25f;
+        const float share[4] = {(1 - across) * (1 - down), across * (1 - down), (1 - across) * down, across * down}, pixel[4] = {1, 4, 25, 36};
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(got(n) == bits(pixel[n]) && from_half(got(4 + (3 - n) / 2) >> 16 * ((3 - n) % 2) & 0xFFFF) == share[n]);
+        shadow(depths, 0, 0);  // held at the corner
+        CHECK(got(0) == 0 && got(1) == 0 && got(2) == 0 && got(3) == 0);
+        CHECK(throws<GpuUnknown>([&] { shadow(depths, 0, 0, 2); }));
+        depths.smooth_large = false;
+        CHECK(throws<GpuUnknown>([&] { shadow(depths, 0, 0); }));
+    }
     const auto plain = [&](unsigned size, std::uint32_t colour) {
         Texture t;
         t.width = t.height = size;
@@ -1484,8 +1740,49 @@ void gpu_usse_four_bytes() {
     CHECK(is([&](unsigned n) { return over(byte(a, n) * (n < 3 ? std::min(byte(a, 3), 255 - byte(b, 3)) : byte(a, 3))); }));
     separate({{20, 1}, {38, 2}, {52, 2}});
     CHECK(is([&](unsigned n) { return over((n < 3 ? 255 - byte(a, n) : byte(a, n)) * byte(b, n)); }));
+    // The colours' difference one way, that of the alphas the other way
+    separate({{18, 1}, {16, 1}, {14, 1}, {56, 1}, {47, 1}, {43, 1}, {34, 1}});
+    CHECK(is([&](unsigned n) { return std::max(n < 3 ? byte(a, n) - byte(b, n) : byte(b, n) - byte(a, n), 0); }));
+    separate({{16, 1}, {14, 1}, {43, 1}, {34, 1}});
+    CHECK(byte(lab.out(0), 3) == 0);
+    lab.run({op(0x10, {{32, 1}, {30, kPrimary}, {28, kPrimary}, {0, 1}, {16, 1}, {14, 1}, {43, 1}, {34, 1}})}, {b, a});
+    CHECK(byte(lab.out(0), 3) == byte(a, 3) - byte(b, 3));
     CHECK(throws<GpuUnknown>([&] { separate({{38, 6}}); }));
-    CHECK(throws<GpuUnknown>([&] { separate({{14, 1}}); }));
+    CHECK(throws<GpuUnknown>([&] { separate({{14, 1}}); }));  // nothing is taken from anything
+    CHECK(throws<GpuUnknown>([&] { separate({{15, 1}}); }));
+    // The saturated factor for all four: that of an alpha is 1
+    shared(1, 0);
+    CHECK(is([&](unsigned n) { return n < 3 ? over(byte(a, n) * std::min(byte(a, 3), 255 - byte(b, 3))) : byte(a, 3); }));
+    run(op(0x12, {{32, 1}, {30, kPrimary}, {28, kPrimary}, {0, 1}, {43, 15}, {38, 1}, {56, 1}, {35, 0}}));
+    CHECK(is([&](unsigned n) { return n < 3 ? over(byte(a, n) * (255 - std::min(byte(a, 3), 255 - byte(b, 3)))) : 0; }));
+}
+
+// The word in front of each phase of a program: what it says of how the phase runs changes nothing
+// here, but a phase may have no instructions of its own, and the last one as well.
+void gpu_usse_phases() {
+    Lab lab;
+    const auto put = [](unsigned to, unsigned number) { return op(0x1F, {{58, 1}, {53, 1}, {55, 1}, {32, 1}, {21, to}, {0, number}}); };
+    const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& program) {
+        for (auto& reg : lab.machine.output)
+            reg.fill(0);
+        GpuView view = lab.w.view();
+        lab.machine.run(read_usse(view, lab.w.bases, lab.w.shader(program), false), lab.uniforms, {}, 1);
+        return lab.out(0) | lab.out(1) << 8 | lab.out(2) << 16;
+    };
+    // Three phases, each naming the place of the next, that put 1, 2 and 3 into a byte each
+    const auto phases = [&](std::uint32_t first, std::uint32_t middle) {
+        const std::uint32_t at = (lab.w.code - kCode) / 8;
+        return run({{first, at + 3}, put(0, 1), kEnd, {middle, at + 6}, put(1, 2), kEnd, kStart, put(2, 3), kEnd});
+    };
+    for (const std::uint32_t kind : {0xFA44'0000u, 0xFA44'0100u, 0xFA44'2100u, 0xFA44'0800u, 0xFA44'2000u, 0xFA44'2800u})
+        CHECK(phases(kind, kind) == 0x0003'0201);
+    for (const std::uint32_t kind : {0xFA4C'0000u, 0xFA4C'0100u, 0xFA4C'0800u, 0xFA4C'2800u})
+        CHECK(phases(0xFA44'0000, kind) == 0x0003'0001);
+    // The last without instructions: the program is over
+    CHECK(run({{0xFA4C'0700, 0}, put(0, 1), kEnd}) == 0);
+    CHECK(phases(0xFA44'0100, 0xFA4C'0700) == 1);
+    CHECK(throws<GpuUnknown>([&] { run({{0xFA44'0900, 0}, kEnd}); }));
+    CHECK(throws<GpuUnknown>([&] { run({{0xFA54'0700, 0}, kEnd}); }));
 }
 
 // What a dev kit gave: the order in which a pack names its channels, how it rounds, and where the
@@ -1684,5 +1981,9 @@ void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["gpu_usse_shorts"] = gpu_usse_shorts;
     tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
     tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
+    tests["gpu_usse_phases"] = gpu_usse_phases;
+    tests["gpu_usse_index_registers"] = gpu_usse_index_registers;
+    tests["gpu_usse_index_of_floats"] = gpu_usse_index_of_floats;
+    tests["gpu_usse_kept_and_stepped"] = gpu_usse_kept_and_stepped;
     tests["gpu_usse_unknown"] = gpu_usse_unknown;
 }

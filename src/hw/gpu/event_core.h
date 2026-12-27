@@ -23,6 +23,9 @@ public:
         virtual void write_register(std::uint32_t offset, std::uint32_t value) = 0;
         virtual std::uint32_t word(std::uint32_t at) = 0;
         virtual void set_word(std::uint32_t at, std::uint32_t value) = 0;
+        // Whether a write of this register does something that others see at once: then all that was done
+        // before it is to have taken its time
+        virtual bool timed(std::uint32_t offset) const { return offset == ~0u; }
         // Two words, the first one below: an instruction
         virtual std::uint64_t instruction(std::uint32_t at) { return word(at) | std::uint64_t{word(at + 4)} << 32; }
     };
@@ -37,10 +40,12 @@ public:
     // Something happened: a PDS program with so many rows of data looks at the two words that say what,
     // and starts a task.
     void event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe = 0, bool shared = false);
-    // The tasks go on until each has ended or waits for a lock that nobody will give back.
-    // How many instructions that took. Throws GpuUnknown for whatever is not known, and for a task that
-    // goes on and on.
-    std::uint64_t run();
+    // The tasks go on until each has ended or waits for a lock that nobody will give back; but not for more
+    // instructions than these, nor past a write that is timed, unless it comes first. How many instructions
+    // that took. Throws GpuUnknown for whatever is not known, and for a task that goes on and on.
+    std::uint64_t run(std::uint64_t most = UINT64_MAX);
+    std::uint64_t done() const { return done_; }  // of the run at hand
+    bool stopped() const { return stopped_; }     // before all was done
     bool parked() const { return !tasks_.empty(); }
 
     // What all tasks of a pipe share, and what stays from one to the next
@@ -74,6 +79,12 @@ private:
     std::array<std::array<std::uint32_t, 128>, 2> shared_{};
     std::array<bool, 16> locks_{};  // which are taken
     std::deque<Task> tasks_;
+    // Whose turn it is, how much of that is over, and whether any did something since the first one's
+    std::size_t turn_of_ = 0;
+    unsigned turn_ = 0;
+    bool any_ = false;
+    std::uint64_t done_ = 0, all_ = 0;  // all_: since the last event
+    bool stopped_ = false, early_ = false;  // early_: the instruction was not done, for its time has not come
 };
 
 // What a PDS program does that events start: it computes with the two words of events and branches.

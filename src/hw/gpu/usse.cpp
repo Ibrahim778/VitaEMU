@@ -230,6 +230,44 @@ std::uint32_t* UsseMachine::target(const UsseOperand& o, unsigned offset) {
     }
 }
 
+unsigned UsseMachine::chosen(const UsseOperand& o, unsigned lane) const {
+    // Of an index register the lower half counts
+    const std::uint32_t from = temporary[kUsseIndexes + o.index - 1u][lane] & 0xFFFF;
+    const unsigned reg = (o.reg + from * (o.twos ? 2 : 1)) & 0xFFFF;
+    if (reg >= 128 && (!counts_ || (*counts_)[lane]))
+        throw GpuUnknown("a shader that reaches for register " + std::to_string(reg) + ", from number " + std::to_string(o.reg) + " on");
+    return std::min(reg, 128u);
+}
+
+void UsseMachine::gather(const UsseInstruction& op) {
+    const UsseOperand& o = op.source[0];
+    const auto& bank = o.bank == Bank::Primary ? primary : output;
+    for (unsigned n = 0; n < lanes_; n++) {
+        if (!all_ && !active_[n])
+            continue;
+        const unsigned reg = chosen(o, n);
+        for (unsigned k = 0; k < op.channels; k++)
+            temporary[op.target.reg + k][n] = reg >= 128                  ? 0
+                                              : o.bank == Bank::Secondary ? (*secondary_)[reg + k]
+                                              : o.bank == Bank::Temporary ? temporary[reg + k][n]
+                                                                          : bank[reg + k][n];
+    }
+}
+
+void UsseMachine::scatter(const UsseInstruction& op) {
+    const UsseOperand& o = op.target;
+    for (unsigned n = 0; n < lanes_; n++) {
+        const unsigned reg = all_ || active_[n] ? chosen(o, n) : 128;
+        for (unsigned k = 0; k < op.channels && reg < 128; k++) {
+            const std::uint32_t v = temporary[op.source[0].reg + k][n];
+            if (o.bank == Bank::Secondary)
+                (*secondary_)[reg + k] = v;  // only a program that runs once writes there
+            else
+                (o.bank == Bank::Primary ? primary[reg + k] : o.bank == Bank::Output ? output[reg + k] : temporary[reg + k])[n] = v;
+        }
+    }
+}
+
 void UsseMachine::load(const UsseOperand& o, UsseFormat format, unsigned channel, float* out) const {
     const unsigned from = o.swizzle[channel];
     if (from >= 4) {
@@ -470,7 +508,7 @@ void UsseMachine::blend_any(const UsseInstruction& op) {
             const std::int32_t a = in[0][c][n], b = in[1][c][n];
             const std::int32_t v = how == 2   ? std::min(a, b)
                                    : how == 3 ? std::max(a, b)
-                                              : over_255(a * factor(factors[0]) + (how ? -b : b) * factor(factors[1]));
+                                              : over_255((how == 4 ? -a : a) * factor(factors[0]) + (how == 1 ? -b : b) * factor(factors[1]));
             out[c][n] = std::clamp(v, least, most);
         }
     }
@@ -618,6 +656,20 @@ void UsseMachine::texture(const UsseInstruction& op, const Texture& from) {
     alignas(32) Values at[3]{};
     for (unsigned c = 0; c < op.dimension; c++)
         load(op.source[0], op.from, c, at[c].data());
+    if (op.four_pixels) {  // the 32-bit pixels, then the shares as 16-bit floats, the last pixel's first
+        alignas(32) Register out[6];
+        for (unsigned n = 0; n < lanes_; n++) {
+            float pixels[4], shares[4];
+            from.four_pixels(at[0][n], at[1][n], pixels, shares);
+            for (unsigned k = 0; k < 4; k++)
+                out[k][n] = std::bit_cast<std::uint32_t>(pixels[k]);
+            for (unsigned k = 0; k < 2; k++)
+                out[4 + k][n] = to_half(shares[3 - 2 * k]) | to_half(shares[2 - 2 * k]) << 16;
+        }
+        for (unsigned r = 0; r < 6; r++)
+            put(target(op.target, r), out[r].data());
+        return;
+    }
     alignas(32) Values levels{};
     if (from.asks_level()) {
         if (op.detail == Detail::Level) {
@@ -897,6 +949,9 @@ void UsseMachine::local_memory(const UsseInstruction& op) {
         if (!all_ && !active_[n])
             continue;
         const std::uint32_t at = offset[n] & 0xFFFF, part = offset[n] >> 16;
+        const bool counts = !counts_ || (*counts_)[n];
+        if (!counts && (at + 4 > part || at % 4 || base[n] % 4))
+            continue;
         if (at + 4 > part || at % 4 || base[n] % 4)
             throw GpuUnknown("an address in local memory: " + std::to_string(base[n]) + " and " + std::to_string(at) + " of " + std::to_string(part));
         const std::uint64_t key = std::uint64_t{base[n] + at} << 8 | n;
@@ -905,6 +960,8 @@ void UsseMachine::local_memory(const UsseInstruction& op) {
             continue;
         }
         const auto held = local_.find(key);
+        if (held == local_.end() && !counts)
+            continue;
         if (held == local_.end())
             throw GpuUnknown("local memory that is read before it is written");
         out[n] = held->second;
@@ -926,13 +983,33 @@ void UsseMachine::load_memory(const UsseInstruction& op) {
     for (unsigned n = 0; n < lanes_; n++) {
         if (!all_ && !active_[n])
             continue;
-        std::uint32_t loaded[16];
-        memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
+        std::uint32_t loaded[16] = {};
+        try {
+            memory_->read(from[n] + first[n] + second[n] + op.offset, loaded, op.channels * 4u);
+        } catch (const GpuFault&) {
+            if (!counts_ || (*counts_)[n])
+                throw;
+            std::fill_n(loaded, op.channels, 0u);
+        }
+        for (const Write& before : writes_)  // of its own
+            for (unsigned b = 0; b < before.size && before.lane == n; b++)
+                if (const std::uint32_t byte = before.at + b - (from[n] + first[n] + second[n] + op.offset); byte < op.channels * 4u)
+                    reinterpret_cast<std::uint8_t*>(loaded)[byte] = static_cast<std::uint8_t>(before.value >> (8 * b));
         for (unsigned w = 0; w < op.channels; w++)
             out[w][n] = loaded[w];
     }
     for (unsigned w = 0; w < op.channels; w++)
         put(target(op.target, w), out[w].data());
+}
+
+void UsseMachine::store_memory(const UsseInstruction& op) {
+    alignas(32) Register scratch[3];
+    const std::uint32_t* const from = words(op.source[0], 0, scratch[0]);
+    const std::uint32_t* const by = words(op.source[1], 0, scratch[1]);
+    const std::uint32_t* const value = words(op.source[2], 0, scratch[2]);
+    for (unsigned n = 0; n < lanes_; n++)
+        if (all_ || active_[n])
+            writes_.push_back({from[n] + by[n], value[n], op.channels, static_cast<std::uint8_t>(n)});
 }
 
 namespace {
@@ -1103,7 +1180,11 @@ void UsseMachine::step(const UsseProgram& program, std::size_t number, const std
     case Operation::Load:
         return load_memory(op);
     case Operation::Store:
-        return local_memory(op);
+        return op.local ? local_memory(op) : store_memory(op);
+    case Operation::Gather:
+        return gather(op);
+    case Operation::Scatter:
+        return scatter(op);
     case Operation::Depth: {
         alignas(32) Register scratch;
         put(depth_.data(), words(op.source[0], 0, scratch));
@@ -1168,9 +1249,10 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
 }
 
 void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory,
-                      bool neighbours) {
+                      bool neighbours, const Register* counts) {
     const FlushDenormals flush;
     secondary_ = &secondary;
+    counts_ = counts;
     memory_ = memory;
     lanes_ = lanes;
     all_ = true;
@@ -1178,6 +1260,7 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     pending_ = nullptr;
     if (!local_.empty())
         local_.clear();
+    writes_.clear();
     const unsigned wide = (lanes + 7) & ~7u;  // what is looked at of a register
     if (std::exchange(marked_, false)) {
         killed_.fill(0);
@@ -1185,6 +1268,8 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
     }
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         std::fill_n(temporary[n].begin(), wide, 0u);
+    for (unsigned k = 0; k < 2 && program.reaches; k++)
+        std::fill_n(temporary[kUsseIndexes + k].begin(), wide, 0u);
     if (program.internals)
         for (auto& reg : internal_)
             for (Values& channel : reg)

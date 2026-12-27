@@ -105,21 +105,32 @@ struct Scene : World {
     // What a pixel is given instead, how (0: it is given nothing), and its program
     std::uint32_t iterator = 0, iterate = 0x0700'0052;
     std::vector<std::array<std::uint32_t, 2>> pixels{kStart, {0x40A0'0A3E, 0xA01D'8000}, {0x8084'8ADD, 0x9000'0000}};
+    // Constants of the pixels' program, from sa16 on, and a program that runs once and may change them
+    Words constants;
+    std::vector<std::array<std::uint32_t, 2>> once;
     // A texture that is fetched for the pixels, and how: bits of the instruction that does it
     Words texture;
     std::uint32_t sampling = 0;
     // A texture that the background is, pixel by pixel, and the program that is given it
     Words background;
     std::vector<std::array<std::uint32_t, 2>> behind{kStart, op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 1}}), kEnd};  // o0 = pa0
+    // Instead: it is given its place in the picture, from 0 to 1, and these constants from sa16 on
+    Words under_constants;
     // The vertices' program: their eight registers as they are
     std::vector<std::array<std::uint32_t, 2>> corners_program{kStart, {0x3800'0521, 0x8F00'0000}, {0x3800'0521, 0x8F08'0080}, kEmitVertex};
     Words stream;
 
     explicit Scene(unsigned workers = 0) : renderer(bus, workers) {}
+    // The four values of a vertex are texture coordinates, which stay as they are: a colour is held as bytes
+    void plain_values() { outputs = 8u << 24 | 0x1000, coordinates = 7, colour = 0; }
 
     void draw(const Words& vertices, const Words& indices, std::uint32_t shape = 0) {
         // For the pixels: colour 0 as four 16-bit floats, made into bytes, laid over what is there
-        const auto nothing = small({}, {});
+        auto nothing = small({}, {});
+        if (!constants.empty()) {
+            const std::uint32_t from = put(constants), many = static_cast<std::uint32_t>(constants.size() - 1) | 16 << 8;
+            nothing = once.empty() ? small({from, many, 0, 0}, {0x0700'0103}) : small({from, many, 0, 0, shader(once), 0, 0, 0}, {0x0700'0103, 0x0704'0185});
+        }
         const std::uint32_t shade = shader(pixels);
         const std::uint32_t taken = iterator ? iterator : 0x2EC0'000F | colour << 12;
         const auto pixel = !iterate          ? small({taken, 0, 0, 0, shade, 0, 0, 0}, {0x0704'0185})
@@ -163,11 +174,38 @@ struct Scene : World {
     // What the target holds, as a texture. from: another place that holds the same
     Words held(std::uint32_t from) const { return {2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (kWidth - 1) << 12 | (kHeight - 1), from, 0x8000'0000u}; }
     std::uint32_t at(unsigned x, unsigned y) { return memory().word(picture + 4 * (y * kWidth + x)); }
+    // Every one of two or four samples goes to memory, as a pixel of its own of a picture that is so much
+    // larger, and lies over what is there: the background is drawn for each sample, and finds by the sample's
+    // number which pixel that is.
+    void keep_every(bool four, const Words& there) {
+        const unsigned wide = (four ? 2 : 1) * kWidth, high = 2 * kHeight;
+        samples = four ? 0xC000'0000 : 0x4000'0000, places = four ? 0xEAA2'6E26 : 0xCC44, mean = 0;
+        picture = put(there, 4096), stride = wide, greatest = (wide - 1) | (high - 1) << 12;
+        // From sa16 on the texture. Then how far from the pixel's middle the sample with number 1 << n is:
+        // across at sa20 + number, down at sa30 + number
+        background = {2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (wide - 1) << 12 | (high - 1), picture, 0x8000'0000u};
+        under_constants = background;
+        under_constants.resize(24);
+        for (unsigned n = 0; n < 4; n++) {
+            under_constants[4 + (1u << n)] = bits((!four ? 0 : n % 2 ? 0.25f : -0.25f) / kWidth);
+            under_constants[14 + (1u << n)] = bits((n / (four ? 2 : 1) ? 0.25f : -0.25f) / kHeight);
+        }
+        const auto apart = [](unsigned to, unsigned from) {  // pa(to) = sa[the lower index + from]
+            return op(0x0A, {{35, 1}, {32, kPrimary}, {21, to}, {49, 1}, {30, 0}, {7, kSecondary << 5 | from}, {48, 1}, {28, kImmediate}});
+        };
+        behind = {kStart,
+                  op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, 1}, {49, 1}, {30, 1}, {7, 84}, {48, 1}, {28, kImmediate}}),  // the lower index = the sample's number
+                  apart(2, 20), apart(3, 30),
+                  op(0x01, {{44, 4}, {39, 3}, {32, kPrimary}, {22, 1}, {30, kPrimary}, {28, kPrimary}, {18, 1}, {12, 1}, {0, 1}}),  // pa2.xy = pa0.xy + pa2.xy
+                  op(0x1C, {{42, 1}, {39, 1}, {34, 1}, {30, kSecondary}, {28, kPrimary}, {21, 4}, {14, 1}, {7, 8}}),  // pa4 = the texture there
+                  op(0x07, {{40, 5}, {35, 4}, {32, 1}, {30, kPrimary}, {24, 1}, {6, 2}}), kEnd};  // o0 = pa4
+    }
     Renderer::Command command() {
         stream.push_back(0xC000'0000);
         const std::uint32_t first = background.empty() ? shader({kStart, {0x5005'0609, 2u << 28 | 1u << 14 | 0x7F}}) : shader(behind);  // black
-        const auto nothing = small({}, {});
+        const auto nothing = under_constants.empty() ? small({}, {}) : small({put(under_constants), static_cast<std::uint32_t>(under_constants.size() - 1) | 16 << 8, 0, 0}, {0x0700'0103});
         const auto under = background.empty() ? small({first, 0, 0, 0}, {0x0700'0185})
+                           : !under_constants.empty() ? small({0x0240'000F, 0, 0, 0, first, 0, 0, 0}, {0x0700'0012, 0x0704'0185})
                                               : small({0xF800, 0, 0, 0, background[0], background[1], background[2], background[3], first, 0, 0, 0},
                                                       {0x0700'0002, 0x0704'1004, 0x0708'0185});
         const std::array<std::uint32_t, 6> surface{format, picture, stride / 2 - 1, 0, least, greatest};
@@ -175,7 +213,7 @@ struct Scene : World {
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});
         end.push_back({0xFB24'0000 | gamma, 0x0120'0082 | mean});
-        Words details(48, 0);
+        Words details(64, 0);
         // What the library and the driver send with every picture
         details[8] = samples ? 2 : 0;
         details[6] = 0x80;
@@ -197,6 +235,7 @@ struct Scene : World {
         c[158] = c[159] = 0x3586'37BD;
         c[2] = nothing.at >> 4 | nothing.size << 27;
         c[4] = under.at >> 4 | under.size << 27;
+        c[5] = (kWidth + 1024) << 20 | (kHeight + 1024) << 4;
         c[16] = put(details);
         c[19] = 1;
         c[148] = put(stream);

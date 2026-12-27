@@ -29,8 +29,16 @@ struct PdsInput {
     TextureWords texture{};
 };
 
+// The number of the vertex itself, or of the copy that it belongs to, in a register.
+struct PdsNumber {
+    unsigned reg;
+    bool by_copy;
+    bool operator==(const PdsNumber&) const = default;
+};
+
 struct PdsProgram {
     std::vector<PdsLoad> loads;
+    std::vector<PdsNumber> numbers;
     std::vector<PdsInput> inputs;
     std::uint32_t shader = 0;  // as the program names it: a code base and an offset
     bool has_shader = false;

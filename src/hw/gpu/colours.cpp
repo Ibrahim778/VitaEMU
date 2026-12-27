@@ -13,17 +13,20 @@ namespace {
 struct Format {
     std::uint32_t code;
     unsigned halves, swizzles;  // 16-bit floats in the registers, or 0: four bytes; and how many orders are known
-    enum { Fixed, Floats, Shared } way;
+    enum { Fixed, Signed, Floats, Shared } way;
     std::array<std::uint8_t, 4> bits;  // of red, green, blue and alpha
 };
 constexpr Format kFormats[] = {
     {0x3000'0000, 0, 2, Format::Fixed, {5, 6, 5, 0}},     {0x4000'0000, 0, 4, Format::Fixed, {5, 5, 5, 1}},     {0x5000'0000, 0, 4, Format::Fixed, {4, 4, 4, 4}},
-    {0x6000'0000, 0, 1, Format::Fixed, {3, 3, 2, 8}},     {0xA080'0000, 0, 1, Format::Fixed, {5, 5, 6, 0}},     {0x0200'0000, 4, 4, Format::Fixed, {8, 8, 8, 8}},
+    {0x6000'0000, 0, 1, Format::Fixed, {3, 3, 2, 8}},     {0xA080'0000, 0, 2, Format::Fixed, {5, 5, 6, 0}},     {0x0200'0000, 4, 4, Format::Fixed, {8, 8, 8, 8}},
     {0x1200'0000, 4, 2, Format::Fixed, {8, 8, 8, 0}},     {0x3200'0000, 4, 2, Format::Fixed, {5, 6, 5, 0}},     {0x4200'0000, 4, 4, Format::Fixed, {5, 5, 5, 1}},
-    {0x5200'0000, 4, 4, Format::Fixed, {4, 4, 4, 4}},     {0x6280'0000, 4, 4, Format::Fixed, {10, 10, 10, 2}},  {0x4300'0000, 4, 4, Format::Floats, {10, 10, 10, 2}},
+    {0x5200'0000, 4, 4, Format::Fixed, {4, 4, 4, 4}},     {0x6200'0000, 4, 1, Format::Fixed, {3, 3, 2, 8}},     {0x6280'0000, 4, 4, Format::Fixed, {10, 10, 10, 2}},
+    {0xA280'0000, 4, 2, Format::Signed, {5, 5, 6, 0}},    {0x4300'0000, 4, 4, Format::Floats, {10, 10, 10, 2}},
     {0x2300'0000, 4, 2, Format::Floats, {11, 11, 10, 0}}, {0x3300'0000, 4, 2, Format::Shared, {9, 9, 9, 5}},
 };
 constexpr std::uint32_t kOneByte = 0x8080'0000, kTwoBytes = 0xB080'0000;
+
+constexpr bool is_number(std::uint32_t half) { return (half & 0x7FFF) <= 0x7C00; }
 
 // The part of 0 to 1 that a 16-bit float is, in steps of 2 to the -bits; what lies between two is the one below.
 std::uint32_t part(std::uint32_t half, unsigned bits) {
@@ -32,13 +35,17 @@ std::uint32_t part(std::uint32_t half, unsigned bits) {
     return !(v > 0) ? 0 : v >= static_cast<float>(most) ? most : static_cast<std::uint32_t>(v);
 }
 
+// The part of -1 to 1 in five bits, of which the uppermost, the sign, is not there.
+std::uint32_t signed_part(std::uint32_t half) {
+    const float v = from_half(half) * 16;
+    return is_number(half) ? static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(std::clamp(v, -16.0f, 15.0f)))) & 15 : 0;
+}
+
 std::uint32_t srgb(std::uint32_t half) {
     const float given = from_half(half);
     const double v = given > 0 ? std::min(given, 1.0f) : 0.0;
     return static_cast<std::uint32_t>((v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055) * 255.0 + 0.5);
 }
-
-constexpr bool is_number(std::uint32_t half) { return (half & 0x7FFF) <= 0x7C00; }
 
 // Red, green and blue with the largest exponent, even that of one below 0, which is 0 itself.
 // Every one has its leading one, even 0. What is not a number is not there.
@@ -136,23 +143,22 @@ std::optional<ColourPacking> ColourPacking::of(std::uint32_t word, Gamma gamma, 
             throw GpuUnknown("gamma for a picture of format " + std::to_string(word));
         return std::nullopt;
     }
-    // Eight bits of three channels are dithered in a way of their own.
     if (swizzle >= format->swizzles || (gamma != Gamma::None && (!format->halves || format->way != Format::Fixed || format->bits[0] > 8)) ||
-        (dither && (format->bits[0] == 3 || format->code == 0xA080'0000)))
+        (dither && format->bits[2] == 6))
         throw GpuUnknown("a picture of format " + std::to_string(word) + " with gamma " + std::to_string(static_cast<int>(gamma)) + " and dither " + std::to_string(dither));
     out.halves_ = format->halves;
     out.curved_ = gamma == Gamma::None ? 0 : 3;
-    out.way_ = format->way == Format::Fixed ? Way::Fixed : format->way == Format::Floats ? Way::Floats : Way::Shared;
+    out.way_ = format->way == Format::Fixed ? Way::Fixed : format->way == Format::Signed ? Way::Signed : format->way == Format::Floats ? Way::Floats : Way::Shared;
     out.bits_ = format->bits;
     out.bytes_ = (out.bits_[0] + out.bits_[1] + out.bits_[2] + out.bits_[3]) / 8u;
     static constexpr std::array<std::uint8_t, 4> kOrders[4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {3, 2, 1, 0}, {3, 0, 1, 2}};
-    out.order_ = kOrders[format->bits[0] == 3 ? 1 : swizzle];  // that one is only known with blue first
+    out.order_ = kOrders[format->bits[0] == 3 ? !dither : swizzle];  // that one has blue first, unless it is dithered
     return out;
 }
 
 std::uint32_t ColourPacking::fixed(unsigned channel, std::uint32_t raw, unsigned x, unsigned y) const {
     const unsigned bits = bits_[channel];
-    const bool dithered = dither_ && bits >= 4 && bits <= 6, curved = channel < curved_;
+    const bool dithered = dither_ && bits_[0] <= 6 && bits >= 2 && bits <= 6, curved = channel < curved_;
     if (halves_ && !curved && !dithered)
         return part(raw, bits);
     const std::uint32_t v = !halves_ ? raw : curved ? srgb(raw) : part(raw, 8);
@@ -161,7 +167,9 @@ std::uint32_t ColourPacking::fixed(unsigned channel, std::uint32_t raw, unsigned
     // Sixteen steps in a square of 4 x 4, which each channel has turned over in its own way
     static constexpr std::uint8_t kSteps[4][4] = {{5, 13, 7, 15}, {9, 1, 11, 3}, {6, 14, 4, 12}, {10, 2, 8, 0}};
     const std::uint32_t step = kSteps[(y ^ (channel >> 1)) & 3][(x ^ (channel & 1)) & 3];
-    return ((v + (step >> (bits - 4)) + 1) << (2 * bits - 8)) / ((1u << bits) + 1);
+    if (bits >= 4)
+        return ((v + (step >> (bits - 4)) + 1) << (2 * bits - 8)) / ((1u << bits) + 1);
+    return bits == 3 ? (v + 2 * step + 5) * 2 / 73 : (v + 4 * step + 21) / 85;
 }
 
 std::uint32_t ColourPacking::pack(std::uint32_t low, std::uint32_t high, unsigned x, unsigned y) const {
@@ -175,7 +183,7 @@ std::uint32_t ColourPacking::pack(std::uint32_t low, std::uint32_t high, unsigne
     for (const unsigned c : order_) {
         if (!bits_[c])
             continue;
-        out |= (way_ == Way::Floats && c < 3 ? shorter(raw[c], bits_[c]) : fixed(c, raw[c], x, y)) << at;
+        out |= (way_ == Way::Floats && c < 3 ? shorter(raw[c], bits_[c]) : way_ == Way::Signed && c < 2 ? signed_part(raw[c]) : fixed(c, raw[c], x, y)) << at;
         at += bits_[c];
     }
     return out;

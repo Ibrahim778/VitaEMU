@@ -20,13 +20,22 @@ void GpuParts::set_clock(std::uint64_t hz) {
     plan();
 }
 
-void GpuParts::begin(GpuPart which, std::uint64_t clocks, std::function<void()> end) {
+void GpuParts::hold(GpuPart which, bool on) {
+    Part& part = parts_[static_cast<unsigned>(which)];
+    if (part.held == on)
+        return;
+    count();
+    part.held = on;
+    plan();
+}
+
+void GpuParts::begin(GpuPart which, std::uint64_t clocks, std::function<void()> end, std::uint64_t before) {
     Part& part = parts_[static_cast<unsigned>(which)];
     if (part.end)
         throw std::logic_error("a part of the GPU has something to do already");
     count();
     part.left = clocks;
-    part.done = 0;
+    part.done = before;
     part.since = now_();
     part.end = std::move(end);
     plan();
@@ -56,6 +65,10 @@ void GpuParts::plan() {
             scheduler_.cancel(std::exchange(part.event, 0));
         if (!part.end)
             continue;
+        if (part.held) {
+            part.clock = 0;
+            continue;
+        }
         std::uint64_t until = part.left;
         part.clock = clock_;
         if (pixels && n == static_cast<unsigned>(GpuPart::Transfers))

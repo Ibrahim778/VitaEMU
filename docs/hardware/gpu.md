@@ -44,23 +44,40 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   primary registers, four predicates, two index registers and a link for calls. It reads and writes
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
   instruction that is not known stops the run.
-- **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is done
-  at once and answered with a bit in a status register. Geometry (`0x200`), a picture (`0x428`) and
+- **`GpuUnits`** is what lies behind the registers. A request to load, store or forget something is
+  answered with a bit in a status register, 100 clocks later. The unit for [geometry memory](#geometry-memory) is apart. Geometry (`0x200`), a picture (`0x428`) and
   the words of a copy (`0x4180`) go to the renderer and the 2D engine with what the registers
   say, and an event tells when the time for them is over. Counters that the microkernel compares
   with what they were 1 ms ago, to see whether a part hangs, go on while the part works.
+- **Its time.** An instruction takes 4 clocks, for a pipe takes turns between four tasks and this one is alone:
+  assumed, not measured. A tick of its timer is 60 instructions, a scene of the home screen about 3,000. What
+  happens meanwhile waits until the task has ended. It works ahead by up to 256 instructions, but what others see
+  at once waits for its time: the bits for the driver, the start of a geometry or a picture, the stop of the
+  shader cores. So the driver may find a word in memory 9 microseconds early, no more.
+- **Who works.** Two bits for each task of a core (`0xAA4`, `0xAA8`, `0xB80`, `0xB84`) say that it is at rest or
+  runs: one runs for geometry that is being made, one for a picture, and the microkernel's own is seen in the
+  first core only. The counters of a core's tasks have a bit for "all have ended". Before the microkernel
+  changes the geometry memory of the one side while the other works it stops what feeds the shader cores
+  (`0xA74`: bit 0 for geometry, bits 0 to 2 for all), waits until nothing changes any more and all are at rest,
+  and lets them go on afterwards. Here the part then stands still for as long. The status of the clocks
+  (`0x8008`, `0x8010`, `0x4008`, `0x4024`) reads as all on while anything works, and as off otherwise: the driver
+  waits for that before it takes the power away. The first of them goes with the picture alone, for the
+  microkernel waits for it itself.
 - **Memory** is seen through one of the page directories, by a number for each unit in `0xC78`. The pages
   are remembered until a write to `0xC34`, as on the chip. A page can be a device's: that is how the microkernel
   leaves marks in the [performance monitor](interconnect.md#the-performance-monitor-0xe50d0000-size-0x2000).
 
 Checked with the 3.65 firmware for development kits: the start, the home screen, sleep, a film, and the Browser,
-Photos with the camera, Content Manager, Music, Settings, Trophies and Videos. The last picture of the film and of each of
-these applications is the same to the bit as with the model below. With the consumer firmware for kits: the
+Photos with the camera, Content Manager, Music, Settings, Trophies and Videos. The last picture of the film and of the
+applications is the same to the bit as before the microkernel's instructions took any time. Only the balls of the
+home screen, which sway all the time, are a moment apart. With the consumer firmware for kits: the
 start, up to the choice of a language in the first setup. The driver's copies were tried with a fill, a
 copy and a halving that were put into the shell's own ring, since nothing in the firmware copies.
 
-It costs about 2 % of a PC's time. Its own instructions take no time of the console's: that is in the
-fixed parts of the [formulas](#what-takes-how-long).
+On the home screen it costs about 4 % of the time that the machine's thread needs, and the count of the
+geometry memory about 3 %. Its own instructions are contained in the fixed parts of the
+[formulas](#what-takes-how-long), which were measured from outside. So what it took before a part began,
+and what it will take from the end of the part to the bit for the driver, is taken off that part's time.
 
 Tests: `gpu_events_*` for the processor and `gpu_units_*` for the units, with programs of our own.
 
@@ -133,21 +150,34 @@ and anything else stops: the flags (`0x17C00477` may be set) and the control wor
 geometry command; how many sources, statuses, patches and transfer words it has (8, 32 and 4,
 12, 26); what the tiler is set up with (primitives `0x04000000`, control bits `0x02C80000` at
 most, `0xA2` for the near clip, the two sample words, nothing redirected); and of the details of a
-picture the pixel back end, the drawn-in-parts bit, the bias of the scene (`0xE9`), the two
+picture the pixel back end, the bias of the scene (`0xE9`), the two
 measures of a triangle that stands on edge, and the tiler's samples, which must be the
 picture's.
 
 Of the state: words 9 and 13 are 0; a region has tiles and a mode only; the cull word has the
-side and the least *w* only; a vertex has no other values than those named below; bit 10 of the
+side, the least *w* and what the depth is made from only; a vertex has no other values than those named below; bit 10 of the
 depth word is 0. A picture starts at its corner.
 
-Read, and without any effect on a picture here: the frame and scene numbers; the size of the
-background object; how many vertex partitions and how large the split of primitives; the layout
+Read, and without any effect on a picture here: the frame and scene numbers; how many vertex partitions and how large the split of primitives; the layout
 of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
 cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
-back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
+back end (for making a picture smaller; the library leaves them 0, and with others a picture that is made smaller stops); bit 9 of the depth word, which the
 library always sets; the back face's three words while drawing is one-sided; the width in bits
 31:28 of the depth word for triangles that are filled.
+
+What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops with a message:
+
+| | Why |
+|---|---|
+| The fence that a program can put between vertices, after which earlier ones have written what later ones read | its program works on all pipes at once, takes locks, and reads and writes registers of the GPU |
+| Sums of products of `fixed` numbers (`19`) | how they are rounded |
+| Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
+| A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
+| Transfers of swizzled Y, Cb and Cr with two channels a pixel | how the pairs lie: on a dev kit every second block of 16 pixels stays as it was, and one of the three orders gives pixels of a place further; that was one picture of 16 x 16 |
+| A fourth coordinate or alpha, a fog, or the place in a texture that the pixel program wants and the vertex program does not give | what is there instead; the library only warns. Of the first three values it is known: 0 |
+| Clip planes 4 to 7 | see "Clip planes" |
+
+`STANDINS.md`, 391, says what programs on a dev kit would settle it.
 
 ## Geometry
 
@@ -157,7 +187,7 @@ A stream of words, by the top four bits of each:
 |---|---|
 | `0`-`3` | goes on at that address over 4 |
 | `4`, `6` | runs a small program (PDS) that loads state, or constants for the vertices |
-| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 2 points, 3 a strip, 4 a fan; 5, triangles with marked edges, stops), the indices, and the PDS program that loads a vertex |
+| `8`-`B` | draws: 22 bits of count, bits 29:26 the shape (0 triangles, 1 lines, 2 points, 3 a strip, 4 a fan, 5 triangles with marked edges), the indices, and the PDS program that loads a vertex |
 | `C` | ends |
 
 The fourth word of a draw, if it is not 0, is how many indices there are: they are gone through
@@ -166,10 +196,32 @@ program that loads a vertex goes by the vertex's number, or, with bit 17 of `678
 copy's. That instruction multiplies 16 bits of the number by the stride. For numbers of 32 bits
 three more follow: `67810030` (the upper half), `F7301030` (moved up by 16) and `47606070` (added).
 
+A vertex program can also ask for the two numbers themselves (the semantics `INDEX` and `INSTANCE`). They are
+not in memory: `07800006` moves the vertex's to a register, `07840006` the copy's. Bits 9:8 and 5:4, which are
+alike, and 17:12 say which word of the data has the register's number, in its bits 15:8. The library
+repeats the last of them twice, which changes nothing.
+
+Triangles with marked edges take four indices each: three corners, and which sides are there (`0x100` from the
+first corner to the second, `0x200` from there to the third, `0x400` back). It only matters where the sides
+are drawn as lines, or the corners as points.
+
+The rectangle of tiles has its mode in the top two bits: 0 it does not count, 1 nothing is drawn, 2 nothing
+outside of it, 3 nothing inside.
+
 A block of state is a word that says which words follow: depth and stencil (0-5), the programs of
 the pixels (6), the rectangle of tiles (7), the viewport (8), what a vertex has (10, 14), the
 least *w* (11), culling (12), and which texture coordinates are kept as 16-bit floats between the
 vertices and the pixels (15, a bit each: read from what the firmware's programs do, not proven).
+
+**What a vertex has** (word 10), in the order in which its program gives it: its place, four values; colour 0
+(bit 11) and colour 1 (bit 10), four each; the fog (bit 9), two registers of which only the first is
+used; texture coordinates 0 to 9, two to four each, as word 14 says, three bits for each; a point's size (bit 8); and for each
+of the eight planes that shapes are cut at (bits 7:0, the first one lowest) its distance to that. The top eight
+bits say how many registers it all takes, bit 12 is always set. The size and the distances are not kept for the pixels.
+Seen in small programs of our own that the SDK's compiler translated.
+
+Of the cull word (12): bits 1:0 the side, bit 14 the depth is made from 1 / w, bit 15 there is a least
+*w* (word 11), bit 16 no viewport.
 
 Of the depth word: bits 24:22 the test (1 nearer, 2 the same, 4 farther, and their sums), bit 20
 the depth stays as it is, bit 21 no colour, bit 8 a stencil test, bits 27:25 the kind of pass,
@@ -183,13 +235,18 @@ and textures for a pixel, and then they start a USSE program. Their data come fi
 banks of two words in turns.
 
 What a pixel is given is one word each: bits 15:12 the value (0-9 texture coordinates, 10 and 11
-the colours, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
+the colours, 12 the fog, 13 the pixel's place on the screen, 15 none), bits 23:22 how many channels less one,
 bits 29:28 and 20 the format (coordinates: 0 32-bit floats; colours: 0 bytes, bit 20 32-bit
 floats; both: bit 29 16-bit floats), bits 3:0 the coordinates at which a texture is read (15
 none). Bits 25 and 11 say that no more values, or textures, follow. Bit 16 asks for the value, and bit
 4 for the texture's place, inside the shape (see "Samples"); bit 30 gives the place in a point. The PDS
 instruction says how many registers the value and the texture take, and the next one the format of
 what a texture gives. How the values come about is in "Values between the corners".
+
+A program has one phase or more. Each begins with a head, `FA44` in its upper half, and names the place of the next
+one; the last one's kind is `0700`. The others (`0000`, `0100`, `0800`, each with `2000` or without) say how it
+runs beside other pixels, which is of no effect here. Bit 19 says that a phase has no instructions of its own: the
+library makes such heads where a program is blended for each sample, or leaves the colour as it is.
 
 A picture is written as four bytes a pixel, or, with bit 24 of the first word that the end of a
 tile gives, as four 16-bit floats, eight bytes a pixel: then a pixel program has two output
@@ -205,7 +262,7 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 | `04`, `05` | two operations at once, on three and on four channels: one writes any register, the other an internal one |
 | `06` | reciprocal, reciprocal root, logarithm and power of 2, of one value |
 | `07` | move; or choose one of two by a test of a third, for each channel |
-| `09` | test a value, a sum or a difference, and keep the answer in one of four predicates |
+| `09` | test a value, a sum, a difference or a product, and keep the answer in one of four predicates |
 | `0F` | the same kept as a mask for each channel: a byte each, all ones, or the number 1 |
 | `08` | convert between formats |
 | `0A`-`0D` | and, or, xor, shifts |
@@ -213,8 +270,31 @@ registers. Bits 21:20 are the order of the channels, as for textures (format 0x1
 | `13` | multiply and add four bytes |
 | `14`, `15`, `1A` | multiply and add whole numbers: of 16 bits, two of 16 bits, of 32 bits |
 | `1C` | read a texture: smaller or larger by the pixel's neighbours, by a level, or by slopes that the program gives |
-| `1D`, `1E` | read up to 16 words of memory; write a word of the program's own |
+| `1D`, `1E` | read up to 16 words of memory; write a word, a half or a byte |
 | `1F` | phases, waits, branches, steps of repeats, the end |
+
+Of the blends, bit 14 of the lower word of `10` has the alphas' difference the other way round than the colours'.
+Where `12` has the saturated factor for all four channels, that of the alpha is 1. All of the library's blends of four
+bytes, with every factor on either side, give what a dev kit gives.
+
+Two index registers, which the microkernel has as well, hold a number for each lane, of which the lower 16 bits count.
+Whatever works on whole registers can set them (target bank 2 with bit 51, a bit for each in the number). A register
+that lies so many past the one an instruction names: bank 0 or 3 with the bit of an operand, the lower or the higher
+of the two, or bank 3 of a target, the lower one; two bits of the number are then the bank, the others the place. The
+number counts pairs of registers in an instruction for floats, single ones in any other; a conversion counts pairs on
+the side where floats or 10-bit fixed point are. What lies past register 127 stops the run if a pixel that is drawn
+asks for it. In the model other instructions, which take no time, fetch such a register before and put it back after.
+
+A constant above 63 is no number but tells something: 80, in bit 0, whether the triangle is seen from behind (it runs
+against the clock on the screen; points and lines never are), 81 the pipe, 109 the core. 87 and 88 are a pixel's x and
+y in its tile, and 107 names the tile, x in the lowest byte and y in the next, both in steps of 16 pixels. The chip's
+tiles are 32 x 32 samples, so that with four samples a pixel the place in one goes up to 15, and with two only y does.
+A program that runs once for all pixels may ask for the tile too: it then runs for each tile
+(`gpu_picture_tile_and_pixel`). 84 has a bit for each sample of a pixel that the program runs for, see "Samples".
+
+A test of floats can keep the value that it tested in a register as well (bit 20), and then also takes the lesser or
+the greater of two. `1C` with bits 38:37 set gives, for a shadow that is worked out in the program, the four pixels
+that would be mixed there, a register each, and then how much each counts as four 16-bit floats, in the opposite order.
 
 A register is 32 bits: a float, two halves or four bytes. Bit 18 of the high word ends a program
 in groups `03`, `06`-`08`, `0A`-`0D`, `10`-`15` and `1A`. Blending is done by the pixel program
@@ -223,12 +303,27 @@ itself, which finds the colour that is there in its first output register.
 Most instructions can be made to count only where a predicate is true, or is not. A branch says how
 many instructions on, or back, from itself. Vertices and pixels run 64 at once: when they part
 at a branch, those furthest behind go on first until they meet again. A move that repeats goes on
-two registers each time, or by the steps that an instruction before it gives; a dot product that
-repeats takes the next four registers and writes the next channel. An address for a load is one
-word short of the first word, unless the instruction says that it is not.
+two registers each time, or by the steps that an instruction before it gives (`FA10`; `FA14` the
+same). A dot product that repeats writes the next channel each time, of the next four registers,
+the next internal register or both (bits 48:47). A choice between whole numbers, which has only six
+bits for a register, finds its second and third operand so many registers further on as an
+instruction before it says (`FB10`: bits 23:12 and 11:0, until the next one). An address for a load
+is one word short of the first word, unless the instruction says that it is not. So is one for `1E`: an offset that is a
+number counts what is written, words, halves or bytes, one in a register counts bytes.
 
-Of the 4,840 instructions in the 199 shader programs of the 3.65 firmware's modules all but one,
-a conversion that repeats, are known.
+What a program writes (`gpu_picture_vertices_write`, `gpu_picture_pixels_write`):
+
+- Vertices write in their order, and one reads what those before it wrote, if they are more than 64 apart. A program
+  that writes and reads the same place in one run finds what it wrote itself.
+- The chip shades an opaque pixel only when nothing opaque lies over it any more. So what an opaque pixel's program
+  writes waits here until the tile is done, and is dropped if another opaque pixel covers all of its samples. Where
+  something is drawn that needs the colour below it, what lies there is written first (`STANDINS.md`, 395).
+- Tiles write line by line, one after the other, so that it is the same every time. On the chip they do not.
+- A pixel that is taken away by its program, or fails a test that comes after it, writes nothing.
+
+Every instruction in the shader programs of the 3.65 firmware's modules is known (163 different ones), and
+in the SDK's 251 sample programs. The same was looked at in 910 small programs that were written to have the SDK's
+compiler use all that it can: eight of them stop, for a sum of products of `fixed` numbers.
 
 ## Textures
 
@@ -364,17 +459,19 @@ A pixel is the first bytes of its output registers: of 8, 16 or 32 bits a channe
 channels, in the order of the swizzle. Or it is packed from them (`colours.cpp`): from four bytes,
 or from 16-bit floats for the formats that need more than eight bits.
 
-- Bytes to fewer bits are cut off. Floats become whole numbers rounded to the nearest, what is not
-  a number 0. The small floats of `F11F11F10` and the shared exponent of `SE5M9M9M9` are made from
+- Bytes to fewer bits are cut off, and so are floats that become whole numbers; what is not
+  a number is 0. The small floats of `F11F11F10` and the shared exponent of `SE5M9M9M9` are made from
   16-bit floats.
 - Gamma (sRGB) is put on red, green and blue; of one channel on that, of two on the first or on
   both. The registers then hold 16-bit floats.
-- Dither, for channels of 4 to 6 bits: a square of 4 x 4 steps, mirrored in its own way for each
-  channel, is added before the bits are cut off.
+- Dither, for channels of 2 to 6 bits: a square of 4 x 4 steps, mirrored in its own way for each
+  channel, is added before the bits are cut off. `U2U10U10U10` stays as it is, its alpha too.
+  `U8U3U3U2` has red in the lowest bits then, and blue without it.
+- The two signed channels of `S5S5U6` lose their sign when they are made from 16-bit floats: -1 to 0 and 0 to 1
+  both become 0 to 15. That what lies beyond -1 and 1 is held there is an assumption.
 
 A tiled surface is tiles of 32 x 32 along its stride; a swizzled one takes the bits of x and y in
-turns and must be written whole. The downscale stops, and so do dither on `U3U3U2` and on
-`U8U8U8`.
+turns and must be written whole. The downscale stops.
 
 The last word that the end of a tile gives says what memory gets of several samples: their mean,
 or every one of them, as if the picture had so many more pixels. The mean of whole numbers is their
@@ -402,16 +499,27 @@ that and with the viewport are not rounded in between. Places are then rounded t
 faces are those that run **with** the clock on the screen; cull mode 1 leaves those out, 2 the others.
 A sample right on a left or an upper side belongs to the triangle, one right on another side does not.
 
-A triangle that is cut may have four corners or five. The chip draws what is left as a fan of
+**Clip planes.** A vertex program can give the distances to eight planes of its own (`CLP0` to `CLP7`). What has a
+distance below 0 to one of them is cut off, in the same way as at the near and the far plane. The instruction that works a distance out is a dot product with bit 54 set and the plane's number in bits 36:34,
+and writes it where the vertex has it; the compiler's programs have the two always agree, and only the place counts here.
+Without the viewport nothing is cut, on a dev kit as well. It was asked about planes 0 to 3. Plane 7 alone did not cut there
+by what the program gave, though that was the same as for plane 0; why is not known, so planes 4 to 7 stop the run.
+
+**The depth** of a corner is z / w times the viewport's third scale, plus its offset. With W buffering 1 / w takes the place of
+z / w; the shape is cut by z as before. The depth is not held below 1, in memory neither: with a w of 0.25 it may be 2.5. A
+pixel's program can ask for the depth and for 1 / w at its place, as the third and the
+fourth value of its place on the screen (`WPOS`). It is given the depth as it is given any value between the corners, so its last
+bits are others than those of the depth in memory. A dev kit has all of that so: the place and 1 / w to the bit, the depth but for
+its last bits (`gpu_picture_place_of_a_pixel`).
+
+A triangle that is cut may have four corners or more. The chip draws what is left as a fan of
 triangles round one corner, each with its own values, for the new corners are rounded to 1/16 of a
-pixel as well. It first cuts at both planes and then looks for the middle of the fan (`turn_fan` in
-`src/hw/gpu/renderer.cpp`). Say the triangle's own corners are A, B and C in their order, see below:
+pixel as well. It cuts at all planes first; which one comes before which is of no effect. The middle of the fan is
+the corner that comes last when what is left is gone round from the triangle's first corner on, over the second and the
+third, or from what is left of the first (`cut` in `src/hw/gpu/renderer.cpp`). So if the side from the first to the third
+was cut at one plane, the middle is the new corner on it (`gpu_picture_fan_of_a_cut_shape`).
 
-- If the side from A to C was cut, the middle is the new corner on it, the one nearest A if there are
-  two.
-- Otherwise it is the new corner on the side from A to B, the one nearest B.
-
-The order is that of y by size, before the division by w, to the last bit. Of two alike the one above
+The order of the three is that of y by size, before the division by w, to the last bit. Of two alike the one above
 0 comes first, and of two that have the same y the one with the lesser x by size. In which order they
 were drawn is of no effect. (With x alike as well but for its sign, the one above 0 is first here;
 that was not measured.)
@@ -422,7 +530,7 @@ side was cut at the other plane before, and is rounded once.
 A program on a dev kit drew 1,024 cut triangles: 704 with corners of the same y but for its sign, 128
 where they are nearly the same, and 192 with a w near 0 or below it. All of them have the kit's pixels
 here, none more and none less, and for every one of them the values are nearer to the kit's with this
-fan than with any other.
+fan than with any other. The same goes for eight that a second program had cut by up to four of a vertex program's own planes.
 
 The 1 / w of a corner is a table's, but not the one the shaders have: 128 parabolas over the way from
 1 to 2 (`one_over_w` in `src/hw/gpu/planes.cpp`). With `t` the 16 bits below the first 7, less 2^15:
@@ -441,6 +549,11 @@ last bit that a 32-bit float of that corner's depth has; then the slope factor t
 two slopes, whichever way they go. What is below 0 is 0.
 
 ### Values between the corners
+
+A corner has each of its two colours as four bytes: what the program gives is held from 0 to 1 and rounded to 1/255 there,
+not at the pixels, and once more at a new corner where the shape was cut. The other values stay 32-bit floats. A colour from
+2.5 to -0.7 is a ramp from 1 to 0 on a dev kit, over the whole way (`gpu_picture_colours_of_corners`). Texture coordinates or a colour that a
+pixel program asks for and the vertices do not have are 0.
 
 Each value, times 1 / w at its corner, changes evenly over the screen, and so does 1 / w. For each
 tile of 32 x 32 pixels the chip has three numbers of both: the value at the tile's upper left corner,
@@ -495,17 +608,37 @@ Polygon mode 5 draws a triangle's sides as lines, mode 6 its corners as points, 
 triangle goes round, if it is not culled. The width of either is in bits 31:28 of the depth word,
 less one. The values are those that the triangle has at that place, not those of the ends. A
 triangle whose corners are three on one line is drawn so too; one with two corners in the same place
-is not.
+is not. Where a triangle's edges are marked, only the sides that are there are drawn. For its
+corners as points `0x100` is the first one, `0x200` the second and `0x400` the third. All of that is as on a dev kit, to the bit
+(`gpu_picture_marked_edges`).
 
 ### Samples
 
 Word 142 of a command is `0xC0000000` for four samples a pixel. Word 165 has the places of the
 samples in sixteenths of a pixel, four bits across and four down for each: `0x88` for one in the
-middle, `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
+middle (a program may choose another place), `0xCC44` for two, at (4, 4) and (12, 12), and `0xEAA26E26` for four. `0x40000000` in word
 142 is two samples. Bit 22 of the instruction that ends the program for the end of a
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each, with the same values.
+
+The same bit with one sample a pixel makes the picture half as large each way: memory gets the mean of every 2 x 2
+pixels, rounded like that of four samples (`gpu_picture_half_as_large`). A dev kit gives a quarter for one white pixel, at each of the
+four places. How the background is taken from such a surface is not known; here each pixel of it is that of four (`STANDINS.md`, 396).
+
+A program that asks for its samples (constant 84) can see how the chip decides that: it does not compare the
+colours, but goes by whether one shape gave the pixel all of its samples. If so the program runs once and has a bit for each
+sample that its triangle covers: 15 inside, less at an edge. Where two shapes meet in a pixel it runs once for each
+sample and has that one's bit alone, even if both gave the same colour. A dev kit has it so in all
+pixels of a picture that was drawn over two triangles, with two and with four samples (`gpu_picture_which_samples`).
+All other programs give the same either way, and for them the colours are compared.
+
+Where memory gets every sample, the background has to be taken from there for each sample by itself. Its program runs once
+for each. It is given its place in the picture from 0 to 1 (`0240000F`, a form that only the background has: the
+object for it names three corners and their coordinates), adds how far that sample lies from the middle, which
+it finds by the sample's number in a list of constants, and reads the surface there as a texture. The library makes such
+a program for every scene of that kind. The numbers are 1, 2, 4 and 8 in the order of the four samples. Two samples are 1
+and 2, as a dev kit has it; the library refuses to keep both of them.
 
 A value, or a texture's place, that is asked for inside the shape (bits 16 and 4 of an iterator's
 word) is taken at the first covered sample in the order 1, 2, 3, 0, and at the middle if all four
@@ -515,6 +648,56 @@ samples was not measured.
 
 Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp` and
 `tests/tests_gpu_textures.cpp`, and by `tests/tests_usse.cpp`.
+
+## Geometry memory
+
+The tiler leaves transformed shapes in memory, sorted by where they are in the picture, and the picture
+is drawn from there. A program gives the library this memory once for all of its scenes, 16 MiB if it does
+not ask for less. It is handed out in pages of 4 KiB, whose numbers count from `0x20000000`.
+
+- A table that the driver makes has a word for each page: the next page of its list and, in the upper
+  half, the one before it. The free ones are one list, of which the chip knows the first, the last and
+  the one before the last.
+- `PageLists` (`src/hw/gpu/page_lists.h`) is the unit that hands them out. The microkernel gives it a list for
+  what is made (`0x684`) and one for what is drawn (`0x680`), which are one and the same (bit 1 of
+  `0x664` clear) as long as both belong to one program. It reads back how the list is now and how many are
+  taken (`0x700`-`0x730`), when another program's turn comes.
+- Pages are taken from the front as shapes need them, and go back to the end of the list when the picture
+  is done, if `0x63C` says so. Which pages belong to a scene the unit knows for two scenes at a time
+  (`0x630`); others are stored and fetched (`0x694`).
+- **How much a shape takes** (`GeometrySize`): a picture has 4 x 4 parts, or 2 x 2 with fewer
+  than 307,200 pixels, or as many as a program divides it into for itself (`MACROTILE_SYNC`). Each has pages of its
+  own, for each of the four cores. Shapes come in blocks of up to 16 different corners. A corner takes 12 bytes and its
+  values: 4 for each texture coordinate (2 if it is a 16-bit float), for a colour and for the fog. A shape takes 2, a
+  block 12, and 20 for each part of the picture that it is in. In pages of another kind each tile that
+  a block is in takes 8, or 12 if not all of the block's shapes are in it. Shapes outside of the picture take nothing;
+  those that are not seen because of the side they show, or because they lie between the pixels' centres, take as much as others.
+  This was found from how many triangles of 14 kinds a dev kit drew before it had to draw in parts, and gives
+  what they take to 2 % (one of them, over 5 x 5 tiles, to 4 %). What the chip writes there is not known, and nobody reads
+  it: the pages stay as they are, only the lists change.
+
+When as many are taken as `0x624` allows, or none is free, the tiler stops at that shape. It looks once
+more when it would have got there, for a picture may have given some back meanwhile, and then tells
+the microkernel (event `0x200`). That may
+
+- allow more: it keeps back 256 pages at first, and 32 for a shape that needs more than there is;
+- wait for the picture that is being drawn, whose pages it gets back;
+- or have what there is drawn: it ends what was begun (`0x69C`, answered by event `0x20`), kicks a picture with
+  the upper bit of `0x4800` set, and lets the tiler go on, now with empty lists.
+
+Such a part of a picture has the shapes that came before the tiler stopped, if need be the first ones
+of a draw. The colours go to memory, and the background of the next part has them from there: the library's
+always reads them. The chip keeps the depth by itself if the program gave a place for it: of the parts of 32 x 32 samples
+with something in them, or of all of them if `0x414` has bit 8 (which the microkernel sets if the depth was in memory
+from the start, and the library for a scene that it divides itself). The next part loads the depth where one was
+kept. So the picture is what it would have been, but that of several samples a pixel only their mean stays from one
+part to the next (unless all of them go to memory), and that colours are rounded to what the surface holds. That is so on the chip too.
+
+Seen with the microkernel of 3.65 on the home screen, with shapes that were made to take 16 times the memory: 2,000
+pictures in parts in 30 s, and at the end the same screen but for the edges.
+
+Tests: `gpu_units_page_lists`, `gpu_units_geometry_memory`, `gpu_units_scenes_apart`, `gpu_units_out_of_memory`,
+`gpu_units_picture_in_parts`, `gpu_units_samples_in_parts`, `gpu_units_depth_of_parts`.
 
 ## Pass types, depth in memory and the other states of a primitive
 
@@ -528,10 +711,54 @@ Tested by the `gpu_*` tests in `tests/tests_gpu.cpp`, `tests/tests_gpu_draw.cpp`
   bit 20 enabled, bits 21-23 and 24-26 the depth's type (float, packed with stencil, 16 bit).
 - Depth of 16 and 24 bits is cut off, not rounded; the largest number stands for 1.
 - Only those parts of 32 x 32 samples are stored in which there is some shape, if only at its edge
-  and whether or not it has a pixel there. The others stay as they are in memory.
+  and whether or not it has a pixel there. The others stay as they are in memory, unless bit 8 of the
+  word for `0x414` has every tile gone through.
+- Bit 0 of the control word says that the picture has no colour, as for a shadow map. The microkernel sets it; no
+  effect of it is known.
 - Two-sided drawing takes the back words for faces that run against the clock.
-- Visibility counts the samples that pass, into the first core's table. On a kit all four cores
-  count, each its own; the sum is the same.
+- Visibility counts the samples that pass. Each core has a table of its own for what it saw, and a program
+  adds them up.
+
+## The four cores
+
+Nothing that a core draws depends on which one it is, so the host's threads share the work as it suits them. Two
+things can tell the cores apart, and for those it is settled who does what:
+
+- The counts of visible samples: a table for each core (`0x4C0` of its registers).
+- Programs that ask for the number of their core, or of the pipe in it, by a constant. The compiler does so where
+  a program needs memory of its own. The four quarters of a tile, of 16 x 16 samples each, have one of the core's four
+  pipes: from left to right, then from top to bottom. What a program computes once for all
+  pixels or vertices, every pipe computes for itself. So such a program is run for each quarter by itself, with the
+  numbers and constants of that pipe (`Shading::pipes`).
+
+The chip gives the next tile, and the next 1,024 shapes, to a core that is free. Here they are given in turns,
+tiles of 32 x 32 samples line by line, so that it is the same every time. A dev kit gives them in just that order as long
+as the tiles are alike: each of eight small pictures of 4, 8 and 16 tiles, and the quarters to the pipes as above. The
+pipes of a core take turns with vertices after 64 of them.
+
+The word at `0x20` names the design of the chip, not the core. The microkernel hands it to the driver, which
+does not look at it. It is 0 here, for its value is not known.
+
+Tests: `gpu_usse_which_core`, `gpu_picture_where`, `gpu_picture_mask_and_visibility`.
+
+## What is no unit of its own
+
+The chip has units that sort shapes into tiles, find out what is hidden, and keep parts of memory at hand. Here they are
+not built one by one, for nothing in the machine can tell:
+
+- **Tiling.** The lists of what is in each tile lie in the geometry memory. Only the chip reads them, so they are not
+  written; `Renderer` has its own. What can be noticed is there: how many pages are taken, that they run out, which
+  registers say how far it has got, and the time.
+- **What is hidden.** The chip finds the nearest opaque shape of each pixel first and runs a program only for that one.
+  Here the shapes of a tile are drawn in their order, each over the last. The colours, the depth and the counts of
+  visible samples are the same; that hidden pixels cost nothing is in the formula for the time. One thing differs: a hidden
+  pixel's program does run here, and if it reads memory that is not there, that is a fault, on the chip not.
+- **Caches** of memory, tables, code, textures and constants. The microkernel and the driver have them emptied by registers, which
+  answer as if it had been done. What is in memory counts at once, as if they were always empty. Only a program
+  that changes something and forgets to say so would see old data on a console.
+- **The scheduler of the shader cores**, with its partitions and priorities. Programs share nothing but memory that they only read, so
+  their order is of no effect; the time is in the formula. The microkernel's own tasks run one at a time in the order
+  of their events ("The microkernel").
 
 ## Which thread does what
 
@@ -541,7 +768,7 @@ moment that part begins, and both are told when they end. On the host it is draw
 goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
 
 - The thread that runs the console reads the commands, runs the vertex programs (large draws
-  in groups of 64 on up to 8 threads) and looks up what the pixels need.
+  in groups of 64 on up to 8 threads, unless they write memory) and looks up what the pixels need.
 - Another thread sets up the triangles and shares the tiles out among up to 24 workers. A third one
   does that alone for pictures of up to four tiles, so that they need not wait for a large one: the
   home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order
@@ -582,8 +809,7 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
   0. The compiler makes `(int)` for an index of such a step, so that 7.6 is 8 there.
 - Shifts by more bits than there are leave nothing, or the sign. Whole numbers of 16 bits are
   worked on by halves, each by itself.
-- Which core and which pipe a program runs in it can ask for by a constant. Both are 0 here, where
-  there is one of each.
+- Which core and which pipe a program runs in it can ask for by a constant, see "The four cores".
 - A result of 16 bits is worked out in full and rounded to the nearest, to the even one of two. What
   is 65,536 or more is the largest number, `0x7BFF`; an infinity stays one, and what only rounds up to
   65,536 becomes one. What is not a number is `0x7FFF` with its sign; a move leaves it as it is.
@@ -655,15 +881,17 @@ the register `0x3010` of the [pervasive block](pervasive.md). The home screen's 
 it to 41 MHz between a finished picture and the next refresh.
 
 Tested by `gpu_time_as_measured` (against numbers from the kit), `gpu_time_vertices_fetched`,
-`gpu_parts_together`, `gpu_time_of_pictures` and `gpu_time_kick`.
+`gpu_parts_together`, `gpu_time_of_pictures` and `gpu_time_kick`; that the microkernel's share is not counted twice by
+`gpu_units_not_twice`.
 
 ## What was measured
 
-In December 2026 sixteen programs of our own ran on a dev kit with modified firmware and wrote down
+In December 2026 twenty-two programs of our own ran on a dev kit with modified firmware and wrote down
 what its GPU gives: textures, transfers, the arithmetic of the shaders,
 triangles, lines and points at odd places, two and four samples, depth with a bias, and the formats
-of colour surfaces. The same was then done here and compared. What this file says of mixing,
-rounding, lines, points, facing, samples, bias and special values is what that showed. What still
+of colour surfaces; then every blend, clip planes, W buffering, marked edges, colours at the corners, constants that tell a
+program where it runs, and how many shapes fit in the geometry memory. The same was then done here and compared. What this
+file says of mixing, rounding, lines, points, facing, samples, bias and special values is what that showed. What still
 differs:
 
 - Values between the corners are the same at 98 of 100 pixels, or at 90 where w changes; the others are
@@ -676,6 +904,8 @@ differs:
   pixels, as wherever w changes. In nine that reach far out of the picture 7 to 87 of 100 are off, by
   0.0003 at most for values from 0 to 2. Two of those lack two or three pixels at an edge, and two have
   one too many.
+- Shapes that are cut at a program's own planes have the kit's pixels, none more and none less. The values are the same at 77 to
+  99 of 100 pixels, and never more than 0.00013 off for values from 0 to 3.
 - The place of a line's moved end is one sixteenth of a pixel off for a few slanted lines: 2 or 3
   pixels of 1,090.
 - The level of a texture is a step of 1/64 off at 12 of 14,644 pixels of cube maps.
