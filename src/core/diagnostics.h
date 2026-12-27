@@ -52,6 +52,13 @@ public:
     // Whether any byte of [addr, addr + size) is in a masked range.
     bool masked(Addr addr, unsigned size = 1) const;
     void note_instructions(std::uint64_t count);  // the CPU loop reports progress here
+    // So many can be reported before that may stop the run, whatever is read in between.
+    std::uint64_t instructions_before_stop() const {
+        const Window& w = windows_[selected_];
+        const std::uint64_t waited = w.excused + w.instructions;
+        return w.instructions >= stuck_window_ || waited >= kPatience * stuck_window_ ? 0
+               : std::min(stuck_window_ - w.instructions, kPatience * stuck_window_ - waited);
+    }
     void event(Channel channel, const std::string& text);
     void payload(Channel channel, const std::string& what, std::size_t length);
 

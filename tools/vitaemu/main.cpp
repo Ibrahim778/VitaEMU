@@ -69,7 +69,7 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--mixer-model] [--measure]\n"
+        "              [--gpu-model] [--mixer-model] [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -182,6 +182,9 @@ void usage(std::FILE* to) {
         "       stops in the program.\n"
         "--mixer-model does the same for the program of the audio mixers. The program needs a thread\n"
         "       of the PC for each mixer, the model next to nothing.\n"
+        "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
+        "       which is slower and otherwise the same: mep (the security processor and those for\n"
+        "       sound and video) or all, separated by commas.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by. With --window it\n"
         "       runs as fast as it can; without --measure a window keeps to the PC's clock.\n"
@@ -208,7 +211,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -289,6 +292,13 @@ RunRequest request_from(const Options& options) {
             request.trace = parse_trace_channels(it->second);
         } catch (const std::invalid_argument& e) {
             throw UsageError(std::string("--trace: ") + e.what());
+        }
+    }
+    if (const auto it = options.find("interpreter"); it != options.end()) {
+        try {
+            request.interpreted = parse_interpreted(it->second);
+        } catch (const std::invalid_argument& e) {
+            throw UsageError(std::string("--interpreter: ") + e.what());
         }
     }
     if (const auto it = options.find("max-instructions"); it != options.end())

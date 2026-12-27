@@ -241,6 +241,8 @@ Venezia::Cores::Cores(Venezia& owner) : turns(owner.turns_) {
         cpu[n]->ctrl[mepreg::id] = kFirstId | n << 16;
         cpu[n]->ctrl[mepreg::cfg] = 0;
         cpu[n]->set_pc(kImage);
+        if (n)
+            cpu[n]->translated_with(*cpu[0]);
     }
 }
 

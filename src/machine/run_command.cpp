@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <thread>
@@ -21,6 +22,7 @@
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
+#include "cpu/mep/mep.h"
 #include "crypto/crypto.h"
 #include "firmware/syscon_update.h"
 #include "hw/board/sound_track.h"
@@ -109,30 +111,44 @@ std::string memory_hash(const VitaMachine& vm) {
 }
 }  // namespace
 
+namespace {
+// The names in a list with commas.
+std::vector<std::string> names_in(const std::string& list) {
+    std::vector<std::string> out;
+    for (std::size_t start = 0; start <= list.size();) {
+        const std::size_t comma = std::min(list.find(',', start), list.size());
+        if (comma != start)
+            out.push_back(list.substr(start, comma - start));
+        start = comma + 1;
+    }
+    return out;
+}
+}  // namespace
+
 std::vector<Channel> parse_trace_channels(const std::string& list) {
-    static const std::pair<const char*, Channel> names[] = {
+    static const std::map<std::string, Channel> channels{
         {"mmio", Channel::Mmio},   {"uart", Channel::Uart},     {"mailbox", Channel::Mailbox},
         {"emmc", Channel::Emmc},   {"syscon", Channel::Syscon}, {"event", Channel::Event},
         {"arm", Channel::Arm},     {"irq", Channel::Irq},
         {"cp", Channel::Cp},       {"net", Channel::Net},
     };
     std::vector<Channel> out;
-    std::size_t start = 0;
-    while (start <= list.size()) {
-        const std::size_t comma = std::min(list.find(',', start), list.size());
-        const std::string name = list.substr(start, comma - start);
-        start = comma + 1;
-        if (name.empty())
-            continue;
-        bool found = false;
-        for (const auto& [text, channel] : names)
-            if (name == text) {
-                out.push_back(channel);
-                found = true;
-            }
-        if (!found)
+    for (const std::string& name : names_in(list)) {
+        const auto it = channels.find(name);
+        if (it == channels.end())
             throw std::invalid_argument("unknown trace channel \"" + name +
                                         "\": use mmio, uart, mailbox, emmc, syscon, event, arm, irq, cp or net");
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+RunRequest::Interpreted parse_interpreted(const std::string& list) {
+    RunRequest::Interpreted out;
+    for (const std::string& name : names_in(list)) {
+        if (name != "mep" && name != "all")
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep or all");
+        out.mep = true;
     }
     return out;
 }
@@ -195,6 +211,7 @@ ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
 }
 
 int run_second_loader(BlockDevice& storage, const Console& console, const MachineKeys& keys, const RunRequest& request) {
+    MepCpu::translated_by_default = !request.interpreted.mep;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

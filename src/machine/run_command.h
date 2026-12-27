@@ -124,6 +124,12 @@ struct RunRequest {
     bool gpu_model = false;
     // The same for the program of the audio mixers.
     bool mixer_model = false;
+    // Which processors are interpreted an instruction at a time, instead of translated for the PC.
+    // What a run does is the same (docs/translators.md).
+    struct Interpreted {
+        bool mep = false;
+        bool operator==(const Interpreted&) const = default;
+    } interpreted;
     // What the machine plays (SoundTrack), a little at a time: to a WAV file, and to whoever
     // listens.
     std::optional<std::filesystem::path> sound_file;
@@ -142,6 +148,9 @@ inline constexpr unsigned kLastKnownProgress = 0xA9;
 // Channel names as --trace takes them: mmio, uart, mailbox, emmc, syscon, event, arm,
 // irq, cp, net, separated by commas. Throws std::invalid_argument naming an unknown one.
 std::vector<Channel> parse_trace_channels(const std::string& list);
+// Processors as --interpreter takes them: mep, or all, separated by commas. Throws
+// std::invalid_argument naming an unknown one.
+RunRequest::Interpreted parse_interpreted(const std::string& list);
 // A progress code as --until takes it: one byte, in decimal or in hex with 0x in front.
 // Throws std::invalid_argument for anything else.
 unsigned parse_progress_code(const std::string& text);

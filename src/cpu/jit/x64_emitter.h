@@ -1,0 +1,269 @@
+// Writes x86-64 machine code: only the instructions that the translators in here use.
+// Forms are named as in the processor's manuals, destination first; a 32-bit result clears the
+// upper half of its register. Jumps are 32-bit ones, which can be set later (Label, set_jump).
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
+
+namespace vitaemu::x64 {
+
+enum Reg : std::uint8_t { rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, none = 0xFF };
+enum Xmm : std::uint8_t { xmm0, xmm1, xmm2, xmm3, xmm4, xmm5, xmm6, xmm7, xmm8, xmm9, xmm10, xmm11, xmm12, xmm13, xmm14, xmm15 };
+// Conditions, as they are in the instructions.
+enum class If : std::uint8_t { Overflow, NoOverflow, Below, NotBelow, Equal, NotEqual, NotAbove, Above, Sign, NoSign, Parity, NoParity, Less, NotLess, NotGreater, Greater };
+constexpr If opposite(If c) { return static_cast<If>(static_cast<std::uint8_t>(c) ^ 1); }
+
+struct Mem {
+    Reg base;
+    std::int32_t disp = 0;
+    Reg index = none;       // not rsp
+    std::uint8_t scale = 0;  // 0 to 3: times 1, 2, 4, 8
+};
+
+// Numbered as the first operand of their short forms.
+enum class Alu : std::uint8_t { Add, Or, Adc, Sbb, And, Sub, Xor, Cmp };
+enum class Shift : std::uint8_t { Rol = 0, Ror = 1, Shl = 4, Shr = 5, Sar = 7 };
+
+class Emitter {
+public:
+    // Too little room throws OutOfRoom: whoever writes begins anew with more.
+    struct OutOfRoom : std::runtime_error {
+        OutOfRoom() : std::runtime_error("no room for translated code") {}
+    };
+    Emitter(std::uint8_t* at, std::uint8_t* end) : at_(at), end_(end) {}
+
+    std::uint8_t* here() const { return at_; }
+
+    // ---- moves
+    void mov(Reg to, Reg from) { if (to != from) rr(false, 0x8B, to, from); }
+    void mov64(Reg to, Reg from) { if (to != from) rr(true, 0x8B, to, from); }
+    void mov(Reg to, std::uint32_t v) {
+        if (v == 0)
+            return alu(Alu::Xor, to, to);
+        keep(to, v);
+    }
+    void keep(Reg to, std::uint32_t v) {  // the same without a change of the flags
+        rex(false, 0, 0, to);
+        byte(0xB8 | (to & 7));
+        word(v);
+    }
+    void mov64(Reg to, std::uint64_t v) {
+        if (v <= 0xFFFFFFFF)
+            return keep(to, static_cast<std::uint32_t>(v));
+        rex(true, 0, 0, to);
+        byte(0xB8 | (to & 7));
+        put(v);
+    }
+    void address(Reg to, const void* p) { mov64(to, reinterpret_cast<std::uint64_t>(p)); }
+    void load(Reg to, Mem m) { rm(0, false, {0x8B}, to, m); }
+    void load64(Reg to, Mem m) { rm(0, true, {0x8B}, to, m); }
+    void load8(Reg to, Mem m) { rm(0, false, {0x0F, 0xB6}, to, m); }
+    void load16(Reg to, Mem m) { rm(0, false, {0x0F, 0xB7}, to, m); }
+    void load8s(Reg to, Mem m) { rm(0, false, {0x0F, 0xBE}, to, m); }
+    void load16s(Reg to, Mem m) { rm(0, false, {0x0F, 0xBF}, to, m); }
+    void load32s(Reg to, Mem m) { rm(0, true, {0x63}, to, m); }  // to 64 bits
+    void store(Mem m, Reg from) { rm(0, false, {0x89}, from, m); }
+    void store64(Mem m, Reg from) { rm(0, true, {0x89}, from, m); }
+    void store16(Mem m, Reg from) { rm(0x66, false, {0x89}, from, m); }
+    void store8(Mem m, Reg from) { rm(0, false, {0x88}, from, m, from >= rsp); }
+    void store(Mem m, std::uint32_t v) { rm(0, false, {0xC7}, rax, m, false, 4); word(v); }
+    void store8(Mem m, std::uint8_t v) { rm(0, false, {0xC6}, rax, m, false, 1); byte(v); }
+    void lea(Reg to, Mem m) { rm(0, false, {0x8D}, to, m); }
+    void lea64(Reg to, Mem m) { rm(0, true, {0x8D}, to, m); }
+    void zero8(Reg to, Reg from) { rr(false, 0x0FB6, to, from, from >= rsp); }
+    void zero16(Reg to, Reg from) { rr(false, 0x0FB7, to, from); }
+    void sign8(Reg to, Reg from) { rr(false, 0x0FBE, to, from, from >= rsp); }
+    void sign16(Reg to, Reg from) { rr(false, 0x0FBF, to, from); }
+    void sign32(Reg to, Reg from) { rr(true, 0x63, to, from); }  // to 64 bits
+    void swap(Reg a, Reg b) { rr(false, 0x87, a, b); }
+
+    // ---- arithmetic
+    void alu(Alu op, Reg to, Reg from) { rr(false, 0x03 | static_cast<unsigned>(op) << 3, to, from); }
+    void alu64(Alu op, Reg to, Reg from) { rr(true, 0x03 | static_cast<unsigned>(op) << 3, to, from); }
+    void alu(Alu op, Reg to, Mem m) { rm(0, false, {static_cast<std::uint8_t>(0x03 | static_cast<unsigned>(op) << 3)}, to, m); }
+    void alu64(Alu op, Reg to, Mem m) { rm(0, true, {static_cast<std::uint8_t>(0x03 | static_cast<unsigned>(op) << 3)}, to, m); }
+    void alu(Alu op, Mem m, Reg from) { rm(0, false, {static_cast<std::uint8_t>(0x01 | static_cast<unsigned>(op) << 3)}, from, m); }
+    void alu(Alu op, Reg to, std::uint32_t v) { alu_number(false, op, to, v); }
+    void alu64(Alu op, Reg to, std::int32_t v) { alu_number(true, op, to, static_cast<std::uint32_t>(v)); }
+    void alu(Alu op, Mem m, std::uint32_t v) {
+        const bool small = static_cast<std::int32_t>(v) == static_cast<std::int8_t>(v);
+        rm(0, false, {static_cast<std::uint8_t>(small ? 0x83 : 0x81)}, static_cast<Reg>(op), m, false, small ? 1 : 4);
+        small ? byte(static_cast<std::uint8_t>(v)) : word(v);
+    }
+    void test(Reg a, Reg b) { rr(false, 0x85, b, a); }
+    void test64(Reg a, Reg b) { rr(true, 0x85, b, a); }
+    void test(Reg a, std::uint32_t v) { rr(false, 0xF7, rax, a); word(v); }
+    void test(Mem m, std::uint32_t v) { rm(0, false, {0xF7}, rax, m, false, 4); word(v); }
+    void neg(Reg r) { rr(false, 0xF7, rbx, r); }
+    void neg64(Reg r) { rr(true, 0xF7, rbx, r); }
+    void invert(Reg r) { rr(false, 0xF7, rdx, r); }
+    void imul(Reg to, Reg from) { rr(false, 0x0FAF, to, from); }
+    void imul64(Reg to, Reg from) { rr(true, 0x0FAF, to, from); }
+    void mul64(Reg by) { rr(true, 0xF7, rsp, by); }   // rdx:rax = rax * by
+    void divide(Reg by) { rr(false, 0xF7, rsi, by); }         // eax, edx = edx:eax / by, and what is left
+    void divide_signed(Reg by) { rr(false, 0xF7, rdi, by); }
+    void sign_into_edx() { byte(0x99); }
+    void shift(Shift op, Reg r, unsigned by) { shift_by(false, op, r, by); }
+    void shift64(Shift op, Reg r, unsigned by) { shift_by(true, op, r, by); }
+    void shift_cl(Shift op, Reg r) { rr(false, 0xD3, static_cast<Reg>(op), r); }
+    void shift64_cl(Shift op, Reg r) { rr(true, 0xD3, static_cast<Reg>(op), r); }
+    void highest_bit(Reg to, Reg from) { rr(false, 0x0FBD, to, from); }  // bsr: from 0 only the zero flag
+    void set(If c, Reg r) { rr(false, 0x0F90 | static_cast<unsigned>(c), rax, r, r >= rsp); }
+    void move_if(If c, Reg to, Reg from) { rr(false, 0x0F40 | static_cast<unsigned>(c), to, from); }
+
+    // ---- control
+    void push(Reg r) { rex(false, 0, 0, r); byte(0x50 | (r & 7)); }
+    void pop(Reg r) { rex(false, 0, 0, r); byte(0x58 | (r & 7)); }
+    void ret() { byte(0xC3); }
+    void call(Reg r) { rr(false, 0xFF, rdx, r); }
+    void jump(Reg r) { rr(false, 0xFF, rsp, r); }
+    void jump(Mem m) { rm(0, false, {0xFF}, rsp, m); }
+    void trap() { byte(0xCC); }
+
+    // A place that jumps go to, known now or later.
+    struct Label {
+        std::uint8_t* at = nullptr;
+        std::vector<std::uint8_t*> waiting;  // the numbers of jumps
+    };
+    void bind(Label& l) {
+        l.at = at_;
+        for (std::uint8_t* n : l.waiting)
+            set_jump(n, at_);
+        l.waiting.clear();
+    }
+    // The result is where the jump keeps its distance: for set_jump.
+    std::uint8_t* jump(Label& l) { byte(0xE9); return distance(l); }
+    std::uint8_t* jump(If c, Label& l) { byte(0x0F); byte(0x80 | static_cast<unsigned>(c)); return distance(l); }
+    std::uint8_t* call(Label& l) { byte(0xE8); return distance(l); }
+    std::uint8_t* jump_to(const std::uint8_t* to) { byte(0xE9); return distance(to); }
+    std::uint8_t* jump_to(If c, const std::uint8_t* to) { byte(0x0F); byte(0x80 | static_cast<unsigned>(c)); return distance(to); }
+    std::uint8_t* call_to(const std::uint8_t* to) { byte(0xE8); return distance(to); }
+    static void set_jump(std::uint8_t* number, const std::uint8_t* to) {
+        const std::int32_t d = static_cast<std::int32_t>(to - (number + 4));
+        std::memcpy(number, &d, 4);
+    }
+    // Any function of the program; it may change what the calling convention lets it.
+    void call(const void* function) {
+        address(rax, function);
+        call(rax);
+    }
+
+    // ---- vectors: any instruction 66/F2/F3 0F [38|3A] op with a register and a register or memory
+    void vector(std::uint8_t prefix, std::uint32_t op, Xmm to, Xmm from) {
+        lead(prefix, false, op, to, 0, from);
+        byte(0xC0 | (to & 7) << 3 | (from & 7));
+    }
+    void vector(std::uint8_t prefix, std::uint32_t op, Xmm to, Xmm from, std::uint8_t number) { vector(prefix, op, to, from); byte(number); }
+    void vector(std::uint8_t prefix, std::uint32_t op, Xmm to, Mem m) {
+        lead(prefix, false, op, to, m.index == none ? 0 : m.index, m.base);
+        operand(to, m);
+    }
+    // Shifts by a number: 66 0F 71 to 73, whose first operand says which.
+    void vector_shift(std::uint8_t op, unsigned which, Xmm r, std::uint8_t by) {
+        lead(0x66, false, 0x0F00u | op, 0, 0, r);
+        byte(0xC0 | which << 3 | (r & 7));
+        byte(by);
+    }
+    void load64(Xmm to, Mem m) { vector(0xF3, 0x0F7E, to, m); }  // the upper half becomes 0
+    void store64(Mem m, Xmm from) { vector(0x66, 0x0FD6, from, m); }
+    void load128(Xmm to, Mem m) { vector(0xF3, 0x0F6F, to, m); }
+    void store128(Mem m, Xmm from) { vector(0xF3, 0x0F7F, from, m); }
+    void copy(Xmm to, Xmm from) { if (to != from) vector(0x66, 0x0F6F, to, from); }
+    void mov64(Xmm to, Reg from) { lead(0x66, true, 0x0F6E, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }
+    void mov64(Reg to, Xmm from) { lead(0x66, true, 0x0F7E, from, 0, to); byte(0xC0 | (from & 7) << 3 | (to & 7)); }
+    void mov(Xmm to, Reg from) { lead(0x66, false, 0x0F6E, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }
+    void mov(Reg to, Xmm from) { lead(0x66, false, 0x0F7E, from, 0, to); byte(0xC0 | (from & 7) << 3 | (to & 7)); }
+    void signs(Reg to, Xmm from) { lead(0x66, false, 0x0FD7, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }  // pmovmskb
+
+    void byte(std::uint32_t b) {
+        if (at_ >= end_)
+            throw OutOfRoom();
+        *at_++ = static_cast<std::uint8_t>(b);
+    }
+    void word(std::uint32_t v) { put(v); }
+    template <class T>
+    void put(T v) {
+        if (end_ - at_ < static_cast<std::ptrdiff_t>(sizeof v))
+            throw OutOfRoom();
+        std::memcpy(at_, &v, sizeof v);
+        at_ += sizeof v;
+    }
+    void align(unsigned to) {
+        while (reinterpret_cast<std::uintptr_t>(at_) % to)
+            byte(0xCC);
+    }
+
+private:
+    void rex(bool wide, unsigned reg, unsigned index, unsigned base, bool always = false) {
+        const unsigned v = (wide ? 8u : 0u) | (reg >> 3 & 1) << 2 | (index >> 3 & 1) << 1 | (base >> 3 & 1);
+        if (v || always)
+            byte(0x40 | v);
+    }
+    void opcode(std::uint32_t op) {
+        if (op > 0xFFFF)
+            byte(op >> 16);
+        if (op > 0xFF)
+            byte(op >> 8 & 0xFF);
+        byte(op & 0xFF);
+    }
+    void lead(std::uint8_t prefix, bool wide, std::uint32_t op, unsigned reg, unsigned index, unsigned base) {
+        if (prefix)
+            byte(prefix);
+        rex(wide, reg, index, base);
+        opcode(op);
+    }
+    void rr(bool wide, std::uint32_t op, Reg reg, Reg rm, bool byte_register = false) {
+        rex(wide, reg, 0, rm, byte_register);
+        opcode(op);
+        byte(0xC0 | (reg & 7) << 3 | (rm & 7));
+    }
+    void rm(std::uint8_t prefix, bool wide, std::initializer_list<std::uint8_t> op, Reg reg, Mem m, bool byte_register = false, unsigned = 0) {
+        if (prefix)
+            byte(prefix);
+        rex(wide, reg, m.index == none ? 0 : m.index, m.base, byte_register);
+        for (std::uint8_t b : op)
+            byte(b);
+        operand(reg, m);
+    }
+    void operand(unsigned reg, Mem m) {
+        const bool indexed = m.index != none || (m.base & 7) == rsp;
+        const unsigned mod = m.disp == 0 && (m.base & 7) != rbp ? 0 : m.disp == static_cast<std::int8_t>(m.disp) ? 1 : 2;
+        byte(mod << 6 | (reg & 7) << 3 | (indexed ? 4 : m.base & 7));
+        if (indexed)
+            byte(static_cast<unsigned>(m.scale) << 6 | (m.index == none ? 4 : m.index & 7) << 3 | (m.base & 7));
+        if (mod == 1)
+            byte(static_cast<std::uint8_t>(m.disp));
+        else if (mod == 2)
+            word(static_cast<std::uint32_t>(m.disp));
+    }
+    void alu_number(bool wide, Alu op, Reg to, std::uint32_t v) {
+        const bool small = static_cast<std::int32_t>(v) == static_cast<std::int8_t>(v);
+        rr(wide, small ? 0x83 : 0x81, static_cast<Reg>(op), to);
+        small ? byte(static_cast<std::uint8_t>(v)) : word(v);
+    }
+    void shift_by(bool wide, Shift op, Reg r, unsigned by) {
+        if (by == 0)
+            return;
+        rr(wide, 0xC1, static_cast<Reg>(op), r);
+        byte(by);
+    }
+    std::uint8_t* distance(Label& l) {
+        std::uint8_t* const n = at_;
+        word(0);
+        l.at ? set_jump(n, l.at) : l.waiting.push_back(n);
+        return n;
+    }
+    std::uint8_t* distance(const std::uint8_t* to) {
+        std::uint8_t* const n = at_;
+        word(0);
+        set_jump(n, to);
+        return n;
+    }
+
+    std::uint8_t *at_, *end_;
+};
+
+}  // namespace vitaemu::x64

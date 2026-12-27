@@ -132,14 +132,20 @@ add_library(vitaemu_core STATIC
     src/core/diagnostics.cpp)
 target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 
+# Writing machine code for the PC: what the translators of the processors share.
+add_library(vitaemu_jit STATIC src/cpu/jit/code_memory.cpp)
+target_include_directories(vitaemu_jit PUBLIC src)
+
 add_library(vitaemu_mep STATIC
     src/cpu/mep/ivc2.cpp
     src/cpu/mep/bit_reader.cpp
     src/cpu/mep/bin_writer.cpp
     src/cpu/mep/mep.cpp
     src/cpu/mep/mep_decode.cpp
+    src/cpu/mep/mep_translator.cpp
+    src/cpu/mep/mep_native.cpp
     src/cpu/mep/mep_control_bus.cpp)
-target_link_libraries(vitaemu_mep PUBLIC vitaemu_core)
+target_link_libraries(vitaemu_mep PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 add_library(vitaemu_allegrex STATIC
     src/cpu/allegrex/allegrex.cpp
@@ -429,7 +435,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_hdmi.cpp
     tests/tests_msif.cpp
     tests/tests_sd_adapter.cpp
-    tests/tests_venezia.cpp tests/tests_mep_runs.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
+    tests/tests_venezia.cpp tests/tests_mep_runs.cpp tests/tests_jit.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_venezia_sound.cpp tests/tests_venezia_jpeg.cpp tests/tests_venezia_video.cpp tests/tests_venezia_voice.cpp tests/tests_venezia_synthesis.cpp
     tests/tests_allegrex.cpp
     tests/tests_vfpu.cpp
@@ -442,7 +448,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
     tests/tests_usb_udc.cpp tests/tests_usb_ports.cpp tests/tests_usb_host.cpp tests/tests_usb_bridge.cpp tests/tests_usb_folder.cpp
     tests/tests_vs0patch.cpp tests/tests_console_backup.cpp)
-target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
+target_link_libraries(vitaemu_tests PRIVATE vitaemu_boot vitaemu_core vitaemu_jit vitaemu_mep vitaemu_hw vitaemu_machine vitaemu_arm vitaemu_k0r vitaemu_ernie vitaemu_allegrex vitaemu_psp vitaemu_ge vitaemu_kirk vitaemu_h264
         vitaemu_usb_host vitaemu_usb_bridge vitaemu_usb_folder vitaemu_kit vitaemu_motion vitaemu_router vitaemu_outside)
 
 # The motion chip's, a list for each part of it.
@@ -569,7 +575,7 @@ foreach(t
         machine_stage0_reload_refusals secure_kernel_handover_state
         run_command_arm_fresh input_script_reads input_script_fingers input_script_headphones mouse_is_fingers gamepad_joins_keys gamepad_xbox gamepad_sony pace_follows_the_clock run_command_tells_its_time connector_takes_one_plug run_command_ends_in_time sleeping_console_file run_command_counts_core_0 secure_kernel_refuses_wrong_state secure_kernel_refuses_wrong_flags
         second_loader_fails_on_other_console second_loader_rejects_unsealed_console second_loader_sd_mode_is_one_bit syscon_keyset_matches_image stage3_traces_masked
-        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_decode_total
+        mep_moves_arith mep_load_store mep_branches mep_optional_groups mep_ctrl_regs mep_unknown_stops mep_fetch_fault mep_code_at_hand jit_arithmetic jit_memory jit_vectors jit_calls jit_room mep_runs_core mep_runs_bundles mep_runs_swapped_lanes mep_runs_from_zero mep_translated_core mep_translated_bundles mep_translated_swapped_lanes mep_translated_every_instruction mep_decode_total
         mep_stuck_wait mep_trace_masked mep_exception_ri mep_exception_zdiv mep_swi mep_irq_basic mep_irq_priority mep_irq_active_number
         k0r_table_counts k0r_table_rows k0r_reset k0r_transfers k0r_arithmetic k0r_bits k0r_flow k0r_skips k0r_every_opcode_has_a_case k0r_interrupt_entry k0r_interrupt_levels k0r_interrupt_holds k0r_halt k0r_brk_and_ff k0r_same_in_slices k0r_real_start k0r_register_devices k0r_addresses k0r_stops k0r_rom_call
         nvs_journal_layout nvs_journal_reads_back kept_ram_layout k0r_register_table k0r_interrupt_registers k0r_pin_edges

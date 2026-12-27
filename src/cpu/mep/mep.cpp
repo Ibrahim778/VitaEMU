@@ -1,9 +1,13 @@
 #include "cpu/mep/mep.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <string>
+
+#include "cpu/mep/mep_translator.h"
 
 namespace vitaemu {
 namespace {
@@ -17,6 +21,20 @@ std::string hex(std::uint32_t value, int digits) {
 }  // namespace
 
 MepCpu::MepCpu(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
+MepCpu::~MepCpu() = default;
+
+void MepCpu::translated(bool on) {
+    translate_ = on;
+    if (!on)
+        translator_.reset();
+}
+
+void MepCpu::translated_with(MepCpu& other) {
+    if (translate_ && other.translate_ && !other.translator_ && CodeMemory::possible())
+        other.translator_ = std::make_shared<MepTranslator>(other);
+    translate_ = other.translate_;
+    translator_ = other.translator_;
+}
 
 void MepCpu::reset() {
     std::memset(gpr, 0, sizeof gpr);
@@ -39,8 +57,7 @@ std::uint32_t MepCpu::read_ctrl(unsigned number) const {
     return ctrl[number];
 }
 
-void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
-    number &= 31;
+std::uint32_t MepCpu::writable(unsigned number, std::uint32_t value, bool media_core) {
     std::uint32_t mask = 0xFFFFFFFF;
     switch (number) {
     case mepreg::pc:
@@ -82,6 +99,12 @@ void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
     default:
         break;
     }
+    return mask;
+}
+
+void MepCpu::write_ctrl(unsigned number, std::uint32_t value) {
+    number &= 31;
+    const std::uint32_t mask = writable(number, value, media_core);
     ctrl[number] = (ctrl[number] & ~mask) | (value & mask);
 }
 
@@ -97,10 +120,29 @@ void MepCpu::fault(BusFault f) {
 }
 
 void MepCpu::look_at(Bus::Window& window, Addr at) {
-    if (mappings_ != bus_.mappings())
+    if (mappings_ != bus_.mappings()) {
         code_ = data_[0] = data_[1] = {};
+        std::fill(std::begin(host_.window), std::end(host_.window), Host::Window{});
+    }
     mappings_ = bus_.mappings();
     window = bus_.window(at);
+    if (!translator_ || !window.bytes || window.size > 0xFFFF'FFF8 || (window.base | window.size) & 7)
+        return;
+    for (const Host::Window& known : host_.window)
+        if (known.bytes && known.base == window.base)
+            return;
+    Host::Window& place = host_.window[0].bytes ? host_.window[host_.oldest] : host_.window[0];
+    if (&place != &host_.window[0])
+        host_.oldest = host_.oldest % 3 + 1;
+    place = {window.base, static_cast<std::uint32_t>(window.size), window.bytes};
+}
+
+void MepCpu::tell_access() {
+    if (host_.last_access == 1)
+        return;
+    bus_.set_pc(host_.last_access);
+    diag_.set_pc(host_.last_access);
+    host_.last_access = 1;
 }
 
 std::uint32_t MepCpu::load_slowly(Addr at, unsigned size) {
@@ -452,7 +494,9 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
     std::uint64_t done = 0;
     StopReason reason = StopReason::Budget;
     budget_ = max_cycles;
-    began_ = instructions_;
+    began_ = noted_ = instructions_;
+    if (translate_ && !translator_ && CodeMemory::possible())
+        translator_ = std::make_shared<MepTranslator>(*this);
     for (;;) {
         if (faulted_ || sleeping_ || diag_.stopped()) [[unlikely]] {
             if (faulted_ || diag_.stopped()) {
@@ -475,9 +519,25 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
 
         std::uint32_t at = pc_;  // of the last one
         std::uint64_t before = 0;
-        const std::uint64_t most = repeat_tail_ || cbus_.timer_enabled() ? 1 : std::min(budget_ - done, 64 - done % 64);
-        branched_ = false;
-        const bool fetched = run_some(most, at, before);
+        std::uint64_t most = repeat_tail_ || cbus_.timer_enabled() ? 1 : std::min(budget_ - done, 64 - done % 64);
+        bool fetched = true, finish = false;
+        if (translator_ && !repeat_tail_ && !cbus_.timer_enabled()) {
+            if (diag_.instructions_before_stop() > budget_ - done + 64)
+                most = std::min<std::uint64_t>(budget_ - done, 1 << 30);
+            auto left = static_cast<std::uint32_t>(most);
+            const auto then = translator_->run(*this, left);
+            done += most - left;
+            note_progress();
+            if (!left || then == MepTranslator::Then::Go)
+                continue;
+            finish = then == MepTranslator::Then::Finish;
+            at = pc_;
+            most = then == MepTranslator::Then::InterpretOne ? 1 : std::min<std::uint64_t>(left, 64 - done % 64);
+        }
+        if (!finish) {
+            branched_ = false;
+            fetched = run_some(most, at, before);
+        }
         done += before;
         if (!fetched || faulted_) {
             // the program counter stays on the instruction that failed
@@ -507,8 +567,8 @@ RunResult MepCpu::run(std::uint64_t max_cycles) {
         if (cbus_.timer_enabled())
             cbus_.tick();
         ++instructions_;
-        if (++done % 64 == 0)
-            diag_.note_instructions(64);
+        ++done;
+        note_progress();
     }
     if (done % 64)
         diag_.note_instructions(done % 64);

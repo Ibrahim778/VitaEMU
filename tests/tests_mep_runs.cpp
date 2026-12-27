@@ -1,5 +1,6 @@
-// The MeP interpreter goes through several instructions at a time. Programs made at random have to
-// do the same whether they are run an instruction at a time or in long stretches.
+// The MeP interpreter goes through several instructions at a time, and the translator through many.
+// Programs made at random have to do the same whether they are interpreted an instruction at a time,
+// or in long stretches, or translated.
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -13,6 +14,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/mep/mep.h"
+#include "cpu/mep/mep_translator.h"
 #include "mep_asm.h"
 #include "test_util.h"
 
@@ -346,10 +348,19 @@ void same(const Core& a, const Core& b) {
     }
 }
 
-void alike(Kind kind) {
-    std::uint64_t instructions = 0;
+// For as long as it is there, everything is translated when it is first reached.
+struct AtOnce {
+    unsigned before = std::exchange(MepTranslator::patience_by_default, 0);
+    ~AtOnce() { MepTranslator::patience_by_default = before; }
+};
+
+void alike(Kind kind, bool translated = false) {
+    const AtOnce at_once;
+    std::uint64_t instructions = 0, blocks = 0;
     for (unsigned seed = 0; seed < 150; seed++) {
         Core together(kind), apart(kind);
+        together.cpu.translated(translated);
+        apart.cpu.translated(false);
         const Asm program = Maker(kind, seed).program(120);
         for (Core* core : {&together, &apart}) {
             load_handlers(*core);
@@ -369,13 +380,103 @@ void alike(Kind kind) {
                 break;
         }
         instructions += together.done;
+        blocks += together.cpu.translator() ? together.cpu.translator()->blocks() : 0;
     }
     CHECK(instructions > 500'000);  // of 600,000: few of them stop early
+    CHECK((blocks > 1000) == (translated && CodeMemory::possible()));
 }
 
 void mep_runs_core() { alike(Kind::Core); }
 void mep_runs_bundles() { alike(Kind::Bundles); }
 void mep_runs_swapped_lanes() { alike(Kind::SwappedLanes); }
+void mep_translated_core() { alike(Kind::Core, true); }
+void mep_translated_bundles() { alike(Kind::Bundles, true); }
+void mep_translated_swapped_lanes() { alike(Kind::SwappedLanes, true); }
+
+// Every row of the instruction table by itself, with operands at random: once so that it is within
+// a translated block, between two others.
+void mep_translated_every_instruction() {
+    const AtOnce at_once;
+    for (Kind kind : {Kind::Core, Kind::SwappedLanes, Kind::Bundles}) {
+        std::unique_ptr<Core> cores[2];
+        unsigned went_on = 0;
+        std::mt19937 random(static_cast<unsigned>(kind));
+        const auto any = [&](std::uint32_t most) { return static_cast<std::uint32_t>(random()) % most; };
+        for (const MepInsn& insn : mep_table()) {
+            cores[0].reset();
+            for (unsigned round = 0; round < 60; round++) {
+                if (!cores[0])
+                    for (unsigned n = 0; n < 2; n++) {
+                        cores[n] = std::make_unique<Core>(kind);
+                        cores[n]->cpu.translated(n == 0);
+                    }
+                Core &one = *cores[0], &other = *cores[1];
+                const std::uint32_t code = (static_cast<std::uint32_t>(random()) & ~insn.mask) | insn.match;
+                const std::uint32_t at = kCode + 0x40 * round;  // each is translated anew
+                Asm a(at);
+                for (int n = 0; n < 5; n++) {
+                    if (n == 2) {
+                        a.w(code & 0xFFFF);
+                        if (insn.length == 4 || kind == Kind::Bundles)
+                            a.w(insn.length == 4 ? code >> 16 : 0);
+                    } else {
+                        const int r = static_cast<int>(any(16));
+                        any(2) ? a.addi(r, static_cast<int>(any(4)) * 4) : a.mov(r, static_cast<int>(any(16)));
+                        if (kind == Kind::Bundles)
+                            a.w(0);
+                    }
+                    if (kind == Kind::Bundles) {
+                        a.w(0);
+                        a.w(0);
+                    }
+                }
+                a.sleep();
+                if (kind == Kind::Bundles)
+                    a.w(0), a.w(0), a.w(0);
+                const std::uint32_t memory = random();
+                std::uint32_t gpr[16], ctrl[32];
+                std::uint64_t reg[32];
+                for (std::uint32_t& r : gpr)
+                    r = any(4) ? kNumbers + 0x1000 + any(0x100) * (any(2) ? 4 : 1) : any(4) ? any(64) - 16 : any(2) ? 0x80000000u + any(2) : static_cast<std::uint32_t>(random());
+                for (std::uint32_t& r : ctrl)
+                    r = static_cast<std::uint32_t>(random());
+                for (std::uint64_t& r : reg)
+                    r = static_cast<std::uint64_t>(random()) << 32 | random();
+                const std::uint32_t ring = 0x1000 + any(16) * 8;
+                for (Core* core : {&one, &other}) {
+                    core->cpu.reset();
+                    core->load(a, at);
+                    for (std::uint32_t n = 0; n < 0x2000; n++)
+                        core->ram->bytes()[kNumbers - kVectors + n] = static_cast<std::uint8_t>((n * 2654435761u + memory) >> 24);
+                    std::copy(std::begin(gpr), std::end(gpr), core->cpu.gpr);
+                    std::copy(std::begin(reg), std::end(reg), core->cpu.vector.reg);
+                    for (unsigned n : {mepreg::lp, mepreg::sar, mepreg::rpb, mepreg::rpc, mepreg::hi, mepreg::lo, mepreg::tmp, mepreg::epc})
+                        core->cpu.write_ctrl(n, ctrl[n]);
+                    core->cpu.write_ctrl(mepreg::rpe, any(1) ? 0 : ctrl[mepreg::rpe] & 1);
+                    core->cpu.write_ctrl(mepreg::mb0, ring);
+                    core->cpu.write_ctrl(mepreg::me0, ring + 0x40);
+                    core->cpu.ctrl[mepreg::psw] = kind == Kind::Bundles ? meppsw::om : 0;
+                    core->cpu.set_pc(at);
+                }
+                const std::uint64_t blocks = one.cpu.translator() ? one.cpu.translator()->blocks() : 0;
+                const std::uint64_t count = any(2) ? 6 : 3 + any(4);
+                const RunResult x = one.run(count), y = other.step(count);
+                try {
+                    CHECK(x.cycles == y.cycles && x.reason == y.reason);
+                    same(one, other);
+                    CHECK(!CodeMemory::possible() || one.cpu.translator()->blocks() > blocks);
+                } catch (const TestFailure& e) {
+                    throw TestFailure(std::string(insn.name) + " " + std::to_string(code & 0xFFFF) + " " + std::to_string(code >> 16) + ", kind " + std::to_string(static_cast<int>(kind)) + ": " + e.what());
+                }
+                if (one.diag.stopped())
+                    cores[0].reset();  // it stays stopped
+                else
+                    went_on++;
+            }
+        }
+        CHECK(went_on > 40 * mep_table().size());
+    }
+}
 
 // A program at the very beginning of memory, entered at every instruction of it.
 void mep_runs_from_zero() {
@@ -400,4 +501,8 @@ void register_mep_run_tests(std::map<std::string, std::function<void()>>& tests)
     tests["mep_runs_bundles"] = mep_runs_bundles;
     tests["mep_runs_swapped_lanes"] = mep_runs_swapped_lanes;
     tests["mep_runs_from_zero"] = mep_runs_from_zero;
+    tests["mep_translated_core"] = mep_translated_core;
+    tests["mep_translated_bundles"] = mep_translated_bundles;
+    tests["mep_translated_swapped_lanes"] = mep_translated_swapped_lanes;
+    tests["mep_translated_every_instruction"] = mep_translated_every_instruction;
 }

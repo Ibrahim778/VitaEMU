@@ -6,6 +6,7 @@
 #include <cstring>
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -20,6 +21,7 @@
 namespace vitaemu {
 
 class MepCpu;
+class MepTranslator;
 
 // What an instruction can change beside general registers: see mep_insn.inc.
 enum class MepTouches : std::uint8_t { Registers, Memory, Anything };
@@ -60,11 +62,20 @@ inline constexpr std::uint32_t iec = 1u << 0, iep = 1u << 1, umc = 1u << 2, ump 
 class MepCpu : public Cpu {
 public:
     MepCpu(Bus& bus, Diagnostics& diagnostics);
+    ~MepCpu() override;
 
     std::uint32_t gpr[16] = {};   // 13 tp, 14 gp, 15 sp
     std::uint32_t ctrl[32] = {};  // raw values, numbered as in mepreg; [0] is not used (see pc())
 
     RunResult run(std::uint64_t max_cycles) override;
+    // Translated into the PC's machine code, or interpreted. Both do the same, to the last register;
+    // where the PC cannot run translated code it is always the interpreter. For every new core:
+    static inline bool translated_by_default = true;
+    // and for this one, before or between runs. One may use the translations of another on the same
+    // bus and of the same kind.
+    void translated(bool on);
+    void translated_with(MepCpu& other);
+    MepTranslator* translator() const { return translator_.get(); }
     // From a device, inside `run`: it returns after this instruction, as if its budget were spent.
     void end_run() { budget_ = 0; }
     // The same, after `count` instructions of the run, of which this one is number ran() + 1.
@@ -120,6 +131,8 @@ public:
 
 private:
     friend struct MepOps;
+    friend class MepTranslator;
+    friend class MepWriter;
 
     std::uint32_t load(std::uint32_t addr, unsigned size);
     void store(std::uint32_t addr, unsigned size, std::uint32_t value);
@@ -141,6 +154,12 @@ private:
     struct Run;
     const Run* run_here();
     bool run_some(std::uint64_t most, std::uint32_t& at, std::uint64_t& before);
+    static std::uint32_t writable(unsigned number, std::uint32_t value, bool media_core);  // bits of a control register, for ldc and stc
+    void tell_access();
+    void note_progress() {  // to the diagnostics, 64 instructions at a time
+        for (; instructions_ - noted_ >= 64; noted_ += 64)
+            diag_.note_instructions(64);
+    }
     bool interrupted() const;  // take_pending_interrupt has something to take
     // At every access to memory or the control bus: where the core is, for whoever sees it.
     void show_pc() { bus_.set_pc(pc_); diag_.set_pc(pc_); }
@@ -200,9 +219,26 @@ private:
     // between. Nothing else about a repeat loop is kept outside the three registers.
     bool repeat_tail_ = false;
     std::uint64_t instructions_ = 0;
+    std::uint64_t noted_ = 0;   // instructions_ up to which the diagnostics know
     std::uint64_t began_ = 0;   // instructions_ as the run began
     std::uint64_t budget_ = 0;  // of the run that is going on
     std::uint64_t clock_hz_ = 56'000'000;
+
+    // What translated code needs, and leaves behind.
+    struct Host {
+        struct Window {
+            std::uint32_t base = 0, size = 0;  // both multiples of 8
+            std::uint8_t* bytes = nullptr;
+        };
+        Window window[4];              // plain memory; the first is looked at first
+        unsigned oldest = 1;           // of the others
+        std::uint32_t last_access = 1;  // where the last access to plain memory was, which show_pc was not told; 1: it was
+        std::uint8_t* link = nullptr;  // the jump that led out, for the next time
+        std::uint64_t ends = 0;        // instructions_ when nothing is left
+        std::uint64_t budget = 0;      // budget_ as translated code began
+    } host_;
+    bool translate_ = translated_by_default;
+    std::shared_ptr<MepTranslator> translator_;  // none before the first run
 };
 
 inline std::uint8_t* MepCpu::memory(Addr at, unsigned size) {
