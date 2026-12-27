@@ -7,10 +7,11 @@
 #include "hw/board/controls.h"
 
 // One finger while the left button is down: on the front, or on the back if that was asked for as it
-// went down. A second one is opposite, as far from the middle on the other side: to zoom.
+// went down; the other way round after turn(). A second one is opposite, as far from the middle on the other side: to zoom.
 class MouseFingers {
 public:
-    void press(bool back) { on_ = true, back_ = back; }
+    void press(bool other_side) { on_ = true, back_ = other_side != on_the_back_; }
+    bool turn() { return on_the_back_ = !on_the_back_; }  // which side it is without asking for the other; true: the back
     // Where it is, 0-1919 and 0-1087
     void move(vitaemu::Controls& c, unsigned x, unsigned y, bool two) const {
         if (!on_)
@@ -33,5 +34,5 @@ public:
     }
 
 private:
-    bool on_ = false, back_ = false;
+    bool on_ = false, back_ = false, on_the_back_ = false;
 };

@@ -303,6 +303,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   and the DualSense, whose touch pad is the pad on the back. Both triggers are L and R too; the middle button is the PS button, as
   are both sticks pressed together on an Xbox controller. This was written from the controllers' descriptions and has not been
   tried with a real one. `F11`, or Alt and Enter, fills the screen; again, or Esc, goes back.
+  Below the picture, unless it fills the screen, are buttons: PS, SELECT and START, down for as long as the mouse holds them; `Touch`, or `B`,
+  for whether the mouse touches the front or the back (with Shift the other one); and `Screenshot`, or `F`, which keeps the
+  console's picture as a PNG file in the user's `Pictures/VitaEMU`.
 - `--input <file>` does the same from a file, at the same moments every time. One action a
   line: a time in milliseconds of the machine's clock, then `press`, `release` or `push`
   (a tenth of a second) and a button's name; `touch` or `tap` and a place in the 960 x 544
