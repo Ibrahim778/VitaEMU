@@ -186,6 +186,7 @@ void GpuUnits::reset() {
     forget_pages();
     pending_ = {};
     waiting_ = false;
+    kicks_ = 0;
     answers_.clear();
     copy_.clear();
     lists_.reset();
@@ -237,8 +238,10 @@ void GpuUnits::write(Addr offset, std::uint32_t value) {
         }
         return;
     case kKick:
-        if (value & 1)
+        if (value & 1) {
+            kicks_++;
             raise(0, kHostEvent);
+        }
         return;
     default:
         if (offset >= kSize || !known_[offset / 4])
@@ -325,7 +328,14 @@ void GpuUnits::run() {
                 return;
             began_ = now;
             core_.set_code(code_bases(), reg(kSupervisor));
-            core_.event(reg(kEventProgram), reg(kEventRows), std::exchange(pending_, {}));
+            const auto events = std::exchange(pending_, {});
+            // The microkernel takes one command from its queue for each of the driver's events: were two told as
+            // one, the last command would stay there until the next, and the queue fill up over time.
+            if (events[1] & kHostEvent && --kicks_) {
+                pending_[1] |= kHostEvent;
+                waiting_ = true;
+            }
+            core_.event(reg(kEventProgram), reg(kEventRows), events);
             events_++;
         }
         std::uint64_t done = 0;

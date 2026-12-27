@@ -39,7 +39,9 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
 - **Events.** Two words have a bit for each thing that can happen: the timer, the end of a geometry, a
   picture or a copy, the driver writing `0x8AC8`. A small PDS program (`0x8A68`) computes with the two
   words, branches, and starts the task at one of several places. What happens while a task runs is
-  told to the next one.
+  told to the next one. The driver's writes are counted, and each starts a task of its own: the microkernel takes
+  one command from its queue for each, and never looks whether there is another. That the chip counts them
+  follows from this program; it was not measured.
 - **`EventCore`** is the processor: 32-bit whole numbers, one lane. A task has 128 temporary and 128
   primary registers, four predicates, two index registers and a link for calls. It reads and writes
   memory and the GPU's own registers, takes locks and starts further tasks, also on the other pipe. An
