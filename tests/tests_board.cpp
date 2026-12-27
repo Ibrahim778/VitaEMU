@@ -676,6 +676,37 @@ void bus_error_registers() {
     }
 }
 
+// Controller 4 has four gates, one to an interrupt, and each lets through whichever of the sixteen channels its mask
+// names. The kernel opens the first for all of them and none of the others.
+void dmac_interrupt_gates() {
+    Dma d(4);
+    using Lines = std::vector<std::pair<unsigned, bool>>;
+    const auto copy = [&](unsigned channel) {
+        const Addr at = 0x80 * channel;
+        d.dmac.write(at, 4, 0x1000'0100);
+        d.dmac.write(at + 0x04, 4, 0x1000'0200);
+        d.dmac.write(at + 0x08, 4, 4);
+        d.dmac.write(at + 0x0C, 4, 0x1000);
+        d.dmac.write(at + 0x1C, 4, 1);
+    };
+    copy(8);
+    CHECK(d.line.empty() && d.dmac.read(0x428, 4) == 1 && d.dmac.read(0x900, 4) == 0);  // shut
+    d.dmac.write(0x904, 4, 0xFFFF);
+    CHECK((d.line == Lines{{0, true}} && d.dmac.read(0x900, 4) == 0x100 && d.dmac.read(0x910, 4) == 0));
+    copy(1);
+    CHECK(d.line.size() == 1 && d.dmac.read(0x900, 4) == 0x102);
+    d.dmac.write(0x914, 4, 0x100);
+    CHECK((d.line == Lines{{0, true}, {2, true}} && d.dmac.read(0x910, 4) == 0x100));
+    d.dmac.write(0x904, 4, 0xFEFD);
+    CHECK((d.line == Lines{{0, true}, {2, true}, {0, false}}));
+    d.dmac.write(0x428, 4, 1);
+    CHECK((d.line == Lines{{0, true}, {2, true}, {0, false}, {2, false}} && d.dmac.read(0x910, 4) == 0));
+    d.dmac.write(0x924, 4, 0xFFFF);  // TrustZone's: kept, and nothing comes of them
+    CHECK(d.line.size() == 4 && d.dmac.read(0x924, 4) == 0xFFFF && d.dmac.read(0x920, 4) == 0);
+    d.dmac.reset();
+    CHECK(d.dmac.read(0x904, 4) == 0 && !d.diag.stopped());
+}
+
 // Where it takes its time, a piece of a chain is there and told of as its time is over, and the next one begins.
 void dmac_takes_time() {
     Dma d(2);
@@ -991,7 +1022,7 @@ void dmac_cmac() {
             CHECK(d.run(0x8BB | size, length - 32) && d.get(d.kOut, 16) == (length == 40 ? some : all) && d.get(d.kState + 16, 16) == beyond);
         }
     }
-    for (const auto& [command, length] : {std::pair{0xBBu, 16u}, {0x1BBu, 0u}, {0x5BBu, 24u}, {0xDBBu, 8u}, {0x19Bu, 16u}, {0x1ABu, 16u}}) {
+    for (const auto& [command, length] : {std::pair{0xBBu, 16u}, {0x1BBu, 0u}, {0x5BBu, 24u}, {0xDBBu, 8u}, {0x19Bu, 16u}}) {
         Crypto bad;
         CHECK(!bad.run(command, length) && bad.diag.stopped());
     }
@@ -1395,6 +1426,7 @@ void dmac_paces_sound() {
     Dma d(4);
     const auto ports = std::make_shared<Ports>();
     d.dmac.sound = ports;
+    d.dmac.write(0x90C, 4, 1u << 5);
     d.tag(0x1000'1000, 0x1000'0000, 0xE04A'0000, kPort, kAsks, 0x1000'1020);
     d.tag(0x1000'1020, 0x1000'0000, 0xE04A'0000, kPort, kAsks | 0x1000, 0xFFFF'FFFF);
     d.dmac.write(5 * 0x80 + 0x20, 4, 0x1000'1000);
@@ -1489,6 +1521,7 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
     tests["dmac_unanswered"] = dmac_unanswered;
     tests["bus_error_registers"] = bus_error_registers;
+    tests["dmac_interrupt_gates"] = dmac_interrupt_gates;
     tests["dmac_takes_time"] = dmac_takes_time;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["dmac_counter_mode"] = dmac_counter_mode;

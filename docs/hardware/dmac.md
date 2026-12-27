@@ -14,7 +14,7 @@ HMAC, CMAC and random numbers. They are not MMU-aware: every address is physical
 | DMAC1 | `0xE3010000` | 0x72, 0x73 | same |
 | DMAC2 | `0xE5000000` | 0x74, 0x75 | video crossbar, perhaps GPU; faster for CDRAM |
 | DMAC3 | `0xE5010000` | 0x76, 0x77 | same |
-| DMAC4 | `0xE0400000` | 0x78-0x7B | 16 channels; one interrupt per four channels |
+| DMAC4 | `0xE0400000` | 0x78-0x7B | 16 channels; one interrupt for each of its gates |
 | DMAC5 | `0xE0410000` | 0x7C, 0x7D | crypto; has a 32-slot keyring at `0xE04E0000` |
 | DMAC6 | `0xE50C0000` | 0x7E, 0x7F | devkit SoC only |
 | Bigmac | `0xE0050000` | none known | Cmep only; uses the SBL keyring |
@@ -56,9 +56,13 @@ Two-channel devices: channels at 0x000 and 0x080; 0x100 and 0x104 unknown (set t
 SMC 0x168 and 0x169); 0x110 bus error address, 0x114 bus error attribute, 0x118 and
 0x11C the secure pair.
 
-DMAC4: sixteen channels from 0x000 to 0x7FF; the same block at 0x800-0x81C; interrupt
-gates at 0x900 + 8n (active mask, enable mask) for channel groups 0-3, 4-7, 8-11,
-12-15; four more unknown gates at 0x920.
+DMAC4: sixteen channels from 0x000 to 0x7FF; the same block at 0x800-0x81C; four interrupt
+gates at 0x900 + 8n, a word that tells which channels ask and a mask of those that may, one
+gate to an interrupt; four more at 0x920, which TrustZone sets the same way (STANDINS 82).
+The wiki gives each gate four channels of its own. The firmware says otherwise: it writes
+`0xFFFF` to the first mask and 0 to the other three, looks through all sixteen channels
+whichever gate asked, and takes a channel it gives up out of all four. So every gate is open
+to every channel, and all of them come through interrupt 0x78. Tested by `dmac_interrupt_gates`.
 
 DMAC5: as the two-channel layout, plus external keys of 0x40 bytes (up to 256 bits
 used) at 0x200 for channel 0 and 0x280 for channel 1.

@@ -84,7 +84,7 @@ this page, it is a bug.
 | 78 | Mailbox words 2 and 3 are only cleared: `+0x48`, `+0x4C`, `+0x58`, `+0x5C` take all ones and `+0x18`, `+0x1C` take 0, with no effect; a value in any of them stops the run | Two more channels, presumably with interrupts of their own | `Mailbox` | Software that uses them |
 | 79 | The second and third SD controllers (`0xE0C00000`, `0xE0C10000`) have nothing in them | A game card, and the Wi-Fi chip, which every console has | `VitaMachine` (`src/machine/vita_machine.cpp`) | Models of the two |
 | 80 | Without `--arm-watch` the VFP interrupt registers (`0xE3320000`, a page for each core) take what the kernel writes and trap nothing, and the record of the core's last 32 branches (from `+0x200`), which the kernel puts into the report of a crash, is empty. With it both work by what the kernel makes of them. Guessed: that the first word of a branch is CONTEXTIDR, that every exception ends the record, that beginning anew forgets it, and that the last flags stay until they are cleared | A crash report of a kit with its branches | `CoreWatch` (`src/hw/arm/core_watch.cpp`); `docs/hardware/cortex-a9.md` | A program that relies on such a trap |
-| 82 | DMA controller 4 takes the kernel's interrupt gates (`+0x904` to `+0x91C`) and raises no interrupt | An interrupt when a channel is done or fails | `map_settings_blocks`; `docs/hardware/dmac.md` | A model of the controller |
+| 82 | Of DMA controller 4's gates the first word shows only the channels its mask lets through, and the four that TrustZone sets (`+0x920`) keep what is written and do nothing | Whether a shut gate shows its channels as well; what TrustZone's gates are for: channels that are secure, presumably, which nothing here uses | `Dmac::lines` (`src/hw/soc/dmac.cpp`); `docs/hardware/dmac.md` | Software that makes a channel secure, or a program on a console that shuts a gate |
 | 83 | The syscon's flash holds the blocks the update has. The rest is erased (0xFF): the resident updater at `0x1000`-`0xBFFF`, and what lies between and behind the update's blocks | What a real chip has there | `syscon_flash_image` (`src/firmware/syscon_update.cpp`); `docs/hardware/ernie.md`. Three instructions of it run so far (`k0r_real_start`) | A dump of a development kit's syscon |
 | 84 | The flash routines in the syscon's mask ROM are host code. They work on blocks 240-255 only and take no time. With `--device-times` they take the shortest that the maker's manual gives for the self programming functions (U19484EE2V0AN00, for the 78K0R/Kx3-L among others), less 700 clocks for what a function does around the call, and an interrupt waits in them as long as it says | The library in the chip | `src/hw/syscon/flash_library.cpp`; `docs/hardware/ernie.md` | A dump of the mask ROM |
 | 85 | The syscon's instruction times are the manual's. Left out: wait states of the flash, and the one-clock wait after a register is written and then used as an address (manual 7.2.5). Entering an interrupt takes 9 clocks, the least that the device's manual gives. AC is cleared where the manual leaves it undefined. Oscillators are stable at once, and the chip runs at 8 MHz from its first instruction. With `--device-times` the wait is there, the chip starts at 4 MHz, and its crystal and the change of its flash's speed take the time of the 78K0R/Kx3-L's manual, which is taken to be the chip's family; left out is still how long the crystal needs to begin, and the few clocks of a switch. The RTC interrupts first 0.5 s after it is started and keeps no time. Clock gates are stored and gate nothing | The chip's own times | `src/cpu/rl78/`; `docs/hardware/k0r.md`. A loader's time-out in stage 5 would show it | The device's manual, or a measurement |
@@ -214,7 +214,7 @@ this page, it is a bug.
 | 220 | The adapter's resets, flushes, PHY and EEPROM end at once and the link is always up at 100 Mbit. With `--device-times` the link comes only after the two ends have agreed on it: 1.2 s of silence where the chip begins anew, then six bursts of 14 ms, all within what IEEE 802.3 allows. LEDs, GPIO, flow control, VLAN and the bulk-in delay are storage. The revision's low half is 0 | Their times and effects | the same; `lan9500_start`, `lan9500_phy`, `lan9500_link_takes_time` | The data sheet; a real one |
 | 221 | The adapter's receive queue holds 20 KB and drops what does not fit. Empty, it answers "not now" when bit 0x1000 of HW_CFG is set, else an empty packet. The two checksum bytes are the sum of all behind the Ethernet header, high byte first | The chip's. The driver's own arithmetic fixes the lengths | the same; `lan9500_queue`, `lan9500_receive` | The same |
 | 222 | A USB host looks at its lists 125 us after something moved, else after 1 ms, 13 packets at most, or with `--device-times` the 7500 bytes that a microframe has, and one for each queue head in turn. A port enables as its reset ends. A device pulled out fails its transfers for 100 ms | The controller's pace and prefetching, and its port's times | `src/hw/usb/host_ports.cpp`, `ehci_lists.cpp`; `ehci_*` | Synopsys' manual; a measurement |
-| 223 | Queue heads and their transfers only; an active isochronous or split transfer and suspend stop the run. PING and the NAK counter have no effect | Cameras, slow devices behind a fast hub | the same; `ehci_unknown` | Such a device |
+| 223 | Queue heads and their transfers only; an active isochronous or split transfer and suspend stop the run. PING and the NAK counter have no effect. The firmware does not suspend a port when the console sleeps with the network adapter in it | Cameras, slow devices behind a fast hub | the same; `ehci_unknown` | Such a device |
 | 224 | The router and the network behind it are ours: one /24, answers after 200 us, a lease of a day, its parts looked at once each 1 ms. TCP: segments of 1460 bytes, at most 8 each ms, repeats after 1 to 8 s, no other options, what comes early is dropped. No IPv6, no ping to the outside | A real network | `src/host/net/router*.cpp`; `router_*` | Not hardware: a choice |
 | 225 | With `--network internet` names of PlayStation Network are refused, and this PC and (without `--network-lan`) the home network cannot be reached. The PC's addresses are read again every 5 s | - | `src/host/net/name_filter.cpp`, `outside.cpp`; `name_filter`, `outside_refusal` | The owner's choice |
 | 226 | With `--network internet` a run follows the PC's network and clock and is not repeatable; its recording is | - | `src/host/net/outside.cpp`, `net_record.cpp`; `net_replay*` | - |
@@ -325,28 +325,34 @@ this page, it is a bug.
 
 ## What the open ones wait for
 
-Every entry of the table above, once, by what keeps it from being replaced (2026-12-27). As far
-as we can see, none waits for work that could be done without the thing its group names.
+Every entry of the table above, once, by what keeps it from being replaced (2026-12-27). As far as
+we can see, none waits for work that could be done without the thing its group names.
 
-**A more accurate version exists, behind a switch** (39). The switch is named in the row;
+**A more accurate version exists, behind a switch** (41). The switch is named in the row;
 `--accurate` puts on all that belong to the Vita's timing. What a row leaves open after that is in
 the row.
-21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170, 171,
-183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 359.
+21, 34, 40, 44, 45, 51, 55, 56, 60, 77, 80, 84, 85, 96-98, 102-105, 116, 135, 136, 165-168, 170,
+171, 183, 210, 214, 220, 222, 260, 262, 275, 314, 320, 321, 359.
 
-**Needs a part to measure or to copy from** (194). A development kit, a console, a card, a chip or a
+**Needs a part to measure or to copy from** (198). A development kit, a console, a card, a chip or a
 dump of one: no source we have says what the real one does.
-1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 39, 41, 42, 50, 54, 58, 64, 68, 70, 71, 73, 76, 83,
-87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151, 153, 154,
-158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209, 211-213,
-216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276, 277,
-280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358, 363-374,
-377-381, 385, 387-397.
+1, 3-11, 13, 16, 18-20, 23-27, 30, 31, 35, 36, 39, 41, 42, 50, 54, 58, 64, 65, 68, 70, 71, 73, 76,
+82, 83, 87-94, 99-101, 106, 108, 111-113, 117, 123-125, 128-130, 132, 137-139, 141, 142, 144, 151,
+153, 154, 158, 160-163, 169, 173-176, 178, 179, 181, 182, 187-190, 192, 195, 196, 199-204, 206-209,
+211-213, 216, 218, 219, 221, 227, 230, 233-236, 238, 246-256, 261, 263, 266, 268, 272, 274, 276,
+277, 280-286, 288, 292, 296-298, 304-307, 310, 315, 317-319, 323-325, 336-338, 342-345, 358,
+363-374, 377-381, 385, 387-398.
 
-**Not described anywhere, and no program we have uses it** (39). There is nothing to build from and
+**Not described anywhere, and no program we have uses it** (30). There is nothing to build from and
 nothing to try it with yet.
-22, 28, 29, 32, 33, 36, 38, 43, 46, 48, 53, 57, 59, 65, 69, 72, 75, 78, 80, 82, 95, 114, 119-122,
-127, 131, 133, 134, 140, 145, 164, 223, 269, 278, 279, 316, 321.
+22, 28, 29, 32, 33, 38, 43, 46, 48, 53, 57, 59, 69, 72, 75, 78, 95, 114, 119-122, 127, 131, 133,
+134, 140, 145, 278, 316.
+
+**Described in public, but nothing here has a use for it** (4). Transfers for USB cameras and sound
+devices (223, 269), of which the emulator has none and which it would get from the PC's own only by
+the owner's decision; a trace that no tool reads (164); a way of the network adapter that Sony's
+driver does not take (279). Each stops the run or says so if something does ask.
+164, 223, 269, 279.
 
 **Needs a decision by the owner** (6). A licence agreement, an activation, a model of the radio
 chip, a game card or a card's certificate.

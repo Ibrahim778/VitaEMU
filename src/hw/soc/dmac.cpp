@@ -70,11 +70,21 @@ void Dmac::reset() {
     lines();
 }
 
-void Dmac::lines() {
-    std::uint32_t levels = 0;
+std::uint32_t Dmac::asking() const {
+    std::uint32_t channels = 0;
     for (std::size_t c = 0; c < channels_.size(); c++)
-        if (channels_[c].interrupt)
-            levels |= 1u << (channels_.size() == 16 ? c / 4 : c);
+        channels |= (channels_[c].interrupt ? 1u : 0u) << c;
+    return channels;
+}
+
+// A line for each channel; the one with sixteen has a line for each of its gates.
+void Dmac::lines() {
+    std::uint32_t levels = asking();
+    if (channels_.size() == 16) {
+        const std::uint32_t channels = std::exchange(levels, 0);
+        for (unsigned gate = 0; gate < 4; gate++)
+            levels |= (channels & gates_[gate] ? 1u : 0u) << gate;
+    }
     const std::uint32_t changed = levels ^ levels_;
     levels_ = levels;
     for (unsigned line = 0; line < 4; line++)
@@ -455,13 +465,8 @@ std::uint32_t Dmac::read(Addr offset, unsigned size) {
     } else if (offset == common_ || offset == common_ + 4) {
         return settings_[(offset - common_) / 4];
     } else if (channels_.size() == 16 && offset >= 0x900 && offset < 0x940) {
-        if (offset & 4)
-            return gates_[(offset - 0x900) / 8];
-        std::uint32_t active = 0;
-        const unsigned group = (offset - 0x900) / 8;
-        for (unsigned c = 0; group < 4 && c < 4; c++)
-            active |= (channels_[4 * group + c].interrupt ? 1u : 0u) << (4 * group + c);
-        return active;
+        const unsigned gate = (offset - 0x900) / 8;
+        return offset & 4 ? gates_[gate] : gate < 4 ? asking() & gates_[gate] : 0;
     }
     throw UnmappedOffset(name(), offset);
 }
@@ -508,7 +513,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     } else if (channels_.size() == 16 && offset >= 0x900 && offset < 0x940 && (offset & 4)) {
         gates_[(offset - 0x900) / 8] = value;
-        return;
+        return lines();
     } else if (random_ && offset >= 0x200 && offset < 0x300 && !(offset & 0x40)) {
         for (unsigned n = 0; n < 4; n++)
             channels_[(offset - 0x200) / 0x80].external_key[offset % 0x80 + n] = static_cast<std::uint8_t>(value >> 8 * n);

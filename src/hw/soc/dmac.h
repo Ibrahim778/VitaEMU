@@ -119,6 +119,7 @@ private:
     std::uint32_t next(const Channel& channel) const;
     void cancel(Channel& channel);
     void stop(const Tag& tag, const char* why);
+    std::uint32_t asking() const;  // a bit for each channel with an interrupt that was not taken back
     void lines();
 
     const std::string name_;
@@ -129,7 +130,8 @@ private:
     Random* random_;
     std::vector<Channel> channels_;
     const Addr common_;                        // where the registers behind the channels begin
-    std::uint32_t settings_[2] = {}, gates_[8] = {};
+    std::uint32_t settings_[2] = {};
+    std::uint32_t gates_[8] = {};              // the last four are TrustZone's
     std::uint32_t levels_ = 0;
     std::uint32_t lost_ = 0;                   // the transfer being carried out was told to on_unanswered
 };
