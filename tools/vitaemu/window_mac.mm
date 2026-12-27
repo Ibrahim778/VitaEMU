@@ -91,13 +91,19 @@ struct Shared {
         if (code == 'R' && down) motion_keys::flat(controls.motion);
         if (code == 'T' && down && !again) motion_keys::upright(controls.motion);
         if (code == 'G') controls.motion.shake = down;
-        for (const auto& k : kKeys)
+        for (const auto& k : kKeys) {
             if (k.key == code) controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
-        for (const auto& s : kSticks)
-            if (s.key == code)
-                controls.sticks[s.axis] = down                                 ? s.value
-                                          : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80}
-                                                                               : controls.sticks[s.axis];
+        }
+        for (const auto& s : kSticks) {
+            if (s.key == code) {
+                auto& stick = controls.sticks[s.axis];
+                if (down) {
+                    stick = s.value;
+                } else if (stick == s.value) {
+                    stick = 0x80;
+                }
+            }
+        }
     }
     void finger(NSPoint at, NSSize area, bool two) {
         const std::lock_guard hold(lock);
@@ -147,7 +153,8 @@ int key_of(NSEvent* event) {
     NSString* const text = event.charactersIgnoringModifiers.uppercaseString;
     if ((event.modifierFlags & NSEventModifierFlagCommand) || text.length == 0) return 0;
     const unichar c = [text characterAtIndex:0];
-    return c == '=' ? '+' : c == '_' ? '-' : c;  // the same keys, with Shift and without
+    if (c == '=') return '+';  // the same keys, with Shift and without
+    return c == '_' ? '-' : c;
 }
 }  // namespace
 

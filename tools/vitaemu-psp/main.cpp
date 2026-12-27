@@ -19,8 +19,7 @@
 #include "hw/psp/psp_bench.h"
 #include "window.h"
 
-using namespace vitaemu;
-
+namespace vitaemu {
 namespace {
 
 constexpr Picoseconds kSecond = 1'000'000'000'000;
@@ -131,7 +130,7 @@ int program(int argc, char** argv) {
         if (a == "--window") {
             window = true;
         } else if (a == "--interpreter") {
-            vitaemu::Allegrex::translated_by_default = false;
+            Allegrex::translated_by_default = false;
         } else if (a == "--psp-times") {
             times = true;
         } else if (a == "--psp-exact") {
@@ -171,10 +170,11 @@ int program(int argc, char** argv) {
 }
 
 }  // namespace
+}  // namespace vitaemu
 
 int main(int argc, char** argv) {
     bool window = false;
     for (int i = 1; i < argc; i++)
         window = window || std::strcmp(argv[i], "--window") == 0;
-    return beside_the_window(window, [&] { return program(argc, argv); });
+    return beside_the_window(window, [&] { return vitaemu::program(argc, argv); });
 }

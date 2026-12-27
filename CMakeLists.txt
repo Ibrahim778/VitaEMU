@@ -89,7 +89,6 @@ if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR
         GIT_SUBMODULES ""
         SOURCE_SUBDIR none)  # nothing in it is built
     FetchContent_MakeAvailable(simde)
-    include_directories(SYSTEM ${simde_SOURCE_DIR})
 endif()
 
 add_library(vitaemu_common STATIC
@@ -99,6 +98,9 @@ add_library(vitaemu_common STATIC
     src/common/lane.cpp
     src/common/png.cpp)
 target_include_directories(vitaemu_common PUBLIC src)
+if(simde_SOURCE_DIR)
+    target_include_directories(vitaemu_common SYSTEM PUBLIC ${simde_SOURCE_DIR})
+endif()
 target_link_libraries(vitaemu_common PRIVATE $<$<PLATFORM_ID:Windows>:dbghelp>)
 
 add_library(vitaemu_crypto STATIC
@@ -157,7 +159,7 @@ target_link_libraries(vitaemu_core PUBLIC vitaemu_common)
 # Writing machine code for the PC: what the translators of the processors share.
 add_library(vitaemu_jit STATIC
     src/cpu/jit/code_memory.cpp)
-target_include_directories(vitaemu_jit PUBLIC src)
+target_link_libraries(vitaemu_jit PUBLIC vitaemu_common)
 
 add_library(vitaemu_mep STATIC
     src/cpu/mep/bin_writer.cpp
@@ -467,18 +469,28 @@ add_library(vitaemu_kit STATIC
     src/host/kit/kit_text.cpp)
 target_link_libraries(vitaemu_kit PUBLIC vitaemu_net vitaemu_hw)
 
+# The window with the screen and the buttons, which two programs show.
 if(APPLE)
     enable_language(OBJCXX)
     set(CMAKE_OBJCXX_STANDARD 20)
-    set(window_source tools/vitaemu/window_mac.mm)
-    set_source_files_properties(${window_source} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    add_library(vitaemu_window STATIC
+        tools/vitaemu/window_mac.mm)
+    target_compile_options(vitaemu_window PRIVATE -fobjc-arc)
 else()
-    set(window_source tools/vitaemu/window.cpp)
+    add_library(vitaemu_window STATIC
+        tools/vitaemu/window.cpp)
 endif()
+target_include_directories(vitaemu_window PUBLIC tools/vitaemu)
+target_link_libraries(vitaemu_window
+    PUBLIC
+        vitaemu_hw
+    PRIVATE
+        $<$<PLATFORM_ID:Windows>:winmm>
+        "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
+
 add_executable(vitaemu
     tools/vitaemu/main.cpp
-    tools/vitaemu/speaker.cpp
-    ${window_source})
+    tools/vitaemu/speaker.cpp)
 target_link_libraries(vitaemu PRIVATE
     vitaemu_machine
     vitaemu_kit
@@ -486,8 +498,8 @@ target_link_libraries(vitaemu PRIVATE
     vitaemu_outside
     vitaemu_usb_bridge
     vitaemu_usb_folder
-    $<$<PLATFORM_ID:Windows>:winmm>
-    "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
+    vitaemu_window
+    $<$<PLATFORM_ID:Windows>:winmm>)
 
 # A faster vitaemu, which tools/fast-build.ps1 makes: built to record, run once, and built again with the record.
 # Only the parts that every run spends its time in take part, as the linker makes small and slow what the
@@ -531,15 +543,10 @@ if(VITAEMU_PROFILE)
                        "${compiler_directory}/pgort140.dll" $<TARGET_FILE_DIR:vitaemu>)
 endif()
 
-# The bench for the PSP hardware: our own programs only; the window is vitaemu's.
+# The bench for the PSP hardware: our own programs only.
 add_executable(vitaemu-psp
-    tools/vitaemu-psp/main.cpp
-    ${window_source})
-target_include_directories(vitaemu-psp PRIVATE tools/vitaemu)
-target_link_libraries(vitaemu-psp PRIVATE
-    vitaemu_psp
-    $<$<PLATFORM_ID:Windows>:winmm>
-    "$<$<PLATFORM_ID:Darwin>:-framework Cocoa>")
+    tools/vitaemu-psp/main.cpp)
+target_link_libraries(vitaemu-psp PRIVATE vitaemu_psp vitaemu_window)
 
 add_executable(vitaemu-kit
     tools/vitaemu-kit/main.cpp)

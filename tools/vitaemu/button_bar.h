@@ -35,7 +35,9 @@ struct Box {
 inline Box place(unsigned item, int width, int top, int dpi) {
     const auto scaled = [&](int v) { return v * dpi / 96; };
     const auto gap = [](unsigned before) {
-        return before == 0 ? 0 : kItems[before].what == What::Side ? kApart : kBetween;
+        if (before == 0)
+            return 0;
+        return kItems[before].what == What::Side ? kApart : kBetween;
     };
     int all = 0;
     int left = 0;

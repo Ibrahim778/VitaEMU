@@ -89,6 +89,6 @@ void Speaker::play(const std::vector<std::int16_t>& samples) {
 struct Speaker::State {};
 Speaker::Speaker() = default;
 Speaker::~Speaker() = default;
-void Speaker::play(const std::vector<std::int16_t>&) {}
+void Speaker::play(const std::vector<std::int16_t>& /*samples*/) {}
 
 #endif

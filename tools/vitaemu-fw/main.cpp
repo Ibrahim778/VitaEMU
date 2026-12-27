@@ -29,8 +29,7 @@
 #include "firmware/syscon_update.h"
 #include "storage/exfat_volume.h"
 
-using namespace vitaemu;
-
+namespace vitaemu {
 namespace {
 
 void usage(std::FILE* to) {
@@ -296,8 +295,8 @@ int console_motion(const std::string& dir, const std::string& pup_path, const st
 }
 
 int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
-    const bool to_image = options.count("image") != 0;
-    const bool to_overlay = options.count("overlay") != 0;
+    const bool to_image = options.contains("image");
+    const bool to_overlay = options.contains("overlay");
     if (to_image == to_overlay)
         throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
     const std::string& dir = need(options, "console");
@@ -430,9 +429,7 @@ int stage0(const Options& options, const std::string& keys_option) {
     return 0;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int program(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failure ends with a message and an exit status, never a dialog box.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
@@ -477,51 +474,58 @@ int main(int argc, char** argv) {
         return 2;
     }
 
+    const std::string& command = positional[0];
+    if ((!dips.empty() || release) &&
+        !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
+                                   (positional.size() == 4 && positional[1] == "import")))) {
+        throw UsageError(
+            "--dip and --release go with console new and console import: they are set when a console is made");
+    }
+    if (command == "info" && positional.size() == 2) {
+        const Bytes file = read_file(positional[1]);
+        const Pup pup = parse_pup(file);
+        std::printf("PUP format %u, firmware 0x%08X, build %u, %zu entries\n", pup.format_version, pup.firmware_version,
+                    pup.build, pup.entries.size());
+        for (std::size_t i = 0; i < pup.entries.size(); i++) {
+            const PupEntry& e = pup.entries[i];
+            std::printf("  [%2zu] type 0x%04llx  %10llu bytes  %s\n", i, static_cast<unsigned long long>(e.type),
+                        static_cast<unsigned long long>(e.size), e.name.c_str());
+        }
+        return 0;
+    }
+    if (command == "unpack" && positional.size() == 3)
+        return print_report(unpack_pup(positional[1], positional[2], load_keys(keys_dir)));
+    if (command == "slb2" && positional.size() == 3)
+        return print_report(unpack_slb2(positional[1], positional[2], load_keys(keys_dir)));
+    if (command == "syscon" && positional.size() == 2)
+        return syscon(positional[1], keys_dir);
+    if (command == "console" && positional.size() == 3 && positional[1] == "new")
+        return console_new(positional[2], options, release, dips);
+    if (command == "console" && positional.size() == 4 && positional[1] == "import")
+        return console_new(positional[2], options, release, dips, positional[3]);
+    if (command == "console" && positional.size() == 4 && positional[1] == "card")
+        return console_card(positional[2], positional[3]);
+    if (command == "console" && positional.size() == 4 && positional[1] == "motion")
+        return console_motion(positional[2], positional[3], keys_dir);
+    if (command == "install" && positional.size() == 2)
+        return install(positional[1], options, keys_dir);
+    if (command == "patch" && positional.size() == 2)
+        return patch(positional[1], options, keys_dir);
+    if (command == "put" && positional.size() == 3)
+        return put_file(positional[1], positional[2], options, keys_dir);
+    if (command == "stage0" && positional.size() == 1)
+        return stage0(options, keys_dir);
+    usage(stderr);
+    return 2;
+}
+
+}  // namespace
+}  // namespace vitaemu
+
+int main(int argc, char** argv) {
     try {
-        const std::string& command = positional[0];
-        if ((!dips.empty() || release) &&
-            !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
-                                       (positional.size() == 4 && positional[1] == "import")))) {
-            throw UsageError(
-                "--dip and --release go with console new and console import: they are set when a console is made");
-        }
-        if (command == "info" && positional.size() == 2) {
-            const Bytes file = read_file(positional[1]);
-            const Pup pup = parse_pup(file);
-            std::printf("PUP format %u, firmware 0x%08X, build %u, %zu entries\n", pup.format_version,
-                        pup.firmware_version, pup.build, pup.entries.size());
-            for (std::size_t i = 0; i < pup.entries.size(); i++) {
-                const PupEntry& e = pup.entries[i];
-                std::printf("  [%2zu] type 0x%04llx  %10llu bytes  %s\n", i, static_cast<unsigned long long>(e.type),
-                            static_cast<unsigned long long>(e.size), e.name.c_str());
-            }
-            return 0;
-        }
-        if (command == "unpack" && positional.size() == 3)
-            return print_report(unpack_pup(positional[1], positional[2], load_keys(keys_dir)));
-        if (command == "slb2" && positional.size() == 3)
-            return print_report(unpack_slb2(positional[1], positional[2], load_keys(keys_dir)));
-        if (command == "syscon" && positional.size() == 2)
-            return syscon(positional[1], keys_dir);
-        if (command == "console" && positional.size() == 3 && positional[1] == "new")
-            return console_new(positional[2], options, release, dips);
-        if (command == "console" && positional.size() == 4 && positional[1] == "import")
-            return console_new(positional[2], options, release, dips, positional[3]);
-        if (command == "console" && positional.size() == 4 && positional[1] == "card")
-            return console_card(positional[2], positional[3]);
-        if (command == "console" && positional.size() == 4 && positional[1] == "motion")
-            return console_motion(positional[2], positional[3], keys_dir);
-        if (command == "install" && positional.size() == 2)
-            return install(positional[1], options, keys_dir);
-        if (command == "patch" && positional.size() == 2)
-            return patch(positional[1], options, keys_dir);
-        if (command == "put" && positional.size() == 3)
-            return put_file(positional[1], positional[2], options, keys_dir);
-        if (command == "stage0" && positional.size() == 1)
-            return stage0(options, keys_dir);
-        usage(stderr);
-        return 2;
-    } catch (const UsageError& e) {
+        return vitaemu::program(argc, argv);
+    } catch (const vitaemu::UsageError& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 2;
     } catch (const std::exception& e) {

@@ -13,6 +13,10 @@ public:
     // Throws std::runtime_error if there cannot be a window.
     explicit Window(bool has_monitor = false, bool monitor_first = false);
     ~Window();  // closes it
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    Window(Window&&) = delete;
+    Window& operator=(Window&&) = delete;
     void show(const vitaemu::Picture& picture);
     void show_later(std::function<void(vitaemu::Picture&)> draw);  // on a thread of the window's
     vitaemu::Controls controls() const;                            // what the keys and the mouse hold now

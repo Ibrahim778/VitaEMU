@@ -1,9 +1,8 @@
 // vitaemu: runs the emulated console. So far: the security processor, from the first
 // loader's hand-over into second_loader, and the ARM cores once second_loader lets them go.
 #ifdef _MSC_VER
-#ifdef _MSC_VER
 #include <windows.h>
-#endif
+
 #include <crtdbg.h>
 #include <cstdlib>
 #endif
@@ -43,8 +42,7 @@
 #include "speaker.h"
 #include "window.h"
 
-using namespace vitaemu;
-
+namespace vitaemu {
 namespace {
 
 void usage(std::FILE* to) {
@@ -310,9 +308,9 @@ SleepsOver sleeps_over(const Options& options, const Console& console) {
     bytes(console.nvs());
     bytes(console.scratchpad());
     bytes(console.motion_flash());
-    if (console.clock()) {
-        number(console.clock()->half_seconds);
-        number(console.clock()->stopped);
+    if (const auto& clock = console.clock()) {
+        number(clock->half_seconds);
+        number(clock->stopped);
     }
     for (const char* name : {"image", "overlay", "memory-stick", "sd-card", "sd-adapter", "memory-card"}) {
         const auto it = options.find(name);
@@ -395,7 +393,7 @@ RunRequest request_from(const Options& options) {
     }
     if (const auto it = options.find("network"); it != options.end()) {
         const bool internet = it->second == "internet";
-        const bool lan = options.count("network-lan") != 0;
+        const bool lan = options.contains("network-lan");
         if (lan && !internet)
             throw UsageError("--network-lan needs --network internet");
         request.imported_online = options.contains("network-imported");
@@ -409,11 +407,12 @@ RunRequest request_from(const Options& options) {
                                                 internet ? make_outside(lan) : nullptr);
             };
         } else {
-            const std::filesystem::path file = it->second;
+            std::filesystem::path file = it->second;
             std::error_code ec;
             if (!std::filesystem::is_regular_file(file, ec))
                 throw UsageError("--network takes test, internet or a recording: there is no file " + it->second);
-            request.network = [file](const RunRequest::Say&, RunRequest::Say trace, RunRequest::Say stop) {
+            request.network = [file = std::move(file)](const RunRequest::Say&, RunRequest::Say trace,
+                                                       RunRequest::Say stop) {
                 return make_net_replay(file, std::move(stop), std::move(trace));
             };
         }
@@ -463,11 +462,11 @@ RunRequest request_from(const Options& options) {
                 return std::make_unique<QcmaBridge>(scheduler, std::move(log));
             };
         } else {
-            const std::filesystem::path folder = it->second;
+            std::filesystem::path folder = it->second;
             std::error_code ec;
             if (!std::filesystem::is_directory(folder, ec))
                 throw UsageError("--usb takes qcma, or a folder: there is none at " + it->second);
-            request.usb = [folder](Scheduler& scheduler, UsbLog log, std::int64_t from) {
+            request.usb = [folder = std::move(folder)](Scheduler& scheduler, UsbLog log, std::int64_t from) {
                 return std::make_unique<FolderHost>(folder, scheduler, std::move(log), [from, &scheduler] {
                     return from + static_cast<std::int64_t>(scheduler.now() / 1'000'000'000'000);
                 });
@@ -513,6 +512,13 @@ RunRequest request_from(const Options& options) {
     request.measure = options.contains("measure");
     request.arm_fresh = options.contains("arm-fresh");
     return request;
+}
+
+// The option that names the file for the memory card slot.
+const char* slot_option(const RunRequest& request) {
+    if (request.sd_card)
+        return "sd-card";
+    return request.sd_adapter ? "sd-adapter" : "memory-stick";
 }
 
 int run(const Options& options) {
@@ -587,10 +593,7 @@ int run(const Options& options) {
             throw UsageError(std::string("--sd-wiring: ") + e.what());
         }
     }
-    if (const auto it = options.find(request.sd_card      ? "sd-card"
-                                     : request.sd_adapter ? "sd-adapter"
-                                                          : "memory-stick");
-        it != options.end()) {
+    if (const auto it = options.find(slot_option(request)); it != options.end()) {
         const bool keep = options.contains("keep-writes");
         request.memory_stick = FileBlockDevice::open(it->second, keep);
         if (!keep)
@@ -602,22 +605,24 @@ int run(const Options& options) {
     const std::filesystem::path keys_at = key_dir(options);
     const KeysPage page = KeysPage::load(keys_at / "keys_page.txt");
     const MachineKeys keys = machine_keys_from(page);
-    if (syscon_firmware)
-        request.syscon = ernie_config_for(console, page);
-    if (battery != options.end())
-        request.syscon->battery_percent = static_cast<unsigned>(percent);
-    if (syscon_firmware && options.contains("keep-writes")) {
-        const auto now = [] { return static_cast<std::uint64_t>(std::time(nullptr)); };
-        if (console.clock())
-            request.syscon->clock = console.clock()->at(now());
-        request.keep_syscon = [&console, &options, now](const ErnieBoard::Memory& memory) {
-            console.nvs().assign(memory.nvs.begin(), memory.nvs.begin() + kNvsSize);
-            console.scratchpad() = memory.scratchpad;
-            console.clock() = Console::Clock{memory.clock, now()};
-            console.save_syscon(options.at("console"));
-        };
-    } else if (syscon_firmware && console.clock()) {
-        request.syscon->clock = console.clock()->half_seconds;  // the same run every time
+    if (syscon_firmware) {
+        ErnieConfig& chip = request.syscon.emplace(ernie_config_for(console, page));
+        if (battery != options.end())
+            chip.battery_percent = static_cast<unsigned>(percent);
+        const auto& clock = console.clock();
+        if (options.contains("keep-writes")) {
+            const auto now = [] { return static_cast<std::uint64_t>(std::time(nullptr)); };
+            if (clock)
+                chip.clock = clock->at(now());
+            request.keep_syscon = [&console, &options, now](const ErnieBoard::Memory& memory) {
+                console.nvs().assign(memory.nvs.begin(), memory.nvs.begin() + kNvsSize);
+                console.scratchpad() = memory.scratchpad;
+                console.clock() = Console::Clock{memory.clock, now()};
+                console.save_syscon(options.at("console"));
+            };
+        } else if (clock) {
+            chip.clock = clock->half_seconds;  // the same run every time
+        }
     }
     if (syscon_firmware && console.motion_flash().empty())
         std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
@@ -645,6 +650,7 @@ int run(const Options& options) {
         request.psp_keys = KeyStore::load_sceutils_dir(keys_at.string());
     } catch (const std::runtime_error&) {
         // No sceutils files there: nothing but the PSP side's crypto engine would miss them.
+        request.psp_keys.reset();
     }
     request.out = [](const std::string& line) {
         std::printf("%s\n", line.c_str());
@@ -785,10 +791,11 @@ int program(int argc, char** argv) {
 }
 
 }  // namespace
+}  // namespace vitaemu
 
 int main(int argc, char** argv) {
     bool window = false;
     for (int i = 1; i < argc; i++)
         window = window || std::strcmp(argv[i], "--window") == 0;
-    return beside_the_window(window, [&] { return program(argc, argv); });
+    return beside_the_window(window, [&] { return vitaemu::program(argc, argv); });
 }

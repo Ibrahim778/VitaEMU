@@ -24,8 +24,9 @@ param(
     [Parameter(ValueFromRemainingArguments)] [string[]] $Run
 )
 $ErrorActionPreference = 'Stop'
-if (-not $Build) { $Build = Join-Path (Split-Path $PSScriptRoot) 'build-fast' }  # Windows PowerShell with -File does not know $PSScriptRoot any earlier
 $PSNativeCommandUseErrorActionPreference = $false  # exit statuses are looked at here
+# Not as the parameter's default value: Windows PowerShell with -File does not know $PSScriptRoot there.
+if (-not $Build) { $Build = Join-Path (Split-Path $PSScriptRoot) 'build-fast' }
 
 if ($Run -notcontains '--console') { throw 'Name a console, as for "vitaemu run": --console <dir> --image <file>' }
 foreach ($option in '--keep-writes', '--resume', '--seconds', '--usb') {
@@ -39,8 +40,9 @@ $cmake = "$studio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.e
 if (-not (Test-Path $cmake)) { $cmake = (Get-Command cmake -ErrorAction SilentlyContinue).Source }
 if (-not $cmake) { throw 'cmake was not found: it comes with the C++ tools of Visual Studio 2022' }
 
-function Invoke-Build([string] $step) {
-    & $cmake -S (Split-Path $PSScriptRoot) -B $Build -G 'Visual Studio 17 2022' -A x64 "-DVITAEMU_PROFILE=$step"
+function Invoke-Build {
+    param([Parameter(Mandatory)] [ValidateSet('record', 'use')] [string] $Step)
+    & $cmake -S (Split-Path $PSScriptRoot) -B $Build -G 'Visual Studio 17 2022' -A x64 "-DVITAEMU_PROFILE=$Step"
     if ($LASTEXITCODE) { throw 'the configuration failed' }
     & $cmake --build $Build --config Release --parallel --target vitaemu
     if ($LASTEXITCODE) { throw 'the build failed' }
@@ -51,7 +53,7 @@ $program = Join-Path $Build 'Release\vitaemu.exe'
 Get-ChildItem $Build -Recurse -Filter 'vitaemu!*.pgc' -ErrorAction SilentlyContinue | Remove-Item
 
 Write-Host 'Building to record...'
-Invoke-Build 'record'
+Invoke-Build -Step record
 Write-Host "Recording $Seconds seconds of a start; this program is slower than the usual one..."
 & $program run @Run --window --measure --seconds $Seconds | Out-Null
 # Its exit status says how far the start got, which does not matter here; what counts is the record.
@@ -60,5 +62,5 @@ if (-not $parts) { throw "the run left no record: try `"$program`" run with the 
 $parts | Move-Item -Destination (Split-Path $record) -Force
 
 Write-Host 'Building with the record...'
-Invoke-Build 'use'
+Invoke-Build -Step use
 Write-Host "Done: $program"

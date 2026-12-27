@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -213,9 +214,12 @@ struct Window::State {
         }
         for (const auto& s : kSticks) {
             if (s.key == code) {
-                controls.sticks[s.axis] = down                                 ? s.value
-                                          : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80}
-                                                                               : controls.sticks[s.axis];
+                auto& stick = controls.sticks[s.axis];
+                if (down) {
+                    stick = s.value;
+                } else if (stick == s.value) {
+                    stick = 0x80;
+                }
             }
         }
     }
@@ -356,6 +360,7 @@ struct Window::State {
                 keep_screenshot(pictures, across, down, now);
                 says = "Saved";
             } catch (const std::exception&) {  // the button says so
+                says = "Not saved";
             }
         }
         CoTaskMemFree(pictures);
@@ -379,15 +384,15 @@ struct Window::State {
         const RECT area = picture_area(of);
         const RECT all{0, area.bottom, area.right, area.bottom + tall};
         const auto fill = [&](const RECT& where, COLORREF colour) {
-            const HBRUSH brush = CreateSolidBrush(colour);
+            auto* const brush = CreateSolidBrush(colour);
             FillRect(to, &where, brush);
             DeleteObject(brush);
         };
         fill(all, RGB(32, 32, 32));
-        const HFONT font =
+        auto* const font =
             CreateFontA(-MulDiv(13, dpi, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                         OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
-        const HGDIOBJ before = SelectObject(to, font);
+        auto* const before = SelectObject(to, font);
         SetBkMode(to, TRANSPARENT);
         SetTextColor(to, RGB(240, 240, 240));
         for (unsigned n = 0; n < button_bar::kItems.size(); n++) {
@@ -395,10 +400,16 @@ struct Window::State {
             const button_bar::Box box = button_bar::place(n, area.right, area.bottom, dpi);
             RECT where{box.left, box.top, box.right, box.bottom};
             const bool back = item.what == button_bar::What::Side && on_the_back;
-            fill(where, pressed == n ? RGB(104, 104, 104) : back ? RGB(0, 103, 192) : RGB(60, 60, 60));
-            const char* const text = back                                             ? button_bar::kBack
-                                     : item.what == button_bar::What::Picture && says ? says
-                                                                                      : item.text;
+            COLORREF colour = back ? RGB(0, 103, 192) : RGB(60, 60, 60);
+            if (pressed == n)
+                colour = RGB(104, 104, 104);
+            fill(where, colour);
+            const char* text = item.text;
+            if (back) {
+                text = button_bar::kBack;
+            } else if (item.what == button_bar::What::Picture && says) {
+                text = says;
+            }
             DrawTextA(to, text, -1, &where, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         }
         SelectObject(to, before);
@@ -490,7 +501,7 @@ struct Window::State {
         const int y = at.top;
         const int pw = at.right - at.left;
         const int ph = at.bottom - at.top;
-        const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        auto* const black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         for (const RECT& edge :
              {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
             FillRect(to, &edge, black);
@@ -508,11 +519,11 @@ struct Window::State {
     }
 
     static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM w, LPARAM l) {
-        auto* self = reinterpret_cast<State*>(GetWindowLongPtrA(window, GWLP_USERDATA));
+        auto* self = std::bit_cast<State*>(GetWindowLongPtrA(window, GWLP_USERDATA));
         switch (message) {
         case WM_PAINT: {
             PAINTSTRUCT ps;
-            const HDC to = BeginPaint(window, &ps);
+            auto* const to = BeginPaint(window, &ps);
             if (self) {
                 self->paint(to, picture_area(window));
                 self->paint_bar(to, window);
@@ -530,7 +541,7 @@ struct Window::State {
             RECT least{0, 0, MulDiv(button_bar::kLeastWidth, dpi, 96),
                        MulDiv(button_bar::kLeastHeight + button_bar::kHeight, dpi, 96)};
             AdjustWindowRect(&least, WS_OVERLAPPEDWINDOW, FALSE);
-            reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
+            std::bit_cast<MINMAXINFO*>(l)->ptMinTrackSize = {least.right - least.left, least.bottom - least.top};
             return 0;
         }
         case WM_SYSKEYDOWN:
@@ -547,12 +558,12 @@ struct Window::State {
             return 0;
         case WM_INPUT:
             if (self)
-                self->look_at_sony(reinterpret_cast<HRAWINPUT>(l));
+                self->look_at_sony(std::bit_cast<HRAWINPUT>(l));
             return DefWindowProcA(window, message, w, l);  // which frees it
         case WM_INPUT_DEVICE_CHANGE:
             if (self && w == GIDC_REMOVAL) {
                 const std::lock_guard hold(self->lock);
-                if (reinterpret_cast<HANDLE>(l) == self->sony_device)
+                if (std::bit_cast<HANDLE>(l) == self->sony_device)
                     self->sony.reset();
             }
             return 0;
@@ -620,7 +631,7 @@ struct Window::State {
             if (self && message == WM_KILLFOCUS) {
                 self->pressed.reset();
                 self->let_go_of_button();
-                self->repaint_bar(window);
+                repaint_bar(window);
             }
             return 0;
         case WM_CLOSE:
@@ -731,10 +742,12 @@ bool Window::closed() const { return state_->closed; }
 #else
 
 struct Window::State {};
-Window::Window(bool, bool) { throw std::runtime_error("there is no window on this system yet; use --picture"); }
+Window::Window(bool /*has_monitor*/, bool /*monitor_first*/) {
+    throw std::runtime_error("there is no window on this system yet; use --picture");
+}
 Window::~Window() = default;
-void Window::show(const vitaemu::Picture&) {}
-void Window::show_later(std::function<void(vitaemu::Picture&)>) {}
+void Window::show(const vitaemu::Picture& /*picture*/) {}
+void Window::show_later(std::function<void(vitaemu::Picture&)> /*draw*/) {}
 vitaemu::Controls Window::controls() const { return {}; }
 bool Window::wants_more() const { return false; }
 bool Window::monitor() const { return false; }

@@ -17,8 +17,7 @@
 #include "host/net/net_socket.h"
 #include "hw/devkit/deci4p.h"
 
-using namespace vitaemu;
-
+namespace vitaemu {
 namespace {
 
 void usage(std::FILE* out) {
@@ -169,15 +168,13 @@ int run(std::uint16_t port, const std::string& folder, bool may_write, const std
     return program.result().value_or(1);
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int program(int argc, char** argv) {
     std::string command;
     std::map<std::string, std::string> options;
     std::vector<std::string> words;  // the program and its arguments: all that follows it
     for (int i = 1; i < argc; i++) {
         const std::string word = argv[i];
-        if (!words.empty()) {
+        if (!words.empty() || (command == "run" && word[0] != '-')) {
             words.push_back(word);
         } else if (word == "--help" || word == "-h") {
             usage(stdout);
@@ -192,8 +189,6 @@ int main(int argc, char** argv) {
             options[word] = argv[++i];
         } else if (command.empty() && word[0] != '-') {
             command = word;
-        } else if (command == "run" && word[0] != '-') {
-            words.push_back(word);
         } else {
             std::fprintf(stderr, "error: %s is not known here\n", argv[i]);
             return 2;
@@ -212,9 +207,16 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::signal(SIGINT, on_interrupt);
+    return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.contains("--write"), words)
+                : console(static_cast<std::uint16_t>(port), options["--log"]);
+}
+
+}  // namespace
+}  // namespace vitaemu
+
+int main(int argc, char** argv) {
     try {
-        return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.contains("--write"), words)
-                    : console(static_cast<std::uint16_t>(port), options["--log"]);
+        return vitaemu::program(argc, argv);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;

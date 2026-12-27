@@ -43,7 +43,7 @@ inline void upright(Motion& m) {
 // The window's title: whose picture it is if not the panel's, and pitch and roll in degrees while the
 // console is not level.
 inline std::string title(const Motion& m, bool monitor = false) {
-    const std::string name = monitor ? "VitaEMU - the monitor on HDMI" : "VitaEMU";
+    std::string name = monitor ? "VitaEMU - the monitor on HDMI" : "VitaEMU";
     if (m.pitch == 0 && m.roll == 0)
         return name;
     const auto degrees = [](int tenths) {
