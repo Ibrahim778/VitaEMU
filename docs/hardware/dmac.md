@@ -166,6 +166,7 @@ that call them. Only controller 5 has these.
 | `0x49`, `0x4A` | DES-CBC | same | nobody | yes |
 | `0x03`, `0x13` | SHA-1, SHA-256 | none | `pfsmgr`, `npdrm`, Content Manager | yes |
 | `0x23`, `0x33` | HMAC of the two | 256 | `pfsmgr`, programs of the system | yes |
+| `0x0B`, `0x2B` | SHA-224 and its HMAC, 28 bytes | none, 256 | nobody: the driver has no size for the result and refuses them | yes; between two pieces as SHA-256 |
 | `0x3B` | AES-CMAC, 16 bytes | 128, 192, 256 | `pfsmgr`: 128 bits | yes |
 | `0x04` | random numbers | none | `ss_mgr`, `msif` | yes |
 
@@ -175,8 +176,6 @@ they need a package, a memory card's check or a game's files. What is known of t
 
 These stop the run by name:
 
-- SHA-224 and its HMAC, `0x0B` and `0x2B`. The driver has no size for their result and refuses them to
-  programs. Only the wiki tells of them; how their state is kept is not known.
 - `0x11` and `0x12`, the wiki's AES-CTR, and any other mode of a cipher. A program of the system may ask the
   driver for them, since it looks only at bits 0-2 and 6; what the hardware does then is not known.
 - DES with a counter, or with 256 bits, and AES with 64 bits: the driver would pass these on as well.

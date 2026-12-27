@@ -42,18 +42,21 @@ Bytes aes_xts128_decrypt(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16
 // SHA-1 digest, 20 bytes. Only for formats that ask for it.
 Bytes sha1(ByteSpan data);
 
-// A hash, SHA-1 or SHA-256, between two of its blocks of 64 bytes. An HMAC's begins with the
+// A hash, SHA-1, SHA-224 or SHA-256, between two of its blocks of 64 bytes. An HMAC's begins with the
 // key, of up to 64 bytes, as its first block, and has the key once more at its end.
 struct HashState {
     std::array<std::uint32_t, 8> words{};  // SHA-1 has five
     std::uint64_t bytes = 0;               // that went into it
 };
-enum class HashKind { Sha1, Sha256 };
+enum class HashKind { Sha1, Sha224, Sha256 };
 HashState hash_begin(HashKind kind);
 HashState hmac_begin(HashKind kind, ByteSpan key);
 void hash_blocks(HashKind kind, HashState& state, ByteSpan blocks);  // whole blocks
 Bytes hash_end(HashKind kind, const HashState& state, ByteSpan rest);
 Bytes hmac_end(HashKind kind, const HashState& state, ByteSpan key, ByteSpan rest);
+// As the console's engines keep one in memory: the eight words and the length, 40 bytes.
+Bytes hash_kept(const HashState& state);
+HashState hash_from(ByteSpan kept);
 
 // SHA-256 digest, 32 bytes.
 Bytes sha256(ByteSpan data);

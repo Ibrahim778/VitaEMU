@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -66,6 +67,9 @@ public:
     // Whether [addr, addr + size) lies within one mapping (RAM or a single device): for a DMA
     // engine that must know a destination is wholly writable before it writes any of it.
     bool maps(Addr addr, std::uint64_t size) const;
+    // Where a transfer that read_block or write_block did not take meets nothing at all: none if what is in its
+    // way is a device, or the place where one memory ends and the next begins.
+    std::optional<Addr> hole(Addr addr, std::uint64_t size) const;
     // The bytes themselves, for what reads or writes too much to copy it; nullptr if the
     // range is not RAM within one mapping.
     std::uint8_t* ram(Addr addr, std::size_t size);

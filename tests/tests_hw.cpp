@@ -235,6 +235,11 @@ struct BigmacRig {
         for (std::size_t i = 0; i < padded.size(); i += 4)
             w(0x200 + 0x80 * ch + static_cast<Addr>(i), rd32(padded, i));
     }
+    void tag(Addr at, Addr src, Addr dst, std::uint32_t length, std::uint32_t func, Addr next, std::uint32_t keyslot = 0, Addr iv = 0) {
+        const std::uint32_t words[8] = {src, dst, length, func, keyslot, iv, 0, next};
+        for (unsigned n = 0; n < 8; n++)
+            CHECK(bus.write(at + 4 * n, 4, words[n]));
+    }
     // Sets up a channel as the loaders do, triggers, and returns the status.
     std::uint32_t op(std::uint32_t func, Addr src, Addr dst, std::uint32_t len, std::uint32_t keyslot = 0, Addr iv = 0,
                      unsigned ch = 0) {
@@ -379,7 +384,127 @@ void bigmac_cmac_vectors() {
     CHECK(rig.op(0x33B, kRam, kRam + 0x200, 16, 0x212) == 0);
     CHECK(rig.get(kRam + 0x200, 16) == hex("28a7023f452e8f82bd4bf28d8c37c35c"));
     CHECK(rig.get(kRam + 0x210, 16) == Bytes(16, 0));  // sixteen bytes, no more
+    // SP 800-38B, AES-192: one block, and 40 bytes; the second one in pieces as well, the chain between them in memory.
+    rig.external_key(hex("8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b"));
+    CHECK(rig.op(0x22BB, kRam, kRam + 0x100, 16) == 0);
+    CHECK(rig.get(kRam + 0x100, 16) == hex("9e99a7bf31e710900662f65e617c5184"));
+    CHECK(rig.op(0x22BB, kRam, kRam + 0x100, 40) == 0);
+    CHECK(rig.get(kRam + 0x100, 16) == hex("8a1de5be2eb31aad089a82e6ee908b0e"));
+    CHECK(rig.op(0x26BB, kRam, kRam + 0x300, 16, 0, kRam + 0x400) == 0 && rig.op(0x2EBB, kRam + 16, kRam + 0x300, 16, 0, kRam + 0x400) == 0);
+    CHECK(rig.get(kRam + 0x300, 16) == Bytes(16, 0));
+    CHECK(rig.op(0x2ABB, kRam + 32, kRam + 0x300, 8, 0, kRam + 0x400) == 0 && rig.get(kRam + 0x300, 16) == rig.get(kRam + 0x100, 16));
     CHECK(!rig.diag.stopped());
+}
+
+// SHA-1 and SHA-224 with their keyed forms: FIPS 180, RFC 2202, RFC 4231. A result in a slot is zeros behind.
+void bigmac_other_hashes() {
+    BigmacRig rig;
+    const auto text = [](const std::string& s) { return Bytes(s.begin(), s.end()); };
+    const Addr out = kRam + 0x100;
+    rig.put(kRam, text("abc"));
+    CHECK(rig.op(0x2083, kRam, out, 3) == 0 && rig.get(out, 24) == hex("a9993e364706816aba3e25717850c26c9cd0d89d00000000"));
+    rig.put(out, Bytes(32, 0));
+    CHECK(rig.op(0x208B, kRam, out, 3) == 0 && rig.get(out, 32) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da700000000"));
+    CHECK(rig.op(0x20CB, kRam, out + 0x20, 3) == 0 && rig.get(out + 0x20, 28) == rig.get(out, 28));  // with a hash the bit for DES says nothing
+    Bytes key(64, 0);
+    key[0] = 'J'; key[1] = 'e'; key[2] = 'f'; key[3] = 'e';
+    rig.external_key(key);
+    rig.put(kRam, text("what do ya want for nothing?"));
+    CHECK(rig.op(0x20A3, kRam, out, 28) == 0 && rig.get(out, 20) == hex("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"));
+    CHECK(rig.op(0x20AB, kRam, out, 28) == 0 && rig.get(out, 28) == hex("a30e01098bc6dbbf45690f3a7e9e6d0f8bbea2a39e6148008fd05e44"));
+    // In pieces, with the hash so far in the forty bytes that the loaders have for it
+    const Bytes message = ramp(150, 7);
+    rig.put(kRam + 0x1000, message);
+    for (const std::uint32_t how : {0x03u, 0x0Bu, 0x13u, 0x23u, 0x2Bu, 0x33u}) {
+        CHECK(rig.op(0x2080 | how, kRam + 0x1000, out, 150) == 0);
+        rig.put(kRam + 0x400, Bytes(48, 0xEE));
+        CHECK(rig.op(0x2480 | how, kRam + 0x1000, out + 0x40, 64, 0, kRam + 0x400) == 0);
+        const Bytes kept = rig.get(kRam + 0x400, 48);
+        CHECK(rd64(kept, 32) == ((how & 0x20) ? 128u : 64u) && rd64(kept, 40) == 0xEEEE'EEEE'EEEE'EEEE);
+        // The other channel can go on with it.
+        rig.external_key(key, 1);
+        CHECK(rig.op(0x2C80 | how, kRam + 0x1040, out + 0x40, 64, 0, kRam + 0x400, 1) == 0);
+        CHECK(rig.op(0x2880 | how, kRam + 0x1080, out + 0x40, 22, 0, kRam + 0x400) == 0);
+        CHECK(rig.get(out, 20) == rig.get(out + 0x40, 20) && rig.get(out + 0x40, 20) != Bytes(20, 0));
+    }
+    // Into a slot, and of nothing
+    rig.put(kRam, text("abc"));
+    CHECK(rig.op(0x10002013, kRam, 0x30, 3) == 0 && rig.op(0x10002003, kRam, 0x30, 3) == 0);
+    Bytes slot = hex("a9993e364706816aba3e25717850c26c9cd0d89d");
+    slot.resize(32, 0);
+    CHECK(span_copy(rig.keyring.value(0x30)) == slot);
+    rig.put(out, Bytes(32, 0xEE));
+    CHECK(rig.op(0x2003, kRam, out, 0) == 0 && rig.get(out, 21) == hex("0000000000000000000000000000000000000000ee"));
+    CHECK(!rig.diag.stopped());
+}
+
+// What else goes into a slot: random numbers, the counter mode, and less than a block, which is made up from
+// what the engine still has from the block before.
+void bigmac_more_into_slots() {
+    BigmacRig rig;
+    const Bytes key = ramp(32, 0x21), seed = ramp(32, 0x90);
+    rig.external_key(key);
+    rig.put(kRam, seed);
+    CHECK(rig.op(0x10000004, 0, 0x30, 32) == 0 && span_copy(rig.keyring.value(0x30)) != Bytes(32, 0));
+    CHECK(rig.op(0x10000004, 0, 0x30, 8) == 0);
+    const Bytes few = span_copy(rig.keyring.value(0x30));
+    CHECK(rd64(few, 0) != 0 && Bytes(few.begin() + 8, few.end()) == Bytes(24, 0));
+    CHECK(rig.op(0x10000004, 0, 0x30, 33) == 2);
+    const Bytes counter = ramp(16, 1);
+    rig.put(kRam + 0x400, counter);
+    Bytes big(counter.rbegin(), counter.rend());
+    for (const unsigned size : {1u, 2u, 3u}) {
+        CHECK(rig.op(0x100020A1 | size << 8, kRam, 0x31, 32, 0, kRam + 0x400) == 0);
+        CHECK(span_copy(rig.keyring.value(0x31)) == aes_ctr_crypt(ByteSpan(key).first(8 + 8 * size), big, seed));
+    }
+    // One word of a block: the other three are the last result's.
+    CHECK(rig.op(0x2181, kRam, kRam + 0x200, 32) == 0);
+    Bytes made = rig.get(kRam + 0x210, 16);
+    std::copy_n(seed.begin(), 4, made.begin());
+    CHECK(rig.op(0x10002181, kRam, 0x32, 3) == 0);  // sizes go up to whole words
+    Bytes expect = aes_ecb_encrypt(ByteSpan(key).first(16), made);
+    expect.resize(32, 0);
+    CHECK(span_copy(rig.keyring.value(0x32)) == expect);
+    CHECK(!rig.diag.stopped());
+}
+
+// A list of transfers in memory, as the DMA controllers have them.
+void bigmac_chains() {
+    BigmacRig rig;
+    rig.w(0x34, 0x5A);
+    rig.tag(kRam + 0x1000, 0, kRam + 0x100, 16, 0x0C, kRam + 0x1020);
+    rig.tag(kRam + 0x1020, kRam + 0x100, kRam + 0x200, 16, 0x1000, 0xFFFFFFFF);
+    rig.w(0x20, 0);
+    CHECK(rig.get(kRam + 0x100, 16) == Bytes(16, 0));
+    rig.w(0x20, kRam + 0x1000);
+    CHECK(rig.r(0x24) == 0 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) && rig.r(0x4C) == kRam + 0x1020 && rig.r(0x28) == 1);
+    rig.w(0x28, 1);
+    CHECK(rig.r(0x28) == 0 && rig.r(0x0C) == 0);
+    // What is refused ends it.
+    rig.tag(kRam + 0x1000, kRam, kRam + 0x100, 16, 0x101, kRam + 0x1020, 0x30);
+    rig.tag(kRam + 0x1020, kRam, kRam + 0x200, 16, 0, 0xFFFFFFFF);
+    rig.w(0x20, kRam + 0x1000);
+    CHECK(rig.r(0x24) == 2 && rig.r(0x4C) == kRam + 0x1000 && rig.get(kRam + 0x200, 16) == Bytes(16, 0x5A) && !rig.diag.stopped());
+    rig.tag(kRam + 0x1000, kRam, kRam + 0x100, 0, 0, kRam + 0x1000);
+    rig.w(0x20, kRam + 0x1000);
+    CHECK(rig.diag.stopped());
+}
+
+// With bus errors on, what nothing answers ends the operation, with the address in the engine's own words.
+void bigmac_unanswered() {
+    BigmacRig rig;
+    rig.bigmac->report_bus_errors();
+    CHECK(rig.op(0x2080, kRam + 0xFFF8, kRam, 0x20) == 0x10002);
+    CHECK(rig.r(0x118) == kRam + 0x10000 && rig.r(0x11C) == 0x00160201 && rig.r(0x28) == 2);
+    CHECK(rig.r(0x40) == kRam + 0xFFF8 && rig.r(0x44) == kRam && rig.r(0x48) == 0x20);
+    // The next one is not told before that is cleared.
+    CHECK(rig.op(0x208C, 0, 0x50000000, 0x10) == 0x20002 && rig.r(0x118) == kRam + 0x10000);
+    rig.w(0x11C, 0);
+    CHECK(rig.r(0x11C) == 0);
+    CHECK(rig.op(0x208C, 0, 0x50000000, 0x10) == 0x20002 && rig.r(0x118) == 0x50000000 && rig.r(0x11C) == 0x00160101);
+    rig.w(0x20, 0x60000000);
+    CHECK(rig.r(0x24) == 0x80002 && rig.r(0x4C) == 0x60000000);
+    CHECK(rig.op(0x208C, 0, kRam, 0x10) == 0 && !rig.diag.stopped());
 }
 
 void bigmac_sha_hmac_vectors() {
@@ -411,19 +536,18 @@ void bigmac_sha_hmac_vectors() {
     const Bytes message = ramp(150, 7);
     rig.put(kRam + 0x1000, message);
     const Bytes whole = hmac_sha256(key, message);
-    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x100, 64) == 0);
-    CHECK(rig.op(0x28B3, kRam + 0x1040, kRam + 0x100, 86) == 0);
+    const Addr kept = kRam + 0x800;
+    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x100, 64, 0, kept) == 0);
+    CHECK(rig.op(0x28B3, kRam + 0x1040, kRam + 0x100, 86, 0, kept) == 0);
     CHECK(rig.get(kRam + 0x100, 32) == whole);
-    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x200, 64) == 0);
-    CHECK(rig.op(0x2CB3, kRam + 0x1040, kRam + 0x200, 64) == 0);
-    CHECK(rig.op(0x28B3, kRam + 0x1080, kRam + 0x200, 22) == 0);
+    CHECK(rig.op(0x24B3, kRam + 0x1000, kRam + 0x200, 64, 0, kept) == 0);
+    CHECK(rig.op(0x2CB3, kRam + 0x1040, kRam + 0x200, 64, 0, kept) == 0);
+    CHECK(rig.op(0x28B3, kRam + 0x1080, kRam + 0x200, 22, 0, kept) == 0);
     CHECK(rig.get(kRam + 0x200, 32) == whole);
     // A plain hash in chunks too.
-    CHECK(rig.op(0x2493, kRam + 0x1000, kRam + 0x300, 128) == 0);
-    CHECK(rig.op(0x2893, kRam + 0x1080, kRam + 0x300, 22) == 0);
+    CHECK(rig.op(0x2493, kRam + 0x1000, kRam + 0x300, 128, 0, kept) == 0);
+    CHECK(rig.op(0x2893, kRam + 0x1080, kRam + 0x300, 22, 0, kept) == 0);
     CHECK(rig.get(kRam + 0x300, 32) == sha256(message));
-    // A continuation with nothing begun is refused.
-    CHECK(rig.op(0x28B3, kRam + 0x1000, kRam + 0x400, 22) != 0);
     // HMAC keyed from a slot uses all 32 bytes of it.
     rig.keyring.load(0x20, ramp(32, 0x50));
     CHECK(rig.op(0x33, kRam + 0x1000, kRam + 0x500, 150, 0x20) == 0);
@@ -492,8 +616,8 @@ void bigmac_slot_rules() {
 }
 
 void bigmac_unknown_stops() {
-    for (std::uint32_t func : {0x2141u, 0x2191u, 0x2003u, 0x200Bu, 0x01002181u, 0x80002181u, 0x00042181u, 0x2085u,
-                               0x2090u, 0x25BBu, 0x2014u}) {
+    for (std::uint32_t func : {0x2141u, 0x2191u, 0x201Bu, 0x01002181u, 0x80002181u, 0x00042181u, 0x2085u, 0x2090u, 0x20BBu, 0x2014u,
+                               0x10002080u, 0x1000208Cu, 0x2493u}) {
         BigmacRig rig;
         rig.diag.set_pc(0x800123);
         rig.external_key(ramp(32, 1));
@@ -519,15 +643,14 @@ void bigmac_unknown_stops() {
         CHECK(rig.diag.stopped() && rig.diag.report().kind == "bigmac bus error");
     }
     {
-        // A descriptor chain is not modelled.
+        // Above 24 bits a length says how addresses go on.
         BigmacRig rig;
-        rig.w(0x18, kRam);
-        (void)rig.op(0x2080, kRam, kRam + 0x100, 16);
+        (void)rig.op(0x2080, kRam, kRam + 0x100, 0x01000010);
         CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
     }
     {
         BigmacRig rig;
-        CHECK(!rig.bus.read(kBigmac + 0x40, 4, *std::make_unique<std::uint32_t>()));  // no such register
+        CHECK(!rig.bus.read(kBigmac + 0x50, 4, *std::make_unique<std::uint32_t>()));  // no such register
         CHECK(!rig.bus.write(kBigmac + 0x02, 2, 0));
     }
 }
@@ -582,13 +705,11 @@ void bigmac_aes_ctr() {
         CHECK(rig.get(iv, 16) == next);
     }
     {
-        // Whole blocks only; a slot as the destination is not modelled.
+        // Whole blocks only, where it goes to memory.
         BigmacRig rig;
         rig.external_key(key);
         rig.put(iv, reversed(counter));
         CHECK(rig.op(0x21A1, kRam, out, 20, 0, iv) == 2 && !rig.diag.stopped());
-        (void)rig.op(0x100021A1, kRam, 0x30, 16, 0, iv);
-        CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
     }
 }
 
@@ -606,30 +727,21 @@ void bigmac_review_fixes() {
         CHECK(rig.get(kRam + 0x400, 16) == Bytes(16, 0));
     }
     {
-        // A hash in pieces is judged by the key it began with, and cannot change key on the way.
+        // A hash in pieces is in memory between them. Where its result goes is judged by the last one's key.
         BigmacRig rig(true);
         rig.keyring.load(0x344, k344);
         rig.keyring.load(0x20, k20);
         rig.put(kRam + 0x1000, message);
         rig.external_key(Bytes(64, 0));
-        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
-        CHECK(rig.op(0x8B3, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // now "external key"
-        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
-        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x20) == 2);   // another slot
-        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344) == 0);
-        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // a master's output, to memory
+        const Addr kept = kRam + 0x800;
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x100, 64, 0x344, kept) == 0);
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x344, kept) == 2);  // a master's output, to memory
         CHECK(rig.get(kRam + 0x100, 32) == Bytes(32, 0));
-        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x100, 86, 0x344) == 2);  // and the hash is gone
-        // An ordinary slot key in pieces still works.
-        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x200, 64, 0x20) == 0);
-        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x200, 86, 0x20) == 0);
+        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x200, 64, 0x20, kept) == 0);
+        CHECK(rig.op(0x833, kRam + 0x1040, kRam + 0x200, 86, 0x20, kept) == 0);
         CHECK(rig.get(kRam + 0x200, 32) == hmac_sha256(k20, message));
-        // Even where the first key's rules would allow the result, the key cannot change.
-        CHECK(rig.op(0x433, kRam + 0x1000, kRam + 0x300, 64, 0x20) == 0);
-        CHECK(rig.op(0x8B3, kRam + 0x1040, kRam + 0x300, 86, 0x20) == 2);
-        CHECK(rig.get(kRam + 0x300, 32) == Bytes(32, 0));
         // Refusals reach whoever is listening, with no values in them.
-        CHECK(rig.refusals.size() == 5 && rig.refusals[0].find("bigmac refused: ") == 0);
+        CHECK(rig.refusals.size() == 1 && rig.refusals[0].find("bigmac refused: ") == 0);
         CHECK(!rig.diag.stopped());
     }
     {
@@ -673,10 +785,9 @@ void bigmac_review_fixes() {
         CHECK(rig.diag.stopped() && rig.diag.report().kind == kind);
         CHECK(rig.get(kRam, 0x100) == Bytes(0x100, 0) && rig.get(kRam + 0xFF00, 0x100) == Bytes(0x100, 0));
     };
-    stops("unknown bigmac function", 0x22BB, kRam, kRam + 0x100, 16);  // CMAC with a 192-bit key
-    stops("bigmac bus error", 0x0C, 0, 0x50000000, 0x20000000);
-    stops("bigmac bus error", 0x0C, 0, kRam, 0xFFFFFFFF);
-    stops("bigmac bus error", 0x04, 0, kRam + 0x8000, 0x1000000);      // random fill running off the end
+    stops("bigmac bus error", 0x0C, 0, 0x50000000, 0x200000);
+    stops("bigmac bus error", 0x0C, 0, kRam, 0xFFFFFF);
+    stops("bigmac bus error", 0x04, 0, kRam + 0x8000, 0xF00000);      // random fill running off the end
     stops("bigmac bus error", 0x2080, kRam, kRam + 0xFF00, 0x200);
     stops("bigmac bus error", 0x2080, kRam + 0xFFF0, kRam, 0x20);
     stops("bigmac bus error", 0x2181, kRam + 0xFFF0, kRam, 0x20);
@@ -2164,6 +2275,10 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["bigmac_copy_to_dma_keyring"] = bigmac_copy_to_dma_keyring;
     tests["bigmac_aes_vectors"] = bigmac_aes_vectors;
     tests["bigmac_cmac_vectors"] = bigmac_cmac_vectors;
+    tests["bigmac_other_hashes"] = bigmac_other_hashes;
+    tests["bigmac_more_into_slots"] = bigmac_more_into_slots;
+    tests["bigmac_chains"] = bigmac_chains;
+    tests["bigmac_unanswered"] = bigmac_unanswered;
     tests["bigmac_sha_hmac_vectors"] = bigmac_sha_hmac_vectors;
     tests["bigmac_slot_rules"] = bigmac_slot_rules;
     tests["bigmac_unknown_stops"] = bigmac_unknown_stops;

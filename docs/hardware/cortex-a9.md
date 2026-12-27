@@ -445,7 +445,7 @@ leaves in its loader for a moment (`motion.md`).
   emulator lacks, and telling the kernel would hide that. With `--bus-errors` the kernel is told, by interrupt 32 or 33 and
   the bus error registers ([interconnect.md](interconnect.md#bus-errors)), but by no abort (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
 - **ACTLR's bits, the diagnostic register's bits**: stored, no effect.
-- **The private timers and the watchdog** of the private memory region: a stop. No run has touched them.
+- **A reset by a watchdog** ([arm-mpcore.md](arm-mpcore.md)): a stop.
 - **A fetch that reaches a device or unmapped memory through the MMU**: it stops the
   run as any fetch outside RAM does, but whether the report names the virtual or the
   physical address has not been looked at.

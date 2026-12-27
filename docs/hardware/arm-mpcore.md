@@ -82,7 +82,7 @@ there is `0x80 | v >> 1`: SKBL writes its non-secure priorities in that form its
 
 Shared interrupts (32-255) are inputs that count while they are high, or, if the upper of an
 interrupt's two bits at `+0xC00` is set, from a rising edge until a core takes them
-(`docs/STANDINS.md`, 100). Of those private to a core (16-31) only 27 has a device behind it, the global timer: an edge, pending until the core takes it (`gic_private_edge`). A
+(`docs/STANDINS.md`, 100). Of those private to a core (16-31) three have a device behind them, 27 the global timer, 29 the core's own and 30 its watchdog: edges, pending until the core takes them (`gic_private_edge`). A
 line is taken once by whichever of its targets comes first, and is pending again if it
 is still high when that core ends it. An interrupt lets a more urgent one in, as far
 as the binary point tells their priorities apart.
@@ -109,7 +109,8 @@ interrupt is taken up to progress code `0xA9`. After it the kernel's loader enab
 ## Global timer (`GlobalTimer`, `0x1A000200`, size `0x100`)
 
 A 64-bit counter all cores share, and a comparator for each. A development kit's DTrace driver writes the counter to 0, switches it on and takes its time
-from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparators. By the MPCore manual's chapter 4:
+from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparators. The cores' reset clears it (the driver keeps
+the count over a sleep and writes it again). By the MPCore manual's chapter 4:
 
 | Offset | | For each core its own |
 |---|---|---|
@@ -121,6 +122,26 @@ from it, at 333 ticks every 2000 ns; nothing in the firmware uses the comparator
 
 A comparator matches when the counter has reached or passed it, so a status that is cleared without a new value comes back at once
 (`docs/STANDINS.md`, 317). Tested by `global_timer_counts`, `global_timer_comparators`.
+
+## Each core's own timer and watchdog (`PrivateTimers`, `0x1A000600`, size `0x100`)
+
+Two counters of 32 bits that go down, for each core at the same addresses. Nothing in the firmware was seen to use them.
+By chapter 4 of the MPCore manual (r4p1):
+
+| Offset | |
+|---|---|
+| `+0x00` | what it is loaded with. A write sets the counter too |
+| `+0x04` | counter |
+| `+0x08` | control: bit 0 counts, 1 goes round, 2 asks for interrupt 29, bits 15:8 the prescaler |
+| `+0x0C` | bit 0: it has been at 0. Cleared by writing 1 |
+| `+0x20` to `+0x2C` | the same for the watchdog, with interrupt 30, and bit 3 of its control: it guards |
+| `+0x30` | bit 0: the last reset was the watchdog's. Cleared by writing 1; the cores' reset leaves it |
+| `+0x34` | `0x12345678` and then `0x87654321`, with no other write between: it guards no longer |
+
+One that goes round takes a tick more than it is loaded with. They count what the global timer counts, 333 ticks in
+2000 ns. While the watchdog guards, only a write to its load register feeds it, writing 0 to bit 3 does nothing, and at 0 it
+asks for a reset; what the console then does is not known, so the run stops ("arm watchdog"). The rest of what is assumed is in
+`docs/STANDINS.md`, 398. Tested by `private_timer_counts`, `private_timer_rounds`, `private_watchdog` and `vita_machine_private_timers`.
 
 ## Level 2 cache controller (`Pl310`, `0x1A002000`, size `0x1000`)
 

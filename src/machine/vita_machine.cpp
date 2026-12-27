@@ -166,6 +166,14 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     arm_bus.map_device(armmap::sdif2, 0x100, sdif[2]);
     map_msif();
     arm_bus.map_device(armmap::gic_cpu, 0x100, gic_->cpu_interface());
+    private_timers_ = std::make_shared<PrivateTimers>(scheduler, [this] { return now(); });
+    private_timers_->core = [this] { return is_arm(running_) ? running_ - kArm0 : 0; };
+    private_timers_->on_zero = [this](unsigned core, unsigned id) { gic_->raise_private(core, id); };
+    private_timers_->on_reset_request = [this](unsigned core) {
+        cmep.diag.stop("arm watchdog", "core " + std::to_string(core) + "'s watchdog has come to 0 and asks for a reset: what the console does then is not known");
+    };
+    private_timers_->on_alarm_set = [this] { wake_ends_slice(); };
+    arm_bus.map_device(armmap::private_timers, 0x100, private_timers_);
     arm_bus.map_device(armmap::gic_distributor, 0x1000, gic_->distributor());
     // An access is the running core's, with the view of the world it is in; the host's
     // own are core 0's, secure.
@@ -521,6 +529,7 @@ void VitaMachine::report_bus_errors() {
     }
     for (std::size_t n = 0; n < dmacs_.size(); n++)
         dmacs_[n]->on_unanswered = [lost, who = BusErrors::dmac(static_cast<unsigned>(n)), name = std::string(dmacs_[n]->name())](Addr at, bool write) { lost(who, name, at, write, false); };
+    cmep.bigmac().report_bus_errors();  // in words of its own: whether the ARM hears of it is not known
 }
 
 void VitaMachine::time_media() {
@@ -565,7 +574,7 @@ void VitaMachine::map_devkit() {
     global->core = [this] { return is_arm(running_) ? running_ - kArm0 : 0; };
     global->on_match = [this](unsigned core) { gic_->raise_private(core, GlobalTimer::kInterrupt); };
     global->on_alarm_set = [this] { wake_ends_slice(); };
-    arm_bus.map_device(0x1A000200, 0x100, global);
+    arm_bus.map_device(armmap::global_timer, 0x100, global);
     // ScePamgr starts the performance monitor's timebase. Nothing is traced or counted else.
     arm_bus.map_device(0xE50D0000, 0x2000, std::make_shared<PerfMonitor>([this] { return now(); }));
 }
@@ -1389,6 +1398,10 @@ void VitaMachine::apply_reset_write(Picoseconds at) {
         return;
     released_ = write == ResetWrite::Release;
     gic_->reset();
+    // The timers of the private region go with it: the global timer's driver writes it anew after a sleep.
+    private_timers_->reset();
+    if (Device* const global = arm_bus.device(armmap::global_timer))
+        global->reset();
     for (unsigned p = kArm0; p < kArmEnd; p++) {
         asleep_[p] = false;
         cores_[p - kArm0]->reset();

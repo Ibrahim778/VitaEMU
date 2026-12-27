@@ -315,7 +315,7 @@ add_library(vitaemu_hw STATIC
     src/hw/usb/host_ports.cpp src/hw/usb/ehci_lists.cpp src/hw/usb/ohci_lists.cpp src/hw/usb/usb_hub.cpp
     src/hw/usb/net_adapter.cpp src/hw/usb/lan9500.cpp src/hw/usb/rtl8152.cpp
     src/hw/usb/udc.cpp
-    src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/devkit/pc_controller.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp
+    src/hw/devkit/deci4p.cpp src/hw/devkit/cp.cpp src/hw/devkit/pc_controller.cpp src/hw/soc/perf_monitor.cpp src/hw/arm/global_timer.cpp src/hw/arm/private_timers.cpp
     src/hw/register_list.cpp)
 target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_storage vitaemu_firmware)
 
@@ -421,7 +421,7 @@ if(VITAEMU_PROFILE)
         src/cpu/mep/mep.cpp src/cpu/mep/mep_decode.cpp src/cpu/mep/mep_control_bus.cpp
         src/hw/syscon/ernie_board.cpp src/hw/syscon/k0r_registers.cpp src/hw/syscon/k0r_interrupt_unit.cpp
         src/hw/syscon/k0r_timers.cpp src/hw/syscon/k0r_i2c.cpp src/hw/syscon/k0r_host_link.cpp src/hw/syscon/k0r_adc.cpp
-        src/hw/syscon/k0r_serial.cpp src/hw/arm/core_watch.cpp src/hw/arm/gic.cpp src/hw/arm/scu.cpp src/hw/arm/pl310.cpp src/hw/arm/global_timer.cpp
+        src/hw/syscon/k0r_serial.cpp src/hw/arm/core_watch.cpp src/hw/arm/gic.cpp src/hw/arm/scu.cpp src/hw/arm/pl310.cpp src/hw/arm/global_timer.cpp src/hw/arm/private_timers.cpp
         src/hw/soc/soc_timer.cpp src/hw/register_list.cpp src/machine/vita_machine.cpp src/machine/cmep_machine.cpp
         PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:/GL>")
     set(profile "PGD=${CMAKE_BINARY_DIR}/vitaemu.pgd")
@@ -588,7 +588,7 @@ foreach(t
         bus_last_mapping scheduler_first_due diag_busy_without_reads
         install_refuses_unknown_loader
         keyring_initial_flags keyring_commit keyring_command keyring_readout keyring_resets
-        bigmac_memset_copy bigmac_copy_to_dma_keyring bigmac_aes_vectors bigmac_cmac_vectors bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes bigmac_aes_ctr gpio_output_edge_on_direction
+        bigmac_memset_copy bigmac_copy_to_dma_keyring bigmac_aes_vectors bigmac_cmac_vectors bigmac_other_hashes bigmac_more_into_slots bigmac_chains bigmac_unanswered bigmac_sha_hmac_vectors bigmac_slot_rules bigmac_unknown_stops bigmac_rng_masked bigmac_review_fixes bigmac_aes_ctr gpio_output_edge_on_direction
         emmc_card_identification emmc_card_ext_csd emmc_card_not_an_sd_card emmc_card_switch_and_status emmc_card_reads emmc_card_unknown_stops
         sdif_reset_and_clock sdif_command_status_bits sdif_pio_read sdif_adma_read sdif_adma_bad_table sdif_unknown_register_stops
         syscon_packet_format syscon_version_and_info syscon_two_phase syscon_nvs_and_scratchpad_reads syscon_bad_requests
@@ -677,7 +677,7 @@ foreach(t
         debug_sdio_packets cp_says_down cp_echoes cp_answers_cpup cp_clock_set cp_unknown_cpup_stops cp_takes_notices cp_says_up cp_kit_sleeps cp_up_before_ready cp_passes_packets
         deci4p_starter pc_controller_presses pc_controller_holds pc_controller_one_at_a_time pc_controller_waits pc_controller_refused
         kit_packets_split kit_port_local_only kit_port_connects kit_port_bad_packet kit_tool_text kit_tool_starts_text kit_tool_runs drfp_reads drfp_pieces drfp_stays_inside drfp_writes drfp_read_only drfp_directories drfp_unknown_code loadp_spawn_packet
-        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase perf_monitor_marks global_timer_counts global_timer_comparators
+        dmac_from_debug_sdio dmac_to_debug_sdio perf_monitor_timebase perf_monitor_marks global_timer_counts global_timer_comparators private_timer_counts private_timer_rounds private_watchdog
         vip_cores vip_long_turns vip_timer_clocks vip_takes_time vip_motion_time vip_mailbox vip_dma_plain vip_dma_columns vip_dma_fill vip_turned_view vip_timer_and_kept vip_interrupt_levels vip_timer_interrupt vip_unit_slots vip_rests
         vip_second_firmware vip_second_firmware_timed vip_second_firmware_broken vip_second_firmware_fields vip_second_firmware_pairs dmac_driver_ciphers dmac_driver_hashes
         vip_scanner vip_bits_reads vip_bits_parameters vip_bits_slice_header vip_bits_slice_data vip_bits_stops
@@ -690,7 +690,7 @@ foreach(t
         ddrc_second_controller gpio_arm_side uart_idle_status uart_takes_time pervasive_arm_side pervasive_storage_controllers
         vita_machine_four_cores_start vita_machine_sev_wakes vita_machine_barrier vita_machine_meeting vita_machine_close_turns vita_machine_looked vita_machine_event_for_nobody vita_machine_woken_together vita_machine_arm_clock vita_machine_deadlock_reported
         vita_machine_code_rewritten vita_machine_tlb_broadcast vita_machine_repeating_event_ends
-        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_watches_arm vita_machine_bus_errors vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_retail_memory vita_machine_resets_blocks vita_machine_arm_held_until_release vita_machine_progress_from_arm
+        vita_machine_soc_map vita_machine_debug_sdio vita_machine_set_up_blocks vita_machine_watches_arm vita_machine_bus_errors vita_machine_private_timers vita_machine_memory_map vita_machine_video_ram vita_machine_vip vita_machine_venezia_clock vita_machine_usb vita_machine_usb_hosts vita_machine_arm_reads_emmc vita_machine_whole_dram vita_machine_retail_memory vita_machine_resets_blocks vita_machine_arm_held_until_release vita_machine_progress_from_arm
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time

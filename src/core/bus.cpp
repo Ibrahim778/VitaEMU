@@ -82,6 +82,19 @@ bool Bus::maps(Addr addr, std::uint64_t size) const {
     return size == 0 || (std::uint64_t{addr} + size - 1 <= 0xFFFFFFFFu && find(addr, size) != nullptr);
 }
 
+std::optional<Addr> Bus::hole(Addr addr, std::uint64_t size) const {
+    const std::uint64_t end = std::uint64_t{addr} + size;
+    for (std::uint64_t next = addr; next < end && next <= 0xFFFFFFFFu;) {
+        const Region* r = find(static_cast<Addr>(next), 1);
+        if (!r)
+            return static_cast<Addr>(next);
+        if (!r->ram)
+            break;
+        next = std::uint64_t{r->base} + r->size;
+    }
+    return std::nullopt;
+}
+
 bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault) {
     const Region* r = (size == 1 || size == 2 || size == 4) ? find(addr, size) : nullptr;
     if (r && r->ram) {

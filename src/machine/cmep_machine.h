@@ -115,6 +115,7 @@ public:
     Uart& uart(unsigned port) { return *uarts_.at(port); }
     Gpio& gpio(unsigned port) { return *gpios_.at(port); }
     Pervasive& pervasive() { return *pervasive_; }
+    Bigmac& bigmac() { return *bigmac_; }
     // The same objects, for a second address space to map (VitaMachine's ARM bus).
     std::shared_ptr<Uart> uart_ptr(unsigned port) const { return uarts_.at(port); }
     std::shared_ptr<Gpio> gpio_ptr(unsigned port) const { return gpios_.at(port); }

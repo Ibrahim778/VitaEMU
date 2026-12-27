@@ -109,17 +109,10 @@ void Dmac::fail(Channel& channel, const Tag& tag, std::uint32_t how) {
 bool Dmac::nobody(Addr at, std::size_t size, bool write) {
     if (!on_unanswered)
         return false;
-    const std::uint64_t end = std::uint64_t{at} + size;
-    std::uint64_t next = at;
-    while (next < end) {
-        const Bus::Window ram = bus_.window(static_cast<Addr>(next));
-        if (!ram.bytes)
-            break;
-        next = ram.base + ram.size;
-    }
-    if (next >= end || bus_.maps(static_cast<Addr>(next), 1))
+    const std::optional<Addr> hole = bus_.hole(at, size);
+    if (!hole)
         return false;
-    on_unanswered(static_cast<Addr>(next), write);
+    on_unanswered(*hole, write);
     lost_ = write ? kWriteError : kReadError;
     return true;
 }
@@ -156,7 +149,7 @@ bool Dmac::carry_out(Channel& channel, const Tag& tag) {
     } else if (what == 0x04 && random_) {
         data = random_->bytes(tag.length);
     } else {
-        return stop(tag, "only a copy, a fill, random numbers, AES, DES, SHA-1, SHA-256 and AES-CMAC are modelled"), false;
+        return stop(tag, "only a copy, a fill, random numbers, AES, DES, SHA and AES-CMAC are modelled"), false;
     }
     return put(tag, tag.dst, data) && done(channel, tag);
 }
@@ -254,11 +247,11 @@ bool Dmac::cmac(const Channel& channel, const Tag& tag) {
 bool Dmac::hash(const Channel& channel, const Tag& tag) {
     const std::uint32_t how = tag.command & kHow, piece = tag.command & kPiece, length = tag.length & kLength;
     const bool hmac = how & kHmac, goes_on = piece == kFirst || piece == kMiddle;
-    const HashKind kind = how & 0x10 ? HashKind::Sha256 : HashKind::Sha1;
+    const HashKind kind = how & 0x10 ? HashKind::Sha256 : how & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
     if (how == kCmac)
         return cmac(channel, tag);
-    if (how & 0x08)
-        return stop(tag, "SHA-224 is not modelled"), false;
+    if ((how & 0x18) == 0x18)
+        return stop(tag, "no such hash is known"), false;
     if (!length || (tag.length & ~kLength & ~kOnePlace) || (goes_on && length % 64))
         return stop(tag, "a hash of nothing, or a piece that is not whole blocks"), false;
     const ByteSpan with = hmac ? key(channel, tag) : ByteSpan();
@@ -269,20 +262,14 @@ bool Dmac::hash(const Channel& channel, const Tag& tag) {
         return false;
     HashState state = hmac ? hmac_begin(kind, with) : hash_begin(kind);
     if (piece == kMiddle || piece == kLast) {
-        for (unsigned n = 0; n < 8; n++)
-            state.words[n] = rd32(kept, 4 * n);
-        state.bytes = rd64(kept, 32);
+        state = hash_from(kept);
         if (state.bytes % 64)
             return stop(tag, "a hash goes on from the middle of a block"), false;
     }
     if (!goes_on)
         return put(tag, tag.dst, hmac ? hmac_end(kind, state, with, data) : hash_end(kind, state, data));
     hash_blocks(kind, state, data);
-    for (unsigned n = 0; n < 8; n++)
-        wr32(kept, 4 * n, state.words[n]);
-    wr32(kept, 32, static_cast<std::uint32_t>(state.bytes));
-    wr32(kept, 36, static_cast<std::uint32_t>(state.bytes >> 32));
-    return put(tag, tag.iv, kept);
+    return put(tag, tag.iv, hash_kept(state));
 }
 
 bool Dmac::done(Channel& channel, const Tag& tag) {

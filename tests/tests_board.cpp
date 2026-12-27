@@ -785,15 +785,17 @@ void dmac_ciphers_and_hashes() {
     put(d, kIn, text("abc"));
     CHECK(run(d, 0x03, 3 | kOnePlace) && get(d, kOut, 20) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
     CHECK(run(d, 0x13, 3 | kOnePlace) && get(d, kOut, 32) == hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    CHECK(run(d, 0x0B, 3 | kOnePlace) && get(d, kOut, 28) == hex("23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7"));
     external(d, Bytes(20, 0x0B));
     put(d, kIn, text("Hi There"));
+    CHECK(run(d, 0x3AB, 8 | kOnePlace) && get(d, kOut, 28) == hex("896fb1128abbdf196832107cd49df33f47b4b1169912ba4f53684b22"));
     CHECK(run(d, 0x3A3, 8 | kOnePlace) && get(d, kOut, 20) == hex("b617318655057264e28bc0b6fb378c8ef146be00"));
     CHECK(run(d, 0x3B3, 8 | kOnePlace) && get(d, kOut, 32) == hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
     // In pieces, with what is between them in memory: the same as in one
     Bytes longer(300);
     for (std::size_t n = 0; n < longer.size(); n++)
         longer[n] = static_cast<std::uint8_t>(n * 7);
-    for (const std::uint32_t what : {0x03u, 0x13u, 0x3A3u, 0x3B3u}) {
+    for (const std::uint32_t what : {0x03u, 0x0Bu, 0x13u, 0x3A3u, 0x3ABu, 0x3B3u}) {
         put(d, kIn, longer);
         CHECK(run(d, what, 300 | kOnePlace));
         const Bytes whole = get(d, kOut, 32);
@@ -804,12 +806,12 @@ void dmac_ciphers_and_hashes() {
         CHECK(run(d, what | 0xC00, 128 | kOnePlace));
         put(d, kIn, Bytes(longer.begin() + 192, longer.end()));
         CHECK(run(d, what | 0x800, 108 | kOnePlace));
-        const std::size_t size = what & 0x10 ? 32 : 20;
+        const std::size_t size = what & 0x10 ? 32 : what & 0x08 ? 28 : 20;
         CHECK(get(d, kOut, size) == Bytes(whole.begin(), whole.begin() + size));
     }
-    // What is not modelled, or makes no sense: DES with 256 bits, SHA-224, half a block, part of a block with
+    // What is not modelled, or makes no sense: DES with 256 bits, a hash without a name, half a block, part of a block with
     // more to come, a slot with nothing in it, a result that goes into a slot
-    for (const auto& [command, length, slot] : {std::tuple{0x3C1u, 16u, 0u}, {0x0Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
+    for (const auto& [command, length, slot] : {std::tuple{0x3C1u, 16u, 0u}, {0x1Bu, 16u, 0u}, {0x181u, 8u, 0u}, {0x403u, 32u, 0u}, {0x101u, 16u, 3u}, {0x101u, 16u, 40u}, {0x1000'0181u, 16u, 0u}, {0x03u, 0u, 0u}}) {
         Dma bad(5);
         bad.dmac.keys = keys;
         CHECK(!run(bad, command, length, slot) && bad.diag.stopped());

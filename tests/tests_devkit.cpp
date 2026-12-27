@@ -12,6 +12,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "hw/arm/global_timer.h"
+#include "hw/arm/private_timers.h"
 #include "hw/devkit/cp.h"
 #include "hw/devkit/debug_sdio.h"
 #include "hw/soc/dmac.h"
@@ -1105,6 +1106,149 @@ struct GlobalRig {
     void w(Addr at, std::uint32_t value) { timer.write(at, 4, value); }
 };
 
+struct PrivateRig {
+    Scheduler scheduler;
+    Picoseconds ahead = 0;
+    unsigned core = 0;
+    int alarms = 0;
+    std::vector<std::tuple<Picoseconds, unsigned, unsigned>> asked;
+    std::vector<unsigned> resets;
+    PrivateTimers timers{scheduler, [this] { return scheduler.now() + ahead; }};
+    PrivateRig() {
+        timers.core = [this] { return core; };
+        timers.on_zero = [this](unsigned n, unsigned id) { asked.emplace_back(scheduler.now(), n, id); };
+        timers.on_reset_request = [this](unsigned n) { resets.push_back(n); };
+        timers.on_alarm_set = [this] { alarms++; };
+    }
+    std::uint32_t r(Addr at) { return timers.read(at, 4); }
+    void w(Addr at, std::uint32_t value) { timers.write(at, 4, value); }
+};
+
+// Down from what was written, 333 ticks to 2 us, and at 0 it stays. Each core has its own.
+void private_timer_counts() {
+    PrivateRig p;
+    p.w(0, 1000);
+    CHECK(p.r(0) == 1000 && p.r(4) == 1000);
+    p.scheduler.advance(4'000'000);
+    CHECK(p.r(4) == 1000 && p.scheduler.until_next_event() == UINT64_MAX);  // off: it holds
+    p.w(8, 5);
+    p.scheduler.advance(2'000'000);
+    CHECK(p.r(4) == 667 && p.r(8) == 5 && p.r(0xC) == 0);
+    p.core = 3;
+    CHECK(p.r(0) == 0 && p.r(4) == 0 && p.r(8) == 0);
+    p.w(0, 333);
+    p.w(8, 0x101);  // half as fast, and it does not ask
+    p.core = 0;
+    p.scheduler.advance(4'000'000);
+    CHECK(p.r(4) == 1 && p.r(0xC) == 0 && p.asked.empty());
+    p.scheduler.advance(6'007);  // a tick is 6006.006 ps
+    CHECK(p.r(4) == 0 && p.r(0xC) == 1 && p.asked.size() == 1 && p.asked[0] == std::make_tuple(Picoseconds{10'006'007}, 0u, 29u));
+    p.scheduler.advance(10'000'000);
+    CHECK(p.r(4) == 0 && p.asked.size() == 1);
+    p.core = 3;
+    CHECK(p.r(0xC) == 1 && p.r(4) == 0);
+    p.w(8, 5);  // told to ask while its flag is up
+    CHECK(p.asked.size() == 2 && std::get<1>(p.asked[1]) == 3);
+    p.w(0xC, 0);
+    CHECK(p.r(0xC) == 1);
+    p.w(0xC, 1);
+    CHECK(p.r(0xC) == 0);
+    // The counter alone is written too, and it goes on from there.
+    p.w(4, 333);
+    CHECK(p.r(0) == 333);
+    p.scheduler.advance(2'000'000);
+    CHECK(p.r(0xC) == 1 && p.asked.size() == 3);
+    // Stopped in between it keeps what it has.
+    p.w(4, 333);
+    p.w(0xC, 1);
+    p.scheduler.advance(1'000'000);
+    p.w(8, 0);
+    const std::uint32_t left = p.r(4);
+    p.scheduler.advance(9'000'000);
+    CHECK(left == 333 - 166 && p.r(4) == left && p.r(0xC) == 0);
+    for (const std::uint32_t control : {0x8u, 0x10u, 0x80u, 0x10000u})
+        CHECK(throws<UnmappedOffset>([&] { p.w(8, control); }));
+    CHECK(throws<UnmappedOffset>([&] { (void)p.r(0x10); }) && throws<UnmappedOffset>([&] { p.w(0x38, 0); }) && throws<UnmappedOffset>([&] { (void)p.r(0x34); }) &&
+          throws<UnmappedOffset>([&] { (void)p.timers.read(0, 1); }));
+    p.w(8, 5);
+    p.timers.reset();
+    CHECK(p.r(0) == 0 && p.r(4) == 0 && p.r(8) == 0 && p.scheduler.until_next_event() == UINT64_MAX);
+}
+
+// With bit 1 it goes round: a round is one tick more than what it is loaded with.
+void private_timer_rounds() {
+    PrivateRig p;
+    p.w(0, 332);
+    p.w(8, 7);
+    CHECK(p.alarms == 1);
+    p.scheduler.advance(1'994'000);
+    CHECK(p.asked.size() == 1 && p.r(4) == 0);
+    p.w(0xC, 1);
+    for (int n = 1; n < 1000; n++) {
+        p.scheduler.advance(2'000'000);
+        CHECK(p.r(0xC) == 1 && p.r(4) == 0);
+        p.w(0xC, 1);
+    }
+    CHECK(p.asked.size() == 1000 && std::get<0>(p.asked[999]) / 1000 == 1'999'993);  // nothing is lost over time
+    // Its flag up, it goes round and does not ask again.
+    p.scheduler.advance(20'000'000);
+    CHECK(p.asked.size() == 1001 && p.scheduler.until_next_event() == UINT64_MAX);
+    p.scheduler.advance(6'007);
+    CHECK(p.r(4) == 332);
+    p.w(0xC, 1);
+    CHECK(p.r(0xC) == 0 && p.scheduler.until_next_event() != UINT64_MAX);
+    // A core ahead of the clock
+    p.ahead = 2'000'000;
+    CHECK(p.r(0xC) == 1 && p.asked.size() == 1002);
+    p.ahead = 0;
+    p.w(8, 0);
+    p.w(0xC, 1);
+    // From 0 the first thing it does is to load.
+    p.w(4, 0);
+    p.w(8, 7);
+    p.scheduler.advance(1'000'000);
+    CHECK(p.r(0xC) == 0 && p.r(4) == 332 - 165);
+    p.scheduler.advance(1'000'000);
+    CHECK(p.r(0xC) == 1 && p.r(4) == 0);
+}
+
+// The watchdog is a second one of these until it is told to guard: then only a load feeds it, two words end that, and
+// at 0 it asks for a reset.
+void private_watchdog() {
+    PrivateRig p;
+    p.core = 2;
+    p.w(0x20, 333);
+    p.w(0x28, 7);
+    p.scheduler.advance(2'000'000);
+    CHECK(p.r(0x2C) == 1 && p.r(0xC) == 0 && p.asked.size() == 1 && p.asked[0] == std::make_tuple(Picoseconds{2'000'000}, 2u, 30u));
+    p.w(0x2C, 1);
+    p.w(0x28, 9);
+    p.w(0x20, 666);
+    p.scheduler.advance(2'000'000);
+    p.w(0x24, 5);
+    CHECK(p.r(0x24) == 333 && p.r(0x28) == 9);
+    p.w(0x20, 666);
+    p.w(0x28, 1);  // that bit cannot be cleared so
+    CHECK(p.r(0x28) == 9 && p.r(0x24) == 666);
+    p.scheduler.advance(3'000'000);
+    CHECK(p.resets.empty() && p.r(0x30) == 0);
+    p.w(0x34, 0x12345678);
+    p.w(0x20, 666);  // something in between
+    p.w(0x34, 0x87654321);
+    CHECK(p.r(0x28) == 9);
+    p.w(0x34, 0x87654321);
+    p.w(0x34, 0x12345678);
+    p.w(0x34, 0x87654321);
+    CHECK(p.r(0x28) == 1 && p.r(0x24) == 666);
+    p.w(0x28, 0xD);
+    p.scheduler.advance(4'000'000);
+    CHECK(p.resets == std::vector<unsigned>{2} && p.r(0x30) == 1 && p.r(0x2C) == 0 && p.asked.size() == 1);
+    p.timers.reset();
+    CHECK(p.r(0x30) == 1 && p.r(0x28) == 0);  // how software tells such a start from another
+    p.w(0x30, 1);
+    CHECK(p.r(0x30) == 0);
+}
+
 // The global timer counts from what was written, while it is on: 333 ticks to 2 us.
 void global_timer_counts() {
     GlobalRig g;
@@ -1305,4 +1449,7 @@ void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) 
     tests["perf_monitor_marks"] = perf_monitor_marks;
     tests["global_timer_counts"] = global_timer_counts;
     tests["global_timer_comparators"] = global_timer_comparators;
+    tests["private_timer_counts"] = private_timer_counts;
+    tests["private_timer_rounds"] = private_timer_rounds;
+    tests["private_watchdog"] = private_watchdog;
 }

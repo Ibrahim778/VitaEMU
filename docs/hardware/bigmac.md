@@ -1,8 +1,8 @@
 # Bigmac
 
-Source: the henkaku wiki page "Secure Block/Bigmac", supplied by the user on
-2026-12-21, condensed here. The wiki's DMAC page covers the remaining registers and has
-not been read. Entries the wiki marks uncertain keep a `?`.
+Sources: the henkaku wiki's page "Secure Block/Bigmac", supplied by the user on 2026-12-21,
+and its page "DMAC", which says that Bigmac has the channel registers of the ARM's DMA
+controllers. Condensed here. Entries the wiki marks uncertain keep a `?`.
 
 Bigmac is the Secure Block's DMA controller and symmetric crypto engine. It is mapped
 at `0xE0050000` to `0xE0057FFF`; `0xE0058000` to `0xE005FFFF` raises an address-hole
@@ -17,7 +17,7 @@ bus error.
 | `0xE0050104` | 4 | busy status, read-write: bit 0 channel 0, bit 1 channel 1 |
 | `0xE0050108` | 4 | disabled status, read-only: bit 0 channel 0, bit 1 channel 1 |
 | `0xE0050118` | 4 | bus error address, read-only |
-| `0xE005011C` | 4 | bus error attribute: bit 8 illegal read, bit 9 illegal write, higher bits identify the operation. Must be cleared to acknowledge, or no further error is logged |
+| `0xE005011C` | 4 | bus error attribute: "eg" bit 8 illegal read, bit 9 illegal write, higher bits identify the operation. Must be cleared to acknowledge, or no further error is logged. The kernel reads the same word of the other DMA controllers the other way round, 1 for a write and 2 for a read, with who asked in bits 16-21 ([interconnect.md](interconnect.md#bus-errors)) |
 | `0xE0050200` | 0x20 | external key. Partial writes take effect. Slot operations do not disturb it |
 
 ## Command word
@@ -94,17 +94,19 @@ Two channels, at `+0x00` and `+0x80`:
 | `+0x0C` | function |
 | `+0x10` | key slot |
 | `+0x14` | address of the IV |
-| `+0x18` | next descriptor: must be 0 |
+| `+0x18` | block size: kept, no effect |
 | `+0x1C` | trigger: writing bit 0 runs the operation |
-| `+0x20` | error status: reads 0 |
-| `+0x24` | status: 0 after success, 2 after a refusal; never seen busy |
-| `+0x28` | bus configuration: stored |
-| `+0x2C` | reads 0 |
+| `+0x20` | writing the address of a tag runs that one and those behind it; reads 0 |
+| `+0x24` | status: 0 after success, 2 after a refusal, with bit 16, 17 or 19 after an error on the bus (read, write, tag); never seen busy |
+| `+0x28` | interrupt status: 1 after an operation with bit 12, 2 after an error on the bus. A 1 written clears |
+| `+0x2C` | coherency: stored |
 | `+0x34` | fill value (low byte) |
 | `+0x3C` | a random word on every read |
+| `+0x40`, `+0x44`, `+0x48` | source, destination and length of what had an error on the bus |
+| `+0x4C` | the tag that was run last |
 
 `+0x200` and `+0x280` hold each channel's external key (0x40 bytes, write-only).
-`+0x104`, `+0x108`, `+0x118` and `+0x11C` read 0. `secure_kernel` writes 0, 1 and 3 to
+`+0x104` and `+0x108` read 0; `+0x118` and `+0x11C` have the first bus error since `+0x11C` was cleared. `secure_kernel` writes 0, 1 and 3 to
 `+0x104` around its use of the channels: a value of two bits is taken and does nothing,
 any other stops the run (`docs/STANDINS.md`, 75). Any other offset stops the run.
 
@@ -113,17 +115,21 @@ The function word is decoded by field:
 | Bits | Meaning |
 |---|---|
 | 2:0 | 0 copy, 1 AES encrypt, 2 AES decrypt, 3 hash or MAC, 4 fill |
-| 5:3 | AES: 0 ECB, `0x08` CBC. Hash: `0x10` SHA-256, `0x30` HMAC-SHA256, `0x38` AES-CMAC. Fill: `0x08` with the fill value, 0 with random bytes |
+| 5:3 | AES: 0 ECB, `0x08` CBC, `0x20` CTR. Hash: 0 SHA-1, `0x08` SHA-224, `0x10` SHA-256, with `0x20` their HMACs, `0x38` AES-CMAC. Fill: `0x08` with the fill value, 0 with random bytes |
 | 7 | the key is the channel's external key, not a slot |
 | 9:8 | key size: 1 = 128, 2 = 192, 3 = 256 bits. 0 only in `0x10000001`, the slot derivation, which uses AES-128 |
 | 11:10 | a hash in pieces: `0x400` first, `0xC00` middle, `0x800` last, 0 whole |
 | 28 | the result goes into a keyring slot |
 
-Bits 12, 13 and 24-27 are ignored where real code sets them (bits 24 and 25 stop the
-run with AES). AES-CTR (mode 4) is modelled for 128-bit keys and memory destinations:
-the counter sits in the IV buffer least significant byte first and is left advanced by
-the blocks done. DES (bit 6), SHA-1, SHA-224, CMAC in pieces or with a 192-bit key,
-a descriptor chain or any other bit stops the run with "unknown bigmac function" and the function word.
+Bits 13, 26 and 27 have no effect, and 24 and 25 none with a copy or a fill (with AES or a
+hash they stop the run). The bit for DES has none with a hash. AES-CTR has its counter in
+the IV buffer, least significant byte first, and leaves it advanced by the blocks begun.
+DES ciphers, the wiki's CTR (mode `0x10`), a copy or a fill into a slot, a slot as a source,
+a length of more than 24 bits and any other bit stop the run with "unknown bigmac function"
+and the function word.
+
+A tag is eight words: source, destination or slot, length, function, key slot, IV, block size
+and the address of the next one, `0xFFFFFFFF` for none. What is refused or has an error ends the list.
 
 Rules:
 
@@ -135,18 +141,23 @@ Rules:
 - A slot that belongs to a group takes values only from that group's master. Any other
   key, or an operation with no key, may write memory or a slot that is in no group
   and that Bigmac may write.
-- A hash in pieces keeps the key it began with: the pieces must name the same key, and
-  where the result may go is decided by that key.
-- SHA-256 over zero bytes gives 32 zero bytes, as listed above. The rounding of sizes
-  for slot destinations listed above is not modelled: lengths must be whole blocks.
-- A slot result is at most 32 bytes and is zero-padded.
-- AES lengths are whole blocks. After CBC to memory the IV buffer holds the last
+- Between two pieces of a hash, memory at the address in `+0x14` has its eight words and its length in
+  bytes, 64 bits, least significant byte first: 40 bytes, the room that the loaders leave for it.
+  Of an AES-CMAC it is the last block of the chain. Each piece brings its key, and where the result may go is
+  decided by the last one's.
+- A hash over zero bytes gives zeros, as listed above.
+- A slot result is at most 32 bytes and is zero-padded. Sizes for it are rounded up to whole words. With ECB
+  what is missing of a last block is what the last AES operation left there. The wiki's limit of 16 bytes
+  is not there: the first loader fills slots with 32. A chained block that is not whole stops the run.
+- AES lengths to memory are whole blocks. After CBC to memory the IV buffer holds the last
   ciphertext block, so a second call continues the chain; after CBC into a slot the
   buffer is left alone, since that block is what the slot now holds. (The loaders copy most constant IVs
   into a scratch buffer before a call, which is why this is believed; a few calls in
   the Ernie handshake and SNVS code pass a constant IV directly, and stage 3, which
   runs them, will show whether that holds.)
-- A source, destination or IV range that is not all RAM stops the run ("bigmac bus
-  error"), before anything is computed.
+- A source, destination or IV range that is not all there stops the run ("bigmac bus
+  error"), before anything is written. With `--bus-errors` the operation ends with an error instead if
+  nothing at all is at the first missing address: status, the words `+0x40` to `+0x48`, `+0x118` and `+0x11C`
+  (master 22, the wiki's number for the Cmep's group). Whether the ARM side hears of it is not known: here it does not.
 - A refusal sets the status and is shown to the user (`vitaemu run` prints
   `bigmac refused: ...`) without any key or data value.

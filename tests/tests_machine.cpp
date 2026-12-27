@@ -4262,6 +4262,52 @@ void vita_machine_bus_errors() {
     }
 }
 
+// Every core has its own timer at the same address, and its own interrupt from it. A watchdog that nobody feeds stops the run.
+void vita_machine_private_timers() {
+    for (const bool guards : {false, true}) {
+        VitaMachine m(small());
+        arm::Prog p;
+        p.op(arm::mrc15(12, 0, 0, 5));
+        p.op(arm::ands_imm(12, 12, 3));
+        p.li(9, 0x40002000);
+        p.op(arm::add_lsl(9, 9, 12, 4));
+        p.li(8, armmap::private_timers);
+        p.op(arm::add_imm(1, 12, 1));
+        p.op(arm::mov_imm(0, 0));
+        p.op(arm::add_lsl(0, 0, 1, 7));  // 128 ticks more for each
+        p.op(arm::str(0, 8, 0x00));
+        p.op(arm::mov_imm(0, 5));
+        p.op(arm::str(0, 8, 0x08));
+        const std::uint32_t wait = p.here();
+        p.op(arm::ldr(0, 8, 0x0C));
+        p.op(arm::tst_imm(0, 1));
+        p.beq(wait);
+        p.li(8, armmap::gic_distributor);
+        p.op(arm::ldr(0, 8, 0x200));  // what is pending for this core
+        p.op(arm::str(0, 9, 0));
+        p.li(8, armmap::private_timers);
+        p.op(arm::ldr(0, 8, 0x00));
+        p.op(arm::str(0, 9, 4));
+        if (guards) {
+            p.op(arm::mov_imm(0, 200));
+            p.op(arm::str(0, 8, 0x20));
+            p.op(arm::mov_imm(0, 9));
+            p.op(arm::str(0, 8, 0x28));
+        }
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        const VitaMachine::End end = m.run(100'000);
+        if (guards) {
+            CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().kind == "arm watchdog");
+            continue;
+        }
+        CHECK(end == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(word_at(m, 0x40002000 + 16 * n) == 1u << 29 && word_at(m, 0x40002004 + 16 * n) == 128 * (n + 1));
+    }
+}
+
 void vita_machine_soc_map() {
     struct Access {
         Addr at;
@@ -5680,6 +5726,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
     tests["vita_machine_watches_arm"] = vita_machine_watches_arm;
     tests["vita_machine_bus_errors"] = vita_machine_bus_errors;
+    tests["vita_machine_private_timers"] = vita_machine_private_timers;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;

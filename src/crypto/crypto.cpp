@@ -240,7 +240,10 @@ Bytes hash_on(HashKind kind, HashState& state, ByteSpan data, bool end) {
     }
     mbedtls_sha256_context ctx;
     mbedtls_sha256_init(&ctx);
-    return hash_on<mbedtls_sha256_context>(ctx, state, data, end, mbedtls_sha256_update, mbedtls_sha256_finish);
+    Bytes digest = hash_on<mbedtls_sha256_context>(ctx, state, data, end, mbedtls_sha256_update, mbedtls_sha256_finish);
+    if (end && kind == HashKind::Sha224)
+        digest.resize(28);  // the same, from other words and without its last one
+    return digest;
 }
 
 Bytes hmac_block(ByteSpan key, std::uint8_t with) {
@@ -257,6 +260,8 @@ HashState hash_begin(HashKind kind) {
     HashState state;
     if (kind == HashKind::Sha1)
         state.words = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
+    else if (kind == HashKind::Sha224)
+        state.words = {0xC1059ED8, 0x367CD507, 0x3070DD17, 0xF70E5939, 0xFFC00B31, 0x68581511, 0x64F98FA7, 0xBEFA4FA4};
     else
         state.words = {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19};
     return state;
@@ -279,6 +284,23 @@ Bytes hmac_end(HashKind kind, const HashState& state, ByteSpan key, ByteSpan res
     HashState outer = hash_begin(kind);
     hash_blocks(kind, outer, hmac_block(key, 0x5C));
     return hash_end(kind, outer, hash_end(kind, state, rest));
+}
+
+Bytes hash_kept(const HashState& state) {
+    Bytes kept(40);
+    for (unsigned n = 0; n < 8; n++)
+        wr32(kept, 4 * n, state.words[n]);
+    wr32(kept, 32, static_cast<std::uint32_t>(state.bytes));
+    wr32(kept, 36, static_cast<std::uint32_t>(state.bytes >> 32));
+    return kept;
+}
+
+HashState hash_from(ByteSpan kept) {
+    HashState state;
+    for (unsigned n = 0; n < 8; n++)
+        state.words[n] = rd32(kept, 4 * n);
+    state.bytes = rd64(kept, 32);
+    return state;
 }
 
 Bytes hmac_sha256(ByteSpan key, ByteSpan data) {

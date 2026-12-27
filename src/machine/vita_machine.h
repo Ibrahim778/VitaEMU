@@ -27,6 +27,7 @@
 #include "hw/arm/gic.h"
 #include "hw/vip/vip.h"
 #include "hw/arm/pl310.h"
+#include "hw/arm/private_timers.h"
 #include "hw/arm/scu.h"
 #include "hw/board/audio_codec.h"
 #include "hw/board/card_auth.h"
@@ -62,6 +63,7 @@ inline constexpr Addr scratch = 0x00000000, scratch_alias = 0x1F000000;   // sec
 inline constexpr Addr dram = 0x40000000;
 inline constexpr Addr mailbox = 0xE0000000, cmep_control = 0xE0010000;
 inline constexpr Addr gic_cpu = 0x1A000100, gic_distributor = 0x1A001000;
+inline constexpr Addr global_timer = 0x1A000200, private_timers = 0x1A000600;
 inline constexpr Addr scu = 0x1A000000, pl310 = 0x1A002000;
 inline constexpr Addr dram2 = 0x80000000;            // a second bank, on development hardware
 inline constexpr Addr video_ram = 0x20000000, video_ram_size = 0x8000000;  // 128 MiB, beside the GPU
@@ -419,6 +421,7 @@ private:
     std::vector<Dmac*> dmacs_;
     std::unique_ptr<ArmCaches> arm_caches_;  // the cores go before it
     std::unique_ptr<Gic> gic_;
+    std::shared_ptr<PrivateTimers> private_timers_;
     std::shared_ptr<Ram> dram2_, compat_ram_, video_ram_;  // the first is null where there is no second bank
     // The memory that everybody shares, as a list of what a processor's class calls memory.
     template <class Memory>
