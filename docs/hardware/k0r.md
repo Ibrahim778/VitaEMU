@@ -124,7 +124,7 @@ or a value: with the real firmware these would be parts of it.
 ## Code in the mask ROM
 
 `set_rom_call` puts host code at one address outside the flash: reaching it runs the function and
-returns to the caller, in no time. The board uses it for the flash library ([ernie.md](ernie.md)).
+returns to the caller, in no time unless it asks for some (`rom_takes`). The board uses it for the flash library ([ernie.md](ernie.md)).
 
 ## What it was checked against
 

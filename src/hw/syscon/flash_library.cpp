@@ -1,6 +1,7 @@
 #include "hw/syscon/flash_library.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace vitaemu {
 namespace {
@@ -9,6 +10,25 @@ constexpr std::uint32_t kPfcmd = 0xFFFC0, kFlpmc = 0xFFFC4;
 constexpr std::uint32_t kAddress = 0xF0800, kAddressHigh = 0xF0802, kCount = 0xF0803, kPointer = 0xF0804;
 constexpr std::uint8_t kNormal = 0x0C, kProgramming = 0x1D;
 constexpr unsigned kBank3 = 0x28;  // the two bank bits of PSW
+constexpr std::uint32_t kOsmc = 0xF00F3;
+
+// "78K0R/Ix3, Lx3, Kx3 ... Flash Memory Self Programming", U19484EE2V0AN00: a function's shortest time
+// (tables 7-17 and 7-18), and how long an interrupt may wait in it (7-1 and 7-2), as clocks and
+// microseconds. The first of two is for FSEL = 0. Writing takes `word` more for each word.
+struct Time {
+    unsigned clocks, us;
+};
+constexpr struct {
+    unsigned command;
+    Time whole[2], piece[2];
+} kTimes[] = {
+    {3, {{39286, 8076}, {39758, 8068}}, {{1570, 86}, {19240, 80}}},
+    {6, {{71597, 1248}, {71833, 1244}}, {{1043, 36}, {1397, 30}}},
+    {8, {{33656, 21}, {33892, 17}}, {{918, 33}, {1272, 27}}},
+    {0x17, {{6449, 35}, {6921, 26}}, {{1152, 63}, {1506, 57}}},
+};
+constexpr Time kWord{388, 29};
+constexpr unsigned kAround = 700;  // of the clocks, the function's own instructions before and after the call
 
 }  // namespace
 
@@ -47,12 +67,23 @@ void FlashLibrary::mode(std::uint16_t value, std::uint16_t old) {
 
 void FlashLibrary::refuse(const std::string& why) { diag_.stop("unsupported flash call", why); }
 
+bool FlashLibrary::over(unsigned command) {
+    const auto* t = std::find_if(std::begin(kTimes), std::end(kTimes), [&](const auto& row) { return row.command == command; });
+    if (!clock_ || t == std::end(kTimes))
+        return true;
+    const unsigned fast = registers_.value(kOsmc) & 1, words = command == 0x17 ? registers_.value(kCount) : 0;
+    const auto clocks = [&](std::uint64_t n, std::uint64_t us) { return n + us * 1'000'000 / *clock_; };
+    const Time &whole = t->whole[fast], &piece = t->piece[fast];
+    return cpu_.rom_takes(clocks(whole.clocks - kAround + words * kWord.clocks, whole.us + words * kWord.us), clocks(piece.clocks, piece.us));
+}
+
 void FlashLibrary::call() {
     if (registers_.value(kFlpmc) != kProgramming)
         return refuse("the flash is not in its programming mode");
     if ((cpu_.psw() & kBank3) != kBank3)
         return refuse("register bank 3 is not selected");
-    cpu_.set_reg(3, run(cpu_.reg(2)));
+    if (over(cpu_.reg(2)))
+        cpu_.set_reg(3, run(cpu_.reg(2)));
 }
 
 std::uint8_t FlashLibrary::run(unsigned command) {

@@ -76,6 +76,10 @@ public:
     // It takes no clocks and counts as no instruction. A stop in `call` ends the run.
     // It may change the flash, and so may others between runs if they call reset() or state().
     void set_rom_call(std::uint32_t entry, std::function<void()> call);
+    // For `call`, if it is to take time: false when it asks first, and it has to return without doing
+    // anything. It is made again when the clocks are over, and gets true. Meanwhile an interrupt is taken
+    // only when a multiple of `piece` clocks has gone by. No handler may make a call of its own then.
+    bool rom_takes(std::uint64_t clocks, std::uint64_t piece);
 
     // Of the selected bank: 0 X, 1 A, 2 C, 3 B, 4 E, 5 D, 6 L, 7 H.
     std::uint8_t reg(unsigned n) const { return ram_[bank_ + (n & 7)]; }
@@ -138,6 +142,9 @@ private:
     K0rInterruptController* interrupts_ = nullptr;
     std::uint32_t rom_entry_ = 0;
     std::function<void()> rom_call_;
+    bool in_rom_ = false;  // a call that takes time is not over
+    std::uint16_t rom_sp_ = 0;
+    std::uint64_t rom_clocks_ = 0, rom_passed_ = 0, rom_piece_ = 1;
 
     std::uint32_t pc_ = 0;
     std::uint32_t bank_ = 0;  // offset of the selected bank in RAM

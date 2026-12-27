@@ -183,7 +183,7 @@ void Sdif::access(Addr offset, unsigned size, std::uint32_t value) {
         if (outgoing_.size() == outgoing_wanted_) {
             const std::size_t all = std::exchange(outgoing_wanted_, 0);
             card_->take(std::exchange(outgoing_, {}));
-            finish_after(on_the_bus(all), true, kTransferComplete);
+            finish_after(std::max(outgoing_writing_, on_the_bus(all)), true, kTransferComplete);
         } else if (outgoing_.size() % block == 0) {
             raise(kBufferWriteReady);
         }
@@ -299,10 +299,11 @@ void Sdif::run_command(std::uint16_t command) {
             }
             if (to_card)
                 card_->take(data);
-            time = reply.access + std::max(reply.reading, on_the_bus(size));
+            time = reply.access + std::max({reply.reading, reply.writing, on_the_bus(size)});
             then = kTransferComplete;
         } else if (to_card) {
             outgoing_wanted_ = size;
+            outgoing_writing_ = reply.writing;
             raised |= kBufferWriteReady;
         } else {
             fifo_.assign(reply.data.begin(), reply.data.end());

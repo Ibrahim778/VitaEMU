@@ -55,6 +55,19 @@ void K0rCpu::set_rom_call(std::uint32_t entry, std::function<void()> call) {
     translator_.reset();
 }
 
+bool K0rCpu::rom_takes(std::uint64_t clocks, std::uint64_t piece) {
+    if (in_rom_ || !clocks) {
+        in_rom_ = false;
+        return true;
+    }
+    in_rom_ = true;
+    rom_sp_ = sp_;
+    rom_clocks_ = clocks;
+    rom_passed_ = 0;
+    rom_piece_ = std::max<std::uint64_t>(piece, 1);
+    return false;
+}
+
 void K0rCpu::set_irq(unsigned, bool) { throw std::logic_error("K0rCpu has no lines: use set_interrupts"); }
 
 void K0rCpu::reset() {
@@ -63,14 +76,14 @@ void K0rCpu::reset() {
     sp_ = 0;
     es_ = 0x0F;
     cs_ = pmc_ = 0;
-    sleeping_ = reset_requested_ = failed_ = hold_ = false;
+    sleeping_ = reset_requested_ = failed_ = hold_ = in_rom_ = false;
     instructions_ = cycles_ = 0;
     if (translator_)
         translator_->look_at_flash();
 }
 
 void K0rCpu::state(State& s) {
-    s.rest(sleeping_ && !failed_ && !reset_requested_, "the syscon is awake");
+    s.rest(sleeping_ && !failed_ && !reset_requested_ && !in_rom_, "the syscon is awake");
     s.value(pc_);
     s.value(sp_);
     std::uint8_t psw = psw_;
@@ -126,9 +139,23 @@ RunResult K0rCpu::run(std::uint64_t max_cycles) {
         }
         if (!first && (cycles_ - began_ >= max_cycles || (accessed_ && clock_)))
             break;
+        const std::uint64_t rest = in_rom_ && pc_ == rom_entry_ ? rom_clocks_ - rom_passed_ : 0;
+        if (in_rom_ && pc_ == rom_entry_ && sp_ != rom_sp_) {
+            fail("unsupported call", "one of the mask ROM while another is not over");
+            continue;
+        }
         const std::optional<K0rInterrupt> request = due();
-        if (request && !hold_) {
+        if (request && !hold_ && !(rest && rom_passed_ % rom_piece_)) {
             take(*request);
+            continue;
+        }
+        if (rest) {
+            std::uint64_t now = std::min(rest, rom_piece_ - rom_passed_ % rom_piece_);
+            if (max_cycles)
+                now = std::min(now, max_cycles - (cycles_ - began_));
+            rom_passed_ += now;
+            cycles_ += now;
+            hold_ = false;
             continue;
         }
         if (!interpret && !request) {
@@ -209,10 +236,12 @@ void K0rCpu::step() {
 void K0rCpu::run_rom_call() {
     diag_.set_pc(pc_);
     rom_call_();
-    if (translator_)
-        translator_->look_at_flash();
     if (diag_.stopped())
         failed_ = true;
+    if (in_rom_ && !failed_)
+        return;
+    if (translator_)
+        translator_->look_at_flash();
     const std::uint32_t back = pop_pc();
     if (!failed_)
         pc_ = back;

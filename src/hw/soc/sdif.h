@@ -64,6 +64,7 @@ private:
     std::size_t fifo_block_left_ = 0;         // bytes of the present block still in it
     Bytes outgoing_;                          // PIO data for the card
     std::size_t outgoing_wanted_ = 0;         // all of it
+    Picoseconds outgoing_writing_ = 0;        // what the card then needs
     Scheduler* scheduler_ = nullptr;
     std::function<Picoseconds()> now_;
     std::function<void()> alarm_set_;

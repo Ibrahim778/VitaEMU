@@ -562,6 +562,27 @@ void sdif_takes_time() {
     scheduler.advance(scheduler.until_next_event());
     CHECK(rig.r(0x30, 2) == 0x0002);
     rig.ack();
+    // A card that takes time to write, in both ways: 12 MB/s are slower than the bus.
+    rig.card.take_time();
+    constexpr std::uint64_t kWritten = 42'667;
+    rig.w(0x28, 1, 0x30);
+    rig.adma_read(table, 9, 1);
+    CHECK(near(takes(0x206), kAccess + kRead));
+    rig.ack();
+    rig.w(0x08, 4, 9);
+    rig.w(0x0C, 2, 0x03);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    CHECK(near(takes(0x106), kWritten));
+    rig.ack();
+    rig.w(0x28, 1, 0x20);
+    rig.w(0x0C, 2, 0);
+    rig.w(0x0E, 2, 24 << 8 | 0x3A);
+    rig.ack();
+    for (unsigned n = 0; n < 128; n++)
+        rig.w(0x20, 4, n);
+    CHECK(near(scheduler.until_next_event() / 1000, kWritten));
+    scheduler.advance(scheduler.until_next_event());
+    rig.ack();
     // By the data register from the card: nothing is there before its time.
     rig.w(0x08, 4, 10);
     rig.w(0x0C, 2, 0x10);

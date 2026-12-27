@@ -272,11 +272,13 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   ([cortex-a9.md](docs/hardware/cortex-a9.md#the-caches)); the run takes the PC up to two and a half times as long.
 - `--device-times` has what goes over the smaller buses (to the motion sensors' chip, the panel, the serial ports) take the time
   that their clocks say, and so does what the two small controllers (the system controller and that of the motion sensors) wait for: oscillators, the divider,
-  the converters. The times are those of the makers' manuals. Without it that is done at once.
+  the converters, the system controller's flash memory. The storage takes its time to write. The times are those of the makers' manuals and data sheets.
+  Without it that is done at once.
 - `--media-times` has the processors for sound, pictures and films wait for memory and for their results, by what fits a dev kit's times: they
   then take as long as there to about 5 % ([venezia.md](docs/hardware/venezia.md#with---media-times), [vip.md](docs/hardware/vip.md#with---media-times)).
   A film takes the PC nearly twice as long.
-- `--accurate` is `--arm-caches`, `--device-times` and `--media-times` together.
+- `--accurate` is `--arm-caches`, `--device-times` and `--media-times` together. A second at the home screen then takes a fast PC about two, a second of a film
+  nearly four.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
   `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the

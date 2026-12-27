@@ -172,6 +172,7 @@ struct ErnieBoard::Parts {
             cpu.wait_for_registers(true);
             adc.take_time();
             multiplier.take_time();
+            library.take_time(clock);
             clock = 2 * kK0rClock;  // CKC as it is after a reset
         }
         battery_chip.set_battery(config.battery);

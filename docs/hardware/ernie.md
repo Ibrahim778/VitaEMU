@@ -95,6 +95,20 @@ complement, value.
 | 8 | blank check | 0, or `0x1B` |
 | `0x17` | writes up to 64 words of 4 bytes | 0 |
 
+With `--device-times` the calls take what NEC's application note U19484EE2V0AN00 gives as the shortest time
+of the functions around them (table 7-17; 7-18 with FSEL of OSMC clear), at the firmware's 8 MHz:
+
+| Command | Clocks and time | At 8 MHz | An interrupt waits at most |
+|---|---|---|---|
+| 3 | 39758 + 8068 us | 13.0 ms | 19240 clocks + 80 us |
+| 6 | 71833 + 1244 us | 10.2 ms | 1397 + 30 us |
+| 8 | 33892 + 17 us | 4.3 ms | 1272 + 27 us |
+| `0x17` | 6921 + 388 a word, 26 us + 29 a word | 1.3 ms for 8 words | 1506 + 57 us |
+
+700 clocks are taken off, which the function's own instructions around the call need: those are in the firmware and run
+anyway. The longest times, after many tries, are 25 times those of an erase. The firmware lets interrupts in while
+it writes, and what it has written in the end is the same with and without these times (`ernie_real_flash_times`).
+
 ### The NVS journal
 
 16 blocks from `0x3C000`. The NVS is 124 records of 32 bytes: `nvs.bin`'s `0xB60` bytes, then `0x420` more.

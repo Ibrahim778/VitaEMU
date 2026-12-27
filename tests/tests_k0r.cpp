@@ -755,6 +755,45 @@ void k0r_rom_call() {
     CHECK(plain.cpu.run(100).reason == StopReason::Fault && plain.diag.report().kind == "execution outside the flash");
 }
 
+// A call that takes 1000 clocks and looks for interrupts each 300.
+void k0r_rom_call_takes_time() {
+    for (const std::uint64_t slice : {1, 7, 299, 10'000}) {
+        InterruptRig rig;
+        rig.requests.waiting.clear();
+        int calls = 0;
+        rig.cpu.set_rom_call(0xEFFF8, [&] { calls += rig.cpu.rom_takes(1000, 300); });
+        rig.code(0x02000, hex("FCF8FF0E" "70" "70"));  // CALL !!0EFFF8H, MOV X, A twice
+        rig.code(0x03000, hex("61FC"));                // RETI
+        rig.cpu.set_pc(0x02000);
+        rig.cpu.set_psw(0x86);
+        const auto until = [&](std::uint64_t clocks) {
+            while (rig.cpu.cycles() < clocks)
+                rig.cpu.run(std::min(slice, clocks - rig.cpu.cycles()));
+            CHECK(rig.cpu.cycles() == clocks);
+        };
+        until(3 + 350);
+        rig.requests.waiting = {{0x0008, 0}};
+        until(3 + 600);
+        CHECK(rig.requests.accepted.empty() && rig.cpu.pc() == 0xEFFF8);
+        until(3 + 600 + 9);
+        CHECK(rig.requests.accepted.size() == 1 && rig.cpu.pc() == 0x03000);
+        until(3 + 1000 + 9 + 6);
+        CHECK(calls == 0 && rig.cpu.instructions() == 2);
+        until(3 + 1000 + 9 + 6 + 1);
+        CHECK(calls == 1 && rig.cpu.pc() == 0x02005 && rig.cpu.sp() == 0xFE00 && !rig.diag.stopped());
+    }
+    InterruptRig rig;  // a handler with a call of its own
+    rig.cpu.set_rom_call(0xEFFF8, [&] { (void)rig.cpu.rom_takes(1000, 300); });
+    rig.code(0x02000, hex("FCF8FF0E"));
+    rig.code(0x03000, hex("FCF8FF0E"));
+    rig.requests.waiting.clear();
+    rig.cpu.set_pc(0x02000);
+    rig.cpu.set_psw(0x86);
+    rig.cpu.run(100);
+    rig.requests.waiting = {{0x0008, 0}};
+    CHECK(rig.cpu.run(1000).reason == StopReason::Fault && rig.diag.report().kind == "unsupported call");
+}
+
 void k0r_real_start() {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
@@ -801,4 +840,5 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["k0r_addresses"] = k0r_addresses;
     tests["k0r_stops"] = k0r_stops;
     tests["k0r_rom_call"] = k0r_rom_call;
+    tests["k0r_rom_call_takes_time"] = k0r_rom_call_takes_time;
 }

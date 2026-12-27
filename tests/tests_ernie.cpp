@@ -912,6 +912,34 @@ void flash_library_refusals() {
     });
 }
 
+// The times of the maker's manual, with 8 MHz and either setting of FSEL.
+void flash_library_takes_time() {
+    for (const bool fast : {false, true}) {
+        FlashRig rig;
+        rig.registers.add(0xF00F3, {.name = "OSMC"});
+        rig.w(0xF00F3, fast);
+        const Picoseconds clock = 125'000;
+        rig.library.take_time(clock);
+        rig.mode(0x1D);
+        const auto time = [&](const std::function<void()>& call) {
+            call();
+            while (!rig.cpu.sleeping() && !rig.diag.stopped())
+                rig.cpu.run(1000);
+            CHECK(!rig.diag.stopped());
+            return rig.cpu.cycles();
+        };
+        constexpr std::uint64_t kAround = 3 + 3;  // CALL and HALT
+        CHECK(time([&] { rig.call(0); }) == kAround);
+        CHECK(time([&] { rig.block(8, 248); }) == kAround + (fast ? 33892 - 700 + 8 * 17 : 33656 - 700 + 8 * 21) && rig.cpu.reg(3) == 0);
+        rig.block(3, 248);
+        CHECK(rig.cpu.reg(3) == 0xEE && rig.trace.empty());  // not done yet
+        CHECK(time([] {}) == kAround + (fast ? 39758 - 700 + 8 * 8068 : 39286 - 700 + 8 * 8076) && rig.cpu.reg(3) == 0);
+        CHECK(time([&] { rig.write(0x3E008, 8, 0xE07C); }) == kAround + 8 * 388 + (fast ? 6921 - 700 + 8 * (26 + 8 * 29) : 6449 - 700 + 8 * (35 + 8 * 29)));
+        CHECK(sub(rig.flash, 0x3E008, 1)[0] == 0);
+        CHECK(time([&] { rig.block(6, 248); }) == kAround + (fast ? 71833 - 700 + 8 * 1244 : 71597 - 700 + 8 * 1248));
+    }
+}
+
 void flash_mode_sequence() {
     FlashRig rig;
     CHECK(rig.r(0xFFFC4) == 0x0C);
@@ -1464,6 +1492,19 @@ void ernie_real_journal() {
     must_run(formats, 4500 * kMs);
     must_run(ours, 4500 * kMs);
     CHECK(journal_of(formats) == journal_of(ours));
+}
+
+// The flash's own times change when things happen, and nothing that is in the end written.
+void ernie_real_flash_times() {
+    const auto after = [](ByteSpan journal, bool times) {
+        ErnieConfig config = real(journal, false);
+        config.device_times = times;
+        BoardRig rig(std::move(config));
+        must_run(rig, 6000 * kMs);
+        return journal_of(rig);
+    };
+    for (const Bytes& journal : {make_nvs_journal(ramp(0xB60, 7)), Bytes(kNvsJournalSize, 0xFF)})
+        CHECK(after(journal, true) == after(journal, false));
 }
 
 // --- the link, with this test as the SoC -----------------------------------------------
@@ -2366,6 +2407,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["power_chips"] = power_chips;
     tests["flash_library_commands"] = flash_library_commands;
     tests["flash_library_refusals"] = flash_library_refusals;
+    tests["flash_library_takes_time"] = flash_library_takes_time;
     tests["flash_mode_sequence"] = flash_mode_sequence;
     tests["ernie_ports"] = ernie_ports;
     tests["ernie_clock_start"] = ernie_clock_start;
@@ -2380,6 +2422,7 @@ void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ernie_real_button_held"] = ernie_real_button_held;
     tests["ernie_real_same_twice"] = ernie_real_same_twice;
     tests["ernie_real_journal"] = ernie_real_journal;
+    tests["ernie_real_flash_times"] = ernie_real_flash_times;
     tests["k0r_link_byte"] = k0r_link_byte;
     tests["k0r_link_dma"] = k0r_link_dma;
     tests["k0r_link_refusals"] = k0r_link_refusals;

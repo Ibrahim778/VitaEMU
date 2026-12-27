@@ -122,6 +122,8 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         write_at_ = lba;
         write_count_ = count;
         reply.wants = std::size_t{count} * kSectorSize;
+        if (slow_)
+            reply.writing = reply.wants * kWrittenByte;
         return true;
     };
 
