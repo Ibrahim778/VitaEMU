@@ -68,8 +68,9 @@ do and ends; what has to stay is in registers that all tasks share, and in memor
   leaves marks in the [performance monitor](interconnect.md#the-performance-monitor-0xe50d0000-size-0x2000).
 
 Checked with the 3.65 firmware for development kits: the start, the home screen, sleep, a film, and the Browser,
-Photos with the camera, Content Manager, Music, Settings, Trophies and Videos. The last picture of the film and of each of
-these applications is the same to the bit as with the model below. With the consumer firmware for kits: the
+Photos with the camera, Content Manager, Music, Settings, Trophies and Videos. The last picture of the film and of the
+applications is the same to the bit as before the microkernel's instructions took any time. Only the balls of the
+home screen, which sway all the time, are a moment apart. With the consumer firmware for kits: the
 start, up to the choice of a language in the first setup. The driver's copies were tried with a fill, a
 copy and a halving that were put into the shell's own ring, since nothing in the firmware copies.
 
