@@ -173,6 +173,9 @@ public:
     // The cores of Venezia and of the VIP wait for memory and for their results (MepClock), instead of a flat
     // share for each instruction. Before the first `run`.
     void time_media();
+    // The PSP's side takes its time (Kermit::take_time), instead of a clock for each instruction. Before the
+    // first `run`.
+    void time_psp();
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.

@@ -17,7 +17,27 @@ void words_only(Diagnostics& diag, const Device& device, Addr offset, unsigned s
         psp_refuse(diag, "unknown access", device.name(), offset, "only words are known");
 }
 
+// A line that comes, a load, a store, an instruction; what is not known is as the scratchpad.
+constexpr AllegrexClock::Memory kMemory[] = {
+    {pspmap::main, 0x10000000, 55, 40, 6, 40, true},
+    {pspmap::edram, 0x02000000, 40, 34, 8, 32, false},
+    {0, 0xFFFFFFFF, 33, 13, 8, 14, false},
+};
+
 }  // namespace
+
+std::span<const AllegrexClock::Memory> psp_memory_clocks() { return kMemory; }
+
+void Kermit::take_time() {
+    cpu_->take_time(std::make_unique<AllegrexClock>(psp_memory_clocks()));
+    ge_->take_time([this] { return bus_hz(); });
+    dma_engine_.take_time(*this, [this] { return bus_hz(); });
+}
+
+std::uint64_t Kermit::bus_hz() const {
+    const auto [num, den] = sysreg_->pll();
+    return std::max<std::uint64_t>(1, compat_hz_ * num * dividers_->bus_num() / (std::uint64_t{den} * dividers_->bus_den() * 2));
+}
 
 // ---------------------------------------------------------------- the lines, PSP side
 //

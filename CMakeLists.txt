@@ -151,6 +151,7 @@ target_link_libraries(vitaemu_mep PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 add_library(vitaemu_allegrex STATIC
     src/cpu/allegrex/allegrex.cpp
+    src/cpu/allegrex/allegrex_clock.cpp
     src/cpu/allegrex/allegrex_decode.cpp
     src/cpu/allegrex/allegrex_translator.cpp
     src/cpu/allegrex/allegrex_vectors.cpp
@@ -333,7 +334,8 @@ add_library(vitaemu_ge STATIC
     src/hw/psp/ge.cpp
     src/hw/psp/ge_vertex.cpp
     src/hw/psp/ge_draw.cpp
-    src/hw/psp/ge_texture.cpp)
+    src/hw/psp/ge_texture.cpp
+    src/hw/psp/ge_texture_clock.cpp)
 # Workers is built with the SGX, RegisterList with the other devices.
 target_link_libraries(vitaemu_ge PUBLIC vitaemu_core vitaemu_ernie vitaemu_hw)
 
@@ -451,6 +453,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_venezia.cpp tests/tests_mep_runs.cpp tests/tests_mep_clock.cpp tests/tests_jit.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_venezia_sound.cpp tests/tests_venezia_jpeg.cpp tests/tests_venezia_video.cpp tests/tests_venezia_voice.cpp tests/tests_venezia_synthesis.cpp
     tests/tests_allegrex.cpp
+    tests/tests_allegrex_clock.cpp
     tests/tests_allegrex_runs.cpp
     tests/tests_vfpu.cpp
     tests/tests_psp.cpp
@@ -639,6 +642,8 @@ foreach(t
         allegrex_cop0 allegrex_exceptions allegrex_exception_delay_slot allegrex_privileges allegrex_interrupts allegrex_timer allegrex_reset_nmi
         allegrex_code_cache allegrex_same_run allegrex_translated_every_instruction allegrex_translated_programs allegrex_translated_left_over
         allegrex_translated_corners allegrex_translated_over_the_edge
+        allegrex_clock_integer allegrex_clock_fpu allegrex_clock_vectors allegrex_clock_memory allegrex_clock_code allegrex_clock_programs
+        allegrex_clock_turns allegrex_clock_same_results
         vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
         psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_timer_poll psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
@@ -646,6 +651,7 @@ foreach(t
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_cube_both_ways psp_bench_call_arm psp_ge_joined psp_ge_stops
         psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers psp_kernel_clocks
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
+        ge_takes_time ge_texture_cache ge_timed_pictures psp_dma_takes_time
         ge_textures ge_sampling ge_pixels ge_transfer ge_render_to_texture ge_curves ge_workers ge_workers_when_needed
         kirk_phases_and_interrupt kirk_hash_and_random kirk_key_commands kirk_command1 kirk_command1_signed
         kirk_command2 kirk_command3 kirk_command10 kirk_command16 kirk_command18 kirk_own_keys
@@ -671,7 +677,7 @@ foreach(t
         vita_machine_interleave_repeatable vita_machine_slice_with_cmep_awake vita_machine_clock vita_machine_cmep_handshake vita_machine_cmep_image_refused
         vita_machine_sgi_wakes vita_machine_mailbox_interrupt vita_machine_second_mailbox vita_machine_gic_worlds vita_machine_timer vita_machine_dmac_keyring_masked vita_machine_records vita_machine_unmodelled_register_stops
         vita_machine_cmep_line_in_time
-        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_words vita_machine_psp_driver
+        vita_machine_arm_stuck_wait vita_machine_all_asleep vita_machine_psp vita_machine_psp_times vita_machine_psp_words vita_machine_psp_driver
         skbl_reaches_83 skbl_silent_console skbl_starts_secure_kernel kernel_starts kernel_starts_silent kernel_shows_logo kernel_second_boot kernel_finds_adapter kernel_finds_hub kernel_finds_realtek kernel_finds_realtek_hub kernel_refuses_memory_stick kernel_memory_card_authenticates kernel_takes_sd_card kernel_passes_over_adapter kernel_uses_adapter card_seed_from_emmc skbl_repeatable
         vita_machine_psp_again
         skbl_slice_1 skbl_slice_16 skbl_slice_4096 skbl_fresh skbl_syscon_model skbl_same_run run_command_real_to_a9 kit_text_real_365 console_sleeps_between_runs

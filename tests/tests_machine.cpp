@@ -5105,13 +5105,16 @@ void load_psp_test(VitaMachine& m) {
 // The whole of stage 7: the PSP core runs our program, talks to the ARM through the SRAM
 // and the lines both ways, and its picture arrives in the ARM's memory. The same whatever
 // the slices are.
-void vita_machine_psp() {
+// `timed`: with VitaMachine::time_psp, which changes when things happen, and not what. Returns what its core ran.
+std::uint64_t psp_with_arm(bool timed) {
     std::string first;
     std::uint64_t ran = 0;
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
         o.arm_slice = slice;
         VitaMachine m(o);
+        if (timed)
+            m.time_psp();
         load_psp_test(m);
         const VitaMachine::End end = m.run(200'000'000, 0x40);
         if (m.cmep.diag.stopped())
@@ -5126,7 +5129,7 @@ void vita_machine_psp() {
         CHECK(word_at(m, armmap::compat_ram) == kPspColour);  // its video RAM
         CHECK(m.psp().cpu().gpr[17] == 1);                     // s1: the interrupt it took
         CHECK(m.core(0).reg(6) == 2);
-        CHECK(m.psp().running() && m.work().instructions[7] > 500'000);
+        CHECK(m.psp().running() && m.work().instructions[7] > (timed ? 1'000u : 500'000u));
         if (first.empty()) {
             first = m.digest();
             ran = m.psp().cpu().instructions();
@@ -5138,7 +5141,11 @@ void vita_machine_psp() {
         std::uint32_t v = 0;
         CHECK(m.psp().bus().bus().read(pspmap::lines + 0x08, 4, v) && v == 0);
     }
+    return ran;
 }
+
+void vita_machine_psp() { psp_with_arm(false); }
+void vita_machine_psp_times() { CHECK(psp_with_arm(true) < psp_with_arm(false)); }
 
 // The registers compat.skprx and the secure world's calls for it use, in their order: power,
 // boot program, start, a call and its return, the wait for the ARM's display, interrupts,
@@ -5544,6 +5551,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;
     tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
     tests["vita_machine_psp"] = vita_machine_psp;
+    tests["vita_machine_psp_times"] = vita_machine_psp_times;
     tests["vita_machine_psp_words"] = vita_machine_psp_words;
     tests["vita_machine_psp_driver"] = vita_machine_psp_driver;
     tests["vita_machine_psp_again"] = vita_machine_psp_again;

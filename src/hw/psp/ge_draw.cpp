@@ -67,6 +67,16 @@ std::uint32_t mix(std::uint32_t a, std::uint32_t b, unsigned part) {
     return (rb & 0x00FF00FF) | (ga & 0x00FF00FF) << 8;
 }
 
+// Tells the clock of a texel, or of the four from there on.
+void tell(const State& s, unsigned level, int x, int y, bool four) {
+    const int w = static_cast<int>(s.levels[level]->width), h = static_cast<int>(s.levels[level]->height);
+    const int more = four ? 1 : 0;
+    for (int j = 0; j <= more; j++)
+        for (int i = 0; i <= more; i++)
+            s.clock->read(s.memory[level], level, static_cast<unsigned>(s.clamp_u ? std::clamp(x + i, 0, w - 1) : (x + i) & (w - 1)),
+                          static_cast<unsigned>(s.clamp_v ? std::clamp(y + j, 0, h - 1) : (y + j) & (h - 1)));
+}
+
 std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool linear) {
     const Image& image = *s.levels[level];
     u *= static_cast<float>(image.width) / static_cast<float>(s.levels[0]->width);
@@ -75,11 +85,17 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
         u = 0;
     if (!(v > -1e6f && v < 1e6f))
         v = 0;
-    if (!linear)
-        return texel(image, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)), s.clamp_u, s.clamp_v);
+    if (!linear) {
+        const int x = static_cast<int>(std::floor(u)), y = static_cast<int>(std::floor(v));
+        if (s.clock)
+            tell(s, level, x, y, false);
+        return texel(image, x, y, s.clamp_u, s.clamp_v);
+    }
     // Between the four texels round the point, in sixteenths.
     const int fu = static_cast<int>(std::floor((u - 0.5f) * 16)), fv = static_cast<int>(std::floor((v - 0.5f) * 16));
     const int x = fu >> 4, y = fv >> 4;
+    if (s.clock)
+        tell(s, level, x, y, true);
     const std::uint32_t top = mix(texel(image, x, y, s.clamp_u, s.clamp_v), texel(image, x + 1, y, s.clamp_u, s.clamp_v), fu & 15);
     const std::uint32_t under = mix(texel(image, x, y + 1, s.clamp_u, s.clamp_v), texel(image, x + 1, y + 1, s.clamp_u, s.clamp_v), fu & 15);
     return mix(top, under, fv & 15);
@@ -624,6 +640,7 @@ std::uint32_t Ge::make_state(bool through) {
         s.bias = static_cast<std::int8_t>(arg(cmd::tlevel) >> 16 & 0xFF);
         s.slope = value(cmd::tslope);
         s.env = arg(cmd::tec);
+        s.clock = texture_clock_.get();
         const unsigned last = arg(cmd::tmode) >> 16 & 7;
         const std::size_t lines = static_cast<std::size_t>(s.bottom + 1);
         const auto meets = [&](const Kept& t, std::uint32_t at, std::size_t size) { return at < t.to && t.from < at + size; };
@@ -632,6 +649,8 @@ std::uint32_t Ge::make_state(bool through) {
             own_texture = own_texture || meets(kept, s.fb, lines * s.fb_width * bytes_of(s.format)) ||
                           (s.depth_write && meets(kept, s.zb, lines * s.zb_width * 2));
             s.levels.push_back(kept.image);
+            if (texture_clock_)
+                s.memory.push_back(GeTextureClock::level(arg(cmd::tpf) & 0xF, arg(cmd::tmode) & 1, kept.to != 0));
         }
     }
     states_.push_back(std::move(s));
@@ -689,8 +708,9 @@ void Ge::flush() {
     for (const State& s : states_)
         if (s.depth_test || s.depth_write)
             zb_end = static_cast<std::uint32_t>(zb + (std::uint64_t{dirty_bottom_ - 1} * s.zb_width + dirty_right_) * 2);
-    // Where two pixels of the picture are the same memory, tiles cannot go side by side.
-    const bool shared = (zb_end != zb && zb < fb_end && fb < zb_end) || dirty_right_ > first.fb_width ||
+    // Where two pixels of the picture are the same memory, tiles cannot go side by side. Nor can they where the
+    // order of what is read from the textures counts.
+    const bool shared = texture_clock_ || (zb_end != zb && zb < fb_end && fb < zb_end) || dirty_right_ > first.fb_width ||
                         (zb_end != zb && dirty_right_ > first.zb_width);
 
     std::uint64_t covered = 0;

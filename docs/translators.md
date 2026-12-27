@@ -156,7 +156,7 @@ Sums and products are done four at a time with SSE; which NaN comes out, and whi
 sorting, random numbers and unaligned loads, and most conversions between packed formats. A test names every one of them, so none falls back unnoticed.
 
 A loop of whole-number instructions runs at 2,380 million a second, and 115 million interpreted; one of vector instructions and loads at 257 million, and 30 million interpreted.
-The PSP's clock is at most 333 MHz. The turning cube of the test bench, most of which is the drawing, takes 3.7 s for 20 s, and 5.5 s interpreted.
+The PSP's clock is at most 333 MHz. The turning cube of the test bench, most of which is the drawing, takes 3.7 s for 20 s, and 5.5 s interpreted. With `--psp-times` ([psp.md](hardware/psp.md#with---psp-times)) the core is always interpreted.
 
 ## How the GPU's control program is translated
 

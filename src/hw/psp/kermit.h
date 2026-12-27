@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "core/bus.h"
@@ -15,6 +16,7 @@
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
 #include "cpu/allegrex/allegrex.h"
+#include "cpu/allegrex/allegrex_clock.h"
 #include "hw/psp/ge.h"
 #include "hw/psp/kirk.h"
 #include "hw/psp/psp_bus.h"
@@ -23,6 +25,9 @@
 #include "hw/psp/psp_system.h"
 
 namespace vitaemu {
+
+// What the core's memory costs it, for take_time.
+std::span<const AllegrexClock::Memory> psp_memory_clocks();
 
 class Kermit : public PspClock {
 public:
@@ -42,6 +47,10 @@ public:
     Kermit(const Kermit&) = delete;
     Kermit& operator=(const Kermit&) = delete;
 
+    // The core waits for results, its caches and memory, the graphics engine for its textures, and copies take as
+    // long as on a PSP: docs/hardware/psp.md, "Time".
+    void take_time();
+    std::uint64_t bus_hz() const;
     Allegrex& cpu() { return *cpu_; }
     PspBus& bus() { return bus_; }
     PspInterrupts& interrupts() { return *interrupts_; }

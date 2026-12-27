@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <string>
+#include <utility>
 
+#include "cpu/allegrex/allegrex_clock.h"
 #include "cpu/allegrex/allegrex_translator.h"
 
 namespace vitaemu {
@@ -30,8 +32,13 @@ Allegrex::Allegrex(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagno
 Allegrex::~Allegrex() = default;
 
 void Allegrex::translated(bool on) {
-    translate_ = on;
+    translate_ = on && !clock_;
     translator_.reset();
+}
+
+void Allegrex::take_time(std::unique_ptr<AllegrexClock> clock) {
+    clock_ = std::move(clock);
+    translated(translated_by_default);
 }
 
 void Allegrex::reset() {
@@ -96,6 +103,7 @@ void Allegrex::arm_timer() {
 }
 
 void Allegrex::pass(std::uint64_t cycles) {
+    owed_ -= std::min(owed_, cycles);
     time_ += cycles;
     if (time_ >= timer_at_) {
         timer_at_ += ((time_ - timer_at_) / kCountPeriod + 1) * kCountPeriod;
@@ -231,6 +239,8 @@ bool Allegrex::translate(std::uint32_t vaddr, unsigned size, bool write, Addr& p
         return false;
     }
     phys = vaddr & kPhysical;
+    if (clock_)
+        clock_->reaches(vaddr, write);
     return true;
 }
 
@@ -314,6 +324,8 @@ void Allegrex::invalidate_code(Addr phys, std::uint64_t size) {
 // Operations below 0x10 are the instruction cache's. The one that names a line by its
 // address drops that line; the others, which go by index, drop everything.
 void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
+    if (clock_)
+        clock_->commands(vaddr);
     if (kind >= 0x10)
         return;  // the data cache: there is none to keep in step
     if (kind == 0x08) {
@@ -380,6 +392,12 @@ bool Allegrex::service(std::uint64_t end, StopReason& reason) {
     return true;
 }
 
+unsigned Allegrex::clocks_of(std::uint32_t op) {
+    using Went = AllegrexClock::Went;
+    const Went went = branch_ ? (next_pc_ != cur_ + 8 ? Went::Away : Went::On) : pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot : Went::On;
+    return clock_->ran(cur_, op, gpr, went);
+}
+
 void Allegrex::step() {
     cur_ = pc_;
     delay_ = branch_;
@@ -392,6 +410,8 @@ void Allegrex::step() {
         exec(*this, op);
         gpr[0] = 0;
         instructions_++;
+        if (clock_)
+            time_ += clocks_of(op) - 1;
     }
     time_++;  // also when the fetch failed: a vector that cannot be fetched must not hang the run
 }
@@ -402,6 +422,9 @@ RunResult Allegrex::run(std::uint64_t max_cycles) {
     StopReason reason = StopReason::Budget;
     update_mode();
     attention_ = true;
+    const std::uint64_t paid = std::min(owed_, max_cycles);
+    owed_ -= paid;
+    time_ += paid;
     if (translate_ && keep_ && !translator_ && max_cycles >= kWorthIt && AllegrexTranslator::possible())
         translator_ = std::make_unique<AllegrexTranslator>(*this);
     const bool translated = translator_ && keep_ && max_cycles >= kWorthIt;
@@ -412,6 +435,8 @@ RunResult Allegrex::run(std::uint64_t max_cycles) {
             continue;
         step();
     }
+    if (clock_ && time_ > end)
+        owed_ = std::exchange(time_, end) - end;
     diag_.note_instructions(instructions_ - reported_);
     reported_ = instructions_;
     // Whoever uses the bus next: this does not depend on how the last instructions were run.

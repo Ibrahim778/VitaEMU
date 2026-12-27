@@ -18,6 +18,7 @@
 namespace vitaemu {
 
 class Allegrex;
+class AllegrexClock;
 class AllegrexTranslator;
 
 // One row of the instruction table (allegrex_insn.inc). A word is this instruction when
@@ -86,7 +87,9 @@ public:
     // false: decode every instruction every time, as a check of the kept ones.
     void keep_code(bool on) { keep_ = on; }  // and nothing is translated then
 
-    void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction
+    void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction, unless:
+    // An instruction takes what this says. The program is interpreted then.
+    void take_time(std::unique_ptr<AllegrexClock> clock);
     std::uint64_t clock_hz() const { return clock_hz_; }
     std::uint64_t instructions() const { return instructions_; }
     std::uint64_t cycles() const { return time_; }  // since the start, slept ones included
@@ -117,6 +120,7 @@ private:
     static void decode(Slot& slot, std::uint32_t op);
     const Slot* fetch(std::uint32_t at);
     void step();
+    unsigned clocks_of(std::uint32_t op);  // of the instruction that has just run
     bool service(std::uint64_t end, StopReason& reason);  // false: the run ends
     void take_exception(unsigned code, std::uint32_t at, bool in_delay_slot, unsigned unit);
     void raise(unsigned code, unsigned unit = 0) { take_exception(code, cur_, delay_, unit); }
@@ -165,6 +169,8 @@ private:
 
     bool translate_ = translated_by_default;
     std::unique_ptr<AllegrexTranslator> translator_;
+    std::unique_ptr<AllegrexClock> clock_;
+    std::uint64_t owed_ = 0;  // time that went over the end of a run, and is taken from the next
     std::uint64_t by_hand_until_ = 0;  // the time up to which translated code has too few cycles left
 };
 

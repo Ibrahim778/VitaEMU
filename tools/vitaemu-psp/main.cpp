@@ -33,7 +33,7 @@ constexpr unsigned kSecondsWithoutWindow = 10;
 void usage(std::FILE* to) {
     std::fprintf(to,
                  "usage: vitaemu-psp <program.elf> [--window] [--seconds <n>] [--picture <file>]\n"
-                 "                   [--interpreter]\n"
+                 "                   [--interpreter] [--psp-times]\n"
                  "\n"
                  "A test bench: the program, a plain MIPS executable of our own, is put into the PSP's\n"
                  "main memory and started at its entry on the emulated core, graphics engine and\n"
@@ -43,12 +43,16 @@ void usage(std::FILE* to) {
                  "--seconds ends the run after so many seconds of the machine's clock. Without it and\n"
                  "       without --window the run ends after %u.\n"
                  "--picture writes the last picture to a PNG file.\n"
-                 "--interpreter has the program interpreted instead of translated into the PC's own code.\n",
+                 "--interpreter has the program interpreted instead of translated into the PC's own code.\n"
+                 "--psp-times has the processor, the graphics engine and copies take the time that they take\n"
+                 "       on a PSP, as far as it is known. The program is interpreted then.\n",
                  kSecondsWithoutWindow);
 }
 
-int run(const std::string& program, bool with_window, unsigned seconds, const std::string& picture_file) {
+int run(const std::string& program, bool with_window, unsigned seconds, const std::string& picture_file, bool times) {
     const auto bench = std::make_unique<PspBench>();
+    if (times)
+        bench->kermit().take_time();
     bench->load(read_file(program));
     std::printf("vitaemu-psp: a bench. Our own program on the emulated PSP hardware: no kernel, no Sony code.\n");
     std::fflush(stdout);
@@ -111,7 +115,7 @@ int main(int argc, char** argv) {
     _set_error_mode(_OUT_TO_STDERR);
 #endif
     std::string program, picture;
-    bool window = false;
+    bool window = false, times = false;
     unsigned long seconds = 0;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -123,6 +127,8 @@ int main(int argc, char** argv) {
             window = true;
         } else if (a == "--interpreter") {
             vitaemu::Allegrex::translated_by_default = false;
+        } else if (a == "--psp-times") {
+            times = true;
         } else if ((a == "--seconds" || a == "--picture") && i + 1 < argc) {
             const char* value = argv[++i];
             if (a == "--picture") {
@@ -150,7 +156,7 @@ int main(int argc, char** argv) {
     if (!seconds && !window)
         seconds = kSecondsWithoutWindow;
     try {
-        return run(program, window, static_cast<unsigned>(seconds), picture);
+        return run(program, window, static_cast<unsigned>(seconds), picture, times);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;

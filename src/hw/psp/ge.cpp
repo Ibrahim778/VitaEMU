@@ -202,8 +202,14 @@ void Ge::settle() {
 
 // The list is run at once, up to its end or the stall address; what it raises and the fall of the
 // run bit come after the time the work takes.
+void Ge::take_time(std::function<std::uint64_t()> clock_hz) {
+    clock_hz_ = std::move(clock_hz);
+    texture_clock_ = std::make_unique<GeTextureClock>();
+}
+
 void Ge::run_list() {
     const std::uint64_t commands = commands_, vertices = vertices_, pixels = pixels_;
+    const std::uint64_t waited = texture_clock_ ? texture_clock_->clocks() : 0;
     textures_.clear();  // memory may have changed since the last run
     ended_ = false;
     for (;;) {
@@ -221,9 +227,10 @@ void Ge::run_list() {
     }
     flush();
     const std::uint64_t clocks = (commands_ - commands) * kPerCommand + (vertices_ - vertices) * kPerVertex +
-                                 (pixels_ - pixels) / kPixelsPerClock;
+                                 (pixels_ - pixels) / kPixelsPerClock + (texture_clock_ ? texture_clock_->clocks() - waited : 0);
+    const std::uint64_t khz = std::max<std::uint64_t>(clock_hz_ ? clock_hz_() / 1000 : kClockHz / 1000, 1);
     const Picoseconds now = now_(), from = std::max(event_ ? busy_until_ : 0, now);
-    busy_until_ = from + clocks * 1'000'000 / (kClockHz / 1'000'000);
+    busy_until_ = from + clocks * 1'000'000'000 / khz;
     scheduler_.cancel(event_);
     event_ = scheduler_.schedule(busy_until_ > scheduler_.now() ? busy_until_ - scheduler_.now() : 0, [this] { settle(); });
     if (on_alarm_set)
@@ -296,7 +303,13 @@ bool Ge::command(std::uint32_t word) {
     case cmd::projd: matrix(cmd::projn, proj_.data(), 16, a); break;
     case cmd::tgend: matrix(cmd::tgenn, tgen_.data(), 12, a); break;
     case cmd::cload: load_clut(a); break;
-    case cmd::tflush: textures_.clear(); break;
+    case cmd::tflush:
+        if (texture_clock_) {
+            flush();  // what comes before it reads from the lines that go
+            texture_clock_->flush();
+        }
+        textures_.clear();
+        break;
     case cmd::xstart: transfer(); break;
     case cmd::ap2: throw GeUnknown("immediate drawing (the AP2 command)");
     default: break;  // the value is all there is to it

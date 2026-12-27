@@ -17,6 +17,7 @@
 
 #include "core/bus.h"
 #include "core/device.h"
+#include "hw/psp/ge_texture_clock.h"
 #include "core/scheduler.h"
 
 namespace vitaemu {
@@ -99,6 +100,8 @@ struct State {
     bool depth_write = false, through = false, specular = false;
     // texture
     std::vector<std::shared_ptr<const Image>> levels;
+    std::vector<GeTextureClock::Level> memory;  // of the levels, if `clock`
+    GeTextureClock* clock = nullptr;            // is told of each texel
     unsigned function = 0;
     bool texture_alpha = false, doubled = false, clamp_u = false, clamp_v = false;
     unsigned min_filter = 0, mag_filter = 0, level_mode = 0;
@@ -148,6 +151,8 @@ public:
 
     // Since the engine was made: what its time is counted from.
     std::uint64_t pixels() const { return pixels_; }
+    // The engine runs at this clock, which may change, and waits for its textures (docs/hardware/psp.md, "Time").
+    void take_time(std::function<std::uint64_t()> clock_hz);
     std::uint64_t vertices() const { return vertices_; }
     unsigned workers() const;
     // Whether they are there: they come with the first picture that is worth sharing.
@@ -241,6 +246,8 @@ private:
     std::map<Key, Kept> textures_;
 
     std::uint64_t pixels_ = 0, vertices_ = 0, commands_ = 0;
+    std::function<std::uint64_t()> clock_hz_;  // with it, and only then:
+    std::unique_ptr<GeTextureClock> texture_clock_;
 };
 
 }  // namespace vitaemu

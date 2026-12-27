@@ -225,7 +225,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
             [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times]
-            [--accurate]
+            [--psp-times] [--accurate]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
             [--network test|internet|<recording> [--network-lan] [--network-imported] [--network-record <file>]
@@ -277,7 +277,9 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--media-times` has the processors for sound, pictures and films wait for memory and for their results, by what fits a dev kit's times: they
   then take as long as there to about 5 % ([venezia.md](docs/hardware/venezia.md#with---media-times), [vip.md](docs/hardware/vip.md#with---media-times)).
   A film takes the PC nearly twice as long.
-- `--accurate` is `--arm-caches`, `--device-times` and `--media-times` together. A second at the home screen then takes a fast PC about two, a second of a film
+- `--psp-times` has the PSP's processor, graphics engine and copies, which run with a PSP title, take the time that others have measured on a PSP
+  ([psp.md](docs/hardware/psp.md#with---psp-times)). `vitaemu-psp` has it too.
+- `--accurate` is `--arm-caches`, `--device-times`, `--media-times` and `--psp-times` together. A second at the home screen then takes a fast PC about two, a second of a film
   nearly four.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,

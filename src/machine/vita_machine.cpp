@@ -474,6 +474,8 @@ void VitaMachine::time_media() {
     vip_->take_time();
 }
 
+void VitaMachine::time_psp() { kermit_->take_time(); }
+
 // At its highest clock, of which its own count of time is.
 Picoseconds VitaMachine::vip_instruction_at_most() const { return kSecond * vip_->clocks_of_16() / (Vip::kClockHz * 16); }
 

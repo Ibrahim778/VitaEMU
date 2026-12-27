@@ -69,7 +69,7 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times] [--accurate]\n"
+        "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times] [--media-times] [--psp-times] [--accurate]\n"
         "              [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
@@ -193,7 +193,10 @@ void usage(std::FILE* to) {
         "--media-times has the processors for sound, pictures and films wait for memory and for\n"
         "       their results as the console's do. They then take the time they take there; a film\n"
         "       takes the PC nearly twice as long.\n"
-        "--accurate is --arm-caches, --device-times and --media-times together.\n"
+        "--psp-times has the PSP's processor, which runs with a PSP title, wait for memory and for\n"
+        "       its results as a PSP's does, and its graphics and copies take their time too. It is\n"
+        "       interpreted then.\n"
+        "--accurate is --arm-caches, --device-times, --media-times and --psp-times together.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
         "       sound and video), syscon (the system controller), mixers (those of the sound),\n"
@@ -225,7 +228,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"accurate", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"media-times", false}, {"psp-times", false}, {"accurate", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -490,6 +493,7 @@ int run(const Options& options) {
     request.arm_caches = accurate || options.count("arm-caches") != 0;
     request.device_times = accurate || options.count("device-times") != 0;
     request.media_times = accurate || options.count("media-times") != 0;
+    request.psp_times = accurate || options.count("psp-times") != 0;
     request.mixer_model = options.count("mixer-model") != 0;
     if (options.count("sd-card") + options.count("sd-adapter") + options.count("memory-stick") > 1)
         throw UsageError("--sd-card, --sd-adapter and --memory-stick are for the same slot: it takes one of them");

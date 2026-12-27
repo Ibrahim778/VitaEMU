@@ -1,6 +1,6 @@
 // The PSP's DMA: DMACplus, whose channel 0 feeds the display and channel 4 copies memory
 // (channels 1 to 3 are calls to the ARM, not hardware), and two general controllers of
-// eight channels, of which only memory to memory is here. A transfer is over at once.
+// eight channels, of which only memory to memory is here. A transfer is over at once, unless take_time.
 #pragma once
 
 #include <array>
@@ -32,11 +32,20 @@ public:
     // width code the controller has.
     bool run(PspDmaBlock& block, unsigned widest, const char* device, Addr offset);
 
+    // From now on what `run` has copied is over only when the bus, at this clock, can have done it.
+    void take_time(PspClock& clock, std::function<std::uint64_t()> bus_hz);
+    // Calls `over` when what has just been run is: at once and 0, or later, with an id for `cancel`.
+    std::uint64_t when_over(std::function<void()> over);
+    void cancel(std::uint64_t id) { clock_->cancel(id); }
+
 private:
     void copy(const PspDmaBlock& block, unsigned widest, const char* device, Addr offset);
 
     PspBus& bus_;
     Diagnostics& diag_;
+    PspClock* clock_ = nullptr;
+    std::function<std::uint64_t()> bus_hz_;
+    std::uint64_t spent_ = 0;  // by the last `run`, in 160ths of a clock of the bus
 };
 
 // What the LCD controller is fed with.
@@ -60,10 +69,12 @@ public:
 
 private:
     void update();
+    void over(bool tell);
 
     PspDmaEngine& engine_;
     PspInterrupts& irq_;
     Diagnostics& diag_;
+    std::uint64_t busy_ = 0;  // the event that ends channel 4's transfer; 0: none
     std::uint32_t lcd_[5] = {};  // address, format, width, stride, control
     PspDmaBlock copy_;
     std::uint32_t config_ = 0;
@@ -87,8 +98,10 @@ private:
     struct Channel {
         PspDmaBlock block;
         std::uint32_t config = 0;
+        std::uint64_t busy = 0;  // the event that ends its transfer; 0: none
     };
     void start(unsigned n);
+    void over(unsigned n, bool tell);
     void update();
 
     PspDmaEngine& engine_;

@@ -130,6 +130,8 @@ struct RunRequest {
     bool device_times = false;
     // The media processors wait for memory and for their results (VitaMachine::time_media).
     bool media_times = false;
+    // The PSP's core does (VitaMachine::time_psp).
+    bool psp_times = false;
     // Which processors are interpreted an instruction at a time, instead of translated for the PC.
     // What a run does is the same (docs/translators.md).
     struct Interpreted {

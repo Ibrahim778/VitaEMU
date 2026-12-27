@@ -620,6 +620,56 @@ void psp_dma() {
     CHECK(rig.stops([&] { rig.pw(c3 + 16, 0xC801); }, "peripheral"));
 }
 
+// With take_time a copy is over when the bus can have done it: at 111 MHz, 126, 222, 308 and 240 million bytes a
+// second, as they were measured on a PSP.
+void psp_dma_takes_time() {
+    Rig rig;
+    rig.banks();
+    rig.kermit.take_time();
+    rig.pw(pspmap::dividers, 340 << 16 | 511);      // of 333 MHz: 222
+    rig.pw(pspmap::dividers + 4, 340 << 16 | 511);  // and 111
+    CHECK(rig.kermit.bus_hz() / 100'000 == 1107 || rig.kermit.bus_hz() / 100'000 == 1108);
+    const std::uint32_t kBytes = 0x3000, words = 2u << 18 | 2u << 21 | 1u << 26 | 1u << 27 | 1u << 31 | kBytes / 4;
+    const Addr main = pspmap::main + 0x2000, video = pspmap::edram + 0x2000;
+    rig.pw(pspmap::dmac0 + 0x30, 1);
+    rig.pw(pspmap::interrupts + 0x08, 1u << 21 | 1u << 22);
+    struct Way {
+        Addr from, to;
+        double rate;
+    };
+    for (const Way way : {Way{main, main + 0x10000, 126e6}, {main, video, 222e6}, {video, main, 308e6}, {video, video + 0x10000, 240e6}})
+        for (const bool plus : {true, false}) {
+            const Addr c = plus ? pspmap::dmacplus + 0x1C0 : pspmap::dmac0 + 0x140, controller = plus ? pspmap::dmacplus : pspmap::dmac0;
+            const std::uint32_t channel = plus ? 1u << 4 : 1u << 2, line = plus ? 1u << 21 : 1u << 22;
+            rig.pw(way.from, rig.pr(way.from) + 77);
+            rig.pw(c, way.from), rig.pw(c + 4, way.to), rig.pw(c + 8, 0), rig.pw(c + 12, words);
+            rig.pw(c + 16, 0xC001);
+            const auto busy = [&] { return (rig.pr(c + 16) & 1) && !(rig.pr(controller + 0x14) & channel) && !(rig.pr(pspmap::interrupts) & line); };
+            CHECK(busy() && (plus || rig.pr(controller + 0x1C) == channel));
+            const double picoseconds = kBytes / way.rate * 1e12;
+            rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.97));
+            CHECK(busy());
+            rig.kermit.run(static_cast<Picoseconds>(picoseconds * 0.06));
+            CHECK(!(rig.pr(c + 16) & 1) && (rig.pr(controller + 0x14) & channel) && (rig.pr(pspmap::interrupts) & line));
+            CHECK(rig.pr(way.to) == rig.pr(way.from) && (plus || rig.pr(controller + 0x1C) == 0));
+            rig.pw(controller + 0x08, channel);
+        }
+    // One that is taken back tells nothing, and neither does one that a reset ends.
+    const Addr c = pspmap::dmac0 + 0x140;
+    for (const bool reset : {false, true}) {
+        rig.pw(pspmap::dmac0 + 0x30, 1);
+        rig.pw(c, main), rig.pw(c + 4, video), rig.pw(c + 8, 0), rig.pw(c + 12, words), rig.pw(c + 16, 0xC001);
+        CHECK(rig.pr(c + 16) & 1);
+        if (reset)
+            rig.kermit.set_reset(false), rig.kermit.set_reset(true);
+        else
+            rig.pw(c + 16, 0xC000);
+        rig.kermit.run(1'000'000'000);
+        CHECK(rig.pr(pspmap::dmac0 + 0x14) == 0 && !(rig.pr(c + 16) & 1));
+    }
+    rig.healthy();
+}
+
 // The driver's LCD timing: a line of 525 pixels of three dots, 286 lines.
 void lcdc_on(Rig& rig) {
     const std::uint32_t timing[8] = {123, 6, 6, 1440, 2, 1, 10, 273};
@@ -950,6 +1000,7 @@ void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
     T(psp_regbus_reset);
     T(psp_serial);
     T(psp_dma);
+    T(psp_dma_takes_time);
     T(psp_display);
     T(psp_sleep_counts);
     T(psp_in_step);

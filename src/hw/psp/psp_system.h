@@ -148,6 +148,8 @@ public:
     std::function<void()> on_change;  // of the core's
     std::uint32_t num() const { return cpu_ >> 16; }
     std::uint32_t den() const { return cpu_ & 0x1FF; }
+    std::uint32_t bus_num() const { return bus_ >> 16; }  // the bus's, of half the PLL's clock
+    std::uint32_t bus_den() const { return bus_ & 0x1FF; }
 
     const char* name() const override { return "PSP clock dividers"; }
     std::uint32_t read(Addr offset, unsigned size) override;

@@ -96,6 +96,50 @@ All 143 modules of `pcff` were searched for device addresses; 142 could be read 
 | `0xBE340000`, `0xBE540000` | the infrared driver | when a program loads it; the Vita has no such port |
 | `0xBC100044`, `+80`, `+B0`, `+E8`, `+100`, `0xBC000050` | `lowio`, for exports no module imports, and for the television's modes | never here |
 
+## Time
+
+Without a switch every instruction takes one clock, copies are over at once, and the graphics engine takes 1 clock a command, 10 a vertex and half a clock a pixel at 166 MHz. A program then runs faster than on a PSP: the three below 1.3, 3.3 and 26 times.
+
+### With `--psp-times`
+
+`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. The core is interpreted then. The numbers are not ours and not from a Vita: others measured them on a PSP at 222 MHz with the bus at 111 MHz, and published them ([PPSSPP's pages on the PSP's hardware](https://www.ppsspp.org/docs/psp-hardware/cpu/pipeline/), and for the vector unit [pspdev's vfpu-docs](https://pspdev.github.io/vfpu-docs/)). That the PSP inside a Vita is as fast at the same clock is an assumption.
+
+**The core** (`AllegrexClock`). An instruction starts when what it needs is there and its unit is free:
+
+- A result is there after 1 clock from the integer unit, 3 from memory, 4 from a multiplication, 34 from a division (18 if the number divided is below 65536), 5 from the FPU, 31 and 29 from its division and root, 5 from most of the vector unit, 7 from its sums and functions, 8 from a comparison. Some users take it earlier: a store its data, `mflo` a product.
+- Divisions and roots keep the FPU busy to the end. In the vector unit a function takes a clock for each element, a product of matrices one for each of its elements, a division 14 for each.
+- A branch that is taken takes 2 clocks more, a jump 1.
+- After a store the next takes 3 clocks, or 7 after one of the vector unit.
+- Both caches have 16 KiB in lines of 64 bytes and two ways, and the line used longest ago goes. A line takes 55 clocks from memory, 16 more if it is in another KiB than the last, 40 from the video RAM, 33 from the scratchpad, and 48 more if a changed line has to go first. Around the cache a load takes 40, 34 and 13; four stores can wait for memory while the program goes on.
+- `cache` takes 6 to 64 clocks, by what it does and finds.
+
+The tests `allegrex_clock_*` repeat what was measured there. Of 65 short sequences 58 are within half a clock of the measured time and 5 within one. Sixteen loads and stores that copy 64 bytes take 64 clocks, not 62, and eight stores around the cache 43, not 46. Three whole programs:
+
+| | Measured, clocks | Here |
+|---|---|---|
+| CRC-32 of 4 KiB | 315,370 | 327,331 |
+| Product of two vectors of 4096 | 94,864 | 93,763 |
+| Going through a list of 4096 | 328,806 | 319,560 |
+
+These say less than the sequences: how the compiler wrote the loops and how the list lay in memory is not published, so the loops are ours, and we took it that the program had just written its data. Without that the second would take 81,484, as nothing changed would have to leave the cache.
+
+Where the two sources differ, on functions of vectors, the second is taken: a clock for each element instead of one for all.
+
+**The graphics engine** runs at the bus's clock and waits for its textures (`GeTextureClock`). Its cache has 8 KiB in lines of 16 bytes by 8 rows, 16 sets of four, and only the command TFLUSH empties it. A line takes 29 clocks from the video RAM and 218 from memory. Those two are worked out from two sprites that were timed, and the lines that the cache brings for them, so only the first two rows here test anything:
+
+| A sprite over the whole screen | Measured | Here |
+|---|---|---|
+| filled | 0.61 ms | 0.59 ms |
+| blended | 0.62 ms | 0.59 ms |
+| with a texture of 256 by 256 in the video RAM | 6 ms | 6.0 ms |
+| the same in memory | 41 ms | 41 ms |
+
+A swizzled line is one piece of memory, and takes 53 clocks from there: a guess, as nobody has published a time. Commands, vertices and block copies are as without the switch, for the same reason.
+
+**Copies** (DMACplus and the two general controllers) are over after the time that large ones take on a PSP: 126 MB a second within memory, 222 to the video RAM, 308 from there, 240 within it.
+
+Not modelled: that the core, the graphics engine, copies and the ARM slow each other down (up to four times, as measured), the entry of an exception, and lines of a texture that outlive it, whose old picture a PSP would draw.
+
 ## What polling costs
 
 A loop of four instructions that reads a register, in host cycles an instruction (a loop over memory: 28 to 43): most registers 54 to 58, the time and the timers 63 to 67, the display's line and the line timer 65. Until 2026-12-24 a timer's control word with its interrupt on cost 369, because each look made a new event and ended the core's turn, and the line 126, because of a map. A turn that is not cut up is rounded less often: such a loop now runs 33,633,011 instructions in 101 ms instead of 33,633,041 (exact: 33,633,000). Nothing else counts differently.

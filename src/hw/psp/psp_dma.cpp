@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace vitaemu {
 namespace {
@@ -11,6 +12,12 @@ constexpr std::uint32_t kCount = 0xFFF, kSourceStep = 1u << 26, kDestinationStep
 constexpr unsigned kLongestList = 0x10000;
 // A channel's configuration word.
 constexpr std::uint32_t kEnable = 1u << 0, kFlow = 7u << 11, kTellDone = 1u << 15, kHalt = 1u << 18;
+
+// 160ths of a clock of the bus for a byte, by whether it comes from the video RAM and goes there: large copies, as they
+// were timed on a PSP (126, 222, 308 and 240 MB a second at 111 MHz).
+constexpr std::uint64_t kSpent[2][2] = {{141, 80}, {58, 74}};
+
+bool in_video(Addr addr) { return addr >= pspmap::edram && addr < pspmap::main; }
 
 void words_only(Diagnostics& diag, const Device& device, Addr offset, unsigned size) {
     if (size != 4)
@@ -33,6 +40,7 @@ void PspDmaEngine::copy(const PspDmaBlock& block, unsigned widest, const char* d
         psp_refuse(diag_, "unknown value", device, offset, "a transfer not aligned to its widths");
     if (!bytes)
         return;
+    spent_ += bytes * kSpent[in_video(from)][in_video(to)];
     std::uint8_t piece[16];  // the widest step
     for (std::uint32_t at = 0; at < bytes; at += step) {
         const bool still_source = !(block.attr & kSourceStep), still_destination = !(block.attr & kDestinationStep);
@@ -57,6 +65,7 @@ void PspDmaEngine::copy(const PspDmaBlock& block, unsigned widest, const char* d
 
 bool PspDmaEngine::run(PspDmaBlock& block, unsigned widest, const char* device, Addr offset) {
     bool tell = false;
+    spent_ = 0;
     for (unsigned n = 0;; n++) {
         if (n == kLongestList)
             psp_refuse(diag_, "unknown value", device, offset, "a list that does not end");
@@ -76,6 +85,20 @@ bool PspDmaEngine::run(PspDmaBlock& block, unsigned widest, const char* device, 
             psp_refuse(diag_, "unmapped access", device, offset, "a list outside memory");
         std::memcpy(&block, at, sizeof block);  // the host is little-endian, as the guest is
     }
+}
+
+void PspDmaEngine::take_time(PspClock& clock, std::function<std::uint64_t()> bus_hz) {
+    clock_ = &clock;
+    bus_hz_ = std::move(bus_hz);
+}
+
+std::uint64_t PspDmaEngine::when_over(std::function<void()> over) {
+    if (!clock_) {
+        over();
+        return 0;
+    }
+    const std::uint64_t khz = std::max<std::uint64_t>(bus_hz_() / 1000, 1);
+    return clock_->at(clock_->now() + (spent_ + 159) / 160 * 1'000'000'000 / khz, std::move(over));
 }
 
 // ---------------------------------------------------------------- DMACplus
@@ -129,16 +152,14 @@ void PspDmacPlus::write(Addr offset, unsigned size, std::uint32_t value) {
     case 0x1C8: copy_.next = value; break;
     case 0x1CC: copy_.attr = value; break;
     case 0x1D0:
+        if (busy_)
+            engine_.cancel(std::exchange(busy_, 0));  // whoever writes here no longer waits for its end
         config_ = value;
         if (value & kEnable) {
             if (value & kFlow)
                 psp_refuse(diag_, "unknown value", name(), offset, "channel 4 copies memory to memory only");
             const bool tell = engine_.run(copy_, 4, name(), offset);
-            config_ &= ~kEnable;
-            if (tell) {
-                done_ |= 1u << 4;
-                telling_ = (value & kTellDone) ? telling_ | 1u << 4 : telling_ & ~(1u << 4);
-            }
+            busy_ = engine_.when_over([this, tell] { over(tell); });
         }
         break;
     default:
@@ -149,7 +170,19 @@ void PspDmacPlus::write(Addr offset, unsigned size, std::uint32_t value) {
     update();
 }
 
+void PspDmacPlus::over(bool tell) {
+    busy_ = 0;
+    if (tell) {
+        done_ |= 1u << 4;
+        telling_ = (config_ & kTellDone) ? telling_ | 1u << 4 : telling_ & ~(1u << 4);
+    }
+    config_ &= ~kEnable;
+    update();
+}
+
 void PspDmacPlus::reset() {
+    if (busy_)
+        engine_.cancel(std::exchange(busy_, 0));
     std::fill(std::begin(lcd_), std::end(lcd_), 0u);
     copy_ = {};
     config_ = done_ = telling_ = 0;
@@ -162,12 +195,18 @@ void PspDmac::update() { irq_.set(source_, (done_ & telling_) != 0); }
 
 void PspDmac::start(unsigned n) {
     Channel& c = channels_[n];
-    if (!(config_ & 1) || !(c.config & kEnable) || (c.config & kHalt))
+    if (!(config_ & 1) || !(c.config & kEnable) || (c.config & kHalt) || c.busy)
         return;
     const Addr offset = 0x110 + n * 0x20;
     if (c.config & kFlow)
         psp_refuse(diag_, "unknown value", name_, offset, "a transfer with a peripheral");
     const bool tell = engine_.run(c.block, 2, name_, offset);
+    c.busy = engine_.when_over([this, n, tell] { over(n, tell); });
+}
+
+void PspDmac::over(unsigned n, bool tell) {
+    Channel& c = channels_[n];
+    c.busy = 0;
     c.config &= ~kEnable;
     if (tell) {
         done_ |= 1u << n;
@@ -182,7 +221,12 @@ std::uint32_t PspDmac::read(Addr offset, unsigned size) {
     case 0x00: case 0x04: return done_ & telling_;
     case 0x0C: case 0x18: return 0;  // errors: a bad transfer stops the run instead
     case 0x14: return done_;
-    case 0x1C: return 0;             // no channel is ever still at it
+    case 0x1C: {  // those still at it
+        std::uint32_t busy = 0;
+        for (unsigned n = 0; n < kChannels; n++)
+            busy |= (channels_[n].busy ? 1u : 0u) << n;
+        return busy;
+    }
     case 0x30: return config_;
     case 0x34: return sync_;
     default: break;
@@ -225,6 +269,8 @@ void PspDmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x08: c.block.next = value; break;
         case 0x0C: c.block.attr = value; break;
         default:
+            if (c.busy)
+                engine_.cancel(std::exchange(c.busy, 0));
             c.config = value;
             start(n);
             break;
@@ -235,6 +281,9 @@ void PspDmac::write(Addr offset, unsigned size, std::uint32_t value) {
 }
 
 void PspDmac::reset() {
+    for (const Channel& c : channels_)
+        if (c.busy)
+            engine_.cancel(c.busy);
     channels_ = {};
     config_ = sync_ = done_ = telling_ = 0;
     update();

@@ -1242,6 +1242,105 @@ void ge_workers_when_needed() {
     CHECK(rig.rgb(127, 63) == 0x445566 && rig.ge->has_threads());
 }
 
+// With take_time: a sprite over the whole screen, as four of them were timed on a PSP (PPSSPP's page on the bus),
+// with the bus at 111 MHz.
+void ge_takes_time() {
+    const auto milliseconds = [](int what) {  // 0 filled, 1 blended, 2 from the video RAM, 3 from memory
+        Rig rig;
+        rig.ge->take_time([] { return 111'000'000; });
+        if (what == 1) {
+            rig.cmd(c::abe, 1);
+            rig.cmd(c::blend, 2 | 3 << 4);
+        }
+        if (what >= 2) {
+            rig.texture(what == 2 ? kVram + 0x100000 : rig.store(std::vector<std::uint32_t>(256 * 256, 0x123456)), 8, 8, 256);
+            rig.cmd(c::tfilter, 1 | 1 << 8);
+            rig.cmd(c::tflush);
+        }
+        rig.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {256, 256, kWhite, 480, 272, 0}});
+        rig.run();
+        return static_cast<double>(rig.scheduler.now()) / 1e9;
+    };
+    const double measured[] = {0.61, 0.62, 6, 41};
+    for (int what = 0; what < 4; what++) {
+        const double have = milliseconds(what);
+        if (std::abs(have / measured[what] - 1) > 0.06)
+            throw TestFailure("sprite " + std::to_string(what) + " takes " + std::to_string(have) + " ms");
+    }
+    // Half the clock, twice the time.
+    Rig slow;
+    slow.ge->take_time([] { return 55'500'000; });
+    slow.rect(0, 0, 480, 272, 1);
+    slow.run();
+    CHECK(std::abs(static_cast<double>(slow.scheduler.now()) / 1e9 - 2 * 0.588) < 0.01);
+}
+
+// Which lines the texture cache brings.
+void ge_texture_cache() {
+    const auto swizzled = GeTextureClock::level(3, true, false), linear = GeTextureClock::level(3, false, false);
+    CHECK(swizzled.line < linear.line && GeTextureClock::level(3, false, true).line < swizzled.line);
+    struct Shape {
+        unsigned format, wide, sets_across, sets_down;  // of a line, in texels; until the sets repeat, in lines
+    };
+    for (const Shape s : {Shape{3, 4, 8, 2}, {0, 8, 4, 4}, {5, 16, 4, 4}, {4, 32, 2, 8}, {8, 4, 8, 2}}) {
+        const auto level = GeTextureClock::level(s.format, false, true);
+        GeTextureClock clock;
+        const auto lines = [&](unsigned number, unsigned x, unsigned y) {
+            const std::uint64_t before = clock.lines();
+            clock.read(level, number, x * s.wide, y * 8);
+            return clock.lines() - before;
+        };
+        CHECK(lines(0, 0, 0) == 1 && lines(0, 0, 0) == 0);
+        clock.read(level, 0, s.wide - 1, 7);
+        CHECK(clock.lines() == 1 && lines(1, 0, 0) == 1);  // another level is another line
+        // Four of a set have room, and the fifth takes the place of the one used longest ago.
+        clock.flush();
+        for (unsigned n = 0; n < 4; n++)
+            CHECK(lines(0, n * s.sets_across, 0) == 1);
+        CHECK(lines(0, 0, 0) == 0 && lines(0, 0, s.sets_down) == 1);
+        CHECK(lines(0, 0, 0) == 0 && lines(0, s.sets_across, 0) == 1);
+        // All sixteen sets are different ones: 64 lines have room.
+        clock.flush();
+        for (int again = 0; again < 2; again++)
+            for (unsigned y = 0; y < s.sets_down * 2; y++)
+                for (unsigned x = 0; x < s.sets_across * 2; x++)
+                    CHECK(lines(0, x, y) == (again ? 0 : 1));
+    }
+
+    // In a list: the lines stay until the program drops them, from one list to the next too.
+    Rig rig;
+    rig.ge->take_time([] { return 1'000'000; });
+    const Addr picture = rig.store(std::vector<std::uint32_t>(32 * 32, 0x808080));
+    const auto draw = [&](bool flush) {
+        const Picoseconds before = rig.scheduler.now();
+        rig.texture(picture, 5, 5, 32);
+        if (flush)
+            rig.cmd(c::tflush);
+        else
+            rig.cmd(c::tsync);
+        rig.textured(kSprites, {{0, 0, kWhite, 0, 0, 0}, {32, 32, kWhite, 32, 32, 0}});
+        rig.run();
+        return rig.scheduler.now() - before;
+    };
+    draw(true);  // and the set-up
+    const Picoseconds first = draw(true), again = draw(false);
+    CHECK(first - again == 32 * linear.line * 1'000'000ull && draw(true) == first);
+}
+
+// The picture is the same, whatever it is timed with.
+void ge_timed_pictures() {
+    for (const bool aliased : {false, true}) {
+        Rig timed(3), other(3);
+        timed.ge->take_time([] { return 111'000'000; });
+        for (Rig* rig : {&timed, &other}) {
+            scene(*rig, 11, aliased);
+            rig->run();
+        }
+        CHECK(std::ranges::equal(timed.vram->bytes(), other.vram->bytes()) && timed.ge->pixels() == other.ge->pixels());
+        CHECK(!timed.ge->has_threads());
+    }
+}
+
 // Not part of the suite: how many textured pixels a second are drawn.
 void ge_speed() {
     Rig rig(0);
@@ -1315,6 +1414,9 @@ void register_ge_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ge_render_to_texture"] = ge_render_to_texture;
     tests["ge_curves"] = ge_curves;
     tests["ge_workers"] = ge_workers;
+    tests["ge_takes_time"] = ge_takes_time;
+    tests["ge_texture_cache"] = ge_texture_cache;
+    tests["ge_timed_pictures"] = ge_timed_pictures;
     tests["ge_workers_when_needed"] = ge_workers_when_needed;
     tests["ge_speed"] = ge_speed;
 }
