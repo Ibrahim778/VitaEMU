@@ -229,6 +229,9 @@ public:
         DWORD done = 0;
         for (const DWORD code : {SIO_UDP_CONNRESET, SIO_UDP_NETRESET})
             WSAIoctl(s_, code, &off, sizeof off, nullptr, 0, &done, nullptr, nullptr);
+#elif defined(__APPLE__)
+        const int whole = 65535;  // the longest datagram that may be sent is this buffer's size: else 9216 bytes
+        set(s_, SOL_SOCKET, SO_SNDBUF, &whole, sizeof whole);
 #endif
     }
     ~SocketDatagrams() override { shut(s_); }
