@@ -47,8 +47,8 @@ public:
     Kermit(const Kermit&) = delete;
     Kermit& operator=(const Kermit&) = delete;
 
-    // The core waits for results, its caches and memory, the graphics engine for its textures, and copies take as
-    // long as on a PSP: docs/hardware/psp.md, "Time".
+    // The core waits for results and memory and has its caches, the graphics engine waits for its textures, and copies
+    // take as long as on a PSP: docs/hardware/psp.md, "Time".
     void take_time();
     // The graphics engine draws and the vector unit calculates as a PSP's does, bit for bit where that is known, and the
     // video RAM's mirrors have their order: docs/hardware/psp.md, "Exactly".

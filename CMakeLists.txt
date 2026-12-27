@@ -151,6 +151,7 @@ target_link_libraries(vitaemu_mep PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 add_library(vitaemu_allegrex STATIC
     src/cpu/allegrex/allegrex.cpp
+    src/cpu/allegrex/allegrex_caches.cpp
     src/cpu/allegrex/allegrex_clock.cpp
     src/cpu/allegrex/allegrex_decode.cpp
     src/cpu/allegrex/allegrex_translator.cpp
@@ -457,6 +458,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_venezia.cpp tests/tests_mep_runs.cpp tests/tests_mep_clock.cpp tests/tests_jit.cpp tests/tests_ivc2.cpp tests/tests_video.cpp tests/tests_m4v.cpp tests/tests_avcenc.cpp tests/tests_vip.cpp tests/tests_vip_bits.cpp tests/tests_vip_firmware.cpp tests/tests_dmac_driver.cpp tests/tests_devkit.cpp tests/tests_kit.cpp
     tests/tests_venezia_sound.cpp tests/tests_venezia_jpeg.cpp tests/tests_venezia_video.cpp tests/tests_venezia_voice.cpp tests/tests_venezia_synthesis.cpp
     tests/tests_allegrex.cpp
+    tests/tests_allegrex_caches.cpp
     tests/tests_allegrex_clock.cpp
     tests/tests_ge_exact.cpp
     tests/tests_ge_exact_draw.cpp
@@ -651,6 +653,7 @@ foreach(t
         allegrex_translated_corners allegrex_translated_over_the_edge
         allegrex_clock_integer allegrex_clock_fpu allegrex_clock_vectors allegrex_clock_memory allegrex_clock_code allegrex_clock_programs
         allegrex_clock_turns allegrex_clock_same_results
+        allegrex_caches_data allegrex_caches_lines allegrex_caches_tags allegrex_caches_code allegrex_caches_stops
         ge_exact_floats ge_exact_reciprocals ge_exact_slopes ge_exact_light ge_exact_depth_places
         ge_exact_sprites ge_exact_triangles ge_exact_lines ge_exact_pixels ge_exact_textures ge_exact_vertices
         ge_exact_curves ge_exact_copies ge_exact_depth_order ge_exact_lists ge_exact_workers
@@ -659,7 +662,7 @@ foreach(t
         vfpu_exact_sums vfpu_exact_products vfpu_exact_functions vfpu_exact_random vfpu_exact_instructions
         psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_timer_poll psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
         psp_picture_to_arm psp_ports psp_regbus_reset psp_serial
-        psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_cube_both_ways psp_bench_call_arm psp_bench_exact psp_ge_joined psp_ge_stops
+        psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_cube_both_ways psp_bench_times psp_bench_call_arm psp_bench_exact psp_ge_joined psp_ge_stops
         psp_kernel_without_keys psp_kernel_starts psp_kernel_drivers psp_kernel_clocks
         ge_lists ge_branches ge_commands ge_shapes ge_depth_and_formats ge_vertex_formats ge_transform ge_lights
         ge_takes_time ge_texture_cache ge_timed_pictures psp_dma_takes_time psp_mirrors

@@ -296,47 +296,6 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
     return u;
 }
 
-// ---- which lines are there
-
-bool AllegrexClock::Lines::use(std::uint32_t line, bool write, bool& lost) {
-    auto& set = sets_[line % kSets];
-    lost = false;
-    if (set[0].line != line) {
-        std::swap(set[0], set[1]);
-        if (set[0].line != line) {
-            lost = set[0].line != kNone && set[0].changed;
-            set[0] = {line, write};
-            return false;
-        }
-    }
-    set[0].changed |= write;
-    return true;
-}
-
-bool AllegrexClock::Lines::has(std::uint32_t line) const {
-    const auto& set = sets_[line % kSets];
-    return set[0].line == line || set[1].line == line;
-}
-
-bool AllegrexClock::Lines::drop(std::uint32_t line) {
-    auto& set = sets_[line % kSets];
-    if (set[0].line == line)
-        std::swap(set[0], set[1]);
-    return set[1].line == line && std::exchange(set[1], {}).changed;
-}
-
-bool AllegrexClock::Lines::clean(std::uint32_t line) {
-    for (Way& way : sets_[line % kSets])
-        if (way.line == line)
-            return std::exchange(way.changed, false);
-    return false;
-}
-
-bool AllegrexClock::Lines::drop_oldest_of(std::uint32_t number) {
-    auto& set = sets_[number % kSets];
-    return std::exchange(set[set[1].line == kNone ? 0 : 1], {}).changed;
-}
-
 // ---- memory
 
 const AllegrexClock::Memory& AllegrexClock::at(Addr phys) const {
@@ -350,33 +309,30 @@ unsigned AllegrexClock::row(const Memory& memory, Addr phys) {
     return memory.rows && std::exchange(row_, phys / kRow) != phys / kRow ? kOtherRow : 0;
 }
 
-std::uint64_t AllegrexClock::bring(Lines& lines, std::uint32_t vaddr, bool write) {
-    const Addr phys = vaddr & kPhysical;
-    bool lost = false;
-    if (lines.use(phys / kLine, write, lost))
+std::uint64_t AllegrexClock::bring(const Reached& what) {
+    if (!what.fate.came)
         return 0;
+    const Addr phys = what.vaddr & kPhysical;
     const Memory& memory = at(phys);
-    return memory.miss + row(memory, phys) + (lost ? kWriteBack : 0);
+    return memory.miss + row(memory, phys) + (what.fate.went ? kWriteBack : 0);
 }
 
-void AllegrexClock::reaches(std::uint32_t vaddr, bool write) {
+void AllegrexClock::reaches(std::uint32_t vaddr, bool write, bool cached, Fate fate) {
     if (reaches_ && (reached_[reaches_ - 1].vaddr ^ vaddr) < 4)
         return;  // a part of the same word
     if (reaches_ < reached_.size())
-        reached_[reaches_++] = {vaddr, write};
+        reached_[reaches_++] = {vaddr, write, cached, fate};
 }
 
 // The time at which the program can go on, if it reaches memory at `now`.
 std::uint64_t AllegrexClock::reach(std::uint64_t now, const Reached& what) {
     const Addr phys = what.vaddr & kPhysical;
-    if (cached(what.vaddr)) {
+    if (what.cached) {
         const std::uint32_t line = phys / kLine;
-        if (data_.has(line)) {
-            bring(data_, what.vaddr, what.write);
+        if (!what.fate.came)
             return line == filled_ ? std::max(now, filled_at_) : now;
-        }
         now = std::max(now, written_at_);
-        now += bring(data_, what.vaddr, what.write);
+        now += bring(what);
         filled_ = line, filled_at_ = now + kRestOfLine;
         return now;
     }
@@ -390,21 +346,16 @@ std::uint64_t AllegrexClock::reach(std::uint64_t now, const Reached& what) {
     return now;
 }
 
-unsigned AllegrexClock::obey(unsigned command, std::uint32_t vaddr) {
-    const std::uint32_t line = (vaddr & kPhysical) / kLine;
-    fetched_ = kNone;
-    bool lost = false;
+unsigned AllegrexClock::obey(unsigned command, Fate fate) {
     switch (command) {
-    case 0x04: return code_.drop_oldest_of(line), 13;
-    case 0x08: return code_.drop(line), 11;
-    case 0x0A: case 0x0B: return code_.use(line, false, lost) ? 8 : 64;
-    case 0x14: return data_.drop_oldest_of(line) ? 21 : 6;
-    case 0x18: case 0x1C: return data_.use(line, true, lost), lost ? 6 + kWriteBack : 6;
-    case 0x19: return data_.drop(line), 6;
-    case 0x1A: return data_.clean(line) ? 19 : 6;
-    case 0x1B: return data_.drop(line) ? 19 : 6;
-    case 0x1E: case 0x1F: return data_.use(line, false, lost) ? 8 : lost ? 60 + kWriteBack : 60;
-    default: return 6;  // the locks, which nobody has timed
+    case 0x04: return 13;
+    case 0x08: return 11;
+    case 0x0A: case 0x0B: return fate.came ? 64 : 8;
+    case 0x14: return fate.went ? 21 : 6;
+    case 0x18: case 0x1C: return fate.went ? 6 + kWriteBack : 6;
+    case 0x1A: case 0x1B: return fate.went ? 19 : 6;
+    case 0x1E: case 0x1F: return !fate.came ? 8 : fate.went ? 60 + kWriteBack : 60;
+    default: return 6;  // 0x19 does; the others, tags and locks, nobody has timed
     }
 }
 
@@ -417,15 +368,14 @@ const AllegrexUses& AllegrexClock::uses(std::uint32_t op) {
     return known.uses;
 }
 
-unsigned AllegrexClock::ran(std::uint32_t pc, std::uint32_t op, const std::uint32_t (&gpr)[32], Went went) {
+unsigned AllegrexClock::ran(std::uint32_t op, const std::uint32_t (&gpr)[32], Went went) {
     const std::uint64_t before = now_;
     const AllegrexUses& u = uses(op);
-    if (!cached(pc)) {
-        const Memory& memory = at(pc & kPhysical);
-        now_ += memory.code + row(memory, pc & kPhysical) - 1;
-    } else if ((pc & kPhysical) / kLine != fetched_) {
-        fetched_ = (pc & kPhysical) / kLine;
-        now_ += bring(code_, pc, false);
+    if (!fetched_.cached) {
+        const Memory& memory = at(fetched_.vaddr & kPhysical);
+        now_ += memory.code + row(memory, fetched_.vaddr & kPhysical) - 1;
+    } else {
+        now_ += bring(fetched_);
     }
 
     std::uint64_t start = now_;
@@ -454,7 +404,7 @@ unsigned AllegrexClock::ran(std::uint32_t pc, std::uint32_t op, const std::uint3
     bool around = false;
     for (unsigned n = 0; n < reaches_; n++) {
         start = reach(start, reached_[n]);
-        around |= !cached(reached_[n].vaddr);
+        around |= !reached_[n].cached;
     }
     reaches_ = 0;
     if (u.unit == Unit::Store) {
@@ -463,7 +413,7 @@ unsigned AllegrexClock::ran(std::uint32_t pc, std::uint32_t op, const std::uint3
     }
     now_ = start + u.hold;
     if (u.command != 0xFF)
-        now_ = start + obey(u.command, commanded_);
+        now_ = start + obey(u.command, commanded_.fate);
     if (went == Went::Away)
         now_ += u.jumps ? 1 : 2;
     else if (went == Went::OverTheSlot)

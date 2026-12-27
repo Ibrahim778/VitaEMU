@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -38,6 +39,32 @@ void Allegrex::translated(bool on) {
 
 void Allegrex::take_time(std::unique_ptr<AllegrexClock> clock) {
     clock_ = std::move(clock);
+    caches_.reset();
+    if (clock_)
+        caches_ = std::make_unique<AllegrexCaches>(AllegrexCaches::Memory{
+            [this](Addr at, AllegrexCaches::Bytes& bytes) {
+                if (bus_.read_block(at, bytes))
+                    return true;
+                for (unsigned n = 0; n < kLine; n += 4) {  // the video RAM's other orders are devices
+                    std::uint32_t word = 0;
+                    if (!bus_.read(at + n, 4, word, &line_fault_))
+                        return false;
+                    std::memcpy(&bytes[n], &word, 4);
+                }
+                return true;
+            },
+            [this](Addr at, const AllegrexCaches::Bytes& bytes) {
+                if (bus_.write_block(at, bytes))
+                    return true;
+                for (unsigned n = 0; n < kLine; n += 4) {
+                    std::uint32_t word;
+                    std::memcpy(&word, &bytes[n], 4);
+                    if (!bus_.write(at + n, 4, word, &line_fault_))
+                        return false;
+                }
+                return true;
+            }});
+    code_line_ = nullptr;
     translated(translated_by_default);
 }
 
@@ -68,6 +95,9 @@ void Allegrex::reset() {
     page_at_ = 1;
     if (translator_)
         translator_->forget_all();
+    if (caches_)
+        caches_->reset();
+    code_line_ = nullptr;
 }
 
 void Allegrex::set_pc(std::uint32_t pc) {
@@ -245,9 +275,16 @@ bool Allegrex::translate(std::uint32_t vaddr, unsigned size, bool write, Addr& p
         return false;
     }
     phys = vaddr & kPhysical;
-    if (clock_)
-        clock_->reaches(vaddr, write);
     return true;
+}
+
+std::uint8_t* Allegrex::cached(std::uint32_t vaddr, bool write) {
+    AllegrexCaches::Fate fate;
+    AllegrexCaches::Bytes* const line = caches_->data(vaddr, write, fate);
+    clock_->reaches(vaddr, write, true, fate);
+    if (!line)
+        fault(line_fault_);
+    return line ? line->data() + vaddr % kLine : nullptr;
 }
 
 bool Allegrex::load(std::uint32_t vaddr, unsigned size, std::uint32_t& value) {
@@ -256,6 +293,16 @@ bool Allegrex::load(std::uint32_t vaddr, unsigned size, std::uint32_t& value) {
         return false;
     bus_.set_pc(cur_);
     diag_.set_pc(cur_);
+    if (clock_) {
+        if (AllegrexCaches::holds(vaddr)) {
+            const std::uint8_t* const there = cached(vaddr, false);
+            value = 0;
+            if (there)
+                std::memcpy(&value, there, size);
+            return there != nullptr;
+        }
+        clock_->reaches(vaddr, false, false, {});
+    }
     BusFault f;
     if (!bus_.read(phys, size, value, &f)) {
         fault(f);
@@ -272,6 +319,15 @@ bool Allegrex::store(std::uint32_t vaddr, unsigned size, std::uint32_t value) {
         return false;
     bus_.set_pc(cur_);
     diag_.set_pc(cur_);
+    if (clock_) {
+        if (AllegrexCaches::holds(vaddr)) {
+            std::uint8_t* const there = cached(vaddr, true);
+            if (there)
+                std::memcpy(there, &value, size);
+            return there != nullptr;
+        }
+        clock_->reaches(vaddr, true, false, {});
+    }
     BusFault f;
     if (!bus_.write(phys, size, value, &f)) {
         fault(f);
@@ -283,6 +339,23 @@ bool Allegrex::store(std::uint32_t vaddr, unsigned size, std::uint32_t value) {
 }
 
 // ---------------------------------------------------------------- kept code
+
+// With the caches: from the line that is there, whatever memory has now.
+bool Allegrex::fetch_cached(std::uint32_t at, std::uint32_t& op) {
+    AllegrexCaches::Fate fate;
+    if (!code_line_ || code_line_at_ != at / kLine) {
+        code_line_ = caches_->code(at, fate);
+        code_line_at_ = at / kLine;
+        if (!code_line_) {
+            line_fault_.access = Access::Execute;
+            fault(line_fault_);
+            return false;
+        }
+    }
+    clock_->fetches(at, true, fate);
+    std::memcpy(&op, code_line_->data() + at % kLine, 4);
+    return true;
+}
 
 const Allegrex::Slot* Allegrex::fetch(std::uint32_t at) {
     if ((at & 3) || (user_ && (at >> 31))) {
@@ -297,16 +370,26 @@ const Allegrex::Slot* Allegrex::fetch(std::uint32_t at) {
         page_at_ = at & ~0xFFFu;
     }
     Slot& slot = (*page_)[(at >> 2) & 1023];
-    if (!slot.exec || !keep_) {
+    const bool in_cache = clock_ && AllegrexCaches::holds(at);
+    if (!slot.exec || !keep_ || clock_) {
         std::uint32_t op = 0;
         bus_.set_pc(at);
         diag_.set_pc(at);
+        if (in_cache) {
+            if (!fetch_cached(at, op))
+                return nullptr;
+            if (!slot.exec || slot.op != op)
+                decode(slot, op);
+            return &slot;
+        }
         BusFault f;
         if (!bus_.read(at & kPhysical, 4, op, &f)) {
             f.access = Access::Execute;
             fault(f);
             return nullptr;
         }
+        if (clock_)
+            clock_->fetches(at, false, {});
         decode(slot, op);
     }
     return &slot;
@@ -330,8 +413,18 @@ void Allegrex::invalidate_code(Addr phys, std::uint64_t size) {
 // Operations below 0x10 are the instruction cache's. The one that names a line by its
 // address drops that line; the others, which go by index, drop everything.
 void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
-    if (clock_)
-        clock_->commands(vaddr);
+    if (clock_) {
+        AllegrexCaches::Fate fate;
+        bus_.set_pc(cur_);
+        diag_.set_pc(cur_);
+        if (!caches_->obey(kind, vaddr, cop0[c0::taglo], cop0[c0::taghi], fate))
+            stop("unknown instruction", "cache with command " + hex8(kind));
+        else if (fate.failed)
+            fault(line_fault_);
+        clock_->commands(vaddr, fate);
+        code_line_ = nullptr;
+        return;
+    }
     if (kind >= 0x10)
         return;  // the data cache: there is none to keep in step
     if (kind == 0x08) {
@@ -401,7 +494,7 @@ bool Allegrex::service(std::uint64_t end, StopReason& reason) {
 unsigned Allegrex::clocks_of(std::uint32_t op) {
     using Went = AllegrexClock::Went;
     const Went went = branch_ ? (next_pc_ != cur_ + 8 ? Went::Away : Went::On) : pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot : Went::On;
-    return clock_->ran(cur_, op, gpr, went);
+    return clock_->ran(op, gpr, went);
 }
 
 void Allegrex::step() {

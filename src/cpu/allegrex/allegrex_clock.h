@@ -1,6 +1,5 @@
 // How long the Allegrex takes for what it runs: results that come late, units that are busy, its caches and the
-// memory behind them (docs/hardware/psp.md, "Time"). The caches here know which lines they have and hold no data,
-// so nothing but time depends on them.
+// memory behind them (docs/hardware/psp.md, "Time"). What became of a line in a cache it is told.
 #pragma once
 
 #include <array>
@@ -9,6 +8,7 @@
 #include <vector>
 
 #include "core/bus.h"
+#include "cpu/allegrex/allegrex_caches.h"
 
 namespace vitaemu {
 
@@ -62,33 +62,19 @@ public:
     };
     explicit AllegrexClock(std::span<const Memory> memory) : memory_(memory.begin(), memory.end()) {}
 
-    // From inside an instruction: it reaches memory; it is `cache` for this address.
-    void reaches(std::uint32_t vaddr, bool write);
-    void commands(std::uint32_t vaddr) { commanded_ = vaddr; }
+    // Before an instruction, how it was fetched, and from inside it: it reaches memory; it is `cache` for this
+    // address. `cached`: through a cache, which says what became of the line.
+    using Fate = AllegrexCaches::Fate;
+    void fetches(std::uint32_t vaddr, bool cached, Fate fate) { fetched_ = {vaddr, false, cached, fate}; }
+    void reaches(std::uint32_t vaddr, bool write, bool cached, Fate fate);
+    void commands(std::uint32_t vaddr, Fate fate) { commanded_ = {vaddr, false, true, fate}; }
 
     enum class Went : std::uint8_t { On, Away, OverTheSlot };  // a likely branch that is not taken leaves its slot out
     // The clocks of the instruction that has just run. `gpr`: the registers, for a division.
-    unsigned ran(std::uint32_t pc, std::uint32_t op, const std::uint32_t (&gpr)[32], Went went);
+    unsigned ran(std::uint32_t op, const std::uint32_t (&gpr)[32], Went went);
 
 private:
-    static constexpr std::uint32_t kLine = 64, kSets = 128, kNone = 0xFFFF'FFFF;
-    // 16 KiB of two ways. The way that was used last is the first.
-    class Lines {
-    public:
-        // False: it was not there, and now it is. `lost`: another that has to be written back had to go for it.
-        bool use(std::uint32_t line, bool write, bool& lost);
-        bool has(std::uint32_t line) const;
-        bool drop(std::uint32_t line);           // whether it had to be written back
-        bool clean(std::uint32_t line);
-        bool drop_oldest_of(std::uint32_t set);  // the same
-
-    private:
-        struct Way {
-            std::uint32_t line = kNone;
-            bool changed = false;
-        };
-        std::array<std::array<Way, 2>, kSets> sets_;
-    };
+    static constexpr std::uint32_t kLine = AllegrexCaches::kLine, kNone = 0xFFFF'FFFF;
     struct Result {
         AllegrexSet what;
         std::uint64_t ready = 0, number = 0;
@@ -98,19 +84,18 @@ private:
     struct Reached {
         std::uint32_t vaddr = 0;
         bool write = false;
+        bool cached = false;
+        Fate fate;
     };
 
-    static bool cached(std::uint32_t vaddr) { return !(vaddr & 0x6000'0000); }
     const Memory& at(Addr phys) const;
     unsigned row(const Memory& memory, Addr phys);
-    std::uint64_t bring(Lines& lines, std::uint32_t vaddr, bool write);  // the clocks for a line, 0 if it is there
+    std::uint64_t bring(const Reached& what);  // the clocks for a line, 0 if it was there
     std::uint64_t reach(std::uint64_t now, const Reached& what);
-    unsigned obey(unsigned command, std::uint32_t vaddr);
+    static unsigned obey(unsigned command, Fate fate);
     const AllegrexUses& uses(std::uint32_t op);
 
     std::vector<Memory> memory_;
-    Lines code_, data_;
-    std::uint32_t fetched_ = kNone;  // the last line of code
     std::uint32_t filled_ = kNone;   // the last line of data that came, and when it is wholly there
     std::uint64_t filled_at_ = 0;
     Addr row_ = kNone;
@@ -120,7 +105,7 @@ private:
     std::uint64_t written_at_ = 0;  // when everything that goes around the cache is in memory
     std::array<Reached, 8> reached_;
     unsigned reaches_ = 0;
-    std::uint32_t commanded_ = 0;
+    Reached fetched_, commanded_;
     struct Known {
         std::uint32_t op = 0;
         bool filled = false;

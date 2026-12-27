@@ -167,6 +167,7 @@ void register_allegrex_tests(std::map<std::string, std::function<void()>>& tests
 void register_allegrex_clock_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ge_exact_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ge_exact_draw_tests(std::map<std::string, std::function<void()>>& tests);
+void register_allegrex_caches_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests);
 void register_vfpu_exact_tests(std::map<std::string, std::function<void()>>& tests);
 void register_psp_tests(std::map<std::string, std::function<void()>>& tests);

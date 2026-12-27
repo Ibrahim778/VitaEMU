@@ -195,6 +195,17 @@ void psp_bench_cube_both_ways() {
     }
 }
 
+// With its times and caches the core still makes the same picture: the program goes around the caches for what others
+// read, or writes it back.
+void psp_bench_times() {
+    const auto bench = start(cube(true));
+    bench->kermit().take_time();
+    to_picture(*bench, 100);
+    CHECK(fnv(bench->picture()) == kCubeVfpuHash);
+    CHECK(bench->kermit().cpu().gpr[allegrexasm::s4] == 100);
+    CHECK(!bench->kermit().cpu().translator());
+}
+
 void psp_bench_call_arm() {
     constexpr std::uint32_t kColour = 0xFF3070D0;
     const auto bench = start(call_arm());
@@ -368,6 +379,7 @@ void register_psp_bench_tests(std::map<std::string, std::function<void()>>& test
     T(psp_bench_cube);
     T(psp_bench_cube_vfpu);
     T(psp_bench_cube_both_ways);
+    T(psp_bench_times);
     T(psp_bench_call_arm);
     T(psp_bench_exact);
     T(psp_ge_joined);

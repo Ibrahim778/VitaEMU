@@ -125,6 +125,14 @@ These say less than the sequences: how the compiler wrote the loops and how the 
 
 Where the two sources differ, on functions of vectors, the second is taken: a clock for each element instead of one for all.
 
+**The caches** (`AllegrexCaches`) hold what is in them, not only its time. So a program sees through them what a PSP's would, and one that relies on more than a PSP does goes wrong here too: a list that was not written back is not what the graphics engine reads, and new code is not run before the old is dropped from the instruction cache. Without the switch memory is always up to date.
+
+- A changed line goes to memory when it has to make room or `cache` says so, all 64 bytes of it. A store to a line that is not there brings it first. Bit 30 of an address goes around, and so do the hardware's registers (`0x1C000000` to `0x1FBFFFFF`) at any address.
+- The instruction cache reads memory, not the data cache. Nobody else (graphics engine, copies, the ARM) sees either.
+- `cache` by address: `0x08` drops, `0x19` drops, `0x1A` writes back, `0x1B` does both; `0x0A`, `0x1E` bring a line, `0x18` claims one with the bytes that lie there; `0x0B`, `0x1F`, `0x1C` the same and hold it, so that no other takes its place. By place: `0x04` and `0x14` drop the line used longest ago, `0x14` after writing it back; `0x06` and `0x16` let go; `0x00` and `0x10` put the tags of the two ways in TagLo and TagHi, `0x01` and `0x11` take them from there. A tag is the address from bit 13 on in bits 0 to 18, with bit 19 for a line that is there and bit 20 for a changed one.
+
+What a program sees is from [PPSSPP's page on the caches](https://www.ppsspp.org/docs/psp-hardware/cpu/caches/), the tags from what the kernel does with them ([uofw](https://github.com/uofw/uofw), `src/kd/sysmem/start.S`). Assumed: a user's and a kernel's address of the same place are the same line; `0x03` and `0x13`, which the kernel gives beside `0x01` and `0x11`, let lines go, and `0x02` and `0x12` do nothing; TagLo is the first way; with both ways held the older one goes; both caches are empty after a reset. Any other command stops the run. Tests: `allegrex_caches_*`.
+
 **The graphics engine** runs at the bus's clock and waits for its textures (`GeTextureClock`). Its cache has 8 KiB in lines of 16 bytes by 8 rows, 16 sets of four, and only the command TFLUSH empties it. A line takes 29 clocks from the video RAM and 218 from memory. Those two are worked out from two sprites that were timed, and the lines that the cache brings for them, so only the first two rows here test anything:
 
 | A sprite over the whole screen | Measured | Here |

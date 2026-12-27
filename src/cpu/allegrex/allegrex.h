@@ -13,6 +13,7 @@
 #include "core/bus.h"
 #include "core/cpu.h"
 #include "core/diagnostics.h"
+#include "cpu/allegrex/allegrex_caches.h"
 #include "cpu/allegrex/vfpu.h"
 
 namespace vitaemu {
@@ -91,7 +92,8 @@ public:
     void exact_vectors(bool on);
 
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction, unless:
-    // An instruction takes what this says. The program is interpreted then.
+    // An instruction takes what this says, and the caches are there, with what is in them. The program is
+    // interpreted then.
     void take_time(std::unique_ptr<AllegrexClock> clock);
     std::uint64_t clock_hz() const { return clock_hz_; }
     std::uint64_t instructions() const { return instructions_; }
@@ -122,6 +124,7 @@ private:
 
     static void decode(Slot& slot, std::uint32_t op);
     const Slot* fetch(std::uint32_t at);
+    bool fetch_cached(std::uint32_t at, std::uint32_t& op);
     void step();
     unsigned clocks_of(std::uint32_t op);  // of the instruction that has just run
     bool service(std::uint64_t end, StopReason& reason);  // false: the run ends
@@ -136,6 +139,7 @@ private:
     void update_cause();
     // Makes a physical address of a virtual one; false after an address exception.
     bool translate(std::uint32_t vaddr, unsigned size, bool write, Addr& phys);
+    std::uint8_t* cached(std::uint32_t vaddr, bool write);  // nullptr after a fault
     bool load(std::uint32_t vaddr, unsigned size, std::uint32_t& value);
     bool store(std::uint32_t vaddr, unsigned size, std::uint32_t value);
     void fault(const BusFault& f);
@@ -174,6 +178,10 @@ private:
     bool translate_ = translated_by_default;
     std::unique_ptr<AllegrexTranslator> translator_;
     std::unique_ptr<AllegrexClock> clock_;
+    std::unique_ptr<AllegrexCaches> caches_;  // with the clock
+    const AllegrexCaches::Bytes* code_line_ = nullptr;  // of the last fetch, and its address; nullptr: look again
+    std::uint32_t code_line_at_ = 0;
+    BusFault line_fault_;  // of the line that memory did not take or give
     std::uint64_t owed_ = 0;  // time that went over the end of a run, and is taken from the next
     std::uint64_t by_hand_until_ = 0;  // the time up to which translated code has too few cycles left
 };
