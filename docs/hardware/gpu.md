@@ -776,7 +776,9 @@ goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
   or writes, that reads what it writes, or that has a texture which it changes
   (`gpu_picture_apart_small`).
 - The pages that a picture is drawn to are closed until it is drawn (`src/core/ram_gate.h`):
-  whoever touches one, emulated processor or device, waits.
+  whoever touches one, emulated processor or device, waits. Where the host's pages are larger (16 KiB
+  on a Mac with Apple silicon) that goes for the ones beside it as well, except for what the GPU reads
+  on the thread that runs the console, which looks up whether the page itself is closed.
 - A texture with closed pages, because it is still being drawn, is left to the drawing thread,
   which finds it finished when its turn comes. Of its open pages that thread gets a copy.
 - What fails there is thrown when the frame after the next begins, always the same one.

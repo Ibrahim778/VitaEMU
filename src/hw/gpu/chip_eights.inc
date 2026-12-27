@@ -34,6 +34,24 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i cut(__m256i size) {
 // row is rounded to a multiple of 2^18 by itself. That is the whole product without its low part,
 // less what the rows' low parts would have carried over; and how much that is follows from how
 // many bits meet in the four columns below.
+#ifdef __aarch64__
+VITAEMU_ALWAYS uint32x4_t columns(uint32x4_t a, uint32x4_t b) {  // ARM counts and turns bits by itself
+    const uint32x4_t high = vshrn_high_n_u64(vshrn_n_u64(vmull_u32(vget_low_u32(a), vget_low_u32(b)), 18), vmull_high_u32(a, b), 18);
+    const uint32x4_t low = vandq_u32(vmulq_u32(a, b), vdupq_n_u32(0x3'FFFF));
+    const uint32x4_t back = vshrq_n_u32(vreinterpretq_u32_u8(vrev32q_u8(vrbitq_u8(vreinterpretq_u8_u32(b)))), 14);  // the low 18 bits of b, the last one first
+    const auto meet = [&](uint32x4_t with) { return vreinterpretq_s8_u8(vcntq_u8(vreinterpretq_u8_u32(vandq_u32(a, with)))); };
+    // How many meet in columns 17, 16, 15 and 14, times -8, 4, 2 and 1
+    const int8x16_t sums = vaddq_s8(vsubq_s8(vshlq_n_s8(meet(vshrq_n_u32(back, 1)), 2), vshlq_n_s8(meet(back), 3)),
+                                    vaddq_s8(vshlq_n_s8(meet(vshrq_n_u32(back, 2)), 1), meet(vshrq_n_u32(back, 3))));
+    const int32x4_t all_of = vpaddlq_s16(vpaddlq_s8(sums));
+    const int32x4_t carried = vshrq_n_s32(vaddq_s32(vsubq_s32(vshlq_n_s32(all_of, 14), vreinterpretq_s32_u32(low)), vdupq_n_s32(0x3'FFFF)), 18);
+    return vsubq_u32(high, vreinterpretq_u32_s32(carried));
+}
+VITAEMU_ALWAYS __m256i columns(__m256i a, __m256i b) {
+    const auto half = [&](__m128i x, __m128i y) { return simde__m128i_from_neon_u32(columns(simde__m128i_to_neon_u32(x), simde__m128i_to_neon_u32(y))); };
+    return _mm256_set_m128i(half(_mm256_extracti128_si256(a, 1), _mm256_extracti128_si256(b, 1)), half(_mm256_castsi256_si128(a), _mm256_castsi256_si128(b)));
+}
+#else
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i columns(__m256i a, __m256i b) {
     better_order(a, b);  // it is the same both ways
     const __m256i even = _mm256_mul_epu32(a, b), odd = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), _mm256_srli_epi64(b, 32));
@@ -58,6 +76,7 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i columns(__m256i a, __m256i b) {
     const __m256i carried = _mm256_srai_epi32(_mm256_add_epi32(_mm256_sub_epi32(_mm256_slli_epi32(all_of, 14), low), all(0x3'FFFF)), 18);
     return _mm256_sub_epi32(high, carried);
 }
+#endif
 
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256 product(__m256 a, __m256 b) {
     const Parts x = parts_of(a), y = parts_of(b);

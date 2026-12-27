@@ -5,6 +5,7 @@
 #include <system_error>
 #include <utility>
 
+#include "common/file_time.h"
 #include "hw/devkit/deci4p.h"
 
 namespace vitaemu {
@@ -53,13 +54,13 @@ std::uint32_t code_of(const std::error_code& ec) {
 // Microseconds since the first day of year 1.
 constexpr std::int64_t kTo1970 = 62'135'596'800'000'000;
 std::uint64_t to_kit(fs::file_time_type time) {
-    const auto since = std::chrono::clock_cast<std::chrono::system_clock>(time).time_since_epoch();
+    const auto since = vitaemu::system_time(time).time_since_epoch();
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(since).count() + kTo1970);
 }
 fs::file_time_type from_kit(std::uint64_t time) {
     const std::chrono::microseconds since(static_cast<std::int64_t>(time) - kTo1970);
     return std::chrono::time_point_cast<fs::file_time_type::duration>(
-        std::chrono::clock_cast<std::chrono::file_clock>(std::chrono::sys_time<std::chrono::microseconds>(since)));
+        vitaemu::file_time(std::chrono::sys_time<std::chrono::microseconds>(since)));
 }
 
 std::string utf8(const fs::path& path) {

@@ -13,7 +13,7 @@
 
 namespace vitaemu {
 
-#if VITAEMU_EIGHTS
+#if VITAEMU_EIGHTS && !defined(__aarch64__)  // it writes x86-64's instructions
 // Some compilers have macros for these.
 #undef _mm256_blend_epi16
 #undef _mm256_blend_epi32

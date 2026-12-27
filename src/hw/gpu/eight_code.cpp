@@ -10,7 +10,7 @@
 
 namespace vitaemu {
 
-#if VITAEMU_EIGHTS
+#if VITAEMU_EIGHTS && !defined(__aarch64__)  // it writes x86-64's instructions
 namespace {
 using Value = EightCode::Value;
 using Words = EightCode::Words;

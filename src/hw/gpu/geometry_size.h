@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include <emmintrin.h>
+#include "common/simd.h"
 
 namespace vitaemu {
 

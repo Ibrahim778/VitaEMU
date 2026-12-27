@@ -687,3 +687,5 @@ bool Window::monitor() const { return false; }
 bool Window::closed() const { return false; }
 
 #endif
+
+int beside_the_window(bool, const std::function<int()>& program) { return program(); }

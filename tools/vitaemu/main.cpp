@@ -643,9 +643,7 @@ int run(const Options& options) {
     return status;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int program(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failure ends with a message and an exit status, never a dialog box.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  // nor the system's own fault box
@@ -703,4 +701,13 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    bool window = false;
+    for (int i = 1; i < argc; i++)
+        window = window || std::strcmp(argv[i], "--window") == 0;
+    return beside_the_window(window, [&] { return program(argc, argv); });
 }

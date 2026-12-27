@@ -1,5 +1,6 @@
 #include "hw/gpu/lanes.h"
 
+#include <utility>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -16,6 +17,8 @@ namespace {
 const bool kThere = [] {
 #if !VITAEMU_EIGHTS
     return false;
+#elif defined(__aarch64__)
+    return true;
 #elif defined(_MSC_VER)
     int info[4];
     __cpuid(info, 1);
@@ -87,13 +90,51 @@ VITAEMU_AVX2 void divisors_eights(const float* w, Divisors& out, unsigned lanes)
             _mm256_store_si256(reinterpret_cast<__m256i*>(out.up + n + 8 * half), _mm256_blendv_epi8(more, _mm256_set1_epi32(kNoDivisor), odd));
             _mm256_store_ps(out.plain + n + 8 * half, _mm256_div_ps(_mm256_set1_ps(1.0f), v));
         }
+#ifndef __aarch64__  // which has no use for them
         const __m256i both = _mm256_packus_epi32(by[0], by[1]);
         for (int k = 0; k < 11; k++)
-            _mm256_store_si256(reinterpret_cast<__m256i*>(out.parts[k] + n), _mm256_and_si256(_mm256_slli_epi16(both, k), _mm256_set1_epi16(0x7FF)));
+            _mm256_store_si256(reinterpret_cast<__m256i*>(out.parts[k] + n), _mm256_and_si256(_mm256_sll_epi16(both, _mm_cvtsi32_si128(k)), _mm256_set1_epi16(0x7FF)));
+#endif
     }
     _mm256_zeroupper();
 }
 
+#ifdef __aarch64__
+// The same with ARM's own instructions, for this takes a quarter of a picture's time. What the partial products leave
+// out is a sum of bits of the one times those bits of the other that stay below bit 11 with it.
+void divide_eights(float* v, const Divisors& by, unsigned lanes) {
+    const uint32x4_t none = vdupq_n_u32(0), ones = vdupq_n_u32(255), sign_bit = vdupq_n_u32(0x8000'0000);
+    for (unsigned n = 0; n < lanes; n += 8) {
+        uint32x4_t bits[2], times[2], products[2], usual[2], odd[2];
+        for (unsigned half = 0; half < 2; half++)
+            bits[half] = vreinterpretq_u32_f32(vld1q_f32(v + n + 4 * half)), times[half] = vld1q_u32(by.by + n + 4 * half);
+        const uint16x8_t a = vorrq_u16(vcombine_u16(vshrn_n_u32(bits[0], 8), vshrn_n_u32(bits[1], 8)), vdupq_n_u16(0x8000));
+        const uint16x8_t b = vcombine_u16(vmovn_u32(times[0]), vmovn_u32(times[1]));
+        uint16x8_t dropped[2] = {vdupq_n_u16(0), vdupq_n_u16(0)};
+        [&]<unsigned... k>(std::integer_sequence<unsigned, k...>) {
+            ((dropped[k % 2] = vmlaq_u16(dropped[k % 2], vandq_u16(a, vdupq_n_u16(1 << k)), vandq_u16(b, vdupq_n_u16(0x7FF >> k)))), ...);
+        }(std::make_integer_sequence<unsigned, 11>{});
+        const uint16x8_t less = vaddq_u16(dropped[0], dropped[1]);
+        products[0] = vsubw_u16(vmull_u16(vget_low_u16(a), vget_low_u16(b)), vget_low_u16(less));
+        products[1] = vsubw_high_u16(vmull_high_u16(a, b), less);
+        for (unsigned half = 0; half < 2; half++) {
+            const uint32x4_t product = vaddq_u32(products[half], vdupq_n_u32(0x7000)), large = vshrq_n_u32(product, 31), up = vandq_u32(vshrq_n_u32(bits[half], 23), ones);
+            const uint32x4_t rest = vandq_u32(vshlq_u32(product, vsubq_s32(vdupq_n_s32(-15), vreinterpretq_s32_u32(large))), vdupq_n_u32(0x7FFF));
+            const uint32x4_t now = vaddq_u32(vaddq_u32(up, large), vreinterpretq_u32_s32(vld1q_s32(by.up + n + 4 * half)));
+            const uint32x4_t sign = vandq_u32(veorq_u32(bits[half], vreinterpretq_u32_f32(vld1q_f32(by.plain + n + 4 * half))), sign_bit);
+            usual[half] = vorrq_u32(sign, vorrq_u32(vshlq_n_u32(now, 23), vshlq_n_u32(rest, 8)));
+            odd[half] = vorrq_u32(vorrq_u32(vceqq_u32(up, none), vceqq_u32(up, ones)), vcgtq_u32(vsubq_u32(now, vdupq_n_u32(1)), vdupq_n_u32(253)));  // below 1 or above 254
+        }
+        if (vmaxvq_u32(vorrq_u32(odd[0], odd[1]))) {
+            const __m256 plain = short_eights(_mm256_mul_ps(_mm256_loadu_ps(v + n), _mm256_load_ps(by.plain + n)));
+            usual[0] = vbslq_u32(odd[0], vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_castps256_ps128(plain))), usual[0]);
+            usual[1] = vbslq_u32(odd[1], vreinterpretq_u32_f32(simde__m128_to_neon_f32(_mm256_extractf128_ps(plain, 1))), usual[1]);
+        }
+        for (unsigned half = 0; half < 2; half++)
+            vst1q_f32(v + n + 4 * half, vreinterpretq_f32_u32(usual[half]));
+    }
+}
+#else
 VITAEMU_AVX2 void divide_eights(float* v, const Divisors& by, unsigned lanes) {
     const __m256i byte = _mm256_set1_epi32(255), zero = _mm256_setzero_si256();
     for (unsigned n = 0; n < lanes; n += 16) {
@@ -105,7 +146,7 @@ VITAEMU_AVX2 void divide_eights(float* v, const Divisors& by, unsigned lanes) {
         const __m256i both = _mm256_packus_epi32(whole[0], whole[1]);
         __m256i dropped = zero;
         for (int k = 0; k < 11; k++) {
-            const __m256i there = _mm256_srai_epi16(_mm256_slli_epi16(both, 15 - k), 15);
+            const __m256i there = _mm256_srai_epi16(_mm256_sll_epi16(both, _mm_cvtsi32_si128(15 - k)), 15);
             dropped = _mm256_add_epi16(dropped, _mm256_and_si256(there, _mm256_load_si256(reinterpret_cast<const __m256i*>(by.parts[k] + n))));
         }
         const __m256i less[2] = {_mm256_unpacklo_epi16(dropped, zero), _mm256_unpackhi_epi16(dropped, zero)};
@@ -125,6 +166,7 @@ VITAEMU_AVX2 void divide_eights(float* v, const Divisors& by, unsigned lanes) {
     }
     _mm256_zeroupper();
 }
+#endif
 
 VITAEMU_AVX2 void middles_eights(unsigned first, float* out) {
     const __m256i at = _mm256_add_epi32(_mm256_set1_epi32(static_cast<int>(first)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));

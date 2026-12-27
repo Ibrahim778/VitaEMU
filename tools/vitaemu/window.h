@@ -24,3 +24,7 @@ private:
     struct State;
     std::unique_ptr<State> state_;
 };
+
+// Runs the program and gives its status. A Mac's windows need the first thread, which this is called on: with
+// `wanted` the program then runs on another one.
+int beside_the_window(bool wanted, const std::function<int()>& program);

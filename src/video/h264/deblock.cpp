@@ -1,5 +1,5 @@
 // The deblocking filter (ITU-T H.264, 8.7), eight lines of an edge at a time.
-#include <emmintrin.h>
+#include "common/simd.h"
 
 #include <cstdlib>
 

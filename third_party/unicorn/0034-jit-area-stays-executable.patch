@@ -1,0 +1,103 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index 4be6b85..a7265f2 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -479,6 +479,7 @@ struct uc_struct {
+     uint64_t nested; // the nested level of all exposed API
+     bool thread_executable_entry;
+     bool current_executable;
++    void *vita_jit_thread; // VitaEMU: the thread that thread_executable_entry is of
+     bool skip_sync_pc_on_exit;
+ };
+ 
+diff --git a/qemu/accel/tcg/cpu-exec-common.c b/qemu/accel/tcg/cpu-exec-common.c
+index f1110b4..1856fe0 100644
+--- a/qemu/accel/tcg/cpu-exec-common.c
++++ b/qemu/accel/tcg/cpu-exec-common.c
+@@ -37,7 +37,7 @@ void cpu_reloading_memory_map(void)
+ void cpu_loop_exit(CPUState *cpu)
+ {
+     /* Unlock JIT write protect if applicable. */
+-    if (cpu->uc->nested_level == 1) {
++    if (cpu->uc->nested_level == 1 && !cpu->uc->vita_system) {
+         tb_exec_unlock(cpu->uc);
+     }
+     /* Undo the setting in cpu_tb_exec.  */
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index dadb180..4b054cb 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -68,7 +68,8 @@ static inline tcg_target_ulong cpu_tb_exec(CPUState *cpu, TranslationBlock *itb)
+             cpu->uc->vita_fell = vita_count_left(cpu) == cpu->vita_fell_at;
+         }
+     }
+-    if (cpu->uc->nested_level == 1) {
++    if (cpu->uc->nested_level == 1 && !cpu->uc->vita_system) {
++        // VitaEMU: there, what writes to the JIT area unlocks it itself, which is far less often
+         // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
+         tb_exec_unlock(cpu->uc);
+     }
+@@ -309,7 +310,7 @@ static inline TranslationBlock *tb_find(CPUState *cpu,
+         last_tb = NULL;
+     }
+     /* See if we can patch the calling TB. */
+-    if (last_tb) {
++    if (last_tb && !last_tb->jmp_dest[tb_exit] && !(tb->cflags & CF_INVALID)) {
+         tb_exec_unlock(cpu->uc);
+         tb_add_jump(last_tb, tb_exit, tb);
+         tb_exec_lock(cpu->uc);
+diff --git a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+index 8af2a08..b6a07db 100644
+--- a/qemu/accel/tcg/tcg-runtime.c
++++ b/qemu/accel/tcg/tcg-runtime.c
+@@ -178,7 +178,7 @@ void HELPER(check_exit_request)(void *p, uint32_t in_delay_slot) {
+         // There are stil something we have to before exiting to be compatible with previous behaviors
+ 
+         // from cpu_tb_exec
+-        if (uc->nested_level == 1) {
++        if (uc->nested_level == 1 && !uc->vita_system) {
+             // Only unlock (allow writing to JIT area) if we are the outmost uc_emu_start
+             tb_exec_unlock(uc);
+         }
+diff --git a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+index 2e50c9f..b9032b8 100644
+--- a/qemu/accel/tcg/translate-all.c
++++ b/qemu/accel/tcg/translate-all.c
+@@ -2385,8 +2385,8 @@ static bool tb_exec_is_locked(struct uc_struct *uc)
+ 
+ static void tb_exec_change(struct uc_struct *uc, bool executable)
+ {
+-    assert_executable(uc->current_executable);
+-    if (uc->current_executable != executable) {
++    if (uc->current_executable != executable) { /* VitaEMU: to ask the processor takes as long as to change it */
++        assert_executable(uc->current_executable);
+         jit_write_protect(executable);
+         uc->current_executable = executable;
+         assert_executable(executable);
+diff --git a/uc.c b/uc.c
+index 7bf5a4d..48bbd07 100644
+--- a/uc.c
++++ b/uc.c
+@@ -40,7 +40,11 @@ static uc_err uc_restore_latest_snapshot(uc_engine *uc);
+ static void save_jit_state(uc_engine *uc)
+ {
+     if (!uc->nested) {
+-        uc->thread_executable_entry = thread_executable();
++        /* VitaEMU: to ask the processor takes long, and between two calls a thread's state stays as the first left it. */
++        if (!uc->vita_system || uc->vita_jit_thread != pthread_self()) {
++            uc->thread_executable_entry = thread_executable();
++            uc->vita_jit_thread = pthread_self();
++        }
+         uc->current_executable = uc->thread_executable_entry;
+     }
+ 
+@@ -51,8 +55,8 @@ static void restore_jit_state(uc_engine *uc)
+ {
+     assert(uc->nested > 0);
+     if (uc->nested == 1) {
+-        assert_executable(uc->current_executable);
+         if (uc->current_executable != uc->thread_executable_entry) {
++            assert_executable(uc->current_executable);
+             if (uc->thread_executable_entry) {
+                 jit_write_protect(true);
+             } else {

@@ -224,6 +224,8 @@ struct Random {
 };
 
 void gpu_events_translated() {
+    if (!EventTranslator::possible())
+        throw TestSkip("nothing is translated on this system");
     const AtOnce now;
     std::uint64_t instructions = 0, translated = 0, wrong = 0, ended = 0;
     std::map<std::string, unsigned> kinds;

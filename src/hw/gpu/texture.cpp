@@ -1321,7 +1321,7 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
         out.start = at % GpuView::kPage;
         out.size = size;
         for (std::size_t done = 0; done < size; done += GpuView::kPage - (at + done) % GpuView::kPage)
-            out.pages.push_back(memory.page(at + static_cast<std::uint32_t>(done)));
+            out.pages.push_back(ram_gate::readable(memory.page(at + static_cast<std::uint32_t>(done))));
         return out;
     };
     Pieces stored = pieces(s.at, parts.size), palette = pieces(s.palette, parts.palette);

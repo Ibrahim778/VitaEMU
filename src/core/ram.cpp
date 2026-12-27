@@ -15,6 +15,15 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
 #endif
 
 #include "core/bus.h"
@@ -22,7 +31,6 @@
 
 namespace vitaemu {
 
-#ifdef _WIN32
 namespace {
 
 // One section of memory that is seen twice: the first view is Ram::bytes(), whose pages are
@@ -30,15 +38,19 @@ namespace {
 struct Gated {
     std::uint8_t *outside, *inside;
     std::size_t size;
-    std::vector<std::uint16_t> closed;  // how many times, by page
-    std::size_t pages = 0;              // that are closed
+    std::vector<std::uint16_t> closed;       // how many times, by page
+    std::vector<std::uint32_t> host_closed;  // how many times any of its pages were, by page of the host
+    std::size_t pages = 0;                   // of the host that are closed
+    std::size_t place(const void* p) const { return static_cast<std::size_t>(static_cast<const std::uint8_t*>(p) - outside); }
+    std::uint16_t& closed_at(const void* p) { return closed[place(p) / ram_gate::kPage]; }
+    std::uint32_t& host_closed_at(const void* p) { return host_closed[place(p) / ram_gate::host_page()]; }
 };
 
 struct Gates {
     std::mutex mutex;
     std::condition_variable opened;
     std::vector<Gated> all;
-    void* handler = nullptr;
+    bool handled = false;  // on_fault is there
 
     Gated* of(const void* p) {
         const auto* at = static_cast<const std::uint8_t*>(p);
@@ -53,31 +65,111 @@ Gates& gates() {
     return g;
 }
 
+// Waits until what was touched is open. false: no page of ours.
+bool wait_for(const void* at) {
+    Gates& all = gates();
+    std::unique_lock lock(all.mutex);
+    if (!all.of(at))
+        return false;
+    all.opened.wait(lock, [&] {
+        Gated* g = all.of(at);
+        return !g || !g->host_closed_at(at);
+    });
+    return true;
+}
+
+#ifdef _WIN32
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
     const EXCEPTION_RECORD& e = *info->ExceptionRecord;
     if (e.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e.NumberParameters < 2)
         return EXCEPTION_CONTINUE_SEARCH;
-    const void* at = reinterpret_cast<const void*>(e.ExceptionInformation[1]);
-    Gates& all = gates();
-    std::unique_lock lock(all.mutex);
-    if (!all.of(at))
-        return EXCEPTION_CONTINUE_SEARCH;
-    all.opened.wait(lock, [&] {
-        const Gated* g = all.of(at);
-        return !g || !g->closed[static_cast<std::size_t>(static_cast<const std::uint8_t*>(at) - g->outside) / ram_gate::kPage];
-    });
-    return EXCEPTION_CONTINUE_EXECUTION;
+    return wait_for(reinterpret_cast<const void*>(e.ExceptionInformation[1])) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 
-// Calls work(first, bytes) for each run of pages that lie together and that change(count) says are to change.
-template <typename Change>
-void protect(std::span<std::uint8_t* const> pages, DWORD to, Change&& change) {
+bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
+    DWORD before;
+    return VirtualProtect(first, bytes, open ? PAGE_READWRITE : PAGE_NOACCESS, &before) != 0;
+}
+
+bool handle_faults() { return AddVectoredExceptionHandler(1, on_fault) != nullptr; }
+
+bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
+    const HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, static_cast<DWORD>(std::uint64_t{size} >> 32),
+                                              static_cast<DWORD>(size), nullptr);
+    if (!section)
+        return false;
+    outside = static_cast<std::uint8_t*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, size));
+    inside = outside ? static_cast<std::uint8_t*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, size)) : nullptr;
+    CloseHandle(section);  // the views keep it
+    if (outside && !inside)
+        UnmapViewOfFile(outside);
+    return inside != nullptr;
+}
+
+void unmap(const Gated& g) {
+    UnmapViewOfFile(g.inside);
+    UnmapViewOfFile(g.outside);
+}
+#else
+struct sigaction before_segv, before_bus;  // macOS has the second for a page that is closed, Linux the first
+
+// Runs on the thread that touched the page, which holds none of our locks: nothing here touches a page that can be closed.
+void on_fault(int signal, siginfo_t* info, void*) {
+    const int error = errno;
+    if (!wait_for(info->si_addr))
+        sigaction(signal, signal == SIGBUS ? &before_bus : &before_segv, nullptr);  // whose it is: it comes again
+    errno = error;
+}
+
+bool allow(std::uint8_t* first, std::size_t bytes, bool open) { return mprotect(first, bytes, open ? PROT_READ | PROT_WRITE : PROT_NONE) == 0; }
+
+bool handle_faults() {
+    struct sigaction ours {};
+    ours.sa_sigaction = on_fault;
+    ours.sa_flags = SA_SIGINFO;
+    sigemptyset(&ours.sa_mask);
+    return sigaction(SIGSEGV, &ours, &before_segv) == 0 && sigaction(SIGBUS, &ours, &before_bus) == 0;
+}
+
+bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
+    static std::atomic<unsigned> count = 0;
+    char name[32];  // more than macOS takes
+    std::snprintf(name, sizeof name, "/vitaemu.%ld.%u", static_cast<long>(getpid()), count++);
+    const int file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    if (file < 0)
+        return false;
+    shm_unlink(name);  // it goes with the last view
+    void *first = MAP_FAILED, *second = MAP_FAILED;
+    if (ftruncate(file, static_cast<off_t>(size)) == 0) {
+        first = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+        second = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    }
+    close(file);
+    if (first != MAP_FAILED && second != MAP_FAILED) {
+        outside = static_cast<std::uint8_t*>(first), inside = static_cast<std::uint8_t*>(second);
+        return true;
+    }
+    for (void* one : {first, second})
+        if (one != MAP_FAILED)
+            munmap(one, size);
+    return false;
+}
+
+void unmap(const Gated& g) {
+    munmap(g.inside, g.size);
+    munmap(g.outside, g.size);
+}
+#endif
+
+// Counts each page, and opens or closes those of the host for which that is the last or the first time, runs of them
+// that lie together at once.
+void protect(std::span<std::uint8_t* const> pages, bool open) {
     Gates& all = gates();
+    const std::size_t whole = ram_gate::host_page();
     std::uint8_t* first = nullptr;
     std::size_t bytes = 0;
     const auto flush = [&] {
-        DWORD before;
-        if (bytes && !VirtualProtect(first, bytes, to, &before))
+        if (bytes && !allow(first, bytes, open))
             throw std::runtime_error("the host does not protect a page of the emulated memory");
         bytes = 0;
     };
@@ -87,18 +179,31 @@ void protect(std::span<std::uint8_t* const> pages, DWORD to, Change&& change) {
             g = all.of(page);
         if (!g)
             throw std::logic_error("a gate for a page that has none");
-        if (!change(*g, g->closed[static_cast<std::size_t>(page - g->outside) / ram_gate::kPage]))
+        g->closed_at(page) += open ? -1 : 1;
+        std::uint32_t& times = g->host_closed_at(page);
+        if (open ? --times != 0 : times++ != 0)
             continue;
+        g->pages += open ? -1 : 1;
+        page = g->outside + g->place(page) / whole * whole;
         if (page != first + bytes || !bytes) {
             flush();
             first = page;
         }
-        bytes += ram_gate::kPage;
+        bytes += whole;
     }
     flush();
 }
 
 }  // namespace
+
+std::size_t ram_gate::host_page() {
+#ifdef _WIN32
+    return kPage;
+#else
+    static const std::size_t size = std::max(kPage, static_cast<std::size_t>(sysconf(_SC_PAGESIZE)));
+    return size;
+#endif
+}
 
 std::uint8_t* ram_gate::inside(std::uint8_t* p) {
     const std::lock_guard lock(gates().mutex);
@@ -106,15 +211,23 @@ std::uint8_t* ram_gate::inside(std::uint8_t* p) {
     return g ? g->inside + (p - g->outside) : nullptr;
 }
 
+std::uint8_t* ram_gate::readable(std::uint8_t* p) {
+    if (host_page() == kPage)
+        return p;
+    const std::lock_guard lock(gates().mutex);
+    Gated* g = gates().of(p);
+    return g && g->host_closed_at(p) && !g->closed_at(p) ? g->inside + (p - g->outside) : p;
+}
+
 void ram_gate::close(std::span<std::uint8_t* const> pages) {
     const std::lock_guard lock(gates().mutex);
-    protect(pages, PAGE_NOACCESS, [](Gated& g, std::uint16_t& closed) { return closed++ == 0 && ++g.pages; });
+    protect(pages, false);
 }
 
 void ram_gate::open(std::span<std::uint8_t* const> pages) {
     {
         const std::lock_guard lock(gates().mutex);
-        protect(pages, PAGE_READWRITE, [](Gated& g, std::uint16_t& closed) { return --closed == 0 && (g.pages--, true); });
+        protect(pages, true);
     }
     gates().opened.notify_all();
 }
@@ -124,49 +237,35 @@ std::vector<bool> ram_gate::closed(std::span<std::uint8_t* const> pages) {
     out.reserve(pages.size());
     Gates& all = gates();
     const std::lock_guard lock(all.mutex);
-    const Gated* g = nullptr;
+    Gated* g = nullptr;
     for (const std::uint8_t* page : pages) {
         if (!g || page < g->outside || page >= g->outside + g->size)
             g = all.of(page);
-        out.push_back(g && g->closed[static_cast<std::size_t>(page - g->outside) / ram_gate::kPage]);
+        out.push_back(g && g->closed_at(page));
     }
     return out;
 }
-#else
-std::uint8_t* ram_gate::inside(std::uint8_t*) { return nullptr; }
-std::vector<bool> ram_gate::closed(std::span<std::uint8_t* const> pages) { return std::vector<bool>(pages.size()); }
-void ram_gate::close(std::span<std::uint8_t* const>) {}
-void ram_gate::open(std::span<std::uint8_t* const>) {}
-#endif
 
-Ram::Ram(std::size_t size, [[maybe_unused]] Kind kind) : data_(nullptr), size_(size) {
+Ram::Ram(std::size_t size, Kind kind) : data_(nullptr), size_(size) {
     if (size == 0)
         throw std::logic_error("Ram: no size");
-#ifdef _WIN32
     if (kind == Kind::Gated) {
-        const HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT, static_cast<DWORD>(std::uint64_t{size} >> 32),
-                                                  static_cast<DWORD>(size), nullptr);
-        if (section) {
-            data_ = static_cast<std::uint8_t*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, size));
-            auto* inside = data_ ? static_cast<std::uint8_t*>(MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, size)) : nullptr;
-            CloseHandle(section);  // the views keep it
-            if (inside) {
-                Gates& all = gates();
-                const std::lock_guard lock(all.mutex);
-                if (!all.handler)
-                    all.handler = AddVectoredExceptionHandler(1, on_fault);
-                all.all.push_back({data_, inside, size, std::vector<std::uint16_t>((size + ram_gate::kPage - 1) / ram_gate::kPage)});
-                gated_ = true;
-            } else if (data_) {
-                UnmapViewOfFile(std::exchange(data_, nullptr));
-            }
+        std::uint8_t *outside = nullptr, *inside = nullptr;
+        Gates& all = gates();
+        const std::lock_guard lock(all.mutex);
+        if ((all.handled = all.handled || handle_faults()) && map_twice(size, outside, inside)) {
+            data_ = outside;
+            const auto count = [&](std::size_t page) { return (size + page - 1) / page; };
+            all.all.push_back({outside, inside, size, std::vector<std::uint16_t>(count(ram_gate::kPage)), std::vector<std::uint32_t>(count(ram_gate::host_page()))});
+            gated_ = true;
         }
     } else {
+#ifdef _WIN32
         data_ = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-    }
 #else
-    data_ = static_cast<std::uint8_t*>(std::calloc(size, 1));
+        data_ = static_cast<std::uint8_t*>(std::calloc(size, 1));
 #endif
+    }
     if (!data_) {
         const std::size_t mib = (size >> 20) + ((size & 0xFFFFF) != 0);
         throw std::runtime_error("cannot get " + std::to_string(mib) + " MiB of memory for the emulated console");
@@ -174,17 +273,16 @@ Ram::Ram(std::size_t size, [[maybe_unused]] Kind kind) : data_(nullptr), size_(s
 }
 
 Ram::~Ram() {
-#ifdef _WIN32
     if (gated_) {
         Gates& all = gates();
         std::unique_lock lock(all.mutex);
         const auto mine = [&] { return std::find_if(all.all.begin(), all.all.end(), [&](const Gated& g) { return g.outside == data_; }); };
         all.opened.wait(lock, [&] { return mine()->pages == 0; });
-        UnmapViewOfFile(mine()->inside);
-        UnmapViewOfFile(data_);
+        unmap(*mine());
         all.all.erase(mine());
         return;
     }
+#ifdef _WIN32
     VirtualFree(data_, 0, MEM_RELEASE);
 #else
     std::free(data_);

@@ -389,7 +389,7 @@ bool Ge::exact_project(const Clip& c, Screen& out) const {
 namespace {
 
 Screen through_screen(const Source& s) {
-    constexpr float kFar = 32767;  // what 16 bits reach
+    static constexpr float kFar = 32767;  // what 16 bits reach
     const auto place = [](float v) { return whole((v >= -kFar ? std::min(v, kFar) : -kFar) * 16); };
     Screen out;
     out.x = place(s.position[0]);

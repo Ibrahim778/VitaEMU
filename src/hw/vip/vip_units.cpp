@@ -10,6 +10,14 @@
 
 namespace vitaemu {
 namespace {
+std::uint64_t swapped(std::uint64_t value) {
+#ifdef _MSC_VER
+    return _byteswap_uint64(value);
+#else
+    return __builtin_bswap64(value);
+#endif
+}
+
 constexpr std::uint32_t kStart = 2, kStartCavlc = 3, kStartCabac = 4, kPair = 4;
 constexpr std::uint32_t kPredictionCommand = 0x5001, kSpace = 0x5100, kDivider = 0x6201;
 constexpr std::uint32_t kSlot = 0x601A, kLastSlot = 0x601D;
@@ -364,12 +372,12 @@ std::uint64_t VipUnits::pack(const h264::Picture& p, unsigned c, unsigned r) {
     } else {
         bytes = load(p.luma + static_cast<std::ptrdiff_t>((r / 3 * 2 + r % 3 / 2) * 2 + line) * p.stride + x);
     }
-    return _byteswap_uint64(bytes);
+    return swapped(bytes);
 }
 
 void VipUnits::unpack(h264::Picture& p, unsigned c, unsigned r, std::uint64_t bytes) {
     const unsigned line = c & 1, x = c / 4 * 16 + (c & 2) * 4;
-    bytes = _byteswap_uint64(bytes);
+    bytes = swapped(bytes);
     if (r % 3 == 1) {
         const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(r / 3 * 2 + line) * p.chroma_stride + x / 2;
         std::uint8_t b[8];

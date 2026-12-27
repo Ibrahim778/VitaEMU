@@ -75,10 +75,12 @@ VITAEMU_AVX2 VITAEMU_ALWAYS Picks picks_of(const Texture& t, const float* at_u, 
     return out;
 }
 
+#ifndef __aarch64__
 // Between two times the same number of bytes: the sums as 16 bits, rounded
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i between(__m256i pairs, __m256i shares_of_them) {
     return _mm256_srli_epi16(_mm256_add_epi16(_mm256_maddubs_epi16(pairs, shares_of_them), _mm256_set1_epi16(32)), 6);
 }
+#endif
 
 template <unsigned kChannel>
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256 channel(__m256i pixels) {
@@ -92,9 +94,28 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pix
         std::min(_mm_cvtsi128_si32(_mm256_castsi256_si128(at)), _mm_extract_epi32(_mm256_extracti128_si256(at, 1), 3)));
     const __m256i from = _mm256_sub_epi32(at, _mm256_set1_epi32(static_cast<int>(first)));
     if (std::size_t{first} + 8 <= pixels.size() && _mm256_testz_si256(from, _mm256_set1_epi32(~7)))
+#ifdef __aarch64__
+    {
+        const uint8x16x2_t near = vld1q_u8_x2(reinterpret_cast<const std::uint8_t*>(pixels.data() + first));
+        const auto turned = [&](__m128i by) {  // the four bytes of each number
+            return simde__m128i_from_neon_u8(vqtbl2q_u8(near, vreinterpretq_u8_u32(vmlaq_n_u32(vdupq_n_u32(0x0302'0100), simde__m128i_to_neon_u32(by), 0x0404'0404))));
+        };
+        return _mm256_set_m128i(turned(_mm256_extracti128_si256(from, 1)), turned(_mm256_castsi256_si128(from)));
+    }
+#else
         return _mm256_permutevar8x32_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(pixels.data() + first)), from);
+#endif
     return _mm256_i32gather_epi32(reinterpret_cast<const int*>(pixels.data()), at, 4);
 }
+
+#ifdef __aarch64__
+// Between the bytes of four pixels and four others, rounded
+VITAEMU_ALWAYS uint8x16_t between(uint8x16_t a, uint8x16_t b, uint8x16_t shares_of_them) {
+    const uint8x16_t of_a = vtrn1q_u8(shares_of_them, shares_of_them), of_b = vtrn2q_u8(shares_of_them, shares_of_them);
+    const uint16x8_t low = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(of_a)), vget_low_u8(b), vget_low_u8(of_b));
+    return vrshrn_high_n_u16(vrshrn_n_u16(low, 6), vmlal_high_u8(vmull_high_u8(a, of_a), b, of_b), 6);
+}
+#endif
 
 // The pixels of a texture of bytes, one or four mixed for each place
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i bytes_of(const Texture& t, const Picks& picks, bool smooth) {
@@ -102,16 +123,25 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i bytes_of(const Texture& t, const Picks& pick
     if (!smooth)
         return a;
     const __m256i b = gather(t.pixels, picks.at[1]), d = gather(t.pixels, picks.at[2]), e = gather(t.pixels, picks.at[3]);
+#ifdef __aarch64__
+    const auto half = [&](auto part) {
+        const auto of = [&](__m256i v) { return simde__m128i_to_neon_u8(part(v)); };
+        const uint8x16_t across = of(picks.across);
+        return simde__m128i_from_neon_u8(between(between(of(a), of(b), across), between(of(d), of(e), across), of(picks.down)));
+    };
+    return _mm256_set_m128i(half([](__m256i v) { return _mm256_extracti128_si256(v, 1); }), half([](__m256i v) { return _mm256_castsi256_si128(v); }));
+#else
     const __m256i across_low = _mm256_unpacklo_epi32(picks.across, picks.across), across_high = _mm256_unpackhi_epi32(picks.across, picks.across);
     const __m256i down_low = _mm256_unpacklo_epi32(picks.down, picks.down), down_high = _mm256_unpackhi_epi32(picks.down, picks.down);
     const __m256i upper_low = between(_mm256_unpacklo_epi8(a, b), across_low), upper_high = between(_mm256_unpackhi_epi8(a, b), across_high);
     const __m256i lower_low = between(_mm256_unpacklo_epi8(d, e), across_low), lower_high = between(_mm256_unpackhi_epi8(d, e), across_high);
     return _mm256_packus_epi16(between(_mm256_or_si256(upper_low, _mm256_slli_epi16(lower_low, 8)), down_low),
                                between(_mm256_or_si256(upper_high, _mm256_slli_epi16(lower_high, 8)), down_high));
+#endif
 }
 
 VITAEMU_AVX2 VITAEMU_ALWAYS void channels_of(const Texture& t, __m256i pixels, __m256 (&out)[4]) {
-    const __m256 most = _mm256_loadu_ps(std::array{t.most[0], t.most[1], t.most[2], t.most[3], 1.0f, 1.0f, 1.0f, 1.0f}.data());
+    const __m256 most = _mm256_loadu_ps((std::array{t.most[0], t.most[1], t.most[2], t.most[3], 1.0f, 1.0f, 1.0f, 1.0f}.data()));
     out[0] = _mm256_div_ps(channel<0>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(0)));
     out[1] = _mm256_div_ps(channel<1>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(1)));
     out[2] = _mm256_div_ps(channel<2>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(2)));
