@@ -224,25 +224,33 @@ void k0r_translated_programs_on_a_board() { programs(true); }
 // Every instruction, some hundred times with different operands. All of them have to run in
 // translated code at least once but BRK, HALT and STOP.
 void k0r_translated_every_instruction() {
+#ifdef NDEBUG
+    constexpr unsigned kRounds = 100;
+#else
+    constexpr unsigned kRounds = 30;  // else it takes minutes
+#endif
     const AtOnce at_once;
     Programs make(3);
     std::set<std::string> left;
-    auto one = std::make_unique<Runner>(true), other = std::make_unique<Runner>(false);
+    Bytes around(K0rCpu::kFlashSize);
+    for (std::size_t n = 0; n < around.size(); n++)
+        around[n] = n & 1 ? 0xFE : 0xEF;
+    for (unsigned n = 0x80; n < 0xC0; n++)
+        around[n] = n & 1 ? 0x28 : 0x00;  // CALLT goes to 0x2800
+    std::unique_ptr<Runner> one, other;
     for (const Row& row : all_rows()) {
         unsigned natively = 0;
-        for (unsigned round = 0; round < 100; round++) {
-            if (one->rig.diag.stopped())
+        for (unsigned round = 0; round < kRounds; round++) {
+            if (!one || one->rig.diag.stopped()) {
                 one = std::make_unique<Runner>(true), other = std::make_unique<Runner>(false);
-            Bytes flash(K0rCpu::kFlashSize);
-            for (std::size_t n = 0; n < flash.size(); n++)
-                flash[n] = n & 1 ? 0xFE : 0xEF;
+                one->rig.flash = other->rig.flash = around;
+            }
             Bytes code = make.insn(row);
             const Bytes behind = hex("00EFFE");
             code.insert(code.end(), behind.begin(), behind.end());
-            put(flash, 0x2000, code);
-            for (unsigned n = 0x80; n < 0xC0; n++)
-                flash[n] = n & 1 ? 0x28 : 0x00;  // CALLT goes to 0x2800
-            one->rig.flash = flash, other->rig.flash = flash;
+            Bytes place(around.begin() + 0x2000, around.begin() + 0x2010);  // and what is left of the last one goes
+            put(place, 0, code);
+            put(one->rig.flash, 0x2000, place), put(other->rig.flash, 0x2000, place);
             make.start(*one, *other, 0x2000);
             one->requests.request.reset(), other->requests.request.reset();
             const std::uint64_t before = one->rig.cpu.translator() ? one->rig.cpu.translator()->ran() : 0;
