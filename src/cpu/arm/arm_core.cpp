@@ -188,6 +188,8 @@ struct ArmCore::Impl {
         if (!shared)
             return;
         count_code(false);
+        if (caches)  // Unicorn has a pointer to `memory`, and lives on with the other cores
+            uc_vita_set_memory(get(), nullptr);
         if (shared->selected == this)
             shared->selected = nullptr;
         if (shared->runs == this)

@@ -297,6 +297,26 @@ void arm_caches_on_a_core() {
     CHECK(run(true, [](std::uint32_t&) -> std::uint64_t { return 1; }, 0).when == with.when);
 }
 
+// A core that goes takes its caches from the translator, which would still clear what they keep for it when it ends.
+void arm_caches_outlived() {
+    Bus bus;
+    Diagnostics diag;
+    const auto ram = std::make_shared<Ram>(0x1000);
+    bus.map_ram(0, ram, 0, 0x1000, "ram");
+    ArmCaches caches;
+    {
+        ArmCore first(0, bus, diag);
+        ArmCore second(1, bus, diag, &first);
+        first.map_ram(0, ram->bytes().data(), 0x1000);
+        first.set_caches(&caches);
+        for (ArmCore* const core : {&first, &second})
+            core->run(1000);
+        for (unsigned n = 0; n < 2; n++)
+            caches.seen(n, Access::Load)[7] = 0x1234 + n;
+    }
+    CHECK(caches.seen(0, Access::Load)[7] == 0x1234 && caches.seen(1, Access::Load)[7] == 0x1235);
+}
+
 // The controller tells whoever has the cache, and its counters count what that one does.
 void arm_caches_controller() {
     std::string told;
@@ -358,6 +378,7 @@ void register_arm_cache_tests(std::map<std::string, std::function<void()>>& test
     tests["arm_caches_cores"] = arm_caches_cores;
     tests["arm_caches_translations"] = arm_caches_translations;
     tests["arm_caches_branches"] = arm_caches_branches;
+    tests["arm_caches_outlived"] = arm_caches_outlived;
     tests["arm_caches_on_a_core"] = arm_caches_on_a_core;
     tests["arm_caches_controller"] = arm_caches_controller;
 }
