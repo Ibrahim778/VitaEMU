@@ -411,6 +411,7 @@ private:
     void map_vip();
     void map_devkit();
     void map_usb();
+    void cable_waits(bool waits);  // for the driver of the device controller
     void map_msif();
     void wire_resets();
     void map_psp();

@@ -25,6 +25,7 @@ public:
 
     std::function<void(bool level)> on_interrupt;      // the controller's line
     std::function<void(bool level)> on_dma_interrupt;  // the endpoint DMA's line
+    std::function<void()> on_pull_up;                  // the driver has switched it on: the unit is ready for a host
     // The cable, which the unit's reset leaves as it is.
     void set_cable(bool in);
 
