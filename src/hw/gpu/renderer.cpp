@@ -422,8 +422,10 @@ struct Renderer::Corners {
 
 Renderer::Renderer(Bus& bus, unsigned workers) : bus_(bus) {
     constexpr unsigned kMost = 24;
-    hands_ = {std::make_unique<Hand>(workers ? workers : std::clamp(std::thread::hardware_concurrency() * 3 / 4, 1u, kMost)), std::make_unique<Hand>(1)};
-    corner_workers_ = std::make_unique<Workers>(workers ? workers : std::clamp(std::thread::hardware_concurrency() / 4, 1u, 8u));
+    constexpr unsigned kMostSmall = 4;  // a small picture has no more tiles
+    const unsigned threads = std::thread::hardware_concurrency();
+    hands_ = {std::make_unique<Hand>(workers ? workers : std::clamp(threads * 3 / 4, 1u, kMost)), std::make_unique<Hand>(workers ? std::min(workers, kMostSmall) : std::clamp(threads / 2, 1u, kMostSmall))};
+    corner_workers_ = std::make_unique<Workers>(workers ? workers : std::clamp(std::thread::hardware_concurrency() * 2 / 5, 1u, 8u));
     for (unsigned n = 0; n < corner_workers_->count(); n++)
         corner_machines_.push_back(std::make_unique<Corners>());
     textures_.wait = [this](std::uint64_t picture) { wait_for(std::min(picture, handed_)); };

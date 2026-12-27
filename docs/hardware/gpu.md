@@ -770,8 +770,8 @@ goes on (`src/hw/gpu/renderer.cpp`), and nobody can tell:
 - The thread that runs the console reads the commands, runs the vertex programs (large draws
   in groups of 64 on up to 8 threads, unless they write memory) and looks up what the pixels need.
 - Another thread sets up the triangles and shares the tiles out among up to 24 workers. A third one
-  does that alone for pictures of up to four tiles, so that they need not wait for a large one: the
-  home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order
+  does that with up to 4 workers for pictures of up to four tiles, so that they need not wait for a large
+  one: the home screen makes shapes from what a picture of 64 x 64 holds. Each takes its pictures in the order
   in which they were asked for, but a picture waits for every earlier one that writes what it reads
   or writes, that reads what it writes, or that has a texture which it changes
   (`gpu_picture_apart_small`).
