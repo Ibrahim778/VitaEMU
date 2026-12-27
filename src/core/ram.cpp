@@ -20,7 +20,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
-#include <cstdio>
+#include <format>
 #endif
 
 #include "core/bus.h"
@@ -139,8 +139,7 @@ bool handle_faults() {
 
 bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
     static std::atomic<unsigned> count = 0;
-    char name[32];  // more than macOS takes
-    std::snprintf(name, sizeof name, "/vitaemu.%ld.%u", static_cast<long>(getpid()), count++);
+    const std::string name = std::format("/vitaemu.{}.{}", getpid(), count++);
     const int file = shm_open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
     if (file < 0)
         return false;

@@ -12,6 +12,7 @@
 #include <tuple>
 #include <utility>
 
+#include "common/hex.h"
 #include "core/ram_gate.h"
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/planes.h"
@@ -89,15 +90,9 @@ constexpr int kInPicture = 128;    // the same: across a background, from 0 to 1
 constexpr float kGuard = 8192.0f;  // corners further out than this are cut off first
 constexpr float kMostPoint = 511.0f;  // the widest point that there is
 
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
-    return text;
-}
-
 unsigned samples_of(std::uint32_t word) {
     if (word && word != kTwoSamples && word != kFourSamples)
-        throw GpuUnknown("a picture with " + hex(word) + " for its samples");
+        throw GpuUnknown("a picture with " + hex_number(word) + " for its samples");
     if (!word)
         return 1;
     return word == kTwoSamples ? 2 : 4;
@@ -114,7 +109,7 @@ void only_vertices_have_numbers(const PdsProgram& program) {
 // What a program leaves in memory
 void leave(GpuView& view, const UsseMachine::Write& what) {
     if (what.at % what.size)
-        throw GpuUnknown("a program that writes " + std::to_string(what.size) + " bytes to " + hex(what.at));
+        throw GpuUnknown("a program that writes " + std::to_string(what.size) + " bytes to " + hex_number(what.at));
     view.write(what.at, what.value, what.size);
 }
 
@@ -532,8 +527,8 @@ void Renderer::state_block(GpuView& memory, State& state, std::uint32_t at, unsi
     take(15, state.halves);
     if (state.halves >> 10 || what >> 16 || none || state.coordinates >> 30 || (state.clip[0] & ~kClipKnown[0]) ||
         (state.clip[1] & ~kClipKnown[1])) {
-        throw GpuUnknown("state " + hex(what) + " with " + hex(state.halves) + " " + hex(none) + " " +
-                         hex(state.clip[0]) + " " + hex(state.clip[1]));
+        throw GpuUnknown("state " + hex_number(what) + " with " + hex_number(state.halves) + " " + hex_number(none) +
+                         " " + hex_number(state.clip[0]) + " " + hex_number(state.clip[1]));
     }
 }
 
@@ -604,9 +599,9 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
     if (command[kPrimitiveControl] != kPrimitives || (command[kTilerControl] & ~kTilerKnown) ||
         command[kCutControl] != kCutting || command[kTileSampling] != kTileSamples ||
         command[kTileSampling + 1] != kTileSamples || command[kRedirect] || command[kRedirect + 1]) {
-        throw GpuUnknown("a tiler set up with " + hex(command[kPrimitiveControl]) + " " + hex(command[kTilerControl]) +
-                         " " + hex(command[kCutControl]) + " " + hex(command[kTileSampling]) + " " +
-                         hex(command[kRedirect]));
+        throw GpuUnknown("a tiler set up with " + hex_number(command[kPrimitiveControl]) + " " +
+                         hex_number(command[kTilerControl]) + " " + hex_number(command[kCutControl]) + " " +
+                         hex_number(command[kTileSampling]) + " " + hex_number(command[kRedirect]));
     }
     GpuView memory(bus_, directory);
     for (const auto& corners : corner_machines_)
@@ -647,7 +642,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
                 if (program.has_shader)
                     run_once(memory, bases, program.shader, target.uniforms, target.elsewhere);
             } else {
-                throw GpuUnknown("a state command " + hex(how));
+                throw GpuUnknown("a state command " + hex_number(how));
             }
             changed = true;
             at += 8;
@@ -671,7 +666,7 @@ std::uint64_t Renderer::geometry(Addr directory, const Command& command, const C
             at += 24;
             break;
         }
-        default: throw GpuUnknown("a geometry command " + hex(word));
+        default: throw GpuUnknown("a geometry command " + hex_number(word));
         }
     }
     throw GpuUnknown("a geometry stream without an end");
@@ -686,7 +681,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     // The same few indices again and again: a copy of the shape each time
     const unsigned each = words[3] ? words[3] : count;
     if (shape > Marked || (words[2] & 0x0EFF'FFFF) || (shape == Marked && (count % 4 || each % 4)))
-        throw GpuUnknown("a primitive " + hex(words[0]) + " " + hex(words[2]) + " " + hex(words[3]));
+        throw GpuUnknown("a primitive " + hex_number(words[0]) + " " + hex_number(words[2]) + " " +
+                         hex_number(words[3]));
     // Only points have a use for a size.
     const bool sized = state.outputs & kSize;
     const bool two_sided = state.front & kTwoSided;
@@ -706,8 +702,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
     if (!fits(state.front) || (two_sided && !any_side && !fits(state.back[0])) || (shape == Points && !sized) ||
         (state.outputs & kNoOutputs) || (state.cull & ~kCullKnown) || (state.bias & ~kBiasKnown) ||
         (two_sided && (state.back[1] & ~kBiasKnown))) {
-        throw GpuUnknown("a primitive with " + hex(state.front) + ", " + hex(state.bias) + ", " + hex(state.outputs) +
-                         " and " + hex(state.cull));
+        throw GpuUnknown("a primitive with " + hex_number(state.front) + ", " + hex_number(state.bias) + ", " +
+                         hex_number(state.outputs) + " and " + hex_number(state.cull));
     }
 
     Draw& draw = target.draws.emplace_back();
@@ -763,7 +759,7 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             began = static_cast<std::uint32_t>(numbers.size());
         if (shape == Marked && n % 4 == 3) {  // no vertex, but which sides are there
             if (number.vertex & ~0x700u)
-                throw GpuUnknown("a triangle whose sides are marked by " + hex(number.vertex));
+                throw GpuUnknown("a triangle whose sides are marked by " + hex_number(number.vertex));
             draw.sides.push_back(static_cast<std::uint8_t>(number.vertex >> 8));
             continue;
         }
@@ -1139,7 +1135,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             if (input.textured != (sampled != 15) || (it & 0xE0) || input.textured != (taken != 0) ||
                 (iterated ? (top & 0x8D2E) != 0x0C00 && !in_picture : top != 0) ||
                 (value_in_point && (value || (it >> 22 & 3) > 1)) || (texel_in_point && (sampled || taken != 1)))
-                throw GpuUnknown("an interpolation " + hex(it));
+                throw GpuUnknown("an interpolation " + hex_number(it));
             out.sprites |= value_in_point || texel_in_point;
             i.value_inside = top & 1;
             i.place_inside = it & 0x10;
@@ -1154,7 +1150,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 } else if (how == 0 && colour) {
                     i.format = UsseFormat::U8;
                 } else {
-                    throw GpuUnknown("an interpolation " + hex(it));
+                    throw GpuUnknown("an interpolation " + hex_number(it));
                 }
                 if (value == 0xD) {
                     if (i.channels > 2 && !of)
@@ -1185,8 +1181,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                     registers = (i.channels + 1) / 2;
                 }
                 if (registers != input.value_registers) {
-                    throw GpuUnknown("an interpolation " + hex(it) + " for " + std::to_string(input.value_registers) +
-                                     " registers");
+                    throw GpuUnknown("an interpolation " + hex_number(it) + " for " +
+                                     std::to_string(input.value_registers) + " registers");
                 }
             }
             if (input.textured) {
@@ -1201,7 +1197,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
                 i.cube = taken == 3;
                 i.divisor = taken == 2 ? 3 : 0;
                 if ((taken == 2 && given != 4) || (taken == 3 && given < 3))
-                    throw GpuUnknown("an interpolation " + hex(it) + " of " + std::to_string(given) + " coordinates");
+                    throw GpuUnknown("an interpolation " + hex_number(it) + " of " + std::to_string(given) +
+                                     " coordinates");
             }
         }
         // The usual background: what the target held. Nothing else touches a tile's pixels before
@@ -1663,11 +1660,11 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
     }
     for (const auto& word : kAlways) {
         if ((details[word.at] & ~word.loose) != word.value)
-            throw GpuUnknown("details with " + hex(details[word.at]) + " in word " + std::to_string(word.at));
+            throw GpuUnknown("details with " + hex_number(details[word.at]) + " in word " + std::to_string(word.at));
     }
     // The tiler's samples are the picture's.
     if (details[36] != target.places || details[8] != (target.samples ? 2u : 0u))
-        throw GpuUnknown("details with samples " + hex(details[36]) + " and " + hex(details[8]));
+        throw GpuUnknown("details with samples " + hex_number(details[36]) + " and " + hex_number(details[8]));
     auto job = std::make_unique<Job>();
     job->later.picture = handed_ + 1;
     {
@@ -1698,7 +1695,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
         for (std::uint32_t n = 0; n < 6; n++) {
             const auto [low, high] = memory.words<2>(at += 8);
             if ((high & 0xFFFC'0E0F) != 0xFCA0'0000 || low >> 21 != n)
-                throw GpuUnknown("an instruction for the end of a tile: " + hex(high) + " " + hex(low));
+                throw GpuUnknown("an instruction for the end of a tile: " + hex_number(high) + " " + hex_number(low));
             surface[n] = (low & 0x1F'FFFF) | (high >> 4 & 31) << 21 | (high >> 12 & 63) << 26;
         }
         // The last one says how: the mean of the samples or all of them, dithered, with gamma.
@@ -1707,7 +1704,7 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
         const bool mean = low & 0x0040'0000;
         const bool dither = low & 0x0200'0000;
         if ((low & ~0x0240'0000u) != 0x0120'0082 || (high & ~0x00C0'0000u) != 0xFB24'0000 || gamma == 2)
-            throw GpuUnknown("how the program for the end of a tile ends: " + hex(high) + " " + hex(low));
+            throw GpuUnknown("how the program for the end of a tile ends: " + hex_number(high) + " " + hex_number(low));
         picture.every = picture.samples > 1 && !mean;
         picture.halved = picture.samples == 1 && mean;
         if (picture.halved && ((picture.width | picture.height) & 1))
@@ -1724,11 +1721,11 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
                               picture.height * fine_y / (picture.halved ? 2 : 1));
         picture.words = picture.colour.registers();
         if (mean && picture.colour.written() && picture.colour.channels() == Channels::Floats)
-            throw GpuUnknown("the mean of samples of a picture of format " + hex(surface[0]));
+            throw GpuUnknown("the mean of samples of a picture of format " + hex_number(surface[0]));
     }
 
     if ((details[kDepthControl] & kDepthKept) && details[kDepthBase])
-        throw GpuUnknown("a depth surface from " + hex(details[kDepthBase]));
+        throw GpuUnknown("a depth surface from " + hex_number(details[kDepthBase]));
     picture.surface.set_up(memory, details[kDepthControl],
                            {details[kDepthAt], details[kDepthAt + 1], details[kDepthAt + 2], details[kDepthAt + 3]},
                            picture.width * picture.fine_x(), picture.height * picture.fine_y(),
@@ -1861,7 +1858,7 @@ void Renderer::prepare(Job& job, Hand& hand) {
                 Triangle& t = picture.triangles[k];
                 const std::uint32_t pass = t.front >> 25 & 7;
                 if (pass > kMaskUpdate && pass != kDepthReplace)
-                    throw GpuUnknown("a primitive with " + hex(t.front));
+                    throw GpuUnknown("a primitive with " + hex_number(t.front));
                 if (pass == kMaskUpdate) {
                     picture.masked = true;
                     t.shading = &job.none;
@@ -2008,7 +2005,8 @@ void Renderer::draw_picture(Job& job, Hand& hand) {
             if (!seen)
                 continue;
             if (!counter.at[core])
-                throw GpuFault("it needs " + hex(counter.address[core]) + " for what is visible, which is no memory");
+                throw GpuFault("it needs " + hex_number(counter.address[core]) +
+                               " for what is visible, which is no memory");
             std::uint32_t value = 1;
             if (!counter.set) {
                 std::memcpy(&value, counter.at[core], 4);

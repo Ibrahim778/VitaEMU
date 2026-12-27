@@ -1,16 +1,14 @@
 #include "hw/psp/psp_bus.h"
 
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
 namespace vitaemu {
 
 void psp_refuse(Diagnostics& diag, const char* kind, const char* device, Addr offset, const std::string& why) {
-    char at[16];
-    std::snprintf(at, sizeof at, " +0x%03x: ", static_cast<unsigned>(offset));
-    diag.stop(kind, device + std::string(at) + why);
+    diag.stop(kind, std::format("{} +0x{:03x}: {}", device, offset, why));
     throw UnmappedOffset(device, offset);
 }
 

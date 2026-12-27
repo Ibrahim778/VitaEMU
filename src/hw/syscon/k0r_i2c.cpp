@@ -1,6 +1,6 @@
 #include "hw/syscon/k0r_i2c.h"
 
-#include <cstdio>
+#include <format>
 
 #include "hw/syscon/k0r_timers.h"
 
@@ -109,9 +109,7 @@ void K0rI2c::address(std::uint16_t value) {
         if (device_) {
             device_->start(value & 1);
         } else {
-            char text[40];
-            std::snprintf(text, sizeof text, "I2C: no device at 0x%02X", static_cast<unsigned>(value));
-            diag_.event(Channel::Syscon, text);
+            diag_.event(Channel::Syscon, std::format("I2C: no device at 0x{:02X}", value));
         }
         if (!device_) {
             state_ = Transfer::Over;

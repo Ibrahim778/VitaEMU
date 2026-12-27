@@ -1,6 +1,6 @@
 #include "hw/motion/stm32_block.h"
 
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -49,9 +49,7 @@ void Stm32Block::stop(const std::string& what) { wires_.diag.stop("motion chip",
 bool Stm32Block::only(Addr offset, std::uint32_t value, std::uint32_t allowed) {
     if (!(value & ~allowed))
         return true;
-    char text[96];
-    std::snprintf(text, sizeof text, "bits 0x%08X at offset 0x%02X are not modelled", value & ~allowed, offset);
-    stop(text);
+    stop(std::format("bits 0x{:08X} at offset 0x{:02X} are not modelled", value & ~allowed, offset));
     return false;
 }
 

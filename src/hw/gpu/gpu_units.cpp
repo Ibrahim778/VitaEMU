@@ -1,13 +1,13 @@
 #include "hw/gpu/gpu_units.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <string>
 #include <tuple>
 #include <utility>
 
+#include "common/hex.h"
 #include "hw/gpu/texture.h"  // GpuUnknown
 #include "hw/gpu/transfer.h"
 
@@ -176,11 +176,6 @@ constexpr struct {
 constexpr Addr kWhatRuns = 0xAA4, kTasksOfOthers[] = {0xAA8, 0xB80, 0xB84};
 constexpr std::uint32_t kAtRest = 0xAAAA'AAAA, kTask = 3, kRuns = 1;
 
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%x", static_cast<unsigned>(v));
-    return text;
-}
 }  // namespace
 
 GpuUnits::GpuUnits(Bus& bus, Scheduler& scheduler, GpuParts& parts, Renderer& renderer,
@@ -323,7 +318,8 @@ void GpuUnits::set_word(std::uint32_t at, std::uint32_t value) {
     if (!where || bus_.ram(*where, sizeof value)) {
         memory.set_word(at, value);
     } else if (!bus_.write(*where, sizeof value, value)) {
-        throw GpuUnknown("the microkernel writes " + hex(at) + ", and nothing at " + hex(*where) + " takes it");
+        throw GpuUnknown("the microkernel writes " + hex_number(at, 1) + ", and nothing at " + hex_number(*where, 1) +
+                         " takes it");
     }
 }
 
@@ -459,7 +455,7 @@ std::uint32_t GpuUnits::read_register(std::uint32_t offset) {
     try {
         return read(offset);
     } catch (const UnmappedOffset&) {
-        throw GpuUnknown("the microkernel reads register " + hex(offset));
+        throw GpuUnknown("the microkernel reads register " + hex_number(offset, 1));
     }
 }
 
@@ -490,7 +486,7 @@ void GpuUnits::write_register(std::uint32_t offset, std::uint32_t value) {
     if (work_on_memory(offset, value) || work(offset, value))
         return;
     if (offset >= kSize || !known_[offset / 4])
-        throw GpuUnknown("the microkernel sets register " + hex(offset) + " to " + hex(value));
+        throw GpuUnknown("the microkernel sets register " + hex_number(offset, 1) + " to " + hex_number(value, 1));
     reg(offset) = value;
 }
 
@@ -523,7 +519,7 @@ bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
     case kCountdown: set_timer(value); return true;
     case kMasters:
         if ((value & kHoldOthers) && (value & kHoldOthers) != kHoldOthers)
-            throw GpuUnknown("one of the shader cores' sources stopped without the other: " + hex(value));
+            throw GpuUnknown("one of the shader cores' sources stopped without the other: " + hex_number(value, 1));
         parts_.hold(GpuPart::Geometry, value & kHoldGeometry);
         parts_.hold(GpuPart::Pixels, value & kHoldOthers);
         return false;  // it is kept as well

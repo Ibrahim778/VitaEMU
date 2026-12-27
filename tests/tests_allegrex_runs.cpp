@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <random>
 #include <set>
@@ -131,12 +132,9 @@ struct Pair {
         const Allegrex& x = one.cpu;
         const Allegrex& y = other.cpu;
         const auto numbers = [](const char* what, const std::uint32_t* a, const std::uint32_t* b, unsigned n) {
-            char text[80];
             for (unsigned i = 0; i < n; i++) {
-                if (a[i] != b[i]) {
-                    std::snprintf(text, sizeof text, "%s %u: %08x, not %08x", what, i, a[i], b[i]);
-                    return std::string(text);
-                }
+                if (a[i] != b[i])
+                    return std::format("{} {}: {:08x}, not {:08x}", what, i, a[i], b[i]);
             }
             return std::string();
         };
@@ -288,9 +286,7 @@ public:
             std::uint32_t op;
             std::memcpy(&op, m.ram->bytes().data() + 0x1000 + 4 * n, 4);
             const AllegrexInsn* insn = allegrex_decode(op);
-            char line[64];
-            std::snprintf(line, sizeof line, " %x:%08x(%s)", 4 * n, op, insn ? insn->name : "?");
-            text += line;
+            text += std::format(" {:x}:{:08x}({})", 4 * n, op, insn ? insn->name : "?");
         }
         return text;
     }

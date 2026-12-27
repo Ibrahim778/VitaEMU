@@ -1,9 +1,9 @@
 #include "host/net/router.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <deque>
 #include <exception>
+#include <format>
 #include <utility>
 
 #include "host/net/packets.h"
@@ -35,9 +35,7 @@ constexpr std::size_t kMaxPending = 256;
 enum : std::uint8_t { kDiscover = 1, kOffer, kRequest, kDecline, kAck, kNak, kRelease, kInform };
 
 std::string address(std::uint32_t a) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%u.%u.%u.%u", a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255);
-    return text;
+    return std::format("{}.{}.{}.{}", a >> 24, a >> 16 & 255, a >> 8 & 255, a & 255);
 }
 
 std::string protocol_name(std::uint8_t protocol) {

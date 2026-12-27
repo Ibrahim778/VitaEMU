@@ -1,7 +1,7 @@
 #include "hw/board/hdmi_transmitter.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <utility>
 
 namespace vitaemu {
@@ -105,14 +105,9 @@ void HdmiTransmitter::power_on() {
 }
 
 void HdmiTransmitter::unknown(unsigned map, std::uint8_t at, const char* what, int value) {
-    char text[96];
-    if (value < 0) {
-        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x: %s", name_of(map), at, what);
-    } else {
-        std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x written with 0x%02x: %s", name_of(map), at,
-                      value, what);
-    }
-    diag_.stop("unknown hdmi register", text);
+    const std::string written = value < 0 ? "" : std::format(" written with 0x{:02x}", value);
+    diag_.stop("unknown hdmi register",
+               std::format("hdmi: {} map, register 0x{:02x}{}: {}", name_of(map), at, written, what));
 }
 
 void HdmiTransmitter::later(std::uint64_t& event, Picoseconds delay, std::function<void()> what) {

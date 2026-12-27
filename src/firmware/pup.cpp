@@ -1,8 +1,8 @@
 #include "firmware/pup.h"
 
 #include <array>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <map>
 
 namespace vitaemu {
@@ -47,12 +47,10 @@ Pup parse_pup(ByteSpan file) {
                               ", size " + std::to_string(entry.size) + ") lies outside the file");
         }
 
-        char buffer[64];
         if (const auto plain = kPlainNames.find(entry.type); plain != kPlainNames.end()) {
             entry.name = plain->second;
         } else {
-            std::snprintf(buffer, sizeof buffer, "unknown-0x%llx.pkg", static_cast<unsigned long long>(entry.type));
-            entry.name = buffer;
+            entry.name = std::format("unknown-0x{:x}.pkg", entry.type);
             const ByteSpan data =
                 file.subspan(static_cast<std::size_t>(entry.offset), static_cast<std::size_t>(entry.size));
             if (data.size() >= 24 && rd32(data, 0) == kSceMagic && rd32(data, 4) == 3 &&
@@ -60,10 +58,8 @@ Pup parse_pup(ByteSpan file) {
                 const std::uint64_t header_length = rd64(data, 16);
                 if (header_length < data.size() && data.size() - header_length > 4) {
                     const unsigned kind = rd8(data, header_length + 4);
-                    if (kind < kPackageKinds.size()) {
-                        std::snprintf(buffer, sizeof buffer, "%s-%02d.pkg", kPackageKinds[kind], per_kind[kind]++);
-                        entry.name = buffer;
-                    }
+                    if (kind < kPackageKinds.size())
+                        entry.name = std::format("{}-{:02}.pkg", kPackageKinds[kind], per_kind[kind]++);
                 }
             }
         }

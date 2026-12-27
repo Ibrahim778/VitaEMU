@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <filesystem>
+#include <format>
 
 #include "../tools/vitaemu/button_bar.h"
 #include "../tools/vitaemu/gamepads.h"
@@ -71,11 +72,8 @@ std::string lower(std::string s) {
 }
 std::string hex_of(ByteSpan s) {
     std::string out;
-    char two[4];
-    for (std::uint8_t b : s) {
-        std::snprintf(two, sizeof two, "%02x", b);
-        out += two;
-    }
+    for (const std::uint8_t b : s)
+        out += std::format("{:02x}", b);
     return out;
 }
 
@@ -569,13 +567,10 @@ TEST(machine_trace_masked) {
     start(m, a);
     CHECK(m.run(1000) == CmepMachine::End::Idle);
     CHECK(m.cpu.gpr[r5] == 0xCAFEF00D && m.cpu.gpr[r6] == 0xF0);  // the guest did see them
-    char word[2][16];
-    std::snprintf(word[0], 16, "%08x", m.cpu.gpr[r7]);
-    std::snprintf(word[1], 16, "%08x", m.cpu.gpr[r8]);
     std::size_t masked = 0;
     for (const std::string& line : lines) {
         for (const std::string& secret : {std::string("cafef00d"), std::string("feedface"), std::string("badc0de5"),
-                                          std::string(word[0]), std::string(word[1])})
+                                          std::format("{:08x}", m.cpu.gpr[r7]), std::format("{:08x}", m.cpu.gpr[r8])})
             CHECK(line.find(secret) == std::string::npos);
         masked += line.find("<masked>") != std::string::npos;
     }
@@ -1443,8 +1438,7 @@ TEST(second_loader_reaches_success) {
     const int status = run_second_loader(real.dev, console, keys, request);
     // The report holds the boot loader's serial text, which is not for a test log.
     std::printf("  the command's report has %zu lines\n", lines.size());
-    char code[8];
-    std::snprintf(code, sizeof code, "0x%02x", kLastKnownProgress);
+    const std::string code = std::format("0x{:02x}", kLastKnownProgress);
     CHECK(status == 0 && !lines.empty() && lines.back().find(std::string("reached ") + code) == 0);
     CHECK(
         std::ranges::find(lines, "second_loader reported success: the ARM is released to run the kernel boot loader") !=

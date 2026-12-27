@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <format>
 #include <random>
 #include <set>
 #include <string>
@@ -203,11 +204,8 @@ private:
 
 std::string text_of(const Bytes& code) {
     std::string out;
-    char t[4];
-    for (std::uint8_t b : code) {
-        std::snprintf(t, sizeof t, "%02X", b);
-        out += t;
-    }
+    for (const std::uint8_t b : code)
+        out += std::format("{:02X}", b);
     return out;
 }
 

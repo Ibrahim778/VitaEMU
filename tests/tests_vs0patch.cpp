@@ -3,9 +3,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -39,12 +42,15 @@ struct Member {
     unsigned mode = 0750;
 };
 
+// A text of a header, with the NUL that ends it.
+void put_text(Bytes& tar, std::size_t at, const std::string& text) {
+    std::copy_n(text.c_str(), text.size() + 1, tar.begin() + static_cast<std::ptrdiff_t>(at));
+}
+
 void checksum(Bytes& tar, std::size_t at) {
-    std::memset(tar.data() + at + 148, ' ', 8);
-    unsigned sum = 0;
-    for (std::size_t i = 0; i < 512; i++)
-        sum += tar[at + i];
-    std::snprintf(reinterpret_cast<char*>(tar.data() + at + 148), 8, "%06o", sum);
+    std::ranges::fill(std::span(tar).subspan(at + 148, 8), std::uint8_t{' '});
+    const auto header = std::span(tar).subspan(at, 512);
+    put_text(tar, at + 148, std::format("{:06o}", std::accumulate(header.begin(), header.end(), 0u)));
 }
 
 Bytes make_tar(const std::vector<Member>& members) {
@@ -52,13 +58,12 @@ Bytes make_tar(const std::vector<Member>& members) {
     for (const Member& m : members) {
         const std::size_t at = tar.size();
         tar.resize(at + 512 + (m.data.size() + 511) / 512 * 512);
-        char* h = reinterpret_cast<char*>(tar.data() + at);
-        strcpy(h, m.name.data());
-        std::snprintf(h + 100, 8, "%07o", m.mode);
-        std::snprintf(h + 124, 12, "%011o", static_cast<unsigned>(m.data.size()));
-        std::snprintf(h + 136, 12, "%011llo", static_cast<unsigned long long>(kMtime));
-        h[156] = m.type;
-        std::memcpy(h + 257, "ustar  ", 8);
+        put_text(tar, at, m.name);
+        put_text(tar, at + 100, std::format("{:07o}", m.mode));
+        put_text(tar, at + 124, std::format("{:011o}", m.data.size()));
+        put_text(tar, at + 136, std::format("{:011o}", kMtime));
+        tar[at + 156] = static_cast<std::uint8_t>(m.type);
+        put_text(tar, at + 257, "ustar  ");
         put(tar, at + 512, m.data);
         checksum(tar, at);
     }

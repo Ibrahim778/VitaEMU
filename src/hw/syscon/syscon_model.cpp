@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <format>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -12,12 +15,6 @@ std::uint8_t checksum(ByteSpan bytes) {
     for (std::uint8_t b : bytes)
         sum = static_cast<std::uint8_t>(sum + b);
     return static_cast<std::uint8_t>(~sum);
-}
-
-std::string hex4(std::uint16_t v) {
-    char text[8];
-    std::snprintf(text, sizeof text, "%04x", static_cast<unsigned>(v));
-    return text;
 }
 
 Bytes le32(std::uint32_t v) {
@@ -79,10 +76,8 @@ Bytes SysconModel::exchange(ByteSpan tx) {
     const ByteSpan payload = tx.subspan(3, end - 3);
     const auto finish = [&](std::uint8_t result, ByteSpan data) {
         const Bytes out = reply(result, data);
-        char text[96];
-        std::snprintf(text, sizeof text, "command %04x: %zu bytes in, result %02x, %zu bytes out",
-                      static_cast<unsigned>(command), payload.size(), static_cast<unsigned>(result), data.size());
-        diag_.event(Channel::Syscon, text);
+        diag_.event(Channel::Syscon, std::format("command {:04x}: {} bytes in, result {:02x}, {} bytes out", command,
+                                                 payload.size(), result, data.size()));
         return out;
     };
     if (tx[end] != checksum(tx.first(end)))
@@ -99,7 +94,7 @@ Bytes SysconModel::exchange(ByteSpan tx) {
     if (!two_phase(command) || answer.result == sysconresult::unknown_command)
         return finish(answer.result, answer.data);
     if (pending_ && events_)
-        events_("syscon", "command " + hex4(command) + " replaced an answer that was never collected");
+        events_("syscon", "command " + hex_digits(command, 4) + " replaced an answer that was never collected");
     const Bytes out = finish(sysconresult::accepted, {});  // built before the answer counts as ready
     pending_ = Pending{request, std::move(answer)};
     return out;
@@ -162,8 +157,8 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x0090: return read_store(in_.scratchpad);
     default:
         if (events_) {
-            events_("syscon",
-                    "unknown command " + hex4(command) + " with " + std::to_string(payload.size()) + " payload bytes");
+            events_("syscon", "unknown command " + hex_digits(command, 4) + " with " + std::to_string(payload.size()) +
+                                  " payload bytes");
         }
         return error(sysconresult::unknown_command);
     }

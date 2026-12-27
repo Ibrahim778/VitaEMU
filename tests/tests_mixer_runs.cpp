@@ -1,6 +1,7 @@
 // The processor of an audio mixer, translated: it has to do the same as the interpreter, which
 // tests_mixer_core.cpp tests.
 #include <cstdio>
+#include <format>
 #include <functional>
 #include <random>
 #include <string>
@@ -329,9 +330,7 @@ std::uint64_t both(Programs& make, const std::vector<unsigned>& bodies, unsigned
 std::string hex(const Code& code) {
     std::string s;
     for (const std::uint16_t h : code) {
-        char text[8];
-        std::snprintf(text, sizeof text, "%04x ", h);
-        s += text;
+        s += std::format("{:04x} ", h);
     }
     return s;
 }

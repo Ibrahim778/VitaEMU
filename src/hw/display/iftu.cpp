@@ -1,8 +1,8 @@
 #include "hw/display/iftu.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <utility>
 
 #include "hw/display/pixel_rows.h"
@@ -114,9 +114,7 @@ private:
 std::int32_t coefficient(std::uint32_t v) { return static_cast<std::int32_t>(v << 20) >> 20; }  // 12 bits, 512 is 1
 
 void unknown_value(Diagnostics& diag, const char* name, Addr offset, std::uint32_t value) {
-    char text[80];
-    std::snprintf(text, sizeof text, "%s: 0x%x written to +0x%x", name, value, static_cast<unsigned>(offset));
-    diag.stop("unknown command", text);
+    diag.stop("unknown command", std::format("{}: 0x{:x} written to +0x{:x}", name, value, offset));
 }
 
 }  // namespace
@@ -404,10 +402,8 @@ void IftuHead::line(unsigned plane) {
 
 void IftuHead::stop(unsigned plane, const char* why) {
     const Surface s = planes_[plane].engine.source(planes_[plane].bank);
-    char text[160];
-    std::snprintf(text, sizeof text, "%s: plane %c, format 0x%x, %u by %u at 0x%08x: %s", name(), "AB"[plane],
-                  static_cast<unsigned>(s.format), s.width, s.height, static_cast<unsigned>(s.at[0]), why);
-    diag_.stop("unknown picture", text);
+    diag_.stop("unknown picture", std::format("{}: plane {}, format 0x{:x}, {} by {} at 0x{:08x}: {}", name(),
+                                              "AB"[plane], s.format, s.width, s.height, s.at[0], why));
 }
 
 void IftuHead::fetch(Lines lines) {
@@ -641,12 +637,10 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
         if (why) {
             const Surface s = engine_.source(0);
             const Surface t = engine_.target(0);
-            char text[200];
-            std::snprintf(text, sizeof text,
-                          "iftu 2: format 0x%x, %u by %u at 0x%08x to format 0x%x, %u by %u at 0x%08x: %s",
-                          static_cast<unsigned>(s.format), s.width, s.height, static_cast<unsigned>(s.at[0]),
-                          static_cast<unsigned>(t.format), t.width, t.height, static_cast<unsigned>(t.at[0]), why);
-            diag_.stop("unknown picture", text);
+            diag_.stop(
+                "unknown picture",
+                std::format("iftu 2: format 0x{:x}, {} by {} at 0x{:08x} to format 0x{:x}, {} by {} at 0x{:08x}: {}",
+                            s.format, s.width, s.height, s.at[0], t.format, t.width, t.height, t.at[0], why));
             return;
         }
         status_ |= kFrame;

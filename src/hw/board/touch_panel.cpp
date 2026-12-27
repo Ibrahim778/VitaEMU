@@ -1,7 +1,7 @@
 #include "hw/board/touch_panel.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -75,9 +75,7 @@ std::uint8_t TouchPanel::exchange(std::uint8_t sent) {
     }
     const std::uint32_t at = (address_ >> 1) + n - 2;
     if (at >= memory_.size()) {
-        char text[80];
-        std::snprintf(text, sizeof text, "touch panel %u: a register at 0x%x", number_, static_cast<unsigned>(at));
-        diag_.stop("unknown touch register", text);
+        diag_.stop("unknown touch register", std::format("touch panel {}: a register at 0x{:x}", number_, at));
         return 0;
     }
     if (address_ & 1)

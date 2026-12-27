@@ -1,11 +1,10 @@
 #include "hw/gpu/surface.h"
 
-#include <cstdio>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <format>
 
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/texture.h"
@@ -165,9 +164,7 @@ constexpr unsigned swizzles_of(unsigned count, unsigned channel) {
 void ColourSurface::set_up(GpuView& memory, const std::array<std::uint32_t, 6>& words, ColourPacking::Gamma gamma,
                            bool dither, unsigned width, unsigned height) {
     const auto refuse = [&](const char* what) {
-        char text[96];
-        std::snprintf(text, sizeof text, "a picture %s: %08x %08x %08x", what, words[0], words[2], words[4]);
-        throw GpuUnknown(text);
+        throw GpuUnknown(std::format("a picture {}: {:08x} {:08x} {:08x}", what, words[0], words[2], words[4]));
     };
     *this = {};
     if ((words[0] & ~(kWritten | kFormat | kSwizzle | kType)) || words[3])

@@ -1,7 +1,7 @@
 #include "hw/soc/mixer_core.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -673,9 +673,7 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             over = true;
             break;
         case Kind::Unknown: {
-            char text[96];
-            std::snprintf(text, sizeof text, "the instruction 0x%04x at 0x%x is not known", code_[at], at);
-            stop(text);
+            stop(std::format("the instruction 0x{:04x} at 0x{:x} is not known", code_[at], at));
             over = true;
             break;
         }

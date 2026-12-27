@@ -1,7 +1,7 @@
 #include "hw/soc/uart.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <utility>
 
 namespace vitaemu {
@@ -65,9 +65,7 @@ void Uart::write(Addr offset, unsigned size, std::uint32_t value) {
         } else if (c >= 0x20 && c < 0x7F && c != '\\') {
             line_.push_back(c);
         } else {
-            char escaped[8];
-            std::snprintf(escaped, sizeof escaped, "\\x%02x", value & 0xFF);
-            line_ += escaped;
+            line_ += std::format("\\x{:02x}", value & 0xFF);
         }
     } else {
         throw UnmappedOffset(name(), offset);

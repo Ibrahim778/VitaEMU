@@ -3,8 +3,8 @@
 #include "core/ram_gate.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
+#include <format>
 
 namespace vitaemu {
 
@@ -17,9 +17,7 @@ std::uint32_t little(const std::uint8_t* b) {
 Addr GpuMemory::entry(Addr at) const {
     std::uint8_t bytes[4];
     if (!bus_.read_block(at, bytes)) {
-        char text[80];
-        std::snprintf(text, sizeof text, "its page tables are not in memory: 0x%08x", static_cast<unsigned>(at));
-        throw GpuFault(text);
+        throw GpuFault(std::format("its page tables are not in memory: 0x{:08x}", at));
     }
     return little(bytes);
 }
@@ -46,10 +44,7 @@ void GpuMemory::pieces(std::uint32_t at, std::size_t size, const char* what, con
         const std::size_t length = std::min<std::size_t>(size - done, 0x1000 - (here & 0xFFF));
         const std::optional<Addr> where = physical(here);
         if (!where || !piece(*where, done, length)) {
-            char text[80];
-            std::snprintf(text, sizeof text, "it %s 0x%08x, which %s", what, static_cast<unsigned>(here),
-                          where ? "is no memory" : "has no page");
-            throw GpuFault(text);
+            throw GpuFault(std::format("it {} 0x{:08x}, which {}", what, here, where ? "is no memory" : "has no page"));
         }
         done += length;
     }
@@ -88,10 +83,7 @@ std::uint8_t* GpuView::page(std::uint32_t at) {
         const std::optional<Addr> where = memory_.physical(at & ~(kPage - 1));
         page = where ? bus_.ram(*where, kPage) : nullptr;
         if (!page) {
-            char text[80];
-            std::snprintf(text, sizeof text, "it needs 0x%08x, which %s", static_cast<unsigned>(at),
-                          where ? "is no memory" : "has no page");
-            throw GpuFault(text);
+            throw GpuFault(std::format("it needs 0x{:08x}, which {}", at, where ? "is no memory" : "has no page"));
         }
     }
     return page;

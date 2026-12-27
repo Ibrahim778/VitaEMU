@@ -1,9 +1,9 @@
 // Exceptions, the interrupt controller, SysTick and the system control block.
 #include <algorithm>
 #include <bit>
-#include <cstdio>
 #include <string>
 
+#include "common/hex.h"
 #include "cpu/cortexm/cortex_m3_state.h"
 
 namespace vitaemu {
@@ -20,12 +20,6 @@ constexpr std::uint32_t kSetEnable = 0xE000E100, kClearEnable = 0xE000E180, kCle
 constexpr std::uint32_t kPriorities = 0xE000E400, kPrioritiesEnd = 0xE000E42C;
 constexpr std::uint32_t kVtor = 0xE000ED08, kAircr = 0xE000ED0C, kScr = 0xE000ED10;
 constexpr std::uint32_t kSystemPriorities = 0xE000ED18, kSystemPrioritiesEnd = 0xE000ED24;
-
-std::string hex8(std::uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof text, "%08x", value);
-    return text;
-}
 
 }  // namespace
 
@@ -133,7 +127,7 @@ void CortexM3::State::exception_return(std::uint32_t value) {
     const bool to_thread = value == kReturnToThread;
     if ((value != kReturnToThread && value != kReturnToHandler) || !(active & bit) ||
         to_thread != (std::popcount(active) == 1)) {
-        stop("guest failure", "an exception return with " + hex8(value) + " that does not fit what is active");
+        stop("guest failure", "an exception return with " + hex_digits(value) + " that does not fit what is active");
         return;
     }
     active &= ~bit;
@@ -157,7 +151,7 @@ void CortexM3::State::exception_return(std::uint32_t value) {
     const unsigned back = psr & 0x1FF;
     const bool fits = to_thread ? back == 0 : back < kExceptions && back && active >> back & 1;
     if (!fits || !(psr & kThumb)) {
-        stop("guest failure", "an exception return to a damaged frame at " + hex8(frame));
+        stop("guest failure", "an exception return to a damaged frame at " + hex_digits(frame));
         return;
     }
     for (unsigned k = 0; k < 4; k++)
@@ -247,13 +241,13 @@ bool CortexM3::State::system_read(std::uint32_t address, unsigned size, std::uin
         default: break;
         }
     }
-    stop("unknown register", "read of " + hex8(address) + ", size " + std::to_string(size));
+    stop("unknown register", "read of " + hex_digits(address) + ", size " + std::to_string(size));
     return false;
 }
 
 bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::uint32_t value) {
     const auto unknown = [&](const char* what) {
-        stop("unknown register", std::string(what) + " " + hex8(address) + ", size " + std::to_string(size));
+        stop("unknown register", std::string(what) + " " + hex_digits(address) + ", size " + std::to_string(size));
         return false;
     };
     attention = true;

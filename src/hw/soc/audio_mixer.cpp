@@ -1,7 +1,7 @@
 #include "hw/soc/audio_mixer.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 
 #include "common/bytes.h"
 #include "crypto/crypto.h"
@@ -100,9 +100,7 @@ void AudioMixer::packet() {
         return;
     }
     const std::uint32_t what = words_[0];
-    char text[64];
-    std::snprintf(text, sizeof text, "a packet 0x%08x of %u words", static_cast<unsigned>(what),
-                  static_cast<unsigned>(words_.size()));
+    const std::string text = std::format("a packet 0x{:08x} of {} words", what, words_.size());
     if (what == kRestart && words_.size() == 1) {
         state_ = State::Loading;
         program_.clear();

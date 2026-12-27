@@ -1,7 +1,8 @@
 #include "hw/display/dsi.h"
 
-#include <cstdio>
 #include <utility>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -25,12 +26,6 @@ struct Mark {
 constexpr Mark kMarks[] = {{kFieldStart, kFieldStart + kSecond, 2},
                            {kActiveStart, kActiveStart + kSecond, 4},
                            {kFieldControl, kFieldControlSecond, 8}};
-
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
-    return text;
-}
 
 bool setting(Addr o) {
     return (o >= kMode && o <= kFetch) || o == kEnable || (o >= kFieldStart && o <= 0x078) || o == 0x40C ||
@@ -210,7 +205,7 @@ void Dsi::write(Addr offset, unsigned size, std::uint32_t value) {
     switch (offset) {
     case kControl:
         if (value > 4) {
-            unknown("control written with " + hex(value));
+            unknown("control written with " + hex_number(value));
             return;
         }
         if (value && !running_) {

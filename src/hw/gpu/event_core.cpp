@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstdio>
 #include <utility>
 
+#include "common/hex.h"
 #include "hw/gpu/event_translator.h"
 
 namespace vitaemu {
@@ -23,11 +23,6 @@ std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) {
 std::uint32_t shifted_left(std::uint32_t v, std::uint32_t by) { return by > 31 ? 0 : v << by; }
 std::uint32_t shifted_right(std::uint32_t v, std::uint32_t by) { return by > 31 ? 0 : v >> by; }
 
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
-    return text;
-}
 }  // namespace
 
 EventCore::EventCore(World& world) : world_(world) {}
@@ -51,8 +46,8 @@ void EventCore::reset() {
 }
 
 void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what) {
-    throw GpuUnknown("microkernel instruction " + hex(high) + "'" + hex(low).substr(2) + " at " + hex(task.at - 1) +
-                     (*what ? std::string(": ") + what : ""));
+    throw GpuUnknown("microkernel instruction " + hex_number(high) + "'" + hex_number(low).substr(2) + " at " +
+                     hex_number(task.at - 1) + (*what ? std::string(": ") + what : ""));
 }
 
 void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint32_t, 2> events, unsigned pipe,
@@ -111,7 +106,8 @@ std::uint64_t EventCore::run(std::uint64_t most) {
                 any_ = true;
                 done_++;
                 if (++all_ > kMost)
-                    throw GpuUnknown("a task of the microkernel that does not end, at " + hex(tasks_[turn_of_].at));
+                    throw GpuUnknown("a task of the microkernel that does not end, at " +
+                                     hex_number(tasks_[turn_of_].at));
                 if (!goes_on)
                     break;
             }
@@ -138,7 +134,7 @@ std::uint32_t& EventCore::reg(Task& task, const Operand& o, int more) {
     case Bank::Temporary: return task.temporary[n];
     case Bank::Primary: return task.primary[n];
     case Bank::Shared: return shared_[task.pipe][n];
-    default: throw GpuUnknown("a register that the microkernel does not have, at " + hex(task.at));
+    default: throw GpuUnknown("a register that the microkernel does not have, at " + hex_number(task.at));
     }
 }
 
@@ -531,7 +527,7 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
         const std::uint32_t code = world.word(code_at + 4 * next++);
         const std::uint32_t group = code >> 27;
         const std::uint32_t when = code >> 24 & 7;
-        const auto fail = [&] { throw GpuUnknown("PDS instruction " + hex(code) + " of an event's program"); };
+        const auto fail = [&] { throw GpuUnknown("PDS instruction " + hex_number(code) + " of an event's program"); };
         if (when && when != 7)
             fail();
         const bool now = when == 7 || predicate;

@@ -1,6 +1,7 @@
 #include "hw/usb/net_adapter.h"
 
 #include <algorithm>
+#include <format>
 #include <utility>
 
 #include "hw/usb/lan9500.h"
@@ -70,10 +71,12 @@ unsigned multicast_index(ByteSpan destination) {
     return index;
 }
 
-Bytes usb_string(const char* text) {
+std::string hexed(std::uint32_t value) { return std::format("0x{:X}", value); }
+
+Bytes usb_string(std::string_view text) {
     Bytes out{0, 3};
-    for (; *text; text++)
-        out.insert(out.end(), {static_cast<std::uint8_t>(*text), 0});
+    for (const char c : text)
+        out.insert(out.end(), {static_cast<std::uint8_t>(c), 0});
     out[0] = static_cast<std::uint8_t>(out.size());
     return out;
 }

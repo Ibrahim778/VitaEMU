@@ -1,7 +1,7 @@
 #include "hw/motion/stm32_misc.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -16,11 +16,7 @@ constexpr std::uint32_t kPage = 1024;
 
 constexpr std::uint32_t kEnabled = 0x2000, kTransmitter = 8, kTxe = 0x80, kTc = 0x40;
 
-std::string hex(Addr a) {
-    char text[12];
-    std::snprintf(text, sizeof text, "0x%08X", a);
-    return text;
-}
+std::string hex(Addr a) { return std::format("0x{:08X}", a); }
 
 }  // namespace
 

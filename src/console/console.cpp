@@ -1,8 +1,8 @@
 #include "console/console.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <ctime>
+#include <format>
 #include <stdexcept>
 #include <string>
 
@@ -226,8 +226,7 @@ void Console::save_state(const std::filesystem::path& dir) const {
     save_cp(dir);
     if (!qa_record_.empty())
         write_file_atomic(dir / "qa_record.bin", qa_record_);
-    char version[16];
-    std::snprintf(version, sizeof version, "0x%08X", installed_version_);
+    const std::string version = std::format("0x{:08X}", installed_version_);
     const std::string json = std::string("{\n") + "  \"format\": " + std::to_string(kFormat) +
                              ",\n"
                              "  \"profile\": \"dev\",\n"

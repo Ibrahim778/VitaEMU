@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -32,9 +33,7 @@ Bytes slice(ByteSpan data, std::size_t at, std::size_t size) {
 std::string hex_text(ByteSpan data) {
     std::string out;
     for (std::uint8_t b : data) {
-        char two[3];
-        std::snprintf(two, sizeof two, "%02X", b);
-        out += two;
+        out += std::format("{:02X}", b);
     }
     return out;
 }
@@ -71,13 +70,12 @@ struct MadeUp {
         const fs::path dir = scratch_dir(name);
         write_file_atomic(dir / "nvs.bin", nvs);
         write_file_atomic(dir / "udi.bin", udi);
-        char sum[16];
-        std::snprintf(sum, sizeof sum, "0x%08X", crc.value_or(plain_crc32(nvs)));
         const std::string text =
             "# a comment\r\nINPUT=" + input + " # If set, the config is written\r\n\r\nConsoleID=" + hex_text(ps_code) +
             "\r\n#DeviceType=0x01 # which it is\r\n\r\nOpenPSID=" + hex_text(open_psid) +
             "\r\n#mgmtFlags=0xFFFFFFFF\r\nNVS_OP0_OFFSET=" + offset + " # aligned\r\nNVS_OP0_RWSIZE=" + size +
-            " # aligned\r\nNVS_OP0_BUFCRC=" + sum + " # uint32\r\nNVS_OP0_IOFILE=ux0:data/psp2etoi/nvs.bin\r\n" + more;
+            " # aligned\r\nNVS_OP0_BUFCRC=" + std::format("0x{:08X}", crc.value_or(plain_crc32(nvs))) +
+            " # uint32\r\nNVS_OP0_IOFILE=ux0:data/psp2etoi/nvs.bin\r\n" + more;
         write_file_atomic(dir / "output.cfg",
                           ByteSpan(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
         return dir;

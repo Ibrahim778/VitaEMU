@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <system_error>
@@ -106,11 +106,11 @@ std::string date(std::int64_t seconds, bool ptp = false) {
     const sys_days day = floor<days>(at);
     const year_month_day d{day};
     const hh_mm_ss<std::chrono::seconds> t{at - day};
-    char text[32];
-    std::snprintf(text, sizeof text, ptp ? "%04d%02u%02uT%02d%02d%02dZ" : "%04d-%02u-%02uT%02d:%02d:%02d+00:00",
-                  int(d.year()), unsigned(d.month()), unsigned(d.day()), int(t.hours().count()),
-                  int(t.minutes().count()), int(t.seconds().count()));
-    return text;
+    const std::string_view dash = ptp ? "" : "-";
+    const std::string_view colon = ptp ? "" : ":";
+    return std::format("{:04}{}{:02}{}{:02}T{:02}{}{:02}{}{:02}{}", int(d.year()), dash, unsigned(d.month()), dash,
+                       unsigned(d.day()), t.hours().count(), colon, t.minutes().count(), colon, t.seconds().count(),
+                       ptp ? "Z" : "+00:00");
 }
 
 // A data phase that is an XML document: its length, the text, a NUL.
@@ -556,8 +556,7 @@ void FolderHost::start(MtpMessage command, bool has_data, Bytes data, Next next)
                 // an optional step of the greeting may be refused
                 const bool optional = code == kGetCapability || code == kSendCapability;
                 if (answer != kOk && !optional) {
-                    char text[80];
-                    std::snprintf(text, sizeof text, "USB folder: request %04X answered %04X", code, answer);
+                    const std::string text = std::format("USB folder: request {:04X} answered {:04X}", code, answer);
                     // Until the user has chosen the PC in Content Manager, the console may be there to
                     // charge only: it speaks plain MTP. It comes back to the bus for the rest.
                     log_(code == kVitaInfo && answer == kNotSupported
@@ -666,8 +665,7 @@ void FolderHost::refuse(std::uint16_t result, const std::string& why) {
 void FolderHost::handle(const MtpMessage& event) {
     const auto parameter = [&](std::size_t i) { return i < event.parameters.size() ? event.parameters[i] : 0u; };
     context_ = parameter(0);
-    char number[8];
-    std::snprintf(number, sizeof number, "%04X", event.code);
+    const std::string number = std::format("{:04X}", event.code);
     switch (event.code) {
     case 0xC104: {
         send_count(parameter(1));

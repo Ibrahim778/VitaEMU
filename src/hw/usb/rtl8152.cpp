@@ -1,8 +1,8 @@
 #include "hw/usb/rtl8152.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <deque>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -91,11 +91,6 @@ const Bytes kClassConfiguration = {9, 2, 80, 0,    2,    2,    0,    0xA0, 50,  
                                    0, 4, 7,  5,    0x81, 2,    0x00, 0x02, 0,    7, 5, 0x02, 2,  0x00, 0x02, 0};
 const Bytes kCapabilities = {5, 15, 12, 0, 1, 7, 16, 2, 2, 0, 0, 0};
 
-std::string hexed(std::uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof text, "0x%X", value);
-    return text;
-}
 std::string named(std::uint32_t at) { return (at & kPla ? "PLA " : "USB ") + hexed(at & 0xFFFF); }
 
 std::size_t aligned(std::size_t size, std::size_t to) { return (size + to - 1) / to * to; }
@@ -501,10 +496,9 @@ struct Rtl8152::State {
         case 0x301: return reply(usb_string("Realtek"), length);
         case 0x302: return reply(usb_string("USB 10/100 LAN"), length);
         case 0x303: {
-            char text[13];
-            std::snprintf(text, sizeof text, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
-                          mac[5]);
-            return reply(usb_string(text), length);
+            return reply(usb_string(std::format("{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}", mac[0], mac[1], mac[2], mac[3],
+                                                mac[4], mac[5])),
+                         length);
         }
         case 0x304: return reply(usb_string("Ethernet Data"), length);
         case 0x305: return reply(usb_string("CDC Communications Control"), length);

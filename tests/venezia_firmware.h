@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -134,10 +135,8 @@ public:
         while (!finished()) {
             const RunResult r = venezia.run(4096);
             if (diag.stopped()) {
-                char pc[16];
-                std::snprintf(pc, sizeof pc, "%x", diag.report().pc);
-                throw TestFailure("stopped at " + std::string(pc) + ": " + diag.report().kind + ": " +
-                                  diag.report().detail);
+                throw TestFailure("stopped at " + std::format("{:x}", diag.report().pc) + ": " + diag.report().kind +
+                                  ": " + diag.report().detail);
             }
             if (r.reason == StopReason::Sleep && !finished())
                 throw TestFailure("the firmware sleeps, and has not answered");

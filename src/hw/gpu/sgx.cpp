@@ -1,8 +1,8 @@
 #include "hw/gpu/sgx.h"
 
-#include <cstdio>
 #include <string>
 
+#include "common/hex.h"
 #include "hw/gpu/transfer.h"
 
 namespace vitaemu {
@@ -23,12 +23,6 @@ constexpr Addr kInitStatus = 0x00, kPowerStatus = 0x04, kCleanupStatus = 0x08;
 constexpr std::uint32_t kPower = 0x08A, kHold = 0x0A1, kForget = 0x113;  // commands
 constexpr std::uint32_t kOff = 0x2C,
                         kIdle = 0x04;  // of the power status: idle is done; off is done as well, and there is no work
-
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%x", static_cast<unsigned>(v));
-    return text;
-}
 
 // The registers that keep what is written, by bank; the first bank's are written for every
 // core. What they set up is for the cores that do not run.
@@ -288,7 +282,7 @@ void Sgx::command(std::uint32_t function, const std::array<std::uint32_t, 8>& wo
         break;
     case 0x151: misc_info(words[3]); break;
     default:
-        diag_.stop("gpu", "command " + hex(function) + ": the model of its microkernel has no answer to it");
+        diag_.stop("gpu", "command " + hex_number(function, 1) + ": the model of its microkernel has no answer to it");
         break;
     }
 }

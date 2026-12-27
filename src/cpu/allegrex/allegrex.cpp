@@ -1,11 +1,11 @@
 #include "cpu/allegrex/allegrex.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
 
+#include "common/hex.h"
 #include "cpu/allegrex/allegrex_clock.h"
 #include "cpu/allegrex/allegrex_translator.h"
 
@@ -20,12 +20,6 @@ constexpr unsigned kLine = 64;                // of the instruction cache
 constexpr std::uint64_t kWorthIt = 64;        // cycles; for fewer, going into translated code is not
 // What Config says: two caches of 16 KiB.
 constexpr std::uint32_t kConfig = 2u << 9 | 2u << 6;
-
-std::string hex8(std::uint32_t v) {
-    char text[12];
-    std::snprintf(text, sizeof text, "%08x", v);
-    return text;
-}
 
 }  // namespace
 
@@ -243,8 +237,8 @@ void Allegrex::stop(const char* kind, const std::string& detail) {
 }
 
 void Allegrex::reserved(std::uint32_t op) {
-    const std::string word = diag_.masked(cur_ & kPhysical, 4) ? "<masked>" : hex8(op);
-    diag_.event(Channel::Event, "reserved instruction " + word + " at " + hex8(cur_));
+    const std::string word = diag_.masked(cur_ & kPhysical, 4) ? "<masked>" : hex_digits(op);
+    diag_.event(Channel::Event, "reserved instruction " + word + " at " + hex_digits(cur_));
     if (stop_on_reserved_instruction) {
         stop("unknown instruction", word + " is not an instruction this core has");
     } else {
@@ -254,7 +248,7 @@ void Allegrex::reserved(std::uint32_t op) {
 
 void Allegrex::fault(const BusFault& f) {
     stop("unmapped access", std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " +
-                                hex8(f.addr) + " (" + bus_.region_name(f.addr) + ")");
+                                hex_digits(f.addr) + " (" + bus_.region_name(f.addr) + ")");
 }
 
 // ---------------------------------------------------------------- memory
@@ -409,7 +403,7 @@ void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
         bus_.set_pc(cur_);
         diag_.set_pc(cur_);
         if (!caches_->obey(kind, vaddr, cop0[c0::taglo], cop0[c0::taghi], fate)) {
-            stop("unknown instruction", "cache with command " + hex8(kind));
+            stop("unknown instruction", "cache with command " + hex_digits(kind));
         } else if (fate.failed) {
             fault(line_fault_);
         }

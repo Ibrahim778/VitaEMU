@@ -1,7 +1,7 @@
 #include "hw/soc/dmac.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <utility>
 namespace vitaemu {
 
@@ -120,11 +120,9 @@ void Dmac::lines() {
 }
 
 void Dmac::stop(const Tag& tag, const char* why) {
-    char text[160];
-    std::snprintf(text, sizeof text, "%s: command 0x%08x, from 0x%08x to 0x%08x, length 0x%08x: %s", name(),
-                  static_cast<unsigned>(tag.command), static_cast<unsigned>(tag.src), static_cast<unsigned>(tag.dst),
-                  static_cast<unsigned>(tag.length), why);
-    diag_.stop("unknown dma operation", text);
+    diag_.stop("unknown dma operation",
+               std::format("{}: command 0x{:08x}, from 0x{:08x} to 0x{:08x}, length 0x{:08x}: {}", name(), tag.command,
+                           tag.src, tag.dst, tag.length, why));
 }
 
 bool Dmac::run(Channel& channel, const Tag& tag) {

@@ -1,7 +1,7 @@
 #include "host/kit/kit_text.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 
 #include "hw/devkit/deci4p.h"
 
@@ -53,10 +53,7 @@ void KitText::packet(ByteSpan p) {
         who = "secure";
     } else if (protocol >= kTty && protocol < kTty + 8) {
         process = rd16(p, kPort) != kKernelPort;
-        char name[32] = "kernel";
-        if (process)
-            std::snprintf(name, sizeof name, "process %x", static_cast<unsigned>(rd32(p, kProcess)));
-        who = name;
+        who = process ? std::format("process {:x}", rd32(p, kProcess)) : "kernel";
     } else {
         return;
     }
@@ -82,9 +79,7 @@ void KitText::packet(ByteSpan p) {
         if (c == '\r')
             continue;
         if ((c < 0x20 && c != '\t') || c == 0x7F) {
-            char escaped[8];
-            std::snprintf(escaped, sizeof escaped, "\\x%02X", c);
-            line += escaped;
+            line += std::format("\\x{:02X}", c);
         } else {
             line += static_cast<char>(c);
         }

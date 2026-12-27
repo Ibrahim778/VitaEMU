@@ -1,7 +1,6 @@
 #include "cpu/arm/arm_core.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <deque>
 #include <exception>
 #include <memory>
@@ -18,6 +17,7 @@
 #endif
 #include <unicorn/unicorn.h>
 
+#include "common/hex.h"
 #include "cpu/arm/arm_caches.h"
 #include "cpu/arm/arm_cost.h"
 #include "cpu/arm/arm_monitor.h"
@@ -39,12 +39,6 @@ constexpr std::uint64_t kLongestRun = 1ull << 56;  // clocks
 // ArmHint, in the 10 bits that Unicorn hands on from the cost of an instruction to its accesses
 constexpr unsigned kSlackMask = 0x1FF, kSlackUnit = 4, kBlocks = 0x200;
 constexpr std::uint32_t kLineMask = ~31u;  // an instruction cache line is 32 bytes
-
-std::string hex8(std::uint32_t value) {
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%08x", value);
-    return buf;
-}
 
 // A failure of Unicorn's own API: a bug here, not something the guest did.
 void must(uc_err err, const char* what) {
@@ -614,7 +608,7 @@ struct ArmCore::Impl {
             return;
         }
         if (kind == UC_VITA_TRACE_WORLD) {
-            s.say([&] { return std::string(a ? "secure" : "non-secure") + " world, from " + hex8(b); });
+            s.say([&] { return std::string(a ? "secure" : "non-secure") + " world, from " + hex_digits(b); });
             return;
         }
         if (s.dead)
@@ -626,15 +620,15 @@ struct ArmCore::Impl {
         // the one that did not run.
         const auto what = [a, b, c]() -> std::string {
             switch (a) {
-            case 1: return "undefined instruction at " + hex8(b);
-            case 2: return "svc at " + hex8(b);
-            case 3: return "prefetch abort at " + hex8(b) + ", address " + hex8(c);
-            case 4: return "data abort at " + hex8(b) + ", address " + hex8(c);
-            case 5: return "IRQ at " + hex8(b);
-            case 6: return "FIQ at " + hex8(b);
-            case 7: return "bkpt at " + hex8(b);
-            case 13: return "smc at " + hex8(b);
-            default: return "number " + std::to_string(a) + " at " + hex8(b);
+            case 1: return "undefined instruction at " + hex_digits(b);
+            case 2: return "svc at " + hex_digits(b);
+            case 3: return "prefetch abort at " + hex_digits(b) + ", address " + hex_digits(c);
+            case 4: return "data abort at " + hex_digits(b) + ", address " + hex_digits(c);
+            case 5: return "IRQ at " + hex_digits(b);
+            case 6: return "FIQ at " + hex_digits(b);
+            case 7: return "bkpt at " + hex_digits(b);
+            case 13: return "smc at " + hex_digits(b);
+            default: return "number " + std::to_string(a) + " at " + hex_digits(b);
             }
         };
         s.say([&] { return "exception: " + what(); });
@@ -726,7 +720,7 @@ struct ArmCore::Impl {
     void fault(const BusFault& f, std::uint32_t at) {
         diag.stop("bus fault", at,
                   "core " + std::to_string(index) + ": " + access_name(f.access) + " of " + std::to_string(f.size) +
-                      " bytes at " + hex8(f.addr) + " (" + bus.region_name(f.addr) + ")");
+                      " bytes at " + hex_digits(f.addr) + " (" + bus.region_name(f.addr) + ")");
     }
 
     // Before a device access: the instructions completed so far are counted, so the
@@ -940,7 +934,9 @@ struct ArmCore::Impl {
             // The core ran wfi or wfe (perhaps as the last instruction of the count).
             // Unicorn forgets the halt when it is started again, so it is remembered here.
             asleep = halted == 2 ? Asleep::Event : Asleep::Interrupt;
-            say([&] { return std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex8(progress().pc); });
+            say([&] {
+                return std::string("sleep: ") + (halted == 2 ? "wfe" : "wfi") + " at " + hex_digits(progress().pc);
+            });
             return RunResult{begun, StopReason::Sleep};
         }
         if (sent_event || ended || done + waited_now >= count)

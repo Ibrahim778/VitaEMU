@@ -2,8 +2,10 @@
 
 #ifdef _WIN32
 #include <bit>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <mutex>
 #include <utility>
@@ -17,12 +19,8 @@ namespace vitaemu {
 
 #ifdef _WIN32
 namespace {
-template <typename... Args>
-void add(std::string& to, const char* format, Args... args) {
-    char line[600];
-    std::snprintf(line, sizeof line, format, args...);
-    to += line;
-}
+// An address, the way Windows writes them.
+std::string address_text(const void* p) { return std::format("{:016X}", std::bit_cast<std::uintptr_t>(p)); }
 
 const char* after_path(const char* name) {
     const char* last = std::strrchr(name, '\\');
@@ -60,11 +58,11 @@ std::string crash_report(void* exception) {
     const auto& info = *static_cast<const EXCEPTION_POINTERS*>(exception);
     const EXCEPTION_RECORD& e = *info.ExceptionRecord;
     std::string out;
-    add(out, "the emulator itself failed: exception %08lx at %p", e.ExceptionCode, e.ExceptionAddress);
-    if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2) {
-        add(out, ", %s %p", access_kind(e.ExceptionInformation[0]), std::bit_cast<void*>(e.ExceptionInformation[1]));
-    }
-    add(out, ", thread %lu. It was in:\n", GetCurrentThreadId());
+    out += std::format("the emulator itself failed: exception {:08x} at {}", e.ExceptionCode,
+                       address_text(e.ExceptionAddress));
+    if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2)
+        out += std::format(", {} {:016X}", access_kind(e.ExceptionInformation[0]), e.ExceptionInformation[1]);
+    out += std::format(", thread {}. It was in:\n", GetCurrentThreadId());
     const auto registers = [&] {
         const CONTEXT& c = *info.ContextRecord;
         const std::pair<const char*, DWORD64> all[] = {{"rax", c.Rax}, {"rbx", c.Rbx}, {"rcx", c.Rcx}, {"rdx", c.Rdx},
@@ -75,7 +73,7 @@ std::string crash_report(void* exception) {
             const char* separator = ", ";  // four to a line
             if (n % 4 == 0)
                 separator = n ? "\n  " : "  ";
-            add(out, "%s%s %016llx", separator, all[n].first, all[n].second);
+            out += std::format("{}{} {:016x}", separator, all[n].first, all[n].second);
         }
         // An instruction that cannot fail like that means that the processor itself is at fault.
         unsigned char code[16];
@@ -83,14 +81,14 @@ std::string crash_report(void* exception) {
         ReadProcessMemory(GetCurrentProcess(), e.ExceptionAddress, code, sizeof code, &read);
         out += "\n  the code there:";
         for (std::size_t n = 0; n < read; n++)
-            add(out, " %02x", code[n]);
+            out += std::format(" {:02x}", code[n]);
         out += '\n';
         MEMORY_BASIC_INFORMATION there{};
         if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2 &&
             VirtualQuery(std::bit_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there)) {
-            add(out, "  the memory there: %s, protection %lx, %llx bytes from %p, reserved from %p\n",
-                memory_state(there.State), there.Protect, static_cast<unsigned long long>(there.RegionSize),
-                there.BaseAddress, there.AllocationBase);
+            out += std::format("  the memory there: {}, protection {:x}, {:x} bytes from {}, reserved from {}\n",
+                               memory_state(there.State), there.Protect, there.RegionSize,
+                               address_text(there.BaseAddress), address_text(there.AllocationBase));
         }
     };
 
@@ -125,7 +123,7 @@ std::string crash_report(void* exception) {
         IMAGEHLP_MODULE64 module{};
         module.SizeOfStruct = sizeof module;
         if (!SymGetModuleInfo64(process, address, &module)) {
-            add(out, "  %016llx, which is translated code\n", frame.AddrPC.Offset);
+            out += std::format("  {:016x}, which is translated code\n", frame.AddrPC.Offset);
             break;  // it keeps no record of who called it
         }
         alignas(SYMBOL_INFO) char room[sizeof(SYMBOL_INFO) + 400];
@@ -137,11 +135,11 @@ std::string crash_report(void* exception) {
         DWORD column = 0;
         IMAGEHLP_LINE64 line{};
         line.SizeOfStruct = sizeof line;
-        add(out, "  %s+%llx", after_path(module.ImageName), frame.AddrPC.Offset - module.BaseOfImage);
+        out += std::format("  {}+{:x}", after_path(module.ImageName), frame.AddrPC.Offset - module.BaseOfImage);
         if (SymFromAddr(process, address, &within, &symbol))
-            add(out, " %s", symbol.Name);
+            out += std::format(" {}", symbol.Name);
         if (SymGetLineFromAddr64(process, address, &column, &line))
-            add(out, " (%s:%lu)", after_path(line.FileName), line.LineNumber);
+            out += std::format(" ({}:{})", after_path(line.FileName), line.LineNumber);
         out += '\n';
     }
     registers();

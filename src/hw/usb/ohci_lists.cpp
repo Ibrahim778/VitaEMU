@@ -1,7 +1,7 @@
 #include "hw/usb/ohci_lists.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -27,9 +27,7 @@ constexpr std::uint32_t kPage = 0x1000;
 constexpr unsigned kLongest = 256;  // more EDs than this and a list does not end
 
 [[noreturn]] void fault(const std::string& why, std::uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof text, " (0x%08x)", static_cast<unsigned>(value));
-    throw OhciFault(why + text);
+    throw OhciFault(std::format("{} (0x{:08x})", why, value));
 }
 
 // From the first byte to the last one, which may be in another page.

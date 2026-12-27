@@ -1,7 +1,7 @@
 #include "hw/psp/kirk.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 
 namespace vitaemu {
@@ -315,9 +315,7 @@ std::uint32_t Kirk::cipher(bool encrypt, bool fused) {
     } else {
         if (code > 0xFF)
             return kInvalidSeed;
-        char name[16];
-        std::snprintf(name, sizeof name, "KIRK7_KEY_%02X", static_cast<unsigned>(code));
-        aes = key(name, 16);
+        aes = key(std::format("KIRK7_KEY_{:02X}", code), 16);
     }
     const Bytes data = load(source_ + 0x14, size);
     if (!encrypt) {

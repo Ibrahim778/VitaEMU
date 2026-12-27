@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
+#include "common/hex.h"
 #include "cpu/cortexm/cortex_m3_state.h"
 #include "cpu/cortexm/cortex_m3_translator.h"
 
@@ -25,12 +25,6 @@ constexpr unsigned kRefill = 2;         // the pipeline after a change of the PC
 constexpr std::uint32_t kSystem = 0xE000E000, kSystemSize = 0x1000;
 constexpr std::uint32_t kRamAlias = 0x22000000, kPeripheralAlias = 0x42000000, kAliasSize = 0x02000000;
 constexpr std::uint32_t kPeripherals = 0x40000000;
-
-std::string hex8(std::uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof text, "%08x", value);
-    return text;
-}
 
 bool inside(const CortexM3::Memory& m, std::uint32_t address, unsigned size) {
     const std::size_t offset = address - m.base;
@@ -122,11 +116,11 @@ bool CortexM3::State::write(std::uint32_t address, unsigned size, std::uint32_t 
 
 bool CortexM3::State::read_slow(std::uint32_t address, unsigned size, std::uint32_t& value) {
     if (address - kRamAlias < kAliasSize) {
-        stop("unmapped access", "read of the bit-band alias of the RAM at " + hex8(address));
+        stop("unmapped access", "read of the bit-band alias of the RAM at " + hex_digits(address));
         return false;
     }
     if (address & (size - 1)) {
-        stop("guest failure", "unaligned read outside the memories at " + hex8(address));
+        stop("guest failure", "unaligned read outside the memories at " + hex_digits(address));
         return false;
     }
     if (address - kSystem < kSystemSize)
@@ -143,7 +137,7 @@ bool CortexM3::State::read_slow(std::uint32_t address, unsigned size, std::uint3
     tell();
     BusFault fault;
     if (!bus.read(address, size, value, &fault)) {
-        stop("unmapped access", "read of " + hex8(address) + ", size " + std::to_string(size));
+        stop("unmapped access", "read of " + hex_digits(address) + ", size " + std::to_string(size));
         return false;
     }
     if (alias)
@@ -153,11 +147,11 @@ bool CortexM3::State::read_slow(std::uint32_t address, unsigned size, std::uint3
 
 bool CortexM3::State::write_slow(std::uint32_t address, unsigned size, std::uint32_t value) {
     if (address - kRamAlias < kAliasSize) {
-        stop("unmapped access", "write to the bit-band alias of the RAM at " + hex8(address));
+        stop("unmapped access", "write to the bit-band alias of the RAM at " + hex_digits(address));
         return false;
     }
     if (address & (size - 1)) {
-        stop("guest failure", "unaligned write outside the RAM at " + hex8(address));
+        stop("guest failure", "unaligned write outside the RAM at " + hex_digits(address));
         return false;
     }
     if (address - kSystem < kSystemSize)
@@ -176,7 +170,7 @@ bool CortexM3::State::write_slow(std::uint32_t address, unsigned size, std::uint
     tell();
     BusFault fault;
     if (!bus.write(address, size, value, &fault)) {
-        stop("unmapped access", "write to " + hex8(address) + ", size " + std::to_string(size));
+        stop("unmapped access", "write to " + hex_digits(address) + ", size " + std::to_string(size));
         return false;
     }
     return !diag.stopped();
@@ -210,7 +204,7 @@ const Insn* CortexM3::State::fetch(Insn& spare) {
     } else if (inside(ram, pc, 2)) {
         from = &ram;  // not kept: a program may change it at any time
     } else {
-        stop("unmapped access", "execution of " + hex8(pc));
+        stop("unmapped access", "execution of " + hex_digits(pc));
         return nullptr;
     }
     std::uint16_t first = 0;
@@ -218,7 +212,7 @@ const Insn* CortexM3::State::fetch(Insn& spare) {
     std::memcpy(&first, from->bytes.data() + (pc - from->base), 2);
     if (is_wide(first)) {
         if (!inside(*from, pc, 4)) {
-            stop("unmapped access", "execution of " + hex8(pc + 2));
+            stop("unmapped access", "execution of " + hex_digits(pc + 2));
             return nullptr;
         }
         std::memcpy(&second, from->bytes.data() + (pc - from->base) + 2, 2);
@@ -270,7 +264,7 @@ void CortexM3::State::jump(std::uint32_t target) {
         if (may_branch())
             exception_return(target);
     } else if (!(target & 1)) {
-        stop("guest failure", "a jump to ARM code at " + hex8(target));
+        stop("guest failure", "a jump to ARM code at " + hex_digits(target));
     } else {
         branch(target);
     }
@@ -449,7 +443,7 @@ void CortexM3::State::execute(const Insn& i) {
             return;
         }
         if (i.rd == 15 && address & 3) {
-            stop("guest failure", "unaligned load of the PC from " + hex8(address));
+            stop("guest failure", "unaligned load of the PC from " + hex_digits(address));
             return;
         }
         std::uint32_t value = 0;
@@ -475,7 +469,7 @@ void CortexM3::State::execute(const Insn& i) {
         const std::uint32_t moved = i.flags & kAdd ? base + i.imm : base - i.imm;
         const std::uint32_t address = i.flags & kIndex ? moved : base;
         if (address & 3) {
-            stop("guest failure", "unaligned LDRD or STRD at " + hex8(address));
+            stop("guest failure", "unaligned LDRD or STRD at " + hex_digits(address));
             return;
         }
         std::uint32_t first = r[i.rd];
@@ -501,7 +495,7 @@ void CortexM3::State::execute(const Insn& i) {
         std::uint32_t address = i.flags & kAdd ? base : base - 4 * count;
         const std::uint32_t after = i.flags & kAdd ? base + 4 * count : base - 4 * count;
         if (address & 3) {
-            stop("guest failure", "unaligned load or store of several registers at " + hex8(address));
+            stop("guest failure", "unaligned load or store of several registers at " + hex_digits(address));
             return;
         }
         std::uint32_t target = 0;
@@ -547,7 +541,7 @@ void CortexM3::State::execute(const Insn& i) {
     case Op::Blx: {
         const std::uint32_t target = r[i.rm];
         if (!(target & 1)) {
-            stop("guest failure", "a call of ARM code at " + hex8(target));
+            stop("guest failure", "a call of ARM code at " + hex_digits(target));
             return;
         }
         r[14] = next | 1;

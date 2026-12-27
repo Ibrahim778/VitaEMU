@@ -1,7 +1,7 @@
 #include "machine/stage0.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <ranges>
 #include <stdexcept>
 
@@ -231,8 +231,7 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
     if (!(posted & 1))
         throw FormatError("the ARM has posted no address for the Cmep to load from");
     const Addr address = posted & ~3u;
-    char where[16];
-    std::snprintf(where, sizeof where, "0x%08X", static_cast<unsigned>(address));
+    const std::string where = std::format("0x{:08X}", address);
     Bytes header(0x40);
     if (!machine.bus.read_block(address, header))
         throw FormatError(std::string("the address the ARM posted, ") + where + ", is not memory");
@@ -249,11 +248,10 @@ void machine_stage0_reload(CmepMachine& machine, const MachineKeys& keys) {
     // key and the common keys.
     for (std::uint32_t slot : {0x206u, 0x208u, 0x209u, 0x20Au, 0x20Bu, 0x20Cu, 0x20Du}) {
         if (!(ring.flags(slot) & keyflag::has_value)) {
-            char name[8];
-            std::snprintf(name, sizeof name, "0x%03X", static_cast<unsigned>(slot));
-            throw FormatError(std::string("keyring slot ") + name +
-                              " holds no value, so first_loader cannot check "
-                              "the image the ARM posted");
+            throw FormatError(
+                std::format("keyring slot 0x{:03X} holds no value, so first_loader cannot check the image "
+                            "the ARM posted",
+                            slot));
         }
     }
     // The same checks as on the first start, with the keyring's own slot 0x206.

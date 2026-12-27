@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <memory>
 #include <numeric>
@@ -1110,11 +1111,7 @@ TEST(ernie_plain_registers) {
         {0x021A, 2, 0, true},    {0x0220, 2, 0, true}, {0x0164, 2, 0, false}, {0x0212, 2, 0, false},
         {0x0214, 2, 0, false},   {0xFF4C, 2, 0, true}, {0xFF4E, 2, 0, true},
     };
-    const auto word = [](unsigned v) {
-        char text[8];
-        std::snprintf(text, sizeof text, "%02X%02X", v & 0xFF, v >> 8 & 0xFF);
-        return std::string(text);
-    };
+    const auto word = [](unsigned v) { return std::format("{:02X}{:02X}", v & 0xFF, v >> 8 & 0xFF); };
     const auto value = [](unsigned n) { return 0x5A21 + n * 0x0101; };
     std::string code;
     unsigned at = 0xFE10;
@@ -1223,8 +1220,7 @@ TEST(ernie_tick_wakes_halt) {
 TEST(ernie_event_at_the_edge_of_halt) {
     // One interrupt of TM03, due at each clock around the HALT.
     for (unsigned count = 0; count < 24; ++count) {
-        char tdr[8];
-        std::snprintf(tdr, sizeof tdr, "%02X00", count);
+        const std::string tdr = std::format("{:02X}00", count);
         ErnieConfig config = program(kStack + movx("96", "01", "08") + "CB66" + tdr + mov("E6", "7F") +
                                          movx("B2", "01", "08") + "717AFA0000000061EDEFFC",
                                      {{0x32, 0x2000}});

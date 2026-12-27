@@ -1,7 +1,7 @@
 #include "hw/devkit/cp.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <utility>
 
 namespace vitaemu {
@@ -109,10 +109,7 @@ bool Cp::kit_ready() const {
 
 void Cp::from_pc(ByteSpan packet) {
     std::uint32_t protocol = deci4p::protocol(packet);
-    char text[96];
-    std::snprintf(text, sizeof text, "cp: from the PC: protocol 0x%08x size %u", static_cast<unsigned>(protocol),
-                  static_cast<unsigned>(packet.size()));
-    diag_.event(Channel::Cp, text);
+    diag_.event(Channel::Cp, std::format("cp: from the PC: protocol 0x{:08x} size {}", protocol, packet.size()));
     Bytes out(packet.begin(), packet.end());
     if (protocol == deci4p::kDcmp) {
         if (packet.size() < deci4p::kHeader + kMessage) {
@@ -183,10 +180,7 @@ void Cp::protocol_notice(unsigned link, unsigned channel, ByteSpan packet) {
 // known to send then are taken; of their packets the trace has no more than the numbers.
 void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
     const std::uint32_t protocol = deci4p::protocol(packet);
-    char text[96];
-    std::snprintf(text, sizeof text, "cp: link %u.%u protocol 0x%08x size %u", link, channel,
-                  static_cast<unsigned>(protocol), static_cast<unsigned>(packet.size()));
-    std::string line = text;
+    std::string line = std::format("cp: link {}.{} protocol 0x{:08x} size {}", link, channel, protocol, packet.size());
     const bool typed = (protocol == deci4p::kDcmp || protocol == deci4p::kTsmp) && packet.size() >= deci4p::kHeader + 2;
     if (typed)
         line += " type " + std::to_string(packet[16]) + " code " + std::to_string(packet[17]);
@@ -195,9 +189,7 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
         line += " power " + std::to_string(packet[20]) + " " + std::to_string(packet[21]);
     } else if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusProtocol &&
                packet.size() >= 40) {
-        std::snprintf(text, sizeof text, " of 0x%08x: 0x%x", static_cast<unsigned>(rd32(packet, 20)),
-                      static_cast<unsigned>(rd32(packet, 36)));
-        line += text;
+        line += std::format(" of 0x{:08x}: 0x{:x}", rd32(packet, 20), rd32(packet, 36));
     } else if (protocol == deci4p::kCpup && packet.size() >= deci4p::kHeader + 4) {
         line += " code " + std::to_string(rd32(packet, deci4p::kHeader));
     }

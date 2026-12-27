@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <filesystem>
+#include <format>
 #include "common/io.h"
 #include "firmware/card_seed.h"
 #include "firmware/keys.h"
@@ -257,9 +258,7 @@ TEST(memory_stick_not_modelled) {
         rig.w(0x34, 4, code);
         rig.w(0x34, 4, 0);
         rig.next();
-        char name[24];
-        std::snprintf(name, sizeof name, "command %02x", code);
-        CHECK(rig.diag.report().kind == "memory stick" && rig.stopped_for(name));
+        CHECK(rig.diag.report().kind == "memory stick" && rig.stopped_for(std::format("command {:02x}", code)));
     }
     const auto packet = [](unsigned kind, const Bytes& window, unsigned size, unsigned value) {
         Rig rig;

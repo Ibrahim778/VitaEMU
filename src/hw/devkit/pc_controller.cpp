@@ -1,6 +1,6 @@
 #include "hw/devkit/pc_controller.h"
 
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -98,10 +98,7 @@ void PcController::from_kit(ByteSpan p) {
     asked_ = false;
     const std::uint32_t error = rd32(p, kFront);
     if (error && !std::exchange(refused_, true)) {
-        char text[96];
-        std::snprintf(text, sizeof text, "controller: the kit does not take what is pressed: error 0x%x",
-                      static_cast<unsigned>(error));
-        say_(text);
+        say_(std::format("controller: the kit does not take what is pressed: error 0x{:x}", error));
     }
 }
 

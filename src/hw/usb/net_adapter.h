@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "core/diagnostics.h"
 #include "core/scheduler.h"
@@ -59,6 +61,7 @@ constexpr std::size_t kShortestFrame = 60, kLongestFrame = 1518;  // without che
 std::uint32_t ethernet_crc(ByteSpan data);       // CRC-32, bits taken low first, without the final inversion
 bool to_everyone(ByteSpan frame);                // its destination is the broadcast address
 unsigned multicast_index(ByteSpan destination);  // 0 to 63: the top six bits of the CRC as it goes on the wire
-Bytes usb_string(const char* text);              // a string descriptor
+std::string hexed(std::uint32_t value);          // "0xC84"
+Bytes usb_string(std::string_view text);         // a string descriptor
 
 }  // namespace vitaemu

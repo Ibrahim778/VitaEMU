@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
+#include <format>
 #include <vector>
 
 #include "common/io.h"
@@ -399,9 +399,8 @@ bool KeysPage::knows_syscon_board(std::uint32_t hardware_info) { return syscon_f
 KeyIv KeysPage::syscon_update_key(std::uint32_t hardware_info) const {
     const char* family = syscon_family(hardware_info);
     if (!family) {
-        char board[16];
-        std::snprintf(board, sizeof board, "0x%08x", hardware_info);
-        throw KeyError(std::string("keys page: no heading is known for the syscon update key of board ") + board);
+        throw KeyError(
+            std::format("keys page: no heading is known for the syscon update key of board 0x{:08x}", hardware_info));
     }
     const std::string of = std::string(" (") + family + ")";
     return {get("syscon update key" + of), get("syscon update IV" + of)};

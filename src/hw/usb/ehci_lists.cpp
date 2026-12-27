@@ -1,7 +1,7 @@
 #include "hw/usb/ehci_lists.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -26,9 +26,7 @@ enum { kLink, kCharacteristics, kCapabilities, kCurrent, kNext, kAlternate, kTok
 std::uint32_t bytes_of(std::uint32_t token) { return token >> 16 & 0x7FFF; }
 
 [[noreturn]] void fault(const std::string& why, std::uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof text, " (0x%08x)", static_cast<unsigned>(value));
-    throw EhciFault(why + text);
+    throw EhciFault(std::format("{} (0x{:08x})", why, value));
 }
 
 }  // namespace

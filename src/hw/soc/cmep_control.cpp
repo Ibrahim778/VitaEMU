@@ -1,6 +1,6 @@
 #include "hw/soc/cmep_control.h"
 
-#include <cstdio>
+#include <format>
 #include <string>
 #include <utility>
 
@@ -21,10 +21,9 @@ void CmepControl::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size != 4 || offset != 0)
         throw UnmappedOffset(name(), offset);
     if (value > 1) {
-        char text[16];
-        std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(value));
-        diag_.stop("unknown reset setting", std::string("Cmep reset register written with ") + text +
-                                                ": only 1 (held) and 0 (released) are modelled");
+        diag_.stop("unknown reset setting",
+                   std::format("Cmep reset register written with 0x{:08x}: only 1 (held) and 0 (released) are modelled",
+                               value));
         return;
     }
     const bool was = std::exchange(held_, value == 1);

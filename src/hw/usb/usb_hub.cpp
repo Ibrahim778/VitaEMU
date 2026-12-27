@@ -1,7 +1,7 @@
 #include "hw/usb/usb_hub.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -196,9 +196,8 @@ UsbLink::Answer UsbHub::setup(std::span<const std::uint8_t, 8> p) {
         done = feature(request, value, index);
     }
     if (!done) {
-        char text[80];
-        std::snprintf(text, sizeof text, "request 0x%02X 0x%02X, value 0x%X, index 0x%X", type, request, value, index);
-        return refuse(text);
+        return refuse(
+            std::format("request 0x{:02X} 0x{:02X}, value 0x{:X}, index 0x{:X}", type, request, value, index));
     }
     stage_ = Stage::Done;
     return Answer::Ack;

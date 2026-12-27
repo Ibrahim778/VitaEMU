@@ -2,24 +2,14 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <string>
 
+#include "common/hex.h"
 #include "cpu/mep/mep_translator.h"
 
 namespace vitaemu {
-namespace {
-
-std::string hex(std::uint32_t value, int digits) {
-    char buf[16];
-    std::snprintf(buf, sizeof buf, "%0*x", digits, value);
-    return buf;
-}
-
-}  // namespace
-
 MepCpu::MepCpu(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
 MepCpu::~MepCpu() = default;
 
@@ -99,8 +89,8 @@ void MepCpu::fault(BusFault f) {
     faulted_ = true;
     f.addr = lane(f.addr, f.size);  // as the core named it
     diag_.stop("unmapped access", pc_,
-               std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " + hex(f.addr, 8) +
-                   " (" + bus_.region_name(f.addr) + ")");
+               std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " +
+                   hex_digits(f.addr, 8) + " (" + bus_.region_name(f.addr) + ")");
 }
 
 void MepCpu::look_at(Bus::Window& window, Addr at) {
@@ -160,7 +150,7 @@ std::uint32_t MepCpu::control_bus_read(std::uint32_t reg) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
-                       "read of control bus register " + hex(reg, 4) + ", which is not modelled");
+                       "read of control bus register " + hex_digits(reg, 4) + ", which is not modelled");
         }
         return 0;
     }
@@ -177,7 +167,7 @@ void MepCpu::control_bus_write(std::uint32_t reg, std::uint32_t value) {
         if (!faulted_) {
             faulted_ = true;
             diag_.stop("unmapped access", pc_,
-                       "write to control bus register " + hex(reg, 4) +
+                       "write to control bus register " + hex_digits(reg, 4) +
                            ", which is not modelled, or of a value it does not model");
         }
         return;
@@ -221,18 +211,18 @@ void MepCpu::enter_exception(std::uint32_t return_pc, std::uint32_t cause, std::
 void MepCpu::reserved_instruction(std::uint32_t first, int second) {
     const std::uint32_t at = pc_;
     enter_exception(at, 2, 0x08);
-    std::string words = hex(first & 0xFFFF, 4);
+    std::string words = hex_digits(first & 0xFFFF, 4);
     if (second >= 0)
-        words += " " + hex(static_cast<std::uint32_t>(second) & 0xFFFF, 4);
+        words += " " + hex_digits(static_cast<std::uint32_t>(second) & 0xFFFF, 4);
     if (diag_.masked(at, second >= 0 ? 4 : 2))
         words = "<masked>";  // fetched from a range whose contents are never shown
-    diag_.event(Channel::Event, "reserved instruction " + words + " at " + hex(at, 8));
+    diag_.event(Channel::Event, "reserved instruction " + words + " at " + hex_digits(at, 8));
     if (stop_on_reserved_instruction)
         diag_.stop("unknown instruction", at, words + " is not an instruction this core has");
 }
 
 void MepCpu::zero_divide() {
-    diag_.event(Channel::Event, "division by zero at " + hex(pc_, 8));
+    diag_.event(Channel::Event, "division by zero at " + hex_digits(pc_, 8));
     enter_exception(pc_, 3, 0x0C);
 }
 

@@ -8,6 +8,7 @@
 #include <thread>
 #ifdef _WIN32
 #include <excpt.h>
+#include <format>
 #endif
 
 #include "boot/install.h"
@@ -153,9 +154,7 @@ std::string synthetic_keys_page(const std::string& omit = "") {
     };
     for (int set = 0; set < 2; set++) {
         for (int slot = 0x208; slot <= 0x20D; slot++) {
-            char name[64];
-            std::snprintf(name, sizeof name, "Static Keyslot 0x%03X (Type %d)", slot, set + 2);
-            section(name,
+            section(std::format("Static Keyslot 0x{:03X} (Type {})", slot, set + 2),
                     pre(hex_text(ramp(32, static_cast<std::uint8_t>(slot + set * 0x40)), true)) + "* credits\n\n");
         }
     }

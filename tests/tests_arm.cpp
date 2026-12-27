@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -2598,7 +2599,6 @@ TEST(arm_impdef_registers) {
         {"NSACR", 15, 0, 1, 1, 2, 0x10C00, 0x10C00},
         {"CSSELR", 15, 2, 0, 0, 0, 1, 1},
     };
-    char hex[16];
     std::string failed;
     for (const Reg& reg : regs) {
         Rig rig;
@@ -2632,10 +2632,8 @@ TEST(arm_impdef_registers) {
         }
         if (why.empty())
             continue;
-        if (why.back() == ' ') {
-            std::snprintf(hex, sizeof hex, "%08x", seen);
-            why += hex;
-        }
+        if (why.back() == ' ')
+            why += std::format("{:08x}", seen);
         failed += std::string(failed.empty() ? "" : "; ") + reg.name + ": " + why;
     }
     if (!failed.empty())

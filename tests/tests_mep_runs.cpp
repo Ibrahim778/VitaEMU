@@ -3,7 +3,7 @@
 // or in long stretches, or translated.
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <format>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -693,11 +693,8 @@ TEST(mep_translated_vector_unit) {
             if (one.cpu.vector.reg[n] != other.cpu.vector.reg[n] ||
                 one.cpu.vector.control[n] != other.cpu.vector.control[n]) {
                 std::string text = "register or control register " + std::to_string(n) + " after";
-                char t[40];
-                for (const auto& s : slots) {
-                    std::snprintf(t, sizeof t, " %07x/%07x", s[0], s[1]);
-                    text += t;
-                }
+                for (const auto& s : slots)
+                    text += std::format(" {:07x}/{:07x}", s[0], s[1]);
                 throw TestFailure(text);
             }
         }

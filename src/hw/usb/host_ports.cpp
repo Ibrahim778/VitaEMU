@@ -1,8 +1,9 @@
 #include "hw/usb/host_ports.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <utility>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -29,12 +30,6 @@ constexpr std::uint32_t kThere = 1, kOn = 2, kInReset = 0x10, kPowerOn = 0x100, 
 // The same register as commands: 1 disables, 2 enables, 4 suspends, 8 resumes, 0x10 resets, 0x200 switches off.
 constexpr std::uint32_t kTurnOff = 1, kSuspendIt = 4, kResumeIt = 8, kPowerOff = 0x200, kNeedsSomeone = 0x16;
 constexpr Picoseconds kSlowReset = 10 * kFrame;  // OpenHCI 1.0a, 7.4.4
-
-std::string hex(std::uint32_t value) {
-    char text[11];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(value));
-    return text;
-}
 
 }  // namespace
 
@@ -200,7 +195,7 @@ void UsbHostPorts::ehci_command(std::uint32_t value) {
         return;
     }
     if (value & ~(kCommandBits | kDoorbell)) {
-        stop("unknown command " + hex(value));
+        stop("unknown command " + hex_number(value));
         return;
     }
     const std::uint32_t frame = ehci_read(0x1C);
@@ -225,7 +220,7 @@ void UsbHostPorts::ehci_port(std::uint32_t value) {
     }
     if (device_) {
         if (value & ~kPortBits) {
-            stop("unknown bits in the port's register " + hex(value));
+            stop("unknown bits in the port's register " + hex_number(value));
             return;
         }
         if (value & (kResume | kSuspend)) {

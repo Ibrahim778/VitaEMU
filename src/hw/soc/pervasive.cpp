@@ -2,15 +2,9 @@
 
 #include <utility>
 
-namespace vitaemu {
+#include "common/hex.h"
 
-namespace {
-std::string hex32(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", v);
-    return text;
-}
-}  // namespace
+namespace vitaemu {
 
 Pervasive::Pervasive(Diagnostics& diag, EventSink events, std::uint32_t revision, std::uint32_t cache_status)
     : diag_(diag), events_(std::move(events)), revision_(revision), cache_status_(cache_status) {
@@ -316,8 +310,8 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     if (size == 4 && is_bus_operation(offset)) {
         if (value != 1) {
-            diag_.stop("unknown bus operation", hex32(static_cast<std::uint32_t>(offset)) +
-                                                    " of pervasive written with " + hex32(value) +
+            diag_.stop("unknown bus operation", hex_number(static_cast<std::uint32_t>(offset)) +
+                                                    " of pervasive written with " + hex_number(value) +
                                                     ": only 1 is modelled");
             return;
         }
@@ -332,7 +326,7 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         switch (value & 0xF) {
         case 4: mhz = 56; break;
         case 6: mhz = 111; break;
-        default: diag_.stop("unknown clock setting", "Cmep clock register written with " + hex32(value)); return;
+        default: diag_.stop("unknown clock setting", "Cmep clock register written with " + hex_number(value)); return;
         }
         regs_[offset] = value;
         if (on_cmep_clock)
@@ -344,7 +338,7 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         const std::uint32_t divider = offset == kArmDivider ? value : regs_[kArmDivider];
         if (!mhz || divider > 15) {
             diag_.stop("unknown clock setting",
-                       "the ARM's clock register " + hex32(offset) + " written with " + hex32(value));
+                       "the ARM's clock register " + hex_number(offset) + " written with " + hex_number(value));
             return;
         }
         regs_[offset] = value;
@@ -352,19 +346,19 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     }
     if (offset == kVipClock && value > kVipLevels) {
-        diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
+        diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex_number(value));
         return;
     }
     if (offset == kGpuClock && on_gpu_clock) {
         const std::uint32_t cores = value >> 16;
         if (cores != (value & 0xFFFF) || cores >= std::size(kGpuMhz) || !kGpuMhz[cores]) {
-            diag_.stop("unknown clock setting", "the GPU's clock register written with " + hex32(value));
+            diag_.stop("unknown clock setting", "the GPU's clock register written with " + hex_number(value));
             return;
         }
         on_gpu_clock(kGpuMhz[cores]);
     }
     if (offset == kVeneziaClock && value >= std::size(kVeneziaMhz)) {
-        diag_.stop("unknown clock setting", "Venezia's clock register written with " + hex32(value));
+        diag_.stop("unknown clock setting", "Venezia's clock register written with " + hex_number(value));
         return;
     }
     const bool pulled = offset >= kResets && offset < kResets + 0x200 && value & ~peek(offset) & 1;
@@ -392,7 +386,7 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         on_psp)
         on_psp();
     if (offset == kArmReset && events_)
-        events_("arm reset", hex32(value));
+        events_("arm reset", hex_number(value));
 }
 
 void Pervasive::set_vbus(unsigned port, bool on) {

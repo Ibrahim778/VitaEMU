@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <format>
 #include <optional>
 #include <stdexcept>
 
@@ -97,10 +97,8 @@ Bytes boot_bank(const Bytes& stored, const Console& console, const LoaderKeys& k
 }
 
 std::string describe(const Partition& p) {
-    char line[128];
-    std::snprintf(line, sizeof line, "  %-9s %s sector 0x%08X, %u sectors (%.1f MiB)", part_name(p.code),
-                  p.active ? "active  " : "        ", p.offset, p.size, p.size / 2048.0);
-    return line;
+    return std::format("  {:9} {} sector 0x{:08X}, {} sectors ({:.1f} MiB)", part_name(p.code),
+                       p.active ? "active  " : "        ", p.offset, p.size, p.size / 2048.0);
 }
 
 }  // namespace

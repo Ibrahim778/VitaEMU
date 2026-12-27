@@ -1,9 +1,10 @@
 #include "hw/soc/soc_timer.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <optional>
 #include <utility>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -17,12 +18,6 @@ namespace {
 
 constexpr std::uint32_t kStatusBits = 3;
 constexpr Picoseconds kMicrosecond = 1'000'000;
-
-std::string hex(std::uint32_t value) {
-    char text[11];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(value));
-    return text;
-}
 
 std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
     return high ? (whole & 0xFFFFFFFF) | std::uint64_t{word} << 32 : (whole & ~std::uint64_t{0xFFFFFFFF}) | word;
@@ -170,7 +165,7 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     case Register::None: throw UnmappedOffset(name(), offset);
     case Register::Unused:
         if (value)
-            unknown("offset " + hex(offset) + " written with " + hex(value));
+            unknown("offset " + hex_number(offset) + " written with " + hex_number(value));
         return;
     case Register::Count:
     case Register::CountHigh:
@@ -188,7 +183,7 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         break;
     case Register::Status:
         if (value & ~kStatusBits) {
-            unknown("its status written with " + hex(value));
+            unknown("its status written with " + hex_number(value));
             return;
         }
         // Which of the two bits is the match is not known. Every handler clears bit 1.
@@ -199,7 +194,7 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         const std::uint32_t mode = value & 0xFF;
         if ((mode & ~kModes) || (mode & kLimit) == 4 || ((mode & kFull) && (kind_ == Kind::Long || (mode & kLimit))) ||
             ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value))) {
-            unknown("control written with " + hex(value));
+            unknown("control written with " + hex_number(value));
             return;
         }
         if (value == control_)

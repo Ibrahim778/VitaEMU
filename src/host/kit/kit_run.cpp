@@ -1,6 +1,6 @@
 #include "host/kit/kit_run.h"
 
-#include <cstdio>
+#include <format>
 #include <utility>
 
 #include "host/kit/kit_loader.h"
@@ -11,11 +11,7 @@ namespace vitaemu {
 namespace {
 constexpr std::uint32_t kLoader = 0x24000, kFiles = 0x11100;
 constexpr std::uint32_t kNotYet = 0x30083;  // the application manager is not there
-std::string number(std::uint32_t process) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%x", static_cast<unsigned>(process));
-    return text;
-}
+std::string number(std::uint32_t process) { return std::format("{:x}", process); }
 }  // namespace
 
 KitRun::KitRun(KitFiles files, std::string program, std::vector<std::string> arguments, Line line, Line note)

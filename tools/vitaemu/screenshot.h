@@ -3,9 +3,9 @@
 
 #include <chrono>
 #include <cstdint>
-#include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <format>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -28,16 +28,14 @@ inline std::filesystem::path keep_screenshot(const std::filesystem::path& pictur
 #else
     localtime_r(&second, &at);
 #endif
-    char day[32];
-    char name[48];
-    std::strftime(day, sizeof day, "%Y-%m-%d %H.%M.%S", &at);
     const auto part = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
-    std::snprintf(name, sizeof name, "%s.%03d", day, static_cast<int>(part));
+    const std::string name = std::format("{:04}-{:02}-{:02} {:02}.{:02}.{:02}.{:03}", at.tm_year + 1900, at.tm_mon + 1,
+                                         at.tm_mday, at.tm_hour, at.tm_min, at.tm_sec, part);
     const std::filesystem::path folder = pictures / "VitaEMU";
     std::filesystem::create_directories(folder);
-    std::filesystem::path file = folder / (std::string(name) + ".png");
+    std::filesystem::path file = folder / (name + ".png");
     for (int n = 2; std::filesystem::exists(file); n++)
-        file = folder / (std::string(name) + " (" + std::to_string(n) + ").png");
+        file = folder / std::format("{} ({}).png", name, n);
     vitaemu::write_file(file, png);
     return file;
 }

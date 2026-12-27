@@ -1,8 +1,8 @@
 #include "hw/usb/lan9500.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <deque>
+#include <format>
 #include <string>
 
 namespace vitaemu {
@@ -46,12 +46,6 @@ const Bytes kConfiguration = {9, 2, 39,   0, 1,    1,    0,    0x80, 125,  // bu
                               7, 5, 0x81, 2, 0x00, 0x02, 0,                // bulk IN
                               7, 5, 0x02, 2, 0x00, 0x02, 0,                // bulk OUT
                               7, 5, 0x83, 3, 16,   0,    4};               // interrupt IN
-
-std::string hexed(std::uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof text, "0x%X", value);
-    return text;
-}
 
 // The internet checksum's sum: big-endian words, carries added back, not inverted.
 std::uint16_t ones_sum(ByteSpan data) {

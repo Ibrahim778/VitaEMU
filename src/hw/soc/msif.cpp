@@ -1,9 +1,10 @@
 #include "hw/soc/msif.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <optional>
 #include <utility>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 namespace {
@@ -38,12 +39,6 @@ constexpr unsigned kPatience = 10'000;          // instructions without a wait
 
 // The FIFO moves two words at a time, however few bytes there are left.
 constexpr std::size_t rounded(std::size_t size) { return (size + 7) / 8 * 8; }
-
-std::string hex4(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%04x", v);
-    return buf;
-}
 
 }  // namespace
 
@@ -168,22 +163,22 @@ void Msif::start_packet(std::uint32_t word, bool by_program) {
     const unsigned kind = word >> 12;
     const unsigned size = word & 0x7FF;
     if (packet_.active) {
-        bad("packet " + hex4(word) + " while another is on its way");
+        bad("packet " + hex_digits(word, 4) + " while another is on its way");
         return;
     }
     const bool to_stick = kind == tpc::set_registers || kind == tpc::long_command || kind == tpc::write_register ||
                           kind == tpc::write_short_data || kind == tpc::write_long_data || kind == tpc::command;
     if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register &&
         kind != tpc::get_interrupt) {
-        bad("packet " + hex4(word) + " is of no known kind");
+        bad("packet " + hex_digits(word, 4) + " is of no known kind");
         return;
     }
     if (!size) {
-        bad("packet " + hex4(word) + " without data");
+        bad("packet " + hex_digits(word, 4) + " without data");
         return;
     }
     if (!card_clock()) {
-        bad("packet " + hex4(word) + ": the card has no clock");
+        bad("packet " + hex_digits(word, 4) + ": the card has no clock");
         return;
     }
     packet_.kind = kind;
@@ -249,7 +244,7 @@ PacketResult Msif::pass_lines() {
              {packet_.kind, packet_.to_stick, width(), 4 * patience + 2, std::span(packet_.data).first(packet_.size)},
              now_(), period());
     if (diag_.wants(vitaemu::Channel::Emmc)) {
-        diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex4(packet_.kind << 12 | packet_.size) +
+        diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex_digits(packet_.kind << 12 | packet_.size, 4) +
                                                 (width() == 1 ? " on one line, " : " on four lines, ") +
                                                 std::to_string(passed.clocks) +
                                                 " clocks: " + (passed.ready ? "ready" : "nobody is ready"));
@@ -444,7 +439,8 @@ bool Msif::instruction() {
     const auto word = [this](unsigned n) { return program_[address_ + n & 0xFF]; };
     const std::uint16_t code = word(0);
     const auto stop = [&] {
-        bad("a program's instruction " + hex4(code) + " at " + std::to_string(address_ & 0xFF) + " is not known");
+        bad("a program's instruction " + hex_digits(code, 4) + " at " + std::to_string(address_ & 0xFF) +
+            " is not known");
         return false;
     };
     const auto is = [&](unsigned wanted) {  // the packet that follows
@@ -632,7 +628,7 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
     };
     const auto known = [&](std::uint32_t bits) {
         if (value & ~bits)
-            bad("register " + hex4(offset) + " written with " + hex4(value) + ": unknown bits");
+            bad("register " + hex_digits(offset, 4) + " written with " + hex_digits(value, 4) + ": unknown bits");
         return !(value & ~bits);
     };
     switch (offset) {

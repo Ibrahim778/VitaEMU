@@ -1,7 +1,7 @@
 #include "hw/soc/i2c.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -79,9 +79,7 @@ void I2c::command(std::uint32_t value) {
     const std::uint32_t what = value & 0xFF;
     const std::uint32_t count = value >> 8;
     const auto unknown = [&](const char* why) {
-        char text[96];
-        std::snprintf(text, sizeof text, "%s: command 0x%08x, %s", name(), static_cast<unsigned>(value), why);
-        diag_.stop("unknown i2c command", text);
+        diag_.stop("unknown i2c command", std::format("{}: command 0x{:08x}, {}", name(), value, why));
     };
     if (event_ && what != 0x07) {
         unknown("while another is under way");

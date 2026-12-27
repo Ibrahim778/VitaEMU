@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <format>
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -587,9 +588,8 @@ void VitaMachine::report_bus_errors() {
     const auto lost = [this, errors](const BusErrors::Master& who, const std::string& name, Addr at, bool write,
                                      bool secure) {
         if (cmep.diag.wants(Channel::Event)) {
-            char where[24];
-            std::snprintf(where, sizeof where, "%s at %08x", write ? "write" : "read", static_cast<unsigned>(at));
-            cmep.diag.event(Channel::Event, "bus error: " + name + ", " + where + " (" + arm_bus.region_name(at) + ")");
+            cmep.diag.event(Channel::Event, std::format("bus error: {}, {} at {:08x} ({})", name,
+                                                        write ? "write" : "read", at, arm_bus.region_name(at)));
         }
         errors->note(who, at, write, secure);
     };
@@ -1822,18 +1822,14 @@ std::vector<ByteSpan> VitaMachine::memory() const {
 
 std::string VitaMachine::where() const {
     std::string psp;
-    if (kermit_->running()) {
-        char at[32];
-        std::snprintf(at, sizeof at, ", the PSP's core at %08x", static_cast<unsigned>(kermit_->cpu().pc()));
-        psp = at;
-    }
+    if (kermit_->running())
+        psp = std::format(", the PSP's core at {:08x}", kermit_->cpu().pc());
     if (!released_)
         return "the ARM cores are in reset" + psp;
     std::string out;
     for (unsigned n = 0; n < cores_.size(); n++) {
-        char at[16];
-        std::snprintf(at, sizeof at, "%08x", static_cast<unsigned>(cores_[n]->pc()));
-        out += (n ? ", core " : "core ") + std::to_string(n) + (cores_[n]->halted() ? " asleep at " : " at ") + at;
+        out += std::format("{}core {} {} {:08x}", n ? ", " : "", n, cores_[n]->halted() ? "asleep at" : "at",
+                           cores_[n]->pc());
     }
     return out + psp;
 }
@@ -1841,9 +1837,7 @@ std::string VitaMachine::where() const {
 std::string VitaMachine::digest() const {
     std::string out;
     for (const Progress& p : progress_) {
-        char code[16];
-        std::snprintf(code, sizeof code, "0x%02x", p.code);
-        out += p.source + " " + code + " " + std::to_string(p.instruction) + " " + std::to_string(p.time) + "\n";
+        out += std::format("{} 0x{:02x} {} {}\n", p.source, p.code, p.instruction, p.time);
     }
     if (ernie_)
         out += "syscon " + std::to_string(ernie_told_) + "\n";

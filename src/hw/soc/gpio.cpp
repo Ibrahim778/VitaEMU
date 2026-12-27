@@ -1,6 +1,6 @@
 #include "hw/soc/gpio.h"
 
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 
 namespace vitaemu {
@@ -108,9 +108,7 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
     } else if (offset == 0x08) {
         drive(outputs_ | value);
         if (port_ == 0 && (value & kProgressMask) && events_) {
-            char text[8];
-            std::snprintf(text, sizeof text, "0x%02x", (value & kProgressMask) >> 16);
-            events_("progress", text);
+            events_("progress", std::format("0x{:02x}", (value & kProgressMask) >> 16));
         }
     } else if (offset == 0x0C) {
         drive(outputs_ & ~value);

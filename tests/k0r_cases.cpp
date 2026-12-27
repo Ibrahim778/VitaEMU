@@ -2,7 +2,7 @@
 // manual's maps, and not taken from the table under test.
 #include "k0r_case.h"
 
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -971,8 +971,7 @@ std::vector<K0rCase> flow_cases() {
             call(2, 0x23456), 3);
     }
     for (unsigned at = 0x80; at < 0xC0; at += 2) {
-        char text[24];
-        std::snprintf(text, sizeof text, "CALLT [%04XH]", at);
+        const std::string text = std::format("CALLT [{:04X}H]", at);
         const auto code = static_cast<std::uint8_t>(0x84 + (at / 16 - 8) + at % 16 / 2 * 16);
         l.keep(text, {0x61, code}, [=](K0rState& s) { s.word(at, 0x1200 + at); }, call(2, 0x1200 + at), 5);
     }

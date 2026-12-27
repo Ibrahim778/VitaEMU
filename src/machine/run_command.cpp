@@ -9,14 +9,15 @@
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <cstdio>
 #include <ctime>
+#include <format>
 #include <map>
 #include <memory>
 #include <stdexcept>
 #include <thread>
 
 #include "boot/install.h"
+#include "common/hex.h"
 #include "common/io.h"
 #include "common/png.h"
 #include "cpu/allegrex/allegrex.h"
@@ -38,16 +39,6 @@
 namespace vitaemu {
 
 namespace {
-std::string hex32(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%08x", v);
-    return text;
-}
-std::string hex2(unsigned v) {
-    char text[8];
-    std::snprintf(text, sizeof text, "0x%02x", v);
-    return text;
-}
 
 // The processor time of this thread, which other programs change less than the time that passes.
 double thread_seconds() {
@@ -87,18 +78,16 @@ public:
             load[p - 1] = static_cast<double>(work.busy[p] - last_.busy[p]) / 1e10;
         }
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
-        char text[400];
-        std::snprintf(text, sizeof text,
-                      "measure: %4llu s took %7.2f s, %7.2f s of this thread; ARM %7.1f M in %6.2f M turns, %5.2f "
-                      "clocks each, cores %3.0f %3.0f %3.0f %3.0f %% busy, cmep %6.1f M in %5.2f M, venezia %6.1f M in "
-                      "%5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
-                      static_cast<unsigned long long>(time / 1'000'000'000'000),
-                      std::chrono::duration<double>(host - host_).count(), busy - busy_, millions(arm),
-                      millions(arm_turns), arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0,
-                      load[0], load[1], load[2], load[3], millions(work.instructions[0] - last_.instructions[0]),
-                      millions(work.turns[0] - last_.turns[0]), millions(work.instructions[5] - last_.instructions[5]),
-                      millions(work.turns[5] - last_.turns[5]), millions(work.instructions[6] - last_.instructions[6]),
-                      millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9);
+        const std::string text = std::format(
+            "measure: {:4} s took {:7.2f} s, {:7.2f} s of this thread; ARM {:7.1f} M in {:6.2f} M turns, {:5.2f} "
+            "clocks each, cores {:3.0f} {:3.0f} {:3.0f} {:3.0f} % busy, cmep {:6.1f} M in {:5.2f} M, venezia {:6.1f} M "
+            "in {:5.2f} M, vip {:5.1f} M, motion {:5.1f} M; all asleep {:7.2f} ms",
+            time / 1'000'000'000'000, std::chrono::duration<double>(host - host_).count(), busy - busy_, millions(arm),
+            millions(arm_turns), arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0],
+            load[1], load[2], load[3], millions(work.instructions[0] - last_.instructions[0]),
+            millions(work.turns[0] - last_.turns[0]), millions(work.instructions[5] - last_.instructions[5]),
+            millions(work.turns[5] - last_.turns[5]), millions(work.instructions[6] - last_.instructions[6]),
+            millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9);
         host_ = host;
         busy_ = busy;
         last_ = work;
@@ -123,7 +112,7 @@ std::string memory_hash(const VitaMachine& vm) {
     std::string text;
     const Bytes all = sha256(hashes);
     for (unsigned n = 0; n < 8; n++)
-        text += hex2(all[n]).substr(2);
+        text += hex_number(all[n], 2).substr(2);
     return text;
 }
 }  // namespace
@@ -207,12 +196,8 @@ std::string date_text(std::uint32_t seconds) {
     const auto day = floor<days>(time);
     const year_month_day date{day};
     const hh_mm_ss clock{time - day};
-    char text[40];
-    std::snprintf(text, sizeof text, "%04d-%02u-%02u %02d:%02d:%02d UTC", static_cast<int>(date.year()),
-                  static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
-                  static_cast<int>(clock.hours().count()), static_cast<int>(clock.minutes().count()),
-                  static_cast<int>(clock.seconds().count()));
-    return text;
+    return std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC", int(date.year()), unsigned(date.month()),
+                       unsigned(date.day()), clock.hours().count(), clock.minutes().count(), clock.seconds().count());
 }
 
 // What a monitor shows without a signal.
@@ -778,7 +763,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     for (unsigned n = 0; n < 4; n++)
         on_arm += vm.core(n).instructions();
     std::string count = std::to_string(on_cmep + on_arm) + " instructions";
-    std::string where = "cmep pc " + hex32(machine.cpu.pc());
+    std::string where = "cmep pc " + hex_digits(machine.cpu.pc());
     if (vm.arm_released() || on_arm != 0) {
         count += " (" + std::to_string(on_cmep) + " on the Cmep, " + std::to_string(on_arm) + " on the ARM cores)";
     }
@@ -821,12 +806,12 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         break;
     case VitaMachine::End::Asleep:
         say("every processor is asleep after " + count + " (" + where + ", mailbox word " +
-            hex32(machine.mailbox().to_arm()) + "); " + vm.where());
+            hex_digits(machine.mailbox().to_arm()) + "); " + vm.where());
         how = "every processor is asleep";
         break;
     case VitaMachine::End::Stopped: {
         const StopReport& report = machine.diag.report();
-        const std::string what = report.kind + " at pc " + hex32(report.pc) + ": " + report.detail;
+        const std::string what = report.kind + " at pc " + hex_digits(report.pc) + ": " + report.detail;
         say(beyond ? "stopped beyond what this build models: " + what + ", after " + count
                    : "stopped after " + count + ": " + what);
         if (!report.recent.empty()) {
@@ -879,7 +864,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     }
 
     if (request.until) {
-        const std::string code = hex2(*request.until);
+        const std::string code = hex_number(*request.until, 2);
         if (reached_until) {
             say(code + " appeared: " + how);
             return 0;
@@ -891,7 +876,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say("the loader reported failure");
         return 1;
     }
-    const std::string target = hex2(kLastKnownProgress) + ", the last progress code this build is known to reach";
+    const std::string target =
+        hex_number(kLastKnownProgress, 2) + ", the last progress code this build is known to reach";
     if (reached_last_known) {
         say("reached " + target + ": " + how);
         return 0;

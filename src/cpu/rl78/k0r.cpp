@@ -1,7 +1,7 @@
 #include "cpu/rl78/k0r.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -15,11 +15,7 @@ constexpr std::uint32_t kRamEnd = K0rCpu::kRamBase + K0rCpu::kRamSize;
 constexpr std::uint32_t kMirrorBase = 0xF1000;
 constexpr std::uint32_t kSpl = 0xFFFF8, kSph = 0xFFFF9, kPsw = 0xFFFFA, kCs = 0xFFFFC, kEs = 0xFFFFD, kPmc = 0xFFFFE;
 
-std::string hex5(std::uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%05X", value);
-    return text;
-}
+std::string hex5(std::uint32_t value) { return std::format("0x{:05X}", value); }
 
 bool is_flash(std::uint32_t addr) {
     return addr < K0rCpu::kFlashSize || (addr >= kMirrorBase && addr < K0rCpu::kRamBase);

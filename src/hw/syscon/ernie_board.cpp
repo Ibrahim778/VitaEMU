@@ -1,7 +1,7 @@
 #include "hw/syscon/ernie_board.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <string>
 
 #include "core/bus.h"
@@ -277,10 +277,7 @@ struct ErnieBoard::Parts {
     }
 
     void say(const char* what) {
-        char text[80];
-        std::snprintf(text, sizeof text, "%s at %llu us", what,
-                      static_cast<unsigned long long>(scheduler.now() / 1'000'000));
-        diag.event(Channel::Syscon, text);
+        diag.event(Channel::Syscon, std::format("{} at {} us", what, scheduler.now() / 1'000'000));
     }
 
     // Asked for the SoC's reset with every step, so not by the registers' addresses.

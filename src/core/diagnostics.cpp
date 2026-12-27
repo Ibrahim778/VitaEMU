@@ -2,21 +2,12 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstdio>
+#include <format>
+
 
 namespace vitaemu {
 
 static_assert(kChannels == static_cast<int>(Channel::Net) + 1);  // Net is the last one
-
-namespace {
-
-std::string hex8(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%08x", v);
-    return buf;
-}
-
-}  // namespace
 
 void Diagnostics::enable(Channel channel, bool on) { enabled_[static_cast<int>(channel)] = on; }
 
@@ -52,17 +43,9 @@ bool Diagnostics::masked(Addr addr, unsigned size) const {
 }
 
 std::string Diagnostics::format(const MmioRecord& r) {
-    char head[64];
-    if (r.control_bus) {
-        std::snprintf(head, sizeof head, "%08x %c%u control bus %04x ", r.pc, r.write ? 'W' : 'R', r.size * 8, r.addr);
-    } else {
-        std::snprintf(head, sizeof head, "%08x %c%u %08x ", r.pc, r.write ? 'W' : 'R', r.size * 8, r.addr);
-    }
-    if (r.masked)
-        return std::string(head) + "<masked>";
-    char value[12];
-    std::snprintf(value, sizeof value, "%0*x", static_cast<int>(r.size * 2), r.value);
-    return std::string(head) + value;
+    const std::string where = r.control_bus ? std::format("control bus {:04x}", r.addr) : std::format("{:08x}", r.addr);
+    const std::string value = r.masked ? "<masked>" : std::format("{:0{}x}", r.value, r.size * 2);
+    return std::format("{:08x} {}{} {} {}", r.pc, r.write ? 'W' : 'R', r.size * 8, where, value);
 }
 
 std::string Diagnostics::describe(const MmioRecord& r) const {
@@ -221,13 +204,7 @@ void Diagnostics::note_instructions(std::uint64_t count) {
     if (stopped_ || (w.instructions < stuck_window_ && waited < kPatience * stuck_window_))
         return;
     const auto name = [](std::uint64_t key) {
-        char buf[40];
-        if (key >> 32) {
-            std::snprintf(buf, sizeof buf, "control bus register %04x", static_cast<unsigned>(key & 0xFFFF));
-        } else {
-            std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(key));
-        }
-        return std::string(buf);
+        return key >> 32 ? std::format("control bus register {:04x}", key & 0xFFFF) : std::format("{:08x}", key);
     };
     std::string detail =
         (w.name.empty() ? std::string() : w.name + ": ") + "the program has only been reading " + name(w.key[0]);

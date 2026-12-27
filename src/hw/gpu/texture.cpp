@@ -1,4 +1,5 @@
 #include "hw/gpu/texture.h"
+#include "common/hex.h"
 #include "core/ram_gate.h"
 
 #include <algorithm>
@@ -25,11 +26,6 @@ std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
 }
 
 namespace {
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%x", static_cast<unsigned>(v));
-    return text;
-}
 
 enum class Layout { Swizzled = 0, Linear = 3, Tiled = 4, Strided = 6 };
 enum Format : std::uint32_t {
@@ -144,7 +140,7 @@ Info info_of(std::uint32_t format) {
     case kP8: return {8, 4, true};
     case kU888: return {24, 3, true};
     case kS888: return {24, 3, false};
-    default: throw GpuUnknown("a texture of format " + hex(format));
+    default: throw GpuUnknown("a texture of format " + hex_number(format, 1));
     }
 }
 
@@ -470,7 +466,7 @@ std::array<float, 4> values_of(const Shape& s, const std::uint8_t* from) {
             c[2] = small_float(raw >> 21, 6);
         }
         break;
-    default: throw GpuUnknown("a texture of format " + hex(s.format));
+    default: throw GpuUnknown("a texture of format " + hex_number(s.format, 1));
     }
     return c;
 }
@@ -708,7 +704,7 @@ Shape shape_of(const TextureWords& w) {
     s.channels = info.channels;
     s.wide = info.wide;
     s.high = info.high;
-    const std::string what = "a texture of format " + hex(s.format);
+    const std::string what = "a texture of format " + hex_number(s.format, 1);
     if (!has_order(s))
         throw GpuUnknown(what + " in the order " + std::to_string(s.swizzle));
     s.gamma = w[0] >> 27 & 3;
@@ -1492,7 +1488,7 @@ void begin(const TextureWords& words, const Shape& s, Texture& t) {
         s.levels > 1 ? static_cast<float>(std::min((words[3] >> 26 & 3) | (words[2] & 3) << 2, s.levels - 1)) : 0.0f;
     describe(s, t);
     if (words[0] >> 13 & 1 || (s.layout != Layout::Strided && words[0] >> 11 & 1))
-        throw GpuUnknown("a texture's filter " + hex(words[0] & 0x3C00));
+        throw GpuUnknown("a texture's filter " + hex_number(words[0] & 0x3C00, 1));
 }
 }  // namespace
 

@@ -2,6 +2,7 @@
 // tests_cortexm.cpp compares with the manual. Registered from tests.cpp.
 #include <algorithm>
 #include <cstdio>
+#include <format>
 #include <map>
 #include <memory>
 #include <random>
@@ -243,11 +244,8 @@ private:
 
 std::string text_of(const std::vector<std::uint16_t>& code) {
     std::string out;
-    char t[8];
-    for (std::uint16_t c : code) {
-        std::snprintf(t, sizeof t, "%04x ", c);
-        out += t;
-    }
+    for (const std::uint16_t c : code)
+        out += std::format("{:04x} ", c);
     return out;
 }
 

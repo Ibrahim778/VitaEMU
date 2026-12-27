@@ -1,7 +1,7 @@
 #include "host/usb/usb_host.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <utility>
 
 namespace vitaemu {
@@ -63,11 +63,7 @@ bool find_mtp(const Bytes& config, MtpEndpoints& out) {
     return false;
 }
 
-std::string ids(std::uint16_t vendor, std::uint16_t product) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%04X:%04X", vendor, product);
-    return text;
-}
+std::string ids(std::uint16_t vendor, std::uint16_t product) { return std::format("{:04X}:{:04X}", vendor, product); }
 
 }  // namespace
 

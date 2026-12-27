@@ -1,9 +1,10 @@
 #include "hw/emmc/card.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <iterator>
 #include <string>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -21,12 +22,6 @@ void put_bits(std::array<std::uint8_t, 16>& reg, unsigned offset, unsigned count
             reg[bit / 8] &= static_cast<std::uint8_t>(~mask);
         }
     }
-}
-
-std::string hex32(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%08x", v);
-    return buf;
 }
 
 }  // namespace
@@ -97,7 +92,7 @@ void EmmcCard::take(ByteSpan data) {
 
 bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
     reply = Reply{};
-    diag_.event(Channel::Emmc, "emmc CMD" + std::to_string(index) + " " + hex32(argument));
+    diag_.event(Channel::Emmc, "emmc CMD" + std::to_string(index) + " " + hex_digits(argument));
     const auto rca = static_cast<std::uint16_t>(argument >> 16);
     const auto r1 = [&](Kind kind = Kind::R1) {
         reply.kind = kind;
@@ -184,7 +179,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
     // Everything else needs the card selected.
     static constexpr unsigned kKnown[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
     if (std::ranges::find(kKnown, index) == std::end(kKnown))
-        return stop(index, "this command is not modelled (argument " + hex32(argument) + ")");
+        return stop(index, "this command is not modelled (argument " + hex_digits(argument) + ")");
     if (state_ != State::Transfer)
         return stop(index, "sent to a card that is not selected");
 
@@ -196,7 +191,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         if (access != 3 || (field != 175 && field != 183 && field != 185)) {
             return stop(index,
                         "a switch other than a write of the erase group size, the bus width or the timing (argument " +
-                            hex32(argument) + ")");
+                            hex_digits(argument) + ")");
         }
         r1(Kind::R1b);
         ext_csd_[field] = static_cast<std::uint8_t>(value);
@@ -238,7 +233,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return true;
     case 23:  // SET_BLOCK_COUNT
         if ((argument & 0xFFFF) == 0 || (argument >> 16) != 0)
-            return stop(index, "a block count of " + hex32(argument));
+            return stop(index, "a block count of " + hex_digits(argument));
         r1();
         block_count_ = argument;
         return true;

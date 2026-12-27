@@ -1,5 +1,6 @@
 // MeP core tests: hand-assembled programs run on the interpreter.
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <set>
 #include <string>
@@ -982,9 +983,8 @@ TEST(mep_trace_masked) {
     });
     CHECK(rig.cpu.gpr[1] == 0xCAFEF00D && rig.cpu.gpr[3] == 0x1234);  // the program still gets the value
     CHECK(lines.size() == 3);
-    char pc_text[16];
-    std::snprintf(pc_text, sizeof pc_text, "%08x", first);
-    CHECK(lines[0].find("<masked>") != std::string::npos && lines[0].find(pc_text) != std::string::npos);
+    CHECK(lines[0].find("<masked>") != std::string::npos &&
+          lines[0].find(std::format("{:08x}", first)) != std::string::npos);
     CHECK(lines[1].find("00001234") != std::string::npos);
     CHECK(lines[2].find("control bus") != std::string::npos && lines[2].find("0401") != std::string::npos);
     for (const std::string& line : lines)

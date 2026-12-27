@@ -1,11 +1,12 @@
 #include "hw/soc/sdif.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -25,12 +26,6 @@ constexpr unsigned kAskStatus = 13;
 // Bits of a command and of a short answer, of a long one, clocks between the two (2 to 64 are allowed) and those
 // after which the host waits no longer.
 constexpr unsigned kCommandBits = 48, kLongBits = 136, kUntilAnswer = 8, kNoAnswer = 64;
-
-std::string hex32(std::uint32_t v) {
-    char buf[12];
-    std::snprintf(buf, sizeof buf, "%08x", v);
-    return buf;
-}
 
 // The data lines that the host control register chooses.
 unsigned data_lines(std::uint32_t host_control) {
@@ -384,7 +379,7 @@ void Sdif::run_command(std::uint16_t command) {
             for (const auto& [at, take] : parts) {
                 const std::span<std::uint8_t> part(data.data() + offset, take);
                 if (!(to_card ? bus_.read_block(at, part) : bus_.write_block(at, part))) {
-                    diag_.stop("sdif", "an ADMA2 target at " + hex32(at) + " crosses out of its memory");
+                    diag_.stop("sdif", "an ADMA2 target at " + hex_digits(at) + " crosses out of its memory");
                     return;
                 }
                 offset += take;
@@ -424,13 +419,13 @@ bool Sdif::adma_parts(std::size_t size, Parts& parts) {
     while (covered < size) {
         std::uint8_t d[8];
         if (!bus_.read_block(at, d)) {
-            diag_.stop("sdif", "the ADMA2 table at " + hex32(at) + " is not in memory");
+            diag_.stop("sdif", "the ADMA2 table at " + hex_digits(at) + " is not in memory");
             return false;
         }
         const std::uint8_t attr = d[0];
         // Valid, and a transfer (act = 2). Links and reserved kinds are not modelled.
         if (!(attr & 0x01) || (attr & 0x30) != 0x20) {
-            diag_.stop("sdif", "ADMA2 descriptor at " + hex32(at) + " is not a valid transfer descriptor");
+            diag_.stop("sdif", "ADMA2 descriptor at " + hex_digits(at) + " is not a valid transfer descriptor");
             return false;
         }
         std::size_t length = d[2] | d[3] << 8;
@@ -441,8 +436,8 @@ bool Sdif::adma_parts(std::size_t size, Parts& parts) {
         std::uint8_t probe[1];
         const std::uint64_t last = std::uint64_t{target} + take - 1;
         if (last > 0xFFFFFFFFu || !bus_.read_block(target, probe) || !bus_.read_block(static_cast<Addr>(last), probe)) {
-            diag_.stop("sdif", "an ADMA2 descriptor's target, " + std::to_string(take) + " bytes at " + hex32(target) +
-                                   ", is not memory");
+            diag_.stop("sdif", "an ADMA2 descriptor's target, " + std::to_string(take) + " bytes at " +
+                                   hex_digits(target) + ", is not memory");
             return false;
         }
         parts.emplace_back(target, take);

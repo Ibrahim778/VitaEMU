@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include <cstdio>
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -25,12 +25,6 @@ constexpr unsigned kLongestChain = 65536;
 
 // Of the word about a bus error: who asked (the Cmep's group), a write or a read, and that nothing is there.
 constexpr std::uint32_t kMaster = 22u << 16, kWrite = 1u << 8, kRead = 2u << 8, kNothing = 1;
-
-std::string hex32(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", v);
-    return text;
-}
 
 // The hash that the mode bits of a function word name.
 HashKind hash_kind(std::uint32_t mode) {
@@ -124,7 +118,7 @@ void Bigmac::write(Addr offset, unsigned size, std::uint32_t value) {
         // does is not known, and it does nothing here (docs/STANDINS.md, 75).
         if (value > 3) {
             diag_.stop("unknown bigmac setting",
-                       "+0x104 written with " + hex32(value) + ": it has a bit for each of two channels");
+                       "+0x104 written with " + hex_number(value) + ": it has a bit for each of two channels");
         }
         return;
     }
@@ -147,7 +141,7 @@ bool Bigmac::refuse(Chan& ch, const Tag& tag, const std::string& why) {
     ch.status = kStatusRefused;
     // Shown to the user: the rules that refuse are this project's reading, so a wrong
     // one must not send the guest down its failure path unseen.
-    const std::string text = why + " (function " + hex32(tag.func) + ", key slot " + hex32(tag.keyslot) + ")";
+    const std::string text = why + " (function " + hex_number(tag.func) + ", key slot " + hex_number(tag.keyslot) + ")";
     if (events_) {
         events_("bigmac refused", text);
     } else {
@@ -158,7 +152,7 @@ bool Bigmac::refuse(Chan& ch, const Tag& tag, const std::string& why) {
 
 bool Bigmac::unknown(Chan& ch, const Tag& tag, const char* what) {
     ch.status = kStatusRefused;
-    diag_.stop("unknown bigmac function", "function " + hex32(tag.func) + " on channel " +
+    diag_.stop("unknown bigmac function", "function " + hex_number(tag.func) + " on channel " +
                                               std::to_string(&ch - channels_.data()) +
                                               (what ? std::string(": ") + what : std::string()));
     return false;
@@ -168,7 +162,7 @@ bool Bigmac::unknown(Chan& ch, const Tag& tag, const char* what) {
 // model lacks.
 bool Bigmac::lost(Chan& ch, const Tag& tag, Addr addr, std::size_t size, bool write, std::uint32_t how) {
     const std::string text = std::string(write ? "write of " : "read of ") + std::to_string(size) + " bytes at " +
-                             hex32(addr) + ", function " + hex32(tag.func);
+                             hex_number(addr) + ", function " + hex_number(tag.func);
     const std::optional<Addr> hole = reports_ ? bus_.hole(addr, size) : std::nullopt;
     if (!hole) {
         ch.status = kStatusRefused;

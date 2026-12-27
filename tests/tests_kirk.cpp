@@ -1,6 +1,6 @@
 // KIRK, the PSP side's crypto engine, with keys and a curve that are made up here.
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <map>
 #include <memory>
 #include <string>
@@ -152,9 +152,7 @@ const Toy& toy() {
 std::string line(const std::string& name, ByteSpan value) {
     std::string out = name + " = binascii.a2b_hex('";
     for (std::uint8_t byte : value) {
-        char digits[3];
-        std::snprintf(digits, sizeof digits, "%02x", byte);
-        out += digits;
+        out += std::format("{:02x}", byte);
     }
     return out + "')\n";
 }

@@ -1,10 +1,11 @@
 #include "hw/board/memory_stick.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "common/hex.h"
 
 namespace vitaemu {
 namespace {
@@ -16,12 +17,6 @@ constexpr std::size_t kInfoAt = 0x1A0, kInfoSize = 96, kIdAt = 64;
 constexpr std::uint64_t kMostSectors = 1ull << 26;  // 32 GB
 constexpr std::uint32_t kMostBlocks = 0xF800;
 constexpr std::uint32_t kCardBlock = 32;  // sectors
-
-std::string hex2(unsigned v) {
-    char buf[8];
-    std::snprintf(buf, sizeof buf, "%02x", v);
-    return buf;
-}
 
 std::uint32_t big32(const std::uint8_t* p) { return std::uint32_t{p[0]} << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
@@ -178,13 +173,13 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         if (data.size() != window_[3])
             break;
         if (first < kParameters || first + data.size() > registers_.size()) {
-            not_modelled("a write to register " + hex2(first));
+            not_modelled("a write to register " + hex_digits(first, 2));
             return false;
         }
         std::ranges::copy(data, registers_.begin() + first);
         if (first == kParameters) {
             if (data[0] & ~kSerial)
-                not_modelled("the bus of register 10's value " + hex2(data[0]));
+                not_modelled("the bus of register 10's value " + hex_digits(data[0], 2));
             width_ = data[0] & kSerial ? 1 : 4;
         }
         return true;
@@ -225,13 +220,13 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         return true;
     default: break;
     }
-    not_modelled("a packet " + hex2(packet) + " of " + std::to_string(data.size()) + " bytes to it");
+    not_modelled("a packet " + hex_digits(packet, 2) + " of " + std::to_string(data.size()) + " bytes to it");
     return false;
 }
 
 void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t address) {
     if (diag_.wants(Channel::Emmc))
-        diag_.event(Channel::Emmc, "memory stick: command " + hex2(command));
+        diag_.event(Channel::Emmc, "memory stick: command " + hex_digits(command, 2));
     left_ = 0;
     writing_ = false;
     auth_command_ = 0;
@@ -277,7 +272,7 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
         auth_command_ = command;
         later(kData, kThink);
         return;
-    default: not_modelled("its command " + hex2(command));
+    default: not_modelled("its command " + hex_digits(command, 2));
     }
 }
 
@@ -295,7 +290,7 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
         if (out.size() != window_[1])
             break;
         if (first + out.size() > registers_.size()) {
-            not_modelled("a read of register " + hex2(first));
+            not_modelled("a read of register " + hex_digits(first, 2));
             return false;
         }
         registers_[1] = interrupt_;
@@ -344,7 +339,7 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
     }
     default: break;
     }
-    not_modelled("a packet " + hex2(packet) + " of " + std::to_string(out.size()) + " bytes from it");
+    not_modelled("a packet " + hex_digits(packet, 2) + " of " + std::to_string(out.size()) + " bytes from it");
     return false;
 }
 

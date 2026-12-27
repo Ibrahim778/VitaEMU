@@ -1,6 +1,6 @@
 // The instructions of the shader processor, taken apart.
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <unordered_map>
 
 #include "hw/gpu/usse.h"
@@ -65,10 +65,8 @@ struct Decoder {
     bool secondary;
 
     [[noreturn]] void unknown(const char* what = "") const {
-        char text[120];
-        std::snprintf(text, sizeof text, "shader instruction 0x%08x'%08x at 0x%08x%s%s", static_cast<unsigned>(high),
-                      static_cast<unsigned>(low), static_cast<unsigned>(at), *what ? ": " : "", what);
-        throw GpuUnknown(text);
+        throw GpuUnknown(
+            std::format("shader instruction 0x{:08x}'{:08x} at 0x{:08x}{}{}", high, low, at, *what ? ": " : "", what));
     }
     std::uint32_t h(unsigned top, unsigned bottom) const { return high >> bottom & ((2u << (top - bottom)) - 1); }
     std::uint32_t l(unsigned top, unsigned bottom) const { return low >> bottom & ((2u << (top - bottom)) - 1); }

@@ -1,7 +1,7 @@
 #include "firmware/installer.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <fstream>
 #include <map>
 
@@ -21,11 +21,7 @@ bool ends_with(const std::string& s, std::string_view suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-std::string segment_name(const std::string& file, int index) {
-    char suffix[16];
-    std::snprintf(suffix, sizeof suffix, ".seg%02d", index);
-    return file + suffix;
-}
+std::string segment_name(const std::string& file, int index) { return std::format("{}.seg{:02}", file, index); }
 
 // Decrypts an SCE container and writes its segments next to each other in `dir`.
 // Returns the segment indices written.
@@ -104,10 +100,8 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     fs::create_directories(raw_dir);
     fs::create_directories(dec_dir);
 
-    char line[160];
-    std::snprintf(line, sizeof line, "PUP format %u, firmware 0x%08X, build %u, %zu entries", pup.format_version,
-                  pup.firmware_version, pup.build, pup.entries.size());
-    report.log.emplace_back(line);
+    report.log.push_back(std::format("PUP format {}, firmware 0x{:08X}, build {}, {} entries", pup.format_version,
+                                     pup.firmware_version, pup.build, pup.entries.size()));
 
     // One payload image per group: multi-part packages share a group named after their
     // kind and are joined in part order; a single-part package is its own group.
@@ -125,9 +119,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             report.failures.push_back("entry " + entry.name + ": " + e.what());
             continue;
         }
-        std::snprintf(line, sizeof line, "  PUP/%s (type 0x%llx, %llu bytes)", entry.name.c_str(),
-                      static_cast<unsigned long long>(entry.type), static_cast<unsigned long long>(entry.size));
-        report.log.emplace_back(line);
+        report.log.push_back(std::format("  PUP/{} (type 0x{:x}, {} bytes)", entry.name, entry.type, entry.size));
 
         if (!ends_with(entry.name, ".pkg"))
             continue;

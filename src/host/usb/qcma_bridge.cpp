@@ -4,7 +4,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
+#include <format>
 #include <new>
 #include <utility>
 
@@ -81,11 +81,7 @@ void add_message(Bytes& out, std::uint32_t type, const MtpMessage& m, std::size_
         add32(out, m.parameters[i]);
 }
 
-std::string name_of(std::uint16_t code) {
-    char text[8];
-    std::snprintf(text, sizeof(text), "0x%04X", code);
-    return text;
-}
+std::string name_of(std::uint16_t code) { return std::format("0x{:04X}", code); }
 
 }  // namespace
 

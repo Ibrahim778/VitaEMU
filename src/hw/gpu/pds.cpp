@@ -1,6 +1,6 @@
 #include "hw/gpu/pds.h"
 
-#include <cstdio>
+#include "common/hex.h"
 
 namespace vitaemu {
 
@@ -8,11 +8,6 @@ namespace {
 constexpr std::uint32_t kHalt = 0xAF00'0000;
 constexpr unsigned kIterate = 2, kLoad = 3, kTexture = 4, kShader = 5, kState = 6;  // where a move sends its words
 
-std::string hex(std::uint32_t v) {
-    char text[16];
-    std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
-    return text;
-}
 }  // namespace
 
 PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
@@ -42,7 +37,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             if (memory.word(at + data * 16 + 4 * n + 4) == (code ^ 0x0001'0040)) {
                 for (const std::uint32_t next : {code ^ 0x0001'0040, 0xF730'1030u, 0x4760'6070u}) {
                     if (const std::uint32_t word = memory.word(at + data * 16 + 4 * ++n); word != next)
-                        throw GpuUnknown("PDS instruction " + hex(word));
+                        throw GpuUnknown("PDS instruction " + hex_number(word));
                 }
             }
             continue;
@@ -53,7 +48,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             continue;
         }
         if (code >> 27)
-            throw GpuUnknown("PDS instruction " + hex(code));
+            throw GpuUnknown("PDS instruction " + hex_number(code));
         // Two words of each bank are at hand; four fields choose among them.
         const auto from = [&](std::uint32_t which) {
             return (which & 2 ? bank1(code >> 12 & 63) : bank0(code >> 18 & 63))[which & 1];
@@ -67,7 +62,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             break;
         case kLoad:
             if (moved(1) >> 16)
-                throw GpuUnknown("a PDS load of " + hex(moved(1)));
+                throw GpuUnknown("a PDS load of " + hex_number(moved(1)));
             program.loads.push_back({moved(0), (moved(1) & 0xFF) + 1, moved(1) >> 8 & 0xFF, 0});
             break;
         case kTexture: {
@@ -78,7 +73,7 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             input->format = code >> 4 & 3;
             input->partial = code >> 6 & 1;
             if (code & 0xF80)
-                throw GpuUnknown("PDS instruction " + hex(code));
+                throw GpuUnknown("PDS instruction " + hex_number(code));
             input->texture = {from(0), from(1), from(2), from(3)};
             break;
         }
@@ -94,14 +89,14 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             const std::uint32_t which = code >> 18 & 31;
             const std::uint32_t to = moved(1);
             if (which > 1 || (code & 0xCC0) || (code >> 4 & 3) != (code >> 8 & 3) || !(code & 0x200) || (to & ~0xFF00u))
-                throw GpuUnknown("PDS instruction " + hex(code) + " with " + hex(to));
+                throw GpuUnknown("PDS instruction " + hex_number(code) + " with " + hex_number(to));
             const PdsNumber number{to >> 8, which == 1};
             if (program.numbers.empty() ||
                 program.numbers.back() != number)  // the library has the last one three times
                 program.numbers.push_back(number);
             break;
         }
-        default: throw GpuUnknown("PDS instruction " + hex(code));
+        default: throw GpuUnknown("PDS instruction " + hex_number(code));
         }
     }
     throw GpuUnknown("a PDS program without an end");

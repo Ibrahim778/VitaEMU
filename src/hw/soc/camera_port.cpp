@@ -1,6 +1,6 @@
 #include "hw/soc/camera_port.h"
 
-#include <cstdio>
+#include <format>
 #include <utility>
 
 #include "common/bytes.h"
@@ -76,15 +76,10 @@ void CameraPort::wait() {
 
 void CameraPort::picture() {
     const auto stop = [&](const char* why) {
-        char text[200];
-        std::snprintf(
-            text, sizeof text,
-            "%s: %s: input 0x%08x, output 0x%08x, order 0x%x, %u by %u from %u, %u, window 0x%x, buffers 0x%x", name(),
-            why, static_cast<unsigned>(at(kInput)), static_cast<unsigned>(at(kOutput)),
-            static_cast<unsigned>(at(kOrder)), static_cast<unsigned>(at(kWidth)), static_cast<unsigned>(at(kHeight)),
-            static_cast<unsigned>(at(kLeft)), static_cast<unsigned>(at(kTop)), static_cast<unsigned>(at(kWindow)),
-            static_cast<unsigned>(at(kLast)));
-        diag_.stop("unknown camera mode", text);
+        diag_.stop("unknown camera mode", std::format("{}: {}: input 0x{:08x}, output 0x{:08x}, order 0x{:x}, {} by {} "
+                                                      "from {}, {}, window 0x{:x}, buffers 0x{:x}",
+                                                      name(), why, at(kInput), at(kOutput), at(kOrder), at(kWidth),
+                                                      at(kHeight), at(kLeft), at(kTop), at(kWindow), at(kLast)));
     };
     const unsigned width = at(kWidth);
     const unsigned height = at(kHeight);

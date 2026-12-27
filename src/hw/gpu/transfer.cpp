@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstring>
+#include <format>
 
 #include "hw/gpu/gpu_time.h"
 
@@ -22,9 +23,7 @@ using Channels = std::array<unsigned, 4>;            // red, green, blue, alpha
 
 [[noreturn]] void refuse(const char* what) { throw GpuUnknown(std::string("a transfer ") + what); }
 [[noreturn]] void refuse(const char* what, std::uint32_t value) {
-    char text[16];
-    std::snprintf(text, sizeof text, " 0x%x", static_cast<unsigned>(value));
-    throw GpuUnknown(std::string("a transfer ") + what + text);
+    throw GpuUnknown(std::format("a transfer {} 0x{:x}", what, value));
 }
 
 enum class Kind { Colour, Yuv, Raw };

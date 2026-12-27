@@ -1,6 +1,6 @@
 #include "hw/board/oled_panel.h"
 
-#include <cstdio>
+#include <format>
 
 namespace vitaemu {
 
@@ -89,9 +89,7 @@ void OledPanel::command(std::uint8_t code) {
     }
     if (sets_picture(code))
         return;
-    char text[64];
-    std::snprintf(text, sizeof text, "oled panel: command 0x%02x", code);
-    diag_.stop("unknown panel command", text);
+    diag_.stop("unknown panel command", std::format("oled panel: command 0x{:02x}", code));
 }
 
 std::uint8_t OledPanel::answer(std::uint8_t code, unsigned at) const {

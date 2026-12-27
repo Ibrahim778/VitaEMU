@@ -1,6 +1,6 @@
 #include "cpu/arm/arm_monitor.h"
 
-#include <cstdio>
+#include <format>
 #include <optional>
 #include <string>
 
@@ -120,10 +120,8 @@ void ArmMonitor::check() const {
         return;
     for (unsigned n = 0; n < kEvents; n++) {
         if ((enabled_ >> n & 1) && !count_of(counters_[n].event, {})) {
-            char text[80];
-            std::snprintf(text, sizeof text, "the performance monitor is to count event 0x%02x, which is not modelled",
-                          counters_[n].event);
-            throw Refused(text);
+            throw Refused(std::format("the performance monitor is to count event 0x{:02x}, which is not modelled",
+                                      counters_[n].event));
         }
     }
 }

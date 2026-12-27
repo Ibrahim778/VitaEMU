@@ -1,7 +1,7 @@
 #include "host/kit/kit_loader.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <stdexcept>
 
 #include "hw/devkit/deci4p.h"
@@ -99,9 +99,7 @@ std::string loader_error(std::uint32_t error) {
     case 0x30083: words = "the kit does not do this in its present mode"; break;
     default: break;
     }
-    char text[160];
-    std::snprintf(text, sizeof text, "%s (0x%x)", words, static_cast<unsigned>(error));
-    return text;
+    return std::format("{} (0x{:x})", words, error);
 }
 
 }  // namespace vitaemu

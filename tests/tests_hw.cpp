@@ -1,6 +1,6 @@
 // Tests of the Cmep's devices on their own, through their registers. None needs firmware.
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <memory>
 #include <string>
 #include <vector>
@@ -650,9 +650,7 @@ TEST(bigmac_unknown_stops) {
         (void)rig.op(func, kRam, kRam + 0x100, 16);
         CHECK(rig.diag.stopped() && rig.diag.report().kind == "unknown bigmac function");
         CHECK(rig.diag.report().pc == 0x800123);
-        char word[16];
-        std::snprintf(word, sizeof word, "%08x", func);
-        CHECK(rig.diag.report().detail.find(word) != std::string::npos);
+        CHECK(rig.diag.report().detail.find(std::format("{:08x}", func)) != std::string::npos);
         CHECK(rig.get(kRam + 0x100, 32) == Bytes(32, 0));
     }
     {
@@ -849,8 +847,7 @@ TEST(bigmac_rng_masked) {
     rig.external_key(hex("deadbeefcafef00d0123456789abcdef"));
     rig.put(kRam, ramp(16, 0));
     CHECK(rig.op(0x2181, kRam, kRam + 0x100, 16) == 0);
-    char text[16];
-    std::snprintf(text, sizeof text, "%08x", word);
+    const std::string text = std::format("{:08x}", word);
     CHECK(lines.size() >= 5);
     for (const std::string& line : lines) {
         CHECK(line.find(text) == std::string::npos);
