@@ -14,7 +14,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Cortex-M3 | the motion sensor chip | yes | `motion` |
 | Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
 | USSE, for the microkernel | the GPU's own control program | yes | `gpu` |
-| USSE, for shader programs | the GPU's shader cores | not yet | |
+| USSE, for shader programs | the GPU's shader cores | yes, with AVX2 | `gpu` |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
 Windows; elsewhere everything but the ARM is interpreted.
@@ -175,3 +175,29 @@ goes up whenever that may have happened, and a block that finds another count th
 
 It is a small program: on the home screen it runs about 650,000 instructions a second. Ten seconds of that took the main thread 17.2 s, and 17.8 s with this program
 interpreted, on a PC that was busy with other things.
+
+## How a shader is translated
+
+`src/hw/gpu/usse_translator.cpp`. A shader does the same for many pixels or vertices, up to 64 lanes at a time. Interpreted, one instruction after
+the other goes over all lanes, eight at a time with AVX2, and leaves what it gives in memory. Translated, the whole program goes over eight lanes before the next
+eight, and what one instruction hands to the next stays in the PC's registers.
+
+**One description for both.** What an instruction does is written once (`usse_kernels.inc`, `chip_eights.inc`, `lane_eights.inc`), with the
+compiler's functions for AVX2. The interpreter includes these files as they are. The translator includes them a second time (`usse_recorder.cpp`) with functions of the same names that
+compute nothing and note down which instruction it would have been. So the chip's own rounding, of which there is much, is there only once.
+
+**From the notes to machine code** (`eight_code.cpp`): what follows from constants is worked out, the same value is made only once, and what is written over
+before anybody reads it is left out. Then values get the PC's 16 registers; where there are too few, the one that is needed again last goes to memory. Cases that hardly ever
+occur, such as an infinity, are written behind the program and jumped to.
+
+**When.** A program is translated once it has run a hundred times, by whichever thread draws with it then. It makes no difference to the picture when that is.
+A program whose uniforms are worked into it (`UsseMachine::settle`) counts as one of its own.
+
+**Pieces.** Where a program branches, and at instructions that there is no such description for, one stretch of code ends and another one begins; what
+is in between is done as before. Every stretch exists twice: for all lanes, and for those that take part.
+
+**Left to the interpreter's functions** are textures, memory, slopes, tests, whole-number products and blends of 10-bit fixed point.
+
+Random programs run both ways, with branches, loops and predicates, and give the same in every register. So do all the shader and picture tests if every
+program is translated at once. A start of 31 seconds took all threads together 90 to 103 s of processor time, and 118 to 121 s with the shaders and the microkernel interpreted, on
+a PC that was busy with other things.

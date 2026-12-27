@@ -222,6 +222,9 @@ add_library(vitaemu_ernie STATIC
     src/hw/gpu/usse.cpp
     src/hw/gpu/usse_decode.cpp
     src/hw/gpu/usse_eights.cpp
+    src/hw/gpu/eight_code.cpp
+    src/hw/gpu/usse_recorder.cpp
+    src/hw/gpu/usse_translator.cpp
     src/hw/gpu/lanes.cpp
     src/hw/gpu/planes.cpp
     src/hw/gpu/chip_floats.cpp
@@ -433,7 +436,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_hw.cpp tests/tests_gic.cpp tests/tests_machine.cpp tests/tests_storage_hw.cpp tests/tests_syscon.cpp tests/tests_secure.cpp
     tests/tests_arm.cpp tests/tests_skbl.cpp tests/tests_syscon_update.cpp tests/tests_k0r.cpp tests/tests_k0r_runs.cpp tests/k0r_cases.cpp tests/tests_ernie.cpp
     tests/tests_gpu.cpp tests/tests_gpu_events.cpp tests/tests_gpu_event_runs.cpp tests/tests_gpu_units.cpp tests/tests_gpu_time.cpp
-    tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_gpu_draw.cpp
+    tests/tests_gpu_transfer.cpp tests/tests_gpu_textures.cpp tests/tests_usse.cpp tests/tests_usse_translated.cpp tests/tests_gpu_draw.cpp
     tests/tests_board.cpp
     tests/tests_sound.cpp
     tests/tests_lane.cpp
@@ -611,6 +614,7 @@ foreach(t
         gpu_usse_functions gpu_usse_repeats gpu_usse_pairs gpu_usse_branches gpu_usse_memory gpu_usse_textures gpu_usse_texture_forms gpu_usse_fixed_point gpu_usse_fixed_sums gpu_usse_four_bytes gpu_usse_packs_as_measured gpu_usse_shorts gpu_usse_local_memory gpu_usse_byte_tests gpu_usse_unknown
         gpu_texture_layouts gpu_texture_formats gpu_texture_planes gpu_texture_sampling gpu_texture_levels gpu_texture_eight_agree gpu_texture_changes gpu_usse_lanes_agree gpu_usse_eights_agree gpu_usse_special_values gpu_usse_moved_halves gpu_usse_which_core gpu_usse_settled gpu_usse_powers gpu_shader_floats gpu_corner_reciprocal gpu_lanes gpu_picture gpu_picture_same_every_way gpu_picture_again gpu_kept_tiles_limit gpu_picture_over_itself gpu_picture_only_places gpu_picture_copies gpu_picture_samples gpu_samples_mean gpu_picture_interpolates gpu_picture_to_the_bit gpu_picture_coordinates gpu_picture_formats gpu_picture_depth_and_clip gpu_picture_cut gpu_picture_behind_the_eye gpu_picture_unknown gpu_microkernel gpu_queue_order gpu_picture_apart gpu_picture_apart_textures gpu_picture_apart_small gpu_picture_many_vertices gpu_picture_vertex_texture gpu_picture_vertex_registers gpu_picture_one_colour gpu_picture_unseen_texture gpu_picture_apart_fails ram_gate_waits
         gpu_usse_phases gpu_usse_index_registers gpu_usse_index_of_floats gpu_usse_kept_and_stepped
+        gpu_usse_translated gpu_usse_translated_apart gpu_usse_translated_settled gpu_usse_translated_when
         gpu_texture_failed_later gpu_texture_forgotten_meanwhile
         gpu_transfer_copy gpu_transfer_formats gpu_transfer_yuv gpu_transfer_layouts gpu_transfer_key gpu_transfer_fill gpu_transfer_halve
         gpu_transfer_unknown gpu_transfer_order gpu_transfer_kick

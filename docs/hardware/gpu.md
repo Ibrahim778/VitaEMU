@@ -795,6 +795,8 @@ A program runs for up to 64 vertices or pixels (lanes) at once.
   they were such a square, and the level of a texture is 0.
 - With AVX2 the common instructions go eight lanes at a time (`usse_eights.cpp`), two 16-bit
   floats of one register at once. Where the operands are is looked up when the program is read.
+  A program that runs often is translated into machine code of the same instructions
+  ([translators.md](../translators.md#how-a-shader-is-translated)).
   Textures are read in the same way (`texture_eights.cpp`), and so are the values between the
   corners, the depth test and the samples' mean (`lanes.cpp`).
 - What follows from constants alone is worked out once for each draw (`UsseMachine::settle`). A
@@ -935,7 +937,7 @@ renderer that has never drawn before.
 
 The plain way gives the same bits, and stays for everything else and for processors without
 AVX2. `gpu_usse_eights_agree` compares both for some 18,000 made-up instructions of all formats,
-`gpu_usse_settled` programs before and after `settle`, `gpu_picture_same_every_way` whole
+`gpu_usse_translated` and its like translated programs with interpreted ones, `gpu_usse_settled` programs before and after `settle`, `gpu_picture_same_every_way` whole
 pictures with 1 and 16 threads, with and without AVX2.
 
 What it takes, as processor cycles for a scene (millions, scenes recorded with 2f66450 and replayed

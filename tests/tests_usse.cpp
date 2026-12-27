@@ -8,6 +8,7 @@
 #include "hw/gpu/lanes.h"
 #include "hw/gpu/usse.h"
 #include "gpu_world.h"
+#include "random_shaders.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -232,19 +233,8 @@ void gpu_usse_lanes_agree() {
 void gpu_usse_eights_agree() {
     using Operation = UsseInstruction::Operation;
     using Bank = UsseOperand::Bank;
-    std::mt19937 random(7);
-    const auto below = [&](unsigned n) { return static_cast<unsigned>(random() % n); };
-    const float odd[] = {0.0f, -0.0f, 0.5f, -0.5f, 1.0f, 65504.0f, -3.0f, 1e20f, -1e20f, INFINITY, -INFINITY, NAN, 254.5f, -130.5f, 0.00196f, 1e-40f};
-    const auto number = [&](bool half) -> std::uint32_t {
-        if (below(16) == 0)  // any bits at all: other formats, and what is not a number in other ways
-            return below(4) ? random() : 0x7F80'0000 | random();
-        const auto one = [&] { return below(8) ? static_cast<float>(random() % 4000) / 1000.0f - 1.5f : odd[below(16)]; };
-        return half ? to_half(one()) | to_half(one()) << 16 : bits(one());
-    };
-    constexpr Operation kFloats[] = {Operation::Mad, Operation::Mul,        Operation::Add,            Operation::Fraction, Operation::Min,  Operation::Max,
-                                     Operation::Dot, Operation::Reciprocal, Operation::ReciprocalRoot, Operation::Log2,     Operation::Exp2, Operation::Move};
-    constexpr Operation kWords[] = {Operation::And, Operation::Or, Operation::Xor, Operation::ShiftLeft, Operation::RotateLeft, Operation::ShiftRight, Operation::ShiftRightSigned};
-    constexpr UsseFormat kFormats[] = {UsseFormat::F16, UsseFormat::F32, UsseFormat::U8, UsseFormat::F16, UsseFormat::F32, UsseFormat::U8, UsseFormat::S8, UsseFormat::U16, UsseFormat::S16, UsseFormat::C10};
+    RandomShaders shaders(7);
+    const auto below = [&](unsigned n) { return shaders.below(n); };
     auto quick = std::make_unique<UsseMachine>(), plain = std::make_unique<UsseMachine>(), bare = std::make_unique<UsseMachine>();
     UsseMachine::Uniforms uniforms{};
     unsigned done = 0, taken = 0;
@@ -252,52 +242,17 @@ void gpu_usse_eights_agree() {
     for (unsigned round = 0; round < 6000; round++) {
         const bool halves = below(2) != 0;
         for (unsigned reg = 0; reg < 12; reg++) {
-            uniforms[reg] = number(halves);
+            uniforms[reg] = shaders.number(halves);
             for (unsigned n = 0; n < 64; n++) {
-                bare->temporary[reg][n] = quick->temporary[reg][n] = plain->temporary[reg][n] = number(halves);
-                bare->primary[reg][n] = quick->primary[reg][n] = plain->primary[reg][n] = number(halves);
-                bare->output[reg][n] = quick->output[reg][n] = plain->output[reg][n] = number(halves);
+                bare->temporary[reg][n] = quick->temporary[reg][n] = plain->temporary[reg][n] = shaders.number(halves);
+                bare->primary[reg][n] = quick->primary[reg][n] = plain->primary[reg][n] = shaders.number(halves);
+                bare->output[reg][n] = quick->output[reg][n] = plain->output[reg][n] = shaders.number(halves);
             }
         }
         UsseProgram program;
         const unsigned count = 1 + below(5);
         for (unsigned k = 0; k < count; k++) {
-            UsseInstruction i{};
-            const unsigned kind = below(16);
-            const bool packs = kind < 3, blends = kind == 3, words = kind == 4 || kind == 5, floats = kind > 5;
-            i.operation = packs ? Operation::Pack : blends ? Operation::Blend : words ? kWords[below(7)] : kFloats[below(12)];
-            i.from = kFormats[below(packs ? 10 : 2)];
-            i.to = kFormats[below(packs ? 10 : 2)];
-            if (packs && below(2))
-                i.from = kFormats[below(2)];
-            i.normalize = below(2) != 0;
-            i.mask = static_cast<std::uint8_t>(1 + below(15));
-            i.single = floats && i.operation >= Operation::Reciprocal;
-            i.repeat = static_cast<std::uint8_t>(words ? 1 + below(4) : 1);
-            i.channels = static_cast<std::uint8_t>(1 + below(4));
-            i.with_next = floats && k + 1 < count && below(3) == 0 && !(k && program.instructions[k - 1].with_next);
-            for (UsseOperand& o : i.source) {
-                constexpr Bank kBanks[] = {Bank::Temporary, Bank::Primary, Bank::Output, Bank::Secondary, Bank::Internal, Bank::Constant, Bank::Immediate};
-                o.bank = kBanks[below(7)];
-                o.reg = static_cast<std::uint8_t>(o.bank == Bank::Internal ? below(3) : below(8));
-                o.value = number(halves);
-                o.negate = below(4) == 0, o.absolute = below(4) == 0;
-                for (std::uint8_t& s : o.swizzle)
-                    s = static_cast<std::uint8_t>(below(packs || below(2) ? 4 : 8));
-                if (below(3) == 0)
-                    o.swizzle = {0, 1, 2, 3};
-            }
-            if (packs)  // it has one order, for both of its sources
-                i.source[1].swizzle = i.source[0].swizzle;
-            constexpr Bank kTargets[] = {Bank::Temporary, Bank::Output, Bank::Primary, Bank::Internal};
-            i.target.bank = kTargets[below(blends || (packs && i.to != UsseFormat::F16 && i.to != UsseFormat::F32) ? 3 : 4)];
-            i.target.reg = static_cast<std::uint8_t>(i.target.bank == Bank::Internal ? below(3) : below(8));
-            using Of = UsseInstruction::Factor::Of;
-            for (auto* const side : {&i.colour, &i.alpha})
-                for (auto& f : *side)
-                    f = {static_cast<Of>(below(5)), below(2) != 0};
-            i.colour_meets = static_cast<std::uint8_t>(below(4)), i.alpha_meets = static_cast<std::uint8_t>(below(4));
-            program.instructions.push_back(i);
+            program.instructions.push_back(shaders.instruction(halves, k && program.instructions[k - 1].with_next, k + 1 < count));
         }
         // What comes after a pair's first is one that computes, and only what computes is a pair's.
         for (unsigned k = 1; k < count; k++)

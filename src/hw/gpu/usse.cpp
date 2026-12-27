@@ -2,6 +2,7 @@
 
 #include "hw/gpu/chip_floats.h"
 #include "hw/gpu/lanes.h"
+#include "hw/gpu/usse_translator.h"
 
 #include <algorithm>
 #include <bit>
@@ -1248,6 +1249,74 @@ void UsseMachine::run_apart(const UsseProgram& program, const std::vector<const 
     throw GpuUnknown("a shader that does not come to an end");
 }
 
+void UsseMachine::run_code(const UsseTranslation& translation, const std::uint8_t* code) {
+    translation.memory->enter(this, 4 * ((lanes_ + 7) & ~7u), code);
+}
+
+// The same as run_apart, piece by piece. No lane comes in, and none leaves, in the middle of one.
+void UsseMachine::run_pieces(const UsseProgram& program, const UsseTranslation& translation, const std::vector<const Texture*>& textures) {
+    alignas(32) Register at{};  // where each lane is, unless all are at `now`
+    const auto size = static_cast<std::uint32_t>(program.instructions.size());
+    const unsigned wide = (lanes_ + 7) & ~7u;
+    constexpr unsigned kLongest = 1 << 20;
+    bool together = true;
+    std::uint32_t now = 0;
+    for (unsigned steps = 0; steps < kLongest;) {
+        if (!together) {
+            const auto [least, most] = std::minmax_element(at.begin(), at.begin() + lanes_);
+            now = *least;
+            together = *least == *most;
+        }
+        if (now >= size)
+            return;
+        const UsseTranslation::Piece& piece = translation.pieces[translation.piece_of[now]];
+        steps += piece.end - piece.first;
+        if (piece.code[0]) {
+            if (!together)
+                for (unsigned n = 0; n < wide; n++) {
+                    active_[n] = at[n] == now ? ~0u : 0;
+                    at[n] = at[n] == now ? piece.end : at[n];
+                }
+            run_code(translation, piece.code[!together]);
+            now = piece.end;
+            continue;
+        }
+        const UsseInstruction& op = program.instructions[now];
+        const bool branches = op.operation == Operation::Branch;
+        if (together && op.when < 0) {
+            if (op.operation == Operation::Kill) {
+                marked_ = true;
+                std::fill_n(killed_.begin(), lanes_, ~0u);
+            } else if (!branches) {
+                all_ = true;
+                step(program, now, textures);
+            }
+            now = branches ? op.offset : now + 1;
+            continue;
+        }
+        bool all = true, any = false;
+        for (unsigned n = 0; n < lanes_; n++) {
+            const bool here = together || at[n] == now, takes_part = here && (op.when < 0 || (predicate_[static_cast<unsigned>(op.when)][n] != 0) != op.unless);
+            active_[n] = takes_part ? ~0u : 0;
+            all &= takes_part;
+            any |= takes_part;
+            if (here)
+                at[n] = takes_part && branches ? op.offset : now + 1;
+        }
+        together = together && !branches;
+        if (op.operation == Operation::Kill) {
+            marked_ = true;
+            for (unsigned n = 0; n < lanes_; n++)
+                killed_[n] |= active_[n];
+        } else if (!branches && any) {
+            all_ = all;
+            step(program, now, textures);
+        }
+        now++;
+    }
+    throw GpuUnknown("a shader that does not come to an end");
+}
+
 void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std::vector<const Texture*>& textures, unsigned lanes, GpuView* memory,
                       bool neighbours, const Register* counts) {
     const FlushDenormals flush;
@@ -1266,6 +1335,16 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
         killed_.fill(0);
         deep_.fill(0);
     }
+    const UsseTranslation* const translation = translated_by_default && program.runs ? program.runs->again(program) : nullptr;
+    const auto fill_sames = [&](bool registers_only) {
+        for (std::size_t n = 0; n < program.sames.size(); n++)
+            if (program.sames[n].is_register || !registers_only)
+                same_[n].fill(program.sames[n].is_register ? secondary[program.sames[n].value] : program.sames[n].value);
+    };
+    if (translation && translation->whole) {
+        fill_sames(true);
+        return run_code(*translation, translation->pieces[0].code[0]);
+    }
     for (unsigned n = 0; n < std::min(program.temporaries, kRegisters); n++)
         std::fill_n(temporary[n].begin(), wide, 0u);
     for (unsigned k = 0; k < 2 && program.reaches; k++)
@@ -1274,13 +1353,17 @@ void UsseMachine::run(const UsseProgram& program, Uniforms& secondary, const std
         for (auto& reg : internal_)
             for (Values& channel : reg)
                 std::fill_n(channel.begin(), wide, 0.0f);
-    for (std::size_t n = 0; n < program.sames.size(); n++)
-        same_[n].fill(program.sames[n].is_register ? secondary[program.sames[n].value] : program.sames[n].value);
+    fill_sames(false);
     if (program.splits) {
         for (Register& p : predicate_)
             p.fill(0);
-        run_apart(program, textures);
+        translation ? run_pieces(program, *translation, textures) : run_apart(program, textures);
         all_ = true;
+        return;
+    }
+    if (translation) {
+        for (const UsseTranslation::Piece& piece : translation->pieces)
+            piece.code[0] ? run_code(*translation, piece.code[0]) : step(program, piece.first, textures);
         return;
     }
     if (program.direct) {

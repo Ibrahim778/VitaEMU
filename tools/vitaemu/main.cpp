@@ -186,7 +186,7 @@ void usage(std::FILE* to) {
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
         "       sound and video), syscon (the system controller), mixers (those of the sound),\n"
         "       motion (the motion sensors' chip), psp (the PSP's processor), gpu (the GPU's\n"
-        "       microkernel) or all, separated by commas.\n"
+        "       microkernel and shader programs) or all, separated by commas.\n"
         "--measure says what each second on the machine's clock took to run, and at the end\n"
         "       gives a hash of the machine's memory, to compare two runs by. With --window it\n"
         "       runs as fast as it can; without --measure a window keeps to the PC's clock.\n"

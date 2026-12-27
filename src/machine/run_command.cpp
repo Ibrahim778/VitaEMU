@@ -31,6 +31,7 @@
 #include "hw/board/sound_track.h"
 #include "hw/devkit/pc_controller.h"
 #include "hw/gpu/event_core.h"
+#include "hw/gpu/usse_translator.h"
 #include "hw/soc/mixer_core.h"
 #include "hw/syscon/nvs_journal.h"
 #include "machine/cmep_machine.h"
@@ -227,7 +228,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     MixerCore::translated_by_default = !request.interpreted.mixers;
     CortexM3::translated_by_default = !request.interpreted.motion;
     Allegrex::translated_by_default = !request.interpreted.psp;
-    EventCore::translated_by_default = !request.interpreted.gpu;
+    EventCore::translated_by_default = UsseMachine::translated_by_default = !request.interpreted.gpu;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {
@@ -672,6 +673,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say("sd adapter: " + heard);
     if (request.measure) {
         say(meter.second(vm, time()));
+        if (const auto made = UsseTranslator::made(); made.programs)
+            say("measure: " + std::to_string(made.programs) + " shader programs translated, " + std::to_string(made.bytes / 1024) + " KB");
         say("measure: memory " + memory_hash(vm));
     }
 

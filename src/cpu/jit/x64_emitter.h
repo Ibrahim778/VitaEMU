@@ -174,6 +174,28 @@ public:
         byte(0xC0 | which << 3 | (r & 7));
         byte(by);
     }
+    // ---- the same for registers of 256 bits, with an operand more, which is xmm0 where there is none (VEX)
+    struct Wide {
+        std::uint8_t prefix;
+        std::uint32_t op;
+        bool w = false;
+    };
+    void wide(Wide i, unsigned to, unsigned first, Xmm second, bool half = false) {
+        vex(i, to, first, 0, second, half);
+        byte(0xC0 | (to & 7) << 3 | (second & 7));
+    }
+    void wide(Wide i, unsigned to, unsigned first, Mem second, bool half = false) {
+        vex(i, to, first, second.index == none ? 0 : second.index, second.base, half);
+        operand(to, second);
+    }
+    // Eight words from base + 4 * index, for which mask has to be all ones; it is 0 then. Three different registers.
+    void gather(Xmm to, Reg base, Xmm index, Xmm mask) {
+        vex({0x66, 0x0F'3890}, to, mask, index, base, false);
+        byte((to & 7) << 3 | 4);
+        byte(2 << 6 | (index & 7) << 3 | (base & 7));
+    }
+    void end_wide() { byte(0xC5); byte(0xF8); byte(0x77); }  // vzeroupper: before other code goes on
+
     void load64(Xmm to, Mem m) { vector(0xF3, 0x0F7E, to, m); }  // the upper half becomes 0
     void store64(Mem m, Xmm from) { vector(0x66, 0x0FD6, from, m); }
     void load128(Xmm to, Mem m) { vector(0xF3, 0x0F6F, to, m); }
@@ -222,6 +244,20 @@ private:
             byte(prefix);
         rex(wide, reg, index, base);
         opcode(op);
+    }
+    void vex(Wide i, unsigned reg, unsigned first, unsigned index, unsigned base, bool half) {
+        const unsigned map = i.op > 0xFFFF ? ((i.op >> 8 & 0xFF) == 0x38 ? 2 : 3) : 1;
+        const unsigned prefix = i.prefix == 0x66 ? 1 : i.prefix == 0xF3 ? 2 : i.prefix == 0xF2 ? 3 : 0;
+        const unsigned rest = (~first & 15) << 3 | (half ? 0 : 4) | prefix;
+        if (map == 1 && !i.w && index < 8 && base < 8) {
+            byte(0xC5);
+            byte((reg < 8 ? 0x80 : 0) | rest);
+        } else {
+            byte(0xC4);
+            byte((reg < 8 ? 0x80 : 0) | (index < 8 ? 0x40 : 0) | (base < 8 ? 0x20 : 0) | map);
+            byte((i.w ? 0x80 : 0) | rest);
+        }
+        byte(i.op & 0xFF);
     }
     void rr(bool wide, std::uint32_t op, Reg reg, Reg rm, bool byte_register = false) {
         rex(wide, reg, 0, rm, byte_register);

@@ -69,7 +69,7 @@ if nothing is said. The other processors only run their firmware, and parts whos
 the touch controllers and the kit's communication processor, are only models.
 
 How a processor's program is run is a choice of its own: the programs of the ARM and MeP cores, of the system controller,
-the audio mixers, the motion sensors' chip, the PSP's processor and the GPU's microkernel are translated into the PC's machine code, shader programs interpreted
+the audio mixers, the motion sensors' chip, the PSP's processor, the GPU's microkernel and the shader programs are translated into the PC's machine code
 ([translators.md](docs/translators.md)); `--interpreter all` has everything but the ARM interpreted.
 
 The GPU's microkernel, a program of the firmware's that runs on the GPU itself and takes the driver's
@@ -267,7 +267,7 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   the PC for each mixer; the model needs next to nothing, but leaves out the limiter and has filters of its own.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead
   of translated into the PC's own code, `--interpreter syscon` the system controller, `--interpreter mixers` those that mix the sound, `--interpreter motion` the motion sensors' chip,
-  `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel. That is slower and otherwise the
+  `--interpreter psp` the PSP's processor, `--interpreter gpu` the GPU's microkernel and the shader programs. That is slower and otherwise the
   same, to the last bit ([translators.md](docs/translators.md)). `all` is for every processor that has the choice.
 - `--window` shows the panel's picture as it changes. Closing the window ends the run. The console
   keeps to the PC's clock; where the PC is too slow for that, it does not hurry afterwards. The

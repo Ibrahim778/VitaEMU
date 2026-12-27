@@ -792,6 +792,7 @@ int main(int argc, char** argv) {
     register_gpu_time_tests(all);
     register_gpu_texture_tests(all);
     register_usse_tests(all);
+    register_usse_translated_tests(all);
     register_gpu_draw_tests(all);
     register_board_tests(all);
     register_display_tests(all);

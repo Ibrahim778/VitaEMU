@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -131,11 +132,18 @@ struct UsseEights {
         std::uint8_t channel = 0;           // of those that are computed
     };
     Kernel kernel = nullptr;                // none: not one of those that can be done so
+    // Which one that is, for whoever translates it (usse_recorder.h): floats channel by channel or two 16-bit
+    // ones at once, bits, bytes of floats in both ways, a blend; and chip: 32-bit floats the chip's way.
+    enum class Kind : std::uint8_t { Each, Twos, Bits, Bytes, BytesTwos, Blend } kind = Kind::Each;
+    UsseInstruction::Operation of = UsseInstruction::Operation::Move;
+    bool chip = false;
     bool apart = false;                     // one of a pair: it is only computed
     bool of_bytes = false;                  // it writes only these bits of one register
     std::uint8_t computed = 0, stored = 0, sources = 0;
     std::array<From, 12> from{};            // three for each channel, or two of them, or register that is computed; so many of them count
     std::array<To, 4> to{};
+    std::array<To, 4> later{};              // of one of a pair, where it goes once both have read; so many of them
+    std::uint8_t stored_later = 0;
     std::uint32_t bits = 0;                 // that are written, of bytes
     float scale = 1.0f;
     std::array<std::array<UsseInstruction::Factor, 2>, 2> factors{};  // of a blend: colour, alpha
@@ -151,6 +159,8 @@ inline constexpr unsigned kUsseIndexes = kUsseRegisters, kUsseKept = kUsseIndexe
 inline constexpr unsigned kUssePlace = kUsseGathered + 2 * 4 * 4, kUsseTile = kUssePlace + 2;
 inline constexpr unsigned kUsseTemporaries = kUsseTile + 1;
 
+class UsseRuns;
+struct UsseTranslation;
 struct UsseProgram {
     std::vector<UsseInstruction> instructions;
     std::vector<UsseEights> eights;  // one for each, or none at all
@@ -187,6 +197,7 @@ struct UsseProgram {
         std::uint32_t value = 0;
     };
     std::array<Result, 2> results{};
+    std::shared_ptr<UsseRuns> runs;  // how often it has run, and its machine code by then (usse_translator.h)
 };
 
 struct UsseCode {  // words that lie together
@@ -228,6 +239,9 @@ public:
     alignas(32) std::array<Register, kUsseTemporaries> temporary{};
     alignas(32) std::array<Register, kRegisters> primary{}, output{};
 
+    // Whether programs that run often are translated, or all are interpreted. The outcome is the same.
+    static inline bool translated_by_default = true;
+
     // Looks up what there is of a program once it is read. A program runs without it as well.
     static void prepare(UsseProgram& program);
     // Once it is known what is the same for all lanes: does what follows from that alone, on this
@@ -256,10 +270,13 @@ public:
     }
 
 private:
+    friend class UsseWriter;
     using Values = std::array<float, kLanes>;
     using Results = std::array<Values, 4>;
     void step(const UsseProgram& program, std::size_t number, const std::vector<const Texture*>& textures);
     void run_apart(const UsseProgram& program, const std::vector<const Texture*>& textures);
+    void run_code(const UsseTranslation& translation, const std::uint8_t* code);
+    void run_pieces(const UsseProgram& program, const UsseTranslation& translation, const std::vector<const Texture*>& textures);
     static bool look_up(UsseProgram& program, std::size_t number, UsseEights& out);
     static void find_results(UsseProgram& program, bool leaves_out);
     static std::uint32_t same_word(const UsseOperand& operand, unsigned offset);  // of a constant
@@ -295,6 +312,7 @@ private:
 
     static constexpr unsigned kSames = 64;
     alignas(32) std::array<std::array<std::uint32_t, 8>, kSames> same_{};
+    alignas(32) std::array<std::array<std::uint32_t, 8>, 64> spare_{};  // for what translated code has no register for
     alignas(32) std::array<std::array<Values, 4>, 4> internal_{};
     alignas(32) Results result_{}, held_{};
     alignas(32) Register active_{};      // all ones for the lanes that take part, when not all do
