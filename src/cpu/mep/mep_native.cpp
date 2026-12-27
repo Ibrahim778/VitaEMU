@@ -17,9 +17,84 @@ constexpr unsigned control_number(std::uint32_t op) { return (op & 1) << 4 | (op
 }  // namespace
 
 bool MepWriter::natively(const Insn& i) {
-    if (i.step.vector)
+    if (!i.step.vector && i.op != MepOp::vector_op)
+        return core_insn(i) || memory_insn(i) || vector_memory(i) || control_flow(i);
+    if (!like_.media_core || !VectorWriter::possible())
         return false;
-    return core_insn(i) || memory_insn(i) || vector_memory(i) || control_flow(i);
+    // Nothing of it stays if one part of it is not for here.
+    const Emitter e = e_;
+    const Homes homes = homes_;
+    const std::uint32_t access = access_;
+    const std::size_t stubs = stubs_.size();
+    if (bundle(i))
+        return true;
+    e_ = e;
+    homes_ = homes;
+    access_ = access;
+    stubs_.resize(stubs);
+    vector_.forget();
+    return false;
+}
+
+bool MepWriter::bundle(const Insn& i) {
+    Ivc2::Slot slot = i.part.slot;
+    if (i.step.vector)
+        return vector_insn(slot, i.part.first, i.part.second, slot == Ivc2::Slot::P0 && i.part.first ? nullptr : &i);
+    std::uint32_t insn = 0;
+    if (!Ivc2::from_core_form(i.step.op, i.step.ext, slot, insn))
+        return false;
+    return slot == Ivc2::Slot::P1 ? vector_insn(slot, 0, insn, nullptr) : vector_insn(slot, insn, 0, nullptr);
+}
+
+// All parts see the registers as they are before: so first both slots are worked out, then the
+// core's instruction, which may still be handed over as a whole, and then the results are kept.
+bool MepWriter::vector_insn(Ivc2::Slot slot, std::uint32_t first, std::uint32_t second, const Insn* beside) {
+    const bool move = slot == Ivc2::Slot::P0 && (first >> 8 & 0xFEF) == 0xF00;
+    if (move) {
+        Ivc2::Writes out;
+        if (!Ivc2{}.work_out(slot, first, like_.gpr, out) || (second && out.controls))
+            return false;  // both slots may change the same one
+    } else if (first && !vector_.work_out(slot, first)) {
+        return false;
+    }
+    if (second && !vector_.work_out(Ivc2::Slot::P1, second))
+        return false;
+    if (move)
+        vector_move(first);
+    if (!beside) {
+        vector_.commit();
+        return true;
+    }
+    if (core_insn(*beside) || memory_insn(*beside) || vector_memory(*beside)) {
+        vector_.commit();
+        return true;
+    }
+    // These may leave: before that the results are kept.
+    if (((beside->op == MepOp::bcpeq || beside->op == MepOp::bcpne) && vector_.changes_flags()) || beside->op == MepOp::repeat || beside->op == MepOp::erepeat)
+        return false;
+    vector_.commit();
+    return control_flow(*beside);
+}
+
+void MepWriter::vector_move(std::uint32_t insn) {
+    const unsigned low = insn >> 24, m = insn >> 20 & 15;
+    const bool out_of = insn & 0x10;
+    if (insn & 0x20) {
+        const unsigned n = (insn >> 6 & 3) << 4 | low;
+        if (out_of) {
+            e_.load(set(m), vector_.control(n));
+            return;
+        }
+        e_.mov(rax, get(m));
+        if (n == Ivc2::kCsar0 || n == Ivc2::kCsar1 || n == Ivc2::kCc)
+            e_.alu(Alu::And, rax, n == Ivc2::kCc ? 0xFFu : 7u);
+        e_.store(vector_.control(n), rax);
+        return;
+    }
+    Mem half = vector_.reg((insn >> 7 & 1) << 4 | low);
+    if (insn & 0x1000)
+        half.disp += 4;
+    out_of ? e_.load(set(m), half) : e_.store(half, get(m));
 }
 
 void MepWriter::set_flag(If c, unsigned g) {

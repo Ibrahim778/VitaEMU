@@ -9,6 +9,7 @@
 
 #include "cpu/jit/x64_emitter.h"
 #include "cpu/mep/mep_translator.h"
+#include "cpu/mep/mep_vector.h"
 
 namespace vitaemu {
 
@@ -93,6 +94,10 @@ private:
     // ---- instructions
     void one(std::size_t n);
     bool natively(const Insn& i);
+    bool bundle(const Insn& i);
+    bool vector_insn(Ivc2::Slot slot, std::uint32_t first, std::uint32_t second, const Insn* beside);
+    // A move between the core's registers and the vector unit's.
+    void vector_move(std::uint32_t insn);
     bool core_insn(const Insn& i);
     bool control_flow(const Insn& i);
     bool memory_insn(const Insn& i);
@@ -120,6 +125,7 @@ private:
     const MepCpu& like_;
     std::uint32_t name_, pc_;
     x64::Emitter e_;
+    VectorWriter vector_;
     std::vector<Insn> insns_;
     std::uint32_t count_ = 0;
     std::size_t now_ = 0;
@@ -134,12 +140,14 @@ private:
     std::deque<std::function<void()>> stubs_;  // some add others
     std::deque<Label> labels_;                 // theirs
 
-    std::array<x64::Reg, 16> in_;         // by the core's register, or none
-    std::uint16_t dirty_ = 0;
-    std::array<std::uint8_t, 16> who_;    // by the PC's
-    std::array<std::uint32_t, 16> used_{};
-    std::uint32_t clock_ = 0;
-    std::uint16_t locked_ = 0;            // by the PC's: needed by this instruction
+    struct Homes {
+        std::array<x64::Reg, 16> in;         // by the core's register, or none
+        std::uint16_t dirty = 0;
+        std::array<std::uint8_t, 16> who;    // by the PC's
+        std::array<std::uint32_t, 16> used{};
+        std::uint32_t clock = 0;
+        std::uint16_t locked = 0;            // by the PC's: needed by this instruction
+    } homes_;
 };
 
 }  // namespace vitaemu

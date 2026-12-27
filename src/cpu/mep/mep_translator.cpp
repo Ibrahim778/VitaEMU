@@ -75,7 +75,7 @@ void MepTranslator::forget_all() {
     versions_.clear();
     sites_.clear();
     at_ = start_;
-    ran_ = 0;
+    flushed_at_ = ran_;
     flushes_++;
 }
 
@@ -91,7 +91,7 @@ const std::uint8_t* MepTranslator::find(std::uint32_t name) {
 const std::uint8_t* MepTranslator::translate(MepCpu& cpu, std::uint32_t name) {
     Versions* versions = &versions_[name];
     if (versions->count >= kMostVersions) {
-        if (ran_ < kBetweenFlushes)
+        if (ran_ - flushed_at_ < kBetweenFlushes)
             return nullptr;
         forget_all();
         versions = &versions_[name];
@@ -218,9 +218,10 @@ bool MepTranslator::finish(MepCpu& c, const Site& site) {
 // ---- one block
 
 MepWriter::MepWriter(MepTranslator& owner, const MepCpu& cpu, std::uint32_t name)
-    : owner_(owner), like_(cpu), name_(name), pc_(name & ~1u), e_(owner.at_, owner.memory_.end()) {
-    in_.fill(none);
-    who_.fill(kNobody);
+    : owner_(owner), like_(cpu), name_(name), pc_(name & ~1u), e_(owner.at_, owner.memory_.end()),
+      vector_(e_, static_cast<std::int32_t>(reinterpret_cast<const char*>(&cpu.vector) - reinterpret_cast<const char*>(&cpu))) {
+    homes_.in.fill(none);
+    homes_.who.fill(kNobody);
 }
 
 bool MepWriter::ends(const Insn& i) const {
@@ -331,7 +332,7 @@ const std::uint8_t* MepWriter::write(std::uint8_t*& otherwise) {
 
     for (now_ = 0; now_ < insns_.size(); now_++) {
         in_tail_ = has_tail_ && now_ + 1 == insns_.size();
-        locked_ = 0;
+        homes_.locked = 0;
         one(now_);
     }
 
@@ -451,7 +452,7 @@ void MepWriter::go_to_if(If c, std::uint32_t name) {
 MepWriter::Changed MepWriter::changed() const {
     Changed c;
     for (unsigned g = 0; g < 16; g++)
-        c.in[g] = dirty_ >> g & 1 ? in_[g] : none;
+        c.in[g] = homes_.dirty >> g & 1 ? homes_.in[g] : none;
     return c;
 }
 
@@ -463,61 +464,61 @@ void MepWriter::put_back(const Changed& c) {
 
 void MepWriter::write_back() {
     put_back(changed());
-    dirty_ = 0;
+    homes_.dirty = 0;
 }
 
 void MepWriter::forget() {
-    in_.fill(none);
-    who_.fill(kNobody);
+    homes_.in.fill(none);
+    homes_.who.fill(kNobody);
 }
 
 Reg MepWriter::place_for(unsigned g) {
     Reg best = none;
     for (Reg r : kHomes) {
-        if (locked_ >> r & 1)
+        if (homes_.locked >> r & 1)
             continue;
-        if (who_[r] == kNobody) {
+        if (homes_.who[r] == kNobody) {
             best = r;
             break;
         }
-        if (best == none || used_[r] < used_[best])
+        if (best == none || homes_.used[r] < homes_.used[best])
             best = r;
     }
-    if (const unsigned before = who_[best]; before != kNobody) {
-        if (dirty_ >> before & 1)
+    if (const unsigned before = homes_.who[best]; before != kNobody) {
+        if (homes_.dirty >> before & 1)
             e_.store(gpr(before), best);
-        dirty_ &= static_cast<std::uint16_t>(~(1u << before));
-        in_[before] = none;
+        homes_.dirty &= static_cast<std::uint16_t>(~(1u << before));
+        homes_.in[before] = none;
     }
-    who_[best] = static_cast<std::uint8_t>(g);
-    in_[g] = best;
+    homes_.who[best] = static_cast<std::uint8_t>(g);
+    homes_.in[g] = best;
     return best;
 }
 
 Reg MepWriter::get(unsigned g) {
-    Reg r = in_[g];
+    Reg r = homes_.in[g];
     if (r == none) {
         r = place_for(g);
         e_.load(r, gpr(g));
     }
-    used_[r] = ++clock_;
-    locked_ |= static_cast<std::uint16_t>(1u << r);
+    homes_.used[r] = ++homes_.clock;
+    homes_.locked |= static_cast<std::uint16_t>(1u << r);
     return r;
 }
 
 Reg MepWriter::change(unsigned g) {
     const Reg r = get(g);
-    dirty_ |= static_cast<std::uint16_t>(1u << g);
+    homes_.dirty |= static_cast<std::uint16_t>(1u << g);
     return r;
 }
 
 Reg MepWriter::set(unsigned g) {
-    Reg r = in_[g];
+    Reg r = homes_.in[g];
     if (r == none)
         r = place_for(g);
-    used_[r] = ++clock_;
-    locked_ |= static_cast<std::uint16_t>(1u << r);
-    dirty_ |= static_cast<std::uint16_t>(1u << g);
+    homes_.used[r] = ++homes_.clock;
+    homes_.locked |= static_cast<std::uint16_t>(1u << r);
+    homes_.dirty |= static_cast<std::uint16_t>(1u << g);
     return r;
 }
 

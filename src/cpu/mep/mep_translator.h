@@ -36,6 +36,7 @@ public:
 
     std::uint64_t blocks() const { return blocks_; }
     std::uint64_t flushes() const { return flushes_; }
+    std::uint64_t ran() const { return ran_; }  // instructions in translated code
 
 private:
     friend class MepWriter;
@@ -92,7 +93,7 @@ private:
     std::deque<Site> sites_;
     std::size_t mappings_ = 0;
     std::uint64_t blocks_ = 0, flushes_ = 0;
-    std::uint64_t ran_ = kBetweenFlushes;  // instructions, since everything was forgotten
+    std::uint64_t ran_ = 0, flushed_at_ = 0;  // instructions; and how many when everything was forgotten
 };
 
 }  // namespace vitaemu

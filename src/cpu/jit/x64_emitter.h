@@ -110,6 +110,7 @@ public:
     void shift64(Shift op, Reg r, unsigned by) { shift_by(true, op, r, by); }
     void shift_cl(Shift op, Reg r) { rr(false, 0xD3, static_cast<Reg>(op), r); }
     void shift64_cl(Shift op, Reg r) { rr(true, 0xD3, static_cast<Reg>(op), r); }
+    void shift_in_cl(Reg r, Reg from) { rr(true, 0x0FA5, from, r); }  // 64 bits to the left, those of `from` follow
     void highest_bit(Reg to, Reg from) { rr(false, 0x0FBD, to, from); }  // bsr: from 0 only the zero flag
     void set(If c, Reg r) { rr(false, 0x0F90 | static_cast<unsigned>(c), rax, r, r >= rsp); }
     void move_if(If c, Reg to, Reg from) { rr(false, 0x0F40 | static_cast<unsigned>(c), to, from); }
@@ -176,6 +177,7 @@ public:
     void mov64(Reg to, Xmm from) { lead(0x66, true, 0x0F7E, from, 0, to); byte(0xC0 | (from & 7) << 3 | (to & 7)); }
     void mov(Xmm to, Reg from) { lead(0x66, false, 0x0F6E, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }
     void mov(Reg to, Xmm from) { lead(0x66, false, 0x0F7E, from, 0, to); byte(0xC0 | (from & 7) << 3 | (to & 7)); }
+    void signs32(Reg to, Xmm from) { lead(0, false, 0x0F50, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }  // movmskps
     void signs(Reg to, Xmm from) { lead(0x66, false, 0x0FD7, to, 0, from); byte(0xC0 | (to & 7) << 3 | (from & 7)); }  // pmovmskb
 
     void byte(std::uint32_t b) {

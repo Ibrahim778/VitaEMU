@@ -2,6 +2,8 @@
 // Programs made at random have to do the same whether they are interpreted an instruction at a time,
 // or in long stretches, or translated.
 #include <algorithm>
+#include <array>
+#include <cstdio>
 #include <functional>
 #include <iterator>
 #include <map>
@@ -15,6 +17,7 @@
 #include "core/diagnostics.h"
 #include "cpu/mep/mep.h"
 #include "cpu/mep/mep_translator.h"
+#include "cpu/mep/mep_vector.h"
 #include "mep_asm.h"
 #include "test_util.h"
 
@@ -459,12 +462,12 @@ void mep_translated_every_instruction() {
                     core->cpu.set_pc(at);
                 }
                 const std::uint64_t blocks = one.cpu.translator() ? one.cpu.translator()->blocks() : 0;
-                const std::uint64_t count = any(2) ? 6 : 3 + any(4);
+                const std::uint64_t ran = one.cpu.translator() ? one.cpu.translator()->ran() : 0, count = any(2) ? 6 : 3 + any(4);
                 const RunResult x = one.run(count), y = other.step(count);
                 try {
                     CHECK(x.cycles == y.cycles && x.reason == y.reason);
                     same(one, other);
-                    CHECK(!CodeMemory::possible() || one.cpu.translator()->blocks() > blocks);
+                    CHECK(!CodeMemory::possible() || (one.cpu.translator()->blocks() > blocks && (count < 6 || one.cpu.translator()->ran() > ran)));
                 } catch (const TestFailure& e) {
                     throw TestFailure(std::string(insn.name) + " " + std::to_string(code & 0xFFFF) + " " + std::to_string(code >> 16) + ", kind " + std::to_string(static_cast<int>(kind)) + ": " + e.what());
                 }
@@ -475,6 +478,118 @@ void mep_translated_every_instruction() {
             }
         }
         CHECK(went_on > 40 * mep_table().size());
+    }
+}
+
+// The vector unit: bundles of operations at random in both slots, on numbers where something
+// happens at the ends. Every operation there is has to come up, and none of them may be left to the
+// interpreter's functions but those named here.
+void mep_translated_vector_unit() {
+    const AtOnce at_once;
+    std::mt19937 random(5);
+    const auto any = [&](std::uint32_t most) { return static_cast<std::uint32_t>(random()) % most; };
+    const auto number = [&]() -> std::uint64_t {
+        static constexpr std::uint16_t ends[] = {0, 1, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x7F80, 0x8001};
+        std::uint64_t v = static_cast<std::uint64_t>(random()) << 32 | random();
+        if (any(2))
+            for (int n = 0; n < 4; n++)
+                v = v << 16 | ends[any(10)];
+        return any(8) ? v : any(2) ? 0x80000000'80000000 : any(3) * 0x7FFFFFFF'FFFFFFFFull;
+    };
+    // Which operation: the slot, and what in the 28 bits says so.
+    const auto name = [](Ivc2::Slot slot, std::uint32_t insn) {
+        const unsigned imm = insn >> 20, op = insn >> 15 & 31, p = insn >> 5 & 31, o = insn & 31;
+        const unsigned rest = op == 0x14 ? imm : op == 0x15 || op == 0x10 || op == 0x11 || op == 0x19 ? p : op == 0x1E ? imm << 8 | o : op == 0x16 || op == 0x17 ? insn >> 8 & 3 : op == 0x12 || op == 0x13 || op >= 0x18 ? o : 0;
+        return std::array<unsigned, 3>{static_cast<unsigned>(slot), op, rest};
+    };
+    std::map<std::array<unsigned, 3>, std::pair<unsigned, std::uint32_t>> met;  // how often, and one of them
+    const Ivc2 unit;
+    const std::uint32_t none[16] = {};
+    const auto operation = [&](Ivc2::Slot slot) {
+        for (;;) {
+            const unsigned op = 1 + any(31);
+            const unsigned imm = slot == Ivc2::Slot::P0Short ? 0 : op == 0x14 ? any(0x60) : op == 0x1E ? any(4) : op == 0x13 ? any(2) : op >= 0x1C || op == 0x15 || op == 0x08 || op == 0x16 || op == 0x17 ? any(256) : 0;
+            const std::uint32_t insn = imm << 20 | op << 15 | (op == 0x19 || op == 0x11 ? any(2) * any(32) : any(32)) << 10 | any(32) << 5 | (op == 0x19 || op == 0x11 || op == 0x10 ? any(2) * any(32) : any(32));
+            Ivc2::Writes out;
+            if ((insn >> 8 & 0xFEF) == 0xF00 || !unit.work_out(slot, insn, none, out))
+                continue;
+            auto& [count, one_of_them] = met[name(slot, insn)];
+            count++, one_of_them = insn;
+            return insn;
+        }
+    };
+    Core one(Kind::Bundles), other(Kind::Bundles);
+    one.cpu.translated(true);
+    other.cpu.translated(false);
+    for (unsigned round = 0; round < 12000; round++) {
+        constexpr unsigned kBundles = 6;
+        std::vector<std::array<std::uint32_t, 2>> slots;
+        const std::uint32_t at = kCode + 8 * (kBundles + 1) * (round % 256);
+        Asm a(at);
+        for (unsigned n = 0; n < kBundles; n++) {
+            const unsigned shape = any(3);  // beside nothing, a core instruction of 16 bits, or one of 32
+            const std::uint32_t first = shape == 2 ? 0 : operation(shape ? Ivc2::Slot::P0Short : Ivc2::Slot::P0), second = operation(Ivc2::Slot::P1);
+            std::uint32_t op = 0xF007 | (first >> 20) << 4, ext = 0;
+            if (shape == 1)
+                op = any(2) ? static_cast<std::uint32_t>(any(16) << 8 | any(16) << 4) : 0x6000 | any(16) << 8 | any(64) << 2;  // mov, add
+            else if (shape == 2) {
+                op = any(2) ? 0xC000 | any(16) << 8 | any(16) << 4 : 0xC001 | any(16) << 8;  // add3, mov
+                ext = any(0x10000);
+            }
+            if (shape != 2)
+                ext = first >> 4 & 0xFFFF;
+            a.w(op);
+            a.w(ext);
+            a.w((shape == 2 ? 0 : first & 15) << 12 | second >> 16);
+            a.w(second & 0xFFFF);
+            slots.push_back({first, second});
+        }
+        a.w(0xB000), a.w(0), a.w(0), a.w(0);  // bra, to itself: here the block ends
+        std::uint64_t reg[32];
+        std::uint32_t control[32];
+        for (std::uint64_t& r : reg)
+            r = number();
+        for (std::uint32_t& c : control)
+            c = static_cast<std::uint32_t>(number());
+        control[Ivc2::kCsar0] &= 7, control[Ivc2::kCsar1] &= 7, control[Ivc2::kCc] &= 0xFF;
+        if (any(2))
+            control[4] = control[5] = control[6] = control[7] = 0;
+        if (round % 256 == 0)
+            one.cpu.translated(false), one.cpu.translated(true);  // forget all of them
+        for (Core* core : {&one, &other}) {
+            core->load(a, at);
+            std::copy(std::begin(reg), std::end(reg), core->cpu.vector.reg);
+            std::copy(std::begin(control), std::end(control), core->cpu.vector.control);
+            core->cpu.ctrl[mepreg::psw] = meppsw::om;
+            core->cpu.set_pc(at);
+        }
+        const std::uint64_t ran = one.cpu.translator() ? one.cpu.translator()->ran() : 0;
+        one.run(kBundles + 1);
+        other.step(kBundles + 1);
+        CHECK(!CodeMemory::possible() || one.cpu.translator()->ran() >= ran + kBundles);  // the very first is not
+        for (unsigned n = 0; n < 32; n++)
+            if (one.cpu.vector.reg[n] != other.cpu.vector.reg[n] || one.cpu.vector.control[n] != other.cpu.vector.control[n]) {
+                std::string text = "register or control register " + std::to_string(n) + " after";
+                char t[40];
+                for (const auto& s : slots) {
+                    std::snprintf(t, sizeof t, " %07x/%07x", s[0], s[1]);
+                    text += t;
+                }
+                throw TestFailure(text);
+            }
+        same(one, other);
+    }
+    for (Ivc2::Slot slot : {Ivc2::Slot::P0Short, Ivc2::Slot::P0, Ivc2::Slot::P1})
+        CHECK(std::ranges::count_if(met, [&](const auto& m) { return m.first[0] == static_cast<unsigned>(slot) && m.second.first > 3; }) > (slot == Ivc2::Slot::P1 ? 200 : 50));
+    // The counts of leading bits, the shifts with an amount for each element, and the limits for the
+    // whole register are the interpreter's; everything else is translated.
+    std::vector<std::uint8_t> room(4096);
+    for (const auto& [what, insn] : met) {
+        const auto [slot, op, rest] = what;
+        x64::Emitter e(room.data(), room.data() + room.size());
+        const bool theirs = (op == 0x10 && rest >= 4 && rest < 8) || (op == 0x14 && rest >= 0x40 && rest < 0x58 && rest & 1) || (op == 0x15 && (rest == 0x12 || rest == 0x13));
+        if (VectorWriter::possible() && VectorWriter(e, 0).work_out(static_cast<Ivc2::Slot>(slot), insn.second) == theirs)
+            throw TestFailure("slot " + std::to_string(slot) + ", operation " + std::to_string(op) + ", " + std::to_string(rest));
     }
 }
 
@@ -505,4 +620,5 @@ void register_mep_run_tests(std::map<std::string, std::function<void()>>& tests)
     tests["mep_translated_bundles"] = mep_translated_bundles;
     tests["mep_translated_swapped_lanes"] = mep_translated_swapped_lanes;
     tests["mep_translated_every_instruction"] = mep_translated_every_instruction;
+    tests["mep_translated_vector_unit"] = mep_translated_vector_unit;
 }
