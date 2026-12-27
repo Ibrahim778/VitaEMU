@@ -68,6 +68,8 @@ constexpr struct {
                {21, 0x1E3C'E508, 0}, {22, 0x1E3C'E508, 0},  // what counts as standing on edge
                {35, 0x188, 0},       {38, 0x10, 0}};
 
+constexpr unsigned kFilter = 42;  // nine words: how the pixel back end makes a picture smaller, 0 for the mean
+
 constexpr unsigned kLanes = UsseMachine::kLanes, kTile = Renderer::kTile;
 constexpr int kFine = 16;             // steps of a pixel that a corner is moved to
 constexpr int kInPoint = 64;          // as a vertex's value: across the point that the pixel is in, and one more down it
@@ -119,6 +121,7 @@ struct Renderer::Shading {
         bool cube = false;
         bool value_inside = false, place_inside = false;  // never taken outside of the triangle ("centroid")
         bool own = false;           // no texture but what the picture's own surface has at the pixel's place
+        unsigned coarse = 0;        // 1: that surface is half as large as the picture, each of its pixels for 2 x 2
         Texture::As as = Texture::As::Stored;
         Texture::Share share;       // of the texel that is wanted
         unsigned registers = 0;     // that it takes
@@ -201,6 +204,7 @@ struct Renderer::Picture {
     unsigned words = 1;             // of the output registers that make one pixel
     unsigned samples = 1;           // of a pixel
     bool every = false;             // memory gets all of those, not their mean
+    bool halved = false;            // memory gets the mean of 2 x 2 pixels, which have one sample each
     bool asks_samples = false;      // a triangle's program asks for which of them it runs
     // How much finer than the pixels the samples lie
     unsigned fine_x() const { return samples == 4 ? 2 : 1; }
@@ -1048,7 +1052,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
         }
         // The usual background: what the target held. Nothing else touches a tile's pixels before
         // it reads them, so they are read from where they lie.
-        if (whole_screen && own && input.format == 0 && input.texture_registers)
+        if (whole_screen && own && !own->halved && input.format == 0 && input.texture_registers)
             if (const auto lies = plain_pixels(input.texture))
                 i.own = own->colour.lies_at(lies->at, lies->stride, lies->width, lies->height) && own->width == lies->width && own->height == lies->height;
         if (i.own) {
@@ -1064,6 +1068,7 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             i.share = i.texture->share(i.as, input.partial || whole_screen);
             while (whole_screen && i.as != Texture::As::Stored && i.share.count > 1 && i.texture->registers(i.as, i.share.count) > i.registers)
                 i.share.count--;
+            i.coarse = whole_screen && own && own->halved ? 1 : 0;
             if (i.texture->registers(i.as, i.share.count) > i.registers)
                 throw GpuUnknown("a texture of format " + std::to_string(input.format) + " for " + std::to_string(input.texture_registers) + " registers");
         }
@@ -1380,8 +1385,6 @@ void Renderer::set_up(const Draw& draw, unsigned number, Picture& picture, Hand&
             held.insert(held.end(), b.at, b.at + stride);
             held.insert(held.end(), c.at, c.at + stride);
             const unsigned sides = draw.sides.empty() ? 7 : draw.sides[number];
-            if (mode == kCornersAsPoints && sides != 7)
-                throw GpuUnknown("the corners of a triangle whose sides are marked");
             const Three values{{Corner{&held[0], a.over}, Corner{&held[stride], b.over}, Corner{&held[std::size_t{2} * stride], c.over}}, x, y};
             for (unsigned n = 0; n < 3; n++) {
                 if (!(sides >> n & 1))
@@ -1465,12 +1468,17 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
         const auto [low, high] = memory.words<2>(at + 8);
         const std::uint32_t gamma = high >> 22 & 3;
         const bool mean = low & 0x0040'0000, dither = low & 0x0200'0000;
-        if ((low & ~0x0240'0000u) != 0x0120'0082 || (high & ~0x00C0'0000u) != 0xFB24'0000 || gamma == 2 || (mean && picture.samples == 1))
+        if ((low & ~0x0240'0000u) != 0x0120'0082 || (high & ~0x00C0'0000u) != 0xFB24'0000 || gamma == 2)
             throw GpuUnknown("how the program for the end of a tile ends: " + hex(high) + " " + hex(low));
         picture.every = picture.samples > 1 && !mean;
+        picture.halved = picture.samples == 1 && mean;
+        if (picture.halved && ((picture.width | picture.height) & 1))
+            throw GpuUnknown("the mean of 2 x 2 pixels of a picture with an odd size");
+        if (picture.halved && std::any_of(&details[kFilter], &details[kFilter] + 9, [](std::uint32_t word) { return word; }))
+            throw GpuUnknown("a picture that is made smaller by a filter of its own");
         const unsigned fine_x = picture.every ? picture.fine_x() : 1, fine_y = picture.every ? picture.fine_y() : 1;
         picture.colour.set_up(memory, surface, gamma == 0 ? ColourPacking::Gamma::None : gamma == 1 ? ColourPacking::Gamma::First : ColourPacking::Gamma::Both, dither,
-                              picture.width * fine_x, picture.height * fine_y);
+                              picture.width * fine_x / (picture.halved ? 2 : 1), picture.height * fine_y / (picture.halved ? 2 : 1));
         picture.words = picture.colour.registers();
         if (mean && picture.colour.written() && picture.colour.channels() == Channels::Floats)
             throw GpuUnknown("the mean of samples of a picture of format " + hex(surface[0]));
@@ -1658,7 +1666,7 @@ void Renderer::number_looks(Job& job) {
     };
     Picture& p = job.picture;
     p.number = looks_.now();
-    p.repeats = p.colour.written() && !p.every && !p.surface.loads() && !p.surface.stores() && !p.reads_memory && !p.writes_memory && !p.background.reads_memory && p.background.pipes.empty() && p.background.per_sample.empty() && !p.background.each_tile &&
+    p.repeats = p.colour.written() && !p.every && !p.halved && !p.surface.loads() && !p.surface.stores() && !p.reads_memory && !p.writes_memory && !p.background.reads_memory && p.background.pipes.empty() && p.background.per_sample.empty() && !p.background.each_tile &&
                 std::all_of(p.shadings.begin(), p.shadings.end(), [](const Shading& s) { return s.pipes.empty() && !s.each_tile; });
     if (!p.repeats)
         return;
@@ -2213,13 +2221,13 @@ void Renderer::Tile::run(const Shading& s, const Triangle* t, unsigned tile_x, u
         if (i.place < 0) {  // the pixel of the same place
             const bool as_is = i.as == Texture::As::Stored && texture.raw == Texture::Raw::Byte && texture.floats.empty();
             group.eights([&](unsigned lane, unsigned line, unsigned first) {
-                const unsigned y = std::min(tile_y * kTile + line, texture.height - 1), left = tile_x * kTile + first;
-                if (as_is && left + 8 <= texture.width) {
+                const unsigned y = std::min((tile_y * kTile + line) >> i.coarse, texture.height - 1), left = tile_x * kTile + first;
+                if (as_is && !i.coarse && left + 8 <= texture.width) {
                     std::memcpy(&machine.primary[reg][lane], &texture.pixels[std::size_t{y} * texture.width + left], 8 * sizeof(std::uint32_t));
                     return;
                 }
                 for (unsigned n = 0; n < 8; n++) {
-                    const unsigned x = std::min(left + n, texture.width - 1);
+                    const unsigned x = std::min((left + n) >> i.coarse, texture.width - 1);
                     if (as_is)
                         machine.primary[reg][lane + n] = texture.pixel(x, y);
                     else
@@ -2634,6 +2642,19 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
                         of[k] = tile.sample[k].colour[at];
                     tile.sample[0].colour[at] = mean_of_samples(picture.colour.channels(), tile.words == 1, {of, picture.samples});
                 }
+    }
+    if (picture.halved) {  // a quarter of a tile there
+        const unsigned half = kTile / 2, right = tile_x % 2 * half, below = tile_y % 2 * half;
+        std::array<std::uint32_t, 2 * kTile * kTile> part;
+        for (unsigned o = 0; o < tile.words; o++)
+            for (unsigned y = 0; y < half; y++)
+                for (unsigned x = 0; x < half; x++) {
+                    const std::uint32_t* const from = &tile.sample[0].colour[std::size_t{o * kTile + 2 * y} * kTile + 2 * x];
+                    const std::uint32_t of[4]{from[0], from[1], from[kTile], from[kTile + 1]};
+                    part[std::size_t{o * kTile + below + y} * kTile + right + x] = mean_of_samples(picture.colour.channels(), tile.words == 1, of);
+                }
+        picture.colour.store(part.data(), tile_x / 2, tile_y / 2, {right, below, half});
+        return;
     }
     if (kept)
         kept_words_.fetch_add(kept->keep(tile.key, {tile.sample[0].colour.data(), std::size_t{tile.words} * kTile * kTile}), std::memory_order_relaxed);

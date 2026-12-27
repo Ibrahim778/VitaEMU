@@ -213,7 +213,7 @@ struct Scene : World {
         for (std::uint32_t n = 0; n < 6; n++)
             end.push_back({0xFCA0'0000 | (surface[n] >> 21 & 31) << 4 | (surface[n] >> 26) << 12, n << 21 | (surface[n] & 0x1F'FFFF)});
         end.push_back({0xFB24'0000 | gamma, 0x0120'0082 | mean});
-        Words details(48, 0);
+        Words details(64, 0);
         // What the library and the driver send with every picture
         details[8] = samples ? 2 : 0;
         details[6] = 0x80;

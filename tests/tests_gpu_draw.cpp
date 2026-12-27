@@ -755,7 +755,7 @@ void gpu_picture_samples() {
         s.samples = samples, s.places = places, s.mean = mean;
         return throws<GpuUnknown>([&] { s.render(); });
     };
-    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && stops(0, 0x88, 0x40'0000) && !stops(0, 0x84, 0) && !stops(0, 0x88, 0));
+    CHECK(stops(0x8000'0000, 0xEAA2'6E26, 0x40'0000) && !stops(0, 0x88, 0x40'0000) && !stops(0, 0x84, 0) && !stops(0, 0x88, 0));
 }
 
 // The mean as a dev kit makes it
@@ -2545,10 +2545,49 @@ void gpu_picture_marked_edges() {
     CHECK(only(lit_with({0, 1, 2, 0, 1, 3, 2, 0}, 0x00C0'0000 | 0x10'0000), [](int x, int y) { return x >= 10 && x < 40 && y >= 5 && y < 35; }));
     CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2, 0x800}, sides); }) && throws<GpuUnknown>([&] { lit_with({0, 1, 2, 1}, sides); }));
     CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2}, sides); }));
-    // As points: not known, unless all are marked
+    // As points it is a mark for each corner, as on a dev kit
     const std::uint32_t points = (line_front(1) ^ kCorners) & 0x0FFF'FFFF;
     CHECK(only(lit_with({0, 1, 2, 0x700}, points), [](int x, int y) { return (x == 10 && (y == 5 || y == 35)) || (x == 40 && y == 5); }));
-    CHECK(throws<GpuUnknown>([&] { lit_with({0, 1, 2, 0x300}, points); }));
+    CHECK(only(lit_with({0, 1, 2, 0x100}, points), [](int x, int y) { return x == 10 && y == 5; }));
+    CHECK(only(lit_with({0, 1, 2, 0x200}, points), [](int x, int y) { return x == 40 && y == 5; }));
+    CHECK(only(lit_with({0, 1, 2, 0x400}, points), [](int x, int y) { return x == 10 && y == 35; }));
+    CHECK(only(lit_with({0, 1, 2, 0}, points), [](int, int) { return false; }));
+}
+
+// A picture of one sample a pixel may go to a surface half as large each way: then four pixels become their mean there.
+void gpu_picture_half_as_large() {
+    constexpr std::uint32_t kKept = 0x1234'5678;
+    for (const bool halves : {false, true}) {
+        Scene s;
+        s.mean = 0x40'0000;
+        if (halves) {
+            s.format = 0x0101'0000, s.picture = s.put(Words(Scene::kWidth * Scene::kHeight * 2, kKept), 4096);
+            s.pixels = {kStart, {0x5000'0001, 0xA000'0000}, {0x5004'0001, 0xA020'0081}};
+        }
+        const auto square = [&](float x, float y, float value) {
+            s.draw(corners({dot(x, y, value, value, value), dot(x + 1, y, value, value, value), dot(x, y + 1, value, value, value), dot(x + 1, y + 1, value, value, value)}), {0, 1, 2, 3}, 3);
+        };
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 1), {0, 1, 2, 3}, 3);
+        // White pixels, each at another place of its four; the third and the fourth in other tiles; and two together
+        square(4, 4, 1), square(13, 6, 1), square(38, 11, 1), square(71, 41, 1), square(20, 20, 1), square(21, 21, 1);
+        s.render();
+        const auto at = [&](unsigned x, unsigned y) { return halves ? s.memory().word(s.picture + 8 * (y * Scene::kWidth + x)) : s.at(x, y); };
+        const std::uint32_t quarter = halves ? 0x3400'3400 : 0xFF3F'3F3F, half = halves ? 0x3800'3800 : 0xFF7F'7F7F, none = halves ? 0 : 0xFF00'0000;
+        for (unsigned y = 0; y < s.kHeight; y++)
+            for (unsigned x = 0; x < s.kWidth; x++) {
+                const bool one = (x == 2 && y == 2) || (x == 6 && y == 3) || (x == 19 && y == 5) || (x == 35 && y == 20);
+                CHECK(at(x, y) == (x >= s.kWidth / 2 || y >= s.kHeight / 2 ? kKept : one ? quarter : x == 10 && y == 10 ? half : none));
+            }
+        if (halves)
+            continue;
+        // What is there already is the background, each pixel of it for four
+        s.stream.clear();
+        s.background = s.held(s.picture);
+        square(4, 4, 1);
+        const std::uint32_t before = s.at(6, 3);
+        s.render();
+        CHECK(s.at(2, 2) == 0xFF6F'6F6F && s.at(6, 3) == before && s.at(10, 10) == half && s.at(0, 0) == none);
+    }
 }
 
 // A value, or the place of a texel, that is not that of the pixel's middle where that lies outside of
@@ -2772,6 +2811,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_pixels_write"] = gpu_picture_pixels_write;
     tests["gpu_picture_tile_and_pixel"] = gpu_picture_tile_and_pixel;
     tests["gpu_picture_which_samples"] = gpu_picture_which_samples;
+    tests["gpu_picture_half_as_large"] = gpu_picture_half_as_large;
     tests["gpu_picture_colours_of_corners"] = gpu_picture_colours_of_corners;
     tests["gpu_picture_fan_of_a_cut_shape"] = gpu_picture_fan_of_a_cut_shape;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;

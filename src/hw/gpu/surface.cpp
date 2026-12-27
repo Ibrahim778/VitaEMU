@@ -219,12 +219,12 @@ void ColourSurface::fetch([[maybe_unused]] unsigned tile_x, [[maybe_unused]] uns
 #endif
 }
 
-void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const {
+void ColourSurface::store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y, const Square& square) const {
     const unsigned x0 = tile_x * kTile, y0 = tile_y * kTile;
-    const unsigned first = std::max(left_, x0), end = std::min(right_, x0 + kTile);
+    const unsigned first = std::max(left_, x0 + square.left), end = std::min(right_, x0 + square.left + square.size);
     if (!written_ || first >= end)
         return;
-    for (unsigned y = std::max(top_, y0); y < std::min(bottom_, y0 + kTile); y++) {
+    for (unsigned y = std::max(top_, y0 + square.top); y < std::min(bottom_, y0 + square.top + square.size); y++) {
         const std::uint32_t* const line = pixels + (y - y0) * kTile;
         std::uint32_t turned[2 * kTile];
         const std::uint8_t* from = reinterpret_cast<const std::uint8_t*>(line);

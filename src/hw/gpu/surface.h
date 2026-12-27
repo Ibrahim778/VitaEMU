@@ -25,8 +25,12 @@ public:
     unsigned registers() const { return packing_ ? packing_->registers() : bytes_ > 4 ? 2 : 1; }
     Channels channels() const { return packing_ ? packing_->channels() : channels_; }
 
-    // One tile of output registers: kTile x kTile of the first word, then of the second.
-    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const;
+    // One tile of output registers: kTile x kTile of the first word, then of the second. Or only a square of it.
+    struct Square {
+        unsigned left = 0, top = 0, size = kTile;
+    };
+    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y) const { store(pixels, tile_x, tile_y, {}); }
+    void store(const std::uint32_t* pixels, unsigned tile_x, unsigned tile_y, const Square& square) const;
 
     // Whether pixels of 32 bits that lie so, line by line, are all that is written and nothing else.
     bool lies_at(std::uint32_t at, unsigned stride, unsigned width, unsigned height) const {

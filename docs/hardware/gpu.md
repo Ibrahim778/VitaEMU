@@ -159,7 +159,7 @@ depth word is 0. A picture starts at its corner.
 Read, and without any effect on a picture here: the frame and scene numbers; how many vertex partitions and how large the split of primitives; the layout
 of the tiler's tile memory; the large-target bit; how the hidden surfaces are split between the
 cores (`ISPRender`); the size of the tile's program and its data; the filter words of the pixel
-back end (used only to make a picture smaller, which stops); bit 9 of the depth word, which the
+back end (for making a picture smaller; the library leaves them 0, and with others a picture that is made smaller stops); bit 9 of the depth word, which the
 library always sets; the back face's three words while drawing is one-sided; the width in bits
 31:28 of the depth word for triangles that are filled.
 
@@ -169,11 +169,9 @@ What libgxm lets a program ask for and VitaEMU cannot do, so that the run stops 
 |---|---|
 | The fence that a program can put between vertices, after which earlier ones have written what later ones read | its program works on all pipes at once, takes locks, and reads and writes registers of the GPU |
 | Sums of products of `fixed` numbers (`19`) | how they are rounded |
-| A surface half as large as the target, of one sample a pixel | with which weights the pixel back end's filter works |
-| The corners of a triangle with marked edges as points | whether the marks count for them |
 | Dither on `S5S5U6`, the mean of 32-bit floats | the library refuses both |
 | A cube map that does not clamp; more copies than the size allows; Y, Cb and Cr in three planes with copies of less than 16 pixels a line | what is outside; the library lets these through unchecked or has them only for programs of older SDKs |
-| Transfers of swizzled Y, Cb and Cr | how the pairs lie |
+| Transfers of swizzled Y, Cb and Cr with two channels a pixel | how the pairs lie: on a dev kit every second block of 16 pixels stays as it was, and one of the three orders gives pixels of a place further; that was one picture of 16 x 16 |
 | A fourth coordinate or alpha, a fog, or the place in a texture that the pixel program wants and the vertex program does not give | what is there instead; the library only warns. Of the first three values it is known: 0 |
 | Clip planes 4 to 7 | see "Clip planes" |
 
@@ -203,7 +201,7 @@ repeats the last of them twice, which changes nothing.
 
 Triangles with marked edges take four indices each: three corners, and which sides are there (`0x100` from the
 first corner to the second, `0x200` from there to the third, `0x400` back). It only matters where the sides
-are drawn as lines.
+are drawn as lines, or the corners as points.
 
 The rectangle of tiles has its mode in the top two bits: 0 it does not count, 1 nothing is drawn, 2 nothing
 outside of it, 3 nothing inside.
@@ -608,8 +606,9 @@ Polygon mode 5 draws a triangle's sides as lines, mode 6 its corners as points, 
 triangle goes round, if it is not culled. The width of either is in bits 31:28 of the depth word,
 less one. The values are those that the triangle has at that place, not those of the ends. A
 triangle whose corners are three on one line is drawn so too; one with two corners in the same place
-is not. Where a triangle's edges are marked, only the sides that are there are drawn. Whether that counts for its
-corners as points is not known, so that stops.
+is not. Where a triangle's edges are marked, only the sides that are there are drawn. For its
+corners as points `0x100` is the first one, `0x200` the second and `0x400` the third. All of that is as on a dev kit, to the bit
+(`gpu_picture_marked_edges`).
 
 ### Samples
 
@@ -620,6 +619,10 @@ middle (a program may choose another place), `0xCC44` for two, at (4, 4) and (12
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each, with the same values.
+
+The same bit with one sample a pixel makes the picture half as large each way: memory gets the mean of every 2 x 2
+pixels, rounded like that of four samples (`gpu_picture_half_as_large`). A dev kit gives a quarter for one white pixel, at each of the
+four places. How the background is taken from such a surface is not known; here each pixel of it is that of four (`STANDINS.md`, 512).
 
 A program that asks for its samples (constant 84) can see how the chip decides that: it does not compare the
 colours, but goes by whether one shape gave the pixel all of its samples. If so the program runs once and has a bit for each
