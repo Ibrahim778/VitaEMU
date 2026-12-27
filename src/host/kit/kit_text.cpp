@@ -35,9 +35,10 @@ void KitText::give(const std::string& who, std::string& text) {
 }
 
 void KitText::flush() {
-    for (auto& [who, text] : open_)
+    for (auto& [who, text] : open_) {
         if (!text.empty())
             give(who, text);
+    }
 }
 
 void KitText::packet(ByteSpan p) {
@@ -60,9 +61,10 @@ void KitText::packet(ByteSpan p) {
         return;
     }
     if (process && p[kKind] == kEnded) {
-        for (auto& [writer, text] : open_)
-            if (!text.empty() && (writer == who || writer.rfind(who + " ", 0) == 0))
+        for (auto& [writer, text] : open_) {
+            if (!text.empty() && (writer == who || writer.starts_with(who + " ")))
                 give(writer, text);
+        }
         line_("[" + who + "] has ended");
         return;
     }

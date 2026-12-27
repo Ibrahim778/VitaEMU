@@ -19,7 +19,7 @@ constexpr std::uint32_t kApb1 = 0x10E64007;
 }  // namespace
 
 bool Stm32Rcc::enabled(Stm32Gate gate) const {
-    const unsigned n = static_cast<unsigned>(gate);
+    const auto n = static_cast<unsigned>(gate);
     return enables_[n / 32] >> n % 32 & 1;
 }
 
@@ -30,10 +30,11 @@ void Stm32Rcc::Source::set(std::uint32_t next, bool timed) {
         reg &= ~(on | ready);
     } else if (!(reg & on)) {
         reg |= on;
-        if (timed)
+        if (timed) {
             event.arm(takes);
-        else
+        } else {
             reg |= ready;
+        }
     }
 }
 
@@ -71,7 +72,8 @@ void Stm32Rcc::update() {
     constexpr unsigned kAhbShift[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
     constexpr unsigned kApbShift[8] = {0, 0, 0, 0, 1, 2, 3, 4};
     clocks_.hclk = system >> kAhbShift[cfgr_ >> 4 & 0xF];
-    const unsigned apb1 = kApbShift[cfgr_ >> 8 & 7], apb2 = kApbShift[cfgr_ >> 11 & 7];
+    const unsigned apb1 = kApbShift[cfgr_ >> 8 & 7];
+    const unsigned apb2 = kApbShift[cfgr_ >> 11 & 7];
     clocks_.pclk1 = clocks_.hclk >> apb1;
     clocks_.pclk2 = clocks_.hclk >> apb2;
     clocks_.timclk = apb2 ? clocks_.pclk2 * 2 : clocks_.pclk2;  // timers run at twice a divided APB
@@ -112,9 +114,12 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         // HSI and its trim, HSE, PLL; bypass and the clock security system stay off.
         if (!only(offset, value & ~(kHsiReady | kHseReady | kPllReady | 0xFF00u), kHsiOn | 0xF8u | kHseOn | kPllOn))
             return;
-        const std::uint32_t source = cfgr_ & 3, used = source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn;
-        if (!(value & used))
-            return stop("the clock in use is switched off");
+        const std::uint32_t source = cfgr_ & 3;
+        const std::uint32_t used = source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn;
+        if (!(value & used)) {
+            stop("the clock in use is switched off");
+            return;
+        }
         cr_ = (cr_ & ~0xF8u) | (value & 0xF8u);
         for (Source* const s : {&hsi_, &hse_, &pll_})
             s->set(value, timed_);
@@ -125,10 +130,14 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         if (!only(offset, value & ~0xCu, 0x007FFFF3))
             return;
         const std::uint32_t source = value & 3;
-        if (source == 3 || !(cr_ & (source == 0 ? kHsiReady : source == 1 ? kHseReady : kPllReady)))
-            return stop("a system clock that is not running is chosen");
-        if (cr_ & kPllOn && (value ^ cfgr_) & 0x003F0000)
-            return stop("the PLL is set up while it runs");
+        if (source == 3 || !(cr_ & (source == 0 ? kHsiReady : source == 1 ? kHseReady : kPllReady))) {
+            stop("a system clock that is not running is chosen");
+            return;
+        }
+        if (cr_ & kPllOn && (value ^ cfgr_) & 0x003F0000) {
+            stop("the PLL is set up while it runs");
+            return;
+        }
         change([this, value] {
             cfgr_ = value & 0x007FFFF3;
             cfgr2_ = (cfgr2_ & ~1u) | (value & kPllXtPre ? 1 : 0);  // the same bit on the value line
@@ -145,9 +154,10 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
             return;
         const std::uint32_t rising = value & ~resets_[bus - 1];
         resets_[bus - 1] = value;
-        for (unsigned bit = 0; bit < 32; ++bit)
+        for (unsigned bit = 0; bit < 32; ++bit) {
             if (rising >> bit & 1 && on_reset)
                 on_reset(static_cast<Stm32Gate>(bus * 32 + bit));
+        }
         return;
     }
     case 0x14:
@@ -181,8 +191,10 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
     case 0x2C:
         if (!only(offset, value, 0xF))
             return;
-        if (cr_ & kPllOn && value != cfgr2_)
-            return stop("the PLL's divider is set while it runs");
+        if (cr_ & kPllOn && value != cfgr2_) {
+            stop("the PLL's divider is set while it runs");
+            return;
+        }
         change([this, value] {
             cfgr2_ = value;
             cfgr_ = (cfgr_ & ~kPllXtPre) | (value & 1 ? kPllXtPre : 0);

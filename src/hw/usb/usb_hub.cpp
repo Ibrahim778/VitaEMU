@@ -85,8 +85,10 @@ void UsbHub::begin_reset(Port& port) {
 
 void UsbHub::reset_ends(Port& port) {
     port.reset = 0;
-    if (port.node.link->speed() == Speed::High && !port.node.link->fall_back())
-        return diag_.stop("usb", "hub: a device that knows only high speed is behind it");
+    if (port.node.link->speed() == Speed::High && !port.node.link->fall_back()) {
+        diag_.stop("usb", "hub: a device that knows only high speed is behind it");
+        return;
+    }
     port.node.link->end_bus_reset();
     port.status = (port.status & ~kInReset) | kEnabled;
     changed(port, kInReset);
@@ -104,21 +106,24 @@ void UsbHub::begin_bus_reset() {
 }
 
 bool UsbHub::wants_frames() const {
-    return std::any_of(ports_.begin(), ports_.end(),
-                       [](const Port& p) { return p.status & kEnabled && p.node.link->wants_frames(); });
+    return std::ranges::any_of(ports_,
+                               [](const Port& p) { return p.status & kEnabled && p.node.link->wants_frames(); });
 }
 
 void UsbHub::start_of_frame(unsigned number) {
-    for (Port& port : ports_)
+    for (Port& port : ports_) {
         if (port.status & kEnabled && port.node.link->wants_frames())
             port.node.link->start_of_frame(number);
+    }
 }
 
 UsbNode* UsbHub::behind(unsigned address) {
-    for (Port& port : ports_)
-        if (port.status & kEnabled)
+    for (Port& port : ports_) {
+        if (port.status & kEnabled) {
             if (UsbNode* const found = port.node.find(address))
                 return found;
+        }
+    }
     return nullptr;
 }
 
@@ -153,8 +158,11 @@ bool UsbHub::feature(unsigned request, unsigned what, unsigned index) {
 }
 
 UsbLink::Answer UsbHub::setup(std::span<const std::uint8_t, 8> p) {
-    const unsigned type = p[0], request = p[1], value = p[2] | p[3] << 8, index = p[4] | p[5] << 8,
-                   length = p[6] | p[7] << 8;
+    const unsigned type = p[0];
+    const unsigned request = p[1];
+    const unsigned value = p[2] | p[3] << 8;
+    const unsigned index = p[4] | p[5] << 8;
+    const unsigned length = p[6] | p[7] << 8;
     const auto reply = [&](Bytes data) {
         data.resize(std::min<std::size_t>(data.size(), length));
         reply_ = std::move(data);  // each fits one packet

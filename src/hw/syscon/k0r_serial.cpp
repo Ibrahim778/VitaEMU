@@ -56,13 +56,18 @@ void K0rSerial::state(State& s) {
 }
 
 void K0rSerial::send(std::uint8_t value) {
-    if (!on_ || registers_.value(kSmr) != kSmrModelled || registers_.value(kScr) != kScrModelled)
-        return registers_.unsupported(kSdr,
-                                      "a byte to send, and the channel is off or set up in a way that is not modelled");
-    if (busy_)
-        return registers_.unsupported(kSdr, "a byte to send while the last one is on its way");
-    if (!on_byte)
-        return registers_.unsupported(kSdr, "a byte to send, and nothing at the other end");
+    if (!on_ || registers_.value(kSmr) != kSmrModelled || registers_.value(kScr) != kScrModelled) {
+        registers_.unsupported(kSdr, "a byte to send, and the channel is off or set up in a way that is not modelled");
+        return;
+    }
+    if (busy_) {
+        registers_.unsupported(kSdr, "a byte to send while the last one is on its way");
+        return;
+    }
+    if (!on_byte) {
+        registers_.unsupported(kSdr, "a byte to send, and nothing at the other end");
+        return;
+    }
     busy_ = true;
     sending_ = value;
     const std::uint64_t bit = 2 * ((registers_.value(kSdr) >> 9) + 1ull) << (registers_.value(kSps) & 15);

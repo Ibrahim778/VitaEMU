@@ -101,7 +101,7 @@ bool VectorWriter::possible() {
 }
 
 Xmm VectorWriter::fresh() {
-    const unsigned n = static_cast<unsigned>(std::countr_one(busy_));
+    const auto n = static_cast<unsigned>(std::countr_one(busy_));
     if (n >= 16)
         throw std::logic_error("VectorWriter: out of registers");
     busy_ |= static_cast<std::uint16_t>(1u << n);
@@ -166,9 +166,10 @@ void VectorWriter::choose(Xmm to, Xmm other, Xmm mask) {
 }
 
 bool VectorWriter::changes_flags() const {
-    for (unsigned n = 0; n < waiting_count_; n++)
+    for (unsigned n = 0; n < waiting_count_; n++) {
         if (waiting_[n].what == What::Control && waiting_[n].number == Ivc2::kCc)
             return true;
+    }
     return false;
 }
 
@@ -208,7 +209,8 @@ void VectorWriter::overflowed(unsigned four, Xmm mask) {
 void VectorWriter::put(unsigned four, Xmm v, bool accumulate) {
     if (accumulate) {
         // Overflow: the sum's sign is neither's.
-        const Xmm before = acc(four), sum = copy(before);
+        const Xmm before = acc(four);
+        const Xmm sum = copy(before);
         op(paddd, sum, v);
         op(pxor, before, sum);
         op(pxor, v, sum);
@@ -221,9 +223,12 @@ void VectorWriter::put(unsigned four, Xmm v, bool accumulate) {
 
 void VectorWriter::put_words(unsigned type, Xmm words, bool with_sign, bool accumulate) {
     const std::uint32_t code = with_sign ? pmovsxwd : pmovzxwd;
-    if (type >= 2)
-        return put(type == 2 ? 1 : 0, wide(code, words, false), accumulate);
-    const Xmm low = wide(code, words, false), high = fresh();
+    if (type >= 2) {
+        put(type == 2 ? 1 : 0, wide(code, words, false), accumulate);
+        return;
+    }
+    const Xmm low = wide(code, words, false);
+    const Xmm high = fresh();
     op(pshufd, high, words, 0xEE);
     op(code, high, high);
     only({low, high});
@@ -250,17 +255,20 @@ bool VectorWriter::scaled(unsigned type, Xmm q, std::int32_t by, bool accumulate
 
 bool VectorWriter::into_accumulators(unsigned which, unsigned qn, unsigned pn) {
     if (which < 0x18) {
-        const unsigned type = which & 3, kind = which >> 3;
+        const unsigned type = which & 3;
+        const unsigned kind = which >> 3;
         const bool bytes = type < 2;
         const std::uint32_t widen = type == 0 ? pmovzxbw : type == 1 ? pmovsxbw : pmovsxwd;
-        const Xmm q = wide(widen, read(qn), false), p = wide(widen, read(pn), false);
+        const Xmm q = wide(widen, read(qn), false);
+        const Xmm p = wide(widen, read(pn), false);
         op(kind == 0 ? (bytes ? paddw : paddd) : bytes ? psubw : psubd, q, p);
         if (kind == 2)
             op(bytes ? pabsw : pabsd, q, q);
-        if (bytes)
+        if (bytes) {
             put_words(type, q, true, which & 4);
-        else
+        } else {
             put(type == 2 ? 1 : 0, q, which & 4);
+        }
         return true;
     }
     if (which == 0x1B) {
@@ -281,7 +289,8 @@ bool VectorWriter::from_accumulators(unsigned qn, unsigned p, unsigned o) {
     if (p >= 0x18) {
         const std::uint32_t code = (p & 3) == 0 ? psrld : (p & 3) == 1 ? psrad : pslld;
         const unsigned number = (p & 3) == 0 ? kRight : (p & 3) == 1 ? kRightSigned : kLeft;
-        const Xmm low = acc(0u), high = acc(1u);
+        const Xmm low = acc(0u);
+        const Xmm high = acc(1u);
         if (p < 0x1B) {
             const Xmm by = read(qn);
             op(pand, by, constant(31));
@@ -303,7 +312,9 @@ bool VectorWriter::from_accumulators(unsigned qn, unsigned p, unsigned o) {
     };
     switch (p) {
     case 0x01: {
-        const Xmm low = acc(0u), high = acc(1u), mask = every(0xFF);
+        const Xmm low = acc(0u);
+        const Xmm high = acc(1u);
+        const Xmm mask = every(0xFF);
         op(pand, low, mask);
         op(pand, high, mask);
         op(packssdw, low, high);
@@ -368,8 +379,10 @@ bool VectorWriter::from_accumulators(unsigned qn, unsigned p, unsigned o) {
     case 0x10:
     case 0x11:
     case 0x12: {
-        const unsigned mine = acc(), other = first_ ? Ivc2::kAcc1 : Ivc2::kAcc0;
-        Xmm here[2], there[2];
+        const unsigned mine = acc();
+        const unsigned other = first_ ? Ivc2::kAcc1 : Ivc2::kAcc0;
+        Xmm here[2];
+        Xmm there[2];
         for (unsigned i = 0; i < 2; i++) {
             there[i] = fresh();
             e_.load128(there[i], control(other + 4 * i));
@@ -391,7 +404,8 @@ bool VectorWriter::from_accumulators(unsigned qn, unsigned p, unsigned o) {
 
 bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned pn) {
     const unsigned type = which & 3;
-    const Xmm q = read(qn), p = read(pn);
+    const Xmm q = read(qn);
+    const Xmm p = read(pn);
     // Two of halfwords each to four words.
     const auto halfwords = [&] {
         const Xmm high = copy(q);
@@ -422,7 +436,8 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
             const Xmm v = halfwords();
             twice(v);
             const bool subtract = which & 8;
-            const Xmm before = acc(four), after = copy(before);
+            const Xmm before = acc(four);
+            const Xmm after = copy(before);
             op(subtract ? psubd : paddd, after, v);
             // Over: the new sign is not the old one, which v moved away from.
             op(pxor, v, subtract ? before : after);
@@ -439,7 +454,9 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
         }
         if (kind != 0)
             return false;
-        const bool square = which < 8, accumulate = which & 0x14, negative = which >= 0x18;
+        const bool square = which < 8;
+        const bool accumulate = which & 0x14;
+        const bool negative = which >= 0x18;
         if (type >= 2) {
             if (square)
                 return false;
@@ -455,7 +472,8 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
         if (negative)
             return false;
         const std::uint32_t widen = type ? pmovsxbw : pmovzxbw;
-        const Xmm a = wide(widen, q, false), b = wide(widen, p, false);
+        const Xmm a = wide(widen, q, false);
+        const Xmm b = wide(widen, p, false);
         if (square) {
             op(psubw, a, b);
             op(pabsw, a, a);  // up to 255: its square needs all 16 bits
@@ -465,7 +483,8 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
         return true;
     }
     // Two products of 64 bits.
-    const unsigned what = which >> 3, four = which & 1 ? 0 : 1;
+    const unsigned what = which >> 3;
+    const unsigned four = which & 1 ? 0 : 1;
     const bool with_sign = which & 2;
     if (kind != 0 && !(with_sign && kind <= 3 && (kind == 2) == (what == 1)))
         return false;
@@ -483,7 +502,8 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
         may_be_over = true;
     }
     if (what != 1) {
-        const Xmm before = acc(four), after = copy(before);
+        const Xmm before = acc(four);
+        const Xmm after = copy(before);
         op(what == 2 ? paddq : psubq, after, q);
         if (with_sign) {
             op(pxor, q, what == 2 ? after : before);
@@ -500,10 +520,11 @@ bool VectorWriter::products(unsigned kind, unsigned which, unsigned qn, unsigned
                 op(pxor, before, most);
                 choose(after, before, crossed);
             }
-            if (may_be_over)
+            if (may_be_over) {
                 op(por, over, crossed);
-            else
+            } else {
                 over = crossed;
+            }
             may_be_over = true;
         }
         op(pshufd, q, after, 0xE4);
@@ -529,7 +550,8 @@ Xmm VectorWriter::funnel_by(unsigned q, unsigned p, unsigned c) {
 }
 
 Xmm VectorWriter::flag_mask() {
-    const Xmm flags = fresh(), bit = constant(0x80402010'08040201);
+    const Xmm flags = fresh();
+    const Xmm bit = constant(0x80402010'08040201);
     e_.vector(0x66, 0x0F6E, flags, control(Ivc2::kCc));
     op(pshufb, flags, zero());
     op(pand, flags, bit);
@@ -553,7 +575,8 @@ void VectorWriter::limited(Xmm mask, bool inverted) {
 
 // eax = the bits of a comparison.
 bool VectorWriter::compare(unsigned which, unsigned qn, unsigned pn) {
-    const Xmm q = read(qn), p = read(pn);
+    const Xmm q = read(qn);
+    const Xmm p = read(pn);
     if (which == 0) {  // neither is zero
         const Xmm none = zero();
         op(pcmpeqb, q, none);
@@ -562,7 +585,8 @@ bool VectorWriter::compare(unsigned which, unsigned qn, unsigned pn) {
         bits_of(q, true);
         return true;
     }
-    const unsigned type = which & 7, kind = which >> 3;
+    const unsigned type = which & 7;
+    const unsigned kind = which >> 3;
     if (kind >= 2 && (type == 0 || type == 4)) {
         // The larger one is q: not smaller. Or p: not larger.
         const Xmm larger = copy(q);
@@ -573,12 +597,8 @@ bool VectorWriter::compare(unsigned which, unsigned qn, unsigned pn) {
     }
     if (type != 1 && type != 3 && type != 5)
         return false;
-    const std::uint32_t equal = type == 1   ? pcmpeqb
-                                : type == 3 ? pcmpeqw
-                                            : pcmpeqd,
-                        above = type == 1   ? pcmpgtb
-                                : type == 3 ? pcmpgtw
-                                            : pcmpgtd;
+    const std::uint32_t equal = type == 1 ? pcmpeqb : type == 3 ? pcmpeqw : pcmpeqd;
+    const std::uint32_t above = type == 1 ? pcmpgtb : type == 3 ? pcmpgtw : pcmpgtd;
     switch (kind) {
     case 0:
     case 1:
@@ -707,7 +727,8 @@ bool VectorWriter::three_operands(unsigned which, unsigned qn, unsigned pn, unsi
             return false;  // each by an amount of its own: the interpreter's function
         return shift_by((which >> 3) - 8, which >> 1 & 3, qn, pn, o);
     }
-    const Xmm q = read(qn), p = read(pn);
+    const Xmm q = read(qn);
+    const Xmm p = read(pn);
     Xmm r = q;
     // Numbers with a sign as ones without, for what the PC has only for those.
     const auto turned = [&](std::uint32_t code, std::uint32_t sign) {
@@ -818,7 +839,8 @@ bool VectorWriter::three_operands(unsigned which, unsigned qn, unsigned pn, unsi
     case 0x2A:
     case 0x2B: {
         // The digits as bytes, the lowest first.
-        const Xmm pick = fresh(), mask = every(0x0F0F0F0F);
+        const Xmm pick = fresh();
+        const Xmm mask = every(0x0F0F0F0F);
         e_.vector(0x66, 0x0F6E, pick, control(Ivc2::kShuffle0 + (which & 3)));
         const Xmm high = copy(pick);
         e_.vector_shift(kWords, kRight, high, 4);
@@ -864,12 +886,14 @@ bool VectorWriter::three_operands(unsigned which, unsigned qn, unsigned pn, unsi
 }
 
 bool VectorWriter::with_immediate(unsigned which, unsigned qn, unsigned imm, unsigned o) {
-    const unsigned type = which & 3, by = imm & ((8u << type) - 1);
+    const unsigned type = which & 3;
+    const unsigned by = imm & ((8u << type) - 1);
     if (which < 0x0C)
         return shift(which >> 2, type, read(qn), by, o);
     if (which == 0x0D || which == 0x0E) {
         const std::uint8_t group = type == 1 ? kWords : kDoubles;
-        const Xmm q = read(qn), shifted = copy(q);
+        const Xmm q = read(qn);
+        const Xmm shifted = copy(q);
         e_.vector_shift(group, kLeft, shifted, static_cast<std::uint8_t>(by));
         const Xmm back = copy(shifted);
         e_.vector_shift(group, kRightSigned, back, static_cast<std::uint8_t>(by));
@@ -878,8 +902,8 @@ bool VectorWriter::with_immediate(unsigned which, unsigned qn, unsigned imm, uns
     }
     if (which == 0x10 || which == 0x11) {
         const unsigned bits = imm & 31;
-        const std::uint32_t top = bits ? (1u << (which & 1 ? bits - 1 : bits)) - 1 : 0,
-                            bottom = which & 1 && bits ? ~top : 0;
+        const std::uint32_t top = bits ? (1u << (which & 1 ? bits - 1 : bits)) - 1 : 0;
+        const std::uint32_t bottom = which & 1 && bits ? ~top : 0;
         const Xmm q = read(qn);
         op(pminsd, q, every(top));
         op(pmaxsd, q, bottom ? every(bottom) : zero());
@@ -890,7 +914,11 @@ bool VectorWriter::with_immediate(unsigned which, unsigned qn, unsigned imm, uns
 }
 
 bool VectorWriter::work_out(Ivc2::Slot slot, std::uint32_t insn) {
-    const unsigned imm = insn >> 20, code = insn >> 15 & 31, qn = insn >> 10 & 31, pn = insn >> 5 & 31, o = insn & 31;
+    const unsigned imm = insn >> 20;
+    const unsigned code = insn >> 15 & 31;
+    const unsigned qn = insn >> 10 & 31;
+    const unsigned pn = insn >> 5 & 31;
+    const unsigned o = insn & 31;
     const auto simm = static_cast<std::int8_t>(imm);
     // What no slot has is not for here. Whether it has it does not depend on the numbers.
     static const std::uint32_t nothing[16] = {};
@@ -926,7 +954,8 @@ bool VectorWriter::work_out(Ivc2::Slot slot, std::uint32_t insn) {
     case 0x02: return two(paddw);
     case 0x03: return two(paddd);
     case 0x04: {
-        const Xmm p = read(pn), q = read(qn);
+        const Xmm p = read(pn);
+        const Xmm q = read(qn);
         choose(p, q, flag_mask());
         result(o, p);
         return true;
@@ -1002,7 +1031,8 @@ bool VectorWriter::work_out(Ivc2::Slot slot, std::uint32_t insn) {
             put(type == 2 ? 1 : 0, q, o & 4);
             return true;
         }
-        const Xmm low = wide(pmovsxwd, q, false), high = fresh();
+        const Xmm low = wide(pmovsxwd, q, false);
+        const Xmm high = fresh();
         op(pshufd, high, q, 0xEE);
         op(pmovsxwd, high, high);
         op(pmulld, low, by);

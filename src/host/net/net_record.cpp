@@ -34,11 +34,12 @@ Picoseconds asking(const Scheduler& scheduler, const NetLink::Turn& turn) {
 
 class Recorder : public NetLink {
 public:
-    Recorder(std::unique_ptr<NetLink> inside, const std::filesystem::path& file) : inside_(std::move(inside)) {
-        file_ = make(file);
-        if (!file_)
+    Recorder(std::unique_ptr<NetLink> inside, const std::filesystem::path& file)
+        : inside_(std::move(inside)), file_(make(file)) {
+        if (!file_) {
             throw std::runtime_error(
                 "the network's recording cannot be made: the file exists already, or cannot be written");
+        }
         write(kHead);
         inside_->on_frame = [this](ByteSpan frame) {
             if (!scheduler_)
@@ -229,22 +230,27 @@ public:
         const Picoseconds at = now();
         const std::string what =
             "the console sent a frame of " + std::to_string(frame.size()) + " bytes at " + moment(at);
-        if (sent_ == outs_.size())
-            return differ(what + (end_ < records_.size() ? " where the recording has none before " + describe(end_)
-                                                         : " and the recording has no more"));
+        if (sent_ == outs_.size()) {
+            differ(what + (end_ < records_.size() ? " where the recording has none before " + describe(end_)
+                                                  : " and the recording has no more"));
+            return;
+        }
         const Record& expected = records_[outs_[sent_]];
-        const bool same = std::equal(frame.begin(), frame.end(), expected.data.begin(), expected.data.end());
-        if (at != expected.at || !same)
-            return differ(what + (same ? "" : ", with other contents,") + " where the recording has " +
-                          describe(outs_[sent_]));
+        const bool same = std::ranges::equal(frame, expected.data);
+        if (at != expected.at || !same) {
+            differ(what + (same ? "" : ", with other contents,") + " where the recording has " +
+                   describe(outs_[sent_]));
+            return;
+        }
         if (trace_)
             trace_("net: out frame, " + std::to_string(frame.size()) + " bytes, as recorded");
         ++sent_;
         // Its answers are set now, as the recorded network did it: with the router's ticks there are the same events
         // at the same times, so the slices are the recorded run's.
-        for (unsigned n = expected.set; n--;)
+        for (unsigned n = expected.set; n--;) {
             if (const std::size_t in = next_in(answers_, false); in < ins_.size())
                 arm(ins_[in]);
+        }
     }
 
 private:
@@ -267,7 +273,8 @@ private:
 
     // In how long the scheduler is at `at` from the cable's going in.
     Picoseconds until(Picoseconds at) const {
-        const Picoseconds due = base_ + at, clock = scheduler_->now();
+        const Picoseconds due = base_ + at;
+        const Picoseconds clock = scheduler_->now();
         return due > clock ? due - clock : 0;
     }
 
@@ -287,8 +294,10 @@ private:
     // The router's: it comes at the same moments, and sets what is due before the next.
     void tick() {
         const Picoseconds clock = scheduler_->now() - base_;
-        if (sent_ < outs_.size() && records_[outs_[sent_]].at < clock)
-            return missing();
+        if (sent_ < outs_.size() && records_[outs_[sent_]].at < clock) {
+            missing();
+            return;
+        }
         tick_ = scheduler_->schedule(net::kRouterTick, [this] { tick(); });
         for (std::size_t in = next_in(ticks_, true); in < ins_.size(); in = next_in(ticks_, true)) {
             if (records_[ins_[in]].at > clock + net::kRouterTick) {
@@ -304,8 +313,10 @@ private:
     void deliver(std::size_t n) {
         events_.erase(n);
         // Its moment has passed by another's: it cannot be sent at its own any more.
-        if (sent_ < outs_.size() && records_[outs_[sent_]].at < records_[n].at)
-            return missing();
+        if (sent_ < outs_.size() && records_[outs_[sent_]].at < records_[n].at) {
+            missing();
+            return;
+        }
         ++delivered_;
         if (trace_)
             trace_("net: in  frame, " + std::to_string(records_[n].data.size()) + " bytes, as recorded");

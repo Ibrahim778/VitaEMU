@@ -28,7 +28,7 @@ void State::bytes(std::span<std::uint8_t> data) {
         return;
     }
     const ByteSpan here = sub(from_, at_, data.size());
-    std::copy(here.begin(), here.end(), data.begin());
+    std::ranges::copy(here, data.begin());
     at_ += data.size();
 }
 

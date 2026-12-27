@@ -3,9 +3,10 @@
 namespace vitaemu {
 
 AllegrexCaches::Way* AllegrexCaches::find(Cache& cache, std::uint32_t vaddr) {
-    for (Way& way : set_of(cache, vaddr).ways)
+    for (Way& way : set_of(cache, vaddr).ways) {
         if ((way.tag & kThere) && !((way.tag ^ vaddr >> 13) & kCompared))
             return &way;
+    }
     return nullptr;
 }
 
@@ -48,7 +49,7 @@ AllegrexCaches::Way* AllegrexCaches::bring(Cache& cache, std::uint32_t vaddr, bo
         }
         way->tag = (vaddr >> 13 & kTag) | kThere;
     }
-    set.older = way == &set.ways[0] ? 1 : 0;
+    set.older = way == set.ways.data() ? 1 : 0;
     return way;
 }
 

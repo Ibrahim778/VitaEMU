@@ -23,17 +23,19 @@ public:
         if (!on_)
             return;
         using vitaemu::Controls;
-        const unsigned top = back_ ? Controls::kBackTop : 0, bottom = back_ ? Controls::kBackBottom : 1087;
+        const unsigned top = back_ ? Controls::kBackTop : 0;
+        const unsigned bottom = back_ ? Controls::kBackBottom : 1087;
         const auto at = [](unsigned to_x, unsigned to_y) {
             return Controls::Finger{true, static_cast<std::uint16_t>(to_x), static_cast<std::uint16_t>(to_y)};
         };
         Controls::Finger* const fingers = back_ ? c.back.data() : c.front.data();
         y = std::clamp(y, top, bottom);
         fingers[0] = at(x, y);
-        if (two)
+        if (two) {
             fingers[1] = at(1919 - x, top + bottom - y);
-        else
+        } else {
             fingers[1].down = false;
+        }
     }
     void lift(vitaemu::Controls& c) {
         on_ = false;

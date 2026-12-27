@@ -38,9 +38,10 @@ Bytes attributes_for(std::uint64_t sectors) {
     std::uint32_t block = 32;  // sectors, 16 KB
     while (sectors / block > kMostBlocks)
         block *= 2;
-    if (!sectors || sectors % block)
+    if (!sectors || sectors % block) {
         throw FormatError("the memory stick's file must be a whole number of " + std::to_string(block / 2) +
                           " KB blocks");
+    }
     const auto blocks = static_cast<std::uint32_t>(sectors / block);
     Bytes a(kSectorSize);
     put16(a, 0, 0xA5C3);
@@ -81,12 +82,13 @@ Bytes extended_attributes_for(std::uint64_t sectors) {
 // An SD card in this slot. The driver counts its sectors in 32 bits. The name stands where a card has
 // its media id, which the firmware takes from here when there is no proof.
 Bytes sd_attributes_for(std::uint64_t sectors) {
-    if (!sectors || sectors % kCardBlock || sectors >> 32)
+    if (!sectors || sectors % kCardBlock || sectors >> 32) {
         throw FormatError("the SD card's file must be a whole number of " + std::to_string(kCardBlock / 2) +
                           " KB blocks, and less than 2 TB");
+    }
     Bytes a = extended_attributes_for(sectors);
     constexpr std::string_view kName = "VitaEMU SD card";
-    std::copy(kName.begin(), kName.end(), a.begin() + kInfoAt + kIdAt);
+    std::ranges::copy(kName, a.begin() + kInfoAt + kIdAt);
     return a;
 }
 
@@ -96,13 +98,15 @@ Bytes sd_attributes_for(std::uint64_t sectors) {
 Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
     // The driver's own rule: no more than the card's identity says, and at least half of it.
     const std::uint64_t most = exponent >= 10 && exponent <= 40 ? (1ull << exponent) / kSectorSize : 0;
-    if (!most)
+    if (!most) {
         throw FormatError("a memory card cannot hold 2^" + std::to_string(exponent) +
                           " bytes, as this one's identity says");
-    if (sectors > most || sectors < most / 2 || sectors % kCardBlock)
+    }
+    if (sectors > most || sectors < most / 2 || sectors % kCardBlock) {
         throw FormatError("this memory card's identity says 2^" + std::to_string(exponent) +
                           " bytes: its file must have " + std::to_string(most / 2) + " to " + std::to_string(most) +
                           " sectors of 512 bytes, in blocks of " + std::to_string(kCardBlock));
+    }
     return extended_attributes_for(sectors);
 }
 
@@ -111,7 +115,7 @@ Bytes card_attributes_for(std::uint64_t sectors, unsigned exponent) {
 MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, Bytes attributes)
     : storage_(std::move(storage)), diag_(diag), attributes_(std::move(attributes)) {}
 
-MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, SdCard)
+MemoryStick::MemoryStick(const std::shared_ptr<BlockDevice>& storage, Diagnostics& diag, SdCard /*unused*/)
     : MemoryStick(storage, diag, sd_attributes_for(storage->sector_count())) {}
 
 MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, std::optional<CardAuth> card)
@@ -119,7 +123,7 @@ MemoryStick::MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag
       diag_(diag),
       attributes_(card ? card_attributes_for(storage_->sector_count(), card->identity().capacity_exponent)
                        : attributes_for(storage_->sector_count())),
-      auth_(std::move(card)) {
+      auth_(card) {
     if (auth_)
         rng_ = Random::from_seed(auth_->identity().media_id);
 }
@@ -167,7 +171,7 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
     case tpc::set_registers:
         if (data.size() != window_.size())
             break;
-        std::copy(data.begin(), data.end(), window_.begin());
+        std::ranges::copy(data, window_.begin());
         return true;
     case tpc::write_register: {
         const unsigned first = window_[2];
@@ -177,7 +181,7 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
             not_modelled("a write to register " + hex2(first));
             return false;
         }
-        std::copy(data.begin(), data.end(), registers_.begin() + first);
+        std::ranges::copy(data, registers_.begin() + first);
         if (first == kParameters) {
             if (data[0] & ~kSerial)
                 not_modelled("the bus of register 10's value " + hex2(data[0]));
@@ -237,37 +241,54 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
     case 0x24: {  // READ_ATRB
         attribute_ = command == 0x24;
         const std::uint64_t size = attribute_ ? attributes_.size() / kSectorSize : storage_->sector_count();
-        if (!count || std::uint64_t{address} + count > size)
-            return later(kDone | kError, kAccess);
+        if (!count || std::uint64_t{address} + count > size) {
+            later(kDone | kError, kAccess);
+            return;
+        }
         at_ = address;
         left_ = count;
         writing_ = command == 0x21;
-        return later(kData, kAccess);
+        later(kData, kAccess);
+        return;
     }
-    case 0x25:
-        return later(kDone, kThink);  // STOP
+    case 0x25: {
+        later(kDone, kThink);
+        return;  // STOP
+    }
     // SET_POWER_CLASS, an extended command a mounted Vita card is sent: it takes the
     // performance mode the console picked from what the card advertised, and reports done.
     // It reads and writes nothing; the value is not checked here (docs/STANDINS.md).
-    case 0x16: return later(kDone, kThink);
+    case 0x16: {
+        later(kDone, kThink);
+        return;
+    }
     // SLEEP: a mounted card is told to sleep when the console suspends. It reports done. The
     // model keeps answering afterward: it tracks no sleeping card (docs/STANDINS.md).
-    case 0x11: return later(kDone, kThink);
+    case 0x11: {
+        later(kDone, kThink);
+        return;
+    }
     // FORMAT, an extended command a mounted card is sent (the console writes register 23 first). It
     // reports done, as for a STOP. The model neither erases nor re-lays the card: the console reads
     // the existing MBR and writes the fresh filesystem itself with ordinary sector writes. Quick and
     // full, and any progress, are not told apart (docs/STANDINS.md).
-    case 0x10: return later(kDone, kThink);
+    case 0x10: {
+        later(kDone, kThink);
+        return;
+    }
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
     // The last is for its certificate, which a card may lack here.
     case 0x48:
     case 0x49:
     case 0x4A:
     case 0x4B:
-        if (!auth_ || (command == 0x4B && !auth_->certificate()))
-            return later(kRefused, kThink);
+        if (!auth_ || (command == 0x4B && !auth_->certificate())) {
+            later(kRefused, kThink);
+            return;
+        }
         auth_command_ = command;
-        return later(kData, kThink);
+        later(kData, kThink);
+        return;
     default: not_modelled("its command " + hex2(command));
     }
 }
@@ -303,7 +324,7 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
         if (!(interrupt_ & kData))
             return false;
         const auto answer = auth_->answer(rng_->bytes(8));
-        std::copy(answer.begin(), answer.end(), out.begin());
+        std::ranges::copy(answer, out.begin());
         auth_command_ = 0;
         later(kDone, kThink);
         return true;
@@ -315,17 +336,18 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
             return false;  // it has nothing to give
         if (auth_command_ == 0x4B) {
             const auto& cert = *auth_->certificate();
-            std::copy(cert.begin(), cert.end(), out.begin());
+            std::ranges::copy(cert, out.begin());
             auth_command_ = 0;
             later(kDone, kGap);
             return true;
         }
         if (writing_ || !left_)
             return false;  // the data that it waits for are others
-        if (attribute_)
+        if (attribute_) {
             std::copy_n(attributes_.begin() + at_ * kSectorSize, kSectorSize, out.begin());
-        else
+        } else {
             storage_->read(at_, 1, out);
+        }
         at_++;
         left_--;
         later(left_ ? kData : kDone, kGap);

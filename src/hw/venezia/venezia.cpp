@@ -46,11 +46,13 @@ public:
         if (size == 4 && !(offset & 3)) {
             if (offset >= kBack && offset < kBack + 4 * kSlots) {
                 const unsigned slot = (offset - kBack) / 4;
-                return owner_.set_back(slot, owner_.back_[slot] | value);
+                owner_.set_back(slot, owner_.back_[slot] | value);
+                return;
             }
             if (offset >= kRing && offset < kRing + 4 * kSlots) {
                 const unsigned slot = (offset - kRing) / 4;
-                return owner_.set_ring(slot, owner_.ring_[slot] & ~value);
+                owner_.set_ring(slot, owner_.ring_[slot] & ~value);
+                return;
             }
         }
         throw UnmappedOffset(name(), offset);
@@ -68,9 +70,10 @@ struct Venezia::Cores {
             turns.end_step();
     }
     bool others_sleep(unsigned than) const {
-        for (unsigned core = 0; core < kCores; core++)
+        for (unsigned core = 0; core < kCores; core++) {
             if (core != than && !cpu[core]->stays_asleep())
                 return false;
+        }
         return true;
     }
     void set_irq_of_all(unsigned channel, bool level) {
@@ -171,11 +174,12 @@ public:
         } else if (w.reg == kHeard && value < 1u << kCores) {
             w.set.heard = value;
         } else if (w.reg == kCall && value < 1u << kCores && (w.bank == 0 || value == 0)) {
-            for (unsigned to = 0; to < kCores; to++)
+            for (unsigned to = 0; to < kCores; to++) {
                 if (value >> to & 1) {
                     sets_[0][to].callers |= 1u << w.core;
                     raise(to);
                 }
+            }
         } else {
             throw UnmappedOffset(name(), offset);
         }
@@ -198,8 +202,8 @@ private:
     };
 
     Which which(Addr offset, unsigned size) {
-        const unsigned bank = static_cast<unsigned>(offset / kSecond),
-                       core = static_cast<unsigned>(offset % kSecond / 0x20);
+        const unsigned bank = static_cast<unsigned>(offset / kSecond);
+        const unsigned core = static_cast<unsigned>(offset % kSecond / 0x20);
         const Addr reg = offset & 0x1F;
         if (size != 4 || bank > 1 || core >= kCores || (reg != kCallers && reg != kHeard && reg != kCall))
             throw UnmappedOffset(name(), offset);
@@ -221,9 +225,10 @@ Venezia::Cores::Cores(Venezia& owner) : turns(owner.turns_) {
             const std::uint64_t first = std::max<std::uint64_t>(from, m.base);
             const std::uint64_t end =
                 std::min<std::uint64_t>(from + size, std::uint64_t{m.base} + m.ram->bytes().size());
-            if (first < end)
+            if (first < end) {
                 bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base),
                             static_cast<std::size_t>(end - first), what);
+            }
         }
     };
     map(kImage, w.image, kImageSize, "image");
@@ -232,7 +237,8 @@ Venezia::Cores::Cores(Venezia& owner) : turns(owner.turns_) {
         map(kPublic + n * kPublicSize, w.public_memory[n], kPublicSize, "public memory");
         map(kUncached + n * kUncachedSize, w.uncached[n], kUncachedSize, "uncached memory");
     }
-    constexpr Addr kBelow = kCabac - kWork, kAbove = kBelow + CabacUnit::kSize;
+    constexpr Addr kBelow = kCabac - kWork;
+    constexpr Addr kAbove = kBelow + CabacUnit::kSize;
     bus.map_ram(kWork, owner.work_, 0, kBelow, "work ram");
     bus.map_ram(kWork + kAbove, owner.work_, kAbove, kWorkSize - kAbove, "work ram");
     const auto bins = std::make_shared<Ram>(CabacUnit::kBuffersSize);
@@ -306,9 +312,9 @@ void Venezia::hold(bool held) {
 
 void Venezia::set_ring(unsigned slot, std::uint32_t value) {
     ring_[slot] = value;
-    if (running_)
-        running_->set_irq_of_all(kDoorbellChannel,
-                                 std::any_of(ring_.begin(), ring_.end(), [](std::uint32_t r) { return r != 0; }));
+    if (running_) {
+        running_->set_irq_of_all(kDoorbellChannel, std::ranges::any_of(ring_, [](std::uint32_t r) { return r != 0; }));
+    }
 }
 
 void Venezia::set_back(unsigned slot, std::uint32_t value) {
@@ -374,12 +380,15 @@ void Venezia::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && !(offset & 3)) {
         if (offset >= kBack && offset < kBack + 4 * kSlots) {  // ones clear
             const unsigned slot = (offset - kBack) / 4;
-            return set_back(slot, back_[slot] & ~value);
+            set_back(slot, back_[slot] & ~value);
+            return;
         }
         if (offset >= kRing && offset < kRing + 4 * kSlots) {
-            if (!running_)
-                return diag_.stop("venezia", "doorbell " + std::to_string((offset - kRing) / 4) +
-                                                 " rings, and nobody is there to hear it");
+            if (!running_) {
+                diag_.stop("venezia", "doorbell " + std::to_string((offset - kRing) / 4) +
+                                          " rings, and nobody is there to hear it");
+                return;
+            }
             set_ring((offset - kRing) / 4, ring_[(offset - kRing) / 4] | value);
             if (value && on_work)
                 on_work();

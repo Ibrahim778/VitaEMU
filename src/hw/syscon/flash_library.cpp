@@ -59,37 +59,47 @@ void FlashLibrary::mode(std::uint16_t value, std::uint16_t old) {
     registers_.set(kFlpmc, old);
     const unsigned step = unlocked_;
     unlocked_ = 0;
-    if (step == 0)
-        return registers_.unsupported(kFlpmc, "written without PFCMD before it");
-    if (step == 1)
+    if (step == 0) {
+        registers_.unsupported(kFlpmc, "written without PFCMD before it");
+        return;
+    }
+    if (step == 1) {
         asked_ = static_cast<std::uint8_t>(value);
-    else if (value != (step == 2 ? asked_ ^ 0xFF : asked_))
-        return registers_.unsupported(kFlpmc, "its three writes do not agree");
-    if (step == 3)
+    } else if (value != (step == 2 ? asked_ ^ 0xFF : asked_)) {
+        registers_.unsupported(kFlpmc, "its three writes do not agree");
+        return;
+    }
+    if (step == 3) {
         registers_.set(kFlpmc, asked_);
-    else
+    } else {
         unlocked_ = step + 1;
+    }
 }
 
 void FlashLibrary::refuse(const std::string& why) { diag_.stop("unsupported flash call", why); }
 
 bool FlashLibrary::over(unsigned command) {
-    const auto* t =
-        std::find_if(std::begin(kTimes), std::end(kTimes), [&](const auto& row) { return row.command == command; });
+    const auto* t = std::ranges::find_if(kTimes, [&](const auto& row) { return row.command == command; });
     if (!clock_ || t == std::end(kTimes))
         return true;
-    const unsigned fast = registers_.value(kOsmc) & 1, words = command == 0x17 ? registers_.value(kCount) : 0;
+    const unsigned fast = registers_.value(kOsmc) & 1;
+    const unsigned words = command == 0x17 ? registers_.value(kCount) : 0;
     const auto clocks = [&](std::uint64_t n, std::uint64_t us) { return n + us * 1'000'000 / *clock_; };
-    const Time &whole = t->whole[fast], &piece = t->piece[fast];
+    const Time& whole = t->whole[fast];
+    const Time& piece = t->piece[fast];
     return cpu_.rom_takes(clocks(whole.clocks - kAround + words * kWord.clocks, whole.us + words * kWord.us),
                           clocks(piece.clocks, piece.us));
 }
 
 void FlashLibrary::call() {
-    if (registers_.value(kFlpmc) != kProgramming)
-        return refuse("the flash is not in its programming mode");
-    if ((cpu_.psw() & kBank3) != kBank3)
-        return refuse("register bank 3 is not selected");
+    if (registers_.value(kFlpmc) != kProgramming) {
+        refuse("the flash is not in its programming mode");
+        return;
+    }
+    if ((cpu_.psw() & kBank3) != kBank3) {
+        refuse("register bank 3 is not selected");
+        return;
+    }
     if (over(cpu_.reg(2)))
         cpu_.set_reg(3, run(cpu_.reg(2)));
 }
@@ -112,9 +122,9 @@ std::uint8_t FlashLibrary::run(unsigned command) {
     }
     const auto bytes = flash_.subspan(block * kBlockSize, kBlockSize);
     if (command == 8)
-        return std::all_of(bytes.begin(), bytes.end(), [](std::uint8_t b) { return b == 0xFF; }) ? 0 : 0x1B;
+        return std::ranges::all_of(bytes, [](std::uint8_t b) { return b == 0xFF; }) ? 0 : 0x1B;
     if (command == 3) {
-        std::fill(bytes.begin(), bytes.end(), std::uint8_t{0xFF});
+        std::ranges::fill(bytes, std::uint8_t{0xFF});
         diag_.event(Channel::Syscon, "flash: block " + std::to_string(block) + " erased");
     }
     return 0;
@@ -123,19 +133,28 @@ std::uint8_t FlashLibrary::run(unsigned command) {
 void FlashLibrary::write() {
     const std::uint32_t to = registers_.value(kAddress) | static_cast<std::uint32_t>(registers_.value(kAddressHigh))
                                                               << 16;
-    const std::uint32_t from = 0xF0000u + registers_.value(kPointer), words = registers_.value(kCount),
-                        size = 4 * words;
-    if (words < 1 || words > 64)
-        return refuse("a write of " + std::to_string(words) + " words");
-    if (to % 4 || to < kFirstBlock * kBlockSize || to + size > (kLastBlock + 1) * kBlockSize)
-        return refuse("a write to where nothing may be written, block " + std::to_string(to / kBlockSize));
-    if (from < K0rCpu::kRamBase || from + size > K0rCpu::kRamBase + ram_.size())
-        return refuse("a write whose data is not in RAM");
+    const std::uint32_t from = 0xF0000u + registers_.value(kPointer);
+    const std::uint32_t words = registers_.value(kCount);
+    const std::uint32_t size = 4 * words;
+    if (words < 1 || words > 64) {
+        refuse("a write of " + std::to_string(words) + " words");
+        return;
+    }
+    if (to % 4 || to < kFirstBlock * kBlockSize || to + size > (kLastBlock + 1) * kBlockSize) {
+        refuse("a write to where nothing may be written, block " + std::to_string(to / kBlockSize));
+        return;
+    }
+    if (from < K0rCpu::kRamBase || from + size > K0rCpu::kRamBase + ram_.size()) {
+        refuse("a write whose data is not in RAM");
+        return;
+    }
     const auto target = flash_.subspan(to, size);
-    if (std::any_of(target.begin(), target.end(), [](std::uint8_t b) { return b != 0xFF; }))
-        return refuse("a write to flash that is not erased, block " + std::to_string(to / kBlockSize));
+    if (std::ranges::any_of(target, [](std::uint8_t b) { return b != 0xFF; })) {
+        refuse("a write to flash that is not erased, block " + std::to_string(to / kBlockSize));
+        return;
+    }
     const auto source = ram_.subspan(from - K0rCpu::kRamBase, size);
-    std::copy(source.begin(), source.end(), target.begin());
+    std::ranges::copy(source, target.begin());
     diag_.event(Channel::Syscon,
                 "flash: " + std::to_string(size) + " bytes written in block " + std::to_string(to / kBlockSize));
 }

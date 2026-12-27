@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <string>
 
 #include "cpu/allegrex/allegrex.h"
@@ -63,19 +64,19 @@ std::uint32_t vfpu_function(Fn fn, std::uint32_t bits) {
 constexpr double kConstants[20] = {
     0,
     3.4028234663852886e38,   // the largest float
-    1.41421356237309504880,  // root 2
+    std::numbers::sqrt2,     // root 2
     0.70710678118654752440,  // root 1/2
     1.12837916709551257390,  // 2 / root pi
     0.63661977236758134308,  // 2 / pi
-    0.31830988618379067154,  // 1 / pi
+    std::numbers::inv_pi,    // 1 / pi
     0.78539816339744830962,  // pi / 4
     1.57079632679489661923,  // pi / 2
-    3.14159265358979323846,  // pi
-    2.71828182845904523536,  // e
-    1.44269504088896340736,  // log2 e
-    0.43429448190325182765,  // log10 e
-    0.69314718055994530942,  // ln 2
-    2.30258509299404568402,  // ln 10
+    std::numbers::pi,        // pi
+    std::numbers::e,         // e
+    std::numbers::log2e,     // log2 e
+    std::numbers::log10e,    // log10 e
+    std::numbers::ln2,       // ln 2
+    std::numbers::ln10,      // ln 10
     6.28318530717958647693,  // 2 pi
     0.52359877559829887308,  // pi / 6
     0.30102999566398119521,  // log10 2
@@ -84,7 +85,9 @@ constexpr double kConstants[20] = {
 };
 
 float half_to_float(std::uint32_t h) {
-    const std::uint32_t sign = (h & 0x8000) << 16, exponent = h >> 10 & 31, mantissa = h & 0x3FF;
+    const std::uint32_t sign = (h & 0x8000) << 16;
+    const std::uint32_t exponent = h >> 10 & 31;
+    const std::uint32_t mantissa = h & 0x3FF;
     if (exponent == 31)
         return f32(sign | 0x7F800000 | mantissa << 13);
     if (exponent == 0)
@@ -94,7 +97,8 @@ float half_to_float(std::uint32_t h) {
 
 // Towards zero.
 std::uint32_t float_to_half(std::uint32_t bits) {
-    const std::uint32_t sign = bits >> 16 & 0x8000, magnitude = bits & 0x7FFFFFFF;
+    const std::uint32_t sign = bits >> 16 & 0x8000;
+    const std::uint32_t magnitude = bits & 0x7FFFFFFF;
     if (magnitude > 0x7F800000)
         return sign | 0x7E00;
     if (magnitude >= 0x47800000)  // 65536 and up
@@ -135,7 +139,9 @@ void vfpu_vector(unsigned name, unsigned n, unsigned (&regs)[4]) {
         regs[0] = name & 127;
         return;
     }
-    const unsigned matrix = name & 0x1C, column = name & 3, turned = name >> 5 & 1;
+    const unsigned matrix = name & 0x1C;
+    const unsigned column = name & 3;
+    const unsigned turned = name >> 5 & 1;
     const unsigned first = n == 3 ? name >> 6 & 1 : name >> 5 & 2;
     for (unsigned i = 0; i < n; i++) {
         const unsigned along = (first + i) & 3;
@@ -190,7 +196,8 @@ struct VfpuOps {
         static constexpr float constants[8] = {0, 1, 2, 0.5f, 3, 1.0f / 3, 0.25f, 1.0f / 6};
         const std::uint32_t p = ctrl(c)[which];
         for (unsigned i = 0; i < n; i++) {
-            const unsigned from = p >> (2 * i) & 3, magnitude = p >> (8 + i) & 1;
+            const unsigned from = p >> (2 * i) & 3;
+            const unsigned magnitude = p >> (8 + i) & 1;
             if (p >> (12 + i) & 1) {
                 out[i] = u32(constants[from + 4 * magnitude]);
             } else if (from >= n) {
@@ -232,11 +239,13 @@ struct VfpuOps {
                     not_modelled(c, "clamping an integer result is not modelled");
                     return;
                 }
-                const float low = clamp == 1 ? 0.0f : -1.0f, x = f32(value);
-                if (x < low)
+                const float low = clamp == 1 ? 0.0f : -1.0f;
+                const float x = f32(value);
+                if (x < low) {
                     value = u32(low);
-                else if (x > 1.0f)
+                } else if (x > 1.0f) {
                     value = kOne;
+                }
             }
             v(c)[regs[i]] = value;
         }
@@ -249,7 +258,9 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const unsigned n = vsize(op);
-        Values s, t, d;
+        Values s;
+        Values t;
+        Values d;
         if (!s_of(c, op, n, s) || !t_of(c, op, n, t))
             return;
         for (unsigned i = 0; i < n; i++)
@@ -277,7 +288,8 @@ struct VfpuOps {
     // The sum of n products. What is past them counts as 0 with a PSP's numbers.
     static std::uint32_t products(const Allegrex& c, const Values& a, const Values& b, unsigned n) {
         if (exact(c)) {
-            Values x = {}, y = {};
+            Values x = {};
+            Values y = {};
             std::copy_n(a, n, x);
             std::copy_n(b, n, y);
             return vfpu_exact::dot(x, y);
@@ -330,7 +342,8 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++)
@@ -385,7 +398,8 @@ struct VfpuOps {
     OP(vidt) {
         if (!usable(c))
             return;
-        const unsigned n = vsize(op), at = vd(op) & (n == 2 ? 1 : 3);
+        const unsigned n = vsize(op);
+        const unsigned at = vd(op) & (n == 2 ? 1 : 3);
         Values out = {};
         if (at < n)
             out[at] = kOne;
@@ -393,10 +407,11 @@ struct VfpuOps {
     }
     OP(vcst) {
         const unsigned which = op >> 16 & 31;
-        if (which >= 20)
+        if (which >= 20) {
             not_modelled(c, "vcst has no constant of that number");
-        else
+        } else {
             fill(c, op, vfpu_constant(which));
+        }
     }
     OP(viim) {
         if (!usable(c))
@@ -424,10 +439,11 @@ struct VfpuOps {
         Values s;
         if (!usable(c) || !s_of(c, op, 1, s))
             return;
-        if (exact(c))
+        if (exact(c)) {
             vfpu_exact::seed(random_state(c), s[0]);
-        else
+        } else {
             ctrl(c)[vfpuctrl::rcx0] = s[0];
+        }
         done(c);
     }
     static void draw(Allegrex& c, std::uint32_t op, std::uint32_t keep, std::uint32_t set) {
@@ -452,7 +468,8 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const unsigned n = vsize(op);
-        Values s, t;
+        Values s;
+        Values t;
         if (!s_of(c, op, n, s) || !t_of(c, op, n, t))
             return;
         if (homogeneous)
@@ -484,7 +501,10 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const unsigned n = vsize(op);
-        Values s, t, scalar, out;
+        Values s;
+        Values t;
+        Values scalar;
+        Values out;
         read(c, vt(op), 1, scalar);
         scalar[1] = scalar[2] = scalar[3] = scalar[0];
         if (!s_of(c, op, n, s) || !prefixed(c, vfpuctrl::tpfx, scalar, n, t))
@@ -501,14 +521,16 @@ struct VfpuOps {
         return false;
     }
     OP(vdet) {
-        Values s, t;
+        Values s;
+        Values t;
         if (!usable(c) || !sized(c, op, 1 << 2) || !s_of(c, op, 2, s) || !t_of(c, op, 2, t))
             return;
         single(c, op,
                exact(c) ? products(c, s, {t[1], t[0] ^ kSign}, 2) : rounded(d(s[0]) * d(t[1]) - d(s[1]) * d(t[0])));
     }
     OP(vcrs) {
-        Values s, t;
+        Values s;
+        Values t;
         if (!usable(c) || !sized(c, op, 1 << 3) || !s_of(c, op, 3, s) || !t_of(c, op, 3, t))
             return;
         const Values out = {times(c, s[1], t[2]), times(c, s[2], t[0]), times(c, s[0], t[1])};
@@ -517,14 +539,19 @@ struct VfpuOps {
     // The cross product of triples, the product of quaternions (x, y, z, w) of quads.
     OP(vcrsp) {
         const unsigned n = vsize(op);
-        Values s, t;
+        Values s;
+        Values t;
         if (!usable(c) || !sized(c, op, 1 << 3 | 1 << 4) || !s_of(c, op, n, s) || !t_of(c, op, n, t))
             return;
         Values out;
         if (exact(c)) {  // sums of products with the signs of t's elements changed. A triple has four of them too:
             if (n == 3)
                 s[3] = 0;  // the last is this by t's last element
-            const std::uint32_t x = t[0], y = t[1], z = t[2], w = n == 4 ? t[3] : 0, no = n == 4 ? kSign : 0;
+            const std::uint32_t x = t[0];
+            const std::uint32_t y = t[1];
+            const std::uint32_t z = t[2];
+            const std::uint32_t w = n == 4 ? t[3] : 0;
+            const std::uint32_t no = n == 4 ? kSign : 0;
             const Values by[4] = {{w, z, y ^ kSign, n == 4 ? x : 0},
                                   {z ^ kSign, w, x, n == 4 ? y : 0},
                                   {y, x ^ kSign, w, z},
@@ -534,13 +561,19 @@ struct VfpuOps {
             write(c, vd(op), n, out);
             return;
         }
-        const double x = d(s[0]), y = d(s[1]), z = d(s[2]), a = d(t[0]), b = d(t[1]), e = d(t[2]);
+        const double x = d(s[0]);
+        const double y = d(s[1]);
+        const double z = d(s[2]);
+        const double a = d(t[0]);
+        const double b = d(t[1]);
+        const double e = d(t[2]);
         if (n == 3) {
             out[0] = rounded(y * e - z * b);
             out[1] = rounded(z * a - x * e);
             out[2] = rounded(x * b - y * a);
         } else {
-            const double w = d(s[3]), f = d(t[3]);
+            const double w = d(s[3]);
+            const double f = d(t[3]);
             out[0] = rounded(x * f + y * e - z * b + w * a);
             out[1] = rounded(-x * e + y * f + z * a + w * b);
             out[2] = rounded(x * b - y * a + z * f + w * e);
@@ -551,7 +584,8 @@ struct VfpuOps {
     // Sums and differences of pairs.
     OP(vbfy1) {
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 4) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i += 2) {
@@ -570,11 +604,13 @@ struct VfpuOps {
     // Steps of a sorting network: element i compares with `other`, and takes the smaller
     // or the larger.
     static void sort(Allegrex& c, std::uint32_t op, const unsigned (&other)[4], const bool (&larger)[4]) {
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 4) || !s_of(c, op, 4, s))
             return;
         for (unsigned i = 0; i < 4; i++) {
-            const std::uint32_t a = s[i], b = s[other[i]];
+            const std::uint32_t a = s[i];
+            const std::uint32_t b = s[other[i]];
             out[i] = below(a, b) != larger[i] ? a : b;
         }
         write(c, vd(op), 4, out);
@@ -585,7 +621,8 @@ struct VfpuOps {
     OP(vsrt4) { sort(c, op, {3, 2, 1, 0}, {true, true, false, false}); }
     OP(vsocp) {
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 1 | 1 << 2) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++) {
@@ -620,7 +657,8 @@ struct VfpuOps {
     // A bit of CC per element, one for "any" and one for "all".
     OP(vcmp) {
         const unsigned n = vsize(op);
-        Values s, t;
+        Values s;
+        Values t;
         if (!usable(c) || !s_of(c, op, n, s) || !t_of(c, op, n, t))
             return;
         std::uint32_t bits = 0;
@@ -633,7 +671,8 @@ struct VfpuOps {
         done(c);
     }
     static void move_if(Allegrex& c, std::uint32_t op, bool wanted) {
-        const unsigned n = vsize(op), bit = op >> 16 & 7;
+        const unsigned n = vsize(op);
+        const unsigned bit = op >> 16 & 7;
         Values s;
         if (bit > 6) {
             c.reserved(op);
@@ -659,12 +698,13 @@ struct VfpuOps {
             return;
         const bool taken = static_cast<bool>(ctrl(c)[vfpuctrl::cc] >> bit & 1) == when;
         const std::uint32_t to = c.pc_ + (static_cast<std::uint32_t>(static_cast<std::int16_t>(op)) << 2);
-        if (taken)
+        if (taken) {
             c.branch(to);
-        else if (likely)
+        } else if (likely) {
             c.skip_delay_slot();
-        else
+        } else {
             c.branch_ = true;
+        }
     }
     OP(bvf) { branch_on(c, op, false, false); }
     OP(bvt) { branch_on(c, op, true, false); }
@@ -676,7 +716,8 @@ struct VfpuOps {
     // zero, up, down.
     static void to_int(Allegrex& c, std::uint32_t op, unsigned mode) {
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++) {
@@ -699,7 +740,8 @@ struct VfpuOps {
     OP(vi2f) {
         const int scale = op >> 16 & 31;
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++)
@@ -708,7 +750,8 @@ struct VfpuOps {
     }
     OP(vh2f) {
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 1 | 1 << 2) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < 2 * n; i++)
@@ -717,7 +760,8 @@ struct VfpuOps {
     }
     OP(vf2h) {
         const unsigned n = vsize(op);
-        Values s, out = {};
+        Values s;
+        Values out = {};
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 4) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++)
@@ -726,7 +770,8 @@ struct VfpuOps {
     }
     // Bytes of a single to four integers.
     static void widen_bytes(Allegrex& c, std::uint32_t op, bool repeated) {
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 1) || !s_of(c, op, 1, s))
             return;
         for (unsigned i = 0; i < 4; i++) {
@@ -739,7 +784,8 @@ struct VfpuOps {
     OP(vc2i) { widen_bytes(c, op, false); }
     static void widen_halves(Allegrex& c, std::uint32_t op, unsigned shift) {
         const unsigned n = vsize(op);
-        Values s, out;
+        Values s;
+        Values out;
         if (!usable(c) || !sized(c, op, 1 << 1 | 1 << 2) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < 2 * n; i++)
@@ -750,7 +796,8 @@ struct VfpuOps {
     OP(vs2i) { widen_halves(c, op, 16); }
     // Four integers to the bytes of a single.
     static void narrow_bytes(Allegrex& c, std::uint32_t op, bool positive) {
-        Values s, out = {};
+        Values s;
+        Values out = {};
         if (!usable(c) || !sized(c, op, 1 << 4) || !s_of(c, op, 4, s))
             return;
         for (unsigned i = 0; i < 4; i++) {
@@ -763,7 +810,8 @@ struct VfpuOps {
     OP(vi2c) { narrow_bytes(c, op, false); }
     static void narrow_halves(Allegrex& c, std::uint32_t op, bool positive) {
         const unsigned n = vsize(op);
-        Values s, out = {};
+        Values s;
+        Values out = {};
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 4) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i++) {
@@ -776,7 +824,8 @@ struct VfpuOps {
     OP(vi2s) { narrow_halves(c, op, false); }
     // Four colours of 8-8-8-8, red lowest, to four of 16 bits. widths: red, green, blue, alpha.
     static void colours(Allegrex& c, std::uint32_t op, const unsigned (&widths)[4]) {
-        Values s, out = {};
+        Values s;
+        Values out = {};
         if (!usable(c) || !sized(c, op, 1 << 4) || !s_of(c, op, 4, s))
             return;
         for (unsigned i = 0; i < 4; i++) {
@@ -805,38 +854,43 @@ struct VfpuOps {
     static bool matrix_of(Allegrex& c, unsigned name, unsigned n, Matrix& m) {
         unsigned regs[4][4];
         vfpu_matrix(name, n, regs);
-        for (unsigned j = 0; j < n; j++)
+        for (unsigned j = 0; j < n; j++) {
             for (unsigned i = 0; i < n; i++)
                 m.at[j][i] = v(c)[regs[j][i]];
+        }
         return true;
     }
     template <typename F>
     static void set_matrix(Allegrex& c, unsigned name, unsigned n, F&& element) {
         unsigned regs[4][4];
         vfpu_matrix(name, n, regs);
-        for (unsigned j = 0; j < n; j++)
+        for (unsigned j = 0; j < n; j++) {
             for (unsigned i = 0; i < n; i++)
                 v(c)[regs[j][i]] = element(j, i);
+        }
     }
     static bool matrix_operation(Allegrex& c, std::uint32_t op) {
         return usable(c) && sized(c, op, 1 << 2 | 1 << 3 | 1 << 4) && plain(c);
     }
     OP(vmmul) {
         const unsigned n = vsize(op);
-        Matrix s, t, out;
+        Matrix s;
+        Matrix t;
+        Matrix out;
         if (!matrix_operation(c, op) || !matrix_of(c, vs(op), n, s) || !matrix_of(c, vt(op), n, t))
             return;
-        for (unsigned j = 0; j < n; j++)
+        for (unsigned j = 0; j < n; j++) {
             for (unsigned i = 0; i < n; i++) {
                 Values row;
                 s.row(i, n, row);
                 out.at[j][i] = products(c, row, t.at[j], n);
             }
+        }
         set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return out.at[j][i]; });
     }
     OP(vmscl) {
         const unsigned n = vsize(op);
-        Matrix s;
+        Matrix s{};
         Values scalar;
         if (!matrix_operation(c, op) || !matrix_of(c, vs(op), n, s))
             return;
@@ -850,9 +904,10 @@ struct VfpuOps {
         unsigned regs[4][4];
         std::uint32_t copy[4][4];
         vfpu_matrix(vs(op), n, regs);
-        for (unsigned j = 0; j < n; j++)
+        for (unsigned j = 0; j < n; j++) {
             for (unsigned i = 0; i < n; i++)
                 copy[j][i] = v(c)[regs[j][i]];
+        }
         set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return copy[j][i]; });
     }
     OP(vmidt) {
@@ -869,7 +924,8 @@ struct VfpuOps {
     }
     // The matrix times a vector. With a vector one element short (vhtfm) its last is 1.
     OP(vtfm) {
-        const unsigned n = vsize(op), rows = op >> 23 & 3;  // rows: the matrix's side less one
+        const unsigned n = vsize(op);
+        const unsigned rows = op >> 23 & 3;  // rows: the matrix's side less one
         if (n != rows && n != rows + 1) {
             c.reserved(op);
             return;
@@ -877,9 +933,10 @@ struct VfpuOps {
         if (!usable(c) || !plain(c))
             return;
         const unsigned side = rows + 1;
-        Matrix m;
+        Matrix m{};
         matrix_of(c, vs(op), side, m);
-        Values t, out;
+        Values t;
+        Values out;
         read(c, vt(op), n, t);
         if (n == rows)
             t[n] = kOne;
@@ -893,7 +950,10 @@ struct VfpuOps {
     // A column or row of a rotation: the sine and cosine of an angle in quarter turns, put
     // where the immediate says.
     OP(vrot) {
-        const unsigned n = vsize(op), imm = op >> 16 & 31, cos_at = imm & 3, sin_at = imm >> 2 & 3;
+        const unsigned n = vsize(op);
+        const unsigned imm = op >> 16 & 31;
+        const unsigned cos_at = imm & 3;
+        const unsigned sin_at = imm >> 2 & 3;
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 3 | 1 << 4) || !plain(c))
             return;
         Values angle;
@@ -925,19 +985,21 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const unsigned reg = op & 0xFF;
-        if (reg < 128)
+        if (reg < 128) {
             *gpr_of(c, op) = v(c)[reg];
-        else if (control(c, reg - 128))
+        } else if (control(c, reg - 128)) {
             *gpr_of(c, op) = ctrl(c)[reg - 128];
+        }
     }
     OP(mtv) {
         if (!usable(c))
             return;
         const unsigned reg = op & 0xFF;
-        if (reg < 128)
+        if (reg < 128) {
             v(c)[reg] = *gpr_of(c, op);
-        else if (control(c, reg - 128))
+        } else if (control(c, reg - 128)) {
             set_control(c, reg - 128, *gpr_of(c, op));
+        }
     }
     OP(vmfvc) {
         const unsigned number = op >> 8 & 0x7F;
@@ -989,9 +1051,10 @@ struct VfpuOps {
         if (!usable(c) || !quad_aligned(c, at, excode::address_load))
             return;
         Values value;
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < 4; i++) {
             if (!c.load(at + 4 * i, 4, value[i]))
                 return;
+        }
         unsigned regs[4];
         vfpu_vector(quad_name(op), 4, regs);
         for (unsigned i = 0; i < 4; i++)
@@ -1003,9 +1066,10 @@ struct VfpuOps {
             return;
         unsigned regs[4];
         vfpu_vector(quad_name(op), 4, regs);
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < 4; i++) {
             if (!c.store(at + 4 * i, 4, v(c)[regs[i]]))
                 return;
+        }
     }
     // The parts of a quad that is only word-aligned: "left" is the elements that end at
     // the given word, "right" those that begin there, within its block of 16 bytes.
@@ -1013,7 +1077,8 @@ struct VfpuOps {
         if (!usable(c))
             return;
         const std::uint32_t at = address(c, op);
-        const unsigned word = at >> 2 & 3, count = left ? word + 1 : 4 - word;
+        const unsigned word = at >> 2 & 3;
+        const unsigned count = left ? word + 1 : 4 - word;
         unsigned regs[4];
         vfpu_vector(quad_name(op), 4, regs);
         for (unsigned i = 0; i < count; i++) {

@@ -74,9 +74,10 @@ void ArmCaches::reset() {
 
 ArmCaches::Line* ArmCaches::find(Cache& cache, std::uint32_t line) {
     Line* const set = &cache[line % kSets * kWays];
-    for (Line* l = set; l != set + kWays; l++)
+    for (Line* l = set; l != set + kWays; l++) {
         if (l->line == line)
             return l;
+    }
     return nullptr;
 }
 
@@ -158,10 +159,10 @@ std::uint64_t ArmCaches::from_memory(Core& core, std::uint32_t line, bool dirty,
 // When a line that the first cache does not have is there. `own`: it is to be written to.
 std::uint64_t ArmCaches::fill(unsigned n, std::uint32_t line, bool own, bool fetch, bool outer, std::uint64_t at) {
     Core& core = cores_[n];
-    std::uint64_t& slot = *std::min_element(core.fills.begin(), core.fills.end());
+    std::uint64_t& slot = *std::ranges::min_element(core.fills);
     std::uint64_t start = std::max(at, slot);
     bool found = false;
-    if (!fetch)
+    if (!fetch) {
         for (unsigned other = 0; other < kCores; other++) {
             Core& has = cores_[other];
             Line* const l = other == n ? nullptr : find(has.data, line);
@@ -178,16 +179,19 @@ std::uint64_t ArmCaches::fill(unsigned n, std::uint32_t line, bool own, bool fet
                 l->state = State::Shared;
             }
         }
+    }
     bool dirty = false;
     core.counts.asked_others += !fetch;
     core.counts.others_had += found;
     if (found || (outer && in_shared(line, false, fetch, dirty))) {
         start = std::max(start, core.shared_free);
         core.shared_free = start + kSharedEach;
-        if (core.preloads_until > start && !found)
-            for (const auto& [coming, there] : core.preloaded)
+        if (core.preloads_until > start && !found) {
+            for (const auto& [coming, there] : core.preloaded) {
                 if (coming == line)
                     start = std::max(start, there);
+            }
+        }
         return slot = start + kSharedLatency;
     }
     return slot = from_memory(core, line, dirty, start);
@@ -200,11 +204,12 @@ void ArmCaches::send(unsigned n, Store& s, std::uint64_t at) {
     if (line == kNone)
         return;
     if (s.bytes == ~0u) {
-        for (unsigned other = 0; other < kCores; other++)
+        for (unsigned other = 0; other < kCores; other++) {
             if (Line* const l = find(cores_[other].data, line)) {
                 forget(cores_[other], *l, false);
                 *l = Line();
             }
+        }
         bool dirty = false;
         if (s.outer)
             in_shared(line, true, false, dirty);
@@ -241,8 +246,8 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
             return 0;
         for (Store& s : core.stores)
             send(n, s, t.at);
-        Store* const s = &*std::min_element(core.stores.begin(), core.stores.end(),
-                                            [](const Store& a, const Store& b) { return a.done < b.done; });
+        Store* const s =
+            &*std::ranges::min_element(core.stores, [](const Store& a, const Store& b) { return a.done < b.done; });
         const std::uint64_t wait = s->done > t.at ? s->done - t.at : 0;
         s->done = core.memory_free = std::max(core.memory_free, t.at + wait) + m.plain_write;
         core.counts.store_waits += wait;
@@ -256,7 +261,7 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
         core.counts.load_waits += wait;
         return static_cast<unsigned>(wait);
     }
-    std::uint64_t& slot = *std::min_element(core.fills.begin(), core.fills.end());
+    std::uint64_t& slot = *std::ranges::min_element(core.fills);
     std::uint64_t issue = t.at;
     if (t.at - core.stall_until <= kOvertakes && core.stall_until > core.stall_from)
         issue = core.stall_from + (t.at - core.stall_until);
@@ -264,8 +269,9 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
     const std::uint64_t start = std::max({core.memory_free, issue, slot});
     core.memory_free = start + m.plain_each;
     slot = start + m.plain_latency;
-    const std::uint64_t wanted = t.at + t.slack, waited = slot > wanted ? slot - wanted : 0,
-                        wait = std::max(waited, blocked);
+    const std::uint64_t wanted = t.at + t.slack;
+    const std::uint64_t waited = slot > wanted ? slot - wanted : 0;
+    const std::uint64_t wait = std::max(waited, blocked);
     core.counts.load_waits += wait;
     core.stall_from = t.at;
     core.stall_until = t.at + (t.blocks ? 0 : waited);
@@ -278,9 +284,10 @@ unsigned ArmCaches::not_kept(unsigned n, const Touch& t) {
 unsigned ArmCaches::load(unsigned n, const Touch& t) {
     Core& core = cores_[n];
     const std::uint32_t line = t.physical / kLine;
-    for (Store& s : core.stores)
+    for (Store& s : core.stores) {
         if (s.line == line)
             send(n, s, t.at);
+    }
     Line* l = find(core.data, line);
     std::uint64_t blocked = 0;
     if (l) {
@@ -297,7 +304,7 @@ unsigned ArmCaches::load(unsigned n, const Touch& t) {
         }
     } else {
         core.counts.data_misses += t.what == Access::Load;
-        const std::uint64_t slot = *std::min_element(core.fills.begin(), core.fills.end());
+        const std::uint64_t slot = *std::ranges::min_element(core.fills);
         blocked = slot > t.at ? slot - t.at : 0;
         std::uint64_t issue = t.at;
         if (t.what == Access::Load && core.stall_until > core.stall_from && t.at - core.stall_until <= kOvertakes)
@@ -312,8 +319,9 @@ unsigned ArmCaches::load(unsigned n, const Touch& t) {
     }
     if (t.what == Access::Preload)
         return static_cast<unsigned>(blocked);
-    const std::uint64_t wanted = t.at + t.slack, waited = l->ready > wanted ? l->ready - wanted : 0,
-                        wait = std::max(waited, blocked);
+    const std::uint64_t wanted = t.at + t.slack;
+    const std::uint64_t waited = l->ready > wanted ? l->ready - wanted : 0;
+    const std::uint64_t wait = std::max(waited, blocked);
     core.stall_from = t.at;
     core.stall_until = t.at + (t.blocks ? 0 : waited);
     core.counts.load_waits += wait;
@@ -326,8 +334,8 @@ unsigned ArmCaches::store(unsigned n, const Touch& t) {
     if (Line* const l = find(core.data, line)) {
         std::uint64_t wait = 0;
         if (l->state == State::Shared) {  // the others are to drop theirs
-            Store& s = *std::min_element(core.stores.begin(), core.stores.end(),
-                                         [](const Store& a, const Store& b) { return a.done < b.done; });
+            Store& s =
+                *std::ranges::min_element(core.stores, [](const Store& a, const Store& b) { return a.done < b.done; });
             wait = s.done > t.at ? s.done - t.at : 0;
             send(n, s, t.at);
             s.done = l->ready = fill(n, line, true, false, false, t.at + wait);
@@ -373,7 +381,7 @@ unsigned ArmCaches::fetch(unsigned n, const Touch& t) {
         make_room(n, core.code, line + ahead, true, t.at).ready = ready;
     }
     Line* const l = find(core.code, line);  // the lines ahead are in other sets
-    const unsigned wait = static_cast<unsigned>(l->ready > t.at ? l->ready - t.at : 0);
+    const auto wait = static_cast<unsigned>(l->ready > t.at ? l->ready - t.at : 0);
     core.counts.code_waits += wait;
     note(core, *l, t, 2);
     return wait;
@@ -388,13 +396,16 @@ void ArmCaches::ask_again(Core& core, std::uint64_t key, bool code) {
     if (!key)
         return;
     const unsigned up = kPageBits[key >> kKeySize & 3] - 5;
-    const std::uint32_t page = key & kKeyPage, first = page << up, count = std::min(1u << up, kSeen);
-    for (unsigned which = code ? 2 : 0; which < (code ? 3u : 2u); which++)
+    const std::uint32_t page = key & kKeyPage;
+    const std::uint32_t first = page << up;
+    const std::uint32_t count = std::min(1u << up, kSeen);
+    for (unsigned which = code ? 2 : 0; which < (code ? 3u : 2u); which++) {
         for (std::uint32_t line = 0; line < count; line++) {
             std::uint32_t& seen = core.seen[which][(first + line) % kSeen];
             if (tagged(seen) >> up == page)
                 seen = 0;
         }
+    }
 }
 
 // Whether the TLBs have the page.
@@ -411,7 +422,7 @@ unsigned ArmCaches::translate(unsigned n, const Touch& t) {
     std::uint8_t& likely = core.likely_near[code][page % kLikely];
     if (near_pages[likely] == key)
         return 0;
-    if (const auto found = std::find(near_pages.begin(), near_pages.end(), key); found != near_pages.end()) {
+    if (const auto found = std::ranges::find(near_pages, key); found != near_pages.end()) {
         likely = static_cast<std::uint8_t>(found - near_pages.begin());
         return 0;
     }
@@ -482,7 +493,7 @@ unsigned ArmCaches::touch(unsigned n, const Touch& told) {
     }
     // By address: in every core
     unsigned took = 0;
-    for (unsigned other = 0; other < kCores; other++)
+    for (unsigned other = 0; other < kCores; other++) {
         if (Line* const l = find(cores_[other].data, t.physical / kLine)) {
             if (t.what != Access::Drop && l->state == State::Modified) {
                 clean(other, *l);
@@ -493,6 +504,7 @@ unsigned ArmCaches::touch(unsigned n, const Touch& told) {
                 *l = Line();
             }
         }
+    }
     return took;
 }
 
@@ -529,10 +541,11 @@ unsigned ArmCaches::branch(unsigned n, ArmBranch what, std::uint32_t from, std::
     if (taken) {
         known = met && (set[0].to == to || what == ArmBranch::Return);  // a return goes by the stack
         set[0] = {from, to};
-        if (what == ArmBranch::Return)
+        if (what == ArmBranch::Return) {
             right = core.returns[--core.top % kReturns] == to;
-        else if (what == ArmBranch::Indirect || what == ArmBranch::CallIndirect)
+        } else if (what == ArmBranch::Indirect || what == ArmBranch::CallIndirect) {
             right = known;
+        }
     }
     if (!met && !taken)
         std::swap(set[0], set[1]);
@@ -565,16 +578,18 @@ std::uint64_t ArmCaches::shared(unsigned event) const {
 }
 
 void ArmCaches::drop_shared(std::uint32_t ways) {
-    for (std::size_t n = 0; n < shared_.size(); n++)
+    for (std::size_t n = 0; n < shared_.size(); n++) {
         if (ways >> n % kSharedWays & 1)
             shared_[n] = SharedLine();
+    }
 }
 
 void ArmCaches::drop_shared_line(Addr physical) {
     SharedLine* const set = &shared_[physical / kLine % kSharedSets * kSharedWays];
-    for (SharedLine* l = set; l != set + kSharedWays; l++)
+    for (SharedLine* l = set; l != set + kSharedWays; l++) {
         if (l->line == physical / kLine)
             *l = SharedLine();
+    }
 }
 
 }  // namespace vitaemu

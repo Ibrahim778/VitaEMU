@@ -55,14 +55,17 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
     if (!(v > -1e6f && v < 1e6f))
         v = 0;
     if (!linear) {
-        const int x = static_cast<int>(std::floor(u)), y = static_cast<int>(std::floor(v));
+        const int x = static_cast<int>(std::floor(u));
+        const int y = static_cast<int>(std::floor(v));
         if (s.clock)
             tell(s, level, x, y, false);
         return texel(image, x, y, s.clamp_u, s.clamp_v);
     }
     // Between the four texels round the point, in sixteenths.
-    const int fu = static_cast<int>(std::floor((u - 0.5f) * 16)), fv = static_cast<int>(std::floor((v - 0.5f) * 16));
-    const int x = fu >> 4, y = fv >> 4;
+    const int fu = static_cast<int>(std::floor((u - 0.5f) * 16));
+    const int fv = static_cast<int>(std::floor((v - 0.5f) * 16));
+    const int x = fu >> 4;
+    const int y = fv >> 4;
     if (s.clock)
         tell(s, level, x, y, true);
     const std::uint32_t top =
@@ -91,10 +94,11 @@ std::uint32_t sample(const State& s, float u, float v, int lod) {
 
 int level_of(const State& s, float rho, float w) {
     float lod = 0;
-    if (s.level_mode == 0)
+    if (s.level_mode == 0) {
         lod = std::log2(std::max(rho, 1.0f / 1024));
-    else if (s.level_mode == 2)
+    } else if (s.level_mode == 2) {
         lod = 1 + std::log2(std::max(std::fabs(s.slope * w), 1.0f / 1024));
+    }
     return static_cast<int>(std::floor(lod * 16)) + s.bias;
 }
 
@@ -180,13 +184,15 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
             c[3] = times(c[3], alpha);
             break;
         }
-        if (s.doubled)
+        if (s.doubled) {
             for (int i = 0; i < 3; i++)
                 c[i] = std::min(2 * c[i], 255);
+        }
     }
-    if (s.specular)
+    if (s.specular) {
         for (int i = 0; i < 3; i++)
             c[i] = std::min(c[i] + byte_of(f.second[i]), 255);
+    }
     if (s.fogged) {
         const int part = byte_of(f.fog * 255);
         for (int i = 0; i < 3; i++)
@@ -273,10 +279,15 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
     const Screen* v = p.v;
     // For each corner the side across from it: its value at a point says how near that corner
     // the point is. A point on a side belongs to the triangle below or to the right of it.
-    std::int64_t dx[3], dy[3], row[3], bias[3];
-    const std::int64_t cx = std::int64_t{area.left} * 16 + 8, cy = std::int64_t{area.top} * 16 + 8;
+    std::int64_t dx[3];
+    std::int64_t dy[3];
+    std::int64_t row[3];
+    std::int64_t bias[3];
+    const std::int64_t cx = std::int64_t{area.left} * 16 + 8;
+    const std::int64_t cy = std::int64_t{area.top} * 16 + 8;
     for (int i = 0; i < 3; i++) {
-        const Screen &a = v[(i + 1) % 3], &b = v[(i + 2) % 3];
+        const Screen& a = v[(i + 1) % 3];
+        const Screen& b = v[(i + 2) % 3];
         dx[i] = b.x - a.x;
         dy[i] = b.y - a.y;
         bias[i] = dy[i] < 0 || (dy[i] == 0 && dx[i] > 0) ? 0 : -1;
@@ -287,10 +298,16 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
 
     // How the texture coordinates change from one pixel to the next, before the division.
     const bool levels = wants_level(s);
-    float s_x = 0, s_y = 0, t_x = 0, t_y = 0, q_x = 0, q_y = 0;
-    if (levels)
+    float s_x = 0;
+    float s_y = 0;
+    float t_x = 0;
+    float t_y = 0;
+    float q_x = 0;
+    float q_y = 0;
+    if (levels) {
         for (int i = 0; i < 3; i++) {
-            const float lx = static_cast<float>(-dy[i] * 16) * scale, ly = static_cast<float>(dx[i] * 16) * scale;
+            const float lx = static_cast<float>(-dy[i] * 16) * scale;
+            const float ly = static_cast<float>(dx[i] * 16) * scale;
             s_x += lx * v[i].u * v[i].iw;
             s_y += ly * v[i].u * v[i].iw;
             t_x += lx * v[i].v * v[i].iw;
@@ -298,6 +315,7 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
             q_x += lx * v[i].q * v[i].iw;
             q_y += ly * v[i].q * v[i].iw;
         }
+    }
 
     std::uint64_t covered = 0;
     Fragment f;
@@ -306,7 +324,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
         for (int x = area.left; x < area.right; x++) {
             if (e[0] + bias[0] >= 0 && e[1] + bias[1] >= 0 && e[2] + bias[2] >= 0) {
                 covered++;
-                const float l0 = static_cast<float>(e[0]) * scale, l1 = static_cast<float>(e[1]) * scale;
+                const float l0 = static_cast<float>(e[0]) * scale;
+                const float l1 = static_cast<float>(e[1]) * scale;
                 const float l2 = 1 - l0 - l1;
                 // Only the texture is in perspective; the rest goes straight across the screen.
                 const auto across = [&](float a, float b, float c) { return a * l0 + b * l1 + c * l2; };
@@ -323,7 +342,9 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                 if (s.fogged)
                     f.fog = across(v[0].fog, v[1].fog, v[2].fog);
                 if (s.textured) {
-                    const float w0 = l0 * v[0].iw, w1 = l1 * v[1].iw, w2 = l2 * v[2].iw;
+                    const float w0 = l0 * v[0].iw;
+                    const float w1 = l1 * v[1].iw;
+                    const float w2 = l2 * v[2].iw;
                     const float sq = w0 * v[0].q + w1 * v[1].q + w2 * v[2].q;
                     const float one = sq != 0 ? 1 / sq : 0;
                     f.u = (w0 * v[0].u + w1 * v[1].u + w2 * v[2].u) * one;
@@ -359,10 +380,12 @@ void flat(Fragment& f, const Screen& v) {
 }
 
 std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
-    const Screen &a = p.v[0], &b = p.v[1];
+    const Screen& a = p.v[0];
+    const Screen& b = p.v[1];
     Fragment f;
     flat(f, b);  // colour, depth and fog are the second corner's
-    const float wide = static_cast<float>(b.x - a.x), high = static_cast<float>(b.y - a.y);
+    const float wide = static_cast<float>(b.x - a.x);
+    const float high = static_cast<float>(b.y - a.y);
     // Corners the other way than top left and bottom right turn the texture by a quarter.
     const bool turned = (a.x < b.x) != (a.y < b.y);
     if (wants_level(s)) {
@@ -383,21 +406,26 @@ std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& 
 }
 
 std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
-    const Screen &a = p.v[0], &b = p.v[1];
-    const int dx = b.x - a.x, dy = b.y - a.y;
+    const Screen& a = p.v[0];
+    const Screen& b = p.v[1];
+    const int dx = b.x - a.x;
+    const int dy = b.y - a.y;
     const bool flat_one = std::abs(dx) >= std::abs(dy);
-    const int major = flat_one ? dx : dy, start = flat_one ? a.x : a.y;
+    const int major = flat_one ? dx : dy;
+    const int start = flat_one ? a.x : a.y;
     if (!major)
         return 0;
     // One pixel for each centre the longer direction passes, the far end left out.
-    const int first = (std::min(start, start + major) + 7) >> 4, last = (std::max(start, start + major) - 9) >> 4;
+    const int first = (std::min(start, start + major) + 7) >> 4;
+    const int last = (std::max(start, start + major) - 9) >> 4;
     std::uint64_t covered = 0;
     Fragment f;
     for (int n = first; n <= last; n++) {
         const float t = static_cast<float>(n * 16 + 8 - start) / static_cast<float>(major);
         const int other = static_cast<int>(
             std::floor((static_cast<float>(flat_one ? a.y : a.x) + t * static_cast<float>(flat_one ? dy : dx)) / 16));
-        const int x = flat_one ? n : other, y = flat_one ? other : n;
+        const int x = flat_one ? n : other;
+        const int y = flat_one ? other : n;
         if (x < area.left || x >= area.right || y < area.top || y >= area.bottom)
             continue;
         const auto at = [&](float from, float to) { return from + (to - from) * t; };
@@ -443,7 +471,8 @@ std::uint64_t draw(const State& s, std::uint8_t* video, const Primitive& p, cons
 // The frame and depth buffers are always in video RAM: a pointer is an offset there, or its
 // address.
 std::uint32_t Ge::target_offset(unsigned pointer, unsigned width) const {
-    const std::uint32_t high = arg(width) >> 16 & 0xFF, low = arg(pointer) & 0xFFFFF0;
+    const std::uint32_t high = arg(width) >> 16 & 0xFF;
+    const std::uint32_t low = arg(pointer) & 0xFFFFF0;
     if ((high & 0xBF) != 0 && (high & 0xBF) != 0x04)
         throw GeUnknown("a picture outside the video RAM");
     if (exact_)
@@ -467,12 +496,14 @@ std::uint32_t Ge::mirrored(std::uint32_t offset, bool wide) const {
 
 std::pair<std::uint32_t, std::uint32_t> Ge::extent(const State& s, bool depth, std::uint64_t right,
                                                    std::uint64_t bottom) const {
-    const std::uint64_t at = depth ? s.zb : s.fb, width = depth ? s.zb_width : s.fb_width,
-                        size = depth ? 2 : bytes_of(s.format);
-    std::uint64_t from = at, to = at + ((bottom - 1) * width + right) * size;
+    const std::uint64_t at = depth ? s.zb : s.fb;
+    const std::uint64_t width = depth ? s.zb_width : s.fb_width;
+    const std::uint64_t size = depth ? 2 : bytes_of(s.format);
+    std::uint64_t from = at;
+    std::uint64_t to = at + ((bottom - 1) * width + right) * size;
     if (s.exact) {
         const auto shifted = [](const State& one) { return one.shift_x != 0; };
-        if (shifted(s) || std::any_of(states_.begin(), states_.end(), shifted))  // a row may start before itself
+        if (shifted(s) || std::ranges::any_of(states_, shifted))  // a row may start before itself
             from -= std::min(from, 4 * size);
         if (depth) {
             const std::uint64_t block = ge_exact::depth_block(s.depth_order);
@@ -562,10 +593,11 @@ std::uint32_t Ge::make_state(bool through) {
     s.source_factor = arg(cmd::blend) & 15;
     s.dest_factor = arg(cmd::blend) >> 4 & 15;
     s.equation = arg(cmd::blend) >> 8 & 7;
-    if (exact_)
+    if (exact_) {
         s.blended = s.blended && s.equation < 6;
-    else if (s.blended && (s.source_factor > 10 || s.dest_factor > 10 || s.equation > 5))
+    } else if (s.blended && (s.source_factor > 10 || s.dest_factor > 10 || s.equation > 5)) {
         throw GeUnknown("blending " + std::to_string(arg(cmd::blend)));
+    }
     s.fix_a = arg(cmd::fixa);
     s.fix_b = arg(cmd::fixb);
     s.fog_color = arg(cmd::fc);
@@ -628,12 +660,14 @@ void Ge::add(const Primitive& p) {
     if (empty(r))
         return;
     const auto inside = [&](std::uint32_t at, unsigned width, unsigned size) {
-        std::int64_t left = r.left - s.shift_x, right = r.right - s.shift_x;
+        std::int64_t left = r.left - s.shift_x;
+        std::int64_t right = r.right - s.shift_x;
         if (s.reversed) {
             left &= ~std::int64_t{3};
             right = ((right - 1) | 3) + 1;
         }
-        const std::int64_t top = r.top - s.shift_y, last = r.bottom - 1 - s.shift_y;
+        const std::int64_t top = r.top - s.shift_y;
+        const std::int64_t last = r.bottom - 1 - s.shift_y;
         return at + (top * width + left) * size >= 0 &&
                at + (last * width + right) * size <= std::int64_t{kVideoRamSize};
     };
@@ -654,9 +688,10 @@ bool Ge::pending_overlaps(std::uint32_t from, std::uint32_t to) const {
     };
     if (meets(states_.front(), false))
         return true;
-    for (const State& one : states_)
+    for (const State& one : states_) {
         if (one.depth_test || one.depth_write)
             return meets(one, true);
+    }
     return false;
 }
 
@@ -672,7 +707,8 @@ void Ge::flush() {
 
     const State& first = states_[batch_.front().state];
     const auto [fb, fb_end] = extent(first, false, dirty_right_, dirty_bottom_);
-    std::uint32_t zb = 0, zb_end = 0;
+    std::uint32_t zb = 0;
+    std::uint32_t zb_end = 0;
     bool shifted = false;
     for (const State& s : states_) {
         if (s.depth_test || s.depth_write)
@@ -691,20 +727,22 @@ void Ge::flush() {
             covered += draw(s, video, p, reach(s, p));
         }
     } else {
-        const unsigned across = (dirty_right_ + kTileWide - 1) / kTileWide,
-                       down = (dirty_bottom_ + kTileHigh - 1) / kTileHigh;
+        const unsigned across = (dirty_right_ + kTileWide - 1) / kTileWide;
+        const unsigned down = (dirty_bottom_ + kTileHigh - 1) / kTileHigh;
         std::vector<std::vector<std::uint32_t>> bins(std::size_t{across} * down);
         std::uint64_t work = 0;
         for (std::uint32_t n = 0; n < batch_.size(); n++) {
             const Rect r = reach(states_[batch_[n].state], batch_[n]);
             work += std::uint64_t(r.right - r.left) * (r.bottom - r.top);
-            for (int y = r.top / kTileHigh; y <= (r.bottom - 1) / kTileHigh; y++)
+            for (int y = r.top / kTileHigh; y <= (r.bottom - 1) / kTileHigh; y++) {
                 for (int x = r.left / kTileWide; x <= (r.right - 1) / kTileWide; x++)
                     bins[static_cast<std::size_t>(y) * across + x].push_back(n);
+            }
         }
         std::vector<std::uint64_t> counts(bins.size());
         const auto tile = [&](std::size_t t) {
-            const int x = static_cast<int>(t % across) * kTileWide, y = static_cast<int>(t / across) * kTileHigh;
+            const int x = static_cast<int>(t % across) * kTileWide;
+            const int y = static_cast<int>(t / across) * kTileHigh;
             const Rect there{x, y, x + kTileWide, y + kTileHigh};
             for (const std::uint32_t n : bins[t]) {
                 const Primitive& p = batch_[n];

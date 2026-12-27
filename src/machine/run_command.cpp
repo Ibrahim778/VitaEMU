@@ -52,7 +52,10 @@ std::string hex2(unsigned v) {
 // The processor time of this thread, which other programs change less than the time that passes.
 double thread_seconds() {
 #ifdef _WIN32
-    FILETIME created, ended, kernel, user;
+    FILETIME created;
+    FILETIME ended;
+    FILETIME kernel;
+    FILETIME user;
     GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user);
     const auto ticks = [](const FILETIME& t) {
         return static_cast<double>(std::uint64_t{t.dwHighDateTime} << 32 | t.dwLowDateTime);
@@ -72,7 +75,9 @@ public:
         const auto host = std::chrono::steady_clock::now();
         const double busy = thread_seconds();
         const VitaMachine::Work& work = vm.work();
-        std::uint64_t arm = 0, arm_turns = 0, arm_clocks = 0;
+        std::uint64_t arm = 0;
+        std::uint64_t arm_turns = 0;
+        std::uint64_t arm_clocks = 0;
         std::array<double, 4> load{};
         for (unsigned p = 1; p < 5; p++) {
             arm += work.instructions[p] - last_.instructions[p];
@@ -145,9 +150,10 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
     std::vector<Channel> out;
     for (const std::string& name : names_in(list)) {
         const auto it = channels.find(name);
-        if (it == channels.end())
+        if (it == channels.end()) {
             throw std::invalid_argument("unknown trace channel \"" + name +
                                         "\": use mmio, uart, mailbox, emmc, syscon, event, arm, irq, cp or net");
+        }
         out.push_back(it->second);
     }
     return out;
@@ -156,11 +162,17 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers",
-                   motion = name == "motion", psp = name == "psp", gpu = name == "gpu";
-        if (!(all || mep || syscon || mixers || motion || psp || gpu))
+        const bool all = name == "all";
+        const bool mep = name == "mep";
+        const bool syscon = name == "syscon";
+        const bool mixers = name == "mixers";
+        const bool motion = name == "motion";
+        const bool psp = name == "psp";
+        const bool gpu = name == "gpu";
+        if (!(all || mep || syscon || mixers || motion || psp || gpu)) {
             throw std::invalid_argument("unknown processor \"" + name +
                                         "\": use mep, syscon, mixers, motion, psp, gpu or all");
+        }
         out.mep |= all || mep;
         out.syscon |= all || syscon;
         out.mixers |= all || mixers;
@@ -194,12 +206,13 @@ unsigned parse_progress_code(const std::string& text) {
     unsigned value = 0;
     for (char c : digits) {
         int digit = -1;
-        if (c >= '0' && c <= '9')
+        if (c >= '0' && c <= '9') {
             digit = c - '0';
-        else if (hex && c >= 'a' && c <= 'f')
+        } else if (hex && c >= 'a' && c <= 'f') {
             digit = c - 'a' + 10;
-        else if (hex && c >= 'A' && c <= 'F')
+        } else if (hex && c >= 'A' && c <= 'F') {
             digit = c - 'A' + 10;
+        }
         ok = ok && digit >= 0;
         value = value * (hex ? 16 : 10) + static_cast<unsigned>(digit < 0 ? 0 : digit);
     }
@@ -218,15 +231,16 @@ SysconInputs syscon_inputs_for(const Console& console, const MachineKeys& keys) 
 }
 
 ErnieConfig ernie_config_for(const Console& console, const KeysPage& page) {
-    if (console.syscon_update().empty())
+    if (console.syscon_update().empty()) {
         throw FormatError(
             "this console has no syscon firmware: install its update again with vitaemu-fw install, "
             "or run with --syscon model");
+    }
     ErnieConfig config;
     config.flash =
         syscon_flash_image(decrypt_syscon_update(console.syscon_update(), page.syscon_update_key(kSysconBoard)));
     const Bytes journal = make_nvs_journal(console.nvs(), factory_own_nvs());
-    std::copy(journal.begin(), journal.end(), config.flash.begin() + kNvsJournalBase);
+    std::ranges::copy(journal, config.flash.begin() + kNvsJournalBase);
     config.scratchpad = console.scratchpad();
     return config;
 }
@@ -247,9 +261,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     if ((!request.input.empty() || request.controls) && !request.syscon)
         throw std::invalid_argument("the syscon's model has no buttons: use its firmware");
-    if (request.internet && console.imported() && !request.imported_online)
+    if (request.internet && console.imported() && !request.imported_online) {
         throw std::invalid_argument(
             "this console has the identity of a real one: it goes on the internet only with --network-imported");
+    }
     if (request.network && !request.syscon)
         throw std::invalid_argument("the syscon's model has no connector for the network's adapter: use its firmware");
     if (request.hdmi && !request.syscon)
@@ -284,17 +299,19 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     for (Channel channel : request.trace)
         diag.enable(channel, true);
     const auto traced = [&](Channel c) {
-        for (Channel t : request.trace)
+        for (Channel t : request.trace) {
             if (t == c)
                 return true;
+        }
         return false;
     };
 
     std::unique_ptr<NetLink> network;
-    if (request.network)
+    if (request.network) {
         network = request.network(
             say, [&diag](const std::string& line) { diag.event(Channel::Net, line); },
             [&diag](const std::string& why) { diag.stop("network", why); });
+    }
     // An address of its own for each console, always the same: one that nobody was given
     // (bit 1 of the first byte), of a single station (bit 0 clear).
     const NetAdapter::Mac mac = [&] {
@@ -352,11 +369,13 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // The firmware sleeps 16 s after the button. It passes over it for 3 s after it woke. Before its
     // shell is ready, after 19 s, it does take it, but its drivers do not come back from such a sleep
     // (docs/hardware/board-power.md).
-    constexpr Picoseconds kGoingToSleep = 60'000'000'000'000, kStarting = 24'000'000'000'000,
-                          kWakingUp = 5'000'000'000'000;
+    constexpr Picoseconds kGoingToSleep = 60'000'000'000'000;
+    constexpr Picoseconds kStarting = 24'000'000'000'000;
+    constexpr Picoseconds kWakingUp = 5'000'000'000'000;
     // Just after the SoC went off, for 0.4 s, the syscon does not hear its button.
     constexpr Picoseconds kDeafAfterwards = 1'000'000'000'000;
-    constexpr Picoseconds kWaking = 5'000'000'000'000, kComingToRest = 5'000'000'000'000;
+    constexpr Picoseconds kWaking = 5'000'000'000'000;
+    constexpr Picoseconds kComingToRest = 5'000'000'000'000;
     constexpr Picoseconds kLastPictures = 40'000'000'000;  // more than two of any screen here
     std::size_t step = 0;
     Controls user;
@@ -368,7 +387,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         while (step < request.input.size() && request.input[step].at <= time())
             next = request.input[step++].controls;
         if (request.controls && step == request.input.size()) {
-            const Controls keys = request.controls(), was = std::exchange(next, keys);
+            const Controls keys = request.controls();
+            const Controls was = std::exchange(next, keys);
             next.usb_cable = was.usb_cable;  // the keys move them from where the steps left them
             next.network_adapter = was.network_adapter;
             next.charger = was.charger;
@@ -389,15 +409,17 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say(next.charger ? "charger: it is in" : "charger: it is out");
         if (next.hdmi_cable != user.hdmi_cable)
             say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
-        if (next.jack != user.jack)
+        if (next.jack != user.jack) {
             say(next.jack == Jack::empty     ? "headphones: they are out"
                 : next.jack == Jack::headset ? "headphones: a headset is in"
                                              : "headphones: they are in");
-        if (next.memory_stick != user.memory_stick)
+        }
+        if (next.memory_stick != user.memory_stick) {
             say(std::string(request.sd_adapter ? "sd adapter"
                             : request.sd_card  ? "sd card"
                                                : "memory stick") +
                 (next.memory_stick ? ": it is in" : ": it is out"));
+        }
         if (next != user)
             on->set_controls(user = next);
         if (kit)
@@ -447,9 +469,9 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         on->cmep.attach_emmc(storage);
         if (request.psp_keys)
             on->psp().set_keys(*request.psp_keys, console.fingerprint());
-        if (syscon)
+        if (syscon) {
             on->attach_ernie(std::move(syscon));
-        else if (request.syscon) {
+        } else if (request.syscon) {
             ErnieConfig config = *request.syscon;
             config.device_times = request.device_times;
             Console::give_cp_words(config.scratchpad, told_time, cp_clock.seconds);
@@ -497,14 +519,15 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->set_hdmi_cable(user.hdmi_cable);
         }
         if (request.memory_stick) {
-            if (request.memory_card)
+            if (request.memory_card) {
                 on->attach_memory_card(request.memory_stick, *request.memory_card);
-            else if (request.sd_adapter)
+            } else if (request.sd_adapter) {
                 on->attach_sd_adapter(request.memory_stick, *request.sd_adapter, request.sd_driver);
-            else if (request.sd_card)
+            } else if (request.sd_card) {
                 on->attach_sd_card(request.memory_stick);
-            else
+            } else {
                 on->attach_memory_stick(request.memory_stick);
+            }
             on->set_memory_stick(user.memory_stick);
         }
         if (network) {
@@ -526,22 +549,25 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         // With nobody to hear it, it is not even put into words.
         if (!traced(Channel::Irq))
             on->gic().on_trace = nullptr;
-        for (unsigned n = 0; n < 4 && traced(Channel::Arm); n++)
+        for (unsigned n = 0; n < 4 && traced(Channel::Arm); n++) {
             on->core(n).on_trace = [&diag, n](const std::string& what) {
                 const std::string own = "core " + std::to_string(n) + ": ";
-                diag.event(Channel::Arm, "arm" + std::to_string(n) + ": " +
-                                             (what.rfind(own, 0) == 0 ? what.substr(own.size()) : what));
+                diag.event(Channel::Arm,
+                           "arm" + std::to_string(n) + ": " + (what.starts_with(own) ? what.substr(own.size()) : what));
             };
-        if (sound_file || request.play)
+        }
+        if (sound_file || request.play) {
             on->on_sound =
                 on->on_hdmi_sound = [&](Picoseconds from, ByteSpan samples) { track.add(before + from, samples); };
+        }
         if (request.microphone)
             on->microphone = [&](Picoseconds at) { return request.microphone->at(before + at); };
         // The files get the picture that was on its way last. Kept only near the end, if that is
         // known: before, nobody asks for it.
-        if (request.picture_file || request.hdmi_file)
+        if (request.picture_file || request.hdmi_file) {
             on->keep_pictures_from =
                 std::max(request.time_limit.value_or(0), before + kLastPictures) - before - kLastPictures;
+        }
         const auto give_up = [&] {
             say("it did not go to sleep");
             on->end_run();
@@ -569,10 +595,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 if (monitor_wanted()) {
                     if (on->hdmi_dark())  // otherwise it has its own beat
                         request.show_later(black);
-                } else if (Glance it; request.show_later && on->glance(it))
+                } else if (Glance it; request.show_later && on->glance(it)) {
                     request.show_later([it = std::move(it)](Picture& out) { it.draw(out); });
-                else if (on->picture(shown))
+                } else if (on->picture(shown)) {
                     request.show(shown);
+                }
             }
         };
         on->on_monitor_picture = [&, unknown_there = std::make_shared<std::atomic<bool>>(false)] {
@@ -587,18 +614,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 black(out);
             });
         };
-        if (request.time_limit)
+        if (request.time_limit) {
             on->scheduler.schedule(*request.time_limit - std::min(before, *request.time_limit), [&] {
                 time_is_up = true;
                 on->end_run();
             });
-        if (request.measure || request.pace)
+        }
+        if (request.measure || request.pace) {
             on->on_second = [&] {
                 if (request.measure)
                     say(meter.second(*on, time()));
                 if (request.pace && !leaving)
                     request.pace(time());
             };
+        }
     };
     bool reached_last_known = false;
     // Its syscon goes on where it was, a little later on its clock, and somebody presses its button.
@@ -629,7 +658,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // The SoC is in reset. True once the syscon has let it go: at once for a restart, or
     // when somebody presses the button.
     const auto stays_off = [&] {
-        constexpr Picoseconds kEach = 1'000'000'000'000 / 60, kPatience = 5'000'000'000'000;
+        constexpr Picoseconds kEach = 1'000'000'000'000 / 60;
+        constexpr Picoseconds kPatience = 5'000'000'000'000;
         before = time();
         is_off = true;
         say(on->kept_memory().dram ? "the console sleeps: the syscon put the SoC into reset, its memory keeps its power"
@@ -664,7 +694,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     // that wakes does not go through them again.
     const auto booted = [&] {
         const auto& events = on->cmep.events();
-        return std::any_of(events.begin(), events.end(), [](const MachineEvent& e) {
+        return std::ranges::any_of(events, [](const MachineEvent& e) {
             return e.kind == "progress" && e.source == "arm0" && std::stoul(e.text, nullptr, 16) == kLastKnownProgress;
         });
     };
@@ -674,16 +704,20 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         nothing.battery = user.battery;
         on->ernie()->set_controls(nothing);
         const Picoseconds give_up = on->ernie()->now() + kComingToRest;
-        for (;;)
+        for (;;) {
             try {
                 CpClock clock = on->cp_clock();
                 clock.seconds += static_cast<std::uint32_t>(before / 1'000'000'000'000) - cp_ahead;
                 request.keep_sleeping({on->kept_memory(), on->ernie()->state(), clock});
-                return say("the console sleeps until the next run");
+                say("the console sleeps until the next run");
+                return;
             } catch (const NotAtRest& e) {
-                if (on->ernie()->now() >= give_up || on->stay_off(1'000'000'000) || diag.stopped())
-                    return say(std::string("the sleeping console was not kept: ") + e.what());
+                if (on->ernie()->now() >= give_up || on->stay_off(1'000'000'000) || diag.stopped()) {
+                    say(std::string("the sleeping console was not kept: ") + e.what());
+                    return;
+                }
             }
+        }
     };
 
     if (request.sleeping && request.sleeping->memory.dram) {
@@ -722,9 +756,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         say("sd adapter: " + heard);
     if (request.measure) {
         say(meter.second(vm, time()));
-        if (const auto made = UsseTranslator::made(); made.programs)
+        if (const auto made = UsseTranslator::made(); made.programs) {
             say("measure: " + std::to_string(made.programs) + " shader programs translated, " +
                 std::to_string(made.bytes / 1024) + " KB");
+        }
         say("measure: memory " + memory_hash(vm));
     }
 
@@ -744,13 +779,14 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     for (const MachineEvent& e : machine.events()) {
         if (e.kind != "progress")
             continue;
-        const unsigned code = static_cast<unsigned>(std::stoul(e.text, nullptr, 16));
+        const auto code = static_cast<unsigned>(std::stoul(e.text, nullptr, 16));
         reached_until = reached_until || (request.until && code == *request.until);
         last_code = "the last progress code shown was " + e.text + ", by " + e.source;
     }
     // second_loader's last act (docs/boot/second-loader.md): it ORs 0x604 into the
     // mailbox word to release the ARM, or 0x608 to hold it. Failure anywhere wins.
-    const bool released = vm.second_loader_released(), held = vm.second_loader_held();
+    const bool released = vm.second_loader_released();
+    const bool held = vm.second_loader_held();
     // A stop after the last code this build is known to reach is where the model ends,
     // not a failure of the run.
     const bool beyond = !request.until && !held && reached_last_known;
@@ -817,7 +853,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
         request.keep_motion(motion->flash());
     if (const std::uint32_t version = on->cp_firmware(); version != request.machine.cp_firmware && request.keep_cp)
         request.keep_cp(version);
-    if (request.keep_syscon)
+    if (request.keep_syscon) {
         if (const auto syscon = on->take_ernie()) {
             try {
                 request.keep_syscon(syscon->memory());
@@ -825,10 +861,12 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 say(std::string("the syscon's settings and clock were not kept: ") + e.what());
             }
         }
-    if (released && !held)
+    }
+    if (released && !held) {
         say("second_loader reported success: the ARM is released to run the kernel boot loader");
-    else if (!held && end == VitaMachine::End::Asleep)
+    } else if (!held && end == VitaMachine::End::Asleep) {
         say("the loader went to sleep without reporting success or failure");
+    }
 
     if (request.until) {
         const std::string code = hex2(*request.until);

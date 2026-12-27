@@ -90,7 +90,7 @@ private:
     bool nonsecure(unsigned core, unsigned id) { return (group(core, id / 32) >> (id % 32)) & 1; }
     Best best(unsigned core);                                           // of what is pending for it
     unsigned visible(const Best& b, unsigned core, bool secure) const;  // as ICCIAR and ICCHPIR give it
-    bool preempts(const Core& c, const Best& b) const;
+    static bool preempts(const Core& c, const Best& b);
     // `what` makes the text, which is only asked for if there is somebody to hear it.
     template <typename Text>
     void say(const Text& what) const {

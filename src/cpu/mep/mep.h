@@ -198,7 +198,7 @@ private:
         Ivc2::Slot slot = Ivc2::Slot::P0Short;  // of `first`
         std::uint32_t first = 0, second = 0;    // 0: it has nothing to do
     };
-    static bool decode(std::uint64_t bundle, Step& step, VectorPart& part);
+    static bool decode(std::uint64_t code, Step& step, VectorPart& part);
     void run_bundle(const Step& step, const VectorPart& part);
     // Those that follow each other in memory: found by the first one's address, and good while the
     // memory still has the same bytes. All but the last touch no more than memory (MepTouches), so
@@ -209,7 +209,7 @@ private:
         static constexpr std::uint32_t kNone = 3;
         std::uint32_t at = kNone;  // bit 0: of bundles, which lie at multiples of 8
         std::uint8_t count = 0, groups = 0, length = 0;
-        std::uint64_t code[kGroups];  // from at & ~7 on
+        std::uint64_t code[kGroups]{};  // from at & ~7 on
         Step steps[kMost];
         VectorPart parts[kGroups];  // of bundles
     };
@@ -256,10 +256,12 @@ private:
 };
 
 inline std::uint8_t* MepCpu::memory(Addr at, unsigned size) {
-    if (mappings_ == bus_.mappings())
-        for (const Bus::Window& window : data_)
+    if (mappings_ == bus_.mappings()) {
+        for (const Bus::Window& window : data_) {
             if (window.has(at, size))
                 return window.bytes + (at - window.base);
+        }
+    }
     return nullptr;
 }
 
@@ -285,8 +287,10 @@ inline void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value
     if (clock) [[unlikely]]
         clock->reaches(addr);
     std::uint8_t* const to = memory(at, size);
-    if (!to) [[unlikely]]
-        return store_slowly(at, size, value);
+    if (!to) [[unlikely]] {
+        store_slowly(at, size, value);
+        return;
+    }
     size == 4 ? std::memcpy(to, &value, 4) : size == 2 ? std::memcpy(to, &value, 2) : std::memcpy(to, &value, 1);
     if (reinterpret_cast<std::uintptr_t>(to) - reinterpret_cast<std::uintptr_t>(run_code_) < run_bytes_) [[unlikely]]
         elsewhere_ = true;

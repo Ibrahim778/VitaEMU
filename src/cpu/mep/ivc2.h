@@ -33,7 +33,7 @@ public:
         struct {
             unsigned number;
             std::uint32_t value;
-        } control[17];
+        } control[17]{};
         void set_control(unsigned number, std::uint32_t v) { control[controls++] = {number, v}; }
     };
 

@@ -27,17 +27,20 @@ public:
     Module(std::span<std::uint8_t> memory, std::size_t info) : memory_(memory), info_(info) {}
 
     std::optional<Changed> put() {
-        const std::uint32_t exports = word(info_ + 0x24), exports_end = word(info_ + 0x28),
-                            imports = word(info_ + 0x2C), imports_end = word(info_ + 0x30);
+        const std::uint32_t exports = word(info_ + 0x24);
+        const std::uint32_t exports_end = word(info_ + 0x28);
+        const std::uint32_t imports = word(info_ + 0x2C);
+        const std::uint32_t imports_end = word(info_ + 0x30);
         if (exports < kInfoSize || exports > kMostModule || exports - kInfoSize > info_ || exports_end < exports ||
             imports < exports_end || imports_end < imports || imports_end > kMostModule)
             return std::nullopt;
         start_ = info_ - (exports - kInfoSize);
         // The tables' pointers are virtual. One of them is to the library's name, which gives the difference.
         const std::size_t library = name_of_library();
-        for (std::uint32_t at = exports; at < exports_end && library; at += 0x20)
+        for (std::uint32_t at = exports; at < exports_end && library; at += 0x20) {
             if (const std::uint32_t name = word(start_ + at + 0x14))
                 base_ = name - static_cast<std::uint32_t>(library - start_);
+        }
         if (!base_ || base_ % 0x1000)
             return std::nullopt;
         for (std::uint32_t at = exports; at < exports_end; at += 0x20) {
@@ -56,15 +59,17 @@ public:
             return std::nullopt;
 
         const std::uint32_t data = slow_mode_byte();
-        const std::uint32_t last = exported(kLast), room_at = (last + 8 + 7) & ~7u,
-                            room_end = base_ + exports - kInfoSize;
+        const std::uint32_t last = exported(kLast);
+        const std::uint32_t room_at = (last + 8 + 7) & ~7u;
+        const std::uint32_t room_end = base_ + exports - kInfoSize;
         if (!data || last < base_ || last >= room_end || room_at + sizeof kAdapterDriver > room_end)
             return std::nullopt;
-        for (const auto& [name, at] : exports_)
+        for (const auto& [name, at] : exports_) {
             if ((at & ~1u) > last && at < room_end)
                 return std::nullopt;
-        std::array<std::uint32_t, std::size(kAdapterDriver)> code;
-        std::copy(std::begin(kAdapterDriver), std::end(kAdapterDriver), code.begin());
+        }
+        std::array<std::uint32_t, std::size(kAdapterDriver)> code{};
+        std::ranges::copy(kAdapterDriver, code.begin());
         code[kReplaced.size()] = data - 0x5D;
         for (std::size_t i = 0; i < kCalled.size(); i++) {
             const auto it = imports_.find(kCalled[i]);
@@ -72,9 +77,10 @@ public:
                 return std::nullopt;
             code[kReplaced.size() + 1 + i] = it->second;
         }
-        for (const std::uint32_t name : kReplaced)
+        for (const std::uint32_t name : kReplaced) {
             if (const std::uint32_t at = exported(name); at < base_ || at > last || at % 4)
                 return std::nullopt;
+        }
         for (std::size_t i = 0; i < kReplaced.size(); i++) {
             const std::size_t at = here(exported(kReplaced[i]));
             const std::uint32_t jump[2] = {0xF000F8DF, room_at + code[i]};  // ldr.w pc, [pc]
@@ -87,10 +93,11 @@ public:
 private:
     std::uint32_t word(std::size_t at) {
         std::uint32_t value = 0;
-        if (at + 4 > memory_.size())
+        if (at + 4 > memory_.size()) {
             sound_ = false;
-        else
+        } else {
             std::memcpy(&value, &memory_[at], 4);
+        }
         return value;
     }
     std::uint16_t half(std::size_t at) { return static_cast<std::uint16_t>(word(at)); }
@@ -98,8 +105,8 @@ private:
 
     std::size_t name_of_library() const {
         static constexpr char kName[] = "SceMsifForDriver";
-        const auto from = memory_.begin() + static_cast<std::ptrdiff_t>(start_),
-                   to = from + std::min(kMostModule, memory_.size() - start_);
+        const auto from = memory_.begin() + static_cast<std::ptrdiff_t>(start_);
+        const auto to = from + std::min(kMostModule, memory_.size() - start_);
         const auto it = std::search(from, to, std::begin(kName), std::end(kName));
         return it == to ? 0 : static_cast<std::size_t>(it - memory_.begin());
     }
@@ -125,7 +132,8 @@ private:
         if (!at)
             return 0;
         const std::size_t code = here(at);
-        const std::uint32_t low = word(code), high = word(code + 4);
+        const std::uint32_t low = word(code);
+        const std::uint32_t high = word(code + 4);
         if ((low & 0x8F00FBF0) != 0x0300F240 || (high & 0x8F00FBF0) != 0x0300F2C0 || word(code + 8) != 0x005DF893 ||
             half(code + 12) != 0x4770)
             return 0;

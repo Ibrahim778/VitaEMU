@@ -12,9 +12,10 @@ constexpr std::size_t kMostUnread = 64 << 20;  // of what a PC does not read
 }  // namespace
 
 KitPort::KitPort(std::uint16_t port, std::function<void(const std::string&)> say) : say_(std::move(say)) {
-    if (!listener_.listen_loopback(port))
+    if (!listener_.listen_loopback(port)) {
         throw std::runtime_error("port " + std::to_string(port) +
                                  " of 127.0.0.1 cannot be opened: something else has it");
+    }
 }
 
 void KitPort::attached(Cp& cp, Scheduler& scheduler) {
@@ -65,13 +66,15 @@ void KitPort::look() {
 void KitPort::serve() {
     try {
         while (cp_->on_the_way() < kEnough) {
-            if (const std::optional<Bytes> packet = deci4p::take_packet(in_))
+            if (const std::optional<Bytes> packet = deci4p::take_packet(in_)) {
                 cp_->from_pc(*packet);
-            else if (!pc_->receive(in_, deci4p::kLargest))
+            } else if (!pc_->receive(in_, deci4p::kLargest)) {
                 break;
+            }
         }
     } catch (const FormatError&) {
-        return hang_up("what the PC sent is not a DECI4P packet: it was sent away");
+        hang_up("what the PC sent is not a DECI4P packet: it was sent away");
+        return;
     }
     std::size_t sent = 0;
     while (sent < out_.size()) {
@@ -81,10 +84,14 @@ void KitPort::serve() {
         sent += took;
     }
     out_.erase(out_.begin(), out_.begin() + static_cast<std::ptrdiff_t>(sent));
-    if (pc_->state() == NetStream::State::Closed && cp_->on_the_way() < kEnough)
-        return hang_up("the PC has gone");
-    if (out_.size() > kMostUnread)
-        return hang_up("the PC reads nothing: it was sent away");
+    if (pc_->state() == NetStream::State::Closed && cp_->on_the_way() < kEnough) {
+        hang_up("the PC has gone");
+        return;
+    }
+    if (out_.size() > kMostUnread) {
+        hang_up("the PC reads nothing: it was sent away");
+        return;
+    }
 }
 
 }  // namespace vitaemu

@@ -77,7 +77,7 @@ private:
     void sync(Timer& t);
     void restart(Timer& t);  // counts from now on
     void arm(unsigned n);
-    std::uint32_t control(const Timer& t) const;
+    static std::uint32_t control(const Timer& t);
 
     PspClock& clock_;
     PspInterrupts& irq_;

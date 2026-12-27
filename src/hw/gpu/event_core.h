@@ -33,7 +33,7 @@ public:
         virtual std::uint64_t instruction(std::uint32_t at) { return word(at) | std::uint64_t{word(at + 4)} << 32; }
         // Where that is in this PC's memory, with the rest of its page of 4 KiB behind it. nullptr, or a
         // GpuFault: nowhere, and so nothing there is translated.
-        virtual const std::uint8_t* code(std::uint32_t) { return nullptr; }
+        virtual const std::uint8_t* code(std::uint32_t /*unused*/) { return nullptr; }
     };
 
     explicit EventCore(World& world);
@@ -88,7 +88,7 @@ private:
     };
 
     bool step(Task& task);  // false: another one's turn
-    [[noreturn]] void unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what = "") const;
+    [[noreturn]] static void unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what = "");
     std::uint32_t& reg(Task& task, const Operand& o, int more = 0);
     std::uint32_t value(Task& task, const Operand& o, int more = 0);
 

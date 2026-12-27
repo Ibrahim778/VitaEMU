@@ -97,12 +97,13 @@ public:
         const int on = 1;
         set(s_, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
         const sockaddr_in at = address_of(to, port);
-        if (::connect(s_, reinterpret_cast<const sockaddr*>(&at), sizeof at) == 0)
+        if (::connect(s_, reinterpret_cast<const sockaddr*>(&at), sizeof at) == 0) {
             state_ = State::Open;
-        else if (const int e = error(); would_block(e))
+        } else if (const int e = error(); would_block(e)) {
             state_ = State::Connecting;
-        else
+        } else {
             fail(refused_by_it(e) ? State::Refused : State::Lost);
+        }
     }
 
     ~SocketStream() override {
@@ -119,10 +120,11 @@ public:
     }
 
     State state() override {
-        if (state_ == State::Connecting)
+        if (state_ == State::Connecting) {
             look_at_connect();
-        else if (state_ == State::Open)
+        } else if (state_ == State::Open) {
             peek();  // a reset shows even if nothing is read or written
+        }
         return state_;
     }
 
@@ -151,9 +153,9 @@ public:
         while (state_ == State::Open && !ended_ && got < max) {
             const int part = static_cast<int>(std::min<std::size_t>(max - got, sizeof buffer));
             const auto n = recv(s_, buffer, part, 0);
-            if (n == 0)
+            if (n == 0) {
                 ended_ = true;
-            else if (n < 0) {
+            } else if (n < 0) {
                 if (!would_block(error()))
                     fail(State::Lost);
                 break;
@@ -196,15 +198,17 @@ private:
             return;
         char byte;
         const auto n = recv(s_, &byte, 1, MSG_PEEK);
-        if (n == 0)
+        if (n == 0) {
             ended_ = true;
-        else if (n < 0 && !would_block(error()))
+        } else if (n < 0 && !would_block(error())) {
             fail(State::Lost);
+        }
     }
 
     void look_at_connect() {
         // Writable when connected. A refusal is an "exception" on Windows, writable elsewhere.
-        fd_set writable, failed;
+        fd_set writable;
+        fd_set failed;
         FD_ZERO(&writable);
         FD_ZERO(&failed);
         FD_SET(s_, &writable);
@@ -215,8 +219,10 @@ private:
         int e = 0;
         socklen_t size = sizeof e;
         getsockopt(s_, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&e), &size);
-        if (FD_ISSET(s_, &failed) || e != 0)
-            return fail(refused_by_it(e) ? State::Refused : State::Lost);
+        if (FD_ISSET(s_, &failed) || e != 0) {
+            fail(refused_by_it(e) ? State::Refused : State::Lost);
+            return;
+        }
         state_ = State::Open;
         if (finished_)
             shutdown(s_, kShutSend);
@@ -273,7 +279,8 @@ struct PcNetwork {
 #ifdef _WIN32
 bool read_pc(PcNetwork& out) {
     constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
-    ULONG size = 16 * 1024, result = ERROR_BUFFER_OVERFLOW;
+    ULONG size = 16 * 1024;
+    ULONG result = ERROR_BUFFER_OVERFLOW;
     std::vector<std::uint64_t> buffer;
     for (int tries = 0; tries < 3 && result == ERROR_BUFFER_OVERFLOW; tries++) {
         buffer.resize(size / 8 + 1);
@@ -289,19 +296,21 @@ bool read_pc(PcNetwork& out) {
     };
     ULONG best = 0;
     for (auto* a = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
-        for (auto* u = a->FirstUnicastAddress; u; u = u->Next)
+        for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
             if (const std::uint32_t address = ipv4(u->Address))
                 out.own.push_back(address);
+        }
         // The DNS server of the connected adapter that the PC likes best.
         if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK ||
             (out.name_server && a->Ipv4Metric >= best))
             continue;
-        for (auto* d = a->FirstDnsServerAddress; d; d = d->Next)
+        for (auto* d = a->FirstDnsServerAddress; d; d = d->Next) {
             if (const std::uint32_t address = ipv4(d->Address)) {
                 out.name_server = address;
                 best = a->Ipv4Metric;
                 break;
             }
+        }
     }
     return true;
 }
@@ -368,7 +377,7 @@ private:
     static constexpr std::chrono::seconds kAgain{5};  // the PC's time (docs/STANDINS.md)
     const bool lan_;
     mutable PcNetwork pc_;
-    mutable std::chrono::steady_clock::time_point read_at_{};
+    mutable std::chrono::steady_clock::time_point read_at_;
     mutable bool read_ = false;
 
     const PcNetwork& network() const {
@@ -392,7 +401,7 @@ namespace net {
 
 std::string refusal_of(std::uint32_t address, std::span<const std::uint32_t> own, bool lan) {
     const auto in = [address](std::uint32_t base, int bits) { return (address ^ base) >> (32 - bits) == 0; };
-    if (in(0x7F000000, 8) || std::find(own.begin(), own.end(), address) != own.end())
+    if (in(0x7F000000, 8) || std::ranges::find(own, address) != own.end())
         return "this PC";
     if (in(0x00000000, 8))
         return "an address nothing is at";

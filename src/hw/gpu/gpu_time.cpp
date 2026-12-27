@@ -13,7 +13,7 @@ double tiles(unsigned size) { return (size + kTile - 1) / kTile; }
 }  // namespace
 
 std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners) {
-    std::array<std::uint32_t, 12> last;
+    std::array<std::uint32_t, 12> last{};
     last.fill(UINT32_MAX);
     std::uint32_t fetched = 0;
     for (const std::uint32_t corner : corners) {
@@ -50,9 +50,10 @@ void GeometryTime::draw(const Draw& draw) {
 std::uint64_t GeometryTime::clocks(unsigned width, unsigned height, unsigned samples) const {
     // The tiler has a place for each tile of the next larger power of two.
     const auto places = [](unsigned size) { return std::max(std::bit_ceil(size), kTile) / kTile; };
-    const double across = places(width * (samples == 4 ? 2 : 1)), down = places(height * (samples > 1 ? 2 : 1));
+    const double across = places(width * (samples == 4 ? 2 : 1));
+    const double down = places(height * (samples > 1 ? 2 : 1));
     return static_cast<std::uint64_t>(30'000 + std::max(0.0, (samples > 1 ? 20.5 : 25.5) * across * down - 1'800) +
-                                      11.5 * tiles_ + *std::max_element(cores_.begin(), cores_.end()));
+                                      11.5 * tiles_ + *std::ranges::max_element(cores_));
 }
 
 void PictureTime::draw(const Draw& draw) {

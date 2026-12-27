@@ -27,7 +27,9 @@ Microphone::Microphone(ByteSpan wav) {
         refuse("it is not one");
     unsigned channels = 0;
     for (std::size_t at = 12; at + 8 <= wav.size();) {
-        const std::size_t begins = at + 8, size = number(wav, at + 4, 4), left = wav.size() - begins;
+        const std::size_t begins = at + 8;
+        const std::size_t size = number(wav, at + 4, 4);
+        const std::size_t left = wav.size() - begins;
         if (says(wav, at, "fmt ")) {
             if (size < 16 || size > left)
                 refuse("its format is cut off");
@@ -61,11 +63,13 @@ Microphone::Microphone(ByteSpan wav) {
 
 std::int16_t Microphone::at(Picoseconds time) const {
     constexpr std::uint64_t kSecond = 1'000'000'000'000;
-    const std::uint64_t part = time % kSecond * rate_, place = time / kSecond * rate_ + part / kSecond;
+    const std::uint64_t part = time % kSecond * rate_;
+    const std::uint64_t place = time / kSecond * rate_ + part / kSecond;
     if (place >= samples_.size())
         return 0;
-    const std::int64_t here = samples_[place], next = place + 1 < samples_.size() ? samples_[place + 1] : 0;
-    const std::int64_t between = static_cast<std::int64_t>(part % kSecond / 1'000'000);  // of a million
+    const std::int64_t here = samples_[place];
+    const std::int64_t next = place + 1 < samples_.size() ? samples_[place + 1] : 0;
+    const auto between = static_cast<std::int64_t>(part % kSecond / 1'000'000);  // of a million
     return static_cast<std::int16_t>(here + (next - here) * between / 1'000'000);
 }
 

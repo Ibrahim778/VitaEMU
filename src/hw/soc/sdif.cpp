@@ -45,7 +45,8 @@ void Sdif::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std
 // Each block on the data lines: its bits, a start and an end bit and 16 of a checksum.
 Picoseconds Sdif::on_the_bus(std::size_t size) const {
     const unsigned width = host_control_ & 0x20 ? 8 : host_control_ & 0x02 ? 4 : 1;
-    const std::size_t block = block_size_ & 0xFFF, blocks = block ? size / block : 0;
+    const std::size_t block = block_size_ & 0xFFF;
+    const std::size_t blocks = block ? size / block : 0;
     return clocks(size * 8 / width + blocks * 18);
 }
 
@@ -55,15 +56,18 @@ Picoseconds Sdif::clocks(std::uint64_t n) const {
 }
 
 std::uint64_t Sdif::schedule(Picoseconds time, std::function<void()> then) {
-    const Picoseconds clock = scheduler_->now(), ends = now_() + time;
+    const Picoseconds clock = scheduler_->now();
+    const Picoseconds ends = now_() + time;
     const std::uint64_t event = scheduler_->schedule(std::max(ends, clock) - clock, std::move(then));
     alarm_set_();
     return event;
 }
 
 void Sdif::finish_after(Picoseconds time, bool to_card, std::uint16_t status) {
-    if (!scheduler_)
-        return raise(status);
+    if (!scheduler_) {
+        raise(status);
+        return;
+    }
     to_card_ = to_card;
     event_ = schedule(time, [this, status] {
         event_ = 0;
@@ -73,8 +77,10 @@ void Sdif::finish_after(Picoseconds time, bool to_card, std::uint16_t status) {
 
 // What a command's answer brings: now, or once it is there.
 void Sdif::answer_after(Picoseconds time, std::function<void()> then) {
-    if (!time)
-        return then();
+    if (!time) {
+        then();
+        return;
+    }
     command_ = schedule(time, [this, then = std::move(then)] {
         command_ = 0;
         then();
@@ -160,10 +166,11 @@ std::uint32_t Sdif::read(Addr offset, unsigned size) {
             state |= 0x00050000;
         if (command_)
             state |= kCommandInhibit;
-        if (event_)
+        if (event_) {
             state |= kDataInhibit | (to_card_ ? kWriting : kReading);
-        else if (!fifo_.empty())
+        } else if (!fifo_.empty()) {
             state |= 0x00000800;
+        }
         if (outgoing_wanted_)
             state |= 0x00000400;  // buffer write enable
         return state;
@@ -301,8 +308,8 @@ void Sdif::run_command(std::uint16_t command) {
 
     EmmcCard::Reply reply;
     if (!card_ || !card_->command(index, argument_, reply)) {
-        return answer_after(timed ? clocks(kCommandBits + kNoAnswer) : 0,
-                            [this] { raise(0, kCommandTimeout); });  // nobody answered
+        answer_after(timed ? clocks(kCommandBits + kNoAnswer) : 0, [this] { raise(0, kCommandTimeout); });
+        return;  // nobody answered
     }
 
     const unsigned bits = reply.kind == EmmcCard::Kind::None ? 0

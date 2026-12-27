@@ -57,7 +57,8 @@ std::uint64_t Pl310::so_far(const Counter& c) const {
 
 // Brings a counter up to now. It stops at its end.
 void Pl310::settle(Counter& c) {
-    const std::uint64_t now = so_far(c), more = now - c.at;
+    const std::uint64_t now = so_far(c);
+    const std::uint64_t more = now - c.at;
     c.at = now;
     if (settings_[kCounterControl] && more)
         settings_[c.of] = static_cast<std::uint32_t>(std::min<std::uint64_t>(settings_[c.of] + more, 0xFFFF'FFFF));
@@ -78,10 +79,11 @@ std::uint32_t Pl310::read(Addr offset, unsigned size) {
 
 void Pl310::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && is_operation(offset)) {
-        if ((offset == 0x77C || offset == 0x7FC) && on_drop_ways)
+        if ((offset == 0x77C || offset == 0x7FC) && on_drop_ways) {
             on_drop_ways(value & 0xFFFF);
-        else if ((offset == 0x770 || offset == 0x7F0) && on_drop_line)
+        } else if ((offset == 0x770 || offset == 0x7F0) && on_drop_line) {
             on_drop_line(value);
+        }
         return;
     }
     for (Counter& c : counters_)

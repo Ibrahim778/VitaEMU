@@ -29,7 +29,9 @@ constexpr auto kReciprocal = [] {
     constexpr double kEdge = 0.8660254037844386;  // the root of 3/4
     for (int n = 0; n < 64; n++) {
         const auto at = [&](double t) { return 2097152.0 / (1 + (n + (t + 1) / 2) / 64); };
-        const double middle = at(0), left = at(-kEdge), right = at(kEdge);
+        const double middle = at(0);
+        const double left = at(-kEdge);
+        const double right = at(kEdge);
         all[n] = {middle + kBeside[n][0] / 100.0, (right - left) / (2 * kEdge) + kBeside[n][1] / 100.0,
                   ((right + left) / 2 - middle) / 0.75 + kBeside[n][2] / 100.0};
     }
@@ -140,22 +142,29 @@ Between::Between(const std::array<int, 3>& x, const std::array<int, 3>& y)
       over_area_(one_over(area_)) {}
 
 TilePlane Between::value(const float v[3], double left, double top) const {
-    const double first = v[0], second = v[1] - first, third = v[2] - first;
-    const double across = second * y2_ - third * y1_, down = third * x1_ - second * x2_;
+    const double first = v[0];
+    const double second = v[1] - first;
+    const double third = v[2] - first;
+    const double across = second * y2_ - third * y1_;
+    const double down = third * x1_ - second * x2_;
     TilePlane out{of_24(of_24(first * area_ + across * (left - x0_) + down * (top - y0_)) * over_area_),
                   of_16(across * over_area_), of_16(down * over_area_)};
     // Of the slopes no bits lie more than 25 below the first one of where they start
     const double least =
         std::bit_cast<double>(std::bit_cast<std::uint64_t>(out.start) & 0x7FF0'0000'0000'0000) * 0x1p-25;
-    if (least > 0 && least < 0x1p900)
-        for (double* const slope : {&out.across, &out.down})
+    if (least > 0 && least < 0x1p900) {
+        for (double* const slope : {&out.across, &out.down}) {
             if (const double steps = *slope / least; std::abs(steps) < 65536)  // else it has none there
                 *slope = static_cast<int>(steps) * least;
+        }
+    }
     return out;
 }
 
 DepthPlane::DepthPlane(const Between& at, const double z[3]) {
-    const double second = z[1] - z[0], third = z[2] - z[0], none = std::numeric_limits<double>::quiet_NaN();
+    const double second = z[1] - z[0];
+    const double third = z[2] - z[0];
+    const double none = std::numeric_limits<double>::quiet_NaN();
     across = at.area_ != 0 ? (second * at.y2_ - third * at.y1_) / at.area_ : none;
     down = at.area_ != 0 ? (third * at.x1_ - second * at.x2_) / at.area_ : none;
     start = z[0] - across * at.x0_ - down * at.y0_;

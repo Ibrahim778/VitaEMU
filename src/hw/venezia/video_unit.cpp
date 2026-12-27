@@ -54,7 +54,8 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
     case kReset:
         if (value != 1)
             break;
-        return forget();
+        forget();
+        return;
     case kMode:
         if (value != kModeAvc && value != kModeM4v && value != kModeAvcEncode)
             break;
@@ -98,18 +99,24 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
                 return;
             break;
         }
-        if (value == kLoad)
-            return load(reg_[kArgument]);
-        if (value == kRun)
-            return m4v ? run_m4v(reg_[kArgument]) : run(reg_[kArgument]);
+        if (value == kLoad) {
+            load(reg_[kArgument]);
+            return;
+        }
+        if (value == kRun) {
+            m4v ? run_m4v(reg_[kArgument]) : run(reg_[kArgument]);
+            return;
+        }
         if (m4v && !(value & 0xFF) && value <= 0xFF00) {  // a skip
             m4v_.pass((value >> 8) + 1);
-            return done();
+            done();
+            return;
         }
         if (value & 0xFF || value > 0xFF00 || !begins_ || !reg_[kEnable])
             break;
         {
-            const std::uint32_t type = reg_[kSlice] >> 24 & 3, width = (reg_[kPicture] >> 8 & 0x7F) + 1;
+            const std::uint32_t type = reg_[kSlice] >> 24 & 3;
+            const std::uint32_t width = (reg_[kPicture] >> 8 & 0x7F) + 1;
             const AvcSlice::Setup setup{static_cast<AvcSlice::Type>(type),
                                         {reg_[kSlice] >> 8 & 3, reg_[kSlice] & 3},
                                         width,
@@ -120,7 +127,8 @@ void VideoUnit::write(Addr offset, unsigned size, std::uint32_t value) {
             begins_ = false;
             slice_.bits().pass((value >> 8) + 1);
         }
-        return done();
+        done();
+        return;
     default:
         if (!table)
             break;
@@ -134,17 +142,20 @@ void VideoUnit::load(Addr descriptor) {
     stream_.clear();
     for (unsigned n = 0, last = 0; !last; n++) {
         std::uint32_t word[4] = {};  // the next one's address, flags, where, how much
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < 4; i++) {
             if (!bus_.read(descriptor + 4 * i, 4, word[i]))
                 throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
+        }
         const std::size_t room = kMostStream - stream_.size();
         const std::uint8_t* from = word[3] <= room ? bus_.ram(word[2], word[3]) : nullptr;
-        if (word[3] > room)
+        if (word[3] > room) {
             // The hardware reads as it needs. The firmware asks for -1 bytes where it looked for a packet past the end
             // of damaged data.
-            for (word[3] = static_cast<std::uint32_t>(room); !from && word[3];)
+            for (word[3] = static_cast<std::uint32_t>(room); !from && word[3];) {
                 if (from = bus_.ram(word[2], word[3]); !from)
                     word[3] /= 2;
+            }
+        }
         if (!from || (word[1] & ~kLastDescriptor) || n >= kMostDescriptors)
             throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
         stream_.insert(stream_.end(), from, from + word[3]);
@@ -157,7 +168,8 @@ void VideoUnit::load(Addr descriptor) {
 }
 
 void VideoUnit::run(std::uint32_t count) {
-    std::uint32_t status = kGoesOn, left = count;
+    std::uint32_t status = kGoesOn;
+    std::uint32_t left = count;
     unsigned row = 0;
     const std::size_t began = slice_.bits().position();
     AvcSlice::Tables at = tables(row);
@@ -168,10 +180,11 @@ void VideoUnit::run(std::uint32_t count) {
             break;
         }
         left--;
-        if (state == AvcSlice::State::Ended)
+        if (state == AvcSlice::State::Ended) {
             status = left ? kEndedWithin : kEndedAtLast;
-        else if (left && slice_.column() == 0)
+        } else if (left && slice_.column() == 0) {
             at = tables(++row);
+        }
     }
     reg_[kRunStatus] = status;
     reg_[kRemaining] = left;
@@ -181,13 +194,14 @@ void VideoUnit::run(std::uint32_t count) {
 
 void VideoUnit::run_m4v(std::uint32_t count) {
     const auto rows = [this](unsigned table, unsigned row) -> std::span<std::uint8_t> {
-        const std::uint32_t base = reg_[kTables + 2 * table], size = reg_[kTables + 2 * table + 1];
+        const std::uint32_t base = reg_[kTables + 2 * table];
+        const std::uint32_t size = reg_[kTables + 2 * table + 1];
         std::uint8_t* at = size ? bus_.ram(base + row * size, size) : nullptr;
         if (!at)
             throw UnmappedOffset("a table of venezia's macroblock unit", base);
         return {at, size};
     };
-    M4vUnit::Result result;
+    M4vUnit::Result result{};
     if (!m4v_.run(count, reg_[kRowLeft], rows, result))
         throw UnmappedOffset(name(), kCommand * 4);
     reg_[kRunStatus] = result.status;
@@ -199,7 +213,8 @@ void VideoUnit::run_m4v(std::uint32_t count) {
 AvcSlice::Tables VideoUnit::tables(unsigned row) {
     AvcSlice::Tables result;
     for (unsigned i = 0; i < AvcSlice::kTables; i++) {
-        const std::uint32_t base = reg_[kTables + 2 * i], size = reg_[kTables + 2 * i + 1];
+        const std::uint32_t base = reg_[kTables + 2 * i];
+        const std::uint32_t size = reg_[kTables + 2 * i + 1];
         std::uint8_t* at = size ? bus_.ram(base + row * size, size) : nullptr;
         if (!at)
             throw UnmappedOffset("a table of venezia's macroblock unit", base);

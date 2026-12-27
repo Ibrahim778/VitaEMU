@@ -78,7 +78,8 @@ bool MepWriter::vector_insn(Ivc2::Slot slot, std::uint32_t first, std::uint32_t 
 }
 
 void MepWriter::vector_move(std::uint32_t insn) {
-    const unsigned low = insn >> 24, m = insn >> 20 & 15;
+    const unsigned low = insn >> 24;
+    const unsigned m = insn >> 20 & 15;
     const bool out_of = insn & 0x10;
     if (insn & 0x20) {
         const unsigned n = (insn >> 6 & 3) << 4 | low;
@@ -105,7 +106,8 @@ void MepWriter::set_flag(If c, unsigned g) {
 
 // rax becomes the product, 64 bits of it.
 void MepWriter::product(bool with_sign, unsigned n, unsigned m) {
-    const Reg a = get(n), b = get(m);
+    const Reg a = get(n);
+    const Reg b = get(m);
     with_sign ? e_.sign32(rax, a) : e_.mov(rax, a);
     with_sign ? e_.sign32(rdx, b) : e_.mov(rdx, b);
     e_.imul64(rax, rdx);
@@ -122,34 +124,44 @@ void MepWriter::set_hi_lo(bool to_register, unsigned n) {
 }
 
 bool MepWriter::core_insn(const Insn& i) {
-    const std::uint32_t op = i.step.op, ext = i.step.ext;
-    const unsigned n = op >> 8 & 15, m = op >> 4 & 15, l = op & 15, imm5 = op >> 3 & 31;
+    const std::uint32_t op = i.step.op;
+    const std::uint32_t ext = i.step.ext;
+    const unsigned n = op >> 8 & 15;
+    const unsigned m = op >> 4 & 15;
+    const unsigned l = op & 15;
+    const unsigned imm5 = op >> 3 & 31;
     const auto two = [&](Alu what) {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.alu(what, a, b);
     };
     const auto number = [&](Alu what) {
-        const Reg b = get(m), a = set(n);
+        const Reg b = get(m);
+        const Reg a = set(n);
         e_.mov(a, b);
         e_.alu(what, a, ext);
     };
     const auto compare = [&](If c) {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.alu(Alu::Cmp, a, b);
         set_flag(c, 0);
     };
     const auto shift_by_register = [&](Shift what) {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.mov(rcx, b);
         e_.shift_cl(what, a);
     };
     const auto choose = [&](If c) {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.alu(Alu::Cmp, b, a);
         e_.move_if(c, a, b);
     };
     const auto saturate = [&](Alu what) {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.mov(rdx, a);  // what a result too far off becomes: the end on a's side
         e_.shift(Shift::Sar, rdx, 31);
         e_.alu(Alu::Xor, rdx, 0x7FFFFFFF);
@@ -186,7 +198,8 @@ bool MepWriter::core_insn(const Insn& i) {
         return true;
     }
     case MepOp::add3_rl: {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.lea(set(l), Mem{a, 0, b});
         return true;
     }
@@ -197,7 +210,8 @@ bool MepWriter::core_insn(const Insn& i) {
     }
     case MepOp::sub: two(Alu::Sub); return true;
     case MepOp::neg: {
-        const Reg b = get(m), a = set(n);
+        const Reg b = get(m);
+        const Reg a = set(n);
         e_.mov(a, b);
         e_.neg(a);
         return true;
@@ -237,7 +251,8 @@ bool MepWriter::core_insn(const Insn& i) {
     case MepOp::srl_imm5: e_.shift(Shift::Shr, change(n), imm5); return true;
     case MepOp::sll_imm5: e_.shift(Shift::Shl, change(n), imm5); return true;
     case MepOp::sll3: {
-        const Reg a = get(n), to = set(0);
+        const Reg a = get(n);
+        const Reg to = set(0);
         e_.mov(to, a);
         e_.shift(Shift::Shl, to, imm5);
         return true;
@@ -264,12 +279,14 @@ bool MepWriter::core_insn(const Insn& i) {
     }
     case MepOp::sl1ad3:
     case MepOp::sl2ad3: {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.lea(set(0), Mem{b, 0, a, static_cast<std::uint8_t>(i.op == MepOp::sl1ad3 ? 1 : 2)});
         return true;
     }
     case MepOp::advck3: {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.mov(rcx, a);
         e_.alu(Alu::Add, rcx, b);
         set_flag(If::Overflow, 0);
@@ -287,7 +304,8 @@ bool MepWriter::core_insn(const Insn& i) {
         e_.store(ctrl(mepreg::sar), rax);
         return true;
     case MepOp::fsft: {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.mov(rax, a);
         e_.shift64(Shift::Shl, rax, 32);
         e_.mov(rdx, b);
@@ -361,7 +379,8 @@ bool MepWriter::core_insn(const Insn& i) {
         return true;
     case MepOp::div:
     case MepOp::divu: {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.test(b, b);
         hand_over(If::Equal);
         e_.mov(rax, a);
@@ -369,7 +388,8 @@ bool MepWriter::core_insn(const Insn& i) {
             e_.mov(rdx, 0u);
             e_.divide(b);
         } else {
-            Label by_minus_one, done;  // which the PC refuses for the lowest number
+            Label by_minus_one;
+            Label done;  // which the PC refuses for the lowest number
             e_.alu(Alu::Cmp, b, 0xFFFFFFFF);
             e_.jump(If::Equal, by_minus_one);
             e_.sign_into_edx();
@@ -394,13 +414,15 @@ bool MepWriter::core_insn(const Insn& i) {
         return true;
     }
     case MepOp::ave: {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.lea(a, Mem{a, 1, b});
         e_.shift(Shift::Sar, a, 1);
         return true;
     }
     case MepOp::abs: {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.mov(rax, a);
         e_.alu(Alu::Sub, rax, b);
         e_.mov(rdx, rax);
@@ -417,7 +439,8 @@ bool MepWriter::core_insn(const Insn& i) {
     case MepOp::sadd: saturate(Alu::Add); return true;
     case MepOp::ssub: saturate(Alu::Sub); return true;
     case MepOp::saddu: {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.mov(rcx, 0xFFFFFFFF);
         e_.mov(rax, a);
         e_.alu(Alu::Add, rax, b);
@@ -426,7 +449,8 @@ bool MepWriter::core_insn(const Insn& i) {
         return true;
     }
     case MepOp::ssubu: {
-        const Reg a = change(n), b = get(m);
+        const Reg a = change(n);
+        const Reg b = get(m);
         e_.mov(rcx, 0u);
         e_.mov(rax, a);
         e_.alu(Alu::Sub, rax, b);
@@ -442,7 +466,8 @@ bool MepWriter::core_insn(const Insn& i) {
             return true;
         }
         const bool with_sign = i.op == MepOp::clip;
-        const std::uint32_t high = (1u << (with_sign ? bits - 1 : bits)) - 1, low = with_sign ? 0u - high - 1 : 0;
+        const std::uint32_t high = (1u << (with_sign ? bits - 1 : bits)) - 1;
+        const std::uint32_t low = with_sign ? 0u - high - 1 : 0;
         const Reg a = change(n);
         for (const auto& [end, beyond] : {std::pair{high, If::Greater}, {low, If::Less}}) {
             e_.mov(rax, end);
@@ -494,12 +519,13 @@ void MepWriter::reach_eax(unsigned size, bool to_write) {
 
 void MepWriter::load(Reg to, unsigned size, bool with_sign) {
     const Mem from{rdx};
-    if (size == 4)
+    if (size == 4) {
         e_.load(to, from);
-    else if (size == 2)
+    } else if (size == 2) {
         with_sign ? e_.load16s(to, from) : e_.load16(to, from);
-    else
+    } else {
         with_sign ? e_.load8s(to, from) : e_.load8(to, from);
+    }
 }
 
 void MepWriter::store(unsigned size, Reg from) {
@@ -508,8 +534,11 @@ void MepWriter::store(unsigned size, Reg from) {
 }
 
 bool MepWriter::memory_insn(const Insn& i) {
-    const std::uint32_t op = i.step.op, ext = i.step.ext;
-    const unsigned n = op >> 8 & 15, n3 = n & 7, m = op >> 4 & 15;
+    const std::uint32_t op = i.step.op;
+    const std::uint32_t ext = i.step.ext;
+    const unsigned n = op >> 8 & 15;
+    const unsigned n3 = n & 7;
+    const unsigned m = op >> 4 & 15;
     const auto disp16 = static_cast<std::int32_t>(sext(ext, 16));
     const auto in = [&](unsigned to, unsigned from, std::int32_t disp, unsigned size, bool with_sign = false) {
         reach(from, disp, size, false);
@@ -585,9 +614,11 @@ bool MepWriter::memory_insn(const Insn& i) {
     case MepOp::casb3:
     case MepOp::cash3:
     case MepOp::casw3: {
-        const unsigned size = i.op == MepOp::casb3 ? 1 : i.op == MepOp::cash3 ? 2 : 4, l = ext >> 8 & 15;
+        const unsigned size = i.op == MepOp::casb3 ? 1 : i.op == MepOp::cash3 ? 2 : 4;
+        const unsigned l = ext >> 8 & 15;
         reach(m, 0, size, true);
-        const Reg expected = get(l), wanted = get(n);
+        const Reg expected = get(l);
+        const Reg wanted = get(n);
         load(rcx, size, false);
         e_.mov(rax, rcx);
         e_.alu(Alu::Cmp, expected, rcx);
@@ -604,8 +635,10 @@ bool MepWriter::memory_insn(const Insn& i) {
 bool MepWriter::vector_memory(const Insn& i) {
     if (!like_.media_core || like_.swapped_lanes)
         return false;
-    const std::uint32_t op = i.step.op, ext = i.step.ext;
-    const unsigned n = op >> 8 & 15, m = op >> 4 & 15;
+    const std::uint32_t op = i.step.op;
+    const std::uint32_t ext = i.step.ext;
+    const unsigned n = op >> 8 & 15;
+    const unsigned m = op >> 4 & 15;
     const auto in = [&](std::int32_t disp, unsigned size, bool with_sign = true) {
         reach(m, disp, size, false);
         if (size == 8) {
@@ -627,7 +660,8 @@ bool MepWriter::vector_memory(const Insn& i) {
             e_.alu(Alu::Add, change(m), by);
         return true;
     };
-    const auto disp16 = static_cast<std::int32_t>(sext(ext, 16)), disp12 = static_cast<std::int32_t>(sext(ext, 12));
+    const auto disp16 = static_cast<std::int32_t>(sext(ext, 16));
+    const auto disp12 = static_cast<std::int32_t>(sext(ext, 12));
     const std::uint32_t disp10 = sext(ext & 0x80 ? ext ^ 0x300 : ext, 10);
     switch (i.op) {
     case MepOp::swcpi: out(0, 4); return step(4);
@@ -658,11 +692,12 @@ bool MepWriter::vector_memory(const Insn& i) {
     case MepOp::lhcpa:
     case MepOp::lwcpa:
     case MepOp::lmcpa: {
-        const unsigned size = 1u << (ext >> 12 & 3), ring = ext >> 10 & 3;
+        const unsigned size = 1u << (ext >> 12 & 3);
+        const unsigned ring = ext >> 10 & 3;
         if (ring == 1)
             return false;
-        const Mem begin = ctrl(ring == 2 ? mepreg::mb0 : mepreg::mb1),
-                  end = ctrl(ring == 2 ? mepreg::me0 : mepreg::me1);
+        const Mem begin = ctrl(ring == 2 ? mepreg::mb0 : mepreg::mb1);
+        const Mem end = ctrl(ring == 2 ? mepreg::me0 : mepreg::me1);
         if (ring) {
             e_.load(rax, begin);
             e_.alu(Alu::Or, rax, end);
@@ -673,7 +708,8 @@ bool MepWriter::vector_memory(const Insn& i) {
         if (!ring)
             return step(disp10);
         // See step_address: only the bits up to the highest one in either end count.
-        Label on, done;
+        Label on;
+        Label done;
         const Reg a = change(m);
         e_.load(rax, begin);
         e_.alu(Alu::Or, rax, end);
@@ -701,9 +737,13 @@ bool MepWriter::vector_memory(const Insn& i) {
 // ---- where to go on
 
 bool MepWriter::control_flow(const Insn& i) {
-    const std::uint32_t op = i.step.op, ext = i.step.ext, next = i.pc + i.step.length;
-    const unsigned n = op >> 8 & 15, m = op >> 4 & 15;
-    const std::uint32_t disp17 = i.pc + sext(ext << 1, 17), target24 = ext << 8 | (op >> 4 & 0x7F) << 1;
+    const std::uint32_t op = i.step.op;
+    const std::uint32_t ext = i.step.ext;
+    const std::uint32_t next = i.pc + i.step.length;
+    const unsigned n = op >> 8 & 15;
+    const unsigned m = op >> 4 & 15;
+    const std::uint32_t disp17 = i.pc + sext(ext << 1, 17);
+    const std::uint32_t target24 = ext << 8 | (op >> 4 & 0x7F) << 1;
     const auto zero = [&](If c) {
         const Reg a = get(n);
         e_.test(a, a);
@@ -716,7 +756,8 @@ bool MepWriter::control_flow(const Insn& i) {
         return true;
     };
     const auto two = [&](If c) {
-        const Reg a = get(n), b = get(m);
+        const Reg a = get(n);
+        const Reg b = get(m);
         e_.alu(Alu::Cmp, a, b);
         go_to_if(c, target(disp17));
         return true;
@@ -791,7 +832,8 @@ bool MepWriter::control_flow(const Insn& i) {
     case MepOp::bsrv: {
         if (!like_.media_core)
             return false;
-        const std::uint32_t other = mode() ^ 1, mask = other ? ~7u : ~1u;
+        const std::uint32_t other = mode() ^ 1;
+        const std::uint32_t mask = other ? ~7u : ~1u;
         if (i.op == MepOp::jsrv)
             e_.mov(rax, get(m));
         e_.store(ctrl(mepreg::lp), next | 1);

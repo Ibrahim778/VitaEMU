@@ -69,10 +69,11 @@ struct HdmiTransmitter::Port : I2cDevice {
 
     void start(bool read) override { addressed = read; }
     void write(std::uint8_t byte) override {
-        if (!std::exchange(addressed, true))
+        if (!std::exchange(addressed, true)) {
             at = byte;
-        else
+        } else {
             chip.write(map, at++, byte);
+        }
     }
     std::uint8_t read() override { return chip.read(map, at++); }
 };
@@ -103,11 +104,12 @@ void HdmiTransmitter::power_on() {
 
 void HdmiTransmitter::unknown(unsigned map, std::uint8_t at, const char* what, int value) {
     char text[96];
-    if (value < 0)
+    if (value < 0) {
         std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x: %s", name_of(map), at, what);
-    else
+    } else {
         std::snprintf(text, sizeof text, "hdmi: %s map, register 0x%02x written with 0x%02x: %s", name_of(map), at,
                       value, what);
+    }
     diag_.stop("unknown hdmi register", text);
 }
 
@@ -159,12 +161,14 @@ void HdmiTransmitter::unplug() {
 // The receiver's side is felt, and its EDID read, only while the chip has its power.
 void HdmiTransmitter::sense() {
     if (monitor_ && powered()) {
-        if (!sensed_ && !sensing_)
+        if (!sensed_ && !sensing_) {
             later(sensing_, kSense, [this] {
                 sensed_ = true;
                 raise(kStatus1, kSenseChanged);
             });
-        return read_edid();
+        }
+        read_edid();
+        return;
     }
     for (std::uint64_t* event : {&sensing_, &reading_, &authenticating_})
         forget(*event);
@@ -247,15 +251,16 @@ void HdmiColours::show(std::span<std::uint32_t> pixels) const {
             pixel = one(pixel);
         return;
     }
-    std::array<std::array<std::uint32_t, 256>, 3> table;
+    std::array<std::array<std::uint32_t, 256>, 3> table{};
     for (std::uint32_t v = 0; v < 256; v++) {
         const std::uint32_t grey = one(v * 0x01'0101);
         for (unsigned c = 0; c < 3; c++)
             table[c][v] = grey & 0xFFu << 8 * c;
     }
-    for (std::uint32_t& pixel : pixels)
+    for (std::uint32_t& pixel : pixels) {
         pixel =
             (pixel & 0xFF00'0000) | table[0][pixel & 0xFF] | table[1][pixel >> 8 & 0xFF] | table[2][pixel >> 16 & 0xFF];
+    }
 }
 
 HdmiColours HdmiTransmitter::colours() const {
@@ -286,53 +291,69 @@ std::uint8_t HdmiTransmitter::read(unsigned map, std::uint8_t at) {
 }
 
 void HdmiTransmitter::write(unsigned map, std::uint8_t at, std::uint8_t value) {
-    if (map == kPackets)
+    if (map == kPackets) {
         packets_[at] = value;
-    else if (map == kEdid)
+    } else if (map == kEdid) {
         unknown(map, at, "the monitor's, not to be written", value);
-    else if (map == kCec)
+    } else if (map == kCec) {
         write_cec(at, value);
-    else
+    } else {
         write_main(at, value);
+    }
 }
 
 void HdmiTransmitter::write_cec(std::uint8_t at, std::uint8_t value) {
-    if (main_[kCecAddress] != kCec << 1)
-        return unknown(kCec, at, "before the map has its address", value);
-    if (!cec_setting(at))
-        return unknown(kCec, at, "not one that is modelled", value);
-    if (at == kTest && (value & 0x80))
-        return unknown(kCec, at, "a test picture of its own", value);
-    if (at == kTransmit && (value & 1))
-        return unknown(kCec, at, "a message for the monitor", value);
+    if (main_[kCecAddress] != kCec << 1) {
+        unknown(kCec, at, "before the map has its address", value);
+        return;
+    }
+    if (!cec_setting(at)) {
+        unknown(kCec, at, "not one that is modelled", value);
+        return;
+    }
+    if (at == kTest && (value & 0x80)) {
+        unknown(kCec, at, "a test picture of its own", value);
+        return;
+    }
+    if (at == kTransmit && (value & 1)) {
+        unknown(kCec, at, "a message for the monitor", value);
+        return;
+    }
     cec_[at] = value;
 }
 
 void HdmiTransmitter::write_main(std::uint8_t at, std::uint8_t value) {
     if (at == kStatus1 || at == kStatus2 || at == kCecStatus) {
         main_[at] &= static_cast<std::uint8_t>(~value);
-        return line();
+        line();
+        return;
     }
-    if (!main_setting(at))
-        return unknown(kMain, at, "not one that is modelled", value);
-    if (at == kCecAddress && value != kCec << 1)
-        return unknown(kMain, at, "another address for the CEC map", value);
+    if (!main_setting(at)) {
+        unknown(kMain, at, "not one that is modelled", value);
+        return;
+    }
+    if (at == kCecAddress && value != kCec << 1) {
+        unknown(kMain, at, "another address for the CEC map", value);
+        return;
+    }
     if ((at == kColours && (value & 0x81)) || (at == kConverter && (value & 0x60) == 0x60) ||
-        (at == kPacketColours && (value & 0x60)))
-        return unknown(kMain, at, "colours that are not sent as they come", value);
+        (at == kPacketColours && (value & 0x60))) {
+        unknown(kMain, at, "colours that are not sent as they come", value);
+        return;
+    }
     const std::uint8_t was = std::exchange(main_[at], value);
     const std::uint8_t rose = value & static_cast<std::uint8_t>(~was);
-    if (at == kCecEnable || at == kEnable1 || at == kEnable2)
+    if (at == kCecEnable || at == kEnable1 || at == kEnable2) {
         line();
-    else if (at == kPower && ((was ^ value) & 0x40))
+    } else if (at == kPower && ((was ^ value) & 0x40)) {
         sense();
-    else if ((at == kSegment && was != value) || (at == kReread && (rose & 0x10)))
+    } else if ((at == kSegment && was != value) || (at == kReread && (rose & 0x10))) {
         read_edid();
-    else if (at == kHdcp) {
+    } else if (at == kHdcp) {
         main_[at] |= 0x04;  // always
-        if (rose & kHdcpOn)
+        if (rose & kHdcpOn) {
             authenticate();
-        else if (!(value & kHdcpOn)) {
+        } else if (!(value & kHdcpOn)) {
             forget(authenticating_);
             main_[kDdc] = 0;
         }

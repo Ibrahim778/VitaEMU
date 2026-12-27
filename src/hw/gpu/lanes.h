@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 
 #include "common/always.h"
 #include "common/simd.h"
@@ -17,7 +18,7 @@ namespace vitaemu {
 // The processor has AVX2 and 16-bit floats, the system keeps their registers, and nobody has
 // asked to do without them.
 bool eights();
-void allow_eights(bool allowed);  // for tests, while nothing is drawn
+void allow_eights(bool now);  // for tests, while nothing is drawn
 
 // While there is one, floats that are smaller than a normal number are 0, given or taken: that is
 // how the shader processor works with them.
@@ -135,10 +136,16 @@ void mean_of_bytes(std::uint32_t* a, const std::uint32_t* b, const std::uint32_t
 
 namespace lanes {
 // log2(m) for m from the root of 1/2 to the root of 2: s times a series in s * s, s = (m - 1) / (m + 1)
-inline constexpr float kLog2[] = {3.20598898e-1f, 4.12198583e-1f, 5.77078016e-1f, 9.61796694e-1f, 2.88539008f};
+inline constexpr float kLog2[] = {3.20598898e-1f, 4.12198583e-1f, std::numbers::egamma_v<float>, 9.61796694e-1f,
+                                  2.88539008f};
 // 2^f for f from -1/2 to 1/2: ln(2)^n / n!, from n = 7 down to 1
-inline constexpr float kExp2[] = {1.52527338e-5f, 1.54035304e-4f, 1.33335581e-3f, 9.61812911e-3f,
-                                  5.55041087e-2f, 2.40226507e-1f, 6.93147181e-1f};
+inline constexpr float kExp2[] = {1.52527338e-5f,
+                                  1.54035304e-4f,
+                                  1.33335581e-3f,
+                                  9.61812911e-3f,
+                                  5.55041087e-2f,
+                                  2.40226507e-1f,
+                                  std::numbers::ln2_v<float>};
 inline constexpr std::uint32_t kRootOfHalf = 0x3F35'04F3;
 inline constexpr float kInfinite = std::numeric_limits<float>::infinity();
 inline constexpr float kMostExp2 = 129.0f, kLeastExp2 = -152.0f;  // from here on it is infinite, or 0

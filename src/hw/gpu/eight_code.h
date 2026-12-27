@@ -157,7 +157,8 @@ private:
         Value next = kNone;  // with the same hash
     };
     static bool nothing_in(const Words& words, bool half);
-    static Words work_out(EightOp op, const Words& a, const Words& b, const Words& c, std::uint32_t number);
+    static Words work_out(EightOp op, const Words& first, const Words& second, const Words& third,
+                          std::uint32_t number);
     Value simpler(EightOp op, Value a, Value b, Value c, std::uint32_t number);
     Value add(const Node& node);
     Value halves_of(Value words, bool high);
@@ -173,7 +174,7 @@ private:
         Value mask, usual, value;
     };
     std::vector<KnownRarely> known_rarely_;
-    std::array<Value, 1024> first_;  // by hash
+    std::array<Value, 1024> first_{};  // by hash
     std::unordered_map<std::uint32_t, Value> now_, starts_;
     std::vector<std::uint32_t> order_;  // of now_
     std::uint16_t region_ = 0, regions_ = 0;

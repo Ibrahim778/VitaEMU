@@ -23,10 +23,12 @@ std::uint64_t capacity(const Battery& b) { return std::uint64_t{b.full_mah} * 36
 // `share` in tenths of a percent.
 int at_rest(int share) {
     for (std::size_t n = 1; n < std::size(kAtRest); n++) {
-        const auto &low = kAtRest[n - 1], &high = kAtRest[n];
-        if (share <= high.percent * 10)
+        const auto& low = kAtRest[n - 1];
+        const auto& high = kAtRest[n];
+        if (share <= high.percent * 10) {
             return low.millivolts + (high.millivolts - low.millivolts) * (share - low.percent * 10) /
                                         ((high.percent - low.percent) * 10);
+        }
     }
     return std::end(kAtRest)[-1].millivolts;
 }
@@ -50,7 +52,8 @@ void BatteryCell::set_supply(bool charger, bool usb) {
 
 void BatteryCell::second(unsigned load_ma, const ChargeLimits& limits) {
     // The charger goes first; both at once do not add up.
-    const bool from_charger = reading_.charger && limits.charger, from_usb = reading_.usb && limits.usb;
+    const bool from_charger = reading_.charger && limits.charger;
+    const bool from_usb = reading_.usb && limits.usb;
     const int supply = static_cast<int>(from_charger ? limits.charger_ma : from_usb ? limits.usb_ma : 0);
     int current = supply - static_cast<int>(load_ma);
     if (current > 0) {
@@ -59,10 +62,11 @@ void BatteryCell::second(unsigned load_ma, const ChargeLimits& limits) {
         if (!limits.battery || charge_ == capacity(reading_))
             current = 0;
     }
-    if (current >= 0)
+    if (current >= 0) {
         charge_ = std::min(charge_ + static_cast<std::uint64_t>(current), capacity(reading_));
-    else
+    } else {
         charge_ -= std::min(charge_, static_cast<std::uint64_t>(-current));
+    }
     // The warmth follows by a tenth of a degree a second.
     const int warm = kRoom + std::max(current, 0) / kWarming;
     reading_.temperature += (warm > reading_.temperature) - (warm < reading_.temperature);

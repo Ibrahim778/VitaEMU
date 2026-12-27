@@ -34,7 +34,8 @@ constexpr unsigned kLongest = 256;  // more EDs than this and a list does not en
 
 // From the first byte to the last one, which may be in another page.
 std::uint32_t bytes_left(const std::array<std::uint32_t, 4>& td) {
-    const std::uint32_t from = td[kBuffer], to = td[kBufferEnd];
+    const std::uint32_t from = td[kBuffer];
+    const std::uint32_t to = td[kBufferEnd];
     if (!from)
         return 0;
     if ((from ^ to) & ~(kPage - 1))
@@ -48,12 +49,12 @@ std::uint32_t bytes_left(const std::array<std::uint32_t, 4>& td) {
 
 struct OhciLists::Round {
     List& list;
-    bool on, begun = false, over = false;
+    bool on{}, begun = false, over = false;
     unsigned count = 0;
 };
 
 std::array<std::uint32_t, 4> OhciLists::words(Addr at) const {
-    std::array<std::uint8_t, 16> raw;
+    std::array<std::uint8_t, 16> raw{};
     if (!memory_.read_block(at, raw))
         fault("a list leads outside memory", at);
     return {rd32(raw, 0), rd32(raw, 4), rd32(raw, 8), rd32(raw, 12)};
@@ -113,7 +114,8 @@ void OhciLists::periodic(std::uint32_t at, UsbNode& root) {
 void OhciLists::nonperiodic(std::uint32_t switches, UsbNode& root) {
     do {
         moved_ = false;
-        Round first{control, (switches & kControlOn) != 0}, second{bulk, (switches & kBulkOn) != 0};
+        Round first{control, (switches & kControlOn) != 0};
+        Round second{bulk, (switches & kBulkOn) != 0};
         for (bool any = true; any && !full_;) {
             any = false;
             for (unsigned i = 0; i <= (switches & kRatio); i++)
@@ -176,7 +178,8 @@ std::uint32_t OhciLists::copy(const Td& td, std::uint8_t* data, std::uint32_t si
 
 // One packet of the ED's first transfer.
 void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
-    const std::uint32_t what = ed[kWhat], largest = what >> 16 & 0x7FF;
+    const std::uint32_t what = ed[kWhat];
+    const std::uint32_t largest = what >> 16 & 0x7FF;
     const unsigned endpoint = what >> 7 & 0xF;
     const bool low = what & kLowSpeed;
     if (what & kIsochronous)
@@ -185,8 +188,8 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
         fault("an impossible packet size", what);
     const Addr td_at = ed[kHead] & kPointer;
     Td td = words(td_at);
-    const std::uint32_t direction = what >> 11 & 3,
-                        pid = direction == 1 || direction == 2 ? direction : td[kControl] >> 19 & 3;
+    const std::uint32_t direction = what >> 11 & 3;
+    const std::uint32_t pid = direction == 1 || direction == 2 ? direction : td[kControl] >> 19 & 3;
     const std::uint32_t left = bytes_left(td);
     if (pid > kIn || (pid == kSetup && left != 8))
         fault("a bad PID, or a SETUP that is none", td[kControl]);
@@ -203,7 +206,9 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
     if (node && (node->link->speed() == UsbLink::Speed::Low) != low)
         node = nullptr;  // it does not understand the packet
     UsbLink::Answer answer = UsbLink::Answer::Ack;
-    std::uint32_t condition = 0, moved = 0, end = td[kBuffer];
+    std::uint32_t condition = 0;
+    std::uint32_t moved = 0;
+    std::uint32_t end = td[kBuffer];
     if (!node) {
         condition = kNotResponding;
     } else if (pid == kIn) {
@@ -235,7 +240,8 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
         return;
     }
     if (!condition) {
-        const bool all = moved == left, small = pid == kIn && moved < largest && !all;
+        const bool all = moved == left;
+        const bool small = pid == kIn && moved < largest && !all;
         // The toggle for the next packet: the TD's own once it has moved anything, until then maybe the ED's.
         const bool toggle = td[kControl] & kOwnToggle ? td[kControl] & kToggle : ed[kHead] & kCarry;
         td[kControl] = (td[kControl] & ~(kErrors | kToggle)) | kOwnToggle | (toggle ? 0 : kToggle);

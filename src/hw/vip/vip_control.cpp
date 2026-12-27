@@ -68,24 +68,25 @@ std::uint32_t VipControl::timer() const {
 }
 
 bool VipControl::read(std::uint32_t reg, std::uint32_t& value) {
-    if (reg == kPending)
+    if (reg == kPending) {
         value = asking();
-    else if (reg == kDmaStart)
+    } else if (reg == kDmaStart) {
         value = 0;
-    else if (reg == kDmaTells)
+    } else if (reg == kDmaTells) {
         value = dma_tells_;
-    else if (reg >= kDmaFirst && reg < kDmaFirst + kDmaRegisters)
+    } else if (reg >= kDmaFirst && reg < kDmaFirst + kDmaRegisters) {
         value = dma_[reg - kDmaFirst];
-    else if (reg == kTimerCount)
+    } else if (reg == kTimerCount) {
         value = timer();
-    else if (reg == kTimerTells)
+    } else if (reg == kTimerTells) {
         value = due_.has_value();
-    else if (reg == kDisplayField)
+    } else if (reg == kDisplayField) {
         value = 0;
-    else if (const auto it = kept_.find(reg); it != kept_.end())
+    } else if (const auto it = kept_.find(reg); it != kept_.end()) {
         value = it->second;
-    else
+    } else {
         return units && units->read(reg, value);
+    }
     return true;
 }
 
@@ -165,10 +166,13 @@ std::uint8_t* VipControl::local_at(std::uint32_t at, bool bank1, bool& turned) {
 // One request, or one of its list. All is done at once.
 bool VipControl::move(std::uint32_t external, std::uint32_t local, std::uint32_t length) {
     const std::uint32_t flags = dma_[kFlags];
-    const bool banks = flags & kBetweenBanks, from_external = banks || (flags & kToLocal);
+    const bool banks = flags & kBetweenBanks;
+    const bool from_external = banks || (flags & kToLocal);
     const bool bank1 = banks ? !(flags & kToLocal) : (flags & kInBank1) != 0;
     const bool steps = flags & (kDestinationSteps | kSourceSteps);
-    const std::uint32_t piece = steps ? dma_[kPiece] : length, pieces = steps ? length : 1, columns = dma_[kStep] >> 16;
+    const std::uint32_t piece = steps ? dma_[kPiece] : length;
+    const std::uint32_t pieces = steps ? length : 1;
+    const std::uint32_t columns = dma_[kStep] >> 16;
     const bool external_steps = steps && ((flags & kSourceSteps) != 0) == from_external;
     if ((external | local | piece) % kUnit || (dma_[kStep] & 0xFFFF) || (steps && piece == 0))
         return false;
@@ -182,22 +186,26 @@ bool VipControl::move(std::uint32_t external, std::uint32_t local, std::uint32_t
         const std::uint32_t l = steps && !external_steps ? local : local + n * piece;
         for (std::uint32_t i = 0; i < piece; i += kUnit) {
             bool turned = false;
-            std::uint8_t *a = external_at(e + i, turned), *b = local_at(l + i, bank1, turned);
+            std::uint8_t* a = external_at(e + i, turned);
+            std::uint8_t* b = local_at(l + i, bank1, turned);
             if (!a || !b)
                 return false;
             if (!from_external)
                 std::swap(a, b);
-            if (turned)
+            if (turned) {
                 std::reverse_copy(a, a + kUnit, b);
-            else
+            } else {
                 std::copy(a, a + kUnit, b);
+            }
         }
     }
     return true;
 }
 
 bool VipControl::transfer() {
-    const std::uint32_t flags = dma_[kFlags], local = dma_[kLocal] >> 16, length = dma_[kLocal] & 0xFFFF;
+    const std::uint32_t flags = dma_[kFlags];
+    const std::uint32_t local = dma_[kLocal] >> 16;
+    const std::uint32_t length = dma_[kLocal] & 0xFFFF;
     if ((flags & ~kKnown) || ((flags & kWorkMemory) && (flags & kWorkMemory) != kWorkMemory) ||
         (flags & (kDestinationSteps | kSourceSteps)) == (kDestinationSteps | kSourceSteps))
         return false;

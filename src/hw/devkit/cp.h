@@ -30,7 +30,7 @@ public:
     virtual ~CpNetwork() = default;
     virtual void attached(Cp& cp, Scheduler& scheduler) = 0;
     virtual void detached() = 0;
-    virtual void controls(const Controls&) {}  // what the user holds
+    virtual void controls(const Controls& /*unused*/) {}  // what the user holds
 };
 
 class Cp {
@@ -63,8 +63,8 @@ public:
 
 private:
     struct Link {
-        unsigned link, channel;
-        std::uint16_t node;
+        unsigned link = 0, channel = 0;
+        std::uint16_t node = 0;
         bool sleeps = false;  // it is told that it is down, and no more until it wakes
         bool ready = false;
     };
@@ -81,9 +81,9 @@ private:
     void refuse(ByteSpan packet);
 
     struct Route {
-        unsigned link, channel;
-        std::uint32_t owner;  // itself, or the protocol whose second number it is
-        Bytes notice;         // the kit's packet that said so
+        unsigned link = 0, channel = 0;
+        std::uint32_t owner = 0;  // itself, or the protocol whose second number it is
+        Bytes notice;             // the kit's packet that said so
     };
     // A program of its own that the kit brings it. It is counted, and not kept: this CP has nothing to run it on.
     struct Update {

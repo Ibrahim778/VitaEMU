@@ -11,11 +11,11 @@ namespace {
 
 // How a picture is sent, in the 18 bytes that VESA's EDID standard has for it.
 struct Timing {
-    unsigned clock;                      // 10 kHz
-    unsigned width, blank, front, sync;  // pixels
-    unsigned height, lines_blank, lines_front, lines_sync;
-    bool positive;        // both syncs
-    bool fields = false;  // two to a picture; the lines above are those of one
+    unsigned clock = 0;                                  // 10 kHz
+    unsigned width = 0, blank = 0, front = 0, sync = 0;  // pixels
+    unsigned height = 0, lines_blank = 0, lines_front = 0, lines_sync = 0;
+    bool positive = false;  // both syncs
+    bool fields = false;    // two to a picture; the lines above are those of one
 };
 
 constexpr Timing k720p{7425, 1280, 370, 110, 40, 720, 30, 5, 5, true};

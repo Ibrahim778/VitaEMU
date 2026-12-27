@@ -29,19 +29,22 @@ struct Speaker::State {
     void send() {
         sound.resize(sound.size() - quiet);
         quiet = 0;
-        for (auto p = playing.begin(); p != playing.end();)
-            if (p->header.dwFlags & WHDR_DONE && !waveOutUnprepareHeader(out, &p->header, sizeof p->header))
+        for (auto p = playing.begin(); p != playing.end();) {
+            if (p->header.dwFlags & WHDR_DONE && !waveOutUnprepareHeader(out, &p->header, sizeof p->header)) {
                 p = playing.erase(p);
-            else
+            } else {
                 ++p;  // also while the device still has it, whatever the flag says
+            }
+        }
         Piece& piece = playing.emplace_back();
         piece.samples.swap(sound);
         piece.header.lpData = reinterpret_cast<char*>(piece.samples.data());
         piece.header.dwBufferLength = static_cast<DWORD>(piece.samples.size() * 2);
-        if (waveOutPrepareHeader(out, &piece.header, sizeof piece.header))
+        if (waveOutPrepareHeader(out, &piece.header, sizeof piece.header)) {
             playing.pop_back();
-        else if (waveOutWrite(out, &piece.header, sizeof piece.header))
+        } else if (waveOutWrite(out, &piece.header, sizeof piece.header)) {
             piece.header.dwFlags |= WHDR_DONE;  // it was not taken: gone with the next one
+        }
     }
 };
 

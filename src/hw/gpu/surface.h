@@ -94,9 +94,10 @@ public:
     // Every page that it reads or writes, which work may replace by another place of the same.
     template <typename Work>
     void for_pages(Work&& work) {
-        for (Plane* plane : {&load_.depth, &load_.stencil, &store_.depth, &store_.stencil})
+        for (Plane* plane : {&load_.depth, &load_.stencil, &store_.depth, &store_.stencil}) {
             for (std::uint8_t*& page : plane->pages)
                 work(page);
+        }
     }
 
     // One sample, which only changes what the surface has of it.
@@ -119,7 +120,7 @@ private:
     };
 
     void side(GpuView& memory, Side& side, unsigned planes, unsigned format, bool tiled, std::uint32_t depth,
-              std::uint32_t stencil, unsigned height);
+              std::uint32_t stencil, unsigned height) const;
     std::uint8_t* sample_at(const Plane& plane, bool tiled, unsigned x, unsigned y) const;
 
     Side load_, store_;

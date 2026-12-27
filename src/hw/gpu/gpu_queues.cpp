@@ -46,9 +46,10 @@ void count(GpuMemory& memory, std::uint32_t value, std::uint32_t at) {
 
 template <typename Command>
 bool all_reached(const GpuMemory& memory, const Command& command, unsigned at, unsigned pairs) {
-    for (unsigned n = 0; n < pairs; n++)
+    for (unsigned n = 0; n < pairs; n++) {
         if (!reached(memory, command[at + 2 * n], command[at + 2 * n + 1]))
             return false;
+    }
     return true;
 }
 template <typename Command>
@@ -74,8 +75,8 @@ void GpuQueues::reset() {
 }
 
 void GpuQueues::add(const GpuMemory& microkernel, std::uint32_t context, bool transfers) {
-    auto found = std::find_if(contexts_.begin(), contexts_.end(),
-                              [&](const Context& c) { return c.at == context && c.transfers == transfers; });
+    auto found =
+        std::ranges::find_if(contexts_, [&](const Context& c) { return c.at == context && c.transfers == transfers; });
     if (found == contexts_.end())
         found = contexts_.insert(contexts_.end(), {context, microkernel.word(context + 4 * kDirectory), transfers, 0});
     found->commands++;
@@ -86,28 +87,33 @@ void GpuQueues::transfer(const GpuMemory& microkernel, std::uint32_t context) { 
 void GpuQueues::run() {
     for (bool again = true; again && !held_;) {
         again = false;
-        for (std::size_t n = 0; n < scenes_.size() && !again; n++)
+        for (std::size_t n = 0; n < scenes_.size() && !again; n++) {
             if (run_scene(scenes_[n])) {
                 scenes_.erase(scenes_.begin() + static_cast<std::ptrdiff_t>(n));
                 again = true;
             }
-        for (auto context = contexts_.begin(); context != contexts_.end() && !again; ++context)
+        }
+        for (auto context = contexts_.begin(); context != contexts_.end() && !again; ++context) {
             if (context->transfers ? run_transfer(*context) : run_geometry(*context)) {
                 // The others come before its next one.
-                if (--context->commands)
+                if (--context->commands) {
                     std::rotate(context, context + 1, contexts_.end());
-                else
+                } else {
                     contexts_.erase(context);
+                }
                 again = true;
                 break;
             }
+        }
     }
 }
 
 void GpuQueues::start(GpuPart part, std::uint64_t clocks, std::function<void()> end) {
     bool& busy = busy_[static_cast<unsigned>(part)];
-    if (!on_start)
-        return end();
+    if (!on_start) {
+        end();
+        return;
+    }
     busy = true;
     on_start(part, clocks, [&busy, end = std::move(end)] {
         busy = false;
@@ -191,7 +197,8 @@ void GpuQueues::scene_done(const Scene& scene, const std::array<std::uint32_t, 6
     for (unsigned n = 0; n < c[kSources]; n++)
         count(memory, c[kSource + 4 * n], c[kSource + 4 * n + 1]);
     set_statuses(memory, c, kSceneStatus, c[kSceneStatuses]);
-    const std::uint32_t target = c[kTarget], status_at = memory.word(target + 4 * kStatusAt);
+    const std::uint32_t target = c[kTarget];
+    const std::uint32_t status_at = memory.word(target + 4 * kStatusAt);
     memory.set_word(status_at, memory.word(status_at) | 1);
     memory.set_word(target + 4 * kStatus, (memory.word(target + 4 * kStatus) & ~(kGeometryDone | kSkip)) | kComplete);
     memory.set_word(c[kTargets] + 4 * kTargetBusy, memory.word(c[kTargets] + 4 * kTargetBusy) + 1);

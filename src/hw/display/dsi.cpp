@@ -68,7 +68,8 @@ void Dsi::line() {
 }
 
 std::uint64_t Dsi::place(std::uint32_t position) const {
-    const std::uint32_t row = position >> 16 & kLine, column = position & kLine;
+    const std::uint32_t row = position >> 16 & kLine;
+    const std::uint32_t column = position & kLine;
     return std::uint64_t{row ? row - 1 : 0} * at(kAcross) + (column ? column - 1 : 0);
 }
 
@@ -96,21 +97,25 @@ void Dsi::arrange() {
         scheduler_.cancel(std::exchange(event_, 0));
     if (!running_)
         return;
-    const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross), from = next_;
+    const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross);
+    const std::uint64_t from = next_;
     std::uint64_t to = whole;
     const auto consider = [&](std::uint64_t p) {
         if (p >= from && p < to)
             to = p;
     };
-    for (const Mark& m : kMarks)
-        for (const Addr word : {m.word, m.second})
+    for (const Mark& m : kMarks) {
+        for (const Addr word : {m.word, m.second}) {
             if (at(word) && (word == m.word || fields()))
                 consider(place(at(word)));
+        }
+    }
     consider(place((at(kFetch) & kLine) << 16));
     if (fields())
         consider(place(at(kFetch) & kLine << 16));
     next_ = to;
-    const Picoseconds when = began_ + span(to), now = scheduler_.now();
+    const Picoseconds when = began_ + span(to);
+    const Picoseconds now = scheduler_.now();
     event_ = scheduler_.schedule(when > now ? when - now : 0, [this] { due(); });
     if (on_alarm_set)
         on_alarm_set();
@@ -123,13 +128,15 @@ void Dsi::due() {
         began_ += span(whole);
         lines_ = rows();
         next_ = 0;
-        return arrange();
+        arrange();
+        return;
     }
     const std::uint64_t here = next_++;
     const auto comes = [&](Addr word) { return at(word) && place(at(word)) == here; };
-    for (const Mark& m : kMarks)
+    for (const Mark& m : kMarks) {
         if (comes(m.word) || (fields() && comes(m.second)))
             status_ |= m.status;
+    }
     line();
     if (place((at(kFetch) & kLine) << 16) == here && on_fetch)
         on_fetch(fields() ? Lines::Upper : Lines::All);
@@ -141,12 +148,18 @@ void Dsi::due() {
 void Dsi::start() {
     if (count_clock)
         clock_ = count_clock();
-    if (!clock_.over)
-        return unknown(count_clock ? "started without a clock" : "started, and nothing is connected to it");
-    if ((at(kMode) & 3) == 1 || (at(kMode) & 3) == 2)
-        return unknown("one of the two bits for a picture in fields");
-    if (at(kAcross) < 16 || rows() < 2)
-        return unknown("started without a size");
+    if (!clock_.over) {
+        unknown(count_clock ? "started without a clock" : "started, and nothing is connected to it");
+        return;
+    }
+    if ((at(kMode) & 3) == 1 || (at(kMode) & 3) == 2) {
+        unknown("one of the two bits for a picture in fields");
+        return;
+    }
+    if (at(kAcross) < 16 || rows() < 2) {
+        unknown("started without a size");
+        return;
+    }
     running_ = true;
     began_ = now_();
     lines_ = rows();
@@ -169,9 +182,10 @@ std::uint32_t Dsi::read(Addr offset, unsigned size) {
     case kPosition: {
         if (!running_)
             return 0;
-        const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross), p = count() % whole;
-        const std::uint32_t row = static_cast<std::uint32_t>(p / at(kAcross)) + 1,
-                            column = static_cast<std::uint32_t>(p % at(kAcross)) + 1;
+        const std::uint64_t whole = std::uint64_t{lines_} * at(kAcross);
+        const std::uint64_t p = count() % whole;
+        const std::uint32_t row = static_cast<std::uint32_t>(p / at(kAcross)) + 1;
+        const std::uint32_t column = static_cast<std::uint32_t>(p % at(kAcross)) + 1;
         const auto within = [&](std::uint32_t active) {
             return row > (active >> 16 & kLine) && row < (active & kLine);
         };
@@ -195,19 +209,27 @@ void Dsi::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     switch (offset) {
     case kControl:
-        if (value > 4)
-            return unknown("control written with " + hex(value));
-        if (value && !running_)
+        if (value > 4) {
+            unknown("control written with " + hex(value));
+            return;
+        }
+        if (value && !running_) {
             start();
-        else if (!value)
+        } else if (!value) {
             stop_running();
+        }
         return;
-    case kStatus: status_ &= ~value; return line();
+    case kStatus:
+        status_ &= ~value;
+        line();
+        return;
     case kProgram:
     case kCommand: {
         auto& queue = offset == kProgram ? program_ : commands_;
-        if (queue.size() == kLongestProgram)
-            return unknown("a program that does not end");
+        if (queue.size() == kLongestProgram) {
+            unknown("a program that does not end");
+            return;
+        }
         queue.push_back(value);
         // Settings of the link that a program writes: all, set some bits, clear some.
         const Addr where = 0x400 + 4 * (value >> 24 & 0x1F);
@@ -230,8 +252,10 @@ void Dsi::write(Addr offset, unsigned size, std::uint32_t value) {
         commands_.clear();
         return;
     case kCommandMode:
-        if (value == 0 && !commands_.empty())
-            return unknown("a command for the panel over the link");
+        if (value == 0 && !commands_.empty()) {
+            unknown("a command for the panel over the link");
+            return;
+        }
         at(offset) = value;
         return;
     default: break;
@@ -239,10 +263,11 @@ void Dsi::write(Addr offset, unsigned size, std::uint32_t value) {
     if (!setting(offset) || (offset >= 0x400 && offset < 0x500))
         throw UnmappedOffset(name(), offset);
     at(offset) = value;
-    if (offset == kEnable)
+    if (offset == kEnable) {
         line();
-    else if (running_ && offset <= 0x078 && offset != kDown)
+    } else if (running_ && offset <= 0x078 && offset != kDown) {
         arrange();
+    }
 }
 
 }  // namespace vitaemu

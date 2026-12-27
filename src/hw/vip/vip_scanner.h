@@ -16,7 +16,7 @@ public:
     // modulo the window's size, a power of two. `finished` raises interrupt 12 and may be empty.
     VipScanner(std::span<std::uint8_t> bank0, std::span<std::uint8_t> bank1, std::function<void()> finished);
 
-    std::uint32_t read(unsigned reg);
+    std::uint32_t read(unsigned reg) const;
     void write(unsigned reg, std::uint32_t value);
     void reset();
 

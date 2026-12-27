@@ -21,7 +21,7 @@ namespace vitaemu {
 class GpuUnits final : private EventCore::World {
 public:
     GpuUnits(Bus& bus, Scheduler& scheduler, GpuParts& parts, Renderer& renderer, std::function<Picoseconds()> now);
-    ~GpuUnits() { reset(); }
+    ~GpuUnits() override { reset(); }
 
     void reset();
     void set_clock(std::uint64_t hz);
@@ -32,7 +32,7 @@ public:
     bool interrupt() const;
 
     // Something that ends later went wrong, or something has changed: whoever holds this is to look
-    std::function<void(std::function<void()> work)> on_later = [](std::function<void()> work) { work(); };
+    std::function<void(std::function<void()> work)> on_later = [](const std::function<void()>& work) { work(); };
 
     std::uint64_t instructions() const { return instructions_; }
     // How long an instruction of the microkernel takes: STANDINS row 389

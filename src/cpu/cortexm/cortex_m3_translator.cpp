@@ -172,7 +172,8 @@ void CortexM3Writer::gather() {
         if (!in_flash(pc, 2))
             break;
         const std::uint8_t* const code = cpu_.flash.bytes.data() + (pc - cpu_.flash.base);
-        std::uint16_t first = 0, second = 0;
+        std::uint16_t first = 0;
+        std::uint16_t second = 0;
         std::memcpy(&first, code, 2);
         read_to_ = pc + 2;
         if (is_wide(first)) {
@@ -239,7 +240,8 @@ void CortexM3Writer::attempt() {
 
         const Emitter before = e_;
         const std::size_t stubs = stubs_.size();
-        Label skipped, over;
+        Label skipped;
+        Label over;
         const unsigned cond = s.it >> 4;
         const bool conditional = s.it && cond < 14;
         if (conditional) {
@@ -280,8 +282,8 @@ void CortexM3Writer::attempt() {
         count(static_cast<unsigned>(steps_.size()), used_);
         go_to(steps_.back().next());
     }
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     e_.bind(too_short);
     e_.store(at(&cpu_.pc), first_);
     leave(Out::Short);
@@ -414,7 +416,8 @@ void CortexM3Writer::reach(unsigned size, bool writes) {
         return;
     }
     uses(kAll);
-    Label &other = labels_.emplace_back(), &on = labels_.emplace_back();
+    Label& other = labels_.emplace_back();
+    Label& on = labels_.emplace_back();
     e_.jump(If::Above, other);
     e_.bind(on);
     later([this, &other, &on, distance, last, now = now_, done = done_, used = used_] {
@@ -595,10 +598,11 @@ void CortexM3Writer::compute() {
             }
         } else if (i.amount == 32) {  // to the right
             e_.mov(rax, rcx);
-            if (i.type == kAsr)
+            if (i.type == kAsr) {
                 e_.shift(Shift::Sar, rcx, 31);
-            else
+            } else {
                 e_.mov(rcx, 0u);
+            }
             if (carry) {
                 e_.test(rax, rax);
                 flag(kC, If::Sign);
@@ -710,10 +714,11 @@ void CortexM3Writer::load_or_store() {
         hand_over(If::NotEqual);
     }
     if (i.rn == 15 && i.flags & kImm &&
-        in_flash(i.flags & kAdd ? ((now_->pc + 4) & ~3u) + i.imm : ((now_->pc + 4) & ~3u) - i.imm, i.type))
+        in_flash(i.flags & kAdd ? ((now_->pc + 4) & ~3u) + i.imm : ((now_->pc + 4) & ~3u) - i.imm, i.type)) {
         e_.mov64(r9, kFlash);  // a number that lies beside the program
-    else
+    } else {
         reach(i.type, stores);
+    }
     const Mem there{r9, 0, rax};
     if (stores) {
         get(rcx, i.rd);
@@ -723,12 +728,13 @@ void CortexM3Writer::load_or_store() {
         cycles_ = i.flags & kImm ? 1 : 2;
         return;
     }
-    if (i.type == 4)
+    if (i.type == 4) {
         e_.load(rcx, there);
-    else if (i.type == 2)
+    } else if (i.type == 2) {
         i.flags& kSign ? e_.load16s(rcx, there) : e_.load16(rcx, there);
-    else
+    } else {
         i.flags& kSign ? e_.load8s(rcx, there) : e_.load8(rcx, there);
+    }
     cycles_ = 2;
     if (i.rd == 15)
         check_jump(rcx);
@@ -755,7 +761,8 @@ void CortexM3Writer::load_or_store_two() {
     e_.test(rax, 3u);
     hand_over(If::NotEqual);
     reach(8, stores);
-    const Mem first{r9, 0, rax}, second{r9, 4, rax};
+    const Mem first{r9, 0, rax};
+    const Mem second{r9, 4, rax};
     if (stores) {
         get(rcx, i.rd);
         get(rdx, i.ra);
@@ -775,7 +782,7 @@ void CortexM3Writer::load_or_store_two() {
 void CortexM3Writer::load_or_store_several() {
     const Insn& i = now_->i;
     const bool stores = i.op == Op::Stm;
-    const unsigned count = static_cast<unsigned>(std::popcount(i.imm));
+    const auto count = static_cast<unsigned>(std::popcount(i.imm));
     get(rax, i.rn);
     e_.lea(r8, Mem{rax, i.flags & kAdd ? static_cast<std::int32_t>(4 * count) : -static_cast<std::int32_t>(4 * count)});
     if (!(i.flags & kAdd))
@@ -849,18 +856,22 @@ void CortexM3Translator::write_common() {
 
 void CortexM3Translator::forget_all() {
     places_.forget();
-    std::fill(page_is_used_.begin(), page_is_used_.end(), false);
+    page_is_used_.assign(page_is_used_.size(), false);
     at_ = start_;
     flushes_++;
 }
 
 void CortexM3Translator::flash_changed(std::uint32_t address, std::uint32_t size) {
-    const std::uint64_t base = cpu_.flash.base, end = base + cpu_.flash.bytes.size();
-    const std::uint64_t from = std::max<std::uint64_t>(address, base),
-                        to = std::min<std::uint64_t>(std::uint64_t{address} + size, end);
-    for (std::uint64_t page = (from - base) / kPage; from < to && page <= (to - 1 - base) / kPage; page++)
-        if (page_is_used_[page])
-            return forget_all();
+    const std::uint64_t base = cpu_.flash.base;
+    const std::uint64_t end = base + cpu_.flash.bytes.size();
+    const std::uint64_t from = std::max<std::uint64_t>(address, base);
+    const std::uint64_t to = std::min<std::uint64_t>(std::uint64_t{address} + size, end);
+    for (std::uint64_t page = (from - base) / kPage; from < to && page <= (to - 1 - base) / kPage; page++) {
+        if (page_is_used_[page]) {
+            forget_all();
+        }
+        return;
+    }
 }
 
 const std::uint8_t* CortexM3Translator::translate(std::uint32_t pc) {
@@ -898,7 +909,7 @@ CortexM3Translator::Then CortexM3Translator::run(std::int64_t& left) {
         auto& place = places_.find(pc);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == places_.kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<1>::kNever || place.seen++ < patience)
                 return done(Then::One);
             const std::uint64_t flushes = flushes_;
             code = translate(pc);

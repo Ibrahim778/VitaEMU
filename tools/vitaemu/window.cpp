@@ -61,7 +61,7 @@ constexpr struct {
 class XInput {
 public:
     XInput() {
-        for (const char* name : {"xinput1_4.dll", "xinput9_1_0.dll"})
+        for (const char* name : {"xinput1_4.dll", "xinput9_1_0.dll"}) {
             if (const HMODULE library = LoadLibraryExA(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
                 // Number 100 tells of the middle button too; only the newer library has it.
                 FARPROC get = GetProcAddress(library, reinterpret_cast<const char*>(100));
@@ -70,6 +70,7 @@ public:
                 get_ = reinterpret_cast<Get*>(get);
                 return;
             }
+        }
     }
     // The first one there is. Places where none is take long to ask, so that is done every two seconds.
     std::optional<gamepads::Pad> look() {
@@ -83,11 +84,12 @@ public:
         if (Clock::now() < next_)
             return std::nullopt;
         next_ = Clock::now() + std::chrono::seconds(2);
-        for (unsigned n = 0; n < kPlaces; n++)
+        for (unsigned n = 0; n < kPlaces; n++) {
             if (const auto pad = ask(n)) {
                 place_ = n;
                 return pad;
             }
+        }
         return std::nullopt;
     }
 
@@ -109,7 +111,7 @@ private:
     }
     Get* get_ = nullptr;
     unsigned place_ = kPlaces;
-    Clock::time_point next_{};
+    Clock::time_point next_;
 };
 }  // namespace
 
@@ -125,7 +127,7 @@ struct Window::State {
     std::vector<std::uint32_t> pixels;
     bool fresh = false;                  // `pixels` is not `painted` yet
     std::vector<std::uint32_t> painted;  // the window's thread's own
-    Clock::time_point shown{};
+    Clock::time_point shown;
     std::vector<std::uint32_t> turned;            // of put(), which one thread is in at a time
     std::function<void(vitaemu::Picture&)> next;  // for `artist`
     bool drawing = false, ending = false;
@@ -143,7 +145,7 @@ struct Window::State {
     std::optional<unsigned> pressed;  // the one that the mouse went down on
     std::uint32_t held = 0;           // the console's button that it holds
     bool letting_go = false;          // as soon as it was down for long enough
-    Clock::time_point pressed_at{}, said{};
+    Clock::time_point pressed_at, said;
     const char* says = nullptr;  // what became of the last screenshot
     bool on_the_back = false;    // as `mouse` has it
 
@@ -205,14 +207,17 @@ struct Window::State {
             motion_keys::upright(controls.motion);
         if (code == 'G')
             controls.motion.shake = down;
-        for (const auto& k : kKeys)
+        for (const auto& k : kKeys) {
             if (k.key == code)
                 controls.buttons = down ? controls.buttons | k.button : controls.buttons & ~k.button;
-        for (const auto& s : kSticks)
-            if (s.key == code)
+        }
+        for (const auto& s : kSticks) {
+            if (s.key == code) {
                 controls.sticks[s.axis] = down                                 ? s.value
                                           : controls.sticks[s.axis] == s.value ? std::uint8_t{0x80}
                                                                                : controls.sticks[s.axis];
+            }
+        }
     }
     void look_at_xbox(HWND of) {
         const auto pad = GetForegroundWindow() == of ? xinput.look() : std::nullopt;
@@ -280,13 +285,13 @@ struct Window::State {
         area.bottom = std::max(area.bottom - bar_height(of), 0L);
         return area;
     }
-    void repaint_bar(HWND of) {
+    static void repaint_bar(HWND of) {
         RECT area{};
         GetClientRect(of, &area);
         area.top = picture_area(of).bottom;
         InvalidateRect(of, &area, FALSE);
     }
-    std::optional<unsigned> button_at(HWND of, int x, int y) const {
+    static std::optional<unsigned> button_at(HWND of, int x, int y) {
         if (!bar_height(of))
             return std::nullopt;
         const RECT area = picture_area(of);
@@ -319,10 +324,11 @@ struct Window::State {
         const unsigned which = *std::exchange(pressed, std::nullopt);
         letting_go = held != 0;
         if (button_at(of, x, y) == which) {
-            if (button_bar::kItems[which].what == button_bar::What::Side)
+            if (button_bar::kItems[which].what == button_bar::What::Side) {
                 turn_side(of);
-            else if (button_bar::kItems[which].what == button_bar::What::Picture)
+            } else if (button_bar::kItems[which].what == button_bar::What::Picture) {
                 keep_picture(of);
+            }
         }
         repaint_bar(of);
     }
@@ -333,7 +339,8 @@ struct Window::State {
     }
     void keep_picture(HWND of) {
         std::vector<std::uint32_t> now;
-        unsigned across, down;
+        unsigned across;
+        unsigned down;
         {
             const std::lock_guard hold(lock);
             now = fresh ? pixels : painted;
@@ -365,10 +372,12 @@ struct Window::State {
         }
     }
     void paint_bar(HDC to, HWND of) const {
-        const int tall = bar_height(of), dpi = static_cast<int>(GetDpiForWindow(of));
+        const int tall = bar_height(of);
+        const int dpi = static_cast<int>(GetDpiForWindow(of));
         if (!tall)
             return;
-        const RECT area = picture_area(of), all{0, area.bottom, area.right, area.bottom + tall};
+        const RECT area = picture_area(of);
+        const RECT all{0, area.bottom, area.right, area.bottom + tall};
         const auto fill = [&](const RECT& where, COLORREF colour) {
             const HBRUSH brush = CreateSolidBrush(colour);
             FillRect(to, &where, brush);
@@ -398,8 +407,10 @@ struct Window::State {
     // The picture's place in the window: as large as it fits, in its own proportions.
     RECT place(const RECT& area) const {
         const double scale = std::min(double(area.right) / width, double(area.bottom) / height);
-        const int pw = static_cast<int>(width * scale), ph = static_cast<int>(height * scale),
-                  x = (area.right - pw) / 2, y = (area.bottom - ph) / 2;
+        const int pw = static_cast<int>(width * scale);
+        const int ph = static_cast<int>(height * scale);
+        const int x = (area.right - pw) / 2;
+        const int y = (area.bottom - ph) / 2;
         return {x, y, x + pw, y + ph};
     }
     // The left button is down; with `two` there is a second finger, opposite.
@@ -445,7 +456,8 @@ struct Window::State {
     void let_go(bool everything) {
         const std::lock_guard hold(lock);
         if (everything) {
-            const bool cable = controls.usb_cable, adapter = controls.network_adapter;  // they stay in
+            const bool cable = controls.usb_cable;
+            const bool adapter = controls.network_adapter;  // they stay in
             const vitaemu::Jack jack = controls.jack;
             auto motion = controls.motion;  // and it stays as it is held
             motion.shake = false;
@@ -472,9 +484,13 @@ struct Window::State {
             info.bmiHeader.biHeight = -static_cast<LONG>(height);
             at = place(area);
         }
-        const int w = area.right, h = area.bottom, x = at.left, y = at.top, pw = at.right - at.left,
-                  ph = at.bottom - at.top;
-        const HBRUSH black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        const int w = area.right;
+        const int h = area.bottom;
+        const int x = at.left;
+        const int y = at.top;
+        const int pw = at.right - at.left;
+        const int ph = at.bottom - at.top;
+        const auto black = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         for (const RECT& edge :
              {RECT{0, 0, w, y}, RECT{0, y + ph, w, h}, RECT{0, y, x, y + ph}, RECT{x + pw, y, w, y + ph}})
             FillRect(to, &edge, black);
@@ -583,9 +599,10 @@ struct Window::State {
             }
             [[fallthrough]];
         case WM_MOUSEMOVE:
-            if (self && (w & MK_LBUTTON) && !self->monitor)  // that is no touchscreen
+            if (self && (w & MK_LBUTTON) && !self->monitor) {  // that is no touchscreen
                 self->finger(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)),
                              (w & MK_CONTROL) != 0);
+            }
             if (self && (w & MK_RBUTTON)) {
                 self->tilt(window, static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)), false);
                 self->retitle(window);
@@ -697,9 +714,10 @@ void Window::show_later(std::function<void(vitaemu::Picture&)> draw) {
 vitaemu::Controls Window::controls() const {
     const std::lock_guard hold(state_->lock);
     vitaemu::Controls all = state_->controls;
-    for (const auto& pad : {state_->xbox, state_->sony})
+    for (const auto& pad : {state_->xbox, state_->sony}) {
         if (pad)
             all = gamepads::with(all, *pad);
+    }
     return all;
 }
 bool Window::wants_more() const {
@@ -724,4 +742,4 @@ bool Window::closed() const { return false; }
 
 #endif
 
-int beside_the_window(bool, const std::function<int()>& program) { return program(); }
+int beside_the_window(bool /*unused*/, const std::function<int()>& program) { return program(); }

@@ -11,16 +11,20 @@ constexpr std::uint32_t kTp = bit(13), kSp = bit(15);
 void MepCacheLines::drop(std::uint32_t addr) {
     std::uint32_t* const set = &lines_[addr / kLine % sets_ * ways_];
     unsigned to = 0;
-    for (unsigned way = 0; way < ways_; way++)
+    for (unsigned way = 0; way < ways_; way++) {
         if (set[way] != addr / kLine)
             set[to++] = set[way];
+    }
     for (; to < ways_; to++)
         set[to] = kNone;
 }
 
 // By the first four bits, as the instructions are laid out (mep_insn.inc).
 MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
-    const std::uint32_t n = bit(op >> 8), m = bit(op >> 4), n3 = bit(op >> 8 & 7), low = op & 15;
+    const std::uint32_t n = bit(op >> 8);
+    const std::uint32_t m = bit(op >> 4);
+    const std::uint32_t n3 = bit(op >> 8 & 7);
+    const std::uint32_t low = op & 15;
     const auto loads = [](std::uint32_t reads, std::uint32_t late) { return MepUses{reads, late, kLoad, 0}; };
     switch (op >> 12) {
     case 0x0: return low < 2 ? MepUses{m} : low >= 11 ? loads(m, n) : MepUses{n | m};

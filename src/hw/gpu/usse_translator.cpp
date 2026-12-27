@@ -103,7 +103,7 @@ bool UsseWriter::starts_pair(std::size_t n) const {
     const auto& e = program_.eights;
     return n + 1 < i.size() && i[n].with_next && !i[n + 1].with_next && (!n || !i[n - 1].with_next) && e[n].kernel &&
            e[n + 1].kernel && e[n].apart && e[n + 1].apart && i[n].when == i[n + 1].when &&
-           i[n].unless == i[n + 1].unless && std::none_of(i.begin(), i.end(), [&](const UsseInstruction& other) {
+           i[n].unless == i[n + 1].unless && std::ranges::none_of(i, [&](const UsseInstruction& other) {
                return other.operation == Operation::Branch && other.offset == n + 1;
            });
 }
@@ -117,16 +117,18 @@ bool UsseWriter::has_code(std::size_t n) const {
 
 void UsseWriter::divide(UsseTranslation& out) const {
     std::set<std::uint32_t> starts;  // where others come from elsewhere
-    for (const UsseInstruction& op : program_.instructions)
+    for (const UsseInstruction& op : program_.instructions) {
         if (op.operation == Operation::Branch)
             starts.insert(op.offset);
+    }
     std::uint32_t n = 0;
     do {
         std::uint32_t end = std::min(n + 1, size_);
-        if (end && has_code(n))
+        if (end && has_code(n)) {
             while (end < size_ && has_code(end) && !starts.contains(end) &&
                    (end - n < most_ || (!program_.direct && starts_pair(end - 1))))
                 end++;
+        }
         out.pieces.push_back({n, end});
         n = end;
     } while (n < size_);
@@ -138,15 +140,19 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
     auto code = std::make_unique<EightCode>(place(machine.spare_), static_cast<unsigned>(machine.spare_.size()));
     const UsseRecorder recorder(*code, program_.sames, place(machine.same_));
     std::vector<std::uint32_t> kept_in_vain;  // registers that are 0 at first and that nobody asks for at the end
+    kept_in_vain.reserve(std::min(program_.temporaries, kUsseRegisters));
     for (unsigned n = 0; n < std::min(program_.temporaries, kUsseRegisters); n++)
         kept_in_vain.push_back(place(machine.temporary[n]));
-    if (program_.internals)
-        for (const auto& reg : machine.internal_)
+    if (program_.internals) {
+        for (const auto& reg : machine.internal_) {
             for (const auto& channel : reg)
                 kept_in_vain.push_back(place(channel));
-    if (!program_.splits && !piece.first)
+        }
+    }
+    if (!program_.splits && !piece.first) {
         for (const std::uint32_t at : kept_in_vain)
             code->starts_as(at, code->same(0));
+    }
 
     if (program_.direct) {
         for (std::uint32_t n = piece.first; n < piece.end; n++)
@@ -172,13 +178,13 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
     }
     if (!program_.splits && piece.end == size_) {
         for (const std::uint32_t at : kept_in_vain) {
-            const bool asked =
-                std::any_of(program_.results.begin(), program_.results.end(),
-                            [&](const UsseProgram::Result& r) { return !r.same && !r.untouched && r.at == at; });
-            if (!asked)
+            const bool asked = std::ranges::any_of(
+                program_.results, [&](const UsseProgram::Result& r) { return !r.same && !r.untouched && r.at == at; });
+            if (!asked) {
                 code->forget(at);
-            else if (whole && !code->is_put(at))
+            } else if (whole && !code->is_put(at)) {
                 code->put(at, code->same(0));
+            }
         }
     }
     return code;
@@ -198,9 +204,10 @@ std::unique_ptr<const UsseTranslation> UsseWriter::write() {
         out->piece_of[piece.first] = static_cast<std::uint32_t>(&piece - out->pieces.data());
         if (!has_code(piece.first))
             continue;
-        for (const bool some : {false, true})
+        for (const bool some : {false, true}) {
             if (!some || program_.splits)
                 noted.push_back({note(piece, !some, out->whole), &piece.code[some]});
+        }
     }
     if (noted.empty())
         return program_.splits ? std::move(out) : nullptr;
@@ -216,13 +223,14 @@ std::unique_ptr<const UsseTranslation> UsseTranslator::translate(const UsseProgr
     if (!possible() || program.eights.empty())
         return nullptr;
     const FlushDenormals flush;  // as when it runs
-    for (const std::uint32_t most : {~0u, 48u, 12u})
+    for (const std::uint32_t most : {~0u, 48u, 12u}) {
         try {
             return UsseWriter(program, most).write();
         } catch (const EightCode::TooMuch&) {
         } catch (const std::bad_alloc&) {
             break;
         }
+    }
     return nullptr;
 }
 UsseTranslator::Made UsseTranslator::made() { return shelf().made(); }

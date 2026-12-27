@@ -50,13 +50,14 @@ void PspBus::add_device(Addr base, Addr size, std::shared_ptr<Device> device) {
 
 std::uint8_t* PspBus::ram(Addr phys, std::size_t size) {
     const Addr offset = phys - pspmap::edram;
-    if (mirrors_[0] && offset < 4 * pspmap::edram_size && offset / pspmap::edram_size % 2)
+    if (mirrors_[0] && offset < 4 * pspmap::edram_size && offset / pspmap::edram_size % 2) {
         return offset % 32 + size <= 32 ? mirrors_[offset / pspmap::edram_size / 2]->at(offset % pspmap::edram_size)
                                         : nullptr;
+    }
     return bus_.ram(phys, size);
 }
 
-void PspBus::order_mirrors(Order order) {
+void PspBus::order_mirrors(const Order& order) {
     for (unsigned n = 0; n < 2; n++)
         mirrors_[n] = std::make_shared<Mirror>(edram_, order, n == 1);
     build();
@@ -83,10 +84,11 @@ void PspBus::build() {
     // stored in: only with order_mirrors.
     for (Addr n = 0; n < 4; n++) {
         const Addr base = pspmap::edram + n * pspmap::edram_size;
-        if (n % 2 && mirrors_[0])
+        if (n % 2 && mirrors_[0]) {
             bus_.map_device(base, pspmap::edram_size, mirrors_[n / 2]);
-        else
+        } else {
             bus_.map_ram(base, edram_, 0, pspmap::edram_size, "video RAM");
+        }
     }
     static constexpr const char* kBank[] = {"bank 0", "bank 1", "bank 2", "bank 3"};
     for (unsigned n = 0; n < pspmap::banks; n++) {

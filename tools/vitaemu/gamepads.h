@@ -26,8 +26,11 @@ struct Pad {
 inline Controls with(Controls c, const Pad& pad) {
     c.buttons |= pad.buttons;
     for (unsigned first : {0u, 2u}) {
-        constexpr double kEnd = 32767, kRest = kEnd / 8;  // worn sticks do not come back to 0
-        const double x = pad.sticks[first], y = pad.sticks[first + 1], away = std::hypot(x, y);
+        constexpr double kEnd = 32767;
+        constexpr double kRest = kEnd / 8;  // worn sticks do not come back to 0
+        const double x = pad.sticks[first];
+        const double y = pad.sticks[first + 1];
+        const double away = std::hypot(x, y);
         if (away <= kRest)
             continue;
         const double scale = (away - kRest) / (kEnd - kRest) / away;
@@ -37,9 +40,10 @@ inline Controls with(Controls c, const Pad& pad) {
         c.sticks[first] = at(x);
         c.sticks[first + 1] = at(y);
     }
-    for (std::size_t n = 0; n < pad.back.size(); n++)
+    for (std::size_t n = 0; n < pad.back.size(); n++) {
         if (pad.back[n].down)
             c.back[n] = pad.back[n];
+    }
     return c;
 }
 
@@ -57,9 +61,10 @@ inline Pad xbox(std::uint16_t held, std::uint8_t left_trigger, std::uint8_t righ
     constexpr std::uint8_t kPressed = 64;
     constexpr std::uint16_t kBothSticks = 0x00C0;
     Pad pad;
-    for (const auto& b : kButtons)
+    for (const auto& b : kButtons) {
         if (held & b.bit)
             pad.buttons |= b.button;
+    }
     pad.buttons |= (left_trigger >= kPressed ? button::l : 0) | (right_trigger >= kPressed ? button::r : 0);
     if ((held & kBothSticks) == kBothSticks)  // Windows may keep the middle button to itself
         pad.buttons |= button::ps;
@@ -73,12 +78,14 @@ constexpr std::uint16_t kSony = 0x054C;
 // A HID report of a DUALSHOCK 4 or a DualSense, its number first; nothing if it is another device or report. The
 // touch pad is the console's back pad.
 inline std::optional<Pad> sony(std::uint16_t product, std::span<const std::uint8_t> report) {
-    const bool four = product == 0x05C4 || product == 0x09CC || product == 0x0BA0,
-               sense = product == 0x0CE6 || product == 0x0DF2;
+    const bool four = product == 0x05C4 || product == 0x09CC || product == 0x0BA0;
+    const bool sense = product == 0x0CE6 || product == 0x0DF2;
     if ((!four && !sense) || report.empty())
         return std::nullopt;
     // Where the sticks, the buttons and the fingers are. By Bluetooth both begin with a short report without fingers.
-    std::size_t sticks = 1, buttons = 5, touch = 0;
+    std::size_t sticks = 1;
+    std::size_t buttons = 5;
+    std::size_t touch = 0;
     unsigned lines = 942;
     if (report[0] == 0x01 && report.size() != 64) {  // Windows fills it up to the longest one's length
     } else if (four && (report[0] == 0x01 || report[0] == 0x11)) {
@@ -113,17 +120,20 @@ inline std::optional<Pad> sony(std::uint16_t product, std::span<const std::uint8
                     {0, 0x80, button::triangle}, {1, 0x01, button::l},     {1, 0x02, button::r},
                     {1, 0x04, button::l},        {1, 0x08, button::r},     {1, 0x10, button::select},
                     {1, 0x20, button::start},    {2, 0x01, button::ps}};
-    for (const auto& b : kButtons)
+    for (const auto& b : kButtons) {
         if (report[buttons + b.byte] & b.bit)
             pad.buttons |= b.button;
+    }
     for (std::size_t n = 0; touch && n < pad.back.size(); n++) {
         const std::uint8_t* at = &report[touch + 4 * n];
-        const unsigned x = at[1] | (at[2] & 15u) << 8, y = at[2] >> 4 | at[3] << 4;
+        const unsigned x = at[1] | (at[2] & 15u) << 8;
+        const unsigned y = at[2] >> 4 | at[3] << 4;
         constexpr unsigned kHigh = Controls::kBackBottom - Controls::kBackTop;
-        if (!(at[0] & 0x80))
+        if (!(at[0] & 0x80)) {
             pad.back[n] = {
                 true, static_cast<std::uint16_t>(std::min(x, 1919u)),
                 static_cast<std::uint16_t>(Controls::kBackTop + std::min(y, lines - 1) * kHigh / (lines - 1))};
+        }
     }
     return pad;
 }

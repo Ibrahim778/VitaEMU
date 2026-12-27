@@ -47,7 +47,7 @@ private:
             missing(offset);
         return 0;
     }
-    void store(Addr offset, std::uint32_t) override { missing(offset); }
+    void store(Addr offset, std::uint32_t /*value*/) override { missing(offset); }
 };
 
 class Stm32Tim1 : public Stm32Block {  // 0x40012C00

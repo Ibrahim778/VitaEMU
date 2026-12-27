@@ -31,9 +31,10 @@ float through_matrix(const float* m, int wide, int column, const float* v, bool 
 
 // First by `a`, of three columns, then by `b`.
 void combine(const float* a, const float* b, int wide, float* out) {
-    for (int row = 0; row < 4; row++)
+    for (int row = 0; row < 4; row++) {
         for (int column = 0; column < wide; column++)
             out[wide * row + column] = through_matrix(b, wide, column, &a[3 * row], row == 3);
+    }
 }
 
 void color_of(std::uint32_t word, int* out, int count = 3) {
@@ -65,9 +66,10 @@ Source Ge::exact_fetch(const Format& f, const std::uint8_t* bytes) {
         Source s;
         for (unsigned i = 0; i < f.weights; i++)
             s.weight[i] = cut(component(p + i * size_of(f.weight), f.weight, false, false));
-        if (f.texture)
+        if (f.texture) {
             for (int i = 0; i < 2; i++)
                 s.uv[i] = cut(component(p + f.at_texture + i * size_of(f.texture), f.texture, false, f.through));
+        }
         if (f.color) {
             std::uint32_t v = 0;
             std::memcpy(&v, p + f.at_color, f.color == 7 ? 4 : 2);
@@ -75,14 +77,17 @@ Source Ge::exact_fetch(const Format& f, const std::uint8_t* bytes) {
             for (int i = 0; i < 4; i++)
                 s.color[i] = static_cast<float>(v >> (8 * i) & 0xFF);
         }
-        if (f.normal)
+        if (f.normal) {
             for (int i = 0; i < 3; i++)
                 s.normal[i] = cut(component(p + f.at_normal + i * size_of(f.normal), f.normal, true, false));
+        }
         // In through mode x and y are pixels, z is an unsigned depth, and 8 bits are read as nothing.
-        if (f.position && !(f.through && f.position == 1))
-            for (int i = 0; i < 3; i++)
+        if (f.position && !(f.through && f.position == 1)) {
+            for (int i = 0; i < 3; i++) {
                 s.position[i] = cut(component(p + f.at_position + i * size_of(f.position), f.position,
                                               !(f.through && i == 2), f.through));
+            }
+        }
         return s;
     };
     Source s;
@@ -106,7 +111,8 @@ Source Ge::exact_fetch(const Format& f, const std::uint8_t* bytes) {
             c = std::clamp(std::floor(c), 0.0f, 255.0f);
     }
     if (f.weights && !f.through) {
-        float p[3] = {}, n[3] = {};
+        float p[3] = {};
+        float n[3] = {};
         for (unsigned b = 0; b < f.weights; b++) {
             const float w = s.weight[b];
             if (w == 0)
@@ -125,14 +131,16 @@ Source Ge::exact_fetch(const Format& f, const std::uint8_t* bytes) {
         std::copy_n(n, 3, s.normal);
     }
     // What a vertex does not say is what the last one said, in whatever drawing that was.
-    if (f.texture)
+    if (f.texture) {
         std::copy_n(s.uv, 2, carried_uv_.begin());
-    else
+    } else {
         std::copy_n(carried_uv_.begin(), 2, s.uv);
-    if (f.normal)
+    }
+    if (f.normal) {
         std::copy_n(s.normal, 3, carried_normal_.begin());
-    else
+    } else {
         std::copy_n(carried_normal_.begin(), 3, s.normal);
+    }
     if (!f.color) {
         const std::uint32_t color = arg(cmd::mac) | arg(cmd::maa) << 24;
         for (int i = 0; i < 4; i++)
@@ -147,10 +155,10 @@ struct Ge::Exact {
     struct Light {
         bool on = false, gleams = false, powered = false;
         unsigned type = 0;
-        float toward[3];  // a light that is far away: where, to length 1
-        float from[3];    // another: its place, less where the model is
-        float fall[3], axis[3], axis_root = 0, exponent = 0, cutoff = 0;
-        int ambient[3], diffuse[3], specular[3];
+        float toward[3]{};  // a light that is far away: where, to length 1
+        float from[3]{};    // another: its place, less where the model is
+        float fall[3]{}, axis[3]{}, axis_root = 0, exponent = 0, cutoff = 0;
+        int ambient[3]{}, diffuse[3]{}, specular[3]{};
     };
 
     explicit Exact(const Ge& ge, bool colored);
@@ -160,10 +168,10 @@ struct Ge::Exact {
 
     const Ge& ge;
     const float* world;
-    float view[12], clip[16];  // from the model to there
-    float eye[3];              // where it looks from, in the world: far away
+    float view[12]{}, clip[16]{};  // from the model to there
+    float eye[3]{};                // where it looks from, in the world: far away
     Light lights[4];
-    int emissive[3], global[4], ambient[4], diffuse[3], specular[3];
+    int emissive[3]{}, global[4]{}, ambient[4]{}, diffuse[3]{}, specular[3]{};
     float shininess;
     unsigned from_vertex, mapping, map_from;
     bool lit, separate, reversed;
@@ -195,7 +203,8 @@ Ge::Exact::Exact(const Ge& g, bool colored) : ge(g), world(g.world_.data()) {
     for (unsigned n = 0; n < 4; n++) {
         Light& l = lights[n];
         l.on = lit && g.on(cmd::le0 + n);
-        const unsigned kind = g.arg(cmd::ltype0 + n), compute = kind & 3;
+        const unsigned kind = g.arg(cmd::ltype0 + n);
+        const unsigned compute = kind & 3;
         const bool mapped = mapping == 2 && ((g.arg(cmd::tshade) & 3) == n || (g.arg(cmd::tshade) >> 8 & 3) == n);
         l.type = kind >> 8 & 3;
         if ((l.on || mapped) && (compute == 3 || l.type == 3))
@@ -211,9 +220,10 @@ Ge::Exact::Exact(const Ge& g, bool colored) : ge(g), world(g.world_.data()) {
             l.fall[i] = g.value(cmd::lka0 + 3 * n + i);
         }
         normalize(l.toward);
-        if (odd)
+        if (odd) {
             for (float& a : l.axis)
                 a = finite(a) ? 0 : std::copysign(1.0f, a);
+        }
         const float square = dot(l.axis, l.axis);
         l.axis_root = square > 0 && finite(square) ? root(square) : 0;
         l.exponent = exponent_register(g.value(cmd::lks0 + n));
@@ -228,9 +238,10 @@ Ge::Exact::Exact(const Ge& g, bool colored) : ge(g), world(g.world_.data()) {
 
 // The place of the vertex in the world is never made: only what it is from the light.
 float Ge::Exact::toward(const Light& l, const float* position, float* out, float* square) const {
-    for (int c = 0; c < 3; c++)
+    for (int c = 0; c < 3; c++) {
         out[c] = sum({term(-position[0], world[c]), term(-position[1], world[3 + c]), term(-position[2], world[6 + c]),
                       term(1, l.from[c])});
+    }
     *square = dot(out, out);
     const float far = normalize(out);
     if (far == 0) {
@@ -241,7 +252,9 @@ float Ge::Exact::toward(const Light& l, const float* position, float* out, float
 }
 
 void Ge::Exact::light(const float* position, const float* normal, float normal_root, Clip& out) const {
-    int own[4], first[3], second[3] = {};
+    int own[4];
+    int first[3];
+    int second[3] = {};
     for (int i = 0; i < 4; i++)
         own[i] = whole(out.f[Clip::r + i]);
     const int* const a = from_vertex & 1 ? own : ambient;
@@ -253,7 +266,8 @@ void Ge::Exact::light(const float* position, const float* normal, float normal_r
         if (!l.on)
             continue;
         float to[3] = {l.toward[0], l.toward[1], l.toward[2]};
-        float fall = 1, spot = 1;
+        float fall = 1;
+        float spot = 1;
         if (l.type) {
             float square;
             const float far = toward(l, position, to, &square);
@@ -281,9 +295,10 @@ void Ge::Exact::light(const float* position, const float* normal, float normal_r
                 half[2] = 1;
             }
             const float gleam = power(product(dot(half, normal), normal_root), shininess);
-            if (gleam > 0)
+            if (gleam > 0) {
                 for (int i = 0; i < 3; i++)
                     second[i] += here(scaled(times(l.specular[i], s[i]), gleam));
+            }
         }
     }
     for (int i = 0; i < 3; i++) {
@@ -304,19 +319,21 @@ Clip Ge::Exact::vertex(const Source& s, bool generated) const {
     if (!generated) {
         if (nothing(normal))
             std::fill_n(normal, 3, static_cast<float>(ge.zero_normal_));
-        if (reversed)
+        if (reversed) {
             for (float& n : normal)
                 n = -n;
+        }
     }
     // Its length is only taken off what comes of it.
-    float turned[3], turned_root = 1;
+    float turned[3];
+    float turned_root = 1;
     if (lit || mapping == 2) {
         for (int c = 0; c < 3; c++)
             turned[c] = through_matrix(world, 3, c, normal, false);
         const float square = dot(turned, turned);
-        if (square > 0 && finite(square))
+        if (square > 0 && finite(square)) {
             turned_root = root(square);
-        else if (square != 0) {
+        } else if (square != 0) {
             turned[0] = turned[1] = 0;
             turned[2] = 1;
         }
@@ -324,7 +341,9 @@ Clip Ge::Exact::vertex(const Source& s, bool generated) const {
     if (lit)
         light(s.position, turned, turned_root, out);
 
-    float &u = out.f[Clip::u], &v = out.f[Clip::v], &q = out.f[Clip::q];
+    float& u = out.f[Clip::u];
+    float& v = out.f[Clip::v];
+    float& q = out.f[Clip::q];
     q = 1;
     switch (mapping) {
     case 1: {  // a matrix over a chosen part of the vertex
@@ -347,7 +366,8 @@ Clip Ge::Exact::vertex(const Source& s, bool generated) const {
     case 2:  // what two lights see of the normal: an environment map
         for (int i = 0; i < 2; i++) {
             const Light& l = lights[ge.arg(cmd::tshade) >> (8 * i) & 3];
-            float to[3] = {l.toward[0], l.toward[1], l.toward[2]}, square;
+            float to[3] = {l.toward[0], l.toward[1], l.toward[2]};
+            float square;
             if (l.type)
                 toward(l, s.position, to, &square);
             if (l.gleams) {
@@ -378,17 +398,20 @@ bool Ge::exact_project(const Clip& c, Screen& out) const {
     const float r = reciprocal(w);
     float at[3];
     for (unsigned i = 0; i < 3; i++) {
-        const float from = c.f[Clip::x + i], scale = value(cmd::sx + i), centre = value(cmd::tx + i);
+        const float from = c.f[Clip::x + i];
+        const float scale = value(cmd::sx + i);
+        const float centre = value(cmd::tx + i);
         at[i] = finite(w) && finite(from) && exponent(w) ? ge_exact::add(product(product(from, r), scale), centre)
                                                          : from * scale / w + centre;
     }
     const bool held = on(cmd::cle);
     if (!(at[0] >= 0 && at[1] >= 0 && at[1] < kSpace && (held ? at[0] < kSpace : at[0] <= kSpace)))
         return false;
-    if (held)
+    if (held) {
         at[2] = at[2] >= 0 ? std::min(at[2], 65535.0f) : 0;
-    else if (!(at[2] >= 0 && at[2] < 65536))
+    } else if (!(at[2] >= 0 && at[2] < 65536)) {
         return false;
+    }
     out.x = whole(at[0] * 16) - static_cast<int>(arg(cmd::offsetx) & 0xFFFF);
     out.y = whole(at[1] * 16) - static_cast<int>(arg(cmd::offsety) & 0xFFFF);
     out.z = std::floor(at[2]);
@@ -488,7 +511,9 @@ void Ge::exact_triangle(const Clip (&v)[3], unsigned cull) {
         return;
     const bool clip = on(cmd::cle);
     Screen s[3];
-    int hidden = 0, last_hidden = 0, below = 0;
+    int hidden = 0;
+    int last_hidden = 0;
+    int below = 0;
     for (int i = 0; i < 3; i++) {
         if (!clip && !(v[i].f[Clip::w] > 0))
             return;
@@ -496,8 +521,9 @@ void Ge::exact_triangle(const Clip (&v)[3], unsigned cull) {
         if (clip && behind(v[i])) {
             hidden++;
             last_hidden = i;
-        } else if (!exact_project(v[i], s[i]))
+        } else if (!exact_project(v[i], s[i])) {
             return;
+        }
     }
     if (below == 3 || hidden == 3)
         return;
@@ -506,16 +532,22 @@ void Ge::exact_triangle(const Clip (&v)[3], unsigned cull) {
         return;
     }
     // Two new corners on the near plane. What is left of three corners is a triangle, or two.
-    Screen a, b;
+    Screen a;
+    Screen b;
     if (hidden == 1) {
-        const int o = last_hidden, p = (o + 2) % 3, n = (o + 1) % 3;
-        const bool a_good = exact_project(near_plane(v[p], v[o]), a), b_good = exact_project(near_plane(v[n], v[o]), b);
+        const int o = last_hidden;
+        const int p = (o + 2) % 3;
+        const int n = (o + 1) % 3;
+        const bool a_good = exact_project(near_plane(v[p], v[o]), a);
+        const bool b_good = exact_project(near_plane(v[n], v[o]), b);
         if (a_good && b_good)
             triangle(s[p], a, b, cull);
         if (b_good)
             triangle(s[p], b, s[n], cull);
     } else {
-        const int i = !behind(v[0]) ? 0 : !behind(v[1]) ? 1 : 2, n = (i + 1) % 3, p = (i + 2) % 3;
+        const int i = !behind(v[0]) ? 0 : !behind(v[1]) ? 1 : 2;
+        const int n = (i + 1) % 3;
+        const int p = (i + 2) % 3;
         if (exact_project(near_plane(v[i], v[n]), a) && exact_project(near_plane(v[i], v[p]), b))
             triangle(s[i], a, b, cull);
     }
@@ -531,7 +563,8 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
     if (type >= 3 && on(cmd::aae))
         throw GeUnknown("drawing other things than lines with antialiasing");
     const std::uint32_t number = make_state(f.through);
-    const bool flat = !on(cmd::shade), clipped = on(cmd::cle);
+    const bool flat = !on(cmd::shade);
+    const bool clipped = on(cmd::cle);
     // In through mode too, only not when clearing.
     unsigned cull = (patched ? on(cmd::pce) : on(cmd::bce)) && !on(cmd::cmode) ? (arg(cmd::cull) & 1 ? 2 : 1) : 0;
     if (cull && patched && !on(cmd::pface))  // a curve's triangles go round the other way
@@ -559,9 +592,10 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
             v[0] = from[i];
             v[1] = from[j];
             v[2] = from[k];
-            if (flat)
+            if (flat) {
                 for (auto& one : v)
                     take_color(one, from[colored]);
+            }
         };
         if (f.through) {
             Screen v[3];
@@ -579,10 +613,11 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
     case 0:  // points
         for (const std::uint32_t n : order) {
             Primitive p = primitive(Primitive::Kind::point);
-            if (f.through)
+            if (f.through) {
                 p.v[0] = screen[n];
-            else if (outside(clip[n]) || !exact_project(clip[n], p.v[0]))
+            } else if (outside(clip[n]) || !exact_project(clip[n], p.v[0])) {
                 continue;
+            }
             add(p);
         }
         break;
@@ -596,7 +631,8 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
                 if (flat)
                     take_color(p.v[0], p.v[1]);
             } else {
-                Clip a = clip[order[n]], b = clip[order[n + 1]];
+                Clip a = clip[order[n]];
+                Clip b = clip[order[n + 1]];
                 if (outside(a) & outside(b))
                     continue;
                 if (flat)
@@ -635,17 +671,20 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
                 p.v[0] = screen[order[n]];
                 p.v[1] = screen[order[n + 1]];
             } else {
-                const Clip &a = clip[order[n]], &b = clip[order[n + 1]];
+                const Clip& a = clip[order[n]];
+                const Clip& b = clip[order[n + 1]];
                 if ((outside(a) & outside(b)) || !(a.f[Clip::w] > 0 && b.f[Clip::w] > 0) || !exact_project(a, p.v[0]) ||
                     !exact_project(b, p.v[1]))
                     continue;
                 if (states_.back().textured && (arg(cmd::tmap) & 3) == 1) {
                     // With a texture matrix it is two triangles. All but the texture is the second corner's.
-                    const Screen &s = p.v[0], &t = p.v[1];
+                    const Screen& s = p.v[0];
+                    const Screen& t = p.v[1];
                     const auto corner = [&](bool x, bool y) {
                         // Turned over in one direction only, the other two corners change their textures.
                         const bool other = x != y && (s.x < t.x) != (s.y < t.y);
-                        const Clip &across = x != other ? b : a, &down = y != other ? b : a;
+                        const Clip& across = x != other ? b : a;
+                        const Clip& down = y != other ? b : a;
                         Screen c = t;
                         c.x = (x ? t : s).x;
                         c.y = (y ? t : s).y;
@@ -683,7 +722,8 @@ float between(float a, float b, int k) {
         const int m = static_cast<int>(((bits(v) & 0x7FFFFF) | 0x800000) >> (low + 8));
         return negative(v) ? -m : m;
     };
-    const int from = whole_at(a), to = whole_at(b);
+    const int from = whole_at(a);
+    const int to = whole_at(b);
     return static_cast<float>(std::ldexp(static_cast<double>(from + ((to - from) * k >> 8)), highest - 127 - 15));
 }
 
@@ -708,9 +748,14 @@ struct Mixed {
 
 template <class T, class Get>
 Mixed<T> along(const Place& p, Get&& get) {
-    const T c0 = get(0), c1 = get(1), c2 = get(2), c3 = get(3);
-    const T a = between(c0, c1, p.part[0]), b = between(c1, c2, p.part[1]), c = between(c2, c3, p.part[2]);
-    Mixed<T> m;
+    const T c0 = get(0);
+    const T c1 = get(1);
+    const T c2 = get(2);
+    const T c3 = get(3);
+    const T a = between(c0, c1, p.part[0]);
+    const T b = between(c1, c2, p.part[1]);
+    const T c = between(c2, c3, p.part[2]);
+    Mixed<T> m{};
     m.before = between(a, b, p.part[3]);
     m.after = between(b, c, p.part[4]);
     m.point = between(m.before, m.after, p.part[5]);
@@ -727,7 +772,8 @@ Place bezier_place(unsigned patch, unsigned step, unsigned steps) {
 
 // `patches`: three less than there are control points. An open end makes the curve reach the last of them.
 Place spline_place(unsigned patches, bool open_start, bool open_end, unsigned step, unsigned steps) {
-    int patch = static_cast<int>(step / steps), k = part_of(step % steps, steps);
+    int patch = static_cast<int>(step / steps);
+    int k = part_of(step % steps, steps);
     const int all = static_cast<int>(patches);
     if (patch == all) {
         patch--;
@@ -739,8 +785,10 @@ Place spline_place(unsigned patches, bool open_start, bool open_end, unsigned st
     p.along = cut(static_cast<float>(patch) + static_cast<float>(k) / 256);
     static constexpr int kKnots[6][2] = {{-2, 1}, {-1, 1}, {0, 1}, {-1, 2}, {0, 2}, {0, 3}};
     for (int n = 0; n < 6; n++) {
-        const int i = patch + 3 + kKnots[n][0], span = knot(i + 4 - kKnots[n][1]) - knot(i);
-        const int left = 256 * (patch - knot(i)) + k, right = 256 * span - left;
+        const int i = patch + 3 + kKnots[n][0];
+        const int span = knot(i + 4 - kKnots[n][1]) - knot(i);
+        const int left = 256 * (patch - knot(i)) + k;
+        const int right = 256 * span - left;
         p.part[n] = !span ? 0 : left <= right ? left / span : 256 - right / span;
     }
     return p;
@@ -749,8 +797,10 @@ Place spline_place(unsigned patches, bool open_start, bool open_end, unsigned st
 }  // namespace
 
 void Ge::exact_patch(std::uint32_t a, bool spline) {
-    const unsigned across = a & 0xFF, down = a >> 8 & 0xFF;
-    const unsigned du = std::max(arg(cmd::divide) & 0x7F, 1u), dv = std::max(arg(cmd::divide) >> 8 & 0x7F, 1u);
+    const unsigned across = a & 0xFF;
+    const unsigned down = a >> 8 & 0xFF;
+    const unsigned du = std::max(arg(cmd::divide) & 0x7F, 1u);
+    const unsigned dv = std::max(arg(cmd::divide) >> 8 & 0x7F, 1u);
     const unsigned kind = std::min(arg(cmd::ppm) & 3, 2u);  // triangles, lines, points
     Format f = vertex_format();
     const std::vector<Source> control = fetch_all(f, across * down);
@@ -758,9 +808,11 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
         return;
     if (!spline && across >= 2 && down >= 2) {
         // From now on a normal of nothing looks the way the last corner of this did.
-        const float *c = control[across * down - 1].position, *left = control[across * down - 2].position,
-                    *above = control[across * (down - 1) - 1].position;
-        float x[2], y[2];
+        const float* c = control[across * down - 1].position;
+        const float* left = control[across * down - 2].position;
+        const float* above = control[across * (down - 1) - 1].position;
+        float x[2];
+        float y[2];
         for (int i = 0; i < 2; i++) {
             x[i] = sum(c[i], -left[i]);
             y[i] = sum(c[i], -above[i]);
@@ -782,53 +834,63 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
             struct {
                 Mixed<T> row;
                 T down;  // how it goes on along the columns
-            } out;
+            } out{};
             out.row = along<T>(u, [&](int x) { return column[x].point; });
-            if constexpr (std::is_same_v<T, float>)
+            if constexpr (std::is_same_v<T, float>) {
                 out.down = ge_exact::add(along<T>(u, [&](int x) { return column[x].after; }).point,
                                          -along<T>(u, [&](int x) { return column[x].before; }).point);
+            }
             return out;
         };
         Source s;
-        float to_right[3], to_below[3];
+        float to_right[3];
+        float to_below[3];
         for (int i = 0; i < 3; i++) {
             const auto p = surface(0.0f, [&](const Source& c) { return c.position[i]; });
             s.position[i] = p.row.point;
             to_right[i] = ge_exact::add(p.row.after, -p.row.before);
             to_below[i] = p.down;
         }
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < 4; i++) {
             s.color[i] =
                 f.color ? static_cast<float>(
                               surface(0, [&](const Source& c) { return whole(c.color[i]) << 7 | 0x7F; }).row.point >> 7)
                         : control[0].color[i];
-        for (int i = 0; i < 2; i++)
+        }
+        for (int i = 0; i < 2; i++) {
             s.uv[i] =
                 f.texture ? cut(surface(0.0f, [&](const Source& c) { return c.uv[i]; }).row.point) : (i ? v : u).along;
+        }
         s.normal[2] = 1;
-        if (wants_normal)
+        if (wants_normal) {
             for (int i = 0; i < 3; i++) {
-                const int j = (i + 1) % 3, k = (i + 2) % 3;
+                const int j = (i + 1) % 3;
+                const int k = (i + 2) % 3;
                 s.normal[i] = sum({term(to_right[j], to_below[k]), term(-to_right[k], to_below[j])});
                 if (on(cmd::pface))
                     s.normal[i] = -s.normal[i];
             }
+        }
         return s;
     };
 
     std::vector<Source> grid;
     std::vector<std::uint32_t> order;
     const auto piece = [&](const std::vector<Place>& u, const std::vector<Place>& v) {
-        const std::size_t from = grid.size(), wide = u.size();
+        const std::size_t from = grid.size();
+        const std::size_t wide = u.size();
         if (from + wide * v.size() > kMostVertices)
             throw GeUnknown("a curve of " + std::to_string(from + wide * v.size()) + " vertices");
-        for (const Place& y : v)
+        for (const Place& y : v) {
             for (const Place& x : u)
                 grid.push_back(point(x, y));
-        for (std::size_t j = 0; j + 1 < v.size(); j++)
+        }
+        for (std::size_t j = 0; j + 1 < v.size(); j++) {
             for (std::size_t i = 0; i + 1 < wide; i++) {
-                const std::uint32_t left = static_cast<std::uint32_t>(from + j * wide + i), right = left + 1,
-                                    low_left = left + static_cast<std::uint32_t>(wide), low_right = low_left + 1;
+                const std::uint32_t left = static_cast<std::uint32_t>(from + j * wide + i);
+                const std::uint32_t right = left + 1;
+                const std::uint32_t low_left = left + static_cast<std::uint32_t>(wide);
+                const std::uint32_t low_right = low_left + 1;
                 if (kind == 1) {
                     order.insert(order.end(), {left, low_left, low_left, right});
                     if ((i + 1) % du == 0)
@@ -837,8 +899,10 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
                     order.insert(order.end(), {left, low_left, right, right, low_left, low_right});
                 }
             }
+        }
     };
-    std::vector<Place> u, v;
+    std::vector<Place> u;
+    std::vector<Place> v;
     if (spline) {
         for (unsigned i = 0; i <= (across - 3) * du; i++)
             u.push_back(spline_place(across - 3, a >> 16 & 1, a >> 17 & 1, i, du));

@@ -20,7 +20,7 @@ struct Unwind {
     std::uint8_t version = 1, prologue = 0, codes = 0, frame = 0;
     struct Code {
         std::uint8_t offset, what;
-    } code[40];
+    } code[40]{};
     void add(std::uint8_t offset, unsigned op, unsigned info) {
         code[codes++] = {offset, static_cast<std::uint8_t>(op | info << 4)};
     }
@@ -30,14 +30,16 @@ struct Unwind {
 
 bool CodeMemory::possible() { return true; }
 
-CodeMemory::CodeMemory(std::size_t size) : size_(size) {
-    base_ = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+CodeMemory::CodeMemory(std::size_t size)
+    : base_(static_cast<std::uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE))),
+      size_(size) {
     if (!base_)
         throw std::bad_alloc();
     // enter(rcx, rdx, r8): where each instruction ends is noted, as the table wants it, the last one first.
     Emitter e(base_ + 512, base_ + size);
     const std::uint8_t* const entry = e.here();
-    std::uint8_t pushed[8], saved[kVectors];
+    std::uint8_t pushed[8];
+    std::uint8_t saved[kVectors];
     for (unsigned n = 0; n < 8; n++) {
         e.push(kSaved[n]);
         pushed[n] = static_cast<std::uint8_t>(e.here() - entry);

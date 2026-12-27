@@ -97,7 +97,7 @@ private:
     };
     bool run(Channel& channel, const Tag& tag);
     bool carry_out(Channel& channel, const Tag& tag);
-    void fail(Channel& channel, const Tag& tag, std::uint32_t how);
+    static void fail(Channel& channel, const Tag& tag, std::uint32_t how);
     bool fifo(const Tag& tag);
     bool from_fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
@@ -107,7 +107,7 @@ private:
     bool put(const Tag& tag, Addr at, ByteSpan data);
     bool get(const Tag& tag, Addr at, std::span<std::uint8_t> data);
     bool nobody(Addr at, std::size_t size, bool write);
-    bool done(Channel& channel, const Tag& tag);
+    static bool done(Channel& channel, const Tag& tag);
     bool paced(const Tag& tag);
     static std::optional<Addr> source_port(const Tag& tag);
     static std::optional<Addr> target_port(const Tag& tag);

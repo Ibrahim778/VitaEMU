@@ -38,9 +38,10 @@ void check_first_loader_limits(const SlskHeader& h) {
     if (h.first_part_size >= size || h.second_part_size >= size ||
         std::uint64_t{h.first_part_size} + h.second_part_size + 0x2B0 != size)
         throw FormatError("loader header parts do not add up to the header size");
-    if (h.decoded_size >= 0x1BC00 || std::uint64_t{h.decoded_size} + size >= 0x1BC00)
+    if (h.decoded_size >= 0x1BC00 || std::uint64_t{h.decoded_size} + size >= 0x1BC00) {
         throw FormatError("loader image of " + std::to_string(std::uint64_t{h.decoded_size} + size) +
                           " bytes is over the first loader's limit of 0x1BC00");
+    }
     if (h.signing_key_index >= 16)
         throw FormatError("loader signature key revision " + std::to_string(h.signing_key_index) + " is over 15");
     if (h.key_index >= 6)

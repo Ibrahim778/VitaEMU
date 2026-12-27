@@ -22,7 +22,8 @@ VITAEMU_AVX2 std::size_t split_eights(const std::uint8_t* from, unsigned red, un
     const unsigned at[4] = {red, 8, blue, 24};
     std::size_t n = 0;
     for (; n + 16 <= count; n += 16) {
-        const __m256i a = load(from + 4 * n), b = load(from + 4 * n + 32);
+        const __m256i a = load(from + 4 * n);
+        const __m256i b = load(from + 4 * n + 32);
         for (unsigned i = 0; i < 4; i++) {
             const __m128i by = _mm_cvtsi32_si128(static_cast<int>(at[i]));
             const __m256i v =
@@ -45,12 +46,14 @@ VITAEMU_AVX2 std::size_t across_eights(const std::uint16_t* from, const Neighbou
 
 VITAEMU_AVX2 std::size_t down_eights(const std::int32_t* upper, const std::int32_t* lower, std::int32_t share,
                                      std::int32_t* to, std::size_t count) {
-    const __m256i above = _mm256_set1_epi32(256 - share), below = _mm256_set1_epi32(share);
+    const __m256i above = _mm256_set1_epi32(256 - share);
+    const __m256i below = _mm256_set1_epi32(share);
     std::size_t n = 0;
-    for (; n + 8 <= count; n += 8)
+    for (; n + 8 <= count; n += 8) {
         store(to + n, _mm256_srai_epi32(_mm256_add_epi32(_mm256_mullo_epi32(load(upper + n), above),
                                                          _mm256_mullo_epi32(load(lower + n), below)),
                                         16));
+    }
     return n;
 }
 
@@ -84,11 +87,13 @@ VITAEMU_AVX2 std::size_t join_eights(const std::uint16_t* red, const std::uint16
                                      std::uint32_t* to, std::size_t count) {
     std::size_t n = 0;
     for (; n + 16 <= count; n += 16) {
-        const __m256i r = _mm256_srli_epi16(load(red + n), 2), g = _mm256_srli_epi16(load(green + n), 2),
-                      b = _mm256_srli_epi16(load(blue + n), 2);
-        const __m256i low = _mm256_or_si256(r, _mm256_slli_epi16(g, 8)),
-                      high = _mm256_or_si256(b, _mm256_set1_epi16(-256));
-        const __m256i first = _mm256_unpacklo_epi16(low, high), second = _mm256_unpackhi_epi16(low, high);
+        const __m256i r = _mm256_srli_epi16(load(red + n), 2);
+        const __m256i g = _mm256_srli_epi16(load(green + n), 2);
+        const __m256i b = _mm256_srli_epi16(load(blue + n), 2);
+        const __m256i low = _mm256_or_si256(r, _mm256_slli_epi16(g, 8));
+        const __m256i high = _mm256_or_si256(b, _mm256_set1_epi16(-256));
+        const __m256i first = _mm256_unpacklo_epi16(low, high);
+        const __m256i second = _mm256_unpackhi_epi16(low, high);
         store(to + n, _mm256_permute2x128_si256(first, second, 0x20));
         store(to + n + 8, _mm256_permute2x128_si256(first, second, 0x31));
     }
@@ -124,9 +129,10 @@ void mix_across(const std::uint16_t* from, const Neighbours& of, std::int32_t* t
     if (of.apart && eights())
         n = across_eights(from, of, to, count);
 #endif
-    for (; n < count; n++)
+    for (; n < count; n++) {
         to[n] = from[of.first[n]] * static_cast<std::int32_t>(of.shares[n] & 0xFFFF) +
                 from[of.second[n]] * static_cast<std::int32_t>(of.shares[n] >> 16);
+    }
 }
 
 void mix_down(const std::int32_t* upper, const std::int32_t* lower, std::int32_t share, std::int32_t* to,
@@ -173,9 +179,10 @@ void join_row(const std::uint16_t* red, const std::uint16_t* green, const std::u
     if (eights())
         n = join_eights(red, green, blue, to, count);
 #endif
-    for (; n < count; n++)
+    for (; n < count; n++) {
         to[n] = std::uint32_t{red[n]} >> 2 | std::uint32_t{green[n]} >> 2 << 8 | std::uint32_t{blue[n]} >> 2 << 16 |
                 0xFF000000;
+    }
 }
 
 }  // namespace vitaemu

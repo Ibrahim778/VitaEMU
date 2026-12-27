@@ -70,7 +70,7 @@ public:
     // Without it all four mirrors of the video RAM are alike. With it `order` says where the bytes of the second and
     // the last (`wide`) are, 32 in a row at a time: Ge::mirrored.
     using Order = std::function<std::uint32_t(std::uint32_t offset, bool wide)>;
-    void order_mirrors(Order order);
+    void order_mirrors(const Order& order);
     const std::shared_ptr<Ram>& sram() const { return sram_; }
     const std::shared_ptr<Ram>& scratchpad() const { return scratchpad_; }
 

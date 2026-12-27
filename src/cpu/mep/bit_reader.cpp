@@ -24,7 +24,8 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
         // 33 for a code of 32 zeros, in damaged streams.
         if (rn > 33)
             return false;
-        const std::uint32_t have = std::min(rn, reg_[kExtraCount]), left = reg_[kExtraCount] - have;
+        const std::uint32_t have = std::min(rn, reg_[kExtraCount]);
+        const std::uint32_t left = reg_[kExtraCount] - have;
         reg_[kWord] = shift_left(reg_[kWord], have) | reg_[kExtra] >> left;
         reg_[kExtra] &= (1u << left) - 1;
         reg_[kExtraCount] = left;
@@ -61,7 +62,8 @@ void BitReader::push(std::uint32_t& wanted, std::uint8_t byte) {
     reg_[kStatus] = (reg_[kStatus] & ~kLast) | now;
     if (before == kZeros && byte == 3 && (reg_[kControl] & kDropEscapes))
         return;  // an emulation prevention byte: as if it had not been there
-    const std::uint32_t taken = std::min(wanted, 8u), left = 8 - taken;
+    const std::uint32_t taken = std::min(wanted, 8u);
+    const std::uint32_t left = 8 - taken;
     reg_[kWord] = reg_[kWord] << taken | byte >> left;
     reg_[kExtra] = byte & ((1u << left) - 1);
     reg_[kExtraCount] = left;

@@ -1,5 +1,6 @@
 #include "host/kit/kit_loader.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 
@@ -30,7 +31,7 @@ Bytes whole(std::uint8_t order, const Bytes& body) {
         throw std::invalid_argument("too many arguments");
     Bytes out = deci4p::packet(kFront + body.size(), 0x4000, deci4p::kNodeKit, kProtocol);
     out[kOrder] = order;
-    std::copy(body.begin(), body.end(), out.begin() + kFront);
+    std::ranges::copy(body, out.begin() + kFront);
     return out;
 }
 }  // namespace
@@ -52,7 +53,7 @@ Bytes start_program(const std::string& path, const std::vector<std::string>& arg
     const std::size_t launch = body.size();
     body.resize(launch + kLaunch);
     wr32(body, launch, static_cast<std::uint32_t>(kLaunch));
-    std::copy(app0.begin(), app0.end(), body.begin() + static_cast<std::ptrdiff_t>(launch + kLaunchApp0));
+    std::ranges::copy(app0, body.begin() + static_cast<std::ptrdiff_t>(launch + kLaunchApp0));
     return whole(kStart, body);
 }
 

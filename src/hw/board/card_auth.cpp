@@ -69,20 +69,22 @@ std::array<std::uint8_t, 8> card_media_mac(ByteSpan key24, ByteSpan message) {
 CardAuth::CardAuth(ByteSpan seed, const Identity& identity, ByteSpan certificate) : identity_(identity) {
     if (seed.size() != 32)
         throw std::invalid_argument("CardAuth needs a 32-byte seed");
-    std::copy(seed.begin(), seed.end(), seed_.begin());
+    std::ranges::copy(seed, seed_.begin());
     if (!certificate.empty()) {
         if (certificate.size() != 512)
             throw std::invalid_argument("a card certificate is 512 bytes");
         certificate_.emplace();
-        std::copy(certificate.begin(), certificate.end(), certificate_->begin());
+        std::ranges::copy(certificate, certificate_->begin());
     }
 }
 
 CardAuth CardAuth::from_file(ByteSpan seed, ByteSpan file) {
-    constexpr std::size_t kIdentity = 24, kCertificate = 512;
-    if (file.size() != kIdentity && file.size() != kIdentity + kCertificate)
+    constexpr std::size_t kIdentity = 24;
+    constexpr std::size_t kCertificate = 512;
+    if (file.size() != kIdentity && file.size() != kIdentity + kCertificate) {
         throw FormatError("a memory card's file has 24 bytes, or 536 with its certificate; this one has " +
                           std::to_string(file.size()));
+    }
     Identity id;
     std::copy_n(file.begin(), id.media_id.size(), id.media_id.begin());
     std::copy_n(file.begin() + 16, id.media_parameters.size(), id.media_parameters.begin());
@@ -103,17 +105,17 @@ std::array<std::uint8_t, 64> CardAuth::answer(ByteSpan card_challenge) {
     if (!begun_)
         throw std::logic_error("command 0x49 before 0x48");
     std::array<std::uint8_t, 64> out{};
-    std::copy(identity_.media_id.begin(), identity_.media_id.end(), out.begin());
-    std::copy(identity_.media_parameters.begin(), identity_.media_parameters.end(), out.begin() + 16);
+    std::ranges::copy(identity_.media_id, out.begin());
+    std::ranges::copy(identity_.media_parameters, out.begin() + 16);
     out[23] = identity_.capacity_exponent;
-    std::copy(card_challenge.begin(), card_challenge.end(), out.begin() + 24);
+    std::ranges::copy(card_challenge, out.begin() + 24);
     // mac over card(32) || hostChallenge(8), keyed by the derived media key; service data stays 0.
     const auto key = card_media_key(seed_, identity_.media_id);
     std::array<std::uint8_t, 40> message{};
     std::copy_n(out.begin(), 32, message.begin());
-    std::copy(host_challenge_.begin(), host_challenge_.end(), message.begin() + 32);
+    std::ranges::copy(host_challenge_, message.begin() + 32);
     const auto mac = card_media_mac(key, message);
-    std::copy(mac.begin(), mac.end(), out.begin() + 32);
+    std::ranges::copy(mac, out.begin() + 32);
     return out;
 }
 

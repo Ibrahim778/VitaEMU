@@ -23,10 +23,11 @@ inline void drag(Motion& m, int from_x, int from_y, int to_x, int to_y) {
 // Steps of the wheel, 5 degrees each; away from the user turns to the left.
 inline void turn(Motion& m, int steps) {
     int yaw = (m.yaw + 50 * steps) % 3600;
-    if (yaw > 1800)
+    if (yaw > 1800) {
         yaw -= 3600;
-    else if (yaw < -1800)
+    } else if (yaw < -1800) {
         yaw += 3600;
+    }
     m.yaw = static_cast<std::int16_t>(yaw);
 }
 

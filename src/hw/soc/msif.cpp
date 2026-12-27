@@ -55,7 +55,8 @@ unsigned Msif::clock_of(std::uint32_t select) {
 
 void Msif::after(std::uint64_t& event, Picoseconds time, std::function<void()> then) {
     drop(event);
-    const Picoseconds clock = scheduler_.now(), ends = now_() + time;
+    const Picoseconds clock = scheduler_.now();
+    const Picoseconds ends = now_() + time;
     event = scheduler_.schedule(std::max(ends, clock) - clock, [&event, then = std::move(then)] {
         event = 0;
         then();
@@ -154,18 +155,27 @@ bool Msif::fifo_ready() const {
 }
 
 void Msif::start_packet(std::uint32_t word, bool by_program) {
-    const unsigned kind = word >> 12, size = word & 0x7FF;
-    if (packet_.active)
-        return bad("packet " + hex4(word) + " while another is on its way");
+    const unsigned kind = word >> 12;
+    const unsigned size = word & 0x7FF;
+    if (packet_.active) {
+        bad("packet " + hex4(word) + " while another is on its way");
+        return;
+    }
     const bool to_stick = kind == tpc::set_registers || kind == tpc::long_command || kind == tpc::write_register ||
                           kind == tpc::write_short_data || kind == tpc::write_long_data || kind == tpc::command;
     if (!to_stick && kind != tpc::read_long_data && kind != tpc::read_short_data && kind != tpc::read_register &&
-        kind != tpc::get_interrupt)
-        return bad("packet " + hex4(word) + " is of no known kind");
-    if (!size)
-        return bad("packet " + hex4(word) + " without data");
-    if (!card_clock())
-        return bad("packet " + hex4(word) + ": the card has no clock");
+        kind != tpc::get_interrupt) {
+        bad("packet " + hex4(word) + " is of no known kind");
+        return;
+    }
+    if (!size) {
+        bad("packet " + hex4(word) + " without data");
+        return;
+    }
+    if (!card_clock()) {
+        bad("packet " + hex4(word) + ": the card has no clock");
+        return;
+    }
     packet_.kind = kind;
     packet_.size = size;
     packet_.active = true;
@@ -184,10 +194,11 @@ void Msif::send() {
             return;
         after(packet_event_, passed.clocks * period(), [this, passed] {
             packet_.sound = passed.sound;
-            if (passed.ready && !packet_.to_stick)
+            if (passed.ready && !packet_.to_stick) {
                 packet_.arrived = true;
-            else
+            } else {
                 packet_over(passed.ready);
+            }
         });
         return;
     }
@@ -195,10 +206,11 @@ void Msif::send() {
         const bool answered = exchange();
         if (diag_.stopped())
             return;
-        if (answered && !packet_.to_stick)
+        if (answered && !packet_.to_stick) {
             packet_.arrived = true;  // it is over when the last of it has been read
-        else
+        } else {
             packet_over(answered);
+        }
     });
 }
 
@@ -226,11 +238,12 @@ PacketResult Msif::pass_lines() {
         pass(*adapter_,
              {packet_.kind, packet_.to_stick, width(), 4 * patience + 2, std::span(packet_.data).first(packet_.size)},
              now_(), period());
-    if (diag_.wants(vitaemu::Channel::Emmc))
+    if (diag_.wants(vitaemu::Channel::Emmc)) {
         diag_.event(vitaemu::Channel::Emmc, "sd adapter: packet " + hex4(packet_.kind << 12 | packet_.size) +
                                                 (width() == 1 ? " on one line, " : " on four lines, ") +
                                                 std::to_string(passed.clocks) +
                                                 " clocks: " + (passed.ready ? "ready" : "nobody is ready"));
+    }
     return passed;
 }
 
@@ -249,18 +262,20 @@ std::uint32_t Msif::fifo_read() {
     if (packet_.to_stick || !fifo_ready())
         throw UnmappedOffset(name(), 0x34);  // nothing to read: a guest error
     std::uint32_t value = 0;
-    for (unsigned i = 0; i < 4; i++, packet_.moved++)
+    for (unsigned i = 0; i < 4; i++, packet_.moved++) {
         if (packet_.moved < packet_.size)
             value |= std::uint32_t{packet_.data[packet_.moved]} << 8 * i;
+    }
     return value;
 }
 
 void Msif::fifo_write(std::uint32_t value) {
     if (!packet_.active || !packet_.to_stick || packet_.moved >= rounded(packet_.size))
         throw UnmappedOffset(name(), 0x34);  // nobody wants it: a guest error
-    for (unsigned i = 0; i < 4; i++, packet_.moved++)
+    for (unsigned i = 0; i < 4; i++, packet_.moved++) {
         if (packet_.moved < packet_.size)
             packet_.data[packet_.moved] = static_cast<std::uint8_t>(value >> 8 * i);
+    }
     if (packet_.moved == rounded(packet_.size))
         send();
 }
@@ -373,9 +388,12 @@ void Msif::end_program(std::uint16_t result) {
 }
 
 void Msif::run_program() {
-    for (unsigned n = 0; instruction(); n++)
-        if (n == kPatience)
-            return bad("a program that never waits and never ends");
+    for (unsigned n = 0; instruction(); n++) {
+        if (n == kPatience) {
+            bad("a program that never waits and never ends");
+        }
+        return;
+    }
 }
 
 // A packet of the program's own, `words` long with its instruction; `then` takes what came.
@@ -383,8 +401,10 @@ void Msif::run_packet(unsigned words, std::function<void()> then) {
     const std::uint16_t word = program_[address_ + 1 & 0xFF];
     address_ = static_cast<std::uint16_t>(address_ + words);
     // It learns from the status that a packet is over by reading it away.
-    if (!(control_ & kReadClears))
-        return end_program(kEnded | kPacketFailed);
+    if (!(control_ & kReadClears)) {
+        end_program(kEnded | kPacketFailed);
+        return;
+    }
     start_packet(word, true);
     if (diag_.stopped())
         return;
@@ -400,8 +420,10 @@ void Msif::run_packet(unsigned words, std::function<void()> then) {
         packet_.active = false;
         if (diag_.stopped())
             return;
-        if (!answered)
-            return end_program(kEnded | kPacketFailed);
+        if (!answered) {
+            end_program(kEnded | kPacketFailed);
+            return;
+        }
         then();
         if (!diag_.stopped())
             run_program();
@@ -460,7 +482,7 @@ bool Msif::instruction() {
                 bad("a program sends a command that was not written");
                 return false;
             }
-            std::copy(long_command_.begin(), long_command_.end(), packet_.data.begin());
+            std::ranges::copy(long_command_, packet_.data.begin());
             long_command_size_ = 0;
             run_packet(2, [] {});
             return false;
@@ -588,7 +610,7 @@ std::uint32_t Msif::read(Addr offset, unsigned size) {
     if (size == 4 && offset == 0xA0)
         return interface_;
     constexpr Addr kHalves[] = {0x00, 0x02, 0x04, 0x08, 0x10, 0x16, 0x30, 0x3C};
-    if (size != 2 || std::find(std::begin(kHalves), std::end(kHalves), offset) == std::end(kHalves))
+    if (size != 2 || std::ranges::find(kHalves, offset) == std::end(kHalves))
         throw UnmappedOffset(name(), offset);
     return half(offset);
 }
@@ -622,8 +644,10 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         break;
     case 0x02:
         need(2);
-        if (running_)
-            return bad("a new address while a program runs");
+        if (running_) {
+            bad("a new address while a program runs");
+            return;
+        }
         if (known(0xFF))
             address_ = static_cast<std::uint16_t>(value);
         break;
@@ -645,21 +669,27 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         break;
     case 0x20:
         need(2);
-        if (running_)
-            return bad("a program is written while one runs");
+        if (running_) {
+            bad("a program is written while one runs");
+            return;
+        }
         program_[address_ & 0xFF] = static_cast<std::uint16_t>(value);
         address_ = address_ + 1 & 0xFF;
         break;
     case 0x24:
         need(1);
-        if (long_command_size_ == long_command_.size())
-            return bad("a command of more than 7 bytes for a program");
+        if (long_command_size_ == long_command_.size()) {
+            bad("a command of more than 7 bytes for a program");
+            return;
+        }
         long_command_[long_command_size_++] = static_cast<std::uint8_t>(value);
         break;
     case 0x30:
         need(2);
-        if (running_)
-            return bad("a packet while a program runs");
+        if (running_) {
+            bad("a packet while a program runs");
+            return;
+        }
         command_ = static_cast<std::uint16_t>(value);
         start_packet(value, false);
         break;
@@ -673,10 +703,11 @@ void Msif::write(Addr offset, unsigned size, std::uint32_t value) {
         break;
     case 0x3C:
         need(2);
-        if (value & kReset)
+        if (value & kReset) {
             reset_host();
-        else
+        } else {
             control_ = static_cast<std::uint16_t>(value);
+        }
         break;
     case 0x80:
     case 0x84:

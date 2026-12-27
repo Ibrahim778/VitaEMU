@@ -57,9 +57,10 @@ constexpr std::uint32_t kInitiatorError = 1u << 28, kAnother = 1u << 31, kHole =
 constexpr std::uint32_t kWrite = 1, kRead = 2;
 
 int bus_of(Addr addr) {
-    for (const auto& row : kBusRows)
+    for (const auto& row : kBusRows) {
         if (addr >= row.base && addr - row.base < row.count * kBusSize)
             return static_cast<int>(row.bit + (addr - row.base) / kBusSize);
+    }
     return -1;
 }
 }  // namespace
@@ -84,25 +85,30 @@ bool BusErrors::known(Addr addr) {
         const Addr word = offset % kAgentSize & ~Addr{4};
         return word == 0 || word == 0x18 || word == 0x20 || word == kStatus || word == kLog || word == kLogAddress;
     }
-    for (const Addr side : {Addr{0}, kSecure})
+    for (const Addr side : {Addr{0}, kSecure}) {
         if (addr == kDevices[0] + side || addr == kDevices[1] + side || addr == kBuses + side)
             return true;
-    for (const Target& t : kTargets)
-        for (unsigned side = 0; side < 2; side++)
+    }
+    for (const Target& t : kTargets) {
+        for (unsigned side = 0; side < 2; side++) {
             if (addr == t.address[side] || addr == t.attribute[side])
                 return true;
-    const Addr page = addr & ~Addr{0xFFF}, offset = addr & 0xFFF;
+        }
+    }
+    const Addr page = addr & ~Addr{0xFFF};
+    const Addr offset = addr & 0xFFF;
     if (page ==
-        kPervasive2)  // of memories inside the chip, and what Venezia was refused; the VIP's are with its other words
+        kPervasive2) {  // of memories inside the chip, and what Venezia was refused; the VIP's are with its other words
         return (offset >= 0xD00 && offset < 0xD80 && (offset % 0x10 == 4 || offset % 0x10 == 8)) ||
                (offset >= 0x348 && offset < 0x354);
+    }
     // Of the bridge to the PSP's registers, the side that Kermit does not have
     return page == 0xE8001000 && (offset == 0x108 || (offset >= 0x110 && offset < 0x120));
 }
 
 void BusErrors::note(const Master& master, Addr addr, bool write, bool secure) {
     noted_++;
-    for (const Target& t : kTargets)
+    for (const Target& t : kTargets) {
         if (addr >= t.base && addr - t.base < t.size) {
             std::uint32_t& devices = words_[kDevices[t.word] + (secure ? kSecure : 0)];
             if (!(devices & t.bit)) {
@@ -111,8 +117,10 @@ void BusErrors::note(const Master& master, Addr addr, bool write, bool secure) {
                 words_[t.attribute[secure]] =
                     std::uint32_t{master.id} << 16 | (write ? kWrite : kRead) << 8 | 1;  // 1: nothing is there
             }
-            return line(secure);
+            line(secure);
+            return;
         }
+    }
     std::uint32_t& log = words_[master.agent + kLog];
     if (log) {
         log |= kAnother;
@@ -151,11 +159,12 @@ bool BusErrors::write(Addr addr, unsigned size, std::uint32_t value) {
         const Addr bus = addr & ~(kBusSize - 1);
         std::uint32_t& flags = words_[bus + kFlags];
         flags &= ~(4u << 3 * ((addr % kBusSize - kInitiators) / kAgentSize));
-        if (!flags)
+        if (!flags) {
             for (const bool secure : {false, true}) {
                 words_[kBuses + (secure ? kSecure : 0)] &= ~(1u << bus_of(addr));
                 line(secure);
             }
+        }
     }
     return true;
 }

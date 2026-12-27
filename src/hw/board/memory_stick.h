@@ -40,7 +40,7 @@ public:
     // An ordinary SD card instead, of up to 2 TB less a block. No real slot takes one: the adapter
     // that would be between them is part of this. It has no proof either.
     struct SdCard {};
-    MemoryStick(std::shared_ptr<BlockDevice> storage, Diagnostics& diag, SdCard);
+    MemoryStick(const std::shared_ptr<BlockDevice>& storage, Diagnostics& diag, SdCard /*unused*/);
 
     void set_power(bool on);  // it begins anew with each supply: on the serial bus
     bool powered() const { return power_; }

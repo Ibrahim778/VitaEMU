@@ -69,7 +69,7 @@ std::uint16_t stick_level(unsigned axis, std::uint8_t at) {
 }
 
 bool all_erased(ByteSpan data) {
-    return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0xFF; });
+    return std::ranges::all_of(data, [](std::uint8_t b) { return b == 0xFF; });
 }
 
 struct RomSize : Device {
@@ -79,7 +79,9 @@ struct RomSize : Device {
             throw UnmappedOffset(name(), offset);
         return 4 * K0rCpu::kFlashSize / FlashLibrary::kBlockSize >> 8 * offset & (size == 1 ? 0xFF : 0xFFFF);
     }
-    void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
+    void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+        throw UnmappedOffset(name(), offset);
+    }
 };
 
 struct Stored {
@@ -150,7 +152,7 @@ struct ErnieBoard::Parts {
     K0rMultiplier multiplier{registers, interrupts, scheduler};
     TouchPanel touch[2]{{0, diag}, {1, diag}};
     FlashLibrary library{config.flash, ram, registers, cpu, diag};
-    std::uint8_t pins[kPorts];  // what an input reads
+    std::uint8_t pins[kPorts]{};  // what an input reads
     bool power = false, link = false, soc = false, held = false, early = false, done = false, memory_kept = false;
     std::function<void(bool)> on_done, on_soc;
     std::function<void(bool, bool)> on_motion;
@@ -160,9 +162,9 @@ struct ErnieBoard::Parts {
     Controls controls;
 
     Parts(ErnieConfig c, Diagnostics& d) : diag(d), config(checked(std::move(c))) {
-        std::fill(std::begin(pins), std::end(pins), std::uint8_t{0xFF});
+        std::ranges::fill(pins, std::uint8_t{0xFF});
         const Bytes kept = make_kept_ram(config.scratchpad, config.clock);
-        std::copy(kept.begin(), kept.end(), ram.begin() + (kKeptRamBase - K0rCpu::kRamBase));
+        std::ranges::copy(kept, ram.begin() + (kKeptRamBase - K0rCpu::kRamBase));
         add_ports();
         add_clock();
         for (const Stored& s : kStored)
@@ -202,7 +204,8 @@ struct ErnieBoard::Parts {
         i2c.attach(0xA4, battery_chip);
         host.on_channel2 = [this](bool on) { touch_link.enable(on); };
         touch_link.on_byte = [this](std::uint8_t sent) {
-            const std::uint8_t a = touch[0].exchange(sent), b = touch[1].exchange(sent);
+            const std::uint8_t a = touch[0].exchange(sent);
+            const std::uint8_t b = touch[1].exchange(sent);
             return static_cast<std::uint8_t>(a & b);  // one that is not selected leaves the line high
         };
         registers.map(bus);
@@ -304,7 +307,8 @@ struct ErnieBoard::Parts {
     }
 
     void motion_changed() {
-        const bool power_now = power_controller.value(0xA2) & 0x80, reset_now = !drives_high(6, 3);
+        const bool power_now = power_controller.value(0xA2) & 0x80;
+        const bool reset_now = !drives_high(6, 3);
         if (power_now == motion_power && reset_now == motion_reset)
             return;
         motion_power = power_now;
@@ -356,7 +360,7 @@ struct ErnieBoard::Parts {
     }
 
     void set_controls(const Controls& next) {
-        for (const auto& b : kButtons)
+        for (const auto& b : kButtons) {
             if ((next.buttons ^ controls.buttons) & b.button) {
                 if (early && b.button == button::power)
                     continue;  // it goes down when the board says so
@@ -370,17 +374,21 @@ struct ErnieBoard::Parts {
                 if (b.button == button::ps)
                     interrupts.pin_edge(kPsPin, up);
             }
-        for (unsigned axis = 0; axis < next.sticks.size(); axis++)
+        }
+        for (unsigned axis = 0; axis < next.sticks.size(); axis++) {
             if (next.sticks[axis] != controls.sticks[axis])
                 adc.set_level(kSticks[axis].channel, stick_level(axis, next.sticks[axis]));
+        }
         const auto fingers = [](TouchPanel& panel, const auto& now, const auto& before, unsigned top, unsigned bottom) {
-            for (unsigned id = 0; id < now.size(); id++)
+            for (unsigned id = 0; id < now.size(); id++) {
                 if (const Controls::Finger& f = now[id]; f != before[id]) {
-                    if (f.down)
+                    if (f.down) {
                         panel.down(id, {.x = f.x, .y = std::clamp<unsigned>(f.y, top, bottom) - top});
-                    else
+                    } else {
                         panel.up(id);
+                    }
                 }
+            }
         };
         fingers(touch[0], next.front, controls.front, 0, 1087);
         fingers(touch[1], next.back, controls.back, Controls::kBackTop, Controls::kBackBottom);
@@ -391,10 +399,11 @@ struct ErnieBoard::Parts {
         if ((next.jack == Jack::empty) != (controls.jack == Jack::empty))
             pins[kJackPort] ^= 1u << kJackBit;
         const bool charged = next.battery.turn != controls.battery.turn;
-        if (!cell && (charged || next.charger != controls.charger))
+        if (!cell && (charged || next.charger != controls.charger)) {
             use_cell(charged ? next.battery.percent : config.battery.percent);
-        else if (charged)
+        } else if (charged) {
             cell->set_percent(next.battery.percent);
+        }
         controls = next;
         if (cell)
             show_cell();
@@ -468,8 +477,10 @@ struct ErnieBoard::Parts {
                                  [this](std::uint16_t value, std::uint16_t) {
                                      if (!config.device_times)
                                          return;
-                                     if (value & 0x40 || (value & 7) > 5)
-                                         return registers.unsupported(kCkc, "a clock whose speed is not modelled");
+                                     if (value & 0x40 || (value & 7) > 5) {
+                                         registers.unsupported(kCkc, "a clock whose speed is not modelled");
+                                         return;
+                                     }
                                      clock = cpu_clock(value);
                                  }});
         registers.add(kOsmc, {.name = "OSMC", .write = [this](std::uint16_t value, std::uint16_t old) {
@@ -531,8 +542,9 @@ ErnieBoard::ErnieBoard(ErnieConfig config, ByteSpan state, Diagnostics& diagnost
     if (percent && parts_->cell) {
         parts_->cell->set_percent(*percent);
         parts_->show_cell();
-    } else if (percent)
+    } else if (percent) {
         parts_->use_cell(*percent);
+    }
 }
 ErnieBoard::~ErnieBoard() = default;
 
@@ -543,10 +555,11 @@ std::unique_ptr<ErnieBoard> ErnieBoard::anew(bool button) const {
     config.clock = kept.clock;
     config.power_button = button;
     config.battery_percent.reset();
-    if (parts_->cell)
+    if (parts_->cell) {
         config.battery_percent = battery().percent;
-    else
+    } else {
         config.battery = battery();
+    }
     config.from = now();
     auto board = std::make_unique<ErnieBoard>(std::move(config), parts_->diag);
     board->set_controls(parts_->controls);
@@ -609,8 +622,8 @@ const Battery& ErnieBoard::battery() const { return parts_->battery_chip.battery
 bool ErnieBoard::charging_light() const { return parts_->battery_chip.light(); }
 TouchPanel& ErnieBoard::touch(unsigned panel) { return parts_->touch[panel]; }
 ErnieBoard::Memory ErnieBoard::memory() const {
-    const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize),
-                   pad = kept.subspan(kKeptScratchpad);
+    const ByteSpan kept = sub(parts_->ram, kKeptRamBase - K0rCpu::kRamBase, kKeptRamSize);
+    const ByteSpan pad = kept.subspan(kKeptScratchpad);
     return {read_nvs_journal(sub(parts_->config.flash, kNvsJournalBase, kNvsJournalSize)),
             Bytes(pad.begin(), pad.end()), rd32(kept, kKeptClock)};
 }

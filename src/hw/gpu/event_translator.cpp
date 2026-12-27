@@ -75,7 +75,7 @@ private:
             return {};  // an output register: there are none
         return Operand{bank == 0 ? Operand::Temporary : bank == 2 ? Operand::Primary : Operand::Shared, n, index};
     }
-    Maybe source(bool extended, std::uint32_t bank, std::uint32_t n) const {
+    static Maybe source(bool extended, std::uint32_t bank, std::uint32_t n) {
         if (!extended)
             return bank_of(bank, n);
         if (bank == 2)
@@ -114,20 +114,23 @@ private:
         return {base, from, r11, 2};
     }
     void get(Reg to, const Operand& o, int more = 0) {
-        if (o.kind == Operand::Number)
+        if (o.kind == Operand::Number) {
             e_.mov(to, o.n);
-        else if (o.kind == Operand::Pipe)
+        } else if (o.kind == Operand::Pipe) {
             e_.load(to, of_task(&model().pipe));
-        else
+        } else {
             e_.load(to, place(o, more));
+        }
     }
     // Where a result goes. False: nowhere that is known
     bool put(Reg from) {
-        const std::uint32_t bank = h(1, 0), n = l(27, 21);
+        const std::uint32_t bank = h(1, 0);
+        const std::uint32_t n = l(27, 21);
         if (bit(19) && bank == 2) {
-            for (unsigned k = 0; k < 2; k++)
+            for (unsigned k = 0; k < 2; k++) {
                 if (n >> k & 1)
                     e_.store(of_task(&model().index[k]), from);
+            }
             return (n & 3) != 0;
         }
         if (bit(19) ? bank != 0 : bank == 1)
@@ -139,7 +142,8 @@ private:
         return true;
     }
     bool can_put() const {
-        const std::uint32_t bank = h(1, 0), n = l(27, 21);
+        const std::uint32_t bank = h(1, 0);
+        const std::uint32_t n = l(27, 21);
         return bit(19) || bank != 3 || (n >> 5 & 3) != 1;
     }
 
@@ -246,7 +250,9 @@ private:
 const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator::Block& block) {
     e_.align(16);
     entry_ = e_.here();
-    Label &too_short = label(), &look = label(), &good = label();
+    Label& too_short = label();
+    Label& look = label();
+    Label& good = label();
     e_.alu(Alu::Cmp, kLeft, 0x7FFFFFFFu);
     std::uint8_t* const size = e_.here() - 4;
     e_.jump(If::Less, too_short);
@@ -278,8 +284,8 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     std::memcpy(size, &done_, 4);
     if (!finished_)
         go_to(first_ + done_, done_);
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     e_.bind(look);
     e_.mov64(rcx, kOwner);
     e_.address(rdx, &block);
@@ -327,10 +333,11 @@ void EventWriter::shift(Shift how, bool turns) {
 bool EventWriter::bits(std::uint32_t group, Label& skip) {
     const Maybe a = second();
     Maybe b;
-    if (bit(16) && l(29, 28) == 2)
+    if (bit(16) && l(29, 28) == 2) {
         b = Operand{Operand::Number, std::rotl(l(6, 0) | l(20, 14) << 7 | h(5, 4) << 14, static_cast<int>(h(10, 6)))};
-    else if (!h(10, 4) && !l(20, 14))
+    } else if (!h(10, 4) && !l(20, 14)) {
         b = third();
+    }
     if (!only(0x7F4F'0FFB) || bit(18) || !a || !b || !can_put() || (group == 0x0B && bit(3)) ||
         !unless(h(26, 24), skip))
         return false;
@@ -348,9 +355,15 @@ bool EventWriter::bits(std::uint32_t group, Label& skip) {
 }
 
 bool EventWriter::test(Label& skip) {
-    const Maybe a = second(), b = third();
-    const std::uint32_t unit = l(19, 18), what = l(17, 14), zero = h(9, 8), sign = h(11, 10);
-    const bool whole = unit == 3 && what <= 4, halves = unit == 1 && (what == 7 || what == 10), keeps = low_ >> 20 & 1;
+    const Maybe a = second();
+    const Maybe b = third();
+    const std::uint32_t unit = l(19, 18);
+    const std::uint32_t what = l(17, 14);
+    const std::uint32_t zero = h(9, 8);
+    const std::uint32_t sign = h(11, 10);
+    const bool whole = unit == 3 && what <= 4;
+    const bool halves = unit == 1 && (what == 7 || what == 10);
+    const bool keeps = low_ >> 20 & 1;
     if (!only(0x4F4B'0F8F) || !a || !b || !(whole || halves) || !bit(7) || zero == 3 || sign == 3 ||
         (keeps && !can_put()) || !unless(h(26, 24), skip))
         return false;
@@ -395,7 +408,9 @@ bool EventWriter::test(Label& skip) {
 
 // A half by a half, and a sum; whether they have a sign, numbers of seven bits too.
 bool EventWriter::product_of_halves(Label& skip) {
-    const Maybe a = first(false), b = second(), c = third();
+    const Maybe a = first(false);
+    const Maybe b = second();
+    const Maybe c = third();
     if (!only(0xAF6F'0887) || bit(18) || !a || !b || !c || !can_put() || !unless(h(26, 25), skip, 2))
         return false;
     const auto take = [&](Reg to, Operand o, unsigned down) {
@@ -416,15 +431,18 @@ bool EventWriter::product_of_halves(Label& skip) {
 
 // 32 bits by 32 bits, in two steps.
 bool EventWriter::product(Label& skip) {
-    const Maybe a = first(bit(15)), b = second(), c = third();
+    const Maybe a = first(bit(15));
+    const Maybe b = second();
+    const Maybe c = third();
     if (!only(0xD75F'8387) || bit(18) || !a || !b || !c || !can_put() || !unless(h(26, 24), skip))
         return false;
     get(rax, *a);
     get(rcx, *b);
-    if (bit(20))
+    if (bit(20)) {
         e_.shift(Shift::Shr, rax, 16);
-    else
+    } else {
         e_.zero16(rax, rax);
+    }
     e_.imul(rax, rcx);
     if (bit(20))
         e_.shift(Shift::Shl, rax, 16);
@@ -436,7 +454,9 @@ bool EventWriter::product(Label& skip) {
 }
 
 bool EventWriter::both_halves(Label& skip) {
-    const Maybe a = first(false), b = second(), c = third();
+    const Maybe a = first(false);
+    const Maybe b = second();
+    const Maybe c = third();
     if (!only(0xA66F'7947) || bit(18) || !a || !b || !c || !can_put())
         return false;
     if (h(14, 12)) {  // for several registers
@@ -470,9 +490,14 @@ bool EventWriter::both_halves(Label& skip) {
 
 // Words, or halves or bytes, of memory: see EventCore::step. esi: where, edi: where the address moves on to.
 bool EventWriter::memory(bool stores, Label& skip) {
-    const bool several = !bit(21), moves = bit(9);
-    const Maybe base = first(bit(18)), more = second(), other = third();
-    const unsigned size = h(5, 4), bytes = 4u >> size, times = h(15, 12) + 1;
+    const bool several = !bit(21);
+    const bool moves = bit(9);
+    const Maybe base = first(bit(18));
+    const Maybe more = second();
+    const Maybe other = third();
+    const unsigned size = h(5, 4);
+    const unsigned bytes = 4u >> size;
+    const unsigned times = h(15, 12) + 1;
     if (!only(stores ? 0xF767'F23E : 0xEF6F'F2BF, stores ? 0xF01F'FFFF : ~0u) || !base || !more || !other ||
         size == 3 || (size && several))
         return false;
@@ -663,8 +688,10 @@ bool EventWriter::special(Label& skip) {
         return true;
     }
     case 6: {
-        const bool known = bit(16) && l(29, 28) == 2, writes = bit(19);
-        const Maybe by = known ? Maybe{Operand{Operand::Number, 0}} : third(), value = second();
+        const bool known = bit(16) && l(29, 28) == 2;
+        const bool writes = bit(19);
+        const Maybe by = known ? Maybe{Operand{Operand::Number, 0}} : third();
+        const Maybe value = second();
         const std::uint32_t number = known ? l(20, 14) << 7 | l(6, 0) : l(20, 14);
         if (!only(0xFE2B'0E01) || !by || (writes && (l(27, 21) || !value)) ||
             (writes && known && owner_.core_.world_.timed(4 * number)) || !unless(how, skip))
@@ -694,7 +721,7 @@ bool EventWriter::special(Label& skip) {
 
 std::uint32_t EventTranslator::check(EventTranslator* t, Block* block) {
     const std::uint8_t* const code = t->code_at(block->address);
-    if (!code || std::memcmp(code, block->words.data(), 8 * block->words.size()))
+    if (!code || std::memcmp(code, block->words.data(), 8 * block->words.size()) != 0)
         return 0;
     block->checked = t->epoch_;
     return 1;
@@ -819,7 +846,7 @@ std::uint64_t EventTranslator::run(EventCore::Task& task, std::uint64_t most) {
         auto& place = places_.find(name);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == places_.kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<0>::kNever || place.seen++ < patience)
                 break;
             try {
                 code = translate(name, task.base);

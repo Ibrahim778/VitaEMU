@@ -31,10 +31,11 @@ void MepControlBus::evaluate() {
 void MepControlBus::set_line(unsigned line, bool level) {
     if (line >= 32)
         return;
-    if (level)
+    if (level) {
         lines_ |= 1u << line;
-    else
+    } else {
         lines_ &= ~(1u << line);
+    }
     evaluate();
 }
 

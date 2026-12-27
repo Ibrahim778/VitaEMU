@@ -49,9 +49,10 @@ void GlobalTimer::arrange() {
     if (!(control_ & kEnable))
         return;
     std::uint64_t next = UINT64_MAX;
-    for (const Comparator& c : comparators_)
+    for (const Comparator& c : comparators_) {
         if ((c.control & kCompare) && c.at > counted_ && (!c.reached || (c.control & kAgain)))
             next = std::min(next, c.at - counted_);
+    }
     const std::uint64_t divider = (control_ >> 8) + 1;
     if (next > UINT64_MAX / 2 / periph_clock::kPicoseconds / divider)
         return;  // months away, or nothing

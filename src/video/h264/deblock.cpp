@@ -28,10 +28,19 @@ struct Edge {
 
 // v: p3 p2 p1 p0 q0 q1 q2 q3, a lane a line.
 void filter(__m128i v[8], const Edge& edge, bool chroma) {
-    const __m128i p3 = v[0], p2 = v[1], p1 = v[2], p0 = v[3], q0 = v[4], q1 = v[5], q2 = v[6], q3 = v[7];
-    const __m128i alpha = constant(edge.alpha), beta = constant(edge.beta);
+    const __m128i p3 = v[0];
+    const __m128i p2 = v[1];
+    const __m128i p1 = v[2];
+    const __m128i p0 = v[3];
+    const __m128i q0 = v[4];
+    const __m128i q1 = v[5];
+    const __m128i q2 = v[6];
+    const __m128i q3 = v[7];
+    const __m128i alpha = constant(edge.alpha);
+    const __m128i beta = constant(edge.beta);
     __m128i mask = _mm_and_si128(below(p0, q0, alpha), _mm_and_si128(below(p1, p0, beta), below(q1, q0, beta)));
-    const __m128i two = constant(2), four = constant(4);
+    const __m128i two = constant(2);
+    const __m128i four = constant(4);
     if (edge.strong) {
         if (chroma) {
             v[3] = pick(mask, _mm_srai_epi16(add(add(add(p1, p1), add(p0, q1)), two), 2), p0);
@@ -57,11 +66,13 @@ void filter(__m128i v[8], const Edge& edge, bool chroma) {
     }
     const __m128i tc0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(edge.tc0));
     mask = _mm_and_si128(mask, _mm_cmpgt_epi16(tc0, constant(-1)));
-    const __m128i ap = _mm_and_si128(mask, below(p2, p0, beta)), aq = _mm_and_si128(mask, below(q2, q0, beta));
+    const __m128i ap = _mm_and_si128(mask, below(p2, p0, beta));
+    const __m128i aq = _mm_and_si128(mask, below(q2, q0, beta));
     const __m128i tc = chroma ? add(tc0, constant(1)) : sub(sub(tc0, ap), aq);  // a true lane is -1
     __m128i delta = add(add(_mm_slli_epi16(sub(q0, p0), 2), sub(p1, q1)), four);
     delta = _mm_and_si128(mask, within(_mm_srai_epi16(delta, 3), tc));
-    const __m128i most = constant(255), least = _mm_setzero_si128();
+    const __m128i most = constant(255);
+    const __m128i least = _mm_setzero_si128();
     v[3] = _mm_max_epi16(least, _mm_min_epi16(most, add(p0, delta)));
     v[4] = _mm_max_epi16(least, _mm_min_epi16(most, sub(q0, delta)));
     if (chroma)
@@ -76,7 +87,8 @@ void filter(__m128i v[8], const Edge& edge, bool chroma) {
 }
 
 void transpose(__m128i v[8]) {  // 8 x 8 of 16 bits
-    __m128i a[8], b[8];
+    __m128i a[8];
+    __m128i b[8];
     for (int i = 0; i < 4; i++) {
         a[2 * i] = _mm_unpacklo_epi16(v[2 * i], v[2 * i + 1]);
         a[2 * i + 1] = _mm_unpackhi_epi16(v[2 * i], v[2 * i + 1]);
@@ -116,11 +128,15 @@ void lines(std::uint8_t* q, int across, int along, const Edge& edge, bool chroma
 
 // Whether block `q` of `b` and block `p` of `a` move differently enough to be an edge.
 bool moves(const MbInfo& a, int p, const MbInfo& b, int q, bool fields, int least_y) {
-    const int pq = (p / 8) * 2 + (p % 4) / 2, qq = (q / 8) * 2 + (q % 4) / 2;
+    const int pq = (p / 8) * 2 + (p % 4) / 2;
+    const int qq = (q / 8) * 2 + (q % 4) / 2;
     const unsigned shift = fields ? 0 : 2;
-    const std::uint32_t p0 = a.refid[0][pq] >> shift, p1 = a.refid[1][pq] >> shift;
-    const std::uint32_t q0 = b.refid[0][qq] >> shift, q1 = b.refid[1][qq] >> shift;
-    const bool straight = p0 == q0 && p1 == q1, crossed = p0 == q1 && p1 == q0;
+    const std::uint32_t p0 = a.refid[0][pq] >> shift;
+    const std::uint32_t p1 = a.refid[1][pq] >> shift;
+    const std::uint32_t q0 = b.refid[0][qq] >> shift;
+    const std::uint32_t q1 = b.refid[1][qq] >> shift;
+    const bool straight = p0 == q0 && p1 == q1;
+    const bool crossed = p0 == q1 && p1 == q0;
     if (!straight && !crossed)
         return true;
     const auto differ = [least_y](const std::int16_t* x, const std::int16_t* y) {
@@ -152,7 +168,8 @@ void line(std::uint8_t* q, int across, const Edge& edge, bool chroma) {
 // The thresholds of an edge between two quantizers; false: nothing to filter.
 bool thresholds(const State& s, const SliceInfo& slice, const MbInfo& p, const MbInfo& q, int plane, Edge& edge,
                 int& index) {
-    int qpp = p.qp, qpq = q.qp;
+    int qpp = p.qp;
+    int qpq = q.qp;
     if (plane) {
         const int offset = plane == 1 ? s.set.cb_qp_offset : s.set.cr_qp_offset;
         qpp = kChromaQp[clip3(0, 51, qpp + offset)];
@@ -169,7 +186,7 @@ bool thresholds(const State& s, const SliceInfo& slice, const MbInfo& p, const M
 // it; `at_edge` is the first sample behind it.
 void edge_of(const State& s, const SliceInfo& slice, const MbInfo& p, const MbInfo& q, int plane,
              const std::uint8_t (&strength)[4], std::uint8_t* at_edge, int step, int along) {
-    Edge edge;
+    Edge edge{};
     int index;
     edge.strong = strength[0] == 4;
     if (!thresholds(s, slice, p, q, plane, edge, index))
@@ -212,7 +229,7 @@ void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3]
                 (p.flags | q.flags) & kIntra                                                              ? 4
                 : has_coefficients(q, (n * luma / 4) * 4) || has_coefficients(p, (in * luma / 4) * 4 + 3) ? 2
                                                                                                           : 1;
-            Edge edge;
+            Edge edge{};
             int index;
             edge.strong = bs == 4;
             if (!thresholds(s, slice, p, q, plane, edge, index))
@@ -229,9 +246,11 @@ void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3]
 // The macroblock at (x, y) of the frame's (field picture: the field's) grid.
 void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice) {
     const MbInfo& q = s.mbs[y * s.width + x];
-    const bool mbaff = s.set.mbaff, field = q.flags & kFieldMb;
+    const bool mbaff = s.set.mbaff;
+    const bool field = q.flags & kFieldMb;
     const bool pair_field = mbaff && field;
-    const unsigned k = mbaff ? y & 1 : 0, py = mbaff ? y >> 1 : y;
+    const unsigned k = mbaff ? y & 1 : 0;
+    const unsigned py = mbaff ? y >> 1 : y;
     const auto usable = [&](const MbInfo& m) {
         return m.slice >= s.first_number && (slice.disable != 2 || m.slice == q.slice);
     };
@@ -242,10 +261,11 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
         if (direction == 0 && x > 0) {
             const MbInfo& m = s.mbs[y * s.width + x - 1];
             if (usable(m)) {
-                if (mbaff && static_cast<bool>(m.flags & kFieldMb) != field)
+                if (mbaff && static_cast<bool>(m.flags & kFieldMb) != field) {
                     mixed_left(s, slice, planes, x, y);
-                else
+                } else {
                     outside = &m;
+                }
             }
         } else if (direction == 1) {
             if (!mbaff) {
@@ -257,10 +277,11 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
                 const MbInfo* pair = &s.mbs[(py * 2 - 2) * s.width + x];
                 const bool above_field = pair->flags & kFieldMb;
                 mixed = above_field != field;
-                if (!field && above_field)
+                if (!field && above_field) {
                     two = pair;
-                else
+                } else {
                     outside = pair + (above_field == field && field ? k : 1) * s.width;
+                }
             }
         }
         // The planes' samples of this macroblock: a pair's field macroblock has every other row.
@@ -293,7 +314,8 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
                 std::uint8_t strength[4];
                 strength_of(p, 0, strength);
                 for (int plane = 0; plane < 3; plane++) {
-                    const int size = plane ? 8 : 16, stride = planes[plane].stride;
+                    const int size = plane ? 8 : 16;
+                    const int stride = planes[plane].stride;
                     edge_of(s, slice, p, q, plane, strength, origin(plane, size) + f * stride, stride * 2, 1);
                 }
             }
@@ -312,7 +334,8 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
             for (int plane = 0; plane < (e & 1 ? 1 : 3); plane++) {
                 const int size = plane ? 8 : 16;
                 const int stride = planes[plane].stride * (pair_field ? 2 : 1);
-                const int step = direction == 0 ? 1 : stride, along = direction == 0 ? stride : 1;
+                const int step = direction == 0 ? 1 : stride;
+                const int along = direction == 0 ? stride : 1;
                 edge_of(s, slice, p, q, plane, strength, origin(plane, size) + e * (plane ? 2 : 4) * step, step, along);
             }
         }

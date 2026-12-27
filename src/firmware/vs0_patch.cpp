@@ -16,7 +16,7 @@ std::string checked_path(std::string_view path) {
         const std::size_t end = std::min(path.find('/', at), path.size());
         const std::string_view part = path.substr(at, end - at);
         const bool plain =
-            std::all_of(part.begin(), part.end(), [](char c) { return c >= ' ' && c <= '~' && c != '\\' && c != ':'; });
+            std::ranges::all_of(part, [](char c) { return c >= ' ' && c <= '~' && c != '\\' && c != ':'; });
         if (part.empty() || !plain || part.back() == '.' || part.back() == ' ')
             throw FormatError("\"" + std::string(path) + "\" is not a path that can be put on vs0");
         at = end + 1;
@@ -48,7 +48,7 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
     std::vector<TarEntry> entries;
     for (std::uint64_t at = 0;;) {
         const ByteSpan header = sub(archive, at, kBlock);  // the end is a block of zeros
-        if (std::all_of(header.begin(), header.end(), [](std::uint8_t b) { return b == 0; }))
+        if (std::ranges::all_of(header, [](std::uint8_t b) { return b == 0; }))
             return entries;
         std::uint32_t sum = 0;
         for (std::size_t i = 0; i < kBlock; i++)
@@ -108,12 +108,13 @@ Vs0List read_vs0_list(ByteSpan text) {
             throw bad();
         const std::string_view tail = line.substr(line.size() - 6);
         Vs0Entry entry;
-        if (tail == ":755:K" || tail == ":755:F")
+        if (tail == ":755:K" || tail == ":755:F") {
             entry.mode = 0755;
-        else if (tail == ":750:K" || tail == ":750:F")
+        } else if (tail == ":750:K" || tail == ":750:F") {
             entry.mode = 0750;
-        else
+        } else {
             throw bad();
+        }
         entry.directory = tail.back() == 'K';
         std::string_view path = line.substr(1, line.size() - 7);
         if (path.empty() || entry.directory != (path.back() == '/'))

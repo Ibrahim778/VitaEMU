@@ -12,18 +12,20 @@ std::uint64_t Scheduler::schedule(Picoseconds delay, std::function<void()> fn) {
 }
 
 void Scheduler::cancel(std::uint64_t id) {
-    for (auto it = events_.begin(); it != events_.end(); ++it)
+    for (auto it = events_.begin(); it != events_.end(); ++it) {
         if (it->first.second == id) {
             events_.erase(it);
             look();
             return;
         }
+    }
 }
 
 std::optional<Picoseconds> Scheduler::due(std::uint64_t id) const {
-    for (const auto& [key, fn] : events_)
+    for (const auto& [key, fn] : events_) {
         if (key.second == id)
             return key.first;
+    }
     return std::nullopt;
 }
 

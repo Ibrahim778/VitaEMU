@@ -24,12 +24,13 @@ VITAEMU_AVX2 std::size_t sums_of(std::span<const std::uint32_t> words, std::uint
         sum[n] = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(sums + 4 * n));
     const __m256i factor = _mm256_set1_epi64x(static_cast<long long>(kFactor));
     std::size_t at = 0;
-    for (; at + 32 <= words.size(); at += 32)
+    for (; at + 32 <= words.size(); at += 32) {
         for (unsigned n = 0; n < 4; n++) {
             const __m256i mixed = _mm256_xor_si256(
                 sum[n], _mm256_loadu_si256(reinterpret_cast<const __m256i*>(words.data() + at + 8 * n)));
             sum[n] = _mm256_add_epi64(_mm256_mul_epu32(mixed, factor), _mm256_srli_epi64(mixed, 32));
         }
+    }
     for (unsigned n = 0; n < 4; n++)
         _mm256_storeu_si256(reinterpret_cast<__m256i*>(sums + 4 * n), sum[n]);
     _mm256_zeroupper();
@@ -72,8 +73,7 @@ const std::uint32_t* KeptTiles::find(std::uint64_t hash, std::span<const std::ui
         tiles_.push_back({hash, now, {}, {}});
         return nullptr;
     }
-    Tile& last =
-        *std::min_element(tiles_.begin(), tiles_.end(), [](const Tile& a, const Tile& b) { return a.used < b.used; });
+    Tile& last = *std::ranges::min_element(tiles_, [](const Tile& a, const Tile& b) { return a.used < b.used; });
     last.hash = hash;
     last.used = now;
     last.from.clear();

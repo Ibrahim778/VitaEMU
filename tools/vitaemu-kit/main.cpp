@@ -40,7 +40,7 @@ void usage(std::FILE* out) {
 
 std::atomic<bool> stopped{false};
 
-void on_interrupt(int) { stopped = true; }
+void on_interrupt(int /*unused*/) { stopped = true; }
 
 using Clock = std::chrono::steady_clock;
 
@@ -130,13 +130,15 @@ int run(std::uint16_t port, const std::string& folder, bool may_write, const std
         },
         [&](const std::string& note) { std::fprintf(stderr, "%s: %s\n", words[0].c_str(), note.c_str()); });
     Kit kit(port);
-    std::optional<Clock::time_point> again, given_up;
+    std::optional<Clock::time_point> again;
+    std::optional<Clock::time_point> given_up;
     Clock::time_point last = Clock::now();
     while (kit.open() && !program.result()) {
         const bool came = kit.look();
-        while (const std::optional<Bytes> packet = kit.packet())
+        while (const std::optional<Bytes> packet = kit.packet()) {
             for (const Bytes& answer : program.packet(*packet))
                 kit.send(answer);
+        }
         const Clock::time_point now = Clock::now();
         if (program.wants_again())
             again = now + std::chrono::seconds(1);
@@ -198,20 +200,20 @@ int main(int argc, char** argv) {
         }
     }
     char* end = nullptr;
-    const unsigned long port = options.count("--port") ? std::strtoul(options["--port"].c_str(), &end, 10) : 0;
-    const bool runs = command == "run" && !words.empty() && options.count("--dir") && !options.count("--log");
-    const bool shows = command == "console" && !options.count("--dir") && !options.count("--write");
+    const unsigned long port = options.contains("--port") ? std::strtoul(options["--port"].c_str(), &end, 10) : 0;
+    const bool runs = command == "run" && !words.empty() && options.contains("--dir") && !options.contains("--log");
+    const bool shows = command == "console" && !options.contains("--dir") && !options.contains("--write");
     if (!(runs || shows) || port < 1 || port > 65535 || *end) {
         usage(stderr);
         return 2;
     }
-    if (runs && words[0].rfind("host0:", 0) != 0) {
+    if (runs && !words[0].starts_with("host0:")) {
         std::fprintf(stderr, "error: the program is a file of --dir, as host0:/eboot.bin\n");
         return 2;
     }
     std::signal(SIGINT, on_interrupt);
     try {
-        return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.count("--write") != 0, words)
+        return runs ? run(static_cast<std::uint16_t>(port), options["--dir"], options.contains("--write"), words)
                     : console(static_cast<std::uint16_t>(port), options["--log"]);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

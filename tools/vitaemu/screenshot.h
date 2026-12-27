@@ -28,7 +28,8 @@ inline std::filesystem::path keep_screenshot(const std::filesystem::path& pictur
 #else
     localtime_r(&second, &at);
 #endif
-    char day[32], name[48];
+    char day[32];
+    char name[48];
     std::strftime(day, sizeof day, "%Y-%m-%d %H.%M.%S", &at);
     const auto part = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
     std::snprintf(name, sizeof name, "%s.%03d", day, static_cast<int>(part));

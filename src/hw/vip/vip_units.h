@@ -28,8 +28,8 @@ public:
     VipUnits(Bus& bus, Ram& ram, std::array<Addr, 2> work, Diagnostics& diag, std::function<void(unsigned)> raise);
     ~VipUnits() override;
 
-    bool read(std::uint32_t reg, std::uint32_t& value) override;
-    bool write(std::uint32_t reg, std::uint32_t value) override;
+    bool read(std::uint32_t n, std::uint32_t& value) override;
+    bool write(std::uint32_t n, std::uint32_t value) override;
     void before_sending(std::uint32_t external, std::uint32_t local) override;
 
     // With one, the motion unit is busy for as long as it reads the reference pictures; without, it is done at once.

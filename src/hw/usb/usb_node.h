@@ -35,7 +35,7 @@ public:
         }
         return answer;
     }
-    UsbLink::Answer out(unsigned endpoint, ByteSpan packet) { return link->out(endpoint, packet); }
+    UsbLink::Answer out(unsigned endpoint, ByteSpan packet) const { return link->out(endpoint, packet); }
 
 private:
     static constexpr unsigned kNone = 0x100, kSetAddress = 5;

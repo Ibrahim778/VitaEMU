@@ -106,16 +106,16 @@ std::int32_t from(const Piece* pieces, float v) {
 }
 
 float scale(double v, int power, bool negative) {
-    const float f = static_cast<float>(std::ldexp(v, power));
+    const auto f = static_cast<float>(std::ldexp(v, power));
     return cut(negative ? -f : f);
 }
 
 // An exact product with only `keep` bits after the point.
 float shortened(double v, int keep) {
-    const std::uint64_t b = std::bit_cast<std::uint64_t>(v);
+    const auto b = std::bit_cast<std::uint64_t>(v);
     if ((b >> 52 & 0x7FF) != 0x7FF)
         v = std::bit_cast<double>(b >> (52 - keep) << (52 - keep));
-    const float f = static_cast<float>(v);
+    const auto f = static_cast<float>(v);
     return exponent(f) ? f : 0.0f;
 }
 
@@ -146,7 +146,7 @@ Term term(float a, float b) {
     if (!exponent(a) || !exponent(b))
         return {};
     const auto whole = [](float v) { return std::uint64_t{(bits(v) & 0x7FFFFF) | 0x800000}; };
-    const std::int64_t part = static_cast<std::int64_t>(whole(a) * whole(b) >> 31);
+    const auto part = static_cast<std::int64_t>(whole(a) * whole(b) >> 31);
     return {(bits(a) ^ bits(b)) >> 31 ? -part : part, static_cast<int>(exponent(a) + exponent(b)) - 254 - 15};
 }
 
@@ -155,9 +155,10 @@ float sum(std::initializer_list<Term> terms) {
     for (const Term& t : terms)
         place = std::max(place, t.place);
     std::int64_t all = 0;
-    for (const Term& t : terms)
+    for (const Term& t : terms) {
         if (const int low = place - t.place; low < 32)
             all += t.part < 0 ? -(-t.part >> low) : t.part >> low;
+    }
     return all ? scale(static_cast<double>(all), place, false) : 0.0f;
 }
 
@@ -190,7 +191,8 @@ float power(float v, float e) {
     if (!(v > 0))
         return v;
     // The bits of a float are such a logarithm already. What is below 16 of them is lost.
-    constexpr double kOne = 0x3F800000, kMost = 0x7F7FFFFF;
+    constexpr double kOne = 0x3F800000;
+    constexpr double kMost = 0x7F7FFFFF;
     const double t = std::trunc(static_cast<double>(e) * (static_cast<double>(bits(v)) - kOne) / 16) * 16 + kOne;
     return std::bit_cast<float>(static_cast<std::uint32_t>(t >= 0 ? std::min(t, kMost) : 0.0));
 }
@@ -212,7 +214,8 @@ int scaled(int color, float factor) {
 
 Setup::Setup(std::uint64_t size) {
     const int e = 63 - std::countl_zero(size);
-    const std::int64_t i = static_cast<std::int64_t>(size << 16 >> e) - 65536, piece = i >> 8;
+    const std::int64_t i = static_cast<std::int64_t>(size << 16 >> e) - 65536;
+    const std::int64_t piece = i >> 8;
     const std::int64_t start = piece ? (std::int64_t{1} << 27) / (256 + piece) * 16 : 8388735;
     part = (2 * start + kSetupFall[static_cast<std::size_t>(piece)] * (i & 255)) >> 8;
     shift = e + 2;
@@ -228,7 +231,8 @@ std::uint32_t depth_place(std::uint32_t offset, std::uint32_t order, bool wide) 
     }
     if (wide) {
         // The bits from 5 up to that of `order` go round by one.
-        const std::uint32_t mask = order - 32, turned = (offset & mask) << 1;
+        const std::uint32_t mask = order - 32;
+        const std::uint32_t turned = (offset & mask) << 1;
         offset = (offset & ~mask) | (turned & mask) | (turned & order ? 32u : 0u);
     }
     return offset ^ (order << 3 | 0x40);

@@ -36,11 +36,12 @@ struct Code {
     }
     unsigned read(StreamBits& bits) const {
         const std::uint32_t next = bits.peek(16);
-        for (const Entry& e : entries)
+        for (const Entry& e : entries) {
             if (next >> (16 - e.length) == e.bits) {
                 bits.skip(e.length);
                 return e.value;
             }
+        }
         throw BrokenStream{};
     }
     std::vector<Entry> entries;
@@ -226,10 +227,11 @@ void AvcSlice::layer(Tables& tables) {
     }
     const bool intra16 = intra && intra_type >= kI16x16;
     unsigned pattern;
-    if (intra16)
+    if (intra16) {
         pattern = (intra_type - kI16x16) / 4 % 3 << 4 | (intra_type >= kI16x16Coded ? 15 : 0);
-    else
+    } else {
         pattern = kPatterns[!intra][limited(bits_.ue(), 47)];
+    }
     info[2] = static_cast<std::uint8_t>(pattern);
     if (pattern || intra16)
         info[8] = static_cast<std::uint8_t>(bits_.se());
@@ -249,7 +251,8 @@ void AvcSlice::intra_modes(Tables& tables, bool nxn) {
 
 void AvcSlice::motion(Tables& tables, unsigned type, const std::array<std::uint8_t, 4>& quarters) {
     // Of each part of the macroblock: the lists it uses, and its vectors in each.
-    std::array<std::uint8_t, 4> lists = {}, vectors = {};
+    std::array<std::uint8_t, 4> lists = {};
+    std::array<std::uint8_t, 4> vectors = {};
     unsigned parts = 0;
     if (setup_.type == kP) {
         parts = type == 0 ? 1 : type < kP8x8 ? 2 : 4;
@@ -282,13 +285,15 @@ void AvcSlice::motion(Tables& tables, unsigned type, const std::array<std::uint8
             references[list * 4 + i] = static_cast<std::uint8_t>(more == 1 ? !bits_.read(1) : limited(bits_.ue(), 31));
         }
     }
-    for (unsigned list = 0; list < 2; list++)
-        for (unsigned i = 0; i < parts; i++)
+    for (unsigned list = 0; list < 2; list++) {
+        for (unsigned i = 0; i < parts; i++) {
             for (unsigned n = 0; (lists[i] >> list & 1) && n < vectors[i]; n++) {
                 const auto x = static_cast<std::int16_t>(bits_.se());
                 const std::int16_t both[2] = {x, static_cast<std::int16_t>(bits_.se())};
                 put(tables[kVectors], both, 2);
             }
+        }
+    }
 }
 
 std::uint32_t AvcSlice::luma(Tables& tables, bool intra16, unsigned pattern) {
@@ -301,7 +306,8 @@ std::uint32_t AvcSlice::luma(Tables& tables, bool intra16, unsigned pattern) {
             put(tables[kLuma], out, 16);
     }
     for (unsigned i = 0; i < 16; i++) {
-        const unsigned x = (i & 1) | (i >> 1 & 2), y = (i >> 1 & 1) | (i >> 2 & 2);
+        const unsigned x = (i & 1) | (i >> 1 & 2);
+        const unsigned y = (i >> 1 & 1) | (i >> 2 & 2);
         unsigned count = 0;
         if (pattern >> (i / 4) & 1) {
             count = block(out, context(0, x, y), intra16 ? 15 : 16, true);
@@ -317,10 +323,12 @@ std::uint32_t AvcSlice::luma(Tables& tables, bool intra16, unsigned pattern) {
 
 std::uint32_t AvcSlice::chroma(Tables& tables, unsigned pattern) {
     std::uint32_t coded = 0;
-    std::int16_t dc[2][4] = {}, out[16] = {};
-    for (unsigned c = 0; pattern && c < 2; c++)
+    std::int16_t dc[2][4] = {};
+    std::int16_t out[16] = {};
+    for (unsigned c = 0; pattern && c < 2; c++) {
         if (block(dc[c], -1, 4, false))
             coded |= 1u << (25 + c);
+    }
     for (unsigned c = 0; c < 2; c++) {
         Room& room = tables[kCb + c];
         const bool some = coded >> (25 + c) & 1;
@@ -350,15 +358,17 @@ std::uint32_t AvcSlice::chroma(Tables& tables, unsigned pattern) {
 unsigned AvcSlice::block(std::int16_t* out, int context, unsigned count, bool scanned) {
     std::fill(out, out + (count == 4 ? 4 : 16), std::int16_t{0});
     unsigned token;
-    if (context < 0)
+    if (context < 0) {
         token = kChromaDcCoefficients.read(bits_);
-    else if (context < 8)
+    } else if (context < 8) {
         token = kCoefficients[context < 2 ? 0 : context < 4 ? 1 : 2].read(bits_);
-    else if (const std::uint32_t fixed = bits_.read(6); fixed == 3)
+    } else if (const std::uint32_t fixed = bits_.read(6); fixed == 3) {
         token = 0;
-    else
+    } else {
         token = fixed + 4;
-    const unsigned total = token >> 2, ones = token & 3;
+    }
+    const unsigned total = token >> 2;
+    const unsigned ones = token & 3;
     if (total > count || ones > total)
         throw BrokenStream{};
     if (total == 0)
@@ -411,8 +421,10 @@ unsigned AvcSlice::block(std::int16_t* out, int context, unsigned count, bool sc
 // What the next block's code depends on: the counts of the blocks beside and above it, in
 // this slice.
 int AvcSlice::context(unsigned plane, unsigned x, unsigned y) const {
-    const bool beside = x > 0 || (column_ > 0 && done_ > 0), over = y > 0 || done_ >= setup_.width;
-    const int a = left_[kPlaneAt[plane] + y], b = above_[column_][kPlaneAt[plane] + x];
+    const bool beside = x > 0 || (column_ > 0 && done_ > 0);
+    const bool over = y > 0 || done_ >= setup_.width;
+    const int a = left_[kPlaneAt[plane] + y];
+    const int b = above_[column_][kPlaneAt[plane] + x];
     return beside && over ? (a + b + 1) >> 1 : beside ? a : over ? b : 0;
 }
 
@@ -430,9 +442,10 @@ void AvcSlice::counted_all(unsigned count) {
 namespace vitaemu::avc {
 namespace {
 Bits of(const Code& code, unsigned value) {
-    for (const Code::Entry& e : code.entries)
+    for (const Code::Entry& e : code.entries) {
         if (e.value == value)
             return {e.bits, e.length};
+    }
     return {};
 }
 }  // namespace

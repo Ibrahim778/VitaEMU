@@ -110,8 +110,10 @@ struct RouterTcp::State {
 
     // RFC 9293, 3.10.7.1: for a segment that belongs to nothing.
     void refuse(const Key& key, const Tcp& in) {
-        if (in.flags & kTcpAck)
-            return reset(key, in.ack, 0, kTcpRst);
+        if (in.flags & kTcpAck) {
+            reset(key, in.ack, 0, kTcpRst);
+            return;
+        }
         const std::uint32_t length =
             static_cast<std::uint32_t>(in.payload.size()) + !!(in.flags & kTcpSyn) + !!(in.flags & kTcpFin);
         reset(key, 0, in.seq + length, kTcpRst | kTcpAck);
@@ -120,18 +122,21 @@ struct RouterTcp::State {
     void syn(const Key& key, const Tcp& in) {
         if (connections.size() >= kConnections) {
             // One that only waits for late segments makes room.
-            const auto old = std::find_if(connections.begin(), connections.end(), [](const auto& entry) {
+            const auto old = std::ranges::find_if(connections, [](const auto& entry) {
                 return entry.second.stage == Stage::TimeWait || entry.second.stage == Stage::Unanswered;
             });
             if (old == connections.end()) {
                 part.drop("a TCP connection, with too many open already");
-                return refuse(key, in);
+                refuse(key, in);
+                return;
             }
             connections.erase(old);
         }
         std::unique_ptr<Outside::Stream> stream = open(key.address, key.port);
-        if (!stream)
-            return refuse(key, in);
+        if (!stream) {
+            refuse(key, in);
+            return;
+        }
         Connection& c = connections[key];
         c.stream = std::move(stream);
         c.isn = in.seq;
@@ -145,19 +150,26 @@ struct RouterTcp::State {
 
     void packet(const Ipv4& ip) {
         Tcp in;
-        if (!read_tcp(ip.payload, ip.from, ip.to, in))
-            return part.drop("a broken TCP segment");
+        if (!read_tcp(ip.payload, ip.from, ip.to, in)) {
+            part.drop("a broken TCP segment");
+            return;
+        }
         const Key key{ip.from, ip.to, in.from, in.to};
         const bool opens = (in.flags & (kTcpSyn | kTcpAck | kTcpRst | kTcpFin)) == kTcpSyn;
         const auto it = connections.find(key);
         if (it == connections.end()) {
             if (in.flags & kTcpRst)
                 return;
-            if (opens)
-                return syn(key, in);
-            if ((in.flags & (kTcpSyn | kTcpAck)) == kTcpSyn)
-                return part.drop("a TCP SYN with other flags");
-            return refuse(key, in);
+            if (opens) {
+                syn(key, in);
+                return;
+            }
+            if ((in.flags & (kTcpSyn | kTcpAck)) == kTcpSyn) {
+                part.drop("a TCP SYN with other flags");
+                return;
+            }
+            refuse(key, in);
+            return;
         }
         Connection& c = it->second;
         if (in.flags & kTcpRst) {
@@ -170,10 +182,13 @@ struct RouterTcp::State {
             // A new attempt takes the place of one that was never established, or is over.
             if (opens && in.seq != c.isn && c.stage != Stage::Open) {
                 connections.erase(it);
-                return syn(key, in);
+                syn(key, in);
+                return;
             }
-            if (c.stage == Stage::SynAck && in.seq == c.isn)
-                return say(key, c, kTcpSyn | kTcpAck, c.una);
+            if (c.stage == Stage::SynAck && in.seq == c.isn) {
+                say(key, c, kTcpSyn | kTcpAck, c.una);
+                return;
+            }
             // Into an open one: it is told where the connection stands (RFC 5961).
             if (c.stage == Stage::Open || c.stage == Stage::TimeWait)
                 acknowledge(key, c);
@@ -187,8 +202,10 @@ struct RouterTcp::State {
             return;
         }
         if (c.stage == Stage::SynAck) {
-            if (in.ack != c.una + 1)
-                return reset(key, in.ack, 0, kTcpRst);
+            if (in.ack != c.una + 1) {
+                reset(key, in.ack, 0, kTcpRst);
+                return;
+            }
             c.stage = Stage::Open;
             c.una = c.next = c.max = in.ack;
             c.window = in.window;
@@ -200,7 +217,10 @@ struct RouterTcp::State {
         }
         c.active = part.now();
         if (later(in.ack, c.max))  // of something never sent
-            return acknowledge(key, c);
+        {
+            acknowledge(key, c);
+            return;
+        }
         if (!later(c.una, in.ack))
             acknowledged(c, in);
         data(key, c, in);
@@ -253,7 +273,8 @@ struct RouterTcp::State {
             bytes = {};
         }
         if (!c.console_fin) {
-            const std::size_t room = c.space(), taken = std::min(bytes.size(), room);
+            const std::size_t room = c.space();
+            const std::size_t taken = std::min(bytes.size(), room);
             add(c.out, bytes.first(taken));
             c.expected += static_cast<std::uint32_t>(taken);
             if (fin && bytes.size() < room) {  // the FIN takes a place in the window too
@@ -282,10 +303,11 @@ struct RouterTcp::State {
             if (!budget)
                 return true;
             budget--;
-            if (c.stage == Stage::Connecting)
+            if (c.stage == Stage::Connecting) {
                 reset(key, 0, c.expected, kTcpRst | kTcpAck);
-            else
+            } else {
                 reset(key, c.max, c.expected, kTcpRst | kTcpAck);
+            }
             return false;
         }
         if (c.stage == Stage::Connecting) {
@@ -372,14 +394,14 @@ struct RouterTcp::State {
             const std::size_t at = c.next - c.una;
             if (at > c.in.size() || at >= c.window)
                 return;
-            const std::size_t room = c.window - at, size = std::min({c.mss, c.in.size() - at, room});
+            const std::size_t room = c.window - at;
+            const std::size_t size = std::min({c.mss, c.in.size() - at, room});
             const bool last = at + size == c.in.size();
             const bool fin = c.ended && last && size < room;
             if (!size && !fin)
                 return;
             budget--;
-            const std::uint8_t flags =
-                static_cast<std::uint8_t>(kTcpAck | (size && last ? kTcpPsh : 0) | (fin ? kTcpFin : 0));
+            const auto flags = static_cast<std::uint8_t>(kTcpAck | (size && last ? kTcpPsh : 0) | (fin ? kTcpFin : 0));
             say(key, c, flags, c.next, ByteSpan(c.in).subspan(at, size));
             c.fin_sent |= fin;
             c.next += static_cast<std::uint32_t>(size) + fin;
@@ -395,7 +417,7 @@ struct RouterTcp::State {
         keys.reserve(connections.size());
         for (const auto& entry : connections)
             keys.push_back(entry.first);
-        std::rotate(keys.begin(), std::upper_bound(keys.begin(), keys.end(), turn), keys.end());
+        std::ranges::rotate(keys, std::ranges::upper_bound(keys, turn));
         budget = kPerTick;
         for (const Key& key : keys) {
             const auto it = connections.find(key);

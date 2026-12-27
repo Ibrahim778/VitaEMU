@@ -284,12 +284,18 @@ std::uint32_t Pervasive::read(Addr offset, unsigned size) {
 }
 
 void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
-    if (vip && is_vip_mail(offset))
-        return vip->write(offset - kVeneziaDoorbells, size, value);
-    if (vip_locks && offset >= kLocks && offset < kLocksEnd)
-        return vip_locks->write(offset - kLocks, size, value);
-    if (venezia && offset - kVeneziaDoorbells < 0x1000)
-        return venezia->write(offset - kVeneziaDoorbells, size, value);
+    if (vip && is_vip_mail(offset)) {
+        vip->write(offset - kVeneziaDoorbells, size, value);
+        return;
+    }
+    if (vip_locks && offset >= kLocks && offset < kLocksEnd) {
+        vip_locks->write(offset - kLocks, size, value);
+        return;
+    }
+    if (venezia && offset - kVeneziaDoorbells < 0x1000) {
+        venezia->write(offset - kVeneziaDoorbells, size, value);
+        return;
+    }
     if (size == 4 && offset == kBusStatus) {
         bus_status_ &= ~value;
         return;
@@ -298,7 +304,8 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     if (size == 4 && offset == kVbusEvents) {
         vbus_events_ &= ~value;
-        return tell_vbus();
+        tell_vbus();
+        return;
     }
     if (size == 4 && offset == kCardEvents) {
         const bool was = card_events_ != 0;
@@ -335,31 +342,41 @@ void Pervasive::write(Addr offset, unsigned size, std::uint32_t value) {
     if ((offset == kArmClock || offset == kArmDivider) && on_arm_clock) {
         const unsigned mhz = arm_mhz(offset == kArmClock ? value : regs_[kArmClock]);
         const std::uint32_t divider = offset == kArmDivider ? value : regs_[kArmDivider];
-        if (!mhz || divider > 15)
-            return diag_.stop("unknown clock setting",
-                              "the ARM's clock register " + hex32(offset) + " written with " + hex32(value));
+        if (!mhz || divider > 15) {
+            diag_.stop("unknown clock setting",
+                       "the ARM's clock register " + hex32(offset) + " written with " + hex32(value));
+            return;
+        }
         regs_[offset] = value;
-        return on_arm_clock(mhz * (16 - divider) * 62'500);
+        on_arm_clock(mhz * (16 - divider) * 62'500);
+        return;
     }
-    if (offset == kVipClock && value > kVipLevels)
-        return diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
+    if (offset == kVipClock && value > kVipLevels) {
+        diag_.stop("unknown clock setting", "the VIP's clock register written with " + hex32(value));
+        return;
+    }
     if (offset == kGpuClock && on_gpu_clock) {
         const std::uint32_t cores = value >> 16;
-        if (cores != (value & 0xFFFF) || cores >= std::size(kGpuMhz) || !kGpuMhz[cores])
-            return diag_.stop("unknown clock setting", "the GPU's clock register written with " + hex32(value));
+        if (cores != (value & 0xFFFF) || cores >= std::size(kGpuMhz) || !kGpuMhz[cores]) {
+            diag_.stop("unknown clock setting", "the GPU's clock register written with " + hex32(value));
+            return;
+        }
         on_gpu_clock(kGpuMhz[cores]);
     }
-    if (offset == kVeneziaClock && value >= std::size(kVeneziaMhz))
-        return diag_.stop("unknown clock setting", "Venezia's clock register written with " + hex32(value));
+    if (offset == kVeneziaClock && value >= std::size(kVeneziaMhz)) {
+        diag_.stop("unknown clock setting", "Venezia's clock register written with " + hex32(value));
+        return;
+    }
     const bool pulled = offset >= kResets && offset < kResets + 0x200 && value & ~peek(offset) & 1;
     regs_[offset] = value;
     if (pulled && on_block_reset)
         on_block_reset(offset);
     if (offset == kVbusMask)
         tell_vbus();
-    for (unsigned n = 0; n < kUsbPorts; n++)
+    for (unsigned n = 0; n < kUsbPorts; n++) {
         if (offset == kUsbReset + 4 * n || offset == kUsbGate + 4 * n)
             tell_usb_device(n);
+    }
     if (offset == kVipReset && on_vip_reset)
         on_vip_reset(value & 1);
     if (offset == kVipClock && on_vip_clock)

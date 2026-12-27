@@ -35,7 +35,8 @@ constexpr std::uint64_t kLight = 150 * 16 * 16;  // exposure times gain at which
 
 // Four times the light is twice the value, as after a gamma of 2.
 unsigned root(std::uint64_t v) {
-    std::uint64_t low = 0, high = 1u << 31;
+    std::uint64_t low = 0;
+    std::uint64_t high = 1u << 31;
     while (high - low > 1)
         (((low + high) / 2) * ((low + high) / 2) <= v ? low : high) = (low + high) / 2;
     return static_cast<unsigned>(low);
@@ -47,7 +48,8 @@ int luma(const std::array<int, 3>& c) { return 299 * c[0] + 587 * c[1] + 114 * c
 
 // Two pixels beside each other, red, green and blue to 255.
 void put(CameraPicture& seen, bool narrow, const std::array<int, 3> (&two)[2]) {
-    int cb = 0, cr = 0;
+    int cb = 0;
+    int cr = 0;
     for (const auto& c : two) {
         const int y = luma(c);
         seen.planes[0].push_back(static_cast<std::uint8_t>(narrow ? 16 + y * 219 / 255000 : y / 1000));
@@ -65,7 +67,7 @@ void put(CameraPicture& seen, bool narrow, const std::array<int, 3> (&two)[2]) {
 CameraSensor::CameraSensor(bool front) : front_(front), registers_(0x10000) { clear(); }
 
 void CameraSensor::clear() {
-    std::fill(registers_.begin(), registers_.end(), std::uint8_t{0});
+    std::ranges::fill(registers_, std::uint8_t{0});
     registers_[kIdentity] = 0x77;
     registers_[kIdentity + 1] = 0x35;
     registers_[kRevision] = 0xE0;
@@ -96,8 +98,8 @@ bool CameraSensor::sends() const { return (registers_[kSends] & 1) && period(); 
 // from the driver, which has 65.7 microseconds for a line at 30 pictures a second: 12 MHz with
 // 0x44 over 2 and 2 (docs/STANDINS.md).
 Picoseconds CameraSensor::period() const {
-    const Picoseconds multiplier = registers_[kMultiplier],
-                      dividers = Picoseconds{registers_[kDivider]} / 16 * (registers_[kFirstDivider] & 0xF);
+    const Picoseconds multiplier = registers_[kMultiplier];
+    const Picoseconds dividers = Picoseconds{registers_[kDivider]} / 16 * (registers_[kFirstDivider] & 0xF);
     return multiplier ? Picoseconds{word(kLine)} * word(kLines) * dividers * 17'000'000 / (12 * multiplier) : 0;
 }
 
@@ -114,24 +116,27 @@ bool CameraSensor::narrow() const { return word(kLimit) == 235 * 4; }
 CameraPicture CameraSensor::test_card(std::uint64_t number, unsigned width, unsigned height) const {
     static constexpr std::array<std::uint8_t, 8> kBars = {7, 3, 6, 2, 5, 1, 4, 0};  // red 1, green 2, blue 4
     const bool limited = narrow();
-    const unsigned mark = static_cast<unsigned>(number % 60 * width / 60);
+    const auto mark = static_cast<unsigned>(number % 60 * width / 60);
     CameraPicture seen{width, height, {}};
     for (auto& plane : seen.planes)
         plane.reserve(std::size_t{width} * height);
-    for (unsigned y = 0; y < height; y++)
+    for (unsigned y = 0; y < height; y++) {
         for (unsigned x = 0; x < width; x += 2) {
             std::array<int, 3> two[2];
             for (unsigned at = x; at < x + 2; at++) {
-                const unsigned bar = at * 8 / width, colour = kBars[front_ ? 7 - bar : bar];
+                const unsigned bar = at * 8 / width;
+                const unsigned colour = kBars[front_ ? 7 - bar : bar];
                 std::array<int, 3>& c = two[at - x];
                 c = {colour & 1 ? 255 : 0, colour & 2 ? 255 : 0, colour & 4 ? 255 : 0};
-                if (y * 4 >= height * 3)
+                if (y * 4 >= height * 3) {
                     c[0] = c[1] = c[2] = static_cast<int>(bar * 255 / 7);
-                else if (y * 8 >= height * 5)
+                } else if (y * 8 >= height * 5) {
                     c[0] = c[1] = c[2] = at >= mark && at < mark + width / 32 ? 255 : 32;
+                }
             }
             put(seen, limited, two);
         }
+    }
     return seen;
 }
 
@@ -140,10 +145,11 @@ CameraPicture CameraSensor::test_card(std::uint64_t number, unsigned width, unsi
 std::optional<CameraSensor::Window> CameraSensor::window(unsigned width, unsigned height) const {
     const int every = registers_[kEveryAcross] == 0x11 ? 1 : registers_[kEveryAcross] == 0x31 ? 2 : 0;
     const int columns = static_cast<int>(word(kRight)) + 1 - static_cast<int>(word(kLeft)) -
-                        2 * every * static_cast<int>(word(kAcross)),
-              rows = static_cast<int>(word(kBottom)) + 1 - static_cast<int>(word(kTop)) -
-                     2 * every * static_cast<int>(word(kDown));
-    const unsigned flip = registers_[kFlip] & kReversed, mirror = registers_[kMirror] & kReversed;
+                        2 * every * static_cast<int>(word(kAcross));
+    const int rows =
+        static_cast<int>(word(kBottom)) + 1 - static_cast<int>(word(kTop)) - 2 * every * static_cast<int>(word(kDown));
+    const unsigned flip = registers_[kFlip] & kReversed;
+    const unsigned mirror = registers_[kMirror] & kReversed;
     if (!every || registers_[kEveryDown] != registers_[kEveryAcross] || columns <= 0 || rows <= 0 ||
         word(kWidth) != width || word(kHeight) != height || (flip && flip != kReversed) ||
         (mirror && mirror != kReversed))
@@ -165,9 +171,10 @@ std::optional<CameraSensor::Window> CameraSensor::window(unsigned width, unsigne
 // What it does by itself: it chooses the exposure, and the gain when a whole picture's time is
 // not enough, so that the mean of the picture is what it is told; and says so in the registers.
 void CameraSensor::expose(int mean) {
-    const bool own_exposure = !(registers_[kByHand] & 1), own_gain = !(registers_[kByHand] & 2);
-    const std::uint64_t aim = registers_[kBrightest] + registers_[kDarkest],
-                        twice = 2 * static_cast<std::uint64_t>(std::max(mean, 1));
+    const bool own_exposure = !(registers_[kByHand] & 1);
+    const bool own_gain = !(registers_[kByHand] & 2);
+    const std::uint64_t aim = registers_[kBrightest] + registers_[kDarkest];
+    const std::uint64_t twice = 2 * static_cast<std::uint64_t>(std::max(mean, 1));
     const auto wanted = static_cast<unsigned>(aim * aim * kLight / (twice * twice));
     const unsigned longest = std::max(word(kLines) * 16u, 16u);
     unsigned gain = own_gain ? 16 : std::max(word(kGain) & 0x3FF, 1u);
@@ -195,16 +202,18 @@ std::optional<CameraPicture> CameraSensor::see(std::uint64_t number, unsigned wi
     // Both sensors are upside down in the console: their rows go up. The columns go to the
     // right for who looks at the screen in the front one, and to the left in the one behind.
     const ConsoleAxes held = console_();
-    const Vec3 ahead = along(held.out, front_ ? kFocal : -kFocal), aside = along(held.right, front_ ? 1 : -1);
+    const Vec3 ahead = along(held.out, front_ ? kFocal : -kFocal);
+    const Vec3 aside = along(held.right, front_ ? 1 : -1);
     const auto ray = [&](unsigned x, unsigned y) {
-        const double across = w->left + (x + 0.5) * w->across - kMiddleAcross,
-                     up = w->top + (y + 0.5) * w->down - kMiddleDown;
+        const double across = w->left + (x + 0.5) * w->across - kMiddleAcross;
+        const double up = w->top + (y + 0.5) * w->down - kMiddleDown;
         return scene_->at(plus(plus(ahead, along(aside, across)), along(held.top, up)));
     };
     std::int64_t sum = 0;
-    for (unsigned y = 0; y < 30; y++)
+    for (unsigned y = 0; y < 30; y++) {
         for (unsigned x = 0; x < 40; x++)
             sum += luma(ray((2 * x + 1) * width / 80, (2 * y + 1) * height / 60));
+    }
     expose(static_cast<int>(sum / (1200 * 256000)));
     const std::uint64_t light =
         std::uint64_t{(registers_[kExposure] & 0xFu) << 16 | word(kExposure + 1)} * (word(kGain) & 0x3FF);
@@ -214,7 +223,7 @@ std::optional<CameraPicture> CameraSensor::see(std::uint64_t number, unsigned wi
     for (auto& plane : seen.planes)
         plane.reserve(std::size_t{width} * height);
     const bool limited = narrow();
-    for (unsigned y = 0; y < height; y++)
+    for (unsigned y = 0; y < height; y++) {
         for (unsigned x = 0; x < width; x += 2) {
             std::array<int, 3> two[2];
             for (unsigned n = 0; n < 2; n++) {
@@ -224,6 +233,7 @@ std::optional<CameraPicture> CameraSensor::see(std::uint64_t number, unsigned wi
             }
             put(seen, limited, two);
         }
+    }
     return seen;
 }
 

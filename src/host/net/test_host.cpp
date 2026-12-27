@@ -36,14 +36,16 @@ std::string error(const std::string& status, bool head, const std::string& more 
 // The answer to a request, of which only the first line matters.
 std::string answer(const std::string& request) {
     const std::string line = request.substr(0, request.find_first_of("\r\n"));
-    const std::size_t first = line.find(' '), second = first == std::string::npos ? first : line.find(' ', first + 1);
+    const std::size_t first = line.find(' ');
+    const std::size_t second = first == std::string::npos ? first : line.find(' ', first + 1);
     if (first == 0 || second == std::string::npos)
         return error("400 Bad Request", false);
-    const std::string method = line.substr(0, first), version = line.substr(second + 1);
+    const std::string method = line.substr(0, first);
+    const std::string version = line.substr(second + 1);
     std::string target = line.substr(first + 1, second - first - 1);
     const bool head = method == "HEAD";
     // A whole address, as sent to a proxy, names the same page.
-    if (target.rfind("http://", 0) == 0)
+    if (target.starts_with("http://"))
         target.erase(0, std::min(target.find('/', 7), target.size()));
     if ((version != "HTTP/1.0" && version != "HTTP/1.1") || target.empty() || target[0] != '/')
         return error("400 Bad Request", head);
@@ -63,10 +65,11 @@ public:
             const std::size_t room = kLongestRequest - request_.size();
             request_.append(data.begin(), data.begin() + std::min(room, data.size()));
             // The headers end with an empty line.
-            if (request_.find("\r\n\r\n") != std::string::npos || request_.find("\n\n") != std::string::npos)
+            if (request_.find("\r\n\r\n") != std::string::npos || request_.find("\n\n") != std::string::npos) {
                 reply(answer(request_));
-            else if (request_.size() == kLongestRequest)
+            } else if (request_.size() == kLongestRequest) {
                 reply(error("400 Bad Request", false));
+            }
         }
         return data.size();  // what follows a request is not read
     }

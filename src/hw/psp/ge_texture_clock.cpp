@@ -16,12 +16,14 @@ constexpr unsigned kVideo = 29, kMain = 218, kReads = 8;
 // that. A block of a compressed texture is half a line's texels, which are kept as the colours they stand for.
 GeTextureClock::Level GeTextureClock::level(unsigned format, bool swizzled, bool video) {
     static constexpr unsigned kBits[] = {16, 16, 16, 32, 4, 8, 16, 32, 32, 32, 32};
-    const unsigned reads = format >= 8 ? 2 : kReads, one = video ? kVideo : kMain;
+    const unsigned reads = format >= 8 ? 2 : kReads;
+    const unsigned one = video ? kVideo : kMain;
     return {kBits[format], ((swizzled ? one + (reads - 1) * kVideo : reads * one) + 4) / 8};
 }
 
 void GeTextureClock::read(const Level& level, unsigned number, unsigned x, unsigned y) {
-    const unsigned column = x * level.bits / 128, band = y / 8;
+    const unsigned column = x * level.bits / 128;
+    const unsigned band = y / 8;
     const unsigned across = level.bits == 32 ? 3 : level.bits == 4 ? 1 : 2;  // bits of the set that the column gives
     auto& set = sets_[(column & ((1u << across) - 1)) | (band << across & (kSets - 1))];
     const std::uint32_t line = 1u << 31 | number << 24 | band << 12 | column;
@@ -29,7 +31,7 @@ void GeTextureClock::read(const Level& level, unsigned number, unsigned x, unsig
         return;
     const auto at = std::find(set.begin() + 1, set.end(), line);
     if (at == set.end()) {
-        std::rotate(set.begin(), set.end() - 1, set.end());
+        std::ranges::rotate(set, set.end() - 1);
         set[0] = line;
         clocks_ += level.line;
         lines_++;

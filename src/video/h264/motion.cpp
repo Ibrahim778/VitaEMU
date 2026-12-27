@@ -14,13 +14,14 @@ struct Vector {
 Vector get(const Cache& c, int list, int i) { return {c.mv[list][i][0], c.mv[list][i][1]}; }
 
 void set(Cache& c, int list, int x, int y, int w, int h, int ref, Vector mv) {
-    for (int j = 0; j < h; j++)
+    for (int j = 0; j < h; j++) {
         for (int i = 0; i < w; i++) {
             const int cell = at(x + i, y + j);
             c.ref[list][cell] = static_cast<std::int8_t>(ref);
             c.mv[list][cell][0] = mv.x;
             c.mv[list][cell][1] = mv.y;
         }
+    }
 }
 
 int median(int a, int b, int c) { return std::max(std::min(a, b), std::min(std::max(a, b), c)); }
@@ -29,11 +30,14 @@ enum class Side { None, Above, Left, Corner };  // which neighbour a half takes 
 
 // The vector a partition at (x, y), `w` blocks wide, is predicted as (8.4.1.3).
 Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side) {
-    const int a = at(x - 1, y), b = at(x, y - 1);
+    const int a = at(x - 1, y);
+    const int b = at(x, y - 1);
     int corner = at(x + w, y - 1);
     if (c.ref[list][corner] == kNoPartition)
         corner = x == 0 && y > 0 ? at(6, y - 1) : at(x - 1, y - 1);
-    const int ra = c.ref[list][a], rb = c.ref[list][b], rc = c.ref[list][corner];
+    const int ra = c.ref[list][a];
+    const int rb = c.ref[list][b];
+    const int rc = c.ref[list][corner];
     if (side == Side::Above && rb == ref)
         return get(c, list, b);
     if (side == Side::Left && ra == ref)
@@ -45,7 +49,9 @@ Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side
     const int same = (ra == ref) + (rb == ref) + (rc == ref);
     if (same == 1)
         return get(c, list, ra == ref ? a : rb == ref ? b : corner);
-    const Vector va = get(c, list, a), vb = get(c, list, b), vc = get(c, list, corner);
+    const Vector va = get(c, list, a);
+    const Vector vb = get(c, list, b);
+    const Vector vc = get(c, list, corner);
     return {static_cast<std::int16_t>(median(va.x, vb.x, vc.x)), static_cast<std::int16_t>(median(va.y, vb.y, vc.y))};
 }
 
@@ -128,9 +134,10 @@ struct Direct {
         if (ref[0] < 0 && ref[1] < 0) {
             ref[0] = ref[1] = 0;
         } else {
-            for (int list = 0; list < 2; list++)
+            for (int list = 0; list < 2; list++) {
                 if (ref[list] >= 0)
                     mvp[list] = predict(c, list, 0, 0, 4, ref[list], Side::None);
+            }
         }
     }
 
@@ -150,10 +157,13 @@ struct Direct {
     }
 
     void quarter(int q) {
-        const int x0 = q % 2 * 2, y0 = q / 2 * 2;
+        const int x0 = q % 2 * 2;
+        const int y0 = q / 2 * 2;
         const bool inference = s.set.direct_8x8_inference;
         for (int i = 0; i < (inference ? 1 : 4); i++) {
-            const int x = x0 + (i & 1), y = y0 + (i >> 1), size = inference ? 2 : 1;
+            const int x = x0 + (i & 1);
+            const int y = y0 + (i >> 1);
+            const int size = inference ? 2 : 1;
             // Of the co-located samples: the macroblock's corner with inference.
             const MotionMb* from = col;
             const int column = inference ? (q & 1) * 3 : x;
@@ -164,7 +174,8 @@ struct Direct {
             } else if (scale == Scale::FieldToFrame) {
                 row = col_rows + (q >> 1);
             }
-            const int block = row * 4 + column, quarter_of = (block >> 3) * 2 + (block >> 1 & 1);
+            const int block = row * 4 + column;
+            const int quarter_of = (block >> 3) * 2 + (block >> 1 & 1);
             const int col_ref = from->index[quarter_of];
             const Vector col_mv = {from->mv[block][0], from->mv[block][1]};
             if (s.set.direct_spatial) {
@@ -179,10 +190,11 @@ struct Direct {
                 if (col_ref >= 0) {
                     index = index_of(from->reference[quarter_of]);
                     mv = col_mv;
-                    if (scale == Scale::FrameToField)
+                    if (scale == Scale::FrameToField) {
                         mv.y = static_cast<std::int16_t>(mv.y / 2);
-                    else if (scale == Scale::FieldToFrame)
+                    } else if (scale == Scale::FieldToFrame) {
                         mv.y = static_cast<std::int16_t>(mv.y * 2);
+                    }
                 }
                 const int factor = s.direct_scale[s.table()][index];
                 const Vector forward = {static_cast<std::int16_t>((factor * mv.x + 128) >> 8),
@@ -230,7 +242,8 @@ void predict_motion(State& s) {
     Cache& c = s.cache;
     const bool b = s.set.type == SliceType::B;
     if (mb.skip && !b) {
-        const int a = at(-1, 0), above = at(0, -1);
+        const int a = at(-1, 0);
+        const int above = at(0, -1);
         Vector mv;
         const auto still = [&](int cell) { return c.ref[0][cell] == 0 && !c.mv[0][cell][0] && !c.mv[0][cell][1]; };
         if (c.ref[0][a] != kNoPartition && c.ref[0][above] != kNoPartition && !still(a) && !still(above))
@@ -252,13 +265,15 @@ void predict_motion(State& s) {
                 Direct(s).quarter(q);
                 continue;
             }
-            const int x0 = q % 2 * 2, y0 = q / 2 * 2;
+            const int x0 = q % 2 * 2;
+            const int y0 = q / 2 * 2;
             const int lists = b ? kBShapes[mb.sub[q]][0] : 1;
             const int count = b ? kBShapes[mb.sub[q]][1] : kPShapes[mb.sub[q]][0];
             const int w = b ? kBShapes[mb.sub[q]][2] : kPShapes[mb.sub[q]][1];
             const int h = b ? kBShapes[mb.sub[q]][3] : kPShapes[mb.sub[q]][2];
             for (int n = 0; n < count; n++) {
-                const int x = x0 + n % (2 / w) * w, y = y0 + n / (2 / w) * h;
+                const int x = x0 + n % (2 / w) * w;
+                const int y = y0 + n / (2 / w) * h;
                 for (int list = 0; list < 2; list++) {
                     if (!(lists >> list & 1)) {
                         set(c, list, x, y, w, h, kNoReference, {});
@@ -281,8 +296,10 @@ void predict_motion(State& s) {
                                                        {2, 3}, {3, 1}, {3, 2}, {3, 3}};
         for (int i = 0; i < count; i++) {
             const int lists = !b ? 1 : count == 1 ? mb.type : kHalves[mb.type / 2 - 2][i];
-            const int w = count == 2 && tall ? 2 : 4, h = count == 2 && !tall ? 2 : 4;
-            const int x = tall && count == 2 ? i * 2 : 0, y = !tall && count == 2 ? i * 2 : 0;
+            const int w = count == 2 && tall ? 2 : 4;
+            const int h = count == 2 && !tall ? 2 : 4;
+            const int x = tall && count == 2 ? i * 2 : 0;
+            const int y = !tall && count == 2 ? i * 2 : 0;
             const Side side = count == 1 ? Side::None
                               : !tall    ? (i ? Side::Left : Side::Above)
                                          : (i ? Side::Corner : Side::Left);
@@ -300,9 +317,10 @@ void predict_motion(State& s) {
             }
         }
     }
-    for (int list = 0; list < 2; list++)
+    for (int list = 0; list < 2; list++) {
         for (int q = 0; q < 4; q++)
             check_reference(s, list, c.ref[list][at(q % 2 * 2, q / 2 * 2)]);
+    }
     store(s);
 }
 

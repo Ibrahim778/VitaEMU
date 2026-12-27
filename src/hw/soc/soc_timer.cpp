@@ -174,8 +174,10 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         return;
     case Register::Count:
     case Register::CountHigh:
-        if (running_)
-            return unknown("its count written while it runs");
+        if (running_) {
+            unknown("its count written while it runs");
+            return;
+        }
         start_ = with_word(start_, which == Register::CountHigh, value);
         return;
     case Register::Limit:
@@ -185,8 +187,10 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
         limit_ = with_word(limit_, which == Register::LimitHigh, value);
         break;
     case Register::Status:
-        if (value & ~kStatusBits)
-            return unknown("its status written with " + hex(value));
+        if (value & ~kStatusBits) {
+            unknown("its status written with " + hex(value));
+            return;
+        }
         // Which of the two bits is the match is not known. Every handler clears bit 1.
         if (value & 2)
             set_status(0);
@@ -194,8 +198,10 @@ void SocTimer::write(Addr offset, unsigned size, std::uint32_t value) {
     case Register::Control: {
         const std::uint32_t mode = value & 0xFF;
         if ((mode & ~kModes) || (mode & kLimit) == 4 || ((mode & kFull) && (kind_ == Kind::Long || (mode & kLimit))) ||
-            ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value)))
-            return unknown("control written with " + hex(value));
+            ((mode & kAgain) && !(mode & kLimit)) || ((value & kRun) && !clock_of(value))) {
+            unknown("control written with " + hex(value));
+            return;
+        }
         if (value == control_)
             return;
         settle();

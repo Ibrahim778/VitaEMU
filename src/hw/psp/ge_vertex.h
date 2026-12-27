@@ -32,7 +32,7 @@ inline float component(const std::uint8_t* p, unsigned format, bool is_signed, b
         const float v = is_signed ? static_cast<float>(static_cast<std::int8_t>(p[0])) : static_cast<float>(p[0]);
         return raw ? v : v / 128.0f;
     }
-    const std::uint16_t u = static_cast<std::uint16_t>(p[0] | p[1] << 8);
+    const auto u = static_cast<std::uint16_t>(p[0] | p[1] << 8);
     const float v = is_signed ? static_cast<float>(static_cast<std::int16_t>(u)) : static_cast<float>(u);
     return raw ? v : v / 32768.0f;
 }

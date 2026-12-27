@@ -33,8 +33,12 @@ std::uint32_t rotate_and_add(std::uint32_t sum, std::uint8_t byte) { return ((su
 }  // namespace
 
 void format_fat16(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, std::uint32_t serial) {
-    constexpr std::uint32_t kReserved = 1, kFats = 2, kRootEntries = 512, kRootSectors = 32;
-    constexpr std::uint32_t kFewest = 4085, kMost = 65524;  // clusters a FAT16 volume may have
+    constexpr std::uint32_t kReserved = 1;
+    constexpr std::uint32_t kFats = 2;
+    constexpr std::uint32_t kRootEntries = 512;
+    constexpr std::uint32_t kRootSectors = 32;
+    constexpr std::uint32_t kFewest = 4085;
+    constexpr std::uint32_t kMost = 65524;  // clusters a FAT16 volume may have
     for (std::uint32_t cluster = 8; cluster <= 64; cluster *= 2) {
         // The table for as many clusters as there could be without any table: a little too long.
         const std::uint32_t fat = divide_up(sectors / cluster + 2, 256);
@@ -56,10 +60,11 @@ void format_fat16(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
         wr16(head, 0x0E, kReserved);
         head[0x10] = kFats;
         wr16(head, 0x11, kRootEntries);
-        if (sectors < 0x10000)
+        if (sectors < 0x10000) {
             wr16(head, 0x13, static_cast<std::uint16_t>(sectors));
-        else
+        } else {
             wr32(head, 0x20, sectors);
+        }
         head[0x15] = 0xF8;
         wr16(head, 0x16, static_cast<std::uint16_t>(fat));
         wr32(head, 0x1C, first);
@@ -78,8 +83,11 @@ void format_fat16(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
 }
 
 void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, std::uint32_t serial) {
-    constexpr std::uint32_t kShift = 6, kCluster = 1u << kShift;  // 32 KiB
-    constexpr std::uint32_t kClusterBytes = kCluster * kSectorSize, kFatAt = 128, kHeapAlign = 2048;
+    constexpr std::uint32_t kShift = 6;
+    constexpr std::uint32_t kCluster = 1u << kShift;  // 32 KiB
+    constexpr std::uint32_t kClusterBytes = kCluster * kSectorSize;
+    constexpr std::uint32_t kFatAt = 128;
+    constexpr std::uint32_t kHeapAlign = 2048;
     if (sectors < 0x4000)
         throw std::invalid_argument("an exFAT volume of " + std::to_string(sectors) + " sectors is too small");
     const std::uint32_t fat = divide_up(sectors / kCluster + 2, 128);
@@ -87,8 +95,10 @@ void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
     const std::uint32_t clusters = (sectors - heap) / kCluster;
 
     const Bytes upcase = upcase_table();
-    const std::uint32_t bitmap_bytes = divide_up(clusters, 8), bitmap_clusters = divide_up(bitmap_bytes, kClusterBytes);
-    const std::uint32_t upcase_cluster = 2 + bitmap_clusters, root_cluster = upcase_cluster + 1;
+    const std::uint32_t bitmap_bytes = divide_up(clusters, 8);
+    const std::uint32_t bitmap_clusters = divide_up(bitmap_bytes, kClusterBytes);
+    const std::uint32_t upcase_cluster = 2 + bitmap_clusters;
+    const std::uint32_t root_cluster = upcase_cluster + 1;
     const std::uint32_t used = bitmap_clusters + 2;
 
     // The boot region: the boot sector, eight more, the OEM's and a spare one, the checksum.
@@ -114,9 +124,10 @@ void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
     for (std::size_t i = 1; i <= 8; i++)
         wr32(boot, (i + 1) * kSectorSize - 4, 0xAA550000);
     std::uint32_t sum = 0;
-    for (std::size_t i = 0; i < 11 * kSectorSize; i++)
+    for (std::size_t i = 0; i < 11 * kSectorSize; i++) {
         if (i != 0x6A && i != 0x6B && i != 0x70)  // the flags and the share in use may change
             sum = rotate_and_add(sum, boot[i]);
+    }
     for (std::size_t i = 0; i < kSectorSize; i += 4)
         wr32(boot, 11 * kSectorSize + i, sum);
 
@@ -130,7 +141,7 @@ void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
     Bytes data(std::size_t{used} * kClusterBytes);
     for (std::uint32_t i = 0; i < used; i++)
         data[i / 8] |= static_cast<std::uint8_t>(1u << (i % 8));
-    std::copy(upcase.begin(), upcase.end(), data.begin() + std::size_t{bitmap_clusters} * kClusterBytes);
+    std::ranges::copy(upcase, data.begin() + std::size_t{bitmap_clusters} * kClusterBytes);
     std::uint32_t upcase_sum = 0;
     for (std::uint8_t byte : upcase)
         upcase_sum = rotate_and_add(upcase_sum, byte);

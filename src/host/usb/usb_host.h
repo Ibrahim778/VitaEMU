@@ -54,7 +54,7 @@ private:
     void reset_bus();
     void release_bus();
     void start_enumeration();
-    void request(State state, std::uint8_t type, std::uint8_t request, std::uint16_t value, std::uint16_t length);
+    void request(State state, std::uint8_t type, std::uint8_t code, std::uint16_t value, std::uint16_t length);
     void answered();
     void refuse(const std::string& why);
     void frames();

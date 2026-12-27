@@ -115,9 +115,10 @@ void Bigmac::write(Addr offset, unsigned size, std::uint32_t value) {
     if (offset == 0x104) {
         // A bit for each channel, before and after secure_kernel uses them: what a write
         // does is not known, and it does nothing here (docs/STANDINS.md, 75).
-        if (value > 3)
+        if (value > 3) {
             diag_.stop("unknown bigmac setting",
                        "+0x104 written with " + hex32(value) + ": it has a bit for each of two channels");
+        }
         return;
     }
     if (offset == 0x11C) {
@@ -140,10 +141,11 @@ bool Bigmac::refuse(Chan& ch, const Tag& tag, const std::string& why) {
     // Shown to the user: the rules that refuse are this project's reading, so a wrong
     // one must not send the guest down its failure path unseen.
     const std::string text = why + " (function " + hex32(tag.func) + ", key slot " + hex32(tag.keyslot) + ")";
-    if (events_)
+    if (events_) {
         events_("bigmac refused", text);
-    else
+    } else {
         diag_.event(Channel::Event, "bigmac refused: " + text);
+    }
     return false;
 }
 
@@ -284,7 +286,8 @@ bool Bigmac::run(Chan& ch, const Tag& tag) {
 
 // Copy, fill and random numbers: no key. Of these only random numbers are known to go into a slot.
 bool Bigmac::plain(Chan& ch, const Tag& tag) {
-    const std::uint32_t fn = tag.func & kFn, mode = tag.func & kMode;
+    const std::uint32_t fn = tag.func & kFn;
+    const std::uint32_t mode = tag.func & kMode;
     const bool fills = fn == 4 && mode == 0x08;
     if ((mode && !fills) || (tag.func & kChunk) || ((tag.func & kToSlot) && (fn == 0 || fills)))
         return unknown(ch, tag);
@@ -302,20 +305,28 @@ bool Bigmac::plain(Chan& ch, const Tag& tag) {
 
 bool Bigmac::cipher(Chan& ch, const Tag& tag) {
     static constexpr std::size_t kSizes[] = {16, 16, 24, 32};
-    const std::uint32_t f = tag.func, mode = f & kMode;
+    const std::uint32_t f = tag.func;
+    const std::uint32_t mode = f & kMode;
     const unsigned size_index = (f & kKeySize) >> 8;
-    const bool encrypt = (f & kFn) == 1, to_slot = f & kToSlot, chained = mode == 0x08, counts = mode == 0x20;
+    const bool encrypt = (f & kFn) == 1;
+    const bool to_slot = f & kToSlot;
+    const bool chained = mode == 0x08;
+    const bool counts = mode == 0x20;
     if ((mode && !chained && !counts) || (f & (kChunk | kDmaBits)) || (!size_index && f != kDerive))
         return unknown(ch, tag);
     // Into a slot whole words go, to memory whole blocks.
-    const std::uint32_t length = to_slot ? (tag.length + 3) & ~3u : tag.length, part = length % 16;
+    const std::uint32_t length = to_slot ? (tag.length + 3) & ~3u : tag.length;
+    const std::uint32_t part = length % 16;
     if (!length || (part && !to_slot))
         return refuse(ch, tag, "length is not whole blocks");
     if (part && chained)
         return unknown(ch, tag, "a chained block that is not whole");
     if (!size_index && length != 16)
         return refuse(ch, tag, "a derivation seed is 16 bytes");
-    Bytes key, data, chain, out;
+    Bytes key;
+    Bytes data;
+    Bytes chain;
+    Bytes out;
     std::uint32_t key_flags = 0;
     if (!key_for(ch, tag, encrypt ? keyflag::encrypt : keyflag::decrypt, kSizes[size_index], key, key_flags) ||
         !fetch(ch, tag, tag.src, length, data) || (mode && !fetch(ch, tag, tag.iv, 16, chain)))
@@ -324,12 +335,12 @@ bool Bigmac::cipher(Chan& ch, const Tag& tag) {
         // The counter is kept least significant byte first (the loader reverses its
         // big-endian counter before the call and again after it), and the device
         // leaves it advanced by the blocks done.
-        std::reverse(chain.begin(), chain.end());
+        std::ranges::reverse(chain);
         out = aes_ctr_crypt(key, chain, data);
         std::uint64_t carry = (length + 15) / 16;
         for (std::size_t i = 16; i-- > 0; carry >>= 8)
             chain[i] = static_cast<std::uint8_t>(carry += chain[i]);
-        std::reverse(chain.begin(), chain.end());
+        std::ranges::reverse(chain);
     } else if (chained) {
         out = encrypt ? aes_cbc_encrypt(key, chain, data) : aes_cbc_decrypt(key, chain, data);
         const Bytes& ciphertext = encrypt ? out : data;
@@ -360,12 +371,15 @@ bool Bigmac::cmac(Chan& ch, const Tag& tag) {
     static constexpr std::size_t kSizes[] = {0, 16, 24, 32};
     const std::uint32_t chunk = tag.func & kChunk;
     const unsigned size_index = (tag.func & kKeySize) >> 8;
-    const bool begins = !chunk || chunk == kChunkFirst, goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
+    const bool begins = !chunk || chunk == kChunkFirst;
+    const bool goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
     if (!size_index)
         return unknown(ch, tag, "a key of 64 bits");
     if (goes_on && (!tag.length || tag.length % 16))
         return unknown(ch, tag, "a piece that is not whole blocks");
-    Bytes key, data, chain(16);
+    Bytes key;
+    Bytes data;
+    Bytes chain(16);
     std::uint32_t key_flags = 0;
     if (!key_for(ch, tag, keyflag::cmac, kSizes[size_index], key, key_flags) ||
         !fetch(ch, tag, tag.src, tag.length, data) || (!begins && !fetch(ch, tag, tag.iv, 16, chain)))
@@ -377,7 +391,8 @@ bool Bigmac::cmac(Chan& ch, const Tag& tag) {
 
 // Between two pieces the state of the hash is in memory: eight words and the length.
 bool Bigmac::hash(Chan& ch, const Tag& tag) {
-    const std::uint32_t mode = tag.func & kMode, chunk = tag.func & kChunk;
+    const std::uint32_t mode = tag.func & kMode;
+    const std::uint32_t chunk = tag.func & kChunk;
     if (tag.func & kDmaBits)
         return unknown(ch, tag);
     if (mode == 0x38)
@@ -385,11 +400,14 @@ bool Bigmac::hash(Chan& ch, const Tag& tag) {
     if (mode == 0x18)
         return unknown(ch, tag);
     const HashKind kind = mode & 0x10 ? HashKind::Sha256 : mode & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
-    const bool keyed = mode & 0x20, begins = !chunk || chunk == kChunkFirst,
-               goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
+    const bool keyed = mode & 0x20;
+    const bool begins = !chunk || chunk == kChunkFirst;
+    const bool goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
     if (goes_on && (!tag.length || tag.length % 64))
         return unknown(ch, tag, "a piece that is not whole blocks");
-    Bytes key, data, kept;
+    Bytes key;
+    Bytes data;
+    Bytes kept;
     std::uint32_t key_flags = 0;
     if ((keyed && !key_for(ch, tag, keyflag::hmac, (tag.func & kExternalKey) ? 64 : 32, key, key_flags)) ||
         !fetch(ch, tag, tag.src, tag.length, data) || (!begins && !fetch(ch, tag, tag.iv, 40, kept)))

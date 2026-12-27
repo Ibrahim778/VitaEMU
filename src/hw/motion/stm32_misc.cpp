@@ -39,14 +39,22 @@ void Stm32Flash::line() {
 }
 
 void Stm32Flash::program(Addr address, unsigned size, std::uint32_t value) {
-    if (address < kWritable || address > kEnd - size)
-        return stop("a write at " + hex(address) + ", outside the calibration's pages");
-    if (size != 2 || address % 2)
-        return stop("a write at " + hex(address) + " that is not a halfword");
-    if (cr_ & kLock || !(cr_ & kProgram))
-        return stop("a write at " + hex(address) + " without PG");
-    if (sr_ & kBusy)
-        return stop("a write at " + hex(address) + " while it is busy");
+    if (address < kWritable || address > kEnd - size) {
+        stop("a write at " + hex(address) + ", outside the calibration's pages");
+        return;
+    }
+    if (size != 2 || address % 2) {
+        stop("a write at " + hex(address) + " that is not a halfword");
+        return;
+    }
+    if (cr_ & kLock || !(cr_ & kProgram)) {
+        stop("a write at " + hex(address) + " without PG");
+        return;
+    }
+    if (sr_ & kBusy) {
+        stop("a write at " + hex(address) + " while it is busy");
+        return;
+    }
     const std::uint32_t o = address - kBase;
     const bool erased = flash_[o] == 0xFF && flash_[o + 1] == 0xFF;
     if (!erased && value) {
@@ -62,7 +70,8 @@ void Stm32Flash::program(Addr address, unsigned size, std::uint32_t value) {
 }
 
 void Stm32Flash::finish() {
-    const std::uint32_t o = at_ - kBase, size = erasing_ ? kPage : 2;
+    const std::uint32_t o = at_ - kBase;
+    const std::uint32_t size = erasing_ ? kPage : 2;
     if (erasing_) {
         std::fill_n(flash_.begin() + o, kPage, std::uint8_t{0xFF});
     } else {
@@ -116,15 +125,21 @@ void Stm32Flash::store(Addr offset, std::uint32_t value) {
         // No option bytes and no erase of the whole.
         if (!only(offset, value, kProgram | kErase | kGo | kLock | kErrorInterrupt | kDoneInterrupt))
             return;
-        if (sr_ & kBusy)
-            return stop("CR is written while it is busy");
+        if (sr_ & kBusy) {
+            stop("CR is written while it is busy");
+            return;
+        }
         cr_ = value & ~kGo;
         line();
         if (value & kGo) {
-            if (!(value & kErase) || value & kLock)
-                return stop("a start without a page to erase");
-            if (ar_ < kWritable || ar_ >= kEnd)
-                return stop("an erase at " + hex(ar_) + ", outside the calibration's pages");
+            if (!(value & kErase) || value & kLock) {
+                stop("a start without a page to erase");
+                return;
+            }
+            if (ar_ < kWritable || ar_ >= kEnd) {
+                stop("an erase at " + hex(ar_) + ", outside the calibration's pages");
+                return;
+            }
             at_ = ar_ & ~(kPage - 1);
             erasing_ = true;
             cr_ |= kGo;
@@ -161,10 +176,12 @@ void Stm32Iwdg::store(Addr offset, std::uint32_t value) {
     switch (offset) {
     case 0x00:
         unlocked_ = value == 0x5555;
-        if (value == 0xCCCC)
+        if (value == 0xCCCC) {
             running_ = true;
-        else if (value != 0xAAAA && value != 0x5555)
-            return stop("an unknown key");
+        } else if (value != 0xAAAA && value != 0x5555) {
+            stop("an unknown key");
+            return;
+        }
         if (running_ && !unlocked_)
             reload();
         return;
@@ -242,8 +259,10 @@ void Stm32Usart::store(Addr offset, std::uint32_t value) {
     case 0x04:
         if (!only(offset, value, 0x1FF))
             return;
-        if (!(cr1_ & kEnabled) || !(cr1_ & kTransmitter))
-            return stop("data is written while the transmitter is off");
+        if (!(cr1_ & kEnabled) || !(cr1_ & kTransmitter)) {
+            stop("data is written while the transmitter is off");
+            return;
+        }
         ++bytes_;
         sr_ &= ~(kTxe | kTc);
         line();

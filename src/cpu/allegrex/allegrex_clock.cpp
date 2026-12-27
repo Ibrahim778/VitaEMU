@@ -25,7 +25,10 @@ struct Pace {
 };
 
 AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
-    const unsigned d = op & 127, s = op >> 8 & 127, t = op >> 16 & 127, n = (op >> 7 & 1) + (op >> 15 & 1) * 2 + 1;
+    const unsigned d = op & 127;
+    const unsigned s = op >> 8 & 127;
+    const unsigned t = op >> 16 & 127;
+    const unsigned n = (op >> 7 & 1) + (op >> 15 & 1) * 2 + 1;
     AllegrexUses u;
     u.unit = Unit::Vector;
     u.computes = true;
@@ -38,15 +41,18 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
     const auto matrix = [](AllegrexSet& set, unsigned name, unsigned size) {
         unsigned regs[4][4];
         vfpu_matrix(name, size, regs);
-        for (unsigned j = 0; j < size; j++)
+        for (unsigned j = 0; j < size; j++) {
             for (unsigned i = 0; i < size; i++)
                 set.add(kVector + regs[j][i]);
+        }
     };
     const auto pace = [&](Pace p) {
         u.busy = static_cast<std::uint8_t>(p.busy);
         u.late = static_cast<std::uint8_t>(p.late);
     };
-    constexpr Pace kArithmetic{1, 5}, kSum{1, 7}, kMove{1, 3};
+    constexpr Pace kArithmetic{1, 5};
+    constexpr Pace kSum{1, 7};
+    constexpr Pace kMove{1, 3};
     const Pace of_each{n, n + 6};
 
     switch (op >> 26) {
@@ -54,10 +60,11 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
     case 0x19:
     case 0x1B:  // two operands
         vector(u.needs, s, n);
-        if (match == 0x65000000)  // vscl
+        if (match == 0x65000000) {  // vscl
             vector(u.needs, t, 1);
-        else
+        } else {
             vector(u.needs, t, n);
+        }
         switch (match) {
         case 0x64800000:
         case 0x66000000:
@@ -141,7 +148,8 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
         u.late = kind == 0x50 ? 3 : 5;
         return u;
     }
-    unsigned from = n, to = n;
+    unsigned from = n;
+    unsigned to = n;
     if (kind >= 0x10 && kind <= 0x1C) {
         pace(of_each);
     } else if (kind >= 0x20 && kind <= 0x23) {  // random numbers
@@ -176,9 +184,9 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
     case 0x5A:
     case 0x5B: to = 2; break;  // vt4444, vt5551, vt5650
     default:
-        if (kind >= 0x60 && kind < 0x80)
+        if (kind >= 0x60 && kind < 0x80) {
             from = 0;  // vcst
-        else if (kind >= 0x2A0 && kind < 0x2B0) {
+        } else if (kind >= 0x2A0 && kind < 0x2B0) {
             u.moves.add(AllegrexSet::vector_condition);
             vector(u.needs, d, n);
         }  // vcmov
@@ -194,7 +202,11 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
 
 AllegrexUses allegrex_uses(std::uint32_t op) {
     const AllegrexInsn* const insn = allegrex_decode(op);
-    const unsigned rs = op >> 21 & 31, rt = op >> 16 & 31, rd = op >> 11 & 31, sa = op >> 6 & 31, major = op >> 26;
+    const unsigned rs = op >> 21 & 31;
+    const unsigned rt = op >> 16 & 31;
+    const unsigned rd = op >> 11 & 31;
+    const unsigned sa = op >> 6 & 31;
+    const unsigned major = op >> 26;
     AllegrexUses u;
     if (!insn)
         return u;
@@ -320,10 +332,11 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         gives(rt, 1);
         break;
     case 0x10:
-        if (rs == 0 || rs == 2)
+        if (rs == 0 || rs == 2) {
             gives(rt, 1);
-        else if (rs == 4 || rs == 6)
+        } else if (rs == 4 || rs == 6) {
             u.needs.add(rt);
+        }
         break;
     case 0x11:
         switch (rs) {
@@ -379,12 +392,13 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         }
         break;
     case 0x1C:
-        if (op == 0x70000000)
+        if (op == 0x70000000) {
             u.halts = true;
-        else if ((op & 63) == 0x24)
+        } else if ((op & 63) == 0x24) {
             gives(rt, 1);
-        else
+        } else {
             u.needs.add(rt);
+        }
         break;
     case 0x1F:
         if ((op & 63) < 0x20) {
@@ -469,9 +483,10 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
 // ---- memory
 
 const AllegrexClock::Memory& AllegrexClock::at(Addr phys) const {
-    for (const Memory& m : memory_)
+    for (const Memory& m : memory_) {
         if (phys - m.base < m.size)
             return m;
+    }
     return memory_.back();
 }
 
@@ -589,10 +604,11 @@ unsigned AllegrexClock::ran(std::uint32_t op, const std::uint32_t (&gpr)[32], We
     now_ = start + u.hold;
     if (u.command != 0xFF)
         now_ = start + obey(u.command, commanded_.fate);
-    if (went == Went::Away)
+    if (went == Went::Away) {
         now_ += u.jumps ? 1 : 2;
-    else if (went == Went::OverTheSlot)
+    } else if (went == Went::OverTheSlot) {
         now_++;
+    }
 
     if (u.gives.any()) {
         unsigned late = u.late;

@@ -91,19 +91,23 @@ void AudioCodec::write(std::uint8_t byte) {
 void AudioCodec::set(std::uint16_t value) {
     if (before_change)
         before_change();
-    if (at_ == kReset)
-        return defaults();
+    if (at_ == kReset) {
+        defaults();
+        return;
+    }
     // What it says of itself stays: its revision, and that it is done with everything.
     if (at_ != kIdentity && at_ != kBusy)
         registers_[at_] = value;
     if (at_ == kIdentity)  // written, it is the volume of the right amplifier
         right_amplifier_ = value;
-    for (std::size_t n = 0; n < std::size(kVolume); n++)
-        if (at_ - kVolume[n] < 2 && (value & kUpdate))
+    for (std::size_t n = 0; n < std::size(kVolume); n++) {
+        if (at_ - kVolume[n] < 2 && (value & kUpdate)) {
             for (unsigned side = 0; side < 2; side++) {
                 const unsigned at = kVolume[n] + side;
                 volumes_[2 * n + side] = (at == kIdentity ? right_amplifier_ : registers_[at]) & kVolumeBits[n];
             }
+        }
+    }
     // The sequencer's own lists of writes, of which the driver starts these two by their place.
     // Only what they do to recording is done.
     if (at_ == kSequencer && value == (kStart | kInputUp))
@@ -119,7 +123,8 @@ std::int32_t AudioCodec::gain(unsigned side) const {
     const bool open = speakers
                           ? on(kPower, 4) && (registers_[kSpeakers] >> (6 + side) & 1)
                           : on(kPower, 6) && !on(kPower, 1) && (registers_[kHeadphones] >> (side ? 0 : 4) & 0xF) == 0xF;
-    const int converter = volumes_[2 + side], output = volumes_[(speakers ? 4 : 0) + side];
+    const int converter = volumes_[2 + side];
+    const int output = volumes_[(speakers ? 4 : 0) + side];
     if (!open || !on(kPower, 8) || (registers_[kConverter] & kMute) || !converter || output < kLowest)
         return 0;
     const int eighths = 8 * (output - kEven) + 3 * (converter - kConverterEven);
@@ -129,9 +134,10 @@ std::int32_t AudioCodec::gain(unsigned side) const {
 std::vector<SoundFrame> AudioCodec::play(const std::vector<SoundFrame>& frames) const {
     const std::int64_t gains[2] = {gain(0), gain(1)};
     std::vector<SoundFrame> out(frames);
-    for (SoundFrame& frame : out)
+    for (SoundFrame& frame : out) {
         for (unsigned side = 0; side < 2; side++)
             frame[side] = louder(frame[side], gains[side]);
+    }
     return out;
 }
 

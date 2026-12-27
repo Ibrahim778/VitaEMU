@@ -39,7 +39,7 @@ public:
     std::uint64_t pictures() const { return pictures_; }
 
 private:
-    void arm_write(Device& device, Addr offset, std::uint32_t value) { device.write(offset, 4, value); }
+    static void arm_write(Device& device, Addr offset, std::uint32_t value) { device.write(offset, 4, value); }
     void take_picture();
 
     Scheduler scheduler_;

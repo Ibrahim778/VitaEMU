@@ -16,7 +16,9 @@ std::uint32_t expand(std::uint32_t pixel, std::uint32_t format) {
     const auto wide = [](std::uint32_t v, unsigned bits) {  // the high bits again below
         return bits == 4 ? v * 17 : v << (8 - bits) | v >> (2 * bits - 8);
     };
-    std::uint32_t r, g, b;
+    std::uint32_t r;
+    std::uint32_t g;
+    std::uint32_t b;
     switch (format) {
     case 0:  // 5-6-5
         r = wide(pixel & 31, 5);
@@ -57,9 +59,10 @@ constexpr std::array<Addr, 25> kLcdcWords = {0x00,  0x04,  0x08,  0x10,  0x14,  
 constexpr Addr kCounterH = 0x30, kCounterV = 0x34, kBlank = 0x50, kScaler = 0x180, kLater = 0x200;
 
 bool lcdc_word(Addr offset) {
-    for (const Addr a : kLcdcWords)
+    for (const Addr a : kLcdcWords) {
         if (a == offset)
             return true;
+    }
     return offset == kLater;
 }
 }  // namespace
@@ -82,7 +85,8 @@ void PspLcdc::schedule() {
         if (on_vblank)
             on_vblank();
         // The next frame begins at the end of this one.
-        const std::uint64_t dots = line_dots(), count = lines();
+        const std::uint64_t dots = line_dots();
+        const std::uint64_t count = lines();
         frame_ += dots * count;
         schedule();
     });
@@ -106,7 +110,8 @@ std::uint32_t PspLcdc::read(Addr offset, unsigned size) {
         if (!(reg(0) & 1) || !line_dots() || !lines())
             return 0;
         const std::uint64_t dot = (clock_.now() - started_) * (kDotHz / 1'000'000) / 1'000'000;
-        const std::uint64_t line = line_dots(), count = lines();
+        const std::uint64_t line = line_dots();
+        const std::uint64_t count = lines();
         const std::uint64_t in_frame = dot % (line * count);
         return static_cast<std::uint32_t>(offset == kCounterH ? in_frame % line : in_frame / line);
     }
@@ -128,7 +133,8 @@ void PspLcdc::write(Addr offset, unsigned size, std::uint32_t value) {
         psp_refuse(diag_, "unknown value", name(), offset, "the scaler is not modelled");
     const bool was = reg(0) & 1;
     if (offset == 0 && was && !(value & 1)) {
-        const std::uint64_t at = line_count(), at_sync = line_count_at_sync();
+        const std::uint64_t at = line_count();
+        const std::uint64_t at_sync = line_count_at_sync();
         lines_before_ = at;
         sync_before_ = at_sync;
     }
@@ -236,9 +242,10 @@ std::uint32_t PspLcdDma::read(Addr offset, unsigned size) {
         return 0;
     if (offset == kStart)
         return running_ ? kGo : 0;
-    for (const Addr a : kDmaWords)
+    for (const Addr a : kDmaWords) {
         if (a == offset)
             return reg(offset);
+    }
     psp_refuse(diag_, "unknown register", name(), offset, "read");
 }
 
@@ -270,21 +277,23 @@ void PspLcdDma::write(Addr offset, unsigned size, std::uint32_t value) {
 void PspLcdDma::capture(const PspFrame& frame) {
     if (!running_)
         return;
-    const std::uint32_t stride = reg(kStride), address = reg(kBuffer);
+    const std::uint32_t stride = reg(kStride);
+    const std::uint32_t address = reg(kBuffer);
     if (reg(0x34) != kWidth || reg(0x3C) != kHeight || reg(0x38) || reg(0x40) || reg(kFormat) != 2 ||
         stride < kWidth * 4)
         psp_refuse(diag_, "unknown value", name(), kStart, "a buffer of another kind than the driver's");
     const std::size_t size = std::size_t{stride} * (kHeight - 1) + kWidth * 4;
     std::uint8_t* out = nullptr;
-    for (const PspBus::Memory& m : memory_)
+    for (const PspBus::Memory& m : memory_) {
         if (address >= m.base && std::uint64_t{address} - m.base + size <= m.ram->bytes().size())
             out = m.ram->bytes().data() + (address - m.base);
+    }
     if (!out)
         psp_refuse(diag_, "unmapped access", name(), kBuffer, "the buffer is not in memory");
     if (frame.enabled && frame.width != kWidth)
         psp_refuse(diag_, "unknown value", name(), kStart, "the display is fed with another width than 480");
     const std::uint32_t bytes = frame.format == 3 ? 4 : 2;
-    std::array<std::uint32_t, kWidth> line;
+    std::array<std::uint32_t, kWidth> line{};
     for (std::uint32_t y = 0; y < kHeight; y++, out += stride) {
         line.fill(0xFF000000u);  // with the channel off, black
         if (frame.enabled) {

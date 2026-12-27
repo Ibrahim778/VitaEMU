@@ -85,10 +85,11 @@ int run(const std::string& program, bool with_window, unsigned seconds, const st
             }
             // Not faster than the machine; a host that is behind does not catch up later.
             due += std::chrono::nanoseconds(step / 1000);
-            if (due > Clock::now())
+            if (due > Clock::now()) {
                 std::this_thread::sleep_until(due);
-            else
+            } else {
                 due = Clock::now();
+            }
         }
     }
     const double host = std::chrono::duration<double>(Clock::now() - began).count();
@@ -115,8 +116,11 @@ int program(int argc, char** argv) {
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _set_error_mode(_OUT_TO_STDERR);
 #endif
-    std::string program, picture;
-    bool window = false, times = false, exact = false;
+    std::string program;
+    std::string picture;
+    bool window = false;
+    bool times = false;
+    bool exact = false;
     unsigned long seconds = 0;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -145,7 +149,7 @@ int program(int argc, char** argv) {
                 std::fprintf(stderr, "error: --seconds takes a whole number from 1 to a day\n");
                 return 2;
             }
-        } else if (a.rfind("--", 0) == 0 || !program.empty()) {
+        } else if (a.starts_with("--") || !program.empty()) {
             std::fprintf(stderr, "error: unknown or incomplete option %s\n", a.c_str());
             return 2;
         } else {

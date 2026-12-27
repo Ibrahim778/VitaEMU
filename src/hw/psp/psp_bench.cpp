@@ -52,8 +52,10 @@ void PspBench::load(ByteSpan elf) {
         refuse("not 32-bit little-endian");
     if (le(elf, 16, 2) != 2 || le(elf, 18, 2) != 8)
         refuse("not a plain MIPS executable");
-    const std::uint32_t entry = le(elf, 24, 4), table = le(elf, 28, 4), entry_size = le(elf, 42, 2),
-                        count = le(elf, 44, 2);
+    const std::uint32_t entry = le(elf, 24, 4);
+    const std::uint32_t table = le(elf, 28, 4);
+    const std::uint32_t entry_size = le(elf, 42, 2);
+    const std::uint32_t count = le(elf, 44, 2);
     if (entry_size < 32 || !count || std::uint64_t{table} + std::uint64_t{entry_size} * count > elf.size())
         refuse("its program headers are not there");
 
@@ -62,8 +64,10 @@ void PspBench::load(ByteSpan elf) {
         const std::size_t h = table + std::size_t{n} * entry_size;
         if (le(elf, h, 4) != 1)  // only PT_LOAD is loaded
             continue;
-        const std::uint32_t offset = le(elf, h + 4, 4), address = le(elf, h + 8, 4), in_file = le(elf, h + 16, 4),
-                            in_memory = le(elf, h + 20, 4);
+        const std::uint32_t offset = le(elf, h + 4, 4);
+        const std::uint32_t address = le(elf, h + 8, 4);
+        const std::uint32_t in_file = le(elf, h + 16, 4);
+        const std::uint32_t in_memory = le(elf, h + 20, 4);
         if (in_file > in_memory || std::uint64_t{offset} + in_file > elf.size())
             refuse("a segment is not all in the file");
         const std::uint32_t phys = address & kPhysical;

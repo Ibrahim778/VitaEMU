@@ -51,7 +51,7 @@ private:
 
     void add(std::string_view path, bool directory, ByteSpan data, unsigned mode, std::uint32_t when);
     Directory open(std::uint32_t cluster) const;
-    bool find(const Directory& dir, std::string_view name, Found& found) const;
+    static bool find(const Directory& dir, std::string_view name, Found& found);
     std::vector<std::uint32_t> chain(std::uint32_t cluster) const;
     std::vector<std::uint32_t> pick(std::size_t count) const;
     std::uint32_t sector_of(std::uint32_t cluster) const { return data_ + (cluster - 2) * per_cluster_; }

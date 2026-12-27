@@ -17,7 +17,7 @@ public:
     UsbHub(Diagnostics& diag, Scheduler& scheduler) : diag_(diag), scheduler_(scheduler) {}
     ~UsbHub() override;
     // A device at port 1 to 4, or nullptr. It outlives the hub or is taken out first; the hub uses its on_change.
-    void plug(unsigned port, UsbLink* device);
+    void plug(unsigned number, UsbLink* device);
 
     bool pulled_up() const override { return true; }  // it has its own power supply
     Speed speed() const override { return Speed::Full; }

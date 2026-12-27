@@ -31,13 +31,16 @@ public:
     template <class T>
     void value(T& v) {
         static_assert(std::is_integral_v<T> || std::is_enum_v<T>);
-        if (!reading_)
-            return put(static_cast<std::uint64_t>(v), sizeof(T));
+        if (!reading_) {
+            put(static_cast<std::uint64_t>(v), sizeof(T));
+            return;
+        }
         const std::uint64_t got = get(sizeof(T));
-        if constexpr (std::is_same_v<T, bool>)
+        if constexpr (std::is_same_v<T, bool>) {
             v = got > 1 ? throw FormatError("a kept state has a value that cannot be") : got != 0;
-        else
+        } else {
             v = static_cast<T>(got);
+        }
     }
     template <class T>
     void value(std::optional<T>& v) {

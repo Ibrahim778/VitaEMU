@@ -41,7 +41,9 @@ struct LoaderArea : Device {
             value |= std::uint32_t{flash_[offset + i]} << 8 * i;
         return value;
     }
-    void write(Addr offset, unsigned, std::uint32_t) override { throw UnmappedOffset(name(), offset); }
+    void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
+        throw UnmappedOffset(name(), offset);
+    }
     ByteSpan flash_;
 };
 
@@ -77,9 +79,10 @@ struct MotionBoard::Chip {
         Chip& c;
         explicit Host(Chip& chip) : c(chip) {}
         void begin() override {
-            if (c.loader)
+            if (c.loader) {
                 c.diag.stop("motion chip",
                             "a frame for the loader, which is not there: port 27 was low at the end of the reset");
+            }
             c.pins.set_external(kB, 12, false);
         }
         std::uint32_t exchange(std::uint32_t word) override {
@@ -292,9 +295,12 @@ struct MotionBoard::Chip {
     }
 
     void reset_block(Stm32Gate gate) {
-        const unsigned n = static_cast<unsigned>(gate), port = n - static_cast<unsigned>(Stm32Gate::GpioA);
-        if (port < gpio.size())
-            return gpio[port]->reset();
+        const unsigned n = static_cast<unsigned>(gate);
+        const unsigned port = n - static_cast<unsigned>(Stm32Gate::GpioA);
+        if (port < gpio.size()) {
+            gpio[port]->reset();
+            return;
+        }
         switch (gate) {
         case Stm32Gate::Afio: afio->reset(); break;
         case Stm32Gate::Adc1: adc->reset(); break;
@@ -336,7 +342,8 @@ struct MotionBoard::Chip {
     }
 
     void set_lines(bool next_power, bool next_held) {
-        const bool was = power && !held, was_powered = power;
+        const bool was = power && !held;
+        const bool was_powered = power;
         if (next_power && !was_powered) {
             rcc->set_reset_flags(Stm32Rcc::kPowerReset);
             supplied = scheduler.now();
@@ -356,8 +363,10 @@ struct MotionBoard::Chip {
     }
 
     void enter_stop() {
-        if (pwr->standby())
-            return diag.stop("motion chip", "PWR: standby instead of STOP");
+        if (pwr->standby()) {
+            diag.stop("motion chip", "PWR: standby instead of STOP");
+            return;
+        }
         tim->halt();  // every clock but the watchdog's stands
         stopped = true;
         if (exti->pending())
@@ -367,8 +376,10 @@ struct MotionBoard::Chip {
     void wake() {
         if (waking)
             return;
-        if (!stopped || !timed)
-            return awake();
+        if (!stopped || !timed) {
+            awake();
+            return;
+        }
         waking = scheduler.schedule(pwr->low_power() ? kWakesLowPower : kWakes, [this] {
             waking = 0;
             awake();
@@ -423,8 +434,8 @@ struct MotionBoard::Chip {
             const RunResult result = cpu.run(cycles(next, cycle));
             in_run = false;
             scheduler.advance(result.cycles * cycle);
-            for (std::size_t i = 0; i < later.size(); ++i)
-                later[i]();
+            for (auto& i : later)
+                i();
             later.clear();
             if (cpu.reset_requested())
                 restart(Stm32Rcc::kSoftwareReset | Stm32Rcc::kPinReset);

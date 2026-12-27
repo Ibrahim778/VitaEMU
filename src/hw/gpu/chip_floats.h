@@ -42,7 +42,7 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i rarely(__m256i mask, __m256i usual, Slow&& s
         return slow();
     return usual;
 }
-VITAEMU_ALWAYS void better_order(__m256i&, __m256i&) {}
+VITAEMU_ALWAYS void better_order(__m256i& /*unused*/, __m256i& /*unused*/) {}
 #include "hw/gpu/chip_eights.inc"
 }  // namespace eights
 #endif

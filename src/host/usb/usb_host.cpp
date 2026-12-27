@@ -40,7 +40,9 @@ bool find_mtp(const Bytes& config, MtpEndpoints& out) {
             found = {};
             found.interface_number = config[at + 2];
         } else if (type == 5 && length >= 7 && usable) {  // endpoint
-            const unsigned address = config[at + 2], number = address & 0xF, kind = config[at + 3] & 3;
+            const unsigned address = config[at + 2];
+            const unsigned number = address & 0xF;
+            const unsigned kind = config[at + 3] & 3;
             const unsigned size = rd16(config, at + 4) & 0x7FF;
             if (number && size && kind == 2 && (address & 0x80)) {
                 found.in = number;
@@ -48,8 +50,9 @@ bool find_mtp(const Bytes& config, MtpEndpoints& out) {
             } else if (number && size && kind == 2) {
                 found.out = number;
                 found.out_size = size;
-            } else if (number && kind == 3 && (address & 0x80))
+            } else if (number && kind == 3 && (address & 0x80)) {
                 found.interrupt = number;
+            }
             if (found.in && found.out && found.interrupt) {
                 out = found;
                 return true;
@@ -92,7 +95,8 @@ Picoseconds UsbHost::packet(std::size_t bytes) const {
 void UsbHost::wake(Picoseconds delay) {
     if (wake_)
         return;
-    const Picoseconds clock = scheduler_.now(), now = turn_.now ? std::max(turn_.now(), clock) : clock;
+    const Picoseconds clock = scheduler_.now();
+    const Picoseconds now = turn_.now ? std::max(turn_.now(), clock) : clock;
     wake_ = scheduler_.schedule(now - clock + delay, [this] {
         wake_ = 0;
         service();
@@ -105,10 +109,11 @@ void UsbHost::after(Picoseconds delay, void (UsbHost::*next)()) {
     timer_ = scheduler_.schedule(delay, [this, next] {
         timer_ = 0;
         // The pull-up may have gone since the last look.
-        if (device_.pulled_up())
+        if (device_.pulled_up()) {
             (this->*next)();
-        else
+        } else {
             unplug();
+        }
     });
 }
 
@@ -184,10 +189,13 @@ void UsbHost::answered() {
     const Bytes& data = control_.data();
     switch (state_) {
     case State::DeviceStart:
-        if (data.size() != 8 || data[1] != 1 || !data[7])
-            return refuse("no device descriptor");
+        if (data.size() != 8 || data[1] != 1 || !data[7]) {
+            refuse("no device descriptor");
+            return;
+        }
         packet_size_ = data[7];
-        return request(State::SetAddress, 0x00, kSetAddress, 1, 0);
+        request(State::SetAddress, 0x00, kSetAddress, 1, 0);
+        return;
     case State::SetAddress:
         // The device may take a moment to answer at its new address.
         state_ = State::Device;
@@ -195,25 +203,38 @@ void UsbHost::answered() {
         after(kAddressRecovery, &UsbHost::service);
         return;
     case State::Device:
-        if (data.size() != 18 || data[1] != 1)
-            return refuse("no device descriptor");
+        if (data.size() != 18 || data[1] != 1) {
+            refuse("no device descriptor");
+            return;
+        }
         vendor_ = rd16(data, 8);
         product_ = rd16(data, 10);
-        return request(State::ConfigStart, 0x80, kGetDescriptor, kConfigDescriptor, 9);
+        request(State::ConfigStart, 0x80, kGetDescriptor, kConfigDescriptor, 9);
+        return;
     case State::ConfigStart:
-        if (data.size() != 9 || data[1] != 2 || rd16(data, 2) < 9)
-            return refuse("no configuration descriptor");
+        if (data.size() != 9 || data[1] != 2 || rd16(data, 2) < 9) {
+            refuse("no configuration descriptor");
+            return;
+        }
         config_length_ = rd16(data, 2);
-        return request(State::Config, 0x80, kGetDescriptor, kConfigDescriptor, config_length_);
+        request(State::Config, 0x80, kGetDescriptor, kConfigDescriptor, config_length_);
+        return;
     case State::Config:
-        if (data.size() != config_length_)
-            return refuse("a short configuration descriptor");
-        if (vendor_ != kSony || product_ != kConsole)
-            return refuse(ids(vendor_, product_) + " is not a console");
-        if (!find_mtp(data, endpoints_))
-            return refuse("no interface with the MTP endpoints");
+        if (data.size() != config_length_) {
+            refuse("a short configuration descriptor");
+            return;
+        }
+        if (vendor_ != kSony || product_ != kConsole) {
+            refuse(ids(vendor_, product_) + " is not a console");
+            return;
+        }
+        if (!find_mtp(data, endpoints_)) {
+            refuse("no interface with the MTP endpoints");
+            return;
+        }
         configuration_ = data[5];
-        return request(State::SetConfiguration, 0x00, kSetConfiguration, configuration_, 0);
+        request(State::SetConfiguration, 0x00, kSetConfiguration, configuration_, 0);
+        return;
     case State::SetConfiguration:
         state_ = State::Configured;
         log_("usb: a console at high speed, " + ids(vendor_, product_) + ", configured");

@@ -103,10 +103,11 @@ NetStream NetStream::connect_loopback(std::uint16_t port) {
         return stream;
     const sockaddr_in to = loopback(port);
     if (connect(sock(stream.handle_), reinterpret_cast<const sockaddr*>(&to), sizeof(to)) != 0) {
-        if (would_block())
+        if (would_block()) {
             stream.connecting_ = true;
-        else
+        } else {
             stream.close();
+        }
     }
     return stream;
 }
@@ -117,7 +118,8 @@ NetStream::State NetStream::state() {
     if (!connecting_)
         return State::Open;
     // Writable when connected. A refusal is an "exception" on Windows, writable elsewhere.
-    fd_set writable, failed;
+    fd_set writable;
+    fd_set failed;
     FD_ZERO(&writable);
     FD_ZERO(&failed);
     FD_SET(sock(handle_), &writable);
@@ -168,7 +170,7 @@ std::size_t NetStream::receive(Bytes& in, std::size_t max) {
     return got;
 }
 
-void NetStream::finish_sending() {
+void NetStream::finish_sending() const {
     if (handle_ != -1)
         shutdown(sock(handle_), kShutSend);
 }
@@ -201,7 +203,7 @@ bool NetListener::listen_loopback(std::uint16_t port) {
     return true;
 }
 
-std::optional<NetStream> NetListener::accept() {
+std::optional<NetStream> NetListener::accept() const {
     if (handle_ == -1)
         return std::nullopt;
     const Socket s = ::accept(sock(handle_), nullptr, nullptr);

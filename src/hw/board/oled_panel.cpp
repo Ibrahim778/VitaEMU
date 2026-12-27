@@ -65,10 +65,11 @@ std::uint32_t OledPanel::exchange(std::uint32_t word) {
 void OledPanel::unit(std::uint32_t bits) {
     const std::uint8_t byte = reversed(bits >> 1);
     // Zeroes fill the last word: a command of 0, which does nothing.
-    if (bits & 1)
+    if (bits & 1) {
         units_++;
-    else if (byte != 0)
+    } else if (byte != 0) {
         command(byte);
+    }
 }
 
 void OledPanel::command(std::uint8_t code) {

@@ -68,7 +68,7 @@ private:
     void tell_usb_device(unsigned port);
     Diagnostics& diag_;
     EventSink events_;
-    std::uint32_t bus_status_;  // set by the constructor and reset
+    std::uint32_t bus_status_ = 0;  // set by the constructor and reset
     std::uint32_t revision_, cache_status_;
     std::map<Addr, std::uint32_t> regs_;
     std::uint32_t vbus_ = 0, vbus_events_ = 0;  // a bit a port; bits 4n (it came) and 4n + 1 (it went)

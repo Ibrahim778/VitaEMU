@@ -29,9 +29,10 @@ unsigned limited(std::uint32_t value, unsigned most) {
 
 template <typename T>
 void fill(T* cache, int x, int y, int w, int h, T value) {
-    for (int j = 0; j < h; j++)
+    for (int j = 0; j < h; j++) {
         for (int i = 0; i < w; i++)
             cache[at(x + i, y + j)] = value;
+    }
 }
 
 // ---- Variable length codes ----
@@ -48,10 +49,10 @@ struct Cavlc {
     bool transform_flag() { return s.bits.read(1); }
     int intra_mode() { return s.bits.read(1) ? -1 : static_cast<int>(s.bits.read(3)); }
     unsigned chroma_mode() { return limited(s.bits.ue(), 3); }
-    unsigned ref_index(unsigned, int, int, unsigned count) {
+    unsigned ref_index(unsigned /*unused*/, int /*unused*/, int /*unused*/, unsigned count) {
         return count == 2 ? !s.bits.read(1) : limited(s.bits.ue(), count - 1);
     }
-    void mvd(unsigned, int, int, std::int16_t out[2]) {
+    void mvd(unsigned /*unused*/, int /*unused*/, int /*unused*/, std::int16_t out[2]) {
         out[0] = static_cast<std::int16_t>(s.bits.se());
         out[1] = static_cast<std::int16_t>(s.bits.se());
     }
@@ -66,7 +67,8 @@ struct Cavlc {
     int qp_delta() { return s.bits.se(); }
 
     int context(unsigned plane, int x, int y) const {
-        const unsigned a = s.cache.nz[plane][at(x - 1, y)], b = s.cache.nz[plane][at(x, y - 1)];
+        const unsigned a = s.cache.nz[plane][at(x - 1, y)];
+        const unsigned b = s.cache.nz[plane][at(x, y - 1)];
         if (a != kNoBlock && b != kNoBlock)
             return static_cast<int>((a + b + 1) >> 1);
         return a != kNoBlock ? static_cast<int>(a) : b != kNoBlock ? static_cast<int>(b) : 0;
@@ -82,7 +84,8 @@ struct Cavlc {
     void block8(int x, int y, std::int16_t* out) {
         const std::uint8_t* scan = s.field_mb ? kField8 : kZigzag8;
         for (int i = 0; i < 4; i++) {
-            const int bx = x + (i & 1), by = y + (i >> 1);
+            const int bx = x + (i & 1);
+            const int by = y + (i >> 1);
             const unsigned count = read_block(s.bits, out, scan, i, 4, context(0, bx, by), 16);
             s.cache.nz[0][at(bx, by)] = static_cast<std::uint8_t>(count);
         }
@@ -244,7 +247,7 @@ struct Arithmetic {
             value += s.cabac.bypass() << k;
         return value;
     }
-    unsigned cbp(bool) {
+    unsigned cbp(bool /*unused*/) {
         // The bins of a quarter or of chroma that is not coded beside and above.
         const auto absent = [](const MbInfo* m, unsigned quarter) {
             return m && !(m->flags & kPcm) && !(m->cbp >> quarter & 1);
@@ -259,7 +262,8 @@ struct Arithmetic {
             const bool b = i & 2 ? !(pattern >> (i - 2) & 1) : absent(s.top, i + 2);
             pattern |= bin(73 + a + 2 * b) << i;
         }
-        const unsigned a = s.left ? s.left->cbp >> 4 : 0, b = s.top ? s.top->cbp >> 4 : 0;
+        const unsigned a = s.left ? s.left->cbp >> 4 : 0;
+        const unsigned b = s.top ? s.top->cbp >> 4 : 0;
         if (bin(77 + (a != 0) + 2 * (b != 0)))
             pattern |= (bin(81 + (a == 2) + 2 * (b == 2)) ? 2u : 1u) << 4;
         return pattern;
@@ -281,9 +285,12 @@ struct Arithmetic {
     // coefficient i goes to out[scan[first + i]]; returns how many there are.
     unsigned residual(unsigned category, unsigned flag_inc, std::int16_t* out, const std::uint8_t* scan, unsigned first,
                       unsigned count) {
-        static constexpr std::uint16_t kSig[5] = {0, 15, 29, 44, 47}, kAbs[5] = {0, 10, 20, 30, 39};
+        static constexpr std::uint16_t kSig[5] = {0, 15, 29, 44, 47};
+        static constexpr std::uint16_t kAbs[5] = {0, 10, 20, 30, 39};
         const bool field = s.field_mb;
-        unsigned significant, last, levels;
+        unsigned significant;
+        unsigned last;
+        unsigned levels;
         if (category == 5) {
             significant = field ? 436 : 402;
             last = field ? 451 : 417;
@@ -296,7 +303,8 @@ struct Arithmetic {
             levels = 227 + kAbs[category];
         }
         std::uint8_t places[64];
-        unsigned found = 0, i = 0;
+        unsigned found = 0;
+        unsigned i = 0;
         for (; i < count - 1; i++) {
             const unsigned inc = category == 5 ? kSig8[field][i] : category == 3 ? std::min(i, 2u) : i;
             if (bin(significant + inc)) {
@@ -308,7 +316,8 @@ struct Arithmetic {
         }
         if (i == count - 1)
             places[found++] = static_cast<std::uint8_t>(i);
-        unsigned ones = 0, larger = 0;
+        unsigned ones = 0;
+        unsigned larger = 0;
         for (unsigned n = found; n--;) {
             int value = 1;
             if (bin(levels + (larger ? 0 : std::min(4u, 1 + ones)))) {
@@ -383,7 +392,9 @@ void intra_modes(State& s, E& e, bool t8x8) {
     Macroblock& mb = s.mb;
     const int size = t8x8 ? 2 : 1;
     for (int i = 0; i < 16; i += size * size) {
-        const int raster = kBlockAt[i], x = raster & 3, y = raster >> 2;
+        const int raster = kBlockAt[i];
+        const int x = raster & 3;
+        const int y = raster >> 2;
         const int predicted = predicted_mode(s.cache, at(x, y));
         const int rem = e.intra_mode();
         const int mode = rem < 0 ? predicted : rem < predicted ? rem : rem + 1;
@@ -437,7 +448,8 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
         const bool tall = b ? (type & 1) : type == 2;  // 8x16
         for (unsigned i = 0; i < 2; i++) {
             const std::uint8_t lists = b ? kHalves[type / 2 - 2][i] : 1;
-            const std::uint8_t w = tall ? 2 : 4, h = tall ? 4 : 2;
+            const std::uint8_t w = tall ? 2 : 4;
+            const std::uint8_t h = tall ? 4 : 2;
             parts[i] = {lists,
                         static_cast<std::uint8_t>(tall ? i * 2 : 0),
                         static_cast<std::uint8_t>(tall ? 0 : i * 2),
@@ -464,7 +476,7 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
             fill(s.cache.refgt[list], p.x, p.y, p.w, p.h, static_cast<std::int8_t>(ref > 0));
         }
     }
-    for (unsigned list = 0; list < 2; list++)
+    for (unsigned list = 0; list < 2; list++) {
         for (unsigned i = 0; i < count; i++) {
             const Part& p = parts[i];
             if (!(p.lists >> list & 1))
@@ -474,14 +486,16 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
                 const int y = p.y + static_cast<int>(n / (p.w / p.sub_w)) * p.sub_h;
                 std::int16_t* out = mb.mvd[list][i * 4 + n];
                 e.mvd(list, x, y, out);
-                for (int j = 0; j < p.sub_h; j++)
+                for (int j = 0; j < p.sub_h; j++) {
                     for (int k = 0; k < p.sub_w; k++) {
                         std::uint8_t* held = s.cache.mvd[list][at(x + k, y + j)];
                         held[0] = static_cast<std::uint8_t>(std::min(std::abs(out[0]), 127));
                         held[1] = static_cast<std::uint8_t>(std::min(std::abs(out[1]), 127));
                     }
+                }
             }
         }
+    }
 }
 
 template <typename E>
@@ -493,7 +507,8 @@ void residual(State& s, E& e) {
         e.luma_dc(mb.luma_dc);
     }
     for (unsigned q = 0; q < 4; q++) {
-        const int x = static_cast<int>(q % 2 * 2), y = static_cast<int>(q / 2 * 2);
+        const int x = static_cast<int>(q % 2 * 2);
+        const int y = static_cast<int>(q / 2 * 2);
         const bool coded = mb.cbp >> q & 1;
         if (!coded) {
             fill(s.cache.nz[0], x, y, 2, 2, std::uint8_t{0});
@@ -502,7 +517,9 @@ void residual(State& s, E& e) {
             e.block8(x, y, mb.luma + q * 64);
         } else {
             for (unsigned i = q * 4; i < q * 4 + 4; i++) {
-                const int raster = kBlockAt[i], bx = raster & 3, by = raster >> 2;
+                const int raster = kBlockAt[i];
+                const int bx = raster & 3;
+                const int by = raster >> 2;
                 std::int16_t* out = mb.luma + i * 16;
                 std::memset(out, 0, 32);
                 s.cache.nz[0][at(bx, by)] = static_cast<std::uint8_t>(e.block(0, bx, by, out, intra16));
@@ -517,10 +534,12 @@ void residual(State& s, E& e) {
     const bool ac = mb.cbp >> 4 == 2;
     if (ac)
         std::memset(mb.chroma, 0, sizeof mb.chroma);
-    for (unsigned c = 0; c < 2; c++)
-        for (int i = 0; i < 4; i++)
+    for (unsigned c = 0; c < 2; c++) {
+        for (int i = 0; i < 4; i++) {
             s.cache.nz[1 + c][at(i & 1, i >> 1)] =
                 ac ? static_cast<std::uint8_t>(e.block(1 + c, i & 1, i >> 1, mb.chroma[c] + i * 16, 1)) : 0;
+        }
+    }
 }
 
 template <typename E>

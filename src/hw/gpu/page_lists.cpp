@@ -14,10 +14,11 @@ void PageLists::split(bool apart) {
 }
 
 void PageLists::store(unsigned scene, const Place& where) {
-    if (held(scene))
+    if (held(scene)) {
         kept_[where] = held_[scene & 1];
-    else
+    } else {
         kept_.erase(where);
+    }
 }
 
 void PageLists::fetch(unsigned scene, const Place& where) {

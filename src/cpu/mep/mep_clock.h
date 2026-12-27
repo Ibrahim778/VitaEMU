@@ -54,10 +54,11 @@ public:
 
     // From inside an instruction: it reaches memory, and it is `cache` or `pref`.
     void reaches(std::uint32_t addr) {
-        if (const int clocks = kind_.reach(addr); clocks != kCached)
+        if (const int clocks = kind_.reach(addr); clocks != kCached) {
             waited_ += clocks == kFar ? far_clocks : static_cast<unsigned>(clocks);
-        else if (!lines_.use(addr))
+        } else if (!lines_.use(addr)) {
             waited_ += kind_.miss;
+        }
     }
     void command(unsigned what, std::uint32_t addr);
     void prefetch(std::uint32_t addr);

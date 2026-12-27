@@ -49,28 +49,32 @@ void Mailbox::write(Addr offset, unsigned size, std::uint32_t value) {
 }
 
 void Mailbox::set_from_arm(std::uint32_t value) {
-    const bool before = (from_arm_ & 1) != 0, after = (value & 1) != 0;
+    const bool before = (from_arm_ & 1) != 0;
+    const bool after = (value & 1) != 0;
     from_arm_ = value;
     if (before != after && on_request_line)
         on_request_line(after);
 }
 
 void Mailbox::set_to_arm(std::uint32_t value) {
-    const bool before = to_arm_ != 0, after = value != 0;
+    const bool before = to_arm_ != 0;
+    const bool after = value != 0;
     to_arm_ = value;
     if (before != after && on_message_line)
         on_message_line(after);
 }
 
 void Mailbox::set_second_to_arm(std::uint32_t value) {
-    const bool before = second_to_arm_ != 0, after = value != 0;
+    const bool before = second_to_arm_ != 0;
+    const bool after = value != 0;
     second_to_arm_ = value;
     if (before != after && on_second_message_line)
         on_second_message_line(after);
 }
 
 void Mailbox::set_second_from_arm(std::uint32_t value) {
-    const bool before = second_from_arm_ != 0, after = value != 0;
+    const bool before = second_from_arm_ != 0;
+    const bool after = value != 0;
     second_from_arm_ = value;
     if (before != after && on_second_request_line)
         on_second_request_line(after);
@@ -148,7 +152,9 @@ std::uint32_t BootStatus::read(Addr offset, unsigned size) {
     return value_;
 }
 
-void BootStatus::write(Addr offset, unsigned, std::uint32_t) { throw UnmappedOffset(name(), offset); }
+void BootStatus::write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) {
+    throw UnmappedOffset(name(), offset);
+}
 
 void StatusBlock::reset() {
     word0_ = word4_ = bignum_done_ = 0;
@@ -170,16 +176,17 @@ std::uint32_t StatusBlock::read(Addr offset, unsigned size) {
 
 void StatusBlock::write(Addr offset, unsigned size, std::uint32_t value) {
     need_word(name(), offset, size);
-    if (offset == 0x00)
+    if (offset == 0x00) {
         word0_ = value;
-    else if (offset == 0x04)
+    } else if (offset == 0x04) {
         word4_ = value;
-    else if (offset == 0x20)
+    } else if (offset == 0x20) {
         bignum_done_ &= ~value;
-    else if (offset >= 0x100 && offset < 0x140)
+    } else if (offset >= 0x100 && offset < 0x140) {
         key_words_[(offset - 0x100) / 4] = value;
-    else
+    } else {
         throw UnmappedOffset(name(), offset);
+    }
 }
 
 std::uint32_t EmmcEngine::read(Addr offset, unsigned size) {

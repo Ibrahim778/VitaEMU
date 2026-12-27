@@ -42,9 +42,10 @@ Pup parse_pup(ByteSpan file) {
     for (std::uint32_t i = 0; i < count; i++) {
         const std::uint64_t at = 0x80 + static_cast<std::uint64_t>(i) * 0x20;
         PupEntry entry{rd64(file, at), rd64(file, at + 8), rd64(file, at + 16), {}};
-        if (entry.offset > file.size() || entry.size > file.size() - entry.offset)
+        if (entry.offset > file.size() || entry.size > file.size() - entry.offset) {
             throw FormatError("PUP entry " + std::to_string(i) + " (offset " + std::to_string(entry.offset) +
                               ", size " + std::to_string(entry.size) + ") lies outside the file");
+        }
 
         char buffer[64];
         if (const auto plain = kPlainNames.find(entry.type); plain != kPlainNames.end()) {

@@ -17,10 +17,10 @@ struct Code {
 // A VLC by the next `Bits` bits: the index of the code they begin with, or -1.
 template <unsigned Bits>
 struct Vlc {
-    std::array<std::int16_t, 1u << Bits> index;
-    std::array<std::uint8_t, 1u << Bits> length;
+    std::array<std::int16_t, 1u << Bits> index{};
+    std::array<std::uint8_t, 1u << Bits> length{};
     template <std::size_t N>
-    constexpr explicit Vlc(const Code (&codes)[N]) : index{}, length{} {
+    constexpr explicit Vlc(const Code (&codes)[N]) {
         index.fill(-1);
         for (std::size_t i = 0; i < N; i++) {
             const unsigned spare = Bits - codes[i].length;
@@ -98,12 +98,14 @@ struct Tcoef {
     std::array<std::uint8_t, 28> longest[2]{};
     constexpr explicit Tcoef(const Levels& l) {
         unsigned n = 0;
-        for (unsigned last = 0; last < 2; last++)
-            for (unsigned run = 0; run < l.most[last].size(); run++)
+        for (unsigned last = 0; last < 2; last++) {
+            for (unsigned run = 0; run < l.most[last].size(); run++) {
                 for (unsigned level = 1; level <= l.most[last][run]; level++) {
                     symbol[n++] = {std::uint8_t(last), std::uint8_t(run), std::uint8_t(level)};
                     longest[last][level] = std::uint8_t(run);
                 }
+            }
+        }
     }
 };
 constexpr Tcoef kTcoef[2] = {Tcoef(kLevels[0]), Tcoef(kLevels[1])};  // inter, intra
@@ -204,7 +206,8 @@ bool M4vUnit::run(std::uint32_t count, std::uint32_t row_left, const Rows& rows,
     if (column_ >= width_ || row_left != width_ - column_ || quant_ == 0 || (coding_ && fcode_ == 0))
         return false;
     const std::size_t began = bits_.position();
-    std::uint32_t status = kGoesOn, left = count;
+    std::uint32_t status = kGoesOn;
+    std::uint32_t left = count;
     std::array<Cursor, kTables> out;
     unsigned row = 0;
     bool new_row = true;
@@ -251,7 +254,8 @@ bool M4vUnit::packet_ends() const {
 }
 
 void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
-    unsigned type = kStuffing, cbpc = 0;
+    unsigned type = kStuffing;
+    unsigned cbpc = 0;
     while (type == kStuffing) {
         if (coding_ && bits_.read(1)) {
             type = kNotCoded;
@@ -287,9 +291,11 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
         intra && !short_header_ && threshold_ && (threshold_ == 7 || before >= 2 * threshold_ + 11);
 
     Edge& above = above_[column_];
-    std::array<std::int16_t, 6> dc;
+    std::array<std::int16_t, 6> dc{};
     dc.fill(kNoDc);
-    unsigned ac_coded = 0, dc_coded = 0, blocks = coded;
+    unsigned ac_coded = 0;
+    unsigned dc_coded = 0;
+    unsigned blocks = coded;
     for (unsigned n = 0; n < 6 && type != kNotCoded; n++) {
         const unsigned bit = 1u << (5 - n);
         std::array<std::int32_t, 64> block{};
@@ -309,7 +315,9 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
         if (intra && !short_header_) {
             // The DC is predicted from the block to the left (A) or above (C), by the one
             // between (B); the tables keep the differential, and the scan follows the choice.
-            std::int16_t a, b, c;
+            std::int16_t a;
+            std::int16_t b;
+            std::int16_t c;
             switch (n) {
             case 0:
                 a = left_[0];
@@ -366,7 +374,7 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
 
     const std::uint8_t record[8] = {std::uint8_t(type),   std::uint8_t(change),   std::uint8_t(predicted), 0,
                                     std::uint8_t(blocks), std::uint8_t(ac_coded), std::uint8_t(dc_coded),  0};
-    out[0].at = std::copy(std::begin(record), std::end(record), out[0].at);
+    out[0].at = std::ranges::copy(record, out[0].at).out;
 }
 
 // A block's TCOEF events from scan position `first` on; false past the block's end.
@@ -379,7 +387,9 @@ bool M4vUnit::coefficients(std::array<std::int32_t, 64>& block, bool intra, unsi
     };
     unsigned at = first;
     for (;;) {
-        unsigned last, run, index = kTcoefVlc[table].read(bits_);
+        unsigned last;
+        unsigned run;
+        unsigned index = kTcoefVlc[table].read(bits_);
         int level;
         if (index != kEscape) {
             const Coefficient c = symbol(index);
@@ -426,7 +436,7 @@ std::int32_t M4vUnit::dc_differential(bool luma) {
     const unsigned size = luma ? kDcLuma.read(bits_) : kDcChroma.read(bits_);
     if (size == 0)
         return 0;
-    const std::int32_t code = static_cast<std::int32_t>(bits_.read(size));
+    const auto code = static_cast<std::int32_t>(bits_.read(size));
     if (size > 8 && !bits_.read(1))  // marker_bit
         throw BrokenStream{};
     return code >> (size - 1) ? code : code - (1 << size) + 1;

@@ -32,11 +32,11 @@ void SoundLine::put(std::uint64_t at, SoundRate rate, bool goes_on, const std::v
         piece.rate = rate;
         // A sinc under a cosine window; the weights of each place add up to one.
         for (std::uint32_t place = 0; rate.of != 1 && place < rate.of; place++) {
-            std::array<double, 2 * kReach> w;
+            std::array<double, 2 * kReach> w{};
             double sum = 0;
             for (std::size_t n = 0; n < w.size(); n++) {
-                const double x = static_cast<double>(n) + 1 - kReach - static_cast<double>(place) / rate.of,
-                             turn = std::numbers::pi * x;
+                const double x = static_cast<double>(n) + 1 - kReach - static_cast<double>(place) / rate.of;
+                const double turn = std::numbers::pi * x;
                 w[n] = (x == 0 ? 1 : std::sin(turn) / turn) * (0.5 + 0.5 * std::cos(turn / kReach));
                 sum += w[n];
             }
@@ -65,7 +65,8 @@ std::uint64_t SoundLine::Piece::length() const {
 SoundFrame SoundLine::Piece::at_place(std::uint64_t place) const {
     if (rate.of == 1)
         return place < first ? SoundFrame{} : frames[static_cast<std::size_t>(place - first)];
-    const std::uint64_t whole = place * rate.frames / rate.of, part = place * rate.frames % rate.of;
+    const std::uint64_t whole = place * rate.frames / rate.of;
+    const std::uint64_t part = place * rate.frames % rate.of;
     std::int64_t sum[2] = {};
     for (std::uint64_t n = 0; n < 2 * kReach; n++) {
         const std::uint64_t which = whole + n + 1;  // counted from kReach frames in front

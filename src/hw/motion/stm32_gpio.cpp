@@ -16,7 +16,8 @@ std::optional<bool> Stm32Pins::drives(unsigned port, unsigned pin) const {
     const unsigned c = config(port, pin);
     if (!(c & 3))
         return std::nullopt;
-    const bool open_drain = c & 4, alternate = c & 8;
+    const bool open_drain = c & 4;
+    const bool alternate = c & 8;
     // A peripheral's output idles high.
     const bool high = alternate || (ports_[port].odr >> pin & 1);
     if (open_drain && high)
@@ -52,9 +53,10 @@ void Stm32Pins::update() {
     }
     const std::uint16_t changed = lines ^ lines_;
     lines_ = lines;
-    for (unsigned line = 0; line < 16; ++line)
+    for (unsigned line = 0; line < 16; ++line) {
         if (changed >> line & 1 && on_edge)
             on_edge(line, lines >> line & 1);
+    }
     if (on_change)
         on_change();
 }
@@ -102,11 +104,16 @@ void Stm32Gpio::store(Addr offset, std::uint32_t value) {
     case 0x00:
     case 0x04:
         for (unsigned i = 0; i < 8; ++i) {
-            const unsigned pin = offset / 4 * 8 + i, c = value >> 4 * i & 0xF;
-            if (c == 0xC)
-                return stop("the reserved input mode on pin " + std::to_string(pin));
-            if (c & 3 && !(kOutputs[port_] >> pin & 1))
-                return stop("pin " + std::to_string(pin) + " is made an output, with nothing known at it");
+            const unsigned pin = offset / 4 * 8 + i;
+            const unsigned c = value >> 4 * i & 0xF;
+            if (c == 0xC) {
+                stop("the reserved input mode on pin " + std::to_string(pin));
+                return;
+            }
+            if (c & 3 && !(kOutputs[port_] >> pin & 1)) {
+                stop("pin " + std::to_string(pin) + " is made an output, with nothing known at it");
+                return;
+            }
         }
         port.cr[offset / 4] = value;
         break;
@@ -151,9 +158,12 @@ void Stm32Afio::store(Addr offset, std::uint32_t value) {
         missing(offset);
     if (!only(offset, value, 0xFFFF))
         return;
-    for (unsigned i = 0; i < 4; ++i)
-        if ((value >> 4 * i & 0xF) >= Stm32Pins::kPorts)
-            return stop("an EXTI line on a port that is not there");
+    for (unsigned i = 0; i < 4; ++i) {
+        if ((value >> 4 * i & 0xF) >= Stm32Pins::kPorts) {
+            stop("an EXTI line on a port that is not there");
+        }
+        return;
+    }
     pins_.exticr_[offset / 4 - 2] = value;
     pins_.update();
 }

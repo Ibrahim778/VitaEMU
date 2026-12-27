@@ -38,5 +38,6 @@ CheckOptions:
   readability-simplify-boolean-expr.SimplifyDeMorgan: false
   readability-braces-around-statements.ShortStatementLines: 2
   cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor: true
+  cppcoreguidelines-pro-type-member-init.UseAssignment: true
 HeaderFilterRegex: 'VitaEMU.(src|tools|tests).'
 ExtraArgsBefore: ['-Wcomma']

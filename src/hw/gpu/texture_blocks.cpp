@@ -30,13 +30,15 @@ void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]) {
         return is_signed ? std::max(static_cast<int>(static_cast<std::int8_t>(from[n])), -127)
                          : static_cast<int>(from[n]);
     };
-    const int a = end(0), b = end(1);
+    const int a = end(0);
+    const int b = end(1);
     int steps[8] = {a, b};
-    for (int n = 1; n < 7; n++)
+    for (int n = 1; n < 7; n++) {
         steps[n + 1] = a > b    ? rounded((7 - n) * a + n * b, 7)
                        : n < 5  ? rounded((5 - n) * a + n * b, 5)
                        : n == 5 ? (is_signed ? -127 : 0)
                                 : (is_signed ? 127 : 255);
+    }
     const std::uint64_t picks = little(from + 2, 4) | static_cast<std::uint64_t>(little(from + 6, 2)) << 32;
     for (unsigned n = 0; n < 16; n++)
         out[n] = steps[picks >> (3 * n) & 7];
@@ -46,7 +48,9 @@ void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]) {
 // two eight bytes of alpha before that. All three can have blocks of three colours and black.
 void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]) {
     const std::uint8_t* ends = kind == 1 ? from : from + 8;
-    const std::uint32_t c0 = little(ends, 2), c1 = little(ends + 2, 2), picks = little(ends + 4, 4);
+    const std::uint32_t c0 = little(ends, 2);
+    const std::uint32_t c1 = little(ends + 2, 2);
+    const std::uint32_t picks = little(ends + 4, 4);
     int c[4][3] = {{static_cast<int>(wider(c0 >> 11, 5)), static_cast<int>(wider(c0 >> 5 & 63, 6)),
                     static_cast<int>(wider(c0 & 31, 5))},
                    {static_cast<int>(wider(c1 >> 11, 5)), static_cast<int>(wider(c1 >> 5 & 63, 6)),
@@ -64,10 +68,11 @@ void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]) 
     for (unsigned n = 0; n < 16; n++) {
         const unsigned pick = picks >> (2 * n) & 3;
         unsigned alpha = three && pick == 3 ? 0 : 255;
-        if (kind == 2)
+        if (kind == 2) {
             alpha = (from[n / 2] >> (n % 2 * 4) & 15) * 17;
-        else if (kind == 3)
+        } else if (kind == 3) {
             alpha = static_cast<unsigned>(alphas[n]);
+        }
         out[n] = static_cast<std::uint32_t>(c[pick][0]) | static_cast<std::uint32_t>(c[pick][1]) << 8 |
                  static_cast<std::uint32_t>(c[pick][2]) << 16 | alpha << 24;
     }
@@ -97,13 +102,16 @@ struct Block {
 
 void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across,
           unsigned down, std::vector<std::uint32_t>& out) {
-    const int bw = two_bits ? 8 : 4, bh = 4, width = static_cast<int>(across) * bw,
-              height = static_cast<int>(down) * bh;
+    const int bw = two_bits ? 8 : 4;
+    const int bh = 4;
+    const int width = static_cast<int>(across) * bw;
+    const int height = static_cast<int>(down) * bh;
     const int less = two_bits ? 1 : 0;
     std::vector<Block> blocks(stored.size());
     for (std::size_t n = 0; n < stored.size(); n++) {
         const std::uint32_t high = stored[n][1];
-        const bool opaque1 = high >> 31, opaque0 = second_kind ? opaque1 : (high >> 15 & 1) != 0;
+        const bool opaque1 = high >> 31;
+        const bool opaque0 = second_kind ? opaque1 : (high >> 15 & 1) != 0;
         blocks[n] = {stored[n][0], bound(high & 0xFFFF, true, opaque0, second_kind),
                      bound(high >> 16, false, opaque1, second_kind), (high & 1) != 0, second_kind && (high >> 15 & 1)};
     }
@@ -117,15 +125,17 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
     static constexpr int kEighths[4] = {0, 3, 5, 8};
     std::vector<std::int8_t> k(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
     std::vector<std::uint8_t> pattern(blocks.size(), 0);  // how the pixels between come about
-    if (two_bits)
+    if (two_bits) {
         for (std::size_t n = 0; n < blocks.size(); n++) {
             const Block& b = blocks[n];
-            const int left = static_cast<int>(n % across) * bw, top = static_cast<int>(n / across) * bh;
+            const int left = static_cast<int>(n % across) * bw;
+            const int top = static_cast<int>(n / across) * bh;
             std::uint32_t picks = b.picks;
             if (!b.m) {
-                for (int y = 0; y < bh; y++)
+                for (int y = 0; y < bh; y++) {
                     for (int x = 0; x < bw; x++)
                         k[static_cast<std::size_t>(top + y) * width + left + x] = picks >> (y * bw + x) & 1 ? 8 : 0;
+                }
                 continue;
             }
             // The low bit of the first pick, and then that of the eleventh, say which neighbours
@@ -135,29 +145,37 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
                 picks = (picks & ~(1u << 20)) | (picks >> 1 & 1u << 20);
             }
             picks = (picks & ~1u) | (picks >> 1 & 1u);
-            for (int y = 0, at = 0; y < bh; y++)
-                for (int x = y & 1; x < bw; x += 2, at += 2)
+            for (int y = 0, at = 0; y < bh; y++) {
+                for (int x = y & 1; x < bw; x += 2, at += 2) {
                     k[static_cast<std::size_t>(top + y) * width + left + x] =
                         static_cast<std::int8_t>(kEighths[picks >> at & 3]);
+                }
+            }
         }
+    }
     const auto stored_at = [&](int x, int y) {
         return static_cast<int>(
             k[static_cast<std::size_t>((y + height) % height) * width + static_cast<std::size_t>((x + width) % width)]);
     };
     out.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-    for (int y = 0; y < height; y++)
+    for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             const Block& own = block_at(x / bw, y / bh);
             // The four blocks whose middles lie around the pixel
-            const int from_x = x + width - bw / 2, from_y = y + height - bh / 2,
-                      px = from_x / bw - static_cast<int>(across), py = from_y / bh - static_cast<int>(down),
-                      s = from_x % bw, t = from_y % bh;
+            const int from_x = x + width - bw / 2;
+            const int from_y = y + height - bh / 2;
+            const int px = from_x / bw - static_cast<int>(across);
+            const int py = from_y / bh - static_cast<int>(down);
+            const int s = from_x % bw;
+            const int t = from_y % bh;
             const Block& p = block_at(px, py);
             const bool constant = p.h;  // the second kind: the colours of the pixel's own block, not mixed
             const unsigned mode = (constant ? 2 : 0) + (own.m ? 1 : 0);
             int weight = 0;  // of the second colour
-            bool clear_alpha = false, clear_all = false;
-            const Block *palette0 = nullptr, *palette1 = nullptr;
+            bool clear_alpha = false;
+            bool clear_all = false;
+            const Block* palette0 = nullptr;
+            const Block* palette1 = nullptr;
             if (two_bits) {
                 int between = stored_at(x, y);
                 if (own.m && ((x ^ y) & 1)) {
@@ -193,7 +211,8 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
                     weight = kEighths[pick];
                 }
             }
-            std::array<int, 4> sum0, sum1;  // of as many shares as a block has pixels
+            std::array<int, 4> sum0;
+            std::array<int, 4> sum1;  // of as many shares as a block has pixels
             for (unsigned c = 0; c < 4; c++) {
                 if (palette0) {
                     sum0[c] = palette0->c0[c] * bw * bh;
@@ -202,7 +221,9 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
                     sum0[c] = own.c0[c] * bw * bh;
                     sum1[c] = own.c1[c] * bw * bh;
                 } else {
-                    const Block &q = block_at(px + 1, py), &l = block_at(px, py + 1), &r = block_at(px + 1, py + 1);
+                    const Block& q = block_at(px + 1, py);
+                    const Block& l = block_at(px, py + 1);
+                    const Block& r = block_at(px + 1, py + 1);
                     sum0[c] = (bh - t) * ((bw - s) * p.c0[c] + s * q.c0[c]) + t * ((bw - s) * l.c0[c] + s * r.c0[c]);
                     sum1[c] = (bh - t) * ((bw - s) * p.c1[c] + s * q.c1[c]) + t * ((bw - s) * l.c1[c] + s * r.c1[c]);
                 }
@@ -220,6 +241,7 @@ void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uin
             }
             out[static_cast<std::size_t>(y) * width + x] = value;
         }
+    }
 }
 
 }  // namespace vitaemu::texture_blocks

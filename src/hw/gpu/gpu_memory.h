@@ -53,7 +53,7 @@ public:
     std::uint32_t word(std::uint32_t at);
     template <std::size_t N>
     std::array<std::uint32_t, N> words(std::uint32_t at) {
-        std::array<std::uint32_t, N> out;
+        std::array<std::uint32_t, N> out{};
         read(at, out.data(), sizeof out);
         return out;
     }

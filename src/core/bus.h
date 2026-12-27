@@ -37,7 +37,7 @@ public:
     ByteSpan bytes() const { return {data_, size_}; }
 
 private:
-    std::uint8_t* data_;
+    std::uint8_t* data_{nullptr};
     std::size_t size_;
     bool gated_ = false;
 };

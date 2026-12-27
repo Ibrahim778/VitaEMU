@@ -62,9 +62,10 @@ std::uint32_t code_of(const std::error_code& ec) {
         {std::errc::not_a_directory, kNotAFolder},           {std::errc::is_a_directory, kIsAFolder},
         {std::errc::no_space_on_device, kNoSpace},           {std::errc::filename_too_long, kNameTooLong},
         {std::errc::directory_not_empty, kNotEmpty},         {std::errc::invalid_argument, kInvalid}};
-    for (const auto& [known, code] : kKnown)
+    for (const auto& [known, code] : kKnown) {
         if (ec == known)
             return code;
+    }
     return kInputOutput;
 }
 
@@ -89,17 +90,18 @@ std::string utf8(const fs::path& path) {
 bool plain(const std::string& part) {
     if (part.back() == '.' || part.back() == ' ')
         return false;
-    for (const char c : part)
+    for (const char c : part) {
         if (static_cast<unsigned char>(c) < 0x20 || std::string("\\:*?\"<>|").find(c) != std::string::npos)
             return false;
+    }
     std::string stem = part.substr(0, part.find('.'));
     while (!stem.empty() && stem.back() == ' ')
         stem.pop_back();
-    std::transform(stem.begin(), stem.end(), stem.begin(),
-                   [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
+    std::ranges::transform(stem, stem.begin(),
+                           [](char c) { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c; });
     if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$")
         return false;
-    return !(stem.size() > 3 && (stem.rfind("COM", 0) == 0 || stem.rfind("LPT", 0) == 0) &&
+    return !(stem.size() > 3 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
              (stem.size() == 4 || stem.size() == 5));
 }
 
@@ -127,7 +129,7 @@ Bytes answer_to(ByteSpan request, ByteSpan body, std::uint32_t code) {
                                deci4p::protocol(request));
     wr32(out, kCode, code);
     std::copy(request.begin() + kCode + 4, request.begin() + kFront, out.begin() + kCode + 4);  // its number
-    std::copy(body.begin(), body.end(), out.begin() + kFront);
+    std::ranges::copy(body, out.begin() + kFront);
     return out;
 }
 
@@ -158,7 +160,7 @@ std::uint32_t KitFiles::find(const std::string& name, fs::path& path) const {
         }
         // Where that is once all links are followed.
         const fs::path real = fs::weakly_canonical(path);
-        if (std::mismatch(folder_.begin(), folder_.end(), real.begin(), real.end()).first != folder_.end())
+        if (std::ranges::mismatch(folder_, real).in1 != folder_.end())
             return kNotAllowed;
     } catch (const fs::filesystem_error& e) {
         return code_of(e.code());
@@ -172,7 +174,7 @@ int KitFiles::free_number() const {
     if (files_.size() + folders_.size() >= kMostOpen)
         return -1;
     int number = 1;
-    while (files_.count(number) || folders_.count(number))
+    while (files_.contains(number) || folders_.contains(number))
         number++;
     return number;
 }
@@ -271,7 +273,7 @@ std::uint32_t KitFiles::open_folder(const fs::path& path, int& number) {
     }
     if (ec)
         return code_of(ec);
-    std::sort(folder.entries.begin(), folder.entries.end());
+    std::ranges::sort(folder.entries);
     folders_.emplace(number, std::move(folder));
     return 0;
 }
@@ -303,9 +305,11 @@ std::vector<Bytes> KitFiles::read(ByteSpan request) {
     const std::uint32_t pieces =
         static_cast<std::uint32_t>(std::max<std::size_t>((data.size() + kPiece - 1) / kPiece, 1));
     std::vector<Bytes> out;
-    for (std::uint32_t n = 0; n < pieces; n++)
+    out.reserve(pieces);
+    for (std::uint32_t n = 0; n < pieces; n++) {
         out.push_back(
             piece(0, pieces, n + 1, ByteSpan(data).subspan(n * kPiece, std::min(kPiece, data.size() - n * kPiece))));
+    }
     return out;
 }
 
@@ -322,10 +326,11 @@ std::uint32_t KitFiles::write(ByteSpan request, bool& silent) {
         result = kNotAllowed;
     if (!result) {
         file.stream.clear();
-        if (file.appends)
+        if (file.appends) {
             file.stream.seekp(0, std::ios::end);
-        else
+        } else {
             file.stream.seekp(static_cast<std::streamoff>(rd64(request, 32)));
+        }
         file.stream.write(reinterpret_cast<const char*>(request.data()) + 44,
                           static_cast<std::streamsize>(request.size() - 44));
         if (!silent)
@@ -347,7 +352,8 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
 
     // The rest have one answer: the result, and what goes with it.
     Bytes body;
-    std::uint32_t result = 0, answered = code;
+    std::uint32_t result = 0;
+    std::uint32_t answered = code;
     std::size_t at = kFront;
     std::string name;
     fs::path path;
@@ -422,9 +428,9 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
     case kMakeFolder:
         if (!named(28) || !changes())
             break;
-        if (fs::exists(path, ec))
+        if (fs::exists(path, ec)) {
             result = kExists;
-        else {
+        } else {
             fs::create_directory(path, ec);
             result = code_of(ec);
         }
@@ -437,15 +443,15 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         if (!named(24) || !changes())
             break;
         const fs::file_status status = fs::status(path, ec);
-        if (status.type() == fs::file_type::not_found)
+        if (status.type() == fs::file_type::not_found) {
             result = kNoSuchFile;
-        else if (fs::is_directory(status) != (code == kRemoveFolder))
+        } else if (fs::is_directory(status) != (code == kRemoveFolder)) {
             result = code == kRemove ? kIsAFolder : kNotAFolder;
-        else if (path == folder_)
+        } else if (path == folder_) {
             result = kNotAllowed;
-        else if (code == kRemoveFolder && !fs::is_empty(path, ec) && !ec)
+        } else if (code == kRemoveFolder && !fs::is_empty(path, ec) && !ec) {
             result = kNotEmpty;
-        else {
+        } else {
             fs::remove(path, ec);
             result = code_of(ec);
         }
@@ -510,16 +516,16 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
     case kRename: {
         if (!named(24) || !changes())
             break;
-        const fs::path from = path;
+        const fs::path& from = path;
         if (!named(at))
             break;
-        if (from == folder_ || path == folder_)
+        if (from == folder_ || path == folder_) {
             result = kNotAllowed;
-        else if (!fs::exists(from, ec))
+        } else if (!fs::exists(from, ec)) {
             result = kNoSuchFile;
-        else if (fs::exists(path, ec))
+        } else if (fs::exists(path, ec)) {
             result = kExists;
-        else {
+        } else {
             fs::rename(from, path, ec);
             result = code_of(ec);
         }
@@ -529,9 +535,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         break;
     }
     case kSetFile:
-        if (have(32 + kStateSize))
+        if (have(32 + kStateSize)) {
             if (File* file = numbered())
                 result = set_state(file->path, rd32(request, 28), request.subspan(32, kStateSize));
+        }
         break;
     case kSetName:
         if (named(32 + kStateSize))

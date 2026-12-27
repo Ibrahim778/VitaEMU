@@ -32,7 +32,7 @@ public:
 
 private:
     void set_up();
-    void written(std::uint32_t address, std::uint8_t value);
+    void written(std::uint32_t at, std::uint8_t value);
 
     const unsigned number_;
     Diagnostics& diag_;

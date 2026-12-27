@@ -15,12 +15,12 @@ struct Battery {
     unsigned health = 100;     // percent of the capacity it had when new
     unsigned full_mah = 2210;  // what it holds when full
     unsigned millivolts = 3950;
-    int milliamps = -250;                // into the battery; negative: it is being drained
-    int temperature = 250;               // tenths of a degree Celsius
-    unsigned cycles = 30;                // full charges so far
-    bool charger = false;                // the charger is plugged in
-    bool usb = false;                    // a PC's USB cable brings 5 V
-    std::optional<unsigned> left_mah{};  // what is in it; else as `percent` says
+    int milliamps = -250;              // into the battery; negative: it is being drained
+    int temperature = 250;             // tenths of a degree Celsius
+    unsigned cycles = 30;              // full charges so far
+    bool charger = false;              // the charger is plugged in
+    bool usb = false;                  // a PC's USB cable brings 5 V
+    std::optional<unsigned> left_mah;  // what is in it; else as `percent` says
     bool operator==(const Battery&) const = default;
 };
 void state(State& s, Battery& battery);

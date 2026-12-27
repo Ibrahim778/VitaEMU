@@ -86,19 +86,27 @@ void CameraPort::picture() {
             static_cast<unsigned>(at(kLast)));
         diag_.stop("unknown camera mode", text);
     };
-    const unsigned width = at(kWidth), height = at(kHeight);
+    const unsigned width = at(kWidth);
+    const unsigned height = at(kHeight);
     if (at(kInput) != kYuv422 || at(kOutput) != kPlanes || at(kOrder) || at(kWindow) || at(kLeft) || at(kTop) ||
-        at(kLast) != 2 || width % 2 || !width || !height || width > 4096 || height > 4096)
-        return stop("only YCbCr 4:2:2 in three planes and three buffers is modelled");
+        at(kLast) != 2 || width % 2 || !width || !height || width > 4096 || height > 4096) {
+        stop("only YCbCr 4:2:2 in three planes and three buffers is modelled");
+        return;
+    }
     const std::optional<CameraPicture> seen = see(number_++, width, height);
-    if (!seen)
-        return stop("the camera is set to another size, or in a way that is not modelled");
+    if (!seen) {
+        stop("the camera is set to another size, or in a way that is not modelled");
+        return;
+    }
     for (unsigned p = 0; p < 3; p++) {
         const std::size_t row = p ? width / 2 : width;
-        for (unsigned y = 0; y < height; y++)
+        for (unsigned y = 0; y < height; y++) {
             if (!bus_.write_block(at(kBuffer[buffer_][p]) + y * at(p ? kChromaPitch : kPitch),
-                                  ByteSpan(seen->planes[p]).subspan(y * row, row)))
-                return stop("a buffer is not all memory");
+                                  ByteSpan(seen->planes[p]).subspan(y * row, row))) {
+                stop("a buffer is not all memory");
+            }
+            return;
+        }
     }
     filled_ = buffer_ + 1;
     buffer_ = (buffer_ + 1) % 3;
@@ -120,16 +128,20 @@ std::uint32_t CameraPort::read(Addr offset, unsigned size) {
 void CameraPort::write(Addr offset, unsigned size, std::uint32_t value) {
     if (size == 4 && keeps(offset)) {
         regs_[offset / 4] = value;
-        return line();
+        line();
+        return;
     }
     if (size != 4 || (offset != kStop && offset != kStart && offset != kStatus))
         throw UnmappedOffset(name(), offset);
     if (offset == kStatus) {
         status_ &= ~value;
-        return line();
+        line();
+        return;
     }
-    if (value != 1)
-        return diag_.stop("unknown camera mode", name_ + ": started or stopped with something else than 1");
+    if (value != 1) {
+        diag_.stop("unknown camera mode", name_ + ": started or stopped with something else than 1");
+        return;
+    }
     halt();
     if (offset == kStart) {
         buffer_ = at(kFirst) % 3;

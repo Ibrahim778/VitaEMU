@@ -10,8 +10,13 @@ constexpr unsigned kLastShift = 8;
 // The fourth word of a branch. The numbers are those of the trace port of ARM's Cortex-A9.
 std::uint32_t described(const ArmWay& way) {
     using K = ArmWay::Kind;
-    constexpr std::uint32_t kLink = 1u << 8, kWide = 1u << 9, kTaken = 1u << 10, kThumb = 1u << 12, kValid = 1u << 31;
-    std::uint32_t type = 0, exception = 0;
+    constexpr std::uint32_t kLink = 1u << 8;
+    constexpr std::uint32_t kWide = 1u << 9;
+    constexpr std::uint32_t kTaken = 1u << 10;
+    constexpr std::uint32_t kThumb = 1u << 12;
+    constexpr std::uint32_t kValid = 1u << 31;
+    std::uint32_t type = 0;
+    std::uint32_t exception = 0;
     switch (way.kind) {
     case K::None: return 0;
     case K::Branch: type = 0; break;

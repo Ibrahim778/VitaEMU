@@ -17,7 +17,7 @@ public:
     StreamBits() = default;
     // `escaped`: 00 00 03 stands for 00 00, as in an H.264 NAL unit, which also ends with a
     // one and zeros that are not data.
-    StreamBits(std::span<const std::uint8_t> bytes, bool escaped) {
+    StreamBits(std::span<const std::uint8_t> bytes, bool escaped) : end_(bytes_.size() * 8) {
         unsigned zeros = 0;
         for (std::uint8_t b : bytes) {
             if (escaped && zeros >= 2 && b == 3) {
@@ -27,7 +27,7 @@ public:
             zeros = b ? 0 : zeros + 1;
             bytes_.push_back(b);
         }
-        end_ = bytes_.size() * 8;
+
         bytes_.resize(bytes_.size() + kPast);
         if (escaped) {
             while (end_ > 0 && !bit(end_ - 1))
@@ -59,9 +59,10 @@ public:
     void align() { skip((8 - at_ % 8) % 8); }
     unsigned zeros(unsigned most) {  // zeros up to a one, and that one
         unsigned n = 0;
-        while (!read(1))
+        while (!read(1)) {
             if (++n > most)
                 throw BrokenStream{};
+        }
         return n;
     }
     std::uint32_t ue() {
@@ -70,7 +71,7 @@ public:
     }
     std::int32_t se() {
         const std::uint32_t code = ue();
-        const std::int32_t half = static_cast<std::int32_t>(code / 2);
+        const auto half = static_cast<std::int32_t>(code / 2);
         return code & 1 ? half + 1 : -half;
     }
 

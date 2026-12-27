@@ -24,9 +24,9 @@ public:
     void divide(std::uint32_t across, std::uint32_t down, int samples_across = 1, int samples_down = 1) {
         const bool many = across >> 31;
         const auto starts = [&](std::uint32_t v, int samples) {
-            const int second = static_cast<int>(v >> 22 & 0x1FF) * samples,
-                      third = static_cast<int>(v >> 12 & 0x3FF) * samples,
-                      fourth = static_cast<int>(v & 0xFFF) * samples;
+            const int second = static_cast<int>(v >> 22 & 0x1FF) * samples;
+            const int third = static_cast<int>(v >> 12 & 0x3FF) * samples;
+            const int fourth = static_cast<int>(v & 0xFFF) * samples;
             return many ? std::array<int, 3>{second, third, fourth} : std::array<int, 3>{third, 0, 0};
         };
         across_ = starts(across, samples_across);
@@ -45,7 +45,7 @@ public:
             in_block_.resize(vertices);
     }
     struct Shape {
-        int left, top, right, bottom;                             // the tiles that it may be in, the last ones included
+        int left = 0, top = 0, right = 0, bottom = 0;             // the tiles that it may be in, the last ones included
         std::span<const std::uint32_t> corners;                   // the numbers of its vertices
         const std::array<std::array<float, 2>, 3>* at = nullptr;  // where they are, in tiles, if it is a triangle
     };
@@ -119,16 +119,17 @@ public:
                 tiles += brought(y, s.left, s.right);
             put(part, tiles);
         } else if (!there) {
-            for (int across = part_of(across_, s.left); across <= part_of(across_, s.right); across++)
+            for (int across = part_of(across_, s.left); across <= part_of(across_, s.right); across++) {
                 for (int down = part_of(down_, s.top); down <= part_of(down_, s.bottom); down++) {
-                    const int left = std::max(s.left, start_of(across_, across)),
-                              right = std::min(s.right, end_of(across_, across));
+                    const int left = std::max(s.left, start_of(across_, across));
+                    const int right = std::min(s.right, end_of(across_, across));
                     unsigned tiles = 0;
                     for (int y = std::max(s.top, start_of(down_, down)); y <= std::min(s.bottom, end_of(down_, down));
                          y++)
                         tiles += brought(y, left, right);
                     put(static_cast<unsigned>(across * parts_down_ + down), tiles);  // as the driver numbers them
                 }
+            }
         }
         top_ = std::min(top_, s.top);
         bottom_ = std::max(bottom_, s.bottom);
@@ -193,12 +194,12 @@ private:
         explicit Lines(const Shape& s) : shape_(s), slanted_(s.at && s.left != s.right && s.top != s.bottom) {
             if (!slanted_)
                 return;
-            const __m128 two = _mm_loadu_ps((*s.at)[0].data()),
-                         third = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>((*s.at)[2].data())));
-            const __m128 x = _mm_shuffle_ps(two, third, _MM_SHUFFLE(0, 0, 2, 0)),
-                         y = _mm_shuffle_ps(two, third, _MM_SHUFFLE(1, 1, 3, 1));  // the last one twice
-            const __m128 next_x = _mm_shuffle_ps(x, x, _MM_SHUFFLE(0, 0, 2, 1)),
-                         next_y = _mm_shuffle_ps(y, y, _MM_SHUFFLE(0, 0, 2, 1));
+            const __m128 two = _mm_loadu_ps((*s.at)[0].data());
+            const __m128 third = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>((*s.at)[2].data())));
+            const __m128 x = _mm_shuffle_ps(two, third, _MM_SHUFFLE(0, 0, 2, 0));
+            const __m128 y = _mm_shuffle_ps(two, third, _MM_SHUFFLE(1, 1, 3, 1));  // the last one twice
+            const __m128 next_x = _mm_shuffle_ps(x, x, _MM_SHUFFLE(0, 0, 2, 1));
+            const __m128 next_y = _mm_shuffle_ps(y, y, _MM_SHUFFLE(0, 0, 2, 1));
             const __m128 turned = _mm_cmpgt_ps(y, next_y);
             upper_x_ = either(turned, next_x, x);
             upper_y_ = either(turned, next_y, y);
@@ -208,7 +209,8 @@ private:
         std::pair<int, int> reach(int y) const {
             if (!slanted_)
                 return {shape_.left, shape_.right};
-            const __m128 upper = _mm_set1_ps(static_cast<float>(y)), lower = _mm_add_ps(upper, _mm_set1_ps(1));
+            const __m128 upper = _mm_set1_ps(static_cast<float>(y));
+            const __m128 lower = _mm_add_ps(upper, _mm_set1_ps(1));
             const __m128 apart = _mm_or_ps(_mm_cmpgt_ps(upper_y_, lower), _mm_cmplt_ps(lower_y_, upper));
             // Where a side meets the line's upper and lower edge, or ends before
             const auto across = [&](__m128 down) {
@@ -216,11 +218,11 @@ private:
                                   _mm_mul_ps(_mm_sub_ps(lower_x_, upper_x_),
                                              _mm_div_ps(_mm_sub_ps(down, upper_y_), _mm_sub_ps(lower_y_, upper_y_))));
             };
-            const __m128 first = either(_mm_cmplt_ps(upper_y_, upper), across(upper), upper_x_),
-                         last = either(_mm_cmpgt_ps(lower_y_, lower), across(lower), lower_x_);
+            const __m128 first = either(_mm_cmplt_ps(upper_y_, upper), across(upper), upper_x_);
+            const __m128 last = either(_mm_cmpgt_ps(lower_y_, lower), across(lower), lower_x_);
             const __m128 away = _mm_set1_ps(1e9f);
-            __m128 from = either(apart, away, _mm_min_ps(first, last)),
-                   to = either(apart, _mm_sub_ps(_mm_setzero_ps(), away), _mm_max_ps(first, last));
+            __m128 from = either(apart, away, _mm_min_ps(first, last));
+            __m128 to = either(apart, _mm_sub_ps(_mm_setzero_ps(), away), _mm_max_ps(first, last));
             from = _mm_min_ps(from, _mm_movehl_ps(from, from));
             to = _mm_max_ps(to, _mm_movehl_ps(to, to));
             from = _mm_min_ss(from, _mm_shuffle_ps(from, from, 1));

@@ -81,8 +81,12 @@ Insn multiple(Op op, unsigned rn, std::uint32_t list, bool increment, bool wback
 }
 
 Insn decode16(std::uint16_t w) {
-    const unsigned r0 = field(w, 2, 0), r3 = field(w, 5, 3), r6 = field(w, 8, 6), r8 = field(w, 10, 8);
-    const std::uint32_t imm8 = field(w, 7, 0), imm5 = field(w, 10, 6);
+    const unsigned r0 = field(w, 2, 0);
+    const unsigned r3 = field(w, 5, 3);
+    const unsigned r6 = field(w, 8, 6);
+    const unsigned r8 = field(w, 10, 8);
+    const std::uint32_t imm8 = field(w, 7, 0);
+    const std::uint32_t imm5 = field(w, 10, 6);
     switch (w >> 11) {
     case 0x00:
     case 0x01:
@@ -124,7 +128,8 @@ Insn decode16(std::uint16_t w) {
             default: return make_reg(Op::Mvn, r0, 0, r3, kFlagsOutsideIt);
             }
         }
-        const unsigned dn = r0 | (w >> 4 & 8), m = field(w, 6, 3);
+        const unsigned dn = r0 | (w >> 4 & 8);
+        const unsigned m = field(w, 6, 3);
         switch (field(w, 9, 8)) {
         case 0:
             if (dn == 15 && m == 15)
@@ -192,7 +197,8 @@ Insn decode16(std::uint16_t w) {
         if ((w & 0xFF00) == 0xBE00)
             return make(Op::Bkpt);
         if ((w & 0xFF00) == 0xBF00) {
-            const unsigned first = field(w, 7, 4), mask = field(w, 3, 0);
+            const unsigned first = field(w, 7, 4);
+            const unsigned mask = field(w, 3, 0);
             if (mask) {
                 if (first == 15 || (first == 14 && std::popcount(mask) != 1))
                     return unknown();
@@ -240,8 +246,10 @@ Insn decode16(std::uint16_t w) {
 
 // LDM, STM and their decrement-before forms.
 Insn load_store_multiple(std::uint16_t a, std::uint16_t b) {
-    const unsigned op = field(a, 8, 7), rn = field(a, 3, 0);
-    const bool wback = a & 0x20, load = a & 0x10;
+    const unsigned op = field(a, 8, 7);
+    const unsigned rn = field(a, 3, 0);
+    const bool wback = a & 0x20;
+    const bool load = a & 0x10;
     if ((op != 1 && op != 2) || rn == 15 || b & 0x2000 || std::popcount(std::uint32_t{b}) < 2 || (wback && b >> rn & 1))
         return unknown();
     if (load ? (b & 0xC000) == 0xC000 : (b & 0x8000) != 0)
@@ -250,8 +258,13 @@ Insn load_store_multiple(std::uint16_t a, std::uint16_t b) {
 }
 
 Insn load_store_dual(std::uint16_t a, std::uint16_t b) {
-    const bool index = a & 0x100, add = a & 0x80, wback = a & 0x20, load = a & 0x10;
-    const unsigned rn = field(a, 3, 0), rt = field(b, 15, 12), rt2 = field(b, 11, 8);
+    const bool index = a & 0x100;
+    const bool add = a & 0x80;
+    const bool wback = a & 0x20;
+    const bool load = a & 0x10;
+    const unsigned rn = field(a, 3, 0);
+    const unsigned rt = field(b, 15, 12);
+    const unsigned rt2 = field(b, 11, 8);
     if (!index && !wback)  // exclusives and table branches
         return unknown();
     if (sp_or_pc(rt) || sp_or_pc(rt2) || (load && rt == rt2) || (wback && (rn == rt || rn == rt2)))
@@ -289,7 +302,9 @@ constexpr bool takes_sp(Op op) { return op == Op::Add || op == Op::Sub || op == 
 
 Insn data_shifted(std::uint16_t a, std::uint16_t b) {
     const bool s = a & 0x10;
-    const unsigned rn = field(a, 3, 0), rm = field(b, 3, 0), type = field(b, 5, 4);
+    const unsigned rn = field(a, 3, 0);
+    const unsigned rm = field(b, 3, 0);
+    const unsigned type = field(b, 5, 4);
     const unsigned imm5 = field(b, 14, 12) << 2 | field(b, 7, 6);
     unsigned rd = field(b, 11, 8);
     const Op op = data_op(field(a, 8, 5), rd, rn, s);
@@ -346,7 +361,9 @@ Insn data_modified(std::uint16_t a, std::uint16_t b) {
 }
 
 Insn data_plain(std::uint16_t a, std::uint16_t b) {
-    const unsigned op = field(a, 8, 4), rn = field(a, 3, 0), rd = field(b, 11, 8);
+    const unsigned op = field(a, 8, 4);
+    const unsigned rn = field(a, 3, 0);
+    const unsigned rd = field(b, 11, 8);
     const std::uint32_t imm12 = field(a, 10, 10) << 11 | field(b, 14, 12) << 8 | field(b, 7, 0);
     Insn i;
     switch (op) {
@@ -369,7 +386,8 @@ Insn data_plain(std::uint16_t a, std::uint16_t b) {
         i = make_imm(op == 4 ? Op::Mov : Op::Movt, rd, 0, rn << 12 | imm12);
         break;
     case 0x16: {  // BFI, BFC
-        const unsigned msb = field(b, 4, 0), lsb = field(b, 14, 12) << 2 | field(b, 7, 6);
+        const unsigned msb = field(b, 4, 0);
+        const unsigned lsb = field(b, 14, 12) << 2 | field(b, 7, 6);
         if (a & 0x400 || b & 0x20 || sp_or_pc(rd) || rn == 13 || msb < lsb)
             return unknown();
         i = make_imm(Op::Bfi, rd, rn, msb);
@@ -382,10 +400,14 @@ Insn data_plain(std::uint16_t a, std::uint16_t b) {
 }
 
 Insn branches(std::uint16_t a, std::uint16_t b) {
-    const std::uint32_t s = field(a, 10, 10), j1 = field(b, 13, 13), j2 = field(b, 11, 11), imm11 = field(b, 10, 0);
+    const std::uint32_t s = field(a, 10, 10);
+    const std::uint32_t j1 = field(b, 13, 13);
+    const std::uint32_t j2 = field(b, 11, 11);
+    const std::uint32_t imm11 = field(b, 10, 0);
     Insn i;
     if (b & 0x1000) {  // B.W, BL
-        const std::uint32_t i1 = ~(j1 ^ s) & 1, i2 = ~(j2 ^ s) & 1;
+        const std::uint32_t i1 = ~(j1 ^ s) & 1;
+        const std::uint32_t i2 = ~(j2 ^ s) & 1;
         i = make(b & 0x4000 ? Op::Bl : Op::B);
         i.imm = sign_extend(s << 24 | i1 << 23 | i2 << 22 | field(a, 9, 0) << 12 | imm11 << 1, 25);
     } else if (b & 0x4000) {  // BLX to ARM code: not on this processor
@@ -399,22 +421,27 @@ Insn branches(std::uint16_t a, std::uint16_t b) {
         // Of the rest only the hints NOP, WFE and WFI are here.
         if (a != 0xF3AF)
             return unknown();
-        if (b == 0x8000)
+        if (b == 0x8000) {
             i = make(Op::Nop);
-        else if (b == 0x8002)
+        } else if (b == 0x8002) {
             i = make(Op::Wfe);
-        else if (b == 0x8003)
+        } else if (b == 0x8003) {
             i = make(Op::Wfi);
-        else
+        } else {
             return unknown();
+        }
     }
     return i;
 }
 
 // LDR, LDRB, LDRH, LDRSB, LDRSH and the stores, 32 bits.
 Insn load_store_single(std::uint16_t a, std::uint16_t b) {
-    const bool sign = a & 0x100, long_offset = a & 0x80, load = a & 0x10;
-    const unsigned size = field(a, 6, 5), rn = field(a, 3, 0), rt = field(b, 15, 12);
+    const bool sign = a & 0x100;
+    const bool long_offset = a & 0x80;
+    const bool load = a & 0x10;
+    const unsigned size = field(a, 6, 5);
+    const unsigned rn = field(a, 3, 0);
+    const unsigned rt = field(b, 15, 12);
     if (size == 3 || (sign && (!load || size == 2)))
         return unknown();
     const unsigned width = 1u << size;
@@ -432,7 +459,9 @@ Insn load_store_single(std::uint16_t a, std::uint16_t b) {
     } else if (long_offset) {
         i = memory(op, rt, rn, width, field(b, 11, 0), sign);
     } else if (b & 0x800) {
-        const bool index = b & 0x400, add = b & 0x200, wback = b & 0x100;
+        const bool index = b & 0x400;
+        const bool add = b & 0x200;
+        const bool wback = b & 0x100;
         // P U and no W is the unprivileged form.
         if ((!index && !wback) || (index && add && !wback) || (wback && rn == rt))
             return unknown();
@@ -450,7 +479,9 @@ Insn load_store_single(std::uint16_t a, std::uint16_t b) {
 
 // Shifts by a register and the extends.
 Insn data_register(std::uint16_t a, std::uint16_t b) {
-    const unsigned rn = field(a, 3, 0), rd = field(b, 11, 8), rm = field(b, 3, 0);
+    const unsigned rn = field(a, 3, 0);
+    const unsigned rd = field(b, 11, 8);
+    const unsigned rm = field(b, 3, 0);
     if ((b & 0xF000) != 0xF000 || sp_or_pc(rd) || sp_or_pc(rm))
         return unknown();
     Insn i;
@@ -474,8 +505,12 @@ Insn data_register(std::uint16_t a, std::uint16_t b) {
 }
 
 Insn multiply_divide(std::uint16_t a, std::uint16_t b) {
-    const unsigned op1 = field(a, 6, 4), op2 = field(b, 7, 4);
-    const unsigned rn = field(a, 3, 0), ra = field(b, 15, 12), rd = field(b, 11, 8), rm = field(b, 3, 0);
+    const unsigned op1 = field(a, 6, 4);
+    const unsigned op2 = field(b, 7, 4);
+    const unsigned rn = field(a, 3, 0);
+    const unsigned ra = field(b, 15, 12);
+    const unsigned rd = field(b, 11, 8);
+    const unsigned rm = field(b, 3, 0);
     if (sp_or_pc(rn) || sp_or_pc(rd) || sp_or_pc(rm))
         return unknown();
     Insn i;

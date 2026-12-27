@@ -46,7 +46,7 @@ void EventCore::reset() {
     any_ = stopped_ = early_ = false;
 }
 
-void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what) const {
+void EventCore::unknown(const Task& task, std::uint32_t high, std::uint32_t low, const char* what) {
     throw GpuUnknown("microkernel instruction " + hex(high) + "'" + hex(low).substr(2) + " at " + hex(task.at - 1) +
                      (*what ? std::string(": ") + what : ""));
 }
@@ -60,9 +60,10 @@ void EventCore::event(std::uint32_t program, unsigned rows, std::array<std::uint
     std::array<std::uint32_t, 128>& given = shared ? shared_[pipe] : task.primary;
     for (const EventStart::Give& g : start.given)
         given[g.reg & 127] = g.value;
-    for (const PdsLoad& load : start.loads)
+    for (const PdsLoad& load : start.loads) {
         for (unsigned n = 0; n < load.words; n++)
             given[(load.reg + n) & 127] = world_.word(load.at + 4 * n);
+    }
     if (!start.starts) {
         tasks_.pop_back();
         return;
@@ -140,7 +141,8 @@ std::uint32_t EventCore::value(Task& task, const Operand& o, int more) {
 
 bool EventCore::step(Task& task) {
     const std::uint64_t both = world_.instruction(task.base + 8 * task.at);
-    const std::uint32_t low = static_cast<std::uint32_t>(both), high = static_cast<std::uint32_t>(both >> 32);
+    const std::uint32_t low = static_cast<std::uint32_t>(both);
+    const std::uint32_t high = static_cast<std::uint32_t>(both >> 32);
     const auto h = [&](unsigned top, unsigned bottom) { return field(high, top, bottom); };
     const auto l = [&](unsigned top, unsigned bottom) { return field(low, top, bottom); };
     const auto bit = [&](unsigned n) { return (high >> n & 1) != 0; };
@@ -174,13 +176,15 @@ bool EventCore::step(Task& task) {
     const auto third = [&] { return source(bit(16), l(29, 28), l(6, 0)); };
     // Where a result goes; more: which one of those of an instruction that repeats
     const auto put = [&](std::uint32_t v, int more = 0) {
-        const std::uint32_t bank = h(1, 0), n = l(27, 21);
+        const std::uint32_t bank = h(1, 0);
+        const std::uint32_t n = l(27, 21);
         if (bit(19) && bank == 2) {
             if (!(n & 3))
                 fail("its target");
-            for (unsigned k = 0; k < 2; k++)
+            for (unsigned k = 0; k < 2; k++) {
                 if (n >> k & 1)
                     task.index[k] = v;
+            }
         } else if (bit(19) ? bank != 0 : bank == 1) {
             fail("its target");
         } else {
@@ -225,18 +229,19 @@ bool EventCore::step(Task& task) {
         if (bit(11))
             b = ~b;
         std::uint32_t v;
-        if (group == 0x0A)
+        if (group == 0x0A) {
             v = bit(3) ? a | b : a & b;
-        else if (group == 0x0B && !bit(3))
+        } else if (group == 0x0B && !bit(3)) {
             v = a ^ b;
-        else if (group == 0x0C)
+        } else if (group == 0x0C) {
             v = bit(3) ? std::rotl(a, static_cast<int>(b & 31)) : b > 31 ? 0 : a << b;
-        else if (group == 0x0D)
+        } else if (group == 0x0D) {
             v = bit(3)   ? static_cast<std::uint32_t>(static_cast<std::int32_t>(a) >> std::min(b, 31u))
                 : b > 31 ? 0
                          : a >> b;
-        else
+        } else {
             fail();
+        }
         put(v);
         return end();
     }
@@ -244,7 +249,10 @@ bool EventCore::step(Task& task) {
         only(0x4F4B'0F8F);
         if (!when(h(26, 24)))
             return true;
-        const std::uint32_t a = value(task, second()), b = value(task, third()), unit = l(19, 18), what = l(17, 14);
+        const std::uint32_t a = value(task, second());
+        const std::uint32_t b = value(task, third());
+        const std::uint32_t unit = l(19, 18);
+        const std::uint32_t what = l(17, 14);
         std::uint32_t v;
         std::int64_t seen;  // what is looked at: a difference is exact
         if (unit == 3 && what <= 4) {
@@ -262,7 +270,8 @@ bool EventCore::step(Task& task) {
         } else {
             fail("what it tests");
         }
-        const unsigned zero = h(9, 8), sign = h(11, 10);
+        const unsigned zero = h(9, 8);
+        const unsigned sign = h(11, 10);
         if (!bit(7) || zero == 3 || sign == 3)
             fail("a test");
         task.predicate[h(3, 2)] = (!zero || (zero == 1) == (seen == 0)) && (!sign || (sign == 1) == (seen < 0));
@@ -277,8 +286,8 @@ bool EventCore::step(Task& task) {
         const auto take = [&](const Operand& o) {
             return bit(11) && o.bank == Bank::Number ? (o.n ^ 0x40) - 0x40 : value(task, o);
         };
-        std::uint32_t a = take(first(false)) >> (bit(24) ? 16 : 0) & 0xFFFF,
-                      b = take(second()) >> (bit(21) ? 16 : 0) & 0xFFFF;
+        std::uint32_t a = take(first(false)) >> (bit(24) ? 16 : 0) & 0xFFFF;
+        std::uint32_t b = take(second()) >> (bit(21) ? 16 : 0) & 0xFFFF;
         if (bit(11)) {
             a = static_cast<std::uint32_t>(static_cast<std::int16_t>(a));
             b = static_cast<std::uint32_t>(static_cast<std::int16_t>(b));
@@ -290,16 +299,20 @@ bool EventCore::step(Task& task) {
         only(0xD75F'8387);
         if (!when(h(26, 24)))
             return end();
-        const std::uint32_t a = value(task, first(bit(15))), y = value(task, second()), z = value(task, third());
-        const std::uint32_t b = bit(8) ? 0u - y : y, c = bit(7) ? 0u - z : z;
+        const std::uint32_t a = value(task, first(bit(15)));
+        const std::uint32_t y = value(task, second());
+        const std::uint32_t z = value(task, third());
+        const std::uint32_t b = bit(8) ? 0u - y : y;
+        const std::uint32_t c = bit(7) ? 0u - z : z;
         put((bit(20) ? (a >> 16) * b << 16 : (a & 0xFFFF) * b) + c);
         return end();
     }
     case 0x14: {  // the same with both halves, each by itself
         only(0xA66F'7947);
         for (int n = 0; when(h(26, 25), 2) && n <= static_cast<int>(h(14, 12)); n++) {
-            const std::uint32_t a = value(task, first(false), n * task.step[1]),
-                                b = value(task, second(), n * task.step[2]), c = value(task, third(), n * task.step[3]);
+            const std::uint32_t a = value(task, first(false), n * task.step[1]);
+            const std::uint32_t b = value(task, second(), n * task.step[2]);
+            const std::uint32_t c = value(task, third(), n * task.step[3]);
             const auto half = [&](unsigned shift) {
                 const std::uint32_t more = c >> shift & (bit(8) ? 0xFF : 0xFFFF);
                 return ((a >> shift & 0xFFFF) * (b >> shift & (bit(6) ? 0xFF : 0xFFFF)) +
@@ -315,20 +328,27 @@ bool EventCore::step(Task& task) {
         // Words, or halves or bytes, of memory. Several come from the place after the one that is
         // named on. Where the address moves on, one word is there and the offset is how far it moves;
         // several are from the offset on, and it moves by as many as they are.
-        const bool stores = group == 0x1E, one = bit(21), moves = bit(9);
+        const bool stores = group == 0x1E;
+        const bool one = bit(21);
+        const bool moves = bit(9);
         only(stores ? 0xF767'F23E : 0xEF6F'F2BF, stores ? 0xF01F'FFFF : ~0u);
         if (!when(h(26, 24)))
             return true;
-        const Operand base = first(bit(18)), more = second(), third_one = third();
-        const unsigned size = h(5, 4), bytes = 4u >> size;
+        const Operand base = first(bit(18));
+        const Operand more = second();
+        const Operand third_one = third();
+        const unsigned size = h(5, 4);
+        const unsigned bytes = 4u >> size;
         if (size == 3 || (size && !one))
             fail("a size");
         if (moves && (base.bank == Bank::Number || bit(3)))
             fail("an address that moves on");
-        std::uint32_t at = value(task, base), next = at, step = bytes;
+        std::uint32_t at = value(task, base);
+        std::uint32_t next = at;
+        std::uint32_t step = bytes;
         if (!moves) {
-            const std::uint32_t v = value(task, more),
-                                by = more.bank == Bank::Number ? v * bytes : (v & 0xFFFF) * (v >> 16);
+            const std::uint32_t v = value(task, more);
+            const std::uint32_t by = more.bank == Bank::Number ? v * bytes : (v & 0xFFFF) * (v >> 16);
             at += (bit(3) ? 0u - by : by) + (one ? 0 : 4);
         } else {
             if (more.bank != Bank::Number)
@@ -365,12 +385,13 @@ bool EventCore::step(Task& task) {
         if (bit(22) && what == 2) {  // the next phase
             if (high == 0xFA44'0700 && !low)
                 return true;
-            if (high == 0xFAC8'0000 && !low)
+            if (high == 0xFAC8'0000 && !low) {
                 task.at = supervisor_;
-            else if (high == 0xFA4C'2000)
+            } else if (high == 0xFA4C'2000) {
                 task.at = low;
-            else
+            } else {
                 fail("a phase");
+            }
             return true;
         }
         only(0xFF07'0FFF);
@@ -420,14 +441,16 @@ bool EventCore::step(Task& task) {
             const auto pair = [&](unsigned n) { return Operand{Bank::Temporary, 2 * n}; };
             if ((high & 0xFB20'B008) != 0xFB20'B008 || (low & 0xFFE0'0000) != 0x00C0'0000)
                 fail("how it starts a task");
-            const std::uint32_t size = value(task, pair(l(20, 14))), program = value(task, pair(l(13, 7))),
-                                events = value(task, pair(l(6, 0)));
+            const std::uint32_t size = value(task, pair(l(20, 14)));
+            const std::uint32_t program = value(task, pair(l(13, 7)));
+            const std::uint32_t events = value(task, pair(l(6, 0)));
             const unsigned pipes = (bit(8) ? 1 : 0) | (bit(22) ? 2 : 0);
             if (!pipes)
                 fail("a task without a pipe");
-            for (unsigned pipe = 0; pipe < 2; pipe++)
+            for (unsigned pipe = 0; pipe < 2; pipe++) {
                 if (pipes >> pipe & 1)
                     event(program << 4, size >> 23, {events, 0}, pipe, bit(7));
+            }
             return true;
         }
         case 4:
@@ -477,21 +500,26 @@ bool EventCore::step(Task& task) {
 
 EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigned rows,
                               std::array<std::uint32_t, 2> events) {
-    constexpr unsigned kLoad = 3, kShader = 5, kGive = 6;  // where a move sends its words
+    constexpr unsigned kLoad = 3;
+    constexpr unsigned kShader = 5;
+    constexpr unsigned kGive = 6;  // where a move sends its words
     // The data are two banks: words 0 and 1 of every row, and words 2 and 3. Behind them, free places.
     std::array<std::array<std::uint32_t, 64>, 2> data{};
     if (rows > 24)
         throw GpuUnknown("a PDS program with too much data");
-    for (unsigned n = 0; n < rows; n++)
+    for (unsigned n = 0; n < rows; n++) {
         for (unsigned k = 0; k < 4; k++)
             data[k / 2][2 * n + k % 2] = world.word(at + 16 * n + 4 * k);
+    }
 
     EventStart start;
     bool predicate = false;
     const std::uint32_t code_at = at + 16 * rows;
     std::uint32_t next = 0;
     for (unsigned done = 0; done < 1000; done++) {
-        const std::uint32_t code = world.word(code_at + 4 * next++), group = code >> 27, when = code >> 24 & 7;
+        const std::uint32_t code = world.word(code_at + 4 * next++);
+        const std::uint32_t group = code >> 27;
+        const std::uint32_t when = code >> 24 & 7;
         const auto fail = [&] { throw GpuUnknown("PDS instruction " + hex(code) + " of an event's program"); };
         if (when && when != 7)
             fail();
@@ -506,24 +534,26 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
         case 0x00: {
             // Two words of each bank are at hand; of the second one's, numbers from 32 on are the events
             const auto moved = [&](unsigned word) -> std::uint32_t {
-                const std::uint32_t which = code >> (10 - 2 * word) & 3,
-                                    number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
+                const std::uint32_t which = code >> (10 - 2 * word) & 3;
+                const std::uint32_t number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
                 if (which & 2 && number >= 32)
                     return number < 34 ? events[number - 32] : (fail(), 0);
                 return number < 32 ? data[which >> 1][2 * number + (which & 1)] : (fail(), 0);
             };
             if (!now)
                 break;
-            const std::uint32_t a = moved(0), b = moved(1);
-            if ((code & 15) == kGive && !(b & ~0xFF00u))
+            const std::uint32_t a = moved(0);
+            const std::uint32_t b = moved(1);
+            if ((code & 15) == kGive && !(b & ~0xFF00u)) {
                 start.given.push_back({b >> 8, a});
-            else if ((code & 15) == kLoad && !(b >> 16))
+            } else if ((code & 15) == kLoad && !(b >> 16)) {
                 start.loads.push_back({a, (b & 0xFF) + 1, b >> 8 & 0xFF});
-            else if ((code & 15) == kShader) {
+            } else if ((code & 15) == kShader) {
                 start.shader = a;
                 start.starts = true;
-            } else
+            } else {
                 fail();
+            }
             break;
         }
         case 0x10:  // whether a word is nothing
@@ -539,7 +569,8 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
         case 0x1A: {
             if (code & 0x0001'8180)
                 fail();
-            const std::uint32_t a = first(), b = data[1][code >> 9 & 63];
+            const std::uint32_t a = first();
+            const std::uint32_t b = data[1][code >> 9 & 63];
             if (now)
                 data[code >> 6 & 1][code & 63] = group == 0x19 ? a & b : a ^ b;
             break;

@@ -46,10 +46,11 @@ std::uint16_t SdCard::crc16(const std::vector<std::uint8_t>& bits) {
 
 SdCard::SdCard(std::shared_ptr<BlockDevice> storage, Diagnostics& diag) : storage_(std::move(storage)), diag_(diag) {
     const std::uint64_t sectors = storage_->sector_count();
-    if (!sectors || sectors % 1024 || sectors / 1024 > 0x40'0000)
+    if (!sectors || sectors % 1024 || sectors / 1024 > 0x40'0000) {
         throw FormatError("an SD card has a size of whole 512 KB, 2 TB at most: this one has " +
                           std::to_string(sectors) + " sectors");
-    const std::uint32_t size = static_cast<std::uint32_t>(sectors / 1024 - 1);
+    }
+    const auto size = static_cast<std::uint32_t>(sectors / 1024 - 1);
     cid_ = {0x00, 'V', 'E', 'V', 'S', 'D', '0', '0', 0x10, 0, 0, 0, 1, 0x01, 0x8C, 0};  // nobody's: manufacturer 0
     csd_ = {0x40,
             0x0E,
@@ -115,10 +116,11 @@ void SdCard::clock(std::uint8_t levels, Picoseconds now) {
 void SdCard::work_on(Picoseconds now) {
     if (busy_ && now >= busy_until_) {
         busy_ = false;
-        if (state_ == State::Programming)
+        if (state_ == State::Programming) {
             state_ = State::Transfer;
-        else if (state_ == State::Receiving)
+        } else if (state_ == State::Receiving) {
             armed_ = true;
+        }
     }
 }
 
@@ -175,11 +177,14 @@ void SdCard::data(const Bytes& bytes) {
 }
 
 void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Picoseconds now) {
-    const bool application = std::exchange(application_, false), mine = argument >> 16 == rca_;
+    const bool application = std::exchange(application_, false);
+    const bool mine = argument >> 16 == rca_;
     const auto in = [&](State s) { return state_ == s; };
     if (index == 0) {
-        if (!dat3)
-            return not_modelled("SPI mode, which command 0 with DAT3 low asks for,");
+        if (!dat3) {
+            not_modelled("SPI mode, which command 0 with DAT3 low asks for,");
+            return;
+        }
         const std::uint64_t clocks = clocks_;
         set_power(true);
         clocks_ = clocks;
@@ -188,63 +193,86 @@ void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Pico
     if (application) {
         switch (index) {
         case 41:
-            if (!in(State::Idle))
-                return illegal();
+            if (!in(State::Idle)) {
+                illegal();
+                return;
+            }
             if (!ready_at_)
                 ready_at_ = now + kStart;
             // Without command 8, or if the host does not know large cards, it is never ready.
             if (now >= ready_at_ && second_version_ && argument >> 30 & 1 && argument & 0xFF8000) {
                 state_ = State::Ready;
-                return answer(index, 0xC0FF'8000, false);
+                answer(index, 0xC0FF'8000, false);
+                return;
             }
-            return answer(index, 0x00FF'8000, false);
+            answer(index, 0x00FF'8000, false);
+            return;
         case 6:
-            if (argument & 3)
-                return not_modelled("a bus of four lines");
+            if (argument & 3) {
+                not_modelled("a bus of four lines");
+                return;
+            }
             [[fallthrough]];
         case 23:
         case 42:
-            if (!in(State::Transfer))
-                return illegal();
+            if (!in(State::Transfer)) {
+                illegal();
+                return;
+            }
             application_ = true;
             answer_status(index);
             application_ = false;
             return;
         case 13:
         case 51:
-        case 22: return not_modelled("reading a card's status, configuration or count of written sectors");
+        case 22: {
+            not_modelled("reading a card's status, configuration or count of written sectors");
+            return;
+        }
         default: break;  // the ordinary command of that number
         }
     }
     switch (index) {
     case 8:
-        if (!in(State::Idle))
-            return illegal();
+        if (!in(State::Idle)) {
+            illegal();
+            return;
+        }
         if ((argument >> 8 & 0xF) != 1)
             return;
         second_version_ = true;
-        return answer(index, argument & 0xFFF);
+        answer(index, argument & 0xFFF);
+        return;
     case 55:
-        if (in(State::Ready) || in(State::Identification))
-            return illegal();
+        if (in(State::Ready) || in(State::Identification)) {
+            illegal();
+            return;
+        }
         if (!mine)
             return;
         application_ = true;
-        return answer_status(index);
+        answer_status(index);
+        return;
     case 2:
-        if (!in(State::Ready))
-            return illegal();
+        if (!in(State::Ready)) {
+            illegal();
+            return;
+        }
         state_ = State::Identification;
-        return answer_wide(cid_);
+        answer_wide(cid_);
+        return;
     case 3: {
-        if (!in(State::Identification) && !in(State::Standby))
-            return illegal();
+        if (!in(State::Identification) && !in(State::Standby)) {
+            illegal();
+            return;
+        }
         rca_ = rca_ ? static_cast<std::uint16_t>(rca_ * 5 + 1) : kAddress;
         if (!rca_)
             rca_ = kAddress;
         const std::uint32_t at = static_cast<unsigned>(state_) << 9;
         state_ = State::Standby;
-        return answer(index, std::uint32_t{rca_} << 16 | (shown_ >> 8 & 0xC000) | at | kReadyForData);
+        answer(index, std::uint32_t{rca_} << 16 | (shown_ >> 8 & 0xC000) | at | kReadyForData);
+        return;
     }
     case 7:
         if (in(State::Standby) && mine) {
@@ -258,14 +286,18 @@ void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Pico
         return;
     case 9:
     case 10:
-        if (!in(State::Standby))
-            return illegal();
+        if (!in(State::Standby)) {
+            illegal();
+            return;
+        }
         if (mine)
             answer_wide(index == 9 ? csd_ : cid_);
         return;
     case 12:
-        if (!in(State::Sending) && !in(State::Receiving))
-            return illegal();
+        if (!in(State::Sending) && !in(State::Receiving)) {
+            illegal();
+            return;
+        }
         answer_status(index);
         state_ = busy_ ? State::Programming : State::Transfer;
         armed_ = more_ = false;
@@ -273,24 +305,32 @@ void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Pico
             send_.clear();
         return;
     case 13:
-        if (static_cast<unsigned>(state_) < static_cast<unsigned>(State::Standby))
-            return illegal();
+        if (static_cast<unsigned>(state_) < static_cast<unsigned>(State::Standby)) {
+            illegal();
+            return;
+        }
         if (mine)
             answer_status(index);
         return;
     case 16:
-        if (!in(State::Transfer))
-            return illegal();
-        return answer_status(index);  // of no effect on a card of this size
+        if (!in(State::Transfer)) {
+            illegal();
+            return;
+        }
+        answer_status(index);
+        return;  // of no effect on a card of this size
     case 17:
     case 18:
     case 24:
     case 25:
-        if (!in(State::Transfer))
-            return illegal();
+        if (!in(State::Transfer)) {
+            illegal();
+            return;
+        }
         if (argument >= storage_->sector_count()) {
             shown_ |= kOutOfRange;
-            return answer_status(index);
+            answer_status(index);
+            return;
         }
         answer_status(index);
         sector_ = argument;
@@ -305,7 +345,10 @@ void SdCard::command(unsigned index, std::uint32_t argument, unsigned dat3, Pico
             block_.clear();
         }
         return;
-    default: return illegal();
+    default: {
+        illegal();
+        return;
+    }
     }
 }
 

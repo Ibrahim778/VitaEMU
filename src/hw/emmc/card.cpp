@@ -12,11 +12,12 @@ namespace {
 void put_bits(std::array<std::uint8_t, 16>& reg, unsigned offset, unsigned count, std::uint32_t value) {
     for (unsigned i = 0; i < count; i++) {
         const unsigned bit = offset + i;
-        const std::uint8_t mask = static_cast<std::uint8_t>(1u << (bit % 8));
-        if ((value >> i) & 1)
+        const auto mask = static_cast<std::uint8_t>(1u << (bit % 8));
+        if ((value >> i) & 1) {
             reg[bit / 8] |= mask;
-        else
+        } else {
             reg[bit / 8] &= static_cast<std::uint8_t>(~mask);
+        }
     }
 }
 
@@ -95,16 +96,17 @@ void EmmcCard::take(ByteSpan data) {
 bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
     reply = Reply{};
     diag_.event(Channel::Emmc, "emmc CMD" + std::to_string(index) + " " + hex32(argument));
-    const std::uint16_t rca = static_cast<std::uint16_t>(argument >> 16);
+    const auto rca = static_cast<std::uint16_t>(argument >> 16);
     const auto r1 = [&](Kind kind = Kind::R1) {
         reply.kind = kind;
         reply.word = status();
         return true;
     };
     const auto read = [&](std::uint32_t lba, std::uint32_t count) {
-        if (std::uint64_t{lba} + count > device_.sector_count())
+        if (std::uint64_t{lba} + count > device_.sector_count()) {
             return stop(index, "a read of " + std::to_string(count) + " sectors at sector " + std::to_string(lba) +
                                    " runs past the end of the device");
+        }
         Bytes data(std::size_t{count} * kSectorSize);
         device_.read(lba, count, data);
         r1();
@@ -115,9 +117,10 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return true;
     };
     const auto write = [&](std::uint32_t lba, std::uint32_t count) {
-        if (std::uint64_t{lba} + count > device_.sector_count())
+        if (std::uint64_t{lba} + count > device_.sector_count()) {
             return stop(index, "a write of " + std::to_string(count) + " sectors at sector " + std::to_string(lba) +
                                    " runs past the end of the device");
+        }
         r1();
         write_at_ = lba;
         write_count_ = count;
@@ -188,11 +191,14 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
 
     switch (index) {
     case 6: {  // SWITCH: write one EXT_CSD byte
-        const unsigned access = (argument >> 24) & 3, field = (argument >> 16) & 0xFF, value = (argument >> 8) & 0xFF;
-        if (access != 3 || (field != 175 && field != 183 && field != 185))
+        const unsigned access = (argument >> 24) & 3;
+        const unsigned field = (argument >> 16) & 0xFF;
+        const unsigned value = (argument >> 8) & 0xFF;
+        if (access != 3 || (field != 175 && field != 183 && field != 185)) {
             return stop(index,
                         "a switch other than a write of the erase group size, the bus width or the timing (argument " +
                             hex32(argument) + ")");
+        }
         r1(Kind::R1b);
         ext_csd_[field] = static_cast<std::uint8_t>(value);
         return true;

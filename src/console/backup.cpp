@@ -39,9 +39,10 @@ std::map<std::string, std::string> settings(ByteSpan file) {
     const auto end_line = [&] {
         line = line.substr(0, line.find('#'));
         std::erase_if(line, [](char c) { return c == ' ' || c == '\t' || c == '\r'; });
-        if (const std::size_t at = line.find('='); at != std::string::npos)
+        if (const std::size_t at = line.find('='); at != std::string::npos) {
             if (!found.emplace(line.substr(0, at), line.substr(at + 1)).second)
                 refuse("output.cfg has " + line.substr(0, at) + " twice");
+        }
         line.clear();
     };
     for (std::uint8_t c : file)

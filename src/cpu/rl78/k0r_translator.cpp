@@ -81,7 +81,7 @@ private:
     bool read(const Insn& i, const Spot& s, unsigned size);
     bool write(const Spot& s, unsigned size, Reg value);  // not eax if the address is there
     bool reaches(const Insn& i, At where, unsigned size, bool writes, Spot& s);
-    Mem place(const Spot& s) const;
+    static Mem place(const Spot& s);
     bool load(const Insn& i, At where, unsigned size) {
         Spot s;
         return reaches(i, where, size, false, s) && read(i, s, size);
@@ -240,12 +240,14 @@ const std::uint8_t* K0rWriter::attempt() {
         Label* const behind = std::exchange(over, nullptr);
         if (skips(i)) {
             Insn& next = insns_[n + 1];
-            const bool carry_only = i.op == 0xC8 || i.op == 0xD8, zero_only = i.op == 0xE8 || i.op == 0xF8;
+            const bool carry_only = i.op == 0xC8 || i.op == 0xD8;
+            const bool zero_only = i.op == 0xE8 || i.op == 0xF8;
             const std::uint32_t looks_at = carry_only ? kCy : zero_only ? kZ : kCy | kZ;
             uses(looks_at);
             // SKC and SKZ and SKNH: if one of them is set.
             const bool if_set = i.op == 0xC8 || i.op == 0xE8 || i.op == 0xF3;
-            Label &taken = labels_.emplace_back(), &to = labels_.emplace_back();
+            Label& taken = labels_.emplace_back();
+            Label& to = labels_.emplace_back();
             e_.test(kStatus, looks_at);
             e_.jump(if_set ? If::NotEqual : If::Equal, taken);
             over = &to;
@@ -297,8 +299,8 @@ const std::uint8_t* K0rWriter::attempt() {
             }
         }
     }
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     e_.bind(too_short);
     e_.store(at(&like_.pc_), name_ & 0xFFFFF);
     leave(Out::Short);
@@ -368,7 +370,7 @@ void K0rWriter::branch(If c, const Insn& i) {
     });
 }
 
-void K0rWriter::to_new_status(const Insn&) {
+void K0rWriter::to_new_status(const Insn& /*unused*/) {
     count(done_ + 1, clocks_now());
     // The bank's number, and where it is in RAM.
     e_.mov(rcx, kStatus);
@@ -455,7 +457,7 @@ void K0rWriter::add1(Mem m, bool less) {
 
 // ---- memory
 
-Mem K0rWriter::place(const Spot& s) const {
+Mem K0rWriter::place(const Spot& s) {
     return s.kind == Spot::Ram ? Mem{kMemory, static_cast<std::int32_t>(s.address)}
                                : Mem{kMemory, static_cast<std::int32_t>(s.address), rax};
 }
@@ -570,7 +572,8 @@ bool K0rWriter::read(const Insn& i, const Spot& s, unsigned size) {
         return true;
     }
     uses(kFlags);
-    Label &other = labels_.emplace_back(), &on = labels_.emplace_back();
+    Label& other = labels_.emplace_back();
+    Label& on = labels_.emplace_back();
     e_.jump(If::Above, other);
     from(place(s));
     e_.bind(on);
@@ -654,8 +657,11 @@ bool K0rWriter::native(const Insn& i) {
 }
 
 bool K0rWriter::first_map(const Insn& i) {
-    const std::uint8_t op = i.op, *const o = i.operand;
-    const unsigned low = op & 7, two = op >> 1 & 3, row = op >> 4 & 3;
+    const std::uint8_t op = i.op;
+    const std::uint8_t* const o = i.operand;
+    const unsigned low = op & 7;
+    const unsigned two = op >> 1 & 3;
+    const unsigned row = op >> 4 & 3;
     constexpr Mem kStack{kMemory, 0xF0000, rax};
     const auto move = [&](Mem to, Mem from) {
         e_.load8(rcx, from);
@@ -1056,7 +1062,8 @@ bool K0rWriter::first_map(const Insn& i) {
 
 bool K0rWriter::after_61(const Insn& i) {
     const std::uint8_t op = i.op;
-    const unsigned low = op & 7, row = op >> 4 & 3;
+    const unsigned low = op & 7;
+    const unsigned row = op >> 4 & 3;
     constexpr Mem kStack{kMemory, 0xF0000, rax};
     const auto with_a = [&](unsigned which) {
         e_.load8(rax, reg(1));
@@ -1224,7 +1231,8 @@ bool K0rWriter::after_61(const Insn& i) {
         e_.store8(place(s), rcx);
         e_.load8(rcx, reg(0));
         e_.load8(rdx, reg(1));
-        Label one, done;
+        Label one;
+        Label done;
         e_.alu(Alu::And, kStatus, ~(kZ | kCy));
         e_.test(rcx, rcx);
         e_.jump(If::Equal, one);
@@ -1246,7 +1254,8 @@ bool K0rWriter::after_61(const Insn& i) {
         flags(kZ | kAc, kCy);
         if (!(now_->wanted & kFlags))
             return true;
-        Label set, done;
+        Label set;
+        Label done;
         e_.alu(Alu::Cmp, rdx, rcx);
         e_.jump(If::NotEqual, set);
         e_.test(rcx, rcx);
@@ -1331,7 +1340,8 @@ bool K0rWriter::after_61(const Insn& i) {
 }
 
 bool K0rWriter::after_71(const Insn& i) {
-    const unsigned bit = i.op >> 4 & 7, what = i.op & 15;
+    const unsigned bit = i.op >> 4 & 7;
+    const unsigned what = i.op & 15;
     const std::uint32_t mask = 1u << bit;
     const bool upper = i.op & 0x80;
     if (i.op == 0x80 || i.op == 0x88) {
@@ -1419,7 +1429,9 @@ bool K0rWriter::after_71(const Insn& i) {
 }
 
 bool K0rWriter::after_31(const Insn& i) {
-    const unsigned what = i.op & 15, bit = i.op >> 4 & 7, by = i.op >> 4;
+    const unsigned what = i.op & 15;
+    const unsigned bit = i.op >> 4 & 7;
+    const unsigned by = i.op >> 4;
     const bool upper = i.op & 0x80;
     if (what >= 7) {
         // C, B, A to the left; A to the right, with its sign; BC, AX to the left; AX to the right, with its sign.
@@ -1445,7 +1457,8 @@ bool K0rWriter::after_31(const Insn& i) {
     }
     if (what > 5)
         return false;
-    const bool clears = what < 2, is_a = what & 1 && !upper;
+    const bool clears = what < 2;
+    const bool is_a = what & 1 && !upper;
     const If c = what < 4 ? If::NotEqual : If::Equal;
     if (is_a) {
         e_.load8(rcx, reg(1));
@@ -1533,23 +1546,27 @@ void K0rTranslator::write_common(const K0rCpu& cpu) {
 
 void K0rTranslator::forget_all() {
     places_.forget();
-    std::fill(page_is_used_.begin(), page_is_used_.end(), false);
+    page_is_used_.assign(page_is_used_.size(), false);
     at_ = start_;
     flushes_++;
 }
 
 void K0rTranslator::made_from(std::uint32_t address, unsigned size) {
-    for (std::uint32_t page = address / kPage; page <= (address + size - 1) / kPage; page++)
+    for (std::uint32_t page = address / kPage; page <= (address + size - 1) / kPage; page++) {
         if (!page_is_used_[page]) {
             page_is_used_[page] = true;
             std::copy_n(flash_.begin() + page * kPage, kPage, copy_.begin() + page * kPage);
         }
+    }
 }
 
 void K0rTranslator::look_at_flash() {
-    for (std::uint32_t page = 0; page < page_is_used_.size(); page++)
-        if (page_is_used_[page] && std::memcmp(&flash_[page * kPage], &copy_[page * kPage], kPage) != 0)
-            return forget_all();
+    for (std::uint32_t page = 0; page < page_is_used_.size(); page++) {
+        if (page_is_used_[page] && std::memcmp(&flash_[page * kPage], &copy_[page * kPage], kPage) != 0) {
+            forget_all();
+        }
+        return;
+    }
 }
 
 const std::uint8_t* K0rTranslator::translate(const K0rCpu& cpu, std::uint32_t name) {
@@ -1587,7 +1604,7 @@ K0rTranslator::Then K0rTranslator::run(K0rCpu& cpu, std::int64_t& left) {
         auto& place = places_.find(name);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == places_.kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<0>::kNever || place.seen++ < patience)
                 return done(Then::One);
             const std::uint64_t flushes = flushes_;
             code = translate(cpu, name);

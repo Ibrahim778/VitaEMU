@@ -33,8 +33,8 @@ private:
     void send(std::uint8_t value);
     std::uint8_t receive();
     void finished();
-    void move(unsigned channel);
-    void start(unsigned channel, std::uint16_t value, std::uint16_t old);
+    void move(unsigned n);
+    void start(unsigned n, std::uint16_t value, std::uint16_t old);
 
     std::span<std::uint8_t> ram_;
     K0rRegisters& registers_;

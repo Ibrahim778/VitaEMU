@@ -133,13 +133,15 @@ __m256i _mm256_blend_epi32(__m256i a, __m256i b, int number) {
 __m256i _mm256_blend_epi16(__m256i a, __m256i b, int number) {
     return {make(Op::Blend16, a.v, b.v, EightCode::kNone, static_cast<std::uint32_t>(number))};
 }
-__m256i _mm256_inserti128_si256(__m256i a, __m128i b, int) { return {make(Op::Insert, a.v, b.v, EightCode::kNone, 1)}; }
+__m256i _mm256_inserti128_si256(__m256i a, __m128i b, int /*unused*/) {
+    return {make(Op::Insert, a.v, b.v, EightCode::kNone, 1)};
+}
 __m256 _mm256_cmp_ps(__m256 a, __m256 b, int how) {
     return {make(Op::CompareFloats, a.v, b.v, EightCode::kNone, static_cast<std::uint32_t>(how))};
 }
 __m256i _mm256_blendv_epi8(__m256i a, __m256i b, __m256i which) { return {make(Op::ChooseBytes, a.v, b.v, which.v)}; }
 __m256 _mm256_blendv_ps(__m256 a, __m256 b, __m256 which) { return {make(Op::ChooseWords, a.v, b.v, which.v)}; }
-__m256i _mm256_i32gather_epi32(const int* table, __m256i at, int) { return {code->gather(table, at.v)}; }
+__m256i _mm256_i32gather_epi32(const int* table, __m256i at, int /*unused*/) { return {code->gather(table, at.v)}; }
 
 __m256i _mm256_castps_si256(__m256 a) { return {a.v}; }
 __m256 _mm256_castsi256_ps(__m256i a) { return {a.v}; }
@@ -183,9 +185,11 @@ __m128i _mm_set1_epi16(short v) {
 __m128i _mm_cvtsi32_si128(int v) { return {code->constant({{static_cast<std::uint32_t>(v)}})}; }
 __m128i each_byte(__m128i a, __m128i b, bool less) {
     EightCode::Words out;
-    const EightCode::Words x = *code->constant_of(a.v), y = *code->constant_of(b.v);
+    const EightCode::Words x = *code->constant_of(a.v);
+    const EightCode::Words y = *code->constant_of(b.v);
     for (unsigned n = 0; n < 16; n++) {
-        const std::uint32_t p = x.w[n / 4] >> (n % 4 * 8), q = y.w[n / 4] >> (n % 4 * 8);
+        const std::uint32_t p = x.w[n / 4] >> (n % 4 * 8);
+        const std::uint32_t q = y.w[n / 4] >> (n % 4 * 8);
         out.w[n / 4] |= ((less ? p - q : p + q) & 0xFF) << (n % 4 * 8);
     }
     return {code->constant(out)};
@@ -235,21 +239,22 @@ struct Lanes {
     Value active;
 };
 using Machine = const Lanes&;
-__m256i words_of(Machine machine, const From& from, std::size_t) { return {machine.of.word(from)}; }
-__m256i there_of(Machine, std::uint32_t at, std::size_t) { return {code->there(at)}; }
-void put(Machine machine, std::uint32_t at, __m256i words, const std::uint32_t* active, std::size_t) {
+__m256i words_of(Machine machine, const From& from, std::size_t /*unused*/) { return {machine.of.word(from)}; }
+__m256i there_of(Machine /*unused*/, std::uint32_t at, std::size_t /*unused*/) { return {code->there(at)}; }
+void put(Machine machine, std::uint32_t at, __m256i words, const std::uint32_t* active, std::size_t /*unused*/) {
     code->put(at, active ? make(Op::ChooseBytes, code->there(at), words.v, machine.active) : words.v);
 }
 #include "hw/gpu/usse_kernels.inc"
 
 template <Operation kOf>
 void arithmetic(Machine machine, const UsseEights& op, const std::uint32_t* active) {
-    if (op.kind == UsseEights::Kind::Twos)
+    if (op.kind == UsseEights::Kind::Twos) {
         twos_eight<kOf>(machine, op, active, 0);
-    else if (op.chip)
+    } else if (op.chip) {
         arithmetic_eight<kOf, true>(machine, op, active, 0);
-    else
+    } else {
         arithmetic_eight<kOf, false>(machine, op, active, 0);
+    }
 }
 template <Operation kOf>
 void store(Machine machine, const UsseEights& op, const Value (&results)[4], const std::uint32_t* active) {
@@ -258,33 +263,27 @@ void store(Machine machine, const UsseEights& op, const Value (&results)[4], con
         values[c].v = results[c];
     store_eight<kOf>(machine, op.later.data(), op.stored_later, values, active, 0);
 }
-// work<kOf>() for the operation, which is one of those that can be done for eight lanes
+// work<kOf>() for the operation, which is one of these
+template <Operation... kOf, class Work>
+void with_one_of(Operation of, Work&& work) {
+    const auto done = [&]<Operation kThis>() {
+        if (of != kThis)
+            return false;
+        work.template operator()<kThis>();
+        return true;
+    };
+    static_cast<void>((done.template operator()<kOf>() || ...));
+}
 template <class Work>
 void with_operation(Operation of, Work&& work) {
-    switch (of) {
-#define VITAEMU_OF(name) \
-    case Operation::name: return work.template operator()<Operation::name>();
-        VITAEMU_OF(Mad)
-        VITAEMU_OF(Mul)
-        VITAEMU_OF(Add)
-        VITAEMU_OF(Fraction) VITAEMU_OF(Min) VITAEMU_OF(Max) VITAEMU_OF(Move) VITAEMU_OF(Choose) VITAEMU_OF(Dot)
-            VITAEMU_OF(Reciprocal) VITAEMU_OF(ReciprocalRoot) VITAEMU_OF(Log2) VITAEMU_OF(Exp2)
-#undef VITAEMU_OF
-                default : break;
-    }
+    with_one_of<Operation::Mad, Operation::Mul, Operation::Add, Operation::Fraction, Operation::Min, Operation::Max,
+                Operation::Move, Operation::Choose, Operation::Dot, Operation::Reciprocal, Operation::ReciprocalRoot,
+                Operation::Log2, Operation::Exp2>(of, std::forward<Work>(work));
 }
 template <class Work>
 void with_bitwise(Operation of, Work&& work) {
-    switch (of) {
-#define VITAEMU_OF(name) \
-    case Operation::name: return work.template operator()<Operation::name>();
-        VITAEMU_OF(And)
-        VITAEMU_OF(Or)
-        VITAEMU_OF(Xor)
-        VITAEMU_OF(ShiftLeft) VITAEMU_OF(RotateLeft) VITAEMU_OF(ShiftRight) VITAEMU_OF(ShiftRightSigned)
-#undef VITAEMU_OF
-            default : break;
-    }
+    with_one_of<Operation::And, Operation::Or, Operation::Xor, Operation::ShiftLeft, Operation::RotateLeft,
+                Operation::ShiftRight, Operation::ShiftRightSigned>(of, std::forward<Work>(work));
 }
 }  // namespace
 }  // namespace recorded
@@ -296,17 +295,28 @@ void UsseRecorder::add(const UsseEights& op, EightCode::Value active) const {
     const std::uint32_t* const some = active == EightCode::kNone ? nullptr : &kSome;
     switch (op.kind) {
     case UsseEights::Kind::Each:
-    case UsseEights::Kind::Twos:
-        return recorded::with_operation(
+    case UsseEights::Kind::Twos: {
+        recorded::with_operation(
             op.of, [&]<UsseInstruction::Operation kOf>() { recorded::arithmetic<kOf>(machine, op, some); });
-    case UsseEights::Kind::Bits:
-        return recorded::with_bitwise(
+        return;
+    }
+    case UsseEights::Kind::Bits: {
+        recorded::with_bitwise(
             op.of, [&]<UsseInstruction::Operation kOf>() { recorded::bitwise_eight<kOf>(machine, op, some, 0); });
-    case UsseEights::Kind::Bytes:
-        return recorded::bytes_eight(machine, op, recorded::_mm256_set1_ps(op.scale), some, 0);
-    case UsseEights::Kind::BytesTwos:
-        return recorded::bytes_twos_eight(machine, op, recorded::_mm256_set1_ps(op.scale), some, 0);
-    case UsseEights::Kind::Blend: return recorded::blend_eight(machine, op, recorded::meets_of(op), some, 0);
+        return;
+    }
+    case UsseEights::Kind::Bytes: {
+        recorded::bytes_eight(machine, op, recorded::_mm256_set1_ps(op.scale), some, 0);
+        return;
+    }
+    case UsseEights::Kind::BytesTwos: {
+        recorded::bytes_twos_eight(machine, op, recorded::_mm256_set1_ps(op.scale), some, 0);
+        return;
+    }
+    case UsseEights::Kind::Blend: {
+        recorded::blend_eight(machine, op, recorded::meets_of(op), some, 0);
+        return;
+    }
     }
 }
 
@@ -320,7 +330,7 @@ void UsseRecorder::add(const UsseEights& first, const UsseEights& second, EightC
     for (const bool other : {false, true}) {
         const UsseEights& op = other ? second : first;
         add(op, EightCode::kNone);
-        std::fill(std::begin(results[other]), std::end(results[other]), code_.same(0));
+        std::ranges::fill(results[other], code_.same(0));
         for (unsigned n = 0; n < op.stored; n++) {
             results[other][op.to[n].channel] = code_.there(op.to[n].at);
             code_.forget(op.to[n].at);

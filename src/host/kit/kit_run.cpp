@@ -41,9 +41,10 @@ std::vector<Bytes> KitRun::packet(ByteSpan p) {
     std::vector<Bytes> out;
     if (std::optional<Bytes> text = start_text(p))
         out.push_back(std::move(*text));
-    for (deci4p::Starter* one : {&files_there_, &loader_there_})
+    for (deci4p::Starter* one : {&files_there_, &loader_there_}) {
         if (std::optional<Bytes> order = one->packet(p))
             out.push_back(std::move(*order));
+    }
     if (!asked_ && files_there_.started() && loader_there_.started()) {
         asked_ = true;
         out.push_back(start());

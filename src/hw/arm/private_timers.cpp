@@ -78,16 +78,17 @@ void PrivateTimers::arrange() {
     scheduler_.cancel(event_);
     event_ = 0;
     Picoseconds next = UINT64_MAX;
-    for (const Core& own : cores_)
+    for (const Core& own : cores_) {
         for (const Countdown* const c : {&own.timer, &own.watchdog}) {
             if (!(c->control & kEnable) || (c->zero && !(c->control & kGuards)))
                 continue;
-            const std::uint64_t round = goes_round(c->control) && c->load ? std::uint64_t{c->load} + 1 : 0,
-                                times = c->seen + (c->counted ? 0 : 1);
+            const std::uint64_t round = goes_round(c->control) && c->load ? std::uint64_t{c->load} + 1 : 0;
+            const std::uint64_t times = c->seen + (c->counted ? 0 : 1);
             if (times && !round)
                 continue;  // it has been there, and stays
             next = std::min(next, c->since + periph_clock::time((c->counted + times * round) * divider(c->control)));
         }
+    }
     if (next == UINT64_MAX)
         return;
     event_ = scheduler_.schedule(next > scheduler_.now() ? next - scheduler_.now() : 0, [this] {
@@ -120,7 +121,8 @@ void PrivateTimers::write(Addr offset, unsigned size, std::uint32_t value) {
     look();
     const unsigned who = core ? core() : 0;
     Core& own = cores_[who];
-    const bool watchdog = offset >= kWatchdog, second = std::exchange(own.disabling, false);
+    const bool watchdog = offset >= kWatchdog;
+    const bool second = std::exchange(own.disabling, false);
     Countdown& c = watchdog ? own.watchdog : own.timer;
     if (offset == kResetStatus) {
         if (value & 1)

@@ -40,9 +40,10 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
             // The products are of 16 bits of the number. For numbers of 32 bits the upper half
             // is multiplied too, moved up and added; the number here is always the whole one.
             if (memory.word(at + data * 16 + 4 * n + 4) == (code ^ 0x0001'0040)) {
-                for (const std::uint32_t next : {code ^ 0x0001'0040, 0xF730'1030u, 0x4760'6070u})
+                for (const std::uint32_t next : {code ^ 0x0001'0040, 0xF730'1030u, 0x4760'6070u}) {
                     if (const std::uint32_t word = memory.word(at + data * 16 + 4 * ++n); word != next)
                         throw GpuUnknown("PDS instruction " + hex(word));
+                }
             }
             continue;
         }
@@ -90,7 +91,8 @@ PdsProgram read_pds(GpuView& memory, std::uint32_t at, unsigned data) {
                 0x0080'0000;  // what is moved is no data, but a number that the program is started with
             if (!(code & kNumber))
                 break;  // the tiles that the end of a scene concerns
-            const std::uint32_t which = code >> 18 & 31, to = moved(1);
+            const std::uint32_t which = code >> 18 & 31;
+            const std::uint32_t to = moved(1);
             if (which > 1 || (code & 0xCC0) || (code >> 4 & 3) != (code >> 8 & 3) || !(code & 0x200) || (to & ~0xFF00u))
                 throw GpuUnknown("PDS instruction " + hex(code) + " with " + hex(to));
             const PdsNumber number{to >> 8, which == 1};

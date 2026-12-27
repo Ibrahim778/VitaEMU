@@ -25,7 +25,8 @@ MotionSensors::MotionSensors(const SensorScale& scale, unsigned board_type) : sc
 void MotionSensors::set_gyro_standby(bool standby) { standby_ = standby; }
 
 void MotionSensors::begin_scan(const MotionPose& pose) {
-    const Vec3 g = pose.gravity(), w = pose.rate();
+    const Vec3 g = pose.gravity();
+    const Vec3 w = pose.rate();
     const std::array<double, 3> turn = {-w.y, board_type_ == 6 ? w.x : -w.x, -w.z};
     const std::array<double, 3> pull = {g.y, g.x, g.z};
     for (unsigned axis = 0; axis < 3; axis++) {

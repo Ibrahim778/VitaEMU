@@ -34,7 +34,8 @@ std::optional<Bytes> parse_hex(std::string_view s) {
         return -1;
     };
     for (std::size_t i = 0; i < s.size(); i += 2) {
-        const int hi = nibble(s[i]), lo = nibble(s[i + 1]);
+        const int hi = nibble(s[i]);
+        const int lo = nibble(s[i + 1]);
         if (hi < 0 || lo < 0)
             return std::nullopt;
         out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
@@ -74,7 +75,7 @@ std::optional<std::uint64_t> parse_int(const std::string& s) {
 
 template <typename E>
 std::optional<E> parse_enum(const std::string& s, std::string_view prefix, const std::map<std::string, E>& names) {
-    if (s.rfind(prefix, 0) != 0)
+    if (!s.starts_with(prefix))
         return std::nullopt;
     const auto it = names.find(s.substr(prefix.size()));
     if (it == names.end())
@@ -108,7 +109,7 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
             auto bytes = parse_hex((*it)[3].str());
             if (!bytes)
                 continue;
-            if (!pairs.count(name))
+            if (!pairs.contains(name))
                 order.push_back(name);
             ((*it)[2] == "KEY" ? pairs[name].key : pairs[name].iv) = std::move(*bytes);
         }
@@ -118,7 +119,7 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
             // has one) is some other key, not a malformed loader key, so no warning.
             if (pair.key.size() != 16 || pair.iv.size() != 16)
                 continue;
-            if (std::find(loader_keys_.begin(), loader_keys_.end(), pair) == loader_keys_.end())
+            if (std::ranges::find(loader_keys_, pair) == loader_keys_.end())
                 loader_keys_.push_back(pair);
         }
     }
@@ -127,9 +128,10 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
     {
         static const std::regex assign(R"(\b(KIRK\w+)\s*=\s*binascii\.a2b_hex\(\s*['"]([0-9A-Fa-f]*)['"]\s*\))");
         const std::string owned(text);
-        for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it)
+        for (std::sregex_iterator it(owned.begin(), owned.end(), assign), end; it != end; ++it) {
             if (auto bytes = parse_hex((*it)[2].str()))
                 named_.emplace((*it)[1], std::move(*bytes));  // the first file that has a name wins
+        }
     }
 
     // SCE_KEYS.register(KeyType.X, SceType.Y, keyrev, 'key', 'iv'[, minver[, maxver[, SelfType.Z]]])
@@ -201,10 +203,11 @@ KeyStore KeyStore::load_sceutils_dir(const std::filesystem::path& dir, std::vect
             warn(warnings, std::string(name) + ": " + w);
         found++;
     }
-    if (found == 0)
+    if (found == 0) {
         throw std::runtime_error(
             "no sceutils key files (keys.py, keys_internal.py, keys_external.py, keys_proto.py, keys_psp.py) in " +
             dir.string());
+    }
     if (store.entries_.empty() && store.loader_keys_.empty() && store.named_.empty())
         throw std::runtime_error("the key files in " + dir.string() + " hold no keys this tool can read");
     return store;

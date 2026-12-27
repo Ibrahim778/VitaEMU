@@ -40,7 +40,7 @@ void Allegrex::translated(bool on) {
 void Allegrex::take_time(std::unique_ptr<AllegrexClock> clock) {
     clock_ = std::move(clock);
     caches_.reset();
-    if (clock_)
+    if (clock_) {
         caches_ = std::make_unique<AllegrexCaches>(AllegrexCaches::Memory{
             [this](Addr at, AllegrexCaches::Bytes& bytes) {
                 if (bus_.read_block(at, bytes))
@@ -64,6 +64,7 @@ void Allegrex::take_time(std::unique_ptr<AllegrexClock> clock) {
                 }
                 return true;
             }});
+    }
     code_line_ = nullptr;
     translated(translated_by_default);
 }
@@ -75,10 +76,10 @@ void Allegrex::exact_vectors(bool on) {
 }
 
 void Allegrex::reset() {
-    std::fill(std::begin(gpr), std::end(gpr), 0u);
-    std::fill(std::begin(fpr), std::end(fpr), 0u);
-    std::fill(std::begin(cop0), std::end(cop0), 0u);
-    std::fill(std::begin(ctrl0), std::end(ctrl0), 0u);
+    std::ranges::fill(gpr, 0u);
+    std::ranges::fill(fpr, 0u);
+    std::ranges::fill(cop0, 0u);
+    std::ranges::fill(ctrl0, 0u);
     hi = lo = fcr31 = 0;
     vfpu.reset(exact_vectors_);
     cop0[c0::status] = c0status::erl;
@@ -244,10 +245,11 @@ void Allegrex::stop(const char* kind, const std::string& detail) {
 void Allegrex::reserved(std::uint32_t op) {
     const std::string word = diag_.masked(cur_ & kPhysical, 4) ? "<masked>" : hex8(op);
     diag_.event(Channel::Event, "reserved instruction " + word + " at " + hex8(cur_));
-    if (stop_on_reserved_instruction)
+    if (stop_on_reserved_instruction) {
         stop("unknown instruction", word + " is not an instruction this core has");
-    else
+    } else {
         raise(excode::reserved);
+    }
 }
 
 void Allegrex::fault(const BusFault& f) {
@@ -387,7 +389,8 @@ const Allegrex::Slot* Allegrex::fetch(std::uint32_t at) {
 void Allegrex::invalidate_code(Addr phys, std::uint64_t size) {
     if (!size)
         return;
-    const std::uint64_t first = phys >> 2, last = (std::uint64_t{phys} + size - 1) >> 2;
+    const std::uint64_t first = phys >> 2;
+    const std::uint64_t last = (std::uint64_t{phys} + size - 1) >> 2;
     for (auto& [number, page] : pages_) {
         const std::uint64_t base = std::uint64_t{number} << 10;
         if (first >= base + 1024 || last < base)
@@ -406,10 +409,11 @@ void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
         AllegrexCaches::Fate fate;
         bus_.set_pc(cur_);
         diag_.set_pc(cur_);
-        if (!caches_->obey(kind, vaddr, cop0[c0::taglo], cop0[c0::taghi], fate))
+        if (!caches_->obey(kind, vaddr, cop0[c0::taglo], cop0[c0::taghi], fate)) {
             stop("unknown instruction", "cache with command " + hex8(kind));
-        else if (fate.failed)
+        } else if (fate.failed) {
             fault(line_fault_);
+        }
         clock_->commands(vaddr, fate);
         code_line_ = nullptr;
         return;
@@ -419,15 +423,17 @@ void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
     if (kind == 0x08) {
         const Addr line = vaddr & kPhysical & ~(kLine - 1);
         const auto found = pages_.find(line >> 12);
-        if (found != pages_.end())
+        if (found != pages_.end()) {
             for (unsigned i = 0; i < kLine / 4; i++)
                 (*found->second)[((line >> 2) & 1023) + i].exec = nullptr;
+        }
         if (translator_)
             translator_->code_changed(line, kLine);
     } else {
-        for (auto& entry : pages_)
+        for (auto& entry : pages_) {
             for (Slot& slot : *entry.second)
                 slot.exec = nullptr;
+        }
         if (translator_)
             translator_->forget_all();
     }

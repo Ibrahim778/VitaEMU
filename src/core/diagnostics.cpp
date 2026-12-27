@@ -43,19 +43,22 @@ std::vector<MmioRecord> Diagnostics::Recent::list() const {
 }
 
 bool Diagnostics::masked(Addr addr, unsigned size) const {
-    const std::uint64_t first = addr, end = first + (size ? size : 1);
-    for (const auto& [base, length] : masks_)
+    const std::uint64_t first = addr;
+    const std::uint64_t end = first + (size ? size : 1);
+    for (const auto& [base, length] : masks_) {
         if (first < std::uint64_t{base} + length && end > base)
             return true;
+    }
     return false;
 }
 
 std::string Diagnostics::format(const MmioRecord& r) {
     char head[64];
-    if (r.control_bus)
+    if (r.control_bus) {
         std::snprintf(head, sizeof head, "%08x %c%u control bus %04x ", r.pc, r.write ? 'W' : 'R', r.size * 8, r.addr);
-    else
+    } else {
         std::snprintf(head, sizeof head, "%08x %c%u %08x ", r.pc, r.write ? 'W' : 'R', r.size * 8, r.addr);
+    }
     if (r.masked)
         return std::string(head) + "<masked>";
     char value[12];
@@ -115,9 +118,10 @@ void Diagnostics::on_control_bus(std::uint32_t pc, std::uint32_t reg, bool write
 
 bool Diagnostics::window_has_device() const {
     const Window& w = windows_[selected_];
-    for (unsigned i = 0; i < w.addresses && i < 2; i++)
+    for (unsigned i = 0; i < w.addresses && i < 2; i++) {
         if (!(w.key[i] >> 32))
             return true;
+    }
     return false;
 }
 
@@ -135,7 +139,7 @@ const Diagnostics::Window* Diagnostics::busy_other() {
         }
     }
     for (std::uint32_t others = running_ & ~(1u << selected_); others; others &= others - 1) {
-        const unsigned i = static_cast<unsigned>(std::countr_zero(others));
+        const auto i = static_cast<unsigned>(std::countr_zero(others));
         if (((progress | ~reading_) >> i & 1) || since_read_[i] > kPollGap)
             return &windows_[i];
     }
@@ -169,7 +173,7 @@ void Diagnostics::record(const MmioRecord& r) {
     }
     const std::uint64_t key = r.addr | (r.control_bus ? std::uint64_t{1} << 32 : 0);
     since_read_[selected_] = 0;
-    for (unsigned i = 0; i < w.addresses && i < 2; i++)
+    for (unsigned i = 0; i < w.addresses && i < 2; i++) {
         if (w.key[i] == key) {
             // A device register that reads differently each time is being used, not
             // waited on. (The timer's own status is expected to change.)
@@ -183,6 +187,7 @@ void Diagnostics::record(const MmioRecord& r) {
             }
             return;
         }
+    }
     if (w.addresses >= 2) {
         restart_window();
         return;
@@ -218,10 +223,11 @@ void Diagnostics::note_instructions(std::uint64_t count) {
         return;
     const auto name = [](std::uint64_t key) {
         char buf[40];
-        if (key >> 32)
+        if (key >> 32) {
             std::snprintf(buf, sizeof buf, "control bus register %04x", static_cast<unsigned>(key & 0xFFFF));
-        else
+        } else {
             std::snprintf(buf, sizeof buf, "%08x", static_cast<unsigned>(key));
+        }
         return std::string(buf);
     };
     std::string detail =

@@ -75,16 +75,21 @@ void K0rI2c::control(std::uint16_t value) {
 // The wait is over: what comes next of a byte that is being received.
 void K0rI2c::release() {
     const std::uint16_t control = registers_.value(kControl);
-    if (state_ == Transfer::Receiving && !(control & kNinthClock))
-        return receive(8);
+    if (state_ == Transfer::Receiving && !(control & kNinthClock)) {
+        receive(8);
+        return;
+    }
     if (state_ == Transfer::Held) {
         // The ninth clock, with or without an acknowledge; then the next byte, or a wait.
         if (control & kNinthClock) {
             state_ = Transfer::Over;
-            return interrupt_after(1);
+            interrupt_after(1);
+            return;
         }
-        if (control & kAcknowledge)
-            return receive(9);
+        if (control & kAcknowledge) {
+            receive(9);
+            return;
+        }
     }
     registers_.unsupported(kControl, "a transfer goes on in a way that is not modelled");
 }
@@ -112,7 +117,8 @@ void K0rI2c::address(std::uint16_t value) {
     } else if (state_ == Transfer::Sending) {
         device_->write(byte);
     } else {
-        return registers_.unsupported(kIica, "a byte without a start before it");
+        registers_.unsupported(kIica, "a byte without a start before it");
+        return;
     }
     const bool sends = state_ == Transfer::Sending || (state_ == Transfer::Over && !(value & 1));
     registers_.set(kIics, kMaster | (sends ? kSending : 0) | (acknowledged ? kAcknowledged : 0));

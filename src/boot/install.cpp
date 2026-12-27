@@ -84,7 +84,8 @@ Bytes boot_bank(const Bytes& stored, const Console& console, const LoaderKeys& k
     Bytes slb2 = stored;
     const Bytes slot8 = derive_slot8(console.slot(0x206), keys);
     for (const char* loader : {"second_loader", "secure_kernel"}) {
-        const std::string enc = std::string(loader) + ".enc", enp = std::string(loader) + ".enp";
+        const std::string enc = std::string(loader) + ".enc";
+        const std::string enp = std::string(loader) + ".enp";
         const Bytes own = personalise(slb2_read(slb2, enc), slot8);
         slb2_replace(slb2, banks == BootBanks::Updater ? enc : enp, own);
         if (banks == BootBanks::Updater) {
@@ -115,11 +116,12 @@ void adopt_firmware(Console& console, const PupImages& pup, const SmiKeys& keys,
                     const LoaderKeys& loader) {
     console.set_installed_version(pup.version, keys);
     std::map<std::uint32_t, std::uint32_t> versions = pup.package_versions;
-    for (const Bytes& package : pup.syscon_updates)
+    for (const Bytes& package : pup.syscon_updates) {
         if (const SysconUpdateHeader header = syscon_update_header(package); header.hardware_info == kSysconBoard) {
             console.syscon_update() = package;
             versions[kSysconPackage] = header.version;
         }
+    }
     if (const auto it = pup.motion_updates.find(kMotionBoardType); it != pup.motion_updates.end()) {
         give_motion_chip(console, it->second);
         versions[kMotionPackage] = parse_motion_program(it->second).version;
@@ -142,11 +144,11 @@ void give_motion_chip(Console& console, ByteSpan package) {
     whole.accel_per_g /= 16;
     const Bytes former = neutral_inertial_block(whole, kMotionBoardType);
     if (const auto at = flash.begin() + kMotionBlockAt[0]; std::equal(former.begin(), former.end(), at))
-        std::copy(blocks[0].begin(), blocks[0].end(), at);
+        std::ranges::copy(blocks[0], at);
     for (std::size_t n = 0; n < std::size(blocks); n++) {
         const auto at = flash.begin() + kMotionBlockAt[n];
         if (std::all_of(at, at + 0x400, [](std::uint8_t b) { return b == 0xFF; }))  // its page is erased
-            std::copy(blocks[n].begin(), blocks[n].end(), at);
+            std::ranges::copy(blocks[n], at);
     }
     console.motion_flash() = std::move(flash);
 }
@@ -179,7 +181,7 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     InstallResult result;
 
     const Bytes slb2 = boot_bank(*stored, console, keys, banks);
-    result.log.push_back("personalised second_loader.enp and secure_kernel.enp");
+    result.log.emplace_back("personalised second_loader.enp and secure_kernel.enp");
 
     if (dev.sector_count() > 0xFFFFFFFFull)
         throw FormatError("the device is too large for a master block");
@@ -194,13 +196,15 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
     const Partition os_active = *mb.find(PartCode::Os0, true);
 
     Slb2Entry loader{};
-    for (const Slb2Entry& entry : parse_slb2(slb2))
+    for (const Slb2Entry& entry : parse_slb2(slb2)) {
         if (entry.name == "second_loader.enp")
             loader = entry;
+    }
     const std::uint32_t loader_sectors = sectors_for(loader.size);
-    if (loader_sectors == 0 || loader_sectors > kMaxLoaderSectors)
+    if (loader_sectors == 0 || loader_sectors > kMaxLoaderSectors) {
         throw FormatError("second_loader.enp is " + std::to_string(loader.size) +
                           " bytes; the first loader reads at most " + std::to_string(kMaxLoaderSectors) + " sectors");
+    }
     mb.loader_start = boot_active.offset + static_cast<std::uint32_t>(loader.offset / kSectorSize);
     mb.loader_count = loader_sectors;
     mb.current_bl_lba = boot_active.offset;
@@ -236,9 +240,10 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
                 result.log.push_back(std::string(part.name) + ": not in this update, left blank");
             continue;
         }
-        for (const Partition& p : mb.partitions)
+        for (const Partition& p : mb.partitions) {
             if (p.code == part.code)
                 put(p.offset, *image);
+        }
     }
     // The partitions no package fills are formatted where the console is made.
     const auto format = [&](PartCode code) {
@@ -253,7 +258,7 @@ InstallResult write_firmware(const PupImages& pup, const Console& console, const
         format(PartCode::Pd0);
     put(0, mb.serialise());
     result.content_digest = sha256(digests);
-    result.log.push_back("partitions:");
+    result.log.emplace_back("partitions:");
     for (const Partition& p : mb.partitions)
         result.log.push_back(describe(p));
     result.layout = mb;
@@ -265,16 +270,19 @@ std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& de
         return {};
     // Everything is read before anything is written.
     std::map<std::string, ByteSpan> contents;
-    for (const Bytes& tar : pup.vs0_tars)
-        for (const TarEntry& e : read_tar(tar))
+    for (const Bytes& tar : pup.vs0_tars) {
+        for (const TarEntry& e : read_tar(tar)) {
             if (!e.directory)
                 contents.emplace(e.path, e.data);
+        }
+    }
     std::vector<Vs0List> lists;
     for (const Bytes& text : pup.vs0_lists) {
         lists.push_back(read_vs0_list(text));
-        for (const Vs0Entry& e : lists.back().entries)
+        for (const Vs0Entry& e : lists.back().entries) {
             if (!e.directory && !contents.contains(e.path))
                 throw FormatError("the update lists " + e.path + " for vs0, but no archive has it");
+        }
     }
     if (lists.empty())
         throw FormatError("the update has archives for vs0, but no list of what goes where");
@@ -289,9 +297,9 @@ std::vector<std::string> apply_vs0_patches(const PupImages& pup, BlockDevice& de
         std::size_t files = 0;
         for (const Vs0List& list : lists) {
             for (const Vs0Entry& e : list.entries) {
-                if (e.directory)
+                if (e.directory) {
                     volume.make_directory(e.path, e.mode, list.when);
-                else {
+                } else {
                     volume.write_file(e.path, contents.at(e.path), e.mode, list.when);
                     files++;
                 }
@@ -356,21 +364,24 @@ std::shared_ptr<BlockDevice> open_overlay(const PupImages& pup, const Console& c
 
 LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKeys& keys, LoaderName which) {
     const MasterBlock mb = MasterBlock::parse(dev.read_bytes(0, kSectorSize, "the master block"));
-    if (mb.size > dev.sector_count())
+    if (mb.size > dev.sector_count()) {
         throw FormatError("image ends before the end of the device its master block describes (" +
                           std::to_string(dev.sector_count()) + " of " + std::to_string(mb.size) + " sectors)");
+    }
     Bytes image;
     if (which == LoaderName::SecondLoader) {
-        if (mb.loader_count == 0 || mb.loader_count > kMaxLoaderSectors)
+        if (mb.loader_count == 0 || mb.loader_count > kMaxLoaderSectors) {
             throw FormatError("the master block gives the loader " + std::to_string(mb.loader_count) +
                               " sectors; the first loader accepts 1 to " + std::to_string(kMaxLoaderSectors));
+        }
         image = dev.read_bytes(std::uint64_t{mb.loader_start} * kSectorSize,
                                std::uint64_t{mb.loader_count} * kSectorSize, "the second_loader image");
     } else {
         const Partition* boot = nullptr;
-        for (const Partition& p : mb.partitions)
+        for (const Partition& p : mb.partitions) {
             if (p.code == PartCode::Slb2 && p.offset == mb.current_bl_lba)
                 boot = &p;
+        }
         if (!boot)
             throw FormatError("the master block's active boot partition is not in its partition table");
         const Bytes slb2 = dev.read_bytes(std::uint64_t{boot->offset} * kSectorSize,
@@ -382,7 +393,7 @@ LoadedLoader run_stage0(BlockDevice& dev, const Console& console, const LoaderKe
 
 std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyStore& keys) {
     const MasterBlock mb = MasterBlock::parse(emmc.read_bytes(0, kSectorSize, "the master block"));
-    for (const Partition& p : mb.partitions)
+    for (const Partition& p : mb.partitions) {
         if (p.code == PartCode::Os0) {
             Fat16Volume os0(emmc, p.offset, p.size);
             const std::optional<Bytes> self = os0.read_file("sm/rmauth_sm.self");
@@ -390,6 +401,7 @@ std::array<std::uint8_t, 32> rmauth_seed_from_emmc(BlockDevice& emmc, const KeyS
                 throw std::runtime_error("os0 has no sm/rmauth_sm.self");
             return rmauth_media_seed_from_self(*self, keys);
         }
+    }
     throw std::runtime_error("this storage image has no os0 partition");
 }
 

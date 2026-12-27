@@ -84,7 +84,7 @@ private:
     std::int32_t unit_;
     bool first_ = false;
     std::uint16_t busy_ = 0;
-    Waiting waiting_[16];
+    Waiting waiting_[16]{};
     unsigned waiting_count_ = 0;
 };
 

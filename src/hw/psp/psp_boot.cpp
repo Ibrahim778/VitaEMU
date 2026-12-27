@@ -44,12 +44,13 @@ PspBoot::PspBoot(const Files& files, KeyStore keys, Bytes console_seed)
     const std::uint32_t at[pspmap::banks] = {0, 0x1000000, 0x1000000, 0x3000000};
     for (unsigned n = 0; n < pspmap::banks; n++)
         kermit_->arm_grab()->write(0x120 + 4 * n, 4, (kMain + at[n]) | 1);
-    std::copy(files.flash.begin(), files.flash.end(), main_->bytes().begin() + kFlashAt);
-    std::copy(files.boot_loader.begin(), files.boot_loader.end(), main_->bytes().begin() + kLoaderAt);
+    std::ranges::copy(files.flash, main_->bytes().begin() + kFlashAt);
+    std::ranges::copy(files.boot_loader, main_->bytes().begin() + kLoaderAt);
     set_word(pspmap::main + kRandomAt, 0x5EED5EED);
     set_word(pspmap::main + kModeAt, kPspMode);
 
-    Device &sram = *kermit_->arm_sram(), &access = *kermit_->arm_regbus();
+    Device& sram = *kermit_->arm_sram();
+    Device& access = *kermit_->arm_regbus();
     access.write(4, 4, kArmOnly);
     const auto put = [&sram](std::uint32_t to, const Bytes& bytes) {
         for (std::size_t i = 0; i < bytes.size(); i++)
@@ -89,7 +90,8 @@ void PspBoot::look() {
     constexpr std::uint32_t at = pspmap::main + kHandshakeAt;
     const std::uint32_t now = word(at);
     if (step_ == Step::Started && now == 1) {
-        Device &sram = *kermit_->arm_sram(), &access = *kermit_->arm_regbus();
+        Device& sram = *kermit_->arm_sram();
+        Device& access = *kermit_->arm_regbus();
         access.write(4, 4, kArmOnly);
         bool right = true;
         for (unsigned i = 0; i < 64; i++)
@@ -99,9 +101,10 @@ void PspBoot::look() {
             diag_.stop("PSP boot", "the boot loader's answer is not the one the secure module knows");
             return;
         }
-        for (unsigned n = 0; n < Kermit::kLines; n++)
+        for (unsigned n = 0; n < Kermit::kLines; n++) {
             if (n != 1 && n != 14)
                 kermit_->arm_lines()->write(0x80 + 4 * n, 4, ~0u);
+        }
         set_word(at, 2);
         step_ = Step::Answered;
     } else if (step_ == Step::Answered && now == 3) {
@@ -126,11 +129,13 @@ void PspBoot::line(unsigned n) {
             return;
         Device& sram = *kermit_->arm_sram();
         const unsigned pipe = n - 4;
-        const std::uint32_t what = sram.read(kCalls + 8 * pipe, 4), request = sram.read(kCalls + 8 * pipe + 4, 4);
+        const std::uint32_t what = sram.read(kCalls + 8 * pipe, 4);
+        const std::uint32_t request = sram.read(kCalls + 8 * pipe + 4, 4);
         calls_.push_back({pipe, what >> 16, what & 0xFFFF, request, scheduler_.now()});
         raise(n);  // taken
         if (const auto result = on_call ? on_call(calls_.back()) : std::nullopt) {
-            const std::uint32_t box = kAnswers + 32 * pipe, from = request & 0x1FFFFFFF;
+            const std::uint32_t box = kAnswers + 32 * pipe;
+            const std::uint32_t from = request & 0x1FFFFFFF;
             const std::uint32_t words[] = {static_cast<std::uint32_t>(*result),
                                            static_cast<std::uint32_t>(*result >> 32), word(from + 4), 0,
                                            word(from + 8)};

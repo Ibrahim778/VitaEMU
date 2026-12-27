@@ -72,11 +72,11 @@ public:
     static constexpr std::uint32_t tagged(std::uint32_t tag) { return (tag - 1) >> 4; }  // address / 32
 
     // What the core waits for this, in parts of a clock.
-    unsigned touch(unsigned core, const Touch& t);
+    unsigned touch(unsigned n, const Touch& t);
     // The same for a branch at `from` after which the core runs what is at `to`; `next` is what is behind it.
-    unsigned branch(unsigned core, ArmBranch what, std::uint32_t from, std::uint32_t next, std::uint32_t to);
+    unsigned branch(unsigned n, ArmBranch what, std::uint32_t from, std::uint32_t next, std::uint32_t to);
     // The core's preload engine asks for a line (physical address / 32), for the level 2 cache alone.
-    void preload(unsigned core, std::uint32_t line, std::uint64_t at);
+    void preload(unsigned n, std::uint32_t line, std::uint64_t at);
 
     // For each core the lines that a load, a store or a fetch finds in the first cache at once, whatever
     // else has happened: at address / 32 % kSeen the tag. Whoever has one there need not ask. All may be cleared.
@@ -84,8 +84,8 @@ public:
 
     void reset(unsigned core);
     void reset();
-    void drop_code(unsigned core, std::optional<Addr> line);
-    void drop_translations(unsigned core);
+    void drop_code(unsigned n, std::optional<Addr> line);
+    void drop_translations(unsigned n);
 
     // The level 2 cache's controller
     void set_shared(bool on);
@@ -151,15 +151,15 @@ private:
     };
 
     static Line* find(Cache& cache, std::uint32_t line);
-    void forget(Core& core, Line& line, bool code);
-    void note(Core& core, Line& line, const Touch& t, unsigned which);
+    static void forget(Core& core, Line& line, bool code);
+    static void note(Core& core, Line& line, const Touch& t, unsigned which);
     Line& make_room(unsigned n, Cache& cache, std::uint32_t line, bool code, std::uint64_t at);
     bool in_shared(std::uint32_t line, bool write, bool fetch, bool& threw_out_dirty);
     std::uint64_t fill(unsigned n, std::uint32_t line, bool own, bool fetch, bool outer, std::uint64_t at);
     std::uint64_t from_memory(Core& core, std::uint32_t line, bool dirty, std::uint64_t at);
     void send(unsigned n, Store& s, std::uint64_t at);
     unsigned translate(unsigned n, const Touch& t);
-    void ask_again(Core& core, std::uint64_t page, bool code);
+    static void ask_again(Core& core, std::uint64_t key, bool code);
     unsigned load(unsigned n, const Touch& t);
     unsigned store(unsigned n, const Touch& t);
     unsigned fetch(unsigned n, const Touch& t);

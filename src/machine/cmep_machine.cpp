@@ -63,10 +63,11 @@ CmepMachine::CmepMachine(const MachineOptions& options)
                 on_board_pin(pin, level);
             return;
         }
-        if (on_syscon_request)
+        if (on_syscon_request) {
             on_syscon_request(level);
-        else
+        } else {
             spi_->request(level);
+        }
     };
 
     bus.map_device(cmepmap::mailbox, 0x50, mailbox_);

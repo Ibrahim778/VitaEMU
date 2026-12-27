@@ -96,7 +96,10 @@ std::uint32_t added_and_divided(std::uint32_t a, std::uint32_t b, unsigned by) {
         return 0x7E00;
     if (!std::isfinite(whole) || std::abs(whole) >= 65520.0f)
         return to_half(std::ldexp(whole, -static_cast<int>(by)));
-    const std::uint32_t sum = to_half(whole), exponent = sum >> 10 & 31, sign = sum & 0x8000, bits = sum & 0x3FF;
+    const std::uint32_t sum = to_half(whole);
+    const std::uint32_t exponent = sum >> 10 & 31;
+    const std::uint32_t sign = sum & 0x8000;
+    const std::uint32_t bits = sum & 0x3FF;
     return exponent == 0 ? sign : exponent > 1 ? sum - (by << 10) : sign | (((bits | 0x400) >> by) + (bits & 1));
 }
 }  // namespace
@@ -152,9 +155,10 @@ std::optional<ColourPacking> ColourPacking::of(std::uint32_t word, Gamma gamma, 
     }
     if (swizzle >= format->swizzles ||
         (gamma != Gamma::None && (!format->halves || format->way != Format::Fixed || format->bits[0] > 8)) ||
-        (dither && format->bits[2] == 6))
+        (dither && format->bits[2] == 6)) {
         throw GpuUnknown("a picture of format " + std::to_string(word) + " with gamma " +
                          std::to_string(static_cast<int>(gamma)) + " and dither " + std::to_string(dither));
+    }
     out.halves_ = format->halves;
     out.curved_ = gamma == Gamma::None ? 0 : 3;
     out.way_ = format->way == Format::Fixed    ? Way::Fixed
@@ -170,7 +174,8 @@ std::optional<ColourPacking> ColourPacking::of(std::uint32_t word, Gamma gamma, 
 
 std::uint32_t ColourPacking::fixed(unsigned channel, std::uint32_t raw, unsigned x, unsigned y) const {
     const unsigned bits = bits_[channel];
-    const bool dithered = dither_ && bits_[0] <= 6 && bits >= 2 && bits <= 6, curved = channel < curved_;
+    const bool dithered = dither_ && bits_[0] <= 6 && bits >= 2 && bits <= 6;
+    const bool curved = channel < curved_;
     if (halves_ && !curved && !dithered)
         return part(raw, bits);
     const std::uint32_t v = !halves_ ? raw : curved ? srgb(raw) : part(raw, 8);
@@ -185,7 +190,7 @@ std::uint32_t ColourPacking::fixed(unsigned channel, std::uint32_t raw, unsigned
 }
 
 std::uint32_t ColourPacking::pack(std::uint32_t low, std::uint32_t high, unsigned x, unsigned y) const {
-    std::array<std::uint32_t, 4> raw;
+    std::array<std::uint32_t, 4> raw{};
     for (unsigned c = 0; c < 4; c++)
         raw[c] = halves_ ? (c < 2 ? low : high) >> (16 * (c & 1)) & 0xFFFF : low >> (8 * c) & 0xFF;
     if (way_ == Way::Shared)

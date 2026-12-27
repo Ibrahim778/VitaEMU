@@ -18,7 +18,8 @@ constexpr std::uint64_t kMostMemory = 0x40000000,
                         kMostState = 0x1000000;  // what any console has, and more than a syscon
 
 bool empty(ByteSpan page) {
-    std::uint64_t any = 0, word;
+    std::uint64_t any = 0;
+    std::uint64_t word;
     for (std::size_t i = 0; i < page.size(); i += sizeof word) {
         std::memcpy(&word, page.data() + i, sizeof word);
         any |= word;
@@ -28,7 +29,7 @@ bool empty(ByteSpan page) {
 
 struct Out {
     std::ofstream file;
-    Sha256Stream sum{};
+    Sha256Stream sum;
     void bytes(ByteSpan data) {
         sum.update(data);
         file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -64,7 +65,7 @@ struct Out {
 
 struct In {
     std::ifstream file;
-    Sha256Stream sum{};
+    Sha256Stream sum;
     void bytes(std::span<std::uint8_t> data) {
         if (!file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size())))
             throw FormatError("the sleeping console's file ends early");
@@ -82,7 +83,8 @@ struct In {
         std::shared_ptr<Ram> ram =
             size ? std::make_shared<Ram>(static_cast<std::size_t>(size), Ram::Kind::Gated) : nullptr;
         for (;;) {
-            const std::uint64_t at = number(), length = number();
+            const std::uint64_t at = number();
+            const std::uint64_t length = number();
             if (!length)
                 return ram;
             if (at > size || length > size - at)
@@ -125,7 +127,7 @@ SleepingConsole read_sleeping_console(const std::filesystem::path& path, const S
     In in{std::ifstream(path, std::ios::binary)};
     if (!in.file)
         throw FormatError("cannot read " + path.string());
-    std::array<std::uint8_t, sizeof kMagic> magic;
+    std::array<std::uint8_t, sizeof kMagic> magic{};
     in.bytes(magic);
     if (std::memcmp(magic.data(), kMagic, sizeof kMagic) != 0)
         throw FormatError(path.string() + " is no sleeping console");
@@ -133,10 +135,11 @@ SleepingConsole read_sleeping_console(const std::filesystem::path& path, const S
         throw FormatError("the sleeping console is from another version of the emulator");
     SleepsOver its;
     in.bytes(its);
-    if (its != over)
+    if (its != over) {
         throw FormatError(
             "the sleeping console does not go with this storage as it is now, or with this console or what is plugged "
             "in");
+    }
     SleepingConsole console;
     console.cp_clock.seconds = static_cast<std::uint32_t>(in.number());
     console.cp_clock.difference = static_cast<std::uint32_t>(in.number());

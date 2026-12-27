@@ -37,7 +37,7 @@ public:
     void begin_bus_reset() override;
     void end_bus_reset() override;
     bool wants_frames() const override;
-    void start_of_frame(unsigned number) override;
+    void start_of_frame(unsigned frame) override;
     Answer setup(std::span<const std::uint8_t, 8> packet) override;
     Answer in(unsigned endpoint, Bytes& packet) override;
     Answer out(unsigned endpoint, ByteSpan packet) override;
@@ -57,7 +57,7 @@ private:
     // Endpoint 0's transfer: what of it the host still has to do.
     enum class Stage { Idle, DataIn, DataOut, StatusIn, StatusOut };
 
-    std::uint32_t status_of(const Endpoint& e) const;
+    static std::uint32_t status_of(const Endpoint& e);
     std::uint32_t fifo_read();
     void fifo_write(unsigned bytes, std::uint32_t value);
     void command(std::uint32_t value);

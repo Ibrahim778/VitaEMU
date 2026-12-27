@@ -50,7 +50,7 @@ public:
 
     // Why it does not go on; empty: it does.
     const std::string& trouble() const { return trouble_; }
-    std::int32_t value(unsigned a_register) const;
+    std::int32_t value(unsigned n) const;
     std::int32_t x(unsigned at) const { return x_.at(at); }
     std::int32_t y(unsigned at) const { return y_.at(at); }
 
@@ -129,7 +129,7 @@ private:
     };
     struct Walk;
 
-    static Place place_of(unsigned operand);
+    static Place place_of(unsigned r);
     static Step taken_apart(const std::vector<std::uint16_t>& code, unsigned at);
     void take_apart();
     void go(bool interrupt);

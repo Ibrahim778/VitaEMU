@@ -32,9 +32,9 @@ constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40, kIe = 0x80;
 
 struct Family {
     K0rMap map;
-    unsigned first, step, count;
-    const char* text;
-    Names names;
+    unsigned first = 0, step = 0, count = 0;
+    const char* text = nullptr;
+    Names names{};
     K0rInsn insn;
 };
 
@@ -141,7 +141,9 @@ struct K0rOps {
     // ADDW, SUBW and CMPW on AX, by bits 5 and 6 of the opcode. The manual leaves AC
     // undefined.
     static void aluw(K0rCpu& c, unsigned b) {
-        const unsigned op = c.op_ >> 5 & 3, a = rp(c, 0), result = op ? a - b : a + b;
+        const unsigned op = c.op_ >> 5 & 3;
+        const unsigned a = rp(c, 0);
+        const unsigned result = op ? a - b : a + b;
         flag(c, kZ, (result & 0xFFFF) == 0);
         flag(c, kAc, false);
         flag(c, kCy, result > 0xFFFF);
@@ -256,12 +258,14 @@ namespace {
 constexpr std::uint16_t kSp = 0x100, kCs = 0x200, kAllRegisters = 0xFF;
 
 std::uint16_t registers(std::string_view name) {
-    for (unsigned n = 0; n < 8; ++n)
+    for (unsigned n = 0; n < 8; ++n) {
         if (name == kR[n])
             return static_cast<std::uint16_t>(1u << n);
-    for (unsigned n = 0; n < 4; ++n)
+    }
+    for (unsigned n = 0; n < 4; ++n) {
         if (name == kRp[n])
             return static_cast<std::uint16_t>(3u << 2 * n);
+    }
     return name == "SP" ? kSp : 0;
 }
 
@@ -269,14 +273,16 @@ std::uint16_t registers(std::string_view name) {
 std::uint16_t written(std::string_view text) {
     const std::size_t space = text.find(' ');
     const std::string_view name = text.substr(0, space);
-    if (space == text.npos || name.starts_with("CMP") || name.starts_with("B") || name == "PUSH" || name == "CALL")
+    if (space == std::string_view::npos || name.starts_with("CMP") || name.starts_with("B") || name == "PUSH" ||
+        name == "CALL")
         return 0;
     if (name == "SEL")
         return kAllRegisters;
     if (name == "MULU")
         return registers("AX");
-    std::string_view first = text.substr(space + 1), second;
-    if (const std::size_t comma = first.find(", "); comma != first.npos) {
+    std::string_view first = text.substr(space + 1);
+    std::string_view second;
+    if (const std::size_t comma = first.find(", "); comma != std::string_view::npos) {
         second = first.substr(comma + 2);
         first = first.substr(0, comma);
     }
@@ -288,7 +294,7 @@ std::uint16_t written(std::string_view text) {
 std::uint16_t addressed_with(std::string_view text) {
     std::uint16_t with = 0;
     const auto if_in = [&](std::string_view part, std::uint16_t what) {
-        if (text.find(part) != text.npos)
+        if (text.find(part) != std::string_view::npos)
             with |= what;
     };
     if_in("[DE", registers("DE"));
@@ -299,14 +305,16 @@ std::uint16_t addressed_with(std::string_view text) {
     if_in("[C]", registers("C"));
     if_in("+ C]", registers("C"));
     if_in("[BC]", registers("BC"));
-    for (const std::string_view name : {"CALL", "BRK", "RET", "PUSH", "POP"})
+    for (const std::string_view name : {"CALL", "BRK", "RET", "PUSH", "POP"}) {
         if (text.starts_with(name))
             with |= kSp;
+    }
     if (text == "BR AX")
         with |= kCs | registers("AX");
-    if (text.starts_with("CALL "))
+    if (text.starts_with("CALL ")) {
         if (const std::uint16_t to = registers(text.substr(5)))
             with |= kCs | to;
+    }
     return with;
 }
 
@@ -315,7 +323,7 @@ struct Table {
     std::deque<std::string> texts;
 
     Table() {
-        for (const Family& family : K0rOps::families())
+        for (const Family& family : K0rOps::families()) {
             for (unsigned i = 0; i < family.count; ++i) {
                 K0rInsn& insn = maps[static_cast<unsigned>(family.map)].at(family.first + i * family.step);
                 std::string text = family.text;
@@ -328,6 +336,7 @@ struct Table {
                 insn.addresses = addressed_with(text);
                 insn.text = texts.emplace_back(std::move(text)).c_str();
             }
+        }
     }
 };
 
@@ -341,7 +350,8 @@ const K0rInsn* k0r_decode(K0rMap map, std::uint8_t opcode) {
 }
 
 bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
-    std::uint8_t opcode = 0, operand = 0;
+    std::uint8_t opcode = 0;
+    std::uint8_t operand = 0;
     const auto next = [&]() -> const K0rInsn* {  // the one at pc, and pc is behind it
         if (pc + 6 > flash.size())
             return nullptr;
@@ -362,10 +372,11 @@ bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
     if (!first)
         return false;
     std::uint16_t writes = first->writes;
-    if ((opcode == 0xCB || opcode == 0xBE) && operand == 0xF8)  // MOVW sfrp, which is SP
+    if ((opcode == 0xCB || opcode == 0xBE) && operand == 0xF8) {  // MOVW sfrp, which is SP
         writes = kSp;
-    else if ((opcode == 0xCE || opcode == 0x9E) && operand == 0xFC)  // MOV sfr, which is CS
+    } else if ((opcode == 0xCE || opcode == 0x9E) && operand == 0xFC) {  // MOV sfr, which is CS
         writes = kCs;
+    }
     if (!writes)
         return false;
     const K0rInsn* const second = next();

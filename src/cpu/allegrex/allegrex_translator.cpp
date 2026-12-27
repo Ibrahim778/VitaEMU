@@ -17,7 +17,7 @@ constexpr std::uint32_t kCondition = 1u << 23, kCauses = 0x3Fu << 12;  // $fcr31
 
 // The rows of the table, by what they match.
 enum : std::uint32_t {
-#define X(name, mask, match, does) k_##does = match,
+#define X(name, mask, match, does) k_##does = (match),
 #include "cpu/allegrex/allegrex_insn.inc"
 #undef X
     k_bvf = 0x49000000,
@@ -169,7 +169,8 @@ AllegrexWriter::Made AllegrexWriter::write() {
         return certain ? Made::Never : Made::NotYet;
     e_.align(16);
     entry_ = e_.here();
-    Label stale, too_short;
+    Label stale;
+    Label too_short;
     const std::uint32_t page = (first_ & kPhysical) >> 12;
     e_.alu(Alu::Cmp, Mem{kChanges, static_cast<std::int32_t>(4 * page)}, owner_.changes_[page]);
     e_.jump(If::NotEqual, stale);
@@ -188,8 +189,8 @@ AllegrexWriter::Made AllegrexWriter::write() {
         count(done_);
         go_to(steps_.back().pc + (open_ ? 8 : 4));
     }
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     e_.bind(stale);
     e_.store(at(&cpu_.pc_), first_);
     leave(Out::Stale);
@@ -200,7 +201,8 @@ AllegrexWriter::Made AllegrexWriter::write() {
 }
 
 void AllegrexWriter::emit(const Step& s, std::uint32_t after, bool delay_slot, bool after_is_known) {
-    Label &odd = labels_.emplace_back(), &on = labels_.emplace_back();
+    Label& odd = labels_.emplace_back();
+    Label& on = labels_.emplace_back();
     const Emitter before = e_;
     const Known known = known_;
     const std::size_t stubs = stubs_.size();
@@ -224,29 +226,33 @@ void AllegrexWriter::emit(const Step& s, std::uint32_t after, bool delay_slot, b
             known_.vfpu = true;
             const bool memory =
                 major == 0x32 || major == 0x35 || major == 0x36 || major == 0x3A || major == 0x3D || major == 0x3E;
-            if ((major == 0x12 && op_ & 0x800000) || (op_ & 0xFFFF0000) == 0xD0510000)
+            if ((major == 0x12 && op_ & 0x800000) || (op_ & 0xFFFF0000) == 0xD0510000) {
                 known_.prefixes = Prefixes::Unknown;  // mtv, vmtvc
-            else if (major == 0x37 && (op_ >> 24 & 3) < 3)
+            } else if (major == 0x37 && (op_ >> 24 & 3) < 3) {
                 known_.prefixes = Prefixes::Some;  // vpfxs, vpfxt, vpfxd
-            else if (!memory && major != 0x12 && (op_ & 0xFFFF0000) != 0xD0500000 && op_ >> 16 != 0xFFFF)
+            } else if (!memory && major != 0x12 && (op_ & 0xFFFF0000) != 0xD0500000 && op_ >> 16 != 0xFFFF) {
                 known_.prefixes = Prefixes::None;  // they last for one instruction
+            }
         }
     }
     e_.bind(on);
-    if (written && has_odd_)
+    if (written && has_odd_) {
         later([this, &odd, &on, s, after, delay_slot, after_is_known, done = done_] {
             e_.bind(odd);
             done_ = done;
             call_function(s, after, delay_slot, after_is_known);
             e_.jump_to(on.at);
         });
+    }
     done_++;
 }
 
 void AllegrexWriter::branch(std::size_t n) {
-    const Step &s = steps_[n], &slot = steps_[open_ ? n : n + 1];
+    const Step& s = steps_[n];
+    const Step& slot = steps_[open_ ? n : n + 1];
     op_ = s.op;
-    const std::uint32_t after = s.pc + 8, target = s.pc + 4 + (simm() << 2);
+    const std::uint32_t after = s.pc + 8;
+    const std::uint32_t target = s.pc + 4 + (simm() << 2);
     const auto always = [&](std::uint32_t to) {
         done_++;
         emit(slot, to, true);
@@ -268,7 +274,10 @@ void AllegrexWriter::branch(std::size_t n) {
     const std::uint32_t kind = s.insn->match;
     switch (kind) {
     case k_jal: put(31, after); [[fallthrough]];
-    case k_j: return always(((s.pc + 4) & 0xF0000000) | (op_ & 0x03FFFFFF) << 2);
+    case k_j: {
+        always(((s.pc + 4) & 0xF0000000) | (op_ & 0x03FFFFFF) << 2);
+        return;
+    }
     case k_jr:
     case k_jalr:
         get(rax, rs());
@@ -276,15 +285,18 @@ void AllegrexWriter::branch(std::size_t n) {
         e_.store(at(&cpu_.pc_), rax);
         if (kind == k_jalr)
             put(rd(), after);
-        return by_register();
+        by_register();
+        return;
     case k_beq:
     case k_bne:
     case k_beql:
     case k_bnel:
         c = kind == k_beq || kind == k_beql ? If::Equal : If::NotEqual;
         if (rs() == rt()) {
-            if (c == If::Equal)
-                return always(target);
+            if (c == If::Equal) {
+                always(target);
+                return;
+            }
             done_++;
             if (!likely)
                 emit(slot, after, true);
@@ -317,10 +329,11 @@ void AllegrexWriter::branch(std::size_t n) {
             });
             usable = true;
         }
-        if (vector)
+        if (vector) {
             e_.test(at(&cpu_.vfpu.ctrl[vfpuctrl::cc]), 1u << (op_ >> 18 & 7));
-        else
+        } else {
             e_.test(at(&cpu_.fcr31), kCondition);
+        }
         c = op_ >> 16 & 1 ? If::NotEqual : If::Equal;
         break;
     }
@@ -486,17 +499,19 @@ void AllegrexWriter::load_or_store() {
         e_.store(kThere, rdx);
         return;  // swc1
     }
-    if (kind_ == k_lwc1)
+    if (kind_ == k_lwc1) {
         e_.store(fpr(rt()), rdx);
-    else
+    } else {
         put(rt(), rdx);
+    }
     if (kind_ == k_ll)
         e_.store8(at(&cpu_.ll_), std::uint8_t{1});
 }
 
 // The part of an unaligned word that is in one word: which bytes stay is a mask, shifted like the rest.
 void AllegrexWriter::part_of_word() {
-    const bool left = kind_ == k_lwl || kind_ == k_swl, stores = kind_ == k_swl || kind_ == k_swr;
+    const bool left = kind_ == k_lwl || kind_ == k_swl;
+    const bool stores = kind_ == k_swl || kind_ == k_swr;
     address(simm());
     e_.mov(r8, rax);
     e_.shift(Shift::Shl, r8, 3);  // of which a shift takes the lower five bits
@@ -701,12 +716,13 @@ bool AllegrexWriter::native() {
         put(rt(), rax);
         return true;
     case k_addiu:
-        if (!rs())
+        if (!rs()) {
             put(rt(), simm());
-        else if (rs() == rt())
+        } else if (rs() == rt()) {
             e_.alu(Alu::Add, gpr(rt()), simm());
-        else
+        } else {
             with_number(Alu::Add, simm());
+        }
         return true;
     case k_slti:
     case k_sltiu:
@@ -833,7 +849,8 @@ bool AllegrexWriter::fpu() {
         e_.alu(Alu::And, rdx, 0x7F800000u);
         e_.alu(Alu::Sub, rdx, 0x00800000u);
         e_.alu(Alu::Cmp, rdx, 0x7F000000u);
-        Label &maybe = labels_.emplace_back(), &on = labels_.emplace_back();
+        Label& maybe = labels_.emplace_back();
+        Label& on = labels_.emplace_back();
         e_.jump(If::NotBelow, maybe);
         e_.bind(on);
         has_odd_ = true;
@@ -899,10 +916,11 @@ bool AllegrexWriter::fpu() {
     case k_neg_s:
     case k_mov_s:
         e_.load(rax, fpr(rd()));
-        if (kind_ == k_abs_s)
+        if (kind_ == k_abs_s) {
             e_.alu(Alu::And, rax, 0x7FFFFFFFu);
-        else if (kind_ == k_neg_s)
+        } else if (kind_ == k_neg_s) {
             e_.alu(Alu::Xor, rax, 0x80000000u);
+        }
         e_.store(fpr(sa()), rax);
         break;
     case k_add_s: two(0x0F58); break;
@@ -1012,11 +1030,12 @@ std::uint32_t AllegrexTranslator::call(Allegrex* cpu, std::uint32_t left, const 
 
 void AllegrexTranslator::look_at_memory() {
     memory_version_ = cpu_.bus_.version();
-    std::fill(bytes_.begin(), bytes_.end(), 0);
-    for (const Bus::Window& w : cpu_.bus_.windows())  // of whole pages
+    std::ranges::fill(bytes_, 0);
+    for (const Bus::Window& w : cpu_.bus_.windows()) {  // of whole pages
         for (std::uint64_t page = (std::uint64_t{w.base} + 0xFFF) >> 12;
              page < kPages && w.has(static_cast<Addr>(page << 12), 0x1000); page++)
             bytes_[page] = reinterpret_cast<std::uint64_t>(w.bytes) - w.base;
+    }
 }
 
 void AllegrexTranslator::forget_all() {
@@ -1026,7 +1045,7 @@ void AllegrexTranslator::forget_all() {
     places_.forget();
     stale_.clear();
     calls_.clear();
-    std::fill(made_from_.begin(), made_from_.end(), 0);
+    std::ranges::fill(made_from_, 0);
     at_ = start_;
     flushes_++;
 }
@@ -1034,7 +1053,8 @@ void AllegrexTranslator::forget_all() {
 void AllegrexTranslator::code_changed(Addr phys, std::uint64_t size) {
     if (!size || at_ == start_)
         return;
-    const std::uint64_t first = phys / kLine, last = (std::uint64_t{phys} + size - 1) / kLine;
+    const std::uint64_t first = phys / kLine;
+    const std::uint64_t last = (std::uint64_t{phys} + size - 1) / kLine;
     for (std::uint64_t page = first / 64; page <= last / 64 && page < kPages; page++) {
         if (!made_from_[page])
             continue;
@@ -1089,17 +1109,18 @@ bool AllegrexTranslator::run() {
         auto& place = places_.find(here);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == places_.kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<2>::kNever || place.seen++ < patience)
                 return false;
             const std::uint64_t flushes = flushes_;
             const Made made = translate(here, code);
             if (flushes_ != flushes)
                 link = nullptr;  // that jump is no more
             if (made != Made::Yes) {
-                if (made == Made::Never)
+                if (made == Made::Never) {
                     places_.set(here, nullptr);
-                else
+                } else {
                     places_.find(here).seen = 0;
+                }
                 return false;
             }
         }
@@ -1108,7 +1129,8 @@ bool AllegrexTranslator::run() {
         link = nullptr;
         go_ = code;
         changed_ = false;
-        const std::uint64_t from = cpu_.time_, instructions = cpu_.instructions_;
+        const std::uint64_t from = cpu_.time_;
+        const std::uint64_t instructions = cpu_.instructions_;
         const auto given = static_cast<std::uint32_t>(std::min<std::uint64_t>(cpu_.limit_ - from, 1u << 30));
         end_ = from + given;
         apart_ = from - instructions;
@@ -1133,7 +1155,7 @@ bool AllegrexTranslator::run() {
         case Out::One: return false;
         case Out::Stale: {
             const std::uint32_t gone = name(cpu_.pc_);
-            if (std::uint8_t* const old = const_cast<std::uint8_t*>(places_.find(gone).code))
+            if (auto* const old = const_cast<std::uint8_t*>(places_.find(gone).code))
                 stale_[gone] = old;
             places_.drop(gone);
             if (!used)

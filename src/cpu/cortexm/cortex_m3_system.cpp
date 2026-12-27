@@ -68,7 +68,7 @@ unsigned CortexM3::State::running_priority() const {
 unsigned CortexM3::State::waiting() const {
     unsigned best = 0;
     for (std::uint64_t left = pending & enabled; left; left &= left - 1) {
-        const unsigned number = static_cast<unsigned>(std::countr_zero(left));
+        const auto number = static_cast<unsigned>(std::countr_zero(left));
         if (!best || priority[number] < priority[best])
             best = number;
     }
@@ -101,9 +101,10 @@ void CortexM3::State::stack_and_enter(unsigned number) {
     const std::uint32_t sp = r[13];
     const std::uint32_t frame = (sp - 0x20) & ~7u;  // CCR.STKALIGN
     const std::uint32_t words[8] = {r[0], r[1], r[2], r[3], r[12], r[14], pc, xpsr() | (sp & 4 ? kPadded : 0)};
-    for (unsigned k = 0; k < 8; k++)
+    for (unsigned k = 0; k < 8; k++) {
         if (!write(frame + 4 * k, 4, words[k]))
             return;
+    }
     r[13] = frame;
     r[14] = ipsr ? kReturnToHandler : kReturnToThread;
     cost += kEntryCycles;
@@ -149,9 +150,10 @@ void CortexM3::State::exception_return(std::uint32_t value) {
     }
     const std::uint32_t frame = r[13];
     std::uint32_t words[8] = {};
-    for (unsigned k = 0; k < 8; k++)
+    for (unsigned k = 0; k < 8; k++) {
         if (!read(frame + 4 * k, 4, words[k]))
             return;
+    }
     const std::uint32_t psr = words[7];
     const unsigned back = psr & 0x1FF;
     const bool fits = to_thread ? back == 0 : back < kExceptions && back && active >> back & 1;
@@ -214,9 +216,10 @@ bool CortexM3::State::system_read(std::uint32_t address, unsigned size, std::uin
     // The priorities are bytes, and may be read as such.
     const auto bytes = [&](unsigned number) {
         value = 0;
-        for (unsigned k = 0; k < size; k++)
+        for (unsigned k = 0; k < size; k++) {
             if (number + k < kExceptions)
                 value |= std::uint32_t{priority[number + k]} << (8 * k);
+        }
         return true;
     };
     if (address >= kPriorities && address < kPrioritiesEnd)
@@ -258,13 +261,14 @@ bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::ui
     // Only the upper four bits of a priority are there.
     const auto bytes = [&](unsigned number) {
         for (unsigned k = 0; k < size; k++, number++) {
-            const std::uint8_t byte = static_cast<std::uint8_t>(value >> (8 * k));
+            const auto byte = static_cast<std::uint8_t>(value >> (8 * k));
             // The system handlers 7 to 10 and 13, and lines past the last, are not there.
             const bool there = number < kExceptions && !(number >= 7 && number <= 10) && number != 13;
-            if (there)
+            if (there) {
                 priority[number] = byte & 0xF0;
-            else if (byte)
+            } else if (byte) {
                 return unknown("an unknown bit written to");
+            }
         }
         return true;
     };
@@ -280,7 +284,8 @@ bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::ui
     case kTickControl: {
         if (value & ~0x00010007u)
             return unknown("an unknown bit written to");
-        const bool on = value & 1, core = value & 4;
+        const bool on = value & 1;
+        const bool core = value & 4;
         tick_int = value & 2;
         if (on != tick_on || core != tick_core) {
             tick_value = tick_count();
@@ -315,12 +320,13 @@ bool CortexM3::State::system_write(std::uint32_t address, unsigned size, std::ui
     case kClearPending + 4:
         if (second && value >> (State::kLines - 32))
             return unknown("an unknown bit written to");
-        if (address - kSetEnable < 8)
+        if (address - kSetEnable < 8) {
             enabled |= lines;
-        else if (address - kClearEnable < 8)
+        } else if (address - kClearEnable < 8) {
             enabled &= ~lines;
-        else
+        } else {
             pending = (pending & ~lines) | (level & lines & ~active);  // a high line stays pending
+        }
         return true;
     case kVtor:
         if (value & 0xC000007F)

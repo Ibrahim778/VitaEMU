@@ -199,10 +199,10 @@ private:
     std::vector<ge::Source> fetch_all(const Format& format, unsigned count);  // and moves VADR or IADR on
     ge::Clip transform(const Format& format, const ge::Source& source, const Lights* lights);
     ge::Screen project(const ge::Clip& clip) const;
-    ge::Screen through(const Format& format, const ge::Source& source) const;
+    static ge::Screen through(const Format& format, const ge::Source& source);
     std::unique_ptr<Lights> lights() const;
-    void light(const Lights& lights, const float* position, const float* normal, const float* vertex_color,
-               ge::Clip& out) const;
+    static void light(const Lights& lights, const float* position, const float* normal, const float* vertex_color,
+                      ge::Clip& out);
     void primitive(std::uint32_t arg);
     void patch(std::uint32_t arg, bool spline);
     void bounding_box(std::uint32_t arg);

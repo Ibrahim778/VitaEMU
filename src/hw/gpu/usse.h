@@ -343,7 +343,7 @@ private:
     static void find_results(UsseProgram& program, bool leaves_out);
     static std::uint32_t same_word(const UsseOperand& operand, unsigned offset);  // of a constant
     void load(const UsseOperand& operand, UsseFormat format, unsigned channel, float* out) const;
-    void store(const UsseInstruction& op, const Results& from);  // which are of its `to`
+    void store(const UsseInstruction& op, const Results& results);  // which are of its `to`
     void put(std::uint32_t* to, const std::uint32_t* from, std::uint32_t bits = ~0u) const;
     void compute(const UsseInstruction& op);
     void test(const UsseInstruction& op);

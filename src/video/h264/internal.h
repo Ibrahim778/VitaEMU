@@ -159,15 +159,15 @@ struct State {
     Pair a, b, c, d;                                                       // left, above, above right, above left
     MbInfo* mb_info = nullptr;
     const MbInfo *left = nullptr, *top = nullptr;  // mbAddrA and mbAddrB
-    Macroblock mb;
-    Cache cache;
+    Macroblock mb{};
+    Cache cache{};
     Plane y, cb, cr;  // of the current picture or field
 
-    Scales scales;
+    Scales scales{};
     Ref refs[2][32];
     // Of the list as given (0) and of each parity's field macroblocks in MBAFF (1, 2).
-    std::int16_t implicit[3][32][32];  // w1 of each pair
-    int direct_scale[3][32];           // DistScaleFactor of list 0's entries
+    std::int16_t implicit[3][32][32]{};  // w1 of each pair
+    int direct_scale[3][32]{};           // DistScaleFactor of list 0's entries
 
     unsigned table() const { return set.mbaff && field_mb ? 1 + parity : 0; }
     // An entry of the current macroblock's list: in a field macroblock of an MBAFF picture
@@ -218,7 +218,8 @@ bool cabac_skip_flag(State& s);
 bool cabac_field_flag(State& s);  // mb_field_decoding_flag
 // What an intra NxN block's mode is predicted as.
 inline int predicted_mode(const Cache& c, int i) {
-    const int a = c.modes[i - 1], b = c.modes[i - 8];
+    const int a = c.modes[i - 1];
+    const int b = c.modes[i - 8];
     return a < 0 || b < 0 ? 2 : a < b ? a : b;
 }
 

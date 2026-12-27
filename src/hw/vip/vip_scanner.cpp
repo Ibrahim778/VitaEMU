@@ -21,9 +21,10 @@ constexpr unsigned kZeroShift = 9;
 
 VipScanner::VipScanner(std::span<std::uint8_t> bank0, std::span<std::uint8_t> bank1, std::function<void()> finished)
     : window_{bank0, bank1}, finished_(std::move(finished)) {
-    for (const auto& window : window_)
+    for (const auto& window : window_) {
         if (window.size() < 8 || !std::has_single_bit(window.size()))
             throw std::invalid_argument("VipScanner: a window's size is a power of two");
+    }
 }
 
 void VipScanner::reset() {
@@ -76,10 +77,11 @@ void VipScanner::run() {
             status_ |= byte ? kPrefix : kZeros;
             // fw2 goes on from here (mode 5), to the byte after this prefix, or to the 1 after these
             // zeros. fw1 goes back and scans the same zeros again.
-            if (mode_ == kFindEnd)
+            if (mode_ == kFindEnd) {
                 prefix_ = byte == 1;
-            else
+            } else {
                 zeros_ = 0;
+            }
             break;
         }
     }
@@ -87,7 +89,7 @@ void VipScanner::run() {
         finished_();
 }
 
-std::uint32_t VipScanner::read(unsigned reg) {
+std::uint32_t VipScanner::read(unsigned reg) const {
     switch (reg) {
     case 0x9000: return enable_;
     case 0x9001: return 0;

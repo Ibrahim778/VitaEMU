@@ -34,7 +34,8 @@ int sixteenths(float u, unsigned size) {
 
 std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool linear) {
     const Image& image = *s.levels[level];
-    int x = sixteenths(u, image.full_width), y = sixteenths(v, image.full_height);
+    int x = sixteenths(u, image.full_width);
+    int y = sixteenths(v, image.full_height);
     if (!linear) {
         x >>= 4;
         y >>= 4;
@@ -44,7 +45,8 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
     }
     x = static_cast<int>(static_cast<unsigned>(x) - 8);
     y = static_cast<int>(static_cast<unsigned>(y) - 8);
-    const unsigned fu = x & 15, fv = y & 15;
+    const unsigned fu = x & 15;
+    const unsigned fv = y & 15;
     x >>= 4;
     y >>= 4;
     if (s.clock)
@@ -59,7 +61,8 @@ std::uint32_t from_level(const State& s, unsigned level, float u, float v, bool 
 std::uint32_t sample(const State& s, const Fragment& f) {
     const bool between = s.min_filter & 2;  // two levels
     const int last = static_cast<int>(s.levels.size()) - 1;
-    unsigned level = 0, part = 0;
+    unsigned level = 0;
+    unsigned part = 0;
     if (f.detail > 0 && last > 0) {
         const int at = std::min(f.detail, last * 16);
         level = static_cast<unsigned>(between ? at : at + 8) >> 4;
@@ -75,10 +78,11 @@ bool wants_detail(const State& s) { return s.textured && (s.levels.size() > 1 ||
 // `gradient`: the most that the texture moves from a pixel to the next, in texels, before the division by q.
 int detail_of(const State& s, float gradient, float q) {
     int d = s.bias;
-    if (s.level_mode == 0)
+    if (s.level_mode == 0) {
         d += log16(gradient) - log16(q);
-    else if (s.level_mode == 2)
+    } else if (s.level_mode == 2) {
         d += 16 + log16(s.slope) - log16(q);
+    }
     return d;
 }
 
@@ -161,9 +165,10 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     int c[4] = {f.color[0], f.color[1], f.color[2], f.color[3]};
     if (s.textured)
         texture(s, f, c);
-    if (s.specular)
+    if (s.specular) {
         for (int i = 0; i < 3; i++)
             c[i] += f.second[i] << (s.textured && s.doubled ? 1 : 0);
+    }
     for (int& i : c)
         i = std::clamp(i, 0, 255);
     const auto packed = [&] {
@@ -172,9 +177,10 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     };
     if (s.alpha_test && !compare(s.alpha_func, c[3] & s.alpha_mask, s.alpha_ref & s.alpha_mask))
         return;
-    if (s.fogged)
+    if (s.fogged) {
         for (int i = 0; i < 3; i++)
             c[i] = (c[i] * f.fog + static_cast<int>(s.fog_color >> (8 * i) & 0xFF) * (255 - f.fog) + 255) >> 8;
+    }
     if (s.color_test && !compare(s.color_func, packed() & s.color_mask, s.color_ref & s.color_mask))
         return;
 
@@ -185,7 +191,8 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
     std::uint8_t* const depth =
         video + depth_place(static_cast<std::uint32_t>(std::ptrdiff_t{s.zb} + (std::ptrdiff_t{y} * s.zb_width + x) * 2),
                             s.depth_order, s.format == 3);
-    const std::uint32_t raw = read_raw(at, s.format), old = widen_pixel(raw, s.format);
+    const std::uint32_t raw = read_raw(at, s.format);
+    const std::uint32_t old = widen_pixel(raw, s.format);
     // Alpha is written by a stencil test and by clearing it, by nothing else.
     const std::uint32_t kept = pack_pixel(s.keep | (s.stencil_test || s.clear_alpha ? 0 : 0xFF000000), s.format);
     const auto store = [&](std::uint32_t color) {
@@ -272,7 +279,8 @@ public:
           size_(dx1_ * dy2_ - dx2_ * dy1_),
           setup_(static_cast<std::uint64_t>(size_ < 0 ? -size_ : size_)) {
         // From the top to the bottom; of two that are as high, the left one is the top or the bottom.
-        int top = 0, bottom = 0;
+        int top = 0;
+        int bottom = 0;
         for (int i = 1; i < 3; i++) {
             if (at_[i].y < at_[top].y || (at_[i].y == at_[top].y && at_[i].x < at_[top].x))
                 top = i;
@@ -280,7 +288,9 @@ public:
                 bottom = i;
         }
         const int middle = 3 - top - bottom;
-        const Point &t = at_[top], &m = at_[middle], &b2 = at_[bottom];
+        const Point& t = at_[top];
+        const Point& m = at_[middle];
+        const Point& b2 = at_[bottom];
         across = middle;
         tall = 3 * (b2.y - t.y) > 1 << 17;
         from_right = (b2.x - t.x) * (m.y - t.y) - (b2.y - t.y) * (m.x - t.x) > 0 && m.y != t.y && m.y != b2.y;
@@ -293,7 +303,8 @@ public:
         }
     }
     Plane plane(std::int64_t a, std::int64_t b, std::int64_t c) const {
-        std::int64_t nx = (b - a) * dy2_ - (c - a) * dy1_, ny = (c - a) * dx1_ - (b - a) * dx2_;
+        std::int64_t nx = (b - a) * dy2_ - (c - a) * dy1_;
+        std::int64_t ny = (c - a) * dx1_ - (b - a) * dx2_;
         if (size_ < 0) {
             nx = -nx;
             ny = -ny;
@@ -333,7 +344,7 @@ struct Fixed {
         }
         one = std::ldexp(1.0f, -up);
     }
-    int n[N];
+    int n[N]{};
     float one;
 };
 
@@ -362,7 +373,8 @@ struct Coordinates {
             plane[i] = slopes.plane(n.n[0], n.n[1], n.n[2]);
             one[i] = n.one;
         }
-        const double wide = s.through ? 1 : s.levels[0]->full_width, high = s.through ? 1 : s.levels[0]->full_height;
+        const double wide = s.through ? 1 : s.levels[0]->full_width;
+        const double high = s.through ? 1 : s.levels[0]->full_height;
         gradient = static_cast<float>(std::max(plane[0].most() * one[0] * wide, plane[1].most() * one[1] * high));
     }
     float q(int x, int y) const { return float_of(plane[2].at(x, y), one[2]); }
@@ -370,7 +382,7 @@ struct Coordinates {
         divide(s, float_of(plane[0].at(x, y), one[0]), float_of(plane[1].at(x, y), one[1]), q(x, y), f);
     }
     Plane plane[3];
-    float one[3];
+    float one[3]{};
     float gradient;
 };
 
@@ -383,9 +395,12 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
     const Slopes slopes({v[0].x, v[0].y}, {v[1].x, v[1].y}, {v[2].x, v[2].y});
     // For each corner the side across from it, as in the other way of drawing: a point on a left or a
     // top side belongs to the triangle.
-    std::int64_t dx[3], dy[3], bias[3];
+    std::int64_t dx[3];
+    std::int64_t dy[3];
+    std::int64_t bias[3];
     for (int i = 0; i < 3; i++) {
-        const Screen &a = v[(i + 1) % 3], &b = v[(i + 2) % 3];
+        const Screen& a = v[(i + 1) % 3];
+        const Screen& b = v[(i + 2) % 3];
         dx[i] = b.x - a.x;
         dy[i] = b.y - a.y;
         bias[i] = dy[i] < 0 || (dy[i] == 0 && dx[i] > 0) ? 0 : -1;
@@ -399,10 +414,11 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
             int from = x;
             // Along the longest side of a very tall one the first of four pixels goes by the last.
             if (slopes.tall && i == slopes.across) {
-                if (dy[i] < 0 && (x & 3) == 0)
+                if (dy[i] < 0 && (x & 3) == 0) {
                     from += 3;
-                else if (dy[i] > 0 && (x & 3) == 3)
+                } else if (dy[i] > 0 && (x & 3) == 3) {
                     from -= 3;
+                }
             }
             if (side(i, from, y) < 0)
                 return false;
@@ -411,7 +427,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
     };
 
     const auto plane = [&](float Screen::* m) { return slopes.plane(whole(v[0].*m), whole(v[1].*m), whole(v[2].*m)); };
-    const Plane z = plane(&Screen::z), fog = plane(&Screen::fog);
+    const Plane z = plane(&Screen::z);
+    const Plane fog = plane(&Screen::fog);
     const Plane color[4] = {plane(&Screen::r), plane(&Screen::g), plane(&Screen::b), plane(&Screen::a)};
     const Plane second[3] = {plane(&Screen::sr), plane(&Screen::sg), plane(&Screen::sb)};
     const bool detailed = wants_detail(s);
@@ -434,9 +451,10 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                 f.z = std::max(z.at(x, y), 0);
                 for (int i = 0; i < 4; i++)
                     f.color[i] = std::clamp(color[i].at(x, y), 0, 255);
-                if (s.specular)
+                if (s.specular) {
                     for (int i = 0; i < 3; i++)
                         f.second[i] = std::clamp(second[i].at(x, y), 0, 255);
+                }
                 if (s.fogged)
                     f.fog = std::clamp(fog.at(x, y), 0, 255);
                 if (coordinates) {
@@ -444,8 +462,8 @@ std::uint64_t draw_triangle(const State& s, std::uint8_t* video, const Primitive
                     if (detailed && x >> 2 != four) {
                         // Four pixels have one level: that of the second one drawn, or of the first there is.
                         four = x >> 2;
-                        const int first = slopes.from_right ? 4 * four + 3 : 4 * four,
-                                  step = slopes.from_right ? -1 : 1;
+                        const int first = slopes.from_right ? 4 * four + 3 : 4 * four;
+                        const int step = slopes.from_right ? -1 : 1;
                         int by = first + step;
                         for (int i = 0; i < 4 && !covers(by, y); i++)
                             by = first + i * step;
@@ -479,27 +497,36 @@ void flat(Fragment& f, const Screen& v) {
 }
 
 std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
-    const Screen *const v = p.v, &a = v[0], &b = v[1];
+    const Screen* const v = p.v;
+    const Screen& a = v[0];
+    const Screen& b = v[1];
     Fragment f;
     flat(f, b);  // colour and depth are the second corner's
     // Fog of two kinds: the half beside a corner has that of the other corner.
     const int middle = (a.x + (b.x - a.x) / 2 + 7) >> 4;
     const auto run = [&](auto&& prepare) {
-        for (int y = area.top; y < area.bottom; y++)
+        for (int y = area.top; y < area.bottom; y++) {
             for (int x = area.left; x < area.right; x++) {
                 f.fog = whole((x < middle) == (a.x < b.x) ? b.fog : a.fog);
                 prepare(x, y);
                 pixel(s, video, x, y, f);
             }
+        }
     };
     if (s.textured) {
         // A triangle of three corners, each with its x from one vertex and its y from the other or the same.
-        const bool turned = (a.x < b.x) != (a.y < b.y), rises = a.x < b.x && a.y > b.y;
-        const int left = a.x < b.x ? 0 : 1, right = 1 - left, top = a.y < b.y ? 0 : 1, bottom = 1 - top;
+        const bool turned = (a.x < b.x) != (a.y < b.y);
+        const bool rises = a.x < b.x && a.y > b.y;
+        const int left = a.x < b.x ? 0 : 1;
+        const int right = 1 - left;
+        const int top = a.y < b.y ? 0 : 1;
+        const int bottom = 1 - top;
         const int from_x[3] = {left, right, rises ? right : left};
         const int from_y[3] = {rises ? bottom : top, top, bottom};
         Point at[3];
-        float u[3], w[3], q[3];
+        float u[3];
+        float w[3];
+        float q[3];
         for (int i = 0; i < 3; i++) {
             at[i] = {v[from_x[i]].x, v[from_y[i]].y};
             u[i] = v[turned ? from_y[i] : from_x[i]].u;
@@ -534,11 +561,14 @@ bool in_diamond(std::int64_t dx, std::int64_t dy, bool flat_one) {
 
 // Whether a line from (ax, ay) that goes by (dx, dy) comes into the diamond round the origin.
 bool meets_diamond(std::int64_t ax, std::int64_t ay, std::int64_t dx, std::int64_t dy, bool flat_one) {
-    Share from{0, 1}, to{1, 1};
+    Share from{0, 1};
+    Share to{1, 1};
     bool on_rim = false;
     for (int n = 0; n < 4; n++) {
-        const std::int64_t u = n & 1 ? -1 : 1, v = n & 2 ? -1 : 1;
-        const std::int64_t left = 8 - (u * ax + v * ay), step = u * dx + v * dy;  // inside while left > step * t
+        const std::int64_t u = n & 1 ? -1 : 1;
+        const std::int64_t v = n & 2 ? -1 : 1;
+        const std::int64_t left = 8 - (u * ax + v * ay);
+        const std::int64_t step = u * dx + v * dy;  // inside while left > step * t
         if (step == 0) {
             if (left < 0)
                 return false;
@@ -555,18 +585,23 @@ bool meets_diamond(std::int64_t ax, std::int64_t ay, std::int64_t dx, std::int64
     if (before(from, to) && !on_rim)
         return true;
     // Only the rim: the half that counts?
-    const std::int64_t a = flat_one ? ay : ax, d = flat_one ? dy : dx;
+    const std::int64_t a = flat_one ? ay : ax;
+    const std::int64_t d = flat_one ? dy : dx;
     return a * from.of + d * from.n < 0 || a * to.of + d * to.n < 0;
 }
 
 std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p, const Rect& area) {
-    const Screen &a = p.v[0], &b = p.v[1];
-    const std::int64_t dx = std::int64_t{b.x} - a.x, dy = std::int64_t{b.y} - a.y;
+    const Screen& a = p.v[0];
+    const Screen& b = p.v[1];
+    const std::int64_t dx = std::int64_t{b.x} - a.x;
+    const std::int64_t dy = std::int64_t{b.y} - a.y;
     if (!dx && !dy)
         return 0;
     const bool flat_one = std::llabs(dx) > std::llabs(dy);
-    const std::int64_t major = flat_one ? dx : dy, minor = flat_one ? dy : dx;
-    const std::int64_t start = flat_one ? a.x : a.y, beside = flat_one ? a.y : a.x;
+    const std::int64_t major = flat_one ? dx : dy;
+    const std::int64_t minor = flat_one ? dy : dx;
+    const std::int64_t start = flat_one ? a.x : a.y;
+    const std::int64_t beside = flat_one ? a.y : a.x;
     const Setup setup(static_cast<std::uint64_t>(std::llabs(major)));
     const std::int64_t steps = std::llabs(major) / 16;
 
@@ -579,13 +614,18 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
     const Along z = channel(&Screen::z);
     const Along color[4] = {channel(&Screen::r), channel(&Screen::g), channel(&Screen::b), channel(&Screen::a)};
     const Along second[3] = {channel(&Screen::sr), channel(&Screen::sg), channel(&Screen::sb)};
-    const Fixed<2> u({a.u, b.u}), v({a.v, b.v}), q({a.q, b.q});
-    const Along su = along(u.n[0], u.n[1]), sv = along(v.n[0], v.n[1]), sq = along(q.n[0], q.n[1]);
+    const Fixed<2> u({a.u, b.u});
+    const Fixed<2> v({a.v, b.v});
+    const Fixed<2> q({a.q, b.q});
+    const Along su = along(u.n[0], u.n[1]);
+    const Along sv = along(v.n[0], v.n[1]);
+    const Along sq = along(q.n[0], q.n[1]);
     const std::int64_t beside_slope = setup.slope(-16 * minor);  // for the smooth edges
     float gradient = 0;
     const bool detailed = wants_detail(s);
     if (detailed) {
-        const double wide = s.through ? 1 : s.levels[0]->full_width, high = s.through ? 1 : s.levels[0]->full_height;
+        const double wide = s.through ? 1 : s.levels[0]->full_width;
+        const double high = s.through ? 1 : s.levels[0]->full_height;
         gradient = static_cast<float>(std::max(std::fabs(static_cast<double>(su.slope)) * u.one * wide,
                                                std::fabs(static_cast<double>(sv.slope)) * v.one * high) *
                                       16 / 16384);
@@ -594,12 +634,14 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
     std::uint64_t covered = 0;
     Fragment f;
     const auto one = [&](int x, int y) {
-        const std::int64_t cx = std::int64_t{x} * 16 + 8, cy = std::int64_t{y} * 16 + 8;
+        const std::int64_t cx = std::int64_t{x} * 16 + 8;
+        const std::int64_t cy = std::int64_t{y} * 16 + 8;
         if (in_diamond(b.x - cx, b.y - cy, flat_one) ||
             !(in_diamond(a.x - cx, a.y - cy, flat_one) || meets_diamond(a.x - cx, a.y - cy, dx, dy, flat_one)))
             return;
         covered++;
-        const std::int64_t center = flat_one ? cx : cy, walk = major > 0 ? center - start : start - center;
+        const std::int64_t center = flat_one ? cx : cy;
+        const std::int64_t walk = major > 0 ? center - start : start - center;
         f.z = std::clamp(z.at(walk), 0, 65535);
         for (int i = 0; i < 4; i++)
             f.color[i] = std::clamp(color[i].at(walk), 0, 255);
@@ -628,7 +670,8 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
         pixel(s, video, x, y, f);
     };
     // The pixels it goes by, from its start to its end, and those beside them.
-    const int low = flat_one ? area.left : area.top, high = flat_one ? area.right : area.bottom;
+    const int low = flat_one ? area.left : area.top;
+    const int high = flat_one ? area.right : area.bottom;
     for (int m = 0; m < high - low; m++) {
         const int at = major > 0 ? low + m : high - 1 - m;
         const double t =
@@ -636,7 +679,8 @@ std::uint64_t draw_line(const State& s, std::uint8_t* video, const Primitive& p,
         const int middle =
             static_cast<int>(std::floor((static_cast<double>(beside) + t * static_cast<double>(minor)) / 16));
         for (int other = middle - 1; other <= middle + 1; other++) {
-            const int x = flat_one ? at : other, y = flat_one ? other : at;
+            const int x = flat_one ? at : other;
+            const int y = flat_one ? other : at;
             if (x >= area.left && x < area.right && y >= area.top && y < area.bottom)
                 one(x, y);
         }
@@ -649,7 +693,9 @@ std::uint64_t draw_point(const State& s, std::uint8_t* video, const Primitive& p
     Fragment f;
     flat(f, v);
     if (s.textured) {
-        const Fixed<1> u({v.u}), w({v.v}), q({v.q});
+        const Fixed<1> u({v.u});
+        const Fixed<1> w({v.v});
+        const Fixed<1> q({v.q});
         const float one = float_of(q.n[0], q.one);
         divide(s, float_of(u.n[0], u.one), float_of(w.n[0], w.one), one, f);
         if (s.level_mode != 0 && wants_detail(s))  // it has no gradient

@@ -39,18 +39,20 @@ std::uint8_t* Stm32Dma::step(unsigned channel, unsigned& size, bool write) {
 
 void Stm32Dma::put(unsigned channel, std::uint32_t value) {
     unsigned size = 0;
-    if (std::uint8_t* p = step(channel, size, true))
+    if (std::uint8_t* p = step(channel, size, true)) {
         for (unsigned i = 0; i < size; ++i)
             p[i] = static_cast<std::uint8_t>(value >> 8 * i);
+    }
     done(channel);
 }
 
 std::uint32_t Stm32Dma::take(unsigned channel) {
     unsigned size = 0;
     std::uint32_t value = 0;
-    if (const std::uint8_t* p = step(channel, size, false))
+    if (const std::uint8_t* p = step(channel, size, false)) {
         for (unsigned i = 0; i < size; ++i)
             value |= std::uint32_t{p[i]} << 8 * i;
+    }
     done(channel);
     return value;
 }
@@ -74,7 +76,8 @@ void Stm32Dma::done(unsigned channel) {
 }
 
 void Stm32Dma::line(unsigned channel) {
-    const std::uint32_t flags = isr_ >> 4 * (channel - 1), enables = channels_[channel - 1].ccr;
+    const std::uint32_t flags = isr_ >> 4 * (channel - 1);
+    const std::uint32_t enables = channels_[channel - 1].ccr;
     wires_.irq(10 + channel, (flags & enables & (kComplete | kHalf | kError)) != 0);
 }
 
@@ -83,7 +86,8 @@ std::uint32_t Stm32Dma::load(Addr offset) {
         return isr_;
     if (offset == 0x04)
         return 0;
-    const unsigned n = (offset - 0x08) / 0x14, r = (offset - 0x08) % 0x14;
+    const unsigned n = (offset - 0x08) / 0x14;
+    const unsigned r = (offset - 0x08) % 0x14;
     if (offset < 0x08 || n >= 7)
         missing(offset);
     const Channel& c = channels_[n];
@@ -111,7 +115,8 @@ void Stm32Dma::store(Addr offset, std::uint32_t value) {
         }
         return;
     }
-    const unsigned n = (offset - 0x08) / 0x14, r = (offset - 0x08) % 0x14;
+    const unsigned n = (offset - 0x08) / 0x14;
+    const unsigned r = (offset - 0x08) % 0x14;
     if (offset < 0x08 || n >= 7 || r > 0xC)
         missing(offset);
     Channel& c = channels_[n];
@@ -121,8 +126,10 @@ void Stm32Dma::store(Addr offset, std::uint32_t value) {
         // No memory to memory, no peripheral address that moves; both sides one size.
         if (!only(offset, value, 0x3FBF))
             return;
-        if (value & kEnable && ((value >> 8 & 3) != (value >> 10 & 3) || (value >> 8 & 3) == 3))
-            return stop("channel " + std::to_string(n + 1) + " with two sizes of data");
+        if (value & kEnable && ((value >> 8 & 3) != (value >> 10 & 3) || (value >> 8 & 3) == 3)) {
+            stop("channel " + std::to_string(n + 1) + " with two sizes of data");
+            return;
+        }
         c.ccr = value;
         line(n + 1);
         if (!enabled && value & kEnable) {

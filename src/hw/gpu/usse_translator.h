@@ -16,7 +16,7 @@ namespace vitaemu {
 
 struct UsseTranslation {
     struct Piece {
-        std::uint32_t first, end;       // its instructions
+        std::uint32_t first = 0, end = 0;  // its instructions
         const std::uint8_t* code[2]{};  // for all lanes, and for those that take part; none: it is one instruction, to
                                         // be done as before
     };

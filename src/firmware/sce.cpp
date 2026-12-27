@@ -33,7 +33,7 @@ KeyLookup key_lookup(ByteSpan file, const SceHeader& header) {
 }
 
 bool all_zero(ByteSpan data) {
-    return std::all_of(data.begin(), data.end(), [](std::uint8_t b) { return b == 0; });
+    return std::ranges::all_of(data, [](std::uint8_t b) { return b == 0; });
 }
 
 }  // namespace

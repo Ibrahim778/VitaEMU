@@ -15,9 +15,10 @@ std::vector<Slb2Entry> parse_slb2(ByteSpan image) {
     if (rd32(image, 0) != kSlb2Magic)
         throw FormatError("not an SLB2 image: wrong magic");
     const std::uint32_t count = rd32(image, 0x0C);
-    if (count > kMaxEntries)
+    if (count > kMaxEntries) {
         throw FormatError("SLB2 lists " + std::to_string(count) + " files; the header holds at most " +
                           std::to_string(kMaxEntries));
+    }
 
     std::vector<Slb2Entry> entries;
     for (std::uint32_t i = 0; i < count; i++) {
@@ -42,9 +43,10 @@ std::vector<Slb2Entry> parse_slb2(ByteSpan image) {
 
 namespace {
 Slb2Entry find_entry(ByteSpan image, std::string_view name) {
-    for (const Slb2Entry& entry : parse_slb2(image))
+    for (const Slb2Entry& entry : parse_slb2(image)) {
         if (entry.name == name)
             return entry;
+    }
     throw FormatError("SLB2 image has no file named " + std::string(name));
 }
 }  // namespace
@@ -57,10 +59,11 @@ Bytes slb2_read(ByteSpan image, std::string_view name) {
 
 void slb2_replace(Bytes& image, std::string_view name, ByteSpan data) {
     const Slb2Entry entry = find_entry(image, name);
-    if (data.size() != entry.size)
+    if (data.size() != entry.size) {
         throw FormatError("SLB2 file " + std::string(name) + " is " + std::to_string(entry.size) +
                           " bytes and cannot be replaced by " + std::to_string(data.size()) + " bytes");
-    std::copy(data.begin(), data.end(), image.begin() + static_cast<std::ptrdiff_t>(entry.offset));
+    }
+    std::ranges::copy(data, image.begin() + static_cast<std::ptrdiff_t>(entry.offset));
 }
 
 void slb2_rename(Bytes& image, std::string_view from, std::string_view to) {
@@ -71,7 +74,7 @@ void slb2_rename(Bytes& image, std::string_view from, std::string_view to) {
         if (entries[i].name != from)
             continue;
         const auto name = image.begin() + static_cast<std::ptrdiff_t>(0x20 + i * kEntrySize + 0x10);
-        std::fill(std::copy(to.begin(), to.end(), name), name + kNameSize, std::uint8_t{0});
+        std::fill(std::ranges::copy(to, name).out, name + kNameSize, std::uint8_t{0});
         return;
     }
     throw FormatError("SLB2 image has no file named " + std::string(from));

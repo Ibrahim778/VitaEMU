@@ -73,7 +73,7 @@ Bytes SysconModel::exchange(ByteSpan tx) {
         diag_.stop("syscon", "a transfer of " + std::to_string(tx.size()) + " bytes that is not a syscon packet");
         return {};
     }
-    const std::uint16_t command = static_cast<std::uint16_t>(tx[0] | (tx[1] << 8));
+    const auto command = static_cast<std::uint16_t>(tx[0] | (tx[1] << 8));
     const std::size_t end = std::size_t{tx[2]} + 2;
     const ByteSpan payload = tx.subspan(3, end - 3);
     const auto finish = [&](std::uint8_t result, ByteSpan data) {
@@ -112,7 +112,8 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     const auto read_store = [&](const Bytes& store) {
         if (!wants(3))
             return error(sysconresult::bad_argument);
-        const std::size_t offset = payload[0] | (payload[1] << 8), size = payload[2];
+        const std::size_t offset = payload[0] | (payload[1] << 8);
+        const std::size_t size = payload[2];
         if (size == 0 || size > 0x20 || offset + size > store.size())
             return error(sysconresult::bad_argument);
         return data(Bytes(store.begin() + offset, store.begin() + offset + size));
@@ -157,9 +158,10 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
     case 0x00D2: return snvs(payload);
     case 0x0090: return read_store(in_.scratchpad);
     default:
-        if (events_)
+        if (events_) {
             events_("syscon",
                     "unknown command " + hex4(command) + " with " + std::to_string(payload.size()) + " payload bytes");
+        }
         return error(sysconresult::unknown_command);
     }
 }
@@ -188,7 +190,7 @@ SysconModel::Answer SysconModel::handshake(std::uint16_t command, ByteSpan packe
         out[1] = step;
         out[2] = status;
         out[3] = slot;
-        std::copy(reply_body.begin(), reply_body.end(), out.begin() + 8);
+        std::ranges::copy(reply_body, out.begin() + 8);
         return Answer{sysconresult::ok, std::move(out)};
     };
     // Authentication failed: status 0x10, an empty body, and the handshake is over.

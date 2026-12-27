@@ -52,7 +52,7 @@ public:
 private:
     void layer(Tables& tables);
     void intra_modes(Tables& tables, bool nxn);
-    void motion(Tables& tables, unsigned type, const std::array<std::uint8_t, 4>& parts);
+    void motion(Tables& tables, unsigned type, const std::array<std::uint8_t, 4>& quarters);
     std::uint32_t luma(Tables& tables, bool intra16, unsigned pattern);
     std::uint32_t chroma(Tables& tables, unsigned pattern);
     unsigned block(std::int16_t* out, int context, unsigned count, bool scanned);

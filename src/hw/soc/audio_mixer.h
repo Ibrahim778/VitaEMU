@@ -10,6 +10,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "common/bytes.h"
@@ -30,8 +31,8 @@ public:
 
     // The program that the model takes, by the SHA-256 of its packets: the driver's, or a test's.
     static const Bytes& driver_program();
-    AudioMixer(unsigned number, Diagnostics& diag, const Bytes& program = driver_program())
-        : name_("audio mixer " + std::to_string(number)), diag_(diag), known_(program) {}
+    AudioMixer(unsigned number, Diagnostics& diag, Bytes program = driver_program())
+        : name_("audio mixer " + std::to_string(number)), diag_(diag), known_(std::move(program)) {}
 
     // Whether the program runs or the model stands for it. Before anything is loaded.
     void run_program(bool runs) { runs_ = runs; }

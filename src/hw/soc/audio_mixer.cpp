@@ -88,8 +88,10 @@ void AudioMixer::write(Addr offset, unsigned size, std::uint32_t value) {
 }
 
 void AudioMixer::packet() {
-    if (words_.empty())
-        return stop("an empty packet");
+    if (words_.empty()) {
+        stop("an empty packet");
+        return;
+    }
     const std::uint32_t what = words_[0];
     char text[64];
     std::snprintf(text, sizeof text, "a packet 0x%08x of %u words", static_cast<unsigned>(what),
@@ -100,10 +102,12 @@ void AudioMixer::packet() {
         given_ = {};
         core_.reset();
     } else if (state_ == State::Loading && what == kStart && words_.size() == 1) {
-        if (runs_)
+        if (runs_) {
             core_.start();
-        else if (sha256(program_) != known_)
-            return stop("the program that was loaded is not the one that is known");
+        } else if (sha256(program_) != known_) {
+            stop("the program that was loaded is not the one that is known");
+            return;
+        }
         state_ = State::Running;
     } else if (state_ == State::Loading && (what & 0xFFFF) == kLoad && runs_) {
         if (!load())
@@ -111,13 +115,17 @@ void AudioMixer::packet() {
     } else if (state_ == State::Running && runs_ && (what & 0xFFFF) != kLoad) {
         core_.command(words_);
     } else if (state_ == State::Loading && (what & 0xFFFF) == kLoad) {
-        for (const std::uint32_t word : words_)
+        for (const std::uint32_t word : words_) {
             for (unsigned n = 0; n < 4; n++)
                 program_.push_back(static_cast<std::uint8_t>(word >> 8 * n));
+        }
     } else if (state_ == State::Running && (what & 0xFFFF0000) == kGive) {
-        const unsigned first = what >> 8 & 0xFF, count = (what & 0xFF) + 1;
-        if (first < kFirstWord || first + count > kLast + 1 || words_.size() != count + 1)
-            return stop(text);
+        const unsigned first = what >> 8 & 0xFF;
+        const unsigned count = (what & 0xFF) + 1;
+        if (first < kFirstWord || first + count > kLast + 1 || words_.size() != count + 1) {
+            stop(text);
+            return;
+        }
         std::copy(words_.begin() + 1, words_.end(), given_.begin() + first);
         parameters(first);
     } else {
@@ -145,15 +153,18 @@ void AudioMixer::parameters(unsigned first) {
         stop("an output that is not at 48,000 samples a second is not modelled");
     if (first >= kGain && (given_[kOut] && given_[kOut] != kUnity))
         stop("a limiter with a gain is not modelled");
-    for (const unsigned gain : {kVolume, kVolume + 1, kGain, kGain + 1, kMaster, kLast})
+    for (const unsigned gain : {kVolume, kVolume + 1, kGain, kGain + 1, kMaster, kLast}) {
         if (given_[gain] > (gain == kMaster ? kMasterUnity : gain == kLast ? kLastUnity : kUnity))
             stop("a gain above one was not seen before");
+    }
 }
 
 void AudioMixer::put(unsigned input, std::uint64_t at, SoundRate rate, bool goes_on,
                      const std::vector<SoundFrame>& frames) {
-    if (!runs_)
-        return input_.at(input).put(at, rate, goes_on, frames);
+    if (!runs_) {
+        input_.at(input).put(at, rate, goes_on, frames);
+        return;
+    }
     Coming& in = coming_.at(input);
     if (!goes_on || in.rate != rate) {
         in.rate = rate;
@@ -201,17 +212,20 @@ std::vector<SoundFrame> AudioMixer::take(std::uint64_t at, std::size_t count, co
     }
     std::vector<SoundFrame> out(count);
     const bool runs = state_ == State::Running && given_[kRun] == 1 && on(2);
-    const bool first = runs && on(0), second = runs && on(1) && !(given_[kSecondOff] & 1);
+    const bool first = runs && on(0);
+    const bool second = runs && on(1) && !(given_[kSecondOff] & 1);
     for (SoundFrame& frame : out) {
-        const SoundFrame a = input_[0].take(at), b = input_[1].take(at);
+        const SoundFrame a = input_[0].take(at);
+        const SoundFrame b = input_[1].take(at);
         at++;
         const auto input = [this](bool is_on, std::int16_t sample, unsigned n) {
             return is_on ? scaled(scaled(sample, given_[kGain + n]), given_[kVolume + n]) : 0;
         };
-        for (unsigned side = 0; side < 2; side++)
+        for (unsigned side = 0; side < 2; side++) {
             frame[side] = clamped(
                 scaled(scaled(input(first, a[side], 0) + input(second, b[side], 1), given_[kMaster], kMasterUnity),
                        given_[kLast], kLastUnity));
+        }
     }
     return out;
 }

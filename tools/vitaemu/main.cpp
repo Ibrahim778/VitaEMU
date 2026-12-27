@@ -10,7 +10,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -335,10 +334,11 @@ SleepsOver sleeps_over(const Options& options, const Console& console) {
 }
 
 std::string key_dir(const Options& options) {
-    std::string dir = options.count("keys") ? options.at("keys") : "";
-    if (dir.empty())
+    std::string dir = options.contains("keys") ? options.at("keys") : "";
+    if (dir.empty()) {
         if (const char* env = std::getenv("VITAEMU_KEYS"))
             dir = env;
+    }
     if (dir.empty())
         throw std::runtime_error("no key directory: pass --keys <dir> or set VITAEMU_KEYS");
     return dir;
@@ -394,16 +394,17 @@ RunRequest request_from(const Options& options) {
         request.max_instructions = UINT64_MAX;
     }
     if (const auto it = options.find("network"); it != options.end()) {
-        const bool internet = it->second == "internet", lan = options.count("network-lan") != 0;
+        const bool internet = it->second == "internet";
+        const bool lan = options.count("network-lan") != 0;
         if (lan && !internet)
             throw UsageError("--network-lan needs --network internet");
-        request.imported_online = options.count("network-imported") != 0;
+        request.imported_online = options.contains("network-imported");
         if (request.imported_online && !internet)
             throw UsageError("--network-imported needs --network internet");
         request.internet = internet;
         if (internet || it->second == "test") {
             request.network = [internet, lan](RunRequest::Say log, RunRequest::Say trace,
-                                              RunRequest::Say) -> std::unique_ptr<NetLink> {
+                                              const RunRequest::Say&) -> std::unique_ptr<NetLink> {
                 return std::make_unique<Router>(std::move(log), std::move(trace),
                                                 internet ? make_outside(lan) : nullptr);
             };
@@ -412,37 +413,41 @@ RunRequest request_from(const Options& options) {
             std::error_code ec;
             if (!std::filesystem::is_regular_file(file, ec))
                 throw UsageError("--network takes test, internet or a recording: there is no file " + it->second);
-            request.network = [file](RunRequest::Say, RunRequest::Say trace, RunRequest::Say stop) {
+            request.network = [file](const RunRequest::Say&, RunRequest::Say trace, RunRequest::Say stop) {
                 return make_net_replay(file, std::move(stop), std::move(trace));
             };
         }
-        if (const auto record = options.find("network-record"); record != options.end())
+        if (const auto record = options.find("network-record"); record != options.end()) {
             request.network = [inside = request.network, file = std::filesystem::path(record->second)](
                                   RunRequest::Say log, RunRequest::Say trace, RunRequest::Say stop) {
                 return make_net_recorder(inside(std::move(log), std::move(trace), std::move(stop)), file);
             };
-        request.usb_hub = options.count("usb-hub") != 0;
+        }
+        request.usb_hub = options.contains("usb-hub");
         if (const auto adapter = options.find("network-adapter"); adapter != options.end()) {
-            if (adapter->second == "realtek")
+            if (adapter->second == "realtek") {
                 request.network_adapter = NetAdapter::Kind::Realtek;
-            else if (adapter->second != "smsc")
+            } else if (adapter->second != "smsc") {
                 throw UsageError("--network-adapter takes smsc or realtek");
+            }
         }
         // On a console too: its driver asks this adapter for 16 KB at a time, and at full speed its
         // USB driver ends such a request only with every second frame (kernel_finds_realtek_hub).
-        if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek)
+        if (request.usb_hub && request.network_adapter == NetAdapter::Kind::Realtek) {
             throw UsageError(
                 "--usb-hub does not go with --network-adapter realtek: at full speed the console's own "
                 "drivers get each frame from it only when the next one comes");
-    } else if (options.count("network-lan") || options.count("network-imported") || options.count("network-record") ||
-               options.count("network-adapter") || options.count("usb-hub")) {
+        }
+    } else if (options.contains("network-lan") || options.contains("network-imported") ||
+               options.contains("network-record") || options.contains("network-adapter") ||
+               options.contains("usb-hub")) {
         throw UsageError(
             "--network-lan, --network-imported, --network-record, --network-adapter and --usb-hub need --network");
     }
     if (const auto it = options.find("input"); it != options.end()) {
         Controls start;
-        start.network_adapter = Plugs(options.count("usb") != 0, options.count("network") != 0).network_at_first();
-        start.hdmi_cable = options.count("hdmi") != 0;
+        start.network_adapter = Plugs(options.contains("usb"), options.contains("network")).network_at_first();
+        start.hdmi_cable = options.contains("hdmi");
         start.memory_stick =
             options.count("memory-stick") + options.count("sd-card") + options.count("sd-adapter") != 0;
         const Bytes text = read_file(it->second);
@@ -492,7 +497,7 @@ RunRequest request_from(const Options& options) {
             throw UsageError("--scene takes room");
         request.machine.scene = make_room();
     }
-    if (options.count("window") && !options.count("max-instructions"))
+    if (options.contains("window") && !options.contains("max-instructions"))
         request.max_instructions = UINT64_MAX;
     if (const auto it = options.find("picture"); it != options.end())
         request.picture_file = it->second;
@@ -505,8 +510,8 @@ RunRequest request_from(const Options& options) {
         request.sound_file = it->second;
     if (const auto it = options.find("microphone"); it != options.end())
         request.microphone = std::make_shared<Microphone>(read_file(it->second));
-    request.measure = options.count("measure") != 0;
-    request.arm_fresh = options.count("arm-fresh") != 0;
+    request.measure = options.contains("measure");
+    request.arm_fresh = options.contains("arm-fresh");
     return request;
 }
 
@@ -514,24 +519,25 @@ int run(const Options& options) {
     // With --keep-writes one run at a time has the console. The one before may still be putting it
     // to sleep, with its window closed already. The sign is a file that nothing changes.
     std::optional<HeldFile> console_is_ours;
-    if (const auto it = options.find("console"); it != options.end() && options.count("keep-writes")) {
+    if (const auto it = options.find("console"); it != options.end() && options.contains("keep-writes")) {
         const std::filesystem::path sign = std::filesystem::path(it->second) / "keyring.bin";
-        if (std::filesystem::exists(sign))
+        if (std::filesystem::exists(sign)) {
             console_is_ours.emplace(sign, std::chrono::seconds(60), [] {
                 std::printf("another run still has this console: waiting for its end\n");
                 std::fflush(stdout);
             });
+        }
     }
     RunRequest request = request_from(options);
     const auto syscon = options.find("syscon");
     const bool syscon_firmware = syscon == options.end() || syscon->second == "firmware";
     if (!syscon_firmware && syscon->second != "model")
         throw UsageError("--syscon takes firmware or model");
-    if (!syscon_firmware && options.count("input"))
+    if (!syscon_firmware && options.contains("input"))
         throw UsageError("--input needs --syscon firmware: the model has no buttons");
-    if (!syscon_firmware && options.count("usb"))
+    if (!syscon_firmware && options.contains("usb"))
         throw UsageError("--usb needs --syscon firmware");
-    if (!syscon_firmware && options.count("network"))
+    if (!syscon_firmware && options.contains("network"))
         throw UsageError("--network needs --syscon firmware: the model has no connector");
     const auto battery = options.find("battery");
     if (!syscon_firmware && battery != options.end())
@@ -539,39 +545,39 @@ int run(const Options& options) {
     const std::uint64_t percent = battery == options.end() ? 0 : instruction_count("--battery", battery->second, false);
     if (percent > 100)
         throw UsageError("--battery takes a percentage, from 1 to 100");
-    if (!syscon_firmware && options.count("hdmi"))
+    if (!syscon_firmware && options.contains("hdmi"))
         throw UsageError("--hdmi needs --syscon firmware");
-    if (!syscon_firmware && options.count("memory-stick"))
+    if (!syscon_firmware && options.contains("memory-stick"))
         throw UsageError("--memory-stick needs --syscon firmware");
-    if (!syscon_firmware && options.count("sd-card"))
+    if (!syscon_firmware && options.contains("sd-card"))
         throw UsageError("--sd-card needs --syscon firmware");
-    if (!syscon_firmware && options.count("sd-adapter"))
+    if (!syscon_firmware && options.contains("sd-adapter"))
         throw UsageError("--sd-adapter needs --syscon firmware");
-    if (options.count("resume") && !syscon_firmware)
+    if (options.contains("resume") && !syscon_firmware)
         throw UsageError("--resume needs --syscon firmware");
-    if (options.count("resume") && !options.count("keep-writes"))
+    if (options.contains("resume") && !options.contains("keep-writes"))
         throw UsageError("--resume needs --keep-writes: a sleeping system counts on what it wrote to its storage");
-    request.sd_card = options.count("sd-card") != 0;
-    request.gpu_model = options.count("gpu-model") != 0;
-    const bool accurate = options.count("accurate") != 0;
-    if (options.count("retail-memory"))
+    request.sd_card = options.contains("sd-card");
+    request.gpu_model = options.contains("gpu-model");
+    const bool accurate = options.contains("accurate");
+    if (options.contains("retail-memory"))
         request.machine.have_retail_memory();
-    request.arm_caches = accurate || options.count("arm-caches") != 0;
-    request.arm_watch = accurate || options.count("arm-watch") != 0;
-    request.bus_errors = options.count("bus-errors") != 0;
-    request.device_times = accurate || options.count("device-times") != 0;
-    request.media_times = accurate || options.count("media-times") != 0;
-    request.psp_times = accurate || options.count("psp-times") != 0;
-    request.psp_exact = accurate || options.count("psp-exact") != 0;
-    request.mixer_model = options.count("mixer-model") != 0;
+    request.arm_caches = accurate || options.contains("arm-caches");
+    request.arm_watch = accurate || options.contains("arm-watch");
+    request.bus_errors = options.contains("bus-errors");
+    request.device_times = accurate || options.contains("device-times");
+    request.media_times = accurate || options.contains("media-times");
+    request.psp_times = accurate || options.contains("psp-times");
+    request.psp_exact = accurate || options.contains("psp-exact");
+    request.mixer_model = options.contains("mixer-model");
     if (options.count("sd-card") + options.count("sd-adapter") + options.count("memory-stick") > 1)
         throw UsageError("--sd-card, --sd-adapter and --memory-stick are for the same slot: it takes one of them");
-    if (options.count("sd-wiring") && !options.count("sd-adapter"))
+    if (options.contains("sd-wiring") && !options.contains("sd-adapter"))
         throw UsageError("--sd-wiring needs --sd-adapter, the file with what is on the card");
-    request.sd_driver = options.count("sd-driver") != 0;
-    if (request.sd_driver && !options.count("sd-adapter"))
+    request.sd_driver = options.contains("sd-driver");
+    if (request.sd_driver && !options.contains("sd-adapter"))
         throw UsageError("--sd-driver needs --sd-adapter, the file with what is on the card");
-    if (options.count("sd-adapter")) {
+    if (options.contains("sd-adapter")) {
         const auto wiring = options.find("sd-wiring");
         request.sd_adapter = wiring == options.end() ? SlotAdapter::kWiring : wiring->second;
         try {
@@ -585,12 +591,12 @@ int run(const Options& options) {
                                      : request.sd_adapter ? "sd-adapter"
                                                           : "memory-stick");
         it != options.end()) {
-        const bool keep = options.count("keep-writes") != 0;
+        const bool keep = options.contains("keep-writes");
         request.memory_stick = FileBlockDevice::open(it->second, keep);
         if (!keep)
             request.memory_stick = std::make_shared<ScratchBlockDevice>(request.memory_stick);
     }
-    if (options.count("memory-card") && !options.count("memory-stick"))
+    if (options.contains("memory-card") && !options.contains("memory-stick"))
         throw UsageError("--memory-card needs --memory-stick, the file with what is on the card");
     Console console = Console::load(need(options, "console"));
     const std::filesystem::path keys_at = key_dir(options);
@@ -600,7 +606,7 @@ int run(const Options& options) {
         request.syscon = ernie_config_for(console, page);
     if (battery != options.end())
         request.syscon->battery_percent = static_cast<unsigned>(percent);
-    if (syscon_firmware && options.count("keep-writes")) {
+    if (syscon_firmware && options.contains("keep-writes")) {
         const auto now = [] { return static_cast<std::uint64_t>(std::time(nullptr)); };
         if (console.clock())
             request.syscon->clock = console.clock()->at(now());
@@ -617,21 +623,24 @@ int run(const Options& options) {
         std::printf("this console has no motion sensor chip: vitaemu-fw console motion gives it one\n");
     if (syscon_firmware)
         request.motion_flash = console.motion_flash();
-    if (request.machine.scene && request.motion_flash.empty())
+    if (request.machine.scene && request.motion_flash.empty()) {
         throw UsageError(
             "--scene needs --syscon firmware and a console with a motion sensor chip, which knows how it is held");
+    }
     if (console.cp_firmware())
         request.machine.cp_firmware = *console.cp_firmware();
-    if (options.count("keep-writes"))
+    if (options.contains("keep-writes")) {
         request.keep_cp = [&console, &options](std::uint32_t version) {
             console.cp_firmware() = version;
             console.save_cp(options.at("console"));
         };
-    if (options.count("keep-writes"))
+    }
+    if (options.contains("keep-writes")) {
         request.keep_motion = [&console, &options](ByteSpan flash) {
             console.motion_flash().assign(flash.begin(), flash.end());
             console.save_motion(options.at("console"));
         };
+    }
     try {
         request.psp_keys = KeyStore::load_sceutils_dir(keys_at.string());
     } catch (const std::runtime_error&) {
@@ -643,9 +652,9 @@ int run(const Options& options) {
     };
 
     std::shared_ptr<BlockDevice> storage;
-    if (options.count("image") && !options.count("pup") && !options.count("overlay")) {
-        storage = FileBlockDevice::open(options.at("image"), options.count("keep-writes") != 0);
-    } else if (options.count("pup") && options.count("overlay") && !options.count("image")) {
+    if (options.contains("image") && !options.contains("pup") && !options.contains("overlay")) {
+        storage = FileBlockDevice::open(options.at("image"), options.contains("keep-writes"));
+    } else if (options.contains("pup") && options.contains("overlay") && !options.contains("image")) {
         std::vector<std::string> warnings;
         const PupImages pup =
             unpack_pup_to_memory(options.at("pup"), KeyStore::load_sceutils_dir(keys_at.string(), &warnings));
@@ -665,28 +674,29 @@ int run(const Options& options) {
         const auto seed = rmauth_seed_from_emmc(*storage, KeyStore::load_sceutils_dir(keys_at.string()));
         request.memory_card = CardAuth::from_file(seed, read_file(it->second));
     }
-    if (!options.count("keep-writes"))
+    if (!options.contains("keep-writes"))
         storage = std::make_shared<ScratchBlockDevice>(storage);
     std::unique_ptr<Window> window;
     std::unique_ptr<Speaker> speaker;
-    if (options.count("window")) {
+    if (options.contains("window")) {
         // Nobody touches the panel of a kit that does as a PS TV, and the monitor is where one looks.
         window = std::make_unique<Window>(request.hdmi, request.hdmi && console.plays_ps_tv());
         request.monitor_wanted = [&window] { return window->monitor(); };
         request.picture_wanted = [&window] { return window->wants_more(); };
         request.show = [&window](const Picture& picture) { window->show(picture); };
         request.show_later = [&window](RunRequest::Draw draw) { window->show_later(std::move(draw)); };
-        if (!request.measure)
+        if (!request.measure) {
             request.pace = [pace = Pace()](Picoseconds time) mutable {
                 std::this_thread::sleep_for(pace.wait(time, std::chrono::steady_clock::now().time_since_epoch()));
             };
+        }
         if (syscon_firmware)
             request.controls = [&window] { return window->controls(); };
         speaker = std::make_unique<Speaker>();
         request.play = [&speaker](const std::vector<std::int16_t>& samples) { speaker->play(samples); };
         request.quit = [&window] { return window->closed(); };
     }
-    if (!options.count("resume"))
+    if (!options.contains("resume"))
         return run_second_loader(*storage, console, keys, request);
 
     const std::filesystem::path sleeps_in = options.at("resume");
@@ -756,7 +766,7 @@ int program(int argc, char** argv) {
             options[argv[i] + 2] = argv[i + 1];
             i++;
         } else {
-            positional.push_back(argv[i]);
+            positional.emplace_back(argv[i]);
         }
     }
     if (positional.size() != 1 || positional[0] != "run") {

@@ -17,10 +17,11 @@ public:
     // Moves the clock forward, firing every event that falls due, in time order and,
     // for equal times, in the order they were scheduled. An event may schedule others.
     void advance(Picoseconds dt) {
-        if (now_ + dt < next_)
+        if (now_ + dt < next_) {
             now_ += dt;
-        else
+        } else {
             fire(now_ + dt);
+        }
     }
     std::uint64_t schedule(Picoseconds delay, std::function<void()> fn);  // returns an id for cancel
     void cancel(std::uint64_t id);

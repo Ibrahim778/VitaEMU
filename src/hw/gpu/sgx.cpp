@@ -97,9 +97,10 @@ void Sgx::reset() {
         regs_[at] = 0;
     for (const Addr at : kShared)
         regs_[at] = 0;
-    for (Addr core = kFirstCore; core < kFirstCore + 4; core++)
+    for (Addr core = kFirstCore; core < kFirstCore + 4; core++) {
         for (const Addr at : kEachCore)
             regs_[core * kBankSize + at] = 0;
+    }
     regs_[kStatus] = regs_[kStatus2] = 0;
     parts_.reset();
     queues_.reset();
@@ -145,7 +146,8 @@ void Sgx::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     if (units_) {
         attempt([&] { units_->write(offset, value); });
-        return update();
+        update();
+        return;
     }
     switch (offset) {
     case kClear: reg(kStatus) &= ~(value & ~kMaster); break;
@@ -234,7 +236,8 @@ void Sgx::kick() {
 
 void Sgx::commands() {
     GpuMemory memory = microkernel_memory();
-    const std::uint32_t ring = memory.word(control_ + kRing), list = memory.word(control_ + kCommands);
+    const std::uint32_t ring = memory.word(control_ + kRing);
+    const std::uint32_t list = memory.word(control_ + kCommands);
     for (std::uint32_t next = memory.word(ring + 4) & 0xFF; next != (memory.word(ring) & 0xFF);
          next = (next + 1) & 0xFF) {
         std::array<std::uint32_t, 8> words{};
@@ -299,9 +302,10 @@ void Sgx::misc_info(std::uint32_t at) {
     for (unsigned n = 0; n < std::size(kFeatures); n++)
         memory.set_word(at + 4 + 4 * n, kFeatures[n]);
     const std::uint32_t flags = memory.word(at);
-    if (flags & 2)
+    if (flags & 2) {
         for (unsigned n = 0; n < std::size(kSizes); n++)
             memory.set_word(at + 0x24 + 4 * n, kSizes[n]);
+    }
     memory.set_word(at, flags | 1);
 }
 

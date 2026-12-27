@@ -84,10 +84,11 @@ bool condition(unsigned cond, bool n, bool z, bool c, bool v) {
 
 std::uint32_t cm3::divide(std::uint32_t a, std::uint32_t b, bool with_sign, unsigned& cycles) {
     std::uint32_t result = 0;  // by zero: the trap for it is off and cannot be turned on
-    if (b && !with_sign)
+    if (b && !with_sign) {
         result = a / b;
-    else if (b)
+    } else if (b) {
         result = static_cast<std::uint32_t>(std::int64_t{static_cast<std::int32_t>(a)} / static_cast<std::int32_t>(b));
+    }
     // 2 to 12, more for a longer quotient.
     const std::uint32_t magnitude = with_sign && result >> 31 ? 0 - result : result;
     cycles = 2 + static_cast<unsigned>(std::bit_width(magnitude)) * 10 / 32;
@@ -211,7 +212,8 @@ const Insn* CortexM3::State::fetch(Insn& spare) {
         stop("unmapped access", "execution of " + hex8(pc));
         return nullptr;
     }
-    std::uint16_t first = 0, second = 0;
+    std::uint16_t first = 0;
+    std::uint16_t second = 0;
     std::memcpy(&first, from->bytes.data() + (pc - from->base), 2);
     if (is_wide(first)) {
         if (!inside(*from, pc, 4)) {
@@ -308,7 +310,9 @@ void CortexM3::State::execute(const Insn& i) {
             b = shift(r[i.rm], i.type, i.amount, carry);
         }
         const std::uint32_t a = r[i.rn];
-        std::uint32_t x = a, y = b, result = 0;
+        std::uint32_t x = a;
+        std::uint32_t y = b;
+        std::uint32_t result = 0;
         unsigned carry_in = 0;
         bool arithmetic = true;
         switch (i.op) {
@@ -372,10 +376,11 @@ void CortexM3::State::execute(const Insn& i) {
         if (set)
             set_nz(result);
         if (i.op != Op::Tst && i.op != Op::Teq && i.op != Op::Cmp && i.op != Op::Cmn) {
-            if (i.rd == 15)
+            if (i.rd == 15) {
                 branch(result);
-            else
+            } else {
                 put(i.rd, result);
+            }
         }
         return;
     }
@@ -419,12 +424,13 @@ void CortexM3::State::execute(const Insn& i) {
     case Op::Uxtb:
     case Op::Uxth: {
         const std::uint32_t value = std::rotr(r[i.rm], i.amount);
-        if (i.op == Op::Sxtb)
+        if (i.op == Op::Sxtb) {
             put(i.rd, static_cast<std::uint32_t>(static_cast<std::int8_t>(value)));
-        else if (i.op == Op::Sxth)
+        } else if (i.op == Op::Sxth) {
             put(i.rd, static_cast<std::uint32_t>(static_cast<std::int16_t>(value)));
-        else
+        } else {
             put(i.rd, value & (i.op == Op::Uxtb ? 0xFF : 0xFFFF));
+        }
         return;
     }
     case Op::Load:
@@ -448,16 +454,18 @@ void CortexM3::State::execute(const Insn& i) {
         std::uint32_t value = 0;
         if (!read(address, i.type, value))
             return;
-        if (i.flags & kSign)
+        if (i.flags & kSign) {
             value = i.type == 1 ? static_cast<std::uint32_t>(static_cast<std::int8_t>(value))
                                 : static_cast<std::uint32_t>(static_cast<std::int16_t>(value));
+        }
         if (i.flags & kWback)
             put(i.rn, moved);
         cost = 2;
-        if (i.rd == 15)
+        if (i.rd == 15) {
             jump(value);
-        else
+        } else {
             put(i.rd, value);
+        }
         return;
     }
     case Op::Ldrd:
@@ -469,7 +477,8 @@ void CortexM3::State::execute(const Insn& i) {
             stop("guest failure", "unaligned LDRD or STRD at " + hex8(address));
             return;
         }
-        std::uint32_t first = r[i.rd], second = r[i.ra];
+        std::uint32_t first = r[i.rd];
+        std::uint32_t second = r[i.ra];
         if (i.op == Op::Strd) {
             if (!write(address, 4, first) || !write(address + 4, 4, second))
                 return;
@@ -486,7 +495,7 @@ void CortexM3::State::execute(const Insn& i) {
     }
     case Op::Ldm:
     case Op::Stm: {
-        const unsigned count = static_cast<unsigned>(std::popcount(i.imm));
+        const auto count = static_cast<unsigned>(std::popcount(i.imm));
         const std::uint32_t base = r[i.rn];
         std::uint32_t address = i.flags & kAdd ? base : base - 4 * count;
         const std::uint32_t after = i.flags & kAdd ? base + 4 * count : base - 4 * count;
@@ -505,10 +514,11 @@ void CortexM3::State::execute(const Insn& i) {
                 std::uint32_t value = 0;
                 if (!read(address, 4, value))
                     return;
-                if (k == 15)
+                if (k == 15) {
                     target = value;
-                else
+                } else {
                     put(k, value);
+                }
             }
             address += 4;
         }
@@ -590,7 +600,8 @@ void CortexM3::start(std::uint32_t vector_table) {
     State& s = *s_;
     s.reset();
     s.vtor = vector_table;
-    std::uint32_t stack = 0, entry = 0;
+    std::uint32_t stack = 0;
+    std::uint32_t entry = 0;
     if (!s.read(vector_table, 4, stack) || !s.read(vector_table + 4, 4, entry))
         return;
     s.r[13] = stack & ~3u;
@@ -685,10 +696,11 @@ void CortexM3::set_irq(unsigned line, bool level) {
 std::uint32_t CortexM3::pc() const { return s_->pc; }
 std::uint32_t CortexM3::reg(unsigned n) const { return n == 15 ? s_->pc : s_->r[n & 15]; }
 void CortexM3::set_reg(unsigned n, std::uint32_t value) {
-    if (n == 15)
+    if (n == 15) {
         s_->pc = value & ~1u;
-    else
+    } else {
         s_->r[n & 15] = n == 13 ? value & ~3u : value;
+    }
 }
 std::uint32_t CortexM3::xpsr() const { return s_->xpsr(); }
 void CortexM3::end_run() { s_->exit = true; }
@@ -699,7 +711,8 @@ void CortexM3::flash_changed(std::uint32_t address, std::uint32_t size) {
         s.translator->flash_changed(address, size);
     if (s.cache.empty() || !size)
         return;
-    const std::uint64_t base = s.flash.base, end = base + 2 * s.cache.size();
+    const std::uint64_t base = s.flash.base;
+    const std::uint64_t end = base + 2 * s.cache.size();
     // A wide instruction may begin a halfword before the change.
     const std::uint64_t from = std::max<std::uint64_t>(base, address >= 2 ? (address & ~1u) - 2 : 0);
     const std::uint64_t to = std::min<std::uint64_t>(end, std::uint64_t{address} + size);

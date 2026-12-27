@@ -88,9 +88,10 @@ public:
         case 0x20: {
             const std::uint32_t rose = value & ~k_.trigger_;
             k_.trigger_ = value;
-            for (unsigned line = 0; line < kLines; line++)
+            for (unsigned line = 0; line < kLines; line++) {
                 if (rose >> line & 1)
                     k_.psp_raise(line);
+            }
             break;
         }
         default: psp_refuse(k_.diag_, "unknown register", name(), offset, "write");
@@ -124,10 +125,11 @@ public:
 
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         check(offset, size);
-        if (offset >= 0x80)
+        if (offset >= 0x80) {
             k_.let_through_[(offset - 0x80) / 4] = value;
-        else if (value)
+        } else if (value) {
             k_.arm_raise(offset / 4);
+        }
     }
 
 private:
@@ -171,8 +173,12 @@ private:
 };
 
 // What the two bridges have to say of their own errors, which they never have here: a status and the words behind it.
-bool regbus_error_word(Addr offset) { return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3)); }
-bool grab_error_word(Addr offset) { return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3)); }
+static bool regbus_error_word(Addr offset) {
+    return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3));
+}
+static bool grab_error_word(Addr offset) {
+    return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3));
+}
 
 // Five words of access modes; [1] is the SRAM's. 0x10 has no other known use than a write.
 class Kermit::ArmRegbus : public Device {
@@ -269,9 +275,10 @@ private:
                                     {0x208, Kind::ReadZero},
                                     {0x20C, Kind::ReadZero},
                                     {0x210, Kind::WriteOnly}};
-        for (Addr at = 0; at < 0x30; at += 4)
+        for (Addr at = 0; at < 0x30; at += 4) {
             if (grab_error_word(at))
                 out.emplace(at, Kind::ReadZero);
+        }
         for (Addr port = 0x800; port <= 0xB00; port += 0x100) {
             out.emplace(port + 0x0C, Kind::WriteOnly);
             out.emplace(port + 0x80, Kind::WriteOnly);
@@ -478,7 +485,8 @@ void Kermit::catch_up(Picoseconds to) {
     if (to <= accounted_)
         return;
     // In two parts, so that a long sleep does not overflow.
-    const Picoseconds idle = to - accounted_, ms = kPsPerSecond / 1000;
+    const Picoseconds idle = to - accounted_;
+    const Picoseconds ms = kPsPerSecond / 1000;
     const std::uint64_t per_ms = cpu_->clock_hz() / 1000;
     cpu_->pass(idle / ms * per_ms + idle % ms * per_ms / ms);
     accounted_ = to;

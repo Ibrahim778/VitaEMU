@@ -1,6 +1,7 @@
 #include "hw/board/scene.h"
 
 #include <algorithm>
+#include <numbers>
 
 // No multiply and add in one: not every compiler rounds that the same.
 #ifdef _MSC_VER
@@ -29,8 +30,8 @@ Scene::Scene(unsigned size, const Paint& paint)
     : size_(size), row_(size + 2), sides_(std::size_t{6} * row_ * row_ * 3) {
     std::uint8_t* to = sides_.data();
     const auto place = [&](unsigned i, unsigned part) { return (i - 0.75 + part * 0.5) * 2 / size_ - 1; };
-    for (unsigned s = 0; s < 6; s++)
-        for (unsigned j = 0; j < row_; j++)
+    for (unsigned s = 0; s < 6; s++) {
+        for (unsigned j = 0; j < row_; j++) {
             for (unsigned i = 0; i < row_; i++) {
                 Colour sum{0.5, 0.5, 0.5};
                 for (unsigned part = 0; part < 4; part++) {  // four a point, so that edges are soft
@@ -41,22 +42,27 @@ Scene::Scene(unsigned size, const Paint& paint)
                 for (unsigned k = 0; k < 3; k++)
                     *to++ = static_cast<std::uint8_t>(std::clamp(sum[k], 0.0, 255.0));
             }
+        }
+    }
 }
 
 std::array<int, 3> Scene::at(const Vec3& direction) const {
     const double v[3] = {direction.x, direction.y, direction.z};
     unsigned axis = 0;
-    for (unsigned n = 1; n < 3; n++)
+    for (unsigned n = 1; n < 3; n++) {
         if (magnitude(v[n]) > magnitude(v[axis]))
             axis = n;
-    const double scale = size_ / (2 * magnitude(v[axis])), middle = (size_ + 1) / 2.0;
-    const int across = static_cast<int>((v[(axis + 1) % 3] * scale + middle) * 256),
-              along = static_cast<int>((v[(axis + 2) % 3] * scale + middle) * 256);
-    const int x = across % 256, y = along % 256;
+    }
+    const double scale = size_ / (2 * magnitude(v[axis]));
+    const double middle = (size_ + 1) / 2.0;
+    const int across = static_cast<int>((v[(axis + 1) % 3] * scale + middle) * 256);
+    const int along = static_cast<int>((v[(axis + 2) % 3] * scale + middle) * 256);
+    const int x = across % 256;
+    const int y = along % 256;
     const std::uint8_t* p =
         sides_.data() + ((std::size_t{2 * axis + (v[axis] < 0)} * row_ + along / 256) * row_ + across / 256) * 3;
     const std::uint8_t* q = p + std::size_t{row_} * 3;
-    std::array<int, 3> out;
+    std::array<int, 3> out{};
     for (unsigned k = 0; k < 3; k++)
         out[k] = ((p[k] * (256 - x) + p[k + 3] * x) * (256 - y) + (q[k] * (256 - x) + q[k + 3] * x) * y) / 256;
     return out;
@@ -84,8 +90,10 @@ double chance(long a, long b, unsigned which) {
 
 // Between the numbers of the four corners round it.
 double cloud(double x, double y, unsigned which) {
-    const long i = whole(x), j = whole(y);
-    double u = x - static_cast<double>(i), v = y - static_cast<double>(j);
+    const long i = whole(x);
+    const long j = whole(y);
+    double u = x - static_cast<double>(i);
+    double v = y - static_cast<double>(j);
     u = u * u * (3 - 2 * u);
     v = v * v * (3 - 2 * v);
     return (chance(i, j, which) * (1 - u) + chance(i + 1, j, which) * u) * (1 - v) +
@@ -114,7 +122,10 @@ bool picture(const Box& box, double x, double y, unsigned which, Colour& out) {
     } else if (box.edge(x, y, 0.08)) {
         out = {235, 230, 220};
     } else {
-        const double mx = (box.left + box.right) / 2 + 0.1, my = (box.bottom + box.top) / 2, dx = x - mx, dy = y - my;
+        const double mx = (box.left + box.right) / 2 + 0.1;
+        const double my = (box.bottom + box.top) / 2;
+        const double dx = x - mx;
+        const double dy = y - my;
         out = any_colour(whole((x - box.left) / 0.13), whole((y - box.bottom) / 0.11), which);
         if (dx * dx + dy * dy < 0.012)
             out = {250, 220, 60};
@@ -153,16 +164,19 @@ bool shelf(const Box& box, double x, double y, unsigned which, Colour& out) {
 // Plaster with stains of every size, the large ones the strongest, as in most of what there is
 // to see: programs that follow a picture go by these. Nothing in it repeats.
 Colour plaster(double x, double y, const Colour& paint, unsigned which) {
-    double light = 0.45, size = 1.1, much = 0.55;
+    double light = 0.45;
+    double size = 1.1;
+    double much = 0.55;
     for (unsigned n = 0; n < 6; n++, size *= 2.1, much *= 0.55)
         light += much * cloud(x * size, y * size, which + n);
     Colour c = times(paint, light);
     // Leaves strewn on it, one in each square of 0.45, of any size and place
-    const long i = whole(x / 0.45), j = whole(y / 0.45);
-    const double r = 0.02 + 0.07 * chance(i, j, which + 10),
-                 fx = x - (static_cast<double>(i) + 0.2 + 0.6 * chance(i, j, which + 11)) * 0.45,
-                 fy = y - (static_cast<double>(j) + 0.2 + 0.6 * chance(i, j, which + 12)) * 0.45,
-                 lean = 1.4 * chance(i, j, which + 13) - 0.7;
+    const long i = whole(x / 0.45);
+    const long j = whole(y / 0.45);
+    const double r = 0.02 + 0.07 * chance(i, j, which + 10);
+    const double fx = x - (static_cast<double>(i) + 0.2 + 0.6 * chance(i, j, which + 11)) * 0.45;
+    const double fy = y - (static_cast<double>(j) + 0.2 + 0.6 * chance(i, j, which + 12)) * 0.45;
+    const double lean = 1.4 * chance(i, j, which + 13) - 0.7;
     if (fx * fx * 3 + (fy - lean * fx) * (fy - lean * fx) < r * r)
         c = times(any_colour(i, j, which + 14), 0.75);
     if (y < -kFloor + 0.12)
@@ -206,7 +220,8 @@ Colour south_wall(double x, double y) {
     Colour c{};
     const Box door{0.3, -kFloor, 1.2, 0.8};
     if (door.holds(x, y)) {
-        const double kx = x - 1.1, ky = y + 0.25;
+        const double kx = x - 1.1;
+        const double ky = y + 0.25;
         if (kx * kx + ky * ky < 0.0012)
             return {230, 200, 90};
         const Box panels[] = {{0.42, -1.15, 0.72, -0.35},
@@ -227,16 +242,18 @@ Colour south_wall(double x, double y) {
 Colour west_wall(double x, double y) {
     Colour c{};
     // A clock at five to three
-    const double dx = x - 0.2, dy = y - 0.65, r = dx * dx + dy * dy;
+    const double dx = x - 0.2;
+    const double dy = y - 0.65;
+    const double r = dx * dx + dy * dy;
     if (r < 0.0625) {
         if (r > 0.052)
             return {40, 40, 45};
-        const bool hour = magnitude(dy) < 0.012 && dx > 0 && dx < 0.13,
-                   minute = magnitude(dx + dy * 0.5) < 0.01 && dy > 0 && dy < 0.17;
+        const bool hour = magnitude(dy) < 0.012 && dx > 0 && dx < 0.13;
+        const bool minute = magnitude(dx + dy * 0.5) < 0.01 && dy > 0 && dy < 0.17;
         const bool dot = r > 0.034 && r < 0.044 &&
                          (magnitude(dx) < 0.015 || magnitude(dy) < 0.015 ||
-                          magnitude(magnitude(dx) - magnitude(dy) * 0.577) < 0.013 ||
-                          magnitude(magnitude(dy) - magnitude(dx) * 0.577) < 0.013);
+                          magnitude(magnitude(dx) - magnitude(dy) * std::numbers::egamma) < 0.013 ||
+                          magnitude(magnitude(dy) - magnitude(dx) * std::numbers::egamma) < 0.013);
         return hour || minute || dot ? Colour{20, 20, 20} : Colour{245, 245, 240};
     }
     if (picture({-1.8, -0.4, -0.5, 0.6}, x, y, 200, c) || shelf({0.8, -kFloor, 2.0, 0.35}, x, y, 210, c) ||
@@ -247,7 +264,8 @@ Colour west_wall(double x, double y) {
 
 Colour ground(double x, double y) {               // x east, y north
     if (Box{-1.6, -1.1, 1.1, 1.3}.holds(x, y)) {  // a carpet
-        const long i = whole(x / 0.22), j = whole(y / 0.22);
+        const long i = whole(x / 0.22);
+        const long j = whole(y / 0.22);
         if (Box{-1.6, -1.1, 1.1, 1.3}.edge(x, y, 0.08))
             return {120, 30, 35};
         return times(any_colour(i, j, 50), (i + j) % 2 ? 0.9 : 0.6);
@@ -261,7 +279,9 @@ Colour ground(double x, double y) {               // x east, y north
 }
 
 Colour above(double x, double y) {
-    const double dx = x + 0.3, dy = y - 0.4, r = dx * dx + dy * dy;
+    const double dx = x + 0.3;
+    const double dy = y - 0.4;
+    const double r = dx * dx + dy * dy;
     if (r < 0.09)
         return r < 0.075 ? Colour{255, 250, 225} : Colour{150, 140, 110};
     const long beam = whole((y + 0.15) / 0.8);
@@ -273,8 +293,9 @@ Colour above(double x, double y) {
 
 Colour room_colour(const Vec3& d) {
     // How often the direction fits in before each pair of sides: the most is what is hit.
-    const double x = d.x > 0 ? d.x / kEast : -d.x / kWest, y = d.y > 0 ? d.y / kNorth : -d.y / kSouth,
-                 z = d.z > 0 ? d.z / kCeiling : -d.z / kFloor;
+    const double x = d.x > 0 ? d.x / kEast : -d.x / kWest;
+    const double y = d.y > 0 ? d.y / kNorth : -d.y / kSouth;
+    const double z = d.z > 0 ? d.z / kCeiling : -d.z / kFloor;
     if (z >= x && z >= y)
         return d.z > 0 ? above(d.x / z, d.y / z) : ground(d.x / z, d.y / z);
     if (y >= x)

@@ -99,7 +99,8 @@ std::uint8_t* GpuView::page(std::uint32_t at) {
 
 void GpuView::read(std::uint32_t at, void* out, std::size_t size) {
     for (std::size_t done = 0; done < size;) {
-        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % kPage;
+        const std::uint32_t here = at + static_cast<std::uint32_t>(done);
+        const std::uint32_t inside = here % kPage;
         const std::size_t length = std::min<std::size_t>(size - done, kPage - inside);
         std::memcpy(static_cast<std::uint8_t*>(out) + done, ram_gate::readable(page(here) + inside), length);
         done += length;

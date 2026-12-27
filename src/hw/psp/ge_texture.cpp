@@ -15,7 +15,10 @@ enum : unsigned { k5650, k5551, k4444, k8888, kIndex4, kIndex8, kIndex16, kIndex
 
 // A 16-bit colour of the three kinds, red in the low bits.
 std::uint32_t widen(unsigned format, std::uint32_t v) {
-    std::uint32_t r, g, b, a = 255;
+    std::uint32_t r;
+    std::uint32_t g;
+    std::uint32_t b;
+    std::uint32_t a = 255;
     if (format == k5650) {
         r = v & 31;
         g = v >> 5 & 63;
@@ -45,8 +48,12 @@ std::uint32_t widen(unsigned format, std::uint32_t v) {
 // `exact`: 5 bits of colour and 4 of alpha are only moved up, and the formats with alpha have the
 // three colours too, as PPSSPP has it (TextureDecoder.cpp).
 void dxt_block(unsigned format, const std::uint8_t* p, bool exact, std::uint32_t* out) {
-    const std::uint32_t c0 = p[4] | p[5] << 8, c1 = p[6] | p[7] << 8;
-    std::uint32_t r[4], g[4], b[4], alpha[4] = {255, 255, 255, 255};
+    const std::uint32_t c0 = p[4] | p[5] << 8;
+    const std::uint32_t c1 = p[6] | p[7] << 8;
+    std::uint32_t r[4];
+    std::uint32_t g[4];
+    std::uint32_t b[4];
+    std::uint32_t alpha[4] = {255, 255, 255, 255};
     const std::uint32_t c[2] = {c0, c1};
     for (int i = 0; i < 2; i++) {
         r[i] = c[i] >> 11 & 31;
@@ -129,13 +136,16 @@ Ge::Kept Ge::texture_level(unsigned level) {
     if (format > kDxt5)
         throw GeUnknown("texture format " + std::to_string(format));
     const std::uint32_t size = arg(cmd::tsize0 + level);
-    const unsigned wide = size & 15, high = size >> 8 & 15;
-    const unsigned width = std::min(1u << wide, 512u), height = std::min(1u << high, 512u);
+    const unsigned wide = size & 15;
+    const unsigned high = size >> 8 & 15;
+    const unsigned width = std::min(1u << wide, 512u);
+    const unsigned height = std::min(1u << high, 512u);
     const unsigned stride = arg(cmd::tbw0 + level) & 0x7FF;
     const Addr from = (arg(cmd::tbp0 + level) & ~15u) | (regs_[cmd::tbw0 + level] << 8 & 0xFF000000);
     const bool swizzled = arg(cmd::tmode) & 1;
     static constexpr unsigned kBits[] = {16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8};
-    const bool blocks = format >= kDxt1, indexed = format >= kIndex4 && format <= kIndex32;
+    const bool blocks = format >= kDxt1;
+    const bool indexed = format >= kIndex4 && format <= kIndex32;
     if (swizzled && blocks)
         throw GeUnknown("a swizzled texture of compressed blocks");
     if (!stride)
@@ -151,14 +161,16 @@ Ge::Kept Ge::texture_level(unsigned level) {
     // How much memory the level covers, and where that is in video RAM.
     unsigned row_bytes = stride * kBits[format] / 8;
     std::size_t total;
-    if (blocks)
+    if (blocks) {
         total = std::size_t{(height + 3) / 4} * ((stride + 3) / 4) * (format == kDxt1 ? 8 : 16);
-    else if (swizzled)
+    } else if (swizzled) {
         total = std::size_t{(height + 7) / 8} * 8 * ((row_bytes + 15) / 16) * 16;
-    else
+    } else {
         total = std::size_t{height - 1} * row_bytes + (std::min(width, stride) * kBits[format] + 7) / 8;
+    }
     const Addr physical = from & 0x1FFFFFFF;
-    std::uint32_t low = 0, up = 0;
+    std::uint32_t low = 0;
+    std::uint32_t up = 0;
     const bool video = physical >= kVideoRam && physical < kVideoRam + 4 * kVideoRamSize;
     const std::uint32_t mirror = video ? (physical - kVideoRam) / kVideoRamSize : 0;
     if (video) {
@@ -187,7 +199,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
         // Rows past the end of the video RAM come from its start.
         std::size_t done = 0;
         while (done < total) {
-            const std::uint32_t at = static_cast<std::uint32_t>((physical - kVideoRam + done) % kVideoRamSize);
+            const auto at = static_cast<std::uint32_t>((physical - kVideoRam + done) % kVideoRamSize);
             const std::size_t n = std::min<std::size_t>(total - done, kVideoRamSize - at);
             read_memory(kVideoRam + mirror * kVideoRamSize + at, bytes.data() + done, n);
             done += n;
@@ -203,7 +215,9 @@ Ge::Kept Ge::texture_level(unsigned level) {
     image->full_height = 1u << high;
     image->texels.resize(std::size_t{width} * height);
 
-    const unsigned shift = reading >> 2 & 31, mask = reading >> 8 & 0xFF, start = (reading >> 16 & 31) << 4;
+    const unsigned shift = reading >> 2 & 31;
+    const unsigned mask = reading >> 8 & 0xFF;
+    const unsigned start = (reading >> 16 & 31) << 4;
     const unsigned entry = reading & 3;
     const auto look = [&](std::uint32_t index) {
         index = ((index >> shift & mask) | start) + part;
@@ -218,15 +232,18 @@ Ge::Kept Ge::texture_level(unsigned level) {
     };
 
     if (blocks) {
-        const unsigned block = format == kDxt1 ? 8 : 16, across = (stride + 3) / 4;
-        for (unsigned by = 0; by < (height + 3) / 4; by++)
+        const unsigned block = format == kDxt1 ? 8 : 16;
+        const unsigned across = (stride + 3) / 4;
+        for (unsigned by = 0; by < (height + 3) / 4; by++) {
             for (unsigned bx = 0; bx < (width + 3) / 4 && bx < across; bx++) {
                 std::uint32_t out[16];
                 dxt_block(format, &bytes[std::size_t{by * across + bx} * block], exact_, out);
-                for (unsigned y = 0; y < 4 && by * 4 + y < height; y++)
+                for (unsigned y = 0; y < 4 && by * 4 + y < height; y++) {
                     for (unsigned x = 0; x < 4 && bx * 4 + x < width; x++)
                         image->texels[std::size_t{by * 4 + y} * width + bx * 4 + x] = out[4 * y + x];
+                }
             }
+        }
     } else {
         // Swizzled memory: blocks of 16 bytes across and 8 rows down, one after the other.
         const unsigned blocks_across = (row_bytes + 15) / 16;
@@ -236,7 +253,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
             return (std::size_t{y / 8} * blocks_across + x / 16) * 128 + (y % 8) * 16 + x % 16;
         };
         const unsigned visible = std::min(width, stride);
-        for (unsigned y = 0; y < height; y++)
+        for (unsigned y = 0; y < height; y++) {
             for (unsigned x = 0; x < visible; x++) {
                 std::uint32_t texel;
                 if (format == kIndex4) {
@@ -250,6 +267,7 @@ Ge::Kept Ge::texture_level(unsigned level) {
                 }
                 image->texels[std::size_t{y} * width + x] = texel;
             }
+        }
     }
     return textures_[key] = Kept{image, low, up};
 }

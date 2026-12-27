@@ -47,7 +47,7 @@ TouchPanel::TouchPanel(unsigned number, Diagnostics& diag) : number_(number), di
 void TouchPanel::set_up() {
     memory_.assign(where(0), 0);
     const std::uint8_t info[kInfo] = {0x80, 0x0A, 0x24, 0x01, 16, 14, static_cast<std::uint8_t>(std::size(kObjects))};
-    std::copy(std::begin(info), std::end(info), memory_.begin());
+    std::ranges::copy(info, memory_.begin());
     std::size_t at = kInfo;
     for (const Object& o : kObjects) {
         const std::uint32_t start = where(o.type);
@@ -87,7 +87,8 @@ std::uint8_t TouchPanel::exchange(std::uint8_t sent) {
 }
 
 void TouchPanel::written(std::uint32_t at, std::uint8_t value) {
-    constexpr std::uint32_t kCommands = where(6), kTest = where(25);
+    constexpr std::uint32_t kCommands = where(6);
+    constexpr std::uint32_t kTest = where(25);
     if (at < kInfo + kEntry * std::size(kObjects) + kChecksum) {
         diag_.stop("unknown touch register", "a write to what the controller says of itself");
         return;

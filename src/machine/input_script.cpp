@@ -52,9 +52,10 @@ std::int16_t degrees(std::istringstream& in, int limit) {
     const bool minus = !word.empty() && word[0] == '-';
     const std::string digits = word.substr(minus ? 1 : 0);
     if (digits.empty() || digits.size() > 3 || digits.find_first_not_of("0123456789") != std::string::npos ||
-        std::stoi(digits) > limit)
+        std::stoi(digits) > limit) {
         throw std::invalid_argument("degrees from -" + std::to_string(limit) + " to " + std::to_string(limit) +
                                     " are missing");
+    }
     return static_cast<std::int16_t>((minus ? -10 : 10) * std::stoi(digits));
 }
 
@@ -78,17 +79,19 @@ int half_turn(int angle) { return (angle % 3600 + 5400) % 3600 - 1800; }
 void move(std::vector<Change>& out, Picoseconds at, unsigned time,
           const std::function<void(Controls::Motion&, int left)>& step) {
     const int steps = std::max(static_cast<int>(time / kEach), 1);
-    for (int n = 1; n <= steps; n++)
+    for (int n = 1; n <= steps; n++) {
         out.push_back({time ? at + n * (time * kMillisecond / steps) : at,
                        [step, left = steps - n + 1](Controls& c) { step(c.motion, left); }});
+    }
 }
 
 std::uint32_t button_named(std::istringstream& in) {
     std::string word;
     in >> word;
-    for (const auto& b : kButtons)
+    for (const auto& b : kButtons) {
         if (word == b.name)
             return b.value;
+    }
     throw std::invalid_argument("no button is called \"" + word + "\"");
 }
 
@@ -131,13 +134,14 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (what != "press")
             out.push_back({what == "push" ? at + kShort : at, [b](Controls& c) { c.buttons &= ~b; }});
     } else if (what == "touch" || what == "tap") {
-        const auto x = static_cast<std::uint16_t>(2 * number(in, 959)),
-                   y = static_cast<std::uint16_t>(2 * number(in, 543));
+        const auto x = static_cast<std::uint16_t>(2 * number(in, 959));
+        const auto y = static_cast<std::uint16_t>(2 * number(in, 543));
         const Which finger = which_finger(in);
-        if (finger.back && (y < Controls::kBackTop || y > Controls::kBackBottom))
+        if (finger.back && (y < Controls::kBackTop || y > Controls::kBackBottom)) {
             throw std::invalid_argument("the pad on the back is behind lines " +
                                         std::to_string(Controls::kBackTop / 2) + " to " +
                                         std::to_string(Controls::kBackBottom / 2));
+        }
         out.push_back({at, [=](Controls& c) { finger.of(c) = {true, x, y}; }});
         if (what == "tap")
             out.push_back({at + kShort, [=](Controls& c) { finger.of(c).down = false; }});
@@ -181,19 +185,22 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
             throw std::invalid_argument("the HDMI cable goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.hdmi_cable = in; }});
     } else if (what == "memory") {
-        std::string stick, where;
+        std::string stick;
+        std::string where;
         in >> stick >> where;
         if (stick != "stick" || (where != "in" && where != "out"))
             throw std::invalid_argument("the memory stick goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
     } else if (what == "sd") {  // in the same slot
-        std::string card, where;
+        std::string card;
+        std::string where;
         in >> card >> where;
         if (card != "card" || (where != "in" && where != "out"))
             throw std::invalid_argument("the SD card goes in or out");
         out.push_back({at, [in = where == "in"](Controls& c) { c.memory_stick = in; }});
     } else if (what == "tilt") {
-        const std::int16_t pitch = degrees(in, 90), roll = degrees(in, 180);
+        const std::int16_t pitch = degrees(in, 90);
+        const std::int16_t roll = degrees(in, 180);
         move(out, at, duration(in), [pitch, roll](Controls::Motion& m, int left) {
             m.pitch = static_cast<std::int16_t>(m.pitch + (pitch - m.pitch) / left);
             m.roll = static_cast<std::int16_t>(m.roll + (roll - m.roll) / left);
@@ -211,7 +218,8 @@ void parse_line(const std::string& line, std::vector<Change>& out) {
         if (side != "left" && side != "right")
             throw std::invalid_argument("there is a left stick and a right one");
         const unsigned first = side == "right" ? 2 : 0;
-        const auto x = static_cast<std::uint8_t>(number(in, 255)), y = static_cast<std::uint8_t>(number(in, 255));
+        const auto x = static_cast<std::uint8_t>(number(in, 255));
+        const auto y = static_cast<std::uint8_t>(number(in, 255));
         out.push_back({at, [first, x, y](Controls& c) {
                            c.sticks[first] = x;
                            c.sticks[first + 1] = y;
@@ -236,15 +244,16 @@ std::vector<InputStep> parse_input_script(const std::string& text, const Control
             throw std::invalid_argument("line " + std::to_string(n) + ": " + e.what());
         }
     }
-    std::stable_sort(changes.begin(), changes.end(), [](const Change& a, const Change& b) { return a.at < b.at; });
+    std::ranges::stable_sort(changes, [](const Change& a, const Change& b) { return a.at < b.at; });
     std::vector<InputStep> out;
     Controls now = start;
     for (const Change& change : changes) {
         change.make(now);
-        if (!out.empty() && out.back().at == change.at)
+        if (!out.empty() && out.back().at == change.at) {
             out.back().controls = now;
-        else
+        } else {
             out.push_back({change.at, now});
+        }
     }
     return out;
 }

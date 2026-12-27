@@ -33,7 +33,7 @@ private:
     K0rRegisters& registers_;
     K0rInterruptUnit& interrupts_;
     Scheduler& scheduler_;
-    std::array<std::uint16_t, 16> levels_;
+    std::array<std::uint16_t, 16> levels_{};
     std::uint64_t event_ = 0;
     bool timed_ = false;
 };

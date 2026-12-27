@@ -24,7 +24,7 @@ public:
     void end_bus_reset() override;
     bool fall_back() override;
     bool wants_frames() const override { return false; }
-    void start_of_frame(unsigned) override {}
+    void start_of_frame(unsigned /*number*/) override {}
     Answer setup(std::span<const std::uint8_t, 8> packet) override;
     Answer in(unsigned endpoint, Bytes& packet) override;
     Answer out(unsigned endpoint, ByteSpan packet) override;

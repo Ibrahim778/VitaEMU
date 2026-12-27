@@ -33,7 +33,9 @@ void map_settings_blocks(Bus& bus) {
     const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
     };
-    constexpr Kind W = Kind::WriteOnly, RW = Kind::ReadWrite, Zero = Kind::ReadZero;
+    constexpr Kind W = Kind::WriteOnly;
+    constexpr Kind RW = Kind::ReadWrite;
+    constexpr Kind Zero = Kind::ReadZero;
     const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last, Kind kind = Kind::ReadWrite) {
         for (Addr at = first; at <= last; at += 4)
             registers.emplace(at, kind);
@@ -47,9 +49,10 @@ void map_settings_blocks(Bus& bus) {
     map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
     // The audio blocks: docs/hardware/audio.md. The mixers, the clocks and I2S 7 are in map_lowio.
     static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4"};
-    for (Addr n = 0; n < std::size(kI2s); n++)
+    for (Addr n = 0; n < std::size(kI2s); n++) {
         map(0xE0420000 + 0x10000 * n, kI2s[n],
             {{0x04, RW}, {0x10, RW}, {0x14, Zero}, {0x18, RW}, {0x20, RW}, {0x24, RW}, {0xF8, RW}});
+    }
     map(0xE04D0000, "s/pdif", {{0x00, RW}, {0x1C, RW}});
     map(0xE04D2000, "s/pdif, transmitter", {{0x00, RW}});
     map(0xE04D3000, "s/pdif, clock", range({{0x00, RW}}, 0x200, 0x248));
@@ -155,7 +158,8 @@ VitaMachine::VitaMachine(const MachineOptions& options)
     // The ARM's address space: the scratch buffer twice, DRAM and a second bank of it,
     // its own devices, and the objects the Cmep's bus has for GPIO 0, the UARTs,
     // pervasive, the first DDR controller and the eMMC's SD controller.
-    const std::shared_ptr<Ram> scratch = cmep.secure_ram0(), dram = cmep.dram();
+    const std::shared_ptr<Ram> scratch = cmep.secure_ram0();
+    const std::shared_ptr<Ram> dram = cmep.dram();
     arm_bus.map_ram(armmap::scratch, scratch, 0, scratch->bytes().size(), "scratch buffer");
     arm_bus.map_ram(armmap::scratch_alias, scratch, 0, scratch->bytes().size(), "scratch buffer (0x1F000000)");
     arm_bus.map_ram(armmap::dram, dram, 0, dram->bytes().size(), "dram");
@@ -186,9 +190,10 @@ VitaMachine::VitaMachine(const MachineOptions& options)
         arm_bus.map_device(armmap::uart0 + 0x10000 * port, 0x100, cmep.uart_ptr(port));
     arm_bus.map_device(armmap::pervasive, 0x11000, cmep.pervasive_ptr());
     arm_bus.map_device(armmap::ddrc0, 0x10000, cmep.ddrc_ptr());
-    if (dram2_)
+    if (dram2_) {
         arm_bus.map_device(armmap::ddrc1, 0x10000,
                            std::make_shared<Ddrc>(std::uint8_t{0x01}, std::uint8_t{0x14}, "ddrc 1"));
+    }
     // The eMMC's controller goes on writing through the Cmep's bus. The other two, for the
     // game card and the Wi-Fi chip, have nothing in them.
     arm_bus.map_device(armmap::sdif0, 0x100, cmep.sdif_ptr());
@@ -256,9 +261,10 @@ VitaMachine::VitaMachine(const MachineOptions& options)
         cores_[n]->on_shared_maintenance = [this, n](const ArmMaintenance& what) {
             if (what.what == ArmMaintenance::What::Code)
                 return;  // they share it
-            for (unsigned other = 0; other < cores_.size(); other++)
+            for (unsigned other = 0; other < cores_.size(); other++) {
                 if (other != n)
                     cores_[other]->apply(what);
+            }
         };
         cmep.diag.name_processor(kArm0 + n, "core " + std::to_string(n));
     }
@@ -293,10 +299,11 @@ void VitaMachine::map_lowio() {
         return [this, interrupt](bool level) { gic_->set_line(interrupt, level); };
     };
     static constexpr unsigned kGpioInterrupt[2][5] = {{248, 249, 250, 251, 252}, {253, 254, 49, 50, 51}};
-    for (unsigned port = 0; port < 2; port++)
+    for (unsigned port = 0; port < 2; port++) {
         cmep.gpio(port).on_interrupt = [this, port](unsigned word, bool level) {
             gic_->set_line(kGpioInterrupt[port][word], level);
         };
+    }
     arm_bus.map_device(armmap::gpio1, 0x100, cmep.gpio_ptr(1));
     arm_bus.map_device(armmap::spi0, 0x100, cmep.spi_ptr());
     // Which interrupt controller 1 has is not known, and nobody asks for it.
@@ -347,7 +354,8 @@ void VitaMachine::map_lowio() {
     };
     map_vip();
     const auto codec = codec_ = std::make_shared<AudioCodec>();
-    const auto clocks = audio_clocks(), speakers = speaker_port();
+    const auto clocks = audio_clocks();
+    const auto speakers = speaker_port();
     i2c_[0]->attach(AudioCodec::kAddress, codec);
     arm_bus.map_device(0xE04DC000, 0x1000, clocks);
     arm_bus.map_device(0xE0490000, 0x1000, speakers);
@@ -379,13 +387,14 @@ void VitaMachine::map_lowio() {
     for (unsigned n = 0; n < 2; n++) {
         const auto sensor = std::make_shared<CameraSensor>(n == 1);
         i2c_[n]->attach(CameraSensor::kAddress, sensor);
-        if (options_.scene)
+        if (options_.scene) {
             sensor->look_at(options_.scene, [this] {
                 if (!motion_)
                     return ConsoleAxes(MotionPose{}.axes());
                 run_motion(now());
                 return motion_->axes();
             });
+        }
         const auto receiver = make_csi_receiver();
         const auto port = std::make_shared<CameraPort>(n, receiver, arm_bus, cmep.diag, scheduler);
         port->period = [sensor]() -> std::optional<Picoseconds> {
@@ -416,17 +425,19 @@ void VitaMachine::map_lowio() {
             for (const auto& mixer : sound->mixers)
                 mixer->before_change = catch_up;
         }
-        if (n == 6)
+        if (n == 6) {
             dmac->on_fifo_write = [this](Addr at, ByteSpan data) {
                 if (at != armmap::debug_sdio1)  // the FIFO of function 1, at offset 0
                     return false;
                 debug_sdio_[1]->fifo_write(data);
                 return true;
             };
-        if (n == 6)
+        }
+        if (n == 6) {
             dmac->on_fifo_read = [this](Addr at, std::size_t size) {
                 return at == armmap::debug_sdio1 ? debug_sdio_[1]->fifo_read(size) : std::nullopt;
             };
+        }
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) {
             gic_->set_line(first + l, level);
@@ -438,7 +449,8 @@ void VitaMachine::map_lowio() {
 
 void VitaMachine::map_display() {
     // Each head's clock is made by its words in pervasive. Nothing is connected to HDMI before attach_hdmi.
-    static constexpr unsigned kDsiInterrupt[2] = {213, 210}, kIftuInterrupt[2] = {204, 206};
+    static constexpr unsigned kDsiInterrupt[2] = {213, 210};
+    static constexpr unsigned kIftuInterrupt[2] = {204, 206};
     for (unsigned head = 0; head < 2; head++) {
         iftu_[head] = std::make_shared<IftuHead>(head, arm_bus, cmep.diag);
         dsi_[head] = std::make_shared<Dsi>(head, 0, cmep.diag, scheduler, [this] { return now(); });
@@ -532,7 +544,7 @@ void VitaMachine::time_devices() {
     cmep.sdif().time_commands();
     for (SpiMaster* const spi : {motion_spi_.get(), panel_spi_.get()})
         spi->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
-    for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+    for (unsigned port = 0; port < cmepmap::uart_ports; port++) {
         cmep.uart(port).take_time([this] { return now(); },
                                   [this, port]() -> Picoseconds {
                                       // 48 MHz by 16 and by the lower half: 26 makes 115,200 baud. A start, eight bits,
@@ -540,6 +552,7 @@ void VitaMachine::time_devices() {
                                       const std::uint32_t clock = cmep.pervasive().peek(0x5000 + 4 * port);
                                       return clock >> 16 & 1 ? 10 * kSecond * 16 * (clock & 0xFFFF) / 48'000'000 : 0;
                                   });
+    }
 }
 
 void VitaMachine::time_arm_caches() {
@@ -589,11 +602,12 @@ void VitaMachine::report_bus_errors() {
             return true;
         };
     }
-    for (std::size_t n = 0; n < dmacs_.size(); n++)
+    for (std::size_t n = 0; n < dmacs_.size(); n++) {
         dmacs_[n]->on_unanswered = [lost, who = BusErrors::dmac(static_cast<unsigned>(n)),
                                     name = std::string(dmacs_[n]->name())](Addr at, bool write) {
             lost(who, name, at, write, false);
         };
+    }
     cmep.bigmac().report_bus_errors();  // in words of its own: whether the ARM hears of it is not known
 }
 
@@ -719,9 +733,10 @@ VitaMachine::Adapter::Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& t
     network.on_frame = [this](ByteSpan frame) { chip->receive(frame); };
     network.attached(machine.scheduler,
                      {[&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); }});
-    if (machine.timed_devices_)
+    if (machine.timed_devices_) {
         chip->take_time(
             machine.scheduler, [&machine] { return machine.now(); }, [&machine] { machine.wake_ends_slice(); });
+    }
     chip->set_cable(true);
     chip->set_powered(true);
     if (machine.through_hub_) {
@@ -768,9 +783,11 @@ void VitaMachine::map_psp() {
     cmep.diag.mask_range(pspmap::scratchpad, pspmap::scratchpad_size);
     cmep.diag.name_processor(kPsp0, "psp");
     kermit_->on_arm_interrupt = [this](unsigned line) {
-        if (line >= kPspArmLines)
-            return cmep.diag.stop("unknown line", "the PSP raised line " + std::to_string(line) +
-                                                      " to the ARM, whose interrupt would be one of Venezia's");
+        if (line >= kPspArmLines) {
+            cmep.diag.stop("unknown line", "the PSP raised line " + std::to_string(line) +
+                                               " to the ARM, whose interrupt would be one of Venezia's");
+            return;
+        }
         gic_->set_line(kPspInterrupt + line, true);  // a pulse
         gic_->set_line(kPspInterrupt + line, false);
     };
@@ -791,9 +808,10 @@ void VitaMachine::on_psp_words() {
                        !(p.peek(Pervasive::kPspClockOn) & 1) || !(p.peek(Pervasive::kPspBusClockOn) & 1);
     if (!held) {  // while it is held the GPU's drivers may do with the clock what they like
         const std::uint32_t select = p.peek(Pervasive::kCompatClock);
-        if (select != 0 && select != 2)
-            return cmep.diag.stop("unknown clock setting",
-                                  "the compatibility clock register holds " + std::to_string(select));
+        if (select != 0 && select != 2) {
+            cmep.diag.stop("unknown clock setting", "the compatibility clock register holds " + std::to_string(select));
+            return;
+        }
         kermit_->set_compat_clock(select ? 222'000'000 : Kermit::kCompatHz);
     }
     kermit_->set_hold(still);
@@ -855,9 +873,10 @@ void VitaMachine::wire_resets() {
             return;
         if (word == 0x1060 || (word >= 0x10C0 && word <= 0x10F0))
             catch_up_sound_();
-        for (const Addr at : it->second)
+        for (const Addr at : it->second) {
             if (Device* const block = arm_bus.device(at))
                 block->reset();
+        }
     };
 }
 
@@ -873,7 +892,7 @@ void VitaMachine::attach_memory_stick(std::shared_ptr<BlockDevice> storage) {
 
 void VitaMachine::attach_memory_card(std::shared_ptr<BlockDevice> storage, CardAuth card) {
     slot_is_free();
-    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, std::move(card));
+    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, card);
 }
 
 void VitaMachine::attach_sd_card(std::shared_ptr<BlockDevice> storage) {
@@ -895,28 +914,32 @@ void VitaMachine::let_sd_card_in() {
         const std::size_t end = std::min(at + 0x200, dram.size());
         return !skip_card_check(dram.subspan(at, end - at)).empty();
     };
-    if (card_check_.empty() || !std::all_of(card_check_.begin(), card_check_.end(), stands))
+    if (card_check_.empty() || !std::ranges::all_of(card_check_, stands))
         card_check_ = skip_card_check(dram);
-    for (const std::size_t at : card_check_)
+    for (const std::size_t at : card_check_) {
         for (const auto& core : cores_)
             core->apply({ArmMaintenance::What::Code, static_cast<Addr>(armmap::dram + (at & ~std::size_t{31}))});
-    if (!std::exchange(sd_card_said_, true))
+    }
+    if (!std::exchange(sd_card_said_, true)) {
         cmep.event("sd card",
                    card_check_.empty()
                        ? "this firmware's memory card driver is not the one of 3.65 or 4.00: it will refuse the card"
                        : "the firmware's memory card driver takes it");
+    }
 }
 
 void VitaMachine::put_driver_in() {
     const bool in = !put_adapter_driver(cmep.dram()->bytes()).empty();
-    if (in)
+    if (in) {
         for (const auto& core : cores_)
             core->apply({ArmMaintenance::What::Code, std::nullopt});
-    if (!std::exchange(sd_driver_said_, true))
+    }
+    if (!std::exchange(sd_driver_said_, true)) {
         cmep.event(
             "sd adapter",
             in ? "its driver is in the place of the firmware's memory card driver"
                : "this firmware's memory card driver is not like the one of 3.65: the adapter's cannot take its place");
+    }
 }
 
 void VitaMachine::set_memory_stick(bool in) {
@@ -951,10 +974,11 @@ void VitaMachine::set_pixel_clock(unsigned head) {
 void VitaMachine::set_hdmi_cable(bool in) {
     if (in && !hdmi_)
         throw std::logic_error("VitaMachine: no HDMI transmitter for the cable");
-    if (in)
+    if (in) {
         hdmi_->plug(hdmi_monitor_edid());
-    else if (hdmi_)
+    } else if (hdmi_) {
         hdmi_->unplug();
+    }
 }
 
 const char* VitaMachine::hdmi_dark() const { return hdmi_ ? hdmi_->dark() : "there is no HDMI transmitter"; }
@@ -1033,9 +1057,10 @@ void VitaMachine::keep(unsigned head, Lines lines) {
     } else if (kept.width != now.width || kept.height != now.height) {
         kept = std::move(now);
     } else {
-        for (std::size_t row = lines == Lines::Lower; row < now.height; row += 2)
+        for (std::size_t row = lines == Lines::Lower; row < now.height; row += 2) {
             std::copy_n(now.pixels.begin() + static_cast<std::ptrdiff_t>(row * now.width), now.width,
                         kept.pixels.begin() + static_cast<std::ptrdiff_t>(row * now.width));
+        }
     }
 }
 
@@ -1179,9 +1204,11 @@ KeptMemory VitaMachine::kept_memory() const {
 }
 
 void VitaMachine::power_from_cp(bool restart) {
-    if (!ernie_)
-        return cmep.diag.stop("cp", std::string("the kit has its communication processor ") +
-                                        (restart ? "restart it" : "switch it off") + ": that takes --syscon firmware");
+    if (!ernie_) {
+        cmep.diag.stop("cp", std::string("the kit has its communication processor ") +
+                                 (restart ? "restart it" : "switch it off") + ": that takes --syscon firmware");
+        return;
+    }
     if (ernie_ready_)
         run_syscon(now());
     cmep.event("cp", restart ? "it restarts the kit" : "it switches the kit off");
@@ -1208,7 +1235,7 @@ bool VitaMachine::wait_for_soc(ErnieBoard& board, Diagnostics& diagnostics, Pico
 void VitaMachine::power_on_syscon() {
     ernie_ready_ = true;
     cmep.diag.select_processor(kSyscon);
-    while (!ernie_->soc_on() && ernie_->step())
+    while (!ernie_->soc_on() && ernie_->step()) {
         if (ernie_->now() > kSocPatience) {
             const Battery& battery = ernie_->battery();
             const bool flat = battery.percent < 15 && !battery.charger && !battery.usb;  // 3.65's syscon wants about 12
@@ -1218,6 +1245,7 @@ void VitaMachine::power_on_syscon() {
                     (flat ? ". With so little in the battery it waits for the charger: `0 charger in` in the input"
                           : ""));
         }
+    }
     ernie_->run_until(ernie_->now() + options_.boot_rom_ps);
     cmep.diag.select_processor(kCmep);
     ernie_start_ = ernie_->now();
@@ -1266,7 +1294,8 @@ void VitaMachine::on_syscon_request(bool level) {
 // Everybody sleeps, and the end of a frame may wake one of them: the clock goes to it, or
 // to what is due before.
 void VitaMachine::finish_frame() {
-    const Picoseconds start = scheduler.now(), next = scheduler.until_next_event();
+    const Picoseconds start = scheduler.now();
+    const Picoseconds next = scheduler.until_next_event();
     const Picoseconds limit = start + std::min(next, kSecond);
     while (frame_open_ && !cmep.diag.stopped() && ernie_->now() - ernie_start_ < limit)
         run_syscon(std::min(limit, ernie_->now() - ernie_start_ + 1'000'000));
@@ -1291,18 +1320,20 @@ std::uint64_t VitaMachine::spent(unsigned processor) {
 
 // Whether an ARM core that is awake has not looked yet what the last event was about.
 bool VitaMachine::stays_close() const {
-    for (unsigned p = kArm0; p < kArmEnd; p++)
+    for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (unlooked_[p - kArm0] && !asleep_[p])
             return true;
+    }
     return false;
 }
 
 // Not much further than the one that is behind.
 std::uint64_t VitaMachine::close(unsigned processor) const {
     Picoseconds first = UINT64_MAX;
-    for (unsigned p = kArm0; p < kArmEnd; p++)
+    for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (p != processor && !asleep_[p])
             first = std::min(first, time_[p]);
+    }
     const std::uint64_t behind = first > time_[processor] ? (first - time_[processor]) / arm_instruction_ : 0;
     return std::min(std::min(behind, options_.arm_together) + kClose, std::max(options_.arm_together, kClose));
 }
@@ -1314,9 +1345,10 @@ std::uint64_t VitaMachine::slice(unsigned processor) const {
         return kVeneziaSlice;
     if (processor == kPsp)
         return kPspSlice;
-    for (unsigned p = kArm0; p < kArmEnd; p++)
+    for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (p != processor && !asleep_[p])
             return stays_close() ? close(processor) : options_.arm_together;
+    }
     return awake(kCmep) || awake(kVenezia) || awake(kVip) || awake(kPsp) || frame_open_ ? kSharedSlice
                                                                                         : options_.arm_slice;
 }
@@ -1343,9 +1375,10 @@ std::uint64_t VitaMachine::turns_alone(unsigned processor) const {
     if (frame_open_ ||
         (processor == kVip && vip_instruction_ != vip_instruction_at_most()))  // else its turns begin by the clock
         return kVeneziaSlice;
-    for (unsigned p = 0; p < kProcessors; p++)
+    for (unsigned p = 0; p < kProcessors; p++) {
         if (p != processor && awake(p))
             return kVeneziaSlice;
+    }
     Picoseconds until = next_second_;
     if (ernie_)
         until = std::min(until, ernie_->now() - ernie_start_ + kIdleSyscon);
@@ -1360,14 +1393,16 @@ std::uint64_t VitaMachine::turns_alone(unsigned processor) const {
 // Inside the sender's run. With the others asleep, and none of them for an event, only their event registers
 // are set, and the sender runs on.
 void VitaMachine::on_sev(unsigned sender) {
-    for (unsigned p = kArm0; p < kArmEnd; p++)
+    for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (p != sender && (!asleep_[p] || cores_[p - kArm0]->awaits_event())) {
             sev_ = true;
             return;
         }
-    for (unsigned p = kArm0; p < kArmEnd; p++)
+    }
+    for (unsigned p = kArm0; p < kArmEnd; p++) {
         if (p != sender)
             cores_[p - kArm0]->signal_event();
+    }
     cores_[sender - kArm0]->sev_ends_nothing();
 }
 
@@ -1397,14 +1432,15 @@ Picoseconds VitaMachine::now() {
 }
 
 void VitaMachine::wake_ends_slice() {
-    if (is_arm(running_))
+    if (is_arm(running_)) {
         cores_[running_ - kArm0]->end_run();
-    else if (running_ == kCmep)
+    } else if (running_ == kCmep) {
         cmep.cpu.end_run();
-    else if (running_ == kVenezia)
+    } else if (running_ == kVenezia) {
         venezia_->end_turn();
-    else if (running_ == kVip)
+    } else if (running_ == kVip) {
         vip_->end_turn();
+    }
 }
 
 void VitaMachine::on_cmep_reset(bool held) {
@@ -1496,22 +1532,23 @@ void VitaMachine::annotate(MachineEvent& event) {
         event.time = now();
     }
     if (event.kind == "progress") {
-        const unsigned code = static_cast<unsigned>(std::stoul(event.text, nullptr, 16));
+        const auto code = static_cast<unsigned>(std::stoul(event.text, nullptr, 16));
         progress_.push_back(Progress{event.source, code, event.instruction, event.time});
         if (until_ && code == *until_)
             reached_ = true;
     } else if (event.kind == "arm reset") {
         // Acted on when the slice is over: a core cannot be reset from inside its own
         // run, and the ARM can reach this register too.
-        const std::uint32_t value = static_cast<std::uint32_t>(std::stoul(event.text, nullptr, 16));
-        if (value == kHoldValue)
+        const auto value = static_cast<std::uint32_t>(std::stoul(event.text, nullptr, 16));
+        if (value == kHoldValue) {
             reset_write_ = ResetWrite::Hold;
-        else if (value != 0)
+        } else if (value != 0) {
             cmep.diag.stop("unknown reset setting",
                            "ARM reset register written with " + event.text +
                                ": only all four cores held (0x0001000f) and all released (0) are modelled");
-        else if (reset_word_ == kHoldValue)
+        } else if (reset_word_ == kHoldValue) {
             reset_write_ = ResetWrite::Release;
+        }
         reset_word_ = value;
     }
 }
@@ -1563,11 +1600,12 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
             const Kermit::Slice ran = kermit_->run_core(time_[kPsp], count);
             result = {ran.cycles, ran.reason};
             psp_time = ran.time;
-        } else
+        } else {
             result = processor == kCmep      ? cmep.cpu.run(count)
                      : processor == kVenezia ? venezia_->run(count)
                      : processor == kVip     ? vip_->run(count)
                                              : cores_[processor - kArm0]->run_to_branch(count, most);
+        }
     } catch (...) {
         running_ = kNobody;
         cmep.diag.select_processor(0);
@@ -1593,7 +1631,8 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
 // The machine's clock is the time every awake processor has reached. With none awake
 // it is the latest time any of them got to before it slept.
 void VitaMachine::advance_clock() {
-    Picoseconds awake = UINT64_MAX, latest = 0;
+    Picoseconds awake = UINT64_MAX;
+    Picoseconds latest = 0;
     const std::uint32_t can_run = runnable_ones();
     for (unsigned p = 0; p < kProcessors; p++) {
         if (!(can_run >> p & 1))
@@ -1685,16 +1724,18 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
         // on, and then the lowest number.
         const Picoseconds now = scheduler.now();
         std::uint32_t asleep_still = 0;  // a bit for each
-        bool ran = false, on = syscon_until(now);
+        bool ran = false;
+        bool on = syscon_until(now);
         while (on) {
             wake(now, asleep_still);
             unsigned p = kNobody;
             const std::uint32_t can_run = runnable_ones();
-            for (unsigned n = 0; n < kProcessors; n++)
+            for (unsigned n = 0; n < kProcessors; n++) {
                 if (can_run >> n & 1 && !asleep_[n] &&
                     (p == kNobody || time_[n] < time_[p] ||
                      (time_[n] == time_[p] && (woken_ >> n & 1) > (woken_ >> p & 1))))
                     p = n;
+            }
             if (p == kNobody)
                 break;
             // It has been brought to `now` already, and only an open frame has more to do there.
@@ -1706,7 +1747,8 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
             woken_ &= ~(1u << p);
             // What is due on the clock comes after the same instruction however long the turns are.
             // An ARM core's turn is so many clocks, those of the instructions that it is to have.
-            const std::uint64_t each = is_arm(p) ? arm_instruction_ / arm_clock_ : 1, allowed = max_instructions - done;
+            const std::uint64_t each = is_arm(p) ? arm_instruction_ / arm_clock_ : 1;
+            const std::uint64_t allowed = max_instructions - done;
             const std::uint64_t wanted =
                 each * ((p == kVenezia || p == kVip) && !asleep_still ? turns_alone(p) : slice(p));
             const std::uint64_t left =

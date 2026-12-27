@@ -53,7 +53,7 @@ public:
     // part are set to, in the driver's order; background: what the picture has where nothing is drawn.
     using Details = std::array<std::uint32_t, 64>;
     struct Background {
-        std::array<std::uint32_t, 3> state;  // its programs
+        std::array<std::uint32_t, 3> state{};  // its programs
         std::uint32_t width = 0,
                       height = 0;  // in pixels, across which its texture coordinates go from 0 to 1; 0: not so
     };
@@ -63,10 +63,10 @@ public:
         std::uint32_t draw, shape;
         bool keeps;
     };
-    std::uint64_t scene(Addr directory, std::uint32_t target, const Background& background, const Details& details,
+    std::uint64_t scene(Addr directory, std::uint32_t of, const Background& background, const Details& details,
                         const CodeBases& bases, const Part* part = nullptr);
     // The pages that the draws need which wait, on their own
-    std::vector<Page> pages(Addr directory, std::uint32_t target);
+    std::vector<Page> pages(Addr directory, std::uint32_t of);
 
     // Apart: scene() only prepares a picture, and another thread draws it: one the small ones (quick),
     // which geometry is made from, one all others. A picture waits for those before it that it
@@ -140,11 +140,11 @@ private:
     struct Job;
     struct Hand;  // what a thread that draws pictures has for itself
 
-    void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned words);
+    static void state_block(GpuView& memory, State& state, std::uint32_t at, unsigned count);
     void draw(GpuView& memory, const CodeBases& bases, Target& target, const std::array<std::uint32_t, 6>& words,
               GeometryTime::Draw& work);
     // Of the last draw or of any; pages: gets those that it needs
-    void measure(Target& target, std::size_t draw, std::vector<Page>* pages);
+    void measure(Target& target, std::size_t number, std::vector<Page>* pages);
     // Takes those that come before a part's end from a target
     std::vector<Draw> first_draws(Target& target, const Part& part);
     // each_tile: gets the program if it asks for the tile, so that it has to run again for each
@@ -154,11 +154,11 @@ private:
                                             const UsseMachine::Uniforms& uniforms, const Elsewhere& elsewhere,
                                             TextureCache::Later* later);
     // own: the picture that is given this as its background, and that
-    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of,
+    Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
                     TextureCache::Later& later, const Picture* own = nullptr, const Background* background = nullptr,
                     bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
-    void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
+    static void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
     void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);

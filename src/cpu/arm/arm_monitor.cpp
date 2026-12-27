@@ -118,13 +118,14 @@ void ArmMonitor::settle(const ArmCounts& now) {
 void ArmMonitor::check() const {
     if (!(control_ & kEnable))
         return;
-    for (unsigned n = 0; n < kEvents; n++)
+    for (unsigned n = 0; n < kEvents; n++) {
         if ((enabled_ >> n & 1) && !count_of(counters_[n].event, {})) {
             char text[80];
             std::snprintf(text, sizeof text, "the performance monitor is to count event 0x%02x, which is not modelled",
                           counters_[n].event);
             throw Refused(text);
         }
+    }
 }
 
 ArmMonitor::Counter& ArmMonitor::selected() {
@@ -134,10 +135,12 @@ ArmMonitor::Counter& ArmMonitor::selected() {
 }
 
 bool ArmMonitor::needs_code() const {
-    if (control_ & kEnable)
-        for (unsigned n = 0; n < kEvents; n++)
+    if (control_ & kEnable) {
+        for (unsigned n = 0; n < kEvents; n++) {
             if ((enabled_ >> n & 1) && from_code(counters_[n].event))
                 return true;
+        }
+    }
     return false;
 }
 
@@ -164,9 +167,10 @@ void ArmMonitor::write(unsigned which, std::uint32_t value, const ArmCounts& now
     switch (which) {
     case 0xC0:
         control_ = value & kKept;
-        if (value & kResetEvents)
+        if (value & kResetEvents) {
             for (Counter& c : counters_)
                 c.value = 0;
+        }
         if (value & kResetCycles) {
             cycles_.value = 0;
             part_ = 0;
@@ -176,10 +180,11 @@ void ArmMonitor::write(unsigned which, std::uint32_t value, const ArmCounts& now
     case 0xC2: enabled_ &= ~value; break;
     case 0xC3: overflow_ &= ~value; break;
     case 0xC4:
-        for (unsigned n = 0; n < kEvents; n++)
+        for (unsigned n = 0; n < kEvents; n++) {
             if ((value >> n & 1) && counters_[n].event == 0 && (control_ & kEnable) && (enabled_ >> n & 1) &&
                 ++counters_[n].value == 0)
                 overflow_ |= 1u << n;
+        }
         break;
     case 0xC5: select_ = value & 0x1F; break;
     case 0xD0:

@@ -75,7 +75,8 @@ bool AvcWriter::macroblock(AvcSlice::Tables& tables) {
     const std::uint8_t* info = take(tables[AvcSlice::kMacroblocks], 16);
     if (!info)
         return false;
-    const unsigned type = info[1], others = predicted_ ? kPTypes : 0;
+    const unsigned type = info[1];
+    const unsigned others = predicted_ ? kPTypes : 0;
     if (info[0] > (predicted_ ? 1 : 0))
         return false;
     if (info[0]) {
@@ -89,7 +90,8 @@ bool AvcWriter::macroblock(AvcSlice::Tables& tables) {
             ue(skipped_);
         skipped_ = 0;
         ue(type);
-        const bool intra = type >= others, intra16 = intra && type - others >= kI16x16;
+        const bool intra = type >= others;
+        const bool intra16 = intra && type - others >= kI16x16;
         if (intra) {
             if (!intra16) {
                 const std::uint8_t* modes = take(tables[AvcSlice::kIntraModes], 16);
@@ -171,7 +173,8 @@ bool AvcWriter::luma(AvcSlice::Tables& tables, bool intra16, unsigned pattern, s
             return false;
     }
     for (unsigned i = 0; i < 16; i++) {
-        const unsigned x = (i & 1) | (i >> 1 & 2), y = (i >> 1 & 1) | (i >> 2 & 2);
+        const unsigned x = (i & 1) | (i >> 1 & 2);
+        const unsigned y = (i >> 1 & 1) | (i >> 2 & 2);
         unsigned count = 0;
         if (pattern >> (i / 4) & 1) {
             const std::int16_t* from = next(coded >> i & 1);
@@ -186,7 +189,8 @@ bool AvcWriter::luma(AvcSlice::Tables& tables, bool intra16, unsigned pattern, s
 }
 
 bool AvcWriter::chroma(AvcSlice::Tables& tables, unsigned pattern, std::uint32_t coded) {
-    std::int16_t dc[2][4] = {}, ac[2][4][16] = {};
+    std::int16_t dc[2][4] = {};
+    std::int16_t ac[2][4][16] = {};
     for (unsigned c = 0; pattern && c < 2; c++) {
         AvcSlice::Room& room = tables[AvcSlice::kCb + c];
         const bool some = coded >> (25 + c) & 1;
@@ -199,18 +203,20 @@ bool AvcWriter::chroma(AvcSlice::Tables& tables, unsigned pattern, std::uint32_t
             if (some)
                 std::memcpy(dc[c], at, 8);
         }
-        for (unsigned i = 0; i < 4; i++)
+        for (unsigned i = 0; i < 4; i++) {
             if (blocks >> i & 1) {
                 const std::uint8_t* at = take(room, 32);
                 if (!at)
                     return false;
                 std::memcpy(ac[c][i], at, 32);
             }
+        }
     }
-    for (unsigned c = 0; pattern && c < 2; c++)
+    for (unsigned c = 0; pattern && c < 2; c++) {
         if (!block(dc[c], -1, 4))
             return false;
-    for (unsigned c = 0; c < 2; c++)
+    }
+    for (unsigned c = 0; c < 2; c++) {
         for (unsigned i = 0; i < 4; i++) {
             unsigned count = 0;
             if (pattern == 2) {
@@ -221,6 +227,7 @@ bool AvcWriter::chroma(AvcSlice::Tables& tables, unsigned pattern, std::uint32_t
             }
             counted(1 + c, i & 1, i >> 1, count);
         }
+    }
     return true;
 }
 
@@ -228,7 +235,10 @@ bool AvcWriter::chroma(AvcSlice::Tables& tables, unsigned pattern, std::uint32_t
 // of chroma DC.
 bool AvcWriter::block(const std::int16_t* from, int context, unsigned count) {
     std::int32_t level[16];  // from the highest frequency down
-    unsigned run[16], total = 0, zeros = 0, ones = 0;
+    unsigned run[16];
+    unsigned total = 0;
+    unsigned zeros = 0;
+    unsigned ones = 0;
     for (unsigned at = count; at-- > 0;) {
         const unsigned place = at + (count == 15);
         const std::int32_t value = from[count == 4 ? place : kZigzag[place]];
@@ -255,7 +265,8 @@ bool AvcWriter::block(const std::int16_t* from, int context, unsigned count) {
         std::int32_t code = level[i] > 0 ? 2 * level[i] - 2 : -2 * level[i] - 1;
         if (i == ones && ones < 3)
             code -= 2;
-        unsigned prefix, size = suffix;
+        unsigned prefix;
+        unsigned size = suffix;
         std::int32_t rest;
         if (suffix == 0 && code < 14) {
             prefix = static_cast<unsigned>(code);
@@ -302,8 +313,10 @@ void AvcWriter::end() {
 }
 
 int AvcWriter::context(unsigned plane, unsigned x, unsigned y) const {
-    const bool beside = x > 0 || (column_ > 0 && done_ > 0), over = y > 0 || done_ >= width_;
-    const int a = left_[kPlaneAt[plane] + y], b = above_[column_][kPlaneAt[plane] + x];
+    const bool beside = x > 0 || (column_ > 0 && done_ > 0);
+    const bool over = y > 0 || done_ >= width_;
+    const int a = left_[kPlaneAt[plane] + y];
+    const int b = above_[column_][kPlaneAt[plane] + x];
     return beside && over ? (a + b + 1) >> 1 : beside ? a : over ? b : 0;
 }
 

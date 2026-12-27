@@ -19,9 +19,10 @@ struct FormatError : std::runtime_error {
 };
 
 inline ByteSpan sub(ByteSpan data, std::uint64_t off, std::uint64_t size) {
-    if (off > data.size() || size > data.size() - off)
+    if (off > data.size() || size > data.size() - off) {
         throw FormatError("read of " + std::to_string(size) + " bytes at offset " + std::to_string(off) +
                           " is outside a " + std::to_string(data.size()) + "-byte buffer");
+    }
     return data.subspan(static_cast<std::size_t>(off), static_cast<std::size_t>(size));
 }
 

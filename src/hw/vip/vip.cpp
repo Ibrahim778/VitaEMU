@@ -55,10 +55,14 @@ public:
     std::uint32_t read(Addr offset, unsigned size) override { return owner_.read(offset, size); }
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         for (unsigned core = 0; core < kCores && size == 4; core++) {
-            if (offset == kFrom + 4 * core)
-                return owner_.set_from(core, owner_.from_[core] | value);
-            if (offset == kTo + 4 * core)
-                return owner_.taken(core, value);
+            if (offset == kFrom + 4 * core) {
+                owner_.set_from(core, owner_.from_[core] | value);
+                return;
+            }
+            if (offset == kTo + 4 * core) {
+                owner_.taken(core, value);
+                return;
+            }
         }
         throw UnmappedOffset(name(), offset);
     }
@@ -94,7 +98,7 @@ public:
     static constexpr std::size_t kWindow = 0x2000;
     static constexpr unsigned kBitsInterrupt = 5, kReadInterrupt = 6, kWriteInterrupt = 9, kScannerInterrupt = 12;
 
-    VipParser(Ram& bank0, Ram& bank1, Diagnostics& diag, std::function<void(unsigned)> raise)
+    VipParser(Ram& bank0, Ram& bank1, Diagnostics& diag, const std::function<void(unsigned)>& raise)
         : diag_(diag),
           scanner_(bank0.bytes().subspan(kWindow, kWindow),
                    bank1.bytes().subspan(VipControl::kTurned, VipControl::kTurnedSize),
@@ -109,7 +113,7 @@ public:
     bool write(std::uint32_t reg, std::uint32_t value) override {
         return told([&] { bits(reg) ? bits_.write(reg, value) : scanner_.write(reg, value); }, reg);
     }
-    void before_sending(std::uint32_t, std::uint32_t) override {}
+    void before_sending(std::uint32_t /*external*/, std::uint32_t /*local*/) override {}
 
 private:
     static bool bits(std::uint32_t reg) { return reg >> 12 == 7; }
@@ -149,9 +153,10 @@ Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
             const std::uint64_t first = std::max<std::uint64_t>(from, m.base);
             const std::uint64_t end =
                 std::min<std::uint64_t>(from + size, std::uint64_t{m.base} + m.ram->bytes().size());
-            if (first < end)
+            if (first < end) {
                 bus.map_ram(static_cast<Addr>(at + (first - from)), m.ram, static_cast<std::size_t>(first - m.base),
                             static_cast<std::size_t>(end - first), what);
+            }
         }
     };
     map(kStart, w.image, kImageSize, "image");
@@ -159,7 +164,8 @@ Vip::Core::Core(Vip& owner, unsigned number, const VipWindows& w)
     map(kMemory, kMemory, kMailbox - kMemory, "memory");
     bus.map_ram(VipControl::kBank0, bank0, 0, kBank0Size, "local ram");
     if (number == 0) {
-        constexpr Addr kView = VipControl::kTurnedView, kViewEnd = kView + VipControl::kTurnedSize;
+        constexpr Addr kView = VipControl::kTurnedView;
+        constexpr Addr kViewEnd = kView + VipControl::kTurnedSize;
         bus.map_ram(VipControl::kBank1, bank1, 0, kView, "local ram 1");
         bus.map_device(VipControl::kBank1 + kView, VipControl::kTurnedSize, std::make_shared<TurnedView>(bank1));
         bus.map_ram(VipControl::kBank1 + kViewEnd, bank1, kViewEnd, kBank1Size - kViewEnd, "local ram 1");
@@ -254,11 +260,13 @@ RunResult Vip::run(std::uint64_t count) {
             // Alone it runs on to where a timer of either is due.
             const Core& other = *(*running_)[1 - n];
             std::uint64_t alone = most == 0 && turns_.may_run_on() && other.cpu.stays_asleep() ? turns_.left() : 0;
-            for (const auto& c : *running_)
-                if (const auto due = c->control.due(); due && alone)
+            for (const auto& c : *running_) {
+                if (const auto due = c->control.due(); due && alone) {
                     alone = *due > clocks(began + turns_.done())
                                 ? std::min(alone, turns_.left_until(until(*due, began + turns_.done())))
                                 : 0;
+                }
+            }
             core.turn_began = began + turns_.done() - core.cpu.instructions();
             const RunResult r = turns_.run(core.cpu, alone ? alone : turns_.step());
             most = std::max(most, r.cycles);
@@ -272,9 +280,10 @@ RunResult Vip::run(std::uint64_t count) {
                                                         [](const auto& core) { return core->cpu.stays_asleep(); })) {
             // Both sleep: on to where a timer wakes one.
             std::uint64_t rest = 0;
-            for (const auto& core : *running_)
+            for (const auto& core : *running_) {
                 if (const auto due = core->control.due())
                     rest = std::min(rest ? rest : turns_.left(), until(*due, began + turns_.done()));
+            }
             most = std::max(most, rest);
         }
         turns_.pass(most);
@@ -314,10 +323,15 @@ std::uint32_t Vip::read(Addr offset, unsigned size) {
 void Vip::write(Addr offset, unsigned size, std::uint32_t value) {
     for (unsigned core = 0; core < kCores && size == 4; core++) {
         if (offset == kTaken + 4 * core || offset == kFrom + 4 * core)  // ones clear in both
-            return set_from(core, from_[core] & ~value);
+        {
+            set_from(core, from_[core] & ~value);
+            return;
+        }
         if (offset == kTo + 4 * core) {
-            if (!running_)
-                return diag_.stop("vip", "the ARM rings a core, and nobody is there to hear it");
+            if (!running_) {
+                diag_.stop("vip", "the ARM rings a core, and nobody is there to hear it");
+                return;
+            }
             to_[core] |= value;
             if (value) {
                 (*running_)[core]->control.set_line(kMailboxInterrupt, true);

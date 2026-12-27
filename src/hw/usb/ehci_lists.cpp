@@ -35,10 +35,10 @@ std::uint32_t bytes_of(std::uint32_t token) { return token >> 16 & 0x7FFF; }
 
 template <std::size_t N>
 std::array<std::uint32_t, N> EhciLists::words(Addr at) const {
-    std::array<std::uint8_t, 4 * N> raw;
+    std::array<std::uint8_t, 4 * N> raw{};
     if (!memory_.read_block(at, raw))
         fault("a list leads outside memory", at);
-    std::array<std::uint32_t, N> out;
+    std::array<std::uint32_t, N> out{};
     for (std::size_t i = 0; i < N; i++)
         out[i] = rd32(raw, 4 * i);
     return out;
@@ -90,9 +90,10 @@ void EhciLists::periodic(Addr entry, UsbLink* device, Pass& pass) {
             break;
         case kTypeIsochronous: {
             const auto itd = words<9>(at);
-            for (unsigned i = 1; i <= 8; i++)
+            for (unsigned i = 1; i <= 8; i++) {
                 if (itd[i] & 0x80000000)
                     fault("an active isochronous descriptor (iTD)", at);
+            }
             link = itd[0];
             break;
         }
@@ -126,10 +127,12 @@ void EhciLists::serve(Addr at, bool periodic, UsbLink* device, Pass& pass) {
         const std::uint32_t token = transfer[2];
         if (!(token & kActive))
             return;
-        for (unsigned i = 0; i < 2; i++)
+        for (unsigned i = 0; i < 2; i++) {
             if (!(transfer[i] & kEnd) && transfer[i] & kReservedInNext)
                 fault("unknown bits in a transfer descriptor's next pointer", transfer[i]);
-        const std::uint32_t page = token >> 12 & 7, offset = transfer[3] & (kPage - 1);
+        }
+        const std::uint32_t page = token >> 12 & 7;
+        const std::uint32_t offset = transfer[3] & (kPage - 1);
         if (page >= kPages)
             fault("an impossible page in a transfer descriptor", token);
         if (bytes_of(token) > (kPages - page) * kPage - offset)
@@ -138,7 +141,7 @@ void EhciLists::serve(Addr at, bool periodic, UsbLink* device, Pass& pass) {
         std::uint32_t keep = head[kCharacteristics] & kToggleFromTransfer ? 0 : kToggle;
         keep |= periodic ? 0 : kPing;
         head[kCurrent] = next & kAddress;
-        std::copy(transfer.begin(), transfer.end(), head.begin() + kNext);
+        std::ranges::copy(transfer, head.begin() + kNext);
         head[kToken] = (token & ~keep) | (before[kToken] & keep);
     }
     transact(head, periodic, device, pass);
@@ -152,7 +155,8 @@ void EhciLists::serve(Addr at, bool periodic, UsbLink* device, Pass& pass) {
 
 // Copies at the overlay's place in its pages and moves it on.
 void EhciLists::buffer(std::array<std::uint32_t, 12>& head, std::uint8_t* data, std::uint32_t size, bool to_memory) {
-    std::uint32_t page = head[kToken] >> 12 & 7, offset = head[kBuffer] & (kPage - 1);
+    std::uint32_t page = head[kToken] >> 12 & 7;
+    std::uint32_t offset = head[kBuffer] & (kPage - 1);
     while (size) {
         if (page >= kPages)
             fault("a transfer past its last page", head[kToken]);
@@ -173,8 +177,10 @@ void EhciLists::buffer(std::array<std::uint32_t, 12>& head, std::uint8_t* data, 
 }
 
 void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, UsbLink* device, Pass& pass) {
-    const std::uint32_t what = head[kCharacteristics], token = head[kToken];
-    const unsigned endpoint = what >> 8 & 0xF, largest = what >> 16 & 0x7FF;
+    const std::uint32_t what = head[kCharacteristics];
+    const std::uint32_t token = head[kToken];
+    const unsigned endpoint = what >> 8 & 0xF;
+    const unsigned largest = what >> 16 & 0x7FF;
     if ((what >> 12 & 3) != kHighSpeed || head[kCapabilities] & 0xFF00)
         fault("a split transaction (a full or low speed queue head)", what);
     if (what & (kInactivate | kControlFlag) || !(head[kCapabilities] >> 30))
@@ -183,11 +189,13 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         fault("an interrupt queue head without a microframe to run in", head[kCapabilities]);
     if (!largest || largest > (periodic ? 1024u : 512u))
         fault("an impossible packet size", what);
-    const std::uint32_t pid = token >> 8 & 3, left = bytes_of(token);
+    const std::uint32_t pid = token >> 8 & 3;
+    const std::uint32_t left = bytes_of(token);
     if (pid > kSetup || (pid == kSetup && (endpoint || left != 8 || largest < 8)))
         fault("a bad PID, or a SETUP that is none", token);
 
-    bool finished = false, small = false;
+    bool finished = false;
+    bool small = false;
     const auto advance = [&](std::uint32_t moved) {
         head[kToken] = (head[kToken] & ~0x7FFF0000u) | (left - moved) << 16;
         head[kToken] ^= kToggle;
@@ -223,10 +231,11 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
             data.resize(std::min<std::uint32_t>(left, largest));
             auto moved = head;
             buffer(moved, data.data(), static_cast<std::uint32_t>(data.size()), false);
-            if (pid == kSetup)
+            if (pid == kSetup) {
                 answer = node->setup(std::span<const std::uint8_t, 8>(data.data(), 8));
-            else
+            } else {
                 answer = node->out(endpoint, data);
+            }
             if (answer == UsbLink::Answer::Ack) {
                 head = moved;
                 head[kToken] &= ~kPing;
@@ -243,8 +252,9 @@ void EhciLists::transact(std::array<std::uint32_t, 12>& head, bool periodic, Usb
         if (answer == UsbLink::Answer::Stall) {
             head[kToken] = (head[kToken] & ~kActive) | kHalted;
             finished = true;
-        } else if (finished)
+        } else if (finished) {
             head[kToken] &= ~kActive;
+        }
     }
     if (!finished)
         return;

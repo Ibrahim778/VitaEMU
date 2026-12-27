@@ -17,20 +17,22 @@ bool is_i2s(Addr at) { return at >= kI2s0 && at < kMixer0 && at % kPort == kI2sD
 bool is_mixer(Addr at) { return at >= kMixer0 && at < kMixer0 + 3 * kPort; }
 unsigned mixer_of(Addr at) { return static_cast<unsigned>((at - kMixer0) / kPort); }
 std::optional<unsigned> input_of(Addr at) {
-    for (unsigned n = 0; n < 2; n++)
+    for (unsigned n = 0; n < 2; n++) {
         if (is_mixer(at) && at % kPort == AudioMixer::kInput[n])
             return n;
+    }
     return std::nullopt;
 }
 bool is_output(Addr at) { return is_mixer(at) && at % kPort == AudioMixer::kOutput; }
 
 Bytes bytes_of(const std::vector<SoundFrame>& frames) {
     Bytes out;
-    for (const SoundFrame& frame : frames)
+    for (const SoundFrame& frame : frames) {
         for (const std::int16_t side : frame) {
             out.push_back(static_cast<std::uint8_t>(side));
             out.push_back(static_cast<std::uint8_t>(side >> 8));
         }
+    }
     return out;
 }
 }  // namespace
@@ -66,12 +68,14 @@ std::optional<SoundRate> AudioPath::rate(std::optional<Addr> from, std::optional
 // Two dividers take turns: so many periods of the one, then so many of the other.
 std::optional<SoundRate> AudioPath::clock(unsigned mixer, unsigned input) const {
     const Addr divider = 0x08 + 0x18 * mixer + 8 * input;
-    const std::uint32_t one = clocks_->peek(divider), other = clocks_->peek(divider + 4);
-    const std::uint32_t periods = (one >> 16) + (other >> 16),
-                        ticks = (one >> 16) * (one & 0xFFFF) + (other >> 16) * (other & 0xFFFF);
+    const std::uint32_t one = clocks_->peek(divider);
+    const std::uint32_t other = clocks_->peek(divider + 4);
+    const std::uint32_t periods = (one >> 16) + (other >> 16);
+    const std::uint32_t ticks = (one >> 16) * (one & 0xFFFF) + (other >> 16) * (other & 0xFFFF);
     if (!(clocks_->peek(0) >> (3 * mixer + input) & 1) || !periods || !ticks)
         return std::nullopt;
-    const std::uint32_t frames = periods * kMasterClock, common = std::gcd(frames, ticks);
+    const std::uint32_t frames = periods * kMasterClock;
+    const std::uint32_t common = std::gcd(frames, ticks);
     if (frames / common > (programs_ ? kFastest : 1) * (ticks / common) || ticks / common > 1000)
         return std::nullopt;  // too fast, or a fraction that no rate of the driver's has
     return SoundRate{frames / common, ticks / common};
@@ -82,10 +86,11 @@ unsigned AudioPath::order(std::optional<Addr> from) const { return from && is_mi
 
 // The model does it at once.
 void AudioPath::later(unsigned mixer, std::function<void()> job) {
-    if (programs_)
+    if (programs_) {
         lanes_[mixer].post(std::move(job));
-    else
+    } else {
         job();
+    }
 }
 
 AudioPath::Piece AudioPath::mix(Addr from, std::uint64_t at, std::size_t count) {
@@ -139,17 +144,19 @@ void AudioPath::give(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, st
 }
 
 void AudioPath::pass(Addr from, Addr to, std::uint64_t at, SoundRate rate, bool goes_on, std::size_t count) {
-    if (is_output(from))
+    if (is_output(from)) {
         send(to, at, rate, goes_on, mix(from, at, count), count);
-    else
+    } else {
         give(to, at, rate, goes_on, take(from, at, count));
+    }
 }
 
 void AudioPath::send(Addr to, std::uint64_t at, SoundRate rate, bool goes_on, const Piece& piece, std::size_t count) {
-    if (const std::optional<unsigned> input = input_of(to))
+    if (const std::optional<unsigned> input = input_of(to)) {
         later(mixer_of(to), [mixer = mixers[mixer_of(to)].get(), input = *input, at, rate, goes_on, piece] {
             mixer->put(input, at, rate, goes_on, piece.get().frames);
         });
+    }
     // Bit 0 of 0x04 and of 0x24 is set for a port that is on.
     const bool heard = to == kSpeakers ? (speaker_port_->peek(0x04) & speaker_port_->peek(0x24) & 1) != 0
                                        : to != kDigital || !digital_is_heard || digital_is_heard();

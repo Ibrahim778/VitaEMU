@@ -28,9 +28,10 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i there_of(Machine machine, std::uint32_t at, 
 }
 VITAEMU_AVX2 VITAEMU_ALWAYS void put(Machine machine, std::uint32_t at, __m256i words, const std::uint32_t* active,
                                      std::size_t lane) {
-    if (active)
+    if (active) {
         words = _mm256_blendv_epi8(there_of(machine, at, lane), words,
                                    _mm256_loadu_si256(reinterpret_cast<const __m256i*>(active + lane)));
+    }
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(machine + at + 4 * lane), words);
 }
 #include "hw/gpu/usse_kernels.inc"
@@ -80,10 +81,11 @@ struct Kernels {
 };
 template <Operation kOf, bool kTwos = false>
 constexpr Kernels kernels(bool chip) {
-    if constexpr (kTwos)
+    if constexpr (kTwos) {
         return {chip ? arithmetic<kOf, true> : arithmetic<kOf, false>, arithmetic_twos<kOf>};
-    else
+    } else {
         return {chip ? arithmetic<kOf, true> : arithmetic<kOf, false>, nullptr};
+    }
 }
 Kernels kernels_of(Operation operation, bool chip) {
     switch (operation) {
@@ -219,8 +221,9 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     }
     if (!is_float(op.from) || op.target.bank == Bank::Secondary)
         return false;
-    const bool packs = op.operation == Operation::Pack, dot = op.operation == Operation::Dot,
-               one = dot || (op.single && !packs);
+    const bool packs = op.operation == Operation::Pack;
+    const bool dot = op.operation == Operation::Dot;
+    const bool one = dot || (op.single && !packs);
     if (op.operation == Operation::Choose)
         return false;
     const Operation operation = packs ? Operation::Move : op.moves_halves() ? Operation::Choose : op.operation;
@@ -230,7 +233,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     if (!kernels.each || (!to_bytes && !is_float(op.to)))
         return false;
     // Both of a pair are put apart until both have read.
-    const bool first = !packs && op.with_next, second = !packs && number && program.instructions[number - 1].with_next;
+    const bool first = !packs && op.with_next;
+    const bool second = !packs && number && program.instructions[number - 1].with_next;
     out.sources = static_cast<std::uint8_t>(sources);
     out.of = operation;
     out.chip = op.from == UsseFormat::F32 && operation != Operation::Min && operation != Operation::Max &&
@@ -252,7 +256,8 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             if (!written && !to_bytes)
                 continue;
             for (unsigned n = 0; n < sources; n++) {
-                unsigned a = op.source[n].swizzle[2 * p], b = op.source[n].swizzle[2 * p + 1];
+                unsigned a = op.source[n].swizzle[2 * p];
+                unsigned b = op.source[n].swizzle[2 * p + 1];
                 if (written != 3)  // only one of them counts
                     a = b = !written ? 4 : written == 1 ? a : b;
                 if (!two_of(op.source[n], a, b, out.from[3 * out.computed + n]))
@@ -309,12 +314,13 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             continue;
         const std::uint8_t result = one ? std::uint8_t{0} : result_of[c];
         To& to = (out.apart ? out.later : out.to)[stored++];
-        if (op.target.bank == Bank::Internal || op.to == UsseFormat::F32)
+        if (op.target.bank == Bank::Internal || op.to == UsseFormat::F32) {
             to = {own(op.target, c), 0, result};
-        else if (c % 2 == 0 && !one && (op.mask >> c & 2))
+        } else if (c % 2 == 0 && !one && (op.mask >> c & 2)) {
             to = {own(op.target, c++ / 2), 3, result};
-        else
+        } else {
             to = {own(op.target, c / 2), static_cast<std::uint8_t>(1 + c % 2), result};
+        }
     }
     return true;
 }
@@ -325,9 +331,10 @@ bool all_of(const UsseEights& op, const To& to) { return op.of_bytes ? op.bits =
 
 template <typename Work>
 void each_source(auto& op, Work&& work) {
-    for (unsigned k = 0; k < op.computed; k++)
+    for (unsigned k = 0; k < op.computed; k++) {
         for (unsigned n = 0; n < op.sources; n++)
             work(op.from[3 * k + n]);
+    }
 }
 }  // namespace
 
@@ -352,7 +359,7 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
     };
     std::vector<Known> known;
     const auto find = [&](std::uint32_t at) {
-        return std::find_if(known.begin(), known.end(), [&](const Known& k) { return k.at == at; });
+        return std::ranges::find_if(known, [&](const Known& k) { return k.at == at; });
     };
     std::vector<UsseEights> steps;
     const auto put_back = [&](std::vector<Known>::iterator it) {  // into its register, for all lanes
@@ -381,37 +388,40 @@ void UsseMachine::settle(UsseProgram& program, const Uniforms& uniforms) {
             step.kernel(start, step, nullptr, 8);
             for (unsigned k = 0; k < step.stored; k++) {
                 const UsseProgram::Same value{false, *reinterpret_cast<const std::uint32_t*>(start + step.to[k].at)};
-                const auto at = static_cast<std::size_t>(std::find(sames.begin(), sames.end(), value) - sames.begin());
+                const auto at = static_cast<std::size_t>(std::ranges::find(sames, value) - sames.begin());
                 if (at == kSames)
                     return;  // no room: the program stays as it is
                 if (at == sames.size()) {
                     sames.push_back(value);
                     same_[at].fill(value.value);
                 }
-                if (const auto it = find(step.to[k].at); it != known.end())
+                if (const auto it = find(step.to[k].at); it != known.end()) {
                     it->same = static_cast<unsigned>(at);
-                else
+                } else {
                     known.push_back({step.to[k].at, static_cast<unsigned>(at)});
+                }
             }
             continue;
         }
-        for (unsigned k = 0; k < step.stored; k++)
+        for (unsigned k = 0; k < step.stored; k++) {
             if (const auto it = find(step.to[k].at); it != known.end()) {
                 if (!all_of(step, step.to[k]))
                     put_back(it);
                 known.erase(it);
             }
+        }
         steps.push_back(step);
     }
     program.results = {};
     program.sames = std::move(sames);
     program.steps = std::move(steps);
-    for (unsigned o = 0; o < 2; o++)
+    for (unsigned o = 0; o < 2; o++) {
         if (const auto it = find(static_cast<std::uint32_t>(reinterpret_cast<std::byte*>(&output[o]) - start));
             it != known.end()) {
             program.results[o].same = true;
             program.results[o].value = program.sames[it->same].value;
         }
+    }
     find_results(program, true);
     program.runs = std::make_shared<UsseRuns>();  // it is another one by now
 }
@@ -439,13 +449,16 @@ void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leave
         std::size_t last = steps.size();  // that writes it
         bool touched = false;
         for (std::size_t n = 0; n < steps.size(); n++) {
-            bool reads = false, writes = false, whole = false;
+            bool reads = false;
+            bool writes = false;
+            bool whole = false;
             each_source(steps[n], [&](const From& f) { reads |= f.step && f.at == own; });
-            for (unsigned k = 0; k < steps[n].stored; k++)
+            for (unsigned k = 0; k < steps[n].stored; k++) {
                 if (steps[n].to[k].at == own) {
                     writes = true;
                     whole = all_of(steps[n], steps[n].to[k]);
                 }
+            }
             if (!touched && (reads || writes)) {
                 touched = true;
                 result.needs_there = reads || !whole;
@@ -463,16 +476,18 @@ void UsseMachine::find_results(UsseProgram& program, [[maybe_unused]] bool leave
         }
         // If that is only a copy of another register, which stays as it is, that one will do.
         const UsseEights& copy = steps[last];
-        const From &a = copy.from[0], &b = copy.from[1];
+        const From& a = copy.from[0];
+        const From& b = copy.from[1];
         bool stays = leaves_out && copy.stored == 1 && a.step && a.at != own;
-        if (copy.kernel == bitwise<Operation::Or>)
+        if (copy.kernel == bitwise<Operation::Or>) {
             stays &=
                 !b.step && !b.flip &&
                 program.sames[(b.at - place(measure.same_)) / sizeof measure.same_[0]] == UsseProgram::Same{false, 0};
-        else
+        } else {
             stays &= (copy.kernel == arithmetic<Operation::Move, false> ||
                       copy.kernel == arithmetic<Operation::Choose, false>) &&
                      copy.to[0].half == 0 && !a.half && a.keep == ~0u && !a.flip;
+        }
         for (std::size_t n = last + 1; stays && n < steps.size(); n++) {
             each_source(steps[n], [&](const From& f) { stays &= !(f.step && f.at == own); });
             for (unsigned k = 0; k < steps[n].stored; k++)

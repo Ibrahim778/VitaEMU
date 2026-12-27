@@ -198,16 +198,17 @@ GpuUnits::GpuUnits(Bus& bus, Scheduler& scheduler, GpuParts& parts, Renderer& re
     };
     for (const auto& [first, last] : kKept)
         keep(first, last);
-    for (const auto& [first, last] : kKeptByCores)
+    for (const auto& [first, last] : kKeptByCores) {
         for (Addr core = kFirstCore; core < kFirstCore + kCores; core++)
             keep(core * kBankSize + first, core * kBankSize + last);
+    }
     for (const Addr status : {kStatus, kStatus2, kSharedStatus, kCacheStatus, kSharedCacheStatus, kSharedTilerStatus})
         known_[status / 4] = true;
     reset();
 }
 
 void GpuUnits::reset() {
-    std::fill(regs_.begin(), regs_.end(), 0);
+    std::ranges::fill(regs_, 0);
     if (timer_)
         scheduler_.cancel(std::exchange(timer_, 0));
     if (next_)
@@ -232,14 +233,15 @@ void GpuUnits::reset() {
 void GpuUnits::set_clock(std::uint64_t hz) { hz_ = hz; }
 
 std::uint32_t GpuUnits::read(Addr offset) const {
-    const Addr bank = offset / kBankSize, in_bank = offset % kBankSize;
+    const Addr bank = offset / kBankSize;
+    const Addr in_bank = offset % kBankSize;
     // The driver waits here until no clock is on any more, and the microkernel for one after a picture: that of the
     // unit that finds what is hidden, the first of a core's. Which of the others are on is not known: all, or none.
     if (offset == kSharedClocks || offset == kSharedClocks2 ||
         (bank >= kFirstCore && bank < kFirstCore + kCores && (in_bank == kClockStatus || in_bank == kClocks))) {
-        const bool pixels = parts_.busy(GpuPart::Pixels), any = pixels || inside_ || works() ||
-                                                                parts_.busy(GpuPart::Geometry) ||
-                                                                parts_.busy(GpuPart::Transfers);
+        const bool pixels = parts_.busy(GpuPart::Pixels);
+        const bool any =
+            pixels || inside_ || works() || parts_.busy(GpuPart::Geometry) || parts_.busy(GpuPart::Transfers);
         return (any ? ~0u : 0) & (in_bank == kClocks && bank >= kFirstCore && !pixels ? ~kHiddenClock : ~0u);
     }
     if (offset == kTasks)  // how many tasks there were, and whether none is left. One that looks does not see itself
@@ -251,9 +253,10 @@ std::uint32_t GpuUnits::read(Addr offset) const {
     if (offset >= kSize || !known_[offset / 4])
         throw UnmappedOffset("gpu", offset);
     std::uint32_t value = reg(offset);
-    for (const Coming& answer : answers_)
+    for (const Coming& answer : answers_) {
         if (answer.status == offset && time() >= answer.at)
             value |= answer.bit;
+    }
     return value;
 }
 
@@ -314,10 +317,11 @@ void GpuUnits::set_word(std::uint32_t at, std::uint32_t value) {
     // A page may be a device's: the driver of a kit in development mode maps the performance monitor.
     GpuMemory memory(bus_, view().directory());
     const std::optional<Addr> where = memory.physical(at);
-    if (!where || bus_.ram(*where, sizeof value))
+    if (!where || bus_.ram(*where, sizeof value)) {
         memory.set_word(at, value);
-    else if (!bus_.write(*where, sizeof value, value))
+    } else if (!bus_.write(*where, sizeof value, value)) {
         throw GpuUnknown("the microkernel writes " + hex(at) + ", and nothing at " + hex(*where) + " takes it");
+    }
 }
 
 void GpuUnits::raise(std::uint32_t first, std::uint32_t second) {
@@ -342,11 +346,12 @@ void GpuUnits::run() {
     while (works()) {
         const Picoseconds now = now_();
         if (now < free_) {
-            if (!next_ && more())
+            if (!next_ && more()) {
                 next_ = scheduler_.schedule(free_ - scheduler_.now(), [this] {
                     next_ = 0;
                     on_later([this] { run(); });
                 });
+            }
             return;
         }
         const Inside inside(inside_);
@@ -414,17 +419,22 @@ CodeBases GpuUnits::code_bases() const {
 std::uint32_t GpuUnits::read_register(std::uint32_t offset) {
     if (offset == kLoopback)
         return 1;  // a task can be started
-    for (const auto& [at, part] : kSharedProgress)
+    for (const auto& [at, part] : kSharedProgress) {
         if (offset == at)
             return progress(part);
-    const Addr bank = offset / kBankSize, in_bank = offset % kBankSize;
+    }
+    const Addr bank = offset / kBankSize;
+    const Addr in_bank = offset % kBankSize;
     const bool of_core = bank >= kFirstCore && bank < kFirstCore + kCores;
-    if (!bank || of_core)
-        for (const auto& [first, last, part] : kProgress)
-            if (in_bank >= first && in_bank <= last)
+    if (!bank || of_core) {
+        for (const auto& [first, last, part] : kProgress) {
+            if (in_bank >= first && in_bank <= last) {
                 return in_bank < kCounters || in_bank > kLastCounter
                            ? progress(part)
                            : (progress(part) & 0xFFFF) | (parts_.busy(part) && !parts_.held(part) ? 0 : kAllEnded);
+            }
+        }
+    }
     if (of_core && in_bank == kWhatRuns)
         return tasks() | (bank == kFirstCore ? kRuns : 0);
     if (of_core && std::ranges::find(kTasksOfOthers, in_bank) != std::end(kTasksOfOthers))
@@ -444,13 +454,14 @@ void GpuUnits::write_register(std::uint32_t offset, std::uint32_t value) {
                                            {kCacheClear, kCacheStatus},
                                            {kSharedCacheClear, kSharedCacheStatus},
                                            {kSharedTilerClear, kSharedTilerStatus}};
-    for (const auto& [clear, status] : kCleared)
+    for (const auto& [clear, status] : kCleared) {
         if (offset == clear) {
             reg(status) &= ~value;
             for (unsigned core = 0; clear == kClear && core < kCores; core++)  // what is said to all
                 reg(of_core(status, core)) &= ~value;
             return;
         }
+    }
     if (offset >= of_core(0, 0) && offset % kBankSize == kClear) {
         reg(offset - kClear + kStatus) &= ~value;
         return;
@@ -471,14 +482,16 @@ bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
         fresh_ = true;
     const Addr in_bank = offset % kBankSize;
     const bool of_one = offset >= of_core(0, 0) && std::ranges::find(kAskedOfCore, in_bank) != std::end(kAskedOfCore);
-    for (const Answer& answer : kAnswers)
+    for (const Answer& answer : kAnswers) {
         if ((of_one ? in_bank : offset) == answer.asked && value == answer.with) {
             this->answer(answer.status + (of_one ? offset - in_bank : 0), answer.bit);
             return true;
         }
-    for (const Addr at : kNoMatter)
+    }
+    for (const Addr at : kNoMatter) {
         if (offset == at)
             return true;
+    }
     switch (offset) {
     case kGeometryStarts: draw_geometry(); return true;
     case kPictureStarts: draw_picture(); return true;
@@ -503,14 +516,16 @@ bool GpuUnits::work(std::uint32_t offset, std::uint32_t value) {
 
 bool GpuUnits::work_on_memory(std::uint32_t offset, std::uint32_t value) {
     const std::uint32_t scenes = reg(kScenes);
-    for (const PageLists::Side side : {PageLists::Geometry, PageLists::Picture})
+    for (const PageLists::Side side : {PageLists::Geometry, PageLists::Picture}) {
         if (offset == kListLoads[side] && value == 1) {
-            const std::uint32_t at = reg(kListAt[side]), taken = reg(kListTaken[side]);
+            const std::uint32_t at = reg(kListAt[side]);
+            const std::uint32_t taken = reg(kListTaken[side]);
             lists_.load(side, {at & 0xFFFF, at >> 16, reg(kListBefore[side]) >> 16, taken & 0xFFFF, taken >> 16});
             show_lists();
             answer(kStatus2, side + 1);
             return true;
         }
+    }
     switch (offset) {
     case kListsDiffer:
         reg(offset) = value;
@@ -521,12 +536,13 @@ bool GpuUnits::work_on_memory(std::uint32_t offset, std::uint32_t value) {
         const PageLists::Place where{
             static_cast<std::uint32_t>(directory(reg(kBanks) >> (reg(kStatesOf) & kOfPicture ? 12 : 4) & 15)),
             reg(kStatesAt)};
-        if (value == 1)
+        if (value == 1) {
             lists_.store(state_scene(scenes), where);
-        else if (value == 2)
+        } else if (value == 2) {
             lists_.clear(made_scene(scenes));
-        else if (value == 4)
+        } else if (value == 4) {
             lists_.fetch(state_scene(scenes), where);
+        }
         return false;  // the answer is with the others
     }
     case kGivesBack: {
@@ -610,17 +626,20 @@ void GpuUnits::go_on() {
     const bool all = making_.has == making_.pages.size();
     const std::uint64_t until =
         std::max(all ? making_.clocks : std::min(making_.pages[making_.has].clocks, making_.clocks), making_.done);
-    if (all)
-        return begin(GpuPart::Geometry, until - making_.done, making_.done, kStatus, kGeometryDone, kGeometryEvent);
+    if (all) {
+        begin(GpuPart::Geometry, until - making_.done, making_.done, kStatus, kGeometryDone, kGeometryEvent);
+        return;
+    }
     parts_.begin(
         GpuPart::Geometry, until - making_.done,
         [this, until] {
             making_.done = until;
             on_later([this] {
-                if (page_for_it())  // a picture has given some back meanwhile
+                if (page_for_it()) {  // a picture has given some back meanwhile
                     go_on();
-                else
+                } else {
                     out_of_memory();
+                }
             });
         },
         making_.done);
@@ -652,8 +671,11 @@ void GpuUnits::draw_picture() {
     const Addr from = directory(reg(kBanks) >> 12 & 15);
     const auto object = GpuView(bus_, from).words<17>(reg(kBackground) << 4);
     Renderer::Background background{{object[0], object[1], object[2]}};
-    constexpr std::uint32_t kOrigin = 1024 * 16, kOne = 0x3F80'0000;
-    const std::uint32_t corner = object[11], right = object[13], lower = object[15];
+    constexpr std::uint32_t kOrigin = 1024 * 16;
+    constexpr std::uint32_t kOne = 0x3F80'0000;
+    const std::uint32_t corner = object[11];
+    const std::uint32_t right = object[13];
+    const std::uint32_t lower = object[15];
     if (std::equal(&object[3], &object[9], std::array<std::uint32_t, 6>{0, 0, kOne, 0, 0, kOne}.begin()) &&
         corner == (kOrigin << 16 | kOrigin) && right >> 16 > kOrigin && (lower & 0xFFFF) > kOrigin) {
         background.width = ((right >> 16) - kOrigin) / 16;

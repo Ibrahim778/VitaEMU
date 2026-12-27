@@ -22,9 +22,10 @@ Bytes take(ByteSpan body, const KnownImage& image, const char* name, std::uint32
     for (const ImageConstantEntry& e : image.entries) {
         if (std::strcmp(e.name, name) != 0)
             continue;
-        if (e.size != size || std::uint64_t{e.offset} + e.size > body.size())
+        if (e.size != size || std::uint64_t{e.offset} + e.size > body.size()) {
             throw FormatError(std::string("constants table for ") + image.label + ": entry " + name +
                               " does not fit the image");
+        }
         return Bytes(body.begin() + e.offset, body.begin() + e.offset + e.size);
     }
     throw FormatError(std::string("constants table for ") + image.label + ": no entry " + name);

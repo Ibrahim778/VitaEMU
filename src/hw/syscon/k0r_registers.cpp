@@ -45,9 +45,10 @@ void K0rRegisters::add(std::uint32_t address, K0rRegister reg) {
     if (reg.size != 1 && (reg.size != 2 || address & 1))
         throw std::logic_error("a register of the syscon is a byte or an even word");
     const std::size_t first = slot(address);
-    for (unsigned i = 0; i < reg.size; ++i)
+    for (unsigned i = 0; i < reg.size; ++i) {
         if (slots_[first + i])
             throw std::logic_error("two registers of the syscon at one address");
+    }
     auto entry = std::make_shared<Entry>();
     entry->address = address;
     entry->stored = reg.reset;

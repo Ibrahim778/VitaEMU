@@ -62,8 +62,8 @@ struct SliceSetup {
     int cb_qp_offset = 0, cr_qp_offset = 0;
     // The scaling matrices in raster order (flat: 16): intra Y, Cb, Cr, inter Y, Cb, Cr; and
     // for 8x8 intra Y, inter Y.
-    std::array<std::array<std::uint8_t, 16>, 6> scaling4;
-    std::array<std::array<std::uint8_t, 64>, 2> scaling8;
+    std::array<std::array<std::uint8_t, 16>, 6> scaling4{};
+    std::array<std::array<std::uint8_t, 64>, 2> scaling8{};
     bool direct_spatial = true;
     std::array<unsigned, 2> references = {0, 0};  // num_ref_idx_active of each list
     Weighting weighting = Weighting::Default;
@@ -101,8 +101,8 @@ class Decoder {
 public:
     Decoder();
     ~Decoder();
-    Decoder(const Decoder&);
-    Decoder& operator=(const Decoder&);
+    Decoder(const Decoder& /*other*/);
+    Decoder& operator=(const Decoder& /*other*/);
 
     // Before the first slice of a picture (of each field): forgets what was decoded.
     void begin_picture();

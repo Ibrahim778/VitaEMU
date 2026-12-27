@@ -19,9 +19,10 @@ std::uint32_t mark_of(std::size_t block) {
 }
 
 void require(ByteSpan data, std::size_t size, const char* what) {
-    if (data.size() != size)
+    if (data.size() != size) {
         throw FormatError(std::string(what) + " has " + std::to_string(data.size()) + " bytes, not " +
                           std::to_string(size));
+    }
 }
 
 }  // namespace
@@ -47,8 +48,10 @@ Bytes make_nvs_journal(ByteSpan nvs, ByteSpan own) {
 }
 
 Bytes factory_own_nvs() {
-    constexpr std::size_t kCalibration = 0x30, kAxes = 4;
-    constexpr std::uint16_t kLeast = 0, kMost = 0xFFC0;  // what the converter gives at the ends of a stick's way
+    constexpr std::size_t kCalibration = 0x30;
+    constexpr std::size_t kAxes = 4;
+    constexpr std::uint16_t kLeast = 0;
+    constexpr std::uint16_t kMost = 0xFFC0;  // what the converter gives at the ends of a stick's way
     Bytes own(kNvsOwnSize, 0xFF);
     for (std::size_t axis = 0; axis < kAxes; ++axis) {
         wr16(own, kCalibration + axis * 4, kLeast);
@@ -59,21 +62,23 @@ Bytes factory_own_nvs() {
 
 Bytes read_nvs_journal(ByteSpan journal) {
     require(journal, kNvsJournalSize, "the NVS journal");
-    for (std::size_t block = 0; block < kBlocks; ++block)
+    for (std::size_t block = 0; block < kBlocks; ++block) {
         if ((block < kDataBlocks || block >= kFirstSpare) && rd32(journal, block * kBlock) != mark_of(block))
             throw FormatError("block " + std::to_string(block) + " of the NVS journal has another mark than expected");
+    }
     Bytes store;
     for (std::size_t block = 0; block < kDataBlocks; ++block) {
         const ByteSpan data = sub(journal, block * kBlock + kFirst, kRecordsOfBlock * kNvsRecordSize);
         store.insert(store.end(), data.begin(), data.end());
     }
-    for (std::size_t block = kFirstSpare; block < kBlocks; ++block)
+    for (std::size_t block = kFirstSpare; block < kBlocks; ++block) {
         for (std::size_t entry = 0; entry < kEntries; ++entry) {
             const std::size_t at = block * kBlock + kFirst + entry * kEntrySize;
             const std::size_t record = rd16(journal, at);
             if (rd32(journal, at + kEntryMark) == kWritten && record < kNvsStoreSize / kNvsRecordSize)
                 std::copy_n(journal.begin() + at + kEntryData, kNvsRecordSize, store.begin() + record * kNvsRecordSize);
         }
+    }
     return store;
 }
 

@@ -10,7 +10,25 @@
 
 namespace vitaemu::x64 {
 
-enum Reg : std::uint8_t { rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, none = 0xFF };
+enum Reg : std::uint8_t {
+    rax = 0,
+    rcx = 1,
+    rdx = 2,
+    rbx = 3,
+    rsp = 4,
+    rbp = 5,
+    rsi = 6,
+    rdi = 7,
+    r8 = 8,
+    r9 = 9,
+    r10 = 10,
+    r11 = 11,
+    r12 = 12,
+    r13 = 13,
+    r14 = 14,
+    r15 = 15,
+    none = 0xFF
+};
 enum Xmm : std::uint8_t {
     xmm0,
     xmm1,
@@ -81,8 +99,10 @@ public:
             rr(true, 0x8B, to, from);
     }
     void mov(Reg to, std::uint32_t v) {
-        if (v == 0)
-            return alu(Alu::Xor, to, to);
+        if (v == 0) {
+            alu(Alu::Xor, to, to);
+            return;
+        }
         keep(to, v);
     }
     void keep(Reg to, std::uint32_t v) {  // the same without a change of the flags
@@ -91,8 +111,10 @@ public:
         word(v);
     }
     void mov64(Reg to, std::uint64_t v) {
-        if (v <= 0xFFFFFFFF)
-            return keep(to, static_cast<std::uint32_t>(v));
+        if (v <= 0xFFFFFFFF) {
+            keep(to, static_cast<std::uint32_t>(v));
+            return;
+        }
         rex(true, 0, 0, to);
         byte(0xB8 | (to & 7));
         put(v);
@@ -247,7 +269,7 @@ public:
         return distance(to);
     }
     static void set_jump(std::uint8_t* number, const std::uint8_t* to) {
-        const std::int32_t d = static_cast<std::int32_t>(to - (number + 4));
+        const auto d = static_cast<std::int32_t>(to - (number + 4));
         std::memcpy(number, &d, 4);
     }
     // Any function of the program; it may change what the calling convention lets it.
@@ -391,7 +413,7 @@ private:
         byte(0xC0 | (reg & 7) << 3 | (rm & 7));
     }
     void rm(std::uint8_t prefix, bool wide, std::initializer_list<std::uint8_t> op, Reg reg, Mem m,
-            bool byte_register = false, unsigned = 0) {
+            bool byte_register = false, unsigned /*unused*/ = 0) {
         if (prefix)
             byte(prefix);
         rex(wide, reg, m.index == none ? 0 : m.index, m.base, byte_register);
@@ -407,10 +429,11 @@ private:
         byte(mod << 6 | (reg & 7) << 3 | (indexed ? 4 : m.base & 7));
         if (indexed)
             byte(static_cast<unsigned>(m.scale) << 6 | (m.index == none ? 4 : m.index & 7) << 3 | (m.base & 7));
-        if (mod == 1)
+        if (mod == 1) {
             byte(static_cast<std::uint8_t>(m.disp));
-        else if (mod == 2)
+        } else if (mod == 2) {
             word(static_cast<std::uint32_t>(m.disp));
+        }
     }
     void alu_number(bool wide, Alu op, Reg to, std::uint32_t v) {
         const bool small = static_cast<std::int32_t>(v) == static_cast<std::int8_t>(v);

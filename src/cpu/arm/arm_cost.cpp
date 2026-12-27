@@ -127,7 +127,8 @@ struct Work {
     };
     Began begin(const ArmStep& s) {
         Timing t = kByKind[static_cast<std::size_t>(s.kind)];
-        int busy = t.busy, late = t.late;
+        int busy = t.busy;
+        int late = t.late;
         if (s.kind == ArmKind::LoadMany || s.kind == ArmKind::StoreMany || (s.kind == ArmKind::Jump && s.registers)) {
             busy = std::max(8, 4 * s.registers);  // two registers a clock
             late += busy - 8;
@@ -136,17 +137,19 @@ struct Work {
             busy = 8 + 4 * s.registers;
             late += busy - 8;
         }
-        int at = in, stored = 0;  // when it can begin; when a store has what it stores
+        int at = in;
+        int stored = 0;  // when it can begin; when a store has what it stores
         in += kTakenIn;
         const bool memory = t.unit == Unit::Memory;
         for (std::uint32_t v = s.reads; v; v &= v - 1)
             at = std::max(at, ready[std::countr_zero(v)]);
         for (std::uint32_t v = s.late; v; v &= v - 1) {
             const int then = ready[std::countr_zero(v)];
-            if (memory)
+            if (memory) {
                 stored = std::max(stored, then - kStoredLater);  // the next access need not wait for it
-            else
+            } else {
                 at = std::max(at, then - kAddedLater);
+            }
         }
         for (std::uint64_t v = s.reads_f; v; v &= v - 1)
             at = std::max(at, ready_f[std::countr_zero(v)]);
@@ -195,16 +198,19 @@ public:
             return false;
         if (step.goes)
             thumb_ = step.thumb;
-        const std::uint32_t next = step.next, place = next % kPage;
+        const std::uint32_t next = step.next;
+        const std::uint32_t place = next % kPage;
         if ((next ^ at_.address) / kPage != 0 || place + 4 > kPage)
             return false;
-        const std::uint32_t first = half(at_.page + place), second = half(at_.page + place + 2);
-        if (!thumb_)
+        const std::uint32_t first = half(at_.page + place);
+        const std::uint32_t second = half(at_.page + place + 2);
+        if (!thumb_) {
             step = arm_step(first | second << 16, ArmCode::Arm, next);
-        else if (first >> 11 >= 29)
+        } else if (first >> 11 >= 29) {
             step = arm_step(first << 16 | second, ArmCode::Thumb32, next);
-        else
+        } else {
             step = arm_step(first, ArmCode::Thumb16, next);
+        }
         return true;
     }
 
@@ -222,9 +228,9 @@ unsigned arm_work(const ArmInstruction& at) {
     std::array<ArmStep, kTogether> steps;
     int count = 0;
     Following code(at);
-    do
+    do {
         steps[count++] = code.step;
-    while (count < kTogether && code.next());
+    } while (count < kTogether && code.next());
     return static_cast<unsigned>(std::max(together(steps.data(), count) - together(steps.data() + 1, count - 1), 1));
 }
 
@@ -249,7 +255,8 @@ ArmHint arm_hint(const ArmInstruction& at) {
     std::uint64_t wanted_f = first.writes_f;
     if (kByKind[static_cast<std::size_t>(first.kind)].unit != Unit::Memory || !(wanted | wanted_f))
         return hint;
-    int waits = 0, count = 0;
+    int waits = 0;
+    int count = 0;
     for (; (wanted | wanted_f) && count < kHidden && code.next(); count++) {
         const ArmStep& s = code.step;
         const int at_ = work.begin(s).at;

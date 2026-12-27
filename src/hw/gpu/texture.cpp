@@ -17,7 +17,7 @@ namespace vitaemu {
 
 // The bits of x and y are taken in turns, y first, for as long as both have some.
 std::size_t swizzled(unsigned x, unsigned y, unsigned width, unsigned height) {
-    const unsigned shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
+    const auto shared = static_cast<unsigned>(std::countr_zero(std::min(width, height)));
     std::size_t at = 0;
     for (unsigned n = 0; n < shared; n++)
         at |= static_cast<std::size_t>((y >> n & 1) | (x >> n & 1) << 1) << (2 * n);
@@ -34,61 +34,61 @@ std::string hex(std::uint32_t v) {
 enum class Layout { Swizzled = 0, Linear = 3, Tiled = 4, Strided = 6 };
 enum Format : std::uint32_t {
     kU8 = 0x00,
-    kS8,
-    kU4444,
-    kU8332,
-    kU1555,
-    kU565,
-    kS5S5U6,
-    kU8U8,
-    kS8S8,
-    kU16,
-    kS16,
-    kF16,
-    kU8888,
-    kS8888,
-    kU2101010,
-    kU16U16,
-    kS16S16,
-    kF16F16,
-    kF32,
-    kF32M,
-    kX8S8S8U8,
-    kX8U24,
+    kS8 = 1,
+    kU4444 = 2,
+    kU8332 = 3,
+    kU1555 = 4,
+    kU565 = 5,
+    kS5S5U6 = 6,
+    kU8U8 = 7,
+    kS8S8 = 8,
+    kU16 = 9,
+    kS16 = 10,
+    kF16 = 11,
+    kU8888 = 12,
+    kS8888 = 13,
+    kU2101010 = 14,
+    kU16U16 = 15,
+    kS16S16 = 16,
+    kF16F16 = 17,
+    kF32 = 18,
+    kF32M = 19,
+    kX8S8S8U8 = 20,
+    kX8U24 = 21,
     kU32 = 0x17,
-    kS32,
-    kSe5M999,
-    kF11F11F10,
-    kF16x4,
-    kU16x4,
-    kS16x4,
-    kF32F32,
-    kU32U32,
+    kS32 = 24,
+    kSe5M999 = 25,
+    kF11F11F10 = 26,
+    kF16x4 = 27,
+    kU16x4 = 28,
+    kS16x4 = 29,
+    kF32F32 = 30,
+    kU32U32 = 31,
     kPvrt2 = 0x80,
-    kPvrt4,
-    kPvrtII2,
-    kPvrtII4,
+    kPvrt4 = 129,
+    kPvrtII2 = 130,
+    kPvrtII4 = 131,
     kBc1 = 0x85,
-    kBc2,
-    kBc3,
-    kUbc4,
-    kSbc4,
-    kUbc5,
-    kSbc5,
+    kBc2 = 134,
+    kBc3 = 135,
+    kUbc4 = 136,
+    kSbc4 = 137,
+    kUbc5 = 138,
+    kSbc5 = 139,
     kYuv420P2 = 0x90,
-    kYuv420,
-    kYuv422,
+    kYuv420 = 145,
+    kYuv422 = 146,
     kP4 = 0x94,
-    kP8,
+    kP8 = 149,
     kU888 = 0x98,
-    kS888,
-    kF101010,
+    kS888 = 153,
+    kF101010 = 154,
 };
 
 struct Info {
-    unsigned bits;                // of a pixel, or of a block
-    unsigned channels;            // how many the swizzle puts in their places
-    bool gamma;                   // can be turned from sRGB
+    unsigned bits = 0;            // of a pixel, or of a block
+    unsigned channels = 0;        // how many the swizzle puts in their places
+    bool gamma = false;           // can be turned from sRGB
     unsigned wide = 1, high = 1;  // the pixels of a block
 };
 
@@ -216,9 +216,10 @@ std::uint32_t colour(std::uint32_t format, std::uint32_t swizzle, std::uint32_t 
         return four(swizzle,
                     {wider(raw & 15, 4), wider(raw >> 4 & 15, 4), wider(raw >> 8 & 15, 4), wider(raw >> 12 & 15, 4)});
     case kU1555:
-        if (swizzle == 2 || swizzle == 3 || swizzle > 5)  // the single bit is the lowest one
+        if (swizzle == 2 || swizzle == 3 || swizzle > 5) {  // the single bit is the lowest one
             return four(swizzle, {wider(raw & 1, 1), wider(raw >> 1 & 31, 5), wider(raw >> 6 & 31, 5),
                                   wider(raw >> 11 & 31, 5)});
+        }
         return four(swizzle,
                     {wider(raw & 31, 5), wider(raw >> 5 & 31, 5), wider(raw >> 10 & 31, 5), wider(raw >> 15 & 1, 1)});
     case kU565:
@@ -250,7 +251,8 @@ std::uint32_t colour(std::uint32_t format, std::uint32_t swizzle, std::uint32_t 
     case kUbc4: return colour(kU8, swizzle, raw);
     case kUbc5: return colour(kU8U8, swizzle, raw);
     default: {  // kU8U8
-        const unsigned r = raw & 255, g = raw >> 8 & 255;
+        const unsigned r = raw & 255;
+        const unsigned g = raw >> 8 & 255;
         switch (swizzle) {
         case 0:
         case 1: return rgba(r, g, 0, 0);
@@ -273,7 +275,8 @@ std::uint32_t little(const std::uint8_t* b, unsigned bytes) {
 
 // The values as the swizzle places them in red, green, blue and alpha. one: a value of 1.
 std::array<float, 4> arranged(unsigned channels, std::uint32_t swizzle, const float (&c)[4], float one) {
-    const float x = c[0], y = c[1];
+    const float x = c[0];
+    const float y = c[1];
     switch (channels) {
     case 1:
         switch (swizzle) {
@@ -322,7 +325,8 @@ float signed_five(std::uint32_t v) { return signed_value((v & 16) << 3 | (v & 15
 
 // An unsigned float of 5 bits of exponent and the rest of mantissa
 float small_float(std::uint32_t v, unsigned mantissa) {
-    const std::uint32_t e = v >> mantissa & 31, m = v & ((1u << mantissa) - 1);
+    const std::uint32_t e = v >> mantissa & 31;
+    const std::uint32_t m = v & ((1u << mantissa) - 1);
     const float part = static_cast<float>(m) / static_cast<float>(1u << mantissa);
     if (e == 31)
         return std::bit_cast<float>(0x7F80'0000 | m << (23 - mantissa));
@@ -332,7 +336,8 @@ float small_float(std::uint32_t v, unsigned mantissa) {
 // The values that one pixel holds, the one in its lowest bits first, as Texture::floats has them.
 // from: its bytes (for P4, its 4 bits).
 void values_of(const Shape& s, const std::uint8_t* from, float (&c)[4]) {
-    const std::uint32_t raw = little(from, std::min(s.bits / 8, 4u)), high = s.bits == 64 ? little(from + 4, 4) : 0;
+    const std::uint32_t raw = little(from, std::min(s.bits / 8, 4u));
+    const std::uint32_t high = s.bits == 64 ? little(from + 4, 4) : 0;
     const auto u = [&](unsigned at, unsigned bits) {
         return static_cast<float>(bits < 8 ? wider(raw >> at & ((1u << bits) - 1), bits) : raw >> at & 255);
     };
@@ -469,7 +474,8 @@ void values_of(const Shape& s, const std::uint8_t* from, float (&c)[4]) {
 // What a value of 1 is stored as in the channels of a format, in the order of memory. All 1 for
 // what is not mixed as whole numbers.
 std::array<float, 4> largest_of(const Shape& s) {
-    constexpr float kPlain = 255.0f, kSigned = 127.0f;
+    constexpr float kPlain = 255.0f;
+    constexpr float kSigned = 127.0f;
     if (s.gamma)
         return {1, 1, 1, 1};
     switch (s.format) {
@@ -621,10 +627,12 @@ Texture::Outside outside(std::uint32_t mode) {
 
 // How long its lines are and how much memory one level takes
 void measure(Shape& s) {
-    const unsigned across = blocks_of(s.width, s.wide), down = blocks_of(s.height, s.high);
+    const unsigned across = blocks_of(s.width, s.wide);
+    const unsigned down = blocks_of(s.height, s.high);
     const auto bytes = [&](std::size_t places) { return (places * s.bits + 7) / 8; };
     if (s.layout == Layout::Swizzled) {
-        unsigned a = std::max(s.pot_width / s.wide, 1u), d = std::max(s.pot_height / s.high, 1u);
+        unsigned a = std::max(s.pot_width / s.wide, 1u);
+        unsigned d = std::max(s.pot_height / s.high, 1u);
         if (s.format == kP4)  // at least a square of 4 x 4
         {
             a = std::max(a, 4u);
@@ -689,7 +697,8 @@ Shape shape_of(const TextureWords& w) {
                           (s.format == kYuv420 && s.width < 16)))
         throw GpuUnknown(what + " of " + std::to_string(s.width) + " x " + std::to_string(s.height));
 
-    const std::uint32_t mode_u = w[0] >> 6 & 7, mode_v = w[0] >> 3 & 7;
+    const std::uint32_t mode_u = w[0] >> 6 & 7;
+    const std::uint32_t mode_v = w[0] >> 3 & 7;
     s.bordered = s.layout != Layout::Strided && (mode_u >= 4 || mode_v >= 4);
     if (s.bordered &&
         (mode_u < 4 || mode_v < 4 || (type != 0 && type != 5) || yuv(s.format) || blocky(s.format) || s.format == kP4 ||
@@ -751,7 +760,8 @@ struct Planes {
 Planes planes_of(const Shape& s) {
     Planes p{};
     p.luma_stride = (s.width + 7) & ~7u;
-    const unsigned across = (s.width + 1) / 2, down = (s.height + 1) / 2;
+    const unsigned across = (s.width + 1) / 2;
+    const unsigned down = (s.height + 1) / 2;
     p.chroma_stride = (across + 7) & ~7u;
     p.first = s.tight ? p.luma_stride * s.height : std::size_t{std::max(s.pot_width, 8u)} * s.pot_height;
     if (s.format == kYuv420P2) {  // Cb and Cr take turns
@@ -780,7 +790,7 @@ void from_yuv(const Shape& s, const std::uint8_t* stored, const ColourWords& con
         const int v = static_cast<int>(conversion[n / 2] >> (n % 2 * 16) & ((1u << bits) - 1));
         return v < 1 << (bits - 1) ? v : v - (1 << bits);
     };
-    FromYuv k;
+    FromYuv k{};
     for (unsigned c = 0; c < 3; c++) {
         for (unsigned from = 0; from < 3; from++)
             k.by[c][from] = number(from * 3 + c, 12);
@@ -794,9 +804,8 @@ void from_yuv(const Shape& s, const std::uint8_t* stored, const ColourWords& con
     t.pixels.resize(std::size_t{t.width} * t.height);
     for (unsigned y = 0; y < t.height; y++) {
         std::uint32_t* const out = t.pixels.data() + std::size_t{y} * t.width;
-        const std::uint8_t *const luma = stored + std::size_t{y} * p.luma_stride, *const first = stored + p.first +
-                                                                                                 std::size_t{y / 2} *
-                                                                                                     p.chroma_stride;
+        const std::uint8_t* const luma = stored + std::size_t{y} * p.luma_stride;
+        const std::uint8_t* const first = stored + p.first + std::size_t{y / 2} * p.chroma_stride;
         if (s.format == kYuv420) {
             const std::uint8_t* const second = stored + p.second + std::size_t{y / 2} * p.chroma_stride;
             from_yuv_line(k, luma, turned ? second : first, turned ? first : second, 1, out, t.width);
@@ -806,7 +815,9 @@ void from_yuv(const Shape& s, const std::uint8_t* stored, const ColourWords& con
             const std::uint8_t* const at = kAt[s.swizzle & 3];
             const unsigned pairs = (t.width + 1) / 2;
             apart.resize(std::size_t{pairs} * 4);
-            std::uint8_t *const bright = apart.data(), *const cb = bright + 2 * pairs, *const cr = cb + pairs;
+            std::uint8_t* const bright = apart.data();
+            std::uint8_t* const cb = bright + 2 * pairs;
+            std::uint8_t* const cr = cb + pairs;
             for (unsigned n = 0; n < pairs; n++) {
                 const std::uint8_t* const four_bytes = stored + place(s, 2 * n, y) * 2;
                 bright[2 * n] = four_bytes[at[0]];
@@ -821,13 +832,16 @@ void from_yuv(const Shape& s, const std::uint8_t* stored, const ColourWords& con
 
 // A level in blocks: first the values as the blocks hold them, then as the swizzle places them.
 void from_blocks(const Shape& s, const std::uint8_t* stored, Texture& t) {
-    const unsigned across = blocks_of(s.width, s.wide), down = blocks_of(s.height, s.high), bytes = s.bits / 8;
+    const unsigned across = blocks_of(s.width, s.wide);
+    const unsigned down = blocks_of(s.height, s.high);
+    const unsigned bytes = s.bits / 8;
     const bool is_signed = s.format == kSbc4 || s.format == kSbc5;
     const bool as_bytes = !s.gamma && !is_signed;
-    if (as_bytes)
+    if (as_bytes) {
         t.pixels.resize(std::size_t{t.width} * t.height);
-    else
+    } else {
         t.floats.resize(std::size_t{t.width} * t.height);
+    }
     const auto put = [&](unsigned x, unsigned y, std::uint32_t raw) {
         if (x >= t.width || y >= t.height)
             return;
@@ -843,19 +857,21 @@ void from_blocks(const Shape& s, const std::uint8_t* stored, Texture& t) {
     };
     if (pvrt(s.format)) {
         std::vector<std::array<std::uint32_t, 2>> blocks(std::size_t{across} * down);
-        for (unsigned by = 0; by < down; by++)
+        for (unsigned by = 0; by < down; by++) {
             for (unsigned bx = 0; bx < across; bx++) {
                 const std::uint8_t* const from = stored + place(s, bx, by) * bytes;
                 blocks[std::size_t{by} * across + bx] = {little(from, 4), little(from + 4, 4)};
             }
+        }
         std::vector<std::uint32_t> picture;
         texture_blocks::pvrt(s.format >= kPvrtII2, s.wide == 8, blocks, across, down, picture);
-        for (unsigned y = 0; y < t.height; y++)
+        for (unsigned y = 0; y < t.height; y++) {
             for (unsigned x = 0; x < t.width; x++)
                 put(x, y, picture[std::size_t{y} * across * s.wide + x]);
+        }
         return;
     }
-    for (unsigned by = 0; by < down; by++)
+    for (unsigned by = 0; by < down; by++) {
         for (unsigned bx = 0; bx < across; bx++) {
             const std::uint8_t* const from = stored + place(s, bx, by) * bytes;
             std::uint32_t out[16] = {};
@@ -872,6 +888,7 @@ void from_blocks(const Shape& s, const std::uint8_t* stored, Texture& t) {
             for (unsigned n = 0; n < 16; n++)
                 put(bx * 4 + n % 4, by * 4 + n / 4, out[n]);
         }
+    }
 }
 
 // One level of one face, into t.pixels or, where bytes do not hold it, t.floats.
@@ -879,10 +896,14 @@ void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<st
                 const ColourWords& conversion, Texture& t) {
     // The pixels that were there stay for now: they mostly are as many, and all are written.
     t.floats.clear();
-    if (yuv(s.format))
-        return from_yuv(s, stored, conversion, t);
-    if (blocky(s.format))
-        return from_blocks(s, stored, t);
+    if (yuv(s.format)) {
+        from_yuv(s, stored, conversion, t);
+        return;
+    }
+    if (blocky(s.format)) {
+        from_blocks(s, stored, t);
+        return;
+    }
     const bool indexed = s.format == kP4 || s.format == kP8;
     const bool as_bytes =
         !s.gamma && (indexed || s.format == kU8 || s.format == kU4444 || s.format == kU8332 || s.format == kU1555 ||
@@ -925,9 +946,10 @@ void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<st
     std::array<std::uint32_t, 256> colours{};
     for (std::size_t n = 0; n < palette.size() / 4; n++)
         colours[n] = colour(kU8888, s.swizzle, little(palette.data() + 4 * n, 4));
-    if (s.format == kU8)
+    if (s.format == kU8) {
         for (unsigned n = 0; n < 256; n++)
             colours[n] = colour(kU8, s.swizzle, n);
+    }
     const bool plain = s.format == kU8888 && s.swizzle == 0;
     std::uint32_t* out = t.pixels.data();
     for (unsigned y = 0; y < t.height; y++, out += t.width) {
@@ -959,7 +981,10 @@ void take_apart(const Shape& s, const std::uint8_t* stored, const std::vector<st
 // the picture were square.
 void with_rim(const Shape& s, const std::uint8_t* border, const std::uint8_t* stored, const ColourWords& conversion,
               Texture& t) {
-    const unsigned w = s.width, h = s.height, side = std::max(w, h), bytes = s.bits / 8;
+    const unsigned w = s.width;
+    const unsigned h = s.height;
+    const unsigned side = std::max(w, h);
+    const unsigned bytes = s.bits / 8;
     std::vector<std::uint8_t> padded(std::size_t{w + 2} * (h + 2) * bytes);
     const auto copy = [&](unsigned x, unsigned y, const std::uint8_t* from) {
         std::memcpy(padded.data() + (std::size_t{y} * (w + 2) + x) * bytes, from, bytes);
@@ -1013,7 +1038,7 @@ float held(float v) { return v > -1e6f ? (v < 1e6f ? v : 1e6f) : (v <= -1e6f ? -
 namespace {
 // A value to so many bits below the first one of a larger value, or of its own; the rest is cut off
 float cut(float value, float larger, unsigned bits) {
-    const std::uint32_t v = std::bit_cast<std::uint32_t>(value);
+    const auto v = std::bit_cast<std::uint32_t>(value);
     const std::uint32_t lower = (std::bit_cast<std::uint32_t>(larger) >> 23 & 255) - (v >> 23 & 255);
     return lower > bits ? 0.0f : std::bit_cast<float>(v & ~0u << (23 - bits + lower));
 }
@@ -1030,7 +1055,8 @@ float Texture::level_between(const float (&across)[3], const float (&down)[3]) c
 }
 
 float Texture::level(float u_across, float v_across, float u_down, float v_down) const {
-    const float w = static_cast<float>(width), h = static_cast<float>(height);
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
     // The length of a way is its longer part and half the other one. A logarithm in a straight
     // line from each power of 2 to the next, which is how a float has it, in steps of 1/64.
     const auto length = [](float a, float b) {
@@ -1039,8 +1065,9 @@ float Texture::level(float u_across, float v_across, float u_down, float v_down)
         const float longer = std::max(a, b);
         return longer + cut(std::min(a, b) * 0.5f, longer, 10);
     };
-    const float across = length(u_across * w, v_across * h), down = length(u_down * w, v_down * h),
-                longest = std::max(across, down);
+    const float across = length(u_across * w, v_across * h);
+    const float down = length(u_down * w, v_down * h);
+    const float longest = std::max(across, down);
     const std::int32_t steps = longest > 0.0f ? (std::bit_cast<std::int32_t>(longest) - 0x3F80'0000) >> 17
                                               : -127 * 64;  // not a number is not large
     return static_cast<float>(steps) / 64.0f + bias;
@@ -1054,9 +1081,10 @@ float Texture::given_level(float level) const {
 namespace {
 // Between two values, so many of 64 steps from the first to the second
 std::uint32_t between(std::uint32_t a, std::uint32_t b, std::uint32_t steps) {  // four bytes, rounded
-    constexpr std::uint32_t kTwo = 0x00FF'00FF, kHalves = 0x0020'0020;
-    const std::uint32_t low = (a & kTwo) * (64 - steps) + (b & kTwo) * steps + kHalves,
-                        high = (a >> 8 & kTwo) * (64 - steps) + (b >> 8 & kTwo) * steps + kHalves;
+    constexpr std::uint32_t kTwo = 0x00FF'00FF;
+    constexpr std::uint32_t kHalves = 0x0020'0020;
+    const std::uint32_t low = (a & kTwo) * (64 - steps) + (b & kTwo) * steps + kHalves;
+    const std::uint32_t high = (a >> 8 & kTwo) * (64 - steps) + (b >> 8 & kTwo) * steps + kHalves;
     return (low >> 6 & kTwo) | (high << 2 & ~kTwo);
 }
 float between_infinite(float a, float b, float w) {
@@ -1066,7 +1094,8 @@ float between_infinite(float a, float b, float w) {
 float between_halves(float a, float b, std::uint32_t steps) {
     if (!steps)
         return a;
-    const float w = static_cast<float>(steps), larger = std::max(std::fabs(a), std::fabs(b));
+    const float w = static_cast<float>(steps);
+    const float larger = std::max(std::fabs(a), std::fabs(b));
     if (!std::isfinite(a) || !std::isfinite(b))
         return between_infinite(a, b, w);
     // Both in units of the last bit of the larger one, what is below that cut off; then the sum
@@ -1081,7 +1110,8 @@ float between_halves(float a, float b, std::uint32_t steps) {
 float whole(float v) { return std::fabs(v) < 0x1p-14f ? 0.0f : v; }
 // Between those two the smaller value keeps four bits more.
 float between_levels(float a, float b, std::uint32_t steps) {
-    const float w = static_cast<float>(steps), larger = std::max(std::fabs(a), std::fabs(b));
+    const float w = static_cast<float>(steps);
+    const float larger = std::max(std::fabs(a), std::fabs(b));
     if (!std::isfinite(a) || !std::isfinite(b))
         return between_infinite(a, b, w);
     const float unit =
@@ -1103,30 +1133,39 @@ struct Picks {
 };
 Picks picks_of(const Texture& t, float at_u, float at_v, bool smooth) {
     using Outside = Texture::Outside;
-    const int w = static_cast<int>(t.width), h = static_cast<int>(t.height);
-    float x = held(at_u * static_cast<float>(t.width)), y = held(at_v * static_cast<float>(t.height));
+    const int w = static_cast<int>(t.width);
+    const int h = static_cast<int>(t.height);
+    float x = held(at_u * static_cast<float>(t.width));
+    float y = held(at_v * static_cast<float>(t.height));
     // With a border, the pixels are those of the picture that has it around it.
-    const std::ptrdiff_t line = t.rim.empty() ? t.width : t.rim[0].width, first = t.rim.empty() ? 0 : line + 1;
+    const std::ptrdiff_t line = t.rim.empty() ? t.width : t.rim[0].width;
+    const std::ptrdiff_t first = t.rim.empty() ? 0 : line + 1;
     const auto limit = [](float& value, unsigned size, Outside mode) {
-        if (mode == Outside::FullBorder)
+        if (mode == Outside::FullBorder) {
             value = std::clamp(value, -0.5f, static_cast<float>(size) + 0.5f);
-        else if (mode == Outside::HalfBorder)
+        } else if (mode == Outside::HalfBorder) {
             value = std::clamp(value, 0.0f, static_cast<float>(size));
+        }
     };
     if (!t.rim.empty()) {
         limit(x, t.width, t.u);
         limit(y, t.height, t.v);
     }
-    if (!smooth)  // half a border is none
+    if (!smooth) {  // half a border is none
         return {{first +
                  inside(static_cast<int>(std::floor(y)), h, t.v == Outside::HalfBorder ? Outside::Clamp : t.v) * line +
                  inside(static_cast<int>(std::floor(x)), w, t.u == Outside::HalfBorder ? Outside::Clamp : t.u)},
                 0,
                 0};
-    const float left = std::floor(x - 0.5f), top = std::floor(y - 0.5f);
-    const int x0 = static_cast<int>(left), y0 = static_cast<int>(top);
-    const std::ptrdiff_t row0 = first + inside(y0, h, t.v) * line, row1 = first + inside(y0 + 1, h, t.v) * line;
-    const std::ptrdiff_t xa = inside(x0, w, t.u), xb = inside(x0 + 1, w, t.u);
+    }
+    const float left = std::floor(x - 0.5f);
+    const float top = std::floor(y - 0.5f);
+    const int x0 = static_cast<int>(left);
+    const int y0 = static_cast<int>(top);
+    const std::ptrdiff_t row0 = first + inside(y0, h, t.v) * line;
+    const std::ptrdiff_t row1 = first + inside(y0 + 1, h, t.v) * line;
+    const std::ptrdiff_t xa = inside(x0, w, t.u);
+    const std::ptrdiff_t xb = inside(x0 + 1, w, t.u);
     return {{row0 + xa, row0 + xb, row1 + xa, row1 + xb},
             static_cast<std::uint32_t>((x - 0.5f - left) * 64.0f),
             static_cast<std::uint32_t>((y - 0.5f - top) * 64.0f)};
@@ -1143,9 +1182,10 @@ std::uint32_t Texture::bytes_at(float at_u, float at_v, bool smooth) const {
 }
 
 void Texture::four_pixels(float at_u, float at_v, float (&values)[4], float (&shares)[4]) const {
-    if (asks_level() || !smooth_large || !sides.empty() || for_fewer.floats.count != 1)
+    if (asks_level() || !smooth_large || !sides.empty() || for_fewer.floats.count != 1) {
         throw GpuUnknown(
             "the pixels around a place of a texture that is not mixed, has copies or more than one channel");
+    }
     const Picks p = picks_of(*this, at_u, at_v, true);
     const Texture& from = rim.empty() ? *this : rim[0];
     const unsigned channel = for_fewer.floats.of[0];
@@ -1171,10 +1211,11 @@ void Texture::values_at(float at_u, float at_v, bool smooth, bool all_whole, flo
         }
         return;
     }
-    for (unsigned c = 0; c < 4; c++)
+    for (unsigned c = 0; c < 4; c++) {
         out[c] = !smooth ? data[p.at[0]][c]
                          : between(kind, between(kind, data[p.at[0]][c], data[p.at[1]][c], p.across),
                                    between(kind, data[p.at[2]][c], data[p.at[3]][c], p.across), p.down);
+    }
 }
 
 void Texture::sample(const float* at_u, const float* at_v, const float* levels, float (*out)[64],
@@ -1186,7 +1227,9 @@ void Texture::sample(const float* at_u, const float* at_v, const float* levels, 
 
 namespace {
 unsigned face_of(float x, float y, float z) {
-    const float ax = std::fabs(x), ay = std::fabs(y), az = std::fabs(z);
+    const float ax = std::fabs(x);
+    const float ay = std::fabs(y);
+    const float az = std::fabs(z);
     if (ax >= ay && ax >= az)
         return x < 0.0f;
     return ay >= az ? 2 + (y < 0.0f) : 4 + (z < 0.0f);
@@ -1218,7 +1261,9 @@ float in_face(float value, float out) { return (std::trunc(value / out * 65536.0
 
 void Texture::cube_place(float x, float y, float z, unsigned& face, float& u, float& v) {
     face = face_of(x, y, z);
-    float across, down, most;
+    float across;
+    float down;
+    float most;
     onto(face, x, y, z, across, down, most);
     u = most > 0.0f ? in_face(across, most) : 0.5f;
     v = most > 0.0f ? in_face(down, most) : 0.5f;
@@ -1227,7 +1272,9 @@ void Texture::cube_place(float x, float y, float z, unsigned& face, float& u, fl
 float Texture::cube_level(const float (&d)[3], const float (&across)[3], const float (&down)[3]) const {
     // The ways count as they are, seen from the face: whoever gives them has done the division.
     const unsigned n = face_of(d[0], d[1], d[2]);
-    float s[2], t[2], out;
+    float s[2];
+    float t[2];
+    float out;
     onto(n, across[0], across[1], across[2], s[0], t[0], out);
     onto(n, down[0], down[1], down[2], s[1], t[1], out);
     return face(n).level(s[0], t[0], s[1], t[1]);
@@ -1237,18 +1284,22 @@ float Texture::cube_level_between(const float (&d)[3], const float (&beside)[3],
     // All on the face that the first one points at, even where the others point at another one
     const unsigned n = face_of(d[0], d[1], d[2]);
     const auto place = [n](const float(&v)[3]) {
-        float across, down, out;
+        float across;
+        float down;
+        float out;
         onto(n, v[0], v[1], v[2], across, down, out);
         return std::array{in_face(across, out), in_face(down, out)};
     };
-    const auto a = place(d), b = place(beside), c = place(below);
+    const auto a = place(d);
+    const auto b = place(beside);
+    const auto c = place(below);
     return face(n).level_between({a[0], b[0], c[0]}, {a[1], b[1], c[1]});
 }
 
 namespace {
 // A 16-bit float as the texture had it: what is not a number keeps its bits
 std::uint32_t as_stored(float value) {
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+    const auto bits = std::bit_cast<std::uint32_t>(value);
     return value == value ? to_half(value) : (bits >> 16 & 0x8000) | 0x7C00 | (bits >> 13 & 0x3FF);
 }
 }  // namespace
@@ -1277,21 +1328,23 @@ unsigned Texture::registers(As as, const Share& share, const float (*from)[64], 
         const float whole = kind == Kind::Whole && most[3] == 1.0f ? 1.0f : 255.0f;  // as they are, or 0 to 1
         for (unsigned n = 0; n < count; n++) {
             std::uint32_t word = 0;
-            for (unsigned c = 0; c < 4; c++)
+            for (unsigned c = 0; c < 4; c++) {
                 word |= static_cast<std::uint32_t>(
                             static_cast<std::int32_t>(std::clamp(from[c][n] * whole, 0.0f, 255.0f) + 0.5f))
                         << (8 * c);
+            }
             out[0][n] = word;
         }
         return 1;
     }
     if (raw == Raw::None)
         throw GpuUnknown("a texture that is read as stored, in a format that has no such form");
-    const unsigned wide = raw_bits, each = 32 / wide;
+    const unsigned wide = raw_bits;
+    const unsigned each = 32 / wide;
     const std::uint32_t all = wide == 32 ? ~0u : (1u << wide) - 1;
     for (unsigned w = 0; w < words; w++)
         std::fill_n(out[w], count, 0u);
-    for (unsigned c = 0; c < share.count; c++)
+    for (unsigned c = 0; c < share.count; c++) {
         for (unsigned n = 0; n < count; n++) {
             const float value = from[share.of[c]][n];
             std::uint32_t bits;
@@ -1305,6 +1358,7 @@ unsigned Texture::registers(As as, const Share& share, const float (*from)[64], 
             }
             out[c / each][n] |= (bits & all) << (c % each * wide);
         }
+    }
     return words;
 }
 
@@ -1315,7 +1369,8 @@ void Texture::sample_cube(const float* x, const float* y, const float* z, const 
     float one[4][64];
     for (unsigned n = 0; n < count; n++) {
         unsigned n_face;
-        float at_u, at_v;
+        float at_u;
+        float at_v;
         cube_place(x[n], y[n], z[n], n_face, at_u, at_v);
         face(n_face).sample_lanes(&at_u, &at_v, levels ? &levels[n] : nullptr, one, 1);
         for (unsigned c = 0; c < 4; c++)
@@ -1325,7 +1380,7 @@ void Texture::sample_cube(const float* x, const float* y, const float* z, const 
 
 void Texture::sample_lanes(const float* at_u, const float* at_v, const float* levels, float (*out)[64],
                            unsigned count) const {
-    const float last = static_cast<float>(smaller.size());
+    const auto last = static_cast<float>(smaller.size());
     const bool mix_levels = mixes_levels();
     for (unsigned n = 0; n < count; n++) {
         if (bool smooth; n % 8 == 0 && n + 8 <= count && eight_alike(levels ? levels + n : nullptr, smooth)) {
@@ -1338,17 +1393,19 @@ void Texture::sample_lanes(const float* at_u, const float* at_v, const float* le
         }
         const bool small = levels && levels[n] >= shown_small();  // not a number is not
         const bool smooth = small ? smooth_small : smooth_large;
-        const Texture *one = this, *next = nullptr;
+        const Texture* one = this;
+        const Texture* next = nullptr;
         std::uint32_t steps = 0;  // of 64, to the next level
         if (!smaller.empty() && (small || least != 0.0f)) {
-            const float at = std::min(small ? std::max(levels[n], least) : least, last),
-                        whole = std::floor(mix_levels ? at : at + 0.5f);
+            const float at = std::min(small ? std::max(levels[n], least) : least, last);
+            const float whole = std::floor(mix_levels ? at : at + 0.5f);
             const auto numbered = [&](float k) { return k < 1.0f ? this : &smaller[static_cast<std::size_t>(k) - 1]; };
             one = numbered(whole);
             steps = mix_levels ? static_cast<std::uint32_t>((at - whole) * 64.0f) : 0;
             next = steps ? numbered(whole + 1.0f) : nullptr;
         }
-        float values[4], others[4];
+        float values[4];
+        float others[4];
         if (in_bytes()) {
             std::uint32_t bytes = one->bytes_at(at_u[n], at_v[n], smooth);
             if (next)
@@ -1360,9 +1417,10 @@ void Texture::sample_lanes(const float* at_u, const float* at_v, const float* le
             one->values_at(at_u[n], at_v[n], smooth, all_whole, values);
             if (next)
                 next->values_at(at_u[n], at_v[n], smooth, all_whole, others);
-            for (unsigned c = 0; c < 4 && next; c++)
+            for (unsigned c = 0; c < 4 && next; c++) {
                 values[c] = kind == Kind::Halves ? between_levels(values[c], others[c], steps)
                                                  : between(kind, values[c], others[c], steps);
+            }
         }
         for (unsigned c = 0; c < 4; c++)
             out[c][n] = given(values[c], c);
@@ -1421,7 +1479,8 @@ std::optional<PlainPixels> plain_pixels(const TextureWords& words) {
 
 template <typename Work>
 bool TextureCache::Pieces::all(Work&& work) const {
-    std::size_t done = 0, inside = start;
+    std::size_t done = 0;
+    std::size_t inside = start;
     for (const std::uint8_t* page : pages) {
         const std::size_t length = std::min<std::size_t>(size - done, GpuView::kPage - inside);
         if (!work(done, page + inside, length))
@@ -1452,8 +1511,8 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
     const ColourWords conversion = yuv(s.format) ? conversions[matrix] : ColourWords{};
     if (yuv(s.format) && conversion == ColourWords{})
         throw GpuUnknown("a texture of Y, Cb and Cr outside a picture");
-    auto found = std::find_if(kept_.begin(), kept_.end(),
-                              [&](const auto& k) { return k->words == words && k->conversion == conversion; });
+    auto found =
+        std::ranges::find_if(kept_, [&](const auto& k) { return k->words == words && k->conversion == conversion; });
     const bool known = found != kept_.end();
     const std::shared_ptr<Kept> kept = known ? *found : std::make_shared<Kept>();
     if (known && !kept->unused)
@@ -1467,10 +1526,12 @@ const Texture& TextureCache::get(GpuView& memory, const TextureWords& words, Lat
             out.pages.push_back(ram_gate::readable(memory.page(at + static_cast<std::uint32_t>(done))));
         return out;
     };
-    Pieces stored = pieces(s.at, parts.size), palette = pieces(s.palette, parts.palette);
+    Pieces stored = pieces(s.at, parts.size);
+    Pieces palette = pieces(s.palette, parts.palette);
     const bool taken = known && kept->picture > (later ? later->drawn : 0);
-    const std::vector<bool> closed = ram_gate::closed(stored.pages), palette_closed = ram_gate::closed(palette.pages);
-    const auto any = [](const std::vector<bool>& of) { return std::find(of.begin(), of.end(), true) != of.end(); };
+    const std::vector<bool> closed = ram_gate::closed(stored.pages);
+    const std::vector<bool> palette_closed = ram_gate::closed(palette.pages);
+    const auto any = [](const std::vector<bool>& of) { return std::ranges::find(of, true) != of.end(); };
     const bool left = later && (taken || any(closed) || any(palette_closed));
     if (taken && !left && wait)
         wait(kept->picture);
@@ -1525,13 +1586,15 @@ void TextureCache::leave(Pieces& pieces, const std::vector<bool>& closed, Later&
 void TextureCache::Later::load() {
     // Nobody reads the pixels meanwhile: the pictures before this one that have the texture are
     // drawn, and those after it wait for their turn.
-    for (const Waiting& w : waiting)
+    for (const Waiting& w : waiting) {
         if (!w.stored.same(w.kept->stored) || !w.palette.same(w.kept->palette))
             update(*w.kept, w.stored, w.palette);
+    }
 }
 
 std::vector<const Texture*> TextureCache::Later::loads() const {
     std::vector<const Texture*> out;
+    out.reserve(waiting.size());
     for (const Waiting& w : waiting)
         out.push_back(w.kept->texture.get());
     return out;
@@ -1603,9 +1666,10 @@ void TextureCache::update(Kept& k, const Pieces& stored, const Pieces& palette) 
 
 std::vector<std::shared_ptr<const Texture>> TextureCache::used() const {
     std::vector<std::shared_ptr<const Texture>> out;
-    for (const auto& k : kept_)
+    for (const auto& k : kept_) {
         if (!k->unused)
             out.push_back(k->texture);
+    }
     return out;
 }
 

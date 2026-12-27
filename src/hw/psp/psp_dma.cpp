@@ -29,13 +29,16 @@ void words_only(Diagnostics& diag, const Device& device, Addr offset, unsigned s
 // ---------------------------------------------------------------- the transfer itself
 
 void PspDmaEngine::copy(const PspDmaBlock& block, unsigned widest, const char* device, Addr offset) {
-    const unsigned source = block.attr >> 18 & 7, destination = block.attr >> 21 & 7;
+    const unsigned source = block.attr >> 18 & 7;
+    const unsigned destination = block.attr >> 21 & 7;
     if (source > widest || destination > widest)
         psp_refuse(diag_, "unknown value", device, offset, "a transfer width it does not have");
-    const std::uint32_t read = 1u << source, write = 1u << destination;
+    const std::uint32_t read = 1u << source;
+    const std::uint32_t write = 1u << destination;
     const std::uint32_t bytes = (block.attr & kCount) << source;
     const std::uint32_t step = std::max(read, write);
-    const Addr from = block.src & kPhysical, to = block.dst & kPhysical;
+    const Addr from = block.src & kPhysical;
+    const Addr to = block.dst & kPhysical;
     if (bytes % write || (from & (read - 1)) || (to & (write - 1)) || (bytes % step))
         psp_refuse(diag_, "unknown value", device, offset, "a transfer not aligned to its widths");
     if (!bytes)
@@ -43,21 +46,24 @@ void PspDmaEngine::copy(const PspDmaBlock& block, unsigned widest, const char* d
     spent_ += bytes * kSpent[in_video(from)][in_video(to)];
     std::uint8_t piece[16];  // the widest step
     for (std::uint32_t at = 0; at < bytes; at += step) {
-        const bool still_source = !(block.attr & kSourceStep), still_destination = !(block.attr & kDestinationStep);
+        const bool still_source = !(block.attr & kSourceStep);
+        const bool still_destination = !(block.attr & kDestinationStep);
         // An address that stays is read, or written, over and over.
         const std::uint8_t* s = bus_.ram(still_source ? from : from + at, still_source ? read : step);
         std::uint8_t* d = bus_.ram(still_destination ? to : to + at, still_destination ? write : step);
         if (!s || !d)
             psp_refuse(diag_, "unmapped access", device, offset, "a transfer outside memory");
-        if (still_source)
+        if (still_source) {
             for (std::uint32_t i = 0; i < step; i += read)
                 std::memcpy(piece + i, s, read);
-        else
+        } else {
             std::memcpy(piece, s, step);
-        if (still_destination)
+        }
+        if (still_destination) {
             std::memcpy(d, piece + step - write, write);
-        else
+        } else {
             std::memcpy(d, piece, step);
+        }
     }
     if (on_written)
         on_written(to, (block.attr & kDestinationStep) ? bytes : write);
@@ -188,7 +194,7 @@ void PspDmacPlus::over(bool tell) {
 void PspDmacPlus::reset() {
     if (busy_)
         engine_.cancel(std::exchange(busy_, 0));
-    std::fill(std::begin(lcd_), std::end(lcd_), 0u);
+    std::ranges::fill(lcd_, 0u);
     copy_ = {};
     config_ = done_ = telling_ = 0;
     update();
@@ -288,9 +294,10 @@ void PspDmac::write(Addr offset, unsigned size, std::uint32_t value) {
 }
 
 void PspDmac::reset() {
-    for (const Channel& c : channels_)
+    for (const Channel& c : channels_) {
         if (c.busy)
             engine_.cancel(c.busy);
+    }
     channels_ = {};
     config_ = sync_ = done_ = telling_ = 0;
     update();

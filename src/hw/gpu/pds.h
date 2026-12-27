@@ -13,16 +13,16 @@ namespace vitaemu {
 
 // Words of memory that go into a shader's registers.
 struct PdsLoad {
-    std::uint32_t at;
-    unsigned words, reg;
+    std::uint32_t at = 0;
+    unsigned words = 0, reg = 0;
     std::uint32_t stride = 0;  // for a vertex: how far its number moves at
     bool by_copy = false;      // or how far the number of the copy that it belongs to does
 };
 
 // Something interpolated or read for every pixel; it goes to the next free registers.
 struct PdsInput {
-    std::uint32_t iterator;
-    unsigned value_registers, texture_registers;  // how many each gives, if there is one
+    std::uint32_t iterator = 0;
+    unsigned value_registers = 0, texture_registers = 0;  // how many each gives, if there is one
     bool textured = false;
     unsigned format = 0;   // of what the texture gives: as it is stored, -, 16-bit floats, 32-bit ones
     bool partial = false;  // only as many channels as the registers hold

@@ -165,10 +165,11 @@ MtpPipe::Step MtpPipe::events() {
     }
     moved_ = packet_.size();
     MtpMessage event;
-    if (!message(packet_, kEvent, event))
+    if (!message(packet_, kEvent, event)) {
         fail("a malformed event");
-    else
+    } else {
         program_.event(event);
+    }
     return Step::Moved;
 }
 
@@ -205,18 +206,21 @@ MtpPipe::Step MtpPipe::receive() {
     case UsbLink::Answer::Ack: break;
     }
     moved_ = packet_.size();
-    if (packet_.size() > ep_.in_size)
+    if (packet_.size() > ep_.in_size) {
         fail("a packet longer than the endpoint's");
-    else
+    } else {
         took(packet_);
+    }
     return Step::Moved;
 }
 
 void MtpPipe::took(const Bytes& packet) {
     const bool full = packet.size() == ep_.in_size;
     if (phase_ == Phase::DataZlp) {
-        if (!packet.empty())
-            return fail("no empty packet after data that ends on a full one");
+        if (!packet.empty()) {
+            fail("no empty packet after data that ends on a full one");
+            return;
+        }
         phase_ = Phase::Answer;
         return;
     }
@@ -226,12 +230,16 @@ void MtpPipe::took(const Bytes& packet) {
         // The console sends an empty packet to end a transfer it gave up (psp2 usbmtp).
         if (packet.empty())
             return;
-        if (packet.size() < kHeader)
-            return fail("a container shorter than its header");
+        if (packet.size() < kHeader) {
+            fail("a container shorter than its header");
+            return;
+        }
         if (rd16(packet, 4) != kData) {
             MtpMessage response;
-            if (!message(packet, kResponse, response))
-                return fail("a malformed response");
+            if (!message(packet, kResponse, response)) {
+                fail("a malformed response");
+                return;
+            }
             if (response.transaction != command_.transaction) {
                 // The console sends the answer to a transfer it gave up late, with the next one.
                 log_("usb: a late response to transaction " + std::to_string(response.transaction) + " dropped");
@@ -239,14 +247,19 @@ void MtpPipe::took(const Bytes& packet) {
             }
             if (phase_ != Phase::Answer)
                 log_("usb: the console answered before taking all that was sent");
-            if (cut_short_ && response.code == kOk)
-                return fail("data cut short, and then \"OK\"");
-            return finish(std::move(response));
+            if (cut_short_ && response.code == kOk) {
+                fail("data cut short, and then \"OK\"");
+                return;
+            }
+            finish(std::move(response));
+            return;
         }
         const std::uint32_t length = rd32(packet, 0);
         if (phase_ != Phase::Answer || had_data_ || length < kHeader || rd16(packet, 6) != command_.code ||
-            rd32(packet, 8) != command_.transaction)
-            return fail("a data container that does not belong here");
+            rd32(packet, 8) != command_.transaction) {
+            fail("a data container that does not belong here");
+            return;
+        }
         data_length_ = length == kLengthNotSaid ? 0 : length;
         had_data_ = true;
         phase_ = Phase::DataIn;
@@ -259,8 +272,10 @@ void MtpPipe::took(const Bytes& packet) {
             return;
     }
     const std::uint64_t got = kHeader + data_.size();
-    if (data_length_ && got > data_length_)
-        return fail("more data than the container says");
+    if (data_length_ && got > data_length_) {
+        fail("more data than the container says");
+        return;
+    }
     if (!full) {
         cut_short_ = data_length_ && got < data_length_;
         phase_ = Phase::Answer;

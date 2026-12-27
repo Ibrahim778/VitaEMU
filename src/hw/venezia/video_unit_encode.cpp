@@ -40,9 +40,10 @@ bool VideoUnit::encode_command(std::uint32_t value) {
 // One descriptor: its flags, where the stream goes on and how much room there is.
 void VideoUnit::encode_load(Addr descriptor) {
     std::uint32_t word[4] = {};
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 4; i++) {
         if (!bus_.read(descriptor + 4 * i, 4, word[i]))
             throw UnmappedOffset("a descriptor of venezia's macroblock unit", descriptor);
+    }
     out_at_ = word[2];
     out_size_ = word[3];
     std::uint8_t* room = bus_.ram(out_at_, out_size_);
@@ -54,18 +55,21 @@ void VideoUnit::encode_load(Addr descriptor) {
 }
 
 void VideoUnit::encode_run(std::uint32_t count) {
-    unsigned column = 0, row = 0;
+    unsigned column = 0;
+    unsigned row = 0;
     const unsigned width = reg_[kRowLeft];
     AvcSlice::Tables at = {};
     for (std::uint32_t left = count; left > 0; left--) {
-        if (column == 0)
+        if (column == 0) {
             for (unsigned i = 0; i <= AvcSlice::kCr; i++) {
-                const std::uint32_t base = reg_[0x42 + 2 * i], size = reg_[0x43 + 2 * i];
+                const std::uint32_t base = reg_[0x42 + 2 * i];
+                const std::uint32_t size = reg_[0x43 + 2 * i];
                 std::uint8_t* from = size ? bus_.ram(base + row * size, size) : nullptr;
                 if (!from)
                     throw UnmappedOffset("a table of venezia's macroblock unit", base);
                 at[i] = {from, from + size};
             }
+        }
         if (!writer_.macroblock(at))
             throw UnmappedOffset("a macroblock venezia's unit is given to code", reg_[0x42]);
         if (++column == width) {

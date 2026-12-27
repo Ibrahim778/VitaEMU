@@ -41,14 +41,14 @@ struct Notice {
     bool there, started;
 };
 std::optional<Notice> notice(ByteSpan packet);  // none: another packet
-Bytes start_order(std::uint32_t protocol);      // from the PC
+Bytes start_order(std::uint32_t which);         // from the PC
 
 // The PC's side of starting one of them. An order has no answer: the kit repeats its notices each
 // time the connection comes up, so one that comes again was sent over a connection.
 class Starter {
 public:
     explicit Starter(std::uint32_t protocol) : protocol_(protocol) {}
-    std::optional<Bytes> packet(ByteSpan from_kit);  // the order to send, if any
+    std::optional<Bytes> packet(ByteSpan p);  // the order to send, if any
     bool started() const { return started_; }
 
 private:

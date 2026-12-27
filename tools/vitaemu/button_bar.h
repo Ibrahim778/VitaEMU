@@ -37,20 +37,23 @@ inline Box place(unsigned item, int width, int top, int dpi) {
     const auto gap = [](unsigned before) {
         return before == 0 ? 0 : kItems[before].what == What::Side ? kApart : kBetween;
     };
-    int all = 0, left = 0;
+    int all = 0;
+    int left = 0;
     for (unsigned n = 0; n < kItems.size(); n++) {
         all += gap(n);
         if (n == item)
             left = all;
         all += kItems[n].width;
     }
-    const int x = (width - scaled(all)) / 2 + scaled(left), y = top + scaled((kHeight - kButton) / 2);
+    const int x = (width - scaled(all)) / 2 + scaled(left);
+    const int y = top + scaled((kHeight - kButton) / 2);
     return {x, y, x + scaled(kItems[item].width), y + scaled(kButton)};
 }
 inline std::optional<unsigned> at(int x, int y, int width, int top, int dpi) {
-    for (unsigned n = 0; n < kItems.size(); n++)
+    for (unsigned n = 0; n < kItems.size(); n++) {
         if (place(n, width, top, dpi).has(x, y))
             return n;
+    }
     return std::nullopt;
 }
 

@@ -28,7 +28,8 @@ std::uint64_t exact_draw(const ge::State& s, std::uint8_t* video, const ge::Prim
 inline unsigned bytes_of(unsigned format) { return format == 3 ? 4 : 2; }
 
 inline std::uint32_t texel(const ge::Image& image, int x, int y, bool clamp_u, bool clamp_v) {
-    const int w = static_cast<int>(image.width), h = static_cast<int>(image.height);
+    const int w = static_cast<int>(image.width);
+    const int h = static_cast<int>(image.height);
     x = clamp_u ? std::clamp(x, 0, w - 1) : x & (w - 1);
     y = clamp_v ? std::clamp(y, 0, h - 1) : y & (h - 1);
     return image.texels[static_cast<std::size_t>(y) * w + x];
@@ -43,13 +44,16 @@ inline std::uint32_t mix(std::uint32_t a, std::uint32_t b, unsigned part) {
 
 // Tells the clock of a texel, or of the four from there on.
 inline void tell(const ge::State& s, unsigned level, int x, int y, bool four) {
-    const int w = static_cast<int>(s.levels[level]->width), h = static_cast<int>(s.levels[level]->height);
+    const int w = static_cast<int>(s.levels[level]->width);
+    const int h = static_cast<int>(s.levels[level]->height);
     const int more = four ? 1 : 0;
-    for (int j = 0; j <= more; j++)
-        for (int i = 0; i <= more; i++)
+    for (int j = 0; j <= more; j++) {
+        for (int i = 0; i <= more; i++) {
             s.clock->read(s.memory[level], level,
                           static_cast<unsigned>(s.clamp_u ? std::clamp(x + i, 0, w - 1) : (x + i) & (w - 1)),
                           static_cast<unsigned>(s.clamp_v ? std::clamp(y + j, 0, h - 1) : (y + j) & (h - 1)));
+        }
+    }
 }
 
 inline bool compare(unsigned func, unsigned a, unsigned b) {
@@ -73,7 +77,10 @@ inline std::uint32_t read_raw(const std::uint8_t* at, unsigned format) {
 
 // A pixel of the frame buffer with 8 bits a channel; what has no alpha has 0.
 inline std::uint32_t widen_pixel(std::uint32_t v, unsigned format) {
-    std::uint32_t r, g, b, a = 0;
+    std::uint32_t r;
+    std::uint32_t g;
+    std::uint32_t b;
+    std::uint32_t a = 0;
     if (format == 3)
         return v;
     if (format == 0) {
@@ -102,7 +109,10 @@ inline std::uint32_t widen_pixel(std::uint32_t v, unsigned format) {
 
 // ... and back; the low bits go.
 inline std::uint32_t pack_pixel(std::uint32_t c, unsigned format) {
-    const std::uint32_t r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF, a = c >> 24;
+    const std::uint32_t r = c & 0xFF;
+    const std::uint32_t g = c >> 8 & 0xFF;
+    const std::uint32_t b = c >> 16 & 0xFF;
+    const std::uint32_t a = c >> 24;
     switch (format) {
     case 0: return r >> 3 | (g >> 2) << 5 | (b >> 3) << 11;
     case 1: return r >> 3 | (g >> 3) << 5 | (b >> 3) << 10 | (a >> 7) << 15;

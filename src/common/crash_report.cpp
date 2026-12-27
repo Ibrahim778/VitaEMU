@@ -44,12 +44,13 @@ std::string crash_report(void* exception) {
     const EXCEPTION_RECORD& e = *info.ExceptionRecord;
     std::string out;
     add(out, "the emulator itself failed: exception %08lx at %p", e.ExceptionCode, e.ExceptionAddress);
-    if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2)
+    if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2) {
         add(out, ", %s %p",
             e.ExceptionInformation[0] == 1   ? "writing"
             : e.ExceptionInformation[0] == 8 ? "running"
                                              : "reading",
             reinterpret_cast<void*>(e.ExceptionInformation[1]));
+    }
     add(out, ", thread %lu. It was in:\n", GetCurrentThreadId());
     const auto registers = [&] {
         const CONTEXT& c = *info.ContextRecord;
@@ -69,22 +70,24 @@ std::string crash_report(void* exception) {
         out += '\n';
         MEMORY_BASIC_INFORMATION there{};
         if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2 &&
-            VirtualQuery(reinterpret_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there))
+            VirtualQuery(reinterpret_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there)) {
             add(out, "  the memory there: %s, protection %lx, %llx bytes from %p, reserved from %p\n",
                 there.State == MEM_COMMIT    ? "in use"
                 : there.State == MEM_RESERVE ? "only reserved"
                                              : "free",
                 there.Protect, static_cast<unsigned long long>(there.RegionSize), there.BaseAddress,
                 there.AllocationBase);
+        }
     };
 
     const HANDLE process = GetCurrentProcess();
     static const bool ready = [&] {
         SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS);
         char folder[MAX_PATH] = ".";  // where the program is, and so its names
-        if (const DWORD length = GetModuleFileNameA(nullptr, folder, MAX_PATH); length && length < MAX_PATH)
+        if (const DWORD length = GetModuleFileNameA(nullptr, folder, MAX_PATH); length && length < MAX_PATH) {
             if (char* const last = std::strrchr(folder, '\\'))
                 *last = 0;
+        }
         return SymInitialize(process, folder, TRUE) != FALSE;
     }();
     if (!ready) {

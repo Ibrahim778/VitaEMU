@@ -6,7 +6,6 @@
 #include <cstdlib>
 #endif
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -103,9 +102,10 @@ int print_report(const UnpackReport& report) {
 
 std::string key_dir(const std::string& option) {
     std::string dir = option;
-    if (dir.empty())
+    if (dir.empty()) {
         if (const char* env = std::getenv("VITAEMU_KEYS"))
             dir = env;
+    }
     if (dir.empty())
         throw std::runtime_error("no key directory: pass --keys <dir> or set VITAEMU_KEYS");
     return dir;
@@ -212,10 +212,11 @@ int console_new(const std::string& dir, const Options& options, bool release, co
         const unsigned long n = std::strtoul(text.c_str(), &end, 10);
         if (text.empty() || text.size() > 3 || text[0] < '0' || text[0] > '9' || *end != 0 || n > 255)
             throw UsageError("--dip takes a switch number, 128 to 255; \"" + text + "\" is not one");
-        if (n < 96)
+        if (n < 96) {
             throw UsageError(
                 "--dip takes 128 to 255: the kit's communication processor writes switches 0-95 itself, the time "
                 "and what it is; for a console in release mode there is --release");
+        }
         try {
             Console::check_dip_switch_can_be_set(static_cast<unsigned>(n));
         } catch (const std::invalid_argument& e) {
@@ -246,15 +247,17 @@ int console_new(const std::string& dir, const Options& options, bool release, co
     std::printf("console created in %s\n", dir.c_str());
     if (!switches.empty()) {
         std::printf("DIP switches on:");
-        for (unsigned n = 0; n < 256; n++)
+        for (unsigned n = 0; n < 256; n++) {
             if (console.dip_switch(n))
                 std::printf(" %u", n);
+        }
         std::printf("\n");
         // docs/boot/kbl-param.md: with 203 the loader sets none of the switches of development mode itself
-        if (!release && console.dip_switch(203) && !console.dip_switch(210))
+        if (!release && console.dip_switch(203) && !console.dip_switch(210)) {
             std::printf(
                 "note: with 203, development mode needs 210 as well, or the 3.65 kernel stops and starts again and "
                 "again\n");
+        }
     }
     if (backup) {
         std::printf("taken from the backup: ConsoleID, OpenPSID%s\n",
@@ -293,7 +296,8 @@ int console_motion(const std::string& dir, const std::string& pup_path, const st
 }
 
 int install(const std::string& pup_path, const Options& options, const std::string& keys_option) {
-    const bool to_image = options.count("image") != 0, to_overlay = options.count("overlay") != 0;
+    const bool to_image = options.count("image") != 0;
+    const bool to_overlay = options.count("overlay") != 0;
     if (to_image == to_overlay)
         throw std::runtime_error("give exactly one of --image <file> and --overlay <file>");
     const std::string& dir = need(options, "console");
@@ -355,10 +359,11 @@ int patch(const std::string& pup_path, const Options& options, const std::string
     if (console.installed_version() != pup.version)
         throw std::runtime_error("this console does not have that firmware installed; run install first");
     std::shared_ptr<BlockDevice> dev;
-    if (options.count("image"))
+    if (options.contains("image")) {
         dev = FileBlockDevice::open(options.at("image"), true);
-    else
+    } else {
         dev = open_overlay(pup, console, loader_keys_from(load_keys_page(keys_option)), options.at("overlay"));
+    }
     const std::vector<std::string> lines = apply_vs0_patches(pup, *dev);
     if (lines.empty())
         std::printf("this update adds nothing to vs0\n");
@@ -368,9 +373,9 @@ int patch(const std::string& pup_path, const Options& options, const std::string
 
 // A console's storage, for reading or for changes.
 std::shared_ptr<BlockDevice> open_storage(const Options& options, const std::string& keys_option, bool writable) {
-    if (options.count("image") && !options.count("pup"))
+    if (options.contains("image") && !options.contains("pup"))
         return FileBlockDevice::open(options.at("image"), writable);
-    if (options.count("pup") && options.count("overlay") && !options.count("image")) {
+    if (options.contains("pup") && options.contains("overlay") && !options.contains("image")) {
         const Console console = Console::load(need(options, "console"));
         const PupImages pup = unpack_for_install(options.at("pup"), keys_option);
         return open_overlay(pup, console, loader_keys_from(load_keys_page(keys_option)), options.at("overlay"));
@@ -403,10 +408,11 @@ int stage0(const Options& options, const std::string& keys_option) {
     std::string name = "second_loader";
     if (const auto it = options.find("loader"); it != options.end()) {
         name = it->second;
-        if (name == "secure_kernel")
+        if (name == "secure_kernel") {
             which = LoaderName::SecureKernel;
-        else if (name != "second_loader")
+        } else if (name != "second_loader") {
             throw std::runtime_error("--loader is second_loader or secure_kernel");
+        }
     }
 
     const std::shared_ptr<BlockDevice> dev = open_storage(options, keys_option, false);
@@ -455,16 +461,17 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "error: %s needs a value\n", argv[i]);
                 return 2;
             }
-            if (std::strcmp(argv[i], "--dip") == 0)
-                dips.push_back(argv[i + 1]);
-            else
+            if (std::strcmp(argv[i], "--dip") == 0) {
+                dips.emplace_back(argv[i + 1]);
+            } else {
                 options[argv[i] + 2] = argv[i + 1];
+            }
             i++;
         } else {
-            positional.push_back(argv[i]);
+            positional.emplace_back(argv[i]);
         }
     }
-    const std::string keys_dir = options.count("keys") ? options["keys"] : "";
+    const std::string keys_dir = options.contains("keys") ? options["keys"] : "";
     if (positional.empty()) {
         usage(stderr);
         return 2;
@@ -474,9 +481,10 @@ int main(int argc, char** argv) {
         const std::string& command = positional[0];
         if ((!dips.empty() || release) &&
             !(command == "console" && ((positional.size() == 3 && positional[1] == "new") ||
-                                       (positional.size() == 4 && positional[1] == "import"))))
+                                       (positional.size() == 4 && positional[1] == "import")))) {
             throw UsageError(
                 "--dip and --release go with console new and console import: they are set when a console is made");
+        }
         if (command == "info" && positional.size() == 2) {
             const Bytes file = read_file(positional[1]);
             const Pup pup = parse_pup(file);

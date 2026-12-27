@@ -107,7 +107,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     char line[160];
     std::snprintf(line, sizeof line, "PUP format %u, firmware 0x%08X, build %u, %zu entries", pup.format_version,
                   pup.firmware_version, pup.build, pup.entries.size());
-    report.log.push_back(line);
+    report.log.emplace_back(line);
 
     // One payload image per group: multi-part packages share a group named after their
     // kind and are joined in part order; a single-part package is its own group.
@@ -127,11 +127,11 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
         }
         std::snprintf(line, sizeof line, "  PUP/%s (type 0x%llx, %llu bytes)", entry.name.c_str(),
                       static_cast<unsigned long long>(entry.type), static_cast<unsigned long long>(entry.size));
-        report.log.push_back(line);
+        report.log.emplace_back(line);
 
         if (!ends_with(entry.name, ".pkg"))
             continue;
-        if (entry.name.rfind("unknown-0x", 0) == 0) {
+        if (entry.name.starts_with("unknown-0x")) {
             report.log.push_back("  " + entry.name + ": not a system package, left as stored");
             continue;
         }
@@ -139,7 +139,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             const auto segments = decrypt_to_segments(data, entry.name, dec_dir, keys);
             report.log.push_back("  PUP_dec/" + entry.name + ": " + std::to_string(segments.size()) + " segments");
             // Segment 2 is the payload.
-            if (std::find(segments.begin(), segments.end(), 2) == segments.end())
+            if (std::ranges::find(segments, 2) == segments.end())
                 continue;
             const std::string base = entry.name.substr(0, entry.name.size() - 4);  // without ".pkg"
             const std::string kind = base.substr(0, base.rfind('-'));
@@ -147,10 +147,11 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
                 continue;  // each part is a separate archive, not a piece of one image
             const SpkgInfo info = spkg_info(data);
             const fs::path segment = dec_dir / segment_name(entry.name, 2);
-            if (info.total_parts > 1)
+            if (info.total_parts > 1) {
                 groups[kind].push_back({info.part_index, segment});
-            else
+            } else {
                 groups[base].push_back({1, segment});
+            }
         } catch (const std::exception& e) {
             report.failures.push_back("package " + entry.name + ": " + e.what());
         }
@@ -159,8 +160,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
     for (auto& [name, parts] : groups) {
         try {
             // Stable, so parts with the same index keep package order, as sceutils has it.
-            std::stable_sort(parts.begin(), parts.end(),
-                             [](const Part& a, const Part& b) { return a.index < b.index; });
+            std::ranges::stable_sort(parts, [](const Part& a, const Part& b) { return a.index < b.index; });
             const fs::path image = dec_dir / (name + ".bin");
             std::ofstream joined(image, std::ios::binary | std::ios::trunc);
             if (!joined)
@@ -194,7 +194,7 @@ UnpackReport unpack_pup(const fs::path& pup_path, const fs::path& out, const Key
             report.failures.push_back(std::string("boot_slb2: ") + e.what());
         }
     } else {
-        report.failures.push_back("no boot_slb2 payload was produced, so there is no SLB2 to unpack");
+        report.failures.emplace_back("no boot_slb2 payload was produced, so there is no SLB2 to unpack");
     }
     return report;
 }
@@ -211,7 +211,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
     };
     std::map<std::string, std::vector<Part>> groups;
     for (const PupEntry& entry : pup.entries) {
-        if (!ends_with(entry.name, ".pkg") || entry.name.rfind("unknown-0x", 0) == 0)
+        if (!ends_with(entry.name, ".pkg") || entry.name.starts_with("unknown-0x"))
             continue;
         const ByteSpan data(file.data() + entry.offset, static_cast<std::size_t>(entry.size));
         const std::string base = entry.name.substr(0, entry.name.size() - 4);
@@ -228,7 +228,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
                     continue;
                 }
             } else if (!wanted) {
-                if (std::find(out.skipped.begin(), out.skipped.end(), kind) == out.skipped.end())
+                if (std::ranges::find(out.skipped, kind) == out.skipped.end())
                     out.skipped.push_back(kind);
                 if (kind == "devkit_cp")
                     out.cp_version = static_cast<std::uint32_t>(info.update_version);
@@ -256,7 +256,7 @@ PupImages unpack_pup_to_memory(const fs::path& pup_path, const KeyStore& keys) {
         }
     }
     for (auto& [name, parts] : groups) {
-        std::stable_sort(parts.begin(), parts.end(), [](const Part& a, const Part& b) { return a.index < b.index; });
+        std::ranges::stable_sort(parts, [](const Part& a, const Part& b) { return a.index < b.index; });
         Bytes& image = out.images[name];
         for (Part& part : parts) {
             image.insert(image.end(), part.payload.begin(), part.payload.end());

@@ -25,9 +25,10 @@ constexpr std::uint32_t kSignal = 1, kEnd = 2, kFinish = 4;
 std::string hex(std::uint32_t value) {
     static const char digits[] = "0123456789ABCDEF";
     std::string s = "0x";
-    for (int shift = 28; shift >= 0; shift -= 4)
+    for (int shift = 28; shift >= 0; shift -= 4) {
         if (value >> shift || shift < 8)
             s += digits[value >> shift & 15];
+    }
     return s;
 }
 
@@ -236,7 +237,9 @@ void Ge::take_time(std::function<std::uint64_t()> clock_hz) {
 }
 
 void Ge::run_list() {
-    const std::uint64_t commands = commands_, vertices = vertices_, pixels = pixels_;
+    const std::uint64_t commands = commands_;
+    const std::uint64_t vertices = vertices_;
+    const std::uint64_t pixels = pixels_;
     const std::uint64_t waited = texture_clock_ ? texture_clock_->clocks() : 0;
     textures_.clear();  // memory may have changed since the last run
     ended_ = false;
@@ -258,7 +261,8 @@ void Ge::run_list() {
                                  (pixels_ - pixels) / kPixelsPerClock +
                                  (texture_clock_ ? texture_clock_->clocks() - waited : 0);
     const std::uint64_t khz = std::max<std::uint64_t>(clock_hz_ ? clock_hz_() / 1000 : kClockHz / 1000, 1);
-    const Picoseconds now = now_(), from = std::max(event_ ? busy_until_ : 0, now);
+    const Picoseconds now = now_();
+    const Picoseconds from = std::max(event_ ? busy_until_ : 0, now);
     busy_until_ = from + clocks * 1'000'000'000 / khz;
     scheduler_.cancel(event_);
     event_ =
@@ -271,10 +275,11 @@ Addr Ge::address(std::uint32_t argument) const { return ((regs_[cmd::base] << 8 
 
 void Ge::matrix(unsigned number_command, float* values, unsigned count, std::uint32_t argument) {
     const unsigned n = arg(number_command);
-    if (n < count)
+    if (n < count) {
         values[n] = std::bit_cast<float>(argument << 8);
-    else
+    } else {
         throw GeUnknown("number " + std::to_string(n) + " of a matrix of " + std::to_string(count));
+    }
     regs_[number_command] = (regs_[number_command] & 0xFF000000) | (n + 1);
 }
 
@@ -350,15 +355,16 @@ bool Ge::command(std::uint32_t word) {
 std::uint8_t* Ge::memory(Addr addr, std::size_t size) { return bus_.ram(addr & 0x1FFFFFFF, size); }
 
 void Ge::read_memory(Addr addr, void* out, std::size_t size) {
-    std::uint8_t* to = static_cast<std::uint8_t*>(out);
+    auto* to = static_cast<std::uint8_t*>(out);
     addr &= 0x1FFFFFFF;
     while (size) {
         Addr at = addr;
         std::size_t n = std::min<std::size_t>(size, 0x1000 - (addr & 0xFFF));
         if (addr >= kVideoRam && addr < kVideoRam + 4 * kVideoRamSize) {
-            if (addr >= kVideoRam + kVideoRamSize && !exact_)
+            if (addr >= kVideoRam + kVideoRamSize && !exact_) {
                 throw GeUnknown("a read through a mirror of the video RAM at " + hex(addr) +
                                 ": its order is not known");
+            }
             at = in_video(addr, n);
             const std::uint32_t offset = at - kVideoRam;
             if (pending_overlaps(offset, offset + static_cast<std::uint32_t>(n)))
@@ -375,15 +381,16 @@ void Ge::read_memory(Addr addr, void* out, std::size_t size) {
 }
 
 void Ge::write_memory(Addr addr, const void* data, std::size_t size) {
-    const std::uint8_t* from = static_cast<const std::uint8_t*>(data);
+    const auto* from = static_cast<const std::uint8_t*>(data);
     addr &= 0x1FFFFFFF;
     while (size) {
         std::size_t n = std::min<std::size_t>(size, 0x1000 - (addr & 0xFFF));
         Addr at = addr;
         if (addr >= kVideoRam + kVideoRamSize && addr < kVideoRam + 4 * kVideoRamSize) {
-            if (!exact_)
+            if (!exact_) {
                 throw GeUnknown("a write through a mirror of the video RAM at " + hex(addr) +
                                 ": its order is not known");
+            }
             at = in_video(addr, n);
         }
         std::uint8_t* to = bus_.ram(at, n);
@@ -398,7 +405,8 @@ void Ge::write_memory(Addr addr, const void* data, std::size_t size) {
 
 // Where a piece from an address of any mirror is; `size` becomes that of the piece.
 Addr Ge::in_video(Addr addr, std::size_t& size) const {
-    const std::uint32_t mirror = (addr - kVideoRam) / kVideoRamSize, offset = (addr - kVideoRam) % kVideoRamSize;
+    const std::uint32_t mirror = (addr - kVideoRam) / kVideoRamSize;
+    const std::uint32_t offset = (addr - kVideoRam) % kVideoRamSize;
     if (!(mirror & 1))
         return kVideoRam + offset;
     size = std::min<std::size_t>(size, 32 - offset % 32);
@@ -418,20 +426,23 @@ void Ge::copy_within(Addr from, Addr to, std::size_t size) {
         Block data{};
     } waiting[4];
     const auto write_out = [&](const Waiting& w) {
-        for (unsigned k = 0; k < 16; k++)
+        for (unsigned k = 0; k < 16; k++) {
             if (w.written >> k & 1)
                 write_memory(w.number * 16 + k, &w.data[k], 1);
+        }
     };
-    const Addr first = from / 16, last = static_cast<Addr>((from + size - 1) / 16);
+    const Addr first = from / 16;
+    const Addr last = static_cast<Addr>((from + size - 1) / 16);
     for (Addr four = first; four <= last; four += 4) {
         const unsigned count = std::min(4u, last - four + 1);
         Block read[4];
         for (unsigned i = 0; i < count; i++) {
             const Waiting& w = waiting[(four + i) & 3];
-            if (w.used && w.number == four + i && w.written)
+            if (w.used && w.number == four + i && w.written) {
                 read[i] = w.data;
-            else
+            } else {
                 read_memory((four + i) * 16, read[i].data(), 16);
+            }
         }
         for (Addr at = four * 16; at < (four + count) * 16; at++) {
             const Addr there = at + (to - from);
@@ -463,16 +474,22 @@ void Ge::transfer() {
         const unsigned s = arg(width) & 0x7F8;
         return exact_ && s > 0x400 ? 0 : s;
     };
-    const Addr from = place(cmd::xbp1, cmd::xbw1), to = place(cmd::xbp2, cmd::xbw2);
-    const unsigned from_stride = stride(cmd::xbw1), to_stride = stride(cmd::xbw2);
-    const unsigned from_x = arg(cmd::xpos1) & 0x3FF, from_y = arg(cmd::xpos1) >> 10 & 0x3FF;
-    const unsigned to_x = arg(cmd::xpos2) & 0x3FF, to_y = arg(cmd::xpos2) >> 10 & 0x3FF;
-    const unsigned width = (arg(cmd::xsize) & 0x3FF) + 1, height = (arg(cmd::xsize) >> 10 & 0x3FF) + 1;
+    const Addr from = place(cmd::xbp1, cmd::xbw1);
+    const Addr to = place(cmd::xbp2, cmd::xbw2);
+    const unsigned from_stride = stride(cmd::xbw1);
+    const unsigned to_stride = stride(cmd::xbw2);
+    const unsigned from_x = arg(cmd::xpos1) & 0x3FF;
+    const unsigned from_y = arg(cmd::xpos1) >> 10 & 0x3FF;
+    const unsigned to_x = arg(cmd::xpos2) & 0x3FF;
+    const unsigned to_y = arg(cmd::xpos2) >> 10 & 0x3FF;
+    const unsigned width = (arg(cmd::xsize) & 0x3FF) + 1;
+    const unsigned height = (arg(cmd::xsize) >> 10 & 0x3FF) + 1;
     std::vector<std::uint8_t> row(std::size_t{width} * bytes);
     for (unsigned y = 0; y < height; y++) {
-        const Addr a = from + ((from_y + y) * from_stride + from_x) * bytes,
-                   b = to + ((to_y + y) * to_stride + to_x) * bytes;
-        const Addr source = a & 0x1FFFFFFF, target = b & 0x1FFFFFFF;
+        const Addr a = from + ((from_y + y) * from_stride + from_x) * bytes;
+        const Addr b = to + ((to_y + y) * to_stride + to_x) * bytes;
+        const Addr source = a & 0x1FFFFFFF;
+        const Addr target = b & 0x1FFFFFFF;
         if (exact_ && source < target + row.size() && target < source + row.size()) {
             copy_within(source, target, row.size());
             continue;

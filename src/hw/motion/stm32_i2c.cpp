@@ -50,10 +50,11 @@ void Stm32I2c::kick() {
     if (event_.armed())
         return;
     if (cr1_ & kStop) {
-        if (sr2_ & kMaster)
+        if (sr2_ & kMaster) {
             arm(Step::Stop, 1);
-        else
+        } else {
             cr1_ &= ~kStop;
+        }
     }
     if (!event_.armed() && cr1_ & kStart)
         arm(Step::Start, 1);
@@ -124,10 +125,11 @@ void Stm32I2c::step() {
         pump();
         if (!more_)
             phase_ = Phase::Over;
-        if (cr1_ & (kStop | kStart))
+        if (cr1_ & (kStop | kStart)) {
             kick();
-        else if (more_ && !held_)
+        } else if (more_ && !held_) {
             receive();
+        }
         return;
     }
     case Step::Stop:
@@ -163,8 +165,10 @@ void Stm32I2c::addressed() {
 
 void Stm32I2c::data(std::uint8_t value) {
     if (phase_ == Phase::Address) {
-        if (!(seen_ & kSb))
-            return stop("an address is written before the start has been seen");
+        if (!(seen_ & kSb)) {
+            stop("an address is written before the start has been seen");
+            return;
+        }
         sr1_ &= ~kSb;
         shift_ = value;
         phase_ = Phase::AddressNext;
@@ -172,8 +176,10 @@ void Stm32I2c::data(std::uint8_t value) {
         arm(Step::Address, 9);
         return;
     }
-    if (!(sr2_ & kTransmit) || phase_ != Phase::Sending)
-        return stop("data is written where nothing sends it");
+    if (!(sr2_ & kTransmit) || phase_ != Phase::Sending) {
+        stop("data is written where nothing sends it");
+        return;
+    }
     // DR is taken at once by a free shift register, and TXE falls and rises again.
     sr1_ &= ~(kTxe | kBtf);
     line();
@@ -207,12 +213,14 @@ std::uint32_t Stm32I2c::take() {
 void Stm32I2c::pump() {
     if (!(cr2_ & kDma))
         return;
-    if (phase_ == Phase::Sending)
+    if (phase_ == Phase::Sending) {
         while (sr1_ & kTxe && !full_ && dma_.ready(6, kDataRegister, false))
             data(static_cast<std::uint8_t>(dma_.take(6)));
-    if (phase_ == Phase::Receiving || phase_ == Phase::Over)
+    }
+    if (phase_ == Phase::Receiving || phase_ == Phase::Over) {
         while (sr1_ & kRxne && dma_.ready(7, kDataRegister, true))
             dma_.put(7, take());
+    }
 }
 
 std::uint32_t Stm32I2c::load(Addr offset) {

@@ -45,21 +45,28 @@ void Stm32Adc::line() { wires_.irq(18, (sr_ & kEoc) && (cr1_ & kEocInterrupt)); 
 void Stm32Adc::triggered() {
     if (!(cr2_ & kOn) || !(cr2_ & kExternal) || (clocked && !clocked()))
         return;
-    if ((cr2_ & 7u << 17) != kTim1Cc3)
-        return stop("a trigger other than TIM1's channel 3");
+    if ((cr2_ & 7u << 17) != kTim1Cc3) {
+        stop("a trigger other than TIM1's channel 3");
+        return;
+    }
     const unsigned n = channels();
-    if (n > 1 && !(cr1_ & kScan))
-        return stop("a sequence without scan mode");
+    if (n > 1 && !(cr1_ & kScan)) {
+        stop("a sequence without scan mode");
+        return;
+    }
     if (begin_scan)
         begin_scan();
     for (unsigned rank = 0; rank < n; ++rank) {
         const unsigned c = channel(rank);
-        if (c == kTemperatureChannel && !(cr2_ & kTemperature))
-            return stop("the temperature sensor is read while it is off");
+        if (c == kTemperatureChannel && !(cr2_ & kTemperature)) {
+            stop("the temperature sensor is read while it is off");
+            return;
+        }
         try {
             dr_ = convert(c);
         } catch (const std::out_of_range&) {
-            return stop("nothing is wired to channel " + std::to_string(c));
+            stop("nothing is wired to channel " + std::to_string(c));
+            return;
         }
         if (cr2_ & kDma && dma_.ready(1, kDataRegister, true))
             dma_.put(1, dr_);
@@ -101,8 +108,10 @@ void Stm32Adc::store(Addr offset, std::uint32_t value) {
         if (!only(offset, value, kOn | kCalibrate | kResetCalibration | kDma | 7u << 17 | kExternal | kTemperature))
             return;
         // ADON written again with nothing else changed is a start by software.
-        if (value == cr2_ && value & kOn)
-            return stop("a conversion is started by software");
+        if (value == cr2_ && value & kOn) {
+            stop("a conversion is started by software");
+            return;
+        }
         const std::uint32_t calibrates = timed_ ? (value | cr2_) & kCalibrate : 0;
         if (calibrates & ~cr2_)
             calibrated_.arm(stm32_cycles(kCalibration, wires_.clocks.adcclk));
@@ -170,7 +179,8 @@ void Stm32Tim1::scan() {
     if (ccer_ & kChannel3Out && bdtr_ & kMainOutput && ccmr2_ & 0x70)
         adc_.triggered();
     next_ += (arr_ + 1ull) * tick();
-    const Picoseconds at = next_ + adc_.scan_time(), now = wires_.scheduler.now();
+    const Picoseconds at = next_ + adc_.scan_time();
+    const Picoseconds now = wires_.scheduler.now();
     event_.arm(at > now ? at - now : 0);
 }
 

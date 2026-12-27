@@ -77,13 +77,18 @@ void K0rHostLink::state(State& s) {
 }
 
 void K0rHostLink::send(std::uint8_t value) {
-    if (!on_ || registers_.value(kSmr) != kSmrModelled || registers_.value(kScr) != kScrModelled)
-        return registers_.unsupported(kSdr,
-                                      "a byte to send, and the channel is off or set up in a way that is not modelled");
-    if (busy_)
-        return registers_.unsupported(kSdr, "a byte to send while the last one is on its way");
-    if (!on_byte)
-        return registers_.unsupported(kSdr, "a byte to send, and nothing at the other end");
+    if (!on_ || registers_.value(kSmr) != kSmrModelled || registers_.value(kScr) != kScrModelled) {
+        registers_.unsupported(kSdr, "a byte to send, and the channel is off or set up in a way that is not modelled");
+        return;
+    }
+    if (busy_) {
+        registers_.unsupported(kSdr, "a byte to send while the last one is on its way");
+        return;
+    }
+    if (!on_byte) {
+        registers_.unsupported(kSdr, "a byte to send, and nothing at the other end");
+        return;
+    }
     busy_ = true;
     sending_ = value;
     const std::uint64_t bit = 2 * ((registers_.value(kSdr) >> 9) + 1ull) << (registers_.value(kSps) & 15);
@@ -100,14 +105,17 @@ void K0rHostLink::finished() {
     received_ = on_byte(sending_);
     full_ = true;
     interrupts_.request(kEndOfByte);
-    for (unsigned n = 0; n < 2; ++n)  // the lower channel goes first: it takes the byte before the other sends one
+    for (unsigned n = 0; n < 2; ++n) {  // the lower channel goes first: it takes the byte before the other sends one
         if ((registers_.value(kDmc[n]) & 0x0F) == kLinkTrigger)
             move(n);
+    }
 }
 
 void K0rHostLink::start(unsigned n, std::uint16_t value, std::uint16_t old) {
-    if (value & ~(kEnabled | kStarted))
-        return registers_.unsupported(kDrc[n], "bits nobody knows");
+    if (value & ~(kEnabled | kStarted)) {
+        registers_.unsupported(kDrc[n], "bits nobody knows");
+        return;
+    }
     if (!(value & kEnabled))
         registers_.set(kDrc[n], 0);
     if (!(value & kStarted) || !(value & kEnabled) || old & kStarted)
@@ -122,13 +130,16 @@ void K0rHostLink::move(unsigned n) {
     if (registers_.value(kDrc[n]) != (kEnabled | kStarted))
         return;
     const std::uint32_t at = 0xF0000u + registers_.value(kDra[n]);
-    if (at < K0rCpu::kRamBase || at - K0rCpu::kRamBase >= ram_.size())
-        return registers_.unsupported(kDra[n], "an address outside RAM");
+    if (at < K0rCpu::kRamBase || at - K0rCpu::kRamBase >= ram_.size()) {
+        registers_.unsupported(kDra[n], "an address outside RAM");
+        return;
+    }
     std::uint8_t& byte = ram_[at - K0rCpu::kRamBase];
-    if (registers_.value(kDmc[n]) & kToRegister)
+    if (registers_.value(kDmc[n]) & kToRegister) {
         send(byte);
-    else
+    } else {
         byte = receive();
+    }
     registers_.set(kDra[n], static_cast<std::uint16_t>(at + 1));
     const std::uint16_t left = (registers_.value(kDbc[n]) - 1) & 0x3FF;  // 0 stands for 1024
     registers_.set(kDbc[n], left);

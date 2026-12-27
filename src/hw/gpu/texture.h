@@ -59,7 +59,7 @@ struct Texture {
     std::vector<Texture> sides;  // a cube map: the faces 1 to 5 (-x, +y, -y, +z, -z); this is face 0 (+x)
 
     // How a program is given what is read: as it is stored, or as 16-bit or 32-bit floats.
-    enum class As : std::uint8_t { Stored, Half = 2, Float = 3 };
+    enum class As : std::uint8_t { Stored = 0, Half = 2, Float = 3 };
     // How one channel is stored, where that is not a byte of 0 to 1. None: not in a form that
     // can be given as stored.
     enum class Raw : std::uint8_t { Byte, Unsigned, Signed, Half, Word, None };
@@ -211,8 +211,8 @@ public:
 
 private:
     struct Kept {
-        TextureWords words;
-        ColourWords conversion;
+        TextureWords words{};
+        ColourWords conversion{};
         std::vector<std::uint8_t> stored, palette;
         std::shared_ptr<Texture> texture = std::make_shared<Texture>();
         unsigned unused = 0;

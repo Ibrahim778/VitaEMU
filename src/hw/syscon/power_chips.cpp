@@ -17,7 +17,7 @@ constexpr std::uint16_t kRevisionValue = 0x0001;
 constexpr std::uint8_t kKept[] = {0x0F, 0x60, 0x81, 0x82, 0x83, 0x84, 0xA0, 0xA1,
                                   0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB};
 
-bool kept(std::uint8_t number) { return std::find(std::begin(kKept), std::end(kKept), number) != std::end(kKept); }
+bool kept(std::uint8_t number) { return std::ranges::find(kKept, number) != std::end(kKept); }
 
 // The charger. The first byte of its version is what makes the firmware look after the charge.
 constexpr std::uint8_t kVersion = 0xA0, kStatus = 0xA1, kUsbStatus = 0xA2, kFirstKept = 0xA3, kLastKept = 0xA8;
@@ -196,9 +196,10 @@ std::uint8_t BatteryChip::read() {
         return kVersionBytes[n];
     if (number_ == kStatus) {
         const ChargeLimits may = limits();
-        if (n == 0)
+        if (n == 0) {
             return static_cast<std::uint8_t>(kBatteryIn | (battery_.charger ? kOnAdapter : 0) |
                                              (charging() ? kCharging : 0));
+        }
         return static_cast<std::uint8_t>((charging() ? kChargeRuns : 0) |
                                          (battery_.charger && may.charger ? kAdapterChargeOn : 0) |
                                          (battery_.usb && may.usb ? kUsbChargeOn : 0));
@@ -221,9 +222,10 @@ void PowerController::state(State& s) {
 void BatteryChip::state(State& s) {
     vitaemu::state(s, battery_);
     s.value(counted_);
-    for (auto& r : charger_)
+    for (auto& r : charger_) {
         for (std::uint8_t& byte : r)
             s.value(byte);
+    }
     for (bool& set : set_)
         s.value(set);
     s.value(order_);

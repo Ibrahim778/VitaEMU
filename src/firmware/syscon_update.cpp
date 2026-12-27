@@ -43,9 +43,10 @@ void need_layout(ByteSpan packet, std::uint8_t offset, std::size_t at) {
 // A packet without data that has to be at `at`.
 ByteSpan expect(ByteSpan package, std::size_t at, std::uint8_t type) {
     const ByteSpan packet = part(package, at, kPacketHeader);
-    if (rd8(packet, 0) != type)
+    if (rd8(packet, 0) != type) {
         bad("expected type " + hex(type, 2) + " at offset " + hex(static_cast<std::uint32_t>(at)) + ", found " +
             hex(rd8(packet, 0), 2));
+    }
     need_layout(packet, kPacketHeader, at);
     return packet;
 }
@@ -55,7 +56,8 @@ ByteSpan expect(ByteSpan package, std::size_t at, std::uint8_t type) {
 SysconUpdateHeader syscon_update_header(ByteSpan package) {
     if (package.size() < 4)
         bad("too short to be a package");
-    const ByteSpan version = expect(package, 0, kVersion), type = expect(package, kPacketHeader, kFirmwareType);
+    const ByteSpan version = expect(package, 0, kVersion);
+    const ByteSpan type = expect(package, kPacketHeader, kFirmwareType);
     return {rd32(version, 4), rd32(version, 8), rd32(type, 8)};
 }
 
@@ -66,7 +68,8 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
     // The whole layout first, then the decryption: one CBC chain over all blocks in the
     // order of the file, whatever their numbers.
     std::vector<std::uint32_t> order;
-    Bytes data, checksum;
+    Bytes data;
+    Bytes checksum;
     std::size_t at = 2 * kPacketHeader;
     while (checksum.empty()) {
         if (at == package.size())
@@ -87,7 +90,7 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
                 bad(block + " is not laid out as a block of 0x400 bytes");
             if (number > kLastBlock)
                 bad(block + " lies outside any syscon's flash");
-            if (std::find(order.begin(), order.end(), number) != order.end())
+            if (std::ranges::find(order, number) != order.end())
                 bad(block + " is there twice");
             const ByteSpan secret = part(package, at + kPacketHeader, kSysconBlockSize);
             order.push_back(number);
@@ -104,9 +107,10 @@ SysconUpdate decrypt_syscon_update(ByteSpan package, const KeyIv& key) {
         bad("the package has no block");
 
     data = aes_cbc_decrypt(key.key, key.iv, data);
-    if (sha1(data) != checksum)
+    if (sha1(data) != checksum) {
         throw KeyError("syscon update for board " + hex(update.header.hardware_info) +
                        ": the checksum does not match: the wrong key, or a damaged package");
+    }
     for (std::size_t n = 0; n < order.size(); n++) {
         const auto first = data.begin() + static_cast<std::ptrdiff_t>(n * kSysconBlockSize);
         update.blocks.emplace(order[n], Bytes(first, first + kSysconBlockSize));
@@ -120,18 +124,20 @@ Bytes syscon_flash_image(const SysconUpdate& update) {
     for (const auto& [number, data] : update.blocks) {
         if (number >= kSysconFlashSize / kSysconBlockSize || data.size() != kSysconBlockSize)
             bad("block " + hex(number) + " does not fit a flash of 256 KiB");
-        std::copy(data.begin(), data.end(), flash.begin() + static_cast<std::ptrdiff_t>(number * kSysconBlockSize));
+        std::ranges::copy(data, flash.begin() + static_cast<std::ptrdiff_t>(number * kSysconBlockSize));
     }
-    for (std::uint32_t needed : {0u, kInfo / static_cast<std::uint32_t>(kSysconBlockSize)})
-        if (!update.blocks.count(needed))
+    for (std::uint32_t needed : {0u, kInfo / static_cast<std::uint32_t>(kSysconBlockSize)}) {
+        if (!update.blocks.contains(needed))
             bad("block " + hex(needed) + " is missing");
-    if (rd32(flash, kInfo) != update.header.hardware_info)
+    }
+    if (rd32(flash, kInfo) != update.header.hardware_info) {
         bad("the firmware is for board " + hex(rd32(flash, kInfo)) + ", the package for " +
             hex(update.header.hardware_info));
+    }
     if (rd32(flash, kInfo + 4) != update.header.version)
         bad("the firmware has version " + hex(rd32(flash, kInfo + 4)) + ", the package " + hex(update.header.version));
     const std::uint16_t reset = rd16(flash, 0);
-    if (!update.blocks.count(reset / static_cast<std::uint32_t>(kSysconBlockSize)))
+    if (!update.blocks.contains(reset / static_cast<std::uint32_t>(kSysconBlockSize)))
         bad("the reset vector " + hex(reset, 4) + " points at nothing the package holds");
     return flash;
 }

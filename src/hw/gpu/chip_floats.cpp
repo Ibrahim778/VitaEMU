@@ -135,9 +135,10 @@ float settled(float v) { return v == v ? v : as_float(kNone); }
 // A product of two mantissas over 2^18: every row is rounded to a multiple of that by itself.
 std::uint32_t columns(std::uint32_t a, std::uint32_t b) {
     std::uint32_t out = b * (a >> 18);
-    for (unsigned n = 0; n < 18; n++)
+    for (unsigned n = 0; n < 18; n++) {
         if (a >> n & 1)
             out += (b + (1u << (17 - n))) >> (18 - n);
+    }
     return out;
 }
 
@@ -165,10 +166,12 @@ std::int64_t moved(std::uint32_t size, int by, std::uint32_t sign) {
 
 // See Parabola: the reciprocal's stretches have 16 bits, all others 17.
 std::int32_t parabola(const Parabola& of, std::uint32_t mantissa, bool reciprocals) {
-    const int places = reciprocals ? 16 : 17, down = reciprocals ? 18 : 16;
-    const std::int64_t place = static_cast<std::int64_t>(mantissa & ((1u << places) - 1)) -
-                               (std::int64_t{1} << (places - 1)),
-                       quarter = place >> 2, squared = (quarter * quarter) >> 15;
+    const int places = reciprocals ? 16 : 17;
+    const int down = reciprocals ? 18 : 16;
+    const std::int64_t place =
+        static_cast<std::int64_t>(mantissa & ((1u << places) - 1)) - (std::int64_t{1} << (places - 1));
+    const std::int64_t quarter = place >> 2;
+    const std::int64_t squared = (quarter * quarter) >> 15;
     return static_cast<std::int32_t>((of.start * std::int64_t{1 << 15} + of.slope * place +
                                       of.square * squared * (reciprocals ? 16 : 2) + (std::int64_t{1} << (down - 1))) >>
                                      down);
@@ -176,14 +179,16 @@ std::int32_t parabola(const Parabola& of, std::uint32_t mantissa, bool reciproca
 }  // namespace
 
 float product(float a, float b) {
-    const Parts x(a), y(b);
+    const Parts x(a);
+    const Parts y(b);
     if (x.none() || y.none() || x.endless() || y.endless())
         return settled(x.tame() * y.tame());
     return cut(x.sign ^ y.sign, (columns(x.mantissa, y.mantissa) + 16) >> 5, x.exponent + y.exponent - 127, 23);
 }
 
 float sum(float a, float b) {
-    const Parts x(a), y(b);
+    const Parts x(a);
+    const Parts y(b);
     if (x.endless() || y.endless())
         return settled(x.tame() + y.tame());
     if (x.none() || y.none())
@@ -197,9 +202,11 @@ float sum(float a, float b) {
 float sum_of_products(const float* a, const float* b, unsigned count) {
     float special = 0;
     int most = -1000;
-    bool endless = false, minus = true;
+    bool endless = false;
+    bool minus = true;
     for (unsigned n = 0; n < count; n++) {
-        const Parts x(a[n]), y(b[n]);
+        const Parts x(a[n]);
+        const Parts y(b[n]);
         endless |= x.endless() || y.endless();
         minus &= x.sign != y.sign;
         special += x.tame() * y.tame();
@@ -210,10 +217,12 @@ float sum_of_products(const float* a, const float* b, unsigned count) {
         return settled(special);
     // Each with four bits more than a product has, and cut off where the largest one ends
     std::int64_t total = 0;
-    for (unsigned n = 0; n < count; n++)
-        if (const Parts x(a[n]), y(b[n]); !x.none() && !y.none())
+    for (unsigned n = 0; n < count; n++) {
+        if (const Parts x(a[n]), y(b[n]); !x.none() && !y.none()) {
             total +=
                 moved((columns(x.mantissa, y.mantissa) + 16) >> 1, most - x.exponent - y.exponent, x.sign ^ y.sign);
+        }
+    }
     return total ? cut(total, most - 127, 27) : minus ? -0.0f : 0.0f;
 }
 
@@ -237,7 +246,8 @@ float reciprocal_root(float v) {
         return as_float(kNone);
     if (x.endless())
         return 0.0f;
-    const std::uint32_t mantissa = x.bits & 0x7F'FFFF, odd = ~static_cast<std::uint32_t>(x.exponent) & 1;
+    const std::uint32_t mantissa = x.bits & 0x7F'FFFF;
+    const std::uint32_t odd = ~static_cast<std::uint32_t>(x.exponent) & 1;
     const std::uint32_t value =
         mantissa | odd
             ? static_cast<std::uint32_t>(parabola(kReciprocalRoot[(mantissa >> 17) + 64 * odd], mantissa, false))

@@ -53,9 +53,10 @@ struct Gates {
 
     Gated* of(const void* p) {
         const auto* at = static_cast<const std::uint8_t*>(p);
-        for (Gated& g : all)
+        for (Gated& g : all) {
             if (at >= g.outside && at < g.outside + g.size)
                 return &g;
+        }
         return nullptr;
     }
 };
@@ -251,11 +252,12 @@ std::vector<bool> ram_gate::closed(std::span<std::uint8_t* const> pages) {
     return out;
 }
 
-Ram::Ram(std::size_t size, Kind kind) : data_(nullptr), size_(size) {
+Ram::Ram(std::size_t size, Kind kind) : size_(size) {
     if (size == 0)
         throw std::logic_error("Ram: no size");
     if (kind == Kind::Gated) {
-        std::uint8_t *outside = nullptr, *inside = nullptr;
+        std::uint8_t* outside = nullptr;
+        std::uint8_t* inside = nullptr;
         Gates& all = gates();
         const std::lock_guard lock(all.mutex);
         if ((all.handled = all.handled || handle_faults()) && map_twice(size, outside, inside)) {
@@ -283,7 +285,7 @@ Ram::~Ram() {
         Gates& all = gates();
         std::unique_lock lock(all.mutex);
         const auto mine = [&] {
-            return std::find_if(all.all.begin(), all.all.end(), [&](const Gated& g) { return g.outside == data_; });
+            return std::ranges::find_if(all.all, [&](const Gated& g) { return g.outside == data_; });
         };
         all.opened.wait(lock, [&] { return mine()->pages == 0; });
         unmap(*mine());

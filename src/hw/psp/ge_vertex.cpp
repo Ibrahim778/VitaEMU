@@ -14,11 +14,11 @@ struct Ge::Lights {
     struct One {
         bool on = false;
         unsigned compute = 0, type = 0;
-        float position[3], direction[3], attenuation[3], exponent, cutoff;
-        float ambient[3], diffuse[3], specular[3];
+        float position[3]{}, direction[3]{}, attenuation[3]{}, exponent = 0, cutoff = 0;
+        float ambient[3]{}, diffuse[3]{}, specular[3]{};
     };
     One light[4];
-    float emissive[3], global[3], ambient[3], diffuse[3], specular[3];
+    float emissive[3]{}, global[3]{}, ambient[3]{}, diffuse[3]{}, specular[3]{};
     float global_alpha = 0, alpha = 0, shininess = 0;
     unsigned from_vertex = 0;  // which parts of the material the vertex colour takes the place of
     bool enabled = false, separate = false;
@@ -39,9 +39,10 @@ float dot(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a
 
 void normalize(float* v) {
     const float length = std::sqrt(dot(v, v));
-    if (length > 0)
+    if (length > 0) {
         for (int i = 0; i < 3; i++)
             v[i] /= length;
+    }
 }
 
 // A coordinate that is no number is one far outside.
@@ -94,7 +95,8 @@ Ge::Format Ge::vertex_format() const {
     if (f.through && f.position == 1 && !exact_)
         throw GeUnknown("an 8-bit position in through mode");
     // Each part is aligned to the size of its elements, and the vertex to the largest of them.
-    unsigned at = 0, widest = 1;
+    unsigned at = 0;
+    unsigned widest = 1;
     const auto place = [&](unsigned element, unsigned count) {
         at = (at + element - 1) / element * element;
         const unsigned here = at;
@@ -129,9 +131,10 @@ Source Ge::fetch(const Format& f, unsigned index) {
         factor[m] = f.morphs == 1 ? 1.0f : value(cmd::weight0 + m);
         for (unsigned i = 0; i < f.weights; i++)
             s.weight[i] = component(p + i * size_of(f.weight), f.weight, false, false);
-        if (f.texture)
+        if (f.texture) {
             for (int i = 0; i < 2; i++)
                 s.uv[i] = component(p + f.at_texture + i * size_of(f.texture), f.texture, false, f.through);
+        }
         if (f.color) {
             const std::uint8_t* c = p + f.at_color;
             const std::uint32_t v = static_cast<std::uint32_t>(c[0] | c[1] << 8) |
@@ -161,13 +164,15 @@ Source Ge::fetch(const Format& f, unsigned index) {
             for (int i = 0; i < 4; i++)
                 s.color[i] = static_cast<float>(k[i]);
         }
-        if (f.normal)
+        if (f.normal) {
             for (int i = 0; i < 3; i++)
                 s.normal[i] = component(p + f.at_normal + i * size_of(f.normal), f.normal, true, false);
-        for (int i = 0; i < 3; i++)
+        }
+        for (int i = 0; i < 3; i++) {
             // In through mode x and y are pixels and z is an unsigned depth.
             s.position[i] =
                 component(p + f.at_position + i * size_of(f.position), f.position, !(f.through && i == 2), f.through);
+        }
     }
     Source out = f.morphs == 1 ? parts[0] : mix(parts, factor, f.morphs);
     if (!f.color) {
@@ -234,11 +239,12 @@ std::unique_ptr<Ge::Lights> Ge::lights() const {
 }
 
 // The colours of a vertex from its place and normal in the world.
-void Ge::light(const Lights& l, const float* position, const float* normal, const float* vertex, Clip& out) const {
+void Ge::light(const Lights& l, const float* position, const float* normal, const float* vertex, Clip& out) {
     const float* ambient = l.from_vertex & 1 ? vertex : l.ambient;
     const float* diffuse = l.from_vertex & 2 ? vertex : l.diffuse;
     const float* specular = l.from_vertex & 4 ? vertex : l.specular;
-    float sum[3], shine[3] = {};
+    float sum[3];
+    float shine[3] = {};
     for (int i = 0; i < 3; i++)
         sum[i] = l.emissive[i] + l.global[i] * ambient[i] / 255;
     for (const Lights::One& one : l.light) {
@@ -286,13 +292,16 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
     float normal[3] = {s.normal[0], s.normal[1], f.normal ? s.normal[2] : 1.0f};
     if (!f.normal)
         normal[0] = normal[1] = 0;
-    if (on(cmd::nrev))
+    if (on(cmd::nrev)) {
         for (float& n : normal)
             n = -n;
+    }
     if (f.weights) {
-        float p[3] = {}, n[3] = {};
+        float p[3] = {};
+        float n[3] = {};
         for (unsigned j = 0; j < f.weights; j++) {
-            float bp[3], bn[3];
+            float bp[3];
+            float bn[3];
             apply(&bone_[12 * j], position, 1, bp);
             apply(&bone_[12 * j], normal, 0, bn);
             for (int i = 0; i < 3; i++) {
@@ -303,7 +312,9 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
         std::copy_n(p, 3, position);
         std::copy_n(n, 3, normal);
     }
-    float world[3], world_normal[3], view[3];
+    float world[3];
+    float world_normal[3];
+    float view[3];
     apply(world_.data(), position, 1, world);
     apply(world_.data(), normal, 0, world_normal);
     normalize(world_normal);
@@ -317,7 +328,9 @@ Clip Ge::transform(const Format& f, const Source& s, const Lights* lights) {
     if (lights && lights->enabled)
         light(*lights, world, world_normal, s.color, out);
 
-    float u = s.uv[0], v = s.uv[1], q = 1;
+    float u = s.uv[0];
+    float v = s.uv[1];
+    float q = 1;
     switch (arg(cmd::tmap) & 3) {
     case 0:
         u = u * value(cmd::su) + value(cmd::tu);
@@ -389,7 +402,7 @@ Screen Ge::project(const Clip& c) const {
     return out;
 }
 
-Screen Ge::through(const Format&, const Source& s) const {
+Screen Ge::through(const Format& /*unused*/, const Source& s) {
     Screen out;
     out.x = static_cast<std::int32_t>(std::floor(held(s.position[0], -4096, 4096) * 16));
     out.y = static_cast<std::int32_t>(std::floor(held(s.position[1], -4096, 4096) * 16));
@@ -421,7 +434,8 @@ std::vector<Clip> cut(const std::vector<Clip>& in, int plane) {
     for (std::size_t n = 0; n < in.size(); n++) {
         const Clip& a = in[n];
         const Clip& b = in[(n + 1) % in.size()];
-        const float da = inside(a, plane), db = inside(b, plane);
+        const float da = inside(a, plane);
+        const float db = inside(b, plane);
         if (da >= 0)
             out.push_back(a);
         if ((da >= 0) != (db >= 0))
@@ -432,7 +446,8 @@ std::vector<Clip> cut(const std::vector<Clip>& in, int plane) {
 
 // A primitive with a vertex outside the engine's space is not drawn at all.
 bool in_space(const Screen& s, std::uint32_t offset_x, std::uint32_t offset_y) {
-    const std::int64_t x = std::int64_t{s.x} + offset_x, y = std::int64_t{s.y} + offset_y;
+    const std::int64_t x = std::int64_t{s.x} + offset_x;
+    const std::int64_t y = std::int64_t{s.y} + offset_y;
     return x >= 0 && x < 4096 * 16 && y >= 0 && y < 4096 * 16;
 }
 
@@ -451,15 +466,16 @@ void Ge::triangle(Screen a, Screen b, Screen c, unsigned cull) {
     add(p);
 }
 
-void Ge::triangle(const Format&, Clip a, Clip b, Clip c, unsigned cull) {
+void Ge::triangle(const Format& /*unused*/, Clip a, Clip b, Clip c, unsigned cull) {
     const bool clip = on(cmd::cle);
     std::vector<Clip> polygon = {a, b, c};
     if (clip) {
         polygon = cut(cut(polygon, 0), 1);
     } else {
-        for (const Clip& v : polygon)
+        for (const Clip& v : polygon) {
             if (!(v.f[Clip::w] > 0))
                 return;
+        }
     }
     if (polygon.size() < 3)
         return;
@@ -503,8 +519,9 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
         for (const Source& s : source)
             clip.push_back(transform(f, s, l.get()));
     }
-    const std::uint32_t number = static_cast<std::uint32_t>(states_.size() - 1);
-    const std::uint32_t offset_x = arg(cmd::offsetx) & 0xFFFF, offset_y = arg(cmd::offsety) & 0xFFFF;
+    const auto number = static_cast<std::uint32_t>(states_.size() - 1);
+    const std::uint32_t offset_x = arg(cmd::offsetx) & 0xFFFF;
+    const std::uint32_t offset_y = arg(cmd::offsety) & 0xFFFF;
 
     // A vertex that must be drawn whole: false if it is behind the eye or outside the space.
     const auto whole = [&](std::uint32_t n, Screen& out) {
@@ -523,20 +540,26 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
     const auto draw = [&](std::uint32_t i, std::uint32_t j, std::uint32_t k) {
         // Flat shading takes the colour of the last vertex.
         if (f.through) {
-            Screen a = flat_screen[i], b = flat_screen[j], c = flat_screen[k];
-            if (flat)
+            Screen a = flat_screen[i];
+            Screen b = flat_screen[j];
+            Screen c = flat_screen[k];
+            if (flat) {
                 for (Screen* v : {&a, &b}) {
                     v->r = c.r;
                     v->g = c.g;
                     v->b = c.b;
                     v->a = c.a;
                 }
+            }
             triangle(a, b, c, cull);
         } else {
-            Clip a = clip[i], b = clip[j], c = clip[k];
-            if (flat)
+            Clip a = clip[i];
+            Clip b = clip[j];
+            Clip c = clip[k];
+            if (flat) {
                 for (Clip* v : {&a, &b})
                     std::copy_n(&c.f[Clip::r], Clip::u - Clip::r, &v->f[Clip::r]);
+            }
             triangle(f, a, b, c, cull);
         }
     };
@@ -560,16 +583,19 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
             p.state = number;
             bool ok;
             if (!f.through && on(cmd::cle)) {
-                Clip a = clip[order[n]], b = clip[order[n + 1]];
+                Clip a = clip[order[n]];
+                Clip b = clip[order[n + 1]];
                 ok = true;
                 for (int plane = 0; plane < 2 && ok; plane++) {
-                    const float da = inside(a, plane), db = inside(b, plane);
-                    if (da < 0 && db < 0)
+                    const float da = inside(a, plane);
+                    const float db = inside(b, plane);
+                    if (da < 0 && db < 0) {
                         ok = false;
-                    else if (da < 0)
+                    } else if (da < 0) {
                         a = between(a, b, da / (da - db));
-                    else if (db < 0)
+                    } else if (db < 0) {
                         b = between(a, b, da / (da - db));
+                    }
                 }
                 if (ok) {
                     p.v[0] = project(a);
@@ -628,7 +654,8 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
 }
 
 void Ge::primitive(std::uint32_t a) {
-    const unsigned count = a & 0xFFFF, type = a >> 16 & 7;
+    const unsigned count = a & 0xFFFF;
+    const unsigned type = a >> 16 & 7;
     if (type == 7)
         throw GeUnknown("primitive type 7, which goes on with the one before");
     if (!count)
@@ -649,10 +676,10 @@ void Ge::bounding_box(std::uint32_t a) {
         return;
     const Format f = vertex_format();
     const std::vector<Source> source = fetch_all(f, count);
-    const float left = static_cast<float>(arg(cmd::scissor1) & 0x3FF),
-                top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
-    const float right = static_cast<float>((arg(cmd::scissor2) & 0x3FF) + 1),
-                bottom = static_cast<float>((arg(cmd::scissor2) >> 10 & 0x3FF) + 1);
+    const float left = static_cast<float>(arg(cmd::scissor1) & 0x3FF);
+    const float top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
+    const float right = static_cast<float>((arg(cmd::scissor2) & 0x3FF) + 1);
+    const float bottom = static_cast<float>((arg(cmd::scissor2) >> 10 & 0x3FF) + 1);
     unsigned all = 0x3F;
     for (const Source& s : source) {
         unsigned out = 0;
@@ -685,7 +712,8 @@ struct Basis {
 
 // `count` control points; clamped ends make the curve reach the first or last of them.
 std::vector<Basis> spline_basis(unsigned count, unsigned divisions, bool clamp_start, bool clamp_end) {
-    const int n = static_cast<int>(count), spans = n - 3;
+    const int n = static_cast<int>(count);
+    const int spans = n - 3;
     std::vector<float> knot(static_cast<std::size_t>(n) + 4);
     for (int i = 0; i < n + 4; i++)
         knot[i] = static_cast<float>(i - 3);
@@ -700,7 +728,8 @@ std::vector<Basis> spline_basis(unsigned count, unsigned divisions, bool clamp_s
         const float t = static_cast<float>(step) / static_cast<float>(divisions);
         const int span = std::min(step / static_cast<int>(divisions), spans - 1) + 3;
         float value[4] = {1, 0, 0, 0};
-        float left[4], right[4];
+        float left[4];
+        float right[4];
         for (int degree = 1; degree <= 3; degree++) {
             left[degree] = t - knot[span + 1 - degree];
             right[degree] = knot[span + degree] - t;
@@ -723,7 +752,8 @@ std::vector<Basis> bezier_basis(unsigned count, unsigned divisions) {
     std::vector<Basis> out;
     for (unsigned step = 0; step <= patches * divisions; step++) {
         const unsigned patch = std::min(step / divisions, patches - 1);
-        const float t = static_cast<float>(step - patch * divisions) / static_cast<float>(divisions), s = 1 - t;
+        const float t = static_cast<float>(step - patch * divisions) / static_cast<float>(divisions);
+        const float s = 1 - t;
         out.push_back({static_cast<int>(3 * patch), {s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t}});
     }
     return out;
@@ -738,8 +768,10 @@ void Ge::patch(std::uint32_t a, bool spline) {
         exact_patch(a, spline);
         return;
     }
-    const unsigned across = a & 0xFF, down = a >> 8 & 0xFF;
-    const unsigned du = arg(cmd::divide) & 0xFF, dv = arg(cmd::divide) >> 8 & 0xFF;
+    const unsigned across = a & 0xFF;
+    const unsigned down = a >> 8 & 0xFF;
+    const unsigned du = arg(cmd::divide) & 0xFF;
+    const unsigned dv = arg(cmd::divide) >> 8 & 0xFF;
     if (!du || !dv || du > 64 || dv > 64)
         throw GeUnknown("a curve cut into " + std::to_string(du) + " by " + std::to_string(dv));
     const unsigned kind = arg(cmd::ppm) & 3;
@@ -751,35 +783,39 @@ void Ge::patch(std::uint32_t a, bool spline) {
         return;
     const std::vector<Basis> u = spline ? spline_basis(across, du, a >> 16 & 1, a >> 17 & 1) : bezier_basis(across, du);
     const std::vector<Basis> v = spline ? spline_basis(down, dv, a >> 18 & 1, a >> 19 & 1) : bezier_basis(down, dv);
-    const std::size_t width = u.size(), height = v.size();
+    const std::size_t width = u.size();
+    const std::size_t height = v.size();
     if (width * height > kMostVertices)
         throw GeUnknown("a curve of " + std::to_string(width * height) + " vertices");
 
     std::vector<Source> grid(width * height);
-    for (std::size_t j = 0; j < height; j++)
+    for (std::size_t j = 0; j < height; j++) {
         for (std::size_t i = 0; i < width; i++) {
             Source points[16];
             float factor[16];
-            for (int y = 0; y < 4; y++)
+            for (int y = 0; y < 4; y++) {
                 for (int x = 0; x < 4; x++) {
                     points[4 * y + x] = control[static_cast<std::size_t>(v[j].first + y) * across + u[i].first + x];
                     factor[4 * y + x] = u[i].factor[x] * v[j].factor[y];
                 }
+            }
             Source& out = grid[j * width + i] = mix(points, factor, 16);
             if (!f.texture) {  // the place on the surface, in patches
                 out.uv[0] = static_cast<float>(i) / static_cast<float>(du);
                 out.uv[1] = static_cast<float>(j) / static_cast<float>(dv);
             }
         }
+    }
     if (!f.normal) {
         // The normal is across the two directions of the surface.
-        for (std::size_t j = 0; j < height; j++)
+        for (std::size_t j = 0; j < height; j++) {
             for (std::size_t i = 0; i < width; i++) {
                 const Source& left = grid[j * width + (i ? i - 1 : 0)];
                 const Source& right = grid[j * width + std::min(i + 1, width - 1)];
                 const Source& above = grid[(j ? j - 1 : 0) * width + i];
                 const Source& below = grid[std::min(j + 1, height - 1) * width + i];
-                float s[3], t[3];
+                float s[3];
+                float t[3];
                 for (int k = 0; k < 3; k++) {
                     s[k] = right.position[k] - left.position[k];
                     t[k] = below.position[k] - above.position[k];
@@ -789,18 +825,21 @@ void Ge::patch(std::uint32_t a, bool spline) {
                 n[1] = s[2] * t[0] - s[0] * t[2];
                 n[2] = s[0] * t[1] - s[1] * t[0];
                 normalize(n);
-                if (on(cmd::pface))
+                if (on(cmd::pface)) {
                     for (int k = 0; k < 3; k++)
                         n[k] = -n[k];
+                }
             }
+        }
         f.normal = 3;
     }
 
     std::vector<std::uint32_t> order;
     const auto at = [&](std::size_t i, std::size_t j) { return static_cast<std::uint32_t>(j * width + i); };
-    for (std::size_t j = 0; j < height; j++)
+    for (std::size_t j = 0; j < height; j++) {
         for (std::size_t i = 0; i < width; i++) {
-            const bool right = i + 1 < width, below = j + 1 < height;
+            const bool right = i + 1 < width;
+            const bool below = j + 1 < height;
             if (kind == 2) {
                 order.push_back(at(i, j));
             } else if (kind == 1) {
@@ -813,6 +852,7 @@ void Ge::patch(std::uint32_t a, bool spline) {
                              {at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)});
             }
         }
+    }
     assemble(f, grid, order, kind == 2 ? 0 : kind == 1 ? 1 : 3, true);
 }
 

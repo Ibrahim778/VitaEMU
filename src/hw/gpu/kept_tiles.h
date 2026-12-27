@@ -20,18 +20,20 @@ public:
     // The value of these words. It is a new one if made is set, and stays where it is until next().
     Value& of(std::span<const std::uint32_t> words, bool& made) {
         const std::uint64_t hash = hash_of(words);
-        for (auto [it, end] = known_.equal_range(hash); it != end; ++it)
+        for (auto [it, end] = known_.equal_range(hash); it != end; ++it) {
             if (Known& known = it->second;
                 std::equal(known.words.begin(), known.words.end(), words.begin(), words.end())) {
                 known.asked = now_;
                 made = false;
                 return known.value;
             }
+        }
         made = true;
         return known_.emplace(hash, Known{{words.begin(), words.end()}, now_, Value{}})->second.value;
     }
     void next() {  // one more picture
-        constexpr std::uint64_t kEach = 16, kLong = 64;
+        constexpr std::uint64_t kEach = 16;
+        constexpr std::uint64_t kLong = 64;
         if (++now_ % kEach == 0)
             std::erase_if(known_, [&](const auto& known) { return known.second.asked + kLong < now_; });
     }
@@ -41,7 +43,7 @@ public:
 private:
     struct Known {
         std::vector<std::uint32_t> words;
-        std::uint64_t asked;
+        std::uint64_t asked = 0;
         Value value;
     };
     std::unordered_multimap<std::uint64_t, Known> known_;

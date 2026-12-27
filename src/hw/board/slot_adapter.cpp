@@ -15,7 +15,7 @@ constexpr const char* kSlot[] = {"DATA0", "DATA1", "DATA2", "DATA3", "BS"};
 constexpr const char* kCard[] = {"DAT0", "DAT1", "DAT2", "DAT3", "CMD"};
 
 std::optional<unsigned> among(const char* const (&names)[5], const std::string& name) {
-    const auto at = std::find(std::begin(names), std::end(names), name);
+    const auto* const at = std::ranges::find(names, name);
     return at == std::end(names) ? std::nullopt
                                  : std::optional<unsigned>(static_cast<unsigned>(at - std::begin(names)));
 }
@@ -33,13 +33,14 @@ SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag
             break;
         at = std::min(wiring.find_first_of(" ,", from), wiring.size());
         std::string word(wiring.substr(from, at - from));
-        std::transform(word.begin(), word.end(), word.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        std::ranges::transform(word, word.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
         const std::size_t middle = word.find_first_of("=~");
         if (middle == std::string::npos)
             wrong(word, "a wire is CMD=DATA1, a diode DATA0~CMD");
-        const std::string first = word.substr(0, middle), second = word.substr(middle + 1);
-        const auto pin = among(kCard, first), line = among(kSlot, second);
+        const std::string first = word.substr(0, middle);
+        const std::string second = word.substr(middle + 1);
+        const auto pin = among(kCard, first);
+        const auto line = among(kSlot, second);
         if (word[middle] == '=') {
             if (!pin)
                 wrong(word, "a wire begins at the card's CMD, DAT0, DAT1, DAT2 or DAT3");
@@ -53,14 +54,17 @@ SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag
                 contacts_[*line] |= contact;
                 up_ |= static_cast<std::uint8_t>(1 << *line);
             }
-            for (unsigned lines = 0; lines < card_.size(); lines++)
+            for (unsigned lines = 0; lines < card_.size(); lines++) {
                 if (line ? lines >> *line & 1 : second == "VCC")
                     card_[lines] |= contact;
+            }
         } else {
-            const auto pulled = among(kSlot, first), by = among(kCard, second);
-            if (!pulled || (!by && !line))
+            const auto pulled = among(kSlot, first);
+            const auto by = among(kCard, second);
+            if (!pulled || (!by && !line)) {
                 wrong(word,
                       "a diode goes from a line of the slot to a contact of the card or another line of the slot");
+            }
             diodes_.push_back({*pulled, by.has_value(), by ? *by : *line});
             up_ |= static_cast<std::uint8_t>(1 << *pulled);
         }
@@ -73,8 +77,9 @@ SlotAdapter::SlotAdapter(std::shared_ptr<BlockDevice> storage, Diagnostics& diag
 SlotAdapter::Levels SlotAdapter::resolve(Pins slot) const {
     const Pins out = card.pins();
     const unsigned low = out.driven & ~out.high;
-    unsigned held = slot.driven, lines = (slot.driven & slot.high) | (~slot.driven & up_);
-    if (out.driven)
+    unsigned held = slot.driven;
+    unsigned lines = (slot.driven & slot.high) | (~slot.driven & up_);
+    if (out.driven) {
         for (unsigned s = 0; s < kLines; s++) {
             if (slot.driven >> s & 1)
                 continue;
@@ -83,12 +88,14 @@ SlotAdapter::Levels SlotAdapter::resolve(Pins slot) const {
             if (contacts_[s] & low)
                 lines &= ~(1u << s);
         }
+    }
     unsigned contacts = card_[lines] | (open_ & ~low);
-    for (const Diode& d : diodes_)
+    for (const Diode& d : diodes_) {
         if (!(held >> d.pulled & 1) && !((d.by_card ? contacts : lines) >> d.by & 1)) {
             lines &= ~(1u << d.pulled);
             contacts = card_[lines] | (open_ & ~low);
         }
+    }
     return {static_cast<std::uint8_t>(lines), static_cast<std::uint8_t>(contacts)};
 }
 

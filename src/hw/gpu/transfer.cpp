@@ -66,7 +66,8 @@ Format format_of(std::uint32_t code) {
 unsigned resize(unsigned value, unsigned from, unsigned to) {
     if (from >= to)
         return value >> (from - to);
-    unsigned wide = value, have = from;
+    unsigned wide = value;
+    unsigned have = from;
     for (; have < to; have += from)
         wide = wide << from | value;
     return wide >> (have - to);
@@ -75,18 +76,20 @@ unsigned resize(unsigned value, unsigned from, unsigned to) {
 // where red, green and blue are there. Two bits of alpha beside ten of colour stay two.
 Channels decode(const Format& f, std::uint32_t raw, unsigned depth) {
     Channels out{};
-    for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++])
+    for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++]) {
         out[c] = f.widths[c] == 2        ? raw >> at
                  : f.widths[c]           ? resize(raw >> at & ((1u << f.widths[c]) - 1), f.widths[c], depth)
                  : c == 3 && f.widths[2] ? (1u << depth) - 1
                                          : 0;
+    }
     return out;
 }
 std::uint32_t encode(const Format& f, const Channels& channels, unsigned depth) {
     std::uint32_t raw = 0;
-    for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++])
+    for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++]) {
         if (f.widths[c])
             raw |= (f.widths[c] == 2 && depth == 10 ? channels[c] : resize(channels[c], depth, f.widths[c])) << at;
+    }
     return raw;
 }
 
@@ -113,13 +116,15 @@ struct Side {
     std::uint32_t address(unsigned n, unsigned row) const {
         const unsigned px = n * f.pixels;
         std::uint32_t index;
-        if (layout == kLinear)
+        if (layout == kLinear) {
             return at + static_cast<std::uint32_t>(static_cast<std::int32_t>(y + row) * stride) +
                    (x + px) / f.pixels * f.bytes;
-        if (layout == kTiled)  // tiles of 32 x 32 pixels, row by row
+        }
+        if (layout == kTiled) {  // tiles of 32 x 32 pixels, row by row
             index = (px / 32 + row / 32 * (w / 32)) * 1024 + row % 32 * 32 + px % 32;
-        else
+        } else {
             index = static_cast<std::uint32_t>(swizzled(px, row, w, h));
+        }
         return at + index / f.pixels * f.bytes;
     }
 };
@@ -159,15 +164,17 @@ void check(const Side& s, unsigned most = 1024) {
 
 // The rows from first on and before last, to their places in the whole.
 void read(GpuView& memory, const Side& s, std::vector<std::uint8_t>& out, unsigned first, unsigned last) {
-    const unsigned across = s.across(), bytes = s.f.bytes;
+    const unsigned across = s.across();
+    const unsigned bytes = s.f.bytes;
     out.resize(std::size_t{across} * s.h * bytes);
     for (unsigned row = first; row < last; row++) {
         std::uint8_t* to = out.data() + std::size_t{row} * across * bytes;
-        if (s.layout == kLinear)
+        if (s.layout == kLinear) {
             memory.read(s.address(0, row), to, std::size_t{across} * bytes);
-        else
+        } else {
             for (unsigned n = 0; n < across; n++)
                 memory.read(s.address(n, row), to + n * bytes, bytes);
+        }
     }
 }
 std::vector<std::uint8_t> read(GpuView& memory, const Side& s) {
@@ -177,7 +184,8 @@ std::vector<std::uint8_t> read(GpuView& memory, const Side& s) {
 }
 void write(GpuView& memory, std::uint32_t at, const std::uint8_t* from, std::size_t size) {
     for (std::size_t done = 0; done < size;) {
-        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % GpuView::kPage;
+        const std::uint32_t here = at + static_cast<std::uint32_t>(done);
+        const std::uint32_t inside = here % GpuView::kPage;
         const std::size_t length = std::min<std::size_t>(size - done, GpuView::kPage - inside);
         std::memcpy(memory.page(here) + inside, from + done, length);
         done += length;
@@ -186,12 +194,16 @@ void write(GpuView& memory, std::uint32_t at, const std::uint8_t* from, std::siz
 // A row, the lowest x first. Only the elements that wanted names, if it is not empty.
 void write_row(GpuView& memory, const Side& s, unsigned row, const std::uint8_t* line,
                const std::vector<bool>& wanted = {}) {
-    const unsigned across = s.across(), bytes = s.f.bytes;
-    if (s.layout == kLinear && wanted.empty())
-        return write(memory, s.address(0, row), line, std::size_t{across} * bytes);
-    for (unsigned n = 0; n < across; n++)
+    const unsigned across = s.across();
+    const unsigned bytes = s.f.bytes;
+    if (s.layout == kLinear && wanted.empty()) {
+        write(memory, s.address(0, row), line, std::size_t{across} * bytes);
+        return;
+    }
+    for (unsigned n = 0; n < across; n++) {
         if (wanted.empty() || wanted[n])
             write(memory, s.address(n, row), line + n * bytes, bytes);
+    }
 }
 void write(GpuView& memory, const Side& s, const std::vector<std::uint8_t>& from) {
     for (unsigned row = 0; row < s.h; row++)
@@ -224,7 +236,8 @@ void copy(GpuView& memory, const Side& from, const Side& to, const Key* key) {
         refuse("with a colour key that the library refuses");
     const unsigned ahead = from.layout == kLinear && to.layout == kLinear ? (kAhead + from.w - 1) / from.w : from.h;
     const unsigned count = to.across();
-    std::vector<std::uint8_t> in, out(std::size_t{count} * to.f.bytes);
+    std::vector<std::uint8_t> in;
+    std::vector<std::uint8_t> out(std::size_t{count} * to.f.bytes);
     std::vector<bool> wanted(key ? count : 0);
     for (unsigned row = 0, had = 0; row < to.h; row++) {
         const unsigned need = std::min(from.h, row + ahead + 1);
@@ -241,10 +254,11 @@ void copy(GpuView& memory, const Side& from, const Side& to, const Key* key) {
             std::uint32_t seen = 0;  // what the key looks at
             if (from.code == to.code) {
                 std::memcpy(result, element, to.f.bytes);
-                if (key)
+                if (key) {
                     seen = from.f.kind == Kind::Yuv || deep
                                ? little(element, from.f.bytes)
                                : encode(format_of(kRgba8888), decode(from.f, little(element, from.f.bytes), 8), 8);
+                }
             } else if (from.f.kind == Kind::Yuv) {
                 for (unsigned c = 0; c < 4; c++)
                     result[to.f.places[c]] = element[from.f.places[c]];
@@ -267,13 +281,16 @@ void halve(GpuView& memory, const Side& from, const Side& to) {
         refuse("that halves what is not a linear picture of colours");
     if (from.w % 2 || from.h % 2 || (from.w >= 16 && from.w % 16) || to.w != from.w / 2 || to.h != from.h / 2)
         refuse("that halves a size that the library refuses, of width", from.w);
-    const bool ten = from.code == kRgb2101010, both = ten && to.code == kRgb2101010;
-    const unsigned depth = ten ? 10 : 8, bytes = from.f.bytes;
+    const bool ten = from.code == kRgb2101010;
+    const bool both = ten && to.code == kRgb2101010;
+    const unsigned depth = ten ? 10 : 8;
+    const unsigned bytes = from.f.bytes;
     const std::vector<std::uint8_t> in = read(memory, from);
     std::vector<std::uint8_t> out(std::size_t{to.w} * to.h * to.f.bytes);
-    for (unsigned y = 0; y < to.h; y++)
+    for (unsigned y = 0; y < to.h; y++) {
         for (unsigned x = 0; x < to.w; x++) {
-            Channels pairs[2]{}, mean;
+            Channels pairs[2]{};
+            Channels mean;
             for (unsigned n = 0; n < 4; n++) {
                 const std::size_t at = (std::size_t{2 * y + n / 2} * from.w + 2 * x + n % 2) * bytes;
                 const Channels one = decode(from.f, little(in.data() + at, bytes), depth);
@@ -285,6 +302,7 @@ void halve(GpuView& memory, const Side& from, const Side& to) {
             little(out.data() + (std::size_t{y} * to.w + x) * to.f.bytes, to.f.bytes,
                    encode(to.f, mean, both ? 10 : 8));
         }
+    }
     write(memory, to, out);
 }
 
@@ -295,7 +313,7 @@ void fill(GpuView& memory, const Side& to, std::uint32_t colour) {
         refuse("that fills what is not a linear picture of colours");
     std::array<std::uint8_t, 4> element{};
     if (to.f.kind == Kind::Yuv) {
-        const std::uint8_t y = static_cast<std::uint8_t>(colour >> 16);
+        const auto y = static_cast<std::uint8_t>(colour >> 16);
         element[to.f.places[0]] = element[to.f.places[2]] = y;
         element[to.f.places[1]] = static_cast<std::uint8_t>(colour >> 8);
         element[to.f.places[3]] = static_cast<std::uint8_t>(colour);
@@ -343,7 +361,8 @@ std::uint64_t transfer(GpuView& memory, std::vector<std::uint32_t> words) {
     if (keyed ? control != (kControl | kKeyed) && control != (kControl | kKeyed | kKeyPass)
               : control != kControl && !halves)
         refuse("with the control word", control);
-    Side from = side(w[0], kSource, w[1]), to = side(w[4], kDestination, w[5]);
+    Side from = side(w[0], kSource, w[1]);
+    Side to = side(w[4], kDestination, w[5]);
     place(from, w[2] & 0x03FF'FFFF, w[3]);
     place(to, w[7], w[8]);
     check(from);

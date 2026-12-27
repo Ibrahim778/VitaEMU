@@ -25,12 +25,13 @@ K0rAdc::K0rAdc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler&
                                registers_.unsupported(kAdcr, "it is a result and cannot be written");
                            }});
     registers_.add(kAdm, {.name = "ADM", .write = [this](std::uint16_t value, std::uint16_t old) {
-                              if (!(value & kConvert))
+                              if (!(value & kConvert)) {
                                   scheduler_.cancel(event_);
-                              else if (!(value & kPowered))
+                              } else if (!(value & kPowered)) {
                                   registers_.unsupported(kAdm, "a conversion with the converter's power off");
-                              else if (!(old & kConvert))
+                              } else if (!(old & kConvert)) {
                                   start();
+                              }
                           }});
     registers_.add(kAds, {.name = "ADS", .write = [this](std::uint16_t, std::uint16_t) {
                               if (registers_.value(kAdm) & kConvert)
@@ -54,9 +55,11 @@ void K0rAdc::state(State& s) {
 void K0rAdc::start() {
     const std::uint16_t channel = registers_.value(kAds);
     scheduler_.cancel(event_);
-    if (channel >= levels_.size() || levels_[channel] == kNothing)
-        return registers_.unsupported(
-            kAds, "nothing is connected to channel " + std::to_string(channel) + " of the A/D converter");
+    if (channel >= levels_.size() || levels_[channel] == kNothing) {
+        registers_.unsupported(kAds,
+                               "nothing is connected to channel " + std::to_string(channel) + " of the A/D converter");
+        return;
+    }
     const std::uint16_t mode = registers_.value(kAdm);
     const std::uint64_t clocks = timed_ ? kConversions[(mode >> 1 & 3) == 2][mode >> 3 & 7] : kConversion;
     event_ = scheduler_.schedule(clocks * kK0rClock, [this] { finished(); });

@@ -44,11 +44,13 @@ void SpiMaster::stop() {
 
 void SpiMaster::swap(std::uint32_t out) {
     // With nobody there the line stays where a pull-up holds it.
-    const std::uint32_t mask = (1u << bits_) - 1, in = device_ ? device_->exchange(out & mask) & mask : mask;
-    if (rx_.size() < kFifo)
+    const std::uint32_t mask = (1u << bits_) - 1;
+    const std::uint32_t in = device_ ? device_->exchange(out & mask) & mask : mask;
+    if (rx_.size() < kFifo) {
         rx_.push_back(in);
-    else
+    } else {
         latched_ |= kOverrun;
+    }
 }
 
 void SpiMaster::send() {
@@ -59,8 +61,8 @@ void SpiMaster::send() {
             swap(out);
             continue;
         }
-        const Picoseconds clock = scheduler_->now(),
-                          ends = now_() + bits_ * 1'000'000'000'000 / (kSource >> (divider_ & 7));
+        const Picoseconds clock = scheduler_->now();
+        const Picoseconds ends = now_() + bits_ * 1'000'000'000'000 / (kSource >> (divider_ & 7));
         event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, out] {
             event_ = 0;
             swap(out);
@@ -107,10 +109,11 @@ void SpiMaster::write(Addr offset, unsigned size, std::uint32_t value) {
         throw UnmappedOffset(name(), offset);
     switch (offset) {
     case 0x04:
-        if (tx_.size() < kFifo)
+        if (tx_.size() < kFifo) {
             tx_.push_back(value);
-        else
+        } else {
             latched_ |= kWroteFull;
+        }
         break;
     case 0x08: control_ = value & 0x30001; break;
     case 0x0C: divider_ = value & 0x80000007; break;

@@ -23,7 +23,9 @@ std::uint32_t rounded_once(std::uint32_t a, std::uint32_t b, F&& f) {
     const std::uint32_t sign = (a ^ b) & kSign;
     if (is_nan(a) || is_nan(b))
         return sign | kNan;
-    const float x = operand(a), y = operand(b), z = f(x, y);
+    const float x = operand(a);
+    const float y = operand(b);
+    const float z = f(x, y);
     if (std::isnan(z))
         return sign | kNan;
     if (std::fabs(z) <= 0x1p-126f && std::fabs(f(static_cast<double>(x), static_cast<double>(y))) < kLeast)
@@ -55,7 +57,7 @@ std::uint32_t single(std::uint64_t v, int point, bool negative) {
     if (!v)
         return sign;
     const int top = std::bit_width(v) - 1;
-    const std::uint32_t bits = static_cast<std::uint32_t>(top > 23 ? v >> (top - 23) : v << (23 - top));
+    const auto bits = static_cast<std::uint32_t>(top > 23 ? v >> (top - 23) : v << (23 - top));
     return sign | static_cast<std::uint32_t>(top - point + 127) << 23 | (bits & 0x7FFFFF);
 }
 // |x| in 1/2^23, cut. Below 256.
@@ -71,7 +73,8 @@ std::uint32_t sine_of(std::uint32_t a) {
         return 0;
     if (a == kHidden)
         return 1u << 28;
-    const std::uint32_t place = kHidden - a, piece = place >> 16;
+    const std::uint32_t place = kHidden - a;
+    const std::uint32_t piece = place >> 16;
     const int less = piece < 86    ? 0
                      : piece < 108 ? 1
                      : piece < 118 ? 2
@@ -90,10 +93,11 @@ struct Angle {
 Angle angle(std::uint32_t x) {
     const unsigned e = exponent(x);
     std::uint32_t v = 0;
-    if (e < 127)
+    if (e < 127) {
         v = fixed(x);
-    else if (const unsigned by = e - 127; by < 32 || (by & 31) != 0)
+    } else if (const unsigned by = e - 127; by < 32 || (by & 31) != 0) {
         v = significand(x) << (by & 31);
+    }
     return {(v >> 24 & 1) != 0, v & 0xFFFFFF};
 }
 
@@ -109,7 +113,7 @@ std::uint32_t plus(std::uint32_t a, std::uint32_t b) {
     if (is_nan(a) || is_nan(b))
         return kNan;
     const float z = operand(a) + operand(b);
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(z);
+    const auto bits = std::bit_cast<std::uint32_t>(z);
     return std::isnan(z) ? kNan : exponent(bits) ? bits : bits & kSign;
 }
 
@@ -123,7 +127,8 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
     int largest = 0;
     std::uint32_t endless = 0;  // the infinity that is among them
     for (int i = 0; i < 4; i++) {
-        const unsigned ea = exponent(a[i]), eb = exponent(b[i]);
+        const unsigned ea = exponent(a[i]);
+        const unsigned eb = exponent(b[i]);
         const std::uint32_t sign = (a[i] ^ b[i]) & kSign;
         if (ea == 255 || eb == 255) {
             if (is_nan(a[i]) || is_nan(b[i]) || !ea || !eb || (endless && endless != (sign | kInfinity)))
@@ -149,7 +154,8 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
         return sign;
     int more = std::bit_width(m) - 24;
     if (more > 0) {
-        const std::uint32_t rest = m & ((1u << more) - 1), half = 1u << (more - 1);
+        const std::uint32_t rest = m & ((1u << more) - 1);
+        const std::uint32_t half = 1u << (more - 1);
         m >>= more;
         m += rest > half || (rest == half && (m & 1));
         if (m == 1u << 24) {
@@ -166,7 +172,8 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
 // The three have a place in their table that is the number itself, and an exponent beside it. The lowest two bits of
 // a result are always 0.
 std::uint32_t reciprocal(std::uint32_t x) {
-    const std::uint32_t a = magnitude(x), sign = x & kSign;
+    const std::uint32_t a = magnitude(x);
+    const std::uint32_t sign = x & kSign;
     if (a < kHidden)
         return sign | kInfinity;
     if (a > 0x7E800000)
@@ -199,7 +206,8 @@ std::uint32_t power(std::uint32_t x) {
         return kNan;
     if (a >= (negative ? 0x42FC0000u : 0x43000000u))  // 126 and 128
         return negative ? 0 : kInfinity;
-    const std::uint32_t v = negative ? ~fixed(x) : fixed(x), rest = v & 0x7FFFFF;
+    const std::uint32_t v = negative ? ~fixed(x) : fixed(x);
+    const std::uint32_t rest = v & 0x7FFFFF;
     const std::uint32_t more =
         rest ? ((0x3F000000 + static_cast<std::uint32_t>(table_at(k_exp2, rest))) & ~3u) - kOne : 0;
     return kOne + (v & 0xFF800000) + more;
@@ -216,7 +224,8 @@ std::uint32_t logarithm(std::uint32_t x) {
     const Piece& p = k_log2[x >> 16 & 127];
     const std::int32_t low = (1 << fewer) - 1;
     const std::int32_t bend = p.bend < 0 ? -(-p.bend & ~low) : p.bend & ~low;
-    const std::int32_t first = (p.start + 2 * (p.bend - bend)) & ~low, bent = (bend * square(x & 0xFFFF) >> 9) & ~low;
+    const std::int32_t first = (p.start + 2 * (p.bend - bend)) & ~low;
+    const std::int32_t bent = (bend * square(x & 0xFFFF) >> 9) & ~low;
     const std::int32_t slope = p.slope & ~(4 * low + 3);
     const std::int64_t v =
         (static_cast<std::int64_t>(first) + bent) * (1 << 17) + static_cast<std::int64_t>(slope) * (x & 0xFFFF);
@@ -243,7 +252,8 @@ std::uint32_t cosine(std::uint32_t x) {
 std::uint32_t arcsine(std::uint32_t x) {
     if (magnitude(x) > kOne)
         return (x & kSign) | kNan;
-    const std::uint32_t place = fixed(x), piece = place >> 16;
+    const std::uint32_t place = fixed(x);
+    const std::uint32_t piece = place >> 16;
     std::uint32_t v = place ? 1u << 30 : 0;
     if (place && place != kHidden) {
         v = static_cast<std::uint32_t>(table_at(k_asin, place)) & (piece ? ~3u : ~1u);
@@ -271,7 +281,8 @@ void seed(Random& state, std::uint32_t value) {
         state[i] = kOne | (value >> (i < 4 ? 0 : 16) & 0xFFFF) | (value >> (4 * i) & 15) << 16;
 }
 std::uint32_t draw(Random& state) {
-    std::uint32_t word[4], carried = 0;
+    std::uint32_t word[4];
+    std::uint32_t carried = 0;
     for (int i = 0; i < 4; i++)
         word[i] = (state[i] & 0xFFFF) | state[i + 4] << 16;
     for (int i = 0; i < 8; i++)

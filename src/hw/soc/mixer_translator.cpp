@@ -201,7 +201,7 @@ const std::uint8_t* MixerWriter::write() {
         e_.store(at(&like_.block_left_), rax);
         e_.jump(If::Equal, on);
         if (std::count_if(steps.begin(), steps.end(), is_one) == 1) {
-            go_to(static_cast<unsigned>(std::find_if(steps.begin(), steps.end(), is_one) - steps.begin()) + 2);
+            go_to(static_cast<unsigned>(std::ranges::find_if(steps, is_one) - steps.begin()) + 2);
         } else {
             e_.load(rax, at(&like_.block_));
             go_to_eax();
@@ -211,8 +211,8 @@ const std::uint8_t* MixerWriter::write() {
     } else {
         go_to(pc);
     }
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     return entry_;
 }
 
@@ -293,21 +293,24 @@ void MixerWriter::call(F* function) {
 // ---- pieces of instructions
 
 void MixerWriter::access(unsigned pointer_and_how) {
-    const unsigned pointer = pointer_and_how >> 3, how = pointer_and_how & 7;
+    const unsigned pointer = pointer_and_how >> 3;
+    const unsigned how = pointer_and_how & 7;
     e_.load(rax, reg(kPointer[pointer]));
     if (how < 2)
         return;
     const Mem last = reg(kRing[pointer]);
-    Label by_itself, not_over;
+    Label by_itself;
+    Label not_over;
     e_.load(rcx, at(&like_.ring_[pointer]));
     e_.mov(rdx, rax);
     e_.alu(Alu::And, rdx, rcx);
-    if (how == 2)
+    if (how == 2) {
         e_.alu(Alu::Add, rdx, 1u);
-    else if (how == 3)
+    } else if (how == 3) {
         e_.alu(Alu::Sub, rdx, 1u);
-    else
+    } else {
         e_.alu(Alu::Add, rdx, at(&like_.goes_[pointer][how]));
+    }
     e_.alu(Alu::Cmp, rcx, last);
     e_.jump(If::Equal, by_itself);
     e_.alu(Alu::Cmp, rdx, last);
@@ -331,7 +334,8 @@ void MixerWriter::access(unsigned pointer_and_how) {
 // MixerCore::pointer_changed.
 void MixerWriter::pointer_changed(unsigned r, const std::int32_t* value) {
     for (unsigned n = 0; n < 4; n++) {
-        const bool one = r == kStep[n], other = r == kSecondStep[n];
+        const bool one = r == kStep[n];
+        const bool other = r == kSecondStep[n];
         if (one || other) {
             const auto& goes = like_.goes_[n];
             if (value) {
@@ -344,10 +348,11 @@ void MixerWriter::pointer_changed(unsigned r, const std::int32_t* value) {
                 e_.store(at(&goes[one ? 5 : 7]), rax);
             }
         } else if (r == kRing[n]) {
-            if (value)
+            if (value) {
                 e_.mov(rax, static_cast<std::uint32_t>(*value));
-            else
+            } else {
                 e_.mov(rax, kValue);
+            }
             for (const unsigned by : {1u, 2u, 4u, 8u}) {
                 e_.mov(rcx, rax);
                 e_.shift(Shift::Shr, rcx, by);
@@ -359,7 +364,8 @@ void MixerWriter::pointer_changed(unsigned r, const std::int32_t* value) {
 }
 
 void MixerWriter::cut(Reg accumulator, bool tells) {
-    Label &over = labels_.emplace_back(), &back = labels_.emplace_back();
+    Label& over = labels_.emplace_back();
+    Label& back = labels_.emplace_back();
     if (tells)
         e_.alu(Alu::And, kFlagBits, ~static_cast<std::uint32_t>(kOfCut));
     e_.mov64(rax, accumulator);
@@ -385,17 +391,21 @@ void MixerWriter::middle(Reg to, Reg accumulator) {
 }
 
 void MixerWriter::beside(const Step& s) {
-    if (s.b == 6)
+    if (s.b == 6) {
         middle(kX02, kFirst);
-    else if (s.b)
+    } else if (s.b) {
         load_x(s.b);
+    }
 }
 
 // ---- instructions
 
 void MixerWriter::perform(const Step& s, std::int32_t wanted) {
     switch (s.kind) {
-    case Kind::Multiply: return multiply(s);
+    case Kind::Multiply: {
+        multiply(s);
+        return;
+    }
     case Kind::SumOn:
         e_.mov64(kValue, kX02);
         e_.imul64(kValue, kY03);
@@ -407,7 +417,8 @@ void MixerWriter::perform(const Step& s, std::int32_t wanted) {
     case Kind::Move:
     case Kind::MoveWide: move(s, wanted); break;
     case Kind::SetPair: {
-        const std::int32_t one = s.to, other = s.value;
+        const std::int32_t one = s.to;
+        const std::int32_t other = s.value;
         e_.store(reg(s.a), static_cast<std::uint32_t>(one));
         e_.store(reg(s.a + 8u), static_cast<std::uint32_t>(other));
         if (s.a & 4) {
@@ -432,10 +443,11 @@ void MixerWriter::perform(const Step& s, std::int32_t wanted) {
         Label on;
         if (s.a >> 3 & 15)
             e_.jump(opposite(holds(s.a)), on);
-        if (s.b == 6)
+        if (s.b == 6) {
             middle(kY03, kFirst);
-        else
+        } else {
             load_y(2 << 3 | s.b);
+        }
         e_.bind(on);
         break;
     }
@@ -553,10 +565,11 @@ void MixerWriter::multiply(const Step& s) {
         cut(s.side == 5 ? kSecond : kFirst);
         e_.mov64(kX02, rax);
     }
-    if (s.y == 8)
+    if (s.y == 8) {
         e_.load32s(kY03, reg(5));
-    else if (s.y)
+    } else if (s.y) {
         load_y(s.y);
+    }
     land();
     if (late)
         e_.mov64(kLate, kValue);
@@ -565,11 +578,11 @@ void MixerWriter::multiply(const Step& s) {
 
 void MixerWriter::arithmetic(const Step& s, std::int32_t wanted) {
     const auto side = [&](Reg to, unsigned which, bool is_a) {
-        if (which == 0)
+        if (which == 0) {
             e_.mov64(to, std::uint64_t{is_a ? 0x1000000u : 0u});
-        else if (which == 1)
+        } else if (which == 1) {
             e_.mov64(to, kFirst);
-        else {
+        } else {
             e_.mov64(to, which == 2 ? kX02 : kY03);
             e_.shift64(Shift::Shl, to, 24);
         }
@@ -626,7 +639,8 @@ void MixerWriter::arithmetic(const Step& s, std::int32_t wanted) {
 }
 
 void MixerWriter::move(const Step& s, std::int32_t wanted) {
-    const Reg from = s.b < kA ? kFirst : kSecond, into = s.a < kA ? kFirst : kSecond;
+    const Reg from = s.b < kA ? kFirst : kSecond;
+    const Reg into = s.a < kA ? kFirst : kSecond;
     // The value, with its sign.
     switch (s.from) {
     case Place::Constant: e_.mov64(kValue, static_cast<std::uint64_t>(std::int64_t{s.value})); break;
@@ -737,7 +751,8 @@ void MixerWriter::last(const Step& s, unsigned pc) {
         if (s.kind == Kind::Repeat) {
             e_.store(at(&like_.block_left_), rax);
             land();
-            return go_to(pc + 2);
+            go_to(pc + 2);
+            return;
         }
         e_.store(at(&like_.block_left_), 0u);
         e_.store(at(&like_.quick_.x), kX02);
@@ -750,28 +765,34 @@ void MixerWriter::last(const Step& s, unsigned pc) {
         e_.load32s(kY03, at(&like_.quick_.y));
         e_.load64(kSum, at(&like_.quick_.sum));
         land();
-        return go_to(s.to + 1u);
+        go_to(s.to + 1u);
+        return;
     }
     case Kind::Jump:
         land();
         e_.load(rax, reg(kJump));
-        return go_to_eax();
+        go_to_eax();
+        return;
     case Kind::Return:
         e_.alu(Alu::Cmp, at(&like_.host_.interrupt), 0u);
         hand_over(If::Equal, pc);
         land();
-        return leave(Out::Over, pc + 1, late_);
+        leave(Out::Over, pc + 1, late_);
+        return;
     case Kind::Branch: {
         beside(s);
         land();
-        if (!(s.a >> 3 & 15))
-            return go_to(s.to);
+        if (!(s.a >> 3 & 15)) {
+            go_to(s.to);
+            return;
+        }
         Label taken;
         if ((s.a >> 3 & 15) == kHasCommand) {  // where it waits for one it is done, but not in an interrupt
             Label there;
             e_.test(kFlagBits, static_cast<std::uint32_t>(flag(kHasCommand)));
             e_.jump(If::NotEqual, there);
-            const unsigned without = s.a >> 7 ? pc + 2 : s.to, with = s.a >> 7 ? s.to : pc + 2;
+            const unsigned without = s.a >> 7 ? pc + 2 : s.to;
+            const unsigned with = s.a >> 7 ? s.to : pc + 2;
             e_.alu(Alu::Cmp, at(&like_.host_.interrupt), 0u);
             Label waits;
             e_.jump(If::Equal, waits);
@@ -779,12 +800,14 @@ void MixerWriter::last(const Step& s, unsigned pc) {
             e_.bind(waits);
             leave(Out::Over, without, 0);
             e_.bind(there);
-            return go_to(with);
+            go_to(with);
+            return;
         }
         e_.jump(holds(s.a), taken);
         go_to(pc + 2);
         e_.bind(taken);
-        return go_to(s.to);
+        go_to(s.to);
+        return;
     }
     default: {  // BranchLate: one more, and then it goes there
         beside(s);
@@ -814,7 +837,7 @@ void MixerWriter::write_common(MixerTranslator& owner) {
     const auto at = [&](const void* member) { return MixerWriter::at(like, member); };
     Emitter e(owner.memory_.begin(), owner.memory_.end());
     owner.way_in_ = e.here();
-    e.load64(kFirst, at(&like.quick_.wide[0]));
+    e.load64(kFirst, at(like.quick_.wide.data()));
     e.load64(kSecond, at(&like.quick_.wide[1]));
     e.load64(kSum, at(&like.quick_.sum));
     e.load64(kLate, at(&like.quick_.late));
@@ -826,7 +849,7 @@ void MixerWriter::write_common(MixerTranslator& owner) {
     e.jump(at(&like.host_.go));
     e.align(16);
     owner.way_out_ = e.here();
-    e.store64(at(&like.quick_.wide[0]), kFirst);
+    e.store64(at(like.quick_.wide.data()), kFirst);
     e.store64(at(&like.quick_.wide[1]), kSecond);
     e.store64(at(&like.quick_.sum), kSum);
     e.store64(at(&like.quick_.late), kLate);
@@ -841,7 +864,7 @@ void MixerWriter::write_common(MixerTranslator& owner) {
 MixerTranslator::MixerTranslator() : memory_(kRoom), places_(kPlaces) { MixerWriter::write_common(*this); }
 
 void MixerTranslator::forget() {
-    std::fill(places_.begin(), places_.end(), Place{});
+    std::ranges::fill(places_, Place{});
     at_ = start_;
 }
 

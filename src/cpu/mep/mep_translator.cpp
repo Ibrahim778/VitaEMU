@@ -72,7 +72,7 @@ void MepTranslator::write_common(const MepCpu& like) {
 }
 
 void MepTranslator::forget_all() {
-    std::fill(places_.begin(), places_.end(), Place{});
+    std::ranges::fill(places_, Place{});
     versions_.clear();
     sites_.clear();
     at_ = start_;
@@ -105,10 +105,11 @@ const std::uint8_t* MepTranslator::translate(MepCpu& cpu, std::uint32_t name) {
             std::uint8_t* otherwise = nullptr;
             const std::uint8_t* const code = writer.write(otherwise);
             at_ = writer.end();
-            if (versions->first)
+            if (versions->first) {
                 Emitter::set_jump(versions->otherwise, code);
-            else
+            } else {
                 versions->first = code;
+            }
             versions->otherwise = otherwise;
             versions->count++;
             blocks_++;
@@ -129,7 +130,7 @@ MepTranslator::Then MepTranslator::run(MepCpu& cpu, std::uint32_t& left) {
         mappings_ = cpu.bus_.mappings();
     }
     if (cpu.mappings_ != mappings_) {
-        std::fill(std::begin(cpu.host_.window), std::end(cpu.host_.window), MepCpu::Host::Window{});
+        std::ranges::fill(cpu.host_.window, MepCpu::Host::Window{});
         return Then::InterpretOne;  // which finds them anew
     }
     cpu.host_.ends = cpu.instructions_ + left;
@@ -187,10 +188,11 @@ std::uint32_t MepTranslator::perform(MepCpu* cpu, const Site* site, std::uint32_
     c.repeat_tail_ = site->tail;
     c.run_code_ = site->code;
     c.run_bytes_ = site->bytes;
-    if (step.vector)
+    if (step.vector) {
         c.run_bundle(step, site->part);
-    else
+    } else {
         step.exec(c, step.op, step.ext);
+    }
     if (c.faulted_)
         return 0;
     if (step.touches != MepTouches::Anything && !c.branched_ && !c.elsewhere_) {
@@ -231,7 +233,7 @@ MepWriter::MepWriter(MepTranslator& owner, const MepCpu& cpu, std::uint32_t name
     homes_.who.fill(kNobody);
 }
 
-bool MepWriter::ends(const Insn& i) const {
+bool MepWriter::ends(const Insn& i) {
     switch (i.op) {
     case MepOp::stc: {
         const unsigned number = (i.step.op & 1u) << 4 | (i.step.op >> 4 & 15u);
@@ -279,7 +281,8 @@ bool MepWriter::gather() {
                                                            : row(i.step.op, two_words ? i.step.ext : std::uint16_t{0});
             i.op = n < 0 ? MepOp::syncm : static_cast<MepOp>(n);
         } else {
-            const std::uint16_t op = halfword(offset), ext = halfword(offset + 2);
+            const std::uint16_t op = halfword(offset);
+            const std::uint16_t ext = halfword(offset + 2);
             const int n = row(op, ext);
             if (n < 0)
                 break;
@@ -320,7 +323,8 @@ bool MepWriter::gather() {
 const std::uint8_t* MepWriter::write(std::uint8_t*& otherwise) {
     e_.align(16);
     const std::uint8_t* const entry = e_.here();
-    Label unlike, too_short;
+    Label unlike;
+    Label too_short;
     // Does it fit: the end of a repeat block, and the program itself.
     if (loop_end_ != 1 || like_.ctrl[mepreg::rpe] - pc_ < length_) {
         e_.alu(Alu::Cmp, ctrl(mepreg::rpe), like_.ctrl[mepreg::rpe]);
@@ -347,8 +351,8 @@ const std::uint8_t* MepWriter::write(std::uint8_t*& otherwise) {
         one(now_);
     }
 
-    for (std::size_t n = 0; n < stubs_.size(); n++)
-        stubs_[n]();
+    for (auto& stub : stubs_)
+        stub();
     e_.bind(too_short);
     e_.alu(Alu::Add, kLeft, count_);
     e_.store(at(&like_.pc_), pc_);
@@ -462,16 +466,17 @@ void MepWriter::go_to_if(If c, std::uint32_t name) {
 // ---- registers
 
 MepWriter::Changed MepWriter::changed() const {
-    Changed c;
+    Changed c{};
     for (unsigned g = 0; g < 16; g++)
         c.in[g] = homes_.dirty >> g & 1 ? homes_.in[g] : none;
     return c;
 }
 
 void MepWriter::put_back(const Changed& c) {
-    for (unsigned g = 0; g < 16; g++)
+    for (unsigned g = 0; g < 16; g++) {
         if (c.in[g] != none)
             e_.store(gpr(g), c.in[g]);
+    }
 }
 
 void MepWriter::write_back() {

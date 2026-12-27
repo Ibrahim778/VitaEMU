@@ -27,15 +27,14 @@ void Bus::insert(Region region) {
         throw std::logic_error(std::string("mapping ") + region.name + " is empty");
     if (std::uint64_t{region.base} + region.size > 0x1'0000'0000ull)
         throw std::logic_error(std::string("mapping ") + region.name + " runs past the end of the address space");
-    for (const Region& r : regions_)
+    for (const Region& r : regions_) {
         if (region.base < std::uint64_t{r.base} + r.size && r.base < std::uint64_t{region.base} + region.size)
             throw std::logic_error(std::string("mapping ") + region.name + " overlaps " + r.name);
+    }
     static std::atomic<std::uint64_t> versions{0};
     version_ = ++versions;
     last_ = 0;
-    regions_.insert(std::upper_bound(regions_.begin(), regions_.end(), region,
-                                     [](const Region& a, const Region& b) { return a.base < b.base; }),
-                    std::move(region));
+    regions_.insert(std::ranges::upper_bound(regions_, region.base, {}, &Region::base), std::move(region));
 }
 
 void Bus::map_ram(Addr base, std::shared_ptr<Ram> ram, std::size_t ram_offset, std::size_t size, const char* name) {
@@ -67,8 +66,7 @@ const Bus::Region* Bus::find(Addr addr, std::uint64_t size) const {
         if (addr >= r.base && std::uint64_t{addr} - r.base + size <= r.size)
             return &r;
     }
-    auto it =
-        std::upper_bound(regions_.begin(), regions_.end(), addr, [](Addr a, const Region& r) { return a < r.base; });
+    auto it = std::ranges::upper_bound(regions_, addr, {}, &Region::base);
     if (it == regions_.begin())
         return nullptr;
     --it;
@@ -163,9 +161,10 @@ Bus::Window Bus::window(Addr addr) const {
 
 std::vector<Bus::Window> Bus::windows() const {
     std::vector<Window> all;
-    for (const Region& r : regions_)
+    for (const Region& r : regions_) {
         if (r.ram)
             all.push_back({r.base, r.size, r.ram->bytes().data() + r.ram_offset});
+    }
     return all;
 }
 

@@ -40,9 +40,10 @@ std::string trim(std::string_view s) {
 bool is_hex_token(std::string_view token) {
     if (token.empty() || token.size() % 2 != 0)
         return false;
-    for (char c : token)
+    for (char c : token) {
         if (!std::isxdigit(static_cast<unsigned char>(c)))
             return false;
+    }
     return true;
 }
 
@@ -88,8 +89,10 @@ bool heading_of(const std::string& line, std::string& name) {
 
 Sections split_sections(std::string_view text) {
     Sections sections;
-    std::string current, intro;
-    bool in_pre = false, keep = false;
+    std::string current;
+    std::string intro;
+    bool in_pre = false;
+    bool keep = false;
     std::size_t at = 0;
     while (at <= text.size()) {
         std::size_t end = text.find('\n', at);
@@ -107,7 +110,7 @@ Sections split_sections(std::string_view text) {
                     if (heading_of(line, name)) {
                         current = name;
                         // Only the first section of a name counts; later ones are ignored.
-                        keep = !sections.count(current);
+                        keep = !sections.contains(current);
                         if (keep)
                             sections[current];
                         intro.clear();
@@ -147,45 +150,54 @@ Bytes first_block(const Sections& sections, const std::string& name) {
 
 Bytes all_blocks(const Sections& sections, const std::string& name) {
     Bytes out;
-    if (const auto* blocks = find(sections, name))
+    if (const auto* blocks = find(sections, name)) {
         for (const Block& block : *blocks) {
             const Bytes part = block.all();
             out.insert(out.end(), part.begin(), part.end());
         }
+    }
     return out;
 }
 
 // The n-th line that carries bytes, over all blocks of the section.
 Bytes nth_line(const Sections& sections, const std::string& name, std::size_t n) {
-    if (const auto* blocks = find(sections, name))
-        for (const Block& block : *blocks)
-            for (const Line& line : block.lines)
+    if (const auto* blocks = find(sections, name)) {
+        for (const Block& block : *blocks) {
+            for (const Line& line : block.lines) {
                 if (!line.hex.empty() && n-- == 0)
                     return line.hex;
+            }
+        }
+    }
     return {};
 }
 
 Bytes labelled_line(const Sections& sections, const std::string& name, const std::string& label) {
-    if (const auto* blocks = find(sections, name))
-        for (const Block& block : *blocks)
-            for (const Line& line : block.lines)
+    if (const auto* blocks = find(sections, name)) {
+        for (const Block& block : *blocks) {
+            for (const Line& line : block.lines) {
                 if (line.label.find(label) != std::string::npos)
                     return line.hex;
+            }
+        }
+    }
     return {};
 }
 
 // The value of a line "name: value" or "name : value".
 Bytes named_value(const Sections& sections, const std::string& section, const std::string& name) {
-    if (const auto* blocks = find(sections, section))
-        for (const Block& block : *blocks)
+    if (const auto* blocks = find(sections, section)) {
+        for (const Block& block : *blocks) {
             for (const Line& line : block.lines) {
                 const std::string& text = line.label;
-                if (text.compare(0, name.size(), name) != 0)
+                if (!text.starts_with(name))
                     continue;
                 const std::size_t colon = text.find_first_not_of(' ', name.size());
                 if (colon != std::string::npos && text[colon] == ':')
                     return parse_line(std::string_view(text).substr(colon + 1)).hex;
             }
+        }
+    }
     return {};
 }
 
@@ -205,10 +217,12 @@ const char* syscon_family(std::uint32_t hardware_info) {
 }
 
 Bytes block_after(const Sections& sections, const std::string& name, const std::string& intro) {
-    if (const auto* blocks = find(sections, name))
-        for (const Block& block : *blocks)
+    if (const auto* blocks = find(sections, name)) {
+        for (const Block& block : *blocks) {
             if (block.intro == intro)
                 return block.all();
+        }
+    }
     return {};
 }
 
@@ -231,29 +245,32 @@ KeysPage KeysPage::load(const std::filesystem::path& file) {
 
 KeysPage KeysPage::parse(std::string_view wikitext) {
     const Sections sections = split_sections(wikitext);
-    if (sections.empty())
+    if (sections.empty()) {
         throw KeyError(std::string("keys page: no wiki headings found; the file must be the page's wikitext (the "
                                    "text in the edit box of ") +
                        kPageAddress + "), not the rendered page");
+    }
 
     KeysPage page;
     const auto add = [&](const std::string& name, const std::string& section, std::size_t expected, Bytes value) {
         page.items_[name] = Item{std::move(value), section, expected};
     };
 
-    for (int set = 0; set < 2; set++)
+    for (int set = 0; set < 2; set++) {
         for (std::uint32_t slot = 0x208; slot <= 0x20D; slot++) {
             const std::string section = "Static Keyslot 0x" + hex3(slot) + (set == 0 ? " (Type 2)" : " (Type 3)");
             add("slot 0x" + hex3(slot) + " set " + std::to_string(set), section, 32, first_block(sections, section));
         }
+    }
 
     {
         const std::string section = "Static Keyslots 0x3XX (ROM)";
         const Bytes rom = first_block(sections, section);
         page.rom_slots_ = rom.size() % 32 == 0 ? rom.size() / 32 : 0;
-        for (std::size_t i = 0; i < 256; i++)
+        for (std::size_t i = 0; i < 256; i++) {
             add("slot 0x" + hex3(static_cast<std::uint32_t>(0x300 + i)), section, 32,
                 i < page.rom_slots_ ? Bytes(rom.begin() + i * 32, rom.begin() + (i + 1) * 32) : Bytes{});
+        }
     }
     add("slot 0x605", "Static Keyslot 0x605 (OTP, ALL Types)", 32,
         first_block(sections, "Static Keyslot 0x605 (OTP, ALL Types)"));
@@ -262,9 +279,10 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
         const std::string section = "SLSK Verification RSA Keys (Static Keyslots 0x7XX)";
         const Bytes rsa = all_blocks(sections, section);
         page.rsa_keys_ = rsa.size() % 256 == 0 ? rsa.size() / 256 : 0;
-        for (std::size_t i = 0; i < 16; i++)
+        for (std::size_t i = 0; i < 16; i++) {
             add("loader RSA key " + std::to_string(i), section, 256,
                 i < page.rsa_keys_ ? Bytes(rsa.begin() + i * 256, rsa.begin() + (i + 1) * 256) : Bytes{});
+        }
     }
 
     add("seed for slot 8", "Keyseed 0 (Proto)", 32, first_block(sections, "Keyseed 0 (Proto)"));
@@ -317,10 +335,11 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
 
 const Bytes& KeysPage::get(const std::string& name) const {
     const Item& item = items_.at(name);
-    if (item.value.size() != item.expected)
+    if (item.value.size() != item.expected) {
         throw KeyError("keys page: " + name + " not found (section \"" + item.section + "\", " +
                        std::to_string(item.expected) + " bytes expected, " + std::to_string(item.value.size()) +
                        " read)");
+    }
     return item.value;
 }
 

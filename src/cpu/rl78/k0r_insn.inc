@@ -118,16 +118,16 @@ K0R(After61, 0xCD, 1, 1, "POP PSW", kNone, 2, 3, 0, false, c.set_psw(static_cast
 
 // ---- 8-bit arithmetic and logic: the operation is in bits 4 to 6 of the opcode
 #define K0R_ALU(n, name)                                                                                               \
-    K0R(First, 0x0B + 16 * n, 1, 1, name " A, saddr", kNone, 2, 1, 0, false, A = alu(c, A, c.read8(saddr(c)));)        \
-    K0R(First, 0x0C + 16 * n, 1, 1, name " A, #byte", kNone, 2, 1, 0, false, A = alu(c, A, imm8(c));)                  \
-    K0R(First, 0x0D + 16 * n, 1, 1, name " A, [HL]", kNone, 1, 1, 4, true, A = alu(c, A, c.read8(hl(c)));)             \
-    K0R(First, 0x0E + 16 * n, 1, 1, name " A, [HL + byte]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_byte(c)));) \
-    K0R(First, 0x0F + 16 * n, 1, 1, name " A, !addr16", kNone, 3, 1, 4, true, A = alu(c, A, c.read8(addr16(c)));)      \
-    K0R(After61, 0x00 + 16 * n, 1, 8, name " %, A", kR, 2, 1, 0, false, r(c, LOW) = alu(c, r(c, LOW), A);)             \
-    K0R(After61, 0x08 + 16 * n, 1, 1, name " A, X", kNone, 2, 1, 0, false, A = alu(c, A, X);)                          \
-    K0R(After61, 0x0A + 16 * n, 1, 6, name " A, %", kRfromC, 2, 1, 0, false, A = alu(c, A, r(c, LOW));)                \
-    K0R(After61, 0x80 + 16 * n, 1, 1, name " A, [HL + B]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_b(c)));)     \
-    K0R(After61, 0x82 + 16 * n, 1, 1, name " A, [HL + C]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_c(c)));)
+    K0R(First, 0x0B + 16 * (n), 1, 1, name " A, saddr", kNone, 2, 1, 0, false, A = alu(c, A, c.read8(saddr(c)));)        \
+    K0R(First, 0x0C + 16 * (n), 1, 1, name " A, #byte", kNone, 2, 1, 0, false, A = alu(c, A, imm8(c));)                  \
+    K0R(First, 0x0D + 16 * (n), 1, 1, name " A, [HL]", kNone, 1, 1, 4, true, A = alu(c, A, c.read8(hl(c)));)             \
+    K0R(First, 0x0E + 16 * (n), 1, 1, name " A, [HL + byte]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_byte(c)));) \
+    K0R(First, 0x0F + 16 * (n), 1, 1, name " A, !addr16", kNone, 3, 1, 4, true, A = alu(c, A, c.read8(addr16(c)));)      \
+    K0R(After61, 0x00 + 16 * (n), 1, 8, name " %, A", kR, 2, 1, 0, false, r(c, LOW) = alu(c, r(c, LOW), A);)             \
+    K0R(After61, 0x08 + 16 * (n), 1, 1, name " A, X", kNone, 2, 1, 0, false, A = alu(c, A, X);)                          \
+    K0R(After61, 0x0A + 16 * (n), 1, 6, name " A, %", kRfromC, 2, 1, 0, false, A = alu(c, A, r(c, LOW));)                \
+    K0R(After61, 0x80 + 16 * (n), 1, 1, name " A, [HL + B]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_b(c)));)     \
+    K0R(After61, 0x82 + 16 * (n), 1, 1, name " A, [HL + C]", kNone, 2, 1, 4, true, A = alu(c, A, c.read8(hl_c(c)));)
 K0R_ALU(0, "ADD")
 K0R_ALU(1, "ADDC")
 K0R_ALU(2, "SUB")
@@ -148,11 +148,11 @@ K0R(After61, 0xDE, 1, 1, "CMPS X, [HL + byte]", kNone, 3, 1, 4, true, const u8 b
 
 // ---- 16-bit arithmetic: ADDW, SUBW and CMPW in bits 5 and 6 of the opcode
 #define K0R_ALUW(n, name)                                                                                     \
-    K0R(First, 0x02 + 32 * n, 1, 1, name " AX, !addr16", kNone, 3, 1, 4, true, aluw(c, c.read16(addr16(c)));) \
-    K0R(First, 0x03 + 32 * n, 2, 3, name " AX, %", kRpFromBc, 1, 1, 0, false, aluw(c, rp(c, PAIR));)          \
-    K0R(First, 0x04 + 32 * n, 1, 1, name " AX, #word", kNone, 3, 1, 0, false, aluw(c, imm16(c));)             \
-    K0R(First, 0x06 + 32 * n, 1, 1, name " AX, saddrp", kNone, 2, 1, 0, false, aluw(c, c.read16(saddr(c)));)  \
-    K0R(After61, 0x09 + 32 * n, 1, 1, name " AX, [HL + byte]", kNone, 3, 1, 4, true, aluw(c, c.read16(hl_byte(c)));)
+    K0R(First, 0x02 + 32 * (n), 1, 1, name " AX, !addr16", kNone, 3, 1, 4, true, aluw(c, c.read16(addr16(c)));) \
+    K0R(First, 0x03 + 32 * (n), 2, 3, name " AX, %", kRpFromBc, 1, 1, 0, false, aluw(c, rp(c, PAIR));)          \
+    K0R(First, 0x04 + 32 * (n), 1, 1, name " AX, #word", kNone, 3, 1, 0, false, aluw(c, imm16(c));)             \
+    K0R(First, 0x06 + 32 * (n), 1, 1, name " AX, saddrp", kNone, 2, 1, 0, false, aluw(c, c.read16(saddr(c)));)  \
+    K0R(After61, 0x09 + 32 * (n), 1, 1, name " AX, [HL + byte]", kNone, 3, 1, 4, true, aluw(c, c.read16(hl_byte(c)));)
 K0R(First, 0x01, 1, 1, "ADDW AX, AX", kNone, 1, 1, 0, false, aluw(c, AX);)
 K0R_ALUW(0, "ADDW")
 K0R_ALUW(1, "SUBW")

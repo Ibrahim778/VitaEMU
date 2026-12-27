@@ -12,7 +12,7 @@ namespace vitaemu {
 
 struct Slb2Entry {
     std::string name;
-    std::uint64_t offset, size;  // in bytes from the start of the image
+    std::uint64_t offset = 0, size = 0;  // in bytes from the start of the image
 };
 
 // Throws FormatError when the magic is wrong or an entry lies outside the image.

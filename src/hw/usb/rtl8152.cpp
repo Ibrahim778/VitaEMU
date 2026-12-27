@@ -36,7 +36,7 @@ constexpr std::uint32_t kRevision = 0x4C100000,
                         kRevisionBits = 0x7CF00000;  // in TCR: the later of the two the driver knows
 
 struct Register {
-    std::uint32_t at, reset, writable;
+    std::uint32_t at = 0, reset = 0, writable = 0;
     std::uint32_t fixed = 0;  // of `writable`: may be written, and stays
 };
 // A bit that is not writable stops the run when it is set.
@@ -105,7 +105,7 @@ std::size_t aligned(std::size_t size, std::size_t to) { return (size + to - 1) /
 struct Rtl8152::State {
     // Everything that goes with the power.
     struct Chip {
-        std::array<std::uint32_t, std::size(kRegisters)> registers;
+        std::array<std::uint32_t, std::size(kRegisters)> registers{};
         std::array<std::uint32_t, (kPatchEnds - kPatchBegins) / 4> patch[2] = {};  // the USB side's, the network side's
         std::deque<Bytes> queue;  // received frames as they leave: header, frame, check sequence
         std::size_t queued = 0;
@@ -159,8 +159,7 @@ struct Rtl8152::State {
     }
 
     static const Register* find(std::uint32_t at) {
-        return std::find_if(std::begin(kRegisters), std::end(kRegisters),
-                            [at](const Register& r) { return r.at == at; });
+        return std::ranges::find_if(kRegisters, [at](const Register& r) { return r.at == at; });
     }
     std::uint32_t& reg(std::uint32_t at) { return chip.registers[static_cast<std::size_t>(find(at) - kRegisters)]; }
     std::uint32_t reg(std::uint32_t at) const { return const_cast<State*>(this)->reg(at); }
@@ -171,15 +170,17 @@ struct Rtl8152::State {
     bool wired() const { return powered && cable && !(chip.control & kPowerDown); }
     bool link() const { return wired() && self.agreed(); }
     void negotiate(bool anew) {
-        if (wired() && chip.control & kAutoNegotiate)
+        if (wired() && chip.control & kAutoNegotiate) {
             self.negotiate(anew);
-        else
+        } else {
             self.stop_negotiating();
+        }
     }
     void link_changed(bool was) { chip.lost |= was && !link(); }
 
     std::uint16_t phy_read(unsigned number) {
-        const bool up = link(), negotiating = (chip.control & kAutoNegotiate) != 0;
+        const bool up = link();
+        const bool negotiating = (chip.control & kAutoNegotiate) != 0;
         switch (number) {
         case 0: return chip.control;
         case 1: {
@@ -205,7 +206,8 @@ struct Rtl8152::State {
                 chip.advertise = 0x01E1;
                 chip.mask = 0;
             } else if (value & ~(kSpeed100 | kAutoNegotiate | kPowerDown | kRestart | kDuplex)) {
-                return stop("PHY basic control " + hexed(value));
+                stop("PHY basic control " + hexed(value));
+                return;
             } else {
                 chip.control = value & static_cast<std::uint16_t>(~kRestart);  // the bit clears itself at once
             }
@@ -242,26 +244,32 @@ struct Rtl8152::State {
             std::uint32_t& word = chip.patch[at / kPla][(inside - kPatchBegins) / 4];
             word = (word & ~bytes) | (value & bytes);
             // Its code is for the chip's own processor, which is not here (docs/STANDINS.md, 278).
-            if (inside == kPatchOn && value & bytes & 0x80000000)
+            if (inside == kPatchOn && value & bytes & 0x80000000) {
                 diag.event(Channel::Net, std::string("rtl8152: the patch of the ") + (at & kPla ? "network" : "USB") +
                                              " side is loaded");
+            }
             return;
         }
         const Register* const r = find(at);
-        if (r == std::end(kRegisters))
-            return stop("write of register " + named(at));
+        if (r == std::end(kRegisters)) {
+            stop("write of register " + named(at));
+            return;
+        }
         std::uint32_t& word = reg(at);
         const std::uint32_t next = (word & ~bytes) | (value & bytes);
-        if (next & bytes & ~r->writable)
-            return stop("register " + named(at) + ", bits " + hexed(next & bytes & ~r->writable));
+        if (next & bytes & ~r->writable) {
+            stop("register " + named(at) + ", bits " + hexed(next & bytes & ~r->writable));
+            return;
+        }
         word = (next & ~r->fixed) | (word & r->fixed);
         if (at == kPhy) {
             const unsigned number = word >> 16 & 0x1F;
             if (word & kPhyFlag) {
                 phy_write(number, static_cast<std::uint16_t>(word));
                 word &= ~kPhyFlag;
-            } else
+            } else {
                 word = kPhyFlag | number << 16 | phy_read(number);
+            }
         } else if (at == kCr && word & kReset) {
             // Both ways' queues, and receiving and sending are off; it is over at once.
             word = 0;
@@ -278,15 +286,19 @@ struct Rtl8152::State {
     // Many words, the first and the last with enables of their own.
     void write(std::uint32_t at, unsigned enables, ByteSpan data) {
         const std::size_t words = data.size() / 4;
-        const unsigned first = enables & 0xF, last = enables >> 4;
-        if (words == 1 && last && last != first)
-            return stop("one word at " + named(at) + " with byte enables " + hexed(enables));
-        for (std::size_t i = 0; i < words; i++)
+        const unsigned first = enables & 0xF;
+        const unsigned last = enables >> 4;
+        if (words == 1 && last && last != first) {
+            stop("one word at " + named(at) + " with byte enables " + hexed(enables));
+            return;
+        }
+        for (std::size_t i = 0; i < words; i++) {
             write_word(at + static_cast<std::uint32_t>(4 * i),
                        !i               ? first
                        : i + 1 == words ? last
                                         : 0xF,
                        rd32(data, 4 * i));
+        }
     }
 
     // ---- Received frames
@@ -316,8 +328,10 @@ struct Rtl8152::State {
     void receive(ByteSpan wire) {
         if (!link() || !(reg(kCr) & kReceiveOn) || reg(kOob) & kKeepsThem)
             return;
-        if (wire.size() < 14 || wire.size() > kLongestFrame)
-            return stop("a frame of " + std::to_string(wire.size()) + " bytes from the wire");
+        if (wire.size() < 14 || wire.size() > kLongestFrame) {
+            stop("a frame of " + std::to_string(wire.size()) + " bytes from the wire");
+            return;
+        }
         if (!wanted(wire))
             return;
         Bytes frame(wire.begin(), wire.end());
@@ -331,7 +345,7 @@ struct Rtl8152::State {
              static_cast<std::uint32_t>(length) | (to_everyone(frame) ? 0x40000
                                                    : frame[0] & 1     ? 0x100000
                                                                       : 0));
-        std::copy(frame.begin(), frame.end(), block.begin() + kReceiveHeader);
+        std::ranges::copy(frame, block.begin() + kReceiveHeader);
         wr32(block, kReceiveHeader + frame.size(), ~ethernet_crc(frame));
         const std::size_t room = aligned(block.size(), 8);
         if (chip.queued + room > kQueueBytes) {
@@ -390,8 +404,10 @@ struct Rtl8152::State {
             chip.skip -= skipped;
             if (in.size() < kSendHeader)
                 break;
-            const std::uint32_t first = rd32(in, 0), second = rd32(in, 4);
-            const std::size_t size = first & 0x3FFFFFFF, whole = kSendHeader + size;
+            const std::uint32_t first = rd32(in, 0);
+            const std::uint32_t second = rd32(in, 4);
+            const std::size_t size = first & 0x3FFFFFFF;
+            const std::size_t whole = kSendHeader + size;
             if (first >> 30 != 3) {
                 stop("a frame in several pieces");
             } else if (second) {  // checksums, segments and VLAN tags made by the chip
@@ -442,9 +458,10 @@ struct Rtl8152::State {
     }
 
     Answer access(bool reads, unsigned at, unsigned index, unsigned length) {
-        if (index & ~0x1FFu || at % 4 || !length || length % 4 || length > kLongestAccess || at + length > 0x10000)
+        if (index & ~0x1FFu || at % 4 || !length || length % 4 || length > kLongestAccess || at + length > 0x10000) {
             return refuse("register access at " + hexed(at) + ", index " + hexed(index) + ", " +
                           std::to_string(length) + " bytes");
+        }
         control.at = (index & 0x100 ? kPla : kUsb) | at;
         if (reads) {
             Bytes data(length);
@@ -460,12 +477,14 @@ struct Rtl8152::State {
 
     // At full speed bulk packets are smaller, and an interval counts frames: 16 ms either way.
     Bytes at_this_speed(Bytes bytes) const {
-        for (std::size_t at = 0; full_speed && at < bytes.size(); at += bytes[at])
+        for (std::size_t at = 0; full_speed && at < bytes.size(); at += bytes[at]) {
             if (bytes[at + 1] == 5 && bytes[at + 3] == 2) {
                 bytes[at + 4] = kFullBulk;
                 bytes[at + 5] = 0;
-            } else if (bytes[at + 1] == 5)
+            } else if (bytes[at + 1] == 5) {
                 bytes[at + 6] = 16;
+            }
+        }
         return bytes;
     }
 
@@ -492,7 +511,11 @@ struct Rtl8152::State {
     }
 
     Answer setup(std::span<const std::uint8_t, 8> p) {
-        const unsigned type = p[0], request = p[1], value = rd16(p, 2), index = rd16(p, 4), length = rd16(p, 6);
+        const unsigned type = p[0];
+        const unsigned request = p[1];
+        const unsigned value = rd16(p, 2);
+        const unsigned index = rd16(p, 4);
+        const unsigned length = rd16(p, 6);
         control = {};
         if ((type == 0xC0 || type == 0x40) && request == 5)
             return access(type == 0xC0, value, index, length);
@@ -512,9 +535,10 @@ struct Rtl8152::State {
             wakes = request == 3;
             return done();
         }
-        if (type >= 0x80 && type <= 0x82 && request == 0 && value == 0)
+        if (type >= 0x80 && type <= 0x82 && request == 0 && value == 0) {
             return reply({static_cast<std::uint8_t>(type == 0x80 && wakes ? 2 : 0), 0},
                          length);  // no endpoint is ever halted
+        }
         if (type == 0x02 && request == 1 && value == 0)
             return done();
         return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " +

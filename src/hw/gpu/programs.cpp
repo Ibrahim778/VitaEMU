@@ -13,9 +13,10 @@ namespace {
 bool same(GpuView& memory, std::uint32_t at, const std::vector<std::uint32_t>& words) {
     const auto* bytes = reinterpret_cast<const std::uint8_t*>(words.data());
     for (std::size_t done = 0, size = words.size() * 4; done < size;) {
-        const std::uint32_t here = at + static_cast<std::uint32_t>(done), inside = here % GpuView::kPage;
+        const std::uint32_t here = at + static_cast<std::uint32_t>(done);
+        const std::uint32_t inside = here % GpuView::kPage;
         const std::size_t length = std::min<std::size_t>(size - done, GpuView::kPage - inside);
-        if (std::memcmp(ram_gate::readable(memory.page(here) + inside), bytes + done, length))
+        if (std::memcmp(ram_gate::readable(memory.page(here) + inside), bytes + done, length) != 0)
             return false;
         done += length;
     }
@@ -24,13 +25,14 @@ bool same(GpuView& memory, std::uint32_t at, const std::vector<std::uint32_t>& w
 }  // namespace
 
 ProgramCache::Known ProgramCache::get(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary) {
-    const std::uint32_t start = usse_address(bases, program), base = bases[program & 15];
+    const std::uint32_t start = usse_address(bases, program);
+    const std::uint32_t base = bases[program & 15];
     // Only the distances between its parts count for what a program does, not where it is.
-    const auto found = std::find_if(read_.begin(), read_.end(), [&](const Read& r) {
+    const auto found = std::ranges::find_if(read_, [&](const Read& r) {
         return r.secondary == secondary && r.eights == eights() &&
                (r.code.size() == 1 || start - base == r.start - r.base) &&
-               std::all_of(r.code.begin(), r.code.end(),
-                           [&](const UsseCode& code) { return same(memory, code.at - r.start + start, code.words); });
+               std::ranges::all_of(
+                   r.code, [&](const UsseCode& code) { return same(memory, code.at - r.start + start, code.words); });
     });
     if (found != read_.end()) {
         read_.splice(read_.begin(), read_, found);

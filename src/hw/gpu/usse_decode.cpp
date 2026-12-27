@@ -148,7 +148,7 @@ struct Decoder {
         return indexed(n, bank ? 2 : 1, (doubled && !long_number) || short_number ? 4 : 5, doubled);
     }
     // A register number of six bits that counts single registers: the last four are the internal ones.
-    UsseOperand six(UsseOperand o) const {
+    static UsseOperand six(UsseOperand o) {
         if (o.bank == Bank::Temporary && o.reg >= 60) {
             o.bank = Bank::Internal;
             o.reg = static_cast<std::uint8_t>(o.reg - 60);
@@ -305,8 +305,11 @@ struct Decoder {
             default: unknown("one of the two");
             }
         };
-        const bool four = h(27), halves = h(21), first_writes = h(10);
-        const Kind first = kind((!four && h(22) ? 8 : 0) | h(14, 12)), second = kind((h(11) ? 8 : 0) | l(20, 18));
+        const bool four = h(27);
+        const bool halves = h(21);
+        const bool first_writes = h(10);
+        const Kind first = kind((!four && h(22) ? 8 : 0) | h(14, 12));
+        const Kind second = kind((h(11) ? 8 : 0) | l(20, 18));
         if (!((h(11) ? 8 : 0) | l(20, 18)))
             unknown("the second of the two");
         only(0x2FFF'FFFF);
@@ -387,7 +390,7 @@ struct Decoder {
         i.to = h(22, 21) ? UsseFormat::F16 : UsseFormat::F32;
         i.mask = static_cast<std::uint8_t>(l(3, 0));
         i.target = target(h(19), h(1, 0), l(27, 21), true, true);
-        const std::uint8_t channel = static_cast<std::uint8_t>(h(4, 3));
+        const auto channel = static_cast<std::uint8_t>(h(4, 3));
         i.source[0] =
             ordered(source(h(17), l(31, 30), l(13, 7), true, true), {channel, channel, channel, channel}, h(5), h(6));
     }
@@ -395,11 +398,14 @@ struct Decoder {
     // A move, or the second or the third by a test of the first: cmov tests each channel by
     // itself, cmov8 by the bytes of one register.
     void move(UsseInstruction& i) const {
-        const std::uint32_t kind = h(15, 14), type = h(10, 8);
+        const std::uint32_t kind = h(15, 14);
+        const std::uint32_t type = h(10, 8);
         static constexpr UsseFormat kTypes[8] = {UsseFormat::U8,  UsseFormat::S16, UsseFormat::S32, UsseFormat::C10,
                                                  UsseFormat::F16, UsseFormat::F32, UsseFormat::C10, UsseFormat::C10};
         i.from = i.to = kTypes[type];
-        const bool floats = type == 4 || type == 5, ten = type == 3, pairs = floats || ten;
+        const bool floats = type == 4 || type == 5;
+        const bool ten = type == 3;
+        const bool pairs = floats || ten;
         only(0x3FFF'FFFF);
         when(i, h(26, 24), 4);
         if (kind > 2 || type > 5 || (ten && kind) || (!kind && (h(22, 21) || h(7))) || (kind && h(21)))
@@ -444,7 +450,8 @@ struct Decoder {
     // What a test computes, and of what: the field that the tests of predicates and of masks share.
     void tested(UsseInstruction& i, bool kept = false) const {
         using Alu = UsseInstruction::Alu;
-        const std::uint32_t unit = l(19, 18), operation = l(17, 14);
+        const std::uint32_t unit = l(19, 18);
+        const std::uint32_t operation = l(17, 14);
         i.both = h(7);
         i.zero = static_cast<std::uint8_t>(h(9, 8));
         i.sign = static_cast<std::uint8_t>(h(11, 10));
@@ -495,7 +502,7 @@ struct Decoder {
                                                   : Operation::Mul;
         tested(i, kept);
         i.predicate = static_cast<std::uint8_t>(h(3, 2));
-        const std::uint8_t c = static_cast<std::uint8_t>(h(5, 4));
+        const auto c = static_cast<std::uint8_t>(h(5, 4));
         const bool floats = i.from == UsseFormat::F32 || i.from == UsseFormat::F16;
         const bool fours = i.from == UsseFormat::U8 && h(18);  // some of them, by their numbers, of 10-bit fixed point
         if (!floats && !fours && h(18))
@@ -506,9 +513,10 @@ struct Decoder {
         i.mask = 1;
         i.source[0] = ordered(source(h(17), l(31, 30), l(13, 7), floats, true), {c, c, c, c}, floats && h(18));
         i.source[1] = ordered(source(h(16), l(29, 28), l(6, 0), floats, true), {second, second, second, second});
-        if (fours)
+        if (fours) {
             for (unsigned k = 0; k < 2; k++)
                 i.source[k] = four(i.source[k]);
+        }
         if (!kept)
             return false;
         value.when = i.when;
@@ -661,9 +669,10 @@ struct Decoder {
         i.channels = static_cast<std::uint8_t>(4 >> h(5, 4));
         if (i.source[1].bank == Bank::Immediate)
             i.source[1].value = i.local ? local_number(i.source[1].value) : i.source[1].value * i.channels;
-        for (const UsseOperand& o : i.source)
+        for (const UsseOperand& o : i.source) {
             if (o.bank == Bank::Internal || o.bank == Bank::Constant)
                 unknown("what it stores, or where");
+        }
     }
 
     void pack(UsseInstruction& i) const {
@@ -699,18 +708,21 @@ struct Decoder {
                                static_cast<std::uint8_t>(l(17, 16)), static_cast<std::uint8_t>(l(15, 14)),
                                static_cast<std::uint8_t>(l(20, 19))};
         Swizzle parts{};
-        for (unsigned c = 0, n = 0; c < 4; c++)
+        for (unsigned c = 0, n = 0; c < 4; c++) {
             if (i.mask >> c & 1)
                 parts[c] = named[own ? c : n++];
+        }
         // Four 32-bit floats come out of two pairs of registers, or all out of one internal register.
         i.source[0] =
             ordered(wide ? source(h(17), l(31, 30), l(13, 8), true) : source(h(17), l(31, 30), l(13, 7), false), parts);
         i.source[0].twos = counts_pairs(i.from);
         i.source[1] = wide ? ordered(source(h(16), l(29, 28), l(6, 1), true), parts) : i.source[0];
-        if (i.two_sources() && i.source[1].bank == Bank::Internal)
-            for (unsigned c = 0; c < 4; c++)
+        if (i.two_sources() && i.source[1].bank == Bank::Internal) {
+            for (unsigned c = 0; c < 4; c++) {
                 if ((i.mask >> c & 1) && parts[c] > 1)
                     unknown("half of a pack from an internal register");
+            }
+        }
         if (i.from == UsseFormat::C10 && (i.source[0].bank == Bank::Internal || i.source[0].bank == Bank::Constant ||
                                           i.source[0].bank == Bank::Immediate))
             unknown("10-bit fixed point from there");
@@ -789,10 +801,11 @@ struct Decoder {
             i.colour_meets = static_cast<std::uint8_t>(l(19, 18));
             i.alpha_meets = static_cast<std::uint8_t>(l(17, 16));
             i.source[0].less_colour = l(20);
-            if (l(14) && i.alpha_meets == 1)
+            if (l(14) && i.alpha_meets == 1) {
                 i.alpha_meets = 4;
-            else if (l(14))
+            } else if (l(14)) {
                 unknown("an option of it");
+            }
             if (l(15) || (l(20) && (i.colour[0].of == Of::FirstColour || i.colour[1].of == Of::FirstColour)))
                 unknown("an option of it");
             if (i.repeat > 1 && (i.target.ten || i.source[0].ten || i.source[1].ten))
@@ -831,9 +844,10 @@ struct Decoder {
         i.source[1] = four(source(h(16), l(29, 28), l(6, 0), false));
         i.source[2] = four(first_source(false, h(2), l(20, 14), false));
         const bool ten = i.target.ten;
-        for (const UsseOperand& o : i.source)
+        for (const UsseOperand& o : i.source) {
             if (o.ten != ten)
                 unknown("bytes and 10-bit fixed point together");
+        }
         i.held = h(11);
         i.source[2].negate = h(3);
         i.source[0].less_colour = h(24);
@@ -876,10 +890,11 @@ struct Decoder {
         i.four_pixels = h(6, 5) == 3;
         if (i.four_pixels ? i.dimension != 2 || i.to != UsseFormat::F32 : h(6, 5) != 0)
             unknown("what it gives of a texture");
-        if (i.detail != Detail::Neighbours)
+        if (i.detail != Detail::Neighbours) {
             i.source[2] = source(h(16), l(29, 28), l(6, 0), true, true);
-        else if (l(6, 0))
+        } else if (l(6, 0)) {
             unknown();
+        }
         if (i.source[1].bank != Bank::Secondary || i.source[1].index)
             unknown("a texture that is not the same for all pixels");
     }
@@ -920,11 +935,13 @@ void check_constants(const Decoder& d, const UsseInstruction& i) {
                               ? (1u << i.channels) - 1
                           : i.single ? 1u
                                      : i.mask;
-    for (const UsseOperand& s : i.source)
-        for (unsigned c = 0; c < 4; c++)
+    for (const UsseOperand& s : i.source) {
+        for (unsigned c = 0; c < 4; c++) {
             if (s.bank == Bank::Constant && i.from == UsseFormat::F32 && !raw && (used >> c & 1) &&
                 (s.swizzle[c] == 2 || s.swizzle[c] == 3))
                 d.unknown("the third or fourth part of a constant");
+        }
+    }
 }
 // What works on whole registers, one by one, whatever its format says
 bool of_registers(const UsseInstruction& i) {
@@ -935,17 +952,17 @@ bool of_registers(const UsseInstruction& i) {
 // Puts an instruction, or both of a pair, into the program. One that names a register by an index
 // register works on temporaries of its own, which others fill before it and take back after it.
 void add(const Decoder& d, UsseProgram& out, std::array<UsseInstruction, 2> all, unsigned count) {
-    std::vector<UsseInstruction> before, after;
+    std::vector<UsseInstruction> before;
+    std::vector<UsseInstruction> after;
     for (unsigned k = 0; k < count; k++) {
         UsseInstruction& i = all[k];
         check_constants(d, i);
         if (!d.secondary && i.target.bank == Bank::Secondary && i.operation != Operation::Test)
             d.unknown("it changes what all pixels share");
-        const std::array<UsseOperand*, 4> operands{&i.target, &i.source[0], &i.source[1], &i.source[2]};
+        const std::array<UsseOperand*, 4> operands{&i.target, i.source.data(), &i.source[1], &i.source[2]};
         if (i.operation == Operation::Pack && i.from != UsseFormat::F32)
             i.source[1] = {};  // the same as the first
-        const bool by_index =
-            std::any_of(operands.begin(), operands.end(), [](const UsseOperand* o) { return o->index; });
+        const bool by_index = std::ranges::any_of(operands, [](const UsseOperand* o) { return o->index; });
         for (unsigned n = 0; n < operands.size(); n++) {
             UsseOperand& o = *operands[n];
             if (by_index && o.ten)
@@ -998,7 +1015,8 @@ std::uint32_t usse_address(const CodeBases& bases, std::uint32_t program) {
 UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t program, bool secondary,
                       std::vector<UsseCode>* code) {
     UsseProgram out;
-    std::uint32_t at = usse_address(bases, program), next_phase = 0;
+    std::uint32_t at = usse_address(bases, program);
+    std::uint32_t next_phase = 0;
     constexpr unsigned kLongest = 4096;
     Steps steps;
     std::array<std::uint32_t, 2> further{};  // what is added to the numbers of two sources
@@ -1022,12 +1040,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 i.with_next = false;
             // The most that one instruction reads or writes from a register on, and more
             constexpr unsigned kReach = 16;
-            for (const UsseOperand* o : {&i.target, &i.source[0], &i.source[1], &i.source[2]}) {
+            for (const UsseOperand* o : {&i.target, i.source.data(), &i.source[1], &i.source[2]}) {
                 if (o->index) {  // any of the bank
-                    if (o->bank == Bank::Primary)
+                    if (o->bank == Bank::Primary) {
                         out.primaries = kUsseRegisters;
-                    else if (o->bank == Bank::Temporary)
+                    } else if (o->bank == Bank::Temporary) {
                         out.temporaries = kUsseRegisters;
+                    }
                 } else if (o->bank == Bank::Primary) {
                     out.primaries = std::min(std::max(out.primaries, o->reg + i.repeat + kReach), kUsseRegisters);
                 } else if (o->bank == Bank::Secondary && o->reg >= kUsseRegisters) {
@@ -1236,9 +1255,10 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 repeat = i.repeat;
                 i.repeat = 1;
             }
-            for (unsigned k = 0; k < 4 && repeat == 1 && i.repeat == 1; k++)
+            for (unsigned k = 0; k < 4 && repeat == 1 && i.repeat == 1; k++) {
                 if (steps.after(k, 0))
                     d.unknown("a list of steps for what does not repeat");
+            }
             if (repeat > 1 && i.target.bank == Bank::Temporary && i.target.reg >= kUsseIndexes)
                 d.unknown("a repeat into an index register");
             const bool one_source =
@@ -1276,8 +1296,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                     // Registers of floats are numbered in pairs, of whole numbers one by one.
                     const unsigned each =
                         !of_registers(one) && (one.from == UsseFormat::F32 || one.from == UsseFormat::F16) ? 2 : 1;
-                    const bool stores = one.operation == Operation::Store,
-                               two = one.operation == Operation::CompareMask || one.operation == Operation::Pack ||
+                    const bool stores = one.operation == Operation::Store;
+                    const bool two = one.operation == Operation::CompareMask || one.operation == Operation::Pack ||
                                      of_registers(one);
                     if (!stores)
                         move_on(d, one.target, steps.after(0, time), one.operation == Operation::Pack ? 1 : each);
@@ -1294,9 +1314,10 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                         move_on(d, one.source[1], steps.after(3, time), 1);
                         move_on(d, one.source[2], steps.after(1, time), 1);
                     } else {  // the steps of four bytes begin with what is added
-                        for (unsigned k = 0; k < 3; k++)
+                        for (unsigned k = 0; k < 3; k++) {
                             move_on(d, one.source[one.operation == Operation::MadFour ? (k + 2) % 3 : k],
                                     steps.after(k + 1, time), each);
+                        }
                     }
                 }
                 add(d, out, {one}, 1);

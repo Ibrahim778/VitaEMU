@@ -1,5 +1,6 @@
 #include "console/console.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <ctime>
 #include <stdexcept>
@@ -25,9 +26,10 @@ Bytes read_part(const std::filesystem::path& dir, const char* name, std::size_t 
     } catch (const std::exception&) {
         throw FormatError("console " + dir.string() + ": cannot read " + name);
     }
-    if (expected != 0 && data.size() != expected)
+    if (expected != 0 && data.size() != expected) {
         throw FormatError("console " + dir.string() + ": " + name + " is " + std::to_string(data.size()) + " bytes; " +
                           std::to_string(expected) + " expected");
+    }
     return data;
 }
 
@@ -94,7 +96,7 @@ Console Console::create(Random& random) {
     c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
     Bytes leaf46(kLeafSize, 0);
     const Bytes psid = random.bytes(16);
-    std::copy(psid.begin(), psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    std::ranges::copy(psid, leaf46.begin() + kOpenPsIdOffset);
     c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
     return c;
 }
@@ -102,9 +104,10 @@ Console Console::create(Random& random) {
 Console Console::create_from(Random& random, const ConsoleBackup& backup) {
     Console c = create(random);
     c.imported_ = true;
-    Bytes leaf44(kLeafSize, 0), leaf46(kLeafSize, 0);
-    std::copy(backup.ps_code.begin(), backup.ps_code.end(), leaf44.begin() + kPsCodeOffset);
-    std::copy(backup.open_psid.begin(), backup.open_psid.end(), leaf46.begin() + kOpenPsIdOffset);
+    Bytes leaf44(kLeafSize, 0);
+    Bytes leaf46(kLeafSize, 0);
+    std::ranges::copy(backup.ps_code, leaf44.begin() + kPsCodeOffset);
+    std::ranges::copy(backup.open_psid, leaf46.begin() + kOpenPsIdOffset);
     c.idstorage_.set_leaf(kPsCodeLeaf, leaf44);
     c.idstorage_.set_leaf(kOpenPsIdLeaf, leaf46);
     if (backup.qa) {
@@ -154,10 +157,11 @@ bool Console::dip_switch(unsigned n) const {
 void Console::check_dip_switch_can_be_set(unsigned n) {
     if (n > 255)
         throw std::invalid_argument("DIP switch " + std::to_string(n) + ": they are numbered 0 to 255");
-    if (n >= 96 && n <= 127)
+    if (n >= 96 && n <= 127) {
         throw std::invalid_argument("DIP switch " + std::to_string(n) +
                                     " cannot be set: switches 96-127 are the ASLR seed, which second_loader "
                                     "replaces with a random number on every boot");
+    }
 }
 
 void Console::set_dip_switch(unsigned n, bool on) { set_switch(scratchpad_, n, on); }
@@ -165,15 +169,16 @@ void Console::set_dip_switch(unsigned n, bool on) { set_switch(scratchpad_, n, o
 void Console::set_switch(Bytes& scratchpad, unsigned n, bool on) {
     check_dip_switch_can_be_set(n);
     std::uint8_t& byte = scratchpad[kDipSwitchOffset + n / 8];
-    const std::uint8_t bit = static_cast<std::uint8_t>(1u << (n % 8));
+    const auto bit = static_cast<std::uint8_t>(1u << (n % 8));
     byte = on ? (byte | bit) : (byte & static_cast<std::uint8_t>(~bit));
 }
 
 void Console::give_cp_words(Bytes& scratchpad, std::uint32_t time, std::uint32_t seconds) {
     const auto at = [](unsigned word) { return kDipSwitchOffset + 4 * word; };
-    if (rd32(scratchpad, at(1)) == 0)
+    if (rd32(scratchpad, at(1)) == 0) {
         wr32(scratchpad, at(4),
              rd32(scratchpad, at(4)) | 1u << (kMemorySizeSwitch & 31) | 1u << (kDevelopmentSwitch & 31));
+    }
     wr32(scratchpad, at(0), time);
     wr32(scratchpad, at(1), kCpVersion);
     wr32(scratchpad, at(2), seconds);
@@ -283,10 +288,11 @@ Console Console::load(const std::filesystem::path& dir) {
     const Bytes json_bytes = read_part(dir, "console.json", 0);
     const std::string json(json_bytes.begin(), json_bytes.end());
     const std::string format = json_value(json, "format");
-    if (format == "1")
+    if (format == "1") {
         throw FormatError("console " + dir.string() +
                           " is format 1, from before the loader's checks on console data were supported. "
                           "Create a new one with: vitaemu-fw console new <dir>");
+    }
     if (format != std::to_string(kFormat))
         throw FormatError("console " + dir.string() + ": console.json is not format " + std::to_string(kFormat));
     try {
@@ -304,7 +310,7 @@ Console Console::load(const std::filesystem::path& dir) {
     try {
         c.idstorage_ = IdStorage::from_bytes(read_part(dir, "idstorage.bin", kIdStorageSize));
     } catch (const FormatError& e) {
-        if (std::string(e.what()).rfind("console ", 0) == 0)
+        if (std::string(e.what()).starts_with("console "))
             throw;
         throw FormatError("console " + dir.string() + ": idstorage.bin: " + e.what());
     }
@@ -327,7 +333,7 @@ Console Console::load(const std::filesystem::path& dir) {
     try {
         c.smi_key_ = rsa_load_der(read_part(dir, "smi_key.der", 0));
     } catch (const FormatError& e) {
-        if (std::string(e.what()).rfind("console ", 0) == 0)
+        if (std::string(e.what()).starts_with("console "))
             throw;
         throw FormatError("console " + dir.string() + ": smi_key.der is not a usable RSA key");
     }

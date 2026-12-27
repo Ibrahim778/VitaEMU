@@ -235,8 +235,8 @@ MEP_PLAIN(maddr,       "1111_nnnn_mmmm_0001", "0011_0000_0000_0110", set_hi_lo(c
 MEP_PLAIN(maddru,      "1111_nnnn_mmmm_0001", "0011_0000_0000_0111", set_hi_lo(c, hi_lo(c) + umul(RN, RM)); RN = CR(lo);)
 // Description: a zero divisor raises the zero-divide exception (mepulator: clears $hi and $lo).
 MEP_ON(div,         "0001_nnnn_mmmm_1000", "",
-         const std::int32_t lhs = static_cast<std::int32_t>(RN);
-         const std::int32_t rhs = static_cast<std::int32_t>(RM);
+         const auto lhs = static_cast<std::int32_t>(RN);
+         const auto rhs = static_cast<std::int32_t>(RM);
          if (rhs == 0) {
              c.zero_divide();
          } else if (lhs == INT32_MIN && rhs == -1) {
@@ -279,17 +279,17 @@ MEP_PLAIN(ssub,        "1111_nnnn_mmmm_0001", "0000_0000_0000_1010",
 MEP_PLAIN(ssubu,       "1111_nnnn_mmmm_0001", "0000_0000_0000_1011", RN = RN > RM ? RN - RM : 0u;)
 MEP_PLAIN(clip,        "1111_nnnn_0000_0001", "0001_0000_iiii_i000",
          const std::uint32_t bits = (ext >> 3) & 31;
-         const std::int32_t value = static_cast<std::int32_t>(RN);
+         const auto value = static_cast<std::int32_t>(RN);
          if (bits == 0) {
              RN = 0;
          } else {
-             const std::int32_t high = static_cast<std::int32_t>((1u << (bits - 1)) - 1);
+             const auto high = static_cast<std::int32_t>((1u << (bits - 1)) - 1);
              const std::int32_t low = -high - 1;
              RN = static_cast<std::uint32_t>(value > high ? high : value < low ? low : value);
          })
 MEP_PLAIN(clipu,       "1111_nnnn_0000_0001", "0001_0000_iiii_i001",
          const std::uint32_t bits = (ext >> 3) & 31;
-         const std::int32_t value = static_cast<std::int32_t>(RN);
+         const auto value = static_cast<std::int32_t>(RN);
          const std::uint32_t high = (1u << bits) - 1;
          if (bits == 0 || value < 0)
              RN = 0;

@@ -14,7 +14,7 @@ class K0rInterruptUnit : public K0rInterruptController {
 public:
     // hold: called when IF, MK or PR is written, which puts off interrupts for one
     // instruction (K0rCpu::hold_interrupts).
-    K0rInterruptUnit(K0rRegisters& registers, std::function<void()> hold);
+    K0rInterruptUnit(K0rRegisters& registers, const std::function<void()>& hold);
 
     void request(std::uint16_t vector);         // std::logic_error for a vector it does not have
     void pin_edge(unsigned intp, bool rising);  // requests it if EGP or EGN asks for this edge
@@ -30,7 +30,7 @@ private:
     static constexpr unsigned kWords = 3;
     K0rRegisters& registers_;
     // Looked at before every instruction, so not by their addresses.
-    const std::uint16_t *requests_[kWords], *masks_[kWords], *levels_low_[kWords], *levels_high_[kWords];
+    const std::uint16_t *requests_[kWords]{}, *masks_[kWords]{}, *levels_low_[kWords]{}, *levels_high_[kWords]{};
 };
 
 }  // namespace vitaemu

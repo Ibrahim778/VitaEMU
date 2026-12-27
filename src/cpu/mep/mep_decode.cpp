@@ -85,7 +85,7 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
         c.reserved_instruction(first, second); \
         return;                                \
     }                                          \
-    access;                                    \
+    (access);                                  \
     RM = after
 #define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
 
@@ -98,7 +98,7 @@ struct MepOps {
     // The lowest bits of an address that is not a multiple of the size are ignored.
     static void store_vector(MepCpu& c, std::uint32_t addr, unsigned size, std::uint64_t value) {
         addr &= ~(size - 1);
-        const std::uint32_t low = static_cast<std::uint32_t>(value);
+        const auto low = static_cast<std::uint32_t>(value);
         c.store(addr, size == 8 ? 4 : size, size == 1 ? low & 0xFF : size == 2 ? low & 0xFFFF : low);
         if (size == 8)
             c.store(addr + 4, 4, static_cast<std::uint32_t>(value >> 32));
@@ -117,7 +117,8 @@ struct MepOps {
     static bool step_address(const MepCpu& c, std::uint32_t ext, std::uint32_t& address) {
         const unsigned which = ext >> 10 & 3;
         if (which != 0) {
-            const std::uint32_t begin = which == 2 ? CR(mb0) : CR(mb1), end = which == 2 ? CR(me0) : CR(me1);
+            const std::uint32_t begin = which == 2 ? CR(mb0) : CR(mb1);
+            const std::uint32_t end = which == 2 ? CR(me0) : CR(me1);
             if (which == 1 || (begin | end) == 0)
                 return false;
             const std::uint32_t mask = 0xFFFFFFFFu >> std::countl_zero(begin | end);
@@ -206,9 +207,10 @@ struct RowsByGroup {
     RowsByGroup() {
         for (std::uint32_t g = 0; g < rows.size(); g++) {
             const std::uint32_t first = (g & 0xF0) << 8 | (g & 0xF);
-            for (const MepInsn& insn : kTable)
+            for (const MepInsn& insn : kTable) {
                 if (((first ^ insn.match) & insn.mask & 0xF00F) == 0)
                     rows[g].push_back(&insn);
+            }
         }
     }
 };

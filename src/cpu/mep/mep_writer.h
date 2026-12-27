@@ -108,7 +108,7 @@ private:
     void perform(const Insn& i, std::uint32_t rest, bool tail, const void* function);
     void go_on(const Insn& i, std::uint32_t rest);  // where pc_ is
     void leave_unfinished(std::uint32_t rest);
-    bool ends(const Insn& i) const;  // nothing follows it in the block
+    static bool ends(const Insn& i);  // nothing follows it in the block
     // rdx becomes where rm + disp is in the host's memory, or the instruction is handed over.
     void reach(unsigned rm, std::int32_t disp, unsigned size, bool to_write);
     void reach_eax(unsigned size, bool to_write);
@@ -142,9 +142,9 @@ private:
     std::deque<Label> labels_;                 // theirs
 
     struct Homes {
-        std::array<x64::Reg, 16> in;  // by the core's register, or none
+        std::array<x64::Reg, 16> in{};  // by the core's register, or none
         std::uint16_t dirty = 0;
-        std::array<std::uint8_t, 16> who;  // by the PC's
+        std::array<std::uint8_t, 16> who{};  // by the PC's
         std::array<std::uint32_t, 16> used{};
         std::uint32_t clock = 0;
         std::uint16_t locked = 0;  // by the PC's: needed by this instruction

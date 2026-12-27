@@ -61,15 +61,17 @@ void Cp::connection(const Link& to, bool up) {
 // else there is no answer. The kernel's own links are up from the start, and nobody is told
 // so: its text goes to the CP, not to a PC. Only around a sleep it asks.
 void Cp::power(unsigned link, unsigned channel, ByteSpan packet) {
-    const std::uint8_t kind = packet[20], state = packet[21];
+    const std::uint8_t kind = packet[20];
+    const std::uint8_t state = packet[21];
     const bool sleeps = (kind == kPowerSuspends || kind == kPowerGoesOff) && state == 0;
     const bool asks = sleeps || ((kind == kPowerOn || kind == kPowerReady || kind == kPowerWakes) && state == 1);
     if (link == kKernelLink && !asks)
         return;
-    if (link == kKernelLink && kind != kPowerOn && kind != kPowerReady)
-        return connection({link, channel, deci4p::source(packet)}, !sleeps);
-    auto here = std::find_if(links_.begin(), links_.end(),
-                             [&](const Link& l) { return l.link == link && l.channel == channel; });
+    if (link == kKernelLink && kind != kPowerOn && kind != kPowerReady) {
+        connection({link, channel, deci4p::source(packet)}, !sleeps);
+        return;
+    }
+    auto here = std::ranges::find_if(links_, [&](const Link& l) { return l.link == link && l.channel == channel; });
     if (here == links_.end())
         here = links_.insert(here, Link{link, channel, deci4p::source(packet)});
     if (!asks)
@@ -84,23 +86,25 @@ void Cp::pc(bool there) {
         return;
     pc_ = there;
     pc_was_there_ = true;
-    for (const Link& l : links_)
+    for (const Link& l : links_) {
         if (!l.sleeps)
             connection(l, pc_);
-    if (there && to_pc)
+    }
+    if (there && to_pc) {
         for (const auto& [protocol, route] : routes_)
             to_pc(route.notice);
+    }
 }
 
 bool Cp::takes(std::uint32_t protocol) const {
     const auto route = routes_.find(protocol);
-    return route != routes_.end() && std::none_of(links_.begin(), links_.end(), [&](const Link& l) {
+    return route != routes_.end() && std::ranges::none_of(links_, [&](const Link& l) {
                return l.sleeps && l.link == route->second.link && l.channel == route->second.channel;
            });
 }
 
 bool Cp::kit_ready() const {
-    return std::any_of(links_.begin(), links_.end(), [](const Link& l) { return l.ready && l.link != kKernelLink; });
+    return std::ranges::any_of(links_, [](const Link& l) { return l.ready && l.link != kKernelLink; });
 }
 
 void Cp::from_pc(ByteSpan packet) {
@@ -111,9 +115,12 @@ void Cp::from_pc(ByteSpan packet) {
     diag_.event(Channel::Cp, text);
     Bytes out(packet.begin(), packet.end());
     if (protocol == deci4p::kDcmp) {
-        if (packet.size() < deci4p::kHeader + kMessage)
-            return refuse(packet);
-        const std::uint8_t type = packet[16], code = packet[17];
+        if (packet.size() < deci4p::kHeader + kMessage) {
+            refuse(packet);
+            return;
+        }
+        const std::uint8_t type = packet[16];
+        const std::uint8_t code = packet[17];
         if (type == kStatus)
             return;  // of the PC's own, and nothing here waits for it
         if (type == kEcho && code == kEchoForTarget) {
@@ -125,21 +132,27 @@ void Cp::from_pc(ByteSpan packet) {
             return;
         }
         if (type != kConnect || (code != kConnectStart && code != kConnectStop) ||
-            packet.size() != deci4p::kHeader + kMessage + 4)
-            return refuse(packet);
+            packet.size() != deci4p::kHeader + kMessage + 4) {
+            refuse(packet);
+            return;
+        }
         protocol = rd32(packet, deci4p::kHeader + kMessage);
         wr16(out, 4, deci4p::kNodeCp);
         wr16(out, 6, deci4p::kNodeKit);
     }
     const auto route = routes_.find(protocol);
     if (route == routes_.end() || protocol == deci4p::kCpup)  // CPUP is the CP's own
-        return refuse(packet);
+    {
+        refuse(packet);
+        return;
+    }
     answer(route->second.link, route->second.channel, std::move(out));
 }
 
 // As the kit itself says it: the error, and behind it what nobody took.
 void Cp::refuse(ByteSpan packet) {
-    const std::size_t front = deci4p::kHeader + kMessage, kept = std::min(packet.size(), deci4p::kLargest - front);
+    const std::size_t front = deci4p::kHeader + kMessage;
+    const std::size_t kept = std::min(packet.size(), deci4p::kLargest - front);
     Bytes error = deci4p::packet(front + kept, deci4p::destination(packet), deci4p::source(packet), deci4p::kDcmp);
     error[16] = kError;
     error[17] = kErrorNoProtocol;
@@ -159,10 +172,11 @@ void Cp::protocol_notice(unsigned link, unsigned channel, ByteSpan packet) {
         routes_[rd32(packet, 24)] = {link, channel, protocol, Bytes(packet.begin(), packet.end())};
         return;
     }
-    if (packet[36] & 1)
+    if (packet[36] & 1) {
         routes_[protocol] = {link, channel, protocol, Bytes(packet.begin(), packet.end())};
-    else
+    } else {
         std::erase_if(routes_, [&](const auto& r) { return r.second.owner == protocol; });
+    }
 }
 
 // What is not for the CP is for the PC. While there has been none, only protocols the kit is
@@ -177,22 +191,29 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
     if (typed)
         line += " type " + std::to_string(packet[16]) + " code " + std::to_string(packet[17]);
     if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusPower &&
-        packet.size() >= 22)
+        packet.size() >= 22) {
         line += " power " + std::to_string(packet[20]) + " " + std::to_string(packet[21]);
-    else if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusProtocol &&
-             packet.size() >= 40) {
+    } else if (typed && protocol == deci4p::kDcmp && packet[16] == kStatus && packet[17] == kStatusProtocol &&
+               packet.size() >= 40) {
         std::snprintf(text, sizeof text, " of 0x%08x: 0x%x", static_cast<unsigned>(rd32(packet, 20)),
                       static_cast<unsigned>(rd32(packet, 36)));
         line += text;
-    } else if (protocol == deci4p::kCpup && packet.size() >= deci4p::kHeader + 4)
+    } else if (protocol == deci4p::kCpup && packet.size() >= deci4p::kHeader + 4) {
         line += " code " + std::to_string(rd32(packet, deci4p::kHeader));
+    }
     diag_.event(Channel::Cp, line);
-    if (protocol == deci4p::kDcmp)
-        return dcmp(link, channel, packet);
-    if (protocol == deci4p::kCpup)
-        return cpup(link, channel, packet);
-    if (pc_ && to_pc)
-        return to_pc(packet);
+    if (protocol == deci4p::kDcmp) {
+        dcmp(link, channel, packet);
+        return;
+    }
+    if (protocol == deci4p::kCpup) {
+        cpup(link, channel, packet);
+        return;
+    }
+    if (pc_ && to_pc) {
+        to_pc(packet);
+        return;
+    }
     if (pc_was_there_)
         return;  // it was on its way when the PC went
     if (protocol == deci4p::kTsmp && typed && packet[16] == kTsmpNotice)
@@ -204,7 +225,8 @@ void Cp::receive(unsigned link, unsigned channel, ByteSpan packet) {
 
 void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
     if (packet.size() >= deci4p::kHeader + kMessage) {
-        const std::uint8_t type = packet[16], code = packet[17];
+        const std::uint8_t type = packet[16];
+        const std::uint8_t code = packet[17];
         if (type == kStatus) {
             if (code == kStatusProtocol || code == kStatusSecondNumber)
                 protocol_notice(link, channel, packet);
@@ -218,7 +240,8 @@ void Cp::dcmp(unsigned link, unsigned channel, ByteSpan packet) {
             Bytes back = deci4p::packet(packet.size(), deci4p::kNodeCp, deci4p::source(packet), deci4p::kDcmp);
             std::copy(packet.begin() + deci4p::kHeader, packet.end(), back.begin() + deci4p::kHeader);
             back[17] = kEchoForHost;
-            return answer(link, channel, std::move(back));
+            answer(link, channel, std::move(back));
+            return;
         }
         if (pc_was_there_) {
             if (pc_ && to_pc)
@@ -249,30 +272,41 @@ void Cp::cpup(unsigned link, unsigned channel, ByteSpan packet) {
         }
         answer(link, channel, std::move(out));
     };
-    if (code == kInquireVersion && packet.size() >= body)
-        return reply({0, kProtocolVersion, firmware_, kBoard, firmware_, 0});
+    if (code == kInquireVersion && packet.size() >= body) {
+        reply({0, kProtocolVersion, firmware_, kBoard, firmware_, 0});
+        return;
+    }
     const auto passed = static_cast<std::uint32_t>(now_() / kSecond);
-    if (code == kGetClock && packet.size() >= body + 4)
-        return reply({0, clock_.seconds + passed + (rd32(packet, body) ? 0 : clock_.difference), 0});
+    if (code == kGetClock && packet.size() >= body + 4) {
+        reply({0, clock_.seconds + passed + (rd32(packet, body) ? 0 : clock_.difference), 0});
+        return;
+    }
     if (code == kSetClock && packet.size() >= body + 8) {
-        const std::uint32_t flags = rd32(packet, body), time = rd32(packet, body + 4);
-        if (flags & kWithKey)
-            return diag_.stop("unknown cp message", "cp: an activation key comes with the time: it is not kept");
-        if (time && (flags & kClockItself))
+        const std::uint32_t flags = rd32(packet, body);
+        const std::uint32_t time = rd32(packet, body + 4);
+        if (flags & kWithKey) {
+            diag_.stop("unknown cp message", "cp: an activation key comes with the time: it is not kept");
+            return;
+        }
+        if (time && (flags & kClockItself)) {
             clock_ = {time - passed, 0};
-        else if (time)
+        } else if (time) {
             clock_.difference = time - passed - clock_.seconds;
-        return reply({0});
+        }
+        reply({0});
+        return;
     }
     if (code < kOrder && packet.size() > body && update(code, packet.subspan(body), reply))
         return;
     if (code == kOrder && packet.size() >= body + 4) {
         const std::uint32_t order = rd32(packet, body);
-        if (order > kBeforePower || order == 3)
-            return diag_.stop("unknown cp message",
-                              "cp: a CPUP request that is not answered: order " + std::to_string(order));
+        if (order > kBeforePower || order == 3) {
+            diag_.stop("unknown cp message", "cp: a CPUP request that is not answered: order " + std::to_string(order));
+            return;
+        }
         reply({0});
-        return power_order(order);
+        power_order(order);
+        return;
     }
     diag_.stop("unknown cp message", "cp: a CPUP request that is not answered: code " + std::to_string(code));
 }

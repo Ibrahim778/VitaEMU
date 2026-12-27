@@ -84,7 +84,8 @@ struct AllegrexOps {
     OP(msub) { set_accumulator(c, accumulator(c) - signed_product(RS, RT)); }
     OP(msubu) { set_accumulator(c, accumulator(c) - std::uint64_t{RS} * RT); }
     OP(div) {
-        const std::int32_t a = s32(RS), b = s32(RT);
+        const std::int32_t a = s32(RS);
+        const std::int32_t b = s32(RT);
         if (b == 0) {
             c.lo = a < 0 ? 1 : 0xFFFFFFFF;
             c.hi = RS;
@@ -97,7 +98,8 @@ struct AllegrexOps {
         }
     }
     OP(divu) {
-        const std::uint32_t a = RS, b = RT;
+        const std::uint32_t a = RS;
+        const std::uint32_t b = RT;
         if (b == 0) {
             c.lo = a <= 0xFFFF ? 0xFFFF : 0xFFFFFFFF;
             c.hi = a;
@@ -117,18 +119,22 @@ struct AllegrexOps {
     OP(sltu) { RD = RS < RT; }
     static void add_checked(Allegrex& c, std::uint32_t& to, std::uint32_t a, std::uint32_t b) {
         const std::uint32_t sum = a + b;
-        if ((~(a ^ b) & (a ^ sum)) >> 31)
+        if ((~(a ^ b) & (a ^ sum)) >> 31) {
             c.raise(excode::overflow);
-        else
+        } else {
             to = sum;
+        }
     }
     OP(add) { add_checked(c, RD, RS, RT); }
     OP(sub) {
-        const std::uint32_t a = RS, b = RT, difference = a - b;
-        if (((a ^ b) & (a ^ difference)) >> 31)
+        const std::uint32_t a = RS;
+        const std::uint32_t b = RT;
+        const std::uint32_t difference = a - b;
+        if (((a ^ b) & (a ^ difference)) >> 31) {
             c.raise(excode::overflow);
-        else
+        } else {
             RD = difference;
+        }
     }
     OP(addi) { add_checked(c, RT, RS, simm(op)); }
     OP(addiu) { RT = RS + simm(op); }
@@ -140,14 +146,17 @@ struct AllegrexOps {
     OP(lui) { RT = op << 16; }
 
     OP(ext) {
-        const unsigned pos = sa(op), size = rd(op) + 1;
-        if (pos + size > 32)
+        const unsigned pos = sa(op);
+        const unsigned size = rd(op) + 1;
+        if (pos + size > 32) {
             c.reserved(op);
-        else
+        } else {
             RT = (RS >> pos) & field_mask(size);
+        }
     }
     OP(ins) {
-        const unsigned pos = sa(op), top = rd(op);
+        const unsigned pos = sa(op);
+        const unsigned top = rd(op);
         if (top < pos) {
             c.reserved(op);
             return;
@@ -160,7 +169,8 @@ struct AllegrexOps {
     OP(seb) { RD = static_cast<std::uint32_t>(static_cast<std::int8_t>(RT)); }
     OP(seh) { RD = static_cast<std::uint32_t>(static_cast<std::int16_t>(RT)); }
     OP(bitrev) {
-        std::uint32_t v = RT, r = 0;
+        std::uint32_t v = RT;
+        std::uint32_t r = 0;
         for (int i = 0; i < 32; i++)
             r |= (v >> i & 1) << (31 - i);
         RD = r;
@@ -170,16 +180,18 @@ struct AllegrexOps {
     // pc_ is the delay slot here, so a branch's target counts from it.
     static std::uint32_t target(const Allegrex& c, std::uint32_t op) { return c.pc_ + (simm(op) << 2); }
     static void conditional(Allegrex& c, std::uint32_t op, bool taken) {
-        if (taken)
+        if (taken) {
             c.branch(target(c, op));
-        else
+        } else {
             c.branch_ = true;
+        }
     }
     static void likely(Allegrex& c, std::uint32_t op, bool taken) {
-        if (taken)
+        if (taken) {
             c.branch(target(c, op));
-        else
+        } else {
             c.skip_delay_slot();
+        }
     }
     OP(beq) { conditional(c, op, RS == RT); }
     OP(bne) { conditional(c, op, RS != RT); }
@@ -317,28 +329,34 @@ struct AllegrexOps {
     OP(sw) { c.store(address(c, op), 4, RT); }
     // The parts of an unaligned word, little-endian.
     OP(lwl) {
-        const std::uint32_t a = address(c, op), shift = 24 - 8 * (a & 3);
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t shift = 24 - 8 * (a & 3);
         std::uint32_t v;
         if (c.load(a & ~3u, 4, v))
             RT = (RT & ~(0xFFFFFFFF << shift)) | v << shift;
     }
     OP(lwr) {
-        const std::uint32_t a = address(c, op), shift = 8 * (a & 3);
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t shift = 8 * (a & 3);
         std::uint32_t v;
         if (c.load(a & ~3u, 4, v))
             RT = (RT & ~(0xFFFFFFFF >> shift)) | v >> shift;
     }
     OP(swl) {
-        const std::uint32_t a = address(c, op), n = (a & 3) + 1;
-        for (std::uint32_t i = 0; i < n; i++)
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t n = (a & 3) + 1;
+        for (std::uint32_t i = 0; i < n; i++) {
             if (!c.store((a & ~3u) + i, 1, RT >> (8 * (4 - n + i)) & 0xFF))
                 return;
+        }
     }
     OP(swr) {
-        const std::uint32_t a = address(c, op), n = 4 - (a & 3);
-        for (std::uint32_t i = 0; i < n; i++)
+        const std::uint32_t a = address(c, op);
+        const std::uint32_t n = 4 - (a & 3);
+        for (std::uint32_t i = 0; i < n; i++) {
             if (!c.store(a + i, 1, RT >> (8 * i) & 0xFF))
                 return;
+        }
     }
     OP(ll) {
         std::uint32_t v;
@@ -383,12 +401,13 @@ struct AllegrexOps {
     OP(cfc1) {
         if (!fpu(c))
             return;
-        if (rd(op) == 31)
+        if (rd(op) == 31) {
             RT = c.fcr31;
-        else if (rd(op) == 0)
+        } else if (rd(op) == 0) {
             RT = kFir;
-        else
+        } else {
             c.stop("unknown register", "read of FPU control register " + std::to_string(rd(op)));
+        }
     }
     static bool traps(std::uint32_t fcr) { return (fcr >> 12 & fcr >> 7 & 0x1F) || (fcr & kUnimplemented); }
     OP(ctc1) {
@@ -410,10 +429,11 @@ struct AllegrexOps {
         if (!fpu(c))
             return;
         const bool taken = static_cast<bool>(c.fcr31 & kCondition) == when;
-        if (skips)
+        if (skips) {
             likely(c, op, taken);
-        else
+        } else {
             conditional(c, op, taken);
+        }
     }
     OP(bc1f) { fp_branch(c, op, false, false); }
     OP(bc1t) { fp_branch(c, op, true, false); }
@@ -444,7 +464,7 @@ struct AllegrexOps {
         return result;
     }
     static void result(Allegrex& c, std::uint32_t op, float r, bool nan_in, std::uint32_t causes) {
-        std::uint32_t bits = std::bit_cast<std::uint32_t>(r);
+        auto bits = std::bit_cast<std::uint32_t>(r);
         if (std::isnan(r) && !nan_in) {
             causes |= kInvalid;
             bits = kDefaultNan;
@@ -458,14 +478,16 @@ struct AllegrexOps {
     static void binary(Allegrex& c, std::uint32_t op, F&& f, bool divides = false) {
         if (!fpu(c))
             return;
-        const volatile float a = value(c, rd(op)), b = value(c, rt(op));
+        const volatile float a = value(c, rd(op));
+        const volatile float b = value(c, rt(op));
         const float r = rounded(c, [&] { return f(a, b); });
         const bool finite = std::isfinite(a) && std::isfinite(b);
         std::uint32_t causes = 0;
-        if (divides && b == 0 && std::isfinite(a) && a != 0)
+        if (divides && b == 0 && std::isfinite(a) && a != 0) {
             causes = kDivideByZero;
-        else if (std::isinf(r) && finite)
+        } else if (std::isinf(r) && finite) {
             causes = kOverflow;
+        }
         result(c, op, r, std::isnan(a) || std::isnan(b), causes);
     }
     OP(add_s) {
@@ -504,7 +526,8 @@ struct AllegrexOps {
             return;
         const double x = value(c, rd(op));
         double r = 0;
-        std::uint32_t word = 0x7FFFFFFF, causes = kInvalid;
+        std::uint32_t word = 0x7FFFFFFF;
+        std::uint32_t causes = kInvalid;
         if (!std::isnan(x)) {
             r = mode == 0 ? std::nearbyint(x) : mode == 1 ? std::trunc(x) : mode == 2 ? std::ceil(x) : std::floor(x);
             if (r < -2147483648.0) {
@@ -531,7 +554,8 @@ struct AllegrexOps {
     OP(compare_s) {
         if (!fpu(c))
             return;
-        const float a = value(c, rd(op)), b = value(c, rt(op));
+        const float a = value(c, rd(op));
+        const float b = value(c, rt(op));
         const bool unordered = std::isnan(a) || std::isnan(b);
         const bool holds = unordered ? (op & 1) : ((op & 4) && a < b) || ((op & 2) && a == b);
         if (note(c, unordered && (op & 8) ? kInvalid : 0))
@@ -566,9 +590,10 @@ const AllegrexInsn* allegrex_decode(std::uint32_t op) {
             lists[row.match >> 26].push_back(&row);
         return lists;
     }();
-    for (const AllegrexInsn* row : by_major[op >> 26])
+    for (const AllegrexInsn* row : by_major[op >> 26]) {
         if ((op & row->mask) == row->match)
             return row;
+    }
     return nullptr;
 }
 

@@ -24,7 +24,7 @@ void Workers::take(unsigned worker, std::unique_lock<std::mutex>& lock) {
     lock.unlock();
     std::exception_ptr failure;
     std::size_t failed = 0;
-    for (std::size_t n; (n = next_.fetch_add(1, std::memory_order_relaxed)) < jobs;)
+    for (std::size_t n; (n = next_.fetch_add(1, std::memory_order_relaxed)) < jobs;) {
         try {
             job(worker, n);
         } catch (...) {
@@ -33,6 +33,7 @@ void Workers::take(unsigned worker, std::unique_lock<std::mutex>& lock) {
                 failed = n;
             }
         }
+    }
     lock.lock();
     if (failure && (!failure_ || failed < failed_)) {
         failure_ = failure;
@@ -58,11 +59,12 @@ void Workers::run(std::size_t jobs, const std::function<void(unsigned, std::size
     next_ = 0;
     jobs_ = jobs;
     failure_ = nullptr;
-    if (jobs > threads_.size())
+    if (jobs > threads_.size()) {
         start_.notify_all();
-    else
+    } else {
         for (std::size_t n = 1; n < jobs; n++)
             start_.notify_one();
+    }
     take(0, lock);
     finished_.wait(lock, [&] { return busy_ == 0; });
     jobs_ = next_ = 0;

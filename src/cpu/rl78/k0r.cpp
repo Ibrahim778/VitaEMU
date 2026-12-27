@@ -68,7 +68,9 @@ bool K0rCpu::rom_takes(std::uint64_t clocks, std::uint64_t piece) {
     return false;
 }
 
-void K0rCpu::set_irq(unsigned, bool) { throw std::logic_error("K0rCpu has no lines: use set_interrupts"); }
+void K0rCpu::set_irq(unsigned /*line*/, bool /*level*/) {
+    throw std::logic_error("K0rCpu has no lines: use set_interrupts");
+}
 
 void K0rCpu::reset() {
     pc_ = flash_[0] | flash_[1] << 8;
@@ -205,8 +207,10 @@ void K0rCpu::before_access() {
 }
 
 void K0rCpu::step() {
-    if (rom_call_ && pc_ == rom_entry_)
-        return run_rom_call();
+    if (rom_call_ && pc_ == rom_entry_) {
+        run_rom_call();
+        return;
+    }
     hold_ = false;
     from_flash_ = false;
     extra_clocks_ = 0;
@@ -222,8 +226,10 @@ void K0rCpu::step() {
         return;
     unsigned clocks = insn->clocks;
     if (from_flash_) {
-        if (!insn->flash_clocks)
-            return fail("unsupported instruction", "it reads its data from flash, for which the manual gives no time");
+        if (!insn->flash_clocks) {
+            fail("unsupported instruction", "it reads its data from flash, for which the manual gives no time");
+            return;
+        }
         clocks = insn->flash_clocks;
     }
     if (waits_ && k0r_waits(flash_, at))
@@ -342,8 +348,10 @@ void K0rCpu::write8(std::uint32_t addr, std::uint8_t value) {
         ram_[addr - kRamBase] = value;
         return;
     }
-    if (is_flash(addr))
-        return fail("write to flash", "at " + hex5(addr));
+    if (is_flash(addr)) {
+        fail("write to flash", "at " + hex5(addr));
+        return;
+    }
     switch (addr) {
     case kSpl: set_sp(static_cast<std::uint16_t>((sp_ & 0xFF00) | value)); return;
     case kSph: set_sp(static_cast<std::uint16_t>((sp_ & 0x00FF) | value << 8)); return;
@@ -362,15 +370,19 @@ void K0rCpu::write8(std::uint32_t addr, std::uint8_t value) {
 void K0rCpu::write16(std::uint32_t addr, std::uint16_t value) {
     if (failed_)
         return;
-    if (addr & 1)
-        return fail("unaligned access", "write of a word at " + hex5(addr));
+    if (addr & 1) {
+        fail("unaligned access", "write of a word at " + hex5(addr));
+        return;
+    }
     if (is_ram(addr) || is_flash(addr)) {
         write8(addr, static_cast<std::uint8_t>(value));
         write8(addr + 1, static_cast<std::uint8_t>(value >> 8));
         return;
     }
-    if (addr == kSpl)
-        return set_sp(value);
+    if (addr == kSpl) {
+        set_sp(value);
+        return;
+    }
     bus_write(addr, 2, value);
 }
 
@@ -435,7 +447,8 @@ void K0rCpu::push_pc(std::uint8_t top) {
 std::uint32_t K0rCpu::pop_pc(std::uint8_t* top) {
     if (failed_ || !stack_in_ram(sp_, 4))
         return 0;
-    const std::uint32_t low = read16(0xF0000 + sp_), high = read16(0xF0002 + sp_);
+    const std::uint32_t low = read16(0xF0000 + sp_);
+    const std::uint32_t high = read16(0xF0002 + sp_);
     sp_ = static_cast<std::uint16_t>(sp_ + 4);
     if (top)
         *top = static_cast<std::uint8_t>(high >> 8);

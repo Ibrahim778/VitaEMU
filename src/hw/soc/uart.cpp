@@ -33,7 +33,8 @@ std::uint32_t Uart::read(Addr offset, unsigned size) {
         return it == regs_.end() ? 0 : it->second;
     }
     if (offset == 0x28) {  // 0x100: room to send; 0x200: nothing in flight
-        const Picoseconds each = now_ ? character_() : 0, time = now_ ? now_() : 0;
+        const Picoseconds each = now_ ? character_() : 0;
+        const Picoseconds time = now_ ? now_() : 0;
         if (!each || time >= busy_until_)
             return 0x300;
         return busy_until_ - time > kFifo * each ? 0 : 0x100;

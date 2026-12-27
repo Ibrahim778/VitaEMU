@@ -47,9 +47,10 @@ void Gpio::drive(std::uint32_t new_outputs) {
     outputs_ = new_outputs;
     if (!on_output)
         return;
-    for (unsigned pin = 0; pin < 32; pin++)
+    for (unsigned pin = 0; pin < 32; pin++) {
         if ((changed >> pin) & 1)
             on_output(pin, (outputs_ >> pin) & 1);
+    }
 }
 
 void Gpio::set_input(unsigned pin, bool level) {
@@ -62,9 +63,10 @@ void Gpio::set_input(unsigned pin, bool level) {
     // Two mode bits a pin: 2 latches a rising edge, 3 a falling one. 0 and 1 are levels,
     // which latch nothing.
     const std::uint32_t mode = (int_mode_[pin / 16] >> (2 * (pin % 16))) & 3;
-    if (mode == (level ? 2u : 3u))
+    if (mode == (level ? 2u : 3u)) {
         for (std::uint32_t& status : status_)
             status |= bit;
+    }
     lines();
 }
 
@@ -96,10 +98,12 @@ void Gpio::write(Addr offset, unsigned size, std::uint32_t value) {
         // A pin whose latch is already high starts driving when it becomes an output.
         const std::uint32_t rising = value & ~direction_ & outputs_;
         direction_ = value;
-        if (on_output)
-            for (unsigned pin = 0; pin < 32; pin++)
+        if (on_output) {
+            for (unsigned pin = 0; pin < 32; pin++) {
                 if ((rising >> pin) & 1)
                     on_output(pin, true);
+            }
+        }
         lines();
     } else if (offset == 0x08) {
         drive(outputs_ | value);
