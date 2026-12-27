@@ -126,6 +126,8 @@ struct RunRequest {
     bool mixer_model = false;
     // The ARM cores wait for their caches and their memory (VitaMachine::time_arm_caches).
     bool arm_caches = false;
+    // Transfers of the smaller devices take their time (VitaMachine::time_devices).
+    bool device_times = false;
     // Which processors are interpreted an instruction at a time, instead of translated for the PC.
     // What a run does is the same (docs/translators.md).
     struct Interpreted {

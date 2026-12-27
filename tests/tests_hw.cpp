@@ -1981,6 +1981,40 @@ void gpio_arm_side() {
 }
 
 // The transmitter is ready and idle whenever it is asked: a byte is gone as it is written.
+// Ten bits for each character, one after the other; 64 wait at most.
+void uart_takes_time() {
+    Events ev;
+    Uart u(0, ev.sink());
+    Picoseconds now = 1000, each = 86'666'666;
+    u.take_time([&] { return now; }, [&] { return each; });
+    CHECK(u.read(0x28, 4) == 0x300);
+    u.write(0x70, 4, 'a');
+    CHECK(u.read(0x28, 4) == 0x100);
+    now += each - 1;
+    CHECK(u.read(0x28, 4) == 0x100);
+    now += 1;
+    CHECK(u.read(0x28, 4) == 0x300);
+    for (unsigned n = 0; n < 65; n++) {  // one is on its way, the others wait
+        CHECK(u.read(0x28, 4) & 0x100);
+        u.write(0x70, 4, n == 64 ? '\n' : 'b');
+    }
+    CHECK(u.read(0x28, 4) == 0);
+    now += each;
+    CHECK(u.read(0x28, 4) == 0x100);
+    now += 63 * each;
+    CHECK(u.read(0x28, 4) == 0x100);
+    now += each;
+    CHECK(u.read(0x28, 4) == 0x300 && ev.list.size() == 1 && u.text().size() == 66);
+    // With its clock off nothing is waited for: nobody would come back from that.
+    each = 0;
+    u.write(0x70, 4, 'c');
+    CHECK(u.read(0x28, 4) == 0x300);
+    each = 1000;
+    u.write(0x70, 4, 'd');
+    u.write(0x64, 4, 0x101);  // a reset empties it
+    CHECK(u.read(0x28, 4) == 0x300);
+}
+
 void uart_idle_status() {
     Events ev;
     Uart u(1, ev.sink());
@@ -2124,6 +2158,7 @@ void register_hw_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["ddrc_second_controller"] = ddrc_second_controller;
     tests["gpio_arm_side"] = gpio_arm_side;
     tests["uart_idle_status"] = uart_idle_status;
+    tests["uart_takes_time"] = uart_takes_time;
     tests["pervasive_storage_controllers"] = pervasive_storage_controllers;
     tests["pervasive_arm_side"] = pervasive_arm_side;
 }

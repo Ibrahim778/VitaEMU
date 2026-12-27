@@ -69,7 +69,8 @@ void usage(std::FILE* to) {
         "               --sd-adapter <file> [--sd-driver] [--sd-wiring <wires>]]\n"
         "              [--scene room] [--keep-writes] [--resume <file>]\n"
         "              [--cp-time <seconds>] [--kit-port <n>] [--battery <percent>]\n"
-        "              [--gpu-model] [--mixer-model] [--arm-caches] [--interpreter <processors>] [--measure]\n"
+        "              [--gpu-model] [--mixer-model] [--arm-caches] [--device-times]\n"
+        "              [--interpreter <processors>] [--measure]\n"
         "\n"
         "run    starts the security processor where its boot ROM would hand over to\n"
         "       second_loader, goes on into the four ARM cores when second_loader releases them, and\n"
@@ -185,6 +186,8 @@ void usage(std::FILE* to) {
         "--arm-caches has the ARM cores wait for their caches, their memory and wrongly guessed\n"
         "       branches as the console's do, instead of a flat share for each instruction. Programs\n"
         "       then take the time they take there; the run takes the PC longer.\n"
+        "--device-times has what the smaller buses send take the time that their clocks say,\n"
+        "       where it is done at once otherwise.\n"
         "--interpreter has these processors interpreted instead of translated into the PC's own code,\n"
         "       which is slower and otherwise the same: mep (the security processor and those for\n"
         "       sound and video), syscon (the system controller), mixers (those of the sound),\n"
@@ -216,7 +219,7 @@ using Options = std::map<std::string, std::string>;
 const std::map<std::string, bool> kOptions = {
     {"console", true}, {"image", true},     {"pup", true},        {"overlay", true},   {"keys", true}, {"trace", true},
     {"syscon", true}, {"picture", true}, {"sound", true}, {"microphone", true}, {"seconds", true}, {"keep-writes", false}, {"resume", true}, {"window", false}, {"input", true},
-    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
+    {"max-instructions", true}, {"until", true}, {"arm-slice", true}, {"arm-fresh", false}, {"measure", false}, {"mixer-model", false}, {"arm-caches", false}, {"device-times", false}, {"interpreter", true}, {"usb", true}, {"cp-time", true}, {"kit-port", true}, {"network", true}, {"network-lan", false}, {"network-imported", false}, {"network-record", true}, {"usb-hub", false}, {"network-adapter", true}, {"battery", true}, {"hdmi", true}, {"memory-stick", true}, {"sd-card", true}, {"sd-adapter", true}, {"sd-wiring", true}, {"sd-driver", false}, {"memory-card", true}, {"scene", true}, {"gpu-model", false}
 };
 
 const std::string& need(const Options& options, const char* name) {
@@ -478,6 +481,7 @@ int run(const Options& options) {
     request.sd_card = options.count("sd-card") != 0;
     request.gpu_model = options.count("gpu-model") != 0;
     request.arm_caches = options.count("arm-caches") != 0;
+    request.device_times = options.count("device-times") != 0;
     request.mixer_model = options.count("mixer-model") != 0;
     if (options.count("sd-card") + options.count("sd-adapter") + options.count("memory-stick") > 1)
         throw UsageError("--sd-card, --sd-adapter and --memory-stick are for the same slot: it takes one of them");

@@ -163,6 +163,66 @@ void spi_master_transfers() {
     CHECK(alone.read(0x00, 4) == 0xFF && !diag.stopped());
 }
 
+// 48 MHz, halved as often as the divider says: at 6 a byte takes 10.667 us.
+void spi_takes_time() {
+    Diagnostics diag;
+    Scheduler scheduler;
+    Picoseconds ahead = 0;  // where the processor is in its slice
+    unsigned alarms = 0;
+    SpiMaster spi(1, 8, diag);
+    const auto device = std::make_shared<Echo>();
+    spi.attach(device);
+    spi.take_time(scheduler, [&] { return scheduler.now() + ahead; }, [&] { alarms++; });
+    constexpr Picoseconds kByte = 10'666'666;
+    spi.write(0x0C, 4, 6);
+    spi.write(0x14, 4, 0x20007);
+    spi.write(0x08, 4, 0x30001);
+    spi.write(0x04, 4, 0x10);
+    spi.write(0x04, 4, 0x20);
+    spi.write(0x04, 4, 0x30);
+    CHECK(spi.read(0x2C, 4) == 3 && !alarms);
+    ahead = 500;
+    spi.write(0x10, 4, 1);
+    // The first one is on its way, two wait
+    CHECK(alarms == 1 && device->said == "<" && spi.read(0x2C, 4) == 2 && spi.read(0x28, 4) == 0);
+    ahead = 0;
+    scheduler.advance(500 + kByte - 1);
+    CHECK(spi.read(0x28, 4) == 0);
+    scheduler.advance(1);
+    CHECK(spi.read(0x28, 4) == 1 && spi.read(0x2C, 4) == 1 && spi.read(0x00, 4) == 0x11);
+    scheduler.advance(kByte);
+    CHECK(spi.read(0x2C, 4) == 0 && spi.read(0x28, 4) == 1);
+    // Stopped, it lets the last one out first.
+    spi.write(0x10, 4, 0);
+    CHECK(spi.read(0x10, 4) == 1 && device->said == "<");
+    scheduler.advance(kByte);
+    CHECK(spi.read(0x10, 4) == 0 && device->said == "<>" && spi.read(0x28, 4) == 2 && !scheduler.events());
+    // What is written then waits for the next start, and a reset forgets what is under way.
+    spi.write(0x04, 4, 0x40);
+    scheduler.advance(10 * kByte);
+    CHECK(spi.read(0x2C, 4) == 1);
+    spi.write(0x0C, 4, 3);
+    spi.write(0x10, 4, 1);
+    scheduler.advance(kByte / 8 + 1);
+    CHECK(spi.read(0x28, 4) == 3);
+    spi.write(0x04, 4, 0x50);  // while it runs, at once
+    CHECK(spi.read(0x2C, 4) == 0);
+    spi.reset();
+    scheduler.advance(kByte);
+    CHECK(device->said == "<><>" && !scheduler.events() && spi.read(0x28, 4) == 0 && spi.read(0x10, 4) == 0 && !diag.stopped());
+    // Words of 16 bits take twice as long.
+    SpiMaster wide(2, 16, diag);
+    wide.take_time(scheduler, [&] { return scheduler.now(); }, [] {});
+    wide.write(0x0C, 4, 3);
+    wide.write(0x08, 4, 1);
+    wide.write(0x10, 4, 1);
+    wide.write(0x04, 4, 0);
+    scheduler.advance(2'666'665);
+    CHECK(wide.read(0x28, 4) == 0);
+    scheduler.advance(1);
+    CHECK(wide.read(0x28, 4) == 1);
+}
+
 // Units of nine bits, each with its bits the other way round, packed into words of 16.
 std::vector<std::uint8_t> say(OledPanel& panel, const std::vector<std::uint32_t>& units) {
     std::vector<bool> out, in;
@@ -1324,6 +1384,7 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["i2c_talks"] = i2c_talks;
     tests["i2c_takes_time"] = i2c_takes_time;
     tests["spi_master_transfers"] = spi_master_transfers;
+    tests["spi_takes_time"] = spi_takes_time;
     tests["oled_panel_commands"] = oled_panel_commands;
     tests["touch_panel_registers"] = touch_panel_registers;
     tests["audio_codec_registers"] = audio_codec_registers;

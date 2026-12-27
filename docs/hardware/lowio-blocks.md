@@ -58,14 +58,19 @@ panel, interrupt 234) clock the bus themselves. Controller 0 is the syscon's: `c
 |---|---|---|
 | `0x00`, `0x04` | FIFO | out, in; 128 words |
 | `0x08` | control | bit 0: on |
-| `0x0C`, `0x14` | divider, format | kept |
+| `0x0C`, `0x14` | divider, format | the clock is taken to be 48 MHz, halved as often as the divider's lower three bits say; the format is kept, its lower bits are those of a word less one |
 | `0x10` | run | select while it is 1 |
 | `0x18` | empty the FIFOs | bit 0 what goes out, bit 1 what came |
 | `0x1C` | how many words interrupt | |
 | `0x20`, `0x24` | interrupts on, status | 1 enough words, `0x100` read empty, `0x200` overrun, `0x800` written full |
 | `0x28`, `0x2C` | words received, words waiting | |
 
-A word goes out in the moment it is written, and the word that came is there at once.
+A word goes out in the moment it is written, and the word that came is there at once. With `--device-times` each takes the time of
+its bits instead: 10.7 us for a byte to the motion chip (divider 6, 750 kHz), 2.7 us for a word of 16 bits to the panel (3, 6 MHz; a
+console with an LCD has 4). The first word waiting is then on its way and no longer counted at `0x2C`, words follow each other without a
+gap, and `0x10` reads 1 until the last one that was begun is out. Two things are assumed (`STANDINS.md`, 96): the source of 48 MHz, which is what the
+UARTs and the eMMC's controller have, and that a stop does not wait for what is still in the FIFO. The motion chip's driver gives a frame 1.3 ms before it
+looks, so its 59 bytes take less than that.
 
 ## Settings
 
@@ -73,5 +78,5 @@ These keep what is written and do nothing (`STANDINS.md`, 72 and 95): PWM (`0xE2
 video memory's controller (`0xE8200000`), GRAB (`0xE8301000`) and the audio blocks
 (`audio.md`). `map_settings_blocks` in `src/machine/vita_machine.cpp` lists every register.
 
-Tested by `i2c_talks`, `i2c_takes_time`, `spi_master_transfers`, `gpio_pins`, `gpio_interrupts`,
+Tested by `i2c_talks`, `i2c_takes_time`, `spi_master_transfers`, `spi_takes_time`, `gpio_pins`, `gpio_interrupts`,
 `register_list_starts` and `vita_machine_set_up_blocks`.

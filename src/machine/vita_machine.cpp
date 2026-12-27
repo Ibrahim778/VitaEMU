@@ -243,10 +243,10 @@ void VitaMachine::map_lowio() {
     arm_bus.map_device(armmap::spi0, 0x100, cmep.spi_ptr());
     // Which interrupt controller 1 has is not known, and nobody asks for it.
     motion_spi_ = std::make_shared<SpiMaster>(1, 8, cmep.diag);
-    const auto panel_spi = std::make_shared<SpiMaster>(2, 16, cmep.diag);
-    panel_spi->on_interrupt = line(234);
+    panel_spi_ = std::make_shared<SpiMaster>(2, 16, cmep.diag);
+    panel_spi_->on_interrupt = line(234);
     oled_ = std::make_shared<OledPanel>(cmep.diag);
-    panel_spi->attach(oled_);
+    panel_spi_->attach(oled_);
     cmep.on_board_pin = [this](unsigned pin, bool level) {
         if (pin == 0)
             oled_->power(level);
@@ -256,7 +256,7 @@ void VitaMachine::map_lowio() {
         }
     };
     arm_bus.map_device(armmap::spi0 + 0x10000, 0x100, motion_spi_);
-    arm_bus.map_device(armmap::spi0 + 0x20000, 0x100, panel_spi);
+    arm_bus.map_device(armmap::spi0 + 0x20000, 0x100, panel_spi_);
     for (unsigned n = 0; n < i2c_.size(); n++) {
         i2c_[n] = std::make_shared<I2c>(n, cmep.diag);
         i2c_[n]->on_interrupt = line(142 + n);
@@ -444,6 +444,18 @@ void VitaMachine::map_vip() {
 
 void VitaMachine::model_gpu_microkernel() { gpu_->run_microkernel(false); }
 void VitaMachine::model_mixers() { sound_->run_programs(false); }
+
+void VitaMachine::time_devices() {
+    timed_devices_ = true;
+    for (SpiMaster* const spi : {motion_spi_.get(), panel_spi_.get()})
+        spi->take_time(scheduler, [this] { return now(); }, [this] { wake_ends_slice(); });
+    for (unsigned port = 0; port < cmepmap::uart_ports; port++)
+        cmep.uart(port).take_time([this] { return now(); }, [this, port]() -> Picoseconds {
+            // 48 MHz by 16 and by the lower half: 26 makes 115,200 baud. A start, eight bits, a stop.
+            const std::uint32_t clock = cmep.pervasive().peek(0x5000 + 4 * port);
+            return clock >> 16 & 1 ? 10 * kSecond * 16 * (clock & 0xFFFF) / 48'000'000 : 0;
+        });
+}
 
 void VitaMachine::time_arm_caches() {
     arm_caches_ = std::make_unique<ArmCaches>();
@@ -871,8 +883,8 @@ std::unique_ptr<ErnieBoard> VitaMachine::take_ernie() {
     return std::move(ernie_);
 }
 
-// What the ARM's controller has at its other end. A frame takes no time of its own: the chip
-// is caught up at both ends of it.
+// What the ARM's controller has at its other end. The chip is caught up at both ends of a frame, and
+// at each byte if those take time (time_devices).
 class VitaMachine::MotionLink : public SpiDevice {
 public:
     explicit MotionLink(VitaMachine& machine) : machine_(machine) {}
@@ -880,7 +892,11 @@ public:
         machine_.run_motion(machine_.now());
         machine_.motion_->host().begin();
     }
-    std::uint32_t exchange(std::uint32_t word) override { return machine_.motion_->host().exchange(word); }
+    std::uint32_t exchange(std::uint32_t word) override {
+        if (machine_.timed_devices_)
+            machine_.run_motion(machine_.now());
+        return machine_.motion_->host().exchange(word);
+    }
     void end() override {
         machine_.run_motion(machine_.now());
         machine_.motion_->host().end();

@@ -452,6 +452,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->model_mixers();
         if (request.arm_caches)
             on->time_arm_caches();
+        if (request.device_times)
+            on->time_devices();
         if (request.hdmi) {
             on->attach_hdmi();
             on->set_hdmi_cable(user.hdmi_cable);

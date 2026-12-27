@@ -167,6 +167,9 @@ public:
     // (ArmCaches), instead of a flat share for each instruction. Before the first `run`.
     void time_arm_caches();
     const ArmCaches* arm_caches() const { return arm_caches_.get(); }  // null without that
+    // What the SPI controllers 1 and 2 and the UARTs send takes the time that their clocks say, where it
+    // is done at once otherwise. Before the first `run`.
+    void time_devices();
 
     // The HDMI transmitter on I2C 1, with its line on GPIO 0's pin 13, and a monitor for its cable.
     // Before the first `run`; without it nobody answers there, and the firmware does without HDMI.
@@ -386,7 +389,8 @@ private:
     bool frame_open_ = false;             // asked for, and not over
     std::uint64_t ernie_told_ = 0;        // its instructions at the end of the last frame
     std::unique_ptr<MotionBoard> motion_;
-    std::shared_ptr<SpiMaster> motion_spi_;
+    std::shared_ptr<SpiMaster> motion_spi_, panel_spi_;
+    bool timed_devices_ = false;
 
     MachineOptions options_;
     std::shared_ptr<Scu> scu_;
