@@ -279,8 +279,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
   A film takes the PC nearly twice as long.
 - `--psp-times` has the PSP's processor, graphics engine and copies, which run with a PSP title, take the time that others have measured on a PSP
   ([psp.md](docs/hardware/psp.md#with---psp-times)). `vitaemu-psp` has it too.
-- `--psp-exact` has the PSP's graphics drawn with a PSP's own rounding and rules, to the bit where others have measured them
-  ([psp.md](docs/hardware/psp.md#with---psp-exact)). Without it a colour may be off in its lowest bits. `vitaemu-psp` has it too.
+- `--psp-exact` has the PSP's graphics drawn, and its vector unit calculate, with a PSP's own rounding and rules, to the bit where others
+  have measured them ([psp.md](docs/hardware/psp.md#with---psp-exact)). Without it both are off in their lowest bits. `vitaemu-psp` has it too.
 - `--accurate` is `--arm-caches`, `--device-times`, `--media-times`, `--psp-times` and `--psp-exact` together. A second at the home screen then takes a fast PC about two, a second of a film
   nearly four.
 - `--interpreter mep` has the security processor and the processors for sound and films interpreted instead

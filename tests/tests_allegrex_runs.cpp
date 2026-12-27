@@ -96,7 +96,11 @@ void Gadget::write(Addr offset, unsigned size, std::uint32_t value) {
 
 struct Pair {
     Machine one, other;  // translated, and interpreted
-    Pair() { one.cpu.translated(true), other.cpu.translated(false); }
+    explicit Pair(bool exact = false) {
+        for (Machine* m : both_)
+            m->cpu.exact_vectors(exact);
+        one.cpu.translated(true), other.cpu.translated(false);
+    }
     Machine* both_[2] = {&one, &other};
     Machine** begin() { return both_; }
     Machine** end() { return both_ + 2; }
@@ -143,13 +147,14 @@ struct Pair {
 // A pair that goes on until it has stopped at something, which nothing takes back.
 class Pairs {
 public:
+    explicit Pairs(bool exact = false) : exact_(exact) {}
     Pair& next() {
         if (pair_ && pair_->one.diag.stopped()) {
             add();
             pair_.reset();
         }
         if (!pair_)
-            pair_ = std::make_unique<Pair>();
+            pair_ = std::make_unique<Pair>(exact_);
         return *pair_;
     }
     void add() { ran += pair_->ran(), called += pair_->called(), all += pair_->other.cpu.instructions(), pair_.reset(); }
@@ -161,6 +166,7 @@ public:
     }
 
 private:
+    bool exact_;
     std::unique_ptr<Pair> pair_;
 };
 
@@ -457,13 +463,13 @@ void allegrex_translated_over_the_edge() {
     }
 }
 
-void allegrex_translated_programs() {
+void run_programs(unsigned seed, unsigned count, bool exact) {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
     const AtOnce at_once;
-    Programs make(2);
-    Pairs pairs;
-    for (unsigned n = 0; n < 6000; n++) {
+    Programs make(seed);
+    Pairs pairs(exact);
+    for (unsigned n = 0; n < count; n++) {
         Pair& p = pairs.next();
         std::vector<std::uint32_t> code(8 + make.any(56));
         for (std::uint32_t& op : code)
@@ -498,6 +504,9 @@ void allegrex_translated_programs() {
     pairs.tell();
     CHECK(pairs.ran > pairs.all / 2);
 }
+
+void allegrex_translated_programs() { run_programs(2, 6000, false); }
+void allegrex_translated_exact() { run_programs(3, 3000, true); }  // the vector unit as a PSP's
 
 // Which instructions a block leaves to the interpreter's functions, on operands that are nothing special.
 void allegrex_translated_left_over() {
@@ -555,6 +564,7 @@ void allegrex_translated_left_over() {
 void register_allegrex_runs_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["allegrex_translated_every_instruction"] = allegrex_translated_every_instruction;
     tests["allegrex_translated_programs"] = allegrex_translated_programs;
+    tests["allegrex_translated_exact"] = allegrex_translated_exact;
     tests["allegrex_translated_left_over"] = allegrex_translated_left_over;
     tests["allegrex_translated_corners"] = allegrex_translated_corners;
     tests["allegrex_translated_over_the_edge"] = allegrex_translated_over_the_edge;

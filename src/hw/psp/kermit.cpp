@@ -34,7 +34,8 @@ void Kermit::take_time() {
     dma_engine_.take_time(*this, [this] { return bus_hz(); });
 }
 
-void Kermit::draw_exactly() {
+void Kermit::be_exact() {
+    cpu_->exact_vectors(true);
     ge_->be_exact();
     bus_.order_mirrors([this](std::uint32_t offset, bool wide) {
         try {

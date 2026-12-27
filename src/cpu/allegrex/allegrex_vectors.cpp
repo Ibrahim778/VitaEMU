@@ -50,6 +50,16 @@ Mem constant(const void* member) {
 Xmm wide_column(unsigned k, bool high) { return static_cast<Xmm>(8 + 2 * k + high); }
 }  // namespace
 
+// Whether a PSP's results are other ones than those written here. With exact_vectors the interpreter has them.
+static bool calculates(std::uint32_t kind) {
+    switch (kind) {
+    case v_add: case v_sub: case v_mul: case v_div: case v_dot: case v_hdp: case v_scl: case v_det: case v_crs: case v_crsp:
+    case v_ocp: case v_rcp: case v_nrcp: case v_sqrt: case v_rsq: case v_bfy1: case v_bfy2: case v_fad: case v_avg:
+    case v_mmul: case v_mscl: case v_tfm2: case v_tfm3: case v_tfm4: return true;
+    default: return false;
+    }
+}
+
 const AllegrexWriter::Numbers AllegrexWriter::numbers = {
     {kOne, kOne, kOne, kOne},
     {kOne | kSign, kOne | kSign, kOne | kSign, kOne | kSign},
@@ -364,6 +374,8 @@ bool AllegrexWriter::vector_moves() {
     const auto to_control = [&](unsigned number) {  // from eax
         if (number < 4)
             e_.alu(Alu::And, rax, kKept[number]);
+        else if (number >= vfpuctrl::rcx0 && cpu_.exact_vectors_)
+            e_.alu(Alu::And, rax, 0xFFFFF), e_.alu(Alu::Or, rax, kOne);
         e_.store(control(number), rax);
         if (number < 3)
             known_.prefixes = Prefixes::Unknown;
@@ -422,6 +434,8 @@ bool AllegrexWriter::native_vector() {
         return true;
     }
     need_vfpu();
+    if (cpu_.exact_vectors_ && calculates(kind_))
+        return false;
     if (!no_prefixes())
         return false;
 

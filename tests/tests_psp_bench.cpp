@@ -240,7 +240,7 @@ void psp_bench_exact() {
     const auto turned = [](bool exact) {
         auto bench = std::make_unique<PspBench>();
         if (exact)
-            bench->kermit().draw_exactly();
+            bench->kermit().be_exact();
         bench->load(cube(false));
         to_picture(*bench, 12);
         return bench;

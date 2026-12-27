@@ -11,6 +11,7 @@
 #include "core/bus.h"
 #include "core/diagnostics.h"
 #include "cpu/allegrex/allegrex.h"
+#include "cpu/allegrex/vfpu_exact.h"
 #include "test_util.h"
 
 using namespace vitaemu;
@@ -610,6 +611,122 @@ void vfpu_functions() {
     CHECK(draw(5)[0] != draw(5)[1]);
 }
 
+// The same instructions with exact_vectors: which sum or product each is made of, and what differs from the other way.
+void vfpu_exact_instructions() {
+    struct Exact : Rig {
+        Exact() { cpu.exact_vectors(true); }
+        void bits(int m, int c, std::vector<std::uint32_t> values) {
+            for (std::size_t i = 0; i < values.size(); i++)
+                cpu.vfpu.v[Asm::S(m, c, static_cast<int>(i))] = values[i];
+        }
+        std::uint32_t at(int m, int c, int r) const { return cpu.vfpu.v[Asm::S(m, c, r)]; }
+        bool is(int m, int c, std::vector<std::uint32_t> values) const {
+            for (std::size_t i = 0; i < values.size(); i++)
+                if (at(m, c, static_cast<int>(i)) != values[i])
+                    return false;
+            return true;
+        }
+    };
+    constexpr std::uint32_t kNan = 0x7F800001, kMinus = 0x80000000, kInfinity = 0x7F800000;
+    // Whole numbers: every operation gives what it gives otherwise.
+    Exact plain;
+    Rig other;
+    for (Rig* rig : {static_cast<Rig*>(&plain), &other}) {
+        rig->column(0, 0, 1, 2, 3, 4);
+        rig->column(0, 1, -5, 6, 7, -8);
+        rig->column(0, 2, 9, -10, 11, 12);
+        rig->column(0, 3, 2, 3, -4, 5);
+        program(*rig, [](Asm& a) {
+            const int s = Asm::C(0, 0), t = Asm::C(0, 1);
+            a.v3(vadd, 4, Asm::C(1, 0), s, t);
+            a.v3(vsub, 4, Asm::C(1, 1), s, t);
+            a.v3(vmul, 4, Asm::C(1, 2), s, t);
+            a.v3(vdiv, 4, Asm::C(1, 3), t, s);
+            a.v3(vdot, 4, Asm::S(2, 0, 0), s, t);
+            a.v3(vdot, 3, Asm::S(2, 0, 1), s, t);
+            a.v3(vdot, 2, Asm::S(2, 0, 2), s, t);
+            a.v3(vhdp, 4, Asm::S(2, 0, 3), s, t);
+            a.v3(vhdp, 3, Asm::S(2, 1, 0), s, t);
+            a.v3(vdet, 2, Asm::S(2, 1, 1), s, t);
+            a.v2(vfad, 4, Asm::S(2, 1, 2), s);
+            a.v2(vavg, 4, Asm::S(2, 1, 3), s);
+            a.v2(vavg, 2, Asm::S(2, 2, 0), s);
+            a.v2(vavg, 3, Asm::S(2, 2, 1), Asm::C(0, 0));
+            a.v3(vscl, 4, Asm::C(2, 3), s, Asm::S(0, 3, 0));
+            a.v3(vcrs, 3, Asm::C(3, 0), s, t);
+            a.v3(vcrsp, 3, Asm::C(3, 1), s, t);
+            a.v3(vcrsp, 4, Asm::C(3, 2), s, t);
+            a.v2(vbfy1, 4, Asm::C(3, 3), s);
+            a.v2(vbfy2, 4, Asm::C(4, 0), s);
+            a.v2(vocp, 4, Asm::C(4, 1), s);
+            a.v3(vtfm4, 4, Asm::C(4, 2), Asm::M(0), t);
+            a.v3(vtfm4, 3, Asm::C(4, 3), Asm::M(0), t);
+            a.v3(vmmul, 4, Asm::M(5), Asm::M(0), Asm::M(0));
+            a.v3(vmmul, 3, Asm::M(6), Asm::M(0), Asm::M(0));
+            a.v3(vmscl, 4, Asm::M(7), Asm::M(0), Asm::S(0, 0, 1));
+        });
+    }
+    for (int i = 4; i < 128; i++)
+        if (plain.cpu.vfpu.v[i] != other.cpu.vfpu.v[i])
+            throw TestFailure("register " + std::to_string(i) + ": " + std::to_string(plain.f(i)) + ", not " + std::to_string(other.f(i)));
+
+    Exact r;
+    // A sum of products keeps two bits more, a product alone is rounded; a NaN is another one, denormals are nothing.
+    r.bits(0, 0, {0x3F800001, 0, 0, 0});
+    r.bits(0, 1, {0x3FC00000, 0, 0, 0});
+    r.bits(0, 2, {kInfinity, 1, 0x00800000, 0xBF800000});
+    r.bits(0, 3, {0, 0x4B000000, 0x3F000000, kInfinity});
+    program(r, [](Asm& a) {
+        a.v3(vdot, 4, Asm::S(1, 0, 0), Asm::C(0, 0), Asm::C(0, 1));
+        a.v3(vmul, 1, Asm::S(1, 0, 1), Asm::S(0, 0, 0), Asm::S(0, 1, 0));
+        a.v3(vmul, 4, Asm::C(1, 1), Asm::C(0, 2), Asm::C(0, 3));
+        a.v3(vadd, 4, Asm::C(1, 2), Asm::C(0, 2), Asm::C(0, 2));
+        // The three that turn the sign over do so whatever the prefix says.
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vnrcp, 1, Asm::S(2, 0, 0), Asm::S(0, 1, 0));
+        a.v2(vnrcp, 1, Asm::S(2, 0, 1), Asm::S(0, 1, 0));
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vrexp2, 1, Asm::S(2, 0, 2), Asm::S(0, 1, 0));
+        a.v2(vnsin, 1, Asm::S(2, 0, 3), Asm::S(0, 1, 0));
+        a.vpfxs(kVfpuSamePrefix | 1 << 16);
+        a.v2(vrcp, 1, Asm::S(2, 1, 0), Asm::S(0, 1, 0));
+        a.v2(vrot | 4 << 16, 2, Asm::C(3, 0), Asm::S(0, 1, 0));         // cosine, sine
+        a.v2(vrot | (16 | 4) << 16, 2, Asm::C(3, 1), Asm::S(0, 1, 0));  // and the sine turned over
+    });
+    CHECK(r.at(1, 0, 0) == 0x3FC00001 && r.at(1, 0, 1) == 0x3FC00002);
+    CHECK(r.is(1, 1, {kNan, 0, 0, kInfinity | kMinus}));
+    CHECK(r.is(1, 2, {kInfinity, 0, 0x01000000, 0xC0000000}));
+    const std::uint32_t third = vfpu_exact::reciprocal(0x3FC00000);
+    CHECK(third == 0x3F2AAAA8 && r.is(2, 0, {third | kMinus, third | kMinus, vfpu_exact::power(0xBFC00000), vfpu_exact::sine(0xBFC00000)}));
+    CHECK(r.at(2, 1, 0) == (third | kMinus));
+    CHECK(r.is(3, 0, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0x3FC00000)}));
+    CHECK(r.is(3, 1, {vfpu_exact::cosine(0x3FC00000), vfpu_exact::sine(0xBFC00000)}));
+
+    // Random numbers, the last element first, as a PSP gave them; the control registers keep twenty bits.
+    Exact random;
+    random.bits(0, 0, {0, 0x3F800000, 0xFFFFFFFF});
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0] == 0x3F800001 && random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 7] == 0x3F800000);
+    program(random, [](Asm& a) {
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 0));
+        a.v1(vrndi, 4, Asm::C(1, 0));
+        a.v1(vrndi, 4, Asm::C(1, 1));
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 1));
+        a.v1(vrndi, 4, Asm::C(1, 2));
+        a.v1(vrndf1, 4, Asm::C(1, 2));
+        a.v2(vrnds, 1, 0, Asm::S(0, 0, 1));
+        a.v1(vrndi, 4, Asm::C(1, 3));
+        a.v1(vrndf2, 4, Asm::C(1, 3));
+        a.word(vmtvc | Asm::S(0, 0, 2) << 8 | (128 + vfpuctrl::rcx0 + 1));
+    });
+    CHECK(random.is(1, 0, {0xC35937CC, 0x1C5983F7, 0x00010DCE, 0x00000001}));
+    CHECK(random.is(1, 1, {0x63132A58, 0xE3CC94B3, 0xE723057A, 0x2E130A5D}));
+    CHECK(random.is(1, 2, {0x3FE87BF7, 0x3FD01414, 0x3FC63FBF, 0x3FF0ECE5}));
+    CHECK(random.is(1, 3, {0x40687BF7, 0x40501414, 0x40463FBF, 0x4070ECE5}));
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 1] == 0x3F8FFFFF);
+    random.cpu.reset();
+    CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 3] == 0x3F800008);
+}
+
 void vfpu_control_and_stops() {
     Rig rig;
     rig.cpu.vfpu.ctrl[vfpuctrl::cc] = 0x2A;
@@ -650,6 +767,7 @@ void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests) {
     T(vfpu_conversions);
     T(vfpu_matrices);
     T(vfpu_functions);
+    T(vfpu_exact_instructions);
     T(vfpu_control_and_stops);
 #undef T
 }

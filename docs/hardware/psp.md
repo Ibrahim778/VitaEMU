@@ -144,7 +144,7 @@ Not modelled: that the core, the graphics engine, copies and the ARM slow each o
 
 ### With `--psp-exact`
 
-`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. Without it the graphics engine calculates in the PC's floats and a picture may be off by a little: the lowest bits of a colour, a pixel at the rim of a texel. With it numbers, rounding and order are a PSP's, as far as others measured and published them: [PPSSPP's pages on the PSP's graphics](https://www.ppsspp.org/docs/psp-hardware/gpu/) and its software renderer (`GPU/Software`, "Copyright (c) 2012- PPSSPP Project", GPL 2.0 or later), from which the tables of the reciprocals, roots and slopes and some test values are; [uofw](https://github.com/uofw/uofw) says how the driver sets the order of depth buffers. The code is ours. It has not been compared with a picture of a console, nor with a game, and that the PSP inside a Vita calculates like a PSP is an assumption.
+`vitaemu` and `vitaemu-psp` have it; `--accurate` includes it. It is for the graphics engine and for the core's vector unit. Without it both calculate in the PC's floats, and a picture may be off by a little: the lowest bits of a colour, a pixel at the rim of a texel. With it numbers, rounding and order are a PSP's, as far as others measured and published them: [PPSSPP's pages on the PSP's graphics](https://www.ppsspp.org/docs/psp-hardware/gpu/) and its software renderer (`GPU/Software`, "Copyright (c) 2012- PPSSPP Project", GPL 2.0 or later), from which the tables of the reciprocals, roots and slopes and some test values are; [uofw](https://github.com/uofw/uofw) says how the driver sets the order of depth buffers. The code is ours. It has not been compared with a picture of a console, nor with a game, and that the PSP inside a Vita calculates like a PSP is an assumption.
 
 Code: `ge_exact` (numbers), `ge_exact_vertex`, `ge_exact_draw`; the rest is where the other way is. Tests: `ge_exact_*`, `psp_mirrors`, `psp_bench_exact`. A picture takes the PC up to two and a half times as long to draw.
 
@@ -170,6 +170,22 @@ Code: `ge_exact` (numbers), `ge_exact_vertex`, `ge_exact_draw`; the rest is wher
 Both ways: textures larger than 512 (what is past it is not there), a palette for each level, and colours and fog that go straight across a triangle, not in perspective. Until 2026-12-27 they went in perspective.
 
 **Ours, as nobody has published it:** the reciprocal of 0 (2^127); the fog along a line, and lines cut at the near plane (floats); where a sprite with two kinds of fog changes (its middle); which way the corners go of a sprite with a texture matrix; whether a vertex that is only read for the bounding box changes what the next ones leave out; smooth edges on anything but lines (drawn as others); lights of a kind that has no name (a stop); the points and lines of a curve's third kind.
+
+### The vector unit
+
+`vfpu_exact` has the arithmetic, `vfpu_tables.inc` the tables; the instructions are where they were. Rules, tables and measured values are from PPSSPP's issues [16946](https://github.com/hrydgard/ppsspp/issues/16946) and [21070](https://github.com/hrydgard/ppsspp/issues/21070) and its `Core/MIPS/MIPSVFPUUtils.cpp`; danzel, fp64 and unknownbrackets measured and worked them out. Tests: `vfpu_exact_*` with 164 results of a PSP, and `allegrex_translated_exact`. The translator leaves these instructions to the interpreter's functions.
+
+| | With `--psp-exact` | Without |
+|---|---|---|
+| `vmul`, `vdiv` | to the nearest; denormals are nothing on both sides | to the nearest, denormals as in the PC |
+| `vdot`, `vtfm4`, `vmmul` | each product keeps two bits more, the lowest set if something was cut off; all are moved to the largest one's exponent and cut; the sum loses the two bits and is then rounded. `(1 + 2^-23) x 1.5` alone is one unit less than with `vmul` | one rounding at the end |
+| `vrcp`, `vsqrt`, `vrsq`, `vexp2`, `vlog2`, `vsin`, `vcos`, `vasin` | 128 pieces of a parabola each; the lowest two bits of most results are 0. A sine is in steps of 2^-28, a logarithm has fewer bits the larger it is, and `vasin` is wrong by up to 2 % near 1, as on a PSP | rounded once |
+| An angle's size | only five bits of the exponent count, so very large ones come round again | the true remainder |
+| `vnrcp`, `vnsin`, `vrexp2` | a minus in the operand's prefix changes nothing | it does |
+| `vrndi`, `vrndf1`, `vrndf2` | the PSP's generator, the last element drawn first, its state in the control registers | ours |
+| A new NaN | `0x7F800001`, for products with their sign | `0x7FC00000` |
+
+**Taken over from these, not measured:** `vadd`, `vsub` and `vocp` and the butterflies are to the nearest without denormals; `vscl`, `vmscl` and `vcrs` are as `vmul`; `vhdp`, `vfad`, `vavg` (by 1/n), `vdet`, `vcrsp`, `vqmul` and the smaller transforms are as `vdot`; `vrndf2` is as `vrndf1`, and pairs and triples of random numbers go as four do; that `vnrcp` and `vnsin` have the sign built in as `vrexp2` has; the random state after a reset, which is that of a new thread. The FPU is as it was: every result to the nearest.
 
 ## What polling costs
 

@@ -760,6 +760,7 @@ int main(int argc, char** argv) {
     register_ge_exact_tests(all);
     register_ge_exact_draw_tests(all);
     register_vfpu_tests(all);
+    register_vfpu_exact_tests(all);
     register_psp_tests(all);
     register_allegrex_runs_tests(all);
     register_psp_bench_tests(all);

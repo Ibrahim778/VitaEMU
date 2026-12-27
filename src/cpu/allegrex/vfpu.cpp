@@ -1,5 +1,5 @@
-// The vector unit. Results are correctly rounded from double precision; the hardware has
-// tables of its own for the functions (vfpu_function) and random numbers of its own.
+// The vector unit. Results are correctly rounded from double precision, and random numbers are ours. With
+// Allegrex::exact_vectors they are those of a PSP (vfpu_exact.h); in between are the functions of VfpuOps from `plus` on.
 #include "cpu/allegrex/vfpu.h"
 
 #include <algorithm>
@@ -9,6 +9,7 @@
 #include <string>
 
 #include "cpu/allegrex/allegrex.h"
+#include "cpu/allegrex/vfpu_exact.h"
 
 namespace vitaemu {
 namespace {
@@ -102,12 +103,30 @@ std::uint32_t float_to_half(std::uint32_t bits) {
     return sign | (magnitude - (112u << 23)) >> 13;
 }
 
+std::uint32_t exact_function(Fn fn, std::uint32_t bits) {
+    switch (fn) {
+    case Fn::rcp: return vfpu_exact::reciprocal(bits);
+    case Fn::rsq: return vfpu_exact::reciprocal_root(bits);
+    case Fn::sin: return vfpu_exact::sine(bits);
+    case Fn::cos: return vfpu_exact::cosine(bits);
+    case Fn::exp2: return vfpu_exact::power(bits);
+    case Fn::log2: return vfpu_exact::logarithm(bits);
+    case Fn::sqrt: return vfpu_exact::root(bits);
+    case Fn::asin: return vfpu_exact::arcsine(bits);
+    case Fn::nrcp: return vfpu_exact::reciprocal(bits ^ kSign);
+    case Fn::nsin: return vfpu_exact::sine(bits ^ kSign);
+    default: return vfpu_exact::power(bits ^ kSign);
+    }
+}
+
 }  // namespace
 
-void VfpuState::reset() {
+void VfpuState::reset(bool exact) {
     *this = VfpuState{};
     ctrl[vfpuctrl::spfx] = ctrl[vfpuctrl::tpfx] = kVfpuSamePrefix;
     ctrl[vfpuctrl::cc] = 0x3F;
+    if (exact)
+        vfpu_exact::start(*reinterpret_cast<vfpu_exact::Random*>(&ctrl[vfpuctrl::rcx0]));
 }
 
 void vfpu_vector(unsigned name, unsigned n, unsigned (&regs)[4]) {
@@ -237,10 +256,39 @@ struct VfpuOps {
         write(c, vd(op), n, d);
     }
     static double d(std::uint32_t x) { return f32(x); }
-    OP(vadd) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return rounded(d(a) + d(b)); }); }
-    OP(vsub) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return rounded(d(a) - d(b)); }); }
-    OP(vmul) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return rounded(d(a) * d(b)); }); }
-    OP(vdiv) { two(c, op, [](std::uint32_t a, std::uint32_t b) { return rounded(d(a) / d(b)); }); }
+    // The arithmetic, either way.
+    static bool exact(const Allegrex& c) { return c.exact_vectors_; }
+    static std::uint32_t plus(const Allegrex& c, std::uint32_t a, std::uint32_t b) {
+        return exact(c) ? vfpu_exact::plus(a, b) : rounded(d(a) + d(b));
+    }
+    static std::uint32_t minus(const Allegrex& c, std::uint32_t a, std::uint32_t b) {
+        return exact(c) ? vfpu_exact::plus(a, b ^ kSign) : rounded(d(a) - d(b));
+    }
+    static std::uint32_t times(const Allegrex& c, std::uint32_t a, std::uint32_t b) {
+        return exact(c) ? vfpu_exact::times(a, b) : rounded(d(a) * d(b));
+    }
+    static std::uint32_t over(const Allegrex& c, std::uint32_t a, std::uint32_t b) {
+        return exact(c) ? vfpu_exact::over(a, b) : rounded(d(a) / d(b));
+    }
+    static std::uint32_t function(const Allegrex& c, Fn fn, std::uint32_t a) {
+        return exact(c) ? exact_function(fn, a) : vfpu_function(fn, a);
+    }
+    // The sum of n products. What is past them counts as 0 with a PSP's numbers.
+    static std::uint32_t products(const Allegrex& c, const Values& a, const Values& b, unsigned n) {
+        if (exact(c)) {
+            Values x = {}, y = {};
+            std::copy_n(a, n, x), std::copy_n(b, n, y);
+            return vfpu_exact::dot(x, y);
+        }
+        double sum = 0;
+        for (unsigned i = 0; i < n; i++)
+            sum += d(a[i]) * d(b[i]);
+        return rounded(sum);
+    }
+    OP(vadd) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return plus(c, a, b); }); }
+    OP(vsub) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return minus(c, a, b); }); }
+    OP(vmul) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return times(c, a, b); }); }
+    OP(vdiv) { two(c, op, [&](std::uint32_t a, std::uint32_t b) { return over(c, a, b); }); }
     // With a NaN the two are ordered as sign and magnitude.
     static bool below(std::uint32_t a, std::uint32_t b) {
         if (!std::isnan(f32(a)) && !std::isnan(f32(b)))
@@ -274,10 +322,20 @@ struct VfpuOps {
     OP(vneg) { one(c, op, [](std::uint32_t a) { return a ^ kSign; }); }
     OP(vsat0) { one(c, op, [](std::uint32_t a) { return f32(a) <= 0 ? 0 : f32(a) > 1 ? kOne : a; }); }
     OP(vsat1) { one(c, op, [](std::uint32_t a) { return f32(a) < -1 ? kOne | kSign : f32(a) > 1 ? kOne : a; }); }
-    OP(vocp) { one(c, op, [](std::uint32_t a) { return rounded(1 - d(a)); }); }
+    OP(vocp) { one(c, op, [&](std::uint32_t a) { return minus(c, kOne, a); }); }
     OP(vsgn) { one(c, op, [](std::uint32_t a) { return sign_of(d(a)); }); }
     template <Fn fn>
-    OP(function) { one(c, op, [](std::uint32_t a) { return vfpu_function(fn, a); }); }
+    OP(function) { one(c, op, [&](std::uint32_t a) { return function(c, fn, a); }); }
+    // On a PSP these three are the plain function with the prefix that turns the operand's sign over, always, so that
+    // a prefix of the program's that does the same changes nothing.
+    template <Fn fn>
+    OP(turned) {
+        if (!usable(c))
+            return;
+        if (exact(c))
+            ctrl(c)[vfpuctrl::spfx] &= ~0xF0000u;
+        function<fn>(c, op);
+    }
 
     // ------------------------------------------------------------ made, not computed from operands
     static void fill(Allegrex& c, std::uint32_t op, std::uint32_t value) {
@@ -323,19 +381,26 @@ struct VfpuOps {
         z = (z ^ z >> 13) * 0xC2B2AE35;
         return z ^ z >> 16;
     }
+    static vfpu_exact::Random& random_state(Allegrex& c) {
+        return *reinterpret_cast<vfpu_exact::Random*>(&ctrl(c)[vfpuctrl::rcx0]);
+    }
     OP(vrnds) {
         Values s;
         if (!usable(c) || !s_of(c, op, 1, s))
             return;
-        ctrl(c)[vfpuctrl::rcx0] = s[0];
+        if (exact(c))
+            vfpu_exact::seed(random_state(c), s[0]);
+        else
+            ctrl(c)[vfpuctrl::rcx0] = s[0];
         done(c);
     }
     static void draw(Allegrex& c, std::uint32_t op, std::uint32_t keep, std::uint32_t set) {
         if (!usable(c))
             return;
         Values out = {};
-        for (unsigned i = 0; i < vsize(op); i++)
-            out[i] = (random(c) & keep) | set;
+        const unsigned n = vsize(op);
+        for (unsigned i = 0; i < n; i++)  // a PSP begins with the last element
+            out[exact(c) ? n - 1 - i : i] = ((exact(c) ? vfpu_exact::draw(random_state(c)) : random(c)) & keep) | set;
         write(c, vd(op), vsize(op), out, true);
     }
     OP(vrndi) { draw(c, op, 0xFFFFFFFF, 0); }
@@ -356,10 +421,7 @@ struct VfpuOps {
             return;
         if (homogeneous)
             s[n - 1] = kOne;
-        double sum = 0;
-        for (unsigned i = 0; i < n; i++)
-            sum += d(s[i]) * d(t[i]);
-        single(c, op, rounded(sum));
+        single(c, op, products(c, s, t, n));
     }
     OP(vdot) { dot(c, op, false); }
     OP(vhdp) { dot(c, op, true); }
@@ -370,6 +432,11 @@ struct VfpuOps {
         Values s;
         if (!s_of(c, op, n, s))
             return;
+        if (exact(c)) {
+            const std::uint32_t part = !average || n == 1 ? kOne : u32(1.0f / static_cast<float>(n));
+            single(c, op, products(c, s, {part, part, part, part}, n));
+            return;
+        }
         double total = 0;
         for (unsigned i = 0; i < n; i++)
             total += d(s[i]);
@@ -387,7 +454,7 @@ struct VfpuOps {
         if (!s_of(c, op, n, s) || !prefixed(c, vfpuctrl::tpfx, scalar, n, t))
             return;
         for (unsigned i = 0; i < n; i++)
-            out[i] = rounded(d(s[i]) * d(t[i]));
+            out[i] = times(c, s[i], t[i]);
         write(c, vd(op), n, out);
     }
     // Sizes an operation exists in: bit n for n elements.
@@ -401,13 +468,13 @@ struct VfpuOps {
         Values s, t;
         if (!usable(c) || !sized(c, op, 1 << 2) || !s_of(c, op, 2, s) || !t_of(c, op, 2, t))
             return;
-        single(c, op, rounded(d(s[0]) * d(t[1]) - d(s[1]) * d(t[0])));
+        single(c, op, exact(c) ? products(c, s, {t[1], t[0] ^ kSign}, 2) : rounded(d(s[0]) * d(t[1]) - d(s[1]) * d(t[0])));
     }
     OP(vcrs) {
         Values s, t;
         if (!usable(c) || !sized(c, op, 1 << 3) || !s_of(c, op, 3, s) || !t_of(c, op, 3, t))
             return;
-        const Values out = {rounded(d(s[1]) * d(t[2])), rounded(d(s[2]) * d(t[0])), rounded(d(s[0]) * d(t[1]))};
+        const Values out = {times(c, s[1], t[2]), times(c, s[2], t[0]), times(c, s[0], t[1])};
         write(c, vd(op), 3, out);
     }
     // The cross product of triples, the product of quaternions (x, y, z, w) of quads.
@@ -416,8 +483,21 @@ struct VfpuOps {
         Values s, t;
         if (!usable(c) || !sized(c, op, 1 << 3 | 1 << 4) || !s_of(c, op, n, s) || !t_of(c, op, n, t))
             return;
-        const double x = d(s[0]), y = d(s[1]), z = d(s[2]), a = d(t[0]), b = d(t[1]), e = d(t[2]);
         Values out;
+        if (exact(c)) {  // sums of products with the signs of t's elements changed. A triple has four of them too:
+            if (n == 3)
+                s[3] = 0;  // the last is this by t's last element
+            const std::uint32_t x = t[0], y = t[1], z = t[2], w = n == 4 ? t[3] : 0, no = n == 4 ? kSign : 0;
+            const Values by[4] = {{w, z, y ^ kSign, n == 4 ? x : 0},
+                                  {z ^ kSign, w, x, n == 4 ? y : 0},
+                                  {y, x ^ kSign, w, z},
+                                  {x ^ no, y ^ no, z ^ no, w}};
+            for (unsigned i = 0; i < n; i++)
+                out[i] = vfpu_exact::dot(s, by[i]);
+            write(c, vd(op), n, out);
+            return;
+        }
+        const double x = d(s[0]), y = d(s[1]), z = d(s[2]), a = d(t[0]), b = d(t[1]), e = d(t[2]);
         if (n == 3) {
             out[0] = rounded(y * e - z * b);
             out[1] = rounded(z * a - x * e);
@@ -438,8 +518,8 @@ struct VfpuOps {
         if (!usable(c) || !sized(c, op, 1 << 2 | 1 << 4) || !s_of(c, op, n, s))
             return;
         for (unsigned i = 0; i < n; i += 2) {
-            out[i] = rounded(d(s[i]) + d(s[i + 1]));
-            out[i + 1] = rounded(d(s[i]) - d(s[i + 1]));
+            out[i] = plus(c, s[i], s[i + 1]);
+            out[i + 1] = minus(c, s[i], s[i + 1]);
         }
         write(c, vd(op), n, out);
     }
@@ -447,8 +527,7 @@ struct VfpuOps {
         Values s;
         if (!usable(c) || !sized(c, op, 1 << 4) || !s_of(c, op, 4, s))
             return;
-        const Values out = {rounded(d(s[0]) + d(s[2])), rounded(d(s[1]) + d(s[3])), rounded(d(s[0]) - d(s[2])),
-                            rounded(d(s[1]) - d(s[3]))};
+        const Values out = {plus(c, s[0], s[2]), plus(c, s[1], s[3]), minus(c, s[0], s[2]), minus(c, s[1], s[3])};
         write(c, vd(op), 4, out);
     }
     // Steps of a sorting network: element i compares with `other`, and takes the smaller
@@ -682,14 +761,18 @@ struct VfpuOps {
 
     // ------------------------------------------------------------ matrices
     struct Matrix {
-        double at[4][4];  // [column][row]
+        std::uint32_t at[4][4];  // [column][row]
+        void row(unsigned i, unsigned n, Values& out) const {
+            for (unsigned k = 0; k < n; k++)
+                out[k] = at[k][i];
+        }
     };
     static bool matrix_of(Allegrex& c, unsigned name, unsigned n, Matrix& m) {
         unsigned regs[4][4];
         vfpu_matrix(name, n, regs);
         for (unsigned j = 0; j < n; j++)
             for (unsigned i = 0; i < n; i++)
-                m.at[j][i] = f32(v(c)[regs[j][i]]);
+                m.at[j][i] = v(c)[regs[j][i]];
         return true;
     }
     template <typename F>
@@ -710,11 +793,11 @@ struct VfpuOps {
             return;
         for (unsigned j = 0; j < n; j++)
             for (unsigned i = 0; i < n; i++) {
-                out.at[j][i] = 0;
-                for (unsigned k = 0; k < n; k++)
-                    out.at[j][i] += s.at[k][i] * t.at[j][k];
+                Values row;
+                s.row(i, n, row);
+                out.at[j][i] = products(c, row, t.at[j], n);
             }
-        set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return rounded(out.at[j][i]); });
+        set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return out.at[j][i]; });
     }
     OP(vmscl) {
         const unsigned n = vsize(op);
@@ -723,7 +806,7 @@ struct VfpuOps {
         if (!matrix_operation(c, op) || !matrix_of(c, vs(op), n, s))
             return;
         read(c, vt(op), 1, scalar);
-        set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return rounded(s.at[j][i] * d(scalar[0])); });
+        set_matrix(c, vd(op), n, [&](unsigned j, unsigned i) { return times(c, s.at[j][i], scalar[0]); });
     }
     OP(vmmov) {
         const unsigned n = vsize(op);
@@ -766,10 +849,9 @@ struct VfpuOps {
         if (n == rows)
             t[n] = kOne;
         for (unsigned i = 0; i < side; i++) {
-            double total = 0;
-            for (unsigned k = 0; k < side; k++)
-                total += m.at[k][i] * d(t[k]);
-            out[i] = rounded(total);
+            Values row;
+            m.row(i, side, row);
+            out[i] = products(c, row, t, side);
         }
         write(c, vd(op), side, out);
     }
@@ -781,8 +863,8 @@ struct VfpuOps {
             return;
         Values angle;
         read(c, vs(op), 1, angle);
-        const std::uint32_t sine = vfpu_function((imm & 16) ? Fn::nsin : Fn::sin, angle[0]);
-        const std::uint32_t cosine = vfpu_function(Fn::cos, angle[0]);
+        const std::uint32_t sine = function(c, (imm & 16) ? Fn::nsin : Fn::sin, angle[0]);
+        const std::uint32_t cosine = function(c, Fn::cos, angle[0]);
         Values out;
         for (unsigned i = 0; i < 4; i++)
             out[i] = sin_at == cos_at ? sine : i == sin_at ? sine : 0;
@@ -799,7 +881,9 @@ struct VfpuOps {
     }
     static void set_control(Allegrex& c, unsigned number, std::uint32_t value) {
         static constexpr std::uint32_t kept[4] = {0x000FFFFF, 0x000FFFFF, 0x00000FFF, 0x3F};
-        ctrl(c)[number] = number < 4 ? value & kept[number] : value;
+        ctrl(c)[number] = number < 4                                      ? value & kept[number]
+                          : number >= vfpuctrl::rcx0 && exact(c) ? vfpu_exact::kept(value)
+                                                                 : value;
     }
     static std::uint32_t* gpr_of(Allegrex& c, std::uint32_t op) { return &c.gpr[op >> 16 & 31]; }
     OP(mfv) {
@@ -936,8 +1020,8 @@ std::span<const AllegrexInsn> vfpu_table() {
         X("vsin", 0xFFFF0000, 0xD0120000, function<Fn::sin>), X("vcos", 0xFFFF0000, 0xD0130000, function<Fn::cos>),
         X("vexp2", 0xFFFF0000, 0xD0140000, function<Fn::exp2>), X("vlog2", 0xFFFF0000, 0xD0150000, function<Fn::log2>),
         X("vsqrt", 0xFFFF0000, 0xD0160000, function<Fn::sqrt>), X("vasin", 0xFFFF0000, 0xD0170000, function<Fn::asin>),
-        X("vnrcp", 0xFFFF0000, 0xD0180000, function<Fn::nrcp>), X("vnsin", 0xFFFF0000, 0xD01A0000, function<Fn::nsin>),
-        X("vrexp2", 0xFFFF0000, 0xD01C0000, function<Fn::rexp2>), X("vrnds", 0xFFFF0000, 0xD0200000, vrnds),
+        X("vnrcp", 0xFFFF0000, 0xD0180000, turned<Fn::nrcp>), X("vnsin", 0xFFFF0000, 0xD01A0000, turned<Fn::nsin>),
+        X("vrexp2", 0xFFFF0000, 0xD01C0000, turned<Fn::rexp2>), X("vrnds", 0xFFFF0000, 0xD0200000, vrnds),
         X("vrndi", 0xFFFF0000, 0xD0210000, vrndi), X("vrndf1", 0xFFFF0000, 0xD0220000, vrndf1),
         X("vrndf2", 0xFFFF0000, 0xD0230000, vrndf2), X("vf2h", 0xFFFF0000, 0xD0320000, vf2h),
         X("vh2f", 0xFFFF0000, 0xD0330000, vh2f), X("vsbz", 0xFFFF0000, 0xD0360000, named),

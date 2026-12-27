@@ -5148,7 +5148,7 @@ void vita_machine_psp() { psp_with_arm(false); }
 void vita_machine_psp_times() { CHECK(psp_with_arm(true) < psp_with_arm(false)); }
 void vita_machine_psp_exact() {
     VitaMachine m(small());
-    m.draw_psp_exactly();
+    m.exact_psp();
     load_psp_test(m);
     CHECK(m.run(200'000'000, 0x40) == VitaMachine::End::Reached && !m.cmep.diag.stopped());
     PspBus& bus = m.psp().bus();

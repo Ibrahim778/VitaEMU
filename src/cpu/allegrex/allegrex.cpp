@@ -41,13 +41,19 @@ void Allegrex::take_time(std::unique_ptr<AllegrexClock> clock) {
     translated(translated_by_default);
 }
 
+void Allegrex::exact_vectors(bool on) {
+    exact_vectors_ = on;
+    vfpu.reset(on);
+    translator_.reset();
+}
+
 void Allegrex::reset() {
     std::fill(std::begin(gpr), std::end(gpr), 0u);
     std::fill(std::begin(fpr), std::end(fpr), 0u);
     std::fill(std::begin(cop0), std::end(cop0), 0u);
     std::fill(std::begin(ctrl0), std::end(ctrl0), 0u);
     hi = lo = fcr31 = 0;
-    vfpu.reset();
+    vfpu.reset(exact_vectors_);
     cop0[c0::status] = c0status::erl;
     cop0[c0::config] = kConfig;
     set_pc(kResetVector);

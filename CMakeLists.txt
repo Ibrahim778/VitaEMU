@@ -155,7 +155,8 @@ add_library(vitaemu_allegrex STATIC
     src/cpu/allegrex/allegrex_decode.cpp
     src/cpu/allegrex/allegrex_translator.cpp
     src/cpu/allegrex/allegrex_vectors.cpp
-    src/cpu/allegrex/vfpu.cpp)
+    src/cpu/allegrex/vfpu.cpp
+    src/cpu/allegrex/vfpu_exact.cpp)
 target_link_libraries(vitaemu_allegrex PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 # The PSP inside the Vita, around that core.
@@ -461,6 +462,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_ge_exact_draw.cpp
     tests/tests_allegrex_runs.cpp
     tests/tests_vfpu.cpp
+    tests/tests_vfpu_exact.cpp
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
@@ -645,7 +647,7 @@ foreach(t
         allegrex_decode_table allegrex_arithmetic allegrex_shifts_and_fields allegrex_multiply_divide allegrex_branches allegrex_load_store
         allegrex_unknown_stops allegrex_fpu_arithmetic allegrex_fpu_rounding allegrex_fpu_convert allegrex_fpu_compare allegrex_fpu_exceptions
         allegrex_cop0 allegrex_exceptions allegrex_exception_delay_slot allegrex_privileges allegrex_interrupts allegrex_timer allegrex_reset_nmi
-        allegrex_code_cache allegrex_same_run allegrex_translated_every_instruction allegrex_translated_programs allegrex_translated_left_over
+        allegrex_code_cache allegrex_same_run allegrex_translated_every_instruction allegrex_translated_programs allegrex_translated_exact allegrex_translated_left_over
         allegrex_translated_corners allegrex_translated_over_the_edge
         allegrex_clock_integer allegrex_clock_fpu allegrex_clock_vectors allegrex_clock_memory allegrex_clock_code allegrex_clock_programs
         allegrex_clock_turns allegrex_clock_same_results
@@ -654,6 +656,7 @@ foreach(t
         ge_exact_curves ge_exact_copies ge_exact_depth_order ge_exact_lists ge_exact_workers
         vfpu_register_names vfpu_loads_and_moves vfpu_arithmetic vfpu_prefixes vfpu_compare_and_move
         vfpu_conversions vfpu_matrices vfpu_functions vfpu_control_and_stops
+        vfpu_exact_sums vfpu_exact_products vfpu_exact_functions vfpu_exact_random vfpu_exact_instructions
         psp_memories psp_refusals psp_system psp_power psp_lines psp_timers psp_timer_poll psp_system_time psp_line_timer psp_dma psp_display psp_sleep_counts psp_in_step
         psp_picture_to_arm psp_ports psp_regbus_reset psp_serial
         psp_bench_elf psp_bench_bars psp_bench_cube psp_bench_cube_vfpu psp_bench_cube_both_ways psp_bench_call_arm psp_bench_exact psp_ge_joined psp_ge_stops

@@ -63,7 +63,9 @@ SOFTWARE.
 
 `src/hw/psp/ge_exact.cpp` has tables of numbers (the reciprocals, roots, powers and slopes of the PSP's graphics engine), and
 `tests/tests_ge_exact.cpp` and `tests/tests_ge_exact_draw.cpp` have values that a PSP gave, from
-[PPSSPP](https://github.com/hrydgard/ppsspp) (`GPU/Software/GEMath.cpp`, `unittest/TestGEMath.cpp`).
+[PPSSPP](https://github.com/hrydgard/ppsspp) (`GPU/Software/GEMath.cpp`, `unittest/TestGEMath.cpp`). So are the tables of the
+PSP's vector unit in `src/cpu/allegrex/vfpu_tables.inc` (`Core/MIPS/MIPSVFPUUtils.cpp`), and values in `tests/tests_vfpu_exact.cpp`
+from the project's issues 16946 and 21070.
 
 Copyright (c) 2012- PPSSPP Project. Licensed under the GNU General Public License, version 2.0 or any later version; here
 under version 2, which is this repository's [LICENSE](LICENSE).

@@ -50,9 +50,9 @@ public:
     // The core waits for results, its caches and memory, the graphics engine for its textures, and copies take as
     // long as on a PSP: docs/hardware/psp.md, "Time".
     void take_time();
-    // The graphics engine draws as a PSP's does, bit for bit where that is known, and the video RAM's mirrors have
-    // their order: docs/hardware/psp.md, "Exactly".
-    void draw_exactly();
+    // The graphics engine draws and the vector unit calculates as a PSP's does, bit for bit where that is known, and the
+    // video RAM's mirrors have their order: docs/hardware/psp.md, "Exactly".
+    void be_exact();
     std::uint64_t bus_hz() const;
     Allegrex& cpu() { return *cpu_; }
     PspBus& bus() { return bus_; }

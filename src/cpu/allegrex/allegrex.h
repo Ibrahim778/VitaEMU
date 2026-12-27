@@ -87,6 +87,9 @@ public:
     // false: decode every instruction every time, as a check of the kept ones.
     void keep_code(bool on) { keep_ = on; }  // and nothing is translated then
 
+    // The vector unit calculates as a PSP's does, to the bit (vfpu_exact.h); otherwise its results are rounded once.
+    void exact_vectors(bool on);
+
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction, unless:
     // An instruction takes what this says. The program is interpreted then.
     void take_time(std::unique_ptr<AllegrexClock> clock);
@@ -167,6 +170,7 @@ private:
     Page* page_ = nullptr;       // of the last fetch
     std::uint32_t page_at_ = 1;  // its virtual address; 1: none
 
+    bool exact_vectors_ = false;
     bool translate_ = translated_by_default;
     std::unique_ptr<AllegrexTranslator> translator_;
     std::unique_ptr<AllegrexClock> clock_;

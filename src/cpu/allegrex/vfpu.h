@@ -20,7 +20,7 @@ struct VfpuState {
     // By the number that names a single: bits 0-1 the column, 2-4 the matrix, 5-6 the row.
     std::uint32_t v[128] = {};
     std::uint32_t ctrl[vfpuctrl::count] = {};
-    void reset();
+    void reset(bool exact = false);  // exact: with the random generator ready, as Allegrex::exact_vectors has it
 };
 
 // The singles that the name of a vector of n (1 to 4) stands for.

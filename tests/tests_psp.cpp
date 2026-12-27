@@ -566,7 +566,7 @@ void psp_system_time() {
     CHECK(other.stops([&] { other.pr(t + 0x10); }, "read"));
 }
 
-// With draw_exactly the second and the last mirror of the video RAM have its depth buffers in the order of their rows,
+// With be_exact the second and the last mirror of the video RAM have its depth buffers in the order of their rows,
 // for the core, whatever the size, and for copies.
 void psp_mirrors() {
     Rig rig;
@@ -574,7 +574,7 @@ void psp_mirrors() {
     constexpr Addr kOdd = pspmap::edram + pspmap::edram_size, kWide = pspmap::edram + 3 * pspmap::edram_size;
     rig.pw(kOdd + 0x40, 5);
     CHECK(rig.pr(pspmap::edram + 0x40) == 5);  // all alike to begin with
-    rig.kermit.draw_exactly();
+    rig.kermit.be_exact();
     rig.pw(pspmap::ge_edram + 0x70, 0);
     rig.pw(pspmap::ge_edram + 0x80, 0x100);  // rows of 0x200 bytes: with the low bits, bits 6 and 12 the other way round
     rig.pw(kOdd + 0x40, 6);

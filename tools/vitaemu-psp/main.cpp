@@ -46,8 +46,8 @@ void usage(std::FILE* to) {
                  "--interpreter has the program interpreted instead of translated into the PC's own code.\n"
                  "--psp-times has the processor, the graphics engine and copies take the time that they take\n"
                  "       on a PSP, as far as it is known. The program is interpreted then.\n"
-                 "--psp-exact has the graphics drawn with a PSP's own rounding and rules, to the bit where they\n"
-                 "       are known. That is slower.\n",
+                 "--psp-exact has the graphics drawn and the vector unit calculate with a PSP's own rounding and\n"
+                 "       rules, to the bit where they are known. That is slower.\n",
                  kSecondsWithoutWindow);
 }
 
@@ -56,7 +56,7 @@ int run(const std::string& program, bool with_window, unsigned seconds, const st
     if (times)
         bench->kermit().take_time();
     if (exact)
-        bench->kermit().draw_exactly();
+        bench->kermit().be_exact();
     bench->load(read_file(program));
     std::printf("vitaemu-psp: a bench. Our own program on the emulated PSP hardware: no kernel, no Sony code.\n");
     std::fflush(stdout);
