@@ -1733,15 +1733,56 @@ void gpu_picture_every_sample() {
             for (unsigned px = 0; px < wide; px++)
                 CHECK(at(px, py) == (px < wide / 2 ? before[std::size_t{py} * wide + px] : 0xFF00'00FF));
     }
-    // Only a background knows for which sample it runs, and only it has its place in the picture
-    Scene s;
-    s.pixels.insert(s.pixels.begin() + 1, op(0x0A, {{35, 1}, {32, 1}, {21, 4}, {49, 1}, {30, 1}, {7, 84}, {48, 1}, {28, kImmediate}}));
-    s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
-    CHECK(throws<GpuUnknown>([&] { s.render(); }));
+    // Only a background has its place in the picture
     Scene other;
     other.iterator = 0x0240'000F, other.iterate = 0x0700'0012;
     other.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
     CHECK(throws<GpuUnknown>([&] { other.render(); }));
+}
+
+// A pixel's program can ask for which of its samples it runs. Where one shape gave all of them what is there it runs once,
+// for all that its triangle covers, and where two did once for each, even if they gave the same.
+void gpu_picture_which_samples() {
+    constexpr std::array<std::uint32_t, 2> kNothing{0xFCA0'0001, 0};  // o0 = 0
+    const auto drawn = [&](unsigned samples, bool looks) {
+        Scene s;
+        if (samples > 1)
+            s.samples = samples == 4 ? 0xC000'0000 : 0x4000'0000, s.places = samples == 4 ? 0xEAA2'6E26 : 0xCC44, s.mean = samples == 4 ? 0 : 0x40'0000;
+        if (samples == 4) {  // all of them to memory
+            s.picture = s.put(Words(4 * Scene::kWidth * Scene::kHeight, 0x1234'5678), 4096);
+            s.stride = 2 * Scene::kWidth, s.greatest = (2 * Scene::kWidth - 1) | (2 * Scene::kHeight - 1) << 12;
+        }
+        s.iterate = 0;
+        s.pixels = {kStart, kNothing, kEnd};
+        s.draw(sheet(-1, -1, 1, 1, 0, 0, 0, 0, 0), {0, 1, 2, 3}, 3);
+        s.pixels = {kStart, op(0x0A, {{32, kPrimary}, {21, 4}, {30, looks ? 1 : kPrimary}, {7, 0}, {48, 1}, {28, kImmediate}, {0, 16}}),       // pa4 = o0 & 16, or pa0 & 16
+                    op(0x0A, {{35, 1}, {32, 1}, {49, 1}, {30, 1}, {7, 84}, {28, kPrimary}, {0, 4}}), kEnd};  // o0 = that | the samples
+        constexpr float edge = 60.25f / 40 - 1;
+        s.draw(corners({corner(edge, -9, 0, 1, 0, 0, 0, 0), corner(-9, 0, 0, 1, 0, 0, 0, 0), corner(edge, 9, 0, 1, 0, 0, 0, 0)}), {0, 1, 2});
+        s.render();
+        Words out;
+        for (unsigned y = 0; y < Scene::kHeight; y++)
+            for (unsigned x = 0; x < Scene::kWidth; x++)
+                for (unsigned k = 0; k < (samples == 4 ? 4u : 1u); k++)
+                    out.push_back(samples == 4 ? s.memory().word(s.picture + 4 * ((2 * y + k / 2) * 2 * Scene::kWidth + 2 * x + k % 2)) : s.at(x, y));
+        return out;
+    };
+    const Words four = drawn(4, true), alike = drawn(4, false), two = drawn(2, true), one = drawn(1, true);
+    unsigned split = 0;
+    for (unsigned y = 0; y < Scene::kHeight; y++)
+        for (unsigned x = 0; x < Scene::kWidth; x++) {
+            // On which side of the first shapes' common side a place is
+            const auto above = [&](unsigned right, unsigned down) { return (16 * x + right) * Scene::kHeight > (16 * y + down) * Scene::kWidth; };
+            const bool parted = !(above(6, 2) == above(14, 6) && above(6, 2) == above(2, 10) && above(6, 2) == above(10, 14));
+            split += parted && x < 60;
+            const std::size_t at = 4 * (std::size_t{y} * Scene::kWidth + x);
+            for (unsigned k = 0; k < 4; k++) {
+                const std::uint32_t whole = x < 60 ? 15 : x == 60 && k == 2 ? 4 : 0;  // at 2 sixteenths is only the third
+                CHECK(alike[at + k] == whole && four[at + k] == (parted && x < 60 ? 1u << k : whole));
+            }
+            CHECK(two[at / 4] == (x < 60 ? above(4, 4) == above(12, 12) ? 3u : 1u : 0u) && one[at / 4] == (x < 60 ? 1u : 0u));  // memory gets the mean, cut off
+        }
+    CHECK(split == 36);
 }
 
 // Positions that are on the screen already.
@@ -2646,6 +2687,7 @@ void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests
     tests["gpu_picture_vertices_write"] = gpu_picture_vertices_write;
     tests["gpu_picture_pixels_write"] = gpu_picture_pixels_write;
     tests["gpu_picture_tile_and_pixel"] = gpu_picture_tile_and_pixel;
+    tests["gpu_picture_which_samples"] = gpu_picture_which_samples;
     tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
     tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
     tests["gpu_surface_packs"] = gpu_surface_packs;

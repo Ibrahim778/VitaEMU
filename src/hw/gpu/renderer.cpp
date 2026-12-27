@@ -143,7 +143,8 @@ struct Renderer::Shading {
         UsseMachine::Uniforms uniforms;
     };
     std::vector<OnPipe> pipes;
-    // The same for each sample of the pixels, of a background that asks for which one it runs
+    // The same for each number that the samples it runs for can make, if it asks for them: a bit for each.
+    // For a background only those of one sample, for each of which it runs by itself.
     std::vector<OnPipe> per_sample;
     // What is to run once for all pixels but asks which tile they are in, so that it runs for every tile,
     // and what it finds. `uniforms` are what it leaves for the first tile.
@@ -197,6 +198,7 @@ struct Renderer::Picture {
     unsigned words = 1;             // of the output registers that make one pixel
     unsigned samples = 1;           // of a pixel
     bool every = false;             // memory gets all of those, not their mean
+    bool asks_samples = false;      // a triangle's program asks for which of them it runs
     // How much finer than the pixels the samples lie
     unsigned fine_x() const { return samples == 4 ? 2 : 1; }
     unsigned fine_y() const { return samples > 1 ? 2 : 1; }
@@ -319,6 +321,7 @@ struct Renderer::Tile {
     std::array<Covered, kSamples> shape;  // the same before the program takes any away, where an input is to be taken inside
     std::array<int, kSamples> sample_x, sample_y;  // of the picture
     Group group;           // that the program ran for last
+    Covered parted;        // where not one shape alone gave all the samples what is there
     std::uint32_t inside[kSamples][kTile];  // of the triangle at hand, line by line
     float texels[4][kLanes];
     unsigned words = 1;    // of a pixel
@@ -893,7 +896,7 @@ std::vector<Renderer::Page> Renderer::pages(Addr directory, std::uint32_t of) {
 }
 
 Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& words, const State* of,
-                                     TextureCache::Later& later, const Picture* own, const Background* background, bool behind) {
+                                     TextureCache::Later& later, const Picture* own, const Background* background, bool behind, unsigned samples) {
     Shading out;
     out.uniforms[UsseMachine::kBack] = behind;
     const auto place = [&](unsigned word, std::uint32_t top) { return (words[word] & 0x07FF'FFFF) << 4 | (words[1] & top ? 0x8000'0000 : 0); };
@@ -911,8 +914,8 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
     if (!fetch.has_shader || !fetch.loads.empty())
         throw GpuUnknown("a pixel program that does not start one");
     const ProgramCache::Known read = programs_.get(memory, bases, fetch.shader, false);
-    if (read.program->asks_sample && (!own || read.program->asks_where))
-        throw GpuUnknown("a pixel program that asks for which sample it runs");
+    if (read.program->asks_sample && read.program->asks_where)
+        throw GpuUnknown("a pixel program that asks for which samples and where it runs");
     out.asks_side = read.program->asks_side;
     out.uniforms[UsseMachine::kSample] = 1;
     if (out.each_tile && (read.program->asks_sample || read.program->asks_where))
@@ -1070,13 +1073,17 @@ Renderer::Shading Renderer::shading(GpuView& memory, const CodeBases& bases, con
             out.needs_there |= on.program->results[0].needs_there || on.program->results[1].needs_there;
         }
     }
-    if (read.program->asks_sample) {
+    if (own)
+        samples = own->samples;
+    if (read.program->asks_sample && samples > 1) {
         out.plain = out.as_it_was = false;
-        out.per_sample.push_back({out.program, out.uniforms});
-        for (unsigned k = 1; k < own->samples; k++) {
+        out.per_sample.resize(std::size_t{1} << samples);
+        for (std::uint32_t these = 1; these < out.per_sample.size(); these++) {
+            if (own && !std::has_single_bit(these))
+                continue;
             UsseMachine::Uniforms there = out.uniforms;
-            there[UsseMachine::kSample] = 1u << k;
-            const auto& on = out.per_sample.emplace_back(programs_.settled(read, there, corner_machines_[0]->machine).program, there);
+            there[UsseMachine::kSample] = these;
+            const auto& on = out.per_sample[these] = {programs_.settled(read, there, corner_machines_[0]->machine).program, there};
             out.needs_there |= on.program->results[0].needs_there || on.program->results[1].needs_there;
         }
     }
@@ -1520,10 +1527,11 @@ std::uint64_t Renderer::scene(Addr directory, std::uint32_t of, const Background
         if (!shades)
             continue;
         try {
-            job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later));
+            job->shaded[n].shading = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, false, picture.samples));
             if (job->shaded[n].shading->asks_side)
-                job->shaded[n].behind = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, true));
+                job->shaded[n].behind = &picture.shadings.emplace_back(shading(memory, bases, state.shader, &state, job->later, nullptr, nullptr, true, picture.samples));
             time.draw(job->shaded[n].shading->time(draw, (state.front >> 25 & 7) == 0));
+            picture.asks_samples |= !job->shaded[n].shading->per_sample.empty();
             picture.reads_memory |= job->shaded[n].shading->reads_memory;
             picture.writes_memory |= job->shaded[n].shading->writes_memory;
             job->draws[n].sprites = job->shaded[n].shading->sprites;
@@ -2042,17 +2050,41 @@ void Renderer::Tile::shade(const Shading& shading, const Triangle* t, unsigned t
         }
 }
 
-// One sample after the other, each with its own program and uniforms: a background's
+// A program that asks for which samples it runs. Where one shape gave all of a pixel's samples what is there, it runs
+// once for those that are covered, else for each by itself; a background always does that.
 template <typename After>
 void Renderer::Tile::shade_samples(const Shading& shading, const Triangle* t, unsigned tile_x, unsigned tile_y, unsigned first, unsigned last, After&& after) {
-    for (unsigned k = 0; k < samples; k++) {
-        program = shading.per_sample[k].program.get();
-        uniforms = &shading.per_sample[k].uniforms;
-        groups(shading, first, last, ~0u, [&](unsigned line) { return covered[k][line]; }, [&] {
-            run(shading, t, tile_x, tile_y, sample[k]);
-            place(k, after);
+    const std::array<Covered, kSamples> all = covered;
+    std::array<Covered, kSamples> stay{};
+    for (std::uint32_t these = 1; these < shading.per_sample.size(); these++) {
+        const bool alone = std::has_single_bit(these);
+        if (!t && !alone)
+            continue;
+        for (unsigned line = first; line <= last; line++) {
+            const std::uint32_t each = !t ? ~0u : shading.needs_there ? parted[line] : 0;
+            std::uint32_t whole = ~each;
+            for (unsigned k = 0; k < samples; k++)
+                whole &= these >> k & 1 ? all[k][line] : ~all[k][line];
+            for (unsigned k = 0; k < samples; k++)
+                covered[k][line] = these >> k & 1 ? whole | (alone ? all[k][line] & each : 0) : 0;
+        }
+        program = shading.per_sample[these].program.get();
+        uniforms = &shading.per_sample[these].uniforms;
+        const auto one = static_cast<unsigned>(std::countr_zero(these));
+        groups(shading, first, last, ~0u, [&](unsigned line) { return covered[one][line]; }, [&] {
+            run(shading, t, tile_x, tile_y, sample[one]);
+            for (unsigned k = one; k < samples; k++)
+                if (these >> k & 1)
+                    place(k, after);
+            if (shading.writes_memory)
+                hold(these);
         });
+        for (unsigned k = 0; k < samples; k++)
+            for (unsigned line = first; line <= last; line++)
+                stay[k][line] |= covered[k][line];
     }
+    for (unsigned k = 0; k < samples; k++)
+        std::copy(stay[k].begin() + first, stay[k].begin() + last + 1, covered[k].begin() + first);
 }
 
 template <typename After>
@@ -2362,6 +2394,8 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
         tile.shade(picture.background, nullptr, tile_x, tile_y, 0, kTile - 1, nothing);
     }
 
+    tile.parted.fill(picture.background.per_sample.empty() ? 0 : ~0u);
+
     // The same background under the same triangles was drawn before: then the colours are known.
     if (kept && picture.starts[here] != picture.starts[here + 1] && tile.describe(picture, here)) {
         if (const std::uint32_t* const colours = kept->find(tile.key, picture.number)) {
@@ -2554,6 +2588,12 @@ void Renderer::draw_tile(const Picture& picture, unsigned tile_x, unsigned tile_
             tile.shade(*t.shading, &t, tile_x, tile_y, upper, lower, test_group);
         else
             tile.shade(*t.shading, &t, tile_x, tile_y, upper, lower, nothing);
+        for (unsigned line = upper; line <= lower && picture.asks_samples; line++) {
+            std::uint32_t whole = ~0u, some = 0;
+            for (unsigned k = 0; k < picture.samples; k++)
+                whole &= tile.covered[k][line], some |= tile.covered[k][line];
+            tile.parted[line] = (t.shading->needs_there ? tile.parted[line] : tile.parted[line] & ~whole) | (some & ~whole);
+        }
         if (!opaque)
             tile.leave_held(held);
     }

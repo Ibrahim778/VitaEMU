@@ -149,7 +149,7 @@ private:
                                             TextureCache::Later* later);
     // own: the picture that is given this as its background, and that
     Shading shading(GpuView& memory, const CodeBases& bases, const std::array<std::uint32_t, 3>& state, const State* of, TextureCache::Later& later,
-                    const Picture* own = nullptr, const Background* background = nullptr, bool behind = false);
+                    const Picture* own = nullptr, const Background* background = nullptr, bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
     void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
     void prepare(Job& job, Hand& hand);  // its triangles, from the vertices

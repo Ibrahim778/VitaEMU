@@ -289,8 +289,7 @@ against the clock on the screen; points and lines never are), 81 the pipe, 109 t
 y in its tile, and 107 names the tile, x in the lowest byte and y in the next, both in steps of 16 pixels. The chip's
 tiles are 32 x 32 samples, so that with four samples a pixel the place in one goes up to 15, and with two only y does.
 A program that runs once for all pixels may ask for the tile too: it then runs for each tile
-(`gpu_picture_tile_and_pixel`). 84 has a bit for each sample of a pixel that the program runs for. Only the background's
-program may ask for that here, see "Samples".
+(`gpu_picture_tile_and_pixel`). 84 has a bit for each sample of a pixel that the program runs for, see "Samples".
 
 A test of floats can keep the value that it tested in a register as well (bit 20), and then also takes the lesser or
 the greater of two. `1C` with bits 38:37 set gives, for a shadow that is worked out in the program, the four pixels
@@ -614,6 +613,13 @@ middle (a program may choose another place), `0xCC44` for two, at (4, 4) and (12
 tile gives memory the mean of the samples. Each sample has its own depth, stencil and colour. A
 pixel is shaded once, at its middle, as long as the colours that are there already are the same
 in all its samples, and else once for each, with the same values.
+
+A program that asks for its samples (constant 84) can see how the chip decides that: it does not compare the
+colours, but goes by whether one shape gave the pixel all of its samples. If so the program runs once and has a bit for each
+sample that its triangle covers: 15 inside, less at an edge. Where two shapes meet in a pixel it runs once for each
+sample and has that one's bit alone, even if both gave the same colour. A dev kit has it so in all
+pixels of a picture that was drawn over two triangles, with two and with four samples (`gpu_picture_which_samples`).
+All other programs give the same either way, and for them the colours are compared.
 
 Where memory gets every sample, the background has to be taken from there for each sample by itself. Its program runs once
 for each. It is given its place in the picture from 0 to 1 (`0240000F`, a form that only the background has: the
