@@ -142,7 +142,7 @@ struct Unit {
 };
 
 // An intra macroblock with one block of coefficients, and one of plain samples.
-void video_intra() {
+TEST(video_intra) {
     BitWriter w;
     w.number(0x65, 8).number(5, 3);
     w.ue(0);                              // I_NxN
@@ -170,7 +170,7 @@ void video_intra() {
 }
 
 // Skipped macroblocks and one with two halves, over two rows; the slice ends with them.
-void video_between() {
+TEST(video_between) {
     BitWriter w;
     w.number(0x41, 8);
     w.ue(1).ue(1).code("1 0").se(3).se(-1).se(0).se(2).ue(0).ue(2);
@@ -197,7 +197,7 @@ void video_between() {
     CHECK(u.half(4, 0) == 1 && u.half(4, 1) == 2 && u.half(4, 2) == -3 && u.half(4, 3) == 4);
 }
 
-void video_bits() {
+TEST(video_bits) {
     // 00 00 03 is 00 00; the last one and what follows it are no data.
     const std::uint8_t bytes[] = {0x12, 0, 0, 3, 0x01, 0x80, 0};
     StreamBits plain(bytes, false), escaped(bytes, true);
@@ -220,13 +220,13 @@ void video_bits() {
 }
 
 // A slice with less in it than the skip to its data goes over.
-void video_hardly_there() {
+TEST(video_hardly_there) {
     Unit u;
     u.slice(AvcSlice::kI, 0, 0, {0x65, 0x80}, 7);
     CHECK(u.run(4) == 129 && u.get(0x0B) == 4);
 }
 
-void video_stops() {
+TEST(video_stops) {
     Unit u;
     const auto unreadable = [&](unsigned r) {
         try {
@@ -250,11 +250,3 @@ void video_stops() {
     CHECK(u.refuses(0x07, 6));  // a chain without an end
 }
 }  // namespace
-
-void register_video_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["video_intra"] = video_intra;
-    tests["video_between"] = video_between;
-    tests["video_bits"] = video_bits;
-    tests["video_stops"] = video_stops;
-    tests["video_hardly_there"] = video_hardly_there;
-}

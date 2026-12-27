@@ -1,5 +1,5 @@
 // The 78K0R interpreter: every instruction of the manual, with flags and clocks.
-// Registered from tests.cpp through register_k0r_tests.
+//
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -20,7 +20,7 @@ namespace {
 
 constexpr K0rMap kMaps[] = {K0rMap::First, K0rMap::After61, K0rMap::After71, K0rMap::After31};
 
-void k0r_table_counts() {
+TEST(k0r_table_counts) {
     const int rows[] = {250, 227, 243, 191};
     const int with_es[] = {79, 36, 72, 24};
     std::set<std::string> texts;
@@ -51,7 +51,7 @@ void k0r_table_counts() {
         CHECK(!k0r_decode(K0rMap::After31, static_cast<std::uint8_t>(op)));
 }
 
-void k0r_table_rows() {
+TEST(k0r_table_rows) {
     constexpr K0rMap m1 = K0rMap::First, m61 = K0rMap::After61, m71 = K0rMap::After71, m31 = K0rMap::After31;
     const struct {
         K0rMap map;
@@ -235,14 +235,14 @@ void run_cases(const std::vector<K0rCase>& cases) {
     std::printf("%zu cases\n", cases.size());
 }
 
-void k0r_transfers() { run_cases(transfer_cases()); }
+TEST(k0r_transfers) { run_cases(transfer_cases()); }
 
-void k0r_arithmetic() { run_cases(arithmetic_cases()); }
+TEST(k0r_arithmetic) { run_cases(arithmetic_cases()); }
 
-void k0r_bits() { run_cases(bit_cases()); }
-void k0r_flow() { run_cases(flow_cases()); }
+TEST(k0r_bits) { run_cases(bit_cases()); }
+TEST(k0r_flow) { run_cases(flow_cases()); }
 
-void k0r_skips() {
+TEST(k0r_skips) {
     const auto skip = [](K0rRig& rig, const char* bytes) {
         rig.cpu.set_psw(0x01);
         return rig.step(bytes);
@@ -259,7 +259,7 @@ void k0r_skips() {
     }
 }
 
-void k0r_every_opcode_has_a_case() {
+TEST(k0r_every_opcode_has_a_case) {
     std::set<std::pair<K0rMap, std::uint8_t>> covered;
     for (const auto& cases : {transfer_cases(), arithmetic_cases(), bit_cases(), flow_cases()})
         for (const K0rCase& c : cases) {
@@ -286,7 +286,7 @@ void k0r_every_opcode_has_a_case() {
 }
 
 // A read, a change and a write are one access each, of the operand's size.
-void k0r_register_devices() {
+TEST(k0r_register_devices) {
     const auto accesses = [](const char* code) {
         K0rRig rig;
         rig.rp(3, 0);
@@ -302,7 +302,7 @@ void k0r_register_devices() {
     CHECK(accesses("61DE10") == (Log{{0xF0010, 1, false}}));                      // CMPS X, [HL + byte]
 }
 
-void k0r_reset() {
+TEST(k0r_reset) {
     K0rRig rig;
     rig.flash[0] = 0x45;
     rig.flash[1] = 0x23;
@@ -327,7 +327,7 @@ void k0r_reset() {
         throws<std::logic_error>([&] { K0rCpu bad(ByteSpan(rig.flash).first(0x20000), rig.ram, rig.bus, rig.diag); }));
 }
 
-void k0r_addresses() {
+TEST(k0r_addresses) {
     {
         K0rRig rig;  // MOV A, !1234H in the mirror
         rig.flash[0x01234] = 0x5A;
@@ -376,7 +376,7 @@ void k0r_addresses() {
     }
 }
 
-void k0r_stops() {
+TEST(k0r_stops) {
     const auto stops = [](const char* code, const char* kind, const std::function<void(K0rRig&)>& before = nullptr) {
         K0rRig rig;
         rig.cpu.set_sp(0xFE00);
@@ -460,7 +460,7 @@ struct InterruptRig : K0rRig {
     Bytes stack() const { return Bytes(ram.begin() + (0xFDFC - 0xCF00), ram.begin() + (0xFE00 - 0xCF00)); }
 };
 
-void k0r_interrupt_entry() {
+TEST(k0r_interrupt_entry) {
     InterruptRig rig;
     rig.requests.waiting = {{0x0008, 2}};
     rig.code(0x12345, hex("00"));
@@ -485,7 +485,7 @@ void k0r_interrupt_entry() {
     CHECK(bad.diag.report().kind == "stack outside RAM" && bad.diag.report().pc == 0x02000);
 }
 
-void k0r_interrupt_levels() {
+TEST(k0r_interrupt_levels) {
     for (unsigned level = 0; level < 4; ++level)
         for (unsigned isp = 0; isp < 4; ++isp)
             for (const bool enabled : {true, false}) {
@@ -509,7 +509,7 @@ void k0r_interrupt_levels() {
     CHECK(same.cpu.pc() == 0x03000);
 }
 
-void k0r_interrupt_holds() {
+TEST(k0r_interrupt_holds) {
     const auto instructions_before = [](const char* code, std::uint8_t psw, bool hold = false) {
         InterruptRig rig;
         rig.code(0x02000, hex(code));
@@ -555,7 +555,7 @@ void k0r_interrupt_holds() {
     CHECK(rig.cpu.pc() == 0x02002 && rig.cpu.instructions() == 1);
 }
 
-void k0r_halt() {
+TEST(k0r_halt) {
     InterruptRig rig;
     rig.code(0x02000, hex("61ED"));
     RunResult r = rig.cpu.run(1000);
@@ -578,7 +578,7 @@ void k0r_halt() {
     CHECK(off.cpu.run(1).reason == StopReason::Budget && off.cpu.pc() == 0x02003 && off.requests.accepted.empty());
 }
 
-void k0r_brk_and_ff() {
+TEST(k0r_brk_and_ff) {
     InterruptRig rig;
     rig.code(0x0007E, hex("0040"));
     rig.code(0x04000, hex("61EC"));
@@ -602,7 +602,7 @@ void k0r_brk_and_ff() {
     CHECK(skipped.diag.report().kind == "unknown instruction" && skipped.diag.report().pc == 0x02002);
 }
 
-void k0r_same_in_slices() {
+TEST(k0r_same_in_slices) {
     struct AtInstruction500 : Requests {
         const K0rCpu* cpu = nullptr;
         std::uint32_t pc = 0;
@@ -658,7 +658,7 @@ void k0r_same_in_slices() {
 // The first instructions of the real firmware, up to the first register it writes. What
 // the stop says is an address, and nothing the flash holds.
 // A register is written, and the next instruction finds an address with it.
-void k0r_register_waits() {
+TEST(k0r_register_waits) {
     const struct {
         const char *first, *second;
         bool waits;
@@ -739,7 +739,7 @@ void k0r_register_waits() {
     CHECK((clocks(false, true) == Each{2, 1, 1} && clocks(true, true) == Each{2, 1, 1}));
 }
 
-void k0r_rom_call() {
+TEST(k0r_rom_call) {
     K0rRig rig;
     rig.cpu.set_sp(0xFE00);
     int calls = 0;
@@ -770,7 +770,7 @@ void k0r_rom_call() {
 }
 
 // A call that takes 1000 clocks and looks for interrupts each 300.
-void k0r_rom_call_takes_time() {
+TEST(k0r_rom_call_takes_time) {
     for (const std::uint64_t slice : {1, 7, 299, 10'000}) {
         InterruptRig rig;
         rig.requests.waiting.clear();
@@ -810,7 +810,7 @@ void k0r_rom_call_takes_time() {
     CHECK(rig.cpu.run(1000).reason == StopReason::Fault && rig.diag.report().kind == "unsupported call");
 }
 
-void k0r_real_start() {
+TEST(k0r_real_start) {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
@@ -833,28 +833,3 @@ void k0r_real_start() {
 }
 
 }  // namespace
-
-void register_k0r_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["k0r_table_counts"] = k0r_table_counts;
-    tests["k0r_table_rows"] = k0r_table_rows;
-    tests["k0r_reset"] = k0r_reset;
-    tests["k0r_transfers"] = k0r_transfers;
-    tests["k0r_arithmetic"] = k0r_arithmetic;
-    tests["k0r_bits"] = k0r_bits;
-    tests["k0r_flow"] = k0r_flow;
-    tests["k0r_skips"] = k0r_skips;
-    tests["k0r_every_opcode_has_a_case"] = k0r_every_opcode_has_a_case;
-    tests["k0r_interrupt_entry"] = k0r_interrupt_entry;
-    tests["k0r_interrupt_levels"] = k0r_interrupt_levels;
-    tests["k0r_interrupt_holds"] = k0r_interrupt_holds;
-    tests["k0r_halt"] = k0r_halt;
-    tests["k0r_register_waits"] = k0r_register_waits;
-    tests["k0r_brk_and_ff"] = k0r_brk_and_ff;
-    tests["k0r_same_in_slices"] = k0r_same_in_slices;
-    tests["k0r_real_start"] = k0r_real_start;
-    tests["k0r_register_devices"] = k0r_register_devices;
-    tests["k0r_addresses"] = k0r_addresses;
-    tests["k0r_stops"] = k0r_stops;
-    tests["k0r_rom_call"] = k0r_rom_call;
-    tests["k0r_rom_call_takes_time"] = k0r_rom_call_takes_time;
-}

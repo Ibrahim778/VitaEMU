@@ -1,6 +1,5 @@
 // The debug SDIO blocks and the development kit's communication processor
 // (docs/hardware/debug-sdio.md). The test plays the ARM's part, register by register.
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -126,7 +125,7 @@ Bytes packet(std::size_t size, std::uint32_t protocol = 0x100) {
     return p;
 }
 
-void debug_sdio_short_out() {
+TEST(debug_sdio_short_out) {
     Card c;
     for (std::size_t size : {16u, 0x20u, 0xE0u}) {
         c.got.clear();
@@ -137,7 +136,7 @@ void debug_sdio_short_out() {
     CHECK(!c.diag.stopped());
 }
 
-void debug_sdio_long_out() {
+TEST(debug_sdio_long_out) {
     Card c;
     for (std::size_t size : {0xE1u, 0x100u, 0x130u, 0x11000u}) {
         c.got.clear();
@@ -147,7 +146,7 @@ void debug_sdio_long_out() {
     }
 }
 
-void debug_sdio_in() {
+TEST(debug_sdio_in) {
     Card c;
     for (std::size_t size : {0x20u, 0xE0u, 0x230u, 0x11000u}) {
         c.sdio.send(3, packet(size));
@@ -165,7 +164,7 @@ void debug_sdio_in() {
     CHECK(c.kit_receives(0) == packet(0x40) && !c.diag.stopped());
 }
 
-void debug_sdio_both_ways() {
+TEST(debug_sdio_both_ways) {
     Card c;
     const Bytes out = packet(0x250), in = packet(0x180);
     c.descriptor(0, from_kit(0), 0x250, 0);
@@ -186,7 +185,7 @@ void debug_sdio_both_ways() {
     CHECK(c.got.size() == 1 && c.got[0].second == out && !c.diag.stopped());
 }
 
-void debug_sdio_interrupts() {
+TEST(debug_sdio_interrupts) {
     Card c;
     c.sdio.send(1, packet(0x20));
     c.sdio.send(2, packet(0x20));
@@ -204,7 +203,7 @@ void debug_sdio_interrupts() {
           c.read(status(2)) == 0);
 }
 
-void debug_sdio_unknown_stops() {
+TEST(debug_sdio_unknown_stops) {
     Card c;
     // Storage: the valid flag, the card's information and the windows.
     c.write(0x040, 1);
@@ -257,7 +256,7 @@ void debug_sdio_unknown_stops() {
 }
 
 // The kit writes a packet in as many transfers as it likes; what is not one stops.
-void debug_sdio_packets() {
+TEST(debug_sdio_packets) {
     Card c;
     const Bytes p = packet(0x300);
     for (auto [at, size] : {std::pair<std::size_t, std::size_t>{0, 16}, {16, 0x200}, {0x210, 0xF0}}) {
@@ -328,7 +327,7 @@ Bytes words(std::uint32_t protocol, std::initializer_list<std::uint32_t> list, s
 // DCMP's word of type and code, then the data.
 Bytes power(unsigned kind, unsigned state) { return words(0x100, {2 | 4 << 8, kind | state << 8}); }
 
-void cp_says_down() {
+TEST(cp_says_down) {
     Kit k;
     k.give(0, 1, power(0xF, 1));                                // it starts
     k.give(0, 1, power(0, 2));                                  // another state of its power
@@ -349,7 +348,7 @@ void cp_says_down() {
     CHECK(k.alarms == 2 && !k.diag.stopped());
 }
 
-void cp_echoes() {
+TEST(cp_echoes) {
     Kit k;
     Bytes echo = deci4p::packet(deci4p::kHeader + 8 + 32, 0xA000, 0x6000, 0x100);
     wr32(echo, 16, 1);
@@ -365,7 +364,7 @@ void cp_echoes() {
     CHECK(!k.diag.stopped());
 }
 
-void cp_answers_cpup() {
+TEST(cp_answers_cpup) {
     Kit k;
     k.give(1, 0, words(0x3000, {0x00, 0, 41}));  // the version
     k.wait();
@@ -390,7 +389,7 @@ void cp_answers_cpup() {
 }
 
 // The user's time is kept as a difference to the clock's own; or the clock itself is set.
-void cp_clock_set() {
+TEST(cp_clock_set) {
     Kit k;
     const auto ask = [&](std::initializer_list<std::uint32_t> list) {
         k.give(1, 0, words(0x3000, list));
@@ -419,7 +418,7 @@ void cp_clock_set() {
 }
 
 // What the updater orders of the kit's power: hold it, let it go, off, off and on again.
-void cp_switches_power() {
+TEST(cp_switches_power) {
     Kit k;
     std::vector<bool> went;
     k.cp.on_power = [&](bool restart) {
@@ -453,7 +452,7 @@ void cp_switches_power() {
 
 // The kit brings the CP a program of its own. It is taken in pieces, and with the last order the CP installs it:
 // the kit goes off for that, and comes on again if it said so before.
-void cp_takes_its_update() {
+TEST(cp_takes_its_update) {
     const Bytes program = [] {
         Bytes b(0x10000 + 0x123);
         for (std::size_t i = 0; i < b.size(); i++)
@@ -536,7 +535,7 @@ void cp_takes_its_update() {
     CHECK(stops([&](Updated& u) { u.ask({0x04, 0, 1, u.context, 0, 16}); }));  // no data in it
 }
 
-void cp_unknown_cpup_stops() {
+TEST(cp_unknown_cpup_stops) {
     for (std::uint32_t code : {0x02u, 0x0Eu, 0x14u, 0x16u, 0x100u}) {
         Kit k;
         k.give(1, 0, words(0x3000, {code, 0, 1, code == 0x0E ? 7u : 0u}));
@@ -545,7 +544,7 @@ void cp_unknown_cpup_stops() {
     }
 }
 
-void cp_takes_notices() {
+TEST(cp_takes_notices) {
     Kit k;
     k.give(1, 0, words(0x2000, {6 | 1 << 8, 0, 0}));  // TSMP: a notice
     for (unsigned core = 0; core < 4; core++)
@@ -583,7 +582,7 @@ struct KitWithPc : Kit {
 };
 
 // The kit sleeps only once its links are down, and asks for them again when it wakes.
-void cp_kit_sleeps() {
+TEST(cp_kit_sleeps) {
     for (bool pc : {false, true}) {
         KitWithPc k;
         k.give(1, 0, power(0, 1));
@@ -624,7 +623,7 @@ void cp_kit_sleeps() {
     }
 }
 
-void cp_says_up() {
+TEST(cp_says_up) {
     KitWithPc k;
     k.give(1, 0, power(0, 1));
     k.give(0, 2, notice(0x90030082, true));
@@ -655,7 +654,7 @@ void cp_says_up() {
 
 // A PC that comes is told of at once on each link that is there, whether the kit has said yet that
 // it is ready or not. The kernel's own count as up without.
-void cp_up_before_ready() {
+TEST(cp_up_before_ready) {
     KitWithPc k;
     k.give(0, 1, power(0xF, 1));
     k.give(1, 0, power(0xF, 1));
@@ -677,7 +676,7 @@ void cp_up_before_ready() {
     CHECK(later.sent.size() == 1 && later.sent[0].packet == connection(true) && !later.diag.stopped());
 }
 
-void cp_passes_packets() {
+TEST(cp_passes_packets) {
     KitWithPc k;
     k.give(1, 0, power(0, 1));
     k.cp.pc(true);
@@ -731,7 +730,7 @@ void cp_passes_packets() {
 
 // A start order has no answer. The kit repeats its notices when the connection comes up, and only
 // those show what was started before; an order for a repeated notice counts.
-void deci4p_starter() {
+TEST(deci4p_starter) {
     deci4p::Starter s(0x24000);
     const auto state = [](std::uint32_t protocol, std::uint32_t bits) {
         Bytes n = notice(protocol, true);
@@ -807,7 +806,7 @@ Controls holding(std::uint32_t buttons) {
     return c;
 }
 
-void pc_controller_presses() {
+TEST(pc_controller_presses) {
     KitWithController k;
     k.give(1, 0, power(0xF, 1));  // it starts, and may be long about it
     CHECK(k.presses().empty() && k.starts == 0);
@@ -832,7 +831,7 @@ void pc_controller_presses() {
 }
 
 // The kit lets go of what it hears nothing more about for a minute.
-void pc_controller_holds() {
+TEST(pc_controller_holds) {
     KitWithController k;
     k.ready();
     k.pc.controls(holding(button::up));
@@ -844,7 +843,7 @@ void pc_controller_holds() {
 }
 
 // The kit has room for one request, and refuses the next one until its answer has gone.
-void pc_controller_one_at_a_time() {
+TEST(pc_controller_one_at_a_time) {
     KitWithController k;
     k.ready();
     (void)k.presses();
@@ -878,7 +877,7 @@ void pc_controller_one_at_a_time() {
     CHECK(k.presses(200).size() == 1 && k.presses().empty());
 }
 
-void pc_controller_waits() {
+TEST(pc_controller_waits) {
     KitWithController k;
     k.pc.controls(holding(button::start));
     CHECK(k.presses().empty());  // the kit has not started yet
@@ -923,7 +922,7 @@ void pc_controller_waits() {
     CHECK(woken.presses().size() == 1 && woken.ups == 1 && woken.starts == 0);
 }
 
-void pc_controller_refused() {
+TEST(pc_controller_refused) {
     KitWithController k;
     k.ready();
     k.result = 7;
@@ -934,7 +933,7 @@ void pc_controller_refused() {
 
 // ---------------------------------------------------------------- the port for the PC
 
-void kit_packets_split() {
+TEST(kit_packets_split) {
     Bytes buffer;
     CHECK(!deci4p::take_packet(buffer));
     const Bytes a = packet(0x30), b = packet(0x11000);
@@ -993,7 +992,7 @@ struct PortWorld {
     }
 };
 
-void kit_port_local_only() {
+TEST(kit_port_local_only) {
     PortWorld w;
     CHECK(w.port.port() != 0);
     CHECK(throws<std::runtime_error>([&] { KitPort second(w.port.port(), [](const std::string&) {}); }));
@@ -1022,7 +1021,7 @@ void kit_port_local_only() {
     CHECK(back.state() == NetStream::State::Open);
 }
 
-void kit_port_connects() {
+TEST(kit_port_connects) {
     PortWorld w;
     w.switch_on();
     w.kit->give(1, 0, power(0, 1));
@@ -1062,7 +1061,7 @@ void kit_port_connects() {
     CHECK(w.read(pc, ready.size()) == ready && w.read(pc, again.size()) == again);
 }
 
-void kit_port_bad_packet() {
+TEST(kit_port_bad_packet) {
     PortWorld w;
     w.switch_on();
     w.kit->give(1, 0, power(0, 1));
@@ -1092,7 +1091,7 @@ Bytes text_packet(std::uint32_t protocol, std::uint16_t port, std::uint8_t kind,
     return p;
 }
 
-void kit_tool_text() {
+TEST(kit_tool_text) {
     std::vector<std::string> lines;
     KitText text([&](const std::string& line) { lines.push_back(line); });
     text.packet(text_packet(0x90030080, 0x8000, 0, 0, "one\ntw"));
@@ -1135,7 +1134,7 @@ void kit_tool_text() {
 }
 
 // The text of programs comes only once the PC has started it.
-void kit_tool_starts_text() {
+TEST(kit_tool_starts_text) {
     const auto state = [](std::uint32_t protocol, std::uint32_t bits) {
         Bytes p = notice(protocol, true);
         p[36] = static_cast<std::uint8_t>(bits);
@@ -1152,7 +1151,7 @@ void kit_tool_starts_text() {
 
 // ---------------------------------------------------------------- DMA to the block
 
-void dmac_to_debug_sdio() {
+TEST(dmac_to_debug_sdio) {
     Diagnostics diag;
     Bus bus;
     Scheduler scheduler;
@@ -1215,7 +1214,7 @@ void dmac_to_debug_sdio() {
 }
 
 // The other way: the driver asks for DMA in its reply, and reads the FIFO in whole blocks.
-void dmac_from_debug_sdio() {
+TEST(dmac_from_debug_sdio) {
     Diagnostics diag;
     Bus bus;
     Scheduler scheduler;
@@ -1314,7 +1313,7 @@ struct PrivateRig {
 };
 
 // Down from what was written, 333 ticks to 2 us, and at 0 it stays. Each core has its own.
-void private_timer_counts() {
+TEST(private_timer_counts) {
     PrivateRig p;
     p.w(0, 1000);
     CHECK(p.r(0) == 1000 && p.r(4) == 1000);
@@ -1367,7 +1366,7 @@ void private_timer_counts() {
 }
 
 // With bit 1 it goes round: a round is one tick more than what it is loaded with.
-void private_timer_rounds() {
+TEST(private_timer_rounds) {
     PrivateRig p;
     p.w(0, 332);
     p.w(8, 7);
@@ -1405,7 +1404,7 @@ void private_timer_rounds() {
 
 // The watchdog is a second one of these until it is told to guard: then only a load feeds it, two words end that, and
 // at 0 it asks for a reset.
-void private_watchdog() {
+TEST(private_watchdog) {
     PrivateRig p;
     p.core = 2;
     p.w(0x20, 333);
@@ -1442,7 +1441,7 @@ void private_watchdog() {
 }
 
 // The global timer counts from what was written, while it is on: 333 ticks to 2 us.
-void global_timer_counts() {
+TEST(global_timer_counts) {
     GlobalRig g;
     g.scheduler.advance(1'000'000);
     CHECK(g.r(8) == 0 && g.r(0) == 0);
@@ -1489,7 +1488,7 @@ void global_timer_counts() {
 }
 
 // Each core has a comparator of its own for the one count.
-void global_timer_comparators() {
+TEST(global_timer_comparators) {
     GlobalRig g;
     g.w(0x10, 333);
     g.w(0x14, 0);
@@ -1553,7 +1552,7 @@ void global_timer_comparators() {
 
 // The timebase counts 333 to a microsecond while its control is on, and holds while off. It
 // starts from the two words beside the control: that is how it goes on after a sleep.
-void perf_monitor_timebase() {
+TEST(perf_monitor_timebase) {
     Picoseconds now = 5'000'000;
     PerfMonitor monitor([&] { return now; });
     CHECK(monitor.read(0x10BC, 4) == 0 && monitor.read(0x88, 4) == 0);
@@ -1592,7 +1591,7 @@ void perf_monitor_timebase() {
 
 // Two banks of sixteen registers take marks for a trace: from programs, and from the GPU's
 // microkernel. Nothing is traced, so they go nowhere.
-void perf_monitor_marks() {
+TEST(perf_monitor_marks) {
     PerfMonitor monitor([] { return Picoseconds{0}; });
     for (Addr bank : {0x0u, 0x1000u}) {
         for (Addr at = bank; at < bank + 0x40; at += 4)
@@ -1605,46 +1604,3 @@ void perf_monitor_marks() {
 }
 
 }  // namespace
-
-void register_devkit_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["debug_sdio_short_out"] = debug_sdio_short_out;
-    tests["debug_sdio_long_out"] = debug_sdio_long_out;
-    tests["debug_sdio_in"] = debug_sdio_in;
-    tests["debug_sdio_both_ways"] = debug_sdio_both_ways;
-    tests["debug_sdio_interrupts"] = debug_sdio_interrupts;
-    tests["debug_sdio_unknown_stops"] = debug_sdio_unknown_stops;
-    tests["debug_sdio_packets"] = debug_sdio_packets;
-    tests["cp_says_down"] = cp_says_down;
-    tests["cp_echoes"] = cp_echoes;
-    tests["cp_answers_cpup"] = cp_answers_cpup;
-    tests["cp_clock_set"] = cp_clock_set;
-    tests["cp_switches_power"] = cp_switches_power;
-    tests["cp_takes_its_update"] = cp_takes_its_update;
-    tests["cp_unknown_cpup_stops"] = cp_unknown_cpup_stops;
-    tests["cp_takes_notices"] = cp_takes_notices;
-    tests["cp_says_up"] = cp_says_up;
-    tests["cp_kit_sleeps"] = cp_kit_sleeps;
-    tests["cp_up_before_ready"] = cp_up_before_ready;
-    tests["cp_passes_packets"] = cp_passes_packets;
-    tests["kit_packets_split"] = kit_packets_split;
-    tests["deci4p_starter"] = deci4p_starter;
-    tests["pc_controller_presses"] = pc_controller_presses;
-    tests["pc_controller_holds"] = pc_controller_holds;
-    tests["pc_controller_one_at_a_time"] = pc_controller_one_at_a_time;
-    tests["pc_controller_waits"] = pc_controller_waits;
-    tests["pc_controller_refused"] = pc_controller_refused;
-    tests["kit_port_local_only"] = kit_port_local_only;
-    tests["kit_port_connects"] = kit_port_connects;
-    tests["kit_port_bad_packet"] = kit_port_bad_packet;
-    tests["kit_tool_text"] = kit_tool_text;
-    tests["kit_tool_starts_text"] = kit_tool_starts_text;
-    tests["dmac_to_debug_sdio"] = dmac_to_debug_sdio;
-    tests["dmac_from_debug_sdio"] = dmac_from_debug_sdio;
-    tests["perf_monitor_timebase"] = perf_monitor_timebase;
-    tests["perf_monitor_marks"] = perf_monitor_marks;
-    tests["global_timer_counts"] = global_timer_counts;
-    tests["global_timer_comparators"] = global_timer_comparators;
-    tests["private_timer_counts"] = private_timer_counts;
-    tests["private_timer_rounds"] = private_timer_rounds;
-    tests["private_watchdog"] = private_watchdog;
-}

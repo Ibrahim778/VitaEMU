@@ -2,8 +2,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -66,7 +64,7 @@ std::uint32_t bits(const std::array<std::uint8_t, 16>& reg, unsigned offset, uns
 
 constexpr std::uint32_t kStatusErrors = 0xFDFFE008;  // what second_loader treats as an error
 
-void emmc_card_identification() {
+TEST(emmc_card_identification) {
     CardRig rig;
     EmmcCard::Reply r = rig.ok(0, 0);
     CHECK(r.kind == EmmcCard::Kind::None && rig.card.state() == EmmcCard::State::Idle);
@@ -96,7 +94,7 @@ void emmc_card_identification() {
     CHECK(rig.card.state() == EmmcCard::State::Idle);
 }
 
-void emmc_card_ext_csd() {
+TEST(emmc_card_ext_csd) {
     CardRig rig;
     rig.select();
     const EmmcCard::Reply r = rig.ok(8, 0);
@@ -111,7 +109,7 @@ void emmc_card_ext_csd() {
 
 // The kernel boot loader first asks whether it has an SD or SDIO card. A card that is
 // neither says nothing, and is none the worse for it.
-void emmc_card_not_an_sd_card() {
+TEST(emmc_card_not_an_sd_card) {
     CardRig rig;
     const auto silent = [&](unsigned index, std::uint32_t arg) {
         EmmcCard::Reply r;
@@ -128,7 +126,7 @@ void emmc_card_not_an_sd_card() {
     CHECK(rig.ok(8, 0).data.size() == 512);  // the same number, now an MMC card's EXT_CSD
 }
 
-void emmc_card_switch_and_status() {
+TEST(emmc_card_switch_and_status) {
     CardRig rig;
     rig.select();
     EmmcCard::Reply r = rig.ok(16, 0x200);
@@ -147,7 +145,7 @@ void emmc_card_switch_and_status() {
     CHECK(rig.card.ext_csd(175) == 0 && rig.card.ext_csd(183) == 0 && rig.card.ext_csd(185) == 0);
 }
 
-void emmc_card_reads() {
+TEST(emmc_card_reads) {
     CardRig rig;
     rig.select();
     EmmcCard::Reply r = rig.ok(17, 5);
@@ -168,7 +166,7 @@ void emmc_card_reads() {
     CHECK((rig.ok(13, 0x10000).word & kStatusErrors) == 0);
 }
 
-void emmc_card_unknown_stops() {
+TEST(emmc_card_unknown_stops) {
     const auto stops = [](unsigned index, std::uint32_t arg, bool selected, const char* text) {
         CardRig rig;
         if (selected)
@@ -285,7 +283,7 @@ struct HostRig {
     }
 };
 
-void sdif_reset_and_clock() {
+TEST(sdif_reset_and_clock) {
     HostRig rig;
     // sdifSoftResetAndWaitCardDetect, as written.
     rig.w(0x2F, 1, 1);
@@ -322,7 +320,7 @@ void sdif_reset_and_clock() {
     CHECK((empty.r(0x24, 4) & 0x30000) == 0x20000);
 }
 
-void sdif_command_status_bits() {
+TEST(sdif_command_status_bits) {
     HostRig rig;
     // CMD0: no response; command complete only.
     CHECK(rig.cmd(0, 0, 0x00) == 0x0001);
@@ -373,7 +371,7 @@ void sdif_command_status_bits() {
     CHECK(std::string(mmc.host->name()) == "sdif0" && std::string(Sdif(mmc.bus, mmc.diag, "sdif1").name()) == "sdif1");
 }
 
-void sdif_pio_read() {
+TEST(sdif_pio_read) {
     HostRig rig;
     rig.select();
     // CMD8 as the loader sends it: block size with the boundary bits, count 0, read.
@@ -413,7 +411,7 @@ void sdif_pio_read() {
     CHECK(!rig.bus.read(kHost + 0x20, 4, none));
 }
 
-void sdif_adma_read() {
+TEST(sdif_adma_read) {
     HostRig rig;
     rig.select();
     const Addr table = kRam + 0x400;
@@ -441,7 +439,7 @@ void sdif_adma_read() {
 }
 
 // Data for the card, both ways it can go, and the interrupt that says so.
-void sdif_writes() {
+TEST(sdif_writes) {
     HostRig rig;
     rig.select();
     rig.w(0x38, 2, 0x0013);
@@ -497,7 +495,7 @@ void sdif_writes() {
 
 // With a clock, data take the time that the bus needs, and a read that does not go on where
 // the last one ended waits for the card first.
-void sdif_takes_time() {
+TEST(sdif_takes_time) {
     HostRig rig;
     Scheduler scheduler;
     unsigned alarms = 0;
@@ -647,7 +645,7 @@ void sdif_takes_time() {
     CHECK(other.diag.stopped() && other.diag.report().detail.find("CMD17: sent while") == 0);
 }
 
-void scratch_block_device() {
+TEST(scratch_block_device) {
     const auto base = std::make_shared<MemoryBlockDevice>(8);
     base->write(2, 1, sector_pattern(2));
     ScratchBlockDevice scratch(base);
@@ -661,7 +659,7 @@ void scratch_block_device() {
 }
 
 // With time_commands a command and its answer take their bits: nothing is there before.
-void sdif_commands_take_time() {
+TEST(sdif_commands_take_time) {
     HostRig rig;
     Scheduler scheduler;
     unsigned alarms = 0;
@@ -734,7 +732,7 @@ void sdif_commands_take_time() {
     CHECK(empty.r(0x32, 2) == 1 && alone.now() / 1000 == 112 * 1000 / 48);
 }
 
-void sdif_adma_bad_table() {
+TEST(sdif_adma_bad_table) {
     const auto stops = [](const char* text, auto&& prepare, std::uint32_t count) {
         HostRig rig;
         rig.select();
@@ -786,7 +784,7 @@ void sdif_adma_bad_table() {
     }
 }
 
-void sdif_unknown_register_stops() {
+TEST(sdif_unknown_register_stops) {
     const auto faults = [](Addr offset, unsigned size, bool write) {
         HostRig rig;
         std::uint32_t v = 0;
@@ -826,22 +824,3 @@ void sdif_unknown_register_stops() {
 }
 
 }  // namespace
-
-void register_storage_hw_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["emmc_card_identification"] = emmc_card_identification;
-    tests["emmc_card_ext_csd"] = emmc_card_ext_csd;
-    tests["emmc_card_not_an_sd_card"] = emmc_card_not_an_sd_card;
-    tests["emmc_card_switch_and_status"] = emmc_card_switch_and_status;
-    tests["emmc_card_reads"] = emmc_card_reads;
-    tests["emmc_card_unknown_stops"] = emmc_card_unknown_stops;
-    tests["sdif_reset_and_clock"] = sdif_reset_and_clock;
-    tests["sdif_command_status_bits"] = sdif_command_status_bits;
-    tests["sdif_pio_read"] = sdif_pio_read;
-    tests["sdif_adma_read"] = sdif_adma_read;
-    tests["sdif_writes"] = sdif_writes;
-    tests["sdif_takes_time"] = sdif_takes_time;
-    tests["sdif_commands_take_time"] = sdif_commands_take_time;
-    tests["scratch_block_device"] = scratch_block_device;
-    tests["sdif_adma_bad_table"] = sdif_adma_bad_table;
-    tests["sdif_unknown_register_stops"] = sdif_unknown_register_stops;
-}

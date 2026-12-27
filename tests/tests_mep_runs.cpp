@@ -406,16 +406,16 @@ void alike(Kind kind, bool translated = false) {
     CHECK((blocks > 1000) == (translated && CodeMemory::possible()));
 }
 
-void mep_runs_core() { alike(Kind::Core); }
-void mep_runs_bundles() { alike(Kind::Bundles); }
-void mep_runs_swapped_lanes() { alike(Kind::SwappedLanes); }
-void mep_translated_core() { alike(Kind::Core, true); }
-void mep_translated_bundles() { alike(Kind::Bundles, true); }
-void mep_translated_swapped_lanes() { alike(Kind::SwappedLanes, true); }
+TEST(mep_runs_core) { alike(Kind::Core); }
+TEST(mep_runs_bundles) { alike(Kind::Bundles); }
+TEST(mep_runs_swapped_lanes) { alike(Kind::SwappedLanes); }
+TEST(mep_translated_core) { alike(Kind::Core, true); }
+TEST(mep_translated_bundles) { alike(Kind::Bundles, true); }
+TEST(mep_translated_swapped_lanes) { alike(Kind::SwappedLanes, true); }
 
 // Every row of the instruction table by itself, with operands at random: once so that it is within
 // a translated block, between two others.
-void mep_translated_every_instruction() {
+TEST(mep_translated_every_instruction) {
     const AtOnce at_once;
     for (Kind kind : {Kind::Core, Kind::SwappedLanes, Kind::Bundles}) {
         std::unique_ptr<Core> cores[2];
@@ -513,7 +513,7 @@ void mep_translated_every_instruction() {
 // The vector unit: bundles of operations at random in both slots, on numbers where something
 // happens at the ends. Every operation there is has to come up, and none of them may be left to the
 // interpreter's functions but those named here.
-void mep_translated_vector_unit() {
+TEST(mep_translated_vector_unit) {
     const AtOnce at_once;
     std::mt19937 random(5);
     const auto any = [&](std::uint32_t most) { return static_cast<std::uint32_t>(random()) % most; };
@@ -652,7 +652,7 @@ void mep_translated_vector_unit() {
 }
 
 // A program at the very beginning of memory, entered at every instruction of it.
-void mep_runs_from_zero() {
+TEST(mep_runs_from_zero) {
     for (Kind kind : {Kind::Core, Kind::SwappedLanes}) {
         Core core(kind);
         Asm a(kVectors);
@@ -673,15 +673,3 @@ void mep_runs_from_zero() {
 }
 
 }  // namespace
-
-void register_mep_run_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mep_runs_core"] = mep_runs_core;
-    tests["mep_runs_bundles"] = mep_runs_bundles;
-    tests["mep_runs_swapped_lanes"] = mep_runs_swapped_lanes;
-    tests["mep_runs_from_zero"] = mep_runs_from_zero;
-    tests["mep_translated_core"] = mep_translated_core;
-    tests["mep_translated_bundles"] = mep_translated_bundles;
-    tests["mep_translated_swapped_lanes"] = mep_translated_swapped_lanes;
-    tests["mep_translated_every_instruction"] = mep_translated_every_instruction;
-    tests["mep_translated_vector_unit"] = mep_translated_vector_unit;
-}

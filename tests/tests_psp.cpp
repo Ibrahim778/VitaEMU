@@ -1,7 +1,6 @@
 // The PSP side: its address space, system devices, lines, DMA and display (src/hw/psp). The
 // ARM's part is played here; where the core runs, it runs small programs of ours.
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,7 +99,7 @@ void set(Asm& a, Addr at, std::uint32_t value) {
     a.sw(t1, 0, t0);
 }
 
-void psp_memories() {
+TEST(psp_memories) {
     Rig rig;
     rig.banks();
     // One word, seen from both sides through each window.
@@ -154,7 +153,7 @@ void psp_memories() {
     CHECK(rig.diag.stopped() && rig.diag.report().detail.find("08000000") != std::string::npos);
 }
 
-void psp_refusals() {
+TEST(psp_refusals) {
     {
         Rig rig;  // the SRAM is the PSP's alone while the access mode is 0
         rig.aw(kRegbus + 4, 0);
@@ -212,7 +211,7 @@ void psp_refusals() {
     CHECK(keyed.pr(pspmap::interrupts) & 1u << pspirq::kirk);
 }
 
-void psp_system() {
+TEST(psp_system) {
     Rig rig;
     CHECK(rig.pr(pspmap::sysreg) == 0);  // no cause of an NMI
     rig.pw(pspmap::sysreg + 4, ~0u);     // and all of them cleared
@@ -297,7 +296,7 @@ void psp_system() {
     CHECK(again.pr(pspmap::sysreg + 0x4C) == 0);
 }
 
-void psp_power() {
+TEST(psp_power) {
     Rig rig;
     rig.banks();
     Asm a(kBoot);  // counts for ever
@@ -335,7 +334,7 @@ void psp_power() {
 }
 
 // Reset of the SonyRegbus: its access words are as after power-on.
-void psp_regbus_reset() {
+TEST(psp_regbus_reset) {
     Rig rig;
     for (Addr at = 0; at < 0x10; at += 4) {
         CHECK(rig.ar(kRegbus + at) == 4);
@@ -357,7 +356,7 @@ void psp_regbus_reset() {
 }
 
 // The chip's serial number: this console's own, made of what the console is told apart by.
-void psp_serial() {
+TEST(psp_serial) {
     const auto of = [](Rig& r, std::uint8_t seed) {
         r.kermit.set_keys(KeyStore{}, Bytes(16, seed));
         const std::uint64_t low = r.pr(pspmap::sysreg + 0x90);
@@ -375,7 +374,7 @@ void psp_serial() {
     CHECK(none.stops([&] { none.pr(pspmap::sysreg + 0x90); }, "serial number"));
 }
 
-void psp_lines() {
+TEST(psp_lines) {
     Rig rig;
     rig.kermit.set_hold(true);
     rig.kermit.set_reset(false);
@@ -432,7 +431,7 @@ void psp_lines() {
     CHECK(core.raised == std::vector<unsigned>{5});
 }
 
-void psp_timers() {
+TEST(psp_timers) {
     Rig rig;
     const Addr t2 = pspmap::timers + 0x20, copy = pspmap::timers + 0x120;
     rig.pw(t2, 0x80000000);  // as the driver takes a timer
@@ -494,7 +493,7 @@ void psp_timers() {
 
 // A program that polls a timer's word, which also takes the rounds, gets no further and no
 // less far than one that polls the copy of it: looking does not break up the core's turn.
-void psp_timer_poll() {
+TEST(psp_timer_poll) {
     const auto cycles = [](Addr word, bool rounds_too) {
         Rig rig;
         rig.banks();
@@ -523,7 +522,7 @@ void psp_timer_poll() {
     cycles(pspmap::timers, true);
 }
 
-void psp_system_time() {
+TEST(psp_system_time) {
     Rig rig;
     const Addr t = pspmap::system_time;
     const auto due = [&] { return (rig.pr(pspmap::interrupts) & 1u << pspirq::system_time) != 0; };
@@ -568,7 +567,7 @@ void psp_system_time() {
 
 // With be_exact the second and the last mirror of the video RAM have its depth buffers in the order of their rows,
 // for the core, whatever the size, and for copies.
-void psp_mirrors() {
+TEST(psp_mirrors) {
     Rig rig;
     rig.banks();
     constexpr Addr kOdd = pspmap::edram + pspmap::edram_size, kWide = pspmap::edram + 3 * pspmap::edram_size;
@@ -620,7 +619,7 @@ void psp_mirrors() {
     CHECK(rig.stops([&] { rig.pr(kWide); }, "order"));
 }
 
-void psp_dma() {
+TEST(psp_dma) {
     Rig rig;
     rig.banks();
     const Addr list = pspmap::main + 0x1000, src = pspmap::main + 0x2000, dst = pspmap::main + 0x8000;
@@ -676,7 +675,7 @@ void psp_dma() {
 
 // With take_time a copy is over when the bus can have done it: at 111 MHz, 126, 222, 308 and 240 million bytes a
 // second, as they were measured on a PSP.
-void psp_dma_takes_time() {
+TEST(psp_dma_takes_time) {
     Rig rig;
     rig.banks();
     rig.kermit.take_time();
@@ -749,7 +748,7 @@ void lcdc_on(Rig& rig) {
     rig.pw(pspmap::lcdc, 3);
 }
 
-void psp_line_timer() {
+TEST(psp_line_timer) {
     Rig rig;
     const Addr t = pspmap::line_timer;
     const auto start = [&](Rig& r) {  // as the display driver does
@@ -809,7 +808,7 @@ void lcd_dma_start(Rig& rig, Addr buffer) {
 
 // The driver's way to switch the PSP off: its two ports stopped, then the banks emptied under
 // the running core, then the power. The core must not get at a memory that has gone.
-void psp_ports() {
+TEST(psp_ports) {
     Rig rig;
     rig.banks();
     unsigned let_go = 0;
@@ -876,7 +875,7 @@ void psp_ports() {
     CHECK(secure.stops([&] { secure.aw(kGrab + 0x200, 0xC0); }, "0x200"));
 }
 
-void psp_display() {
+TEST(psp_display) {
     Rig rig;
     rig.banks();
     const Addr picture = pspmap::main + 0x100000, buffer = kDram + 0x1000;
@@ -949,7 +948,7 @@ void psp_display() {
 
 // Count goes on while the core is halted and not run: the time it slept is made up when
 // something wakes it.
-void psp_sleep_counts() {
+TEST(psp_sleep_counts) {
     Rig rig;
     rig.banks();
     Asm a(kBoot);
@@ -978,7 +977,7 @@ void psp_sleep_counts() {
 
 // The PSP brings its display in step with the ARM's over line 10: it switches the
 // controller off, asks, waits for the answer and switches it on.
-void psp_in_step() {
+TEST(psp_in_step) {
     Rig rig;
     lcdc_on(rig);
     Asm a(kBoot);
@@ -1009,7 +1008,7 @@ void psp_in_step() {
 
 // Stage 3's aim: the ARM's part played, a PSP program that shows a picture, and the picture
 // in the ARM's buffer 60 times a second.
-void psp_picture_to_arm() {
+TEST(psp_picture_to_arm) {
     Rig rig;
     rig.banks();  // compat.c's four windows
     const Addr buffer = kDram;
@@ -1054,27 +1053,3 @@ void psp_picture_to_arm() {
 }
 
 }  // namespace
-
-void register_psp_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(psp_memories);
-    T(psp_refusals);
-    T(psp_system);
-    T(psp_power);
-    T(psp_lines);
-    T(psp_timers);
-    T(psp_timer_poll);
-    T(psp_system_time);
-    T(psp_line_timer);
-    T(psp_ports);
-    T(psp_regbus_reset);
-    T(psp_serial);
-    T(psp_dma);
-    T(psp_mirrors);
-    T(psp_dma_takes_time);
-    T(psp_display);
-    T(psp_sleep_counts);
-    T(psp_in_step);
-    T(psp_picture_to_arm);
-#undef T
-}

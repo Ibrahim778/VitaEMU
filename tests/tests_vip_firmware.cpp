@@ -300,10 +300,8 @@ void second_firmware(Coding coding, unsigned rows = kHeight * 16, bool timed = f
 
 }  // namespace
 
-void register_vip_firmware_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["vip_second_firmware"] = [] { second_firmware(Coding::Frames); };
-    tests["vip_second_firmware_timed"] = [] { second_firmware(Coding::Frames, kHeight * 16, true); };
-    tests["vip_second_firmware_fields"] = [] { second_firmware(Coding::Fields); };
-    tests["vip_second_firmware_broken"] = [] { second_firmware(Coding::Frames, 16); };
-    tests["vip_second_firmware_pairs"] = [] { second_firmware(Coding::Pairs); };
-}
+TEST(vip_second_firmware) { second_firmware(Coding::Frames); }
+TEST(vip_second_firmware_timed) { second_firmware(Coding::Frames, kHeight * 16, true); }
+TEST(vip_second_firmware_fields) { second_firmware(Coding::Fields); }
+TEST(vip_second_firmware_broken) { second_firmware(Coding::Frames, 16); }
+TEST(vip_second_firmware_pairs) { second_firmware(Coding::Pairs); }

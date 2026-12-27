@@ -99,7 +99,7 @@ struct Case {
     double slack = 0.6;
 };
 
-void allegrex_clock_integer() {
+TEST(allegrex_clock_integer) {
 #define BODY [](Asm & a, [[maybe_unused]] const std::string& l)
     const Case cases[] = {{"addu, addu", 2, BODY{a.addu(t0, t0, t1);
     a.addu(t0, t0, t1);
@@ -215,7 +215,7 @@ for (const Case& c : cases)
     near(c.what, clocks(c.body), c.measured, c.slack);
 }
 
-void allegrex_clock_fpu() {
+TEST(allegrex_clock_fpu) {
     const Case cases[] = {{"six of add.s", 6, BODY{for (int reg = 10; reg < 16; reg++) a.add_s(reg, 5, 6);
 }
 }
@@ -276,7 +276,7 @@ int S(int m, int c, int r) { return Asm::S(m, c, r); }
 int C(int m, int c) { return Asm::C(m, c); }
 int M(int m) { return Asm::M(m); }
 
-void allegrex_clock_vectors() {
+TEST(allegrex_clock_vectors) {
     constexpr std::uint32_t vadd = 0x60000000, vdiv = 0x63800000, vcmp = 0x6C000000, vmov = 0xD0000000,
                             vsin = 0xD0120000, vmmul = 0xF0000000, vtfm4 = 0xF1800000, vcrsp = 0xF2800000,
                             vmmov = 0xF3800000, vmscl = 0xF2000000, vcmovt = 0xD2A00000, vdot = 0x64800000,
@@ -402,7 +402,7 @@ double over_memory(std::uint32_t from, int step, int turns, const std::function<
     return static_cast<double>(rig.reach(a.address_of("end")) - began) / turns - 5;  // addiu, a branch of 3, addu
 }
 
-void allegrex_clock_memory() {
+TEST(allegrex_clock_memory) {
     const auto load = [](Asm& a) { a.lw(t3, 0, t0); };
     const auto store = [](Asm& a) { a.sw(t3, 0, t0); };
     near("a load of a line that is there", over_memory(kData, 0, 2000, load), 1, 0.1);
@@ -442,7 +442,7 @@ void allegrex_clock_memory() {
 }
 
 // Straight code that is never in the cache: 4.5 clocks for each instruction. Around the cache: 40.
-void allegrex_clock_code() {
+TEST(allegrex_clock_code) {
     Rig rig;
     Asm a(kMain);
     for (int n = 0; n < 8000; n++)
@@ -460,7 +460,7 @@ void allegrex_clock_code() {
 // Three whole programs that were timed on a PSP. What the compiler made of them there is not published, so these are
 // loops of ours that do the same, and only come close. Their data has just been written, as a program that times
 // itself has to do first: the lines that its loop sends away are changed ones.
-void allegrex_clock_programs() {
+TEST(allegrex_clock_programs) {
     Rig crc;
     Asm a(kMain);
     a.li(t0, kData);
@@ -537,7 +537,7 @@ void allegrex_clock_programs() {
 }
 
 // However the time is cut into runs, the program is at the same place at the same time.
-void allegrex_clock_turns() {
+TEST(allegrex_clock_turns) {
     const auto run = [](std::uint64_t turn) {
         Rig rig;
         Asm a(kMain);
@@ -578,7 +578,7 @@ void allegrex_clock_turns() {
 }
 
 // The program does the same, and what the core is told goes for the translated program too: it is not translated.
-void allegrex_clock_same_results() {
+TEST(allegrex_clock_same_results) {
     const auto run = [](bool timed) {
         Rig rig;
         if (!timed)
@@ -606,16 +606,3 @@ void allegrex_clock_same_results() {
 }
 
 }  // namespace
-
-void register_allegrex_clock_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(allegrex_clock_integer);
-    T(allegrex_clock_fpu);
-    T(allegrex_clock_vectors);
-    T(allegrex_clock_memory);
-    T(allegrex_clock_code);
-    T(allegrex_clock_programs);
-    T(allegrex_clock_turns);
-    T(allegrex_clock_same_results);
-#undef T
-}

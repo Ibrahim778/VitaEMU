@@ -3,8 +3,6 @@
 // are those of a second implementation of the rules, in another language.
 #include <bit>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <string>
 
 #include "cpu/allegrex/vfpu_exact.h"
@@ -97,7 +95,7 @@ constexpr Sum kSums[] = {
     {{0xBF651192, 0x3EE494A2, 0x3B8E0839, 0xBDD6F418}, {0xBF65119F, 0x3EE494AE, 0x3B8E0840, 0}, kOne},
 };
 
-void vfpu_exact_sums() {
+TEST(vfpu_exact_sums) {
     for (const Sum& s : kSums)
         CHECK(dot(s.a, s.b) == s.sum && dot(s.b, s.a) == s.sum);
     // One product alone is not what times gives: two bits are cut off first.
@@ -128,7 +126,7 @@ void vfpu_exact_sums() {
     CHECK(hash == 0x2204DE5413AF4A46);
 }
 
-void vfpu_exact_products() {
+TEST(vfpu_exact_products) {
     CHECK(times(0x40400000, 0xC0000000) == 0xC0C00000 && over(0x40C00000, 0xC0000000) == 0xC0400000);
     // Below the least normal number is nothing, but what rounds up to it is not.
     CHECK(times(0x00800000, 0x3F7FFFFF) == 0 && times(0x80800000, 0x3F7FFFFF) == kSign);
@@ -157,7 +155,7 @@ std::uint64_t check_sum(std::uint32_t (*f)(std::uint32_t)) {
     return hash;
 }
 
-void vfpu_exact_functions() {
+TEST(vfpu_exact_functions) {
     for (const Pair& p : kSines)
         CHECK(sine(p.in) == p.out);
     for (const Pair& p : kRoots)
@@ -186,7 +184,7 @@ void vfpu_exact_functions() {
     CHECK(arcsine(kOne) == kOne && arcsine(0xBF800001) == (kNan | kSign) && arcsine(0x3F7FA732) == 0x3F7C7714);
 }
 
-void vfpu_exact_random() {
+TEST(vfpu_exact_random) {
     const auto is = [](const Random& state, const Random& expected) {
         for (int i = 0; i < 8; i++)
             if (state[i] != expected[i])
@@ -219,12 +217,3 @@ void vfpu_exact_random() {
 }
 
 }  // namespace
-
-void register_vfpu_exact_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(vfpu_exact_sums);
-    T(vfpu_exact_products);
-    T(vfpu_exact_functions);
-    T(vfpu_exact_random);
-#undef T
-}

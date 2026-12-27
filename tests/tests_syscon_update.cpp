@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -107,7 +106,7 @@ std::string said(const std::function<void()>& f) {
     return "";
 }
 
-void syscon_update_decrypts() {
+TEST(syscon_update_decrypts) {
     const Made made = made_update();
     const Bytes package = made_package(made);
     CHECK(package.size() == 0x20 + 4 * 0x410 + 0x18);
@@ -121,7 +120,7 @@ void syscon_update_decrypts() {
         CHECK(u.blocks.at(number) == data);
 }
 
-void syscon_update_wrong_key() {
+TEST(syscon_update_wrong_key) {
     const Bytes package = made_package(made_update());
     const auto refused = [&](const Bytes& file, const KeyIv& key) {
         const std::string what = said<KeyError>([&] { (void)decrypt_syscon_update(file, key); });
@@ -147,7 +146,7 @@ void syscon_update_wrong_key() {
     refused(damaged, made_key());
 }
 
-void syscon_update_bad_layout() {
+TEST(syscon_update_bad_layout) {
     const std::vector<Bytes> good = made_packets(made_update());
     const auto refused = [](const Bytes& file, const char* why) {
         CHECK(said<FormatError>([&] { (void)decrypt_syscon_update(file, made_key()); }).find(why) != std::string::npos);
@@ -217,7 +216,7 @@ void syscon_update_bad_layout() {
     CHECK(syscon_update_header(cut(0x500)).version == 0x01020304);
 }
 
-void syscon_flash_image_built() {
+TEST(syscon_flash_image_built) {
     const SysconUpdate u = decrypt_syscon_update(made_package(made_update()), made_key());
     const Bytes image = syscon_flash_image(u);
     CHECK(image.size() == 0x40000);
@@ -241,7 +240,7 @@ void syscon_flash_image_built() {
 }
 
 // The 3.65 update: numbers and sizes only, never contents.
-void syscon_update_real() {
+TEST(syscon_update_real) {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(keys / "keys_page.txt");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
@@ -274,11 +273,3 @@ void syscon_update_real() {
 }
 
 }  // namespace
-
-void register_syscon_update_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["syscon_update_decrypts"] = syscon_update_decrypts;
-    tests["syscon_update_wrong_key"] = syscon_update_wrong_key;
-    tests["syscon_update_bad_layout"] = syscon_update_bad_layout;
-    tests["syscon_flash_image_built"] = syscon_flash_image_built;
-    tests["syscon_update_real"] = syscon_update_real;
-}

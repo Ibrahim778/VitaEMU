@@ -1,5 +1,5 @@
 // The syscon's processor, translated: it has to do the same as the interpreter, which tests_k0r.cpp
-// compares with the manual. Registered from tests.cpp through register_k0r_run_tests.
+// compares with the manual.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -246,14 +246,14 @@ void programs(bool ends, bool dense = false, bool waits = false) {
     CHECK(!K0rTranslator::possible() || translated > instructions / 2);
 }
 
-void k0r_translated_programs() { programs(false); }
-void k0r_translated_flags() { programs(false, true); }
-void k0r_translated_programs_on_a_board() { programs(true); }
-void k0r_translated_programs_that_wait() { programs(false, false, true); }
+TEST(k0r_translated_programs) { programs(false); }
+TEST(k0r_translated_flags) { programs(false, true); }
+TEST(k0r_translated_programs_on_a_board) { programs(true); }
+TEST(k0r_translated_programs_that_wait) { programs(false, false, true); }
 
 // Every instruction, some hundred times with different operands. All of them have to run in
 // translated code at least once but BRK, HALT and STOP.
-void k0r_translated_every_instruction() {
+TEST(k0r_translated_every_instruction) {
 #ifdef NDEBUG
     constexpr unsigned kRounds = 100;
 #else
@@ -326,7 +326,7 @@ void k0r_translated_every_instruction() {
 }
 
 // The flash changes under translated code, as when the firmware writes to it.
-void k0r_translated_flash_changes() {
+TEST(k0r_translated_flash_changes) {
     const AtOnce at_once;
     Runner one(true), other(false);
     unsigned calls[2] = {};
@@ -355,12 +355,3 @@ void k0r_translated_flash_changes() {
 }
 
 }  // namespace
-
-void register_k0r_run_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["k0r_translated_programs"] = k0r_translated_programs;
-    tests["k0r_translated_flags"] = k0r_translated_flags;
-    tests["k0r_translated_programs_on_a_board"] = k0r_translated_programs_on_a_board;
-    tests["k0r_translated_programs_that_wait"] = k0r_translated_programs_that_wait;
-    tests["k0r_translated_every_instruction"] = k0r_translated_every_instruction;
-    tests["k0r_translated_flash_changes"] = k0r_translated_flash_changes;
-}

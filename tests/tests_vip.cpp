@@ -1,7 +1,5 @@
 // The VIP's two big-endian cores, with programs of our own: docs/hardware/vip.md.
 #include <algorithm>
-#include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -48,7 +46,7 @@ struct Swapped {
 };
 
 // A 32-bit instruction that lies across two groups of 8 bytes, and every size of access.
-void mep_swapped_lanes() {
+TEST(mep_swapped_lanes) {
     Swapped s;
     const std::uint8_t bytes[8] = {0x10, 0x11, 0x12, 0x13, 0x94, 0x95, 0x96, 0x97};
     std::copy(std::begin(bytes), std::end(bytes), s.main->bytes().begin() + 0x100);
@@ -100,7 +98,7 @@ void mep_swapped_lanes() {
     }
 }
 
-void mep_own_vectors() {
+TEST(mep_own_vectors) {
     Swapped s;
     Asm ints(0x0020'0030 + 4 * 6);
     ints.reti();
@@ -144,7 +142,7 @@ struct Asked : MepCpu::ControlRegisters {
     }
 };
 
-void mep_control_registers() {
+TEST(mep_control_registers) {
     Swapped s;
     Asked asked;
     s.cpu.control_registers = &asked;
@@ -179,7 +177,7 @@ struct Chip {
 
 // Both begin at the image, each with its number and RAM of its own; what one writes at 100
 // the ARM finds at 104. The locks and the mailbox cross in the same way.
-void vip_cores() {
+TEST(vip_cores) {
     Chip c;
     Asm a(0x0080'0000);
     a.ldc(r1, c_id);
@@ -294,7 +292,7 @@ void vip_mailbox_taken(bool by_level) {
     CHECK(!c.diag.stopped() && c.vip.stays_asleep() && c.word(0x4000'0004) == 0x121);
 }
 
-void vip_mailbox() {
+TEST(vip_mailbox) {
     vip_mailbox_taken(false);
     vip_mailbox_taken(true);
 }
@@ -346,7 +344,7 @@ struct Control {
 };
 
 // Two requests, the second given while the first is the engine's: an interrupt for each.
-void vip_dma_plain() {
+TEST(vip_dma_plain) {
     Control c;
     c.put(1, 0);
     c.put(0x1001, 1);
@@ -378,7 +376,7 @@ void vip_dma_plain() {
 
 // A list in bank 0; columns of 8 bytes of a picture in the work memory, 8 KB from one row
 // to the next, gathered into bank 1 and put back one column on.
-void vip_dma_columns() {
+TEST(vip_dma_columns) {
     Control c;
     c.put(0x1001, 1);
     const std::uint32_t at = 3u << 19 | 5u << 3;  // column 3, row 5 of space 0
@@ -405,7 +403,7 @@ void vip_dma_columns() {
 }
 
 // Fills repeat 8 bytes so many times; the RAMs copy to each other.
-void vip_dma_fill() {
+TEST(vip_dma_fill) {
     Control c;
     c.put(0x1001, 1);
     c.word0(0x20, 0x8080'8080);
@@ -435,7 +433,7 @@ void vip_dma_fill() {
 
 // The first core sees part of bank 1 a second time, each 8 bytes turned round: what the ARM
 // wrote as bytes is then in the order the core counts them.
-void vip_turned_view() {
+TEST(vip_turned_view) {
     Control c(0);
     c.put(0x1001, 1);
     for (unsigned i = 0; i < 16; i++)
@@ -468,7 +466,7 @@ void vip_turned_view() {
     CHECK(second.bank1->bytes()[0x1A00] == 0x77);
 }
 
-void vip_timer_and_kept() {
+TEST(vip_timer_and_kept) {
     Control c;
     CHECK(c.get(0x4030) == 0);
     c.put(0x4000, 0);
@@ -493,7 +491,7 @@ void vip_timer_and_kept() {
 }
 
 // The places in the pipeline of macroblocks. The last is only ever cleared.
-void vip_unit_slots() {
+TEST(vip_unit_slots) {
     Control c;
     VipUnits units(c.bus, *c.bank1, {kMemory + 0x10'0000, kMemory}, c.diag, [](unsigned) {});
     std::uint32_t v = 9;
@@ -506,7 +504,7 @@ void vip_unit_slots() {
 
 // With a clock the motion unit is busy after a command, by what it reads for the macroblock: here one
 // that a P slice skips, a whole one from the picture before.
-void vip_motion_time() {
+TEST(vip_motion_time) {
     for (const bool timed : {true, false}) {
         Control c;
         VipUnits units(c.bus, *c.bank1, {kMemory + 0x10'0000, kMemory}, c.diag, [](unsigned) {});
@@ -548,7 +546,7 @@ void vip_motion_time() {
 }
 
 // A line by level is as its source has it, whatever is written to register 1; by edge it is kept.
-void vip_interrupt_levels() {
+TEST(vip_interrupt_levels) {
     Control c;
     std::vector<bool> line;
     c.regs->on_interrupt = [&](unsigned n, bool level) {
@@ -576,7 +574,7 @@ void vip_interrupt_levels() {
 }
 
 // The timer's interrupt comes so many ticks after it is asked for, once.
-void vip_timer_interrupt() {
+TEST(vip_timer_interrupt) {
     Control c;
     CHECK(!c.regs->write(0x4005, 1));  // the timer stands
     c.put(0x4000, 1);
@@ -599,7 +597,7 @@ void vip_timer_interrupt() {
 
 // A core rests by it: with interrupts off it halts, and goes on as the time has come, though
 // both cores sleep. The image is all there at 0 as well, and the video memory at its place.
-void vip_rests() {
+TEST(vip_rests) {
     Chip c;
     Asm a(0x0080'0000);
     a.ldc(r1, c_id);
@@ -644,7 +642,7 @@ void vip_rests() {
 }
 
 // The timer counts clocks, of which an instruction takes 28/16.
-void vip_timer_clocks() {
+TEST(vip_timer_clocks) {
     Asm a(0x0080'0000);
     a.ldc(r1, c_id);
     a.srli(r1, 16);
@@ -681,7 +679,7 @@ void vip_timer_clocks() {
 
 // With their time taken, what they count are clocks: a jump takes two, a read of the image or of the memory waits,
 // one of a bank does not. How long the turns are changes nothing.
-void vip_takes_time() {
+TEST(vip_takes_time) {
     const auto clocks = [](std::uint32_t from, std::uint64_t length, bool timed) {
         Asm a(0x0080'0000);
         a.ldc(r1, c_id);
@@ -729,7 +727,7 @@ void vip_takes_time() {
 
 // Whole turns can be of any length, as Venezia's can (venezia_long_turns): each core has a timer
 // that it starts again and again beside its work, rings the ARM and hears it.
-void vip_long_turns() {
+TEST(vip_long_turns) {
     Asm a(0x0080'0000);
     a.jmp24(0x0080'0100);
     a.org(0x0080'0030 + 4 * 1);
@@ -851,24 +849,3 @@ void vip_long_turns() {
 }
 
 }  // namespace
-
-void register_vip_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mep_swapped_lanes"] = mep_swapped_lanes;
-    tests["mep_own_vectors"] = mep_own_vectors;
-    tests["mep_control_registers"] = mep_control_registers;
-    tests["vip_cores"] = vip_cores;
-    tests["vip_mailbox"] = vip_mailbox;
-    tests["vip_dma_plain"] = vip_dma_plain;
-    tests["vip_dma_columns"] = vip_dma_columns;
-    tests["vip_dma_fill"] = vip_dma_fill;
-    tests["vip_turned_view"] = vip_turned_view;
-    tests["vip_timer_and_kept"] = vip_timer_and_kept;
-    tests["vip_interrupt_levels"] = vip_interrupt_levels;
-    tests["vip_timer_interrupt"] = vip_timer_interrupt;
-    tests["vip_unit_slots"] = vip_unit_slots;
-    tests["vip_long_turns"] = vip_long_turns;
-    tests["vip_timer_clocks"] = vip_timer_clocks;
-    tests["vip_takes_time"] = vip_takes_time;
-    tests["vip_motion_time"] = vip_motion_time;
-    tests["vip_rests"] = vip_rests;
-}

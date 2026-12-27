@@ -1,6 +1,5 @@
 // How long a MeP core takes for its instructions (cpu/mep/mep_clock.h).
 #include <array>
-#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -75,7 +74,7 @@ std::uint64_t clocks_of(Body body) {
 }
 
 // A line of two ways: the one that was used least recently goes.
-void mep_clock_lines() {
+TEST(mep_clock_lines) {
     MepCacheLines lines(1024, 2);  // eight sets
     CHECK(!lines.use(0x1000) && lines.use(0x103F) && !lines.use(0x1040));
     CHECK(!lines.use(0x1200) && lines.use(0x1000));
@@ -88,7 +87,7 @@ void mep_clock_lines() {
 }
 
 // Results that come late, what holds everything up, and branches.
-void mep_clock_waits() {
+TEST(mep_clock_waits) {
     CHECK(clocks_of([](Asm& a) {
               a.nop();
               a.addi(r1, 1);
@@ -152,7 +151,7 @@ void mep_clock_waits() {
 }
 
 // Lines that have to come, and memory without a cache.
-void mep_clock_memory() {
+TEST(mep_clock_memory) {
     // A line comes once, for loads and stores.
     const auto body = [](std::initializer_list<std::uint32_t> loads, std::initializer_list<std::uint32_t> stores) {
         return program([&](Asm& a) {
@@ -192,7 +191,7 @@ void mep_clock_memory() {
 }
 
 // However its time is cut into turns, a program takes as long, and none is longer than it was given.
-void mep_clock_turns() {
+TEST(mep_clock_turns) {
     const auto run = [](std::uint64_t turn) {
         Timed t(program([](Asm& a) {
             a.li(r1, kData);
@@ -217,7 +216,7 @@ void mep_clock_turns() {
 }
 
 // Every instruction, run with one register after the other changed: what makes a difference is in mep_uses.
-void mep_clock_uses() {
+TEST(mep_clock_uses) {
     constexpr std::size_t kSize = 0x100'0000;
     constexpr std::uint32_t kAt = 0x80'0000;
     static std::set<std::uint32_t> reached;
@@ -314,7 +313,7 @@ void mep_clock_uses() {
 
 // The security processor, once it is asked to: its own memory at both of its places is at hand, everything else is
 // far, by its clock.
-void cmep_takes_time() {
+TEST(cmep_takes_time) {
     MachineOptions options;
     options.dram_bytes = 0x1000;
     const auto clocks = [&](std::uint32_t at, bool timed, unsigned mhz = 0) {
@@ -340,12 +339,3 @@ void cmep_takes_time() {
     CHECK(clocks(cmepmap::dram, true, 166) == 6 + 2 * 59);
 }
 }  // namespace
-
-void register_mep_clock_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mep_clock_lines"] = mep_clock_lines;
-    tests["mep_clock_waits"] = mep_clock_waits;
-    tests["mep_clock_memory"] = mep_clock_memory;
-    tests["mep_clock_turns"] = mep_clock_turns;
-    tests["mep_clock_uses"] = mep_clock_uses;
-    tests["cmep_takes_time"] = cmep_takes_time;
-}

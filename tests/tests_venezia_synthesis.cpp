@@ -10,7 +10,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -114,7 +113,7 @@ Pair noises(bool psp, unsigned blocks) {
     return p;
 }
 
-void generator() {
+TEST(venezia_ngs_generator) {
     Console c;
     Synthesizer s(c);
     const double amplitude = 0.5;
@@ -146,7 +145,7 @@ void generator() {
     CHECK(c.call(322, {s.global, 0}) == 0 && c.get(s.global) == 0);
 }
 
-void playing() {
+TEST(venezia_ngs_player) {
     Console c;
     Synthesizer s(c);
     // As it is, from two buffers, the second one twice; then the end.
@@ -230,7 +229,7 @@ void playing() {
     CHECK(off == 0);
 }
 
-void effects() {
+TEST(venezia_ngs_effects) {
     Console c;
     Synthesizer s(c);
     constexpr unsigned kBlocks = 5, kAll = kBlocks * kSamples;
@@ -335,7 +334,7 @@ void effects() {
 
 // An octave up. Two readers go round a ring of 1024 samples half of it apart, which is 8 periods of this sine, so that
 // they add up.
-void pitch() {
+TEST(venezia_ngs_pitch) {
     Console c;
     Synthesizer s(c);
     const Voice high = s.make({{kGenerator, {}, {0}, {kind(kGenerator), 32, 0, 750, f(0.5), f(0), 0, 0}},
@@ -347,7 +346,7 @@ void pitch() {
     CHECK(tone(shifted, 1500, 2048) > 0.4 && tone(shifted, 750, 2048) < 0.005);
 }
 
-void room() {
+TEST(venezia_ngs_reverb) {
     Console c;
     Synthesizer s(c);
     std::vector<std::int16_t> clap(2 * 128);
@@ -392,7 +391,7 @@ void room() {
 }
 
 // Two voices into a third one's mixer, with volumes from each channel to each; locks keep them apart.
-void patches() {
+TEST(venezia_ngs_patches) {
     Console c;
     Synthesizer s(c);
     const Addr locks = c.allocate(256);
@@ -434,12 +433,3 @@ void patches() {
 }
 
 }  // namespace
-
-void register_venezia_synthesis_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_ngs_generator"] = generator;
-    tests["venezia_ngs_player"] = playing;
-    tests["venezia_ngs_effects"] = effects;
-    tests["venezia_ngs_pitch"] = pitch;
-    tests["venezia_ngs_reverb"] = room;
-    tests["venezia_ngs_patches"] = patches;
-}

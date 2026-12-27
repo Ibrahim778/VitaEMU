@@ -188,7 +188,7 @@ std::vector<Rec> records_of(const Bytes& file) {
 
 bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 
-void test_file() {
+TEST(net_record_file) {
     Temp temp("file");
     const fs::path file = temp / "run.net";
     const auto link = make_net_recorder(router(), file);
@@ -215,7 +215,7 @@ void test_file() {
 }
 
 // A recorder that goes with its cable still in says so in the file.
-void test_end() {
+TEST(net_record_end) {
     Temp temp("end");
     const fs::path file = temp / "run.net";
     Scheduler scheduler;
@@ -229,7 +229,7 @@ void test_end() {
     scheduler.advance(kMs);  // nothing of it is left to happen
 }
 
-void test_replay() {
+TEST(net_replay) {
     Temp temp("replay");
     const fs::path file = temp / "run.net";
     const std::vector<Picoseconds> none = {0}, some = {0, 50 * kUs, 10 * kUs, 120 * kUs, 0, 0, 900 * kUs};
@@ -284,7 +284,7 @@ Script page() {
 
 // The events of a replay are those of the run that was recorded: each answer is set when its question
 // is sent, or in the same tick, and whoever runs is told. So the slices are the same.
-void test_alarms() {
+TEST(net_replay_alarms) {
     Temp temp("alarms");
     const fs::path file = temp / "run.net";
     for (const Script& script : {plain(), crowded(), page()}) {
@@ -347,7 +347,7 @@ std::string differs(const fs::path& file, const Script& script, Picoseconds unti
     return replay.whys[0];
 }
 
-void test_differences() {
+TEST(net_replay_differences) {
     Temp temp("differences");
     const fs::path file = temp / "run.net";
     record(file, plain());  // records: 1 in, then out and answer in turn (2..7), 8 out of the connector
@@ -401,7 +401,7 @@ void test_differences() {
 }
 
 // An answer of a later moment shows that a frame is missing: at once, and the answer is not played.
-void test_missing() {
+TEST(net_replay_missing) {
     Temp temp("missing");
     const fs::path file = temp / "run.net";
     record(file, crowded());
@@ -415,7 +415,7 @@ void test_missing() {
     CHECK(console.got.empty());
 }
 
-void test_sessions() {
+TEST(net_replay_sessions) {
     Temp temp("sessions");
     const fs::path file = temp / "run.net";
     const Script again = {{500 * kUs, discover()}};
@@ -472,7 +472,7 @@ void test_sessions() {
 }
 
 // The cable out, or in again, where the recording still has frames to come.
-void test_order() {
+TEST(net_replay_order) {
     Temp temp("order");
     const fs::path file = temp / "run.net";
     record(file, plain());
@@ -502,7 +502,7 @@ void test_order() {
 }
 
 // A run that was killed: no word about the cable, and the recording plays.
-void test_killed() {
+TEST(net_replay_killed) {
     Temp temp("killed");
     const fs::path file = temp / "run.net";
     record(file, plain());
@@ -540,7 +540,7 @@ struct Talker : NetLink {
 };
 
 // The console answers each at the very moment it comes: that answer is not waited for before it.
-void test_unasked() {
+TEST(net_replay_unasked) {
     Temp temp("unasked");
     const fs::path file = temp / "run.net";
     const auto run = [](NetLink& link) {
@@ -564,7 +564,7 @@ void test_unasked() {
 
 // The cable comes out while answers are on their way: what is known of them does not go to those of the next time.
 // By turns the last one is an answer to a frame and one that a tick set.
-void test_cut() {
+TEST(net_record_cut) {
     struct Late : NetLink {
         Scheduler* scheduler = nullptr;
         Turn turn;
@@ -617,7 +617,7 @@ void test_cut() {
     }
 }
 
-void test_trace() {
+TEST(net_replay_trace) {
     Temp temp("trace");
     const fs::path file = temp / "run.net";
     record(file, plain());
@@ -640,7 +640,7 @@ bool refused(const fs::path& file) {
     }
 }
 
-void test_broken() {
+TEST(net_record_broken) {
     Temp temp("broken");
     const fs::path file = temp / "run.net", bad = temp / "bad.net";
     record(file, plain());
@@ -692,7 +692,7 @@ void test_broken() {
 }
 
 // Any bytes may be in the file: it is read or refused, and a run with it goes its way.
-void test_garbage() {
+TEST(net_record_garbage) {
     Temp temp("garbage");
     const fs::path file = temp / "run.net", bad = temp / "bad.net";
     record(file, crowded());
@@ -745,7 +745,7 @@ void test_garbage() {
     CHECK(read > 100);
 }
 
-void test_paths() {
+TEST(net_record_paths) {
     Temp temp("paths");
     const fs::path file = temp / "mine.txt";
     spill(file, hex("0102030405"));
@@ -764,21 +764,3 @@ void test_paths() {
 }
 
 }  // namespace
-
-void register_net_record_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["net_record_file"] = test_file;
-    tests["net_record_end"] = test_end;
-    tests["net_replay"] = test_replay;
-    tests["net_replay_alarms"] = test_alarms;
-    tests["net_replay_differences"] = test_differences;
-    tests["net_replay_missing"] = test_missing;
-    tests["net_replay_sessions"] = test_sessions;
-    tests["net_replay_order"] = test_order;
-    tests["net_replay_killed"] = test_killed;
-    tests["net_record_cut"] = test_cut;
-    tests["net_replay_trace"] = test_trace;
-    tests["net_replay_unasked"] = test_unasked;
-    tests["net_record_broken"] = test_broken;
-    tests["net_record_garbage"] = test_garbage;
-    tests["net_record_paths"] = test_paths;
-}

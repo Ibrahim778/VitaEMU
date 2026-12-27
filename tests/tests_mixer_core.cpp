@@ -22,7 +22,7 @@ MixerCore ran(const Code& body) {
     return core;
 }
 
-void mixer_core_moves() {
+TEST(mixer_core_moves) {
     MixerCore core = ran(set(r04, 0x1234) + move(r05, r04) + set24(r02, 0x812345) + move(r06, r02) + store(0x100, r02) +
                          store(0x100, r04, true) + load(r07, 0x100) + load(r03, 0x100, true) + move(r00, r04) +
                          move(r01, r04) + Code{0xf8ab, 0xc123} + Code{0xfe10, 0x0100});
@@ -36,7 +36,7 @@ void mixer_core_moves() {
     CHECK(core.value(r02) == core.x(0x100) && core.value(r03) == 0x1234);  // one of each memory at once
 }
 
-void mixer_core_pointers() {
+TEST(mixer_core_pointers) {
     // Three words up, one down; then in a ring of three, and with steps of their own.
     MixerCore core =
         ran(set(r16, 0xfff) + set(r1e, 0xfff) + set(r12, 0x10) + move(at(r12, kUp), r01) + move(at(r12, kUp), r01) +
@@ -54,7 +54,7 @@ void mixer_core_pointers() {
     CHECK(ring.x(0x170) == 1 && ring.x(0x120) == 1 && ring.value(r04) == 0x170);
 }
 
-void mixer_core_multiplies() {
+TEST(mixer_core_multiplies) {
     // Fractions: a half of three quarters. The result is there for the next but one.
     const Code factors = set24(r02, kOne) + set24(r03, 0x600000);
     MixerCore core = ran(factors + mul(2) + move(r04, r08) + move(r05, r08) + mul(1) + move(r06, r0c) + move(r07, r0c));
@@ -83,7 +83,7 @@ void mixer_core_multiplies() {
     CHECK(core.value(r04) == 20 && core.value(r05) == 10);
 }
 
-void mixer_core_loads_beside() {
+TEST(mixer_core_loads_beside) {
     const Code data = set(r16, 0xfff) + set(r17, 0xfff) + set(r1e, 0xfff) + set(r1f, 0xfff) + set(r04, 7) +
                       store(0x10, r04) + set(r04, 8) + store(0x11, r04) + set(r04, 9) + store(0x20, r04, true) +
                       set(r12, 0x10) + set(r13, 0x11) + set(r1a, 0x20) + set(r1b, 0x20);
@@ -107,7 +107,7 @@ void mixer_core_loads_beside() {
           core.value(r1a) == 0x21);
 }
 
-void mixer_core_arithmetic() {
+TEST(mixer_core_arithmetic) {
     const Code two = set24(r02, 1000) + set24(r03, -300);
     MixerCore core =
         ran(two + alu(kAdd, kX, kY) + move(r04, r08) + alu(kTakeAway, kX, kY) + move(r05, r08) + alu(kAdd, kUnit, kX) +
@@ -130,7 +130,7 @@ void mixer_core_arithmetic() {
           core.value(r1d) == 0xfff);  // a pointer's step has 12 bits
 }
 
-void mixer_core_branches() {
+TEST(mixer_core_branches) {
     // Compared, and then the ways that are taken and not taken.
     const auto way = [](int a, int b, unsigned when) {
         const MixerCore core = ran(set24(r02, a) + set24(r03, b) + alu(kCompare, kX, kY) + branch(when, kBegin + 9) +
@@ -158,7 +158,7 @@ void mixer_core_branches() {
     CHECK(core.trouble().empty() && core.value(r04) == 78 && core.value(r05) == 1 && core.value(r1a) == 0x41);
 }
 
-void mixer_core_repeats() {
+TEST(mixer_core_repeats) {
     const Code start = set(r16, 0xfff) + set(r1e, 0xfff) + set(r12, 0x10) + set(r1a, 0x10);
     MixerCore core =
         ran(start + repeat(4, kBegin + 11) + move(at(r12, kUp), r01) + move(at(r1a, kUp), r01) + move(r04, r12));
@@ -186,7 +186,7 @@ void mixer_core_repeats() {
 }
 
 // An input is read twice, left and right; and what came in last goes out, each input to an output.
-void mixer_core_frames() {
+TEST(mixer_core_frames) {
     const auto keeps = [](unsigned from, unsigned to) {
         return move(r04, from) + move(r05, from) + store(to, r04) + store(to + 1, r05) + Code{0xea00, 0};
     };
@@ -220,7 +220,7 @@ void mixer_core_frames() {
     CHECK(core.trouble().empty() && core.value(r06) == 0x123456 && core.value(r07) == 0x654321 && core.x(0x20) == 5);
 }
 
-void mixer_core_unknown() {
+TEST(mixer_core_unknown) {
     const auto trouble = [](const Code& code) { return ran(code).trouble(); };
     CHECK(trouble(Code{0xe500}).find("0xe500") != std::string::npos &&
           trouble(Code{0xe500}).find("0x8") != std::string::npos);
@@ -237,15 +237,3 @@ void mixer_core_unknown() {
 }
 
 }  // namespace
-
-void register_mixer_core_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mixer_core_moves"] = mixer_core_moves;
-    tests["mixer_core_pointers"] = mixer_core_pointers;
-    tests["mixer_core_multiplies"] = mixer_core_multiplies;
-    tests["mixer_core_loads_beside"] = mixer_core_loads_beside;
-    tests["mixer_core_arithmetic"] = mixer_core_arithmetic;
-    tests["mixer_core_branches"] = mixer_core_branches;
-    tests["mixer_core_repeats"] = mixer_core_repeats;
-    tests["mixer_core_frames"] = mixer_core_frames;
-    tests["mixer_core_unknown"] = mixer_core_unknown;
-}

@@ -77,7 +77,7 @@ struct Unit : Ivc2 {
     }
 };
 
-void ivc2_elements() {
+TEST(ivc2_elements) {
     Unit u;
     // sums, differences: each element wraps by itself
     CHECK(u.of(0, 0x01, 0x01FF'7F80'0000'0010, 0x0101'0180'0000'00F8) == 0x0200'8000'0000'0008);
@@ -152,7 +152,7 @@ void ivc2_elements() {
     CHECK(u.reg[4] == 0xFFFE);
 }
 
-void ivc2_flags() {
+TEST(ivc2_flags) {
     Unit u;
     const auto cc = [&](unsigned op, unsigned imm, unsigned which, u64 q, u64 p) {
         u.reg[1] = q;
@@ -187,7 +187,7 @@ void ivc2_flags() {
     CHECK(u.reg[8] == 0xFF);
 }
 
-void ivc2_shuffles() {
+TEST(ivc2_shuffles) {
     Unit u;
     u.control[8] = 0x76543210;   // p as it is
     u.control[9] = 0x6543EDCB;   // the upper halves of 64-bit numbers, 24 bits down
@@ -205,7 +205,7 @@ void ivc2_shuffles() {
     CHECK(!u.knows(Slot::P1, op28(0, 0x11, 4, 0x1C, 0)) && !u.knows(Slot::P1, op28(0, 0x11, 0, 0x04, 5)));
 }
 
-void ivc2_accumulators() {
+TEST(ivc2_accumulators) {
     Unit u;
     // Sums of bytes: every accumulator takes one.
     u.acc(0, 0x18, 0x00, 0xFF02030405060708, 0xFF01010101010101);
@@ -256,7 +256,7 @@ void ivc2_accumulators() {
     CHECK(u.set0_is({0x100, 0x101, 0x102, 0x103, 0x104, 0x105, 0x106, 0x107}));
 }
 
-void ivc2_products() {
+TEST(ivc2_products) {
     Unit u;
     u.acc(0, 0x1E, 0x08, 0xFF00'0000'0000'0002, 0xFF00'0000'0000'0003);
     CHECK(u.set1_is({6, 0, 0, 0, 0, 0, 0, 0xFE01}));
@@ -321,7 +321,7 @@ void ivc2_products() {
     CHECK(u.set0_is({0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 1}));
 }
 
-void ivc2_slots() {
+TEST(ivc2_slots) {
     const Unit u;
     const u32 add = op28(0, 0x01, 1, 2, 3), logic = op28(0x24, 0x14, 1, 2, 3), product = op28(0, 0x1E, 1, 2, 8);
     CHECK(u.knows(Slot::P0Short, add) && !u.knows(Slot::P0, add) && u.knows(Slot::P1, add));
@@ -414,7 +414,7 @@ void without(Asm& a, u32 p0, u32 p1) { with16(a, 0xF007 | (p0 >> 20) << 4, p0 & 
 
 constexpr u32 kNop = 0, kRet = 0x7002;
 
-void ivc2_bundles() {
+TEST(ivc2_bundles) {
     Rig rig;
     auto& c = rig.cpu;
     Asm a(kMain);
@@ -460,7 +460,7 @@ void ivc2_bundles() {
     CHECK(c.ctrl[mepreg::lp] == (a.address_of("back") | 1));
 }
 
-void ivc2_mode_changes() {
+TEST(ivc2_mode_changes) {
     // A call from bundles into the core's mode and back, a call between bundles, and an
     // interrupt that comes in the middle.
     Rig rig;
@@ -509,7 +509,7 @@ void ivc2_mode_changes() {
     CHECK((c.ctrl[mepreg::psw] & meppsw::om) && c.gpr[1] == 8 && c.gpr[2] == 8 && c.gpr[3] == 8);
 }
 
-void ivc2_memory() {
+TEST(ivc2_memory) {
     Rig rig;
     auto& c = rig.cpu;
     auto& vr = c.vector.reg;
@@ -579,7 +579,7 @@ void ivc2_memory() {
 
 // The stepping accesses to a ring: at its last element the address goes back to the first, and
 // otherwise on by the step.
-void ivc2_rings() {
+TEST(ivc2_rings) {
     enum { kStore1, kStore2, kStore4, kStore8, kLoad1, kLoad2, kLoad4, kLoad8 };
     struct Ring {
         u32 mb0, me0, mb1, me1;
@@ -708,7 +708,7 @@ struct PitchShifter {
     }
 };
 
-void ivc2_pitch_shifter() {
+TEST(ivc2_pitch_shifter) {
     const auto file = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "fs_dec" / "os0" / "kd" / "vnzimg.elf";
     if (!std::filesystem::exists(file))
         throw TestSkip("no fs_dec/os0/kd/vnzimg.elf");
@@ -791,7 +791,7 @@ struct Bits {
     }
 };
 
-void bit_reader_moves_bits() {
+TEST(bit_reader_moves_bits) {
     Bits b;
     CHECK(b.begin(0, {0x12, 0x34, 0x56, 0x78}) == 0);
     CHECK(b.get(Bits::kWord) == 0x12345678 && b.get(Bits::kPosition) == 32);
@@ -814,7 +814,7 @@ void bit_reader_moves_bits() {
     CHECK(wanted == 0xFFFFFFF9 && b.get(Bits::kWord) == 0x002468AC && b.get(Bits::kExtraCount) == 7);
 }
 
-void bit_reader_watches_zeros() {
+TEST(bit_reader_watches_zeros) {
     Bits b;
     // An emulation prevention byte goes away when asked, and the bits wanted stay wanted.
     CHECK(b.begin(1, {0, 0, 3}) == 16 && b.get(Bits::kStatus) == 1 && b.get(Bits::kPosition) == 16);
@@ -835,7 +835,7 @@ void bit_reader_watches_zeros() {
     CHECK(b.get(Bits::kStatus) == 4);
 }
 
-void bit_reader_instruction() {
+TEST(bit_reader_instruction) {
     CHECK(Bits().refuses(Bits::kPeek, 0, 33) && Bits().refuses(Bits::kSkip, 34) && Bits().refuses(Bits::kPush, 0));
     CHECK(Bits().refuses(Bits::kRead + 7, 0) && Bits().refuses(Bits::kWrite + 7, 0) && Bits().refuses(0x4000, 0));
     CHECK(Bits().refuses(unsigned{Bits::kWrite} + Bits::kExtraCount, 8));
@@ -862,7 +862,7 @@ void bit_reader_instruction() {
     CHECK(!run(true, 0x7000, 32, 0x55, out) && !run(false, Bits::kPush, 32, 0x55, out));
 }
 
-void ivc2_stops() {
+TEST(ivc2_stops) {
     const auto stops = [](bool bundles, bool media, std::initializer_list<u32> words) {
         Rig rig;
         rig.cpu.media_core = media;
@@ -886,21 +886,3 @@ void ivc2_stops() {
 }
 
 }  // namespace
-
-void register_ivc2_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ivc2_elements"] = ivc2_elements;
-    tests["ivc2_flags"] = ivc2_flags;
-    tests["ivc2_shuffles"] = ivc2_shuffles;
-    tests["ivc2_accumulators"] = ivc2_accumulators;
-    tests["ivc2_products"] = ivc2_products;
-    tests["ivc2_slots"] = ivc2_slots;
-    tests["ivc2_bundles"] = ivc2_bundles;
-    tests["ivc2_mode_changes"] = ivc2_mode_changes;
-    tests["ivc2_memory"] = ivc2_memory;
-    tests["ivc2_rings"] = ivc2_rings;
-    tests["ivc2_pitch_shifter"] = ivc2_pitch_shifter;
-    tests["ivc2_stops"] = ivc2_stops;
-    tests["bit_reader_moves_bits"] = bit_reader_moves_bits;
-    tests["bit_reader_watches_zeros"] = bit_reader_watches_zeros;
-    tests["bit_reader_instruction"] = bit_reader_instruction;
-}

@@ -1,5 +1,4 @@
-// ARM core tests: hand-assembled instruction words run on ArmCore. Registered from
-// tests.cpp through register_arm_tests.
+// ARM core tests: hand-assembled instruction words run on ArmCore.
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -183,7 +182,7 @@ struct Rig {
 
 // What the core takes, in its own clocks: here two for any instruction and 50 to read a device,
 // but not one of its private ones. A run lasts so many clocks, with those that it waited.
-void arm_clocks() {
+TEST(arm_clocks) {
     const ArmCost two = [](const ArmInstruction&) { return 2 * ArmCore::kParts; };
     const ArmCost three = [](const ArmInstruction&) { return 3 * ArmCore::kParts; };
     const auto ldrb = [](unsigned rt, unsigned rn) { return 0xE5D0'0021u | rn << 16 | rt << 12; };
@@ -235,7 +234,7 @@ void arm_clocks() {
 // Instructions that take different times. A run ends after the one with which its clocks are over, and
 // what comes when does not depend on how long the runs are.
 // What each instruction reads and writes, for its timing.
-void arm_steps() {
+TEST(arm_steps) {
     using K = ArmKind;
     constexpr std::uint32_t f = ArmStep::kFlags;
     const auto regs = [](std::initializer_list<unsigned> l) {
@@ -291,7 +290,7 @@ void arm_steps() {
 }
 
 // What a core remembers of an instruction.
-void arm_ways_known() {
+TEST(arm_ways_known) {
     using K = ArmWay::Kind;
     const auto is = [](const ArmWay& w, K kind, std::uint32_t to = 0, bool link = false, bool wide = false) {
         return w.kind == kind && w.to == to && w.link == link && w.wide == wide;
@@ -348,7 +347,7 @@ std::vector<ArmWay> remembered(const ArmCore& core) {
     return list;
 }
 
-void arm_ways_remembered() {
+TEST(arm_ways_remembered) {
     using K = ArmWay::Kind;
     const auto same = [](const ArmWay& w, K kind, std::uint32_t from, std::uint32_t to, bool taken, bool link = false,
                          bool wide = false) {
@@ -413,7 +412,7 @@ void arm_ways_remembered() {
 }
 
 // An exception is the last thing remembered, with where the program was to go on.
-void arm_ways_end_with_an_exception() {
+TEST(arm_ways_end_with_an_exception) {
     using K = ArmWay::Kind;
     struct Case {
         std::uint32_t instruction, vector, back;
@@ -472,7 +471,7 @@ void arm_ways_end_with_an_exception() {
 }
 
 // The floating-point flags that somebody waits for.
-void arm_float_flags_told() {
+TEST(arm_float_flags_told) {
     constexpr std::uint32_t kDivide = 0xEE80'0A81u;  // vdiv.f32 s0, s1, s2
     Rig rig;
     rig.core.set_watch(true);
@@ -515,7 +514,7 @@ void arm_float_flags_told() {
 }
 
 // Clocks an instruction, as programs of our own took on a dev kit.
-void arm_costs_as_measured() {
+TEST(arm_costs_as_measured) {
     // The middle of a page full of the same few instructions, which end with a branch back when they are a loop.
     const auto clocks = [](std::vector<std::uint32_t> code, ArmCode written = ArmCode::Arm) {
         std::vector<std::uint8_t> page;
@@ -570,7 +569,7 @@ void arm_costs_as_measured() {
           arm_cost(kernel) < 4096);
 }
 
-void arm_costs() {
+TEST(arm_costs) {
     const ArmCost cost = [](const ArmInstruction& at) -> unsigned {
         const auto [code, written, address, privileged, page] = at;
         // The page is the one that the instruction is in.
@@ -648,7 +647,7 @@ void arm_costs() {
     CHECK(whole[9] == 2 + 24 && whole[10] == (239 + 30 + 4 + 4 + 30 + thumb + last + 4) / 8);  // a round later
 }
 
-void arm_runs_counted() {
+TEST(arm_runs_counted) {
     Rig rig;
     rig.load(0, {
                     add_imm(0, 0, 1),  // 0: add r0, r0, #1
@@ -727,7 +726,7 @@ void arm_runs_counted() {
 }
 
 // Thumb state: a run can end inside an IT block, and the next goes on in it.
-void arm_thumb_it_block_counts() {
+TEST(arm_thumb_it_block_counts) {
     const std::initializer_list<std::uint32_t> program = {
         thumb(0x2000,   // 100: movs r0, #0
               0x2800),  // 102: cmp r0, #0
@@ -771,7 +770,7 @@ void arm_thumb_it_block_counts() {
 // but does at least one; the rest of the count is done by the next run.
 // A turn that may go on ends behind the first branch after its count, wherever the translator has
 // cut the code: it does so in front of what it has seen reach a device, and between two pages.
-void arm_turns_end_at_branches() {
+TEST(arm_turns_end_at_branches) {
     const auto turns = [](std::uint64_t count, std::uint64_t most, const std::function<void(Rig&)>& before) {
         Rig rig;
         // From 0xFF0 over the end of the page: a device in the middle, an abort, and back.
@@ -817,7 +816,7 @@ void arm_turns_end_at_branches() {
 // Whatever the lengths of the runs, the same happens after the same number of
 // instructions: accesses to a device in the middle of straight code and inside an IT
 // block, an interrupt that one of them raises, aborts, undefined instructions and svc.
-void arm_counts_at_any_length() {
+TEST(arm_counts_at_any_length) {
     const auto what = [](std::uint64_t length) {
         Rig rig;
         rig.load(0, {b(0, 0x100), kMovsPcLr, kMovsPcLr, b(0xC, 0xC), kSubsPcLr4, b(0x14, 0x14), b(0x18, 0x80)});
@@ -879,7 +878,7 @@ void arm_counts_at_any_length() {
 
 // Code that has only met RAM reaches a device, in a chain after an access to one and in a run
 // that ends with it: the device sees the right count.
-void arm_ram_then_device() {
+TEST(arm_ram_then_device) {
     const auto what = [](std::uint64_t before, std::uint64_t after) {
         Rig rig;
         rig.load(0, {str(2, 1, 0x10), add_imm(2, 2, 1), b(8, 0x10), kUdf, add_imm(2, 2, 1), str(2, 3, 0),
@@ -904,7 +903,7 @@ void arm_ram_then_device() {
 
 // Runs that end inside a long block, each at another place: the table of shorter forms has one
 // place for several of them (180 and 5 at address 0 among others), and must not mix them up.
-void arm_shorter_forms_apart() {
+TEST(arm_shorter_forms_apart) {
     Rig rig;
     for (std::uint32_t at = 0; at < 0x400; at += 4)
         rig.load(at, {add_imm(0, 0, 1)});
@@ -918,7 +917,7 @@ void arm_shorter_forms_apart() {
 }
 
 // More instructions than 16 bits count, in one chain of blocks that nothing interrupts.
-void arm_long_chains() {
+TEST(arm_long_chains) {
     Rig rig;
     rig.load(0, {add_imm(0, 0, 1), add_imm(1, 1, 1), b(8, 0x10), kUdf, add_imm(2, 2, 1), b(0x14, 0)});
     RunResult r = rig.core.run(500'004);  // five to a round
@@ -938,7 +937,7 @@ void arm_long_chains() {
 
 // A Thumb block that ends inside an IT block (a conditional return) and goes on in ARM
 // state: the ARM code that follows is counted and stopped as exactly as any other.
-void arm_it_block_return_to_arm() {
+TEST(arm_it_block_return_to_arm) {
     Rig rig;
     rig.load(0x100, {
                         thumb(0x4280,   // 100: cmp r0, r0
@@ -979,7 +978,7 @@ void arm_it_block_return_to_arm() {
     CHECK(r.cycles == 3 && r.reason == StopReason::Budget && spin.core.instructions() == 8);
 }
 
-void arm_shares_ram() {
+TEST(arm_shares_ram) {
     Rig rig;
     rig.load(0, {
                     movw(1, 0x8000),  // 00: movw r1, #0x8000
@@ -1003,7 +1002,7 @@ void arm_shares_ram() {
     CHECK(!rig.diag.stopped());
 }
 
-void arm_bus_device_access() {
+TEST(arm_bus_device_access) {
     Rig rig;
     rig.load(0, {
                     movw(2, 0x0000),   // 00: movw r2, #0
@@ -1062,7 +1061,7 @@ void arm_bus_device_access() {
 
 // A device can end the run of the core that is accessing it: after that instruction,
 // which is done and counted, or after the IT block it is in.
-void arm_end_run() {
+TEST(arm_end_run) {
     {
         Rig rig;
         rig.load(0, {
@@ -1101,7 +1100,7 @@ void arm_end_run() {
 }
 
 // Somebody may take care of what the bus does not answer: the core goes on with what a read is said to have given.
-void arm_unanswered_told() {
+TEST(arm_unanswered_told) {
     Rig rig;
     struct Told {
         bool write;
@@ -1132,7 +1131,7 @@ void arm_unanswered_told() {
           rig.diag.report().kind == "bus fault");
 }
 
-void arm_unmapped_stops() {
+TEST(arm_unmapped_stops) {
     {
         // A load from an address nothing maps.
         Rig rig;
@@ -1246,7 +1245,7 @@ void arm_unmapped_stops() {
 }
 
 // What a cold reset leaves, whatever the core was doing before.
-void arm_reset_state() {
+TEST(arm_reset_state) {
     Rig rig;
     rig.load(0, {
                     movw(0, 0x4000),          // 00: movw r0, #0x4000
@@ -1293,7 +1292,7 @@ void arm_reset_state() {
 }
 
 // Exceptions the guest causes go to the guest's own vectors.
-void arm_exceptions_to_guest() {
+TEST(arm_exceptions_to_guest) {
     Rig rig;
     rig.load(0, {
                     movw(0, 0x1000),          // 00: movw r0, #0x1000
@@ -1345,7 +1344,7 @@ void arm_exceptions_to_guest() {
 }
 
 // The secure world, the monitor, and the way down to the non-secure world.
-void arm_trustzone() {
+TEST(arm_trustzone) {
     Rig rig;
     rig.load(0, {
                     b(0, 0x100),  // 000: b 0x100
@@ -1401,7 +1400,7 @@ void arm_trustzone() {
 }
 
 // The two interrupt inputs, and sleeping in wfi.
-void arm_lines_and_sleep() {
+TEST(arm_lines_and_sleep) {
     const std::initializer_list<std::uint32_t> vectors = {
         b(0, 0x100),     // 00: b 0x100
         b(4, 4),         // 04: b .
@@ -1586,7 +1585,7 @@ constexpr std::uint32_t kWfe = 0xE320F002u, kSev = 0xE320F004u;
 
 // wfe and the event register: a set register is used up and the core goes on; a clear
 // one puts it to sleep until the register is set.
-void arm_wfe_event_register() {
+TEST(arm_wfe_event_register) {
     const std::initializer_list<std::uint32_t> program = {
         kWfe,              // 00: wfe
         add_imm(0, 0, 1),  // 04: add r0, r0, #1
@@ -1652,7 +1651,7 @@ void arm_wfe_event_register() {
 }
 
 // sev tells the host, once, and ends the run so that the host can wake other cores.
-void arm_sev_reported() {
+TEST(arm_sev_reported) {
     Rig rig;
     rig.load(0, {
                     kSev,              // 00: sev
@@ -1697,7 +1696,7 @@ void arm_sev_reported() {
 }
 
 // Every encoding of the two, conditional ones among them.
-void arm_wfe_encodings() {
+TEST(arm_wfe_encodings) {
     struct Case {
         const char* what;
         bool thumb;
@@ -1750,7 +1749,7 @@ void arm_wfe_encodings() {
 
 // The two in the middle of a Thumb IT block: the run ends right after them, and goes on
 // with what is left of the block. An instruction of the block that is skipped counts.
-void arm_events_in_it_block() {
+TEST(arm_events_in_it_block) {
     for (const bool sev : {true, false}) {
         Rig rig;
         rig.load(0x100, {
@@ -1773,7 +1772,7 @@ void arm_events_in_it_block() {
 }
 
 // An interrupt line ends a wfe only when the guest would take the interrupt.
-void arm_wfe_interrupts() {
+TEST(arm_wfe_interrupts) {
     for (unsigned line = 0; line < 2; line++) {
         const std::uint32_t vector = line ? 0x1C : 0x18, mode = line ? kFiq : kIrq;
         for (const bool masked : {true, false}) {
@@ -1812,7 +1811,7 @@ void arm_wfe_interrupts() {
 }
 
 // Thumb-2, VFP and NEON, as compiled code uses them.
-void arm_thumb2_vfp_neon() {
+TEST(arm_thumb2_vfp_neon) {
     {
         Rig rig;
         rig.load(0, {
@@ -1916,7 +1915,7 @@ void arm_thumb2_vfp_neon() {
 // Going from one address space, or one set of domain rights, to another and back: each
 // has its own translations, an invalidation reaches those that are not current, and so
 // does the first translation of code in a page that another space could write freely.
-void arm_address_spaces_kept() {
+TEST(arm_address_spaces_kept) {
     Rig rig;
     for (const std::uint32_t l1 : {0x4000u, 0x8000u}) {
         rig.load(l1, {0x00000402,                          // 0x000xxxxx: itself, domain 0
@@ -1991,7 +1990,7 @@ void arm_address_spaces_kept() {
     CHECK(rig.core.reg(3) == 0xBBBB && rig.core.reg(10) == 2);
 }
 
-void arm_mmu_short_descriptors() {
+TEST(arm_mmu_short_descriptors) {
     Rig rig;
     // TTBR0's table at 0x4000: with TTBCR.N = 2 it covers the first gigabyte (1024 entries).
     rig.load(0x4000, {0x00000402,    // 0x000xxxxx -> 0x000xxxxx: section, domain 0, PL1 read/write, accessed
@@ -2067,7 +2066,7 @@ void arm_mmu_short_descriptors() {
 }
 
 // Every core knows which one it is: MPIDR's low bits, with the multiprocessing bit set.
-void arm_core_number() {
+TEST(arm_core_number) {
     for (unsigned index = 0; index < 4; index++) {
         Rig rig(index);
         rig.load(0, {
@@ -2085,7 +2084,7 @@ void arm_core_number() {
 // The MMU goes on in code that the new tables do not map: what the core has fetched by then
 // runs, up to the branch that leaves it. The kernel wakes up so. Not after a barrier, and not
 // for whoever comes back.
-void arm_mmu_on_unmapped() {
+TEST(arm_mmu_on_unmapped) {
     enum { Straight, Barrier };
     for (const int kind : {Straight, Barrier})
         for (const std::uint64_t slice : {1u, 3u, 100u}) {
@@ -2121,7 +2120,7 @@ void arm_mmu_on_unmapped() {
 
 // A global section the core has used stays in its TLB when TTBR0 goes to tables that do not
 // have it, until an invalidation that means it. The kernel wakes up through such a one.
-void arm_section_outlives_its_table() {
+TEST(arm_section_outlives_its_table) {
     const std::uint32_t nothing = 0xE320F000;
     struct Case {
         std::uint32_t between, section;
@@ -2175,7 +2174,7 @@ void arm_section_outlives_its_table() {
 }
 
 // SCTLR has bits a Cortex-A9 always reads as one, whatever is written, in both worlds.
-void arm_sctlr_fixed_bits() {
+TEST(arm_sctlr_fixed_bits) {
     Rig rig;
     rig.load(0, {
                     mov_imm(0, 0),           // 00: mov r0, #0
@@ -2207,7 +2206,7 @@ void arm_sctlr_fixed_bits() {
 // A 64 KiB page is one page from end to end, also for a guest that wrote SCTLR without
 // the bits that always read as one (bit 23 among them, which chose the table format
 // before ARMv6: four parts with permissions of their own).
-void arm_mmu_large_page() {
+TEST(arm_mmu_large_page) {
     Rig rig;
     rig.load(0x8000, {0x00000402,    // 0x000xxxxx -> 0x000xxxxx: section, PL1 read/write, accessed
                       0x0000C001});  // 0x001xxxxx: page table at 0xC000
@@ -2249,7 +2248,7 @@ void arm_mmu_large_page() {
 
 // The preload engine is there and has nothing to do: its queue can be emptied, and it
 // says it is not running. The rest of it is not modelled.
-void arm_preload_engine_idle() {
+TEST(arm_preload_engine_idle) {
     Rig rig;
     rig.load(0, {
                     mov_imm(1, 0x5A),         // 00: mov r1, #0x5A
@@ -2286,7 +2285,7 @@ void arm_preload_engine_idle() {
 }
 
 // Which Jazelle the core has. User mode may ask as long as the kernel lets it (JOSCR.CD).
-void arm_jazelle_identity() {
+TEST(arm_jazelle_identity) {
     for (const std::uint32_t closed : {0u, 2u}) {
         Rig rig;
         rig.load(0, {b(0, 0x100), b(4, 4)});
@@ -2305,7 +2304,7 @@ constexpr std::uint32_t preload_shape(unsigned words, unsigned stride, unsigned 
 }
 
 // A channel at work: a line every ten clocks here, and an instruction takes one.
-void arm_preload_engine_works() {
+TEST(arm_preload_engine_works) {
     constexpr std::uint32_t kNew = 0xEC410F0Bu;  // mcrr p15, 0, r0, r1, c11
     const auto status = [](unsigned rt) { return mrc(15, 0, rt, 11, 0, 2); };
     const auto places = [](unsigned rt) { return mrc(15, 0, rt, 11, 0, 4); };
@@ -2418,7 +2417,7 @@ void arm_preload_engine_works() {
     CHECK(after(mcr(15, 0, 5, 7, 5, 0), 0) == 15);   // ICIALLU: not one
 }
 
-void arm_preload_lines() {
+TEST(arm_preload_lines) {
     using Lines = std::vector<std::uint32_t>;
     const auto flat = [](std::uint32_t address) { return std::optional<Addr>(address & ~0xFFFu); };
     const auto of = [&](std::uint32_t address, std::uint32_t shape) { return ArmPreload::lines(address, shape, flat); };
@@ -2441,7 +2440,7 @@ void arm_preload_lines() {
     CHECK(asked == 2 && (two == Lines{0x0200'02FE, 0x0200'02FF, ArmPreload::kNone, ArmPreload::kNone}));
 }
 
-void arm_preload_channels() {
+TEST(arm_preload_channels) {
     std::vector<std::pair<std::uint32_t, std::uint64_t>> asked;
     using Asked = decltype(asked);
     ArmPreload p;
@@ -2496,7 +2495,7 @@ void arm_preload_channels() {
     CHECK(!p.running() && p.places() == 15);  // still paused
 }
 
-void arm_ldrex_strex() {
+TEST(arm_ldrex_strex) {
     Rig rig;
     rig.load(0x9000, {0x1234});
     rig.load(0, {
@@ -2522,7 +2521,7 @@ void arm_ldrex_strex() {
 
 // strex with one register for the data and the status: unpredictable by the architecture,
 // and on the Cortex-A9 the data is stored first. The console's kernel has it.
-void arm_strex_same_register() {
+TEST(arm_strex_same_register) {
     Rig rig;
     rig.load(0x9000, {0x1234});
     rig.load(0, {
@@ -2542,7 +2541,7 @@ void arm_strex_same_register() {
 // The registers a boot loader writes that the architecture leaves to the processor,
 // and the ID registers it reads. Each is written and read back in secure supervisor mode.
 // The domain register answers at two more places, as the kernel's code for a sleep has it.
-void arm_domain_register_aliases() {
+TEST(arm_domain_register_aliases) {
     Rig rig;
     rig.load(0, {
                     movw(0, 0x5555),
@@ -2559,7 +2558,7 @@ void arm_domain_register_aliases() {
     CHECK(rig.core.reg(1) == 0x1545'5555 && rig.core.reg(2) == 0x1545'5555 && rig.core.reg(3) == 1);
 }
 
-void arm_impdef_registers() {
+TEST(arm_impdef_registers) {
     struct Reg {
         const char* name;
         unsigned cp, opc1, crn, crm, opc2;
@@ -2649,7 +2648,7 @@ void arm_impdef_registers() {
 
 // Cache, branch predictor and TLB maintenance, as start-up code does it: every set of
 // every way of the level 1 data cache.
-void arm_cache_ops_accepted() {
+TEST(arm_cache_ops_accepted) {
     Rig rig;
     rig.load(0, {
                     b(0, 0x100),  // 000: b 0x100
@@ -2709,7 +2708,7 @@ std::uint32_t second_call(std::uint32_t operation, std::uint32_t r1) {
 }
 
 // Code changed behind the core's back is run once the guest invalidates it, and not before.
-void arm_code_dropped_on_invalidate() {
+TEST(arm_code_dropped_on_invalidate) {
     CHECK(second_call(kNopArm, 0) == 1);  // without this the rest would show nothing
     CHECK(second_call(kIciallu, 0) == 2);
     CHECK(second_call(kIcialluis, 0) == 2);
@@ -2720,7 +2719,7 @@ void arm_code_dropped_on_invalidate() {
 
 // An instruction that lies across the end of a page, changed in its second half only:
 // everything that is invalidated is looked at in both pages.
-void arm_code_dropped_across_pages() {
+TEST(arm_code_dropped_across_pages) {
     for (const std::uint32_t operation : {kNopArm, kIciallu}) {
         Rig rig;
         rig.load(0, {0xE59FF008, 0, operation, b(12, 12), 0x9FFD});        // ldr pc, [pc, #8]: into Thumb code
@@ -2738,7 +2737,7 @@ void arm_code_dropped_across_pages() {
 // Two memories in turn at one virtual address: each runs its own code, although nothing
 // invalidates the instruction cache, which goes by physical addresses. (The translator
 // numbers the memories; those that came after a larger one once shared their numbers.)
-void arm_code_of_each_memory() {
+TEST(arm_code_of_each_memory) {
     Rig rig;
     constexpr std::uint32_t kFirst = 0x0200'0000, kSecond = 0x0300'0000, kSection = 0xC02;
     std::vector<std::uint8_t> first(0x20'0000), second(0x10'0000);
@@ -2769,7 +2768,7 @@ void arm_code_of_each_memory() {
 }
 
 // A page of code that is given other memory: the invalidation of that one page is enough.
-void arm_code_of_remapped_page() {
+TEST(arm_code_of_remapped_page) {
     Rig rig;
     rig.load(0x4000, {0xC02, 0x5001});  // the first megabyte at itself; the second in pages
     rig.load(0x5000, {0x6012});         // 0x00100xxx -> 0x00006xxx
@@ -2798,7 +2797,7 @@ void arm_code_of_remapped_page() {
 }
 
 // An instruction on two pages, and the second is given other memory.
-void arm_code_on_two_pages() {
+TEST(arm_code_on_two_pages) {
     Rig rig;
     const std::uint32_t one = t2_movw(5, 1), two = t2_movw(5, 2);
     rig.load(0x4000, {0xC02, 0x5001});
@@ -2832,7 +2831,7 @@ void arm_code_on_two_pages() {
 
 // Two blocks of one page, made before and after the host changed what both cover, and then
 // the change is undone: each is compared with what it was made from, not the page alone.
-void arm_code_dropped_when_mixed() {
+TEST(arm_code_dropped_when_mixed) {
     Rig rig;
     rig.load(0, {
                     bl(0, 0x9004),     // 00: bl 0x9004
@@ -2854,7 +2853,7 @@ void arm_code_dropped_when_mixed() {
 
 // A core's own stores to a page: fast while it has no code, seen by the translator at once
 // when it has, and in every address space whose translations are kept.
-void arm_stores_to_code() {
+TEST(arm_stores_to_code) {
     Rig rig;
     const std::uint32_t asid = mcr(15, 0, 4, 13, 0, 1);  // CONTEXTIDR from r4
     rig.load(0x4000, {0xC02});                           // the first megabyte at itself
@@ -2898,7 +2897,7 @@ constexpr std::uint32_t kAlias = 0x1F000000;
 void map_alias(Rig& rig) { rig.core.map_ram(kAlias, rig.ram->bytes().data(), kRamSize); }
 
 // Code rewritten and invalidated through one address is new at the other too.
-void arm_code_dropped_through_alias() {
+TEST(arm_code_dropped_through_alias) {
     Rig rig;
     map_alias(rig);
     rig.load(0, {
@@ -2917,7 +2916,7 @@ void arm_code_dropped_through_alias() {
 
 // The same without a pause anywhere: the operation is in the middle of a run, and the
 // run goes on with the new code and an exact count.
-void arm_code_dropped_in_own_block() {
+TEST(arm_code_dropped_in_own_block) {
     for (const std::uint32_t operation : {kIcimvau, kIciallu, kIcialluis}) {
         Rig rig;
         map_alias(rig);
@@ -2952,7 +2951,7 @@ void arm_code_dropped_in_own_block() {
 }
 
 // What a core tells the others about, and what it keeps to itself.
-void arm_shared_maintenance_reported() {
+TEST(arm_shared_maintenance_reported) {
     using What = ArmMaintenance::What;
     struct Case {
         const char* name;
@@ -3044,7 +3043,7 @@ void arm_shared_maintenance_reported() {
 }
 
 // The checking mode: nothing translated is kept from one run to the next.
-void arm_fresh_mode() {
+TEST(arm_fresh_mode) {
     for (const bool fresh : {false, true}) {
         Rig rig;
         rig.core.set_fresh(fresh);
@@ -3083,7 +3082,7 @@ void arm_fresh_mode() {
 // definition, and that a Cortex-A9 does not define (or that are not modelled): an
 // access stops the run for a person to look at. Nothing is ignored or read as zero
 // because nobody modelled it.
-void arm_unmodelled_sysreg_stops() {
+TEST(arm_unmodelled_sysreg_stops) {
     struct Case {
         const char* what;  // as the report names it
         bool read;
@@ -3316,7 +3315,7 @@ const KernelRegister kKernelRegisters[] = {
 
 constexpr std::uint32_t kCpsMon = 0xF1020016u, kCpsSvc = 0xF1020013u, kCpsUsr = 0xF1020010u;  // cps #mode
 
-void arm_kernel_registers_are_there() {
+TEST(arm_kernel_registers_are_there) {
     std::string missing;
     for (const KernelRegister& k : kKernelRegisters)
         for (const char* use = k.use; *use; use++) {
@@ -3340,7 +3339,7 @@ void arm_kernel_registers_are_there() {
 }
 
 // The performance monitor. One instruction is one cycle (but see arm_clocks); sleep is none.
-void arm_performance_monitor() {
+TEST(arm_performance_monitor) {
     constexpr std::uint32_t kPmcr = 0x4109'3000;
     const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
     const auto r = [](unsigned rt, unsigned crm, unsigned opc2) { return mrc(15, 0, rt, 9, crm, opc2); };
@@ -3465,7 +3464,7 @@ void arm_performance_monitor() {
 }
 
 // The monitor by itself: what is left over between two looks, and what happened before a counter was set.
-void arm_performance_monitor_alone() {
+TEST(arm_performance_monitor_alone) {
     ArmMonitor m;
     ArmCounts n;
     n.clocks = 1000;
@@ -3511,7 +3510,7 @@ void arm_performance_monitor_alone() {
 }
 
 // What the code that runs does, by the counters that name it.
-void arm_performance_events() {
+TEST(arm_performance_events) {
     const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
     const auto r = [](unsigned rt, unsigned crm, unsigned opc2) { return mrc(15, 0, rt, 9, crm, opc2); };
     struct Event {
@@ -3585,7 +3584,7 @@ void arm_performance_events() {
 }
 
 // A counter that would not count what it says stops the run when it is to run, not before.
-void arm_performance_refusals() {
+TEST(arm_performance_refusals) {
     const auto w = [](unsigned rt, unsigned crm, unsigned opc2) { return mcr(15, 0, rt, 9, crm, opc2); };
     struct Case {
         const char* what;
@@ -3617,7 +3616,7 @@ void arm_performance_refusals() {
 // Breakpoints and watchpoints as a kernel uses them: DBGDSCR.MDBGen on, an abort of its own vectors.
 constexpr std::uint32_t dbg_w(unsigned rt, unsigned crm, unsigned opc2) { return mcr(14, 0, rt, 0, crm, opc2); }
 
-void arm_debug_events() {
+TEST(arm_debug_events) {
     constexpr std::uint32_t kLoop = 0x300;
     struct Setup {
         std::uint32_t value, control;           // of the breakpoint or watchpoint
@@ -3712,7 +3711,7 @@ void arm_debug_events() {
 
 // Two cores that share what is translated. Each has its registers, its world, its breakpoints and its
 // lines; the code is one thing, and what one of them invalidates is gone for both.
-void arm_shared_code() {
+TEST(arm_shared_code) {
     Rig rig;
     ArmCore other(1, rig.bus, rig.diag, &rig.core);
     CHECK(throws<std::logic_error>(
@@ -3778,7 +3777,7 @@ void arm_shared_code() {
 
 // A core that starts has nothing translated: what another has kept from before the memory was changed is
 // not what it runs, whether it is its first start or the one after a reset.
-void arm_shared_cold_start() {
+TEST(arm_shared_cold_start) {
     Rig rig;
     ArmCore other(1, rig.bus, rig.diag, &rig.core);
     other.map_ram(0, rig.ram->bytes().data(), kRamSize);
@@ -3799,7 +3798,7 @@ void arm_shared_cold_start() {
 }
 
 // More code than there is room for: all of it is dropped, and the cores go on as if nothing had been.
-void arm_code_memory_is_full() {
+TEST(arm_code_memory_is_full) {
     Rig rig;
     ArmCore first(0, rig.bus, rig.diag, nullptr, 8u << 20), second(1, rig.bus, rig.diag, &first);
     for (ArmCore* core : {&first, &second})
@@ -3832,7 +3831,7 @@ void arm_code_memory_is_full() {
 }
 
 // A breakpoint of one core stops that core and no other, in code that both had run before it was set.
-void arm_shared_breakpoint() {
+TEST(arm_shared_breakpoint) {
     Rig rig;
     ArmCore other(1, rig.bus, rig.diag, &rig.core);
     other.map_ram(0, rig.ram->bytes().data(), kRamSize);
@@ -3862,7 +3861,7 @@ void arm_shared_breakpoint() {
 }
 
 // What of debug and of the preload engine is not there stops the run.
-void arm_debug_refusals() {
+TEST(arm_debug_refusals) {
     struct Case {
         const char* what;
         std::uint32_t value, word;
@@ -3889,7 +3888,7 @@ void arm_debug_refusals() {
 }
 
 // A guest with no usable handler cannot hang the host or bring it down.
-void arm_exception_storm_ends() {
+TEST(arm_exception_storm_ends) {
     {
         // The undefined-instruction vector holds an undefined instruction.
         Rig rig;
@@ -4003,78 +4002,3 @@ void arm_exception_storm_ends() {
 }
 
 }  // namespace
-
-void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["arm_runs_counted"] = arm_runs_counted;
-    tests["arm_clocks"] = arm_clocks;
-    tests["arm_costs"] = arm_costs;
-    tests["arm_steps"] = arm_steps;
-    tests["arm_ways_known"] = arm_ways_known;
-    tests["arm_ways_remembered"] = arm_ways_remembered;
-    tests["arm_ways_end_with_an_exception"] = arm_ways_end_with_an_exception;
-    tests["arm_float_flags_told"] = arm_float_flags_told;
-    tests["arm_costs_as_measured"] = arm_costs_as_measured;
-    tests["arm_address_spaces_kept"] = arm_address_spaces_kept;
-    tests["arm_counts_at_any_length"] = arm_counts_at_any_length;
-    tests["arm_long_chains"] = arm_long_chains;
-    tests["arm_shorter_forms_apart"] = arm_shorter_forms_apart;
-    tests["arm_ram_then_device"] = arm_ram_then_device;
-    tests["arm_code_on_two_pages"] = arm_code_on_two_pages;
-    tests["arm_turns_end_at_branches"] = arm_turns_end_at_branches;
-    tests["arm_thumb_it_block_counts"] = arm_thumb_it_block_counts;
-    tests["arm_it_block_return_to_arm"] = arm_it_block_return_to_arm;
-    tests["arm_shares_ram"] = arm_shares_ram;
-    tests["arm_bus_device_access"] = arm_bus_device_access;
-    tests["arm_end_run"] = arm_end_run;
-    tests["arm_unmapped_stops"] = arm_unmapped_stops;
-    tests["arm_unanswered_told"] = arm_unanswered_told;
-    tests["arm_reset_state"] = arm_reset_state;
-    tests["arm_exceptions_to_guest"] = arm_exceptions_to_guest;
-    tests["arm_trustzone"] = arm_trustzone;
-    tests["arm_lines_and_sleep"] = arm_lines_and_sleep;
-    tests["arm_thumb2_vfp_neon"] = arm_thumb2_vfp_neon;
-    tests["arm_mmu_short_descriptors"] = arm_mmu_short_descriptors;
-    tests["arm_mmu_on_unmapped"] = arm_mmu_on_unmapped;
-    tests["arm_section_outlives_its_table"] = arm_section_outlives_its_table;
-    tests["arm_ldrex_strex"] = arm_ldrex_strex;
-    tests["arm_strex_same_register"] = arm_strex_same_register;
-    tests["arm_wfe_event_register"] = arm_wfe_event_register;
-    tests["arm_sev_reported"] = arm_sev_reported;
-    tests["arm_wfe_encodings"] = arm_wfe_encodings;
-    tests["arm_events_in_it_block"] = arm_events_in_it_block;
-    tests["arm_wfe_interrupts"] = arm_wfe_interrupts;
-    tests["arm_code_dropped_on_invalidate"] = arm_code_dropped_on_invalidate;
-    tests["arm_code_dropped_across_pages"] = arm_code_dropped_across_pages;
-    tests["arm_code_of_each_memory"] = arm_code_of_each_memory;
-    tests["arm_code_dropped_through_alias"] = arm_code_dropped_through_alias;
-    tests["arm_code_dropped_when_mixed"] = arm_code_dropped_when_mixed;
-    tests["arm_code_of_remapped_page"] = arm_code_of_remapped_page;
-    tests["arm_stores_to_code"] = arm_stores_to_code;
-    tests["arm_code_dropped_in_own_block"] = arm_code_dropped_in_own_block;
-    tests["arm_shared_maintenance_reported"] = arm_shared_maintenance_reported;
-    tests["arm_fresh_mode"] = arm_fresh_mode;
-    tests["arm_core_number"] = arm_core_number;
-    tests["arm_sctlr_fixed_bits"] = arm_sctlr_fixed_bits;
-    tests["arm_mmu_large_page"] = arm_mmu_large_page;
-    tests["arm_preload_engine_idle"] = arm_preload_engine_idle;
-    tests["arm_preload_engine_works"] = arm_preload_engine_works;
-    tests["arm_jazelle_identity"] = arm_jazelle_identity;
-    tests["arm_preload_lines"] = arm_preload_lines;
-    tests["arm_preload_channels"] = arm_preload_channels;
-    tests["arm_impdef_registers"] = arm_impdef_registers;
-    tests["arm_domain_register_aliases"] = arm_domain_register_aliases;
-    tests["arm_cache_ops_accepted"] = arm_cache_ops_accepted;
-    tests["arm_exception_storm_ends"] = arm_exception_storm_ends;
-    tests["arm_unmodelled_sysreg_stops"] = arm_unmodelled_sysreg_stops;
-    tests["arm_kernel_registers_are_there"] = arm_kernel_registers_are_there;
-    tests["arm_performance_monitor"] = arm_performance_monitor;
-    tests["arm_performance_monitor_alone"] = arm_performance_monitor_alone;
-    tests["arm_performance_events"] = arm_performance_events;
-    tests["arm_performance_refusals"] = arm_performance_refusals;
-    tests["arm_debug_events"] = arm_debug_events;
-    tests["arm_shared_code"] = arm_shared_code;
-    tests["arm_shared_cold_start"] = arm_shared_cold_start;
-    tests["arm_shared_breakpoint"] = arm_shared_breakpoint;
-    tests["arm_code_memory_is_full"] = arm_code_memory_is_full;
-    tests["arm_debug_refusals"] = arm_debug_refusals;
-}

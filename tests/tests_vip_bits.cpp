@@ -188,7 +188,7 @@ struct Scan {
     std::uint32_t at() { return scanner.read(0x9003); }
 };
 
-void vip_scanner() {
+TEST(vip_scanner) {
     {
         Scan s;  // a start code, three zeros, and a range without either
         s.put(0x10, {5, 0, 0, 1, 0x67, 9, 0, 0, 0, 0, 1, 1, 7});
@@ -306,7 +306,7 @@ void vip_scanner() {
 
 // ---- the bitstream unit
 
-void vip_bits_reads() {
+TEST(vip_bits_reads) {
     Rig rig;
     Writer w;
     w.u(0x5a, 8).u(0x12345678, 32).ue(0).ue(300).se(-7).u(0, 32).u(0xfeed, 16);
@@ -358,7 +358,7 @@ Data sps() {
     return unit(0x67, w.end());
 }
 
-void vip_bits_parameters() {
+TEST(vip_bits_parameters) {
     Rig rig;
     rig.open(sps(), 3);
     rig.run(9);
@@ -397,7 +397,7 @@ std::uint32_t setup(bool cabac) {
     return 1u << 27 | 1u << 22 | (cabac ? 1u << 28 : 0) | 3u << 9 | 1u << 4 | 1u << 3 | 1u << 1 | 1;
 }
 
-void vip_bits_slice_header() {
+TEST(vip_bits_slice_header) {
     Rig rig;
     Writer w;
     w.ue(11).ue(6).ue(5).u(9, 4).u(3, 4).u(1, 1);                                // a B slice, spatial direct
@@ -483,7 +483,7 @@ void header(Rig& rig, const Data& nal, bool cabac, unsigned offset) {
     CHECK(rig.r(0x7003) == 0);
 }
 
-void vip_bits_slice_data() {
+TEST(vip_bits_slice_data) {
     Rig rig;
     // Lengths about a byte, a half's end and several halves, with runs of zeros so that
     // emulation prevention lies on the halves' edges.
@@ -538,7 +538,7 @@ void vip_bits_slice_data() {
     CHECK(rig.r(0x7003) == 0 && rig.drains == 0);
 }
 
-void vip_bits_stops() {
+TEST(vip_bits_stops) {
     Rig rig;
     rig.open(unit(0x67, {0x80}));
     CHECK(throws<UnmappedOffset>([&] { rig.r(0x7004); }));
@@ -558,12 +558,3 @@ void vip_bits_stops() {
 }
 
 }  // namespace
-
-void register_vip_bits_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["vip_scanner"] = vip_scanner;
-    tests["vip_bits_reads"] = vip_bits_reads;
-    tests["vip_bits_parameters"] = vip_bits_parameters;
-    tests["vip_bits_slice_header"] = vip_bits_slice_header;
-    tests["vip_bits_slice_data"] = vip_bits_slice_data;
-    tests["vip_bits_stops"] = vip_bits_stops;
-}

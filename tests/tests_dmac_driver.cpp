@@ -225,7 +225,7 @@ std::filesystem::path driver_image() {
 }
 
 // SP 800-38A, FIPS 81 and SP 800-67, through the driver's functions
-void driver_ciphers() {
+TEST(dmac_driver_ciphers) {
     Driver d(driver_image());
     const auto run = [&](std::uint32_t function, ByteSpan in, std::uint32_t key, std::uint32_t bits, bool chained) {
         d.put(kIn, in);
@@ -285,7 +285,7 @@ void driver_ciphers() {
 }
 
 // FIPS 180, RFC 2202, RFC 4231, RFC 4493 and SP 800-38B
-void driver_hashes() {
+TEST(dmac_driver_hashes) {
     Driver d(driver_image());
     const auto text = [&](const char* t) { d.put(kIn, Bytes(t, t + std::strlen(t))); };
     text("abc");
@@ -330,8 +330,3 @@ void driver_hashes() {
 }
 
 }  // namespace
-
-void register_dmac_driver_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["dmac_driver_ciphers"] = driver_ciphers;
-    tests["dmac_driver_hashes"] = driver_hashes;
-}

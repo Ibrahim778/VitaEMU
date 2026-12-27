@@ -211,7 +211,7 @@ std::vector<Got> parse(const Bytes& data, unsigned offset = 2, unsigned checked 
     return out;
 }
 
-void descriptors() {
+TEST(lan9500_descriptors) {
     Rig rig(false);
     CHECK(!rig.chip.pulled_up());
     rig.chip.set_powered(true);
@@ -263,7 +263,7 @@ void descriptors() {
 }
 
 // The console driver's order of accesses, as numbers: what it writes, and what it must read back.
-void start() {
+TEST(lan9500_start) {
     Rig rig;
     struct Step {
         char what;  // w: write, r: read `mask` and expect `value`, p: PHY write, q: PHY read
@@ -351,7 +351,7 @@ void start() {
     CHECK(rig.get(0x28) == 0xFE01018F);
 }
 
-void eeprom() {
+TEST(lan9500_eeprom) {
     Rig rig;
     const auto byte = [&](unsigned at) {
         rig.set(kE2pCmd, 0x80000000 | at);
@@ -381,7 +381,7 @@ void eeprom() {
     CHECK(!rig.diag.stopped());
 }
 
-void phy() {
+TEST(lan9500_phy) {
     Rig rig;
     CHECK(rig.phy(0) == 0x3100);
     CHECK(rig.phy(1) == 0x782D);
@@ -442,7 +442,7 @@ void phy() {
 }
 
 // If it takes time, the link comes up 1.284 s after the chip begins, and 84 ms after a cable that comes.
-void link_takes_time() {
+TEST(lan9500_link_takes_time) {
     constexpr Picoseconds kMs = 1'000'000'000;
     Scheduler clock;
     int alarms = 0;
@@ -495,7 +495,7 @@ void link_takes_time() {
     CHECK(clock.until_next_event() == UINT64_MAX);
 }
 
-void send() {
+TEST(lan9500_send) {
     Rig rig;
     rig.open();
     for (std::size_t size = 14; size <= 1514; size++) {
@@ -612,7 +612,7 @@ void send() {
     refused(with(summed, 0x3000, 0x4000), "COE_CR", 0x10000C, 4, 1);
 }
 
-void receive() {
+TEST(lan9500_receive) {
     for (unsigned offset = 0; offset < 4; offset++) {
         Rig rig;
         rig.open();
@@ -724,7 +724,7 @@ void allow(std::uint32_t (&table)[2], const Lan9500::Mac& address) {
     table[index >> 5] |= 1u << (index & 31);
 }
 
-void filter() {
+TEST(lan9500_filter) {
     const Lan9500::Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56}, high = {0x02, 0x11, 0x22, 0x33, 0x45, 0x55},
                        all = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     std::vector<Lan9500::Mac> groups;
@@ -781,7 +781,7 @@ void filter() {
     CHECK(!rig.diag.stopped());
 }
 
-void queue() {
+TEST(lan9500_queue) {
     Rig rig;
     rig.open();
     // 1000 bytes make 1012 in the queue: 20 fit in 20 KB.
@@ -816,7 +816,7 @@ void queue() {
     CHECK(!rig.diag.stopped());
 }
 
-void unknown() {
+TEST(lan9500_unknown) {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
         what(rig);
@@ -864,7 +864,7 @@ void unknown() {
     });
 }
 
-void power() {
+TEST(lan9500_power) {
     Rig rig;
     rig.open();
     rig.phy(30, 0x50);
@@ -910,7 +910,7 @@ void power() {
 }
 
 // Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
-void full_speed() {
+TEST(lan9500_full_speed) {
     Rig rig(false);
     rig.chip.set_powered(true);
     rig.chip.set_cable(true);
@@ -949,18 +949,3 @@ void full_speed() {
 }
 
 }  // namespace
-
-void register_lan9500_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["lan9500_descriptors"] = descriptors;
-    tests["lan9500_start"] = start;
-    tests["lan9500_eeprom"] = eeprom;
-    tests["lan9500_phy"] = phy;
-    tests["lan9500_link_takes_time"] = link_takes_time;
-    tests["lan9500_send"] = send;
-    tests["lan9500_receive"] = receive;
-    tests["lan9500_filter"] = filter;
-    tests["lan9500_queue"] = queue;
-    tests["lan9500_full_speed"] = full_speed;
-    tests["lan9500_unknown"] = unknown;
-    tests["lan9500_power"] = power;
-}

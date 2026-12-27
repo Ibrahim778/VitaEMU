@@ -10,7 +10,7 @@ using namespace vitaemu;
 
 namespace {
 
-void lane_keeps_the_order() {
+TEST(lane_keeps_the_order) {
     std::vector<int> done;
     Lane lane;
     lane.finish();  // nothing to wait for
@@ -26,7 +26,7 @@ void lane_keeps_the_order() {
 }
 
 // Two lanes, where one waits for what the other makes; nothing is left out when they end.
-void lane_waits_for_another() {
+TEST(lane_waits_for_another) {
     std::atomic<int> sum = 0;
     {
         Lane first, second;
@@ -41,8 +41,3 @@ void lane_waits_for_another() {
 }
 
 }  // namespace
-
-void register_lane_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["lane_keeps_the_order"] = lane_keeps_the_order;
-    tests["lane_waits_for_another"] = lane_waits_for_another;
-}

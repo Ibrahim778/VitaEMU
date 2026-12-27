@@ -41,7 +41,7 @@ struct Talker : I2cDevice {
     void stop() override { said += "|"; }
 };
 
-void i2c_talks() {
+TEST(i2c_talks) {
     Diagnostics diag;
     I2c bus(0, diag);
     const auto device = std::make_shared<Talker>();
@@ -76,7 +76,7 @@ void i2c_talks() {
 }
 
 // Where there is a clock, each byte takes its time, and so do a start, a start again and a stop.
-void i2c_takes_time() {
+TEST(i2c_takes_time) {
     Diagnostics diag;
     Scheduler scheduler;
     I2c bus(1, diag);
@@ -141,7 +141,7 @@ struct Echo : SpiDevice {
     void end() override { said += ">"; }
 };
 
-void spi_master_transfers() {
+TEST(spi_master_transfers) {
     Diagnostics diag;
     SpiMaster spi(1, 8, diag);
     const auto device = std::make_shared<Echo>();
@@ -170,7 +170,7 @@ void spi_master_transfers() {
 }
 
 // 48 MHz, halved as often as the divider says: at 6 a byte takes 10.667 us.
-void spi_takes_time() {
+TEST(spi_takes_time) {
     Diagnostics diag;
     Scheduler scheduler;
     Picoseconds ahead = 0;  // where the processor is in its slice
@@ -258,7 +258,7 @@ std::vector<std::uint8_t> say(OledPanel& panel, const std::vector<std::uint32_t>
     return bytes;
 }
 
-void oled_panel_commands() {
+TEST(oled_panel_commands) {
     Diagnostics diag;
     OledPanel panel(diag);
     say(panel, {0x011});
@@ -308,7 +308,7 @@ struct Finger {
     }
 };
 
-void touch_panel_registers() {
+TEST(touch_panel_registers) {
     Finger f;
     CHECK(f.panel.exchange(1) == 0xFF);  // not selected
     CHECK(f.read(0, 1)[0] == 0x80);
@@ -331,7 +331,7 @@ void touch_panel_registers() {
     CHECK(beyond.diag.stopped());
 }
 
-void audio_codec_registers() {
+TEST(audio_codec_registers) {
     AudioCodec codec;
     codec.start(false);
     for (const int b : {0x01, 0x02, 0xAB, 0xCD, 0x12, 0x34})  // two registers in a row
@@ -367,7 +367,7 @@ Bytes wav(unsigned kind, unsigned channels, std::uint32_t rate, unsigned bits, c
     return b;
 }
 
-void microphone_plays_file() {
+TEST(microphone_plays_file) {
     constexpr Picoseconds kSecond = 1'000'000'000'000;
     const Microphone one(wav(1, 1, 8000, 16, {1000, -1000, 3000}));
     CHECK(one.at(0) == 1000 && one.at(kSecond / 16000) == 0 && one.at(kSecond / 8000) == -1000 &&
@@ -391,7 +391,7 @@ void microphone_plays_file() {
         CHECK(throws<std::runtime_error>([&] { Microphone{bad}; }));
 }
 
-void audio_codec_records() {
+TEST(audio_codec_records) {
     AudioCodec codec;
     const auto set = [&](unsigned at, unsigned value) {
         codec.start(false);
@@ -479,7 +479,7 @@ void audio_codec_records() {
 
 // What the driver asks of the socket: does a microphone take its supply, or is its contact tied to ground, as a
 // plug with three contacts ties it? And the headset's microphone, which has the right half.
-void audio_codec_hears_headset() {
+TEST(audio_codec_hears_headset) {
     AudioCodec codec;
     const auto set = [&](unsigned at, unsigned value) {
         codec.start(false);
@@ -600,7 +600,7 @@ struct Dma {
     }
 };
 
-void dmac_copies_and_fills() {
+TEST(dmac_copies_and_fills) {
     Dma d(2);
     d.bus.write(0x1000'0100, 4, 0x1234'5678);
     d.dmac.write(0x00, 4, 0x1000'0100);
@@ -644,7 +644,7 @@ void dmac_copies_and_fills() {
 }
 
 // With somebody to tell, a transfer from or to where there is no memory ends with an error, and the chain with it.
-void dmac_unanswered() {
+TEST(dmac_unanswered) {
     Dma d(2);
     std::vector<std::pair<Addr, bool>> asked;
     d.dmac.on_unanswered = [&](Addr at, bool write) { asked.emplace_back(at, write); };
@@ -690,7 +690,7 @@ void dmac_unanswered() {
 }
 
 // Who asked, for what, and on which bus it was lost: where the firmware looks for it.
-void bus_error_registers() {
+TEST(bus_error_registers) {
     BusErrors errors;
     std::vector<std::pair<bool, bool>> lines;
     errors.on_interrupt = [&](bool secure, bool level) { lines.emplace_back(secure, level); };
@@ -755,7 +755,7 @@ void bus_error_registers() {
 
 // Controller 4 has four gates, one to an interrupt, and each lets through whichever of the sixteen channels its mask
 // names. The kernel opens the first for all of them and none of the others.
-void dmac_interrupt_gates() {
+TEST(dmac_interrupt_gates) {
     Dma d(4);
     using Lines = std::vector<std::pair<unsigned, bool>>;
     const auto copy = [&](unsigned channel) {
@@ -785,7 +785,7 @@ void dmac_interrupt_gates() {
 }
 
 // Where it takes its time, a piece of a chain is there and told of as its time is over, and the next one begins.
-void dmac_takes_time() {
+TEST(dmac_takes_time) {
     Dma d(2);
     unsigned alarms = 0;
     d.dmac.on_alarm_set = [&] { alarms++; };
@@ -860,7 +860,7 @@ void dmac_takes_time() {
 }
 
 // Published examples: FIPS 197, SP 800-38A's counter form of it, FIPS 180, RFC 2202 and RFC 4231.
-void dmac_ciphers_and_hashes() {
+TEST(dmac_ciphers_and_hashes) {
     constexpr Addr kIn = 0x1000'0000, kOut = 0x1000'0400, kState = 0x1000'0800;
     const auto put = [](Dma& d, Addr at, const Bytes& bytes) { CHECK(d.bus.write_block(at, bytes)); };
     const auto get = [](Dma& d, Addr at, std::size_t size) {
@@ -1032,7 +1032,7 @@ Bytes reversed(Bytes bytes) {
 
 // NIST SP 800-38A, F.5: the counter is in memory with its lowest byte first, and is left
 // where the next piece goes on.
-void dmac_counter_mode() {
+TEST(dmac_counter_mode) {
     const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
     for (const auto& [size, key, cipher] :
          {std::tuple{0x100u, kNist128,
@@ -1090,7 +1090,7 @@ void dmac_counter_mode() {
 }
 
 // FIPS 81 for one key; SP 800-67, appendix B, for three; SP 800-38B, D.5, for two.
-void dmac_des() {
+TEST(dmac_des) {
     const Bytes text = hex("4e6f77206973207468652074696d6520666f7220616c6c20"), iv = hex("1234567890abcdef");
     const Bytes ecb = hex("3fa40e8a984d48156a271787ab8883f9893d51ec4b563b53"),
                 cbc = hex("e5c7cdde872bf27c43e934008c389c0f683788499a7c05f6");
@@ -1142,7 +1142,7 @@ void dmac_des() {
 }
 
 // RFC 4493 and SP 800-38B; 16 bytes come out, whatever the key.
-void dmac_cmac() {
+TEST(dmac_cmac) {
     constexpr std::uint32_t kOnePlace = 0x1000'0000;
     const Bytes beyond(16, 0xEE);
     for (const auto& [size, key, one, some, all] :
@@ -1185,7 +1185,7 @@ void dmac_cmac() {
 }
 
 // The driver makes one tag for each piece of a buffer: the result has to be that of one piece.
-void dmac_chains_ciphers() {
+TEST(dmac_chains_ciphers) {
     for (const auto& [command, block] : {std::pair{0x1A1u, 16u},
                                          {0x1A2u, 16u},
                                          {0x189u, 16u},
@@ -1223,7 +1223,7 @@ void dmac_chains_ciphers() {
 }
 
 // A key of 128 bits fills half a slot; what is behind it was never written.
-void dma_keyring_words() {
+TEST(dma_keyring_words) {
     Crypto d;
     d.put(d.kIn, kNistPlain);
     d.slot(4, kNist128);
@@ -1255,7 +1255,7 @@ Bytes frames(std::vector<std::int16_t> samples) {
     return bytes;
 }
 
-void sound_track_places_and_mixes() {
+TEST(sound_track_places_and_mixes) {
     using Samples = std::vector<std::int16_t>;
     constexpr Picoseconds kSecond = 1'000'000'000'000;
     const auto at = [](std::uint64_t frame) { return frame * kSecond / 48000; };
@@ -1271,7 +1271,7 @@ void sound_track_places_and_mixes() {
     CHECK(track.take(at(8)) == (Samples{7, 8}) && track.take(at(8)).empty() && track.take(at(3)).empty());
 }
 
-void sound_file_is_wav() {
+TEST(sound_file_is_wav) {
     const std::filesystem::path path = scratch_dir("sound_file_is_wav") / "a.wav";
     {
         SoundFile file(path);
@@ -1283,7 +1283,7 @@ void sound_file_is_wav() {
     CHECK(throws<std::runtime_error>([&] { SoundFile(path / "no" / "such.wav"); }));
 }
 
-void clock_generator_registers() {
+TEST(clock_generator_registers) {
     ClockGenerator clock;
     const auto read = [&](std::uint8_t at) {
         clock.start(false);
@@ -1303,7 +1303,7 @@ void clock_generator_registers() {
     CHECK(read(0x80) == 0x1C);
 }
 
-void camera_sensor_registers() {
+TEST(camera_sensor_registers) {
     CameraSensor camera(true);
     const auto set = [&](std::uint16_t at, std::initializer_list<int> values) {
         camera.start(false);
@@ -1349,7 +1349,7 @@ void camera_sensor_registers() {
           (at(0) == std::array<int, 3>{16, 128, 128}));
 }
 
-void scene_directions() {
+TEST(scene_directions) {
     // Red to the east, green to the north, blue up: what is painted is what is seen.
     const Scene room(64, [](const Vec3& d) {
         const double most = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
@@ -1457,7 +1457,7 @@ Scene::Paint spot(Vec3 to) {
     };
 }
 
-void camera_sees_the_scene() {
+TEST(camera_sees_the_scene) {
     const auto about = [](const std::array<double, 2>& at, double x, double y) {
         return std::abs(at[0] - x) < 0.6 && std::abs(at[1] - y) < 0.6;
     };
@@ -1515,7 +1515,7 @@ void camera_sees_the_scene() {
     }
 }
 
-void camera_exposes() {
+TEST(camera_exposes) {
     const auto grey = [](double v) { return [v](const Vec3&) { return Scene::Colour{v, v, v}; }; };
     Looking by_hand(false, grey(60));
     const auto shown = [](Looking& l) { return static_cast<int>(l.camera.see(0, 32, 24)->planes[0][100]); };
@@ -1564,7 +1564,7 @@ void camera_exposes() {
     CHECK(shown(dark) == 26);
 }
 
-void camera_port_fills_buffers() {
+TEST(camera_port_fills_buffers) {
     constexpr Picoseconds kFrame = 1'000'000'000;
     Diagnostics diag;
     Scheduler scheduler;
@@ -1661,7 +1661,7 @@ struct Ports : SoundPorts {
     }
 };
 
-void dmac_paces_sound() {
+TEST(dmac_paces_sound) {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     constexpr std::uint32_t kAsks = 1u << 19, kPort = 0x5000'0000 | 192;  // a millisecond of sound, to a device
     Dma d(4);
@@ -1731,7 +1731,7 @@ void dmac_paces_sound() {
     CHECK(d.diag.stopped());
 }
 
-void register_list_refreshes() {
+TEST(register_list_refreshes) {
     RegisterList list("list", {{0x24, RegisterList::Kind::Refresh}});
     list.write(0x24, 4, 1);
     CHECK(list.read(0x24, 4) == 0);  // a command, over at once
@@ -1743,44 +1743,9 @@ void register_list_refreshes() {
     CHECK(list.read(0x24, 4) == 0);
 }
 
-void register_list_starts() {
+TEST(register_list_starts) {
     RegisterList list("list", {{0x00, RegisterList::Kind::Starts}});
     list.write(0x00, 4, 5);
     CHECK(list.read(0x00, 4) == 0 && list.peek(0x00) == 5);
 }
 }  // namespace
-
-void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["i2c_talks"] = i2c_talks;
-    tests["i2c_takes_time"] = i2c_takes_time;
-    tests["spi_master_transfers"] = spi_master_transfers;
-    tests["spi_takes_time"] = spi_takes_time;
-    tests["oled_panel_commands"] = oled_panel_commands;
-    tests["touch_panel_registers"] = touch_panel_registers;
-    tests["audio_codec_registers"] = audio_codec_registers;
-    tests["audio_codec_records"] = audio_codec_records;
-    tests["audio_codec_hears_headset"] = audio_codec_hears_headset;
-    tests["microphone_plays_file"] = microphone_plays_file;
-    tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
-    tests["dmac_unanswered"] = dmac_unanswered;
-    tests["bus_error_registers"] = bus_error_registers;
-    tests["dmac_interrupt_gates"] = dmac_interrupt_gates;
-    tests["dmac_takes_time"] = dmac_takes_time;
-    tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
-    tests["dmac_counter_mode"] = dmac_counter_mode;
-    tests["dmac_des"] = dmac_des;
-    tests["dmac_cmac"] = dmac_cmac;
-    tests["dmac_chains_ciphers"] = dmac_chains_ciphers;
-    tests["dma_keyring_words"] = dma_keyring_words;
-    tests["sound_track_places_and_mixes"] = sound_track_places_and_mixes;
-    tests["sound_file_is_wav"] = sound_file_is_wav;
-    tests["clock_generator_registers"] = clock_generator_registers;
-    tests["camera_sensor_registers"] = camera_sensor_registers;
-    tests["scene_directions"] = scene_directions;
-    tests["camera_sees_the_scene"] = camera_sees_the_scene;
-    tests["camera_exposes"] = camera_exposes;
-    tests["camera_port_fills_buffers"] = camera_port_fills_buffers;
-    tests["dmac_paces_sound"] = dmac_paces_sound;
-    tests["register_list_starts"] = register_list_starts;
-    tests["register_list_refreshes"] = register_list_refreshes;
-}

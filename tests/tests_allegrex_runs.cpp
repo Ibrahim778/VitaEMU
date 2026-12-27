@@ -349,7 +349,7 @@ private:
 // Every row of the table, with fields and operands at random: in the middle of a program, and in the
 // delay slot of a jump. Programs are translated from what the interpreter has decoded, so each runs
 // several times.
-void allegrex_translated_every_instruction() {
+TEST(allegrex_translated_every_instruction) {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
     const AtOnce at_once;
@@ -387,7 +387,7 @@ void allegrex_translated_every_instruction() {
 
 // Every row again, with nothing but the numbers at which something is special, each of the first operand
 // with each of the second.
-void allegrex_translated_corners() {
+TEST(allegrex_translated_corners) {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
     static constexpr std::uint32_t kWhole[] = {0,          1,          2,          31,         32,
@@ -466,7 +466,7 @@ void allegrex_translated_corners() {
 
 // A program of a user's that gets to where only the kernel may be: over the end of its half, or from its
 // beginning backwards.
-void allegrex_translated_over_the_edge() {
+TEST(allegrex_translated_over_the_edge) {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
     const AtOnce at_once;
@@ -560,11 +560,11 @@ void run_programs(unsigned seed, unsigned count, bool exact) {
     CHECK(pairs.ran > pairs.all / 2);
 }
 
-void allegrex_translated_programs() { run_programs(2, 6000, false); }
-void allegrex_translated_exact() { run_programs(3, 3000, true); }  // the vector unit as a PSP's
+TEST(allegrex_translated_programs) { run_programs(2, 6000, false); }
+TEST(allegrex_translated_exact) { run_programs(3, 3000, true); }  // the vector unit as a PSP's
 
 // Which instructions a block leaves to the interpreter's functions, on operands that are nothing special.
-void allegrex_translated_left_over() {
+TEST(allegrex_translated_left_over) {
     if (!AllegrexTranslator::possible())
         throw TestSkip("translated code cannot run here");
     const AtOnce at_once;
@@ -617,12 +617,3 @@ void allegrex_translated_left_over() {
 }
 
 }  // namespace
-
-void register_allegrex_runs_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["allegrex_translated_every_instruction"] = allegrex_translated_every_instruction;
-    tests["allegrex_translated_programs"] = allegrex_translated_programs;
-    tests["allegrex_translated_exact"] = allegrex_translated_exact;
-    tests["allegrex_translated_left_over"] = allegrex_translated_left_over;
-    tests["allegrex_translated_corners"] = allegrex_translated_corners;
-    tests["allegrex_translated_over_the_edge"] = allegrex_translated_over_the_edge;
-}

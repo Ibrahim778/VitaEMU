@@ -108,7 +108,7 @@ void plug_kind(NetAdapter::Kind kind, std::uint32_t who) {
     CHECK(g.network.outs == 2 && !g.network.on_frame);
 }
 
-void plug() {
+TEST(network_plug) {
     plug_kind(NetAdapter::Kind::Smsc, 0x95000424);
     plug_kind(NetAdapter::Kind::Realtek, 0x81520BDA);
 }
@@ -132,12 +132,12 @@ void hub_kind(NetAdapter::Kind kind) {
     CHECK(g.network.outs == 2);
 }
 
-void hub() {
+TEST(network_hub) {
     hub_kind(NetAdapter::Kind::Smsc);
     hub_kind(NetAdapter::Kind::Realtek);
 }
 
-void refused() {
+TEST(network_refused) {
     Rig g;
     CHECK(throws<std::logic_error>([&] { g.m->attach_network(g.network, kMac); }));
     struct Program : MtpProgram {
@@ -159,9 +159,3 @@ void refused() {
 }
 
 }  // namespace
-
-void register_network_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["network_plug"] = plug;
-    tests["network_hub"] = hub;
-    tests["network_refused"] = refused;
-}

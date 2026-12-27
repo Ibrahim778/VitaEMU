@@ -41,7 +41,7 @@ struct Media {
 
 // All eight begin at the image, each with a number of its own; the ARM's ring reaches core
 // 7, which passes it to core 2, which rings back.
-void venezia_cores() {
+TEST(venezia_cores) {
     Media m;
     Asm a(kStart);
     a.jmp24(kStart + 0x200);
@@ -136,7 +136,7 @@ void venezia_cores() {
 }
 
 // A lock is taken by reading it: the first read of all finds 0. The timer counts the clock.
-void venezia_locks() {
+TEST(venezia_locks) {
     Media m;
     Asm a(kStart);
     a.ldc(r1, c_id);
@@ -191,7 +191,7 @@ void venezia_locks() {
 
 // With their time taken, what they count are clocks: memory that the data cache is for is read once a line, and every
 // read of what it is not for waits.
-void venezia_takes_time() {
+TEST(venezia_takes_time) {
     const auto clocks = [](std::uint32_t from, bool timed) {
         Media m;
         Asm a(kStart);
@@ -233,7 +233,7 @@ void venezia_takes_time() {
 }
 
 // The counters: the clocks that passed, and those in which each core was awake. Started, stopped, cleared, chosen.
-void venezia_counters() {
+TEST(venezia_counters) {
     Media m;
     Asm a(kStart);
     a.li(r9, 0x004F'D500);
@@ -299,7 +299,7 @@ void venezia_counters() {
 
 // How long the turns are changes nothing, as long as they are whole ones and end where another
 // processor is to hear something: cores that wake each other at odd times, and one that runs alone.
-void venezia_long_turns() {
+TEST(venezia_long_turns) {
     constexpr std::uint32_t kLog = 0x2000, kLogSize = 0x400;
     Asm a(kStart);
     a.jmp24(kStart + 0x200);
@@ -416,7 +416,7 @@ void venezia_long_turns() {
     }
 }
 
-void venezia_stops() {
+TEST(venezia_stops) {
     const auto first = [](auto&& program) {
         auto m = std::make_unique<Media>();
         Asm a(kStart);
@@ -478,12 +478,3 @@ void venezia_stops() {
            }).empty());
 }
 }  // namespace
-
-void register_venezia_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_cores"] = venezia_cores;
-    tests["venezia_locks"] = venezia_locks;
-    tests["venezia_takes_time"] = venezia_takes_time;
-    tests["venezia_counters"] = venezia_counters;
-    tests["venezia_long_turns"] = venezia_long_turns;
-    tests["venezia_stops"] = venezia_stops;
-}

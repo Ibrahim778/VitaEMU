@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <thread>
@@ -246,7 +245,7 @@ struct World {
     }
 };
 
-void net_socket_loopback() {
+TEST(net_socket_loopback) {
     NetListener listener;
     CHECK(listener.listen_loopback(0) && listener.port() != 0);
     NetListener second;
@@ -282,7 +281,7 @@ void net_socket_loopback() {
     CHECK(refused.send(block) == 0 && refused.receive(in, 1) == 0);
 }
 
-void qcma_bridge_session() {
+TEST(qcma_bridge_session) {
     World w;
     CHECK(w.scheduler.until_next_event() == UINT64_MAX);
     w.connect();
@@ -349,7 +348,7 @@ void qcma_bridge_session() {
     CHECK(w.scheduler.until_next_event() == UINT64_MAX);  // no cable, nothing to do
 }
 
-void qcma_bridge_refused() {
+TEST(qcma_bridge_refused) {
     {
         World w(false);
         w.bridge->attached(w.console);
@@ -413,7 +412,7 @@ Bytes pattern(std::size_t size, unsigned seed) {
     return data;
 }
 
-void qcma_bridge_large() {
+TEST(qcma_bridge_large) {
     World w;
     w.connect();
     const Bytes to = pattern(5'000'000, 1), from = pattern(6'000'001, 2);
@@ -438,7 +437,7 @@ void qcma_bridge_large() {
     w.response(0x2001, 2);
 }
 
-void qcma_bridge_malformed() {
+TEST(qcma_bridge_malformed) {
     const auto refuses = [](const std::vector<Bytes>& packets, const std::string& why) {
         World w;
         w.connect();
@@ -462,11 +461,3 @@ void qcma_bridge_malformed() {
 }
 
 }  // namespace
-
-void register_usb_bridge_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["net_socket_loopback"] = net_socket_loopback;
-    tests["qcma_bridge_session"] = qcma_bridge_session;
-    tests["qcma_bridge_refused"] = qcma_bridge_refused;
-    tests["qcma_bridge_large"] = qcma_bridge_large;
-    tests["qcma_bridge_malformed"] = qcma_bridge_malformed;
-}

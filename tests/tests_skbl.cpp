@@ -252,7 +252,7 @@ Bytes ram(Bus& bus, Addr at, std::size_t size) {
 
 // From the reset vector to 0x83 on the console as generated: no communication
 // processor, so SKBL turns its default switches on and its banner is on UART 1.
-void skbl_reaches_83() {
+TEST(skbl_reaches_83) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -349,7 +349,7 @@ void skbl_reaches_83() {
 // A console whose DIP word 1 is not zero (switch 32: a communication processor has
 // written its version) keeps the switches it has, and none of them is a debug port:
 // SKBL still programs UART 1 and shows 0x82, and sends nothing.
-void skbl_silent_console() {
+TEST(skbl_silent_console) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -375,7 +375,7 @@ void count_ddrc1(Skbl& s, unsigned& count) {
 
 // How SKBL starts Sony's secure_kernel on the Cmep, word for word: the real loader and
 // the real kernel, with nothing in between but the mailbox.
-void skbl_starts_secure_kernel() {
+TEST(skbl_starts_secure_kernel) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -487,7 +487,7 @@ void known_commands(const std::map<unsigned, unsigned>& commands, bool writes = 
 }
 
 // To kEndAt on the console as generated: a development kit's branches.
-void kernel_starts() {
+TEST(kernel_starts) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -514,7 +514,7 @@ void kernel_starts() {
 }
 
 // The same with DIP switch 32: a released console's branches, and no text.
-void kernel_starts_silent() {
+TEST(kernel_starts_silent) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -549,7 +549,7 @@ void kernel_starts_silent() {
 
 // The whole kernel, its drivers and the start of the user modules: at the end of them the
 // panel shows the maker's logo, the same picture for a quarter of a second.
-void kernel_shows_logo() {
+TEST(kernel_shows_logo) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -581,7 +581,7 @@ void kernel_shows_logo() {
 // The first start makes the registry, and the second finds it; which is the shorter depends on
 // how fast the cores are. In both the shell must come after the logo has faded in, or the logo's last steps leave its
 // layer opaque over every application (docs/hardware/display.md).
-void kernel_second_boot() {
+TEST(kernel_second_boot) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});  // what the first start writes stays in its storage
@@ -717,7 +717,7 @@ void finds_hub(NetAdapter::Kind kind) {
 
 // The same console and settings give the same run, to the instruction: this one and
 // kernel_starts's.
-void skbl_repeatable() {
+TEST(skbl_repeatable) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -746,7 +746,7 @@ void skbl_slice(std::uint64_t slice) {
     // One instruction at a time is too slow in a Debug build to go on: that run ends at 0xA9.
     boot_for_digest("skbl_slice_" + std::to_string(slice), real, options, slice != 1);
 }
-void skbl_fresh() {
+TEST(skbl_fresh) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -756,7 +756,7 @@ void skbl_fresh() {
 }
 
 // The model in the syscon's place: the same codes, the same modules, the same end.
-void skbl_syscon_model() {
+TEST(skbl_syscon_model) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -767,7 +767,7 @@ void skbl_syscon_model() {
 }
 
 // The runs of the tests above were one and the same. ctest runs those first.
-void skbl_same_run() {
+TEST(skbl_same_run) {
     (void)env_or_skip("VITAEMU_FW_365");
     (void)env_or_skip("VITAEMU_KEYS");
     (void)env_or_skip("VITAEMU_DIGEST_DIR");
@@ -797,7 +797,7 @@ void skbl_same_run() {
 
 // A window that is closed puts the console to sleep, and the next run wakes it: the shell is there
 // at once, and the loaders do not go to the end again.
-void console_sleeps_between_runs() {
+TEST(console_sleeps_between_runs) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -862,7 +862,7 @@ void console_sleeps_between_runs() {
 // it to kEndAt, the time a test gives it.
 // With a PC at the communication processor the kernel's text comes out there. Only counted:
 // it is the firmware's.
-void kit_text_real_365() {
+TEST(kit_text_real_365) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -902,7 +902,7 @@ void kit_text_real_365() {
     CHECK(pc->lines.size() == 4 && pc->lines["[kernel 0]"] >= 20);
 }
 
-void run_command_real_to_a9() {
+TEST(run_command_real_to_a9) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -970,7 +970,7 @@ void run_command_real_to_a9() {
 // An ordinary Memory Stick in the memory card slot: the kernel's driver gives the slot its supply,
 // reads what the stick says of itself, asks for the proof that only Sony's cards have, hears that
 // the stick has no such command, and takes the supply away. docs/hardware/msif.md.
-void kernel_refuses_memory_stick() {
+TEST(kernel_refuses_memory_stick) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -1013,7 +1013,7 @@ void kernel_refuses_memory_stick() {
 
 // The real firmware and an ordinary SD card in the memory card slot (--sd-card). The kernel mounts it
 // without the proof of a Vita memory card, and keeps the slot's supply on.
-void kernel_takes_sd_card() {
+TEST(kernel_takes_sd_card) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -1057,7 +1057,7 @@ void kernel_takes_sd_card() {
 // The real firmware and an SD card on a passive adapter (--sd-adapter): the driver sends the packet with
 // which it speaks to any stick, nobody is ready, and it takes the supply away. No command reaches the
 // card. docs/hardware/sd-adapter.md.
-void kernel_passes_over_adapter() {
+TEST(kernel_passes_over_adapter) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -1089,7 +1089,7 @@ void kernel_passes_over_adapter() {
 
 // The same with the adapter's own driver in the firmware's memory (--sd-driver): the kernel gets the card
 // started, reads its partition table, and keeps the slot's supply on.
-void kernel_uses_adapter() {
+TEST(kernel_uses_adapter) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -1117,7 +1117,7 @@ void kernel_uses_adapter() {
 // it sends only when the card's MAC is the one it worked out. Then it looks at the exFAT volume and
 // asks for the certificate, 0x4B. This card has none, so the console turns it away there and takes
 // the slot's supply away, as it does with any card that is not genuine.
-void kernel_memory_card_authenticates() {
+TEST(kernel_memory_card_authenticates) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir, {32});
@@ -1162,7 +1162,7 @@ void kernel_memory_card_authenticates() {
 
 // The seed read through the eMMC's own os0 partition equals the one read straight from the
 // firmware file -- so the --memory-card CLI, which has only the eMMC, gets the right seed.
-void card_seed_from_emmc() {
+TEST(card_seed_from_emmc) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1172,32 +1172,10 @@ void card_seed_from_emmc() {
     CHECK(from_emmc == from_file);
 }
 
-void register_skbl_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["skbl_reaches_83"] = skbl_reaches_83;
-    tests["skbl_silent_console"] = skbl_silent_console;
-    tests["skbl_repeatable"] = skbl_repeatable;
-    tests["skbl_starts_secure_kernel"] = skbl_starts_secure_kernel;
-    tests["kernel_starts"] = kernel_starts;
-    tests["kernel_starts_silent"] = kernel_starts_silent;
-    tests["kernel_shows_logo"] = kernel_shows_logo;
-    tests["kernel_second_boot"] = kernel_second_boot;
-    tests["kernel_finds_adapter"] = [] { finds_adapter(NetAdapter::Kind::Smsc); };
-    tests["kernel_finds_hub"] = [] { finds_hub(NetAdapter::Kind::Smsc); };
-    tests["kernel_finds_realtek"] = [] { finds_adapter(NetAdapter::Kind::Realtek); };
-    tests["kernel_finds_realtek_hub"] = [] { finds_hub(NetAdapter::Kind::Realtek); };
-    tests["kernel_refuses_memory_stick"] = kernel_refuses_memory_stick;
-    tests["kernel_memory_card_authenticates"] = kernel_memory_card_authenticates;
-    tests["kernel_takes_sd_card"] = kernel_takes_sd_card;
-    tests["kernel_passes_over_adapter"] = kernel_passes_over_adapter;
-    tests["kernel_uses_adapter"] = kernel_uses_adapter;
-    tests["card_seed_from_emmc"] = card_seed_from_emmc;
-    tests["skbl_slice_1"] = [] { skbl_slice(1); };
-    tests["skbl_slice_16"] = [] { skbl_slice(16); };
-    tests["skbl_slice_4096"] = [] { skbl_slice(4096); };
-    tests["skbl_fresh"] = skbl_fresh;
-    tests["skbl_syscon_model"] = skbl_syscon_model;
-    tests["skbl_same_run"] = skbl_same_run;
-    tests["run_command_real_to_a9"] = run_command_real_to_a9;
-    tests["console_sleeps_between_runs"] = console_sleeps_between_runs;
-    tests["kit_text_real_365"] = kit_text_real_365;
-}
+TEST(kernel_finds_adapter) { finds_adapter(NetAdapter::Kind::Smsc); }
+TEST(kernel_finds_hub) { finds_hub(NetAdapter::Kind::Smsc); }
+TEST(kernel_finds_realtek) { finds_adapter(NetAdapter::Kind::Realtek); }
+TEST(kernel_finds_realtek_hub) { finds_hub(NetAdapter::Kind::Realtek); }
+TEST(skbl_slice_1) { skbl_slice(1); }
+TEST(skbl_slice_16) { skbl_slice(16); }
+TEST(skbl_slice_4096) { skbl_slice(4096); }

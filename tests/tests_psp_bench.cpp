@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -62,7 +61,7 @@ void keep(const PspBench& bench, const std::string& name) {
     std::printf("%s: %016llx\n", name.c_str(), static_cast<unsigned long long>(fnv(p)));
 }
 
-void psp_bench_elf() {
+TEST(psp_bench_elf) {
     const auto refused = [](const Bytes& elf) {
         PspBench bench;
         return throws<std::runtime_error>([&] { bench.load(elf); }) && !bench.kermit().running();
@@ -121,7 +120,7 @@ void psp_bench_elf() {
     CHECK(refused(elf_file(a.bytes(), kLoad, kLoad + 2)));
 }
 
-void psp_bench_bars() {
+TEST(psp_bench_bars) {
     const auto bench = start(colour_bars());
     to_picture(*bench, 3);
     keep(*bench, "bars");
@@ -150,7 +149,7 @@ void check_cube(const PspBench& bench) {
 // checks and the F on each straight in perspective and not mirrored.
 constexpr std::uint64_t kCubeHash = 0x28ec830258b1d099, kCubeVfpuHash = 0x73470bf7d2645b95;
 
-void psp_bench_cube() {
+TEST(psp_bench_cube) {
     const auto bench = start(cube(false));
     to_picture(*bench, 100);
     keep(*bench, "cube");
@@ -160,7 +159,7 @@ void psp_bench_cube() {
     CHECK(bench->kermit().cpu().gpr[allegrexasm::s4] == 100);
 }
 
-void psp_bench_cube_vfpu() {
+TEST(psp_bench_cube_vfpu) {
     const auto bench = start(cube(true));
     to_picture(*bench, 100);
     keep(*bench, "cube-vfpu");
@@ -179,7 +178,7 @@ void psp_bench_cube_vfpu() {
 }
 
 // The program translated and interpreted: the same after every picture, to the last register.
-void psp_bench_cube_both_ways() {
+TEST(psp_bench_cube_both_ways) {
     for (const bool vfpu : {false, true}) {
         const auto one = start(cube(vfpu)), other = start(cube(vfpu));
         Allegrex &x = one->kermit().cpu(), &y = other->kermit().cpu();
@@ -201,7 +200,7 @@ void psp_bench_cube_both_ways() {
 
 // With its times and caches the core still makes the same picture: the program goes around the caches for what others
 // read, or writes it back.
-void psp_bench_times() {
+TEST(psp_bench_times) {
     const auto bench = start(cube(true));
     bench->kermit().take_time();
     to_picture(*bench, 100);
@@ -210,7 +209,7 @@ void psp_bench_times() {
     CHECK(!bench->kermit().cpu().translator());
 }
 
-void psp_bench_call_arm() {
+TEST(psp_bench_call_arm) {
     constexpr std::uint32_t kColour = 0xFF3070D0;
     const auto bench = start(call_arm());
     std::vector<unsigned> raised;
@@ -251,7 +250,7 @@ void psp_bench_call_arm() {
 }
 
 // The cube as a PSP rounds it: the same picture but for the lowest bits and the rims, and the same each time.
-void psp_bench_exact() {
+TEST(psp_bench_exact) {
     const auto turned = [](bool exact) {
         auto bench = std::make_unique<PspBench>();
         if (exact)
@@ -279,7 +278,7 @@ void psp_bench_exact() {
 
 // The graphics engine on Kermit's bus and clock: its end comes after its work, as its interrupt,
 // and is seen by a core that has been running all the while.
-void psp_ge_joined() {
+TEST(psp_ge_joined) {
     Asm a(kLoad);
     a.label("list");
     for (const std::uint32_t w :
@@ -334,7 +333,7 @@ void psp_ge_joined() {
     CHECK(bench->kermit().bus().bus().read(pspmap::interrupts, 4, pending) && pending == 0);
 }
 
-void psp_ge_stops() {
+TEST(psp_ge_stops) {
     const struct {
         std::uint32_t command;
         const char* kind;
@@ -369,26 +368,10 @@ void psp_ge_stops() {
 }
 
 // Not a test: the programs as ELF files, to try vitaemu-psp with. VITAEMU_PSP_OUT names where.
-void psp_write_programs() {
+MANUAL_TEST(psp_write_programs) {
     const std::string dir = env_or_skip("VITAEMU_PSP_OUT");
     for (const auto& [name, elf] : all_programs())
         write_file(dir + "/" + name + ".elf", elf);
 }
 
 }  // namespace
-
-void register_psp_bench_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(psp_bench_elf);
-    T(psp_bench_bars);
-    T(psp_bench_cube);
-    T(psp_bench_cube_vfpu);
-    T(psp_bench_cube_both_ways);
-    T(psp_bench_times);
-    T(psp_bench_call_arm);
-    T(psp_bench_exact);
-    T(psp_ge_joined);
-    T(psp_ge_stops);
-    T(psp_write_programs);
-#undef T
-}

@@ -185,7 +185,7 @@ fs::path make_folder(const std::string& name) {
     return root;
 }
 
-void folder_host_connects() {
+TEST(folder_host_connects) {
     const fs::path root = make_folder("usb_connects");
     Console c(root);
     c.host.attached(c);
@@ -212,7 +212,7 @@ void folder_host_connects() {
     fs::remove_all(root);
 }
 
-void folder_host_lists() {
+TEST(folder_host_lists) {
     const fs::path root = make_folder("usb_lists");
     Console c(root);
     c.connect();
@@ -277,7 +277,7 @@ void folder_host_lists() {
     fs::remove_all(root);
 }
 
-void folder_host_sends_object() {
+TEST(folder_host_sends_object) {
     const fs::path root = make_folder("usb_sends");
     Bytes big(3 * 1024 * 1024 + 17);
     for (std::size_t i = 0; i < big.size(); i++)
@@ -337,7 +337,7 @@ Bytes object_info(const std::string& name, std::uint32_t size) {
     return object_info(std::u16string(name.begin(), name.end()), size);
 }
 
-void folder_host_receives_object() {
+TEST(folder_host_receives_object) {
     const fs::path root = make_folder("usb_receives");
     Console c(root);
     c.connect();
@@ -375,7 +375,7 @@ void folder_host_receives_object() {
 }
 
 // Videos that are only files are a plain list; a folder beside them changes that.
-void folder_host_mixed_lists() {
+TEST(folder_host_mixed_lists) {
     const fs::path root = scratch_dir("usb_mixed");
     write_file(root / "Videos" / "a.mp4", Bytes(10, 1));
     Console c(root);
@@ -414,7 +414,7 @@ void folder_host_mixed_lists() {
 
 // Below the top list the applications copy whatever is ticked as a file, a folder too. So every folder with
 // media is in the top list, however deep it lies, and none is in another.
-void folder_host_flat() {
+TEST(folder_host_flat) {
     const fs::path root = scratch_dir("usb_flat");
     for (const fs::path sub : {fs::path("trip"), fs::path("trip") / "day 1"}) {
         write_file(root / "Photos" / sub / "p.jpg", jpeg(8, 8));
@@ -455,7 +455,7 @@ void folder_host_flat() {
 }
 
 // The PC cannot keep what comes: the console hears of it, no piece is left, and the next task is answered.
-void folder_host_cannot_write() {
+TEST(folder_host_cannot_write) {
     const fs::path root = scratch_dir("usb_cannot_write");
     write_file(root / "Photos", Bytes{1});  // a file where the folder should be
     Console c(root);
@@ -471,7 +471,7 @@ void folder_host_cannot_write() {
     fs::remove_all(root);
 }
 
-void folder_host_unknown_event() {
+TEST(folder_host_unknown_event) {
     const fs::path root = make_folder("usb_unknown");
     Console c(root);
     c.connect();
@@ -503,7 +503,7 @@ void folder_host_unknown_event() {
     fs::remove_all(root);
 }
 
-void folder_host_paths() {
+TEST(folder_host_paths) {
     CHECK(clean_file_name("a.jpg") == "a.jpg");
     CHECK(clean_file_name("../../x/y.jpg") == "y.jpg" && clean_file_name("..\\..\\z.png") == "z.png");
     CHECK(clean_file_name("C:evil.mp4") == "Cevil.mp4");
@@ -547,7 +547,7 @@ void folder_host_paths() {
     fs::remove_all(outside);
 }
 
-void folder_host_repeatable() {
+TEST(folder_host_repeatable) {
     const fs::path root = make_folder("usb_repeat");
     auto talk = [&] {
         Console c(root);
@@ -575,7 +575,7 @@ void folder_host_repeatable() {
     fs::remove_all(root);
 }
 
-void folder_host_parsers() {
+TEST(folder_host_parsers) {
     const Bytes j = jpeg(1920, 1080);
     CHECK(media_info(".jpg", j, j.size()).width == 1920 && media_info(".jpg", j, j.size()).height == 1080);
 
@@ -607,17 +607,3 @@ void folder_host_parsers() {
 }
 
 }  // namespace
-
-void register_usb_folder_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["folder_host_connects"] = folder_host_connects;
-    tests["folder_host_lists"] = folder_host_lists;
-    tests["folder_host_sends_object"] = folder_host_sends_object;
-    tests["folder_host_receives_object"] = folder_host_receives_object;
-    tests["folder_host_mixed_lists"] = folder_host_mixed_lists;
-    tests["folder_host_flat"] = folder_host_flat;
-    tests["folder_host_cannot_write"] = folder_host_cannot_write;
-    tests["folder_host_unknown_event"] = folder_host_unknown_event;
-    tests["folder_host_paths"] = folder_host_paths;
-    tests["folder_host_repeatable"] = folder_host_repeatable;
-    tests["folder_host_parsers"] = folder_host_parsers;
-}

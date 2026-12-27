@@ -1,10 +1,9 @@
 // What the ARM cores wait for: ArmCaches by itself, a core with it, and the level 2 cache's controller.
-// Registered from tests.cpp through register_arm_cache_tests.
+//
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,7 +60,7 @@ struct Caches : ArmCaches {
 };
 
 // A line comes from the memory, then from the level 2 cache, and then it is there.
-void arm_caches_levels() {
+TEST(arm_caches_levels) {
     Caches c;
     const unsigned memory = c.load(kMain);
     CHECK(memory > 100 * kClock && memory < 130 * kClock && c.now().data_misses == 1);  // about 350 ns at 333 MHz
@@ -112,7 +111,7 @@ void arm_caches_levels() {
 }
 
 // A store waits only if too many are on their way, and a line that is written as a whole is not read before.
-void arm_caches_stores() {
+TEST(arm_caches_stores) {
     Caches c;
     for (std::uint32_t at = 0; at < 0x400; at += 4)
         CHECK(c.store(kMain + at) == 0);
@@ -140,7 +139,7 @@ void arm_caches_stores() {
 }
 
 // Four cores see one memory: who writes to a line takes it from the others.
-void arm_caches_cores() {
+TEST(arm_caches_cores) {
     Caches c;
     c.set_shared(true);
     c.load(kMain);
@@ -182,7 +181,7 @@ void arm_caches_cores() {
 }
 
 // 32 pages at once, 128 behind them. Of a large page one entry is enough.
-void arm_caches_translations() {
+TEST(arm_caches_translations) {
     const auto round = [](Caches& c, unsigned pages, std::uint32_t apart, std::uint32_t size) {
         std::uint64_t waited = 0;
         for (unsigned n = 0; n < pages; n++)
@@ -207,7 +206,7 @@ void arm_caches_translations() {
 }
 
 // Branches: patterns that the console's cores learn, and those they do not.
-void arm_caches_branches() {
+TEST(arm_caches_branches) {
     constexpr std::uint32_t kLoop = 0x8000, kIf = 0x8010;
     // One that is not taken once in `period` turns of a loop, and how many of 1000 turns are guessed wrongly
     const auto wrong = [](unsigned period) {
@@ -250,7 +249,7 @@ void arm_caches_branches() {
 // A core with an MMU, caches and a program that reads and writes more than they hold. What it computes is the
 // same as without them, it takes longer, and what comes when does not depend on how long the runs are.
 // What the preload engine asks for is in the level 2 cache then, once the memory has given it.
-void arm_caches_preloaded() {
+TEST(arm_caches_preloaded) {
     Caches c;
     c.set_shared(true);
     const unsigned memory = c.load(kMain), shared = [&] {  // of a line that was thrown out of the first cache
@@ -275,7 +274,7 @@ void arm_caches_preloaded() {
     CHECK(c.load(kMain + 0x30'0000) > memory * 9 / 10 && c.at > from);
 }
 
-void arm_caches_on_a_core() {
+TEST(arm_caches_on_a_core) {
     struct Clock : Device {
         std::function<void()> on_read;
         const char* name() const override { return "clock"; }
@@ -364,7 +363,7 @@ void arm_caches_on_a_core() {
 }
 
 // A core that goes takes its caches from the translator, which would still clear what they keep for it when it ends.
-void arm_caches_outlived() {
+TEST(arm_caches_outlived) {
     Bus bus;
     Diagnostics diag;
     const auto ram = std::make_shared<Ram>(0x1000);
@@ -384,7 +383,7 @@ void arm_caches_outlived() {
 }
 
 // The controller tells whoever has the cache, and its counters count what that one does.
-void arm_caches_controller() {
+TEST(arm_caches_controller) {
     std::string told;
     std::uint64_t reads = 5;
     Pl310 l2;
@@ -439,15 +438,3 @@ void arm_caches_controller() {
 }
 
 }  // namespace
-
-void register_arm_cache_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["arm_caches_levels"] = arm_caches_levels;
-    tests["arm_caches_stores"] = arm_caches_stores;
-    tests["arm_caches_cores"] = arm_caches_cores;
-    tests["arm_caches_translations"] = arm_caches_translations;
-    tests["arm_caches_branches"] = arm_caches_branches;
-    tests["arm_caches_preloaded"] = arm_caches_preloaded;
-    tests["arm_caches_outlived"] = arm_caches_outlived;
-    tests["arm_caches_on_a_core"] = arm_caches_on_a_core;
-    tests["arm_caches_controller"] = arm_caches_controller;
-}

@@ -6,7 +6,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -177,7 +176,7 @@ struct Socket {
     }
 };
 
-void sd_card_begins() {
+TEST(sd_card_begins) {
     Socket s;
     // The checksums against the standard's own examples
     CHECK(SdCard::crc7(command_bits(0, 0)) == SdCard::crc7(command_bits(0, 0)) &&
@@ -227,7 +226,7 @@ void sd_card_begins() {
     CHECK(throws<FormatError>([&] { SdCard odd(std::make_shared<MemoryBlockDevice>(1000), s.diag); }));
 }
 
-void sd_card_reads() {
+TEST(sd_card_reads) {
     Socket s;
     const std::uint32_t rca = s.begin();
     CHECK(s.status(17, 3) == 0x900);
@@ -248,7 +247,7 @@ void sd_card_reads() {
     CHECK(s.card.heard().sectors_read == 5 && !s.diag.stopped());
 }
 
-void sd_card_writes() {
+TEST(sd_card_writes) {
     Socket s;
     const std::uint32_t rca = s.begin();
     const Bytes mine = pattern(77);
@@ -276,7 +275,7 @@ void sd_card_writes() {
           s.diag.report().detail.find("four lines") != std::string::npos);
 }
 
-void adapter_wiring() {
+TEST(adapter_wiring) {
     Diagnostics diag;
     const auto file = filled();
     const auto wrong = [&](const char* wiring, const char* why) {
@@ -314,7 +313,7 @@ Bytes nibbles(Bits data1, Bits data0 = {}) {
 }
 void ones(Bits& bits, std::size_t n) { bits.insert(bits.end(), n, 1); }
 
-void adapter_packets() {
+TEST(adapter_packets) {
     Diagnostics diag;
     SlotAdapter a(filled(), diag);
     a.set_power(true);
@@ -428,7 +427,7 @@ struct Slot {
 };
 
 // What the firmware's driver begins with, on wires that go straight across, and on the adapter's.
-void adapter_straight() {
+TEST(adapter_straight) {
     for (const char* wiring : {"CMD=BS DAT0=DATA0 DAT1=DATA1 DAT2=DATA2 DAT3=DATA3", SlotAdapter::kWiring}) {
         Slot s(wiring);
         s.bus_of(1, 5);
@@ -596,7 +595,7 @@ struct Driver {
     }
 };
 
-void adapter_driver() {
+TEST(adapter_driver) {
     // Cards that are quick and slow to answer
     for (const unsigned haste : {2u, 8u, 20u, 40u, 64u}) {
         Slot s;
@@ -715,7 +714,7 @@ struct Console {
     }
 };
 
-void adapter_driver_source() {
+TEST(adapter_driver_source) {
     std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "../guest/sd_adapter/driver.c",
                        std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(file)), {});
@@ -726,7 +725,7 @@ void adapter_driver_source() {
           hex(kAdapterDriverSource));
 }
 
-void adapter_driver_put() {
+TEST(adapter_driver_put) {
     Console c;
     CHECK(c.call(Console::kStart) == 1);  // what is there without it
     const Bytes before(c.ram->bytes().begin(), c.ram->bytes().end());
@@ -754,7 +753,7 @@ void adapter_driver_put() {
     CHECK(put_adapter_driver(small).empty() && put_adapter_driver({}).empty());
 }
 
-void adapter_driver_code() {
+TEST(adapter_driver_code) {
     Console c;
     for (const unsigned lba : {8u, 10u, kSectors - 1})
         c.s.file->write(lba, 1, pattern(lba));
@@ -819,7 +818,7 @@ void adapter_driver_code() {
 }
 
 // The same through the machine: its slot, its clocks and its processors' bus.
-void adapter_in_the_machine() {
+TEST(adapter_in_the_machine) {
     VitaMachine m;
     CHECK(throws<std::invalid_argument>([&] { m.attach_sd_adapter(filled(), "CMD=HERE"); }) && !m.sd_adapter());
     m.attach_sd_adapter(filled());
@@ -843,17 +842,3 @@ void adapter_in_the_machine() {
 }
 
 }  // namespace
-
-void register_sd_adapter_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["sd_card_begins"] = sd_card_begins;
-    tests["sd_card_reads"] = sd_card_reads;
-    tests["sd_card_writes"] = sd_card_writes;
-    tests["adapter_wiring"] = adapter_wiring;
-    tests["adapter_packets"] = adapter_packets;
-    tests["adapter_straight"] = adapter_straight;
-    tests["adapter_driver"] = adapter_driver;
-    tests["adapter_in_the_machine"] = adapter_in_the_machine;
-    tests["adapter_driver_source"] = adapter_driver_source;
-    tests["adapter_driver_put"] = adapter_driver_put;
-    tests["adapter_driver_code"] = adapter_driver_code;
-}

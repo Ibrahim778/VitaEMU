@@ -2,7 +2,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <string>
 
 #include "../tools/vitaemu/motion_keys.h"
@@ -45,14 +44,14 @@ Bytes made_package(const Bytes& code, std::uint16_t version = 0x1234) {
     return out;
 }
 
-void motion_update_parses() {
+TEST(motion_update_parses) {
     const Bytes code = made_code();
     const MotionProgram program = parse_motion_program(made_package(code));
     CHECK(program.version == 0x1234 && program.address == 0x08003000 && program.code == code);
     CHECK(parse_motion_program(made_package(made_code(100))).code == made_code(100));
 }
 
-void motion_update_refuses() {
+TEST(motion_update_refuses) {
     const Bytes good = made_package(made_code(1000));
     const auto refused = [&](const std::function<void(Bytes&)>& change) {
         Bytes bad = good;
@@ -74,7 +73,7 @@ void motion_update_refuses() {
     CHECK(throws<FormatError>([] { (void)parse_motion_program(made_package(made_code(50177))); }));
 }
 
-void motion_flash_layout() {
+TEST(motion_flash_layout) {
     const MotionProgram program = parse_motion_program(made_package(made_code(1000)));
     const Bytes flash = motion_flash_image(program, 7);
     CHECK(flash.size() == 0x10000);
@@ -92,7 +91,7 @@ void motion_flash_layout() {
     CHECK(throws<FormatError>([&] { (void)motion_flash_image(program, 7, Bytes(100)); }));
 }
 
-void motion_console_folder() {
+TEST(motion_console_folder) {
     const std::filesystem::path dir = scratch_dir("motion_console");
     Console console = testfw::console_a();
     console.save(dir);
@@ -149,7 +148,7 @@ void motion_console_folder() {
     std::filesystem::remove_all(dir);
 }
 
-void motion_script() {
+TEST(motion_script) {
     const auto steps = parse_input_script(
         "10 tilt 45 -30\n"
         "20 turn -180\n"
@@ -188,7 +187,7 @@ void motion_script() {
     }
 }
 
-void motion_drag() {
+TEST(motion_drag) {
     namespace keys = motion_keys;
     Controls::Motion m;
     keys::drag(m, 100, 100, 140, 60);  // right and up
@@ -230,7 +229,7 @@ void motion_drag() {
 }
 
 // The 3.65 update: numbers only, never contents. Its programs stay in memory.
-void motion_update_real() {
+TEST(motion_update_real) {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365");
     const KeyStore keys = KeyStore::load_sceutils_dir(env_or_skip("VITAEMU_KEYS"));
     const Bytes file = read_file(firmware / "PSP2UPDAT.PUP");
@@ -248,15 +247,3 @@ void motion_update_real() {
 }
 
 }  // namespace
-
-void register_motion_update_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_update_parses);
-    T(motion_update_refuses);
-    T(motion_flash_layout);
-    T(motion_console_folder);
-    T(motion_script);
-    T(motion_drag);
-    T(motion_update_real);
-#undef T
-}

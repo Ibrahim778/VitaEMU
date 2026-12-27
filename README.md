@@ -561,6 +561,9 @@ is not activated, and the tool says so; that check is the firmware's own and sta
 ctest --test-dir build -C Release --output-on-failure
 ```
 
+`TEST(name) { ... }` in a file of `tests` is all that a new test needs; `vitaemu_tests <name>` runs one by hand and
+`vitaemu_tests --list` names them all.
+
 Tests on Sony's files compare the tool's output with an existing sceutils extraction and
 run the real update through install and stage 0. They run when these are set, and are
 skipped otherwise:

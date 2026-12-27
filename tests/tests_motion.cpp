@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
-#include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -155,7 +153,7 @@ void unpack(const std::vector<Entry>& entries, Samples& out) {
                 v &= 0xFFFF;
 }
 
-void motion_device_info() {
+TEST(motion_device_info) {
     Host host;
     host.send({{kDeviceInfo, {}}});
     const Bytes info = host.wait(kInfo);
@@ -170,7 +168,7 @@ void motion_device_info() {
         CHECK(le16(info, 27 + 2 * axis) == 1975);
 }
 
-void motion_samples() {
+TEST(motion_samples) {
     Host host;
     host.listen();
     for (unsigned i = 0; i < 20; i++)
@@ -217,7 +215,7 @@ void motion_samples() {
 
 // Asked to stop measuring the chip goes to sleep, pulls its line low, and wakes for a frame,
 // which is lost.
-void motion_sleep() {
+TEST(motion_sleep) {
     Host host;
     CHECK(host.board.host_line());
     host.listen();
@@ -250,7 +248,7 @@ Bytes block_of(Host& host, std::uint8_t number) {
     }
 }
 
-void motion_blocks() {
+TEST(motion_blocks) {
     Host host;
     CHECK(block_of(host, 0) == neutral_inertial_block({}));
     CHECK(block_of(host, 1) == neutral_compass_block({}));
@@ -280,7 +278,7 @@ void motion_blocks() {
 }
 
 // How far it is run at a time changes nothing.
-void motion_slices() {
+TEST(motion_slices) {
     std::vector<std::vector<Bytes>> seen;
     std::vector<std::uint64_t> ran;
     for (const Picoseconds slice : {kMs, 77 * kMs / 1000}) {
@@ -315,14 +313,4 @@ Bytes motion_flash_365() {
     for (unsigned n = 0; n < 2; n++)
         std::copy(blocks[n].begin(), blocks[n].end(), flash.begin() + kMotionBlockAt[n]);
     return flash;
-}
-
-void register_motion_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_device_info);
-    T(motion_samples);
-    T(motion_sleep);
-    T(motion_blocks);
-    T(motion_slices);
-#undef T
 }

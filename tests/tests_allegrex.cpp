@@ -96,7 +96,7 @@ std::uint32_t one(std::uint32_t x, std::uint32_t y, F&& instruction) {
 
 // ---------------------------------------------------------------- the table
 
-void allegrex_decode_table() {
+TEST(allegrex_decode_table) {
     const auto table = allegrex_table();
     CHECK(table.size() > 100);
     std::mt19937 random(1);
@@ -131,7 +131,7 @@ void allegrex_decode_table() {
 
 // ---------------------------------------------------------------- integer
 
-void allegrex_arithmetic() {
+TEST(allegrex_arithmetic) {
     CHECK(one(7, 9, [](Asm& a) { a.addu(v0, a0, a1); }) == 16);
     CHECK(one(7, 9, [](Asm& a) { a.subu(v0, a0, a1); }) == 0xFFFFFFFE);
     CHECK(one(0xF0F0, 0xFF00, [](Asm& a) { a.and_(v0, a0, a1); }) == 0xF000);
@@ -170,7 +170,7 @@ void allegrex_arithmetic() {
     CHECK(one(0xFFFFFFFF, 0, [](Asm& a) { a.clo(v0, a0); }) == 32);
 }
 
-void allegrex_shifts_and_fields() {
+TEST(allegrex_shifts_and_fields) {
     CHECK(one(0, 0x80000001, [](Asm& a) { a.sll(v0, a1, 4); }) == 0x10);
     CHECK(one(0, 0x80000010, [](Asm& a) { a.srl(v0, a1, 4); }) == 0x08000001);
     CHECK(one(0, 0x80000010, [](Asm& a) { a.sra(v0, a1, 4); }) == 0xF8000001);
@@ -199,7 +199,7 @@ void allegrex_shifts_and_fields() {
     CHECK(one(0, 0x80000006, [](Asm& a) { a.bitrev(v0, a1); }) == 0x60000001);
 }
 
-void allegrex_multiply_divide() {
+TEST(allegrex_multiply_divide) {
     const auto pair = [](std::uint32_t x, std::uint32_t y, auto&& body) {
         Rig rig;
         rig.cpu.gpr[a0] = x;
@@ -235,7 +235,7 @@ void allegrex_multiply_divide() {
           }) == 0x579);
 }
 
-void allegrex_branches() {
+TEST(allegrex_branches) {
     // Every branch, taken and not: bit n of v0 is set when branch n is taken, and the
     // delay slot (counted in v1) runs either way; a "likely" one only when taken.
     Rig rig;
@@ -322,7 +322,7 @@ void allegrex_branches() {
     CHECK(links.cpu.gpr[v0] == 11);
 }
 
-void allegrex_load_store() {
+TEST(allegrex_load_store) {
     Rig rig;
     rig.poke(kData, 0x83828180);
     rig.poke(kData + 4, 0x87868584);
@@ -404,7 +404,7 @@ void allegrex_load_store() {
     CHECK(linked.cpu.gpr[s0] == 0 && linked.cpu.gpr[s1] == 1 && linked.mem32(kData) == 6);
 }
 
-void allegrex_unknown_stops() {
+TEST(allegrex_unknown_stops) {
     const auto stopped = [](auto&& body, const char* kind) {
         Rig rig;
         Asm a(kMain);
@@ -470,7 +470,7 @@ std::uint32_t fpu(std::uint32_t x, std::uint32_t y, F&& instruction, std::uint32
     return rig.cpu.fpr[0];
 }
 
-void allegrex_fpu_arithmetic() {
+TEST(allegrex_fpu_arithmetic) {
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.add_s(0, 1, 2); }) == bits(3.75f));
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.sub_s(0, 1, 2); }) == bits(-0.75f));
     CHECK(fpu(bits(1.5f), bits(2.25f), [](Asm& a) { a.mul_s(0, 1, 2); }) == bits(3.375f));
@@ -495,7 +495,7 @@ void allegrex_fpu_arithmetic() {
     CHECK(rig.cpu.gpr[t1] == 0x3351);
 }
 
-void allegrex_fpu_rounding() {
+TEST(allegrex_fpu_rounding) {
     // 1 + 2^-25 lies between 1 and the next float above it.
     const std::uint32_t one_ = bits(1.0f), tiny = bits(0x1p-25f), up = one_ + 1;
     const auto add = [](Asm& a) { a.add_s(0, 1, 2); };
@@ -511,7 +511,7 @@ void allegrex_fpu_rounding() {
     CHECK(fpu(bits(0x1p-126f), bits(0.5f), [](Asm& a) { a.mul_s(0, 1, 2); }, 1u << 24) == 0);
 }
 
-void allegrex_fpu_convert() {
+TEST(allegrex_fpu_convert) {
     const auto to_word = [](float x, void (Asm::*op)(int, int), std::uint32_t control = 0) {
         return static_cast<std::int32_t>(fpu(bits(x), 0, [op](Asm& a) { (a.*op)(0, 1); }, control));
     };
@@ -533,7 +533,7 @@ void allegrex_fpu_convert() {
     CHECK(fpu(static_cast<std::uint32_t>(-7), 0, [](Asm& a) { a.cvt_s_w(0, 1); }) == bits(-7.0f));
 }
 
-void allegrex_fpu_compare() {
+TEST(allegrex_fpu_compare) {
     // The condition for each of the 16 compares on less, equal, greater and unordered.
     const std::uint32_t nan = 0x7FC00000;
     const std::uint32_t pairs[4][2] = {
@@ -575,7 +575,7 @@ void allegrex_fpu_compare() {
     CHECK(rig.cpu.gpr[v0] == 3);
 }
 
-void allegrex_fpu_exceptions() {
+TEST(allegrex_fpu_exceptions) {
     // An enabled cause traps; the destination keeps its value.
     const auto trapped = [](std::uint32_t x, std::uint32_t y, std::uint32_t control, auto&& op) {
         Rig rig;
@@ -630,7 +630,7 @@ void noting_handler(Rig& rig) {
     rig.load(h, kVector);
 }
 
-void allegrex_cop0() {
+TEST(allegrex_cop0) {
     Rig rig;
     program(rig, [](Asm& a) {
         a.li(t0, 0x12345678);
@@ -659,7 +659,7 @@ void allegrex_cop0() {
     CHECK(rig.cpu.gpr[s7] == 0 && rig.cpu.gpr[t7] == 1);
 }
 
-void allegrex_exceptions() {
+TEST(allegrex_exceptions) {
     struct Case {
         unsigned code;
         void (*body)(Asm&);
@@ -735,7 +735,7 @@ void allegrex_exceptions() {
     CHECK(no.cpu.gpr[v0] == 1 && no.cpu.gpr[s0] == 0);
 }
 
-void allegrex_exception_delay_slot() {
+TEST(allegrex_exception_delay_slot) {
     Rig rig;
     noting_handler(rig);
     program(rig, [](Asm& a) {
@@ -779,7 +779,7 @@ void allegrex_exception_delay_slot() {
     CHECK(!(nested.cpu.cop0[c0::status] & c0status::exl));
 }
 
-void allegrex_privileges() {
+TEST(allegrex_privileges) {
     // Without CU1 an FPU instruction is refused, with the unit's number.
     Rig rig;
     noting_handler(rig);
@@ -833,7 +833,7 @@ void allegrex_privileges() {
         excode::syscall);
 }
 
-void allegrex_interrupts() {
+TEST(allegrex_interrupts) {
     // A line ends a halt; with interrupts on it is taken, the handler lowers it, eret goes on.
     Rig rig;
     Asm h(kVector);
@@ -942,7 +942,7 @@ void allegrex_interrupts() {
     CHECK(ended.cpu.gpr[v0] == 5);
 }
 
-void allegrex_timer() {
+TEST(allegrex_timer) {
     Rig rig;
     noting_handler(rig);
     Asm a(kMain);
@@ -993,7 +993,7 @@ void allegrex_timer() {
     CHECK(away.cpu.cop0[c0::cause] & c0cause::timer);
 }
 
-void allegrex_reset_nmi() {
+TEST(allegrex_reset_nmi) {
     Rig rig;
     rig.cpu.reset();
     CHECK(rig.cpu.pc() == 0xBFC00000);
@@ -1047,7 +1047,7 @@ void rewriting(Rig& rig, void (*maintain)(Asm&)) {
     });
 }
 
-void allegrex_code_cache() {
+TEST(allegrex_code_cache) {
     Rig stale;
     rewriting(stale, [](Asm&) {});
     CHECK(stale.cpu.gpr[v0] == 1 && stale.cpu.gpr[v1] == 1);  // as a real instruction cache would
@@ -1091,7 +1091,7 @@ void allegrex_code_cache() {
 }
 
 // A program that does a bit of everything, run whole, in slices and without kept code.
-void allegrex_same_run() {
+TEST(allegrex_same_run) {
     const auto run = [](std::uint64_t slice, bool keep) {
         Rig rig;
         rig.cpu.keep_code(keep);
@@ -1153,29 +1153,3 @@ void allegrex_same_run() {
 }
 
 }  // namespace
-
-void register_allegrex_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(allegrex_decode_table);
-    T(allegrex_arithmetic);
-    T(allegrex_shifts_and_fields);
-    T(allegrex_multiply_divide);
-    T(allegrex_branches);
-    T(allegrex_load_store);
-    T(allegrex_unknown_stops);
-    T(allegrex_fpu_arithmetic);
-    T(allegrex_fpu_rounding);
-    T(allegrex_fpu_convert);
-    T(allegrex_fpu_compare);
-    T(allegrex_fpu_exceptions);
-    T(allegrex_cop0);
-    T(allegrex_exceptions);
-    T(allegrex_exception_delay_slot);
-    T(allegrex_privileges);
-    T(allegrex_interrupts);
-    T(allegrex_timer);
-    T(allegrex_reset_nmi);
-    T(allegrex_code_cache);
-    T(allegrex_same_run);
-#undef T
-}

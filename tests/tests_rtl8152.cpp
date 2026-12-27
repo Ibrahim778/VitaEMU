@@ -197,7 +197,7 @@ Bytes to_send(const std::vector<Bytes>& frames) {
     return out;
 }
 
-void descriptors() {
+TEST(rtl8152_descriptors) {
     Rig rig(false);
     CHECK((!rig.chip.pulled_up() && !rig.chip.wants_frames()));
     rig.chip.set_powered(true);
@@ -256,7 +256,7 @@ void descriptors() {
 }
 
 // Two spaces, byte enables, and accesses of many words.
-void registers() {
+TEST(rtl8152_registers) {
     Rig rig;
     rig.set(0xCD00, 0x44332211);
     rig.set(0xCD00, 0xAABBCCDD, kPla | 0x5);
@@ -298,7 +298,7 @@ void registers() {
 }
 
 // The console driver's order of accesses, as numbers: what it writes, and what it must read back.
-void start() {
+TEST(rtl8152_start) {
     Rig rig;
     struct Step {
         char what;  // w: write `value` with index `index`; r: read `index` bytes, of which the first word is `value`
@@ -401,7 +401,7 @@ void start() {
     }
 }
 
-void phy() {
+TEST(rtl8152_phy) {
     Rig rig;
     CHECK((rig.phy(0) == 0x3100 && rig.phy(1) == 0x782D && rig.phy(4) == 0x1E1 && rig.phy(5) == 0x41E1));
     // The status bit remembers a loss until it is read, even if the cable is back.
@@ -451,7 +451,7 @@ void phy() {
     CHECK(!rig.diag.stopped());
 }
 
-void send() {
+TEST(rtl8152_send) {
     Rig rig;
     rig.open();
     const std::vector<Bytes> frames = {frame(14, kAll), frame(61, kMac, 2), frame(1514, kMac, 3), frame(60, kMac, 4)};
@@ -478,7 +478,7 @@ void send() {
     CHECK((rig.sent.size() == 7 && !rig.diag.stopped()));
 }
 
-void receive() {
+TEST(rtl8152_receive) {
     Rig rig;
     rig.chip.receive(frame(100));  // receiving is off
     rig.open(0xE);
@@ -520,7 +520,7 @@ void receive() {
     CHECK((rig.chip.dropped() == 0 && !rig.diag.stopped()));
 }
 
-void filter() {
+TEST(rtl8152_filter) {
     Rig rig;
     const Mac other = {0x02, 0x11, 0x22, 0x33, 0x44, 0x56};
     const auto let_in = [&rig](const Mac& to) {
@@ -563,7 +563,7 @@ void filter() {
     CHECK((low && high && !rig.diag.stopped()));
 }
 
-void queue() {
+TEST(rtl8152_queue) {
     Rig rig;
     rig.open();
     // 1514 bytes take 1544 of the queue: ten fit into 16 KB.
@@ -598,7 +598,7 @@ void queue() {
     CHECK(!rig.diag.stopped());
 }
 
-void gate() {
+TEST(rtl8152_gate) {
     Rig rig;
     rig.open();
     CHECK(rig.nothing_there());
@@ -617,7 +617,7 @@ void gate() {
 }
 
 // Behind a hub of USB 1.1, or at the companion controller: packets of 64 bytes.
-void full_speed() {
+TEST(rtl8152_full_speed) {
     Rig rig(false);
     rig.chip.set_powered(true);
     rig.chip.set_cable(true);
@@ -654,7 +654,7 @@ void full_speed() {
     CHECK(rd16(rig.read(0x80, 6, 0x200, 0, 39), 22) == 512);
 }
 
-void unknown() {
+TEST(rtl8152_unknown) {
     const auto stops = [](const char* why, const std::function<void(Rig&)>& what) {
         Rig rig;
         rig.open();
@@ -726,7 +726,7 @@ void unknown() {
     });
 }
 
-void power() {
+TEST(rtl8152_power) {
     Rig rig;
     rig.open();
     rig.phy(0, 0x2100);
@@ -762,18 +762,3 @@ void power() {
 }
 
 }  // namespace
-
-void register_rtl8152_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["rtl8152_descriptors"] = descriptors;
-    tests["rtl8152_registers"] = registers;
-    tests["rtl8152_start"] = start;
-    tests["rtl8152_phy"] = phy;
-    tests["rtl8152_send"] = send;
-    tests["rtl8152_receive"] = receive;
-    tests["rtl8152_filter"] = filter;
-    tests["rtl8152_queue"] = queue;
-    tests["rtl8152_gate"] = gate;
-    tests["rtl8152_full_speed"] = full_speed;
-    tests["rtl8152_unknown"] = unknown;
-    tests["rtl8152_power"] = power;
-}

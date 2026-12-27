@@ -6,8 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -241,7 +239,7 @@ int median(int a, int b, int c) { return std::max(std::min(a, b), std::min(std::
 
 constexpr unsigned kColumns = 6, kRows = 5;
 
-void h264() {
+TEST(venezia_h264) {
     std::mt19937 random(31);
     const auto header = [](unsigned type, unsigned number) {
         Bits b;
@@ -543,7 +541,7 @@ struct Mpeg4 {
     }
 };
 
-void mpeg4() {
+TEST(venezia_mpeg4) {
     Mpeg4 film;
     std::vector<Picture> wanted;
     std::vector<Bytes> units;
@@ -680,7 +678,7 @@ double decibels(const Picture& a, const Picture& b) {
 
 // What the firmware encodes it also decodes, and it is the film that was given: both kinds of codes, a fixed quantiser
 // and a rate.
-void encoder() {
+TEST(venezia_encoder) {
     constexpr unsigned kWidth = 128, kHeight = 96, kPictures = 8;
     for (const bool cabac : {false, true})
         for (const std::uint32_t rate : {Encoder::kConstant, 600'000u}) {
@@ -745,7 +743,7 @@ Picture measured_scene(unsigned width, unsigned height, bool cut, int time) {
 }
 
 // The streams that the kit's encoder made of these films, byte for byte (docs/hardware/venezia-video.md).
-void encoder_as_measured() {
+TEST(venezia_encoder_as_measured) {
     struct Film {
         const char* name;
         bool cut;
@@ -838,7 +836,7 @@ void encoder_as_measured() {
 // full, the firmware makes a picture without differences of it and takes a coarser quantiser for the next ones. With
 // CABAC the firmware's own coder goes on writing past the engine's buffers, where nothing is known to be: that has to
 // stop, by name.
-void encoder_overflows() {
+TEST(venezia_encoder_overflows) {
     constexpr unsigned kWidth = 320, kHeight = 240;
     std::mt19937 random(33);
     Picture noise(kWidth, kHeight);
@@ -882,11 +880,3 @@ void encoder_overflows() {
 }
 
 }  // namespace
-
-void register_venezia_video_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_h264"] = h264;
-    tests["venezia_mpeg4"] = mpeg4;
-    tests["venezia_encoder"] = encoder;
-    tests["venezia_encoder_as_measured"] = encoder_as_measured;
-    tests["venezia_encoder_overflows"] = encoder_overflows;
-}

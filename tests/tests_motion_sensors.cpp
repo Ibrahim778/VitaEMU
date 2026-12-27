@@ -1,8 +1,6 @@
 // The console's pose, the sensors and their calibration.
 #include <array>
 #include <bit>
-#include <functional>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -49,7 +47,7 @@ Scan scan(MotionSensors& sensors, const MotionPose& pose) {
 // Gyroscope at rest, and the accelerometer's three.
 Scan resting(int a0, int a1, int a2) { return {1975, 1975, 1975, 1975, 1975, 1975, a0, a1, a2, 2092}; }
 
-void motion_counts_at_rest() {
+TEST(motion_counts_at_rest) {
     MotionSensors sensors;
     struct Case {
         int pitch, roll;
@@ -70,7 +68,7 @@ void motion_counts_at_rest() {
 }
 
 // At full speed, 360 degrees a second: 540 counts from the zero.
-void motion_counts_turning() {
+TEST(motion_counts_turning) {
     struct Case {
         Controls::Motion target;
         unsigned input;
@@ -99,7 +97,7 @@ void motion_counts_turning() {
 
 // 3600 degrees a second a second, 360 at most, and the same down again: 90 degrees take
 // 0.35 s, and after the first 0.1 s it is 18.01125 degrees there.
-void motion_turns_there() {
+TEST(motion_turns_there) {
     MotionPose pose;
     pose.set({900, 0, 0, false});
     MotionSensors sensors;
@@ -135,7 +133,7 @@ void motion_turns_there() {
     CHECK(near(sum, 0.1) && most < 25 && little.rate().x == 0);
 }
 
-void motion_yaw_short_way() {
+TEST(motion_yaw_short_way) {
     MotionPose pose = lying(0, 0, 1700);
     CHECK(near(pose.field(), 25 * 0.17364817766693, 25 * -0.98480775301221, -40, 1e-9));
     pose.set({0, 0, -1700, false});
@@ -159,7 +157,7 @@ std::vector<std::uint64_t> bits(const MotionPose& pose) {
     return out;
 }
 
-void motion_same_in_any_slices() {
+TEST(motion_same_in_any_slices) {
     const auto run = [](Picoseconds slice) {
         MotionPose pose;
         std::vector<std::vector<std::uint64_t>> seen;
@@ -184,7 +182,7 @@ void motion_same_in_any_slices() {
 
 // The axes in the room are where gravity and the field say they are: down and north, in the
 // console's own.
-void motion_axes_in_the_room() {
+TEST(motion_axes_in_the_room) {
     const auto is = [](const Vec3& v, double x, double y, double z) { return near(v, x, y, z, 1e-12); };
     const ConsoleAxes flat = lying(0, 0).axes();
     CHECK(is(flat.right, 1, 0, 0) && is(flat.top, 0, 1, 0) && is(flat.out, 0, 0, 1));
@@ -202,7 +200,7 @@ void motion_axes_in_the_room() {
     }
 }
 
-void motion_shakes() {
+TEST(motion_shakes) {
     MotionPose pose;
     pose.set({0, 0, 0, true});
     MotionSensors sensors;
@@ -218,7 +216,7 @@ void motion_shakes() {
     CHECK(near(pose.gravity(), 0, 0, -1));
 }
 
-void motion_rounding_and_ends() {
+TEST(motion_rounding_and_ends) {
     SensorScale scale;
     scale.accel_zero = 2048.25;
     MotionSensors carried(scale);
@@ -278,7 +276,7 @@ struct Compass {
     bool ready() const { return !line.empty() && line.back(); }
 };
 
-void motion_compass_sequence() {
+TEST(motion_compass_sequence) {
     CHECK(near(compass_axes({1, 2, 3}, 7), -2, -1, -3) && near(compass_axes({1, 2, 3}, 6), -2, -1, -3));
     CHECK(throws<std::invalid_argument>([] { compass_axes({}, 5); }));
     Compass c;
@@ -313,7 +311,7 @@ void motion_compass_sequence() {
     CHECK(c.unknown.empty());
 }
 
-void motion_compass_without_power() {
+TEST(motion_compass_without_power) {
     Compass c;
     c.write(0x0A, 0x01);
     c.part.set_power(false);
@@ -331,7 +329,7 @@ void motion_compass_without_power() {
     CHECK(!fresh.start(0x18));
 }
 
-void motion_compass_unknown_register() {
+TEST(motion_compass_unknown_register) {
     Compass c;
     CHECK(c.read(0x0B, 1)[0] == 0xFF);
     c.read(0x13, 1);
@@ -409,7 +407,7 @@ Vec3 turn_rate(const Bytes& block, const Three& chip, unsigned type) {
     return type == 6 ? Vec3{w[1], -w[0], -w[2]} : Vec3{-w[1], -w[0], -w[2]};
 }
 
-void motion_calibration_blocks() {
+TEST(motion_calibration_blocks) {
     const SensorScale scale;
     const Bytes inertial = neutral_inertial_block(scale), compass = neutral_compass_block(scale);
     CHECK(inertial.size() == 272 && compass.size() == 92);
@@ -458,20 +456,3 @@ void motion_calibration_blocks() {
 }
 
 }  // namespace
-
-void register_motion_sensors_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_counts_at_rest);
-    T(motion_counts_turning);
-    T(motion_turns_there);
-    T(motion_yaw_short_way);
-    T(motion_axes_in_the_room);
-    T(motion_same_in_any_slices);
-    T(motion_shakes);
-    T(motion_rounding_and_ends);
-    T(motion_compass_sequence);
-    T(motion_compass_without_power);
-    T(motion_compass_unknown_register);
-    T(motion_calibration_blocks);
-#undef T
-}

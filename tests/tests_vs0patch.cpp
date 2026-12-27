@@ -232,7 +232,7 @@ Bytes whole(BlockDevice& dev) { return dev.read_bytes(0, dev.sector_count() * 51
 
 // ---------------------------------------------------------------- the readers
 
-void vs0_tar() {
+TEST(vs0_tar) {
     const Bytes tar = make_tar({{"app/", {}, '5', 0755}, {"app/a.bin", pattern(700, 1)}, {"app/empty", {}}});
     const std::vector<TarEntry> entries = read_tar(tar);
     CHECK(entries.size() == 3);
@@ -268,7 +268,7 @@ void vs0_tar() {
         CHECK(bad(make_tar({{name, pattern(1, 1)}})));
 }
 
-void vs0_list() {
+TEST(vs0_list) {
     const Vs0List list = read_vs0_list(
         text("### serialNumber: 0x4a713dc6\r\n/app/:755:K\n/app/x/:750:K\r\n/app/x/a.bin:750:F\n/b:755:F\n\n"));
     CHECK(list.when == 0x4A713DC6);  // 2017-03-17 07:46:12
@@ -290,7 +290,7 @@ void vs0_list() {
 }
 
 // Which archives and lists come out of an update: those for every console and for handhelds.
-void vs0_unpack() {
+TEST(vs0_unpack) {
     const fs::path dir = scratch_dir("vs0_unpack");
     const auto pkg = [](const std::string& payload, std::uint8_t kind, std::uint32_t platform) {
         Bytes file = tu_spkg(text(payload), kind, 1, 2);
@@ -317,7 +317,7 @@ void vs0_unpack() {
 
 // ---------------------------------------------------------------- the writer
 
-void fat16_write() {
+TEST(fat16_write) {
     const auto dev = volume();
     Watched watched(*dev, kFirst, kFirst + kSectors);
     Fat16Volume fat(watched, kFirst);
@@ -391,7 +391,7 @@ void fat16_write() {
     CHECK(again.free_bytes() < fat.free_bytes() + 8192);
 }
 
-void fat16_read() {
+TEST(fat16_read) {
     const auto dev = volume();
     const std::uint32_t when = kWhen;
     {
@@ -409,7 +409,7 @@ void fat16_read() {
     CHECK(!fat.read_file("sm").has_value());                         // a directory is not a file
 }
 
-void fat16_modes() {
+TEST(fat16_modes) {
     const auto dev = volume();
     Fat16Volume fat(*dev, kFirst);
     fat.make_directory("app", 0755, kWhen);
@@ -430,7 +430,7 @@ void fat16_modes() {
     CHECK(nodes["app/x/a.bin"].date == 0x4A71 && nodes["app/x/a.bin"].time == 0x3DC6);
 }
 
-void fat16_refuses() {
+TEST(fat16_refuses) {
     MemoryBlockDevice blank(kSectors);
     CHECK(throws<FormatError>([&] { Fat16Volume v(blank, 0); }));
     const auto dev = volume();
@@ -484,7 +484,7 @@ void fat16_refuses() {
 
 // Stopped after any number of writes: every directory still reads, nothing that was there is
 // harmed, and the file being written is as it was before or as it was to be.
-void fat16_interrupted() {
+TEST(fat16_interrupted) {
     const std::uint32_t when = kWhen;
     const auto set_up = [&](Fat16Volume& fat) {
         fat.write_file("app/keep", pattern(9000, 1), 0750, when);
@@ -541,7 +541,7 @@ MasterBlock storage_with_vs0(BlockDevice& dev, std::uint32_t vs0_sectors) {
     return mb;
 }
 
-void vs0_apply() {
+TEST(vs0_apply) {
     MemoryBlockDevice dev(kSectors + 0x2000);
     const Partition vs0 = *storage_with_vs0(dev, kSectors).find(PartCode::Vs0, false);
     format_fat16(dev, vs0.offset, vs0.size, 1);
@@ -603,7 +603,7 @@ void vs0_apply() {
 }
 
 // The 3.65 update's own archives on its own vs0.
-void vs0_real_365() {
+TEST(vs0_real_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const fs::path keys = env_or_skip("VITAEMU_KEYS");
     const PupImages pup = unpack_pup_to_memory(fw / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
@@ -668,16 +668,3 @@ void vs0_real_365() {
 }
 
 }  // namespace
-
-void register_vs0patch_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["vs0_tar"] = vs0_tar;
-    tests["vs0_list"] = vs0_list;
-    tests["vs0_unpack"] = vs0_unpack;
-    tests["fat16_write"] = fat16_write;
-    tests["fat16_read"] = fat16_read;
-    tests["fat16_modes"] = fat16_modes;
-    tests["fat16_refuses"] = fat16_refuses;
-    tests["fat16_interrupted"] = fat16_interrupted;
-    tests["vs0_apply"] = vs0_apply;
-    tests["vs0_real_365"] = vs0_real_365;
-}

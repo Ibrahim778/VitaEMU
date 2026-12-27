@@ -224,7 +224,7 @@ struct Rig {
 };
 
 // The companion's port: power, connection, reset, enable, and what is told of them.
-void port() {
+TEST(ohci_port) {
     Rig g;
     g.p.plug(&g.toy);
     CHECK(g.r(0x54) == 0x2000 && g.r(0x254) == 0);
@@ -286,7 +286,7 @@ void port() {
 }
 
 // EHCI has the port first; who is not a high speed device goes to the companion and comes back when it leaves.
-void handover() {
+TEST(ohci_handover) {
     for (const Speed speed : {Speed::Low, Speed::Full}) {
         Rig g(speed);
         g.p.plug(&g.toy);
@@ -333,7 +333,7 @@ void handover() {
     CHECK(h.stopped_for("only high speed"));
 }
 
-void control() {
+TEST(ohci_control) {
     for (const Speed speed : {Speed::Full, Speed::Low}) {
         Rig g(speed);
         g.attach();
@@ -362,7 +362,7 @@ void control() {
     }
 }
 
-void bulk() {
+TEST(ohci_bulk) {
     // Page crossings at every kind of offset, the second page anywhere.
     for (const unsigned offset : {0u, 1u, 63u, 64u, 0x800u, 0xFC0u, 0xFFFu})
         for (const bool to_host : {true, false}) {
@@ -437,7 +437,7 @@ void bulk() {
     CHECK(code(e.get(kTds)) == 0 && e.get(kTds + 4) == kData && !e.diag.stopped());
 }
 
-void failures() {
+TEST(ohci_errors) {
     {  // A stall stands still at once, with what was queued behind it.
         Rig g;
         g.attach();
@@ -514,7 +514,7 @@ void failures() {
 }
 
 // The done queue: when it is handed over, and in which order.
-void done_queue() {
+TEST(ohci_done_queue) {
     Rig g;
     g.attach();
     const auto delay = [](unsigned frames) { return frames << 21; };
@@ -558,7 +558,7 @@ void done_queue() {
 }
 
 // Frame numbers, "filled", the switches of the lists, and whose turn it is.
-void frames() {
+TEST(ohci_frames) {
     Rig g;
     g.attach();
     g.toy.frames = true;
@@ -620,7 +620,7 @@ void frames() {
 }
 
 // Interrupt transfers: once in each frame whose chain has the ED.
-void periodic() {
+TEST(ohci_periodic) {
     for (const Speed speed : {Speed::Full, Speed::Low}) {
         Rig g(speed);
         g.attach();
@@ -680,7 +680,7 @@ void periodic() {
     CHECK(g.toy.from_host.size() == 8 && g.r(0x20C) & 1 && !g.diag.stopped());
 }
 
-void unknown() {
+TEST(ohci_unknown) {
     const auto stops = [](const char* word, const std::function<void(Rig&)>& what) {
         Rig g;
         g.attach();
@@ -758,7 +758,7 @@ struct HubRig : Rig {
     }
 };
 
-void hub_ports() {
+TEST(usb_hub_ports) {
     HubRig g;
     Bytes data;
     CHECK(g.control(1, 0x80, 6, 0x100, 0, 18, &data) == 0 && data.size() == 18 && data[4] == 9 && data[17] == 1);
@@ -822,7 +822,7 @@ void hub_ports() {
           !g.diag.stopped());
 }
 
-void hub_speeds() {
+TEST(usb_hub_speeds) {
     HubRig g;
     Toy low(Speed::Low), full, high(Speed::High);
     unsigned port = 1;
@@ -848,7 +848,7 @@ void hub_speeds() {
     CHECK(g.stopped_for("only high speed"));
 }
 
-void hub_unknown() {
+TEST(usb_hub_unknown) {
     const auto stops = [](unsigned type, unsigned request, unsigned value, unsigned index) {
         HubRig g;
         CHECK(g.control(1, type, request, value, index, type & 0x80 ? 4 : 0) == 4);
@@ -869,18 +869,3 @@ void hub_unknown() {
 }
 
 }  // namespace
-
-void register_ohci_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ohci_port"] = port;
-    tests["ohci_handover"] = handover;
-    tests["ohci_control"] = control;
-    tests["ohci_bulk"] = bulk;
-    tests["ohci_errors"] = failures;
-    tests["ohci_done_queue"] = done_queue;
-    tests["ohci_frames"] = frames;
-    tests["ohci_periodic"] = periodic;
-    tests["ohci_unknown"] = unknown;
-    tests["usb_hub_ports"] = hub_ports;
-    tests["usb_hub_speeds"] = hub_speeds;
-    tests["usb_hub_unknown"] = hub_unknown;
-}

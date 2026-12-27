@@ -1,7 +1,5 @@
 // The big-number unit, and the syscon's handshakes and sealed storage.
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -69,7 +67,7 @@ Bytes be_number(std::size_t bytes, std::uint32_t value) {
     return b;
 }
 
-void crypto_mod_exp() {
+TEST(crypto_mod_exp) {
     // 4^13 mod 497 = 445.
     CHECK(mod_exp(be_number(2, 4), be_number(1, 13), be_number(2, 497)) == be_number(2, 445));
     // The result is as long as the modulus, whatever the operand lengths.
@@ -87,7 +85,7 @@ void crypto_mod_exp() {
     CHECK(throws<std::invalid_argument>([] { (void)mod_exp(be_number(4, 3), be_number(4, 3), Bytes{}); }));
 }
 
-void bignum_modexp_sequence() {
+TEST(bignum_modexp_sequence) {
     Random random = Random::from_seed(Bytes{4, 2});
     const RsaPrivateKey key = rsa_generate_2048(random);
     const Bytes signature = rsa_sign_sha256(key, Bytes(32, 0xA7));
@@ -130,7 +128,7 @@ void bignum_modexp_sequence() {
 }
 
 // With a clock it is busy for as long as the wiki's authors measured.
-void bignum_takes_time() {
+TEST(bignum_takes_time) {
     const auto takes = [](unsigned words, const Bytes& exponent, std::uint64_t hz) {
         BignumRig rig;
         Scheduler scheduler;
@@ -177,7 +175,7 @@ void bignum_takes_time() {
     CHECK(scheduler.until_next_event() == 0);
 }
 
-void bignum_bad_use() {
+TEST(bignum_bad_use) {
     // A modulus with no inverse (even): the error bit, no result, no done flag.
     BignumRig even;
     even.load(0x108, be_number(12, 4));
@@ -226,10 +224,3 @@ void bignum_bad_use() {
 }
 
 }  // namespace
-
-void register_secure_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["crypto_mod_exp"] = crypto_mod_exp;
-    tests["bignum_modexp_sequence"] = bignum_modexp_sequence;
-    tests["bignum_takes_time"] = bignum_takes_time;
-    tests["bignum_bad_use"] = bignum_bad_use;
-}

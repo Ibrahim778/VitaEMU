@@ -1,8 +1,6 @@
 // The writer of host code and the memory that the code runs from. The translators themselves are
 // compared with their interpreters where those are tested.
 #include <bit>
-#include <functional>
-#include <map>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -40,7 +38,7 @@ void needs_host() {
 constexpr Reg kFree[] = {rax, rcx, rdx, rsi, rdi, rbp, r8, r9, r10, r11, r12, r13, r14};
 
 // Every arithmetic form with every pair of registers, compared with the same in C++.
-void jit_arithmetic() {
+TEST(jit_arithmetic) {
     needs_host();
     Host h;
     std::mt19937_64 random(1);
@@ -155,7 +153,7 @@ void jit_arithmetic() {
 }
 
 // Loads and stores of every size through every register, with and without a distance and an index.
-void jit_memory() {
+TEST(jit_memory) {
     needs_host();
     Host h;
     std::uint8_t bytes[512];
@@ -223,7 +221,7 @@ void jit_memory() {
 }
 
 // The vector registers, all sixteen: those above 5 are the caller's and come back as they were.
-void jit_vectors() {
+TEST(jit_vectors) {
     needs_host();
     Host h;
     h.data[0] = 0x0102030405060708;
@@ -256,7 +254,7 @@ std::uint32_t sums(std::uint32_t* p, std::uint32_t a, std::uint32_t b, std::uint
     return *p = a + 10 * b + 100 * c;
 }
 void throws_it() { throw Thrown{}; }
-void jit_calls() {
+TEST(jit_calls) {
     needs_host();
     Host h;
     const auto r = h.run(77, [&](Emitter& e) {
@@ -281,7 +279,7 @@ void jit_calls() {
 }
 
 // Too little room is an error, not a write past the end.
-void jit_room() {
+TEST(jit_room) {
     std::uint8_t few[8];
     Emitter e(few, few + sizeof few);
     CHECK(throws<Emitter::OutOfRoom>([&] {
@@ -292,11 +290,3 @@ void jit_room() {
 }
 
 }  // namespace
-
-void register_jit_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["jit_arithmetic"] = jit_arithmetic;
-    tests["jit_memory"] = jit_memory;
-    tests["jit_vectors"] = jit_vectors;
-    tests["jit_calls"] = jit_calls;
-    tests["jit_room"] = jit_room;
-}

@@ -6,8 +6,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <functional>
-#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -129,7 +127,7 @@ void there_and_back(Console& c, const char* name, Coder& encoder, Coder& decoder
     decoder.close();
 }
 
-void celp() {
+TEST(venezia_celp) {
     Console c;
     const Sound sound = voice(8000, 160 * 50);
     for (const auto& [rate, frame] : {std::pair{6600u, 160u}, {12200u, 80u}}) {
@@ -139,7 +137,7 @@ void celp() {
     }
 }
 
-void silk() {
+TEST(venezia_silk) {
     Console c;
     for (const std::uint32_t rate : {8000u, 16000u}) {
         const Sound sound = voice(rate, rate);
@@ -173,7 +171,7 @@ std::vector<double> spectrum(const Sound& s) {
 // A microphone that hears the loudspeaker: the echo has to go, and a voice without an echo has to stay. It does not
 // come out as the same wave, for what is under the voice is taken away and the loudness is evened, but as the same
 // tones.
-void echo() {
+TEST(venezia_echo) {
     Console c;
     const Sound far = voice(16000, 512 * 60);
     Sound near(far.size());
@@ -229,7 +227,7 @@ void echo() {
 }
 
 // Slot 8 has the counters' functions: 4 chooses them all, 2 clears and starts, 3 stops them and adds them up.
-void counters() {
+TEST(venezia_firmware_counters) {
     Console c;
     const Addr sums = c.allocate(64);
     CHECK(c.call(4, {}, 8) == 0 && c.call(2, {}, 8) == 0);
@@ -250,10 +248,3 @@ void counters() {
 }
 
 }  // namespace
-
-void register_venezia_voice_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_celp"] = celp;
-    tests["venezia_silk"] = silk;
-    tests["venezia_echo"] = echo;
-    tests["venezia_firmware_counters"] = counters;
-}

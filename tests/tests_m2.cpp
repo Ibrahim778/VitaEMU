@@ -54,7 +54,7 @@ const RsaPrivateKey& test_rsa() {
 // ---------------------------------------------------------------- crypto
 
 // FIPS-197 appendix C.3 (AES-256).
-void aes_ecb() {
+TEST(aes_ecb) {
     const Bytes key = hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     const Bytes plain = hex("00112233445566778899aabbccddeeff");
     const Bytes cipher = hex("8ea2b7ca516745bfeafc49904b496089");
@@ -70,18 +70,18 @@ void aes_ecb() {
 
 // RFC 4231 test case 2.
 // FIPS 180's examples.
-void sha1_vectors() {
+TEST(sha1_vectors) {
     CHECK(sha1(text("abc")) == hex("a9993e364706816aba3e25717850c26c9cd0d89d"));
     CHECK(sha1({}) == hex("da39a3ee5e6b4b0d3255bfef95601890afd80709"));
     CHECK(sha1(Bytes(1000000, 'a')) == hex("34aa973cd4c4daa4f61eeb2bdbad27316534016f"));
 }
 
-void hmac_sha256_vector() {
+TEST(hmac_sha256) {
     CHECK(hmac_sha256(text("Jefe"), text("what do ya want for nothing?")) ==
           hex("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
 }
 
-void random_seeded() {
+TEST(random_seeded) {
     Random a = Random::from_seed(text("seed one"));
     Random b = Random::from_seed(text("seed one"));
     Random c = Random::from_seed(text("seed two"));
@@ -95,7 +95,7 @@ void random_seeded() {
     CHECK(h1.bytes(32) != h2.bytes(32));
 }
 
-void rsa_roundtrip() {
+TEST(rsa_roundtrip) {
     const RsaPrivateKey& key = test_rsa();
     CHECK(key.pub.modulus.size() == 256 && key.pub.exponent == 65537);
     const Bytes digest = sha256(text("message"));
@@ -233,7 +233,7 @@ std::string with_crlf(const std::string& text) {
     return crlf;
 }
 
-void keys_page_syscon_update() {
+TEST(keys_page_syscon_update) {
     const std::string text = synthetic_keys_page();
     for (const std::string& source : {text, with_crlf(text)}) {
         const KeysPage page = KeysPage::parse(source);
@@ -251,7 +251,7 @@ void keys_page_syscon_update() {
     }
 }
 
-void keys_page_parse() {
+TEST(keys_page_parse) {
     const std::string text = synthetic_keys_page();
     for (const std::string& source : {text, with_crlf(text)}) {
         const KeysPage page = KeysPage::parse(source);
@@ -302,7 +302,7 @@ bool has_hex_run(const std::string& s) {
     return false;
 }
 
-void keys_page_errors() {
+TEST(keys_page_errors) {
     const auto message = [](const std::function<void()>& f) -> std::string {
         try {
             f();
@@ -350,7 +350,7 @@ void keys_page_errors() {
 }
 
 // The user's saved page: sizes only, never values.
-void keys_page_real() {
+TEST(keys_page_real) {
     const KeysPage page = KeysPage::load(fs::path(env_or_skip("VITAEMU_KEYS")) / "keys_page.txt");
     for (int set = 0; set < 2; set++)
         for (std::uint32_t slot = 0x208; slot <= 0x20D; slot++)
@@ -383,7 +383,7 @@ void keys_page_real() {
 
 Bytes sector_of(std::uint8_t value) { return Bytes(kSectorSize, value); }
 
-void blockdev_memory() {
+TEST(blockdev_memory) {
     MemoryBlockDevice dev(16);
     CHECK(dev.sector_count() == 16);
     Bytes out(2 * kSectorSize, 0xEE);
@@ -403,7 +403,7 @@ void blockdev_memory() {
     CHECK(dev.read_bytes(8 * kSectorSize + 699, 2) == Bytes({0x33, 0x00}));
 }
 
-void blockdev_file() {
+TEST(blockdev_file) {
     const fs::path dir = scratch_dir("blockdev_file");
     {
         auto dev = FileBlockDevice::create(dir / "image.bin", 64);
@@ -453,7 +453,7 @@ __declspec(noinline) int report_of_a_fault(std::string* to) {
 }
 #endif
 
-void crash_report_names_the_place() {
+TEST(crash_report_names_the_place) {
 #ifdef _WIN32
     std::string report;
     CHECK(report_of_a_fault(&report) == -1);
@@ -469,7 +469,7 @@ void crash_report_names_the_place() {
 #endif
 }
 
-void held_file() {
+TEST(held_file) {
     const fs::path dir = scratch_dir("held_file"), file = dir / "sign";
     CHECK(throws<std::runtime_error>([&] { HeldFile none(file); }));
     write_file(file, Bytes{1, 2, 3});
@@ -493,7 +493,7 @@ void held_file() {
     fs::remove_all(dir);
 }
 
-void blockdev_overlay() {
+TEST(blockdev_overlay) {
     const fs::path dir = scratch_dir("blockdev_overlay");
     const fs::path file = dir / "changes.vemu-overlay";
     const Bytes mark_a(32, 0xA1), mark_b(32, 0xB2);
@@ -562,7 +562,7 @@ MasterBlock sample_master_block() {
     return mb;
 }
 
-void mbr_roundtrip() {
+TEST(mbr_roundtrip) {
     const MasterBlock mb = sample_master_block();
     const Bytes raw = mb.serialise();
     CHECK(raw.size() == 0x200);
@@ -584,7 +584,7 @@ void mbr_roundtrip() {
     CHECK(mb.find(PartCode::Vs0, false) == nullptr);
 }
 
-void mbr_rejects() {
+TEST(mbr_rejects) {
     const Bytes good = sample_master_block().serialise();
     const auto rejected = [&](std::size_t at, std::uint8_t value) {
         Bytes bad = good;
@@ -603,7 +603,7 @@ void mbr_rejects() {
     CHECK(rejected(0x50 + 10 * 0x11 + 8, 0x33));
 }
 
-void layout_basic() {
+TEST(layout_basic) {
     const std::vector<LayoutRequest> three = {{PartCode::IdStorage, PartType::Raw, false, 1024},
                                               {PartCode::Slb2, PartType::Raw, true, 100},
                                               {PartCode::Os0, PartType::Fat16, true, 0x801}};
@@ -625,7 +625,7 @@ SmiKeys fake_smi_keys() {
     return SmiKeys{ramp(32, 0x10), ramp(16, 0x11), ramp(16, 0x12), ramp(32, 0x13), ramp(16, 0x14), ramp(16, 0x15)};
 }
 
-void idstorage_table() {
+TEST(idstorage_table) {
     IdStorage ids;
     CHECK(ids.bytes().size() == kIdStorageSize);
     CHECK(rd16(ids.bytes(), 0) == 0xFFF5 && rd16(ids.bytes(), 31 * 2) == 0xFFF5 && rd16(ids.bytes(), 32 * 2) == 0xFFFF);
@@ -652,7 +652,7 @@ void idstorage_table() {
     CHECK(throws<std::length_error>([&] { full.set_leaf(2000, Bytes{1}); }));
 }
 
-void smi_roundtrip() {
+TEST(smi_roundtrip) {
     const SmiKeys keys = fake_smi_keys();
     const Bytes slot213 = ramp(32, 0x21), other213 = ramp(32, 0x22);
     const Bytes leaf = build_smi_leaf(0x03650000, slot213, keys, test_rsa());
@@ -697,7 +697,7 @@ void smi_roundtrip() {
     CHECK(throws<std::invalid_argument>([&] { build_smi_leaf(1, Bytes(16), keys, test_rsa()); }));
 }
 
-void idstorage_defaults() {
+TEST(idstorage_defaults) {
     IdStorage ids;
     write_default_leaves(ids);
     const Bytes product = *ids.leaf(0x115);
@@ -726,7 +726,7 @@ const Console& console_b() {
     return c;
 }
 
-void console_create() {
+TEST(console_create) {
     const Console& a = console_a();
     const Console& b = console_b();
     CHECK(a.slot(0x206).size() == 32);
@@ -746,7 +746,7 @@ void console_create() {
 
 // DIP switches are bits of the syscon's scratchpad, where second_loader reads them
 // (docs/boot/kbl-param.md).
-void console_memory_card() {
+TEST(console_memory_card) {
     const fs::path dir = scratch_dir("console_memory_card");
     Random random = Random::from_seed(hex("0c"));
     Console c = Console::create(random);
@@ -761,7 +761,7 @@ void console_memory_card() {
 }
 
 // What a development kit's CP puts into the scratchpad before the kit starts.
-void console_cp_words() {
+TEST(console_cp_words) {
     const auto word = [](const Bytes& pad, unsigned n) { return rd32(pad, kDipSwitchOffset + 4 * n); };
     const auto is = [&](const Bytes& pad, std::initializer_list<std::uint32_t> words) {
         unsigned n = 0;
@@ -793,7 +793,7 @@ void console_cp_words() {
 }
 
 // Switch 152 counts in development mode, which a new console has once it was switched on.
-void console_plays_ps_tv() {
+TEST(console_plays_ps_tv) {
     Console c = console_a();
     CHECK(!c.plays_ps_tv());
     c.set_dip_switch(152, true);
@@ -807,7 +807,7 @@ void console_plays_ps_tv() {
     CHECK(!c.plays_ps_tv());
 }
 
-void console_dip_switches() {
+TEST(console_dip_switches) {
     const fs::path dir = scratch_dir("console_dip_switches");
     Console c = console_a();
     // A console as it is made has every switch off.
@@ -866,7 +866,7 @@ void console_dip_switches() {
         CHECK(!Console::load(dir / "plain").dip_switch(n));
 }
 
-void console_save_load() {
+TEST(console_save_load) {
     const fs::path dir = scratch_dir("console_save_load");
     Console c = console_a();
     c.set_installed_version(0x03650000, fake_smi_keys());
@@ -927,7 +927,7 @@ void console_save_load() {
     fs::remove_all(dir);
 }
 
-void console_install_version() {
+TEST(console_install_version) {
     Console c = console_a();
     const SmiKeys keys = fake_smi_keys();
     c.set_installed_version(0x03650000, keys);
@@ -1018,7 +1018,7 @@ Bytes loader_body(std::size_t size = 0x400, std::uint8_t first = 0) {
 
 Bytes own(ByteSpan s) { return Bytes(s.begin(), s.end()); }
 
-void personalise_roundtrip() {
+TEST(personalise_roundtrip) {
     const LoaderKeys k = fake_loader_keys();
     const Bytes enc = build_signed_loader(loader_body(), k);
     const Bytes slot8_a = derive_slot8(console_a().slot(0x206), k);
@@ -1043,7 +1043,7 @@ void personalise_roundtrip() {
     CHECK(throws<std::invalid_argument>([&] { personalise(enc, Bytes(32)); }));
 }
 
-void loader_checks_pass() {
+TEST(loader_checks_pass) {
     const LoaderKeys k = fake_loader_keys();
     const Bytes slot206 = own(console_a().slot(0x206));
     for (const LoaderShape& shape : {LoaderShape{0, 0, 0, 0}, LoaderShape{1, 3, 1, 0x20}}) {
@@ -1079,7 +1079,7 @@ void loader_checks_pass() {
     CHECK(throws<Stage0Error>([&] { load_loader(enp, slot206, k); }));
 }
 
-void loader_checks_fail() {
+TEST(loader_checks_fail) {
     const LoaderKeys k = fake_loader_keys();
     const Bytes slot206 = own(console_a().slot(0x206));
     const Bytes slot8 = derive_slot8(slot206, k);
@@ -1136,7 +1136,7 @@ void loader_checks_fail() {
     CHECK(step(Bytes(enp.begin(), enp.begin() + 0x300), slot206, k) == static_cast<int>(Stage0Step::Header));
 }
 
-void slsk_limits() {
+TEST(slsk_limits) {
     SlskHeader h{};
     h.magic = 0x64B2C8E5;
     h.image_size = 0x2C0;
@@ -1178,7 +1178,7 @@ void slsk_limits() {
 }
 
 // Sony's own 3.65 loaders through first_loader's checks, with the user's key file.
-void loader_real_365() {
+TEST(loader_real_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const KeysPage page = KeysPage::load(fs::path(env_or_skip("VITAEMU_KEYS")) / "keys_page.txt");
     const LoaderKeys k = loader_keys_from(page);
@@ -1262,7 +1262,7 @@ Bytes partition_bytes(BlockDevice& dev, const Partition& p, std::size_t size) {
     return dev.read_bytes(std::uint64_t{p.offset} * 512, size);
 }
 
-void slb2_replace_test() {
+TEST(slb2_replace) {
     const Bytes original = build_slb2({{"a.enp", Bytes(600, 1)}, {"b.bin", Bytes(100, 2)}});
     Bytes image = original;
     slb2_replace(image, "a.enp", Bytes(600, 9));
@@ -1300,7 +1300,7 @@ void slb2_replace_test() {
     CHECK(Bytes(contents.begin(), contents.end()) == original);
 }
 
-void unpack_memory_matches_disk() {
+TEST(unpack_memory_matches_disk) {
     const fs::path dir = scratch_dir("unpack_memory");
     const Bytes slb2 = build_slb2({{"prog_rvk.bin", Bytes(300, 5)}});
     const Bytes pup = tu_pup({
@@ -1330,7 +1330,7 @@ void unpack_memory_matches_disk() {
 }
 
 // The syscon's packages, one for each board: kept apart, and still not for the storage.
-void unpack_syscon_updates() {
+TEST(unpack_syscon_updates) {
     const fs::path dir = scratch_dir("unpack_syscon_updates");
     const Bytes first(700, 0x51), second(900, 0x52);
     write_file(dir / "test.pup", tu_pup({
@@ -1350,7 +1350,7 @@ void unpack_syscon_updates() {
 // The whole install sequence on a loader build the constants table does not know (the
 // synthetic one is in no table): refused, naming the hash, with the console directory
 // and an image already at the path left exactly as they were.
-void install_refuses_unknown_loader() {
+TEST(install_refuses_unknown_loader) {
     const fs::path dir = scratch_dir("install_refuses_unknown_loader");
     const SyntheticFirmware fw = synthetic_firmware();
     Console console = console_a();
@@ -1386,7 +1386,7 @@ void install_refuses_unknown_loader() {
 }
 
 // An empty FAT16 volume, read back the way a driver does.
-void volume_fat16() {
+TEST(volume_fat16) {
     struct {
         std::uint32_t sectors, cluster;
     } const sizes[] = {{0x10000, 8}, {0x8001, 8}, {0x80000, 8}, {0x100000, 16}};
@@ -1418,7 +1418,7 @@ void volume_fat16() {
 }
 
 // An empty exFAT volume, read back by following its own records.
-void volume_exfat() {
+TEST(volume_exfat) {
     for (const std::uint32_t sectors : {0x4000u, 0x80000u, 0x100001u, 0x2000000u}) {
         MemoryBlockDevice dev(0x800ull + sectors + 1);
         dev.write_bytes(0x800ull + sectors, Bytes(512, 0x77));
@@ -1475,7 +1475,7 @@ void volume_exfat() {
 }
 
 // Files on an exFAT volume, found again by following its records.
-void volume_files() {
+TEST(volume_files) {
     constexpr std::uint32_t kFirst = 0x800, kSectors = 0x4800, kEach = 0x8000;
     MemoryBlockDevice dev(kFirst + kSectors);
     format_exfat(dev, kFirst, kSectors, 1);
@@ -1574,7 +1574,7 @@ void volume_files() {
     CHECK(throws<FormatError>([&] { ExFatVolume(nothing, 0); }));
 }
 
-void install_synthetic() {
+TEST(install_synthetic) {
     const LoaderKeys k = fake_loader_keys();
     const SmiKeys smi = fake_smi_keys();
     const SyntheticFirmware fw = synthetic_firmware();
@@ -1659,7 +1659,7 @@ void install_synthetic() {
 
 // A failed installation leaves the image that was there, and a console's keys are
 // never rewritten once created.
-void install_is_safe() {
+TEST(install_is_safe) {
     const fs::path dir = scratch_dir("install_is_safe");
     const LoaderKeys k = fake_loader_keys();
     const SyntheticFirmware fw = synthetic_firmware();
@@ -1710,7 +1710,7 @@ void install_is_safe() {
     fs::remove_all(dir);
 }
 
-void install_errors() {
+TEST(install_errors) {
     const LoaderKeys k = fake_loader_keys();
     const Console& console = console_a();
     const auto message = [&](const PupImages& pup, std::uint64_t sectors) -> std::string {
@@ -1736,7 +1736,7 @@ void install_errors() {
     CHECK(message(no_loader, need).find("second_loader.enc") != std::string::npos);
 }
 
-void stage0_synthetic() {
+TEST(stage0_synthetic) {
     const fs::path dir = scratch_dir("stage0_synthetic");
     const LoaderKeys k = fake_loader_keys();
     const SyntheticFirmware fw = synthetic_firmware();
@@ -1853,7 +1853,7 @@ void stage0_synthetic() {
 
 // The real thing: the 3.65 update installed for a generated console, then read back as
 // the first loader reads it.
-void stage0_365() {
+TEST(stage0_365) {
     const fs::path fw = env_or_skip("VITAEMU_FW_365");
     const fs::path key_dir = env_or_skip("VITAEMU_KEYS");
     const KeysPage page = KeysPage::load(key_dir / "keys_page.txt");
@@ -1941,50 +1941,3 @@ ConsoleSeeds console_seeds() { return fake_console_seeds(); }
 const Console& console_a() { return ::console_a(); }
 const Console& console_b() { return ::console_b(); }
 }  // namespace testfw
-
-void register_m2_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["aes_ecb"] = aes_ecb;
-    tests["hmac_sha256"] = hmac_sha256_vector;
-    tests["random_seeded"] = random_seeded;
-    tests["rsa_roundtrip"] = rsa_roundtrip;
-    tests["sha1_vectors"] = sha1_vectors;
-    tests["unpack_syscon_updates"] = unpack_syscon_updates;
-    tests["keys_page_parse"] = keys_page_parse;
-    tests["keys_page_syscon_update"] = keys_page_syscon_update;
-    tests["keys_page_errors"] = keys_page_errors;
-    tests["keys_page_real"] = keys_page_real;
-    tests["blockdev_memory"] = blockdev_memory;
-    tests["blockdev_file"] = blockdev_file;
-    tests["held_file"] = held_file;
-    tests["crash_report_names_the_place"] = crash_report_names_the_place;
-    tests["blockdev_overlay"] = blockdev_overlay;
-    tests["mbr_roundtrip"] = mbr_roundtrip;
-    tests["mbr_rejects"] = mbr_rejects;
-    tests["layout_basic"] = layout_basic;
-    tests["idstorage_table"] = idstorage_table;
-    tests["smi_roundtrip"] = smi_roundtrip;
-    tests["idstorage_defaults"] = idstorage_defaults;
-    tests["console_create"] = console_create;
-    tests["console_save_load"] = console_save_load;
-    tests["console_memory_card"] = console_memory_card;
-    tests["console_cp_words"] = console_cp_words;
-    tests["console_dip_switches"] = console_dip_switches;
-    tests["console_plays_ps_tv"] = console_plays_ps_tv;
-    tests["console_install_version"] = console_install_version;
-    tests["personalise_roundtrip"] = personalise_roundtrip;
-    tests["loader_checks_pass"] = loader_checks_pass;
-    tests["loader_checks_fail"] = loader_checks_fail;
-    tests["slsk_limits"] = slsk_limits;
-    tests["loader_real_365"] = loader_real_365;
-    tests["slb2_replace"] = slb2_replace_test;
-    tests["unpack_memory_matches_disk"] = unpack_memory_matches_disk;
-    tests["volume_fat16"] = volume_fat16;
-    tests["volume_exfat"] = volume_exfat;
-    tests["volume_files"] = volume_files;
-    tests["install_synthetic"] = install_synthetic;
-    tests["install_refuses_unknown_loader"] = install_refuses_unknown_loader;
-    tests["install_errors"] = install_errors;
-    tests["install_is_safe"] = install_is_safe;
-    tests["stage0_synthetic"] = stage0_synthetic;
-    tests["stage0_365"] = stage0_365;
-}

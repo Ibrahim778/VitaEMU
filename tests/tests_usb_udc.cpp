@@ -3,7 +3,6 @@
 // The descriptors are made up.
 #include <algorithm>
 #include <array>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -327,7 +326,7 @@ struct Rig {
     }
 };
 
-void unknown_stops() {
+TEST(udc_unknown_stops) {
     Rig rig;
     for (const Addr at : {0x000u, 0x008u, 0x03Cu, 0x20Cu, 0x22Cu, 0x23Cu + 0x10, 0x2B0u, 0x408u, 0x514u, 0xC00u})
         CHECK(throws<UnmappedOffset>([&] { rig.r(at); }));
@@ -376,7 +375,7 @@ void unknown_stops() {
     }));
 }
 
-void commands() {
+TEST(udc_commands) {
     Rig rig;
     rig.start();
     CHECK((rig.r(status_of(1)) & 0xE00) == 0xE00);
@@ -409,7 +408,7 @@ void commands() {
     CHECK(!rig.diag.stopped());
 }
 
-void enumerates() {
+TEST(udc_enumerates) {
     Rig rig;
     rig.udc->set_cable(true);
     CHECK(!rig.udc->pulled_up());
@@ -462,7 +461,7 @@ void enumerates() {
     CHECK(!rig.line && !rig.diag.stopped());
 }
 
-void bulk_in() {
+TEST(udc_bulk_in) {
     Rig rig;
     rig.enumerate();
     Bytes part;
@@ -501,7 +500,7 @@ void bulk_in() {
     CHECK(!rig.diag.stopped());
 }
 
-void bulk_out() {
+TEST(udc_bulk_out) {
     Rig rig;
     rig.enumerate();
     const Addr at = kBuffers + 0x8000;
@@ -531,7 +530,7 @@ void bulk_out() {
     CHECK(!rig.diag.stopped());
 }
 
-void stall_and_reset() {
+TEST(udc_stall_and_reset) {
     Rig rig;
     rig.enumerate();
     Bytes part;
@@ -576,7 +575,7 @@ void stall_and_reset() {
     CHECK(rig.r(0x200) == 0 && rig.r(0x004) == 0 && !rig.diag.stopped());
 }
 
-void unplug() {
+TEST(udc_unplug) {
     for (int phase = 0; phase < 4; phase++) {
         Rig rig;
         Bytes part;
@@ -619,13 +618,3 @@ void unplug() {
 }
 
 }  // namespace
-
-void register_usb_udc_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["udc_unknown_stops"] = unknown_stops;
-    tests["udc_commands"] = commands;
-    tests["udc_enumerates"] = enumerates;
-    tests["udc_bulk_in"] = bulk_in;
-    tests["udc_bulk_out"] = bulk_out;
-    tests["udc_stall_and_reset"] = stall_and_reset;
-    tests["udc_unplug"] = unplug;
-}

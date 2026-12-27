@@ -5,7 +5,6 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <map>
 #include <random>
 #include <set>
 
@@ -36,7 +35,7 @@ void ramp(Rig& r, unsigned log_w, bool linear) {
     r.cmd(c::tfilter, linear ? 0x101 : 0);
 }
 
-void ge_exact_sprites() {
+TEST(ge_exact_sprites) {
     // A slope is a product with the reciprocal of the whole area, which is a little short for most: then the middle
     // of a pixel is a little before that of its texel, and two of them mix.
     struct Case {
@@ -102,7 +101,7 @@ void ge_exact_sprites() {
 
 // ---- triangles
 
-void ge_exact_triangles() {
+TEST(ge_exact_triangles) {
     // The pixels are those of the other way of drawing: both have the middle of a pixel on a left or a top side inside.
     std::mt19937 random(3);
     const auto place = [&](int most) {
@@ -163,7 +162,7 @@ void ge_exact_triangles() {
 
 // ---- lines
 
-void ge_exact_lines() {
+TEST(ge_exact_lines) {
     // The alpha that the smooth edge of a line has: what the engine gave for these, ends in sixteenths of a pixel.
     struct Case {
         int x0, y0, x1, y1, x, y;
@@ -223,7 +222,7 @@ void ge_exact_lines() {
 
 // ---- a pixel
 
-void ge_exact_pixels() {
+TEST(ge_exact_pixels) {
     const auto over = [](std::uint32_t ground, std::uint32_t color, const std::function<void(Rig&)>& set) {
         Exact r;
         r.clear(ground);
@@ -327,7 +326,7 @@ void ge_exact_pixels() {
 
 // ---- textures
 
-void ge_exact_textures() {
+TEST(ge_exact_textures) {
     // Which level: by the exponent and three bits after it, and half a level makes the next one. Two levels, red and
     // green.
     const auto shown = [](float per_pixel, std::uint32_t filter, int bias, unsigned mode = 0, float slope = 0) {
@@ -437,7 +436,7 @@ void ge_exact_textures() {
 
 const std::vector<Flat> kFront = {{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f, 0}, {kWhite, -0.5f, -0.5f, 0}};
 
-void ge_exact_vertices() {
+TEST(ge_exact_vertices) {
     // The depth that a corner comes to: from 0 to below 65536, or held there.
     for (const auto& [z, held, there] : {std::tuple{65535.5f, false, 65535},
                                          {65536.0f, false, -1},
@@ -544,7 +543,7 @@ void ge_exact_vertices() {
 
 // ---- curves
 
-void ge_exact_curves() {
+TEST(ge_exact_curves) {
     // The same surface as the other way draws, but for the rounding: its whole square, and a hill of four colours.
     const auto drawn = [](bool exact, unsigned command, unsigned across, unsigned down, unsigned kind,
                           std::uint32_t cut) {
@@ -602,7 +601,7 @@ void ge_exact_curves() {
 
 // ---- memory
 
-void ge_exact_copies() {
+TEST(ge_exact_copies) {
     // A row onto itself, 4 bytes further: four blocks of 16 bytes are read at a time, and the fifth is read from what
     // is still waiting to be written at its place, which has what was there for the first.
     const auto copied = [](bool exact, unsigned from, unsigned to, unsigned count) {
@@ -632,7 +631,7 @@ void ge_exact_copies() {
     CHECK(copied(true, 0, 40, 32) == copied(false, 0, 40, 32) && copied(true, 9, 1, 60) == copied(false, 9, 1, 60));
 }
 
-void ge_exact_depth_order() {
+TEST(ge_exact_depth_order) {
     // The depth buffer is stored in an order of its own, which two mirrors of the video RAM undo: one for a picture of
     // 16 bits, one for 32. The driver chooses it by the width.
     for (const std::uint32_t order : {0u, 0x200u, 0x400u, 0x1000u})
@@ -700,7 +699,7 @@ void ge_exact_depth_order() {
 }
 
 // What stops the other way of drawing and is known here; a third CALL inside two is passed over.
-void ge_exact_lists() {
+TEST(ge_exact_lists) {
     unsigned stopped = 0;
     for (unsigned n = 0; n < 256; n++) {
         if (n == c::end || n == c::jump || n == c::call || n == c::bjump || n == c::ret)
@@ -727,7 +726,7 @@ void ge_exact_lists() {
 }
 
 // The same bytes with any number of workers, whatever is drawn.
-void ge_exact_workers() {
+TEST(ge_exact_workers) {
     Bytes first;
     for (const unsigned workers : {1u, 8u, 3u}) {
         Exact r(workers);
@@ -765,19 +764,3 @@ void ge_exact_workers() {
 }
 
 }  // namespace
-
-void register_ge_exact_draw_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(ge_exact_sprites);
-    T(ge_exact_triangles);
-    T(ge_exact_lines);
-    T(ge_exact_pixels);
-    T(ge_exact_textures);
-    T(ge_exact_vertices);
-    T(ge_exact_curves);
-    T(ge_exact_copies);
-    T(ge_exact_depth_order);
-    T(ge_exact_lists);
-    T(ge_exact_workers);
-#undef T
-}

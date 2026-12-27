@@ -82,7 +82,7 @@ void pcm(Writer& w, F&& sample) {
         w.u(8, sample(i));
 }
 
-void transforms() {
+TEST(h264_transforms) {
     std::uint8_t block[64 * 2];
     std::int32_t scale[64];
     std::int16_t levels[64] = {};
@@ -192,7 +192,7 @@ void write_block(Writer& w, const std::vector<int>& list, int context) {
     }
 }
 
-void cavlc_round_trip() {
+TEST(h264_cavlc_round_trip) {
     std::mt19937 r(1);
     for (int n = 0; n < 4000; n++) {
         const unsigned count = n % 5 == 0 ? 4 : n % 5 == 1 ? 15 : 16;
@@ -296,7 +296,7 @@ struct Encoder {
     }
 };
 
-void cabac_engine() {
+TEST(h264_cabac_engine) {
     std::mt19937 r(2);
     for (unsigned model = 0; model < 4; model++) {
         Encoder e(model, 30);
@@ -321,7 +321,7 @@ void cabac_engine() {
 }
 
 // Two Intra16x16 macroblocks with a luma DC level, in either coding: qp 28, levels 5 and -3.
-void entropy_macroblocks() {
+TEST(h264_entropy_macroblocks) {
     const int qp = 28;
     Frame variable(2, 1, 1), arithmetic(2, 1, 1);
 
@@ -411,7 +411,7 @@ struct Around {
 
 constexpr std::uint64_t kIntraHash = 2290379292254875882u;
 
-void intra_modes() {
+TEST(h264_intra_modes) {
     // Intra 16x16: vertical, horizontal, DC, plane. With nC 16 an empty block is 000011.
     for (unsigned mode = 0; mode < 4; mode++) {
         Around a;
@@ -508,7 +508,7 @@ Frame predicted(const Frame& reference, int mvx, int mvy) {
     return f;
 }
 
-void sub_pixels() {
+TEST(h264_sub_pixels) {
     Frame ramp(3, 3, 1), column(3, 3, 1);
     for (int y = 0; y < 48; y++)
         for (int x = 0; x < 48; x++) {
@@ -543,7 +543,7 @@ void sub_pixels() {
     CHECK(c.cb[0] == 8 * 4 + 4 + 1 && c.cb[2 * 24 + 3] == 8 * 7 + 6 + 1);
 }
 
-void p_and_b() {
+TEST(h264_p_and_b) {
     Frame first(2, 2, 1, 100), second(2, 2, 2, 50);
     first.picture.top_order = first.picture.bottom_order = 0;
     second.picture.top_order = second.picture.bottom_order = 4;
@@ -592,7 +592,7 @@ void p_and_b() {
     CHECK(d.fetched().areas == 2 && d.fetched().samples == 2 * (21 * 21 + 2 * 9 * 9));  // from both
 }
 
-void deblocking() {
+TEST(h264_deblocking) {
     // Two intra macroblocks, then samples from outside: a step of 4 over their edge.
     Frame f(2, 1, 1);
     Writer w;
@@ -645,7 +645,7 @@ void deblocking() {
     CHECK(f.luma(15, 0) == 128 && f.luma(16, 0) == 104);
 }
 
-void field_pictures() {
+TEST(h264_field_pictures) {
     // A top field of samples that grow downwards, then a bottom field that skips and so copies it.
     Frame f(1, 2, 1, 7);
     Writer w;
@@ -673,7 +673,7 @@ void field_pictures() {
     CHECK(f.motion[1].field == 2);
 }
 
-void macroblock_pairs() {
+TEST(h264_macroblock_pairs) {
     // A pair of I_PCM macroblocks: as field macroblocks they take every other row each.
     for (const bool field : {false, true}) {
         Frame f(1, 2, 1);
@@ -712,7 +712,7 @@ void macroblock_pairs() {
     CHECK(p.motion[1].field == 1 && p.motion[1].mv[0][1] == 0);
 }
 
-void field_deblocking() {
+TEST(h264_field_deblocking) {
     // An edge between a field picture's intra macroblocks, one above the other, is filtered
     // with strength 3: the third sample from it stays.
     Frame f(1, 4, 1);
@@ -737,7 +737,7 @@ void field_deblocking() {
 
 // The starting values of the contexts are the standard's: a sum over all of them, taken when
 // the frame ones decoded as Windows' decoder does and the others agreed with a second copy.
-void cabac_tables() {
+TEST(h264_cabac_tables) {
     std::uint32_t sum = 2166136261u;
     for (const auto& model : h::kCabacStart)
         for (const auto& context : model)
@@ -746,7 +746,7 @@ void cabac_tables() {
     CHECK(sum == 1764976192u);
 }
 
-void broken_slices() {
+TEST(h264_broken_slices) {
     Frame f(3, 2, 1, 7);
     Writer w;
     for (unsigned mb = 0; mb < 3; mb++)
@@ -782,19 +782,3 @@ void broken_slices() {
 }
 
 }  // namespace
-
-void register_h264_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["h264_transforms"] = transforms;
-    tests["h264_cavlc_round_trip"] = cavlc_round_trip;
-    tests["h264_cabac_engine"] = cabac_engine;
-    tests["h264_cabac_tables"] = cabac_tables;
-    tests["h264_field_pictures"] = field_pictures;
-    tests["h264_macroblock_pairs"] = macroblock_pairs;
-    tests["h264_field_deblocking"] = field_deblocking;
-    tests["h264_entropy_macroblocks"] = entropy_macroblocks;
-    tests["h264_intra_modes"] = intra_modes;
-    tests["h264_sub_pixels"] = sub_pixels;
-    tests["h264_p_and_b"] = p_and_b;
-    tests["h264_deblocking"] = deblocking;
-    tests["h264_broken_slices"] = broken_slices;
-}

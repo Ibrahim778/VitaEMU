@@ -120,7 +120,7 @@ bool stops(Memory& m, std::uint32_t format, std::uint32_t swizzle, std::uint32_t
     return throws<GpuUnknown>([&] { one(m, format, swizzle, {}, true, gamma); });
 }
 
-void gpu_texture_numbers() {
+TEST(gpu_texture_numbers) {
     Memory m;
     // Signed: the least number of all is -1 as well
     CHECK(is(m, 0x01, 0, {0x81}, {-1, 0, 0, 0}) && is(m, 0x01, 0, {0x80}, {-1, 0, 0, 0}) &&
@@ -191,7 +191,7 @@ void gpu_texture_numbers() {
     }
 }
 
-void gpu_texture_as_they_are() {
+TEST(gpu_texture_as_they_are) {
     Memory m;
     const auto raw = [&](std::uint32_t format, std::uint32_t swizzle, const Words& data) {
         return pixel(one(m, format, swizzle, data, false), 0);
@@ -211,7 +211,7 @@ void gpu_texture_as_they_are() {
 
 // Between pixels: how far is 64 steps, first across and then down, each rounded. The numbers are
 // some of a kit's.
-void gpu_texture_mixing() {
+TEST(gpu_texture_mixing) {
     Memory m;
     const auto read = [&](std::uint32_t format, const Words& data, unsigned bytes, unsigned across, unsigned down,
                           bool normalize) {
@@ -252,7 +252,7 @@ void gpu_texture_mixing() {
 }
 
 // Between two levels, 16-bit floats go by a rule of their own; the numbers are a dev kit's.
-void gpu_texture_levels_of_floats() {
+TEST(gpu_texture_levels_of_floats) {
     Memory m;
     const auto between = [&](unsigned one, unsigned other, unsigned steps) {
         Raw stored;
@@ -292,7 +292,7 @@ void gpu_texture_levels_of_floats() {
 }
 
 // What a query gives: which of the four values, and how many registers. As a dev kit has it.
-void gpu_texture_queries() {
+TEST(gpu_texture_queries) {
     using As = Texture::As;
     Memory m;
     const auto asked = [&](std::uint32_t format, std::uint32_t swizzle, const Words& data, As as, bool partial) {
@@ -356,7 +356,7 @@ void gpu_texture_queries() {
 float as_half(float v) { return from_half(to_half(v)); }
 float linear_of(float v) { return std::pow((v + 0.055f) / 1.055f, 2.4f); }
 
-void gpu_texture_gamma() {
+TEST(gpu_texture_gamma) {
     Memory m;
     // All four channels are 16-bit floats then
     const float half = as_half(linear_of(128 / 255.0f)), rest = as_half(128 / 255.0f);
@@ -394,7 +394,7 @@ const Texture& blocks_of(Memory& m, std::uint32_t format, unsigned width, unsign
     return m.get(words_of(kSwizzled, format, width, height, m.put(bytes_of(all)), swizzle));
 }
 
-void gpu_texture_blocks() {
+TEST(gpu_texture_blocks) {
     Memory m;
     // Picks 0 to 7 for the first eight pixels, three bits each
     constexpr std::uint32_t kEight = 0xFAC688;
@@ -450,7 +450,7 @@ const Texture& pvrt(Memory& m, std::uint32_t format, const std::array<std::array
     return blocks_of(m, format, width, 8, stored);
 }
 
-void gpu_texture_pvrt() {
+TEST(gpu_texture_pvrt) {
     Memory m;
     // The same colours everywhere, red and green: picks 0 to 3 are 0, 3, 5 and 8 eighths of the way
     const std::uint32_t red_green = colours_of(31, 0, 0, 0, 31, 0);
@@ -494,7 +494,7 @@ void gpu_texture_pvrt() {
     CHECK(between(0xFFFF'FFFD) == rgba(0, 255, 0));    // above and below
 }
 
-void gpu_texture_pvrt_second() {
+TEST(gpu_texture_pvrt_second) {
     Memory m;
     const std::array<std::uint32_t, 2> black{0, colours_of(0, 0, 0, 0, 0, 0, false, false)},
         white{0, colours_of(31, 31, 15, 31, 31, 31, false, false)};
@@ -530,7 +530,7 @@ void gpu_texture_pvrt_second() {
 }
 
 // A line of any length and of any numbers, sixteen pixels at a time and one by one
-void gpu_yuv_lines() {
+TEST(gpu_yuv_lines) {
     std::mt19937 random(7);
     for (unsigned round = 0; round < 2000; round++) {
         FromYuv k;
@@ -570,7 +570,7 @@ void gpu_yuv_lines() {
     allow_eights(true);
 }
 
-void gpu_texture_yuv() {
+TEST(gpu_texture_yuv) {
     Memory m;
     // Red is Y, green Cb, blue Cr; the second matrix the other way about
     m.cache.conversions[0] = {512, 0, 512, 0, 512, 0};
@@ -660,7 +660,7 @@ std::uint32_t counting(Memory& m, std::size_t pixels, std::uint32_t from = 0) {
     return m.put(bytes_of(words));
 }
 
-void gpu_texture_copies() {
+TEST(gpu_texture_copies) {
     Memory m;
     // Linear, 20 x 8 with two copies: lines of 24, and the next one as far off as for 32 x 8
     TextureWords words = words_of(kLinear, 0x0C, 20, 8, counting(m, 512));
@@ -699,7 +699,7 @@ void gpu_texture_copies() {
     CHECK(near(out[0][0], 64 / 255.0f) && near(out[1][0], 1 / 255.0f));  // pixel 320
 }
 
-void gpu_texture_cubes() {
+TEST(gpu_texture_cubes) {
     Memory m;
     // Six faces of 4 x 4, one behind the other; face n holds n * 16 + x + 4 y
     Words faces(96);
@@ -748,7 +748,7 @@ void gpu_texture_cubes() {
     CHECK(stops(m, words));  // a cube map clamps
 }
 
-void gpu_texture_borders() {
+TEST(gpu_texture_borders) {
     Memory m;
     // 2 x 2 with a border: 52 corner pixels, 12 of edges, then the picture. Every pixel is its number.
     const std::uint32_t at = counting(m, 68);
@@ -794,20 +794,3 @@ void gpu_texture_borders() {
     CHECK(stops(m, indexed));
 }
 }  // namespace
-
-void register_gpu_texture_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_texture_numbers"] = gpu_texture_numbers;
-    tests["gpu_texture_as_they_are"] = gpu_texture_as_they_are;
-    tests["gpu_texture_mixing"] = gpu_texture_mixing;
-    tests["gpu_texture_levels_of_floats"] = gpu_texture_levels_of_floats;
-    tests["gpu_texture_gamma"] = gpu_texture_gamma;
-    tests["gpu_texture_queries"] = gpu_texture_queries;
-    tests["gpu_texture_blocks"] = gpu_texture_blocks;
-    tests["gpu_texture_pvrt"] = gpu_texture_pvrt;
-    tests["gpu_texture_pvrt_second"] = gpu_texture_pvrt_second;
-    tests["gpu_yuv_lines"] = gpu_yuv_lines;
-    tests["gpu_texture_yuv"] = gpu_texture_yuv;
-    tests["gpu_texture_copies"] = gpu_texture_copies;
-    tests["gpu_texture_cubes"] = gpu_texture_cubes;
-    tests["gpu_texture_borders"] = gpu_texture_borders;
-}

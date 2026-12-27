@@ -73,7 +73,7 @@ bool stops(const std::function<void(Rig&)>& f, const std::string& word) {
            rig.diag.report().detail.find(word) != std::string::npos;
 }
 
-void hdmi_registers() {
+TEST(hdmi_registers) {
     Rig t;
     t.start();
     CHECK((t.r(kCec, 0, 3) == std::vector<unsigned>{0x75, 0x33, 0x03}) && t.r(kMain, 0) == 0x14);
@@ -101,7 +101,7 @@ void hdmi_registers() {
     CHECK(early.diag.stopped());
 }
 
-void hdmi_hot_plug() {
+TEST(hdmi_hot_plug) {
     Rig t;
     t.start();
     const Edid edid = hdmi_monitor_edid();
@@ -161,7 +161,7 @@ void hdmi_hot_plug() {
     CHECK(!t.asks() && t.r(kEdid, 1) == 0 && !t.diag.stopped());
 }
 
-void hdmi_interrupt_enables() {
+TEST(hdmi_interrupt_enables) {
     Rig t;
     t.w(kMain, 0x92, std::vector<unsigned>(6, 0));
     t.chip.plug(hdmi_monitor_edid());
@@ -175,7 +175,7 @@ void hdmi_interrupt_enables() {
 }
 
 // The monitor has none, so the first thing the chip asks it for does not come.
-void hdmi_without_hdcp() {
+TEST(hdmi_without_hdcp) {
     Rig t;
     t.start();
     t.w(kMain, 0xAF, 0x80);
@@ -203,7 +203,7 @@ void hdmi_without_hdcp() {
     CHECK(!t.asks() && !t.diag.stopped());
 }
 
-void hdmi_shows() {
+TEST(hdmi_shows) {
     Rig t;
     const auto why = [&] { return std::string(t.chip.dark() ? t.chip.dark() : ""); };
     t.start();
@@ -238,7 +238,7 @@ void hdmi_shows() {
 
 // Which number is black and which is white. The picture's own packet says it, and if that says
 // nothing, television pictures go from 16 to 235 and 640 x 480 from 0 to 255.
-void hdmi_range() {
+TEST(hdmi_range) {
     Rig t;
     t.start();
     CHECK(t.chip.limited());
@@ -286,7 +286,7 @@ void hdmi_range() {
     CHECK(hdmi_full_range(0x1211'7E0F) == 0x1201'8000);
 }
 
-void hdmi_monitor() {
+TEST(hdmi_monitor) {
     const Edid e = hdmi_monitor_edid();
     for (const unsigned block : {0u, 128u})
         CHECK(std::accumulate(e.begin() + block, e.begin() + block + 128, 0u) % 256 == 0);
@@ -314,7 +314,7 @@ void hdmi_monitor() {
     CHECK(i[8] == 88 && i[9] == 44 && i[10] == 0x25 && i[17] == 0x9E);
 }
 
-void pixel_clocks() {
+TEST(pixel_clocks) {
     // The settings of the firmware for 27, 74.176 and 74.25 MHz: a count is half of one clock
     // of four a pixel, or of five.
     const auto hz = [](const PixelClockWords& w) {
@@ -337,7 +337,7 @@ void pixel_clocks() {
 }
 
 // The panel's own words, as the firmware sets them: 60 pictures take 1.001 s. Without them its head has no clock.
-void panel_clock() {
+TEST(panel_clock) {
     VitaMachine m;
     const auto w = [&](Addr at, std::uint32_t v) { CHECK(m.arm_bus.write(at, 4, v)); };
     const std::pair<Addr, std::uint32_t> clock[] = {
@@ -363,7 +363,7 @@ void panel_clock() {
     CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail == "cmep: dsi 0: started without a clock");
 }
 
-void dsi_clock_of_the_mode() {
+TEST(dsi_clock_of_the_mode) {
     Diagnostics diag;
     Scheduler scheduler;
     Dsi dsi(1, 0, diag, scheduler, [&] { return scheduler.now(); });
@@ -387,7 +387,7 @@ void dsi_clock_of_the_mode() {
 
 // The machine: the chip on bus 1, its line at GPIO 0's pin 13 and from there interrupt 249, and
 // the picture of the second head.
-void hdmi_in_the_machine() {
+TEST(hdmi_in_the_machine) {
     Picture p;
     VitaMachine without;
     CHECK(!without.hdmi_picture(p) && without.hdmi_dark() &&
@@ -493,7 +493,7 @@ void hdmi_in_the_machine() {
 }
 
 // A picture in two fields: each takes the buffer that is chosen as it begins, and its own lines of it.
-void hdmi_fields() {
+TEST(hdmi_fields) {
     VitaMachine m;
     m.attach_hdmi();
     m.set_hdmi_cable(true);
@@ -565,7 +565,7 @@ void hdmi_fields() {
     CHECK(m.cmep.diag.stopped() && m.cmep.diag.report().detail.find("fields") != std::string::npos);
 }
 
-void hdmi_script() {
+TEST(hdmi_script) {
     Controls start;
     start.hdmi_cable = true;
     const auto steps = parse_input_script("100 hdmi out\n200 hdmi in\n300 cable in\n", start);
@@ -579,19 +579,3 @@ void hdmi_script() {
 }
 
 }  // namespace
-
-void register_hdmi_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["hdmi_registers"] = hdmi_registers;
-    tests["hdmi_hot_plug"] = hdmi_hot_plug;
-    tests["hdmi_interrupt_enables"] = hdmi_interrupt_enables;
-    tests["hdmi_without_hdcp"] = hdmi_without_hdcp;
-    tests["hdmi_shows"] = hdmi_shows;
-    tests["hdmi_range"] = hdmi_range;
-    tests["hdmi_monitor"] = hdmi_monitor;
-    tests["pixel_clocks"] = pixel_clocks;
-    tests["dsi_clock_of_the_mode"] = dsi_clock_of_the_mode;
-    tests["panel_clock"] = panel_clock;
-    tests["hdmi_in_the_machine"] = hdmi_in_the_machine;
-    tests["hdmi_fields"] = hdmi_fields;
-    tests["hdmi_script"] = hdmi_script;
-}

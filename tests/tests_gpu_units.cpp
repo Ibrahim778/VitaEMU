@@ -111,7 +111,7 @@ bool stops(const Do& what) {
     return w.diag.stopped();
 }
 
-void gpu_units_start() {
+TEST(gpu_units_start) {
     Units w;
     CHECK(w.gpu.read(0xB10, 4) == 0x1'0000 && w.gpu.read(0x024, 4) == 0x20106);
     for (Addr core = 1; core < 6; core++)
@@ -149,7 +149,7 @@ std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
 }
 
 // What it asks for is answered a little later, each with its bit
-void gpu_units_answers() {
+TEST(gpu_units_answers) {
     Units w;
     w.start();
     constexpr struct {
@@ -175,7 +175,7 @@ void gpu_units_answers() {
     CHECK(w.diag.stopped());
 }
 
-void gpu_units_unknown() {
+TEST(gpu_units_unknown) {
     Units w;
     w.start();
     w.kick({put_in(0x410, 0x1234), put_in(0x84C0, 1), put_in(0x144C0, 4)});
@@ -185,7 +185,7 @@ void gpu_units_unknown() {
           stops(put_in(0x1'FFFC, 1)) && !stops(put_in(0x410, 1)));
 }
 
-void gpu_units_timer() {
+TEST(gpu_units_timer) {
     Units w;
     w.start();
     w.kick({put_in(0x8ACC, 1u << 24 | 111'000)});  // clocks of 111 MHz: a millisecond
@@ -204,7 +204,7 @@ void gpu_units_timer() {
 }
 
 // The lists of geometry memory come back as they were given: one for what is made and one for what is drawn
-void gpu_units_page_lists() {
+TEST(gpu_units_page_lists) {
     Units w;
     w.start();
     w.kick(std::vector<Do>{put_in(0x664, 7), put_in(0x61C, 0x0012'0034), put_in(0x648, 0x0056'0000),
@@ -229,7 +229,7 @@ void gpu_units_page_lists() {
 }
 
 // The microkernel's instructions take their time: what it says to others comes when all before it is done
-void gpu_units_time_of_instructions() {
+TEST(gpu_units_time_of_instructions) {
     Units w;
     w.start();
     std::vector<Do> what(100, put_in(0x410, 1));
@@ -263,7 +263,7 @@ void gpu_units_time_of_instructions() {
 }
 
 // The unit that copies begins once the task has ended, with the memory of the directory that is chosen
-void gpu_units_copy() {
+TEST(gpu_units_copy) {
     Units w;
     w.start();
     const std::uint32_t to = w.put(Words(16));
@@ -291,7 +291,7 @@ void gpu_units_copy() {
 }
 
 // Pages are remembered until it is said that the tables have changed
-void gpu_units_pages() {
+TEST(gpu_units_pages) {
     Units w;
     w.start();
     const std::uint32_t at = w.put(Words(1024), 4096), page = (at - kGpu) / 0x1000;
@@ -316,7 +316,7 @@ void gpu_units_pages() {
 }
 
 // A page may be a device's: the driver of a kit in development mode maps the performance monitor
-void gpu_units_device_pages() {
+TEST(gpu_units_device_pages) {
     struct Marks : Device {
         std::vector<std::array<std::uint32_t, 2>> written;
         const char* name() const override { return "marks"; }
@@ -401,7 +401,7 @@ Drawing drawing(Units& w) {
     return d;
 }
 
-void gpu_units_scene() {
+TEST(gpu_units_scene) {
     Scene plain;
     const Words sheets = sheet(-0.5f, -0.5f, 0.5f, 0.75f, 0.25f, 1, 0.5f, 0.25f, 1);
     plain.draw(sheets, {0, 1, 2, 2, 1, 3});
@@ -444,7 +444,7 @@ void gpu_units_scene() {
 }
 
 // The microkernel stops what goes on for the shader cores: then nothing changes, no task runs, and it takes longer
-void gpu_units_held() {
+TEST(gpu_units_held) {
     const auto ends = [](bool holds) {
         Units w;
         w.start();
@@ -474,7 +474,7 @@ void gpu_units_held() {
 }
 
 // How long a scene takes was measured with what the microkernel does for it: that does not come on top
-void gpu_units_not_twice() {
+TEST(gpu_units_not_twice) {
     const auto ends = [](unsigned more) {
         Units w;
         w.start();
@@ -569,7 +569,7 @@ struct InParts {
 };
 
 // Pages are taken as shapes come, from the front of the list, and go back to its end once they are drawn
-void gpu_units_geometry_memory() {
+TEST(gpu_units_geometry_memory) {
     Units w;
     w.start();
     w.front = kNearerAndKept;
@@ -611,7 +611,7 @@ void gpu_units_geometry_memory() {
 }
 
 // A scene's pages wait where the driver has room for them while another one is at hand
-void gpu_units_scenes_apart() {
+TEST(gpu_units_scenes_apart) {
     Units w;
     w.start();
     const PageTable table(w, 64);
@@ -631,7 +631,7 @@ void gpu_units_scenes_apart() {
 }
 
 // It has run out: it says so and stops, and goes on when it may take more or when a picture has given some back
-void gpu_units_out_of_memory() {
+TEST(gpu_units_out_of_memory) {
     Scene plain;
     Words indices;
     const Words shapes = layers(200, indices);
@@ -668,7 +668,7 @@ void gpu_units_out_of_memory() {
 }
 
 // A scene that does not fit into its memory is drawn in parts, and looks as if it had been drawn at once
-void gpu_units_picture_in_parts() {
+TEST(gpu_units_picture_in_parts) {
     constexpr std::uint32_t kLoads = 2, kStores = 4, kPlanes = 2u << 13 | 2u << 17, kThere = 0x10'0000;
     // Depth that is nobody's business outside; that is kept; that was there already and goes elsewhere
     for (const std::uint32_t kept : {0u, kStores, kLoads | kStores})
@@ -717,7 +717,7 @@ void gpu_units_picture_in_parts() {
 }
 
 // The same where every sample goes to memory: then nothing at all is lost from one part to the next
-void gpu_units_samples_in_parts() {
+TEST(gpu_units_samples_in_parts) {
     for (const bool four : {false, true}) {
         const Words nothing(std::size_t{4} * Scene::kWidth * Scene::kHeight, 0xFF20'4060);
         Words indices;
@@ -749,7 +749,7 @@ void gpu_units_samples_in_parts() {
 }
 
 // Depth stays only where something was drawn before, unless every tile is gone through
-void gpu_units_geometry_size() {
+TEST(gpu_units_geometry_size) {
     std::array<std::array<unsigned, 16>, GeometrySize::kCores> pages{};
     const auto more = [&](unsigned core, unsigned part) { pages[core][part]++; };
     const auto all = [&] {
@@ -847,7 +847,7 @@ void gpu_units_geometry_size() {
     }
 }
 
-void gpu_units_depth_of_parts() {
+TEST(gpu_units_depth_of_parts) {
     for (const bool every : {false, true}) {
         Units w;
         w.start();
@@ -870,25 +870,3 @@ void gpu_units_depth_of_parts() {
     }
 }
 }  // namespace
-
-void register_gpu_unit_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_units_start"] = gpu_units_start;
-    tests["gpu_units_answers"] = gpu_units_answers;
-    tests["gpu_units_unknown"] = gpu_units_unknown;
-    tests["gpu_units_timer"] = gpu_units_timer;
-    tests["gpu_units_page_lists"] = gpu_units_page_lists;
-    tests["gpu_units_copy"] = gpu_units_copy;
-    tests["gpu_units_pages"] = gpu_units_pages;
-    tests["gpu_units_device_pages"] = gpu_units_device_pages;
-    tests["gpu_units_scene"] = gpu_units_scene;
-    tests["gpu_units_geometry_memory"] = gpu_units_geometry_memory;
-    tests["gpu_units_scenes_apart"] = gpu_units_scenes_apart;
-    tests["gpu_units_out_of_memory"] = gpu_units_out_of_memory;
-    tests["gpu_units_picture_in_parts"] = gpu_units_picture_in_parts;
-    tests["gpu_units_samples_in_parts"] = gpu_units_samples_in_parts;
-    tests["gpu_units_depth_of_parts"] = gpu_units_depth_of_parts;
-    tests["gpu_units_geometry_size"] = gpu_units_geometry_size;
-    tests["gpu_units_time_of_instructions"] = gpu_units_time_of_instructions;
-    tests["gpu_units_held"] = gpu_units_held;
-    tests["gpu_units_not_twice"] = gpu_units_not_twice;
-}

@@ -275,7 +275,7 @@ struct Random {
     Code bits_of(unsigned to, unsigned from) const { return event_code::bits(kOr, r(to), given(from), num(0)); }
 };
 
-void gpu_events_translated() {
+TEST(gpu_events_translated) {
     if (!EventTranslator::possible())
         throw TestSkip("nothing is translated on this system");
     const AtOnce now;
@@ -328,7 +328,3 @@ void gpu_events_translated() {
     CHECK(translated > instructions / 2 && ended > 500 && wrong > 100 && wrong < 1500);
 }
 }  // namespace
-
-void register_gpu_event_run_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_events_translated"] = gpu_events_translated;
-}

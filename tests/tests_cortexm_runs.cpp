@@ -2,7 +2,6 @@
 // tests_cortexm.cpp compares with the manual. Registered from tests.cpp.
 #include <algorithm>
 #include <cstdio>
-#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -238,7 +237,7 @@ std::string text_of(const std::vector<std::uint16_t>& code) {
 }
 
 // Programs at random, in turns of random length, compared after every turn.
-void cortexm_translated_programs() {
+TEST(cortexm_translated_programs) {
     const AtOnce at_once;
     Programs make(1);
     std::unique_ptr<Pair> p;
@@ -282,7 +281,7 @@ void cortexm_translated_programs() {
 
 // Every short instruction that there is and long ones of every kind, some of them in an IT block.
 // All kinds have to run in translated code but those that are the interpreter's.
-void cortexm_translated_every_instruction() {
+TEST(cortexm_translated_every_instruction) {
     const AtOnce at_once;
     Programs make(2);
     std::unique_ptr<Pair> p;
@@ -325,7 +324,7 @@ void cortexm_translated_every_instruction() {
 }
 
 // An IT block where a block of translated code is full: it must not be cut.
-void cortexm_translated_whole_it_blocks() {
+TEST(cortexm_translated_whole_it_blocks) {
     const AtOnce at_once;
     for (unsigned before = 25; before < 35; before++)
         for (unsigned zero = 0; zero < 2; zero++) {
@@ -351,7 +350,7 @@ void cortexm_translated_whole_it_blocks() {
 }
 
 // The flash changes under translated code, as when the chip gets a new program.
-void cortexm_translated_flash_changes() {
+TEST(cortexm_translated_flash_changes) {
     const AtOnce at_once;
     Pair p;
     for (Rig* r : p)
@@ -374,10 +373,3 @@ void cortexm_translated_flash_changes() {
 }
 
 }  // namespace
-
-void register_cortexm_run_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["cortexm_translated_programs"] = cortexm_translated_programs;
-    tests["cortexm_translated_every_instruction"] = cortexm_translated_every_instruction;
-    tests["cortexm_translated_whole_it_blocks"] = cortexm_translated_whole_it_blocks;
-    tests["cortexm_translated_flash_changes"] = cortexm_translated_flash_changes;
-}

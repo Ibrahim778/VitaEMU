@@ -1,14 +1,13 @@
-// VitaEMU tests. `vitaemu_tests <name>` runs one test; exit code 0 passes, 77 skips.
+// VitaEMU tests. `vitaemu_tests <name>` runs one test; exit code 0 passes, 77 skips. `--list` names them all.
 // Tests that need Sony firmware read VITAEMU_FW_365 / VITAEMU_FW_400 and skip when unset.
-#ifdef _MSC_VER
-#ifdef _MSC_VER
+#ifdef _WIN32
 #include <windows.h>
-#endif
+
 #include <crtdbg.h>
-#include <cstdlib>
 #else
 #include <unistd.h>
 #endif
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +16,9 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include "common/crash_report.h"
 #include "common/io.h"
@@ -43,7 +44,7 @@ const char* const kOtherKey32 = "44444444444444444444444444444444555555555555555
 
 // ---------------------------------------------------------------- common / crypto
 
-void bytes_bounds() {
+TEST(bytes_bounds) {
     const Bytes data = {1, 2, 3, 4, 5};
     CHECK(rd32(data, 0) == 0x04030201u);
     CHECK(rd16(data, 3) == 0x0504u);
@@ -53,7 +54,7 @@ void bytes_bounds() {
 }
 
 // NIST SP 800-38A, F.2.1/F.2.2 (CBC-AES128) and F.2.5/F.2.6 (CBC-AES256), first block.
-void aes_cbc() {
+TEST(aes_cbc) {
     const Bytes iv = hex("000102030405060708090a0b0c0d0e0f");
     const Bytes plain = hex("6bc1bee22e409f96e93d7e117393172a");
     const Bytes key128 = hex("2b7e151628aed2a6abf7158809cf4f3c");
@@ -69,7 +70,7 @@ void aes_cbc() {
 }
 
 // NIST SP 800-38A, F.5.1 (CTR-AES128), first two blocks: the second checks the counter step.
-void aes_ctr() {
+TEST(aes_ctr) {
     const Bytes key = hex("2b7e151628aed2a6abf7158809cf4f3c");
     const Bytes counter = hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
     const Bytes plain = hex("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
@@ -78,7 +79,7 @@ void aes_ctr() {
     CHECK(aes128_ctr(key, counter, cipher) == plain);
 }
 
-void inflate_roundtrip() {
+TEST(inflate_roundtrip) {
     Bytes plain(200000);
     for (std::size_t i = 0; i < plain.size(); i++)
         plain[i] = static_cast<std::uint8_t>((i * 7) ^ (i >> 5));
@@ -98,7 +99,7 @@ void inflate_roundtrip() {
 
 // ---------------------------------------------------------------- keys
 
-void keys_parse() {
+TEST(keys_parse) {
     const std::string text = std::string("from scetypes import *\n") +
                              "ENC_KEY = binascii.a2b_hex('00000000000000000000000000000000')\n"
                              "ENC_IV =  binascii.a2b_hex('00000000000000000000000000000000')\n"
@@ -187,7 +188,7 @@ Bytes build_pup(const std::vector<std::pair<std::uint64_t, Bytes>>& entries) {
     return pup;
 }
 
-void pup_names() {
+TEST(pup_names) {
     const Bytes pup = build_pup({{0x100, Bytes{'3', '.', '6', '5', '\n'}},
                                  {0x303, fake_package_stub(1)},
                                  {0x304, fake_package_stub(1)},
@@ -205,7 +206,7 @@ void pup_names() {
     CHECK(parsed.entries[5].name == "unknown-0x998.pkg");  // a package kind outside the table
 }
 
-void pup_truncated() {
+TEST(pup_truncated) {
     Bytes pup = build_pup({{0x100, Bytes(64, 1)}});
     CHECK(throws<FormatError>([&] { parse_pup(ByteSpan(pup).first(pup.size() - 1)); }));  // entry past the end
     CHECK(throws<FormatError>([&] { parse_pup(ByteSpan(pup).first(0x40)); }));            // header cut short
@@ -291,7 +292,7 @@ Bytes sample_payload() {
     return payload;
 }
 
-void sce_roundtrip() {
+TEST(sce_roundtrip) {
     const Bytes payload = sample_payload();
     const Bytes file = build_spkg(payload, hex(kFakeKey32), hex(kFakeIv));
 
@@ -313,7 +314,7 @@ void sce_roundtrip() {
 }
 
 // A module without initialized data has such a segment, as the 3.65 msif.skprx.
-void sce_empty_section() {
+TEST(sce_empty_section) {
     SpkgShape shape;
     shape.nothing = true;
     const Bytes file = build_spkg({}, hex(kFakeKey32), hex(kFakeIv), shape);
@@ -321,7 +322,7 @@ void sce_empty_section() {
     CHECK(segments.size() == 1 && segments[0].index == 0 && segments[0].data.empty());
 }
 
-void sce_no_matching_key() {
+TEST(sce_no_matching_key) {
     const Bytes file = build_spkg(sample_payload(), hex(kFakeKey32), hex(kFakeIv));
     CHECK(throws<KeyError>([&] { sce_decrypt(file, store_with_spkg_key(kOtherKey32)); }));
     CHECK(throws<KeyError>([&] { sce_decrypt(file, KeyStore{}); }));
@@ -329,7 +330,7 @@ void sce_no_matching_key() {
 
 // ---------------------------------------------------------------- SLB2 / loader images
 
-void slb2_parse() {
+TEST(slb2_parse) {
     Bytes image(0x600, 0);
     wr32(image, 0, 0x32424C53);
     wr32(image, 4, 1);
@@ -374,7 +375,7 @@ Bytes build_loader_image(const Bytes& plain, const Bytes& key, const Bytes& iv) 
     return file;
 }
 
-void slsk_roundtrip() {
+TEST(slsk_roundtrip) {
     const Bytes plain = loader_plain();
     const KeyIv right{hex("99999999999999999999999999999999"), hex(kFakeIv)};
     const KeyIv wrong{hex("abababababababababababababababab"), hex(kFakeIv)};
@@ -395,7 +396,7 @@ void slsk_roundtrip() {
     CHECK(slsk_decrypt_factory(build_loader_image(noisy, right.key, right.iv), {wrong, right}) == noisy);
 }
 
-void slsk_wrong_key() {
+TEST(slsk_wrong_key) {
     const KeyIv right{hex("99999999999999999999999999999999"), hex(kFakeIv)};
     const KeyIv wrong{hex("abababababababababababababababab"), hex(kFakeIv)};
     const KeyIv wrong_iv{right.key, hex("00000000000000000000000000000001")};
@@ -494,7 +495,7 @@ void print_failures(const UnpackReport& report) {
         std::printf("  failure: %s\n", f.c_str());
 }
 
-void golden_365() {
+TEST(golden_365) {
     const fs::path fw = env_dir("VITAEMU_FW_365");
     const KeyStore keys = golden_keys(fw / "tools_py3");
     const fs::path out = fs::temp_directory_path() / "vitaemu_golden_365";
@@ -522,7 +523,7 @@ void golden_365() {
     CHECK(compared > 100);
 }
 
-void golden_400() {
+TEST(golden_400) {
     const fs::path fw = env_dir("VITAEMU_FW_400");
     const KeyStore keys = golden_keys(fw / "tools_py3");
     const fs::path out = fs::temp_directory_path() / "vitaemu_golden_400";
@@ -554,7 +555,7 @@ bool any_contains(const std::vector<std::string>& lines, const std::string& text
 }
 
 // A package that cannot be decrypted is reported by name and the rest is still written.
-void unpack_failures() {
+TEST(unpack_failures) {
     const fs::path dir = fs::temp_directory_path() / "vitaemu_unpack_failures";
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -614,7 +615,7 @@ Bytes filled(std::size_t size, std::uint8_t value) { return Bytes(size, value); 
 
 // Payload grouping and joining, the rename of single-package partitions, the boot
 // partition hand-off, and carrying on after a package that cannot be decrypted.
-void unpack_join() {
+TEST(unpack_join) {
     const fs::path dir = fs::temp_directory_path() / "vitaemu_unpack_join";
     fs::remove_all(dir);
     fs::create_directories(dir);
@@ -683,26 +684,6 @@ void unpack_join() {
     fs::remove_all(dir);
 }
 
-const std::map<std::string, std::function<void()>> kTests = {
-    {"bytes_bounds", bytes_bounds},
-    {"aes_cbc", aes_cbc},
-    {"aes_ctr", aes_ctr},
-    {"inflate_roundtrip", inflate_roundtrip},
-    {"keys_parse", keys_parse},
-    {"pup_names", pup_names},
-    {"pup_truncated", pup_truncated},
-    {"sce_roundtrip", sce_roundtrip},
-    {"sce_no_matching_key", sce_no_matching_key},
-    {"sce_empty_section", sce_empty_section},
-    {"slb2_parse", slb2_parse},
-    {"slsk_roundtrip", slsk_roundtrip},
-    {"slsk_wrong_key", slsk_wrong_key},
-    {"unpack_failures", unpack_failures},
-    {"unpack_join", unpack_join},
-    {"golden_365", golden_365},
-    {"golden_400", golden_400},
-};
-
 }  // namespace
 
 // Builders shared with tests_m2.cpp.
@@ -744,6 +725,16 @@ struct OwnTemp {
     }
 };
 
+std::map<std::string, Test, std::less<>>& test_registry() {
+    static std::map<std::string, Test, std::less<>> tests;
+    return tests;
+}
+
+TestRegistration::TestRegistration(std::string_view name, Test test) {
+    if (!test_registry().emplace(name, test).second)
+        throw std::logic_error("two tests are called " + std::string(name));
+}
+
 int main(int argc, char** argv) {
 #ifdef _MSC_VER
     // A failing run must end with an exit status, never a dialog box waiting for a click.
@@ -757,114 +748,28 @@ int main(int argc, char** argv) {
     }
 #endif
     report_crashes();
-    std::map<std::string, std::function<void()>> all = kTests;
-    register_m2_tests(all);
-    register_vs0patch_tests(all);
-    register_console_backup_tests(all);
-    register_m3_tests(all);
-    register_mep_tests(all);
-    register_mep_clock_tests(all);
-    register_jit_tests(all);
-    register_mep_run_tests(all);
-    register_allegrex_tests(all);
-    register_allegrex_clock_tests(all);
-    register_ge_exact_tests(all);
-    register_ge_exact_draw_tests(all);
-    register_allegrex_caches_tests(all);
-    register_vfpu_tests(all);
-    register_vfpu_exact_tests(all);
-    register_psp_tests(all);
-    register_allegrex_runs_tests(all);
-    register_psp_bench_tests(all);
-    register_psp_kernel_tests(all);
-    register_ge_tests(all);
-    register_kirk_tests(all);
-    register_sound_tests(all);
-    register_lane_tests(all);
-    register_mixer_core_tests(all);
-    register_mixer_run_tests(all);
-    register_hw_tests(all);
-    register_gic_tests(all);
-    register_machine_tests(all);
-    register_storage_hw_tests(all);
-    register_syscon_tests(all);
-    register_secure_tests(all);
-    register_arm_tests(all);
-    register_arm_cache_tests(all);
-    register_skbl_tests(all);
-    register_syscon_update_tests(all);
-    register_k0r_tests(all);
-    register_k0r_run_tests(all);
-    register_ernie_tests(all);
-    register_gpu_tests(all);
-    register_cortexm_tests(all);
-    register_cortexm_run_tests(all);
-    register_motion_chip_tests(all);
-    register_motion_sensors_tests(all);
-    register_motion_update_tests(all);
-    register_motion_tests(all);
-    register_gpu_transfer_tests(all);
-    register_gpu_event_tests(all);
-    register_gpu_event_run_tests(all);
-    register_gpu_unit_tests(all);
-    register_gpu_time_tests(all);
-    register_gpu_texture_tests(all);
-    register_usse_tests(all);
-    register_usse_translated_tests(all);
-    register_gpu_draw_tests(all);
-    register_board_tests(all);
-    register_display_tests(all);
-    register_hdmi_tests(all);
-    register_msif_tests(all);
-    register_sd_adapter_tests(all);
-    register_venezia_tests(all);
-    register_venezia_sound_tests(all);
-    register_venezia_jpeg_tests(all);
-    register_venezia_video_tests(all);
-    register_venezia_voice_tests(all);
-    register_venezia_synthesis_tests(all);
-    register_video_tests(all);
-    register_avcenc_tests(all);
-    register_vip_tests(all);
-    register_vip_firmware_tests(all);
-    register_dmac_driver_tests(all);
-    register_vip_bits_tests(all);
-    register_ivc2_tests(all);
-    register_m4v_tests(all);
-    register_devkit_tests(all);
-    register_kit_tests(all);
-    register_h264_tests(all);
-    register_usb_udc_tests(all);
-    register_usb_ports_tests(all);
-    register_usb_host_tests(all);
-    register_usb_bridge_tests(all);
-    register_usb_folder_tests(all);
-    register_ehci_tests(all);
-    register_ohci_tests(all);
-    register_lan9500_tests(all);
-    register_rtl8152_tests(all);
-    register_router_tests(all);
-    register_network_tests(all);
-    register_router_udp_tests(all);
-    register_router_tcp_tests(all);
-    register_net_record_tests(all);
-    if (argc != 2 || !all.count(argv[1])) {
-        std::fprintf(stderr, "usage: vitaemu_tests <test>\ntests:");
-        for (const auto& [name, fn] : all)
-            std::fprintf(stderr, " %s", name.c_str());
-        std::fprintf(stderr, "\n");
+    const std::string_view asked = argc == 2 ? argv[1] : "";
+    if (asked == "--list") {
+        for (const auto& [name, test] : test_registry())
+            if (!test.manual)
+                std::printf("%s\n", name.c_str());
+        return EXIT_SUCCESS;
+    }
+    const auto found = test_registry().find(asked);
+    if (found == test_registry().end()) {
+        std::fprintf(stderr, "usage: vitaemu_tests <test>\n       vitaemu_tests --list\n");
         return 2;
     }
     const OwnTemp temp;
     try {
-        all.at(argv[1])();
+        found->second.run();
     } catch (const TestSkip& e) {
         std::printf("SKIP %s: %s\n", argv[1], e.what());
         return 77;
     } catch (const std::exception& e) {
         std::printf("FAIL %s: %s\n", argv[1], e.what());
-        return 1;
+        return EXIT_FAILURE;
     }
     std::printf("PASS %s\n", argv[1]);
-    return 0;
+    return EXIT_SUCCESS;
 }

@@ -1,8 +1,6 @@
 // SPI port 0 and the syscon model behind it.
 #include <algorithm>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -69,7 +67,7 @@ struct SysconRig {
     }
 };
 
-void syscon_packet_format() {
+TEST(syscon_packet_format) {
     // Request: command low, command high, length (payload + 1), payload, ~sum; padded with 0xFF to a whole word.
     const Bytes a = SysconModel::packet(0x0001, {});
     CHECK(a == (Bytes{0x01, 0x00, 0x01, 0xFD}));
@@ -101,7 +99,7 @@ void syscon_packet_format() {
     CHECK(!rig.diag.stopped());
 }
 
-void syscon_version_and_info() {
+TEST(syscon_version_and_info) {
     SysconRig rig;
     CHECK(rig.send(0x0001).data == (Bytes{0x06, 0x03, 0x00, 0x01}));
     CHECK(rig.send(0x0005).data == (Bytes{0x00, 0x60, 0x41, 0x00}));
@@ -135,7 +133,7 @@ void syscon_version_and_info() {
     CHECK(rig.events.empty() && !rig.diag.stopped());
 }
 
-void syscon_two_phase() {
+TEST(syscon_two_phase) {
     SysconRig rig;
     // Alert level, as syscon init sends it.
     CHECK(rig.two_phase(0x0080, Bytes{0x12, 0x00}).result == sysconresult::ok);
@@ -170,7 +168,7 @@ void syscon_two_phase() {
     CHECK(!rig.diag.stopped());
 }
 
-void syscon_nvs_and_scratchpad_reads() {
+TEST(syscon_nvs_and_scratchpad_reads) {
     SysconRig rig;
     const auto nvs = [&](std::uint32_t offset, std::uint32_t size) {
         return rig.two_phase(0x1082, Bytes{static_cast<std::uint8_t>(offset), static_cast<std::uint8_t>(offset >> 8),
@@ -199,7 +197,7 @@ void syscon_nvs_and_scratchpad_reads() {
 
 // What the model does with a request it cannot take. (The loader's own resend path
 // needs a faulty reply, which the model never produces: not exercised.)
-void syscon_bad_requests() {
+TEST(syscon_bad_requests) {
     SysconRig rig;
     // A request whose checksum is wrong gets an error result, never data.
     Bytes bad = SysconModel::packet(0x0001, {});
@@ -223,7 +221,7 @@ void syscon_bad_requests() {
     CHECK(!rig.diag.stopped());
 }
 
-void syscon_unknown_command() {
+TEST(syscon_unknown_command) {
     SysconRig rig;
     const SysconModel::Reply r = rig.send(0x0104);
     CHECK(r.result == sysconresult::unknown_command && r.data.empty());
@@ -239,7 +237,7 @@ void syscon_unknown_command() {
     CHECK(!rig.diag.stopped());
 }
 
-void syscon_power_off_ends_run() {
+TEST(syscon_power_off_ends_run) {
     SysconRig rig;
     CHECK(!rig.model->powered_off());
     CHECK(rig.send(0x00C0, Bytes{0x00, 0xFF, 0xFF, 0xFF}).result == sysconresult::accepted);
@@ -247,7 +245,7 @@ void syscon_power_off_ends_run() {
     CHECK(rig.diag.stopped() && rig.diag.report().kind == "power off");
 }
 
-void syscon_traces_lengths_only() {
+TEST(syscon_traces_lengths_only) {
     SysconRig rig;
     std::vector<std::string> lines;
     rig.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -281,7 +279,7 @@ struct SpiRig {
     void w(Addr o, std::uint32_t v) { spi.write(o, 4, v); }
 };
 
-void spi_fifo_registers() {
+TEST(spi_fifo_registers) {
     SpiRig rig;
     rig.w(0x20, 0);  // mode, as syscon init writes it
     CHECK(rig.r(0x28) == 0 && rig.r(0x2C) == 0);
@@ -309,7 +307,7 @@ void spi_fifo_registers() {
     CHECK(rig.r(0x2C) == 0 && rig.r(0x10) == 0);
 }
 
-void spi_transfer_on_request_line() {
+TEST(spi_transfer_on_request_line) {
     SpiRig rig;
     rig.w(0x04, 0x0001);
     rig.w(0x04, 0xFD01);
@@ -414,7 +412,7 @@ Session run_handshake(SysconRig& rig, std::uint16_t command, std::uint8_t slot, 
     return s;
 }
 
-void syscon_handshake_0b() {
+TEST(syscon_handshake_0b) {
     SysconRig rig;
     const Session a = run_handshake(rig, 0x00A0, 0x0B, rig.keyset_b);
     CHECK(a.ok && a.challenge != Bytes(8, 0));
@@ -516,7 +514,7 @@ Bytes snvs_request(const Session& s, std::uint32_t offset, std::uint32_t seq, bo
     return aes_cbc_encrypt(s.key, kZeroIv, p);
 }
 
-void syscon_handshake_0f_and_snvs() {
+TEST(syscon_handshake_0f_and_snvs) {
     SysconRig rig;
     // No session yet: sealed storage is refused.
     Session none;
@@ -578,7 +576,7 @@ void syscon_handshake_0f_and_snvs() {
     CHECK(!rig.diag.stopped());
 }
 
-void syscon_handshake_traces() {
+TEST(syscon_handshake_traces) {
     SysconRig rig;
     std::vector<std::string> lines;
     rig.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -594,19 +592,3 @@ void syscon_handshake_traces() {
 }
 
 }  // namespace
-
-void register_syscon_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["syscon_packet_format"] = syscon_packet_format;
-    tests["syscon_version_and_info"] = syscon_version_and_info;
-    tests["syscon_two_phase"] = syscon_two_phase;
-    tests["syscon_nvs_and_scratchpad_reads"] = syscon_nvs_and_scratchpad_reads;
-    tests["syscon_bad_requests"] = syscon_bad_requests;
-    tests["syscon_unknown_command"] = syscon_unknown_command;
-    tests["syscon_power_off_ends_run"] = syscon_power_off_ends_run;
-    tests["syscon_traces_lengths_only"] = syscon_traces_lengths_only;
-    tests["syscon_handshake_0b"] = syscon_handshake_0b;
-    tests["syscon_handshake_0f_and_snvs"] = syscon_handshake_0f_and_snvs;
-    tests["syscon_handshake_traces"] = syscon_handshake_traces;
-    tests["spi_fifo_registers"] = spi_fifo_registers;
-    tests["spi_transfer_on_request_line"] = spi_transfer_on_request_line;
-}

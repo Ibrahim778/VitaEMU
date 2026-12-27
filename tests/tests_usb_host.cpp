@@ -277,7 +277,7 @@ struct World {
     }
 };
 
-void enumerates() {
+TEST(usb_host_enumerates) {
     World w;
     CHECK(w.quiet());
     w.run(kMs);
@@ -312,7 +312,7 @@ void enumerates() {
     CHECK(w.quiet() && w.program.detaches == 1);
 }
 
-void nak() {
+TEST(usb_host_nak) {
     World w;
     w.console.hold_ep0 = true;
     w.console.plug(true);
@@ -343,7 +343,7 @@ void nak() {
 
 // 64 KiB from the console: 128 packets and an empty one at 10 us each, or by their bytes, 55 and 512 of the 7500 that
 // a microframe holds.
-void packets_take_time() {
+TEST(usb_host_packets_take_time) {
     const auto takes = [](bool by_bytes) {
         World w;
         if (by_bytes)
@@ -364,7 +364,7 @@ void packets_take_time() {
     CHECK(timed / kMicrosecond == (55 + 128 * (55 + 512) + 55) * 125 / 7500);
 }
 
-void stranger() {
+TEST(usb_host_stranger) {
     for (int which = 0; which < 3; which++) {
         World w;
         if (which == 0)
@@ -417,7 +417,7 @@ void full_use(World& w) {
     w.run(kMs);
 }
 
-void unplug() {
+TEST(usb_host_unplug) {
     int total;
     {
         World w;
@@ -465,7 +465,7 @@ void unplug() {
     }
 }
 
-void frames() {
+TEST(usb_host_frames) {
     World w;
     w.console.frames_wanted = true;
     w.console.plug(true);
@@ -495,7 +495,7 @@ void frames() {
     CHECK(w.quiet());
 }
 
-void split() {
+TEST(mtp_pipe_split) {
     for (const std::size_t size : {0u, 1u, 499u, 500u, 501u, 512u, 1012u, 1024u, 100000u, 4u << 20}) {
         const Bytes data = pattern(size);
         // From the console: header and data together, apart, and with the length not said.
@@ -540,7 +540,7 @@ void split() {
     }
 }
 
-void event() {
+TEST(mtp_pipe_event) {
     World w;
     w.configure();
     w.console.event(container(4, 0xC108, 9, words({1, 2, 3})));
@@ -561,7 +561,7 @@ void event() {
     CHECK(w.program.events[1].code == 0x4002 && w.program.events[1].parameters.empty());
 }
 
-void stall() {
+TEST(mtp_pipe_stall) {
     // The console gives up data it is being sent; it is busy for a while, then says so.
     {
         World w;
@@ -616,7 +616,7 @@ void stall() {
     }
 }
 
-void malformed() {
+TEST(mtp_pipe_malformed) {
     using Send = std::function<void(Console&)>;
     const Bytes ok = container(3, 0x2001, 1);
     const std::vector<Send> bad = {
@@ -681,7 +681,7 @@ void malformed() {
     CHECK(w.program.detaches == 0 && w.logged("late response"));
 }
 
-void repeatable() {
+TEST(mtp_pipe_repeatable) {
     Picoseconds first = 0;
     int calls = 0;
     for (int run = 0; run < 2; run++) {
@@ -715,17 +715,3 @@ void repeatable() {
 }
 
 }  // namespace
-
-void register_usb_host_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["usb_host_enumerates"] = enumerates;
-    tests["usb_host_nak"] = nak;
-    tests["usb_host_packets_take_time"] = packets_take_time;
-    tests["usb_host_stranger"] = stranger;
-    tests["usb_host_unplug"] = unplug;
-    tests["usb_host_frames"] = frames;
-    tests["mtp_pipe_split"] = split;
-    tests["mtp_pipe_event"] = event;
-    tests["mtp_pipe_stall"] = stall;
-    tests["mtp_pipe_malformed"] = malformed;
-    tests["mtp_pipe_repeatable"] = repeatable;
-}

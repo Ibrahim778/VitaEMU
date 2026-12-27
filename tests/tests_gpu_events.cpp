@@ -229,12 +229,10 @@ void both_ways() {
 }
 }  // namespace
 
-void register_gpu_event_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_events_numbers"] = both_ways<gpu_events_numbers>;
-    tests["gpu_events_tests_and_calls"] = both_ways<gpu_events_tests_and_calls>;
-    tests["gpu_events_memory"] = both_ways<gpu_events_memory>;
-    tests["gpu_events_registers"] = both_ways<gpu_events_registers>;
-    tests["gpu_events_programs"] = both_ways<gpu_events_programs>;
-    tests["gpu_events_tasks"] = both_ways<gpu_events_tasks>;
-    tests["gpu_events_ends"] = both_ways<gpu_events_ends>;
-}
+TEST(gpu_events_numbers) { both_ways<gpu_events_numbers>(); }
+TEST(gpu_events_tests_and_calls) { both_ways<gpu_events_tests_and_calls>(); }
+TEST(gpu_events_memory) { both_ways<gpu_events_memory>(); }
+TEST(gpu_events_registers) { both_ways<gpu_events_registers>(); }
+TEST(gpu_events_programs) { both_ways<gpu_events_programs>(); }
+TEST(gpu_events_tasks) { both_ways<gpu_events_tasks>(); }
+TEST(gpu_events_ends) { both_ways<gpu_events_ends>(); }

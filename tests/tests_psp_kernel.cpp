@@ -1,7 +1,6 @@
 // The PSP's own boot ROM, boot loader and kernel from the user's firmware.
 #include <algorithm>
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -55,7 +54,7 @@ PspBoot::Files files() {
 }
 
 // Without the PSP's keys: the boot ROM's first decryption says which one it wants.
-void psp_kernel_without_keys() {
+TEST(psp_kernel_without_keys) {
     PspBoot boot(files(), KeyStore{}, Bytes(16, 0x5A));
     boot.run(10 * kMillisecond);
     CHECK(boot.diag().stopped() && boot.diag().report().kind == "missing key");
@@ -84,7 +83,7 @@ End end_of(PspBoot& boot) {
 
 // Boot ROM, boot loader, the handshake, the kernel's modules, up to the first call to the ARM,
 // which stays open: the kernel then sleeps.
-void psp_kernel_starts() {
+TEST(psp_kernel_starts) {
     const PspBoot::Files from = files();
     const KeyStore keys = psp_keys();
     std::vector<End> ends;
@@ -116,7 +115,7 @@ void psp_kernel_starts() {
 // its line timer, the clocks, the memory controller. At 271 ms the disc driver wants the
 // console's id, whose certificate KIRK 18 has to pass. There is none, and KIRK refuses what it
 // gets. The driver does without; the kernel goes on to its end, which without a title is a loop.
-void psp_kernel_drivers() {
+TEST(psp_kernel_drivers) {
     PspBoot boot(files(), psp_keys(), Bytes(16, 0x5A));
     boot.on_call = [](const PspBoot::Call&) { return std::optional<std::uint64_t>(0); };
     boot.run(600 * kMillisecond);
@@ -157,7 +156,7 @@ std::uint32_t exported(PspBoot& boot, std::uint32_t number) {
 // What a game does first: it asks the kernel for a clock. The thread that ends in a loop makes
 // the calls here. The power driver looks for the PLL's setting that fits, tells all drivers,
 // and has the memory controller set up for it by code in the SRAM.
-void psp_kernel_clocks() {
+TEST(psp_kernel_clocks) {
     PspBoot boot(files(), psp_keys(), Bytes(16, 0x5A));
     boot.on_call = [](const PspBoot::Call&) { return std::optional<std::uint64_t>(0); };
     boot.run(600 * kMillisecond);
@@ -201,10 +200,3 @@ void psp_kernel_clocks() {
 }
 
 }  // namespace
-
-void register_psp_kernel_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["psp_kernel_without_keys"] = psp_kernel_without_keys;
-    tests["psp_kernel_starts"] = psp_kernel_starts;
-    tests["psp_kernel_drivers"] = psp_kernel_drivers;
-    tests["psp_kernel_clocks"] = psp_kernel_clocks;
-}

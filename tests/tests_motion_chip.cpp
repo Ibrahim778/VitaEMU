@@ -82,7 +82,7 @@ void stops(const std::function<void(Chip&)>& access) {
     CHECK(c.diag.stopped());
 }
 
-void motion_chip_clocks() {
+TEST(motion_chip_clocks) {
     Chip c;
     CHECK(c.r(kRcc) == 0x83);  // the internal oscillator
     CHECK(c.r(kRcc + 0x14) == 0x14);
@@ -99,7 +99,7 @@ void motion_chip_clocks() {
 }
 
 // With times of its own: what a program waits for comes later.
-void motion_chip_own_times() {
+TEST(motion_chip_own_times) {
     const auto after = [](Chip& c, Addr at, std::uint32_t bit,
                           Picoseconds time) {  // the bit turns after just this time
         const std::uint32_t before = c.r(at) & bit;
@@ -152,7 +152,7 @@ void motion_chip_own_times() {
 }
 
 // The chip starts some time after its supply, and wakes some time after the edge.
-void motion_chip_own_wakes() {
+TEST(motion_chip_own_wakes) {
     Diagnostics diag;
     Bytes flash = image();
     for (std::size_t at = 0x3000; at < 0x3100; at += 4)
@@ -202,7 +202,7 @@ void motion_chip_own_wakes() {
 
 // Without its select line it is in its loader, and waits there. After a crash the console switches
 // it on so, and gives it the line and a reset a moment later.
-void motion_chip_loader() {
+TEST(motion_chip_loader) {
     Diagnostics diag;
     MotionBoard board{image(), diag};
     board.set_program_select(false);
@@ -223,7 +223,7 @@ void motion_chip_loader() {
     CHECK(diag.stopped() && diag.report().kind == "motion chip");
 }
 
-void motion_chip_gates() {
+TEST(motion_chip_gates) {
     stops([](Chip& c) { c.w(kGpioA, 0x44444444); });
     stops([](Chip& c) { c.r(kI2c); });
     stops([](Chip& c) { c.w(kSpi, 0); });
@@ -250,7 +250,7 @@ void motion_chip_gates() {
     c.fine();
 }
 
-void motion_chip_unknown() {
+TEST(motion_chip_unknown) {
     Chip c;
     c.clocks();
     std::uint32_t v = 0;
@@ -287,7 +287,7 @@ void motion_chip_unknown() {
     });
 }
 
-void motion_chip_gpio() {
+TEST(motion_chip_gpio) {
     Chip c;
     c.clocks();
     std::vector<bool> seen;
@@ -332,7 +332,7 @@ void motion_chip_gpio() {
     });
 }
 
-void motion_chip_exti() {
+TEST(motion_chip_exti) {
     Chip c;
     c.clocks();
     c.w(kAfio + 0x14, 1);  // line 12 on port B
@@ -391,7 +391,7 @@ void start_sampling(Chip& c) {
     c.w(kTim, 0x81, 2);
 }
 
-void motion_chip_sampling() {
+TEST(motion_chip_sampling) {
     Chip c;
     c.clocks();
     start_sampling(c);
@@ -444,7 +444,7 @@ void prepare_link(Chip& c, std::uint32_t lsb_first = 0x80) {
     c.w(kSpi + 4, 3, 2);
 }
 
-void motion_chip_spi_frame() {
+TEST(motion_chip_spi_frame) {
     Chip c;
     prepare_link(c);
     // The first answer byte is in DR before the frame.
@@ -469,7 +469,7 @@ void motion_chip_spi_frame() {
     m.fine();
 }
 
-void motion_chip_spi_lengths() {
+TEST(motion_chip_spi_lengths) {
     Chip c;
     prepare_link(c);
     for (unsigned i = 0; i < 58; ++i)
@@ -566,7 +566,7 @@ struct I2cBench {
     }
 };
 
-void motion_chip_i2c_write() {
+TEST(motion_chip_i2c_write) {
     I2cBench b;
     b.ram[1] = 7;
     b.ram[2] = 8;
@@ -581,7 +581,7 @@ void motion_chip_i2c_write() {
     b.fine();
 }
 
-void motion_chip_i2c_read() {
+TEST(motion_chip_i2c_read) {
     // One byte: no DMA, the acknowledge off before the address, the stop after it.
     I2cBench one;
     one.address(3);
@@ -622,7 +622,7 @@ void motion_chip_i2c_read() {
     }
 }
 
-void motion_chip_i2c_nobody() {
+TEST(motion_chip_i2c_nobody) {
     I2cBench b;
     b.w(0x04, 0x300);
     b.start();
@@ -658,7 +658,7 @@ void unlock(Chip& c) {
     c.w(kFlashControl + 4, 0xCDEF89AB);
 }
 
-void motion_chip_flash() {
+TEST(motion_chip_flash) {
     Chip c;
     CHECK(c.r(kFlashControl + 0x10) == 0x80);
     c.w(kFlashControl + 0x10, 2);  // locked: nothing is taken
@@ -711,7 +711,7 @@ void motion_chip_flash() {
     });  // all of it
 }
 
-void motion_chip_watchdog() {
+TEST(motion_chip_watchdog) {
     Chip c;
     c.clocks();
     c.w(kRcc + 0x24, 1u << 24);
@@ -738,7 +738,7 @@ void motion_chip_watchdog() {
     c.fine();
 }
 
-void motion_chip_stop() {
+TEST(motion_chip_stop) {
     Chip c;
     c.clocks();
     start_sampling(c);
@@ -766,7 +766,7 @@ void motion_chip_stop() {
     c.fine();
 }
 
-void motion_chip_reset() {
+TEST(motion_chip_reset) {
     Chip c;
     c.clocks();
     c.w(kGpioC + 0x10, 1u << 6);
@@ -793,7 +793,7 @@ void motion_chip_reset() {
     CHECK(throws<FormatError>([&] { MotionBoard bad(Bytes(100, 0), other); }));
 }
 
-void motion_chip_serial() {
+TEST(motion_chip_serial) {
     Chip c;
     c.clocks();
     c.w(kUsart + 8, 139, 2);  // 115200 of 16 MHz
@@ -813,27 +813,3 @@ void motion_chip_serial() {
 }
 
 }  // namespace
-
-void register_motion_chip_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(motion_chip_clocks);
-    T(motion_chip_own_times);
-    T(motion_chip_own_wakes);
-    T(motion_chip_gates);
-    T(motion_chip_loader);
-    T(motion_chip_unknown);
-    T(motion_chip_gpio);
-    T(motion_chip_exti);
-    T(motion_chip_sampling);
-    T(motion_chip_spi_frame);
-    T(motion_chip_spi_lengths);
-    T(motion_chip_i2c_write);
-    T(motion_chip_i2c_read);
-    T(motion_chip_i2c_nobody);
-    T(motion_chip_flash);
-    T(motion_chip_watchdog);
-    T(motion_chip_stop);
-    T(motion_chip_reset);
-    T(motion_chip_serial);
-#undef T
-}

@@ -196,7 +196,7 @@ void queue_packets(std::deque<Bytes>& into, const Bytes& data, std::size_t large
         into.emplace_back(data.begin() + at, data.begin() + std::min(at + largest, data.size()));
 }
 
-void port() {
+TEST(ehci_port) {
     Rig g;
     g.p.plug(&g.toy);
     CHECK(g.r(0x54) == 0x2000 && g.status() == 0 && g.idle());  // the companion's port shows nobody
@@ -294,7 +294,7 @@ void port() {
     CHECK(h.diag.stopped() && h.toy.resets_begun == 0);
 }
 
-void async() {
+TEST(ehci_async) {
     {  // A ring: halted anchors are passed, the pipe's transfer is done.
         Rig g;
         g.attach();
@@ -572,7 +572,7 @@ struct Control {
     }
 };
 
-void enumerate() {
+TEST(ehci_enumerate) {
     Rig g;
     g.attach();
     g.pipe(0, 0, 64, kDtc);
@@ -602,7 +602,7 @@ void enumerate() {
     CHECK(control(0x80, 6, 0x100, 8).size() == 8);
 }
 
-void budget() {
+TEST(ehci_budget) {
     {  // 13 packets a microframe.
         Rig g;
         g.attach();
@@ -650,7 +650,7 @@ void budget() {
     }
 }
 
-void unknown() {
+TEST(ehci_unknown) {
     const auto stops = [](const char* word, const std::function<void(Rig&)>& arrange) {
         Rig g;
         g.attach();
@@ -751,7 +751,7 @@ void unknown() {
     CHECK(!g.diag.stopped());
 }
 
-void unplug() {
+TEST(ehci_unplug) {
     Rig g;
     g.attach();
     g.transfer(kTransfers, kActive | kIn | kThree | bytes(512) | kIoc, kData);
@@ -837,12 +837,4 @@ void idle() {
 
 }  // namespace
 
-void register_ehci_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ehci_port"] = port;
-    tests["ehci_async"] = async;
-    tests["ehci_enumerate"] = enumerate;
-    tests["ehci_budget"] = budget;
-    tests["ehci_unknown"] = unknown;
-    tests["ehci_unplug"] = unplug;
-    tests["ehci_idle"] = idle;
-}
+TEST(ehci_idle) { idle(); }

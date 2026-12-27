@@ -1,5 +1,4 @@
-// MeP core tests: hand-assembled programs run on the interpreter. Registered from
-// tests.cpp through register_mep_tests.
+// MeP core tests: hand-assembled programs run on the interpreter.
 #include <algorithm>
 #include <memory>
 #include <set>
@@ -125,7 +124,7 @@ void ack(Asm& h, int line) {
 
 // ---------------------------------------------------------------- Task 6
 
-void mep_moves_arith() {
+TEST(mep_moves_arith) {
     {
         Rig rig;
         prog(rig, [](Asm& a) {
@@ -277,7 +276,7 @@ void mep_moves_arith() {
     }
 }
 
-void mep_load_store() {
+TEST(mep_load_store) {
     {
         Rig rig;
         prog(rig, [](Asm& a) {
@@ -378,7 +377,7 @@ void mep_load_store() {
     }
 }
 
-void mep_branches() {
+TEST(mep_branches) {
     {
         Rig rig;
         int expected = 0;
@@ -469,7 +468,7 @@ void mep_branches() {
     }
 }
 
-void mep_optional_groups() {
+TEST(mep_optional_groups) {
     {
         Rig rig;
         prog(rig, [](Asm& a) {
@@ -638,7 +637,7 @@ void mep_optional_groups() {
     }
 }
 
-void mep_ctrl_regs() {
+TEST(mep_ctrl_regs) {
     Rig rig;
     MepCpu& c = rig.cpu;
     const struct {
@@ -695,7 +694,7 @@ void mep_ctrl_regs() {
     CHECK(g[6] == at + 2 && g[8] == 1);
 }
 
-void mep_unknown_stops() {
+TEST(mep_unknown_stops) {
     Rig rig;
     Asm a(kMain);
     a.movi8(r1, 1);
@@ -728,7 +727,7 @@ void mep_unknown_stops() {
 
 // The core keeps the RAM that its instructions come from at hand: what is written there is run
 // all the same, a new mapping does not mislead it, and it goes no further than the RAM does.
-void mep_code_at_hand() {
+TEST(mep_code_at_hand) {
     Rig rig;
     Asm a(kMain);
     a.movi8(r1, 1);
@@ -751,7 +750,7 @@ void mep_code_at_hand() {
     CHECK(rig.diag.report().kind == "unmapped access" && rig.diag.report().pc == 0x1100);
 }
 
-void mep_fetch_fault() {
+TEST(mep_fetch_fault) {
     {
         Rig rig;
         rig.cpu.set_pc(0x00900000);
@@ -802,7 +801,7 @@ void mep_fetch_fault() {
     }
 }
 
-void mep_decode_total() {
+TEST(mep_decode_total) {
     const auto table = mep_table();
     CHECK(table.size() == 172);
     std::set<const MepInsn*> reached;
@@ -852,7 +851,7 @@ void mep_decode_total() {
         CHECK(insn.name && insn.exec && (insn.length == 2 || insn.length == 4) && (insn.match & ~insn.mask) == 0);
 }
 
-void mep_stuck_wait() {
+TEST(mep_stuck_wait) {
     {
         // Polling a device register that never changes.
         Rig rig;
@@ -957,7 +956,7 @@ void mep_stuck_wait() {
     }
 }
 
-void mep_trace_masked() {
+TEST(mep_trace_masked) {
     Rig rig;
     std::vector<std::string> lines;
     rig.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -1003,7 +1002,7 @@ void mep_trace_masked() {
 
 // ---------------------------------------------------------------- Task 7
 
-void mep_exception_ri() {
+TEST(mep_exception_ri) {
     {
         Rig rig;
         rig.cpu.stop_on_reserved_instruction = false;
@@ -1059,7 +1058,7 @@ void mep_exception_ri() {
     }
 }
 
-void mep_exception_zdiv() {
+TEST(mep_exception_zdiv) {
     Rig rig;
     vectors(rig, {{0x0C, 0x800200}});
     Asm h(0x800200);
@@ -1092,7 +1091,7 @@ void mep_exception_zdiv() {
     CHECK(rig.cpu.read_ctrl(mepreg::lo) == 3 && rig.cpu.read_ctrl(mepreg::hi) == 1);
 }
 
-void mep_swi() {
+TEST(mep_swi) {
     const auto handler = [](Rig& rig) {
         vectors(rig, {{0x14, 0x800200}});
         Asm h(0x800200);
@@ -1183,7 +1182,7 @@ void spin(Rig& rig) {
     rig.load(a, kMain);
 }
 
-void mep_irq_basic() {
+TEST(mep_irq_basic) {
     {
         Rig rig;
         irq8_handler(rig);
@@ -1268,7 +1267,7 @@ void mep_irq_basic() {
     }
 }
 
-void mep_irq_priority() {
+TEST(mep_irq_priority) {
     Rig rig;
     vectors(rig, {{0x44, 0x800200}, {0x48, 0x800280}, {0x50, 0x800300}});
     Asm h5(0x800200);  // channel 5, level 7: raises the mask to its own level, as secure_kernel does
@@ -1331,7 +1330,7 @@ void mep_irq_priority() {
     CHECK(rig.cpu.gpr[6] == 2);
 }
 
-void mep_irq_active_number() {
+TEST(mep_irq_active_number) {
     Rig rig;
     vectors(rig, {{0x44, 0x800200}});
     Asm h(0x800200);
@@ -1356,7 +1355,7 @@ void mep_irq_active_number() {
     CHECK(g[6] == 0x600);
 }
 
-void mep_repeat_basic() {
+TEST(mep_repeat_basic) {
     for (int n : {0, 1, 5}) {
         Rig rig;
         std::uint32_t begin = 0, end = 0;
@@ -1409,7 +1408,7 @@ void mep_repeat_basic() {
     }
 }
 
-void mep_repeat_tail_branch() {
+TEST(mep_repeat_tail_branch) {
     {
         // A taken branch in the last slot leaves the loop.
         Rig rig;
@@ -1457,7 +1456,7 @@ void mep_repeat_tail_branch() {
     }
 }
 
-void mep_repeat_context_switch() {
+TEST(mep_repeat_context_switch) {
     int boundary_cases = 0;
     for (std::uint64_t k = 1; k <= 24; k++) {
         Rig rig;
@@ -1522,7 +1521,7 @@ void mep_repeat_context_switch() {
     CHECK(boundary_cases >= 4);
 }
 
-void mep_sleep_wake() {
+TEST(mep_sleep_wake) {
     {
         Rig rig;
         irq8_handler(rig);
@@ -1587,7 +1586,7 @@ void mep_sleep_wake() {
 
 // A compare value the counter is already at or past ends the wait at the next count
 // (the loader's delay routine starts the counter at 1).
-void timer_compare_not_above_count() {
+TEST(timer_compare_not_above_count) {
     for (std::uint32_t compare : {0u, 1u}) {
         Rig rig;
         spin(rig);
@@ -1604,7 +1603,7 @@ void timer_compare_not_above_count() {
 
 // "Read a device, wait on the timer, read again" is still a wait: most of the loaders'
 // waits have that shape.
-void stuck_wait_sees_poll_with_delay() {
+TEST(stuck_wait_sees_poll_with_delay) {
     const auto loop = [](Asm& a, bool acknowledge) {
         a.movh(r2, 0xE000);
         a.movi8(r1, 0);
@@ -1652,7 +1651,7 @@ void stuck_wait_sees_poll_with_delay() {
 }
 
 // A polled register whose value keeps changing is not a stuck wait.
-void stuck_wait_ignores_changing_value() {
+TEST(stuck_wait_ignores_changing_value) {
     Diagnostics d;
     d.set_stuck_window(1000);
     for (std::uint32_t i = 0; i < 400 && !d.stopped(); i++) {
@@ -1670,7 +1669,7 @@ void stuck_wait_ignores_changing_value() {
 }
 
 // One look at a device and then a long timer delay is a delay, not a wait on the device.
-void stuck_wait_allows_long_delay() {
+TEST(stuck_wait_allows_long_delay) {
     Diagnostics d;
     d.set_stuck_window(1000);
     d.on_access(0x800200, 0xE0050024, 4, false, 7);
@@ -1692,7 +1691,7 @@ void stuck_wait_allows_long_delay() {
     CHECK(poll.stopped() && poll.report().kind == "stuck wait");
 }
 
-void mep_timer() {
+TEST(mep_timer) {
     for (std::uint64_t hz : {std::uint64_t{56'000'000}, std::uint64_t{111'000'000}}) {
         Rig rig;
         rig.cpu.set_clock_hz(hz);
@@ -1777,7 +1776,7 @@ void mep_timer() {
     }
 }
 
-void mep_cfg_vector_base() {
+TEST(mep_cfg_vector_base) {
     for (std::uint32_t cfg : {std::uint32_t{0x08}, std::uint32_t{0x18}}) {
         Rig rig;
         rig.cpu.ctrl[mepreg::cfg] = cfg;
@@ -1806,33 +1805,3 @@ void mep_cfg_vector_base() {
 }
 
 }  // namespace
-
-void register_mep_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mep_moves_arith"] = mep_moves_arith;
-    tests["mep_load_store"] = mep_load_store;
-    tests["mep_branches"] = mep_branches;
-    tests["mep_optional_groups"] = mep_optional_groups;
-    tests["mep_ctrl_regs"] = mep_ctrl_regs;
-    tests["mep_unknown_stops"] = mep_unknown_stops;
-    tests["mep_fetch_fault"] = mep_fetch_fault;
-    tests["mep_code_at_hand"] = mep_code_at_hand;
-    tests["mep_decode_total"] = mep_decode_total;
-    tests["mep_stuck_wait"] = mep_stuck_wait;
-    tests["mep_trace_masked"] = mep_trace_masked;
-    tests["mep_exception_ri"] = mep_exception_ri;
-    tests["mep_exception_zdiv"] = mep_exception_zdiv;
-    tests["mep_swi"] = mep_swi;
-    tests["mep_irq_basic"] = mep_irq_basic;
-    tests["mep_irq_priority"] = mep_irq_priority;
-    tests["mep_irq_active_number"] = mep_irq_active_number;
-    tests["mep_repeat_basic"] = mep_repeat_basic;
-    tests["mep_repeat_tail_branch"] = mep_repeat_tail_branch;
-    tests["mep_repeat_context_switch"] = mep_repeat_context_switch;
-    tests["mep_sleep_wake"] = mep_sleep_wake;
-    tests["mep_timer"] = mep_timer;
-    tests["timer_compare_not_above_count"] = timer_compare_not_above_count;
-    tests["stuck_wait_sees_poll_with_delay"] = stuck_wait_sees_poll_with_delay;
-    tests["stuck_wait_ignores_changing_value"] = stuck_wait_ignores_changing_value;
-    tests["stuck_wait_allows_long_delay"] = stuck_wait_allows_long_delay;
-    tests["mep_cfg_vector_base"] = mep_cfg_vector_base;
-}

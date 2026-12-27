@@ -32,7 +32,7 @@ Frames counted(std::size_t count, int from = 1) {
     return out;
 }
 
-void sound_line_is_a_fifo() {
+TEST(sound_line_is_a_fifo) {
     for (std::uint64_t n : {0, 1, 47, 48'000, 12'345'678})
         CHECK(sound_frame(sound_time(n)) == n);
     CHECK(sound_time(48'000) == 1000 * kMillisecond && sound_time(1) * 48'000 >= 1000 * kMillisecond);
@@ -53,7 +53,7 @@ void sound_line_is_a_fifo() {
           (line.take(110 + SoundLine::kDepth) == SoundFrame{11, -11}));
 }
 
-void sound_line_changes_the_rate() {
+TEST(sound_line_changes_the_rate) {
     // 44,100 a second, given in pieces: the same tone comes out at 48,000.
     constexpr double kTone = 1000;
     SoundLine line;
@@ -140,7 +140,7 @@ struct Mixer {
     }
 };
 
-void audio_mixer_gains() {
+TEST(audio_mixer_gains) {
     Mixer m;
     int changes = 0;
     m.mixer.before_change = [&] { changes++; };
@@ -184,7 +184,7 @@ void audio_mixer_gains() {
     CHECK((m.play({1000, 2000}, {400, 800}) == SoundFrame{}));
 }
 
-void audio_mixer_unknown() {
+TEST(audio_mixer_unknown) {
     const auto stops = [](const std::function<void(AudioMixer&)>& what) {
         Mixer m;
         start(m.mixer);
@@ -226,7 +226,7 @@ void audio_mixer_unknown() {
 // The clocks of both inputs, at the rate of the output.
 constexpr AudioMixer::Clocks kClocks{SoundRate{}, SoundRate{}};
 
-void audio_mixer_runs_a_program() {
+TEST(audio_mixer_runs_a_program) {
     Diagnostics diag;
     AudioMixer mixer(1, diag);
     std::uint64_t at = 100;
@@ -264,7 +264,7 @@ void audio_mixer_runs_a_program() {
     CHECK((play({}, {7, 8}) == SoundFrame{}) && !diag.stopped());
 }
 
-void audio_mixer_clocks() {
+TEST(audio_mixer_clocks) {
     Diagnostics diag;
     AudioMixer mixer(1, diag);
     start_program(mixer);
@@ -294,7 +294,7 @@ void audio_mixer_clocks() {
     CHECK((mixer.take(1'000'001, 1, kClocks) == Frames{{77, -77}}) && !diag.stopped());
 }
 
-void audio_mixer_program_unknown() {
+TEST(audio_mixer_program_unknown) {
     const auto stops = [](const std::function<void(AudioMixer&)>& what) {
         Diagnostics diag;
         AudioMixer mixer(1, diag);
@@ -348,7 +348,7 @@ void tell(AudioCodec& codec, unsigned at, unsigned value) {
         codec.write(static_cast<std::uint8_t>(byte));
 }
 
-void audio_codec_volumes() {
+TEST(audio_codec_volumes) {
     AudioCodec codec;
     const auto play = [&](int left, int right) {
         return codec.play({{static_cast<std::int16_t>(left), static_cast<std::int16_t>(right)}})[0];
@@ -548,12 +548,12 @@ void goes_its_way(bool programs) {
     CHECK(w.bus.read(0x1000'3000, 4, first) && first == 0x0010'0010 && !w.diag.stopped());
 }
 
-void sound_goes_its_way() { goes_its_way(false); }
-void sound_goes_through_programs() { goes_its_way(true); }
+TEST(sound_goes_its_way) { goes_its_way(false); }
+TEST(sound_goes_through_programs) { goes_its_way(true); }
 
 // What a register changes counts from the frame on in which it is written, and what was mixed on another
 // thread is told of on this one, a little later but always at the same time.
-void sound_changes_in_time() {
+TEST(sound_changes_in_time) {
     Way w(true);
     w.fill(0x1000'0000, 960, 0x0010'0010);
     w.transfer(0, 0x1000'0000, 0xE04A'0100, Way::kIn | 4 * 960);
@@ -614,12 +614,12 @@ void records(bool programs) {
           last == first);
     CHECK(from == 48 && !w.diag.stopped());
 }
-void sound_records() {
+TEST(sound_records) {
     records(false);
     records(true);
 }
 
-void sound_rates() {
+TEST(sound_rates) {
     const auto rate = [](Way& w, Addr to) { return w.path->rate(std::nullopt, to); };
     Way w;
     CHECK((rate(w, 0xE04A'0100) == SoundRate{}) && (rate(w, 0xE049'0100) == SoundRate{}));
@@ -665,7 +665,7 @@ void sound_rates() {
 }
 
 // HDMI's sound does not go by the codec, nor by its volumes.
-void sound_over_hdmi() {
+TEST(sound_over_hdmi) {
     Way w;
     CHECK(w.path->rate(std::nullopt, 0xE04D'8000) == SoundRate{});
     w.volume(20);
@@ -685,7 +685,7 @@ void sound_over_hdmi() {
 }
 
 // All of it at its place in the machine. No mixer gives anything here: that needs the driver's program.
-void vita_machine_sound() {
+TEST(vita_machine_sound) {
     MachineOptions options;
     options.dram_bytes = 0x100000;
     VitaMachine m(options);
@@ -744,21 +744,3 @@ void vita_machine_sound() {
 }
 
 }  // namespace
-
-void register_sound_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["sound_line_is_a_fifo"] = sound_line_is_a_fifo;
-    tests["sound_line_changes_the_rate"] = sound_line_changes_the_rate;
-    tests["audio_mixer_gains"] = audio_mixer_gains;
-    tests["audio_mixer_unknown"] = audio_mixer_unknown;
-    tests["audio_mixer_runs_a_program"] = audio_mixer_runs_a_program;
-    tests["audio_mixer_clocks"] = audio_mixer_clocks;
-    tests["audio_mixer_program_unknown"] = audio_mixer_program_unknown;
-    tests["audio_codec_volumes"] = audio_codec_volumes;
-    tests["sound_goes_its_way"] = sound_goes_its_way;
-    tests["sound_goes_through_programs"] = sound_goes_through_programs;
-    tests["sound_changes_in_time"] = sound_changes_in_time;
-    tests["sound_records"] = sound_records;
-    tests["sound_rates"] = sound_rates;
-    tests["sound_over_hdmi"] = sound_over_hdmi;
-    tests["vita_machine_sound"] = vita_machine_sound;
-}

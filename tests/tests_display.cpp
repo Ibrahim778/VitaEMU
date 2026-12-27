@@ -33,7 +33,7 @@ struct Screen {
     }
 };
 
-void png_layout() {
+TEST(png_layout) {
     const std::vector<std::uint32_t> pixels{0xFF03'0201, 0x0006'0504};
     const Bytes file = png_file(2, 1, pixels);
     CHECK(Bytes(file.begin(), file.begin() + 8) == hex("89504e470d0a1a0a"));
@@ -44,7 +44,7 @@ void png_layout() {
     CHECK(throws<std::invalid_argument>([&] { png_file(2, 2, pixels); }));
 }
 
-void picture_formats() {
+TEST(picture_formats) {
     Screen s;
     // Every format gives back what it was given, as far as its bits go.
     for (const std::uint32_t format : {0x1u, 0x2u, 0x4u, 0x8u, 0x10u, 0x20u, 0x40u, 0x80u, 0x1000u, 0x2000u, 0x4000u,
@@ -72,7 +72,7 @@ void picture_formats() {
 
 // As the codecs of Venezia have pictures: a macroblock's 256 bytes together, and apart from them its 64 of Cb and 64 of
 // Cr.
-void picture_by_macroblocks() {
+TEST(picture_by_macroblocks) {
     Screen s;
     constexpr std::uint32_t kFormat = 0x8002'0000;
     const Surface at{kFormat, 32, 32, {kRam, kRam + 0x1000}, 16, 16};  // room for a third macroblock in each row
@@ -105,7 +105,7 @@ void picture_by_macroblocks() {
 // As the VIP leaves a picture: lines of 8 KB, a macroblock 32 bytes wide and 12 lines high; the
 // even lines on the left of each half, and three of its lines are two of the picture's with
 // their colours in between. The first pixel is at the last byte of eight.
-void picture_from_the_vip() {
+TEST(picture_from_the_vip) {
     Screen s;
     const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
         const unsigned column = 8 + x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
@@ -173,7 +173,7 @@ void picture_from_the_vip() {
 
 // The converter has a short way for a film's pictures, whose bytes only change places. What comes
 // out is what went in, as the readers of both formats see it, and nothing else is touched.
-void picture_rearranged() {
+TEST(picture_rearranged) {
     constexpr std::uint32_t kSize = 0x4'0000, kLuma = 0x3'0000, kColour = 0x3'8000, kY = kRam + kLuma,
                             kC = kRam + kColour;
     for (const unsigned width : {16u, 32u, 48u})
@@ -259,7 +259,7 @@ void set_ones(IftuHead& head) {
     }
 }
 
-void iftu_planes() {
+TEST(iftu_planes) {
     Screen s;
     IftuHead head(0, s.bus, s.diag);
     set_ones(head);
@@ -316,7 +316,7 @@ void iftu_planes() {
 
 // "Invert Colors": the display driver turns every colour round in the matrix of both planes, and the
 // shell has them put together in way 0, where it has 2 before.
-void iftu_inverted() {
+TEST(iftu_inverted) {
     Screen s;
     IftuHead head(0, s.bus, s.diag);
     for (const Addr plane : {0x0000u, 0x1000u}) {
@@ -366,7 +366,7 @@ void iftu_inverted() {
 
 // Pictures that are shown as they are take a shorter way. The same with a line more in
 // memory, cut off again, takes the long one.
-void iftu_quick_planes() {
+TEST(iftu_quick_planes) {
     Screen s;
     IftuHead head(0, s.bus, s.diag);
     std::uint32_t v = 12345;
@@ -409,7 +409,7 @@ void iftu_quick_planes() {
 
 // What is to be drawn later is drawn from the memory as it is then, on another thread and even
 // when the bus is gone.
-void iftu_glance() {
+TEST(iftu_glance) {
     Glance it;
     std::weak_ptr<Ram> ram;
     {
@@ -448,7 +448,7 @@ void iftu_glance() {
 }
 
 // One picture over another: every alpha and value, eight at a time and one by one
-void iftu_mixes() {
+TEST(iftu_mixes) {
     for (const bool at_once : {false, true}) {
         allow_eights(at_once);
         for (const bool added : {false, true})
@@ -481,7 +481,7 @@ void iftu_mixes() {
 }
 
 // Rows of pixels, eight at a time and one by one: the same, for every length and at both ends.
-void iftu_rows() {
+TEST(iftu_rows) {
     std::uint32_t seed = 7;
     const auto any = [&seed](std::uint32_t below) {
         return static_cast<std::int32_t>((seed = seed * 1664525 + 1013904223) / 65536 % below);
@@ -563,7 +563,7 @@ void iftu_rows() {
 }
 
 // The memory a surface is in: with that and nothing else it can be read, and not with a byte less.
-void picture_stretches() {
+TEST(picture_stretches) {
     const Surface all[] = {{0x10, 32, 6, {0x1000}, 8, 0},
                            {0x1, 32, 6, {0x1000}, 8, 0},
                            {0x100, 32, 6, {0x1000, 0x2000, 0x3000}, 4, 2},
@@ -590,7 +590,7 @@ void picture_stretches() {
     CHECK(stretches({0x10000, 32, 1, {0x1000, 0x2000}, 0, 0}).empty());
 }
 
-void iftu_converts() {
+TEST(iftu_converts) {
     Screen s;
     IftuConverter iftu(s.bus, s.diag);
     bool line = false;
@@ -620,7 +620,7 @@ void iftu_converts() {
 // The two matrices: at 0x104 the one for a source of Y, Cb and Cr, whose first two words are
 // taken off what comes in; at 0x130 the one for a source of red, green and blue, whose two are
 // added to what goes out, within its limits. The numbers are those of BT.601.
-void iftu_matrices() {
+TEST(iftu_matrices) {
     Screen s;
     IftuConverter iftu(s.bus, s.diag);
     const auto reg = [&](Addr offset, std::uint32_t value) { iftu.write(offset, 4, value); };
@@ -696,7 +696,7 @@ void iftu_matrices() {
 
 // Which matrix, if any: by the kinds of the two formats. 0x1000-0x8000 are packed, but of the
 // kind of Y, Cb and Cr. Halving at 0x104, a quarter at 0x130.
-void iftu_kinds() {
+TEST(iftu_kinds) {
     Screen s;
     IftuConverter iftu(s.bus, s.diag);
     for (unsigned i = 0; i < 9; i += 4) {
@@ -777,7 +777,7 @@ void iftu_kinds() {
 
 // Commands 5 and 13: of what would come out only lines 0, 2, ... or 1, 3, ..., one after another. The
 // registers have the height of both together.
-void iftu_fields() {
+TEST(iftu_fields) {
     Screen s;
     const auto put = [&](unsigned x, unsigned y, bool colour, std::uint32_t value) {
         const unsigned column = x / 16 * 4 + x % 16 / 8 * 2 + y % 2, field = y / 2;
@@ -844,7 +844,7 @@ void iftu_fields() {
 
 // What a dev kit's converter made of pictures of noise: each conversion with the registers its drivers
 // give it, and the FNV-1a hash of all bytes that came out (docs/hardware/display.md).
-void iftu_as_on_a_kit() {
+TEST(iftu_as_on_a_kit) {
     // Matrices of the codec driver: BT.601 and BT.709, then both with the full range
     static constexpr int kToRgb[4][11] = {{64, 514, 596, 0, 817, 596, -200, -416, 596, 1032, 0},
                                           {64, 514, 596, 0, 917, 596, -109, -272, 596, 1081, 0},
@@ -980,7 +980,7 @@ void iftu_as_on_a_kit() {
 // An interlaced picture of noise as a dev kit's codec library handed it out, for one field and the other: the
 // FNV-1a hashes of what came out, without the room behind its lines. The kit scales the picture with all its
 // lines, and a field is every other line of the result (docs/hardware/display.md).
-void iftu_fields_as_on_a_kit() {
+TEST(iftu_fields_as_on_a_kit) {
     struct Case {
         std::uint32_t to;
         unsigned width, height;
@@ -1061,7 +1061,7 @@ void iftu_fields_as_on_a_kit() {
 }
 
 // One colour sample for two pixels: on the first of them, or in the middle between both.
-void iftu_colours() {
+TEST(iftu_colours) {
     Screen s;
     const auto run = [&](std::uint32_t from, std::uint32_t to, std::uint32_t on_even, std::uint32_t smooth) {
         IftuConverter iftu(s.bus, s.diag);
@@ -1108,7 +1108,7 @@ void iftu_colours() {
 }
 
 // What is cut off, how large it becomes and where it goes.
-void iftu_places() {
+TEST(iftu_places) {
     Screen s;
     const auto run = [&](std::initializer_list<std::pair<Addr, std::uint32_t>> more) {
         Diagnostics diag;
@@ -1157,7 +1157,7 @@ void iftu_places() {
 }
 
 // A value that no driver writes is not kept without a word; words that a driver leaves unset are.
-void iftu_values() {
+TEST(iftu_values) {
     Bus bus;
     constexpr std::pair<Addr, std::uint32_t> kGood[] = {{0x50, 3},
                                                         {0x58, 0x108},
@@ -1203,7 +1203,7 @@ void iftu_values() {
     CHECK(!stops(false, {0x90, 1}));  // the converter keeps it, and stops when it is started
 }
 
-void dsi_timing() {
+TEST(dsi_timing) {
     Diagnostics diag;
     Scheduler scheduler;
     Dsi dsi(0, 100, diag, scheduler, [&] { return scheduler.now(); });
@@ -1243,7 +1243,7 @@ void dsi_timing() {
 
 // Two fields make a picture of 1080 lines: each is fetched, and tells of its start, by itself. The words
 // for the second are left as they are when a picture without fields comes after.
-void dsi_fields() {
+TEST(dsi_fields) {
     Diagnostics diag;
     Scheduler scheduler;
     Dsi dsi(1, 100, diag, scheduler, [&] { return scheduler.now(); });
@@ -1309,29 +1309,3 @@ void dsi_fields() {
 }
 
 }  // namespace
-
-void register_display_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["png_layout"] = png_layout;
-    tests["picture_formats"] = picture_formats;
-    tests["picture_from_the_vip"] = picture_from_the_vip;
-    tests["picture_by_macroblocks"] = picture_by_macroblocks;
-    tests["iftu_planes"] = iftu_planes;
-    tests["iftu_quick_planes"] = iftu_quick_planes;
-    tests["iftu_mixes"] = iftu_mixes;
-    tests["iftu_rows"] = iftu_rows;
-    tests["picture_stretches"] = picture_stretches;
-    tests["iftu_inverted"] = iftu_inverted;
-    tests["iftu_converts"] = iftu_converts;
-    tests["iftu_matrices"] = iftu_matrices;
-    tests["iftu_kinds"] = iftu_kinds;
-    tests["iftu_fields"] = iftu_fields;
-    tests["picture_rearranged"] = picture_rearranged;
-    tests["iftu_glance"] = iftu_glance;
-    tests["iftu_places"] = iftu_places;
-    tests["iftu_colours"] = iftu_colours;
-    tests["iftu_as_on_a_kit"] = iftu_as_on_a_kit;
-    tests["iftu_fields_as_on_a_kit"] = iftu_fields_as_on_a_kit;
-    tests["iftu_values"] = iftu_values;
-    tests["dsi_timing"] = dsi_timing;
-    tests["dsi_fields"] = dsi_fields;
-}

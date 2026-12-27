@@ -22,7 +22,7 @@ using namespace vitaemu;
 using namespace gpu_test;
 
 namespace {
-void gpu_picture() {
+TEST(gpu_picture) {
     Scene s;
     s.draw(sheet(-1, -1, 0, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);      // the left half red, as a strip
     s.draw(sheet(0, 0, 1, 1, 0, 0, 0, 1, 0.5f), {0, 1, 2, 2, 1, 3});  // the upper right quarter blue, by half
@@ -39,7 +39,7 @@ void gpu_picture() {
 }
 
 // Drawn on another thread, a picture is the same for whoever looks at it, however soon.
-void gpu_picture_apart() {
+TEST(gpu_picture_apart) {
     const auto scenes = [](bool apart) {
         Scene s;
         s.renderer.apart(apart);
@@ -65,7 +65,7 @@ void gpu_picture_apart() {
 }
 
 // A texture that is still being drawn does not hold up whoever asks for the next picture.
-void gpu_picture_apart_textures() {
+TEST(gpu_picture_apart_textures) {
     Scene s;
     s.renderer.apart(true);
     const Words black(Scene::kWidth * Scene::kHeight, 0);
@@ -124,7 +124,7 @@ void gpu_picture_apart_textures() {
 
 // Small pictures are drawn on a thread of their own and get ahead of large ones, but not of those
 // that they are made from, that are made from them, or that go to the same place.
-void gpu_picture_apart_small() {
+TEST(gpu_picture_apart_small) {
     constexpr unsigned kTargets = 6, kSmallWidth = 64;  // three of each kind; 64 x 48 are four tiles
     const auto texture = [](std::uint32_t at, unsigned width) {
         return Words{2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24 | (width - 1) << 12 | (Scene::kHeight - 1), at,
@@ -252,7 +252,7 @@ void gpu_picture_apart_small() {
 }
 
 // More vertices than one thread takes: 960 squares of 2 x 2 pixels, each with its own colour.
-void gpu_picture_many_vertices() {
+TEST(gpu_picture_many_vertices) {
     Scene s;
     Words vertices, indices;
     const auto shade = [](unsigned n) { return std::pair{n % 256, n / 256 * 60}; };
@@ -285,7 +285,7 @@ void gpu_picture_many_vertices() {
 }
 
 // A texture that the vertices read, which changes from one picture to the next
-void gpu_picture_vertex_texture() {
+TEST(gpu_picture_vertex_texture) {
     Scene s;
     const std::uint32_t texel = s.put({0}, 4096);
     const std::uint32_t words = s.put({2u << 6 | 2u << 3, 3u << 29 | 0x0Cu << 24, texel, 0x8000'0000u});
@@ -315,7 +315,7 @@ void gpu_picture_vertex_texture() {
 }
 
 // A register of a vertex that nothing is loaded into is 0, not what another program left there.
-void gpu_picture_vertex_registers() {
+TEST(gpu_picture_vertex_registers) {
     Scene s;
     const auto usual = s.corners_program;
     s.corners_program.insert(
@@ -333,7 +333,7 @@ void gpu_picture_vertex_registers() {
 }
 
 // A program of one colour does not run at all: its triangle has the same pixels as that of a program that does.
-void gpu_picture_one_colour() {
+TEST(gpu_picture_one_colour) {
     for (const bool samples : {false, true}) {
         const auto drawn = [&](bool one) {
             Scene s;
@@ -374,7 +374,7 @@ void gpu_picture_one_colour() {
 }
 
 // What a draw would need does not matter if none of its triangles is seen.
-void gpu_picture_unseen_texture() {
+TEST(gpu_picture_unseen_texture) {
     const auto draw = [](std::uint32_t cull) {
         Scene s;
         s.cull = cull;
@@ -390,7 +390,7 @@ void gpu_picture_unseen_texture() {
     CHECK(draw(0) && draw(1) != draw(2));
 }
 
-void gpu_picture_apart_fails() {
+TEST(gpu_picture_apart_fails) {
     // A counter of what is visible where there is no memory: only the drawing finds out.
     Scene s;
     const std::uint32_t front = s.front;
@@ -418,7 +418,7 @@ void gpu_picture_apart_fails() {
 }
 
 // A closed page makes others wait, a page that is closed twice is opened twice.
-void ram_gate_waits() {
+TEST(ram_gate_waits) {
     const std::size_t page = ram_gate::host_page();
     const auto ram = std::make_shared<Ram>(8 * page, Ram::Kind::Gated), plain = std::make_shared<Ram>(8 * page);
     std::uint8_t* const at = ram->bytes().data();
@@ -455,7 +455,7 @@ void ram_gate_waits() {
 // Triangles of all sizes and kinds, over and through each other: the same bits however many
 // threads draw them, with and without AVX2, and in every version that means to change none.
 constexpr std::uint64_t kSameAsEver = 0xA9D8'590D'351A'A10E;
-void gpu_picture_same_every_way() {
+TEST(gpu_picture_same_every_way) {
     const auto drawn = [](unsigned seed, unsigned workers, bool allowed) {
         allow_eights(allowed);
         std::mt19937 random(seed);
@@ -648,7 +648,7 @@ Words drawn_from(Scene& s, const Recipe& r, const std::uint32_t (&textures)[2]) 
 }
 
 // The same picture again and again is copied instead of drawn. Whatever changes about it is seen.
-void gpu_picture_again() {
+TEST(gpu_picture_again) {
     const std::vector<std::function<void(Recipe&)>> changes{
         [](Recipe& r) { r.texel ^= 1; },
         [](Recipe& r) { r.under ^= 0x0100'0000; },
@@ -734,7 +734,7 @@ void gpu_picture_again() {
 }
 
 // What is kept for that does not grow without end: past the limit it is forgotten, and comes again.
-void gpu_kept_tiles_limit() {
+TEST(gpu_kept_tiles_limit) {
     Scene s(1);
     std::uint32_t textures[2];
     for (std::uint32_t& t : textures)
@@ -757,7 +757,7 @@ void gpu_kept_tiles_limit() {
 }
 
 // Corners that give their place and nothing else, more than once: such a triangle has no values at all.
-void gpu_picture_only_places() {
+TEST(gpu_picture_only_places) {
     Scene s(4);
     s.outputs = 4u << 24;
     s.iterate = 0;
@@ -783,7 +783,7 @@ void gpu_picture_only_places() {
 }
 
 // The background that is what the target held: read from there as from any texture that holds the same.
-void gpu_picture_over_itself() {
+TEST(gpu_picture_over_itself) {
     const auto drawn = [](bool itself, unsigned kind) {
         Scene s(4);
         std::mt19937 random(kind);
@@ -824,7 +824,7 @@ void gpu_picture_over_itself() {
         CHECK(drawn(true, kind) == drawn(false, kind));
 }
 
-void gpu_picture_copies() {
+TEST(gpu_picture_copies) {
     // The same six indices three times, blended by half: each copy has its own colour, and the last is on top
     Scene s;
     const Words left = sheet(-1, -1, 0, 1, 0, 0, 0, 0, 0);
@@ -838,7 +838,7 @@ void gpu_picture_copies() {
     CHECK(s.at(5, 5) == 0xFFFF'FFFF && s.at(35, 40) == 0xFFFF'FFFF && s.at(60, 5) == 0xFF00'0000);
 }
 
-void gpu_picture_samples() {
+TEST(gpu_picture_samples) {
     const auto four = [](Scene& s) {
         s.samples = 0xC000'0000;
         s.places = 0xEAA2'6E26;
@@ -896,7 +896,7 @@ void gpu_picture_samples() {
 }
 
 // The mean as a dev kit makes it
-void gpu_samples_mean() {
+TEST(gpu_samples_mean) {
     const auto mean = [](Channels channels, bool one, std::array<std::uint32_t, 4> of) {
         return std::pair{mean_of_samples(channels, one, of), mean_of_samples(channels, one, std::array{of[1], of[3]})};
     };
@@ -952,7 +952,7 @@ void gpu_samples_mean() {
     CHECK(drawn(0x3001'0000, 0x00FF'FFFF, 0, 2) == 0x7BEF && throws<GpuUnknown>([&] { drawn(0x1081'0000, 0, 0, 4); }));
 }
 
-void gpu_picture_interpolates() {
+TEST(gpu_picture_interpolates) {
     // Red grows from left to right: evenly on a flat sheet, and not on one that leads away
     for (const float far : {1.0f, 3.0f}) {
         Scene s;
@@ -990,7 +990,7 @@ void gpu_picture_interpolates() {
 }
 
 // 1 / w of a corner, as a dev kit has it. At all of these the nearest float is the next one.
-void gpu_corner_reciprocal() {
+TEST(gpu_corner_reciprocal) {
     struct Pair {
         std::uint32_t w, over;
     };
@@ -1024,7 +1024,7 @@ void gpu_corner_reciprocal() {
 }
 
 // To the last bit, as a dev kit has it: values between the corners, and the depth.
-void gpu_picture_to_the_bit() {
+TEST(gpu_picture_to_the_bit) {
     struct At {
         int x, y;                                 // in sixteenths of a pixel
         std::uint32_t value, over = 0x3F80'0000;  // that is 1 / w
@@ -1134,7 +1134,7 @@ void gpu_picture_to_the_bit() {
     }
 }
 
-void gpu_picture_coordinates() {
+TEST(gpu_picture_coordinates) {
     // The same vertices, with their last values as texture coordinates of other kinds
     struct {
         std::uint32_t outputs, coordinates, colour, picture;
@@ -1180,7 +1180,7 @@ void gpu_picture_coordinates() {
     CHECK(throws<GpuUnknown>([&] { s.render(); }));
 }
 
-void gpu_picture_formats() {
+TEST(gpu_picture_formats) {
     // The same colour as 32-bit floats and as bytes; and where on the screen the pixel is, 40.5 and
     // 20.5, of which the nearest even bytes are made
     const struct {
@@ -1227,7 +1227,7 @@ void gpu_picture_formats() {
     }
 }
 
-void gpu_picture_depth_and_clip() {
+TEST(gpu_picture_depth_and_clip) {
     Scene s;
     s.front = 0x0040'0000;  // nearer passes, and is kept
     s.draw(sheet(-1, -1, 1, 1, 0, 1, 0, 0, 1), {0, 1, 2, 3}, 3);
@@ -1250,7 +1250,7 @@ void gpu_picture_depth_and_clip() {
 // What is left of a triangle that is cut at the far or the near plane is a fan round one of its
 // corners, and the values are those of the fan's triangles. Pixels of a dev kit's, each of which is
 // another one with any other fan. Which corners are lost, by the size of y before it is divided:
-void gpu_picture_cut() {
+TEST(gpu_picture_cut) {
     struct Pixel {
         unsigned x, y;
         std::uint32_t value;
@@ -1373,7 +1373,7 @@ void gpu_picture_cut() {
     }
 }
 
-void gpu_picture_behind_the_eye() {
+TEST(gpu_picture_behind_the_eye) {
     // One corner is behind the eye: from the two others the triangle widens downwards without end.
     Scene s;
     s.draw(
@@ -1386,7 +1386,7 @@ void gpu_picture_behind_the_eye() {
 }
 
 // Whatever is read and not known stops, each by itself.
-void gpu_picture_unknown_words() {
+TEST(gpu_picture_unknown_words) {
     using Words1 = std::map<unsigned, std::uint32_t>;
     const auto stops = [](const Words1& state, const Words1& command, const Words1& details, std::uint32_t least = 0,
                           std::uint32_t front = 0x00D0'0000) {
@@ -1416,7 +1416,7 @@ void gpu_picture_unknown_words() {
         CHECK(stops({}, {}, {{at, value}}));
 }
 
-void gpu_picture_unknown() {
+TEST(gpu_picture_unknown) {
     for (const std::uint32_t front :
          {0x00C0'8000u, 0x00C0'0400u, 0x08C0'0000u, 0x0CC0'0000u}) {  // as lines, passes 4 and 6
         Scene s;
@@ -1436,7 +1436,7 @@ void gpu_picture_unknown() {
 }
 
 // What a pixel program says: pa0.x is the pixel's colour 0, red first.
-void gpu_picture_discard_and_depth_replace() {
+TEST(gpu_picture_discard_and_depth_replace) {
     // Kill: the pixels are not drawn and their depth stays as it was.
     Scene s;
     s.front = 0x00C0'0000 | 2u << 25;  // nearer or as near; the depth is written
@@ -1468,7 +1468,7 @@ void gpu_picture_discard_and_depth_replace() {
 
 // A scene cut in two by the depth that is stored after the first and loaded before the second
 // shows what the whole does.
-void gpu_picture_depth_in_memory() {
+TEST(gpu_picture_depth_in_memory) {
     struct Case {
         std::uint32_t format, planes, tiled;  // of the control word: its type, what is kept, its layout
         std::uint32_t samples;
@@ -1502,7 +1502,7 @@ void gpu_picture_depth_in_memory() {
 }
 
 // A picture that has only depth, as for a shadow map: the microkernel says so in the control word
-void gpu_picture_only_depth() {
+TEST(gpu_picture_only_depth) {
     Scene s;
     const std::uint32_t depth = s.put(Words(96 * 64, 0), 4096);
     s.front = 0x00C0'0000;
@@ -1514,7 +1514,7 @@ void gpu_picture_only_depth() {
           s.memory().word(depth + 4 * 50) == bits(1.0f));
 }
 
-void gpu_picture_mask_and_visibility() {
+TEST(gpu_picture_mask_and_visibility) {
     Scene s;
     // Mask: cleared everywhere, set in the left half, then a sheet over all.
     s.state_words = {{2, 0}};
@@ -1549,7 +1549,7 @@ void gpu_picture_mask_and_visibility() {
 }
 
 // Programs that ask which core and which pipe they run on: a quarter of a tile is a pipe's
-void gpu_picture_where() {
+TEST(gpu_picture_where) {
     // sa18, or pa18, = the low half of sa16, or pa16, * the core's number + the pipe's
     constexpr std::array<std::uint32_t, 2> kWhere{0xA883'0086, 0x5244'36D1};
     const auto move = [](unsigned to, unsigned bank, unsigned from) {  // four registers
@@ -1632,7 +1632,7 @@ Words dot(float x, float y, float r, float g, float b, float a = 1, float z = 0)
 std::uint32_t line_front(unsigned width = 1) { return 0x00C0'0000 | 0x10'0000 | 0x8000 | (width - 1) << 28; }
 
 // A pixel's program can ask from which side its triangle is seen, however that is drawn
-void gpu_picture_which_side() {
+TEST(gpu_picture_which_side) {
     const auto drawn = [](std::uint32_t front, const Words& order, std::uint32_t shape = 0) {
         Scene s;
         s.front = front;
@@ -1678,7 +1678,7 @@ std::array<std::uint32_t, 2> distance(unsigned plane, unsigned to, unsigned from
 constexpr std::array<std::uint32_t, 2> kColourInside{0x3800'0520, 0x8FF0'0080};
 
 // A shape is cut at up to eight planes that the vertices give their distances to.
-void gpu_picture_clip_planes() {
+TEST(gpu_picture_clip_planes) {
     constexpr std::uint32_t kNone = 0xFF00'0000;
     struct Plane {
         unsigned number, channel;  // 0: what is right of the middle stays, 1: what is above it
@@ -1769,7 +1769,7 @@ void gpu_picture_clip_planes() {
 
 // What is left of a shape that several planes cut is a fan round one of its corners. Which one shows in the last bits,
 // for the corners are rounded to a sixteenth of a pixel.
-void gpu_picture_fan_of_a_cut_shape() {
+TEST(gpu_picture_fan_of_a_cut_shape) {
     constexpr float kLeft = -51 / 256.0f, kLow = -29 / 256.0f, kRight = 135 / 256.0f;
     const auto place = [](float x, float y) { return corner(x, y, 0, 1, x - kLeft, y - kLow, kRight - x, 1); };
     const auto drawn = [&](const Words& vertices, const Words& indices, unsigned planes) {
@@ -1804,7 +1804,7 @@ void gpu_picture_fan_of_a_cut_shape() {
 }
 
 // A vertex may have a fog, which a pixel is given like the other values.
-void gpu_picture_fog() {
+TEST(gpu_picture_fog) {
     const auto drawn = [](std::uint32_t iterator) {
         Scene s;  // colour 0, the fog, and two coordinates
         s.outputs = 12u << 24 | 0x1A00;
@@ -1834,7 +1834,7 @@ void gpu_picture_fog() {
 
 // A vertex has its colours as four bytes: they are held from 0 to 1 and rounded there, not at the pixel, and once more
 // where a shape was cut. What a pixel program asks for and no vertex has is 0.
-void gpu_picture_colours_of_corners() {
+TEST(gpu_picture_colours_of_corners) {
     const auto drawn = [](float left, float right, bool cut, std::uint32_t iterator = 0x0E10'A00F) {
         Scene s;
         const std::uint32_t at_left = bits(left), at_right = bits(right);
@@ -1867,7 +1867,7 @@ void gpu_picture_colours_of_corners() {
 
 // A pixel's place on the screen has a depth and a 1 / w too. The depth is z / w, or with W buffering 1 / w.
 // A program can ask which of the chip's tiles a pixel is in, and where in that tile. Those are 32 x 32 samples large.
-void gpu_picture_tile_and_pixel() {
+TEST(gpu_picture_tile_and_pixel) {
     constexpr unsigned kAcross = 87, kDown = 88, kTile = 107;
     const auto constant = [](unsigned number, unsigned bank, unsigned to) {  // a register = that constant
         return op(0x0A, {{35, 1}, {32, bank}, {49, 1}, {30, 1}, {7, number}, {21, to}, {48, 1}, {28, kImmediate}});
@@ -1912,7 +1912,7 @@ void gpu_picture_tile_and_pixel() {
     CHECK(throws<GpuUnknown>([&] { s.render(); }));
 }
 
-void gpu_picture_place_of_a_pixel() {
+TEST(gpu_picture_place_of_a_pixel) {
     for (const bool by_w : {false, true})
         for (const unsigned which : {2u, 3u}) {
             Scene s;
@@ -1962,7 +1962,7 @@ void gpu_picture_place_of_a_pixel() {
 
 // An array of uniforms, or of memory, that a pixel reads by a number of its own. The pixels beside the
 // triangle that are worked out with it have numbers past its end, where nothing is: they do not matter.
-void gpu_picture_array() {
+TEST(gpu_picture_array) {
     constexpr std::uint32_t kMany = 104, kLastWords = kGpu + 0x40'0000 - 4 * kMany;
     for (const bool memory : {false, true}) {
         Scene s;
@@ -2033,7 +2033,7 @@ std::array<std::uint32_t, 2> store(unsigned size, unsigned base, unsigned by, un
 }
 
 // A vertex's program leaves values in memory, at once and vertex after vertex
-void gpu_picture_vertices_write() {
+TEST(gpu_picture_vertices_write) {
     constexpr std::uint32_t kMany = 999, kThere = kGpu + 0x30'0000;
     const auto made = [&](std::vector<std::array<std::uint32_t, 2>> stores, const auto& vertex) {
         Scene s;
@@ -2090,7 +2090,7 @@ void gpu_picture_vertices_write() {
 }
 
 // A pixel's program does it for the pixels that are drawn, and of what is opaque only for those that stay
-void gpu_picture_pixels_write() {
+TEST(gpu_picture_pixels_write) {
     constexpr std::uint32_t kThere = kGpu + 0x30'0000, kNothing = 0xEEEE'EEEE;
     // r0 = the first of a pixel's colour as a whole number, times 4; the word at sa16 + r0 = sa17
     const std::vector<std::array<std::uint32_t, 2>> writes{
@@ -2147,7 +2147,7 @@ void gpu_picture_pixels_write() {
 }
 
 // Two samples, one lower and further right than the other: an edge between their places either way
-void gpu_picture_two_samples() {
+TEST(gpu_picture_two_samples) {
     const auto drawn = [](float left, float top, unsigned x, unsigned y) {
         Scene s;
         s.samples = 0x4000'0000;
@@ -2165,7 +2165,7 @@ void gpu_picture_two_samples() {
 }
 
 // Depth goes to memory in parts of 32 x 32 samples, those that a shape is in. As a dev kit has it.
-void gpu_picture_samples_depth() {
+TEST(gpu_picture_samples_depth) {
     for (const bool four : {false, true}) {
         Scene s;
         const unsigned stride = four ? 192 : 96;
@@ -2188,7 +2188,7 @@ void gpu_picture_samples_depth() {
 
 // Every sample goes to memory, and is what the next picture has there: its background is drawn for
 // each of them, and finds by the sample's number which pixel of the surface that is.
-void gpu_picture_every_sample() {
+TEST(gpu_picture_every_sample) {
     for (const bool four : {false, true}) {
         Scene s;
         const unsigned across = four ? 2 : 1, wide = across * Scene::kWidth, high = 2 * Scene::kHeight;
@@ -2214,7 +2214,7 @@ void gpu_picture_every_sample() {
 
 // A pixel's program can ask for which of its samples it runs. Where one shape gave all of them what is there it runs
 // once, for all that its triangle covers, and where two did once for each, even if they gave the same.
-void gpu_picture_which_samples() {
+TEST(gpu_picture_which_samples) {
     constexpr std::array<std::uint32_t, 2> kNothing{0xFCA0'0001, 0};  // o0 = 0
     const auto drawn = [&](unsigned samples, bool looks) {
         Scene s;
@@ -2284,7 +2284,7 @@ void gpu_picture_which_samples() {
 }
 
 // Positions that are on the screen already.
-void gpu_picture_no_viewport() {
+TEST(gpu_picture_no_viewport) {
     Scene s;
     s.cull = 0x1'0000;
     s.draw(sheet(10, 8, 30, 20, 0, 0, 1, 0, 1), {0, 1, 2, 3}, 3);
@@ -2312,7 +2312,7 @@ void gpu_picture_no_viewport() {
 
 // A pixel program that reads memory; a counter that is set, not added to; and a list that the
 // stream goes to and that goes back.
-void gpu_picture_memory_set_and_link() {
+TEST(gpu_picture_memory_set_and_link) {
     Scene s;
     const std::uint32_t colour = s.put({0, 0xFF33'2211});
     const std::uint32_t counts = s.put(Words(32, 5), 16);
@@ -2342,7 +2342,7 @@ void gpu_picture_memory_set_and_link() {
 
 // What is drawn to a surface is what the texture of the same format reads: every format that is
 // known, in every order and every layout.
-void gpu_picture_surfaces() {
+TEST(gpu_picture_surfaces) {
     // A surface's format and its texture's; how many channels of how many bytes
     enum class Kind { Byte, SignedByte, Half, Short, SignedShort, Float };
     constexpr struct {
@@ -2464,7 +2464,7 @@ void gpu_picture_surfaces() {
 }
 
 // Pixels that a surface packs. The numbers are a dev kit's.
-void gpu_surface_packs() {
+TEST(gpu_surface_packs) {
     using Gamma = ColourPacking::Gamma;
     const auto packed = [](std::uint32_t format, std::uint32_t low, std::uint32_t high = 0, unsigned x = 0,
                            unsigned y = 0, Gamma gamma = Gamma::None, bool dither = false) {
@@ -2534,7 +2534,7 @@ void gpu_surface_packs() {
 }
 
 // A picture whose pixels are packed, dithered and with gamma: what the program at a tile's end says.
-void gpu_picture_packed() {
+TEST(gpu_picture_packed) {
     const auto drawn = [](std::uint32_t format, std::uint32_t low, std::uint32_t high, std::uint32_t dither,
                           std::uint32_t gamma, unsigned bytes, unsigned x, unsigned y) {
         Scene s;
@@ -2574,7 +2574,7 @@ void gpu_picture_packed() {
 
 // Textures that the program which fetches for the pixels reads: the coordinates as they are,
 // divided by the fourth, or as a direction; and what of the texel it gives.
-void gpu_picture_texture_fetch() {
+TEST(gpu_picture_texture_fetch) {
     // Draws with the texture in the pixels' first registers, which go to the picture as they are.
     // taken: of the iterator's word. registers: that the texel has. a to d: the coordinates.
     const auto draw = [](std::uint32_t type, std::uint32_t format, unsigned width, unsigned height, const Words& texels,
@@ -2664,7 +2664,7 @@ void gpu_picture_texture_fetch() {
     CHECK(throws<GpuUnknown>([&] { draw(kLinearType, kBytes, 2, 1, two, 0, 1, 0, 0, 0, 0, 1); }));
 }
 
-void gpu_picture_two_sides_and_bias() {
+TEST(gpu_picture_two_sides_and_bias) {
     // Two-sided: the two windings go by their own words, the front's with the clock.
     Scene s;
     s.front = 0x00C0'0000 | 0x10'0000 | 0x800;
@@ -2727,7 +2727,7 @@ bool only(const std::vector<bool>& got, const std::function<bool(int, int)>& wan
     return true;
 }
 
-void gpu_picture_lines() {
+TEST(gpu_picture_lines) {
     // From the first end's pixel up to the second's, which is left out, whichever way it runs
     CHECK(only(lit({{10.5f, 5.5f}, {60.5f, 5.5f}}), [](int x, int y) { return y == 5 && x >= 10 && x < 60; }));
     CHECK(only(lit({{60.5f, 5.5f}, {10.5f, 5.5f}}), [](int x, int y) { return y == 5 && x > 10 && x <= 60; }));
@@ -2801,7 +2801,7 @@ void gpu_picture_lines() {
     CHECK(only(lit({{10.0f, 10.0f}, {10.0f, 10.0f}}), [](int, int) { return false; }));
 }
 
-void gpu_picture_lines_values() {
+TEST(gpu_picture_lines_values) {
     // The depth is the same way between the ends that are moved by half a pixel: as a dev kit has it, but for the last
     // bits
     {
@@ -2875,7 +2875,7 @@ void gpu_picture_lines_values() {
 }
 
 // Triangles drawn as their sides, or as their corners
-void gpu_picture_outlines() {
+TEST(gpu_picture_outlines) {
     constexpr std::uint32_t kSides = 0x2'8000 ^ 0x8000, kCorners = 0x3'0000 ^ 0x8000;  // in place of lines
     const auto lit_as = [](std::uint32_t mode, unsigned width, std::uint32_t cull = 0, std::uint32_t more = 0,
                            std::uint32_t shape = 0, const Words& order = {0, 1, 2}) {
@@ -2935,7 +2935,7 @@ void gpu_picture_outlines() {
 }
 
 // Points: squares round their places, as wide as the last value of the vertex says
-void gpu_picture_points() {
+TEST(gpu_picture_points) {
     const auto lit_points = [](std::initializer_list<std::array<float, 3>> points, bool coordinates) {
         Scene s;
         s.front = line_front(5) ^ 0x8000 ^ 0x1'8000;  // the width of lines says nothing
@@ -2976,7 +2976,7 @@ void gpu_picture_points() {
 }
 
 // What a vertex program can ask for beside its attributes: which vertex it is, and of which copy.
-void gpu_picture_vertex_numbers() {
+TEST(gpu_picture_vertex_numbers) {
     // Red and green are the two numbers, over 255, and there is nothing under them
     const auto drawn = [](std::uint32_t copies, bool swapped) {
         Scene s;
@@ -3008,7 +3008,7 @@ void gpu_picture_vertex_numbers() {
 }
 
 // The tiles that a draw is kept to, or kept out of.
-void gpu_picture_region() {
+TEST(gpu_picture_region) {
     const auto lit = [](std::uint32_t mode, unsigned left, unsigned top, unsigned right, unsigned bottom) {
         Scene s;
         s.clip = {mode << 30 | left << 16 | right, top << 16 | bottom};
@@ -3033,7 +3033,7 @@ void gpu_picture_region() {
 }
 
 // Without several samples the one of each pixel need not be in its middle. The values stay those of the middle.
-void gpu_picture_sample_place() {
+TEST(gpu_picture_sample_place) {
     const auto columns = [](std::uint32_t place) {
         Scene s;
         s.places = place;
@@ -3069,7 +3069,7 @@ void gpu_picture_sample_place() {
 }
 
 // Triangles of four indices, of which the last says which sides are there when only the sides are drawn.
-void gpu_picture_marked_edges() {
+TEST(gpu_picture_marked_edges) {
     constexpr std::uint32_t kEdges = 5, kSides = 0x2'8000 ^ 0x8000, kCorners = 0x3'0000 ^ 0x8000;
     const auto lit_with = [](const Words& indices, std::uint32_t front) {
         Scene s;
@@ -3114,7 +3114,7 @@ void gpu_picture_marked_edges() {
 }
 
 // A picture of one sample a pixel may go to a surface half as large each way: then four pixels become their mean there.
-void gpu_picture_half_as_large() {
+TEST(gpu_picture_half_as_large) {
     constexpr std::uint32_t kKept = 0x1234'5678;
     for (const bool halves : {false, true}) {
         Scene s;
@@ -3167,7 +3167,7 @@ void gpu_picture_half_as_large() {
 // A value, or the place of a texel, that is not that of the pixel's middle where that lies outside of
 // a triangle: of the second of four samples, or the third, the fourth, the first, if it is inside. As
 // a dev kit has it.
-void gpu_picture_centroids() {
+TEST(gpu_picture_centroids) {
     // Coordinates from 0 to 1 over pixel (10, 20); what is right of or below an edge is not drawn
     const auto at = [](bool texel, bool inside, std::uint32_t places, float right, float bottom, float hidden = 0,
                        int slope = 0) {
@@ -3238,7 +3238,7 @@ void gpu_picture_centroids() {
 }
 
 // What tells a program its place in a point, in the three modes that points have. As a dev kit has it.
-void gpu_picture_sprites() {
+TEST(gpu_picture_sprites) {
     constexpr std::uint32_t kUp = 0x1'0000, kNone = 0x1'8000, kDown = 0x2'0000;
     const auto ready = [](Scene& s, std::uint32_t mode) {
         s.front = (line_front() & ~0x8000u) | mode;
@@ -3304,7 +3304,7 @@ void gpu_picture_sprites() {
 }
 
 // Depth: what is cut off, held and added to it, and what of it memory gets. As a dev kit has it.
-void gpu_picture_depth_kept() {
+TEST(gpu_picture_depth_kept) {
     const auto drawn = [](const Words& vertices, std::uint32_t bias, std::uint32_t format, bool placed = false,
                           std::uint32_t shape = 3) {
         Scene s;
@@ -3372,7 +3372,7 @@ void gpu_picture_depth_kept() {
 }
 
 // What of a line is not known stops
-void gpu_picture_lines_unknown() {
+TEST(gpu_picture_lines_unknown) {
     const auto stops = [](std::uint32_t front, std::uint32_t shape = 1, std::uint32_t bias = 0,
                           std::uint32_t back = 0) {
         Scene s;
@@ -3392,74 +3392,3 @@ void gpu_picture_lines_unknown() {
 }
 
 }  // namespace
-
-void register_gpu_draw_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_picture"] = gpu_picture;
-    tests["gpu_picture_same_every_way"] = gpu_picture_same_every_way;
-    tests["gpu_picture_again"] = gpu_picture_again;
-    tests["gpu_kept_tiles_limit"] = gpu_kept_tiles_limit;
-    tests["gpu_picture_over_itself"] = gpu_picture_over_itself;
-    tests["gpu_picture_only_places"] = gpu_picture_only_places;
-    tests["gpu_picture_copies"] = gpu_picture_copies;
-    tests["gpu_picture_apart"] = gpu_picture_apart;
-    tests["gpu_picture_apart_textures"] = gpu_picture_apart_textures;
-    tests["gpu_picture_apart_small"] = gpu_picture_apart_small;
-    tests["gpu_picture_many_vertices"] = gpu_picture_many_vertices;
-    tests["gpu_picture_vertex_texture"] = gpu_picture_vertex_texture;
-    tests["gpu_picture_vertex_registers"] = gpu_picture_vertex_registers;
-    tests["gpu_picture_one_colour"] = gpu_picture_one_colour;
-    tests["gpu_picture_unseen_texture"] = gpu_picture_unseen_texture;
-    tests["gpu_picture_apart_fails"] = gpu_picture_apart_fails;
-    tests["ram_gate_waits"] = ram_gate_waits;
-    tests["gpu_picture_samples"] = gpu_picture_samples;
-    tests["gpu_samples_mean"] = gpu_samples_mean;
-    tests["gpu_picture_interpolates"] = gpu_picture_interpolates;
-    tests["gpu_corner_reciprocal"] = gpu_corner_reciprocal;
-    tests["gpu_picture_to_the_bit"] = gpu_picture_to_the_bit;
-    tests["gpu_picture_coordinates"] = gpu_picture_coordinates;
-    tests["gpu_picture_formats"] = gpu_picture_formats;
-    tests["gpu_picture_depth_and_clip"] = gpu_picture_depth_and_clip;
-    tests["gpu_picture_cut"] = gpu_picture_cut;
-    tests["gpu_picture_behind_the_eye"] = gpu_picture_behind_the_eye;
-    tests["gpu_picture_unknown"] = gpu_picture_unknown;
-    tests["gpu_picture_unknown_words"] = gpu_picture_unknown_words;
-    tests["gpu_picture_discard_and_depth_replace"] = gpu_picture_discard_and_depth_replace;
-    tests["gpu_picture_depth_in_memory"] = gpu_picture_depth_in_memory;
-    tests["gpu_picture_only_depth"] = gpu_picture_only_depth;
-    tests["gpu_picture_mask_and_visibility"] = gpu_picture_mask_and_visibility;
-    tests["gpu_picture_where"] = gpu_picture_where;
-    tests["gpu_picture_which_side"] = gpu_picture_which_side;
-    tests["gpu_picture_array"] = gpu_picture_array;
-    tests["gpu_picture_clip_planes"] = gpu_picture_clip_planes;
-    tests["gpu_picture_fog"] = gpu_picture_fog;
-    tests["gpu_picture_place_of_a_pixel"] = gpu_picture_place_of_a_pixel;
-    tests["gpu_picture_vertices_write"] = gpu_picture_vertices_write;
-    tests["gpu_picture_pixels_write"] = gpu_picture_pixels_write;
-    tests["gpu_picture_tile_and_pixel"] = gpu_picture_tile_and_pixel;
-    tests["gpu_picture_which_samples"] = gpu_picture_which_samples;
-    tests["gpu_picture_half_as_large"] = gpu_picture_half_as_large;
-    tests["gpu_picture_colours_of_corners"] = gpu_picture_colours_of_corners;
-    tests["gpu_picture_fan_of_a_cut_shape"] = gpu_picture_fan_of_a_cut_shape;
-    tests["gpu_picture_texture_fetch"] = gpu_picture_texture_fetch;
-    tests["gpu_picture_surfaces"] = gpu_picture_surfaces;
-    tests["gpu_surface_packs"] = gpu_surface_packs;
-    tests["gpu_picture_vertex_numbers"] = gpu_picture_vertex_numbers;
-    tests["gpu_picture_region"] = gpu_picture_region;
-    tests["gpu_picture_sample_place"] = gpu_picture_sample_place;
-    tests["gpu_picture_every_sample"] = gpu_picture_every_sample;
-    tests["gpu_picture_marked_edges"] = gpu_picture_marked_edges;
-    tests["gpu_picture_packed"] = gpu_picture_packed;
-    tests["gpu_picture_two_samples"] = gpu_picture_two_samples;
-    tests["gpu_picture_samples_depth"] = gpu_picture_samples_depth;
-    tests["gpu_picture_no_viewport"] = gpu_picture_no_viewport;
-    tests["gpu_picture_memory_set_and_link"] = gpu_picture_memory_set_and_link;
-    tests["gpu_picture_two_sides_and_bias"] = gpu_picture_two_sides_and_bias;
-    tests["gpu_picture_outlines"] = gpu_picture_outlines;
-    tests["gpu_picture_points"] = gpu_picture_points;
-    tests["gpu_picture_centroids"] = gpu_picture_centroids;
-    tests["gpu_picture_sprites"] = gpu_picture_sprites;
-    tests["gpu_picture_depth_kept"] = gpu_picture_depth_kept;
-    tests["gpu_picture_lines"] = gpu_picture_lines;
-    tests["gpu_picture_lines_values"] = gpu_picture_lines_values;
-    tests["gpu_picture_lines_unknown"] = gpu_picture_lines_unknown;
-}

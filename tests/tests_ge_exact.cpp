@@ -4,8 +4,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -21,7 +19,7 @@ namespace {
 float two(int e) { return std::ldexp(1.0f, e); }
 float of(std::uint32_t b) { return std::bit_cast<float>(b); }
 
-void ge_exact_floats() {
+TEST(ge_exact_floats) {
     CHECK(cut(1 + two(-16)) == 1);
     CHECK(cut(1 + two(-15)) == 1 + two(-15));
     CHECK(cut(-1 - 3 * two(-17)) == -1);
@@ -58,7 +56,7 @@ void ge_exact_floats() {
     CHECK(texture_coordinate(1 + two(-8), 1 + two(-15)) == 1 + two(-8) + two(-15) + two(-23));
 }
 
-void ge_exact_reciprocals() {
+TEST(ge_exact_reciprocals) {
     // 1 / (1 + i / 32768) in 1/65536.
     static constexpr int kMeasured[][2] = {
         {0, 65536},     {1, 65534},     {255, 65030},   {256, 65027},   {909, 63768},   {1149, 63316},  {2816, 60350},
@@ -80,7 +78,7 @@ void ge_exact_reciprocals() {
     }
 }
 
-void ge_exact_slopes() {
+TEST(ge_exact_slopes) {
     // 2^32 / (65536 + i).
     static constexpr int kMeasured[][2] = {
         {0, 65536},     {2, 65534},     {254, 65282},   {256, 65280},   {2594, 63040},  {4086, 61689},  {7588, 58735},
@@ -99,7 +97,7 @@ void ge_exact_slopes() {
     CHECK(Setup(3).slope(-1) == -5462);  // down, not to 0: -5461.3
 }
 
-void ge_exact_light() {
+TEST(ge_exact_light) {
     static constexpr std::pair<float, int> kLogs[] = {{1.0f, 0},   {2.0f, 16},   {0.5f, -16}, {1.5f, 8},
                                                       {0.75f, -8}, {1.0625f, 1}, {1.0624f, 0}};
     for (const auto& [v, l] : kLogs)
@@ -121,7 +119,7 @@ void ge_exact_light() {
     CHECK(scaled(200, 1) == 200 && scaled(200, 0.5f) == 100 && scaled(255, 0.999f) == 255 && scaled(255, 0.99f) == 253);
 }
 
-void ge_exact_depth_places() {
+TEST(ge_exact_depth_places) {
     CHECK(depth_place(0, 0, false) == 0x600 && depth_place(0x600, 0, false) == 0);
     CHECK(depth_place(0x200, 0, true) == (0x400 ^ 0x600) && depth_place(0x400, 0, true) == (0x200 ^ 0x600));
     CHECK(depth_place(0, 0x400, false) == 0x2040 && depth_place(0x23, 0x200, false) == 0x1063);
@@ -141,13 +139,3 @@ void ge_exact_depth_places() {
 }
 
 }  // namespace
-
-void register_ge_exact_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(ge_exact_floats);
-    T(ge_exact_reciprocals);
-    T(ge_exact_slopes);
-    T(ge_exact_light);
-    T(ge_exact_depth_places);
-#undef T
-}

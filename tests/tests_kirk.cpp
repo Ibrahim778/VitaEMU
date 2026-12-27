@@ -270,7 +270,7 @@ Bytes block_of(const Bytes& plain, std::uint32_t gap, bool sign, std::uint32_t m
 
 // ---------------------------------------------------------------- tests
 
-void kirk_phases_and_interrupt() {
+TEST(kirk_phases_and_interrupt) {
     Rig rig;
     rig.put_at(kSrc, join({le32(3), Bytes{'a', 'b', 'c'}}));
     // Polled: the status is there, the line stays down.
@@ -303,7 +303,7 @@ void kirk_phases_and_interrupt() {
     CHECK(stops(third, [&] { third.reg(0x0C, 3); }, "phase register"));
 }
 
-void kirk_hash_and_random() {
+TEST(kirk_hash_and_random) {
     Rig rig;
     rig.put_at(kSrc, join({le32(3), Bytes{'a', 'b', 'c'}}));
     CHECK(rig.command(11) == 0);
@@ -323,7 +323,7 @@ void kirk_hash_and_random() {
     CHECK(draw(rig) == first);
 }
 
-void kirk_key_commands() {
+TEST(kirk_key_commands) {
     Rig rig;
     const Bytes plain = made(64, 0x60), zero(16);
     // 4 encrypts under the key of its code and leaves a block that 7 takes back.
@@ -357,7 +357,7 @@ void kirk_key_commands() {
     CHECK(rig.command(7) == 0x10);
 }
 
-void kirk_command1() {
+TEST(kirk_command1) {
     const Bytes plain = made(100, 0x70), untouched(100, 0xAA);
     for (std::uint32_t gap : {0u, 0x30u}) {
         Rig rig;
@@ -394,7 +394,7 @@ void kirk_command1() {
     CHECK(rig.command(1) == 0x10);
 }
 
-void kirk_command1_signed() {
+TEST(kirk_command1_signed) {
     const Bytes plain = made(48, 0x71);
     const auto run = [&](std::size_t flip, Bytes* out) {
         Rig rig;
@@ -416,7 +416,7 @@ void kirk_command1_signed() {
 }
 
 // Command 3 is command 1 under a key of this console's.
-void kirk_command3() {
+TEST(kirk_command3) {
     const Bytes plain = made(90, 0x72), untouched(96, 0xAA);
     const auto run = [&](const Bytes& block, std::uint8_t console, std::uint32_t wanted) {
         Rig rig(made_keys(), console);
@@ -445,7 +445,7 @@ void kirk_command3() {
 }
 
 // Command 2 opens a block that is the same for all consoles and binds it to this one.
-void kirk_command2() {
+TEST(kirk_command2) {
     const Bytes plain = made(80, 0x73), zero(16);
     for (const std::uint32_t gap : {0u, 0x30u}) {
         const Bytes block = block_of(plain, gap, false, 2);
@@ -498,7 +498,7 @@ void kirk_command2() {
 }
 
 // Command 10 looks at the header of a block of command 1, 2 or 3, and writes nothing.
-void kirk_command10() {
+TEST(kirk_command10) {
     for (const std::uint32_t mode : {1u, 2u, 3u})
         for (const bool sign : {false, true}) {
             const auto run = [&](std::size_t flip) {
@@ -529,7 +529,7 @@ void kirk_command10() {
 }
 
 // Command 16 signs with a private number that only this console can unwrap.
-void kirk_command16() {
+TEST(kirk_command16) {
     const Toy& c = toy();
     const Bytes zero(16), digest = sha1(made(30, 0x12)), pub = Toy::point(c.times(888, c.g()));
     const auto wrapped = [&](const Bytes& number, std::uint8_t console) {
@@ -566,7 +566,7 @@ void kirk_command16() {
 
 // Command 18 looks at a code that only this console can make over a certificate. It says
 // nothing of the signature inside, which is another's to check.
-void kirk_command18() {
+TEST(kirk_command18) {
     const auto sealed = [](std::uint8_t console) {
         Bytes out = made(0xA8, 0x75);
         const Bytes key = kirk_own_key(seed_of(console), KirkOwnKey::Certificate);
@@ -594,7 +594,7 @@ void kirk_command18() {
 }
 
 // The keys of a console: one for each use, and others on another console.
-void kirk_own_keys() {
+TEST(kirk_own_keys) {
     std::vector<Bytes> seen;
     for (const std::uint8_t console : {std::uint8_t{1}, std::uint8_t{2}})
         for (const KirkOwnKey use :
@@ -610,7 +610,7 @@ void kirk_own_keys() {
     CHECK(rig.command(8) == 0 && rig.at(kDst, 32) == plain);
 }
 
-void kirk_elliptic() {
+TEST(kirk_elliptic) {
     Rig rig;
     const Toy& c = toy();
     Bytes last;
@@ -643,7 +643,7 @@ void kirk_elliptic() {
     CHECK(stops(off, [&] { off.start(13); }, "not of the curve"));
 }
 
-void kirk_missing_keys() {
+TEST(kirk_missing_keys) {
     const auto without = [](std::uint32_t command, const Bytes& input, const std::string& name) {
         std::map<std::string, Bytes> keys = made_keys();
         CHECK(keys.erase(name) == 1 || name.find("KIRK7") == 0);
@@ -684,7 +684,7 @@ void kirk_missing_keys() {
     CHECK(stops(none, [&] { none.start(17); }, "no curve"));
 }
 
-void kirk_stops() {
+TEST(kirk_stops) {
     for (std::uint32_t command : {0u, 19u, 31u}) {  // five bits, of which 1 to 18 are commands
         Rig rig;
         CHECK(rig.command(command) == 0xD);
@@ -728,20 +728,3 @@ void kirk_stops() {
 }
 
 }  // namespace
-
-void register_kirk_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["kirk_phases_and_interrupt"] = kirk_phases_and_interrupt;
-    tests["kirk_hash_and_random"] = kirk_hash_and_random;
-    tests["kirk_key_commands"] = kirk_key_commands;
-    tests["kirk_command1"] = kirk_command1;
-    tests["kirk_command1_signed"] = kirk_command1_signed;
-    tests["kirk_command2"] = kirk_command2;
-    tests["kirk_command3"] = kirk_command3;
-    tests["kirk_command10"] = kirk_command10;
-    tests["kirk_command16"] = kirk_command16;
-    tests["kirk_command18"] = kirk_command18;
-    tests["kirk_own_keys"] = kirk_own_keys;
-    tests["kirk_elliptic"] = kirk_elliptic;
-    tests["kirk_missing_keys"] = kirk_missing_keys;
-    tests["kirk_stops"] = kirk_stops;
-}

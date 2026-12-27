@@ -1,6 +1,5 @@
 // The PC's side of a development kit: its file service and its program loader (docs/kit.md).
 #include <fstream>
-#include <map>
 #include <string>
 #include <vector>
 
@@ -80,7 +79,7 @@ Bytes n(const std::string& name) {
     return out;
 }
 
-void drfp_reads() {
+TEST(drfp_reads) {
     Program p("drfp_reads", false);
     const Bytes state = p.one(14, n("/hello.txt"));
     CHECK(state.size() == 28 + 48 && rd32(state, 24) == 0 && rd32(state, 28) == 0x8100 && rd64(state, 44) == 5);
@@ -103,7 +102,7 @@ void drfp_reads() {
     CHECK(p.result(4, w({1, 0}) + n("data")) == kE + 21 && p.result(4, w({1, 0}) + n("no")) == kE + 2);
 }
 
-void drfp_pieces() {
+TEST(drfp_pieces) {
     Program p("drfp_pieces", false);
     Bytes big(0x2'8000);
     for (std::size_t i = 0; i < big.size(); i++)
@@ -128,7 +127,7 @@ void drfp_pieces() {
           rd32(p.one(8, w({fd, 0, 0, 0x8000'0000, 4})), 24) == kE + 22);
 }
 
-void drfp_stays_inside() {
+TEST(drfp_stays_inside) {
     Program p("drfp_stays_inside", true);
     for (const char* name :
          {"../secret.txt", "data/../../secret.txt", "data/../hello.txt", "/..", "C:/Windows", "C:", "..\\secret.txt",
@@ -162,7 +161,7 @@ void drfp_stays_inside() {
           KitFiles::is_request(deci4p::packet(24, 0xA000, 0x4000, 0x11000)));
 }
 
-void drfp_writes() {
+TEST(drfp_writes) {
     Program p("drfp_writes", true);
     CHECK(p.result(38, w({0, 0x180}) + n("new.txt")) == 0 && p.text("new.txt").empty());
     const Bytes open = p.one(4, w({3, 0}) + n("new.txt"));
@@ -195,7 +194,7 @@ void drfp_writes() {
     CHECK(p.result(42, w({0x20, 0}) + state + n("new.txt")) == 0 && rd64(p.one(14, n("new.txt")), 60) == time);
 }
 
-void drfp_read_only() {
+TEST(drfp_read_only) {
     Program p("drfp_read_only", false);
     CHECK(p.result(38, w({0, 0}) + n("x")) == kE + 30 && p.result(16, w({0}) + n("x")) == kE + 30 &&
           p.result(18, n("data/deep")) == kE + 30);
@@ -208,7 +207,7 @@ void drfp_read_only() {
           !std::filesystem::exists(p.dir / "game" / "x"));
 }
 
-void drfp_directories() {
+TEST(drfp_directories) {
     Program p("drfp_directories", true);
     std::vector<std::string> seen;
     const std::uint32_t fd = rd32(p.one(20, n("data")), 28);
@@ -244,7 +243,7 @@ void drfp_directories() {
     CHECK(last == kE + 24 && p.result(4, w({1, 0}) + n("data/a.bin")) == kE + 24);
 }
 
-void drfp_unknown_code() {
+TEST(drfp_unknown_code) {
     Program p("drfp_unknown_code", true);
     CHECK(rd32(p.one(99, w({1, 2}), 0xFFFFFFFF), 24) == kE + 0xC0 && rd32(p.one(5, {}, 0xFFFFFFFF), 24) == kE + 0xC0);
     CHECK(p.result(44, n("host0:") + n("x")) == kE + 0xC0);  // the kit then takes the path as it is
@@ -252,7 +251,7 @@ void drfp_unknown_code() {
     CHECK(throws<std::filesystem::filesystem_error>([&] { KitFiles(p.dir / "secret.txt", false); }));
 }
 
-void loadp_spawn_packet() {
+TEST(loadp_spawn_packet) {
     const Bytes p = start_program("host0:/eboot.bin", {"one", "four"}, "host0:/");
     CHECK(deci4p::size_of(p) == p.size() && deci4p::source(p) == 0x4000 && deci4p::destination(p) == 0x8000 &&
           deci4p::protocol(p) == 0x24000);
@@ -299,7 +298,7 @@ Bytes from_kit(std::uint32_t protocol, const Bytes& body) {
 }
 
 // A program from its start to its end, as the tool sees it.
-void kit_tool_runs() {
+TEST(kit_tool_runs) {
     const std::filesystem::path dir = scratch_dir("kit_tool_runs");
     Program::fill(dir);
     std::vector<std::string> lines, notes;
@@ -365,15 +364,3 @@ void kit_tool_runs() {
 }
 
 }  // namespace
-
-void register_kit_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["drfp_reads"] = drfp_reads;
-    tests["drfp_pieces"] = drfp_pieces;
-    tests["drfp_stays_inside"] = drfp_stays_inside;
-    tests["drfp_writes"] = drfp_writes;
-    tests["drfp_read_only"] = drfp_read_only;
-    tests["drfp_directories"] = drfp_directories;
-    tests["drfp_unknown_code"] = drfp_unknown_code;
-    tests["loadp_spawn_packet"] = loadp_spawn_packet;
-    tests["kit_tool_runs"] = kit_tool_runs;
-}

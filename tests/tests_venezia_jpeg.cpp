@@ -376,7 +376,7 @@ constexpr std::initializer_list<std::pair<unsigned, unsigned>> kWhole = {{1, 1},
                                                                kHalf = {{2, 1}, {1, 1}, {1, 1}},
                                                                kQuarter = {{2, 2}, {1, 1}, {1, 1}}, kGrey = {{1, 1}};
 
-void jpeg() {
+TEST(venezia_jpeg) {
     std::mt19937 random(7);
     Console c;
     for (const auto& sampling : {kWhole, kHalf, kQuarter, kGrey}) {
@@ -388,7 +388,7 @@ void jpeg() {
     }
 }
 
-void jpeg_progressive() {
+TEST(venezia_jpeg_progressive) {
     std::mt19937 random(8);
     Console c;
     for (const auto& sampling : {kWhole, kHalf, kQuarter, kGrey}) {
@@ -398,7 +398,7 @@ void jpeg_progressive() {
 }
 
 // The stream comes in pieces: the firmware says how much of its small buffer is free, and where.
-void jpeg_in_pieces() {
+TEST(venezia_jpeg_in_pieces) {
     constexpr std::int32_t kHeaderDone = static_cast<std::int32_t>(0x8065'0063),
                            kMore = static_cast<std::int32_t>(0x8065'0064);
     std::mt19937 random(9);
@@ -446,7 +446,7 @@ void jpeg_in_pieces() {
 }
 
 // Colours, by JFIF's formula, on one core or on two.
-void jpeg_colours() {
+TEST(venezia_jpeg_colours) {
     std::mt19937 random(10);
     Console c;
     constexpr unsigned kWidth = 64, kHeight = 72, kPitch = 80, kArea = kWidth * kHeight;
@@ -477,7 +477,7 @@ void jpeg_colours() {
 }
 
 // The firmware's encoder: what it wrote is a picture like the first one.
-void jpeg_encoder() {
+TEST(venezia_jpeg_encoder) {
     Console c;
     constexpr unsigned kWidth = 112, kHeight = 80;
     for (const bool half : {false, true})
@@ -516,11 +516,3 @@ void jpeg_encoder() {
 }
 
 }  // namespace
-
-void register_venezia_jpeg_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_jpeg"] = jpeg;
-    tests["venezia_jpeg_progressive"] = jpeg_progressive;
-    tests["venezia_jpeg_in_pieces"] = jpeg_in_pieces;
-    tests["venezia_jpeg_colours"] = jpeg_colours;
-    tests["venezia_jpeg_encoder"] = jpeg_encoder;
-}

@@ -3,7 +3,6 @@
 // (uofw's sysmem). The programs are ours.
 #include <cstring>
 #include <functional>
-#include <map>
 #include <memory>
 #include <string>
 
@@ -64,7 +63,7 @@ struct Rig {
     void go(const std::function<void(Asm&)>& body) { run(body, code); }  // where no code has been
 };
 
-void allegrex_caches_data() {
+TEST(allegrex_caches_data) {
     Rig r;
     r.poke(kData, 1);
     r.poke(kData + 4, 2);
@@ -118,7 +117,7 @@ void allegrex_caches_data() {
     CHECK(r.cpu.gpr[t1] == 0x33);
 }
 
-void allegrex_caches_lines() {
+TEST(allegrex_caches_lines) {
     Rig r;
     for (unsigned n = 0; n < 4; n++)
         r.poke(kData + n * kWay, 0x100 + n);
@@ -185,7 +184,7 @@ void allegrex_caches_lines() {
 }
 
 // What a kernel does with the tags: it writes back what is changed, asks whether an address is there, and drops all.
-void allegrex_caches_tags() {
+TEST(allegrex_caches_tags) {
     Rig r;
     for (unsigned n = 0; n < 3; n++)
         r.poke(kData + n * 0x40, 0x100 + n);
@@ -250,7 +249,7 @@ void allegrex_caches_tags() {
     CHECK(r.cpu.gpr[t1] == 0x102 && !(r.cpu.gpr[t2] >> 19 & 1) && !(r.cpu.gpr[t3] >> 19 & 1));
 }
 
-void allegrex_caches_code() {
+TEST(allegrex_caches_code) {
     // A function that gives a number, and another over it.
     const auto run = [](std::uint32_t around, const std::function<void(Asm&)>& step) {
         Rig r;
@@ -305,7 +304,7 @@ void allegrex_caches_code() {
     CHECK(r.cpu.gpr[v0] == 7);
 }
 
-void allegrex_caches_stops() {
+TEST(allegrex_caches_stops) {
     const auto stops = [](const std::function<void(Asm&)>& body) {
         Rig r;
         r.cpu.gpr[s0] = 0x88200000;  // behind the memory
@@ -337,13 +336,3 @@ void allegrex_caches_stops() {
 }
 
 }  // namespace
-
-void register_allegrex_caches_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(allegrex_caches_data);
-    T(allegrex_caches_lines);
-    T(allegrex_caches_tags);
-    T(allegrex_caches_code);
-    T(allegrex_caches_stops);
-#undef T
-}

@@ -23,7 +23,7 @@ bool near_to(double clocks, double microseconds, double part) {
 
 // Microseconds of an own program on the kit, from the end of the scene's commands to the word that
 // the GPU writes after its geometry, and from there to the one after its picture.
-void gpu_time_as_measured() {
+TEST(gpu_time_as_measured) {
     constexpr unsigned kWidth = 960, kHeight = 544;
     constexpr double kAll = kWidth * kHeight, kCovered = 557;  // tiles of the two triangles of a sheet
     struct Bare {
@@ -124,7 +124,7 @@ void gpu_time_as_measured() {
           near_to(static_cast<double>(transfer_clocks(kPixels, 0, false, true)), 2456 - kDriver, 0.05));
 }
 
-void gpu_time_vertices_fetched() {
+TEST(gpu_time_vertices_fetched) {
     CHECK(vertices_fetched({}) == 0);
     CHECK(vertices_fetched(Words{0, 1, 2, 0, 1, 2, 2, 1, 3}) == 4);
     Words order(13);
@@ -135,7 +135,7 @@ void gpu_time_vertices_fetched() {
     CHECK(vertices_fetched(order) == 14);
 }
 
-void gpu_parts_together() {
+TEST(gpu_parts_together) {
     Scheduler scheduler;
     GpuParts parts(scheduler, [&] { return scheduler.now(); });
     parts.set_clock(100'000'000);  // 10,000 ps
@@ -182,7 +182,7 @@ void gpu_parts_together() {
 }
 
 // What the renderer makes of a scene's shapes: a sheet over a part of the picture, and shapes that nobody sees.
-void gpu_time_of_pictures() {
+TEST(gpu_time_of_pictures) {
     const auto sheet = [](float right, float bottom, float w = 1) {
         Words out;
         for (const auto& [x, y] : {std::pair{-1.0f, 1.0f}, {right, 1.0f}, {-1.0f, bottom}, {right, bottom}})
@@ -215,7 +215,7 @@ void gpu_time_of_pictures() {
 
 // Commands of the driver's: what a transfer leaves behind is not there before its time, and to be
 // forgotten waits until it is.
-void gpu_time_kick() {
+TEST(gpu_time_kick) {
     World w;
     Diagnostics diag;
     Scheduler scheduler;
@@ -282,11 +282,3 @@ void gpu_time_kick() {
 }
 
 }  // namespace
-
-void register_gpu_time_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_time_as_measured"] = gpu_time_as_measured;
-    tests["gpu_time_vertices_fetched"] = gpu_time_vertices_fetched;
-    tests["gpu_parts_together"] = gpu_parts_together;
-    tests["gpu_time_of_pictures"] = gpu_time_of_pictures;
-    tests["gpu_time_kick"] = gpu_time_kick;
-}

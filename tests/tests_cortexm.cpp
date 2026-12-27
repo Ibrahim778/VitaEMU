@@ -3,7 +3,6 @@
 #include <array>
 #include <cstdio>
 #include <functional>
-#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -91,7 +90,7 @@ void check(const std::vector<Case>& cases) {
 
 // ---------------------------------------------------------------- data processing
 
-void moves_and_arithmetic() {
+TEST(cortexm_moves_and_arithmetic) {
     check({
         {OP(movs(0, 0)), 0, 0, 0, kZ},
         {OP(movs(0, 0)), 0, 0, 0, kZ | kC, kC},  // the carry stays
@@ -165,7 +164,7 @@ void moves_and_arithmetic() {
     });
 }
 
-void logic_and_shifts() {
+TEST(cortexm_logic_and_shifts) {
     check({
         {[](Asm& a) {
              a.mov(0, 1);
@@ -260,7 +259,7 @@ void logic_and_shifts() {
 }
 
 // ThumbExpandImm_C.
-void modified_immediates() {
+TEST(cortexm_modified_immediates) {
     check({
         {OP(dp_imm(ORR, true, 0, 15, 0x0AB)), 0, 0, 0xAB, kC, kC},  // the carry stays
         {OP(dp_imm(ORR, false, 0, 15, 0x1AB)), 0, 0, 0x00AB00AB, 0},
@@ -285,7 +284,7 @@ void modified_immediates() {
     });
 }
 
-void bit_fields_and_extends() {
+TEST(cortexm_bit_fields_and_extends) {
     check({
         {[](Asm& a) {
              a.mov(0, 1);
@@ -318,7 +317,7 @@ void bit_fields_and_extends() {
     });
 }
 
-void multiply_and_divide() {
+TEST(cortexm_multiply_and_divide) {
     check({
         {[](Asm& a) {
              a.mov(0, 1);
@@ -356,7 +355,7 @@ void fill(Rig& rig) {
         rig.ram[kData - kRam + k] = static_cast<std::uint8_t>(0x81 + k);
 }
 
-void loads_and_stores() {
+TEST(cortexm_loads_and_stores) {
     Rig rig;
     fill(rig);
     program(rig,
@@ -391,7 +390,7 @@ void loads_and_stores() {
     CHECK(more.ram[kData - kRam + 29] == 0x44 && more.ram[kData - kRam + 30] == 0x9F);
 }
 
-void literals_and_addresses() {
+TEST(cortexm_literals_and_addresses) {
     // Both at an address that is 2 more than a multiple of 4.
     Rig rig;
     program(rig, [](Asm& a) {
@@ -412,7 +411,7 @@ void literals_and_addresses() {
     CHECK(rig.r(4) == kMain + 24 && rig.r(5) == kMain + 40);
 }
 
-void wide_loads_and_stores() {
+TEST(cortexm_wide_loads_and_stores) {
     Rig rig;
     fill(rig);
     program(rig,
@@ -455,7 +454,7 @@ void wide_loads_and_stores() {
     CHECK(more.mem32(kData + 0x20) == 0xCAFEF00D);
 }
 
-void load_and_store_several() {
+TEST(cortexm_load_and_store_several) {
     Rig rig;
     fill(rig);
     program(rig,
@@ -485,7 +484,7 @@ void load_and_store_several() {
     CHECK(more.r(6) == kData + 48 && more.mem32(kData + 52) == 3);
 }
 
-void push_pop_and_sp() {
+TEST(cortexm_push_pop_and_sp) {
     Rig rig;
     program(rig,
             [](Asm& a) {
@@ -512,7 +511,7 @@ void push_pop_and_sp() {
     CHECK(rig.r(13) == kStack + 0x100 && rig.r(11) == kStack + 0x100);
 }
 
-void load_and_store_double() {
+TEST(cortexm_load_and_store_double) {
     Rig rig;
     fill(rig);
     program(rig,
@@ -550,7 +549,7 @@ void load_and_store_double() {
 
 // Whether B<c>, B<c>.W and an IT block agree on each condition, for every setting of the flags
 // that subtraction of small numbers can give.
-void conditions() {
+TEST(cortexm_conditions) {
     // lhs, rhs, and the flags of lhs - rhs
     const std::uint32_t pairs[][3] = {
         {0, 0, kZ | kC}, {1, 0, kC}, {0, 1, kN}, {0x80000000, 1, kC | kV}, {0x7FFFFFFF, 0xFFFFFFFF, kN | kV}};
@@ -582,7 +581,7 @@ void conditions() {
     }
 }
 
-void branches_and_calls() {
+TEST(cortexm_branches_and_calls) {
     Rig rig;
     program(rig, [](Asm& a) {
         a.movs(0, 0);
@@ -658,7 +657,7 @@ void branches_and_calls() {
     CHECK(loads.r(4) == 1 && loads.r(5) == 2 && loads.r(13) == kData + 8);
 }
 
-void if_then() {
+TEST(cortexm_if_then) {
     Rig rig;
     program(rig, [](Asm& a) {
         a.movs(0, 0);
@@ -763,7 +762,7 @@ void if_then() {
 
 // ---------------------------------------------------------------- what stops
 
-void unknown_encodings() {
+TEST(cortexm_unknown_encodings) {
     const std::vector<std::pair<unsigned, unsigned>> narrow_and_wide = {
         {0xDE00, 0},      {0xDF00, 0},      {0xBA00, 0},      {0xBF10, 0},      {0xBF40, 0},      {0xB650, 0},
         {0xB661, 0},      {0xC103, 0},      {0x4704, 0},      {0xE8D0, 0xF000}, {0xF3EF, 0x8000}, {0xF380, 0x8800},
@@ -789,7 +788,7 @@ void unknown_encodings() {
     }
 }
 
-void faults() {
+TEST(cortexm_faults) {
     stops("guest failure", [](Asm& a) { a.bkpt(3); });
     stops("guest failure", [](Asm& a) { a.ldm(1, 0x0C); }, 0, {{1, kData + 2}});
     stops("guest failure", [](Asm& a) { a.stm(1, 0x0C); }, 0, {{1, kData + 2}});
@@ -824,7 +823,7 @@ void faults() {
     CHECK(after.reason == StopReason::Fault && after.cycles == 0 && rig.cpu.instructions() == 1);
 }
 
-void code_in_ram_and_flash() {
+TEST(cortexm_code_in_ram_and_flash) {
     Rig rig;
     Asm in_ram(kRam + 0x1000);
     in_ram.movs(0, 9);
@@ -865,7 +864,7 @@ void code_in_ram_and_flash() {
 
 // ---------------------------------------------------------------- the peripherals' side
 
-void bit_band() {
+TEST(cortexm_bit_band) {
     Rig rig;
     rig.dev->words[1] = 0x100;
     program(rig,
@@ -881,7 +880,7 @@ void bit_band() {
     CHECK((rig.dev->log == std::vector<std::string>{"r4/4", "w4/4", "r4/4", "r4/4", "r4/4", "r4/4", "w4/4"}));
 }
 
-void ends_a_run() {
+TEST(cortexm_ends_a_run) {
     Rig rig;
     rig.dev->end_on_write = true;
     rig.main([](Asm& a) {
@@ -899,7 +898,7 @@ void ends_a_run() {
 
 // ---------------------------------------------------------------- cycles and slices
 
-void cycles() {
+TEST(cortexm_cycles) {
     Rig rig;
     rig.main([](Asm& a) {
         a.movs(0, 1);                           // 1
@@ -932,7 +931,7 @@ void cycles() {
 }
 
 // The same whether it runs at once or instruction by instruction, interrupts included.
-void slices() {
+TEST(cortexm_slices) {
     const auto set_up = [](Rig& rig) {
         rig.handler(15, [](Asm& a) {
             a.load32(0, kData);
@@ -1004,7 +1003,7 @@ void line_write(Asm& a, std::uint32_t what, unsigned line) {
 }
 void raise(Asm& a, unsigned line) { line_write(a, kPulse, line); }
 
-void entry_and_return() {
+TEST(cortexm_entry_and_return) {
     Rig rig;
     rig.handler(16 + 6, [](Asm& a) {
         a.nop();
@@ -1052,7 +1051,7 @@ void entry_and_return() {
 }
 
 // An interrupt in the middle of an IT block: the handler runs without it, and it goes on after.
-void interrupted_if_then() {
+TEST(cortexm_interrupted_if_then) {
     Rig rig;
     rig.handler(16, [](Asm& a) {
         a.movs(5, 1);  // the block is not the handler's: this runs and sets flags
@@ -1103,7 +1102,7 @@ std::string nesting(std::uint32_t first_priority, std::uint32_t second_priority,
     return record(rig);
 }
 
-void priorities_and_nesting() {
+TEST(cortexm_priorities_and_nesting) {
     CHECK(nesting(0x80, 0x40, 0) == "abc");
     CHECK(nesting(0x40, 0x80, 0) == "acb");
     CHECK(nesting(0x80, 0x80, 0) == "acb");  // equal does not preempt
@@ -1116,7 +1115,7 @@ void priorities_and_nesting() {
 
 // Both pending at once: the lower priority value first, and of equals the lower number, the
 // second entered without unstacking.
-void pending_together() {
+TEST(cortexm_pending_together) {
     for (const auto& [ipr, order] :
          {std::pair<std::uint32_t, const char*>{0x40400000, "ab"}, {0x40800000, "ba"}, {0x80400000, "ab"}}) {
         Rig rig;
@@ -1156,7 +1155,7 @@ void pending_together() {
     CHECK((rig.cpu.xpsr() & 0x1FF) == 0 && rig.r(13) == kStack);
 }
 
-void lines_and_masks() {
+TEST(cortexm_lines_and_masks) {
     // A line that stays high is pending again when its handler returns.
     Rig rig;
     rig.handler(16 + 42, [](Asm& a) {
@@ -1228,7 +1227,7 @@ void lines_and_masks() {
     CHECK(back.r(6) == 0x00305070 && back.r(7) == 0 && back.r(8) == 0x70);
 }
 
-void primask_in_a_handler() {
+TEST(cortexm_primask_in_a_handler) {
     Rig rig;
     rig.handler(16, [](Asm& a) {
         a.push(0, true);
@@ -1251,7 +1250,7 @@ void primask_in_a_handler() {
     CHECK(record(rig) == "abc");
 }
 
-void bad_returns() {
+TEST(cortexm_bad_returns) {
     const auto with = [](std::uint32_t value) {
         Rig rig;
         rig.handler(16, [&](Asm& a) {
@@ -1315,7 +1314,7 @@ void ticking(Rig& rig, std::uint32_t reload, std::uint32_t control, F&& after) {
     });
 }
 
-void systick() {
+TEST(cortexm_systick) {
     Rig rig;
     ticking(rig, 99, 7, [](Asm& a) {
         a.ldr(2, 0, 8);  // the count, one cycle on
@@ -1377,7 +1376,7 @@ void systick() {
     CHECK(stopped.r(2) == 0 && stopped.cpu.cycles_to_systick() == UINT64_MAX && record(stopped) == "");
 }
 
-void wait_for_interrupt() {
+TEST(cortexm_wait_for_interrupt) {
     Rig rig;
     rig.handler(16 + 5, [](Asm& a) {
         note(a, 'x');
@@ -1407,7 +1406,7 @@ void wait_for_interrupt() {
     CHECK(rig.run(20).reason == StopReason::Budget && record(rig) == "x" && rig.r(3) == 2);
 }
 
-void wait_for_event() {
+TEST(cortexm_wait_for_event) {
     Rig rig;
     rig.handler(16 + 5, [](Asm& a) { a.bx(14); });
     rig.main([](Asm& a) {
@@ -1453,7 +1452,7 @@ void wait_for_event() {
     CHECK(early.r(3) == 1);
 }
 
-void deep_sleep() {
+TEST(cortexm_deep_sleep) {
     Rig rig;
     ticking(rig, 99, 7, [](Asm& a) {
         set_word(a, kScr, 4);
@@ -1471,7 +1470,7 @@ void deep_sleep() {
     CHECK(rig.cpu.sleeping());  // not enabled
 }
 
-void system_control() {
+TEST(cortexm_system_control) {
     Rig rig;
     program(rig, [](Asm& a) {
         a.load32(0, 0xE000ED08);
@@ -1549,7 +1548,7 @@ void system_control() {
     CHECK(reset.r(13) == kStack && reset.cpu.pc() == kMain);
 }
 
-void unknown_registers() {
+TEST(cortexm_unknown_registers) {
     const auto read = [](std::uint32_t address) {
         stops("unknown register", [](Asm& a) { a.ldr(2, 1); }, 0, {{1, address}});
     };
@@ -1667,7 +1666,7 @@ Walk walk(ByteSpan code) {
     return result;
 }
 
-void walk_images() {
+TEST(cortexm_walk_images) {
     const std::filesystem::path dir = std::filesystem::path(env_or_skip("VITAEMU_FW_365")) / "PUP_dec";
     for (const unsigned image : {0u, 1u}) {
         const std::filesystem::path file = dir / ("motionC-0" + std::to_string(image) + ".bin");
@@ -1693,43 +1692,3 @@ void walk_images() {
 }
 
 }  // namespace
-
-void register_cortexm_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests["cortexm_" #name] = name
-    T(moves_and_arithmetic);
-    T(logic_and_shifts);
-    T(modified_immediates);
-    T(bit_fields_and_extends);
-    T(multiply_and_divide);
-    T(loads_and_stores);
-    T(literals_and_addresses);
-    T(wide_loads_and_stores);
-    T(load_and_store_several);
-    T(push_pop_and_sp);
-    T(load_and_store_double);
-    T(conditions);
-    T(branches_and_calls);
-    T(if_then);
-    T(unknown_encodings);
-    T(faults);
-    T(code_in_ram_and_flash);
-    T(bit_band);
-    T(ends_a_run);
-    T(cycles);
-    T(slices);
-    T(entry_and_return);
-    T(interrupted_if_then);
-    T(priorities_and_nesting);
-    T(pending_together);
-    T(lines_and_masks);
-    T(primask_in_a_handler);
-    T(bad_returns);
-    T(systick);
-    T(wait_for_interrupt);
-    T(wait_for_event);
-    T(deep_sleep);
-    T(system_control);
-    T(unknown_registers);
-    T(walk_images);
-#undef T
-}

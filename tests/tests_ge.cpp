@@ -6,7 +6,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <random>
 #include <vector>
@@ -19,7 +18,7 @@ using namespace vitaemu::ge_test;
 
 namespace {
 
-void ge_lists() {
+TEST(ge_lists) {
     Rig rig;
     Ge& ge = *rig.ge;
     bool line = false;
@@ -120,7 +119,7 @@ void ge_lists() {
     CHECK(ge.read(0x100, 4) == 0 && rig.scheduler.until_next_event() == UINT64_MAX);
 }
 
-void ge_branches() {
+TEST(ge_branches) {
     // BBOX says whether a box could be seen; BJUMP jumps when it could not.
     for (const bool through : {false, true})
         for (const float x : {0.0f, 5000.0f}) {
@@ -153,7 +152,7 @@ void ge_branches() {
           }).find("does not end") != std::string::npos);
 }
 
-void ge_commands() {
+TEST(ge_commands) {
     // Every command number either does something or stops with its name.
     unsigned stopped = 0;
     for (unsigned n = 0; n < 256; n++) {
@@ -204,7 +203,7 @@ void ge_commands() {
           }).find("no memory") != std::string::npos);
 }
 
-void ge_shapes() {
+TEST(ge_shapes) {
     Rig rig;
     rig.clear(0);
     // A rectangle covers the pixels whose centres are inside it.
@@ -267,7 +266,7 @@ void ge_shapes() {
     CHECK(rig.rgb(10, 10) == 0xFF0000 && rig.rgb(1, 1) == 0xFF0000);
 }
 
-void ge_depth_and_formats() {
+TEST(ge_depth_and_formats) {
     Rig rig;
     // Depth: a pixel passes by the function chosen, and is written if the mask lets it.
     rig.clear(0, 7, 0);
@@ -323,7 +322,7 @@ void ge_depth_and_formats() {
     }
 }
 
-void ge_vertex_formats() {
+TEST(ge_vertex_formats) {
     // Positions of 8 and 16 bits are fractions; colours of 16 bits; indices of 8 and 16.
     const auto where = [](Rig& r) { return r.count(kRed); };
     {
@@ -402,7 +401,7 @@ void ge_vertex_formats() {
     }
 }
 
-void ge_transform() {
+TEST(ge_transform) {
     const std::vector<Flat> square = {{kWhite, -0.5f, 0.5f, 0}, {kWhite, 0.5f, 0.5f, 0}, {kWhite, -0.5f, -0.5f, 0}};
     const std::uint32_t type = kColor | kPosF;
     const auto at = [](Rig& r) {
@@ -508,7 +507,7 @@ void ge_transform() {
     }
 }
 
-void ge_lights() {
+TEST(ge_lights) {
     // A square facing the eye, lit; the colour at its middle.
     const auto lit = [](const std::function<void(Rig&)>& set) {
         Rig rig;
@@ -609,7 +608,7 @@ void ge_lights() {
     CHECK(rig.rgb(240, 136) == 0x00FF00);
 }
 
-void ge_textures() {
+TEST(ge_textures) {
     // Each format, read through a sprite of one texel to the pixel.
     const auto shown = [](unsigned format, const std::vector<std::uint8_t>& bytes,
                           const std::function<void(Rig&)>& more) {
@@ -772,7 +771,7 @@ void ge_textures() {
           }) != "");
 }
 
-void ge_sampling() {
+TEST(ge_sampling) {
     // A texture of two texels by two, drawn large.
     const std::vector<std::uint32_t> four = {0xFF000000, 0xFF0000FF, 0xFF00FF00, 0xFF0000FF};
     const auto draw = [&](unsigned filter, std::uint32_t wrap, float to) {
@@ -882,7 +881,7 @@ void ge_sampling() {
     CHECK(function(0 | 1 << 16) == 0x0040C0);
 }
 
-void ge_pixels() {
+TEST(ge_pixels) {
     // One pixel over a ground; what comes out.
     const auto over = [](std::uint32_t ground, std::uint32_t color, const std::function<void(Rig&)>& set) {
         Rig rig;
@@ -978,7 +977,7 @@ void ge_pixels() {
     }
 }
 
-void ge_transfer() {
+TEST(ge_transfer) {
     Rig rig;
     std::vector<std::uint32_t> source(16 * 4);
     for (unsigned n = 0; n < source.size(); n++)
@@ -1009,7 +1008,7 @@ void ge_transfer() {
     CHECK(rig.bus.read(back + 0x100, 4, v) && v == source[1]);
 }
 
-void ge_render_to_texture() {
+TEST(ge_render_to_texture) {
     // What is drawn is what a later primitive samples, whether it came from another buffer or
     // from the one being drawn.
     Rig rig;
@@ -1061,7 +1060,7 @@ void ge_render_to_texture() {
           }).find("mirror") != std::string::npos);
 }
 
-void ge_curves() {
+TEST(ge_curves) {
     // A flat patch of control points that spans a square: the surface is the square.
     const auto points = [](unsigned n) {
         std::vector<Flat> v;
@@ -1157,7 +1156,7 @@ void scene(Rig& rig, unsigned seed, bool aliased) {
     }
 }
 
-void ge_workers() {
+TEST(ge_workers) {
     // The bytes of the video RAM are the same with any number of workers, also where frame and
     // depth buffer are the same memory.
     for (const bool aliased : {false, true}) {
@@ -1181,7 +1180,7 @@ void ge_workers() {
 
 // An engine that draws nothing, or little, has no threads: a console's stays like that until
 // a title starts. 8192 pixels in one go are the least that is shared.
-void ge_workers_when_needed() {
+TEST(ge_workers_when_needed) {
     Rig rig(3);
     CHECK(rig.ge->workers() == 3 && !rig.ge->has_threads());
     rig.rect(0, 0, 128, 63, 0x112233);
@@ -1195,7 +1194,7 @@ void ge_workers_when_needed() {
 
 // With take_time: a sprite over the whole screen, as four of them were timed on a PSP (PPSSPP's page on the bus),
 // with the bus at 111 MHz.
-void ge_takes_time() {
+TEST(ge_takes_time) {
     const auto milliseconds = [](int what) {  // 0 filled, 1 blended, 2 from the video RAM, 3 from memory
         Rig rig;
         rig.ge->take_time([] { return 111'000'000; });
@@ -1228,7 +1227,7 @@ void ge_takes_time() {
 }
 
 // Which lines the texture cache brings.
-void ge_texture_cache() {
+TEST(ge_texture_cache) {
     const auto swizzled = GeTextureClock::level(3, true, false), linear = GeTextureClock::level(3, false, false);
     CHECK(swizzled.line < linear.line && GeTextureClock::level(3, false, true).line < swizzled.line);
     struct Shape {
@@ -1280,7 +1279,7 @@ void ge_texture_cache() {
 }
 
 // The picture is the same, whatever it is timed with.
-void ge_timed_pictures() {
+TEST(ge_timed_pictures) {
     for (const bool aliased : {false, true}) {
         Rig timed(3), other(3);
         timed.ge->take_time([] { return 111'000'000; });
@@ -1353,32 +1352,9 @@ void speed_of(bool exact) {
         rig.list.clear();
     }
 }
-void ge_speed() {
+MANUAL_TEST(ge_speed) {
     speed_of(false);
     speed_of(true);
 }
 
 }  // namespace
-
-void register_ge_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["ge_lists"] = ge_lists;
-    tests["ge_branches"] = ge_branches;
-    tests["ge_commands"] = ge_commands;
-    tests["ge_shapes"] = ge_shapes;
-    tests["ge_depth_and_formats"] = ge_depth_and_formats;
-    tests["ge_vertex_formats"] = ge_vertex_formats;
-    tests["ge_transform"] = ge_transform;
-    tests["ge_lights"] = ge_lights;
-    tests["ge_textures"] = ge_textures;
-    tests["ge_sampling"] = ge_sampling;
-    tests["ge_pixels"] = ge_pixels;
-    tests["ge_transfer"] = ge_transfer;
-    tests["ge_render_to_texture"] = ge_render_to_texture;
-    tests["ge_curves"] = ge_curves;
-    tests["ge_workers"] = ge_workers;
-    tests["ge_takes_time"] = ge_takes_time;
-    tests["ge_texture_cache"] = ge_texture_cache;
-    tests["ge_timed_pictures"] = ge_timed_pictures;
-    tests["ge_workers_when_needed"] = ge_workers_when_needed;
-    tests["ge_speed"] = ge_speed;
-}

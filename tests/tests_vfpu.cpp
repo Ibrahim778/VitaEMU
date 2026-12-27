@@ -117,7 +117,7 @@ int expected_single(int name, int size, int i) {
     return turned ? Asm::S(m, along, c) : Asm::S(m, c, along);
 }
 
-void vfpu_register_names() {
+TEST(vfpu_register_names) {
     for (int size = 1; size <= 4; size++)
         for (int name = 0; name < 128; name++) {
             Rig rig;
@@ -153,7 +153,7 @@ void vfpu_register_names() {
         }
 }
 
-void vfpu_loads_and_moves() {
+TEST(vfpu_loads_and_moves) {
     Rig rig;
     for (int i = 0; i < 16; i++)
         rig.poke(kData + 4 * i, 100 + i);
@@ -218,7 +218,7 @@ void vfpu_loads_and_moves() {
     }
 }
 
-void vfpu_arithmetic() {
+TEST(vfpu_arithmetic) {
     Rig rig;
     rig.column(0, 0, 8, 6, -4, 9);
     rig.column(0, 1, 2, -3, 4, 0.5f);
@@ -304,7 +304,7 @@ constexpr std::uint32_t absolute(int i) { return 1u << (8 + i); }
 constexpr std::uint32_t constant(int i) { return 1u << (12 + i); }
 constexpr std::uint32_t negate(int i) { return 1u << (16 + i); }
 
-void vfpu_prefixes() {
+TEST(vfpu_prefixes) {
     Rig rig;
     rig.column(0, 0, 1, -2, 3, -4);
     rig.column(0, 1, 10, 20, 30, 40);
@@ -354,7 +354,7 @@ void vfpu_prefixes() {
     CHECK(rig.column_is(3, 2, {-2, 1, 3, -4}));
 }
 
-void vfpu_compare_and_move() {
+TEST(vfpu_compare_and_move) {
     Rig rig;
     rig.column(0, 0, 1, 5, 3, std::bit_cast<float>(0x7FC00000u));
     rig.column(0, 1, 2, 4, 3, 0);
@@ -416,7 +416,7 @@ void vfpu_compare_and_move() {
         }
 }
 
-void vfpu_conversions() {
+TEST(vfpu_conversions) {
     Rig rig;
     rig.column(0, 0, 2.5f, -2.5f, 3e9f, -0.75f);
     program(rig, [](Asm& a) {
@@ -486,7 +486,7 @@ void vfpu_conversions() {
     CHECK(word(4, 2, 0) == 0x07E0001F && word(4, 2, 1) == 0xF8008410);
 }
 
-void vfpu_matrices() {
+TEST(vfpu_matrices) {
     // vrot builds the rotation by a quarter turn times 1/3 and its inverse; their product
     // is the identity, and vtfm agrees with the columns' dot products.
     Rig rig;
@@ -553,7 +553,7 @@ void vfpu_matrices() {
     CHECK(other.column_is(5, 2, {8, 16, 24, 16 - 1 - 4 - 9}));  // q times q
 }
 
-void vfpu_functions() {
+TEST(vfpu_functions) {
     const auto f = [](std::uint32_t op, float x) {
         Rig rig;
         rig.set(Asm::S(0, 0, 0), x);
@@ -614,7 +614,7 @@ void vfpu_functions() {
 }
 
 // The same instructions with exact_vectors: which sum or product each is made of, and what differs from the other way.
-void vfpu_exact_instructions() {
+TEST(vfpu_exact_instructions) {
     struct Exact : Rig {
         Exact() { cpu.exact_vectors(true); }
         void bits(int m, int c, std::vector<std::uint32_t> values) {
@@ -731,7 +731,7 @@ void vfpu_exact_instructions() {
     CHECK(random.cpu.vfpu.ctrl[vfpuctrl::rcx0 + 3] == 0x3F800008);
 }
 
-void vfpu_control_and_stops() {
+TEST(vfpu_control_and_stops) {
     Rig rig;
     rig.cpu.vfpu.ctrl[vfpuctrl::cc] = 0x2A;
     rig.cpu.vfpu.v[Asm::S(0, 0, 1)] = 77;
@@ -772,18 +772,3 @@ void vfpu_control_and_stops() {
 }
 
 }  // namespace
-
-void register_vfpu_tests(std::map<std::string, std::function<void()>>& tests) {
-#define T(name) tests[#name] = name
-    T(vfpu_register_names);
-    T(vfpu_loads_and_moves);
-    T(vfpu_arithmetic);
-    T(vfpu_prefixes);
-    T(vfpu_compare_and_move);
-    T(vfpu_conversions);
-    T(vfpu_matrices);
-    T(vfpu_functions);
-    T(vfpu_exact_instructions);
-    T(vfpu_control_and_stops);
-#undef T
-}

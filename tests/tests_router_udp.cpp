@@ -38,7 +38,7 @@ constexpr std::uint32_t kGw = 0x0A560001, kMe = 0x0A560002, kFar = 0x5DB8D822, k
                         kServer = 0xC0A80101;
 constexpr std::uint32_t kHere = 0x7F000001;
 
-void test_name_filter() {
+TEST(name_filter) {
     for (const char* name :
          {"playstation.net", "a0.ww.np.dl.playstation.net", "PlayStation.NET", "AUTH.API.SONYENTERTAINMENTNETWORK.COM",
           "www.playstation.com", "x.playstation.org", "playstation.net.", "fus01.psp2.update.playstation.net",
@@ -179,7 +179,7 @@ struct Rig {
 
 Bytes bytes_of(ByteSpan s) { return Bytes(s.begin(), s.end()); }
 
-void test_refused() {
+TEST(router_udp_refused) {
     Rig rig;
     rig.world.refused = {{kFar, "the home network"}};
     rig.send(4000, kFar, 9, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
@@ -201,7 +201,7 @@ void test_refused() {
     CHECK(rig.dropped("UDP to this PC") == 1);
 }
 
-void test_forward() {
+TEST(router_udp_forward) {
     Rig rig;
     CHECK(!rig.udp.busy());
     rig.send(4000, kFar, 9, {1, 2, 3});
@@ -249,7 +249,7 @@ void test_forward() {
     CHECK(rig.got.size() == 10 && first->coming.empty());
 }
 
-void test_expiry() {
+TEST(router_udp_expiry) {
     Rig rig;
     rig.send(4000, kFar, 9, {1});
     const auto socket = rig.world.sockets[0];
@@ -279,7 +279,7 @@ void test_expiry() {
     CHECK(!rig.udp.busy() && rig.world.sockets[1]->closed && rig.world.sockets[2]->closed);
 }
 
-void test_limits() {
+TEST(router_udp_limits) {
     Rig rig;
     for (std::uint16_t port = 0; port < 128; port++)
         rig.send(static_cast<std::uint16_t>(1000 + port), kFar, 9, {1});
@@ -349,7 +349,7 @@ Bytes with_id(Bytes m, unsigned id) {
     return m;
 }
 
-void test_names_refused() {
+TEST(router_names_refused) {
     Rig rig;
     CHECK(rig.ask(query(0xBEEF, "Auth.API.PlayStation.net")));
     CHECK(rig.world.sockets.empty() && !rig.udp.busy());
@@ -383,7 +383,7 @@ void test_names_refused() {
     CHECK(past.world.sockets.at(0)->sent.size() == 2);
 }
 
-void test_names_forwarded() {
+TEST(router_names_forwarded) {
     Rig rig;
     // What follows the question goes on too, as it came.
     const Bytes asked = message(0xBEEF, 0x0100, qname("Example.com"), {9, 9, 9});
@@ -438,7 +438,7 @@ void test_names_forwarded() {
     CHECK(odd.world.sockets.empty() && !odd.udp.busy() && odd.dropped("written as no question is") == 1);
 }
 
-void test_names_strangers() {
+TEST(router_names_strangers) {
     Rig rig;
     CHECK(rig.ask(query(7, "example.com")));
     const auto socket = rig.world.sockets[0];
@@ -473,7 +473,7 @@ void test_names_strangers() {
     CHECK(rig.got.size() == 1);
 }
 
-void test_names_timeouts() {
+TEST(router_names_timeouts) {
     Rig rig;
     CHECK(rig.ask(query(7, "example.com")));
     const auto socket = rig.world.sockets[0];
@@ -515,7 +515,7 @@ Bytes noise(std::mt19937& random, std::size_t most) {
     return out;
 }
 
-void test_random() {
+TEST(router_udp_garbage) {
     std::mt19937 random(1);
     Rig rig;
     for (int i = 0; i < 20000; i++) {
@@ -551,7 +551,7 @@ void test_random() {
 }
 
 // The whole router with the made-up world: the parts are ticked by the machine's clock while they have something.
-void test_through_router() {
+TEST(router_udp_through) {
     Scheduler scheduler;
     std::vector<Bytes> got;
     auto owned = std::make_unique<FakeOutside>();
@@ -604,7 +604,7 @@ void test_through_router() {
 
 // The sockets.
 
-void test_outside_refusal() {
+TEST(outside_refusal) {
     const std::vector<std::uint32_t> own = {0xC0A80132, 0x52000001, 0xA9FE0909};
     const auto is = [&](std::uint32_t address, const char* closed, const char* open) {
         CHECK(net::refusal_of(address, own, false) == closed);
@@ -802,7 +802,7 @@ std::unique_ptr<Stream> connected(const Local& listener, Local& peer) {
     return stream;
 }
 
-void test_outside_streams() {
+TEST(outside_streams) {
     const auto outside = make_outside(false);  // starts the sockets
     const Local listener = Local::listener();
     Local peer;
@@ -857,7 +857,7 @@ std::pair<std::size_t, bool> drain(const Local& peer) {
     return {all.size(), n == 0};
 }
 
-void test_outside_closing() {
+TEST(outside_closing) {
     const auto outside = make_outside(false);
     const Local listener = Local::listener();
     const int small = 4096;  // the peers take little before they read
@@ -882,7 +882,7 @@ void test_outside_closing() {
     CHECK(got.first < taken && !got.second);
 }
 
-void test_outside_resets() {
+TEST(outside_resets) {
     const auto outside = make_outside(false);
     const Local listener = Local::listener();
     Local peer;
@@ -922,7 +922,7 @@ void test_outside_resets() {
     CHECK(stream->state() == State::Lost);
 }
 
-void test_outside_connect() {
+TEST(outside_connect) {
     const auto outside = make_outside(false);
     // Nobody listens: refused.
     Local closed = Local::bound(SOCK_STREAM);
@@ -965,7 +965,7 @@ void test_outside_connect() {
     }
 }
 
-void test_outside_datagrams() {
+TEST(outside_datagrams) {
     const auto outside = make_outside(false);
     const Local server = Local::bound(SOCK_DGRAM);
     auto socket = net::open_datagrams();
@@ -1010,23 +1010,3 @@ void test_outside_datagrams() {
 }
 
 }  // namespace
-
-void register_router_udp_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["name_filter"] = test_name_filter;
-    tests["router_udp_refused"] = test_refused;
-    tests["router_udp_forward"] = test_forward;
-    tests["router_udp_expiry"] = test_expiry;
-    tests["router_udp_limits"] = test_limits;
-    tests["router_udp_garbage"] = test_random;
-    tests["router_udp_through"] = test_through_router;
-    tests["router_names_refused"] = test_names_refused;
-    tests["router_names_forwarded"] = test_names_forwarded;
-    tests["router_names_strangers"] = test_names_strangers;
-    tests["router_names_timeouts"] = test_names_timeouts;
-    tests["outside_refusal"] = test_outside_refusal;
-    tests["outside_connect"] = test_outside_connect;
-    tests["outside_streams"] = test_outside_streams;
-    tests["outside_resets"] = test_outside_resets;
-    tests["outside_closing"] = test_outside_closing;
-    tests["outside_datagrams"] = test_outside_datagrams;
-}

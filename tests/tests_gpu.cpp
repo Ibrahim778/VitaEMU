@@ -20,7 +20,7 @@ using namespace vitaemu;
 using namespace gpu_test;
 
 namespace {
-void gpu_view() {
+TEST(gpu_view) {
     World w;
     GpuView view = w.view();
     const Words words{1, 2, 3, 4};
@@ -32,7 +32,7 @@ void gpu_view() {
     CHECK(w.bus.ram(kDram, 0x50'0000) && !w.bus.ram(kDram, 0x50'0001) && !w.bus.ram(0, 4));
 }
 // A program is known again by its words, wherever they lie.
-void gpu_programs_known() {
+TEST(gpu_programs_known) {
     World w;
     ProgramCache programs;
     UsseMachine machine;
@@ -97,7 +97,7 @@ void gpu_programs_known() {
     uniforms.back() = 0;
     CHECK(programs.settled(known, uniforms, machine).number != once.number && get(other).number != known.number);
 }
-void gpu_kept_tiles() {
+TEST(gpu_kept_tiles) {
     KeptTiles tiles;
     std::uint64_t now = 0;
     const auto words = [](std::uint32_t n, std::size_t size = 100) {
@@ -139,7 +139,7 @@ void gpu_kept_tiles() {
             }
     }
 }
-void gpu_workers() {
+TEST(gpu_workers) {
     for (const unsigned count : {1u, 4u}) {
         Workers workers(count);
         CHECK(workers.count() == count);
@@ -173,7 +173,7 @@ void gpu_workers() {
     }
 }
 
-void gpu_pds() {
+TEST(gpu_pds) {
     World w;
     // A load and a shader; then what fetches for a pixel.
     const auto once = w.small({kGpu, 0x0203, 0, 0, 0x1230, 2, 0, 0}, {0x0700'0103, 0x0704'0185});
@@ -232,7 +232,7 @@ TextureWords texture_words(std::uint32_t type, std::uint32_t format, unsigned wi
             0x8000'0000 | swizzle << 28};
 }
 
-void gpu_texture_layouts() {
+TEST(gpu_texture_layouts) {
     World w;
     GpuView view = w.view();
     TextureCache cache;
@@ -255,7 +255,7 @@ void gpu_texture_layouts() {
     CHECK(cache.get(view, texture_words(3, 0x0C, 60, 10, at)).pixel(1, 0) == 7);
 }
 
-void gpu_texture_formats() {
+TEST(gpu_texture_formats) {
     World w;
     GpuView view = w.view();
     const auto first = [&](std::uint32_t format, std::uint32_t swizzle, const Words& data) {
@@ -303,7 +303,7 @@ void gpu_texture_formats() {
           floats(0x0B, 4, 0) == (Four{1, 1, 1, 0}) && floats(0x0B, 6, 0) == (Four{0, 0, 0, 1}));
 }
 
-void gpu_texture_planes() {
+TEST(gpu_texture_planes) {
     World w;
     GpuView view = w.view();
     // 16 x 4: Y is 100, 101 and so on; Cb is 128 and 130 for the first squares, Cr is 128, 128, 138.
@@ -337,7 +337,7 @@ void gpu_texture_planes() {
     CHECK(throws<GpuUnknown>([&] { cache.get(view, texture_words(3, 0x91, 8, 4, at)); }));
 }
 
-void gpu_texture_sampling() {
+TEST(gpu_texture_sampling) {
     Texture t;
     t.width = t.height = 2;
     t.pixels = {0, 255, 255, 0};  // red, in a chequered pattern
@@ -352,7 +352,7 @@ void gpu_texture_sampling() {
 }
 
 // Eight pixels at once are the same as each alone, wherever they are and whatever is outside.
-void gpu_texture_eight_agree() {
+TEST(gpu_texture_eight_agree) {
     using Outside = Texture::Outside;
     std::mt19937 random(1);
     float u[64], v[64], levels[64], many[4][64], one[4][64];
@@ -440,7 +440,7 @@ void gpu_texture_eight_agree() {
 }
 
 // A texture whose memory changed is taken apart anew, with its smaller copies and its palette.
-void gpu_texture_changes() {
+TEST(gpu_texture_changes) {
     World w;
     GpuView view = w.view();
     TextureCache cache;
@@ -459,7 +459,7 @@ void gpu_texture_changes() {
 
 // A texture left to another thread, which has not come to it while many scenes were set up that
 // do not use it: the cache forgets it, the picture that has it does not.
-void gpu_texture_forgotten_meanwhile() {
+TEST(gpu_texture_forgotten_meanwhile) {
     World w;
     GpuView view = w.view();
     const std::uint32_t at = w.put(Words(1024, 5), 4096);
@@ -487,7 +487,7 @@ void gpu_texture_forgotten_meanwhile() {
 
 // A texture left to another thread, which fails there with its new memory half read: the next
 // scene must not take it for one that is up to date.
-void gpu_texture_failed_later() {
+TEST(gpu_texture_failed_later) {
     World w;
     GpuView view = w.view();
     const std::uint32_t at = w.put(Words(1024, 1), 4096);
@@ -511,7 +511,7 @@ void gpu_texture_failed_later() {
     CHECK(cache.get(view, words).pixel(0, 0) == 7);
 }
 
-void gpu_texture_levels() {
+TEST(gpu_texture_levels) {
     // 16 x 8 pixels and behind them their copies of 8 x 4, 4 x 2 and 2 x 1, each of one shade of red
     World w;
     GpuView view = w.view();
@@ -610,7 +610,7 @@ void gpu_texture_levels() {
 }
 
 // The registers, and the commands that the driver gives to the program that does not run here.
-void gpu_microkernel() {
+TEST(gpu_microkernel) {
     World w;
     Diagnostics diag;
     Picoseconds now = 0;
@@ -649,7 +649,7 @@ void gpu_microkernel() {
 }
 
 // A scene waits for what it reads, and the next scene of its target waits for it.
-void gpu_queue_order() {
+TEST(gpu_queue_order) {
     // A command with what no kick of the library has, or with more than there is room for, stops.
     for (const auto& [word, value] : {std::pair{1u, 0x83u},
                                       {1u, 0x4003u},
@@ -726,22 +726,3 @@ void gpu_queue_order() {
 }
 
 }  // namespace
-
-void register_gpu_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_view"] = gpu_view;
-    tests["gpu_workers"] = gpu_workers;
-    tests["gpu_programs_known"] = gpu_programs_known;
-    tests["gpu_kept_tiles"] = gpu_kept_tiles;
-    tests["gpu_pds"] = gpu_pds;
-    tests["gpu_texture_layouts"] = gpu_texture_layouts;
-    tests["gpu_texture_formats"] = gpu_texture_formats;
-    tests["gpu_texture_planes"] = gpu_texture_planes;
-    tests["gpu_texture_sampling"] = gpu_texture_sampling;
-    tests["gpu_texture_eight_agree"] = gpu_texture_eight_agree;
-    tests["gpu_texture_changes"] = gpu_texture_changes;
-    tests["gpu_texture_failed_later"] = gpu_texture_failed_later;
-    tests["gpu_texture_forgotten_meanwhile"] = gpu_texture_forgotten_meanwhile;
-    tests["gpu_texture_levels"] = gpu_texture_levels;
-    tests["gpu_microkernel"] = gpu_microkernel;
-    tests["gpu_queue_order"] = gpu_queue_order;
-}

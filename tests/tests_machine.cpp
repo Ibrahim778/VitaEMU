@@ -150,7 +150,7 @@ void load_int8_guest(CmepMachine& m, bool enable) {
     m.cpu.control_bus_write(2, enable ? 0x100 : 0);
 }
 
-void machine_int8_wakes_sleeper() {
+TEST(machine_int8_wakes_sleeper) {
     CmepMachine m(small());
     m.power_on();
     load_int8_guest(m, true);
@@ -190,7 +190,7 @@ void machine_int8_wakes_sleeper() {
 }
 
 // Asleep with no interrupt channel enabled is the end; with one enabled it is a wait.
-void machine_idle_vs_waiting() {
+TEST(machine_idle_vs_waiting) {
     CmepMachine m(small());
     m.power_on();
     load_int8_guest(m, false);
@@ -211,7 +211,7 @@ void machine_idle_vs_waiting() {
 
 // A Cmep reset is not a power-on: the processor and the Cmep's own blocks start again,
 // memory, key contents and the rest of the system stay.
-void machine_cmep_reset() {
+TEST(machine_cmep_reset) {
     CmepMachine m(small());
     m.power_on();
     // A machine that has been running.
@@ -272,7 +272,7 @@ void machine_cmep_reset() {
 
 // ---------------------------------------------------------------- key policy
 
-void key_policy_commands_order() {
+TEST(key_policy_commands_order) {
     Bytes policy(0x90, 0);
     wr32(policy, 0, (1u << 0) | (1u << 23) | (1u << 24));  // bank 2: only bits 0-23 count
     wr32(policy, 4, (1u << 7) | (1u << 8));                // bank 6: only bits 0-7
@@ -310,7 +310,7 @@ void key_policy_commands_order() {
 
 // ---------------------------------------------------------------- SMI modulus
 
-void swap_smi_modulus_cases() {
+TEST(swap_smi_modulus_cases) {
     const Bytes from = mixed(256, 1), to = mixed(256, 2);
     const Bytes filler = mixed(0x900, 3);
     const auto image_with = [&](std::initializer_list<std::pair<std::size_t, Bytes>> parts) {
@@ -366,7 +366,7 @@ void swap_smi_modulus_cases() {
 
 // ---------------------------------------------------------------- machine
 
-void machine_memory_map() {
+TEST(machine_memory_map) {
     {
         CmepMachine m(small());
         // One SRAM, seen at two addresses.
@@ -445,7 +445,7 @@ void machine_memory_map() {
 
 // The loader's first moves, by hand: random word, a Bigmac fill polled to its end,
 // the GPIO gate and reset, GPIO 0 pin 7, a keyring commit, a character on a UART.
-void machine_guest_sequence() {
+TEST(machine_guest_sequence) {
     CmepMachine m(small());
     std::vector<std::string> seen;
     m.on_event = [&](const MachineEvent& e) { seen.push_back(e.kind + " " + e.text); };
@@ -539,7 +539,7 @@ void machine_guest_sequence() {
     CHECK(first_word(0) == m.cpu.gpr[r2] && first_word(1) != m.cpu.gpr[r2]);
 }
 
-void machine_trace_masked() {
+TEST(machine_trace_masked) {
     CmepMachine m(small());
     std::vector<std::string> lines;
     m.diag.set_sink([&](const std::string& line) { lines.push_back(lower(line)); });
@@ -601,7 +601,7 @@ MachineKeys fake_machine_keys() {
 // first_loader's boot parameters for an ordinary start from the eMMC: word 0 is 0 (a
 // failed external-boot probe would leave 1, which second_loader refuses), word 7 holds
 // the key revision. The loader reads them through the read-out window.
-void stage0_boot_parameters_normal_boot() {
+TEST(stage0_boot_parameters_normal_boot) {
     const MachineKeys keys = fake_machine_keys();
     const Installed in;
     const LoadedLoader sk = run_stage0(*in.dev, in.console, keys.loader, LoaderName::SecureKernel);
@@ -635,7 +635,7 @@ std::uint32_t slot_status(CmepMachine& m, std::uint32_t slot) {
 
 // first_loader's second load: after a Cmep reset, the image the ARM posted is checked
 // and placed, and the boot parameters say it is a second start.
-void machine_stage0_reload_synthetic() {
+TEST(machine_stage0_reload_synthetic) {
     const MachineKeys keys = fake_machine_keys();
     const Installed in;
     const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
@@ -702,7 +702,7 @@ void machine_stage0_reload_synthetic() {
     CHECK(mem(m, cmepmap::sram, n) == sk.body);
 }
 
-void machine_stage0_reload_refusals() {
+TEST(machine_stage0_reload_refusals) {
     const MachineKeys keys = fake_machine_keys();
     const Installed in;
     const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
@@ -822,7 +822,7 @@ void machine_stage0_reload_refusals() {
 
 // The syscon's link as the machine wires it: SPI 0, the request line on GPIO 0 pin 3,
 // "answer ready" on pin 4.
-void machine_syscon_over_spi() {
+TEST(machine_syscon_over_spi) {
     const auto inputs = [] {
         SysconInputs in;
         in.nvs = Bytes(0xB60, 0x5A);
@@ -893,7 +893,7 @@ void machine_syscon_over_spi() {
     }
 }
 
-void machine_stage0_synthetic() {
+TEST(machine_stage0_synthetic) {
     const MachineKeys keys = fake_machine_keys();
     const Installed in;
     const LoadedLoader sl = run_stage0(*in.dev, in.console, keys.loader);
@@ -1012,7 +1012,7 @@ void machine_stage0_synthetic() {
     }
 }
 
-void machine_stage0_smi_swap() {
+TEST(machine_stage0_smi_swap) {
     const MachineKeys keys = fake_machine_keys();
     Bytes body = mixed(0x1200, 9);
     const Bytes stored = reversed(keys.smi_modulus);  // as a little-endian program holds it
@@ -1060,7 +1060,7 @@ std::vector<std::string> event_texts(CmepMachine& m) {
 // The state secure_kernel checks before it will run, after the real second_loader, a
 // Cmep reset and the second load (psp2 security/secure_kernel: mem_region.c,
 // setupKeyringAccessPermissions; dmac_rng.c, checkHardwareBootStateAndSocVersion).
-void secure_kernel_handover_state() {
+TEST(secure_kernel_handover_state) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1233,7 +1233,7 @@ std::vector<std::uint32_t> first_codes(CmepMachine& m) {
 
 // The real kernel's own checks are live: with a firmware-version slot that does not say
 // 3.65, it reports an error in place of "ready" and never enables its interrupt.
-void secure_kernel_refuses_wrong_state() {
+TEST(secure_kernel_refuses_wrong_state) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1257,7 +1257,7 @@ void secure_kernel_refuses_wrong_state() {
 // The same for a keyring slot whose flags are not what a Cmep reset leaves: here slot
 // 0x502 with its write permission already gone, by hand, after the second load. The
 // flags the kernel accepts in the acceptance test are therefore the reset rule's.
-void secure_kernel_refuses_wrong_flags() {
+TEST(secure_kernel_refuses_wrong_flags) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1279,7 +1279,7 @@ void secure_kernel_refuses_wrong_flags() {
 
 // The 3.65 second_loader, unmodified, from stage 0 to its success exit: the kernel
 // boot loader authenticated, decrypted and in memory, the ARM released from reset.
-void second_loader_reaches_success() {
+TEST(second_loader_reaches_success) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1439,7 +1439,7 @@ void second_loader_reaches_success() {
 
 // The update installed for console A does not start on console B: the loader on the
 // eMMC is under A's keys, and stage 0 says which check failed.
-void second_loader_fails_on_other_console() {
+TEST(second_loader_fails_on_other_console) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1463,7 +1463,7 @@ void second_loader_fails_on_other_console() {
 
 // A console whose sealed storage was not written for it: the loader's own failure
 // path runs. It holds the ARM in reset, says so on the UART, and the command exits 1.
-void second_loader_rejects_unsealed_console() {
+TEST(second_loader_rejects_unsealed_console) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1503,7 +1503,7 @@ void second_loader_rejects_unsealed_console() {
 // the KBL parameters, which the kernel's SD card driver has a use for, and nothing else. It is not
 // manufacturing mode (bit 0), and only that makes the kernel take an SD card in the game card slot
 // (docs/hardware/sdif-emmc.md, "The game card slot").
-void second_loader_sd_mode_is_one_bit() {
+TEST(second_loader_sd_mode_is_one_bit) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1536,7 +1536,7 @@ void second_loader_sd_mode_is_one_bit() {
 
 // The Keys page's syscon keysets are the ones this loader build holds, laid out in the
 // order the syscon model assumes (key A, key B, master, closing data). Equality only.
-void syscon_keyset_matches_image() {
+TEST(syscon_keyset_matches_image) {
     const fs_path fw = env_or_skip("VITAEMU_FW_365");
     const fs_path key_dir = env_or_skip("VITAEMU_KEYS");
     RealFirmware real(fw, key_dir);
@@ -1567,7 +1567,7 @@ void syscon_keyset_matches_image() {
 
 // With every trace channel on, what the syscon, the eMMC and the bignum unit carry
 // is never printed: lengths and register names only.
-void stage3_traces_masked() {
+TEST(stage3_traces_masked) {
     CmepMachine m;
     m.power_on();
     MemoryBlockDevice dev(64);
@@ -1793,7 +1793,7 @@ void start_releasing_cmep(VitaMachine& m) {
     start(m.cmep, a);
 }
 
-void vita_machine_memory_map() {
+TEST(vita_machine_memory_map) {
     VitaMachine m(small());
     std::uint32_t v = 0;
     // The scratch buffer: one memory, at 0x1F000000 for the Cmep, there and at 0 for the ARM.
@@ -1864,7 +1864,7 @@ void vita_machine_memory_map() {
 }
 
 // The video RAM: 128 MiB beside the DRAM, for the cores and their devices. The Cmep has none of it.
-void vita_machine_video_ram() {
+TEST(vita_machine_video_ram) {
     VitaMachine m(small());
     constexpr Addr first = 0x20000000, last = 0x27FFFFFC;
     std::uint32_t v = 1;
@@ -1896,7 +1896,7 @@ void vita_machine_video_ram() {
 // The VIP as its driver starts it: image, memory, clock and gate, and the reset let go. Two of
 // the mailbox's words are its own, whatever happens to Venezia.
 // The device controller of port 2, its three interrupts, its reset, and a PC on the cable.
-void vita_machine_usb() {
+TEST(vita_machine_usb) {
     struct Program : MtpProgram {
         void attached(MtpLink&) override {}
         void detached() override {}
@@ -1942,7 +1942,7 @@ void vita_machine_usb() {
 }
 
 // The three ports' host controllers: where they are, their lines, their reset.
-void vita_machine_usb_hosts() {
+TEST(vita_machine_usb_hosts) {
     VitaMachine m(small());
     const auto put = [&](Addr at, std::uint32_t value) { CHECK(m.arm_bus.write(at, 4, value)); };
     const auto get = [&](Addr at) {
@@ -1973,7 +1973,7 @@ void vita_machine_usb_hosts() {
     CHECK(!m.cmep.diag.stopped());
 }
 
-void vita_machine_vip() {
+TEST(vita_machine_vip) {
     constexpr Addr kImage = armmap::dram + 0x80000, kTwo = armmap::pervasive + 0x10000,
                    kMail = armmap::pervasive + 0x6000, kLock = armmap::pervasive + 0x8000;
     const auto timed = [&](std::uint32_t level, bool media_times = false) {
@@ -2079,7 +2079,7 @@ std::uint32_t word_at(VitaMachine& m, Addr at);
 
 // Venezia's instructions take 21/16 clocks of the frequency that the ARM chose, also when it chooses
 // another one in between, and none of them pass without a frequency. The timer counts the clocks.
-void vita_machine_venezia_clock() {
+TEST(vita_machine_venezia_clock) {
     constexpr Addr kImage = armmap::dram + 0x80000, kResult = armmap::dram + 0x100;
     constexpr std::uint64_t kInstructions = 40'000, kClocks = kInstructions * 21 / 16;
     struct Took {
@@ -2210,7 +2210,7 @@ void emit_read_of_sector_5(arm::Prog& p, Addr target) {
     p.op(arm::kWfi);
 }
 
-void vita_machine_arm_reads_emmc() {
+TEST(vita_machine_arm_reads_emmc) {
     MemoryBlockDevice dev(16);
     Bytes sector(512);
     for (std::size_t i = 0; i < sector.size(); i++)
@@ -2265,7 +2265,7 @@ void vita_machine_arm_reads_emmc() {
 }
 
 // A block whose reset line is pulled forgets what it was told, and its neighbours do not.
-void vita_machine_resets_blocks() {
+TEST(vita_machine_resets_blocks) {
     VitaMachine m(small());
     std::uint32_t v = 0;
     struct Block {
@@ -2295,7 +2295,7 @@ void vita_machine_resets_blocks() {
 }
 
 // A shop console's memory: half as much, no second bank and no controller for it, and the chip says so.
-void vita_machine_retail_memory() {
+TEST(vita_machine_retail_memory) {
     MachineOptions options;
     options.have_retail_memory();
     VitaMachine m(options);
@@ -2312,7 +2312,7 @@ void vita_machine_retail_memory() {
 
 // All of a development kit's memory: one gigabyte, the same for the Cmep, its DMA and
 // the ARM, and nothing after it that is not the ARM's second bank.
-void vita_machine_whole_dram() {
+TEST(vita_machine_whole_dram) {
     VitaMachine m(MachineOptions{});
     Bus& cmep = m.cmep.bus;
     std::uint32_t v = 1;
@@ -2348,7 +2348,7 @@ void vita_machine_whole_dram() {
 }
 
 // Review Focus 3: nothing of the ARM runs before the reset register lets it go.
-void vita_machine_arm_held_until_release() {
+TEST(vita_machine_arm_held_until_release) {
     arm::Prog p = arm::park_other_cores();
     p.op(arm::kMrsR1Cpsr);        // kPark: r1 = cpsr
     p.op(arm::kMovR2Pc);          // r2 = kPark + 0xC
@@ -2412,7 +2412,7 @@ const MachineEvent* find_progress(const VitaMachine& m, const std::string& code)
     return nullptr;
 }
 
-void vita_machine_progress_from_arm() {
+TEST(vita_machine_progress_from_arm) {
     for (std::uint64_t slice : {256u, 1u, 4096u}) {
         MachineOptions o = small();
         o.arm_slice = slice;
@@ -2515,7 +2515,7 @@ TwoPrograms run_two_programs(std::uint64_t arm_slice, std::uint64_t cmep_slice) 
     return out;
 }
 
-void vita_machine_interleave_repeatable() {
+TEST(vita_machine_interleave_repeatable) {
     const TwoPrograms a = run_two_programs(256, 1000), b = run_two_programs(256, 1000);
     CHECK(a == b && a.digest == b.digest);
     CHECK(a.cmep[4] == 2700 && a.cmep[7] == 7500 && a.arm[3] == 60000 && a.arm[4] == 35000);
@@ -2537,7 +2537,7 @@ void vita_machine_interleave_repeatable() {
 
 // What a core sees of a Cmep that is awake does not depend on arm_slice: it polls a
 // word the Cmep sets now and then, and shows a code each time.
-void vita_machine_slice_with_cmep_awake() {
+TEST(vita_machine_slice_with_cmep_awake) {
     std::string first;
     for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -2587,7 +2587,7 @@ void vita_machine_slice_with_cmep_awake() {
     }
 }
 
-void vita_machine_clock() {
+TEST(vita_machine_clock) {
     for (std::uint64_t ps : {1000u, 2500u}) {
         MachineOptions o = small();
         o.arm_ps_per_instruction = ps;
@@ -2636,7 +2636,7 @@ void vita_machine_clock() {
 }
 
 // Review Focus 1: an offset nobody modelled stops the ARM as it stops the Cmep.
-void vita_machine_unmodelled_register_stops() {
+TEST(vita_machine_unmodelled_register_stops) {
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
     p.li(0, armmap::pervasive + 0x310);
@@ -2664,7 +2664,7 @@ void vita_machine_unmodelled_register_stops() {
 
 // Review Focus 4: a wait that never ends is found on the processor that waits, and only
 // when no other processor could still end it.
-void vita_machine_arm_stuck_wait() {
+TEST(vita_machine_arm_stuck_wait) {
     static constexpr std::uint64_t window = 30000;
     // ARM: polls pervasive +0x30 for bit 0, then r5 = 9 and sleeps.
     const auto arm_poll = [] {
@@ -2841,7 +2841,7 @@ void vita_machine_arm_stuck_wait() {
     }
 }
 
-void vita_machine_all_asleep() {
+TEST(vita_machine_all_asleep) {
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
     p.op(arm::kWfi);
@@ -2979,7 +2979,7 @@ void take(arm::Prog& p) {
 // The ARM starts a kernel on the Cmep the way SKBL does: reset, image address, the
 // kernel's two reports with the shared buffer's address between them in two writes, a
 // request and its answer. The same whatever the slice.
-void vita_machine_cmep_handshake() {
+TEST(vita_machine_cmep_handshake) {
     std::string first;
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -3035,7 +3035,7 @@ void vita_machine_cmep_handshake() {
 
 // An address with no loader image: first_loader's word 2 for the ARM and a line that
 // says why. With no first_loader given, a stop.
-void vita_machine_cmep_image_refused() {
+TEST(vita_machine_cmep_image_refused) {
     arm::Prog p = handshake_prologue();
     reset_cmep(p);
     post(p, 0x40300001);
@@ -3139,7 +3139,7 @@ arm::Prog with_irq_handler(const std::function<void(arm::Prog&)>& calm = {}) {
 }
 
 // Core 0 interrupts core 1, which sleeps in a wfi.
-void vita_machine_sgi_wakes() {
+TEST(vita_machine_sgi_wakes) {
     std::string first;
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -3185,7 +3185,7 @@ void vita_machine_sgi_wakes() {
 
 // A word from the Cmep is interrupt 200: here a secure one, taken as an FIQ by the
 // monitor, the way SKBL sets it up.
-void vita_machine_mailbox_interrupt() {
+TEST(vita_machine_mailbox_interrupt) {
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
     p.li(0, armmap::gic_distributor);
@@ -3235,7 +3235,7 @@ void vita_machine_mailbox_interrupt() {
 
 // A line that the Cmep raises reaches a core at the Cmep's own time, however long the Cmep's
 // turn is and whatever it does after.
-void vita_machine_cmep_line_in_time() {
+TEST(vita_machine_cmep_line_in_time) {
     std::string first;
     for (const std::uint64_t slice : {1u, 1000u, 3000u}) {
         MachineOptions o = small();
@@ -3309,7 +3309,7 @@ void vita_machine_cmep_line_in_time() {
 
 // A question and its answer on the mailbox's second channel, each announced by an
 // interrupt: the Cmep's channel 9, the ARM's interrupt 201.
-void vita_machine_second_mailbox() {
+TEST(vita_machine_second_mailbox) {
     std::string first;
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -3377,7 +3377,7 @@ void vita_machine_second_mailbox() {
 }
 
 // Two cores, one in each world, read the same addresses at the same time.
-void vita_machine_gic_worlds() {
+TEST(vita_machine_gic_worlds) {
     VitaMachine m(small());
     arm::Prog p = per_core_prologue();
     p.op(arm::add_lsl(11, 11, 12, 4));  // r11 = 0x40001000 + 20 * the number
@@ -3422,7 +3422,7 @@ void vita_machine_gic_worlds() {
 
 // A timer's interrupt comes at one place in the program, whatever the slices are: while
 // core 0 computes, and while it sleeps.
-void vita_machine_alarm() {
+TEST(vita_machine_alarm) {
     for (const bool asleep : {false, true}) {
         std::string first;
         for (const std::uint64_t slice : {1u, 16u, 256u, 4096u, 65536u}) {
@@ -3477,7 +3477,7 @@ void vita_machine_alarm() {
 }
 
 // The timer counts the time of the core that reads it.
-void vita_machine_timer() {
+TEST(vita_machine_timer) {
     for (const std::uint64_t slice : {1u, 256u, 4096u}) {
         MachineOptions o = small();
         o.arm_slice = slice;
@@ -3529,7 +3529,7 @@ void vita_machine_timer() {
 
 // A key slot of DMA controller 5 that the Cmep fills: written, never shown, and out of
 // the ARM's reach.
-void vita_machine_dmac_keyring_masked() {
+TEST(vita_machine_dmac_keyring_masked) {
     VitaMachine m(small());
     std::vector<std::string> lines;
     m.cmep.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -3558,7 +3558,7 @@ void vita_machine_dmac_keyring_masked() {
 }
 
 // Sound from the microphone to memory: codec, I2S port 1, mixer 2 and DMA controller 4.
-void vita_machine_records() {
+TEST(vita_machine_records) {
     constexpr Picoseconds kMillisecond = 1'000'000'000;
     VitaMachine m(small());
     m.microphone = [](Picoseconds at) { return static_cast<std::int16_t>(1000 + at / kMillisecond); };
@@ -3596,7 +3596,7 @@ void vita_machine_records() {
 
 // The debug SDIO's functions in the machine: the CP answers on its own time, each channel
 // has its interrupt, DMA controller 6 reaches function 1, and the windows are not traced.
-void vita_machine_debug_sdio() {
+TEST(vita_machine_debug_sdio) {
     VitaMachine m(small());
     std::vector<std::string> lines;
     m.cmep.diag.set_sink([&](const std::string& line) { lines.push_back(line); });
@@ -3670,7 +3670,7 @@ void vita_machine_debug_sdio() {
 
 // ---- four cores together
 
-void vita_machine_four_cores_start() {
+TEST(vita_machine_four_cores_start) {
     VitaMachine m(small());
     arm::Prog p = per_core_prologue();
     p.op(arm::mrc15(0, 0, 0, 5));
@@ -3701,7 +3701,7 @@ void vita_machine_four_cores_start() {
         CHECK(word_at(m, 0x40001000 + 4 * n) == 0x80000000u + n);
 }
 
-void vita_machine_sev_wakes() {
+TEST(vita_machine_sev_wakes) {
     for (const bool sev_first : {false, true})
         for (const std::uint64_t slice : {1u, 256u, 4096u}) {
             MachineOptions o = small();
@@ -3744,7 +3744,7 @@ void vita_machine_sev_wakes() {
 }
 
 // Two that one event wakes both go on from it: neither waits for the other's turn to end.
-void vita_machine_woken_together() {
+TEST(vita_machine_woken_together) {
     for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
         MachineOptions o = small();
         o.arm_slice = slice;
@@ -3782,7 +3782,7 @@ void vita_machine_woken_together() {
 // A barrier as boot code writes it: the last of four to arrive sets the count back and
 // signals, the others sleep until they see it. It works because the cores keep step:
 // one that ran far ahead would count down again before a slow one had seen the four.
-void vita_machine_barrier() {
+TEST(vita_machine_barrier) {
     constexpr Addr count = 0x40002000, counters = 0x40002100, lock = 0x40002200;
     std::string first;
     for (const std::uint64_t slice : {1u, 16u, 256u, 4096u}) {
@@ -3858,7 +3858,7 @@ void vita_machine_barrier() {
 // The firmware's meeting of the four cores: whoever comes first waits for the count to
 // be 0 and sets it to 4 again, which the others wait for. One that is there again before
 // they have looked leaves them asleep for good.
-void vita_machine_meeting() {
+TEST(vita_machine_meeting) {
     constexpr Addr count = 0x40002000, counters = 0x40002100;
     // The firmware's next meeting is 30 instructions on. It holds from half of that.
     for (const auto& [together, gap] :
@@ -3922,7 +3922,7 @@ void vita_machine_meeting() {
 
 // The turns after an event are short, and end at a branch like any others: a loop of 11
 // instructions is not cut into eights.
-void vita_machine_close_turns() {
+TEST(vita_machine_close_turns) {
     VitaMachine m(small());
     arm::Prog p = per_core_prologue();
     p.op(arm::mov_imm(2, 200));
@@ -3950,7 +3950,7 @@ void vita_machine_close_turns() {
 
 // They last until every core that is awake has run the few instructions it takes to look, and not
 // longer.
-void vita_machine_looked() {
+TEST(vita_machine_looked) {
     VitaMachine m(small());
     arm::Prog p = per_core_prologue();
     p.op(arm::mov_imm(2, 200));
@@ -3984,7 +3984,7 @@ void vita_machine_looked() {
 
 // An event that finds the other cores asleep, and none of them for an event, wakes nobody: the core
 // that sends it goes on with its turn.
-void vita_machine_event_for_nobody() {
+TEST(vita_machine_event_for_nobody) {
     VitaMachine m(small());
     arm::Prog p = per_core_prologue();
     p.op(arm::cmp_imm(12, 0));
@@ -4009,7 +4009,7 @@ void vita_machine_event_for_nobody() {
 
 // The guest's choice of clock, and its divider, from inside a slice: the instructions take their clocks
 // at each, and a read of a device that is not one of the processor's own 0.2 us more.
-void vita_machine_arm_clock() {
+TEST(vita_machine_arm_clock) {
     const auto time_of = [](std::uint32_t selector, std::uint32_t divider, std::uint64_t slice,
                             std::uint32_t device = 0) {
         MachineOptions o = small();
@@ -4101,7 +4101,7 @@ void vita_machine_arm_clock() {
 }
 
 // Review Focus 2: nobody left to send the event.
-void vita_machine_deadlock_reported() {
+TEST(vita_machine_deadlock_reported) {
     VitaMachine m(small());
     CHECK(m.where() == "the ARM cores are in reset");
     arm::Prog p = per_core_prologue();  // 5 instructions
@@ -4124,7 +4124,7 @@ void vita_machine_deadlock_reported() {
 }
 
 // Review Focus 4: code one core has run and another replaces.
-void vita_machine_code_rewritten() {
+TEST(vita_machine_code_rewritten) {
     enum class Invalidate { All, Line, Nothing };
     // The routine at `run_at`, written again through `write_at`; the second result.
     const auto second_result = [](Addr run_at, Addr write_at, Invalidate how, bool fresh) {
@@ -4180,7 +4180,7 @@ void vita_machine_code_rewritten() {
     }
 }
 
-void vita_machine_tlb_broadcast() {
+TEST(vita_machine_tlb_broadcast) {
     constexpr Addr l1 = 0x40004000, l2 = 0x40008000, page_a = 0x40010000, page_b = 0x40011000, va = 0x60000000;
     // TLB invalidate by address, for every core or for the one that does it.
     const auto second_result = [](bool everywhere) {
@@ -4237,7 +4237,7 @@ void vita_machine_tlb_broadcast() {
 
 // What SKBL finds on the ARM's bus between 0x83 and 0x88, reached from ARM code.
 // The blocks the kernel's core modules set up and leave alone, page by page.
-void vita_machine_set_up_blocks() {
+TEST(vita_machine_set_up_blocks) {
     VitaMachine m(small());
     const auto takes = [&](Addr at, std::uint32_t value) {
         CHECK(m.arm_bus.write(at, 4, value) && !m.cmep.diag.stopped());
@@ -4273,7 +4273,7 @@ void vita_machine_set_up_blocks() {
 }
 
 // The branches and the floating-point exceptions of each core: a division by zero of its own.
-void vita_machine_watches_arm() {
+TEST(vita_machine_watches_arm) {
     for (const bool watched : {true, false}) {
         VitaMachine m(small());
         if (watched)
@@ -4331,7 +4331,7 @@ void vita_machine_watches_arm() {
 
 // What nothing answers stops the run, or is told to the firmware: the registers, and the interrupt of the side that
 // asked.
-void vita_machine_bus_errors() {
+TEST(vita_machine_bus_errors) {
     for (const bool told : {true, false}) {
         VitaMachine m(small());
         if (told)
@@ -4394,7 +4394,7 @@ void vita_machine_bus_errors() {
 
 // Every core has its own timer at the same address, and its own interrupt from it. A watchdog that nobody feeds stops
 // the run.
-void vita_machine_private_timers() {
+TEST(vita_machine_private_timers) {
     for (const bool guards : {false, true}) {
         VitaMachine m(small());
         arm::Prog p;
@@ -4439,7 +4439,7 @@ void vita_machine_private_timers() {
     }
 }
 
-void vita_machine_soc_map() {
+TEST(vita_machine_soc_map) {
     struct Access {
         Addr at;
         bool reads_back;
@@ -4541,7 +4541,7 @@ void vita_machine_soc_map() {
 }
 
 // Something on the clock that comes back for ever and wakes nobody.
-void vita_machine_repeating_event_ends() {
+TEST(vita_machine_repeating_event_ends) {
     VitaMachine m(small());
     arm::Prog p = arm::park_other_cores();
     p.op(arm::kWfi);
@@ -4890,7 +4890,7 @@ void run_command_tests(bool exit_status_only) {
 
 // Review Focus 5: --until ends the run at a progress code, and the exit status says
 // whether that code was shown.
-void run_command_until() {
+TEST(run_command_until) {
     // Some thousands of instructions lie between 0x82 and 0xA9: more than a slice.
     const Asm a = loader_releasing(arm_progress_program({0x81, 0x82, 0xA9}, 2));
     const Ran whole = run_made_up_loader(a);
@@ -4927,7 +4927,7 @@ void run_command_until() {
 }
 
 // --arm-fresh: the same run unless the guest runs code it has not invalidated.
-void run_command_arm_fresh() {
+TEST(run_command_arm_fresh) {
     // A routine in the scratch buffer gives the code to show. Core 0 calls it, writes it
     // again through the buffer's other address, forgets to invalidate, and calls again.
     const auto program = [](bool invalidate) {
@@ -4968,7 +4968,7 @@ void run_command_arm_fresh() {
 
 // The boot has got as far as a code when core 0 shows it: the others show the same ones,
 // some of them earlier.
-void pace_follows_the_clock() {
+TEST(pace_follows_the_clock) {
     using namespace std::chrono_literals;
     constexpr Picoseconds ms = 1'000'000'000;
     Pace pace;
@@ -4986,7 +4986,7 @@ void pace_follows_the_clock() {
     CHECK(pace.wait(9000 * ms, 6662ms) == 0ms && pace.wait(9010 * ms, 6662ms) == 10ms);
 }
 
-void input_script_reads() {
+TEST(input_script_reads) {
     const auto steps = parse_input_script(
         "# a walk through the menu\n"
         "4000 press cross   # held\r\n"
@@ -5042,7 +5042,7 @@ void input_script_reads() {
 }
 
 // Headphones or a headset: there is one socket for both.
-void input_script_headphones() {
+TEST(input_script_headphones) {
     const auto steps = parse_input_script(
         "1000 headphones in\n2000 headphones out\n3000 headset in\n4000 headphones in\n5000 headset in\n6000 headset "
         "out\n7000 lift\n");
@@ -5069,7 +5069,7 @@ void input_script_headphones() {
 }
 
 // Several fingers, on the front and on the back; without a number it is the first on the front.
-void input_script_fingers() {
+TEST(input_script_fingers) {
     using Finger = Controls::Finger;
     const auto steps = parse_input_script(
         "1000 touch 10 20\n1100 touch 30 40 finger 2\n1200 touch 480 54 back\n1300 touch 959 444 back finger 4\n"
@@ -5096,7 +5096,7 @@ void input_script_fingers() {
 }
 
 // The mouse is a finger on the front, or on the back; Ctrl makes a second one, opposite.
-void mouse_is_fingers() {
+TEST(mouse_is_fingers) {
     using Finger = Controls::Finger;
     Controls c;
     MouseFingers mouse;
@@ -5135,7 +5135,7 @@ void mouse_is_fingers() {
 }
 
 // The buttons below the window's picture: in the middle, none over another, and found where they are.
-void window_buttons() {
+TEST(window_buttons) {
     for (const int dpi : {96, 144, 192}) {
         const int least = button_bar::kLeastWidth * dpi / 96, height = button_bar::kHeight * dpi / 96;
         for (const int width : {least, 960 * dpi / 96, 3001}) {
@@ -5156,7 +5156,7 @@ void window_buttons() {
           button_bar::kItems[2].button == button::start);
 }
 
-void window_screenshots() {
+TEST(window_screenshots) {
     const std::filesystem::path dir = scratch_dir("window_screenshots");
     const std::vector<std::uint32_t> pixels = {0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFFFFFFFF};
     std::set<std::filesystem::path> names;
@@ -5170,7 +5170,7 @@ void window_screenshots() {
 }
 
 // A controller beside the keys: its buttons join theirs, and a stick that is not at rest goes before them.
-void gamepad_joins_keys() {
+TEST(gamepad_joins_keys) {
     using gamepads::Pad;
     Controls keys;
     keys.buttons = button::cross;
@@ -5199,7 +5199,7 @@ void gamepad_joins_keys() {
     CHECK(left(-18432, 0)[0] == 64 && left(18432, 0)[0] == 191);
 }
 
-void gamepad_xbox() {
+TEST(gamepad_xbox) {
     using gamepads::xbox;
     CHECK(xbox(0, 0, 0, {}) == gamepads::Pad{} && xbox(0x1000, 0, 0, {}).buttons == button::cross &&
           xbox(0x8001, 0, 0, {}).buttons == (button::triangle | button::up));
@@ -5210,7 +5210,7 @@ void gamepad_xbox() {
     CHECK(xbox(0, 0, 0, {-32768, 32767, 100, -32768}).sticks == (std::array{-32767, -32767, 100, 32767}));
 }
 
-void gamepad_sony() {
+TEST(gamepad_sony) {
     using gamepads::sony;
     constexpr std::uint16_t kFour = 0x09CC, kSense = 0x0CE6;
     // The parts of a report, at the places where each kind has them.
@@ -5276,7 +5276,7 @@ void gamepad_sony() {
 }
 
 // The USB cable or the network's adapter, by an input script and by the keys.
-void connector_takes_one_plug() {
+TEST(connector_takes_one_plug) {
     CHECK(Plugs(false, true).network_at_first());
     CHECK(!Plugs(true, true).network_at_first() && !Plugs(false, false).network_at_first() &&
           !Plugs(true, false).network_at_first());
@@ -5326,7 +5326,7 @@ void connector_takes_one_plug() {
 
 // --seconds ends the run on the machine's clock, however much is left to do; --picture
 // writes nothing for a panel that is off.
-void run_command_ends_in_time() {
+TEST(run_command_ends_in_time) {
     arm::Prog p = arm::park_other_cores();
     p.op(arm::branch(arm::kAlways, p.here(), p.here()));
     const Asm forever = loader_releasing(p);
@@ -5348,7 +5348,7 @@ void run_command_ends_in_time() {
 }
 
 // A sleeping console in a file: it comes back as it was, and only over what it went to sleep on.
-void sleeping_console_file() {
+TEST(sleeping_console_file) {
     namespace fs = std::filesystem;
     const fs::path file = fs::temp_directory_path() / "vitaemu-sleeping-console";
     SleepingConsole console;
@@ -5400,7 +5400,7 @@ void sleeping_console_file() {
 }
 
 // Whoever holds the run to a clock hears of each second, picture or not, and changes nothing.
-void run_command_tells_its_time() {
+TEST(run_command_tells_its_time) {
     arm::Prog p = arm::park_other_cores();
     p.op(arm::branch(arm::kAlways, p.here(), p.here()));
     std::vector<Picoseconds> told;
@@ -5416,7 +5416,7 @@ void run_command_tells_its_time() {
     CHECK(told.size() == 1 && told[0] >= 1'000'000'000'000 && told[0] < 1'001'000'000'000);
 }
 
-void run_command_counts_core_0() {
+TEST(run_command_counts_core_0) {
     const auto program = [](unsigned core_0_shows) {
         arm::Prog p = per_core_prologue();
         p.op(arm::cmp_imm(12, 0));
@@ -5435,7 +5435,7 @@ void run_command_counts_core_0() {
 }
 
 // --trace arm: what the core itself does, as ArmCore tells it.
-void run_command_arm_trace() {
+TEST(run_command_arm_trace) {
     // A value the program holds in a register throughout: a trace of what the core does
     // (where it sleeps, which exception it took) never shows what it computes with.
     const auto with_marker = [](arm::Prog p) {
@@ -5633,9 +5633,9 @@ std::uint64_t psp_with_arm(bool timed) {
     return ran;
 }
 
-void vita_machine_psp() { psp_with_arm(false); }
-void vita_machine_psp_times() { CHECK(psp_with_arm(true) < psp_with_arm(false)); }
-void vita_machine_psp_exact() {
+TEST(vita_machine_psp) { psp_with_arm(false); }
+TEST(vita_machine_psp_times) { CHECK(psp_with_arm(true) < psp_with_arm(false)); }
+TEST(vita_machine_psp_exact) {
     VitaMachine m(small());
     m.exact_psp();
     load_psp_test(m);
@@ -5834,7 +5834,7 @@ arm::Prog psp_driver_rounds(std::size_t rom_words) {
     return p;
 }
 
-void vita_machine_psp_driver() {
+TEST(vita_machine_psp_driver) {
     std::vector<std::string> digests;
     for (const std::uint64_t slice : {1u, 256u, 256u, 4096u}) {
         MachineOptions o = small();
@@ -5901,7 +5901,7 @@ arm::Prog psp_starts(std::uint32_t rounds) {
     return p;
 }
 
-void vita_machine_psp_again() {
+TEST(vita_machine_psp_again) {
     constexpr Picoseconds kArmInstruction = 1000;
     Picoseconds first = 0;
     for (const std::uint32_t rounds : {1u, 2u})
@@ -5931,7 +5931,7 @@ void vita_machine_psp_again() {
 }
 
 // A machine whose PSP side is never started, and what it will not guess at.
-void vita_machine_psp_words() {
+TEST(vita_machine_psp_words) {
     VitaMachine m(small());
     std::uint32_t v = 0;
     CHECK(!m.psp().running() && !m.psp().ge().has_threads());
@@ -5997,102 +5997,5 @@ void vita_machine_psp_words() {
 
 }  // namespace
 
-void register_machine_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["key_policy_commands_order"] = key_policy_commands_order;
-    tests["swap_smi_modulus_cases"] = swap_smi_modulus_cases;
-    tests["machine_memory_map"] = machine_memory_map;
-    tests["machine_guest_sequence"] = machine_guest_sequence;
-    tests["machine_trace_masked"] = machine_trace_masked;
-    tests["machine_syscon_over_spi"] = machine_syscon_over_spi;
-    tests["machine_stage0_synthetic"] = machine_stage0_synthetic;
-    tests["stage0_boot_parameters_normal_boot"] = stage0_boot_parameters_normal_boot;
-    tests["machine_stage0_smi_swap"] = machine_stage0_smi_swap;
-    tests["second_loader_reaches_success"] = second_loader_reaches_success;
-    tests["machine_int8_wakes_sleeper"] = machine_int8_wakes_sleeper;
-    tests["machine_idle_vs_waiting"] = machine_idle_vs_waiting;
-    tests["machine_cmep_reset"] = machine_cmep_reset;
-    tests["machine_stage0_reload_synthetic"] = machine_stage0_reload_synthetic;
-    tests["machine_stage0_reload_refusals"] = machine_stage0_reload_refusals;
-    tests["secure_kernel_handover_state"] = secure_kernel_handover_state;
-    tests["run_command_arm_fresh"] = run_command_arm_fresh;
-    tests["input_script_reads"] = input_script_reads;
-    tests["input_script_fingers"] = input_script_fingers;
-    tests["input_script_headphones"] = input_script_headphones;
-    tests["mouse_is_fingers"] = mouse_is_fingers;
-    tests["window_buttons"] = window_buttons;
-    tests["window_screenshots"] = window_screenshots;
-    tests["gamepad_joins_keys"] = gamepad_joins_keys;
-    tests["gamepad_xbox"] = gamepad_xbox;
-    tests["gamepad_sony"] = gamepad_sony;
-    tests["pace_follows_the_clock"] = pace_follows_the_clock;
-    tests["run_command_tells_its_time"] = run_command_tells_its_time;
-    tests["connector_takes_one_plug"] = connector_takes_one_plug;
-    tests["run_command_ends_in_time"] = run_command_ends_in_time;
-    tests["sleeping_console_file"] = sleeping_console_file;
-    tests["run_command_counts_core_0"] = run_command_counts_core_0;
-    tests["secure_kernel_refuses_wrong_state"] = secure_kernel_refuses_wrong_state;
-    tests["secure_kernel_refuses_wrong_flags"] = secure_kernel_refuses_wrong_flags;
-    tests["second_loader_fails_on_other_console"] = second_loader_fails_on_other_console;
-    tests["second_loader_rejects_unsealed_console"] = second_loader_rejects_unsealed_console;
-    tests["second_loader_sd_mode_is_one_bit"] = second_loader_sd_mode_is_one_bit;
-    tests["syscon_keyset_matches_image"] = syscon_keyset_matches_image;
-    tests["stage3_traces_masked"] = stage3_traces_masked;
-    tests["vita_machine_memory_map"] = vita_machine_memory_map;
-    tests["vita_machine_usb"] = vita_machine_usb;
-    tests["vita_machine_video_ram"] = vita_machine_video_ram;
-    tests["vita_machine_usb_hosts"] = vita_machine_usb_hosts;
-    tests["vita_machine_vip"] = vita_machine_vip;
-    tests["vita_machine_venezia_clock"] = vita_machine_venezia_clock;
-    tests["vita_machine_arm_reads_emmc"] = vita_machine_arm_reads_emmc;
-    tests["vita_machine_whole_dram"] = vita_machine_whole_dram;
-    tests["vita_machine_retail_memory"] = vita_machine_retail_memory;
-    tests["vita_machine_resets_blocks"] = vita_machine_resets_blocks;
-    tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
-    tests["vita_machine_watches_arm"] = vita_machine_watches_arm;
-    tests["vita_machine_bus_errors"] = vita_machine_bus_errors;
-    tests["vita_machine_private_timers"] = vita_machine_private_timers;
-    tests["vita_machine_soc_map"] = vita_machine_soc_map;
-    tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;
-    tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;
-    tests["vita_machine_sev_wakes"] = vita_machine_sev_wakes;
-    tests["vita_machine_barrier"] = vita_machine_barrier;
-    tests["vita_machine_meeting"] = vita_machine_meeting;
-    tests["vita_machine_close_turns"] = vita_machine_close_turns;
-    tests["vita_machine_looked"] = vita_machine_looked;
-    tests["vita_machine_event_for_nobody"] = vita_machine_event_for_nobody;
-    tests["vita_machine_woken_together"] = vita_machine_woken_together;
-    tests["vita_machine_arm_clock"] = vita_machine_arm_clock;
-    tests["vita_machine_deadlock_reported"] = vita_machine_deadlock_reported;
-    tests["vita_machine_code_rewritten"] = vita_machine_code_rewritten;
-    tests["vita_machine_tlb_broadcast"] = vita_machine_tlb_broadcast;
-    tests["vita_machine_repeating_event_ends"] = vita_machine_repeating_event_ends;
-    tests["vita_machine_arm_held_until_release"] = vita_machine_arm_held_until_release;
-    tests["vita_machine_progress_from_arm"] = vita_machine_progress_from_arm;
-    tests["vita_machine_interleave_repeatable"] = vita_machine_interleave_repeatable;
-    tests["vita_machine_slice_with_cmep_awake"] = vita_machine_slice_with_cmep_awake;
-    tests["vita_machine_cmep_handshake"] = vita_machine_cmep_handshake;
-    tests["vita_machine_cmep_image_refused"] = vita_machine_cmep_image_refused;
-    tests["vita_machine_sgi_wakes"] = vita_machine_sgi_wakes;
-    tests["vita_machine_second_mailbox"] = vita_machine_second_mailbox;
-    tests["vita_machine_mailbox_interrupt"] = vita_machine_mailbox_interrupt;
-    tests["vita_machine_cmep_line_in_time"] = vita_machine_cmep_line_in_time;
-    tests["vita_machine_gic_worlds"] = vita_machine_gic_worlds;
-    tests["vita_machine_timer"] = vita_machine_timer;
-    tests["vita_machine_alarm"] = vita_machine_alarm;
-    tests["vita_machine_dmac_keyring_masked"] = vita_machine_dmac_keyring_masked;
-    tests["vita_machine_records"] = vita_machine_records;
-    tests["vita_machine_clock"] = vita_machine_clock;
-    tests["vita_machine_unmodelled_register_stops"] = vita_machine_unmodelled_register_stops;
-    tests["vita_machine_arm_stuck_wait"] = vita_machine_arm_stuck_wait;
-    tests["vita_machine_all_asleep"] = vita_machine_all_asleep;
-    tests["vita_machine_psp"] = vita_machine_psp;
-    tests["vita_machine_psp_times"] = vita_machine_psp_times;
-    tests["vita_machine_psp_exact"] = vita_machine_psp_exact;
-    tests["vita_machine_psp_words"] = vita_machine_psp_words;
-    tests["vita_machine_psp_driver"] = vita_machine_psp_driver;
-    tests["vita_machine_psp_again"] = vita_machine_psp_again;
-    tests["run_command_synthetic"] = [] { run_command_tests(false); };
-    tests["run_command_exit_status"] = [] { run_command_tests(true); };
-    tests["run_command_until"] = run_command_until;
-    tests["run_command_arm_trace"] = run_command_arm_trace;
-}
+TEST(run_command_synthetic) { run_command_tests(false); }
+TEST(run_command_exit_status) { run_command_tests(true); }

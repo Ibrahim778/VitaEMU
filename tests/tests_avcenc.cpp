@@ -12,7 +12,7 @@
 using namespace vitaemu;
 
 namespace {
-void avcenc_bins() {
+TEST(avcenc_bins) {
     BinWriter w;
     const auto op = [&w](std::uint16_t code, std::uint32_t rn, std::uint32_t rm) {
         CHECK(w.execute(code, rn, rm));
@@ -32,7 +32,7 @@ void avcenc_bins() {
 
 // A P slice of one skipped macroblock: the header, then mb_skip_flag (context 11, state 6
 // with 1 the likelier at QP 26) and end_of_slice_flag through the arithmetic coder.
-void avcenc_cabac() {
+TEST(avcenc_cabac) {
     const auto ram = std::make_shared<Ram>(CabacUnit::kBuffersSize);
     CabacUnit unit(ram);
     unit.reset();
@@ -92,7 +92,7 @@ struct Row {
     }
 };
 
-void avcenc_cavlc() {
+TEST(avcenc_cavlc) {
     AvcWriter w;
     std::vector<std::uint8_t> out(16);
     // Two skipped macroblocks: a run of 2, and the stop bit.
@@ -133,9 +133,3 @@ void avcenc_cavlc() {
     CHECK(w.overflowed() && w.bytes() == 1);
 }
 }  // namespace
-
-void register_avcenc_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["avcenc_bins"] = avcenc_bins;
-    tests["avcenc_cabac"] = avcenc_cabac;
-    tests["avcenc_cavlc"] = avcenc_cavlc;
-}

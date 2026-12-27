@@ -93,7 +93,7 @@ std::string stuffed(const std::string& bits) { return bits + "0" + std::string(7
 
 // Two intra macroblocks of an I-VOP: dquant, a coded block's scan by the DC's prediction, a
 // DC of four, MCBPC stuffing, and the packet's end at the end of the data.
-void m4v_intra() {
+TEST(m4v_intra) {
     Unit u;
     const std::string first = "0001 1 00010 11  10 11 100 01111  011 011 011 11 11",
                       second = "000000001 1 0 0011  110 011 011 011 11 11";
@@ -115,7 +115,7 @@ void m4v_intra() {
 }
 
 // The DC above decides the scan, one row to the next.
-void m4v_predicts() {
+TEST(m4v_predicts) {
     Unit u;
     u.load(
         stuffed("1 1 0011  011 011 1011 011 11 11"
@@ -138,7 +138,7 @@ void m4v_predicts() {
 }
 
 // intra_dc_vlc_thr 13: by the quantiser before dquant, from the picture's first on, as on a dev kit.
-void m4v_dc_as_tcoef() {
+TEST(m4v_dc_as_tcoef) {
     Unit u;
     u.load(stuffed("0001 0 0011 11  011 011 011 011 11 11   0001 0 00010 01  01110"));
     u.packet(2, 12, 1 << 8);
@@ -150,7 +150,7 @@ void m4v_dc_as_tcoef() {
 
 // A P-VOP: a macroblock not coded, one vector and four (fcode 2), and a resync marker that
 // ends the packet within the run; then the three escapes in the next packet.
-void m4v_inter() {
+TEST(m4v_inter) {
     Unit u;
     const std::string vectors = "1  0 1 11 001 1 1 1  0 010 11 1 1 1 1 1 1 01 0 0 1";
     const std::string escapes = " 0 1 1011 1 1  0000011 0 10 0  0000011 10 10 1  0000011 11 1 000010 1 111011010100 1";
@@ -179,7 +179,7 @@ void m4v_inter() {
 
 // The short video header: DCs of 8 bits, its own escape, and a last byte of zeros that the
 // firmware does not load.
-void m4v_short_header() {
+TEST(m4v_short_header) {
     Unit u;
     u.load("1 00010  11111111 0000011 1 000000 10000001  00010000 00010000 00010000 00010000 00010000", 1);
     u.packet(1, 4, 0, true);
@@ -189,7 +189,7 @@ void m4v_short_header() {
     CHECK(u.block(kCr, 0, 4, {{0, 16}}));
 }
 
-void m4v_stops() {
+TEST(m4v_stops) {
     {  // a code no table has: the unit reports it
         Unit u;
         u.load("000000000 000000000");
@@ -215,7 +215,7 @@ void m4v_stops() {
 
 // After a broken packet the firmware resets the unit and goes on with the next: it sets where the tables are, but
 // neither the mode nor how large they are.
-void m4v_reset() {
+TEST(m4v_reset) {
     Unit u;
     u.load("0000 0000 0000 0000");
     u.packet(1, 6, 0);
@@ -240,13 +240,3 @@ void m4v_reset() {
     CHECK(u.get(0x0A) == 3 && (u.record(0, 0) == Record{3, 0, 0, 0, 0, 0, 0, 0}));
 }
 }  // namespace
-
-void register_m4v_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["m4v_intra"] = m4v_intra;
-    tests["m4v_predicts"] = m4v_predicts;
-    tests["m4v_dc_as_tcoef"] = m4v_dc_as_tcoef;
-    tests["m4v_inter"] = m4v_inter;
-    tests["m4v_short_header"] = m4v_short_header;
-    tests["m4v_stops"] = m4v_stops;
-    tests["m4v_reset"] = m4v_reset;
-}

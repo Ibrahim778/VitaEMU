@@ -1,7 +1,6 @@
 // The interrupt controller on its own. docs/hardware/arm-mpcore.md.
 #include <algorithm>
 #include <functional>
-#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -75,7 +74,7 @@ struct Rig {
     }
 };
 
-void gic_registers() {
+TEST(gic_registers) {
     Rig g;
     // After reset nothing is enabled but the software-generated interrupts, which
     // always are, and everything is secure.
@@ -140,7 +139,7 @@ void gic_registers() {
 
 // What the non-secure world sees and can change.
 // An access that is not aligned is none of the controller's: refused, and nothing changed.
-void gic_unaligned() {
+TEST(gic_unaligned) {
     Rig g;
     const auto refused = [&](Addr offset) {
         return throws<UnmappedOffset>([&] { g.d(offset); }) && throws<UnmappedOffset>([&] { g.d(offset, 0xFFFFFFFF); });
@@ -153,7 +152,7 @@ void gic_unaligned() {
     CHECK(g.b(ICDIPR + 0xFF) == 0xF8);
 }
 
-void gic_views() {
+TEST(gic_views) {
     Rig g;
     g.start();
     g.give(135, 0x40, 1);  // secure
@@ -213,7 +212,7 @@ void gic_views() {
     CHECK(!g.diag.stopped());
 }
 
-void gic_delivery() {
+TEST(gic_delivery) {
     Rig g;
     // Each thing that keeps an interrupt from a core, one at a time.
     g.gic.set_line(135, true);
@@ -275,7 +274,7 @@ void gic_delivery() {
 
 // The clear-pending registers drop what was remembered of an edge. A line that is high
 // is not theirs to clear, nor is what a core sent, nor what is of the other world.
-void gic_clear_pending() {
+TEST(gic_clear_pending) {
     constexpr Addr kSet = 0x200, kClear = 0x280;
     Rig g;
     g.start();
@@ -305,7 +304,7 @@ void gic_clear_pending() {
 }
 
 // An interrupt that counts by its edge is remembered when the line has gone low again.
-void gic_edges() {
+TEST(gic_edges) {
     Rig g;
     g.start();
     g.give(200, 0x80, 1);
@@ -327,7 +326,7 @@ void gic_edges() {
 }
 
 // A core's own edge: its copy of the interrupt's settings, and pending until it takes it.
-void gic_private_edge() {
+TEST(gic_private_edge) {
     Rig g;
     g.start();
     CHECK(g.d(0xC04) == 0x7DC00000);
@@ -357,7 +356,7 @@ void gic_private_edge() {
     CHECK(throws<std::logic_error>([&] { g.gic.raise_private(4, 27); }));
 }
 
-void gic_preemption() {
+TEST(gic_preemption) {
     Rig g;
     g.start();
     g.give(130, 0x60, 1);
@@ -416,7 +415,7 @@ void gic_preemption() {
 }
 
 // The set-pending registers say what waits, whether or not it is enabled or has a target.
-void gic_pending() {
+TEST(gic_pending) {
     Rig g;
     g.on(0, true);
     for (unsigned w = 0; w < 8; w++)
@@ -434,7 +433,7 @@ void gic_pending() {
     CHECK(g.on(0, false).d(ICDISPR + 20) == 1u << 24);
 }
 
-void gic_sgi() {
+TEST(gic_sgi) {
     Rig g;
     g.start();
     // Interrupt 3 is non-secure on every core but 2.
@@ -476,7 +475,7 @@ void gic_sgi() {
 }
 
 // What each world is told of an interrupt that is the other's.
-void gic_special_ids() {
+TEST(gic_special_ids) {
     Rig g;
     g.start();
     g.give(135, 0x40, 1);
@@ -503,7 +502,7 @@ void gic_special_ids() {
 
 // A core that sleeps in an interrupt's handler ends the interrupt when it wakes, and the
 // controller has been reset since. With nothing running the write changes nothing.
-void gic_end_after_reset() {
+TEST(gic_end_after_reset) {
     Rig g;
     g.start();
     g.give(130, 0x60, 1);
@@ -517,7 +516,7 @@ void gic_end_after_reset() {
 }
 
 // An end that does not fit what is running is a mistake of the guest's, or of this model: a stop.
-void gic_bad_end() {
+TEST(gic_bad_end) {
     const auto stop_of = [](const std::function<void(Rig&)>& f) {
         Rig g;
         g.start();
@@ -545,7 +544,7 @@ void gic_bad_end() {
 }
 
 // The page of a core's floating-point exceptions and branches, with a core of the test's own.
-void core_watch_registers() {
+TEST(core_watch_registers) {
     using K = ArmWay::Kind;
     CoreWatch watch;
     bool line = false;
@@ -614,20 +613,3 @@ void core_watch_registers() {
 }
 
 }  // namespace
-
-void register_gic_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["core_watch_registers"] = core_watch_registers;
-    tests["gic_registers"] = gic_registers;
-    tests["gic_unaligned"] = gic_unaligned;
-    tests["gic_views"] = gic_views;
-    tests["gic_delivery"] = gic_delivery;
-    tests["gic_edges"] = gic_edges;
-    tests["gic_private_edge"] = gic_private_edge;
-    tests["gic_clear_pending"] = gic_clear_pending;
-    tests["gic_preemption"] = gic_preemption;
-    tests["gic_sgi"] = gic_sgi;
-    tests["gic_pending"] = gic_pending;
-    tests["gic_special_ids"] = gic_special_ids;
-    tests["gic_bad_end"] = gic_bad_end;
-    tests["gic_end_after_reset"] = gic_end_after_reset;
-}

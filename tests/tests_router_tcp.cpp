@@ -254,7 +254,7 @@ struct Peer {
 
 bool is_reset(const Segment& s) { return (s.flags & kRst) != 0; }
 
-void test_open() {
+TEST(router_tcp_open) {
     Tcp t;
     CHECK(!t.tcp.busy());
     t.next = Outside::Stream::State::Connecting;
@@ -387,7 +387,7 @@ void test_open() {
     CHECK(x.fars[0]->got == text("hello"));
 }
 
-void test_data() {
+TEST(router_tcp_data) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -537,7 +537,7 @@ void test_data() {
     CHECK(all == far->give);
 }
 
-void test_receive() {
+TEST(router_tcp_receive) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -638,7 +638,7 @@ void test_receive() {
     CHECK(t.out.empty());
 }
 
-void test_zero_window() {
+TEST(router_tcp_zero_window) {
     Tcp t;
     Peer p{t};
     auto far = p.connect();
@@ -758,7 +758,7 @@ void test_close_again() {
     CHECK(far->got == text("abc") && far->finished);
 }
 
-void test_close_outside_first() {
+TEST(router_tcp_close_outside) {
     Tcp t;
     Peer p{t};
     auto far = p.connect(1000);
@@ -845,7 +845,7 @@ void test_close_outside_first() {
     CHECK(v.connect() != far);
 }
 
-void test_reset() {
+TEST(router_tcp_reset) {
     // The console's reset, in each state.
     for (int state = 0; state < 6; state++) {
         Tcp t;
@@ -971,7 +971,7 @@ void test_reset() {
     CHECK(is_reset(u.take().back()) && far->gone);
 }
 
-void test_limits() {
+TEST(router_tcp_limits) {
     Tcp t;
     std::vector<Peer> peers;
     for (int i = 0; i < 256; i++) {
@@ -1099,7 +1099,7 @@ void test_limits() {
 }
 
 // Some hundred KB each way over a link that loses, doubles and reorders, with numbers that wrap.
-void test_soak() {
+TEST(router_tcp_soak) {
     for (std::uint64_t seed = 1; seed <= 6; seed++) {
         Tcp t;
         Random random;
@@ -1212,7 +1212,7 @@ void test_soak() {
     }
 }
 
-void test_garbage() {
+TEST(router_tcp_garbage) {
     Tcp t;
     Random random;
     std::deque<Peer> peers;
@@ -1307,7 +1307,7 @@ std::string body_of(const std::string& answer) {
     return answer.substr(at + 4);
 }
 
-void test_test_host() {
+TEST(router_tcp_test_host) {
     CHECK(net::open_test_host(81) == nullptr);
     CHECK(net::open_test_host(443) == nullptr);
     CHECK(net::open_test_host(0) == nullptr);
@@ -1357,7 +1357,7 @@ void test_test_host() {
 }
 
 // Once through a whole router, from the console's frames to the test host's page.
-void test_page() {
+TEST(router_tcp_page) {
     Scheduler scheduler;
     Router router([](const std::string&) {});
     std::vector<Segment> got;
@@ -1423,20 +1423,7 @@ void test_page() {
 
 }  // namespace
 
-void register_router_tcp_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["router_tcp_open"] = test_open;
-    tests["router_tcp_data"] = test_data;
-    tests["router_tcp_receive"] = test_receive;
-    tests["router_tcp_zero_window"] = test_zero_window;
-    tests["router_tcp_close_console"] = [] {
-        test_close_console_first();
-        test_close_again();
-    };
-    tests["router_tcp_close_outside"] = test_close_outside_first;
-    tests["router_tcp_reset"] = test_reset;
-    tests["router_tcp_limits"] = test_limits;
-    tests["router_tcp_soak"] = test_soak;
-    tests["router_tcp_garbage"] = test_garbage;
-    tests["router_tcp_test_host"] = test_test_host;
-    tests["router_tcp_page"] = test_page;
+TEST(router_tcp_close_console) {
+    test_close_console_first();
+    test_close_again();
 }

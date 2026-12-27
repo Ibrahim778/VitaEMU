@@ -270,7 +270,7 @@ struct Synthesis {
     }
 };
 
-void mp3() {
+TEST(venezia_mp3) {
     constexpr unsigned kFrames = 24, kFrameBytes = 960;
     static constexpr unsigned kBlocks[8] = {0, 0, 1, 2, 2, 3, 0, 0};
     std::mt19937 random(3);
@@ -556,7 +556,7 @@ struct AacSynthesis {
     }
 };
 
-void aac() {
+TEST(venezia_aac) {
     constexpr unsigned kFrames = 24;
     static constexpr unsigned kSequences[8] = {0, 0, 1, 2, 2, 3, 0, 0};
     std::mt19937 random(5);
@@ -858,7 +858,7 @@ void at9_play(const At9Kind& kind, const std::vector<Bytes>& superframes, const 
     CHECK(wrong == 0);
 }
 
-void atrac9() {
+TEST(venezia_atrac9) {
     static constexpr At9Kind kKinds[] = {
         {7, 256, 7, 3, 2, 4, 256}, {4, 128, 3, 3, 1, 2, 256}, {1, 64, 5, 5, 0, 1, 200}};
     for (const At9Kind& kind : kKinds) {
@@ -898,7 +898,7 @@ void atrac9() {
 // Frames of low precision, whose lines are codes: any bits are some codes, so random ones do. The books are the
 // firmware's own and are not repeated here, so there is nothing to compare with. The hash is of what the firmware
 // gave on this interpreter when venezia_atrac9 agreed with the formulas: it tells of changes, not of truth.
-void atrac9_books() {
+TEST(venezia_atrac9_books) {
     std::uint64_t hash = 0xCBF2'9CE4'8422'2325;
     const auto add = [&](std::span<const std::uint8_t> data) {
         for (const std::uint8_t v : data)
@@ -949,10 +949,3 @@ void atrac9_books() {
 }
 
 }  // namespace
-
-void register_venezia_sound_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["venezia_mp3"] = mp3;
-    tests["venezia_aac"] = aac;
-    tests["venezia_atrac9"] = atrac9;
-    tests["venezia_atrac9_books"] = atrac9_books;
-}

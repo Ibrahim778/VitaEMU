@@ -100,7 +100,7 @@ UsseInstruction test_of(unsigned predicate, unsigned primary) {  // whether a pr
 }
 
 // One instruction after the other, up to as many as need more registers than the PC has.
-void gpu_usse_translated() {
+TEST(gpu_usse_translated) {
     if (!UsseTranslator::possible())
         throw TestSkip("nothing is translated on this PC");
     RandomShaders shaders(21);
@@ -158,7 +158,7 @@ void gpu_usse_translated() {
 }
 
 // Some lanes only, branches there and back, and pixels that are not drawn.
-void gpu_usse_translated_apart() {
+TEST(gpu_usse_translated_apart) {
     if (!UsseTranslator::possible())
         throw TestSkip("nothing is translated on this PC");
     RandomShaders shaders(22);
@@ -252,7 +252,7 @@ void gpu_usse_translated_apart() {
 }
 
 // With what is the same for all lanes worked out before: the outputs are where the program says.
-void gpu_usse_translated_settled() {
+TEST(gpu_usse_translated_settled) {
     if (!UsseTranslator::possible())
         throw TestSkip("nothing is translated on this PC");
     RandomShaders shaders(23);
@@ -294,7 +294,7 @@ void gpu_usse_translated_settled() {
 }
 
 // A program is translated once it has run often enough, and only then.
-void gpu_usse_translated_when() {
+TEST(gpu_usse_translated_when) {
     if (!UsseTranslator::possible())
         throw TestSkip("nothing is translated on this PC");
     RandomShaders shaders(24);
@@ -323,10 +323,3 @@ void gpu_usse_translated_when() {
     CHECK(UsseTranslator::made().programs == before + 1);
 }
 }  // namespace
-
-void register_usse_translated_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_usse_translated"] = gpu_usse_translated;
-    tests["gpu_usse_translated_apart"] = gpu_usse_translated_apart;
-    tests["gpu_usse_translated_settled"] = gpu_usse_translated_settled;
-    tests["gpu_usse_translated_when"] = gpu_usse_translated_when;
-}

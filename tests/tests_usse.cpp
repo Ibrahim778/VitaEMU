@@ -15,7 +15,7 @@ using namespace vitaemu;
 using namespace gpu_test;
 
 namespace {
-void gpu_half_floats() {
+TEST(gpu_half_floats) {
     // Every one of them, by itself (never the host's own instructions) and in groups (which may).
     std::vector<std::uint32_t> all(65536), back(65536);
     std::vector<float> values(65536);
@@ -62,7 +62,7 @@ struct Lab {
     std::uint32_t out(unsigned n) const { return machine.output[n][0]; }
 };
 
-void gpu_usse_arithmetic() {
+TEST(gpu_usse_arithmetic) {
     Lab lab;
     const Words in{bits(1.0f), bits(2.0f), bits(3.0f), bits(4.0f), bits(-5.0f), bits(6.0f), bits(7.0f), bits(8.0f)};
     // o0.xyzw = pa0.xyzw
@@ -114,7 +114,7 @@ void gpu_usse_arithmetic() {
     CHECK(throws<GpuUnknown>([&] { fused(3); }) && throws<GpuUnknown>([&] { fused(6); }));
 }
 
-void gpu_usse_slopes() {
+TEST(gpu_usse_slopes) {
     Lab lab;
     std::vector<std::array<std::uint32_t, 2>> program{kStart};
     const std::uint32_t high = 0x0800'0000 | 4u << 12 | 1u << 7 | 1u;
@@ -153,7 +153,7 @@ void gpu_usse_slopes() {
     }
 }
 
-void gpu_usse_pack_and_bits() {
+TEST(gpu_usse_pack_and_bits) {
     Lab lab;
     // Four 16-bit floats to bytes: held between 0 and 1, to the nearest
     lab.run({{0x40A4'0A3D, 0xA01D'8000}}, {0x3800'3C00, 0x4000'BC00});
@@ -178,7 +178,7 @@ void gpu_usse_pack_and_bits() {
     CHECK(lab.out(0) == bits(2.0f) && lab.out(1) == bits(0.5f));
 }
 
-void gpu_usse_blend() {
+TEST(gpu_usse_blend) {
     // o0 = pa0 * its alpha + o0 * the rest; the alphas add up without that
     Lab lab;
     lab.machine.output[0].fill(0xFF00'80FF);
@@ -192,7 +192,7 @@ void gpu_usse_blend() {
 }
 
 // Many lanes at once take another way through the code than one: both must give the same bits.
-void gpu_usse_lanes_agree() {
+TEST(gpu_usse_lanes_agree) {
     using Bank = UsseOperand::Bank;
     using Of = UsseInstruction::Factor::Of;
     std::mt19937 random(1);
@@ -255,7 +255,7 @@ void gpu_usse_lanes_agree() {
 
 // What is looked up before and done for eight lanes at a time gives what the plain way gives, and
 // so does a processor without AVX2: random programs, run in all three ways from the same registers.
-void gpu_usse_eights_agree() {
+TEST(gpu_usse_eights_agree) {
     using Operation = UsseInstruction::Operation;
     using Bank = UsseOperand::Bank;
     RandomShaders shaders(7);
@@ -348,7 +348,7 @@ void gpu_usse_eights_agree() {
 }
 
 // Zeros, denormals, infinities and what is not a number, as a dev kit's shader processor has them.
-void gpu_usse_special_values() {
+TEST(gpu_usse_special_values) {
     using Operation = UsseInstruction::Operation;
     using Bank = UsseOperand::Bank;
     auto machine = std::make_unique<UsseMachine>();
@@ -463,7 +463,7 @@ void gpu_usse_special_values() {
 }
 
 // A move of 16-bit floats keeps the bits of what is not a number, which any arithmetic makes one of its own.
-void gpu_usse_moved_halves() {
+TEST(gpu_usse_moved_halves) {
     Lab lab;
     GpuView view = lab.w.view();
     UsseProgram program = read_usse(view, lab.w.bases, lab.w.shader({kStart, {0x3880'0421, 0x8500'0000}, kEnd}),
@@ -480,7 +480,7 @@ void gpu_usse_moved_halves() {
 }
 
 // The numbers of the core and of the pipe, with which programs find memory of their own: there is one of each here
-void gpu_usse_which_core() {
+TEST(gpu_usse_which_core) {
     Lab lab;
     GpuView view = lab.w.view();
     // sa17 = the low half of sa16 * the core's number + the pipe's
@@ -496,7 +496,7 @@ void gpu_usse_which_core() {
 }
 
 // The two index registers: a number for each lane, that the number of another register is counted from
-void gpu_usse_index_registers() {
+TEST(gpu_usse_index_registers) {
     // Which of them get pa(from), 1 the lower and 2 the higher; and o(to) = the bank's register `at` past one of them
     const auto set = [](unsigned which, unsigned from) {
         return op(0x0A, {{35, 1}, {51, 1}, {32, 2}, {21, which}, {30, kPrimary}, {7, from}, {48, 1}, {28, kImmediate}});
@@ -572,7 +572,7 @@ void gpu_usse_index_registers() {
 }
 
 // Whatever works with floats counts pairs of registers from an index register, whole numbers count single ones
-void gpu_usse_index_of_floats() {
+TEST(gpu_usse_index_of_floats) {
     Lab lab;
     GpuView view = lab.w.view();
     constexpr unsigned kLanes = 16;
@@ -728,7 +728,7 @@ void gpu_usse_index_of_floats() {
 }
 
 // A test can keep what it has worked out as well; and bits, functions and stores repeat with steps of their own
-void gpu_usse_kept_and_stepped() {
+TEST(gpu_usse_kept_and_stepped) {
     for (const bool quick : {false, true}) {
         Lab lab;
         GpuView view = lab.w.view();
@@ -870,7 +870,7 @@ VITAEMU_AVX2 void eight_floats(char which, const float* const in[8], unsigned pa
 #endif
 }
 
-void gpu_shader_floats() {
+TEST(gpu_shader_floats) {
     constexpr std::uint32_t kOdd[32] = {
         0,           0x8000'0000, 1,           0x8000'0001, 0x007F'FFFF, 0x807F'FFFF, 0x0080'0000, 0x8080'0000,
         0x3F80'0000, 0xBF80'0000, 0x3F80'0001, 0x3F7F'FFFF, 0x4000'0000, 0x4040'0000, 0x3DCC'CCCD, 0x3380'0000,
@@ -1024,7 +1024,7 @@ void gpu_shader_floats() {
 }
 
 // The logarithm and the power of 2: close to what 64 bits give, exact where that is a whole number.
-void gpu_usse_powers() {
+TEST(gpu_usse_powers) {
     const auto near = [](float got, double wanted) {
         const float right = static_cast<float>(wanted);
         if (got == right)
@@ -1054,7 +1054,7 @@ void gpu_usse_powers() {
 
 // What is the same for all pixels is worked out before: the output registers are what the whole
 // program gives, wherever they are said to be, and what they are said not to need is not needed.
-void gpu_usse_settled() {
+TEST(gpu_usse_settled) {
     if (!eights())
         return;
     using Operation = UsseInstruction::Operation;
@@ -1144,7 +1144,7 @@ void gpu_usse_settled() {
 }
 
 // Each of these once with AVX2, if there is, and once without it.
-void gpu_lanes() {
+TEST(gpu_lanes) {
     std::mt19937 random(3);
     const auto some = [&] { return static_cast<float>(random() % 20000) / 100.0f - 100.0f; };
     const auto unit = [&] { return static_cast<float>(random() % 1400) / 1000.0f - 0.2f; };
@@ -1356,7 +1356,7 @@ void gpu_lanes() {
     CHECK(narrow > 50 && narrow < 350);
 }
 
-void gpu_usse_functions() {
+TEST(gpu_usse_functions) {
     Lab lab;
     // o0.x of pa0.x, pa1: 1/v, 1/root, the logarithm and the power, of 2
     const auto of = [&](std::uint64_t which, std::uint64_t modifier, std::uint64_t channel, float a, float b) {
@@ -1395,7 +1395,7 @@ void gpu_usse_functions() {
     CHECK(choose(1, 0, 1.0f, -2.0f) == 32);
 }
 
-void gpu_usse_repeats() {
+TEST(gpu_usse_repeats) {
     Lab lab;
     Words in(16);
     for (unsigned n = 0; n < 16; n++)
@@ -1454,7 +1454,7 @@ void gpu_usse_repeats() {
         CHECK(lab.out(4 + n) == in[2 + n]);
 }
 
-void gpu_usse_pairs() {
+TEST(gpu_usse_pairs) {
     Lab lab;
     Words in(12);
     for (unsigned n = 0; n < 12; n++)
@@ -1478,7 +1478,7 @@ void gpu_usse_pairs() {
     CHECK(lab.out(0) == bits(1.0f / 4.0f) && lab.out(4) == in[5] && lab.out(5) == in[5] && lab.out(6) == in[6]);
 }
 
-void gpu_usse_branches() {
+TEST(gpu_usse_branches) {
     // Whole numbers: p0 = pa(n) - value is not above zero
     const auto not_above = [](unsigned reg, unsigned value) {
         return op(
@@ -1549,7 +1549,7 @@ std::array<std::uint32_t, 2> whole_test(unsigned unit, unsigned operation, unsig
                      {42, sign}});
 }
 
-void gpu_usse_whole_numbers() {
+TEST(gpu_usse_whole_numbers) {
     Lab lab;
     // pa3 = 0x84a12345, its parts in three places of the word
     lab.run({{0xFCA2'1052, 0x0061'2345}}, {});
@@ -1577,7 +1577,7 @@ void gpu_usse_whole_numbers() {
     CHECK(holds(common, 6, 3));
 }
 
-void gpu_usse_selects() {
+TEST(gpu_usse_selects) {
     Lab lab;
     const auto f = [](float v) { return bits(v); };
     // pa2 = a byte for each of four channels, and pa3 = 0: pa0.xyzw > sa4.xyzw. Of the second
@@ -1636,7 +1636,7 @@ void gpu_usse_selects() {
     CHECK(lab.machine.primary[10][0] == 0x1133'11DD);
 }
 
-void gpu_usse_kill() {
+TEST(gpu_usse_kill) {
     Lab lab;
     // p1 = pa0 <= sa0, then kill where it is not: the words that the compiler made of
     // `if (x > a) discard`
@@ -1654,7 +1654,7 @@ void gpu_usse_kill() {
 }
 
 // a * b + c of whole numbers: pa0 = a, pa1 = b, pa2 = c.
-void gpu_usse_whole_mads() {
+TEST(gpu_usse_whole_mads) {
     Lab lab;
     // mad.u32.s0 pa3 = the low half of pa0 * pa1 + pa2, then s1 adds the high half's
     const std::initializer_list<std::pair<unsigned, std::uint64_t>> wide{
@@ -1683,7 +1683,7 @@ void gpu_usse_whole_mads() {
     CHECK(lab.machine.primary[3][0] == 0xFFFF'FFFF);
 }
 
-void gpu_usse_memory() {
+TEST(gpu_usse_memory) {
     Lab lab;
     const std::uint32_t at = lab.w.put({10, 11, 12, 13, 14});
     // pa4 and pa5 from the address in pa0, one word on; the hardware adds another to a fetch, and
@@ -1727,7 +1727,7 @@ void gpu_usse_memory() {
     CHECK(throws<GpuUnknown>([&] { lab.machine.run(program, lab.uniforms, {}, 1); }));  // a pixel's
 }
 
-void gpu_usse_textures() {
+TEST(gpu_usse_textures) {
     // A texture whose nearest pixel, or the mean of four, tells how it was read
     Lab lab;
     Texture texture;
@@ -1765,7 +1765,7 @@ void gpu_usse_textures() {
 }
 
 // The other ways to read a texture, and what the program is given.
-void gpu_usse_texture_forms() {
+TEST(gpu_usse_texture_forms) {
     Lab lab;
     // pa10 = the texture at pa0..2, with a level or slopes from pa2 on; dimension 1 to 3, format
     // 0 as stored, 2 16-bit floats, 3 32-bit ones
@@ -1992,7 +1992,7 @@ void gpu_usse_texture_forms() {
 
 // 10-bit fixed point, 1.0 as 255: three channels in a register, the fourth in the next. The words
 // for the two vectors are those that the compiler writes for them.
-void gpu_usse_fixed_point() {
+TEST(gpu_usse_fixed_point) {
     Lab lab;
     const auto run = [&](std::array<std::uint32_t, 2> word) {
         GpuView view = lab.w.view();
@@ -2030,7 +2030,7 @@ std::array<std::uint32_t, 2> tens(int x, int y, int z, int w) {
 int over_255(int v) { return static_cast<int>(std::floor((v + 127) / 255.0)); }
 
 // Sums and products of 10-bit fixed point: register numbers from 64 on, of what are bytes otherwise.
-void gpu_usse_fixed_sums() {
+TEST(gpu_usse_fixed_sums) {
     Lab lab;
     const std::array<int, 4> a{510, -510, 100, -77}, b{255, 200, -300, 33}, c{-5, 400, 510, -255};
     const auto put = [&](unsigned reg, const std::array<int, 4>& v) {
@@ -2147,7 +2147,7 @@ void gpu_usse_fixed_sums() {
 }
 
 // Four bytes at once: a * b + c of whole numbers, and the factors of colours as they are numbered.
-void gpu_usse_four_bytes() {
+TEST(gpu_usse_four_bytes) {
     Lab lab;
     const std::uint32_t a = 0x80FE'1003, b = 0x0203'0405, c = 0xFF01'0A7F;
     const auto byte = [](std::uint32_t v, unsigned n) { return static_cast<int>(v >> (8 * n) & 255); };
@@ -2236,7 +2236,7 @@ void gpu_usse_four_bytes() {
 
 // The word in front of each phase of a program: what it says of how the phase runs changes nothing
 // here, but a phase may have no instructions of its own, and the last one as well.
-void gpu_usse_phases() {
+TEST(gpu_usse_phases) {
     Lab lab;
     const auto put = [](unsigned to, unsigned number) {
         return op(0x1F, {{58, 1}, {53, 1}, {55, 1}, {32, 1}, {21, to}, {0, number}});
@@ -2267,7 +2267,7 @@ void gpu_usse_phases() {
 
 // What a dev kit gave: the order in which a pack names its channels, how it rounds, and where the
 // whole numbers lie that go into an internal register.
-void gpu_usse_packs_as_measured() {
+TEST(gpu_usse_packs_as_measured) {
     Lab lab;
     enum : unsigned { U8, S8, U16 = 3, S16, F16, F32 };
     constexpr unsigned kOutput = 1, kInternal0 = 124;
@@ -2349,7 +2349,7 @@ void gpu_usse_packs_as_measured() {
 }
 
 // Shifts of whole registers and of their halves, and numbers of 16 bits.
-void gpu_usse_shorts() {
+TEST(gpu_usse_shorts) {
     Lab lab;
     const auto bits_of = [&](unsigned group, unsigned second, std::uint32_t a, std::uint32_t b, unsigned halves = 0,
                              unsigned inverted = 0) {
@@ -2404,7 +2404,7 @@ void gpu_usse_shorts() {
 
 // The memory that is each instance's own. The words are a compiler's: stl32 [sa8, r0], r2 and
 // ldl32 r4, [sa8, pa1].
-void gpu_usse_local_memory() {
+TEST(gpu_usse_local_memory) {
     Lab lab;
     constexpr std::array<std::uint32_t, 2> kStore = {0xF0A4'0404, 0x0002'0002}, kLoad = {0xE8A5'0404, 0xA082'0080};
     const auto run = [&](const std::vector<std::array<std::uint32_t, 2>>& code, unsigned lanes) {
@@ -2442,7 +2442,7 @@ void gpu_usse_local_memory() {
 }
 
 // A compiler's cmp.ne.u8 p0, pa10.x, sa85.x, and the same for "lower": one byte against another.
-void gpu_usse_byte_tests() {
+TEST(gpu_usse_byte_tests) {
     Lab lab;
     // o0 is left at 0 unless p0 holds, then a number is put there
     const auto holds = [&](std::uint32_t high, std::uint32_t x, std::uint32_t y) {
@@ -2462,7 +2462,7 @@ void gpu_usse_byte_tests() {
     CHECK(!holds(kLower, 0x80, 1));
 }
 
-void gpu_usse_unknown() {
+TEST(gpu_usse_unknown) {
     Lab lab;
     for (const std::array<std::uint32_t, 2>& bad : {std::array<std::uint32_t, 2>{0xB800'0000, 0},
                                                     {0xF900'0000, 0},
@@ -2478,43 +2478,3 @@ void gpu_usse_unknown() {
 }
 
 }  // namespace
-
-void register_usse_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_half_floats"] = gpu_half_floats;
-    tests["gpu_usse_arithmetic"] = gpu_usse_arithmetic;
-    tests["gpu_usse_slopes"] = gpu_usse_slopes;
-    tests["gpu_usse_pack_and_bits"] = gpu_usse_pack_and_bits;
-    tests["gpu_usse_blend"] = gpu_usse_blend;
-    tests["gpu_usse_lanes_agree"] = gpu_usse_lanes_agree;
-    tests["gpu_usse_eights_agree"] = gpu_usse_eights_agree;
-    tests["gpu_usse_special_values"] = gpu_usse_special_values;
-    tests["gpu_usse_moved_halves"] = gpu_usse_moved_halves;
-    tests["gpu_usse_which_core"] = gpu_usse_which_core;
-    tests["gpu_usse_settled"] = gpu_usse_settled;
-    tests["gpu_usse_powers"] = gpu_usse_powers;
-    tests["gpu_lanes"] = gpu_lanes;
-    tests["gpu_usse_functions"] = gpu_usse_functions;
-    tests["gpu_shader_floats"] = gpu_shader_floats;
-    tests["gpu_usse_repeats"] = gpu_usse_repeats;
-    tests["gpu_usse_pairs"] = gpu_usse_pairs;
-    tests["gpu_usse_branches"] = gpu_usse_branches;
-    tests["gpu_usse_whole_numbers"] = gpu_usse_whole_numbers;
-    tests["gpu_usse_selects"] = gpu_usse_selects;
-    tests["gpu_usse_kill"] = gpu_usse_kill;
-    tests["gpu_usse_whole_mads"] = gpu_usse_whole_mads;
-    tests["gpu_usse_memory"] = gpu_usse_memory;
-    tests["gpu_usse_textures"] = gpu_usse_textures;
-    tests["gpu_usse_texture_forms"] = gpu_usse_texture_forms;
-    tests["gpu_usse_fixed_point"] = gpu_usse_fixed_point;
-    tests["gpu_usse_fixed_sums"] = gpu_usse_fixed_sums;
-    tests["gpu_usse_four_bytes"] = gpu_usse_four_bytes;
-    tests["gpu_usse_packs_as_measured"] = gpu_usse_packs_as_measured;
-    tests["gpu_usse_shorts"] = gpu_usse_shorts;
-    tests["gpu_usse_local_memory"] = gpu_usse_local_memory;
-    tests["gpu_usse_byte_tests"] = gpu_usse_byte_tests;
-    tests["gpu_usse_phases"] = gpu_usse_phases;
-    tests["gpu_usse_index_registers"] = gpu_usse_index_registers;
-    tests["gpu_usse_index_of_floats"] = gpu_usse_index_of_floats;
-    tests["gpu_usse_kept_and_stepped"] = gpu_usse_kept_and_stepped;
-    tests["gpu_usse_unknown"] = gpu_usse_unknown;
-}

@@ -150,7 +150,7 @@ Data bytes_of_words(const Words& words, unsigned bytes) {
 constexpr std::uint32_t kSrc = kGpu + 0x10'0000, kDst = kGpu + 0x20'0000;
 
 // Rectangles, strides of both signs, pages' ends and overlap.
-void gpu_transfer_copy() {
+TEST(gpu_transfer_copy) {
     Plane p;
     // 5 x 3 pixels from (3, 2) to (1, 1); the source crosses a page
     const std::uint32_t source = kSrc + 0x1000 - 100;
@@ -257,7 +257,7 @@ std::uint32_t made(std::uint32_t format, std::uint32_t rgba) {
     }
 }
 
-void gpu_transfer_formats() {
+TEST(gpu_transfer_formats) {
     Plane p;
     // Every format to itself: the bytes as they are
     for (const std::uint32_t format : kFormats) {
@@ -299,7 +299,7 @@ Data laid(std::uint32_t format, const Pair& c) {
     }
 }
 
-void gpu_transfer_yuv() {
+TEST(gpu_transfer_yuv) {
     Plane p;
     const Pair first{10, 20, 30, 40}, second{50, 60, 70, 80};
     for (const std::uint32_t from : {VYUY, YVYU, UYVY, YUYV})
@@ -341,7 +341,7 @@ unsigned high_index(unsigned x, unsigned y) {  // 4 x 16: y0 x0 y1 x1 y2 y3
     return (y & 1) | (x & 1) << 1 | (y & 2) << 1 | (x & 2) << 2 | (y & 12) << 2;
 }
 
-void gpu_transfer_layouts() {
+TEST(gpu_transfer_layouts) {
     Plane p;
     for (const std::uint32_t format : {U8, U888, U8888, VYUY}) {
         const unsigned bytes = bytes_of(format), w = 64, h = 64;
@@ -382,7 +382,7 @@ void gpu_transfer_layouts() {
     CHECK(p.get(kDst, 2048) == bytes_of_words(Words(1024, made(U565, 0x8765'4321)), 2));
 }
 
-void gpu_transfer_key() {
+TEST(gpu_transfer_key) {
     Plane p;
     const auto run = [&](std::uint32_t from, std::uint32_t to, const Words& pixels, std::uint32_t value,
                          std::uint32_t mask, bool pass) {
@@ -429,7 +429,7 @@ void gpu_transfer_key() {
     }
 }
 
-void gpu_transfer_fill() {
+TEST(gpu_transfer_fill) {
     Plane p;
     for (const std::uint32_t format : kColours) {
         const std::uint32_t colour = 0x8765'4321;
@@ -454,7 +454,7 @@ void gpu_transfer_fill() {
     CHECK(p.get(kDst, 1024 * 1024) == Data(1024 * 1024, 0x5A));
 }
 
-void gpu_transfer_halve() {
+TEST(gpu_transfer_halve) {
     Plane p;
     // Each channel by itself: the means of pairs across, then of two of those, cut down both
     // times. Two pixels by four to one by two
@@ -511,7 +511,7 @@ void gpu_transfer_halve() {
         }
 }
 
-void gpu_transfer_unknown() {
+TEST(gpu_transfer_unknown) {
     Plane p;
     const Side from{U8888, kSrc, 256}, to{U8888, kDst, 256};
     const auto stops = [&](Words words) { return throws<GpuUnknown>([&] { p.run(words); }); };
@@ -630,7 +630,7 @@ struct TransferRing {
 
 // A transfer waits for its source and a scene for the transfer; the data are there before
 // the counts and the notification say so.
-void gpu_transfer_order() {
+TEST(gpu_transfer_order) {
     Plane p;
     GpuMemory memory = p.memory();
     GpuQueues queues(p.bus);
@@ -682,7 +682,7 @@ void gpu_transfer_order() {
 }
 
 // Through the whole GPU, by the command that the driver sends.
-void gpu_transfer_kick() {
+TEST(gpu_transfer_kick) {
     Plane p;
     Diagnostics diag;
     Scheduler scheduler;
@@ -720,16 +720,3 @@ void gpu_transfer_kick() {
 }
 
 }  // namespace
-
-void register_gpu_transfer_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["gpu_transfer_copy"] = gpu_transfer_copy;
-    tests["gpu_transfer_formats"] = gpu_transfer_formats;
-    tests["gpu_transfer_yuv"] = gpu_transfer_yuv;
-    tests["gpu_transfer_layouts"] = gpu_transfer_layouts;
-    tests["gpu_transfer_key"] = gpu_transfer_key;
-    tests["gpu_transfer_fill"] = gpu_transfer_fill;
-    tests["gpu_transfer_halve"] = gpu_transfer_halve;
-    tests["gpu_transfer_unknown"] = gpu_transfer_unknown;
-    tests["gpu_transfer_order"] = gpu_transfer_order;
-    tests["gpu_transfer_kick"] = gpu_transfer_kick;
-}

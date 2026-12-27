@@ -1,8 +1,7 @@
 // The processor of an audio mixer, translated: it has to do the same as the interpreter, which
-// tests_mixer_core.cpp tests. Registered from tests.cpp through register_mixer_run_tests.
+// tests_mixer_core.cpp tests.
 #include <cstdio>
 #include <functional>
-#include <map>
 #include <random>
 #include <string>
 #include <utility>
@@ -289,7 +288,7 @@ std::string hex(const Code& code) {
 }
 
 // Each instruction there is, on its own. None of these is left to the interpreter.
-void mixer_translated_every_instruction() {
+TEST(mixer_translated_every_instruction) {
     const AtOnce at_once;
     Programs make(1);
     std::vector<unsigned> bodies;
@@ -322,7 +321,7 @@ void mixer_translated_every_instruction() {
     CHECK(all > 20'000);
 }
 
-void mixer_translated_programs() {
+TEST(mixer_translated_programs) {
     const AtOnce at_once;
     Programs make(2);
     std::uint64_t others = 0, all = 0;
@@ -347,7 +346,7 @@ void mixer_translated_programs() {
 }
 
 // One that never waits is ended after as many instructions, wherever that is.
-void mixer_translated_never_ends() {
+TEST(mixer_translated_never_ends) {
     for (unsigned length = 1; length < 9; length++) {
         Code body;
         for (unsigned n = 0; n < length; n++)
@@ -366,7 +365,7 @@ void mixer_translated_never_ends() {
 }
 
 // Another program in the same place: nothing of the first one is left.
-void mixer_translated_other_program() {
+TEST(mixer_translated_other_program) {
     const AtOnce at_once;
     MixerCore core;
     for (const unsigned value : {5u, 6u}) {
@@ -381,10 +380,3 @@ void mixer_translated_other_program() {
 }
 
 }  // namespace
-
-void register_mixer_run_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["mixer_translated_every_instruction"] = mixer_translated_every_instruction;
-    tests["mixer_translated_programs"] = mixer_translated_programs;
-    tests["mixer_translated_never_ends"] = mixer_translated_never_ends;
-    tests["mixer_translated_other_program"] = mixer_translated_other_program;
-}

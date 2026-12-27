@@ -160,7 +160,7 @@ Bytes udp_of(const Bytes& segment, std::uint32_t from, std::uint32_t to, unsigne
     return rest(segment, 8);
 }
 
-void test_arp() {
+TEST(router_arp) {
     Net net;
     const Bytes reply = net.one(arp(kMe, kGw));
     Bytes expected = join(
@@ -259,7 +259,7 @@ void check_lease(const Offer& o) {
     CHECK(o.options.at(59) == b32(75600));
 }
 
-void test_dhcp() {
+TEST(router_dhcp) {
     Net net;
     // Discover: unicast to the address offered, or to everybody if the flag asks for that.
     Offer o = dhcp_of(net.one(dhcp_frame({.type = 1})));
@@ -309,7 +309,7 @@ void test_dhcp() {
     CHECK(dhcp_of(net.one(dhcp_frame({.type = 1}))).yours == kMe);
 }
 
-void test_dhcp_broken() {
+TEST(router_dhcp_broken) {
     Net net;
     const DhcpAsk a;
     std::vector<Bytes> messages;
@@ -337,7 +337,7 @@ void test_dhcp_broken() {
           dhcp_of(net.one(dhcp_frame(a, good, kGw))).type == 2);
 }
 
-void test_icmp() {
+TEST(router_icmp) {
     Net net;
     for (const std::uint32_t target : {kGw, kHost}) {
         const Bytes data = pattern(57);
@@ -374,7 +374,7 @@ void test_icmp() {
     CHECK(net.dropped("UDP to a closed port of the test host") == 1);
 }
 
-void test_udp() {
+TEST(router_udp) {
     Net net;
     for (const std::size_t size : {0u, 1u, 33u, 1472u}) {
         const Bytes data = pattern(size);
@@ -433,7 +433,7 @@ Bytes joined(const std::vector<Bytes>& frames, unsigned protocol, std::uint32_t 
     return out;
 }
 
-void test_fragments() {
+TEST(router_fragments) {
     Net net;
     // Out of order and one of them twice, both ways in pieces.
     const Bytes data = pattern(4000);
@@ -530,7 +530,7 @@ Bytes dns_answer(Net& net, const Bytes& q) {
     return m;
 }
 
-void test_dns() {
+TEST(router_dns) {
     Net net;
     const Bytes ours = name({"test", "vitaemu"});
     Bytes m = dns_answer(net, query(ours));
@@ -591,7 +591,7 @@ void test_dns() {
         CHECK(!net::read_dns(cut(response, 0, size), read));
 }
 
-void test_timing() {
+TEST(router_timing) {
     Net net;
     net.send(arp(kMe, kGw));
     CHECK(net.got.empty() && net.alarms == 1);
@@ -656,7 +656,7 @@ void test_timing() {
     CHECK(net.scheduler.until_next_event() == UINT64_MAX);
 }
 
-void test_drops() {
+TEST(router_drops) {
     Net net;
     const Bytes body = pattern(30);
     const std::vector<std::pair<const char*, Bytes>> cases = {
@@ -737,7 +737,7 @@ std::vector<Bytes> valid_frames() {
     return out;
 }
 
-void test_garbage() {
+TEST(router_garbage) {
     Net net;
     std::uint64_t state = 0x9E3779B97F4A7C15;
     const auto random = [&state](std::size_t below) {
@@ -828,16 +828,3 @@ void test_garbage() {
 }
 
 }  // namespace
-
-void register_router_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["router_arp"] = test_arp;
-    tests["router_dhcp"] = test_dhcp;
-    tests["router_dhcp_broken"] = test_dhcp_broken;
-    tests["router_icmp"] = test_icmp;
-    tests["router_udp"] = test_udp;
-    tests["router_fragments"] = test_fragments;
-    tests["router_dns"] = test_dns;
-    tests["router_timing"] = test_timing;
-    tests["router_drops"] = test_drops;
-    tests["router_garbage"] = test_garbage;
-}

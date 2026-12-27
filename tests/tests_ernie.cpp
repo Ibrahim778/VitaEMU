@@ -57,7 +57,7 @@ bool erased(ByteSpan data) {
 
 // --- storage -------------------------------------------------------------------------
 
-void nvs_journal_layout() {
+TEST(nvs_journal_layout) {
     const Bytes nvs = ramp(0xB60, 7), j = make_nvs_journal(nvs);
     CHECK(j.size() == 0x4000);
     CHECK(rd32(j, 0) == 0x55555500 && rd32(j, 0x400) == 0x55555555 && rd32(j, 0x800) == 0x55555555 &&
@@ -84,7 +84,7 @@ void nvs_journal_layout() {
     CHECK(read_nvs_journal(make_nvs_journal(nvs, own)) == with_own);
 }
 
-void nvs_journal_reads_back() {
+TEST(nvs_journal_reads_back) {
     const Bytes nvs = ramp(0xB60, 7);
     Bytes want = nvs;
     want.resize(kNvsStoreSize, 0xFF);
@@ -114,7 +114,7 @@ void nvs_journal_reads_back() {
     CHECK(throws<FormatError>([] { (void)read_nvs_journal(Bytes(0x3FFF)); }));
 }
 
-void kept_ram_layout() {
+TEST(kept_ram_layout) {
     const Bytes pad = ramp(0x100, 3), kept = make_kept_ram(pad);
     CHECK(kept.size() == 0x10E && rd16(kept, 0) == 0xA55A);
     CHECK(std::equal(pad.begin(), pad.end(), kept.begin() + 0x0E));
@@ -162,7 +162,7 @@ struct ChipRig {
     }
 };
 
-void k0r_register_table() {
+TEST(k0r_register_table) {
     ChipRig rig;
     std::vector<std::pair<unsigned, unsigned>> seen;
     rig.registers.add(0xF0190,
@@ -225,7 +225,7 @@ void k0r_register_table() {
     CHECK(rig.diag.report().kind == "unsupported register use" && rig.diag.report().detail == "WHOLE: why");
 }
 
-void k0r_interrupt_registers() {
+TEST(k0r_interrupt_registers) {
     ChipRig rig;
     rig.unit.request(0x56);
     CHECK(rig.r(0xFFFD1) == 2 && !rig.unit.pending() && !rig.unit.highest());
@@ -256,7 +256,7 @@ void k0r_interrupt_registers() {
     CHECK(throws<std::logic_error>([&] { rig.unit.request(0x09); }));
 }
 
-void k0r_pin_edges() {
+TEST(k0r_pin_edges) {
     ChipRig rig;
     rig.unit.pin_edge(1, true);
     rig.unit.pin_edge(1, false);
@@ -306,7 +306,7 @@ struct DeviceRig : ChipRig {
     }
 };
 
-void k0r_timer_repeats() {
+TEST(k0r_timer_repeats) {
     DeviceRig rig;
     rig.w(0xF01DE, 0xF0, 2);
     rig.w(0xF01C8, 0, 2);
@@ -320,7 +320,7 @@ void k0r_timer_repeats() {
     CHECK(rig.count(0x56, 32'001 * 10) == 10 && !rig.diag.stopped());
 }
 
-void k0r_timer_counts_once() {
+TEST(k0r_timer_counts_once) {
     DeviceRig rig;
     rig.w(0xF01B6, 0x80, 2);
     rig.w(0xF0196, 0x8008, 2);
@@ -332,7 +332,7 @@ void k0r_timer_counts_once() {
     CHECK(rig.count(0x32, 2'559) == 0 && rig.count(0x32, 1) == 1 && rig.count(0x32, 1'000'000) == 0);
 }
 
-void k0r_timer_stop_and_restart() {
+TEST(k0r_timer_stop_and_restart) {
     DeviceRig rig;
     rig.w(0xF0196, 8, 2);
     rig.w(0xFFF66, 99, 2);
@@ -353,7 +353,7 @@ void k0r_timer_stop_and_restart() {
 }
 
 // TM01 and TM04, each with its own registers, divider and interrupt, and neither moves another.
-void k0r_timer_channels_1_and_4() {
+TEST(k0r_timer_channels_1_and_4) {
     struct {
         std::uint32_t tcr, tmr, tdr;
         std::uint16_t vector;
@@ -399,7 +399,7 @@ void k0r_timer_channels_1_and_4() {
     CHECK(!rig.requested(0x2E) && rig.requested(0x32) && !rig.requested(0x42));
 }
 
-void k0r_timer_refusals() {
+TEST(k0r_timer_refusals) {
     {
         DeviceRig rig;
         rig.w(0xF01B2, 1, 2);
@@ -420,7 +420,7 @@ void k0r_timer_refusals() {
     }
 }
 
-void k0r_rtc() {
+TEST(k0r_rtc) {
     DeviceRig rig;
     rig.w(0xFFF9D, 0x09);
     CHECK(rig.count(0x36, 8'000'000) == 0);
@@ -438,7 +438,7 @@ void k0r_rtc() {
     CHECK(rig.stopped_at("RTCC0"));
 }
 
-void k0r_i2c_nobody() {
+TEST(k0r_i2c_nobody) {
     DeviceRig rig;
     const auto start = [&](unsigned address) {
         rig.w(0xF0230, 0x8C);
@@ -478,7 +478,7 @@ struct Heard : I2cDevice {
 };
 
 // A register written, then two bytes read after a repeated start, as the firmware does.
-void k0r_i2c_transfer() {
+TEST(k0r_i2c_transfer) {
     DeviceRig rig;
     Heard chip;
     rig.i2c.attach(0xD0, chip);
@@ -507,7 +507,7 @@ void k0r_i2c_transfer() {
 }
 
 // The chips by themselves, as their bus would use them.
-void power_chips() {
+TEST(power_chips) {
     const auto write = [](I2cDevice& chip, const Bytes& bytes) {
         chip.start(false);
         for (const std::uint8_t b : bytes)
@@ -585,7 +585,7 @@ void power_chips() {
 }
 
 // The battery by itself, over hours.
-void battery_cell() {
+TEST(battery_cell) {
     const ChargeLimits limits;
     const auto run = [](BatteryCell& cell, unsigned seconds, unsigned load, const ChargeLimits& may) {
         while (seconds--)
@@ -647,7 +647,7 @@ void battery_cell() {
     CHECK(cell.reading().milliamps == -50);
 }
 
-void k0r_adc() {
+TEST(k0r_adc) {
     DeviceRig rig;
     K0rAdc adc(rig.registers, rig.unit, rig.scheduler);
     adc.set_level(11, 0x3FF);
@@ -667,7 +667,7 @@ void k0r_adc() {
 }
 
 // With its own times: by the speed bits of ADM, 2 to 5, and by its two bits for the voltage.
-void k0r_adc_speeds() {
+TEST(k0r_adc_speeds) {
     const struct {
         unsigned adm;
         int clocks;
@@ -685,7 +685,7 @@ void k0r_adc_speeds() {
     }
 }
 
-void k0r_multiplier() {
+TEST(k0r_multiplier) {
     DeviceRig rig;
     K0rMultiplier multiplier(rig.registers, rig.unit, rig.scheduler);
     rig.w(0xFFFF0, 0x1234, 2);
@@ -708,7 +708,7 @@ void k0r_multiplier() {
 }
 
 // With its own time: 16 clocks, and an interrupt at the end.
-void k0r_division_takes_time() {
+TEST(k0r_division_takes_time) {
     DeviceRig rig;
     K0rMultiplier multiplier(rig.registers, rig.unit, rig.scheduler);
     multiplier.take_time();
@@ -733,7 +733,7 @@ void k0r_division_takes_time() {
     CHECK(rig.stopped_at("MDUC"));
 }
 
-void k0r_serial() {
+TEST(k0r_serial) {
     DeviceRig rig;
     rig.registers.add(0xF0126, {.name = "SPS0", .size = 2});  // the unit's own: K0rHostLink has it
     K0rSerial serial(rig.registers, rig.unit, rig.scheduler, rig.diag);
@@ -787,7 +787,7 @@ struct LinkRig : ChipRig {
     }
 };
 
-void k0r_link_byte() {
+TEST(k0r_link_byte) {
     LinkRig rig;
     rig.open();
     CHECK(rig.r(0xF0100, 2) == 0);
@@ -811,7 +811,7 @@ void k0r_link_byte() {
     CHECK(rig.sent.size() == 2);
 }
 
-void k0r_link_dma() {
+TEST(k0r_link_dma) {
     LinkRig rig;
     rig.open();
     const Bytes out = {1, 2, 3, 4, 5};
@@ -834,7 +834,7 @@ void k0r_link_dma() {
     CHECK(rig.sent.size() == 5 && !rig.diag.stopped());
 }
 
-void k0r_link_refusals() {
+TEST(k0r_link_refusals) {
     const auto refused = [](const char* name, const std::function<void(LinkRig&)>& use) {
         LinkRig rig;
         use(rig);
@@ -914,7 +914,7 @@ struct FlashRig : ChipRig {
     }
 };
 
-void flash_library_commands() {
+TEST(flash_library_commands) {
     FlashRig rig;
     rig.mode(0x1D);
     CHECK(rig.call(0) == 0 && rig.call(2) == 0);
@@ -933,7 +933,7 @@ void flash_library_commands() {
     CHECK(!rig.diag.stopped() && rig.cpu.sleeping());
 }
 
-void flash_library_refusals() {
+TEST(flash_library_refusals) {
     const auto refused = [](const char* what, const std::function<void(FlashRig&)>& act) {
         FlashRig rig;
         rig.mode(0x1D);
@@ -963,7 +963,7 @@ void flash_library_refusals() {
 }
 
 // The times of the maker's manual, with 8 MHz and either setting of FSEL.
-void flash_library_takes_time() {
+TEST(flash_library_takes_time) {
     for (const bool fast : {false, true}) {
         FlashRig rig;
         rig.registers.add(0xF00F3, {.name = "OSMC"});
@@ -992,7 +992,7 @@ void flash_library_takes_time() {
     }
 }
 
-void flash_mode_sequence() {
+TEST(flash_mode_sequence) {
     FlashRig rig;
     CHECK(rig.r(0xFFFC4) == 0x0C);
     rig.w(0xFFFC0, 0xA5);
@@ -1057,7 +1057,7 @@ std::string keep(const char* sfr, const char* low) {
     return std::string("8E") + sfr + "9F" + low + "FE";
 }  // to 0xFFE00 + low
 
-void ernie_ports() {
+TEST(ernie_ports) {
     // P5: bit 6 an output that is 1, bit 5 an output that is 0, the rest inputs with latch 0.
     const std::string code = mov("05", "40") + mov("25", "9F") + keep("05", "10") + keep("04", "11") + mov("07", "80") +
                              mov("27", "FF") + "EFFE";
@@ -1075,7 +1075,7 @@ void ernie_ports() {
 
 // The board's registers that nothing follows, as a program sees them: what they are at the start,
 // that they keep what is written, those that read 0, and two that are there as whole words only.
-void ernie_plain_registers() {
+TEST(ernie_plain_registers) {
     struct Register {
         unsigned address, size, reset;
         bool keeps;
@@ -1126,7 +1126,7 @@ void ernie_plain_registers() {
     }
 }
 
-void ernie_clock_start() {
+TEST(ernie_clock_start) {
     const std::string code = keep("A2", "10") + mov("A3", "01") + mov("A1", "40") + keep("A2", "11") + mov("A4", "18") +
                              keep("A4", "12") + keep("A8", "13") + "EFFE";
     BoardRig rig(program(code));
@@ -1139,7 +1139,7 @@ void ernie_clock_start() {
 }
 
 // With its own times the chip starts on half of its internal oscillator.
-void ernie_clock_takes_time() {
+TEST(ernie_clock_takes_time) {
     const auto timed = [](const std::string& code) {
         ErnieConfig config = program(code);
         config.device_times = true;
@@ -1189,7 +1189,7 @@ std::string timer(const char* tdr) {
     return kStack + "CB70" + tdr + mov("D5", "FD") + movx("DA", "01", "01") + "717AFA";  // SET1 PSW.7 is EI
 }
 
-void ernie_tick_wakes_halt() {
+TEST(ernie_tick_wakes_halt) {
     ErnieConfig config = program(timer("007D") + "61EDEFFC", {{0x56, 0x2000}});
     put(config.flash, 0x2000, hex("A42061FC"));  // INC 0FFE20H, RETI
     BoardRig rig(std::move(config));
@@ -1197,7 +1197,7 @@ void ernie_tick_wakes_halt() {
     CHECK(!rig.diag.stopped() && rig.ram(0xFFE20) == 249 && rig.board.instructions() < 5'000);
 }
 
-void ernie_event_at_the_edge_of_halt() {
+TEST(ernie_event_at_the_edge_of_halt) {
     // One interrupt of TM03, due at each clock around the HALT.
     for (unsigned count = 0; count < 24; ++count) {
         char tdr[8];
@@ -1216,7 +1216,7 @@ void ernie_event_at_the_edge_of_halt() {
     }
 }
 
-void ernie_button() {
+TEST(ernie_button) {
     // Opens the link, then samples P4 for ever; the handler of INTP1 counts.
     const auto run = [](const char* edges, bool held) {
         ErnieConfig config =
@@ -1249,7 +1249,7 @@ void ernie_button() {
     CHECK(never.ram(0xFFE20) == 0 && never.trace.size() == 1);
 }
 
-void ernie_stops() {
+TEST(ernie_stops) {
     const auto stopped = [](const std::string& code, const char* kind, std::uint32_t pc) {
         BoardRig rig(program(code));
         const StopReport& report = rig.stop();
@@ -1274,7 +1274,7 @@ void ernie_stops() {
     stopped("410E118FD2FF", "unmapped access", 0x1002);  // the mask ROM, behind the one word we know
 }
 
-void ernie_link_lines() {
+TEST(ernie_link_lines) {
     // EGP0.5; then P5.7 follows P1.6, and the handler of INTP5 counts.
     ErnieConfig config =
         program(kStack + mov("38", "20") + mov("E4", "7F") + mov("25", "7F") + "717AFA" + "8E019D21716C01717905EFF4",
@@ -1333,7 +1333,7 @@ ErnieConfig frames() {
     return config;
 }
 
-void ernie_machine_power() {
+TEST(ernie_machine_power) {
     // It never lets the SoC go: nothing else has run by then.
     const auto dead = machine_with(program("EFFE"));
     CHECK(dead->run(1000) == VitaMachine::End::Stopped && dead->cmep.diag.report().kind == "syscon");
@@ -1374,7 +1374,7 @@ void ernie_machine_power() {
 
 // The syscon keeps its power when the SoC loses it, and goes on with the machine that is
 // switched on next.
-void ernie_machine_restart() {
+TEST(ernie_machine_restart) {
     // On; a count of 256; off; a longer count; on again, for good.
     const std::string count =
         "5300"
@@ -1402,7 +1402,7 @@ void ernie_machine_restart() {
 
 // The communication processor takes the power away. The syscon begins anew, at the same time and with
 // what it keeps, and nothing is left in the SoC's memory.
-void ernie_machine_cp_power() {
+TEST(ernie_machine_cp_power) {
     const std::string hold = mov("29", "FD") + mov("09", "02");  // P9.1, an output: the memory keeps its power
     MachineOptions options;
     options.diagnostics = std::make_shared<Diagnostics>();
@@ -1429,7 +1429,7 @@ void ernie_machine_cp_power() {
 
 // Asleep: the syscon says with P9.1 that the memory keeps its power, and the machine that is
 // switched on next finds what the first one left there. Everything on the SoC is gone.
-void ernie_machine_sleep() {
+TEST(ernie_machine_sleep) {
     const std::string count =
                           "5300"
                           "93"
@@ -1469,7 +1469,7 @@ void ernie_machine_sleep() {
     }
 }
 
-void ernie_machine_frame() {
+TEST(ernie_machine_frame) {
     const auto m = machine_with(frames());
     CmepMachine& c = m->cmep;
     const auto w = [&](Addr a, std::uint32_t v) { CHECK(c.bus.write(a, 4, v)); };
@@ -1509,7 +1509,7 @@ void ernie_machine_frame() {
     CHECK(m->run(100) == VitaMachine::End::Stopped && c.diag.report().kind == "syscon");
 }
 
-void ernie_bad_input() {
+TEST(ernie_bad_input) {
     const auto refused = [](const char* what, const std::function<void(ErnieConfig&)>& change) {
         ErnieConfig config = program("EFFE");
         change(config);
@@ -1530,7 +1530,7 @@ void ernie_bad_input() {
     CHECK(rig.board.step());
 }
 
-void ernie_kept_ram() {
+TEST(ernie_kept_ram) {
     BoardRig rig(program("EFFE"));
     const Bytes kept = make_kept_ram(ramp(0x100));
     const ByteSpan ram = rig.board.ram();
@@ -1581,7 +1581,7 @@ void must_run(BoardRig& rig, Picoseconds time) {
                           rig.diag.report().detail);
 }
 
-void ernie_real_button_up() {
+TEST(ernie_real_button_up) {
     const Bytes nvs = ramp(0xB60, 7);
     BoardRig rig(real(make_nvs_journal(nvs), false));
     std::uint64_t before = 0;
@@ -1600,7 +1600,7 @@ void ernie_real_button_up() {
     CHECK(journal_of(again) == journal);
 }
 
-void ernie_real_button_held() {
+TEST(ernie_real_button_held) {
     BoardRig rig(real(make_nvs_journal(ramp(0xB60, 7)), true));
     Picoseconds power = 0, link = 0, ready = 0;
     while (rig.board.now() < 4000 * kMs && rig.board.step()) {
@@ -1621,7 +1621,7 @@ void ernie_real_button_held() {
     CHECK(std::equal(pad.begin(), pad.end(), rig.board.ram().begin() + (kKeptRamBase + 0x0E - K0rCpu::kRamBase)));
 }
 
-void ernie_real_same_twice() {
+TEST(ernie_real_same_twice) {
     const auto run = [] {
         BoardRig rig(real(make_nvs_journal(ramp(0xB60, 7)), true));
         must_run(rig, 2500 * kMs);
@@ -1632,7 +1632,7 @@ void ernie_real_same_twice() {
     CHECK(run() == run());
 }
 
-void ernie_real_journal() {
+TEST(ernie_real_journal) {
     BoardRig formats(real(Bytes(kNvsJournalSize, 0xFF), false)),
         ours(real(make_nvs_journal(Bytes(0xB60, 0xFF)), false));
     must_run(formats, 4500 * kMs);
@@ -1641,7 +1641,7 @@ void ernie_real_journal() {
 }
 
 // The flash's own times change when things happen, and nothing that is in the end written.
-void ernie_real_flash_times() {
+TEST(ernie_real_flash_times) {
     const auto after = [](ByteSpan journal, bool times) {
         ErnieConfig config = real(journal, false);
         config.device_times = times;
@@ -1819,7 +1819,7 @@ Bytes at(unsigned offset, unsigned size = 0x20) {
     return {static_cast<std::uint8_t>(offset), static_cast<std::uint8_t>(offset >> 8), static_cast<std::uint8_t>(size)};
 }
 
-void ernie_real_commands() {
+TEST(ernie_real_commands) {
     const Bytes nvs = ramp(0xB60, 7), pad = ramp(0x100, 9);
     Soc soc(real(make_nvs_journal(nvs), true));
     CHECK(soc.good(0x0001) == (Bytes{0x0D, 0x06, 0x00, 0x01}));
@@ -1847,7 +1847,7 @@ void ernie_real_commands() {
 
 // Which panel a console has is in its syscon's second hardware info (docs/hardware/display.md,
 // "OLED or LCD"). No syscon firmware in this update has one, so none of its boards has an LCD.
-void ernie_real_no_lcd_board() {
+TEST(ernie_real_no_lcd_board) {
     const std::filesystem::path firmware = env_or_skip("VITAEMU_FW_365"), keys = env_or_skip("VITAEMU_KEYS");
     const PupImages pup = unpack_pup_to_memory(firmware / "PSP2UPDAT.PUP", KeyStore::load_sceutils_dir(keys));
     unsigned boards = 0, asked = 0;
@@ -1883,7 +1883,7 @@ void ernie_real_no_lcd_board() {
 
 // Power with others held says why the console starts: 0xB is the kernel's sign to look at
 // the buttons for the safe mode.
-void ernie_real_start_buttons() {
+TEST(ernie_real_start_buttons) {
     using namespace button;
     const struct {
         std::uint32_t held;
@@ -1910,7 +1910,7 @@ void ernie_real_start_buttons() {
 }
 
 // A console whose clock has been kept starts as one that is new does, and its clock goes on.
-void ernie_real_kept_clock() {
+TEST(ernie_real_kept_clock) {
     for (const Picoseconds pressed : {0 * kMs, 1000 * kMs}) {
         ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), pressed == 0);
         config.clock = 1000;
@@ -1931,7 +1931,7 @@ void ernie_real_kept_clock() {
 
 // What the kernel's last message does: a restart puts the SoC into reset for 15 ms, "off"
 // switches the board's power off until somebody presses the button.
-void ernie_real_restart() {
+TEST(ernie_real_restart) {
     for (const bool restart : {true, false}) {
         Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
         soc.long_frames();
@@ -1975,7 +1975,7 @@ void ernie_real_restart() {
 }
 
 // The same firmware after the communication processor took its power away: it comes on again, or waits for the button.
-void ernie_real_anew() {
+TEST(ernie_real_anew) {
     for (const bool restart : {true, false}) {
         Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
         soc.long_frames();
@@ -2007,7 +2007,7 @@ void ernie_real_anew() {
 
 // Everything that a board goes through an instruction at a time, once more on boards that go as far as
 // they can in one go (ErnieBoard::run_until), one of them interpreted and one translated.
-void ernie_real_long_runs() {
+TEST(ernie_real_long_runs) {
     const auto made = [](bool translated, auto&& make) {
         const bool before = std::exchange(K0rCpu::translated_by_default, translated);
         auto out = make(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -2068,7 +2068,7 @@ void ernie_real_long_runs() {
 
 // Asleep, the SoC is in reset as it is when the console is off, but its memory keeps its power,
 // and the button wakes it. The syscon's answer to "why did you start" says so.
-void ernie_real_sleep() {
+TEST(ernie_real_sleep) {
     for (const unsigned mode : {0u, 1u, 0x11u}) {
         Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
         soc.long_frames();
@@ -2103,7 +2103,7 @@ void ernie_real_sleep() {
 }
 
 // The chip asleep, carried into another board: that one goes on as the first does.
-void ernie_real_state() {
+TEST(ernie_real_state) {
     const ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), true);
     Soc soc(config);
     soc.long_frames();
@@ -2185,7 +2185,7 @@ void ernie_real_state() {
 }
 
 // Values and events, written down and put back.
-void state_both_ways() {
+TEST(state_both_ways) {
     struct Model {
         std::uint16_t a = 1;
         bool b = false;
@@ -2240,7 +2240,7 @@ void state_both_ways() {
 
 // A battery that empties, as the syscon's own firmware takes it: it says that it charges, from the
 // charger or the USB cable, says when it is low, and switches the console off before it is empty.
-void ernie_real_charge() {
+TEST(ernie_real_charge) {
     // From the start, and with the charger alone. What is plugged in shows at once.
     {
         ErnieConfig config = real(make_nvs_journal(ramp(0xB60, 7)), false);
@@ -2340,7 +2340,7 @@ void ernie_real_charge() {
 }
 
 // The battery commands of the kernel's driver, and a change at run time.
-void ernie_real_battery() {
+TEST(ernie_real_battery) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2382,7 +2382,7 @@ void ernie_real_battery() {
 // The sticks, as the controller driver asks for them: left x and y, right x and y, 0 left or up. The chip
 // converts them only after command 0x0180. The factory's calibration is why a stick that has only been to one
 // side is in the middle again when it is let go.
-void ernie_real_sticks() {
+TEST(ernie_real_sticks) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7), factory_own_nvs()), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2430,7 +2430,7 @@ void ernie_real_sticks() {
 }
 
 // The buttons, as the SoC's drivers ask for them.
-void ernie_real_controls() {
+TEST(ernie_real_controls) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2461,7 +2461,7 @@ void ernie_real_controls() {
 
 // The fingers, as the SoC's touch driver asks for them: 60 bytes for each side, six for each finger, which
 // begin with its number, or 0x80 for none. The lines of the back begin at the pad's own upper edge.
-void ernie_real_touch() {
+TEST(ernie_real_touch) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2521,7 +2521,7 @@ void ernie_real_touch() {
 }
 
 // The headphones' socket, as the SoC's drivers ask for it, and the supply of the remote in their cable.
-void ernie_real_headphones() {
+TEST(ernie_real_headphones) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2555,7 +2555,7 @@ void ernie_real_headphones() {
 
 // What is in the multi connector, as the kernel's USB driver asks for it: with none of the bits
 // 0xFB00 set, it makes port 2 a host's. A network adapter goes in, out, and in again.
-void ernie_real_connector() {
+TEST(ernie_real_connector) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     soc.long_frames();
     soc.handshake(real_keys().keyset(0xB), 0xB);
@@ -2578,14 +2578,14 @@ void ernie_real_connector() {
 
 // The NVS is closed until the handshake with keyset 0xB; to one who asks before
 // it closes the link and lowers P1.7. The board keeps its power (P9.5).
-void ernie_real_too_early() {
+TEST(ernie_real_too_early) {
     Soc soc(real(make_nvs_journal(ramp(0xB60, 7)), true));
     CHECK(soc.rig.board.board_power() && soc.frame(Soc::packet(0x1082, at(0x480))).result == 0x80);
     must_run(soc.rig, soc.rig.board.now() + 50 * kMs);
     CHECK(!soc.rig.board.link_open() && !soc.rig.board.drives_high(1, 7) && soc.rig.board.board_power());
 }
 
-void ernie_real_sealed() {
+TEST(ernie_real_sealed) {
     Bytes phrase;
     {
         Soc stranger(real(make_nvs_journal(ramp(0xB60, 7)), true));
@@ -2619,74 +2619,3 @@ void ernie_real_sealed() {
 }
 
 }  // namespace
-
-void register_ernie_tests(std::map<std::string, std::function<void()>>& tests) {
-    tests["nvs_journal_layout"] = nvs_journal_layout;
-    tests["nvs_journal_reads_back"] = nvs_journal_reads_back;
-    tests["kept_ram_layout"] = kept_ram_layout;
-    tests["k0r_register_table"] = k0r_register_table;
-    tests["k0r_interrupt_registers"] = k0r_interrupt_registers;
-    tests["k0r_pin_edges"] = k0r_pin_edges;
-    tests["k0r_timer_repeats"] = k0r_timer_repeats;
-    tests["k0r_timer_counts_once"] = k0r_timer_counts_once;
-    tests["k0r_timer_stop_and_restart"] = k0r_timer_stop_and_restart;
-    tests["k0r_timer_channels_1_and_4"] = k0r_timer_channels_1_and_4;
-    tests["ernie_plain_registers"] = ernie_plain_registers;
-    tests["k0r_timer_refusals"] = k0r_timer_refusals;
-    tests["k0r_rtc"] = k0r_rtc;
-    tests["k0r_adc"] = k0r_adc;
-    tests["k0r_adc_speeds"] = k0r_adc_speeds;
-    tests["k0r_multiplier"] = k0r_multiplier;
-    tests["k0r_division_takes_time"] = k0r_division_takes_time;
-    tests["k0r_serial"] = k0r_serial;
-    tests["k0r_i2c_nobody"] = k0r_i2c_nobody;
-    tests["k0r_i2c_transfer"] = k0r_i2c_transfer;
-    tests["power_chips"] = power_chips;
-    tests["flash_library_commands"] = flash_library_commands;
-    tests["flash_library_refusals"] = flash_library_refusals;
-    tests["flash_library_takes_time"] = flash_library_takes_time;
-    tests["flash_mode_sequence"] = flash_mode_sequence;
-    tests["ernie_ports"] = ernie_ports;
-    tests["ernie_clock_start"] = ernie_clock_start;
-    tests["ernie_clock_takes_time"] = ernie_clock_takes_time;
-    tests["ernie_tick_wakes_halt"] = ernie_tick_wakes_halt;
-    tests["ernie_event_at_the_edge_of_halt"] = ernie_event_at_the_edge_of_halt;
-    tests["ernie_button"] = ernie_button;
-    tests["ernie_stops"] = ernie_stops;
-    tests["ernie_bad_input"] = ernie_bad_input;
-    tests["ernie_kept_ram"] = ernie_kept_ram;
-    tests["ernie_real_button_up"] = ernie_real_button_up;
-    tests["ernie_real_button_held"] = ernie_real_button_held;
-    tests["ernie_real_same_twice"] = ernie_real_same_twice;
-    tests["ernie_real_journal"] = ernie_real_journal;
-    tests["ernie_real_flash_times"] = ernie_real_flash_times;
-    tests["k0r_link_byte"] = k0r_link_byte;
-    tests["k0r_link_dma"] = k0r_link_dma;
-    tests["k0r_link_refusals"] = k0r_link_refusals;
-    tests["ernie_link_lines"] = ernie_link_lines;
-    tests["ernie_machine_power"] = ernie_machine_power;
-    tests["ernie_machine_cp_power"] = ernie_machine_cp_power;
-    tests["ernie_machine_restart"] = ernie_machine_restart;
-    tests["ernie_machine_frame"] = ernie_machine_frame;
-    tests["battery_cell"] = battery_cell;
-    tests["ernie_real_charge"] = ernie_real_charge;
-    tests["ernie_real_battery"] = ernie_real_battery;
-    tests["ernie_real_connector"] = ernie_real_connector;
-    tests["ernie_real_no_lcd_board"] = ernie_real_no_lcd_board;
-    tests["ernie_real_commands"] = ernie_real_commands;
-    tests["ernie_real_controls"] = ernie_real_controls;
-    tests["ernie_real_touch"] = ernie_real_touch;
-    tests["ernie_real_headphones"] = ernie_real_headphones;
-    tests["ernie_real_sticks"] = ernie_real_sticks;
-    tests["ernie_machine_sleep"] = ernie_machine_sleep;
-    tests["ernie_real_anew"] = ernie_real_anew;
-    tests["ernie_real_restart"] = ernie_real_restart;
-    tests["ernie_real_sleep"] = ernie_real_sleep;
-    tests["ernie_real_state"] = ernie_real_state;
-    tests["ernie_real_long_runs"] = ernie_real_long_runs;
-    tests["state_both_ways"] = state_both_ways;
-    tests["ernie_real_kept_clock"] = ernie_real_kept_clock;
-    tests["ernie_real_start_buttons"] = ernie_real_start_buttons;
-    tests["ernie_real_too_early"] = ernie_real_too_early;
-    tests["ernie_real_sealed"] = ernie_real_sealed;
-}
