@@ -128,6 +128,9 @@ void vfpu_matrix(unsigned name, unsigned n, unsigned (&regs)[4][4]) {
         vfpu_vector((name & ~3u) | ((name + j) & 3), n, regs[j]);
 }
 
+std::uint32_t vfpu_constant(unsigned number) { return rounded(kConstants[number]); }
+std::uint32_t vfpu_from_half(std::uint32_t half) { return u32(half_to_float(half)); }
+
 #define OP(name) static void name([[maybe_unused]] Allegrex& c, [[maybe_unused]] std::uint32_t op)
 
 struct VfpuOps {
@@ -299,7 +302,7 @@ struct VfpuOps {
         if (which >= 20)
             not_modelled(c, "vcst has no constant of that number");
         else
-            fill(c, op, rounded(kConstants[which]));
+            fill(c, op, vfpu_constant(which));
     }
     OP(viim) {
         if (!usable(c))
@@ -310,7 +313,7 @@ struct VfpuOps {
     OP(vfim) {
         if (!usable(c))
             return;
-        const Values out = {u32(half_to_float(op & 0xFFFF))};
+        const Values out = {vfpu_from_half(op & 0xFFFF)};
         write(c, vt(op), 1, out);
     }
     // Ours: a generator of one word, kept in the first of the random registers.

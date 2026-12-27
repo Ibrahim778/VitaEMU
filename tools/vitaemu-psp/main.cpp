@@ -33,6 +33,7 @@ constexpr unsigned kSecondsWithoutWindow = 10;
 void usage(std::FILE* to) {
     std::fprintf(to,
                  "usage: vitaemu-psp <program.elf> [--window] [--seconds <n>] [--picture <file>]\n"
+                 "                   [--interpreter]\n"
                  "\n"
                  "A test bench: the program, a plain MIPS executable of our own, is put into the PSP's\n"
                  "main memory and started at its entry on the emulated core, graphics engine and\n"
@@ -41,7 +42,8 @@ void usage(std::FILE* to) {
                  "       Closing it ends the run.\n"
                  "--seconds ends the run after so many seconds of the machine's clock. Without it and\n"
                  "       without --window the run ends after %u.\n"
-                 "--picture writes the last picture to a PNG file.\n",
+                 "--picture writes the last picture to a PNG file.\n"
+                 "--interpreter has the program interpreted instead of translated into the PC's own code.\n",
                  kSecondsWithoutWindow);
 }
 
@@ -119,6 +121,8 @@ int main(int argc, char** argv) {
         }
         if (a == "--window") {
             window = true;
+        } else if (a == "--interpreter") {
+            vitaemu::Allegrex::translated_by_default = false;
         } else if ((a == "--seconds" || a == "--picture") && i + 1 < argc) {
             const char* value = argv[++i];
             if (a == "--picture") {

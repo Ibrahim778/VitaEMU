@@ -82,7 +82,10 @@ public:
         bool has(Addr addr, unsigned length) const { return addr >= base && std::uint64_t{addr} - base + length <= size; }
     };
     Window window(Addr addr) const;
+    std::vector<Window> windows() const;  // all there are
     std::size_t mappings() const { return regions_.size(); }
+    // Another number whenever what is mapped is not the same any more, in this bus or one that takes its place.
+    std::uint64_t version() const { return version_; }
 
     const char* region_name(Addr addr) const;  // "unmapped" if none
 
@@ -102,6 +105,7 @@ private:
     void insert(Region region);
 
     std::vector<Region> regions_;  // sorted by base
+    std::uint64_t version_ = 0;
     // The one found last: most accesses go where the one before went. Used as an atomic, because the
     // threads that draw for the GPU ask too; any index does, as what it names is checked.
     mutable std::size_t last_ = 0;

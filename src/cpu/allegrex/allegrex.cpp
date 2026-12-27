@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <string>
 
+#include "cpu/allegrex/allegrex_translator.h"
+
 namespace vitaemu {
 namespace {
 
@@ -12,6 +14,7 @@ constexpr std::uint32_t kPhysical = 0x1FFFFFFF;  // the segment bits come off
 constexpr std::uint64_t kCountPeriod = 1ull << 32;
 constexpr std::uint64_t kReportEvery = 4096;  // how often the diagnostics hear of progress
 constexpr unsigned kLine = 64;                // of the instruction cache
+constexpr std::uint64_t kWorthIt = 64;        // cycles; for fewer, going into translated code is not
 // What Config says: two caches of 16 KiB.
 constexpr std::uint32_t kConfig = 2u << 9 | 2u << 6;
 
@@ -24,6 +27,12 @@ std::string hex8(std::uint32_t v) {
 }  // namespace
 
 Allegrex::Allegrex(Bus& bus, Diagnostics& diagnostics) : bus_(bus), diag_(diagnostics) { reset(); }
+Allegrex::~Allegrex() = default;
+
+void Allegrex::translated(bool on) {
+    translate_ = on;
+    translator_.reset();
+}
 
 void Allegrex::reset() {
     std::fill(std::begin(gpr), std::end(gpr), 0u);
@@ -44,6 +53,8 @@ void Allegrex::reset() {
     pages_.clear();
     page_ = nullptr;
     page_at_ = 1;
+    if (translator_)
+        translator_->forget_all();
 }
 
 void Allegrex::set_pc(std::uint32_t pc) {
@@ -296,6 +307,8 @@ void Allegrex::invalidate_code(Addr phys, std::uint64_t size) {
         for (std::uint64_t w = std::max(first, base); w <= std::min(last, base + 1023); w++)
             (*page)[static_cast<std::size_t>(w - base)].exec = nullptr;
     }
+    if (translator_)
+        translator_->code_changed(phys, size);
 }
 
 // Operations below 0x10 are the instruction cache's. The one that names a line by its
@@ -309,10 +322,14 @@ void Allegrex::cache_op(unsigned kind, std::uint32_t vaddr) {
         if (found != pages_.end())
             for (unsigned i = 0; i < kLine / 4; i++)
                 (*found->second)[((line >> 2) & 1023) + i].exec = nullptr;
+        if (translator_)
+            translator_->code_changed(line, kLine);
     } else {
         for (auto& entry : pages_)
             for (Slot& slot : *entry.second)
                 slot.exec = nullptr;
+        if (translator_)
+            translator_->forget_all();
     }
 }
 
@@ -385,13 +402,21 @@ RunResult Allegrex::run(std::uint64_t max_cycles) {
     StopReason reason = StopReason::Budget;
     update_mode();
     attention_ = true;
+    if (translate_ && keep_ && !translator_ && max_cycles >= kWorthIt && AllegrexTranslator::possible())
+        translator_ = std::make_unique<AllegrexTranslator>(*this);
+    const bool translated = translator_ && keep_ && max_cycles >= kWorthIt;
     for (;;) {
         if ((attention_ || time_ >= limit_) && !service(end, reason))
             break;
+        if (translated && !branch_ && time_ >= by_hand_until_ && translator_->run())
+            continue;
         step();
     }
     diag_.note_instructions(instructions_ - reported_);
     reported_ = instructions_;
+    // Whoever uses the bus next: this does not depend on how the last instructions were run.
+    bus_.set_pc(pc_);
+    diag_.set_pc(pc_);
     return {time_ - start, reason};
 }
 

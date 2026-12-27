@@ -11,6 +11,7 @@
 
 #include "common/io.h"
 #include "common/png.h"
+#include "cpu/allegrex/allegrex_translator.h"
 #include "hw/psp/psp_bench.h"
 #include "psp_programs.h"
 #include "test_util.h"
@@ -176,6 +177,24 @@ void psp_bench_cube_vfpu() {
     CHECK(differ < 500);
 }
 
+// The program translated and interpreted: the same after every picture, to the last register.
+void psp_bench_cube_both_ways() {
+    for (const bool vfpu : {false, true}) {
+        const auto one = start(cube(vfpu)), other = start(cube(vfpu));
+        Allegrex &x = one->kermit().cpu(), &y = other->kermit().cpu();
+        x.translated(true), y.translated(false);
+        for (unsigned n = 1; n <= 20; n++) {
+            to_picture(*one, n);
+            to_picture(*other, n);
+            CHECK(one->picture().pixels == other->picture().pixels);
+            CHECK(x.pc() == y.pc() && x.cycles() == y.cycles() && x.instructions() == y.instructions() && x.hi == y.hi && x.lo == y.lo && x.fcr31 == y.fcr31);
+            CHECK(std::ranges::equal(x.gpr, y.gpr) && std::ranges::equal(x.fpr, y.fpr) && std::ranges::equal(x.cop0, y.cop0));
+            CHECK(std::ranges::equal(x.vfpu.v, y.vfpu.v) && std::ranges::equal(x.vfpu.ctrl, y.vfpu.ctrl));
+        }
+        CHECK(!AllegrexTranslator::possible() || (x.translator() && x.translator()->ran() > x.instructions() / 2));
+    }
+}
+
 void psp_bench_call_arm() {
     constexpr std::uint32_t kColour = 0xFF3070D0;
     const auto bench = start(call_arm());
@@ -322,6 +341,7 @@ void register_psp_bench_tests(std::map<std::string, std::function<void()>>& test
     T(psp_bench_bars);
     T(psp_bench_cube);
     T(psp_bench_cube_vfpu);
+    T(psp_bench_cube_both_ways);
     T(psp_bench_call_arm);
     T(psp_ge_joined);
     T(psp_ge_stops);

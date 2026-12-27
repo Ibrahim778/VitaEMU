@@ -4490,7 +4490,7 @@ void run_command_tests(bool exit_status_only) {
     CHECK(throws<std::invalid_argument>([] { parse_trace_channels("mmio,keys"); }));
     using Interpreted = RunRequest::Interpreted;
     CHECK(parse_interpreted("") == Interpreted{} && parse_interpreted("mep") == Interpreted{.mep = true} && parse_interpreted("syscon") == Interpreted{.syscon = true});
-    CHECK((parse_interpreted("mixers,mep") == Interpreted{.mep = true, .mixers = true}) && parse_interpreted("motion") == Interpreted{.motion = true} && (parse_interpreted("all") == Interpreted{true, true, true, true}));
+    CHECK((parse_interpreted("mixers,mep") == Interpreted{.mep = true, .mixers = true}) && parse_interpreted("motion") == Interpreted{.motion = true} && parse_interpreted("psp") == Interpreted{.psp = true} && (parse_interpreted("all") == Interpreted{true, true, true, true, true}));
     CHECK(throws<std::invalid_argument>([] { parse_interpreted("mep,arm"); }));
     // With the swap asked for and no modulus in the image, nothing runs.
     {

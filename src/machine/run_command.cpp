@@ -22,6 +22,7 @@
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
+#include "cpu/allegrex/allegrex.h"
 #include "cpu/cortexm/cortex_m3.h"
 #include "cpu/mep/mep.h"
 #include "cpu/rl78/k0r.h"
@@ -149,13 +150,14 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion";
-        if (!(all || mep || syscon || mixers || motion))
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion or all");
+        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion", psp = name == "psp";
+        if (!(all || mep || syscon || mixers || motion || psp))
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion, psp or all");
         out.mep |= all || mep;
         out.syscon |= all || syscon;
         out.mixers |= all || mixers;
         out.motion |= all || motion;
+        out.psp |= all || psp;
     }
     return out;
 }
@@ -222,6 +224,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     K0rCpu::translated_by_default = !request.interpreted.syscon;
     MixerCore::translated_by_default = !request.interpreted.mixers;
     CortexM3::translated_by_default = !request.interpreted.motion;
+    Allegrex::translated_by_default = !request.interpreted.psp;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

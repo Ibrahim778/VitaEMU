@@ -28,6 +28,10 @@ void vfpu_vector(unsigned name, unsigned n, unsigned (&regs)[4]);
 // Those of a matrix of side n (2 to 4), as regs[column][row].
 void vfpu_matrix(unsigned name, unsigned n, unsigned (&regs)[4][4]);
 
+// What vcst's constant of a number (below 20) and vfim's half are as a single.
+std::uint32_t vfpu_constant(unsigned number);
+std::uint32_t vfpu_from_half(std::uint32_t half);
+
 std::span<const AllegrexInsn> vfpu_table();
 
 }  // namespace vitaemu

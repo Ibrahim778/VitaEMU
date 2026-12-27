@@ -37,6 +37,10 @@ public:
         codes_[name] = code;
         table_[index(name)] = {name, code ? 0 : kNever, code};
     }
+    void drop(std::uint32_t name) {  // as if nobody had been there
+        codes_.erase(name);
+        table_[index(name)] = {name, 0, nullptr};
+    }
     bool translated(std::uint32_t name) const {
         const auto it = codes_.find(name);
         return it != codes_.end() && it->second;

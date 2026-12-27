@@ -30,6 +30,8 @@ void Bus::insert(Region region) {
     for (const Region& r : regions_)
         if (region.base < std::uint64_t{r.base} + r.size && r.base < std::uint64_t{region.base} + region.size)
             throw std::logic_error(std::string("mapping ") + region.name + " overlaps " + r.name);
+    static std::atomic<std::uint64_t> versions{0};
+    version_ = ++versions;
     last_ = 0;
     regions_.insert(std::upper_bound(regions_.begin(), regions_.end(), region,
                                      [](const Region& a, const Region& b) { return a.base < b.base; }),
@@ -142,6 +144,14 @@ std::shared_ptr<const std::uint8_t> Bus::kept_ram(Addr addr, std::size_t size) c
 Bus::Window Bus::window(Addr addr) const {
     const Region* r = find(addr, 1);
     return r && r->ram ? Window{r->base, r->size, r->ram->bytes().data() + r->ram_offset} : Window{};
+}
+
+std::vector<Bus::Window> Bus::windows() const {
+    std::vector<Window> all;
+    for (const Region& r : regions_)
+        if (r.ram)
+            all.push_back({r.base, r.size, r.ram->bytes().data() + r.ram_offset});
+    return all;
 }
 
 bool Bus::read_block(Addr addr, std::span<std::uint8_t> out) const {

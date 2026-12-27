@@ -1,5 +1,5 @@
 // The PSP's Allegrex core (a MIPS with its own extensions): an interpreter that keeps what it
-// has decoded. It sees one Bus of physical addresses; the segments of a MIPS address are its
+// has decoded, and a translator into the PC's own code (allegrex_translator.h) that uses what is kept. It sees one Bus of physical addresses; the segments of a MIPS address are its
 // own business (the top three bits come off). Little of the Allegrex is documented: what is
 // here from general knowledge is listed in the design, section 7.
 #pragma once
@@ -18,6 +18,7 @@
 namespace vitaemu {
 
 class Allegrex;
+class AllegrexTranslator;
 
 // One row of the instruction table (allegrex_insn.inc). A word is this instruction when
 // (word & mask) == match; no word is two instructions.
@@ -54,6 +55,12 @@ inline constexpr unsigned interrupt = 0, address_load = 4, address_store = 5, sy
 class Allegrex : public Cpu {
 public:
     Allegrex(Bus& bus, Diagnostics& diagnostics);
+    ~Allegrex() override;
+
+    // Whether the program is translated for the PC where that is possible, or interpreted.
+    static inline bool translated_by_default = true;
+    void translated(bool on);
+    AllegrexTranslator* translator() const { return translator_.get(); }  // nullptr: nothing has been translated
 
     std::uint32_t gpr[32] = {};
     std::uint32_t hi = 0, lo = 0;
@@ -77,7 +84,7 @@ public:
     // Code at [phys, phys + size) changed behind the core's back (DMA, the other processor).
     void invalidate_code(Addr phys, std::uint64_t size);
     // false: decode every instruction every time, as a check of the kept ones.
-    void keep_code(bool on) { keep_ = on; }
+    void keep_code(bool on) { keep_ = on; }  // and nothing is translated then
 
     void set_clock_hz(std::uint64_t hz) { clock_hz_ = hz; }  // one cycle is one instruction
     std::uint64_t clock_hz() const { return clock_hz_; }
@@ -97,6 +104,8 @@ public:
 private:
     friend struct AllegrexOps;
     friend struct VfpuOps;
+    friend class AllegrexTranslator;
+    friend class AllegrexWriter;
 
     using Exec = void (*)(Allegrex&, std::uint32_t);
     struct Slot {
@@ -153,6 +162,10 @@ private:
     std::unordered_map<std::uint32_t, std::unique_ptr<Page>> pages_;  // by physical page
     Page* page_ = nullptr;       // of the last fetch
     std::uint32_t page_at_ = 1;  // its virtual address; 1: none
+
+    bool translate_ = translated_by_default;
+    std::unique_ptr<AllegrexTranslator> translator_;
+    std::uint64_t by_hand_until_ = 0;  // the time up to which translated code has too few cycles left
 };
 
 }  // namespace vitaemu

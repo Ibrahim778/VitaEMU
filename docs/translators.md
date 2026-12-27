@@ -12,7 +12,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | 78K0R | the system controller | yes | `syscon` |
 | the mixers' processor | the audio mixers | yes | `mixers` |
 | Cortex-M3 | the motion sensor chip | yes | `motion` |
-| Allegrex | the PSP's processor | not yet | |
+| Allegrex | the PSP's processor, with its FPU and vector unit | yes | `psp` |
 | USSE | the GPU's shader cores, and its microkernel | not yet | |
 
 `--interpreter all` is for every one that has the choice. Translated code needs a PC with 64-bit
@@ -132,3 +132,27 @@ Code in RAM is interpreted.
 everything that would stop the run.
 
 The chip is slow (16 MHz), so little is won: 45 s of the console with the motion sensors in use took 40.7 s, and 42.5 s with this chip interpreted.
+
+## How the PSP's program is translated
+
+`src/cpu/allegrex/allegrex_translator.cpp`, and `allegrex_vectors.cpp` for the vector unit. Blocks, jumps and the table for
+returns are as for the others. What is different:
+
+**The delay slot**, the instruction behind a branch that runs before the branch takes effect, belongs to the branch: it is written twice,
+once for each way. A block never ends between the two, and the interpreter finishes a pair it has begun. A "likely" branch leaves its delay slot
+out when it is not taken; it is translated even if nobody has seen that instruction yet.
+
+**What the program is** is what the interpreter has decoded, not what is in memory. The processor has an instruction cache and
+does not notice a change until it is told; programs that rely on that go the same way. Each block begins with a look at the count of changes of its page.
+
+**Memory** is read and written in place through a table with a pointer for each page of 4 KiB. If the bus is mapped another way, the table is made anew before the
+next instruction. Devices, odd addresses and what a user's program may not reach are left to the interpreter's function.
+
+**Vectors.** A prefix changes the operands of the next vector instruction. Where a block has seen the prefix, it knows whether there is one, and otherwise looks once.
+Sums and products are done four at a time with SSE; which NaN comes out, and which zero, follows the interpreter.
+
+**Left to the interpreter's functions** are exceptions, the system's registers, `halt` and `sc`, the vector unit's sines, powers and logarithms of two,
+sorting, random numbers and unaligned loads, and most conversions between packed formats. A test names every one of them, so none falls back unnoticed.
+
+A loop of whole-number instructions runs at 2,380 million a second, and 115 million interpreted; one of vector instructions and loads at 257 million, and 30 million interpreted.
+The PSP's clock is at most 333 MHz. The turning cube of the test bench, most of which is the drawing, takes 3.7 s for 20 s, and 5.5 s interpreted.
