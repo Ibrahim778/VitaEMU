@@ -224,7 +224,7 @@ vitaemu run --console <dir> (--image <file> | --pup <PUP> --overlay <file>)
             [--syscon firmware|model] [--window] [--picture <file>] [--sound <file>]
             [--microphone <file>]
             [--seconds <n>] [--input <file>] [--keep-writes [--resume <file>]] [--measure] [--cp-time <seconds>]
-            [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--device-times] [--media-times]
+            [--gpu-model] [--mixer-model] [--arm-caches] [--arm-watch] [--bus-errors] [--device-times] [--media-times]
             [--psp-times] [--psp-exact] [--accurate] [--retail-memory]
             [--interpreter <processors>]
             [--kit-port <n>] [--usb qcma|<folder>]
@@ -273,6 +273,8 @@ does not come back can also be the PC's own: Windows notes hardware errors in it
 - `--arm-watch` has each ARM core keep the record of its last 32 branches that the kernel shows in the report of a crash, and raise the interrupt
   for floating-point exceptions that a program can ask for ([cortex-a9.md](docs/hardware/cortex-a9.md#vfp-interrupt-registers-0xe3320000-a-page-for-each-core)).
   A run is a twelfth slower.
+- `--bus-errors` has the firmware told when a processor or a DMA controller asks for an address that nothing answers, as the console's buses
+  tell it: its kernel then reports a crash ([interconnect.md](docs/hardware/interconnect.md#bus-errors)). Without it the run stops there, which finds what the emulator lacks.
 - `--device-times` has what goes over the smaller buses (to the motion sensors' chip, the panel, the serial ports) and the USB cable take the time
   that their clocks say, and so does what the two small controllers (the system controller and that of the motion sensors) wait for: oscillators, the divider,
   the converters, the system controller's flash memory. The storage takes its time for commands and to write, a network adapter to agree with the

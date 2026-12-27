@@ -441,9 +441,9 @@ leaves in its loader for a moment (`motion.md`).
 
 ## Not modelled
 
-- **A bus fault as an abort.** An access that nothing answers stops the run. On the chip it is an imprecise abort, or
-  interrupt 32 with the address in the bus error registers, and the kernel then crashes. Here such an access is nearly always a device that the emulator
-  lacks, and telling the kernel would hide that (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
+- **A bus fault as an abort.** An access that nothing answers stops the run: here it is nearly always a device that the
+  emulator lacks, and telling the kernel would hide that. With `--bus-errors` the kernel is told, by interrupt 32 or 33 and
+  the bus error registers ([interconnect.md](interconnect.md#bus-errors)), but by no abort (`docs/STANDINS.md`, 321). SCR.EA has no effect for the same reason.
 - **ACTLR's bits, the diagnostic register's bits**: stored, no effect.
 - **The private timers and the watchdog** of the private memory region: a stop. No run has touched them.
 - **A fetch that reaches a device or unmapped memory through the MMU**: it stops the

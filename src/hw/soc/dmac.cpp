@@ -11,6 +11,8 @@ constexpr std::uint32_t kInterrupt = 0x1000;       // of a command: say when it 
 // Bits 24-27 ask for coherence with the caches, which are not modelled. Bit 13 is in every
 // command that was seen.
 constexpr std::uint32_t kIgnored = 0x0F003000;
+// Of the status: over because of an error, and which. Of the interrupts: for an error.
+constexpr std::uint32_t kAborted = 2, kReadError = 0x10000, kWriteError = 0x20000, kTagError = 0x80000, kErrorInterrupt = 2;
 constexpr std::uint32_t kLength = 0x00FFFFFF;      // above it: addresses that wrap
 constexpr std::uint32_t kAsks = 0x00FFC000;        // the devices that ask for each piece: 14-18 from, 19-23 to
 // A tag that feeds a device's FIFO: its target stays put, and it goes in blocks of 64.
@@ -89,6 +91,48 @@ void Dmac::stop(const Tag& tag, const char* why) {
 }
 
 bool Dmac::run(Channel& channel, const Tag& tag) {
+    lost_ = 0;
+    if (carry_out(channel, tag))
+        return true;
+    if (lost_)
+        fail(channel, tag, lost_);
+    return false;
+}
+
+void Dmac::fail(Channel& channel, const Tag& tag, std::uint32_t how) {
+    channel.error = kAborted | how;
+    channel.failed = tag;
+    channel.interrupt |= kErrorInterrupt;
+}
+
+// Whether that is an error on the bus, and not something this model lacks.
+bool Dmac::nobody(Addr at, std::size_t size, bool write) {
+    if (!on_unanswered)
+        return false;
+    const std::uint64_t end = std::uint64_t{at} + size;
+    std::uint64_t next = at;
+    while (next < end) {
+        const Bus::Window ram = bus_.window(static_cast<Addr>(next));
+        if (!ram.bytes)
+            break;
+        next = ram.base + ram.size;
+    }
+    if (next >= end || bus_.maps(static_cast<Addr>(next), 1))
+        return false;
+    on_unanswered(static_cast<Addr>(next), write);
+    lost_ = write ? kWriteError : kReadError;
+    return true;
+}
+
+bool Dmac::get(const Tag& tag, Addr at, std::span<std::uint8_t> data) {
+    if (bus_.read_block(at, data))
+        return true;
+    if (!nobody(at, data.size(), false))
+        stop(tag, "its source is not all memory");
+    return false;
+}
+
+bool Dmac::carry_out(Channel& channel, const Tag& tag) {
     const std::uint32_t what = tag.command & ~kIgnored;
     if (keys && !(what & ~(kWhich | kHow | kDes | kKey | kPiece))) {
         if ((what & kWhich) == 1 || (what & kWhich) == 2)
@@ -104,8 +148,8 @@ bool Dmac::run(Channel& channel, const Tag& tag) {
         return stop(tag, "addresses that wrap are not modelled"), false;
     Bytes data(tag.length);
     if (what == 0x00) {
-        if (!bus_.read_block(tag.src, data))
-            return stop(tag, "its source is not all memory"), false;
+        if (!get(tag, tag.src, data))
+            return false;
     } else if (what == 0x0C) {
         for (std::size_t i = 0; i < data.size(); i++)
             data[i] = static_cast<std::uint8_t>(channel.fill >> 8 * (i & 3));
@@ -122,8 +166,8 @@ bool Dmac::fifo(const Tag& tag) {
     if (tag.block != kFifoBlock << 16 || !length || length % kFifoBlock)
         return stop(tag, "only whole blocks of 64 bytes go to a device's FIFO"), false;
     Bytes data(length);
-    if (!bus_.read_block(tag.src, data))
-        return stop(tag, "its source is not all memory"), false;
+    if (!get(tag, tag.src, data))
+        return false;
     if (!on_fifo_write || !on_fifo_write(tag.dst, data))
         return stop(tag, "no device's FIFO is at its target"), false;
     return true;
@@ -140,9 +184,11 @@ bool Dmac::from_fifo(const Tag& tag) {
 }
 
 bool Dmac::put(const Tag& tag, Addr at, ByteSpan data) {
-    if (!bus_.write_block(at, data))
-        return stop(tag, "its target is not all memory"), false;
-    return true;
+    if (bus_.write_block(at, data))
+        return true;
+    if (!nobody(at, data.size(), true))
+        stop(tag, "its target is not all memory");
+    return false;
 }
 
 // The key of the size that the command names; empty if not all of it was ever written.
@@ -164,8 +210,8 @@ bool Dmac::cipher(const Channel& channel, const Tag& tag) {
     if (!tag.length || tag.length % block || (tag.length & ~kLength))
         return stop(tag, "a cipher of something that is not whole blocks"), false;
     Bytes data(tag.length), chain(how == kAlone ? 0 : block);
-    if (!bus_.read_block(tag.src, data) || (!chain.empty() && !bus_.read_block(tag.iv, chain)))
-        return stop(tag, "its source is not all memory"), false;
+    if (!get(tag, tag.src, data) || (!chain.empty() && !get(tag, tag.iv, chain)))
+        return false;
     if (how == kCounter) {
         // The lowest byte is the first in memory: the drivers turn their counters round.
         std::reverse(chain.begin(), chain.end());
@@ -197,8 +243,8 @@ bool Dmac::cmac(const Channel& channel, const Tag& tag) {
     if (!length || (tag.length & ~kLength & ~kOnePlace) || (goes_on && length % 16))
         return stop(tag, "a hash of nothing, or a piece that is not whole blocks"), false;
     Bytes data(length), chain(16);
-    if (!bus_.read_block(tag.src, data) || ((piece == kMiddle || piece == kLast) && !bus_.read_block(tag.iv, chain)))
-        return stop(tag, "its source is not all memory"), false;
+    if (!get(tag, tag.src, data) || ((piece == kMiddle || piece == kLast) && !get(tag, tag.iv, chain)))
+        return false;
     if (!goes_on)
         return put(tag, tag.dst, aes_cmac_end(with, chain, data));
     return put(tag, tag.iv, ByteSpan(aes_cbc_encrypt(with, chain, data)).last(16));
@@ -219,8 +265,8 @@ bool Dmac::hash(const Channel& channel, const Tag& tag) {
     if (hmac && with.empty())
         return stop(tag, "a key slot that was never filled"), false;
     Bytes data(length), kept(40);
-    if (!bus_.read_block(tag.src, data) || (piece && !bus_.read_block(tag.iv, kept)))
-        return stop(tag, "its source is not all memory"), false;
+    if (!get(tag, tag.src, data) || (piece && !get(tag, tag.iv, kept)))
+        return false;
     HashState state = hmac ? hmac_begin(kind, with) : hash_begin(kind);
     if (piece == kMiddle || piece == kLast) {
         for (unsigned n = 0; n < 8; n++)
@@ -366,7 +412,13 @@ void Dmac::chain(Channel& channel, std::uint32_t first, std::optional<Picosecond
     for (std::uint32_t at = first; at != kEnd; tags++) {
         std::uint8_t raw[0x20];
         Tag tag;
-        if (tags == kLongestChain || !bus_.read_block(at & ~std::uint32_t{0x1F}, raw)) {
+        const bool read = tags < kLongestChain && bus_.read_block(at & ~std::uint32_t{0x1F}, raw);
+        if (!read && tags < kLongestChain && nobody(at & ~std::uint32_t{0x1F}, sizeof raw, false)) {
+            channel.current = at;
+            fail(channel, tag, kTagError);
+            break;
+        }
+        if (!read) {
             tag.next = at;
             return stop(tag, "a chain that does not end, or a tag that is not in memory");
         }
@@ -397,7 +449,8 @@ std::uint32_t Dmac::read(Addr offset, unsigned size) {
         case 0x10: return c.tag.key;
         case 0x14: return c.tag.iv;
         case 0x18: return c.tag.block;
-        case 0x1C: case 0x24: return c.event ? 1 : 0;  // never failed
+        case 0x1C: return c.event ? 1 : 0;
+        case 0x24: return c.event ? 1 : c.error;
         case 0x28: return c.interrupt;
         case 0x2C: return c.coherency;
         case 0x30: return c.iv_coherency;
@@ -406,7 +459,9 @@ std::uint32_t Dmac::read(Addr offset, unsigned size) {
             if (random_)
                 return rd32(random_->bytes(4), 0);
             break;
-        case 0x40: case 0x44: case 0x48: return 0;
+        case 0x40: return c.failed.src;
+        case 0x44: return c.failed.dst;
+        case 0x48: return c.failed.length;
         case 0x4C: return c.current;
         default: break;
         }
@@ -440,6 +495,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x1C:
             catch_up_sound();
             cancel(c);
+            c.error = 0;
             if ((value & 1) && paced(c.tag))
                 stop(c.tag, "what a device asks for is modelled in a chain only");
             else if ((value & 1) && takes_time)
@@ -450,6 +506,7 @@ void Dmac::write(Addr offset, unsigned size, std::uint32_t value) {
         case 0x20:
             catch_up_sound();
             cancel(c);
+            c.error = 0;
             if (value)  // 0 is no tag (docs/STANDINS.md, 319)
                 chain(c, value);
             return lines();

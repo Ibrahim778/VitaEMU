@@ -4206,6 +4206,62 @@ void vita_machine_watches_arm() {
     }
 }
 
+// What nothing answers stops the run, or is told to the firmware: the registers, and the interrupt of the side that asked.
+void vita_machine_bus_errors() {
+    for (const bool told : {true, false}) {
+        VitaMachine m(small());
+        if (told)
+            m.report_bus_errors();
+        arm::Prog p;
+        p.li(9, 0x40002000);
+        p.li(8, 0xE9000000);
+        p.op(arm::ldr(0, 8, 4));
+        p.op(arm::str(0, 9, 0));
+        p.li(8, 0xEC040000);
+        p.op(arm::ldr(0, 8, 0x60));
+        p.op(arm::str(0, 9, 4));
+        p.li(8, armmap::pervasive + 0x10000);
+        p.op(arm::ldr(0, 8, 0xDD4));
+        p.op(arm::str(0, 9, 8));
+        p.li(8, armmap::gic_distributor);
+        p.op(arm::ldr(0, 8, 0x204));     // what is pending: 32 to 63
+        p.op(arm::str(0, 9, 12));
+        // A DMA controller that is sent where nothing is
+        p.li(8, 0xE3000000);
+        p.li(0, 0x10000000);
+        p.op(arm::str(0, 8, 0x04));
+        p.op(arm::mov_imm(0, 4));
+        p.op(arm::str(0, 8, 0x08));
+        p.op(arm::mov_imm(0, 0x0C));
+        p.op(arm::str(0, 8, 0x0C));
+        p.op(arm::mov_imm(0, 1));
+        p.op(arm::str(0, 8, 0x1C));
+        p.op(arm::kWfi);
+        load_arm(m, p);
+        start_releasing_cmep(m);
+        const VitaMachine::End end = m.run(100'000);
+        if (!told) {
+            CHECK(end != VitaMachine::End::Asleep && m.cmep.diag.stopped() && m.cmep.diag.report().kind == "bus fault" && !m.bus_errors());
+            continue;
+        }
+        CHECK(end == VitaMachine::End::Asleep && !m.cmep.diag.stopped());
+        CHECK(word_at(m, 0x40002000) == 0 && word_at(m, 0x40002004) == 0xE9000004 && word_at(m, 0x40002008) == 1 && word_at(m, 0x4000200C) == 2);
+        CHECK(m.bus_errors()->noted() > 4);  // of each core one, and the controller's
+        std::uint32_t value = 0;
+        // No device has a word where these registers are.
+        for (const Addr first : {0xE3110000u, 0xE3100000u, 0xE3000000u, 0xE3010000u, 0xE5000000u, 0xE5010000u, 0xE0400000u, 0xE0410000u, 0xE50C0000u, 0xE6008000u, 0xE600C000u,
+                                 0xE5888000u, 0xE588C000u, 0xE50D1000u, 0xE580F000u, 0xE581F000u, 0xE20BF000u, 0xE8001000u, 0xEC000000u, 0xEC040000u})
+            for (Addr at = first; at < first + 0x1000; at += 4)
+                CHECK((!m.bus_errors()->read(at, 4, value) || !m.arm_bus.read(at, 4, value)));
+        // The bridges to the PSP's side answer for themselves.
+        for (const Addr at : {0xE8000108u, 0xE800011Cu, 0xE8300008u, 0xE830002Cu, 0xE8300208u, 0xE8301008u, 0xE8301010u, 0xE830120Cu})
+            CHECK((m.arm_bus.read(at, 4, value) && value == 0));
+        CHECK(!m.cmep.diag.stopped());
+        CHECK(m.bus_errors()->read(0xEC640060, 4, value) && value == 0x10000000 && m.bus_errors()->read(0xE3110D94, 4, value) && value == 1u << 6);
+        CHECK(m.arm_bus.read(armmap::gic_distributor + 0x204, 4, value) && (value & 3) == 3);
+    }
+}
+
 void vita_machine_soc_map() {
     struct Access {
         Addr at;
@@ -5623,6 +5679,7 @@ void register_machine_tests(std::map<std::string, std::function<void()>>& tests)
     tests["vita_machine_resets_blocks"] = vita_machine_resets_blocks;
     tests["vita_machine_set_up_blocks"] = vita_machine_set_up_blocks;
     tests["vita_machine_watches_arm"] = vita_machine_watches_arm;
+    tests["vita_machine_bus_errors"] = vita_machine_bus_errors;
     tests["vita_machine_soc_map"] = vita_machine_soc_map;
     tests["vita_machine_debug_sdio"] = vita_machine_debug_sdio;
     tests["vita_machine_four_cores_start"] = vita_machine_four_cores_start;

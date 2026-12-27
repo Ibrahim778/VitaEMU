@@ -1033,6 +1033,36 @@ void arm_end_run() {
     }
 }
 
+// Somebody may take care of what the bus does not answer: the core goes on with what a read is said to have given.
+void arm_unanswered_told() {
+    Rig rig;
+    struct Told {
+        bool write;
+        unsigned size;
+        Addr at;
+        std::uint32_t value;
+        bool operator==(const Told&) const = default;
+    };
+    std::vector<Told> told;
+    rig.core.on_unanswered = [&](const BusFault& f, std::uint32_t& value) {
+        const bool write = f.access == vitaemu::Access::Write;
+        told.push_back({write, f.size, f.addr, write ? value : 0});
+        value = 0x1234'5678;
+        return f.addr != 0x4000'0010;
+    };
+    rig.load(0, {
+                    movw(1, 0x0000),    // 00: movw r1, #0
+                    movt(1, 0x4000),    // 04: movt r1, #0x4000
+                    ldr(0, 1, 4),       // 08: ldr r0, [r1, #4]
+                    str(0, 1, 8),       // 0C: str r0, [r1, #8]
+                    ldr(2, 1, 0x10),    // 10: ldr r2, [r1, #0x10]
+                    add_imm(5, 5, 1),   // 14: add r5, r5, #1   (must not run)
+                });
+    const RunResult r = rig.core.run(100);
+    CHECK((told == std::vector<Told>{{false, 4, 0x4000'0004, 0}, {true, 4, 0x4000'0008, 0x1234'5678}, {false, 4, 0x4000'0010, 0}}));
+    CHECK(r.reason == StopReason::Fault && r.cycles == 4 && rig.core.reg(0) == 0x1234'5678 && rig.core.pc() == 0x10 && rig.diag.report().kind == "bus fault");
+}
+
 void arm_unmapped_stops() {
     {
         // A load from an address nothing maps.
@@ -3698,6 +3728,7 @@ void register_arm_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["arm_bus_device_access"] = arm_bus_device_access;
     tests["arm_end_run"] = arm_end_run;
     tests["arm_unmapped_stops"] = arm_unmapped_stops;
+    tests["arm_unanswered_told"] = arm_unanswered_told;
     tests["arm_reset_state"] = arm_reset_state;
     tests["arm_exceptions_to_guest"] = arm_exceptions_to_guest;
     tests["arm_trustzone"] = arm_trustzone;

@@ -455,6 +455,8 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             on->time_arm_caches();
         if (request.arm_watch)
             on->watch_arm();
+        if (request.bus_errors)
+            on->report_bus_errors();
         if (request.device_times)
             on->time_devices();
         if (request.media_times)

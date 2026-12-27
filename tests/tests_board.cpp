@@ -21,6 +21,7 @@
 #include "hw/register_list.h"
 #include "hw/soc/camera_port.h"
 #include "hw/soc/dma_keyring.h"
+#include "hw/soc/bus_errors.h"
 #include "hw/soc/dmac.h"
 #include "hw/soc/i2c.h"
 #include "hw/soc/spi_master.h"
@@ -581,6 +582,98 @@ void dmac_copies_and_fills() {
     other.dmac.write(0x0C, 4, 0x04);
     other.dmac.write(0x1C, 4, 1);
     CHECK((other.word(0x1000'0000) | other.word(0x1000'0004)) != 0 && !other.diag.stopped());
+}
+
+// With somebody to tell, a transfer from or to where there is no memory ends with an error, and the chain with it.
+void dmac_unanswered() {
+    Dma d(2);
+    std::vector<std::pair<Addr, bool>> asked;
+    d.dmac.on_unanswered = [&](Addr at, bool write) { asked.emplace_back(at, write); };
+    Addr end = 0x1000'0000;  // of the memory
+    while (d.bus.maps(end, 0x1000))
+        end += 0x1000;
+    d.tag(0x1000'1000, end - 8, 0x1000'0300, 16, 0x1000, 0x1000'1020);
+    d.tag(0x1000'1020, 0, 0x1000'0400, 4, 0x100C, 0xFFFF'FFFF);
+    d.dmac.write(0x34, 4, 0xAABB'CCDD);
+    d.dmac.write(0x20, 4, 0x1000'1000);
+    CHECK(!d.diag.stopped() && asked == (std::vector<std::pair<Addr, bool>>{{end, false}}));
+    CHECK(d.dmac.read(0x24, 4) == 0x0001'0002 && d.dmac.read(0x28, 4) == 2 && d.line == (std::vector<std::pair<unsigned, bool>>{{0, true}}));
+    CHECK(d.dmac.read(0x40, 4) == end - 8 && d.dmac.read(0x44, 4) == 0x1000'0300 && d.dmac.read(0x48, 4) == 16);
+    CHECK(d.dmac.read(0x4C, 4) == 0x1000'1000 && d.word(0x1000'0400) == 0);
+    d.dmac.write(0x28, 4, 2);
+    CHECK(d.line.size() == 2 && !d.line.back().second);
+    // A target, by itself and after its time
+    d.dmac.takes_time = true;
+    d.dmac.write(0x04, 4, end);
+    d.dmac.write(0x08, 4, 4);
+    d.dmac.write(0x0C, 4, 0x0C);
+    d.dmac.write(0x1C, 4, 1);
+    CHECK(d.dmac.read(0x24, 4) == 1 && asked.size() == 1);
+    d.scheduler.advance(Dmac::time_of(0x0C, 0, end, 4));
+    CHECK(d.dmac.read(0x24, 4) == 0x0002'0002 && asked.back() == std::make_pair(end, true) && d.dmac.read(0x28, 4) == 2 && d.line.back() == std::make_pair(0u, true));
+    // A tag that is not there; and a start clears what was
+    d.dmac.takes_time = false;
+    d.dmac.write(0x20, 4, end + 0x20);
+    CHECK(d.dmac.read(0x24, 4) == 0x0008'0002 && asked.back() == std::make_pair(end + 0x20, false) && d.dmac.read(0x4C, 4) == end + 0x20);
+    d.dmac.write(0x04, 4, 0x1000'0500);
+    d.dmac.write(0x1C, 4, 1);
+    CHECK(d.dmac.read(0x24, 4) == 0 && d.word(0x1000'0500) == 0xAABB'CCDD && asked.size() == 3 && !d.diag.stopped());
+    // A device's registers do answer: what is missing is in this controller.
+    d.bus.map_device(0x3000'0000, 0x1000, std::make_shared<RegisterList>("registers", std::map<Addr, RegisterList::Kind>{{0, RegisterList::Kind::ReadWrite}}));
+    d.dmac.write(0x04, 4, 0x3000'0000);
+    d.dmac.write(0x1C, 4, 1);
+    CHECK(d.diag.stopped() && asked.size() == 3);
+}
+
+// Who asked, for what, and on which bus it was lost: where the firmware looks for it.
+void bus_error_registers() {
+    BusErrors errors;
+    std::vector<std::pair<bool, bool>> lines;
+    errors.on_interrupt = [&](bool secure, bool level) { lines.emplace_back(secure, level); };
+    const auto word = [&](Addr at) {
+        std::uint32_t value = 0xEEEE'EEEE;
+        CHECK((errors.read(at, 4, value)));
+        return value;
+    };
+    std::uint32_t value = 0;
+    // All that the firmware reads is there, and says nothing yet. What lies beside it is not here.
+    for (const Addr at : {0xE311'0D80u, 0xE311'0D90u, 0xE311'0D94u, 0xE311'0DC0u, 0xE311'0DD0u, 0xE311'0DD4u, 0xE311'0348u, 0xE311'0350u,
+                          0xE311'0D04u, 0xE311'0D78u, 0xE310'0130u, 0xE310'013Cu, 0xE300'0110u, 0xE040'081Cu, 0xE50C'0118u, 0xE600'C000u, 0xE588'83A8u, 0xE50D'10FCu,
+                          0xE580'FFE8u, 0xE581'FFF4u, 0xE20B'F00Cu, 0xE800'1108u, 0xE800'111Cu,
+                          0xEC00'0110u, 0xEE60'0194u, 0xED55'1C28u, 0xEE34'3C64u, 0xED84'8058u})
+        CHECK(word(at) == 0);
+    for (const Addr at : {0xE311'0D84u, 0xE310'0140u, 0xE300'010Cu, 0xEC00'0118u, 0xEC04'0030u, 0xEC70'0110u, 0xE900'0000u})
+        CHECK((!errors.read(at, 4, value) && !errors.write(at, 4, 1)));
+    CHECK((!errors.read(0xE311'0D80, 1, value) && !errors.write(0xE311'0D80, 4, 1) && lines.empty() && errors.noted() == 0));
+
+    // An address nobody has: at the core's agent on the main crossbar
+    errors.note(BusErrors::arm(0), 0xE900'0004, false, false);
+    CHECK(word(0xE311'0D94) == 1 && word(0xE311'0D80) == 0 && word(0xE311'0DD4) == 0 && word(0xEC00'0110) == 4);
+    CHECK(word(0xEC04'0028) == 0x1000'0000 && word(0xEC04'0058) == 0x0200'0002 && word(0xEC04'005C) == 1 && word(0xEC04'0060) == 0xE900'0004 && word(0xEC04'0064) == 0);
+    CHECK(lines == (std::vector<std::pair<bool, bool>>{{false, true}}));
+    errors.note(BusErrors::arm(3), 0xE900'0008, true, false);  // one more: the first stays
+    CHECK(word(0xEC04'0058) == 0x8200'0002 && word(0xEC04'0060) == 0xE900'0004 && lines.size() == 1 && errors.noted() == 2);
+    CHECK((errors.write(0xEC04'0028, 4, 0x1000'0000)));
+    CHECK(word(0xEC04'0028) == 0 && word(0xEC04'0058) == 0x8200'0002 && word(0xEC00'0110) == 0 && word(0xE311'0D94) == 0);
+    CHECK((errors.write(0xEC04'0058, 4, 0x8200'0002) && word(0xEC04'0058) == 0));
+    CHECK((lines.size() == 2 && lines.back() == std::make_pair(false, false)));
+
+    // A device that keeps such errors itself, from each side
+    errors.note(BusErrors::arm(2), 0xE310'0FF0, true, false);
+    CHECK(word(0xE311'0D80) == 0x0010'0000 && word(0xE310'013C) == 0xE310'0FF0 && word(0xE310'0138) == 0x0003'0101 && word(0xE311'0D94) == 0);
+    errors.note(BusErrors::arm(1), 0xE580'0F00, false, true);
+    CHECK(word(0xE311'0DD0) == 0x8000 && word(0xE580'FFE8) == 0xE580'0F00 && word(0xE580'FFEC) == 0x0002'0201 && word(0xE311'0D90) == 0);
+    CHECK((lines.size() == 4 && lines[2] == std::make_pair(false, true) && lines[3] == std::make_pair(true, true)));
+
+    // The DMA controllers are on other buses.
+    static constexpr struct { unsigned bus; Addr agent; std::uint8_t id; } kDma[] = {
+        {6, 0xEC64'0000, 16}, {6, 0xEC64'0400, 17}, {2, 0xEC24'0000, 18}, {2, 0xEC24'0400, 19}, {12, 0xED44'0000, 20}, {12, 0xED44'0400, 21}, {5, 0xEC54'0000, 46}};
+    for (unsigned n = 0; n < 7; n++) {
+        errors = BusErrors();
+        errors.note(BusErrors::dmac(n), 0x10, true, false);
+        CHECK(word(0xE311'0D94) == 1u << kDma[n].bus && word(kDma[n].agent + 0x58) == 0x0200'0001 && word(kDma[n].agent + 0x5C) == kDma[n].id && word(kDma[n].agent + 0x60) == 0x10);
+        CHECK(word((kDma[n].agent & 0xFFF0'0000) + 0x110) == (kDma[n].agent & 0x400 ? 0x20u : 4u));
+    }
 }
 
 // Where it takes its time, a piece of a chain is there and told of as its time is over, and the next one begins.
@@ -1392,6 +1485,8 @@ void register_board_tests(std::map<std::string, std::function<void()>>& tests) {
     tests["audio_codec_hears_headset"] = audio_codec_hears_headset;
     tests["microphone_plays_file"] = microphone_plays_file;
     tests["dmac_copies_and_fills"] = dmac_copies_and_fills;
+    tests["dmac_unanswered"] = dmac_unanswered;
+    tests["bus_error_registers"] = bus_error_registers;
     tests["dmac_takes_time"] = dmac_takes_time;
     tests["dmac_ciphers_and_hashes"] = dmac_ciphers_and_hashes;
     tests["dmac_counter_mode"] = dmac_counter_mode;

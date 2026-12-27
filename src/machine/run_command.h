@@ -128,6 +128,8 @@ struct RunRequest {
     bool arm_caches = false;
     // They remember their last branches, and tell of floating-point exceptions (VitaMachine::watch_arm).
     bool arm_watch = false;
+    // What nothing answers is told to the firmware (VitaMachine::report_bus_errors).
+    bool bus_errors = false;
     // Transfers of the smaller devices take their time (VitaMachine::time_devices).
     bool device_times = false;
     // The media processors wait for memory and for their results (VitaMachine::time_media).

@@ -370,6 +370,7 @@ void VitaMachine::map_lowio() {
         dmac->on_alarm_set = [this] { wake_ends_slice(); };
         dmac->on_interrupt = [this, first = 112 + 2 * n + (n > 4 ? 2 : 0)](unsigned l, bool level) { gic_->set_line(first + l, level); };
         arm_bus.map_device(kDmac[n], 0x1000, dmac);
+        dmacs_.push_back(dmac.get());
     }
 }
 
@@ -492,6 +493,34 @@ void VitaMachine::watch_arm() {
         watch->watch_ways = [core](bool on) { core->watch_ways(on); };
         watch->ways = [core] { return core->ways(); };
     }
+}
+
+void VitaMachine::report_bus_errors() {
+    bus_errors_ = std::make_unique<BusErrors>();
+    BusErrors* const errors = bus_errors_.get();
+    errors->on_interrupt = [this](bool secure, bool level) { gic_->set_line(BusErrors::kInterrupt + secure, level); };
+    const auto lost = [this, errors](const BusErrors::Master& who, const std::string& name, Addr at, bool write, bool secure) {
+        if (cmep.diag.wants(Channel::Event)) {
+            char where[24];
+            std::snprintf(where, sizeof where, "%s at %08x", write ? "write" : "read", static_cast<unsigned>(at));
+            cmep.diag.event(Channel::Event, "bus error: " + name + ", " + where + " (" + arm_bus.region_name(at) + ")");
+        }
+        errors->note(who, at, write, secure);
+    };
+    for (std::size_t n = 0; n < cores_.size(); n++) {
+        ArmCore* const core = cores_[n].get();
+        core->on_unanswered = [errors, core, lost, who = BusErrors::arm(static_cast<unsigned>(n)), name = "core " + std::to_string(n)](const BusFault& f, std::uint32_t& value) {
+            const bool write = f.access == Access::Write;
+            if (write ? errors->write(f.addr, f.size, value) : errors->read(f.addr, f.size, value))
+                return true;
+            lost(who, name, f.addr, write, core->secure());
+            if (!write)
+                value = 0;
+            return true;
+        };
+    }
+    for (std::size_t n = 0; n < dmacs_.size(); n++)
+        dmacs_[n]->on_unanswered = [lost, who = BusErrors::dmac(static_cast<unsigned>(n)), name = std::string(dmacs_[n]->name())](Addr at, bool write) { lost(who, name, at, write, false); };
 }
 
 void VitaMachine::time_media() {

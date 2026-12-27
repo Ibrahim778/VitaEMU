@@ -114,7 +114,8 @@ Bigmac, and `Dmac` for controllers 0 to 6: copy and fill, one at a time or in a 
 their interrupts (`docs/STANDINS.md`, 108). Controller 5 has random numbers as well, and the
 ciphers and hashes of the next section. Copies and fills of controllers 0 to 3 take their time (below); those of
 4 and 6, and all that 5 does, are done as they are started. Anything else, and addresses that wrap, stop the
-run, with the command in the message; so does an address that is not memory.
+run, with the command in the message; so does an address that is not memory. With `--bus-errors` a transfer from or to where
+nothing answers ends with the status and the interrupt above, and its chain with it ([interconnect.md](interconnect.md#bus-errors)).
 
 A command of controller 4 with a device's number in bits 14-23 is a sound transfer, which takes
 its time ([audio.md](audio.md)).

@@ -63,6 +63,9 @@ public:
     std::function<bool(Addr at, ByteSpan data)> on_fifo_write;
     // And one that a tag empties, whose source stays there; none: as above.
     std::function<std::optional<Bytes>(Addr at, std::size_t size)> on_fifo_read;
+    // What it wants to read or write is not memory, first of all here: the transfer ends with an error. Without
+    // it the run stops there.
+    std::function<void(Addr at, bool write)> on_unanswered;
     std::shared_ptr<SoundPorts> sound;                            // of the controller that has them: number 4
     // The sound transfers as far as they are by now. For whoever is about to change what a
     // sound device does; they are caught up by themselves as each tag ends.
@@ -88,9 +91,13 @@ private:
         SoundRate rate;
         std::uint64_t before = 0;              // frames of the row in front of this tag
         std::uint32_t moved = 0;               // frames of this tag
+        std::uint32_t error = 0;               // how the last transfer failed, as the status register has it
+        Tag failed;                            // that one
         std::array<std::uint8_t, 0x40> external_key{};
     };
     bool run(Channel& channel, const Tag& tag);
+    bool carry_out(Channel& channel, const Tag& tag);
+    void fail(Channel& channel, const Tag& tag, std::uint32_t how);
     bool fifo(const Tag& tag);
     bool from_fifo(const Tag& tag);
     bool cipher(const Channel& channel, const Tag& tag);
@@ -98,6 +105,8 @@ private:
     bool cmac(const Channel& channel, const Tag& tag);
     ByteSpan key(const Channel& channel, const Tag& tag) const;
     bool put(const Tag& tag, Addr at, ByteSpan data);
+    bool get(const Tag& tag, Addr at, std::span<std::uint8_t> data);
+    bool nobody(Addr at, std::size_t size, bool write);
     bool done(Channel& channel, const Tag& tag);
     bool paced(const Tag& tag);
     static std::optional<Addr> source_port(const Tag& tag);
@@ -122,6 +131,7 @@ private:
     const Addr common_;                        // where the registers behind the channels begin
     std::uint32_t settings_[2] = {}, gates_[8] = {};
     std::uint32_t levels_ = 0;
+    std::uint32_t lost_ = 0;                   // the transfer being carried out was told to on_unanswered
 };
 
 }  // namespace vitaemu

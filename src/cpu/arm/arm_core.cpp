@@ -677,7 +677,7 @@ struct ArmCore::Impl {
         try {
             const std::uint32_t at = before_access();
             BusFault f;
-            if (!diag.stopped() && !bus.read(addr, size, value, &f))
+            if (!diag.stopped() && !bus.read(addr, size, value, &f) && !(owner->on_unanswered && owner->on_unanswered(f, value)))
                 fault(f, at);
             if (read_cost && addr >> 24 != kPrivate)
                 wait();
@@ -696,7 +696,7 @@ struct ArmCore::Impl {
         try {
             const std::uint32_t at = before_access();
             BusFault f;
-            if (!diag.stopped() && !bus.write(addr, size, value, &f))
+            if (!diag.stopped() && !bus.write(addr, size, value, &f) && !(owner->on_unanswered && owner->on_unanswered(f, value)))
                 fault(f, at);
             if (diag.stopped())  // the fault, a device that stops the run itself, or a stuck wait
                 cut();

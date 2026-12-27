@@ -163,6 +163,10 @@ private:
     Kermit& k_;
 };
 
+// What the two bridges have to say of their own errors, which they never have here: a status and the words behind it.
+bool regbus_error_word(Addr offset) { return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3)); }
+bool grab_error_word(Addr offset) { return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3)); }
+
 // Five words of access modes; [1] is the SRAM's. 0x10 has no other known use than a write.
 class Kermit::ArmRegbus : public Device {
 public:
@@ -171,6 +175,8 @@ public:
 
     std::uint32_t read(Addr offset, unsigned size) override {
         check(offset, size);
+        if (regbus_error_word(offset))
+            return 0;
         if (offset >= 0x10)
             psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
         return k_.access_[offset / 4];
@@ -208,6 +214,8 @@ public:
             const unsigned n = (offset - 0x120) / 4;
             return n < pspmap::banks ? k_.bus_.bank(n) : 0;
         }
+        if (grab_error_word(offset) || offset == 0x208 || offset == 0x20C)
+            return 0;
         psp_refuse(k_.diag_, "unknown register", name(), offset, "read");
     }
 
@@ -251,6 +259,9 @@ private:
     static std::map<Addr, Kind> registers() {
         std::map<Addr, Kind> out = {{kReadStop, Kind::ReadWrite}, {kWriteStop, Kind::ReadWrite}, {0x208, Kind::ReadZero},
                                     {0x20C, Kind::ReadZero}, {0x210, Kind::WriteOnly}};
+        for (Addr at = 0; at < 0x30; at += 4)
+            if (grab_error_word(at))
+                out.emplace(at, Kind::ReadZero);
         for (Addr port = 0x800; port <= 0xB00; port += 0x100) {
             out.emplace(port + 0x0C, Kind::WriteOnly);
             out.emplace(port + 0x80, Kind::WriteOnly);

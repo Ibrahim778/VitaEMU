@@ -156,6 +156,9 @@ public:
     // and watch_ways may be called by a device the core is accessing, and from on_float.
     std::uint32_t watch_float(std::uint32_t flags);
     std::function<void(std::uint32_t flags)> on_float;
+    // For what the bus does not answer. True: it has been dealt with, a read has `value` for its result (a write
+    // comes with what was to be written), and the core goes on. Without it, and for false, the run stops.
+    std::function<bool(const BusFault& what, std::uint32_t& value)> on_unanswered;
     // A cost with what ArmCaches goes by.
     static unsigned hinted(unsigned cost, const ArmHint& hint);
     unsigned index() const;
