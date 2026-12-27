@@ -70,7 +70,7 @@ struct MepOps {
     static std::uint32_t imm4(std::uint32_t op) { return op >> 4 & 15; }
     static std::uint32_t bit3(std::uint32_t op) { return 1u << (op >> 8 & 7); }
     static std::uint32_t disp17(std::uint32_t ext) { return sext(ext << 1, 17); }
-    static std::uint32_t target24(std::uint32_t op, std::uint32_t ext) { return (ext << 8 | (op >> 4 & 0x7F)) << 1; }
+    static std::uint32_t target24(std::uint32_t op, std::uint32_t ext) { return ext << 8 | (op >> 4 & 0x7F) << 1; }
     // The upper two of the ten bits are inverted when bit 7 is set, so that the eight bits of
     // older cores mean the same.
     static std::uint32_t disp10(std::uint32_t ext) { return sext(ext & 0x80 ? ext ^ 0x300 : ext, 10); }
