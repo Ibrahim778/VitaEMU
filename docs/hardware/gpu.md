@@ -73,7 +73,8 @@ these applications is the same to the bit as with the model below. With the cons
 start, up to the choice of a language in the first setup. The driver's copies were tried with a fill, a
 copy and a halving that were put into the shell's own ring, since nothing in the firmware copies.
 
-It costs about 2 % of a PC's time. Its own instructions are contained in the fixed parts of the
+On the home screen it costs about 4 % of the time that the machine's thread needs, and the count of the
+geometry memory about 3 %. Its own instructions are contained in the fixed parts of the
 [formulas](#what-takes-how-long), which were measured from outside. So what it took before a part began,
 and what it will take from the end of the part to the bit for the driver, is taken off that part's time.
 
@@ -884,11 +885,12 @@ Tested by `gpu_time_as_measured` (against numbers from the kit), `gpu_time_verti
 
 ## What was measured
 
-In December 2026 sixteen programs of our own ran on a dev kit with modified firmware and wrote down
+In December 2026 twenty-two programs of our own ran on a dev kit with modified firmware and wrote down
 what its GPU gives: textures, transfers, the arithmetic of the shaders,
 triangles, lines and points at odd places, two and four samples, depth with a bias, and the formats
-of colour surfaces. The same was then done here and compared. What this file says of mixing,
-rounding, lines, points, facing, samples, bias and special values is what that showed. What still
+of colour surfaces; then every blend, clip planes, W buffering, marked edges, colours at the corners, constants that tell a
+program where it runs, and how many shapes fit in the geometry memory. The same was then done here and compared. What this
+file says of mixing, rounding, lines, points, facing, samples, bias and special values is what that showed. What still
 differs:
 
 - Values between the corners are the same at 98 of 100 pixels, or at 90 where w changes; the others are
@@ -901,6 +903,8 @@ differs:
   pixels, as wherever w changes. In nine that reach far out of the picture 7 to 87 of 100 are off, by
   0.0003 at most for values from 0 to 2. Two of those lack two or three pixels at an edge, and two have
   one too many.
+- Shapes that are cut at a program's own planes have the kit's pixels, none more and none less. The values are the same at 77 to
+  99 of 100 pixels, and never more than 0.00013 off for values from 0 to 3.
 - The place of a line's moved end is one sixteenth of a pixel off for a few slanted lines: 2 or 3
   pixels of 1,090.
 - The level of a texture is a step of 1/64 off at 12 of 14,644 pixels of cube maps.

@@ -699,7 +699,7 @@ void gpu_units_geometry_size() {
     };
     GeometrySize size;
     size.divide(1u << 31 | 8u << 22, 0);  // two parts, side by side, the second from tile 8 on
-    size.draw(16);
+    size.draw(16, 8192);
     shape(size, 0, 0, 0, 0);
     CHECK(pages[0][0] == 2 && all() == 2);  // one for the corners, one for the tiles
     shape(size, 7, 0, 8, 0);
@@ -718,10 +718,10 @@ void gpu_units_geometry_size() {
     pages = {};
     GeometrySize small;
     small.divide(8u << 22 | 8u << 12 | 8, 4u << 22 | 4u << 12 | 4);
-    small.draw(16);
+    small.draw(16, 32);
     shape(small, 7, 3, 8, 3);
     CHECK(pages[0][0] == 2 && pages[0][2] == 2 && all() == 4);
-    small.draw(16);  // which begins a block of its own
+    small.draw(16, 8192);  // which begins a block of its own
     shape(small, 0, 0, 30, 20);
     CHECK(pages[0][1] == 2 && pages[0][3] == 2 && all() == 8);
 
@@ -744,7 +744,7 @@ void gpu_units_geometry_size() {
             if (n == kEach * kDraws / 2)
                 half = all();
             if (!t)
-                of.draw(k.bytes);
+                of.draw(k.bytes, 3 * kEach);
             std::array<std::array<float, 2>, 3> at{};
             std::array<std::uint32_t, 3> corners{3 * t, 3 * t + 1, 3 * t + 2};
             if (k.where == Kind::Net)

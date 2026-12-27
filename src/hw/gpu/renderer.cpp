@@ -49,7 +49,7 @@ constexpr std::uint32_t kPlanes = 0xFF, kSize = 0x100, kFog = 0x200, kColour1 = 
 constexpr std::uint32_t kNoOutputs = 0x00FF'E0F0;   // no vertex has these; bits 7:4 are planes that are not known well enough
 // The first of a vertex's values after its place and its colours. Those are held as bytes at each corner.
 constexpr unsigned end_of_colours(std::uint32_t outputs) { return 4 + (outputs & kColour0 ? 4 : 0) + (outputs & kColour1 ? 4 : 0); }
-float in_a_byte(float v) { return v > 0 ? std::floor(std::min(v, 1.0f) * 255 + 0.5f) / 255 : 0; }
+float in_a_byte(float v) { return v > 0 ? static_cast<float>(static_cast<int>(std::min(v, 1.0f) * 255 + 0.5f)) / 255 : 0; }
 constexpr unsigned kFogRegisters = 2;               // that a vertex has for its fog, of which only the first counts
 constexpr std::uint32_t kClipKnown[2] = {0xC0FF'00FF, 0x00FF'00FF};
 
@@ -825,22 +825,32 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
     const auto tiles = [](float from, float to) { return std::ceil(to / kTile) - std::floor(from / kTile); };
     draw.seen = 0;
     draw.pixels = draw.tiles = 0;
+    // The compiler makes branches of std::min and std::max here, which go another way from shape to shape.
+    const auto pair = [](const std::array<float, 2>& of) { return _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(of.data()))); };
+    const auto smaller = [](float x, float y) { return _mm_cvtss_f32(_mm_min_ss(_mm_set_ss(x), _mm_set_ss(y))); };
+    const auto larger = [](float x, float y) { return _mm_cvtss_f32(_mm_max_ss(_mm_set_ss(x), _mm_set_ss(y))); };
+    // The next whole number, for what is not below 0
+    const auto up = [](float v) {
+        const int whole = static_cast<int>(v);
+        return whole + (static_cast<float>(whole) < v);
+    };
     // The tiler's tiles are of samples
     const unsigned samples = samples_of(target.samples);
-    const auto tile_wide = static_cast<float>(samples == 4 ? kTile / 2 : kTile), tile_high = static_cast<float>(samples > 1 ? kTile / 2 : kTile);
+    const int tile_wide = samples == 4 ? kTile / 2 : kTile, tile_high = samples > 1 ? kTile / 2 : kTile;
     const auto keep = [&](std::size_t n, const std::array<std::array<float, 2>, 3>* at, float left, float top, float right, float bottom) {
-        const auto tile = [](float place, float size) { return static_cast<int>(place / size); };
-        const int least_x = tile(left, tile_wide), least_y = tile(top, tile_high);
-        std::array<std::array<float, 2>, 3> in_tiles{};
-        for (std::size_t k = 0; k < 3 && at; k++)
-            in_tiles[k] = {(*at)[k][0] / tile_wide, (*at)[k][1] / tile_high};
-        target.size.shape({least_x, least_y, std::max(least_x, tile(std::ceil(right) - 1, tile_wide)), std::max(least_y, tile(std::ceil(bottom) - 1, tile_high)), {&draw.corners[n], draw.ends}, at ? &in_tiles : nullptr},
+        const int least_x = static_cast<int>(left) / tile_wide, least_y = static_cast<int>(top) / tile_high;
+        const int most_x = std::max(least_x, (up(right) - 1) / tile_wide), most_y = std::max(least_y, (up(bottom) - 1) / tile_high);
+        std::array<std::array<float, 2>, 3> in_tiles;
+        const bool several = at && most_x > least_x && most_y > least_y;
+        for (std::size_t k = 0; k < 3 && several; k++)
+            in_tiles[k] = {(*at)[k][0] / static_cast<float>(tile_wide), (*at)[k][1] / static_cast<float>(tile_high)};
+        target.size.shape({least_x, least_y, most_x, most_y, {&draw.corners[n], draw.ends}, several ? &in_tiles : nullptr},
                           [&](unsigned core, unsigned part) {
                               pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
                           });
     };
     if (pages)
-        target.size.draw(draw.bytes);
+        target.size.draw(draw.bytes, places_.size());
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
         std::array<std::array<float, 2>, 3> c;
         unsigned behind = 0;
@@ -862,8 +872,11 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         const bool seen = draw.ends != 3 || (area != 0 && (culled != 1 || area <= 0) && (culled != 2 || area >= 0));
         if (!seen && !pages)
             continue;
-        float left = std::min(std::min(c[0][0], c[1][0]), c[2][0]), right = std::max(std::max(c[0][0], c[1][0]), c[2][0]);
-        float top = std::min(std::min(c[0][1], c[1][1]), c[2][1]), bottom = std::max(std::max(c[0][1], c[1][1]), c[2][1]);
+        const __m128 a = pair(c[0]), b = pair(c[1]), last = pair(c[2]);
+        alignas(16) std::array<float, 4> box_from, box_to;
+        _mm_store_ps(box_from.data(), _mm_min_ps(_mm_min_ps(a, b), last));
+        _mm_store_ps(box_to.data(), _mm_max_ps(_mm_max_ps(a, b), last));
+        float left = box_from[0], top = box_from[1], right = box_to[0], bottom = box_to[1];
         double pixels = std::abs(area) / 2;
         if (draw.ends == 2) {
             pixels = double{std::max(right - left, bottom - top)} * wide;
@@ -878,7 +891,7 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         if (right <= 0 || left >= w || bottom <= 0 || top >= h)
             continue;
         // The tiler takes memory for what is in the picture, whether or not any of it is seen.
-        const float in_left = std::max(left, 0.0f), in_right = std::min(right, w), in_top = std::max(top, 0.0f), in_bottom = std::min(bottom, h);
+        const float in_left = larger(left, 0), in_right = smaller(right, w), in_top = larger(top, 0), in_bottom = smaller(bottom, h);
         if (pages)
             keep(n, draw.ends == 3 ? &c : nullptr, in_left, in_top, in_right, in_bottom);
         if (!seen)
@@ -886,7 +899,7 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         const double box = (double{right} - left) * (double{bottom} - top), inside = (double{in_right} - in_left) * (double{in_bottom} - in_top);
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
-        const double across = std::max(tiles(in_left, in_right), 1.0f), down = std::max(tiles(in_top, in_bottom), 1.0f);
+        const double across = std::max(up(in_right / kTile) - static_cast<int>(in_left / kTile), 1), down = std::max(up(in_bottom / kTile) - static_cast<int>(in_top / kTile), 1);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
     }
 }
