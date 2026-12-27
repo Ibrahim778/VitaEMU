@@ -85,7 +85,9 @@ firmware put it out at the wake, though the shell then showed the charging icon.
 ## Switching off by hand
 
 The power button held for 3 s brings the shell's page with "Cancel" and "Power Off". "Power Off" makes the kernel
-send `0x00C0` with 0; the button then starts the console from the beginning.
+send `0x00C0` with 0; the button then starts the console from the beginning. Held on for about 4 s (3.6 s is not enough) the
+firmware does that without asking: the kernel's usual commands before a switch-off go to the syscon, which decides nothing itself.
+Seen in whole runs of the 3.65 console, from the home screen and from the lock page after a wake; not compared with a console.
 
 The syscon's commands for it (`0x0800` power status, `0x0900`, `0x0901`, `0x0980`-`0x098C`) answer
 from these.
