@@ -573,6 +573,20 @@ skipped otherwise:
 - `VITAEMU_FW_365_CEX`: a folder holding the `PSP2UPDAT.PUP` of the consumer firmware for kits
 - `VITAEMU_FW_400`: a folder holding a raw `slb2` image with `extracted\slb2`, `decrypted\slb2` and `tools_py3`
 
+## Style
+
+All code here is meant to be idiomatic: C++20 in the C++ files, and the usual ways of Python, CMake and the shells in the
+others. `.clang-format` settles the layout and `.clang-tidy` says what is checked (both for version 19 or later; Visual Studio
+brings them). Python files are formatted with `black -l 120`.
+
+```powershell
+clang-format -i src/path/file.cpp
+clang-tidy -p build src/path/file.cpp
+```
+
+clang-tidy wants a `compile_commands.json`, which CMake writes for the Ninja generator with
+`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`. A `NOLINT` names its check and says why.
+
 ## Documents
 
 - [docs/STANDINS.md](docs/STANDINS.md): every assumption, model and generated value, and what would replace it.
