@@ -65,7 +65,7 @@ public:
             first = true;
             open_ = draws_, core_ = core, corners_in_ = 0, parts_in_ = 0, all_ = 0;
             block_++;
-            std::fill(rows_.begin() + top_, rows_.begin() + bottom_ + 1, Row{});
+            std::fill_n(rows_.begin() + top_, bottom_ + 1 - top_, Row{});
             top_ = all_top_ = s.top, bottom_ = all_bottom_ = s.bottom;
             count = add();
         }
