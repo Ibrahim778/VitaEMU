@@ -149,6 +149,21 @@ std::vector<Do> operator+(std::vector<Do> a, const std::vector<Do>& b) {
     return a;
 }
 
+// The driver's events are counted: the microkernel takes one command from its queue for each, so one that comes
+// while it is still at work on another is not the same as none.
+TEST(gpu_units_kicks) {
+    Units w;
+    w.start();
+    w.next({{}, {}, {}, {}});
+    for (unsigned n = 0; n < 4; n++)
+        w.gpu.write(0x8AC8, 4, 1);
+    w.scheduler.advance(1'000'000'000);
+    CHECK((w.seen() == Words{0, 0, 0, 0x40, 0, 0x40, 0, 0x40, 0, 0x40}) && !w.works() && !w.diag.stopped());
+    // None is left for later, nor after a reset
+    w.kick();
+    CHECK(w.seen().size() == 12);
+}
+
 // What it asks for is answered a little later, each with its bit
 TEST(gpu_units_answers) {
     Units w;
