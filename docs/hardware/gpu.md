@@ -645,13 +645,16 @@ not ask for less. It is handed out in pages of 4 KiB, whose numbers count from `
 - Pages are taken from the front as shapes need them, and go back to the end of the list when the picture
   is done, if `0x63C` says so. Which pages belong to a scene the unit knows for two scenes at a time
   (`0x630`); others are stored and fetched (`0x694`).
-- **How much a shape takes** is an estimate of ours (`GeometrySize`): a picture has 4 x 4 parts, or 2 x 2 with fewer
+- **How much a shape takes** (`GeometrySize`): a picture has 4 x 4 parts, or 2 x 2 with fewer
   than 307,200 pixels, or as many as a program divides it into for itself (`MACROTILE_SYNC`). Each has pages of its
-  own, for each of the four cores. A corner takes 12 bytes and what is interpolated, unless
-  the shape before had it; a shape 4, a block of up to 32 of them 16; and each tile that a block may be in 8 in
-  pages of another kind. What the chip writes there is not known, and nobody reads it: the pages stay as
-  they are, only the lists change. The home screen's largest scene takes some 100 pages of the 384 that
-  its program has.
+  own, for each of the four cores. Shapes come in blocks of up to 16 different corners. A corner takes 12 bytes and its
+  values: 4 for each texture coordinate (2 if it is a 16-bit float), for a colour and for the fog. A shape takes 2, a
+  block 12, and 20 for each part of the picture that it is in. In pages of another kind each tile that
+  a block is in takes 8, or 12 if not all of the block's shapes are in it. Shapes outside of the picture take nothing;
+  those that are not seen because of the side they show, or because they lie between the pixels' centres, take as much as others.
+  This was found from how many triangles of 14 kinds a dev kit drew before it had to draw in parts, and gives
+  what they take to 2 % (one of them, over 5 x 5 tiles, to 4 %). What the chip writes there is not known, and nobody reads
+  it: the pages stay as they are, only the lists change.
 
 When as many are taken as `0x624` allows, or none is free, the tiler stops at that shape. It looks once
 more when it would have got there, for a picture may have given some back meanwhile, and then tells

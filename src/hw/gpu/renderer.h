@@ -110,7 +110,7 @@ private:
         // Of the picture, about: how many of its shapes are in it, their pixels and the tiles that they touch
         std::uint32_t seen = 0;
         double pixels = 0, tiles = 0;
-        unsigned halves = 0;                   // of its values, how many are 16-bit floats
+        unsigned bytes = 0;                    // that its values take in the geometry memory, for each vertex
         std::uint64_t began = 0, ended = 0;    // in clocks of its geometry
         std::uint64_t at(std::size_t shape) const { return began + (corners.empty() ? 0 : (ended - began) * shape * ends / corners.size()); }
     };

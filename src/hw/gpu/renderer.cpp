@@ -650,7 +650,8 @@ void Renderer::draw(GpuView& memory, const CodeBases& bases, Target& target, con
             for (const unsigned end = draw.stride + coordinate_values(kind); draw.stride < end; draw.stride++)
                 if (state.halves >> n & 1)
                     halves.push_back(draw.stride);
-    draw.halves = static_cast<unsigned>(halves.size());
+    // In memory a colour is four bytes and the fog one value.
+    draw.bytes = 4 * draw.stride - 16 - (state.outputs & kColour0 ? 12 : 0) - (state.outputs & kColour1 ? 12 : 0) - (state.outputs & kFog ? 4 * (kFogRegisters - 1) : 0) - 2 * static_cast<unsigned>(halves.size());
     // What is not interpolated comes last: a point's size, then the distances in the order of their planes.
     draw.values = draw.stride - 4;
     draw.size_at = draw.stride;
@@ -814,23 +815,19 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
     // The tiler's tiles are of samples
     const unsigned samples = samples_of(target.samples);
     const auto tile_wide = static_cast<float>(samples == 4 ? kTile / 2 : kTile), tile_high = static_cast<float>(samples > 1 ? kTile / 2 : kTile);
-    const auto keep = [&](std::size_t n, float left, float top, float right, float bottom) {
-        const auto tile = [](float at, float size) { return static_cast<int>(at / size); };
-        unsigned added = draw.ends;
-        for (unsigned k = 0; k < draw.ends && n; k++)
-            for (unsigned of = 0; of < draw.ends; of++)
-                if (draw.corners[n + k] == draw.corners[n - draw.ends + of]) {
-                    added--;
-                    break;
-                }
+    const auto keep = [&](std::size_t n, const std::array<std::array<float, 2>, 3>* at, float left, float top, float right, float bottom) {
+        const auto tile = [](float place, float size) { return static_cast<int>(place / size); };
         const int least_x = tile(left, tile_wide), least_y = tile(top, tile_high);
-        target.size.shape(least_x, least_y, std::max(least_x, tile(std::ceil(right) - 1, tile_wide)), std::max(least_y, tile(std::ceil(bottom) - 1, tile_high)), draw.ends, added,
+        std::array<std::array<float, 2>, 3> in_tiles{};
+        for (std::size_t k = 0; k < 3 && at; k++)
+            in_tiles[k] = {(*at)[k][0] / tile_wide, (*at)[k][1] / tile_high};
+        target.size.shape({least_x, least_y, std::max(least_x, tile(std::ceil(right) - 1, tile_wide)), std::max(least_y, tile(std::ceil(bottom) - 1, tile_high)), {&draw.corners[n], draw.ends}, at ? &in_tiles : nullptr},
                           [&](unsigned core, unsigned part) {
                               pages->push_back({static_cast<std::uint32_t>(number), static_cast<std::uint32_t>(n / draw.ends), 0, static_cast<std::uint8_t>(core), static_cast<std::uint8_t>(part)});
                           });
     };
     if (pages)
-        target.size.draw(draw.values, draw.halves);
+        target.size.draw(draw.bytes);
     for (std::size_t n = 0; n + draw.ends <= draw.corners.size(); n += draw.ends) {
         std::array<std::array<float, 2>, 3> c;
         unsigned behind = 0;
@@ -844,12 +841,13 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
                 draw.pixels += 0.5 * w * h;
                 draw.tiles += 0.5 * tiles(0, w) * tiles(0, h);
                 if (pages)
-                    keep(n, 0, 0, w, h);
+                    keep(n, nullptr, 0, 0, w, h);
             }
             continue;
         }
         const double area = (double{c[1][0]} - c[0][0]) * (double{c[2][1]} - c[0][1]) - (double{c[2][0]} - c[0][0]) * (double{c[1][1]} - c[0][1]);
-        if (draw.ends == 3 && (area == 0 || (culled == 1 && area > 0) || (culled == 2 && area < 0)))
+        const bool seen = draw.ends != 3 || (area != 0 && (culled != 1 || area <= 0) && (culled != 2 || area >= 0));
+        if (!seen && !pages)
             continue;
         float left = std::min(std::min(c[0][0], c[1][0]), c[2][0]), right = std::max(std::max(c[0][0], c[1][0]), c[2][0]);
         float top = std::min(std::min(c[0][1], c[1][1]), c[2][1]), bottom = std::max(std::max(c[0][1], c[1][1]), c[2][1]);
@@ -866,14 +864,17 @@ void Renderer::measure(Target& target, std::size_t number, std::vector<Page>* pa
         }
         if (right <= 0 || left >= w || bottom <= 0 || top >= h)
             continue;
+        // The tiler takes memory for what is in the picture, whether or not any of it is seen.
         const float in_left = std::max(left, 0.0f), in_right = std::min(right, w), in_top = std::max(top, 0.0f), in_bottom = std::min(bottom, h);
+        if (pages)
+            keep(n, draw.ends == 3 ? &c : nullptr, in_left, in_top, in_right, in_bottom);
+        if (!seen)
+            continue;
         const double box = (double{right} - left) * (double{bottom} - top), inside = (double{in_right} - in_left) * (double{in_bottom} - in_top);
         draw.seen++;
         draw.pixels += box > 0 ? pixels * inside / box : pixels;
         const double across = std::max(tiles(in_left, in_right), 1.0f), down = std::max(tiles(in_top, in_bottom), 1.0f);
         draw.tiles += across == 1 || down == 1 ? across * down : (across * down + across + down) / 2;
-        if (pages)
-            keep(n, in_left, in_top, in_right, in_bottom);
     }
 }
 

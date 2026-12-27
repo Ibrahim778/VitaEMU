@@ -525,8 +525,8 @@ void gpu_units_geometry_memory() {
     w.kick(table.load(64) + d.geometry);
     w.scheduler.advance(100 * kMillisecond);
     const std::uint32_t taken = w.read(0x724) >> 16;
-    // Four vertices of 28 bytes at least for each two shapes, and two kinds of pages for what is in one part of the picture
-    CHECK(taken >= 200 * 4 * 28 / 4096 + 1 && taken < 40 && !w.diag.stopped());
+    // Four vertices of 16 bytes at least for each two shapes, and two kinds of pages for what is in one part of the picture
+    CHECK(taken >= 200 * 4 * 16 / 4096 + 1 && taken < 40 && !w.diag.stopped());
     CHECK(w.read(0x700) == (table.first + taken | table.last() << 16) && w.read(0x710) == table.last() - 1 && w.read(0x728) == taken);
     w.kick(d.picture);
     CHECK(w.read(0x724) >> 16 == taken);
@@ -620,7 +620,7 @@ void gpu_units_picture_in_parts() {
                 s.background = s.held(s.picture);  // as the library has it, for scenes in parts too
             };
             Words indices;
-            const Words shapes = layers(200, indices);
+            const Words shapes = layers(400, indices);
             Scene plain;
             prepare(plain);
             plain.draw(shapes, indices);
@@ -653,7 +653,7 @@ void gpu_units_samples_in_parts() {
     for (const bool four : {false, true}) {
         const Words nothing(std::size_t{4} * Scene::kWidth * Scene::kHeight, 0xFF20'4060);
         Words indices;
-        const Words shapes = layers(200, indices);
+        const Words shapes = layers(400, indices);
         Scene plain;
         plain.front = kNearerAndKept;
         plain.keep_every(four, nothing);
@@ -690,36 +690,78 @@ void gpu_units_geometry_size() {
                 sum += part;
         return sum;
     };
+    const std::array<std::uint32_t, 3> same{0, 1, 2};
+    std::uint32_t next = 3;
+    const auto shape = [&](GeometrySize& size, int left, int top, int right, int bottom, bool apart = false) {
+        const std::array<std::uint32_t, 3> other{next, next + 1, next + 2};
+        next += 3;
+        size.shape({left, top, right, bottom, apart ? other : same}, more);
+    };
     GeometrySize size;
     size.divide(1u << 31 | 8u << 22, 0);  // two parts, side by side, the second from tile 8 on
-    size.draw(4, 0);
-    size.shape(0, 0, 0, 0, 3, 3, more);
+    size.draw(16);
+    shape(size, 0, 0, 0, 0);
     CHECK(pages[0][0] == 2 && all() == 2);  // one for the corners, one for the tiles
-    size.shape(7, 0, 8, 0, 3, 3, more);
+    shape(size, 7, 0, 8, 0);
     CHECK(pages[0][0] == 2 && pages[0][4] == 2 && all() == 4);  // in both; they are numbered down first
-    // 28 bytes a corner: 88 a shape and 16 for every 32 make 46 shapes a page
-    for (unsigned n = 2; n < 44; n++)
-        size.shape(0, 0, 0, 0, 3, 3, more);
-    CHECK(all() == 4);
-    for (unsigned n = 44; n < 1024; n++)
-        size.shape(0, 0, 0, 0, 3, 3, more);
-    CHECK(pages[0][0] > 20 && pages[1][0] == 0);
-    size.shape(0, 0, 0, 0, 3, 3, more);  // the next core's portion
+    // Three corners of 28 bytes in all, 2 bytes for each shape, and in the tiles as good as nothing
+    for (unsigned n = 2; n < 1024; n++)
+        shape(size, 0, 0, 0, 0);
+    CHECK(all() == 4 && pages[1][0] == 0);
+    shape(size, 0, 0, 0, 0);  // the next core's portion
     CHECK(pages[1][0] == 2);
-    const unsigned before = pages[1][0];
     size.forget();
-    size.shape(0, 0, 0, 0, 3, 3, more);
-    CHECK(pages[1][0] == before + 2);
+    shape(size, 0, 0, 0, 0);
+    CHECK(pages[1][0] == 4);
     // Without the uppermost bit there are 2 x 2: a small picture, or one that the program divided itself.
     // The driver has the same place three times then.
     pages = {};
     GeometrySize small;
     small.divide(8u << 22 | 8u << 12 | 8, 4u << 22 | 4u << 12 | 4);
-    small.draw(4, 0);
-    small.shape(7, 3, 8, 3, 3, 3, more);
+    small.draw(16);
+    shape(small, 7, 3, 8, 3);
     CHECK(pages[0][0] == 2 && pages[0][2] == 2 && all() == 4);
-    small.shape(0, 0, 30, 20, 3, 3, more);
+    small.draw(16);  // which begins a block of its own
+    shape(small, 0, 0, 30, 20);
     CHECK(pages[0][1] == 2 && pages[0][3] == 2 && all() == 8);
+
+    // What a triangle takes in a picture of 512 x 512, in bytes, as a dev kit has it
+    struct Kind {
+        double takes;
+        unsigned bytes;   // of each corner's values
+        float wide;       // in tiles, both ways from its right angle
+        enum { There, InTurns, Net } where;
+    };
+    for (const Kind& k : {Kind{45.84, 0, 0.1f, Kind::There}, {69.91, 8, 0.1f, Kind::There}, {190.17, 48, 0.1f, Kind::There}, {57.91, 4, 0.1f, Kind::There}, {97.48, 16, 33 / 32.0f, Kind::There},
+                          {344.6, 16, 500 / 32.0f, Kind::There}, {109.64, 16, 0.1f, Kind::InTurns}, {37.59, 16, 1 / 32.0f, Kind::Net}, {19.02, 0, 1 / 32.0f, Kind::Net}}) {
+        pages = {};
+        GeometrySize of;
+        of.divide(1u << 31 | 4u << 22 | 8u << 12 | 12, 4u << 22 | 8u << 12 | 12);
+        constexpr std::uint32_t kEach = 4096, kDraws = 40;
+        unsigned half = 0;  // of the pages, so that those that were only begun do not count
+        for (std::uint32_t n = 0; n < kEach * kDraws; n++) {
+            const std::uint32_t t = n % kEach, square = t / 2 % 64 + t / 128 * 65;
+            if (n == kEach * kDraws / 2)
+                half = all();
+            if (!t)
+                of.draw(k.bytes);
+            std::array<std::array<float, 2>, 3> at{};
+            std::array<std::uint32_t, 3> corners{3 * t, 3 * t + 1, 3 * t + 2};
+            if (k.where == Kind::Net)
+                corners = t % 2 ? std::array{square + 65, square + 1, square + 66} : std::array{square, square + 1, square + 65};
+            for (std::size_t c = 0; c < 3; c++) {
+                if (k.where == Kind::Net)
+                    at[c] = {(3 + static_cast<float>(corners[c] % 65)) / 32, (3 + static_cast<float>(corners[c] / 65)) / 32};
+                else
+                    at[c] = {5.3f / 32 + (c == 1 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t % 16) : 0), 5.3f / 32 + (c == 2 ? k.wide : 0) + (k.where == Kind::InTurns ? static_cast<float>(t / 16 % 16) : 0)};
+            }
+            const auto [left, right] = std::minmax({at[0][0], at[1][0], at[2][0]});
+            const auto [top, bottom] = std::minmax({at[0][1], at[1][1], at[2][1]});
+            of.shape({static_cast<int>(left), static_cast<int>(top), static_cast<int>(right), static_cast<int>(bottom), corners, &at}, more);
+        }
+        const double takes = (all() - half) * double{GeometrySize::kPage} / (kEach * kDraws / 2);
+        CHECK(std::abs(takes / k.takes - 1) < 0.025);
+    }
 }
 
 void gpu_units_depth_of_parts() {
