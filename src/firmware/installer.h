@@ -34,7 +34,7 @@ UnpackReport unpack_pup(const std::filesystem::path& pup, const std::filesystem:
 UnpackReport unpack_slb2(const std::filesystem::path& image, const std::filesystem::path& out, const KeyStore& keys);
 
 // The parts of a PUP that go onto a console's storage, decrypted and joined in memory.
-struct PupImages {
+struct PupImages {              // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
     std::uint32_t version = 0;  // the PUP's firmware version, e.g. 0x03650000
     // "boot_slb2", "os0", "vs0", "sa0", "pd0": whichever the PUP holds.
     std::map<std::string, Bytes> images;

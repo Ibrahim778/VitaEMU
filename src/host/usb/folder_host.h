@@ -40,6 +40,10 @@ class FolderHost final : public MtpProgram {
 public:
     FolderHost(std::filesystem::path root, Scheduler& scheduler, UsbLog log, MachineClock clock);
     ~FolderHost() override;
+    FolderHost(const FolderHost&) = delete;
+    FolderHost& operator=(const FolderHost&) = delete;
+    FolderHost(FolderHost&&) = delete;
+    FolderHost& operator=(FolderHost&&) = delete;
 
     void attached(MtpLink& link) override;
     void detached() override;

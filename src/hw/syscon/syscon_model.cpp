@@ -52,7 +52,8 @@ bool SysconModel::parse_reply(ByteSpan rx, Reply& out) {
         return false;
     out.status = rx[0];
     out.result = rx[3];
-    out.data.assign(rx.begin() + 4, rx.begin() + end);
+    const ByteSpan data = rx.subspan(4, end - 4);
+    out.data.assign(data.begin(), data.end());
     return true;
 }
 
@@ -87,7 +88,8 @@ Bytes SysconModel::exchange(ByteSpan tx) {
     if (tx[end] != checksum(tx.first(end)))
         return finish(sysconresult::bad_checksum, {});
 
-    const Bytes request(tx.begin(), tx.begin() + end + 1);
+    const ByteSpan asked = tx.first(end + 1);
+    const Bytes request(asked.begin(), asked.end());
     if (pending_ && pending_->request == request) {  // the second phase: collect the answer
         const Answer answer = std::move(pending_->answer);
         pending_.reset();
@@ -116,7 +118,8 @@ SysconModel::Answer SysconModel::run(std::uint16_t command, ByteSpan payload) {
         const std::size_t size = payload[2];
         if (size == 0 || size > 0x20 || offset + size > store.size())
             return error(sysconresult::bad_argument);
-        return data(Bytes(store.begin() + offset, store.begin() + offset + size));
+        const ByteSpan part = ByteSpan(store).subspan(offset, size);
+        return data(Bytes(part.begin(), part.end()));
     };
 
     switch (command) {
@@ -265,7 +268,7 @@ SysconModel::Answer SysconModel::snvs(ByteSpan request) {
         return Answer{sysconresult::refused, {}};
     Bytes out(48, 0);
     std::copy(plain.begin(), plain.begin() + 8, out.begin());  // offset, length, sequence number
-    std::copy(in_.nvs.begin() + offset, in_.nvs.begin() + offset + 0x20, out.begin() + 14);
+    std::ranges::copy(ByteSpan(in_.nvs).subspan(offset, 0x20), out.begin() + 14);
     sum = 0;
     for (std::size_t i = 0; i < 46; i++)
         sum = static_cast<std::uint16_t>(sum + out[i]);

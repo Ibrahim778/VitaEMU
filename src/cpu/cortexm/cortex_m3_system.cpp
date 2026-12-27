@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 #include "cpu/cortexm/cortex_m3_state.h"
@@ -31,7 +30,7 @@ std::string hex8(std::uint32_t value) {
 }  // namespace
 
 void CortexM3::State::reset() {
-    std::memset(r, 0, sizeof r);
+    std::ranges::fill(r, 0);
     pc = next = 0;
     n = z = c = v = false;
     itstate = it = 0;
@@ -39,7 +38,7 @@ void CortexM3::State::reset() {
     primask = false;
     enabled = kSysTickBit;
     pending = active = level = 0;
-    std::memset(priority, 0, sizeof priority);
+    std::ranges::fill(priority, std::uint8_t{0});
     vtor = 0;
     prigroup = 0;
     sleepdeep = false;

@@ -53,9 +53,10 @@ public:
     }
     // Goes on at the place whose name is in eax, or behind this, with eax as it is. Changes ecx and edx.
     void write_jump(x64::Emitter& e) const {
-        using namespace x64;
+        using x64::Alu, x64::If, x64::Mem, x64::Shift;
+        using x64::rax, x64::rcx, x64::rdx;
         static_assert(sizeof(Place) == 16);
-        Emitter::Label unknown;
+        x64::Emitter::Label unknown;
         e.mov(rcx, rax);
         e.shift(Shift::Shr, rcx, kBits - 1);
         e.mov(rdx, rax);

@@ -216,8 +216,8 @@ void block(State& s, int x, int y, int w, int h) {
     const MbInfo& info = *s.mb_info;
     const int quarter = (y / 8) * 2 + x / 8;
     const int cell = (y / 4) * 4 + x / 4;
-    const int ref0 = info.ref[0][quarter];
-    const int ref1 = info.ref[1][quarter];
+    const std::int8_t ref0 = info.ref[0][quarter];
+    const std::int8_t ref1 = info.ref[1][quarter];
     const int left = static_cast<int>(s.mbx) * 16 + x;
     const int top = static_cast<int>(s.mby) * 16 + y;
     const int width = static_cast<int>(s.width) * 16;
@@ -226,7 +226,7 @@ void block(State& s, int x, int y, int w, int h) {
     s.fetched.samples += areas * static_cast<unsigned>((w + 5) * (h + 5) + 2 * (w / 2 + 1) * (h / 2 + 1));
     alignas(16) std::uint8_t held[2][kRow * 16];
     for (int plane = 0; plane < 3; plane++) {
-        const Plane& out = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;
+        const Plane& out = s.plane(plane);
         const int shrink = plane ? 1 : 0;
         const int bw = w >> shrink;
         const int bh = h >> shrink;
@@ -236,7 +236,7 @@ void block(State& s, int x, int y, int w, int h) {
         const bool both = ref0 >= 0 && ref1 >= 0;
         const bool direct = !mixed && !both;
         for (int list = 0, used = 0; list < 2; list++) {
-            const int ref = list ? ref1 : ref0;
+            const std::int8_t ref = list ? ref1 : ref0;
             if (ref < 0)
                 continue;
             const Ref r = s.ref(list, ref);
@@ -305,11 +305,8 @@ void predict_inter(State& s) {
 void prepare_weights(State& s) {
     if (s.set.weighting != Weighting::Implicit)
         return;
-    const Picture& current = *s.set.current;
     for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
-        const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
-                                   : t == 2 || s.set.field                  ? current.bottom_order
-                                                           : std::min(current.top_order, current.bottom_order);
+        const std::int32_t order = current_order(s.set, t);
         for (unsigned i = 0; i < 32; i++) {
             for (unsigned j = 0; j < 32; j++) {
                 s.implicit[t][i][j] = 32;

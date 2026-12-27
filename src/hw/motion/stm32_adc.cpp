@@ -1,5 +1,6 @@
 #include "hw/motion/stm32_adc.h"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -28,7 +29,8 @@ void Stm32Adc::reset() {
 }
 
 unsigned Stm32Adc::channel(unsigned rank) const {
-    return sqr_[rank < 6 ? 2 : rank < 12 ? 1 : 0] >> 5 * (rank % 6) & 0x1F;
+    const unsigned word = 2 - std::min(rank / 6, 2u);  // SQR3 has the first six, then SQR2, then SQR1
+    return sqr_[word] >> 5 * (rank % 6) & 0x1F;
 }
 
 Picoseconds Stm32Adc::scan_time() const {

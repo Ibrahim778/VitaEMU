@@ -19,7 +19,7 @@ struct SysconUpdateHeader {
     std::uint32_t hardware_info = 0;  // the board it is for, e.g. 0x00416000
     std::uint32_t firmware_type = 0;  // 1 on every board this project knows
 };
-struct SysconUpdate {
+struct SysconUpdate {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
     SysconUpdateHeader header;
     std::map<std::uint32_t, Bytes> blocks;  // decrypted, by block number
 };

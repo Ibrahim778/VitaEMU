@@ -29,10 +29,12 @@ constexpr std::uint8_t kOutputsOff = 0x3C;
 constexpr std::uint8_t kHdmiOn = 0x03, kFormat = 0x25, kTest = 0x55, kTransmit = 0x81;
 
 const char* name_of(unsigned map) {
-    return map == HdmiTransmitter::kMain   ? "main"
-           : map == HdmiTransmitter::kCec  ? "CEC"
-           : map == HdmiTransmitter::kEdid ? "EDID"
-                                           : "packet";
+    switch (map) {
+    case HdmiTransmitter::kMain: return "main";
+    case HdmiTransmitter::kCec: return "CEC";
+    case HdmiTransmitter::kEdid: return "EDID";
+    default: return "packet";
+    }
 }
 
 bool between(std::uint8_t v, unsigned first, unsigned last) { return v >= first && v <= last; }

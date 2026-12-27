@@ -34,12 +34,12 @@ Bytes openpsid_section(const Console& console) {
     Bytes joined = leaf_bytes(console, kOpenPsIdLeaf);
     const Bytes next = leaf_bytes(console, kOpenPsIdLeaf + 1);
     joined.insert(joined.end(), next.begin(), next.end());
-    return Bytes(joined.begin() + kOpenPsIdOffset, joined.begin() + kOpenPsIdOffset + kLeafSectionSize);
+    return {joined.begin() + kOpenPsIdOffset, joined.begin() + kOpenPsIdOffset + kLeafSectionSize};
 }
 
 Bytes pscode_section(const Console& console) {
     const Bytes leaf = leaf_bytes(console, kPsCodeLeaf);
-    return Bytes(leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + kLeafSectionSize);
+    return {leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + kLeafSectionSize};
 }
 
 }  // namespace
@@ -155,7 +155,7 @@ void seal_console_data(Console& console, const ConsoleSeeds& seeds, std::uint32_
         if ((sector == kBankDigests || sector == kBankDigests + 1) && !boot_digest.empty())
             plain.assign(boot_digest.begin(), boot_digest.end());
         const Bytes sealed = seal_snvs_sector(sector, plain, keys);
-        std::ranges::copy(sealed, nvs.begin() + sector * kSnvsSectorSize);
+        std::ranges::copy(sealed, nvs.begin() + static_cast<std::ptrdiff_t>(sector * kSnvsSectorSize));
     }
     if (!console.qa_record().empty()) {
         const Bytes sealed = seal_snvs_sector(kQaRecordSector, console.qa_record(), keys);

@@ -26,7 +26,7 @@ inline constexpr std::size_t kDipSwitchOffset = 0xE0;  // 32 bytes: eight words 
 inline constexpr std::uint16_t kPsCodeLeaf = 0x44, kOpenPsIdLeaf = 0x46;
 inline constexpr std::size_t kPsCodeOffset = 0xA0, kOpenPsIdOffset = 0x128;
 
-class Console {
+class Console {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // The keyring slots a console owns, in the order keyring.bin stores them.
     static const std::vector<std::uint32_t>& owned_slots();

@@ -12,9 +12,10 @@
 
 namespace vitaemu {
 
-using cm3::Insn;
-using cm3::Op;
-using namespace cm3;
+// One line may not begin like another: clang-format takes them for the same and drops one.
+using cm3::kFlags, cm3::kFlagsOutsideIt, cm3::kLsl, cm3::kLsr, cm3::kAsr, cm3::kRor;
+using cm3::kImm, cm3::kIndex, cm3::kAdd, cm3::kWback, cm3::kSign, cm3::kNotInIt, cm3::kCarrySet, cm3::kCarryClear;
+using cm3::Op, cm3::Insn, cm3::is_wide, cm3::decode, cm3::divide;
 
 namespace {
 

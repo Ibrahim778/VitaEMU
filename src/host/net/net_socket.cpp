@@ -33,6 +33,10 @@ void start() {
             WSAStartup(MAKEWORD(2, 2), &data);
         }
         ~Winsock() { WSACleanup(); }
+        Winsock(const Winsock&) = delete;
+        Winsock& operator=(const Winsock&) = delete;
+        Winsock(Winsock&&) = delete;
+        Winsock& operator=(Winsock&&) = delete;
     };
     static Winsock once;
 }

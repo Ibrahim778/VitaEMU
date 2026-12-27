@@ -1,4 +1,5 @@
 // The instruction handlers and the decoder built from mep_insn.inc.
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <climits>
@@ -25,7 +26,7 @@ constexpr std::uint64_t smul(std::uint32_t a, std::uint32_t b) {
 }
 constexpr std::uint64_t umul(std::uint32_t a, std::uint32_t b) { return static_cast<std::uint64_t>(a) * b; }
 constexpr std::uint32_t saturate(std::int64_t value) {
-    return static_cast<std::uint32_t>(value > INT32_MAX ? INT32_MAX : value < INT32_MIN ? INT32_MIN : value);
+    return static_cast<std::uint32_t>(std::clamp<std::int64_t>(value, INT32_MIN, INT32_MAX));
 }
 
 // Pattern strings: 16 bits, '_' ignored, anything but 0 and 1 is an operand bit.
@@ -49,57 +50,50 @@ constexpr std::uint32_t pattern_value(const char* p, bool mask) {
 
 }  // namespace
 
-#define RN c.gpr[(op >> 8) & 15]
-#define RM c.gpr[(op >> 4) & 15]
-#define RL c.gpr[op & 15]
-#define RN3 c.gpr[(op >> 8) & 7]
-#define EXT_RL c.gpr[(ext >> 8) & 15]
-#define R0 c.gpr[0]
-#define SP c.gpr[15]
-#define TP c.gpr[13]
-#define CR(name) c.ctrl[mepreg::name]
-#define PC c.pc_
-#define NEXT c.next_pc_
-#define SIMM16 sext(ext, 16)
-#define IMM5 ((op >> 3) & 31)
-#define IMM4 ((op >> 4) & 15)
-#define BIT3 (1u << ((op >> 8) & 7))
-#define DISP17 sext(ext << 1, 17)
-#define TARGET24 (ext << 8 | ((op >> 4) & 0x7F) << 1)
-// The upper two of the ten bits are inverted when bit 7 is set, so that the eight bits of
-// older cores mean the same.
-#define DISP10 sext(ext & 0x80 ? ext ^ 0x300 : ext, 10)
-#define DISP12 sext(ext, 12)
-#define VN c.vector.reg[(op >> 8) & 15]
-#define VFLAGS c.vector.control[Ivc2::kCc]
-#define VECTOR(first, second)                  \
-    if (!c.media_core) {                       \
-        c.reserved_instruction(first, second); \
-        return;                                \
-    }
-// A vector access whose address is stepped after it.
-#define STEPPED(first, second, access)         \
-    VECTOR(first, second);                     \
-    std::uint32_t after = RM;                  \
-    if (!step_address(c, second, after)) {     \
-        c.reserved_instruction(first, second); \
-        return;                                \
-    }                                          \
-    (access);                                  \
-    RM = after
-#define CSRN (((op & 1) << 4) | ((op >> 4) & 15))
-
+// What the bodies in mep_insn.inc use.
 struct MepOps {
-    static std::uint64_t hi_lo(MepCpu& c) { return static_cast<std::uint64_t>(CR(hi)) << 32 | CR(lo); }
+    // The registers that the first halfword names, or the second.
+    static std::uint32_t& rn(MepCpu& c, std::uint32_t op) { return c.gpr[op >> 8 & 15]; }
+    static std::uint32_t& rm(MepCpu& c, std::uint32_t op) { return c.gpr[op >> 4 & 15]; }
+    static std::uint32_t& rl(MepCpu& c, std::uint32_t op) { return c.gpr[op & 15]; }
+    static std::uint32_t& rn3(MepCpu& c, std::uint32_t op) { return c.gpr[op >> 8 & 7]; }
+    static std::uint32_t& ext_rl(MepCpu& c, std::uint32_t ext) { return c.gpr[ext >> 8 & 15]; }
+    static std::uint64_t& vn(MepCpu& c, std::uint32_t op) { return c.vector.reg[op >> 8 & 15]; }
+    static unsigned csrn(std::uint32_t op) { return (op & 1) << 4 | (op >> 4 & 15); }  // a control register
+    // Those with a use of their own.
+    static std::uint32_t sp(const MepCpu& c) { return c.gpr[15]; }
+    static std::uint32_t tp(const MepCpu& c) { return c.gpr[13]; }
+    static std::uint32_t vflags(const MepCpu& c) { return c.vector.control[Ivc2::kCc]; }
+    // The numbers in it.
+    static std::uint32_t simm16(std::uint32_t ext) { return sext(ext, 16); }
+    static std::uint32_t imm5(std::uint32_t op) { return op >> 3 & 31; }
+    static std::uint32_t imm4(std::uint32_t op) { return op >> 4 & 15; }
+    static std::uint32_t bit3(std::uint32_t op) { return 1u << (op >> 8 & 7); }
+    static std::uint32_t disp17(std::uint32_t ext) { return sext(ext << 1, 17); }
+    static std::uint32_t target24(std::uint32_t op, std::uint32_t ext) { return (ext << 8 | (op >> 4 & 0x7F)) << 1; }
+    // The upper two of the ten bits are inverted when bit 7 is set, so that the eight bits of
+    // older cores mean the same.
+    static std::uint32_t disp10(std::uint32_t ext) { return sext(ext & 0x80 ? ext ^ 0x300 : ext, 10); }
+    static std::uint32_t disp12(std::uint32_t ext) { return sext(ext, 12); }
+
+    static std::uint64_t hi_lo(MepCpu& c) {
+        return static_cast<std::uint64_t>(c.ctrl[mepreg::hi]) << 32 | c.ctrl[mepreg::lo];
+    }
     static void set_hi_lo(MepCpu& c, std::uint64_t value) {
-        CR(hi) = static_cast<std::uint32_t>(value >> 32);
-        CR(lo) = static_cast<std::uint32_t>(value);
+        c.ctrl[mepreg::hi] = static_cast<std::uint32_t>(value >> 32);
+        c.ctrl[mepreg::lo] = static_cast<std::uint32_t>(value);
     }
     // The lowest bits of an address that is not a multiple of the size are ignored.
     static void store_vector(MepCpu& c, std::uint32_t addr, unsigned size, std::uint64_t value) {
         addr &= ~(size - 1);
         const auto low = static_cast<std::uint32_t>(value);
-        c.store(addr, size == 8 ? 4 : size, size == 1 ? low & 0xFF : size == 2 ? low & 0xFFFF : low);
+        std::uint32_t part = low;  // what goes into the first word
+        if (size == 1) {
+            part = low & 0xFF;
+        } else if (size == 2) {
+            part = low & 0xFFFF;
+        }
+        c.store(addr, size == 8 ? 4 : size, part);
         if (size == 8)
             c.store(addr + 4, 4, static_cast<std::uint32_t>(value >> 32));
     }
@@ -117,8 +111,8 @@ struct MepOps {
     static bool step_address(const MepCpu& c, std::uint32_t ext, std::uint32_t& address) {
         const unsigned which = ext >> 10 & 3;
         if (which != 0) {
-            const std::uint32_t begin = which == 2 ? CR(mb0) : CR(mb1);
-            const std::uint32_t end = which == 2 ? CR(me0) : CR(me1);
+            const std::uint32_t begin = which == 2 ? c.ctrl[mepreg::mb0] : c.ctrl[mepreg::mb1];
+            const std::uint32_t end = which == 2 ? c.ctrl[mepreg::me0] : c.ctrl[mepreg::me1];
             if (which == 1 || (begin | end) == 0)
                 return false;
             const std::uint32_t mask = 0xFFFFFFFFu >> std::countl_zero(begin | end);
@@ -127,7 +121,7 @@ struct MepOps {
                 return true;
             }
         }
-        address += DISP10;
+        address += disp10(ext);
         return true;
     }
     static void compare_and_swap(MepCpu& c, std::uint32_t addr, unsigned size, std::uint32_t& rl, std::uint32_t rn) {
@@ -138,12 +132,31 @@ struct MepOps {
         c.store(addr, size, expected == current ? rn : current);
     }
 
-#define MEP_INSN(name, p0, p1, ...)                                         \
-    static void op_##name(MepCpu& c, std::uint32_t op, std::uint32_t ext) { \
-        (void)c;                                                            \
-        (void)op;                                                           \
-        (void)ext;                                                          \
-        __VA_ARGS__                                                         \
+    // Whether there is a vector unit. Without one the instruction is reserved, and false.
+    static bool vector_unit(MepCpu& c, std::uint32_t first, int second = -1) {
+        if (c.media_core)
+            return true;
+        c.reserved_instruction(first, second);
+        return false;
+    }
+    // A vector access whose address is stepped after it.
+    template <typename F>
+    static void stepped(MepCpu& c, std::uint32_t op, std::uint32_t ext, const F& access) {
+        if (!vector_unit(c, op, static_cast<int>(ext)))
+            return;
+        std::uint32_t after = rm(c, op);
+        if (!step_address(c, ext, after)) {
+            c.reserved_instruction(op, static_cast<int>(ext));
+            return;
+        }
+        access();
+        rm(c, op) = after;
+    }
+
+#define MEP_INSN(name, p0, p1, ...)                                                      \
+    static void op_##name([[maybe_unused]] MepCpu& c, [[maybe_unused]] std::uint32_t op, \
+                          [[maybe_unused]] std::uint32_t ext) {                          \
+        __VA_ARGS__                                                                      \
     }
 #include "cpu/mep/mep_insn.inc"
 #undef MEP_INSN

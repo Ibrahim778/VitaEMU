@@ -2,6 +2,7 @@
 
 #include "core/device.h"
 
+#include <algorithm>
 #include <bit>
 #include <stdexcept>
 
@@ -39,7 +40,7 @@ std::uint32_t VipScanner::next(std::uint32_t place) const {
     return (place & ~m) | ((place + 1) & m);
 }
 
-void VipScanner::see(std::uint8_t byte) { zeros_ = byte ? 0 : zeros_ < 2 ? zeros_ + 1 : 2; }
+void VipScanner::see(std::uint8_t byte) { zeros_ = byte ? 0 : std::min(zeros_ + 1, 2u); }
 
 void VipScanner::run() {
     const bool copy = mode_ == kCopy || mode_ == kSearchCopy || mode_ == kFindCopy;

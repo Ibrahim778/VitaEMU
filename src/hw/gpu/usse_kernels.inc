@@ -276,11 +276,16 @@ using Factor = UsseInstruction::Factor;
 // A factor of all four bytes of eight lanes; the alphas are there already, in each byte of a lane.
 VITAEMU_AVX2 VITAEMU_ALWAYS __m256i factor(const Factor& f, __m256i a, __m256i b, __m256i first_alpha,
                                            __m256i second_alpha) {
-    const __m256i of = f.of == Factor::Of::FirstColour    ? a
-                       : f.of == Factor::Of::SecondColour ? b
-                       : f.of == Factor::Of::FirstAlpha   ? first_alpha
-                       : f.of == Factor::Of::SecondAlpha  ? second_alpha
-                                                          : _mm256_setzero_si256();
+    const auto as_it_is = [&]() VITAEMU_AVX2 {
+        switch (f.of) {
+        case Factor::Of::FirstColour: return a;
+        case Factor::Of::SecondColour: return b;
+        case Factor::Of::FirstAlpha: return first_alpha;
+        case Factor::Of::SecondAlpha: return second_alpha;
+        default: return _mm256_setzero_si256();
+        }
+    };
+    const __m256i of = as_it_is();
     return f.inverted ? _mm256_xor_si256(of, _mm256_set1_epi8(-1)) : of;
 }
 

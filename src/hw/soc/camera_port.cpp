@@ -104,8 +104,8 @@ void CameraPort::picture() {
             if (!bus_.write_block(at(kBuffer[buffer_][p]) + y * at(p ? kChromaPitch : kPitch),
                                   ByteSpan(seen->planes[p]).subspan(y * row, row))) {
                 stop("a buffer is not all memory");
+                return;
             }
-            return;
         }
     }
     filled_ = buffer_ + 1;

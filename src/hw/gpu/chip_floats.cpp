@@ -191,8 +191,12 @@ float sum(float a, float b) {
     const Parts y(b);
     if (x.endless() || y.endless())
         return settled(x.tame() + y.tame());
-    if (x.none() || y.none())
-        return x.none() && y.none() ? as_float(x.sign & y.sign) : x.none() ? b : a;
+    if (x.none() && y.none())
+        return as_float(x.sign & y.sign);
+    if (x.none())
+        return b;
+    if (y.none())
+        return a;
     // With one bit more, and cut off where the larger one ends
     const int most = std::max(x.exponent, y.exponent);
     return cut(moved(x.mantissa * 2, most - x.exponent, x.sign) + moved(y.mantissa * 2, most - y.exponent, y.sign),
@@ -223,7 +227,9 @@ float sum_of_products(const float* a, const float* b, unsigned count) {
                 moved((columns(x.mantissa, y.mantissa) + 16) >> 1, most - x.exponent - y.exponent, x.sign ^ y.sign);
         }
     }
-    return total ? cut(total, most - 127, 27) : minus ? -0.0f : 0.0f;
+    if (total)
+        return cut(total, most - 127, 27);
+    return minus ? -0.0f : 0.0f;
 }
 
 float reciprocal(float v) {
@@ -283,7 +289,12 @@ float exp2(float v) {
         return 0x1p-126f;
     // Times 2^23. Below 0 all bits the other way round, one step short, but for whole powers of 2;
     // and what has none of its first 25 places is 0.
-    std::int64_t whole = up >= 0 ? std::int64_t{x.mantissa} << up : up > -32 ? x.mantissa >> -up : 0;
+    std::int64_t whole = 0;
+    if (up >= 0) {
+        whole = std::int64_t{x.mantissa} << up;
+    } else if (up > -32) {
+        whole = x.mantissa >> -up;
+    }
     if (x.sign && up >= -25)
         whole = up >= 0 && x.mantissa == 0x80'0000 ? -whole : ~whole;
     const std::uint32_t part = static_cast<std::uint32_t>(whole) & 0x7F'FFFF;

@@ -223,7 +223,13 @@ void Gic::send(unsigned core, bool secure, std::uint32_t value) {
         return;
     }
     const std::uint32_t self = 1u << core;
-    const std::uint32_t to = filter == 0 ? (value >> 16) & 0xF : filter == 1 ? 0xF & ~self : self;
+    const std::uint32_t to = [&]() -> std::uint32_t {
+        switch (filter) {
+        case 0: return (value >> 16) & 0xF;  // the cores it names
+        case 1: return 0xF & ~self;          // all but itself
+        default: return self;
+        }
+    }();
     // The secure world says which kind it means; the other can only send its own.
     const bool ns = !secure || (value & 0x8000);
     std::string reached;
@@ -247,12 +253,20 @@ std::uint32_t Gic::cpu_read(Addr offset, unsigned size) {
         throw UnmappedOffset("interrupt interface", offset);
     switch (offset) {
     case ICCICR: return secure ? c.control : (c.control & kEnableNonsecure) >> 1;
-    case ICCPMR: return secure ? c.mask : (c.mask & 0x80) ? to_nonsecure(c.mask) : 0;
-    case ICCBPR: return secure ? c.point : (c.control & kOnePoint) ? std::min(c.point + 1, 7u) : c.point_ns;
+    case ICCPMR:
+        if (secure)
+            return c.mask;
+        return (c.mask & 0x80) ? to_nonsecure(c.mask) : 0;
+    case ICCBPR:
+        if (secure)
+            return c.point;
+        return (c.control & kOnePoint) ? std::min(c.point + 1, 7u) : c.point_ns;
     case ICCIAR: return acknowledge(core, secure);
     case ICCRPR: {
         const std::uint32_t running = c.running.empty() ? kIdle : c.running.back().priority;
-        return secure || running == kIdle ? running : (running & 0x80) ? to_nonsecure(running) : 0;
+        if (secure || running == kIdle)
+            return running;
+        return (running & 0x80) ? to_nonsecure(running) : 0;
     }
     case ICCHPIR: return visible(best(core), core, secure);
     case ICCABPR: return secure ? c.point_ns : 0;
@@ -305,9 +319,11 @@ std::uint32_t Gic::dist_read(Addr offset, unsigned size) {
             if ((id < 32 && !((kPrivate >> id) & 1)) || (!secure && !nonsecure(core, id)))
                 continue;
             const std::uint32_t p = priority(core, id);
-            const std::uint32_t value = !within(ICDIPR, kInterrupts) ? (id < 32 ? 1u << core : target_[id])
-                                        : secure                     ? p
-                                                                     : to_nonsecure(p);
+            const std::uint32_t value = [&]() -> std::uint32_t {
+                if (!within(ICDIPR, kInterrupts))  // ICDIPTR: the targets
+                    return id < 32 ? 1u << core : target_[id];
+                return secure ? p : to_nonsecure(p);
+            }();
             out |= value << (8 * n);
         }
         return out;

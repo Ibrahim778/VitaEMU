@@ -7,7 +7,10 @@
 
 namespace vitaemu {
 
-using namespace ge;
+namespace cmd = ge::cmd;
+using ge::Image;
+using ge::kVideoRam;
+using ge::kVideoRamSize;
 
 namespace {
 
@@ -263,7 +266,13 @@ Ge::Kept Ge::texture_level(unsigned level) {
                     std::uint32_t v = 0;
                     for (unsigned i = 0; i < n; i++)
                         v |= std::uint32_t{bytes[byte(x * n + i, y)]} << (8 * i);
-                    texel = format <= k4444 ? widen(format, v) : format == k8888 ? v : look(v);
+                    if (format <= k4444) {
+                        texel = widen(format, v);
+                    } else if (format == k8888) {
+                        texel = v;
+                    } else {
+                        texel = look(v);
+                    }
                 }
                 image->texels[std::size_t{y} * width + x] = texel;
             }

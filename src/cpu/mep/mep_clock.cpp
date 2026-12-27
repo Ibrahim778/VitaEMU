@@ -27,7 +27,10 @@ MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
     const std::uint32_t low = op & 15;
     const auto loads = [](std::uint32_t reads, std::uint32_t late) { return MepUses{reads, late, kLoad, 0}; };
     switch (op >> 12) {
-    case 0x0: return low < 2 ? MepUses{m} : low >= 11 ? loads(m, n) : MepUses{n | m};
+    case 0x0:
+        if (low < 2)
+            return {m};
+        return low >= 11 ? loads(m, n) : MepUses{n | m};
     case 0x1:
         switch (low) {
         case 4:
@@ -42,11 +45,19 @@ MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
         case 13: return {n};
         default: return {n | m};
         }
-    case 0x2: return low < 3 ? MepUses{m} : low == 3 ? loads(m, bit(0)) : low == 4 ? loads(m, n) : MepUses{n | m};
+    case 0x2:
+        if (low < 3)
+            return {m};
+        if (low == 3)
+            return loads(m, bit(0));
+        return low == 4 ? loads(m, n) : MepUses{n | m};
     case 0x3: return {m};
     case 0x4:
-        if (!(op & 0x80))
-            return (op & 3) == 0 ? MepUses{kSp} : (op & 3) == 2 ? MepUses{n | kSp} : loads(kSp, n);
+        if (!(op & 0x80)) {
+            if ((op & 3) == 0)
+                return {kSp};
+            return (op & 3) == 2 ? MepUses{n | kSp} : loads(kSp, n);
+        }
         return op & 0x800 || (op & 3) == 3 ? loads(kTp, n3) : MepUses{n3 | kTp};
     case 0x6: return {n};
     case 0x7:
@@ -64,11 +75,18 @@ MepUses mep_uses(std::uint32_t op, std::uint32_t ext) {
     case 0x8: return op & 0x800 ? loads(kTp, n3) : MepUses{n3 | kTp};
     case 0x9: return {n | m};
     case 0xA: return {n};
-    case 0xC: return low == 1 ? MepUses{} : low >= 11 ? loads(m, n) : low >= 8 ? MepUses{n | m} : MepUses{m};
+    case 0xC:
+        if (low == 1)
+            return {};
+        if (low >= 11)
+            return loads(m, n);
+        return low >= 8 ? MepUses{n | m} : MepUses{m};
     case 0xE:
         if ((op & 3) == 3)
             return loads(0, n);
-        return low == 1 || low == 5 ? MepUses{n | m} : op == 0xE019 ? MepUses{} : MepUses{n};  // erepeat reads none
+        if (low == 1 || low == 5)
+            return {n | m};
+        return op == 0xE019 ? MepUses{} : MepUses{n};  // erepeat reads none
     case 0xF:
         if (low == 1) {
             if (ext >> 12 == 3)
@@ -100,7 +118,13 @@ unsigned MepClock::ran(unsigned length, std::uint32_t op, std::uint32_t ext, boo
     waited_ = 0;
     // A first halfword of the vector unit's own form: the core has no part in the bundle.
     const MepUses uses = length == 8 && (op & 0xF00F) == 0xF007 ? MepUses{} : mep_uses(op, ext);
-    clocks += uses.busy + (jumped ? kJump : 0) + (uses.reads & late_[1] ? 2 : uses.reads & late_[0] ? 1 : 0);
+    unsigned late = 0;  // waits for what was loaded just before
+    if (uses.reads & late_[1]) {
+        late = 2;
+    } else if (uses.reads & late_[0]) {
+        late = 1;
+    }
+    clocks += uses.busy + (jumped ? kJump : 0) + late;
     late_[0] = (clocks == 1 ? late_[1] : 0) | (uses.delay == 1 ? uses.late : 0);
     late_[1] = uses.delay == 2 ? uses.late : 0;
     return clocks;

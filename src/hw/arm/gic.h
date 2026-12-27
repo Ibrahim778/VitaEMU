@@ -21,8 +21,11 @@ public:
     static constexpr unsigned kFirstShared = 32;  // below: software-generated (0-15) and private to a core
 
     explicit Gic(Diagnostics& diag);
+    ~Gic() = default;
     Gic(const Gic&) = delete;
     Gic& operator=(const Gic&) = delete;
+    Gic(Gic&&) = delete;
+    Gic& operator=(Gic&&) = delete;
     void reset();
 
     // Who is making the access: which core's registers it reaches, and whether it has

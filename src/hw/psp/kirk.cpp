@@ -272,7 +272,9 @@ std::uint32_t Kirk::bind_block() {
     const Bytes keys = random_.bytes(32);  // for the data, for the CMACs
     const ByteSpan mac_key = ByteSpan(keys).subspan(16);
     Bytes& out = block.data;
-    const auto put = [&](std::size_t at, const Bytes& bytes) { std::ranges::copy(bytes, out.begin() + at); };
+    const auto put = [&](std::size_t at, const Bytes& bytes) {
+        std::ranges::copy(bytes, out.begin() + static_cast<std::ptrdiff_t>(at));
+    };
     out[0x60] = 3;
     put(block.body, aes_cbc_encrypt(ByteSpan(keys).first(16), kZeroIv, block.plain));
     put(0x00, aes_cbc_encrypt(kirk_own_key(seed_, KirkOwnKey::Block), kZeroIv, keys));

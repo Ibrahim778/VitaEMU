@@ -167,7 +167,7 @@ void CabacUnit::command(std::uint32_t word) {
     const std::size_t fits = std::min<std::size_t>(output_.size(), kBuffer - position_);
     for (std::size_t i = 0; i < fits; i++)  // words with their first byte highest
         out[(position_ + i) ^ 3] = output_[i];
-    output_.erase(output_.begin(), output_.begin() + fits);
+    output_.erase(output_.begin(), output_.begin() + static_cast<std::ptrdiff_t>(fits));
     position_ += static_cast<unsigned>(fits);
     if (position_ == kBuffer) {
         work_ |= kFull;
@@ -424,7 +424,11 @@ void CabacUnit::macroblock() {
         } else if (!decision(14)) {
             const unsigned one = decision(15);
             const unsigned two = decision(one ? 17 : 16);
-            type = one ? (two ? 1 : 2) : (two ? 3 : 0);
+            if (one) {
+                type = two ? 1 : 2;
+            } else {
+                type = two ? 3 : 0;
+            }
         } else {
             intra = true;
             if (decision(17))
@@ -465,8 +469,15 @@ void CabacUnit::macroblock() {
                 part[parts++] = {0, 0, 2, 4};
                 part[parts++] = {2, 0, 2, 4};
             } else {
+                const auto sub_type = [this]() -> unsigned {
+                    if (decision(21))
+                        return 0;
+                    if (!decision(22))
+                        return 1;
+                    return decision(23) ? 2 : 3;
+                };
                 for (unsigned& s : sub)
-                    s = decision(21) ? 0 : !decision(22) ? 1 : decision(23) ? 2 : 3;
+                    s = sub_type();
                 for (unsigned i = 0; i < 4; i++) {
                     const unsigned x = (i & 1) * 2;
                     const unsigned y = i & 2;
@@ -518,7 +529,9 @@ void CabacUnit::macroblock() {
         if (now_.cbp || intra16) {
             // mb_qp_delta, in unary.
             unsigned n = 0;
-            while (decision(n == 0 ? 60 + state_.qp_changed : n == 1 ? 62 : 63)) {
+            unsigned context = 60u + state_.qp_changed;  // of the first bin; then 62, then 63
+            while (decision(context)) {
+                context = n == 0 ? 62 : 63;
                 if (++n > 104)
                     refuse(kCommand * 4);
             }

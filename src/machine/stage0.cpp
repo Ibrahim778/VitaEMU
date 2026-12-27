@@ -65,9 +65,9 @@ bool swap_smi_modulus(Bytes& image, ByteSpan from, ByteSpan to) {
                           " times in the loader image; it must be there exactly once");
     }
     if (plain) {
-        std::ranges::copy(to, image.begin() + at);
+        std::ranges::copy(to, image.begin() + static_cast<std::ptrdiff_t>(at));
     } else {
-        std::ranges::copy(std::ranges::reverse_view(to), image.begin() + at_reversed);
+        std::ranges::copy(std::ranges::reverse_view(to), image.begin() + static_cast<std::ptrdiff_t>(at_reversed));
     }
     return plain == 0;
 }

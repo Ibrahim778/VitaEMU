@@ -232,7 +232,9 @@ PixelKind kind_of(std::uint32_t format) {
         return PixelKind::Converted;
     if (packed(format))
         return format < 0x1000 ? PixelKind::Plain : PixelKind::Converted;
-    return format == kPlanes ? PixelKind::Plain : chroma_of(format, c) ? PixelKind::Converted : PixelKind::Unknown;
+    if (format == kPlanes)
+        return PixelKind::Plain;
+    return chroma_of(format, c) ? PixelKind::Converted : PixelKind::Unknown;
 }
 
 bool load_surface(Bus& bus, const Surface& from, Planes& to) {

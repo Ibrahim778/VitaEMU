@@ -57,7 +57,8 @@ std::optional<Bytes> IdStorage::leaf(std::uint16_t id) const {
     const auto sector = sector_of(id);
     if (!sector)
         return std::nullopt;
-    return Bytes(data_.begin() + *sector * kLeafSize, data_.begin() + (*sector + 1) * kLeafSize);
+    const auto from = data_.begin() + static_cast<std::ptrdiff_t>(*sector * kLeafSize);
+    return Bytes(from, from + kLeafSize);
 }
 
 void IdStorage::set_leaf(std::uint16_t id, ByteSpan data) {
@@ -75,9 +76,9 @@ void IdStorage::set_leaf(std::uint16_t id, ByteSpan data) {
             throw std::length_error("idstorage is full");
         wr16(data_, *sector * 2, id);
     }
-    std::uint8_t* at = data_.data() + *sector * kLeafSize;
-    std::memset(at, 0xFF, kLeafSize);
-    std::memcpy(at, data.data(), data.size());
+    const auto leaf = std::span(data_).subspan(*sector * kLeafSize, kLeafSize);
+    const auto rest = std::ranges::copy(data, leaf.begin()).out;
+    std::fill(rest, leaf.end(), std::uint8_t{0xFF});
 }
 
 Bytes build_smi_leaf(std::uint32_t min_fw, ByteSpan slot213, const SmiKeys& keys, const RsaPrivateKey& signer) {

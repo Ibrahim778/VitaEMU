@@ -33,9 +33,9 @@ void map_settings_blocks(Bus& bus) {
     const auto map = [&bus](Addr base, const char* name, std::map<Addr, Kind> registers) {
         bus.map_device(base, 0x1000, std::make_shared<RegisterList>(name, std::move(registers)));
     };
-    constexpr Kind W = Kind::WriteOnly;
-    constexpr Kind RW = Kind::ReadWrite;
-    constexpr Kind Zero = Kind::ReadZero;
+    constexpr Kind kWrite = Kind::WriteOnly;
+    constexpr Kind kBoth = Kind::ReadWrite;
+    constexpr Kind kZero = Kind::ReadZero;
     const auto range = [](std::map<Addr, Kind> registers, Addr first, Addr last, Kind kind = Kind::ReadWrite) {
         for (Addr at = first; at <= last; at += 4)
             registers.emplace(at, kind);
@@ -44,50 +44,50 @@ void map_settings_blocks(Bus& bus) {
     static constexpr const char* kInterconnect[] = {"interconnect 0", "interconnect 1", "interconnect 2",
                                                     "interconnect 3", "interconnect 4", "interconnect 5"};
     for (Addr n = 0; n < 6; n++)
-        map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, W}, {0x7C, W}});
+        map(0xEC070000 + n * 0x100000, kInterconnect[n], {{0x78, kWrite}, {0x7C, kWrite}});
     // What the kernel's lowio sets up: docs/hardware/lowio-blocks.md.
-    map(0xE20C0000, "pwm", {{0x00, RW}, {0x04, RW}, {0x08, RW}, {0x20, RW}, {0x24, RW}, {0x28, RW}});
+    map(0xE20C0000, "pwm", {{0x00, kBoth}, {0x04, kBoth}, {0x08, kBoth}, {0x20, kBoth}, {0x24, kBoth}, {0x28, kBoth}});
     // The audio blocks: docs/hardware/audio.md. The mixers, the clocks and I2S 7 are in map_lowio.
     static constexpr const char* kI2s[] = {"i2s 0", "i2s 1", "i2s 2", "i2s 3", "i2s 5", "i2s 4"};
     for (Addr n = 0; n < std::size(kI2s); n++) {
         map(0xE0420000 + 0x10000 * n, kI2s[n],
-            {{0x04, RW}, {0x10, RW}, {0x14, Zero}, {0x18, RW}, {0x20, RW}, {0x24, RW}, {0xF8, RW}});
+            {{0x04, kBoth}, {0x10, kBoth}, {0x14, kZero}, {0x18, kBoth}, {0x20, kBoth}, {0x24, kBoth}, {0xF8, kBoth}});
     }
-    map(0xE04D0000, "s/pdif", {{0x00, RW}, {0x1C, RW}});
-    map(0xE04D2000, "s/pdif, transmitter", {{0x00, RW}});
-    map(0xE04D3000, "s/pdif, clock", range({{0x00, RW}}, 0x200, 0x248));
+    map(0xE04D0000, "s/pdif", {{0x00, kBoth}, {0x1C, kBoth}});
+    map(0xE04D2000, "s/pdif, transmitter", {{0x00, kBoth}});
+    map(0xE04D3000, "s/pdif, clock", range({{0x00, kBoth}}, 0x200, 0x248));
     map(0xE8200000, "video memory controller",
-        {{0x00, RW},
-         {0x04, RW},
-         {0x08, RW},
-         {0x0C, RW},
-         {0x10, RW},
-         {0x14, RW},
-         {0x18, RW},
-         {0x1C, RW},
+        {{0x00, kBoth},
+         {0x04, kBoth},
+         {0x08, kBoth},
+         {0x0C, kBoth},
+         {0x10, kBoth},
+         {0x14, kBoth},
+         {0x18, kBoth},
+         {0x1C, kBoth},
          {0x24, Kind::Refresh},
-         {0x28, RW},
-         {0x2C, RW},
-         {0x38, RW},
-         {0x3C, RW},
-         {0x230, RW},
-         {0x234, RW},
-         {0x238, RW},
-         {0x23C, RW},
-         {0x240, RW},
-         {0x244, RW}});
-    map(0xEC560000, "lpddr1 firewall", {{0x880, W}, {0x884, W}, {0x888, W}, {0x88C, W}});
+         {0x28, kBoth},
+         {0x2C, kBoth},
+         {0x38, kBoth},
+         {0x3C, kBoth},
+         {0x230, kBoth},
+         {0x234, kBoth},
+         {0x238, kBoth},
+         {0x23C, kBoth},
+         {0x240, kBoth},
+         {0x244, kBoth}});
+    map(0xEC560000, "lpddr1 firewall", {{0x880, kWrite}, {0x884, kWrite}, {0x888, kWrite}, {0x88C, kWrite}});
     map(0xEC060000, "lpddr0 firewall",
-        {{0x48, W},
-         {0x4C, W},
-         {0x480, W},
-         {0x484, W},
-         {0x488, RW},
-         {0x48C, RW},
-         {0x4A0, RW},
-         {0x4A4, RW},
-         {0x4A8, RW},
-         {0x4AC, RW}});
+        {{0x48, kWrite},
+         {0x4C, kWrite},
+         {0x480, kWrite},
+         {0x484, kWrite},
+         {0x488, kBoth},
+         {0x48C, kBoth},
+         {0x4A0, kBoth},
+         {0x4A4, kBoth},
+         {0x4A8, kBoth},
+         {0x4AC, kBoth}});
 }
 
 std::shared_ptr<RegisterList> audio_clocks() {
@@ -98,10 +98,14 @@ std::shared_ptr<RegisterList> audio_clocks() {
 }
 
 std::shared_ptr<RegisterList> speaker_port() {
-    constexpr Kind RW = Kind::ReadWrite;
-    return std::make_shared<RegisterList>(
-        "i2s 7", std::map<Addr, Kind>{
-                     {0x04, RW}, {0x10, RW}, {0x14, Kind::ReadZero}, {0x18, RW}, {0x20, RW}, {0x24, RW}, {0xF8, RW}});
+    constexpr Kind kBoth = Kind::ReadWrite;
+    return std::make_shared<RegisterList>("i2s 7", std::map<Addr, Kind>{{0x04, kBoth},
+                                                                        {0x10, kBoth},
+                                                                        {0x14, Kind::ReadZero},
+                                                                        {0x18, kBoth},
+                                                                        {0x20, kBoth},
+                                                                        {0x24, kBoth},
+                                                                        {0xF8, kBoth}});
 }
 
 Random seeded(std::uint64_t seed) {
@@ -590,9 +594,10 @@ void VitaMachine::report_bus_errors() {
         errors->note(who, at, write, secure);
     };
     for (std::size_t n = 0; n < cores_.size(); n++) {
+        const auto number = static_cast<unsigned>(n);
         ArmCore* const core = cores_[n].get();
-        core->on_unanswered = [errors, core, lost, who = BusErrors::arm(static_cast<unsigned>(n)),
-                               name = "core " + std::to_string(n)](const BusFault& f, std::uint32_t& value) {
+        core->on_unanswered = [errors, core, lost, who = BusErrors::arm(number),
+                               name = "core " + std::to_string(number)](const BusFault& f, std::uint32_t& value) {
             const bool write = f.access == Access::Write;
             if (write ? errors->write(f.addr, f.size, value) : errors->read(f.addr, f.size, value))
                 return true;
@@ -603,10 +608,9 @@ void VitaMachine::report_bus_errors() {
         };
     }
     for (std::size_t n = 0; n < dmacs_.size(); n++) {
-        dmacs_[n]->on_unanswered = [lost, who = BusErrors::dmac(static_cast<unsigned>(n)),
-                                    name = std::string(dmacs_[n]->name())](Addr at, bool write) {
-            lost(who, name, at, write, false);
-        };
+        const auto number = static_cast<unsigned>(n);
+        dmacs_[n]->on_unanswered = [lost, who = BusErrors::dmac(number), name = std::string(dmacs_[n]->name())](
+                                       Addr at, bool write) { lost(who, name, at, write, false); };
     }
     cmep.bigmac().report_bus_errors();  // in words of its own: whether the ARM hears of it is not known
 }
@@ -867,6 +871,7 @@ void VitaMachine::wire_resets() {
     }
     for (Addr n = 0; n < cmepmap::uart_ports; n++)
         behind[0x1120 + 4 * n] = {armmap::uart0 + 0x10000 * n};
+    // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved
     cmep.pervasive().on_block_reset = [this, behind = std::move(behind)](Addr word) {
         const auto it = behind.find(word);
         if (it == behind.end())
@@ -895,9 +900,9 @@ void VitaMachine::attach_memory_card(std::shared_ptr<BlockDevice> storage, CardA
     stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, card);
 }
 
-void VitaMachine::attach_sd_card(std::shared_ptr<BlockDevice> storage) {
+void VitaMachine::attach_sd_card(const std::shared_ptr<BlockDevice>& storage) {
     slot_is_free();
-    stick_ = std::make_unique<MemoryStick>(std::move(storage), cmep.diag, MemoryStick::SdCard{});
+    stick_ = std::make_unique<MemoryStick>(storage, cmep.diag, MemoryStick::SdCard{});
     sd_card_ = true;
 }
 
@@ -1305,12 +1310,13 @@ void VitaMachine::finish_frame() {
 }
 
 std::uint64_t VitaMachine::instructions(unsigned processor) {
-    if (processor == kPsp)
-        return kermit_->cpu().instructions();
-    return processor == kCmep      ? cmep.cpu.instructions()
-           : processor == kVenezia ? venezia_->instructions()
-           : processor == kVip     ? vip_->instructions()
-                                   : cores_[processor - kArm0]->instructions();
+    switch (processor) {
+    case kPsp: return kermit_->cpu().instructions();
+    case kCmep: return cmep.cpu.instructions();
+    case kVenezia: return venezia_->instructions();
+    case kVip: return vip_->instructions();
+    default: return cores_[processor - kArm0]->instructions();
+    }
 }
 
 // What `elapsed` turns into time: an ARM core's clocks, the instructions of any other.
@@ -1360,11 +1366,15 @@ std::uint64_t VitaMachine::until_event(unsigned processor) const {
     const Picoseconds at = scheduler.now() + next;
     if (at <= time_[processor])
         return 1;
-    const Picoseconds each = processor == kCmep      ? kSecond / std::max<std::uint64_t>(cmep.cpu.clock_hz(), 1)
-                             : processor == kVenezia ? std::max<Picoseconds>(venezia_instruction_, 1)
-                             : processor == kVip     ? std::max<Picoseconds>(vip_instruction_, 1)
-                             : processor == kPsp     ? kermit_->cycle_time()
-                                                     : arm_clock_;
+    const Picoseconds each = [&]() -> Picoseconds {
+        switch (processor) {
+        case kCmep: return kSecond / std::max<std::uint64_t>(cmep.cpu.clock_hz(), 1);
+        case kVenezia: return std::max<Picoseconds>(venezia_instruction_, 1);
+        case kVip: return std::max<Picoseconds>(vip_instruction_, 1);
+        case kPsp: return kermit_->cycle_time();
+        default: return arm_clock_;
+        }
+    }();
     return (at - time_[processor] + each - 1) / each;
 }
 
@@ -1523,11 +1533,13 @@ void VitaMachine::annotate(MachineEvent& event) {
     if (running_ == kNobody) {
         event.time = scheduler.now();  // the host did it: the Cmep's count stands, as before
     } else {
-        event.source = running_ == kCmep      ? "cmep"
-                       : running_ == kVenezia ? "venezia"
-                       : running_ == kVip     ? "vip"
-                       : running_ == kPsp     ? "psp"
-                                              : "arm" + std::to_string(running_ - kArm0);
+        switch (running_) {
+        case kCmep: event.source = "cmep"; break;
+        case kVenezia: event.source = "venezia"; break;
+        case kVip: event.source = "vip"; break;
+        case kPsp: event.source = "psp"; break;
+        default: event.source = "arm" + std::to_string(running_ - kArm0); break;
+        }
         event.instruction = instructions(running_);
         event.time = now();
     }
@@ -1583,10 +1595,7 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
     running_ = processor;
     sev_ = false;
     slice_start_ = spent(processor);
-    cmep.diag.select_processor(processor == kVenezia ? kVenezia0
-                               : processor == kVip   ? kVip0
-                               : processor == kPsp   ? kPsp0
-                                                     : processor);
+    cmep.diag.select_processor(diagnostics_number(processor));
     std::uint32_t up = 0;  // of the Cmep and the four ARM cores
     for (unsigned p = 0; p < kArmEnd; p++)
         up |= static_cast<std::uint32_t>(!asleep_[p]) << p;
@@ -1596,15 +1605,17 @@ RunResult VitaMachine::run_slice(unsigned processor, std::uint64_t count, std::u
     RunResult result;
     Picoseconds psp_time = 0;  // its cycles are not all the same length
     try {
-        if (processor == kPsp) {
+        switch (processor) {
+        case kPsp: {
             const Kermit::Slice ran = kermit_->run_core(time_[kPsp], count);
             result = {ran.cycles, ran.reason};
             psp_time = ran.time;
-        } else {
-            result = processor == kCmep      ? cmep.cpu.run(count)
-                     : processor == kVenezia ? venezia_->run(count)
-                     : processor == kVip     ? vip_->run(count)
-                                             : cores_[processor - kArm0]->run_to_branch(count, most);
+            break;
+        }
+        case kCmep: result = cmep.cpu.run(count); break;
+        case kVenezia: result = venezia_->run(count); break;
+        case kVip: result = vip_->run(count); break;
+        default: result = cores_[processor - kArm0]->run_to_branch(count, most); break;
         }
     } catch (...) {
         running_ = kNobody;
@@ -1755,7 +1766,7 @@ VitaMachine::End VitaMachine::run_loop(std::uint64_t max_instructions) {
                 std::min(until_event(p), each == 1 ? allowed : std::max<std::uint64_t>(allowed / 2, 1));
             const Picoseconds before = time_[p];
             const RunResult result =
-                run_slice(p, std::min(wanted, left),
+                run_slice(p, std::min(left, wanted),
                           is_arm(p) && stays_close() ? std::min(wanted + each * kCloseOn, left) : left);
             if (result.reason == StopReason::Sleep && result.cycles == 0) {
                 asleep_[p] = true;  // still asleep: nothing woke it

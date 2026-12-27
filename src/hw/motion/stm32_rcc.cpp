@@ -15,6 +15,20 @@ constexpr std::uint32_t kAhb = 0x17;
 constexpr std::uint32_t kApb2 = 0x5FFD;
 // TIM2-4, SPI2, USART2-3, I2C1-2, USB, PWR
 constexpr std::uint32_t kApb1 = 0x10E64007;
+// By the number of a bus's enable register.
+constexpr std::uint32_t kEnableBits[] = {kAhb, kApb2, kApb1};
+
+// CR's bits of the oscillator or PLL that SW chooses.
+std::uint32_t on_bit(std::uint32_t source) {
+    if (source == 0)
+        return kHsiOn;
+    return source == 1 ? kHseOn : kPllOn;
+}
+std::uint32_t ready_bit(std::uint32_t source) {
+    if (source == 0)
+        return kHsiReady;
+    return source == 1 ? kHseReady : kPllReady;
+}
 
 }  // namespace
 
@@ -68,6 +82,7 @@ void Stm32Rcc::update() {
         system = in * std::min((cfgr_ >> 18 & 0xF) + 2, 16u);
         break;
     }
+    default: break;  // the internal oscillator
     }
     constexpr unsigned kAhbShift[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 7, 8, 9};
     constexpr unsigned kApbShift[8] = {0, 0, 0, 0, 1, 2, 3, 4};
@@ -114,9 +129,7 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         // HSI and its trim, HSE, PLL; bypass and the clock security system stay off.
         if (!only(offset, value & ~(kHsiReady | kHseReady | kPllReady | 0xFF00u), kHsiOn | 0xF8u | kHseOn | kPllOn))
             return;
-        const std::uint32_t source = cfgr_ & 3;
-        const std::uint32_t used = source == 0 ? kHsiOn : source == 1 ? kHseOn : kPllOn;
-        if (!(value & used)) {
+        if (!(value & on_bit(cfgr_ & 3))) {
             stop("the clock in use is switched off");
             return;
         }
@@ -130,7 +143,7 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
         if (!only(offset, value & ~0xCu, 0x007FFFF3))
             return;
         const std::uint32_t source = value & 3;
-        if (source == 3 || !(cr_ & (source == 0 ? kHsiReady : source == 1 ? kHseReady : kPllReady))) {
+        if (source == 3 || !(cr_ & ready_bit(source))) {
             stop("a system clock that is not running is chosen");
             return;
         }
@@ -164,7 +177,7 @@ void Stm32Rcc::store(Addr offset, std::uint32_t value) {
     case 0x18:
     case 0x1C: {
         const unsigned bus = (offset - 0x14) / 4;
-        if (!only(offset, value, bus == 0 ? kAhb : bus == 1 ? kApb2 : kApb1) || enables_[bus] == value)
+        if (!only(offset, value, kEnableBits[bus]) || enables_[bus] == value)
             return;
         // The timer counts only with its clock: a change is a change of its clock.
         if (bus == 1 && (value ^ enables_[1]) >> 11 & 1) {

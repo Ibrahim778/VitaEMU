@@ -20,9 +20,13 @@ public:
     ~CodeMemory();
     CodeMemory(const CodeMemory&) = delete;
     CodeMemory& operator=(const CodeMemory&) = delete;
+    CodeMemory(CodeMemory&&) = delete;
+    CodeMemory& operator=(CodeMemory&&) = delete;
 
     std::uint8_t* begin() const { return first_; }  // after what enter() and leave() need
     std::uint8_t* end() const { return base_ + size_; }
+    // The same place in here to write to, for a change to what was translated.
+    std::uint8_t* writable(const std::uint8_t* at) const { return base_ + (at - base_); }
 
     struct Out {
         std::uint32_t why, left;  // eax, r15d

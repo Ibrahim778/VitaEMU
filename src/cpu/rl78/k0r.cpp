@@ -258,13 +258,11 @@ const K0rInsn* K0rCpu::decode(bool& prefix) {
     prefix = !failed_ && op_ == 0x11;
     if (prefix)
         op_ = fetch();
-    const char* where = "the first map";
-    K0rMap map = K0rMap::First;
-    if (op_ == 0x61 || op_ == 0x71 || op_ == 0x31) {
-        where = op_ == 0x61 ? "the second map" : op_ == 0x71 ? "the third map" : "the fourth map";
-        map = op_ == 0x61 ? K0rMap::After61 : op_ == 0x71 ? K0rMap::After71 : K0rMap::After31;
+    static constexpr const char* kMaps[] = {"the first map", "the second map", "the third map", "the fourth map"};
+    const K0rMap map = k0r_map_after(op_);
+    const char* const where = kMaps[static_cast<unsigned>(map)];
+    if (map != K0rMap::First)
         op_ = fetch();
-    }
     if (failed_)
         return nullptr;
     const K0rInsn* insn = k0r_decode(map, op_);

@@ -113,7 +113,11 @@ void K0rI2c::address(std::uint16_t value) {
             std::snprintf(text, sizeof text, "I2C: no device at 0x%02X", static_cast<unsigned>(value));
             diag_.event(Channel::Syscon, text);
         }
-        state_ = !device_ ? Transfer::Over : value & 1 ? Transfer::Receiving : Transfer::Sending;
+        if (!device_) {
+            state_ = Transfer::Over;
+        } else {
+            state_ = value & 1 ? Transfer::Receiving : Transfer::Sending;
+        }
     } else if (state_ == Transfer::Sending) {
         device_->write(byte);
     } else {

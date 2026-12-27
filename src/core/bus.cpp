@@ -20,6 +20,13 @@ std::uint32_t get(const std::uint8_t* p, unsigned size) {
     }
 }
 
+// false, for an access that nothing answered; *fault says which, if it is given.
+bool unanswered(BusFault* fault, Addr addr, unsigned size, Access access) {
+    if (fault)
+        *fault = BusFault{addr, size, access};
+    return false;
+}
+
 }  // namespace
 
 void Bus::insert(Region region) {
@@ -108,11 +115,10 @@ bool Bus::read(Addr addr, unsigned size, std::uint32_t& value, BusFault* fault) 
                 observer_->on_access(pc_, addr, size, false, value);
             return true;
         } catch (const UnmappedOffset&) {
+            return unanswered(fault, addr, size, Access::Read);
         }
     }
-    if (fault)
-        *fault = BusFault{addr, size, Access::Read};
-    return false;
+    return unanswered(fault, addr, size, Access::Read);
 }
 
 bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault) {
@@ -135,11 +141,10 @@ bool Bus::write(Addr addr, unsigned size, std::uint32_t value, BusFault* fault) 
                 observer_->on_access(pc_, addr, size, true, value);
             return true;
         } catch (const UnmappedOffset&) {
+            return unanswered(fault, addr, size, Access::Write);
         }
     }
-    if (fault)
-        *fault = BusFault{addr, size, Access::Write};
-    return false;
+    return unanswered(fault, addr, size, Access::Write);
 }
 
 std::uint8_t* Bus::ram(Addr addr, std::size_t size) {

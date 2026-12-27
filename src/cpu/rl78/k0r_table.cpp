@@ -31,7 +31,7 @@ constexpr std::uint8_t kXbcReg[] = {0, 3, 2};  // of kXBC
 constexpr std::uint8_t kCy = 0x01, kAc = 0x10, kZ = 0x40, kIe = 0x80;
 
 struct Family {
-    K0rMap map;
+    K0rMap map{};
     unsigned first = 0, step = 0, count = 0;
     const char* text = nullptr;
     Names names{};
@@ -39,21 +39,6 @@ struct Family {
 };
 
 }  // namespace
-
-#define A r(c, 1)
-#define X r(c, 0)
-#define B r(c, 3)
-#define C r(c, 2)
-#define AX rp(c, 0)
-// Which register, pair or bit the opcode names, by where its number is.
-#define LOW (c.op_ & 7u)
-#define PAIR (c.op_ >> 1 & 3u)
-#define ROW (c.op_ >> 4 & 3u)
-#define BIT (c.op_ >> 4 & 7u)
-#define COUNT (c.op_ >> 4)
-#define MASK (static_cast<u8>(1u << BIT))
-#define CY (c.psw_ & kCy)
-#define ZERO (c.psw_ & kZ)
 
 // What the bodies in k0r_insn.inc use. `c` is the processor.
 struct K0rOps {
@@ -67,6 +52,17 @@ struct K0rOps {
         r(c, 2 * n) = static_cast<u8>(value);
         r(c, 2 * n + 1) = static_cast<u8>(value >> 8);
     }
+    static u8& reg_a(K0rCpu& c) { return r(c, 1); }
+    static u8& reg_x(K0rCpu& c) { return r(c, 0); }
+    // Which register, pair or bit the opcode names, by where its number is.
+    static unsigned low(const K0rCpu& c) { return c.op_ & 7u; }
+    static unsigned pair(const K0rCpu& c) { return c.op_ >> 1 & 3u; }
+    static unsigned row(const K0rCpu& c) { return c.op_ >> 4 & 3u; }
+    static unsigned bit(const K0rCpu& c) { return c.op_ >> 4 & 7u; }
+    static unsigned count(const K0rCpu& c) { return c.op_ >> 4; }
+    static u8 mask(const K0rCpu& c) { return static_cast<u8>(1u << bit(c)); }
+    static bool carry(const K0rCpu& c) { return (c.psw_ & kCy) != 0; }
+    static bool zero(const K0rCpu& c) { return (c.psw_ & kZ) != 0; }
     static u8 imm8(K0rCpu& c) { return c.fetch(); }
     static u16 imm16(K0rCpu& c) {
         const u8 low = c.fetch();
@@ -95,8 +91,8 @@ struct K0rOps {
     static void store_imm8(K0rCpu& c, u32 addr) { c.write8(addr, imm8(c)); }
     static void store_imm16(K0rCpu& c, u32 addr) { c.write16(addr, imm16(c)); }
     static void exchange(K0rCpu& c, u32 addr) {
-        const u8 a = A;
-        A = c.read8(addr);
+        const u8 a = reg_a(c);
+        reg_a(c) = c.read8(addr);
         c.write8(addr, a);  // last: into PSW, it changes the bank
     }
 
@@ -239,20 +235,6 @@ struct K0rOps {
     }
 };
 
-#undef A
-#undef X
-#undef B
-#undef C
-#undef AX
-#undef LOW
-#undef PAIR
-#undef ROW
-#undef BIT
-#undef COUNT
-#undef MASK
-#undef CY
-#undef ZERO
-
 namespace {
 
 constexpr std::uint16_t kSp = 0x100, kCs = 0x200, kAllRegisters = 0xFF;
@@ -357,12 +339,8 @@ bool k0r_waits(ByteSpan flash, std::uint32_t pc) {
             return nullptr;
         pc += flash[pc] == 0x11;
         opcode = flash[pc];
-        const bool map = opcode == 0x61 || opcode == 0x71 || opcode == 0x31;
-        const K0rInsn* const insn = map ? k0r_decode(opcode == 0x61   ? K0rMap::After61
-                                                     : opcode == 0x71 ? K0rMap::After71
-                                                                      : K0rMap::After31,
-                                                     flash[pc + 1])
-                                        : k0r_decode(K0rMap::First, opcode);
+        const K0rMap map = k0r_map_after(opcode);
+        const K0rInsn* const insn = k0r_decode(map, map == K0rMap::First ? opcode : flash[pc + 1]);
         operand = flash[pc + 1];
         if (insn)
             pc += insn->length;

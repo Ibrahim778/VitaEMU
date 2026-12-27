@@ -65,6 +65,17 @@ std::uint16_t ones_sum(ByteSpan data) {
 
 std::size_t aligned(std::size_t size) { return (size + 3) & ~std::size_t{3}; }
 
+// PHY register 31's speed field: the best of what was advertised.
+unsigned speed_field(unsigned both) {
+    if (both & 0x100)
+        return 6;  // 100 Mbit/s, full duplex
+    if (both & 0x80)
+        return 2;  // 100 Mbit/s, half
+    if (both & 0x40)
+        return 5;  // 10 Mbit/s, full
+    return both & 0x20 ? 1 : 0;
+}
+
 }  // namespace
 
 struct Lan9500::State {
@@ -153,9 +164,14 @@ struct Lan9500::State {
     void link_changed(bool was) {
         if (link() == was)
             return;
-        if (was)
+        if (was) {
             phy.lost = true;
-        phy_event(was ? kLinkDown : phy.control & kAutoNegotiate ? kEnergyOn | kNegotiated : kEnergyOn);
+            phy_event(kLinkDown);
+        } else if (phy.control & kAutoNegotiate) {
+            phy_event(kEnergyOn | kNegotiated);
+        } else {
+            phy_event(kEnergyOn);
+        }
     }
     void reset_phy() {
         phy = {};
@@ -189,9 +205,7 @@ struct Lan9500::State {
                 return static_cast<std::uint16_t>((phy.control & kSpeed100 ? 2 : 1) << 2 |
                                                   (phy.control & kDuplex ? 0x10 : 0));
             }
-            const unsigned both = phy.advertise;
-            const unsigned speed = both & 0x100 ? 6 : both & 0x80 ? 2 : both & 0x40 ? 5 : both & 0x20 ? 1 : 0;
-            return static_cast<std::uint16_t>(0x1000 | speed << 2);
+            return static_cast<std::uint16_t>(0x1000 | speed_field(phy.advertise) << 2);
         }
         default: stop("read of PHY register " + std::to_string(reg)); return 0;
         }
@@ -394,7 +408,11 @@ struct Lan9500::State {
         const std::size_t length = frame.size() + 4 + (checked ? 2 : 0);
         std::uint32_t status = static_cast<std::uint32_t>(length) << 16;
         status |= passes || (chip.mac_cr & kPromiscuous) ? 0 : 1u << 30;  // only "receive all" reports a failure
-        status |= to_everyone(frame) ? 1u << 13 : frame[0] & 1 ? 1u << 10 : 0;
+        if (to_everyone(frame)) {
+            status |= 1u << 13;
+        } else if (frame[0] & 1) {
+            status |= 1u << 10;
+        }
         status |= (frame[12] << 8 | frame[13]) >= 0x600 ? 1u << 5 : 0;
 
         Bytes block(4 + offset + length);
@@ -598,19 +616,17 @@ struct Lan9500::State {
                 return reply(usb_string("LAN9500"), length);
             if (value == 0x600)
                 return reply(kQualifier, length);
-        } else if (type == 0x00 && request == 5 && value < 128) {
-            return done();  // the link has one device: the address decides nothing
+        } else if ((type == 0x00 && request == 5 && value < 128) ||
+                   (type == 0x01 && request == 11 && value == 0 && index == 0 && configuration) ||
+                   (type == 0x02 && request == 1 && value == 0)) {
+            return done();  // the link has one device: an address decides nothing
         } else if (type == 0x80 && request == 8) {
             return reply({static_cast<std::uint8_t>(configuration)}, length);
         } else if (type == 0x00 && request == 9 && value <= 1) {
             configuration = value;
             return done();
-        } else if (type == 0x01 && request == 11 && value == 0 && index == 0 && configuration) {
-            return done();
         } else if (type >= 0x80 && type <= 0x82 && request == 0 && value == 0) {
             return reply({0, 0}, length);  // bus powered, and no endpoint is ever halted
-        } else if (type == 0x02 && request == 1 && value == 0) {
-            return done();
         }
         return refuse("request " + hexed(type) + " " + hexed(request) + ", value " + hexed(value) + ", index " +
                       hexed(index));

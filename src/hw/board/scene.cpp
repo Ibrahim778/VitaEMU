@@ -229,8 +229,13 @@ Colour south_wall(double x, double y) {
                               {0.42, -0.15, 0.72, 0.65},
                               {0.78, -0.15, 1.05, 0.65}};
         double by = 0.8 + 0.2 * cloud(x * 30, y * 2, 161);
-        for (const Box& panel : panels)
-            by *= panel.edge(x, y, 0.025) ? 0.5 : panel.holds(x, y) ? 1.12 : 1;
+        for (const Box& panel : panels) {
+            if (panel.edge(x, y, 0.025)) {
+                by *= 0.5;
+            } else if (panel.holds(x, y)) {
+                by *= 1.12;
+            }
+        }
         return times({165, 105, 60}, door.edge(x, y, 0.03) ? 0.5 : by);
     }
     if (picture({-1.7, -0.3, -0.7, 0.55}, x, y, 170, c) || picture({-0.45, 0.05, 0.0, 0.7}, x, y, 180, c) ||

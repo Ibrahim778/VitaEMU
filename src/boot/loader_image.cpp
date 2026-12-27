@@ -17,7 +17,7 @@ constexpr std::size_t kHeaderStruct = 0x40, kPolicySize = 0x90;
 const std::uint8_t kSignaturePrefix[18] = {0x30, 0x30, 0x30, 0x0C, 0x06, 0x08, 0x2A, 0x86, 0x48,
                                            0x86, 0xF7, 0x0D, 0x02, 0x09, 0x05, 0x00, 0x04, 0x20};
 
-Bytes span_bytes(ByteSpan s) { return Bytes(s.begin(), s.end()); }
+Bytes span_bytes(ByteSpan s) { return {s.begin(), s.end()}; }
 
 void check_size(const Bytes& b, std::size_t size, const char* what) {
     if (b.size() != size)
@@ -60,7 +60,7 @@ Bytes layer(ByteSpan image, ByteSpan slot8, bool encrypt, const Bytes& iv) {
     const ByteSpan region = sub(image, s.auth, size);
     const Bytes done =
         encrypt ? aes_cbc_encrypt(slot8.first(16), iv, region) : aes_cbc_decrypt(slot8.first(16), iv, region);
-    std::ranges::copy(done, out.begin() + s.auth);
+    std::ranges::copy(done, out.begin() + static_cast<std::ptrdiff_t>(s.auth));
     return out;
 }
 
@@ -76,7 +76,7 @@ Slot8 split_slot8(ByteSpan slot8) {
     return Slot8{slot8.first(32), span_bytes(slot8.subspan(32))};
 }
 
-Bytes reversed(ByteSpan b) { return Bytes(b.rbegin(), b.rend()); }
+Bytes reversed(ByteSpan b) { return {b.rbegin(), b.rend()}; }
 
 }  // namespace
 

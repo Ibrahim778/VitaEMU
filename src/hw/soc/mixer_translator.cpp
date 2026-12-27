@@ -5,13 +5,18 @@
 #include <functional>
 #include <utility>
 
+#include "cpu/jit/stubs.h"
 #include "cpu/jit/x64_emitter.h"
 #include "hw/soc/mixer_core.h"
 #include "hw/soc/mixer_registers.h"
 
 namespace vitaemu {
-using namespace x64;
-using namespace mixer;
+using mixer::kA, mixer::kInput, mixer::kFlags, mixer::kOutside, mixer::flag;
+using mixer::kIsZero, mixer::kIsNegative, mixer::kIsLimited, mixer::kHasCommand;
+using mixer::kPointer, mixer::kRing, mixer::kStep, mixer::kSecondStep, mixer::kMode, mixer::kTimes, mixer::kJump;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rbp, x64::rsi, x64::rdi, x64::r8, x64::r9, x64::r10, x64::r11,
+    x64::r12, x64::r13, x64::r14, x64::r15;
+using x64::Reg, x64::If, x64::opposite, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::size_t kRoom = 2 << 20;
@@ -44,11 +49,16 @@ public:
 private:
     using Label = Emitter::Label;
 
-    static Mem at(const MixerCore& like, const void* member) {
-        return {rbx,
-                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&like))};
+    // Where in the MixerCore that `like` shows the shape of.
+    template <class T>
+    static Mem at(const MixerCore& like, const T* member) {
+        return {rbx, static_cast<std::int32_t>(reinterpret_cast<const char*>(member) -
+                                               reinterpret_cast<const char*>(&like))};
     }
-    Mem at(const void* member) const { return at(like_, member); }
+    template <class T>
+    Mem at(const T* member) const {
+        return at(like_, member);
+    }
     Mem reg(unsigned n) const { return at(&like_.r_[n]); }
     const Step& step(unsigned pc) const { return like_.steps_[pc & (MixerCore::kMemory - 1)]; }
 
@@ -85,7 +95,7 @@ private:
     template <class F>
     void call(F* function);  // rcx, edx and r8d are its arguments
 
-    void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
+    void later(std::function<void()> f) { stubs_.add(std::move(f)); }
     void leave(Out why, unsigned pc, unsigned late);
     void hand_over(If c, unsigned pc);  // the instruction there, before anything of it is done
     void go_to(unsigned pc);
@@ -104,7 +114,7 @@ private:
     unsigned steps_ = 0, before_ = 0;  // in this block, and before this one
     std::uint8_t* entry_ = nullptr;
     std::deque<Label> labels_;
-    std::deque<std::function<void()>> stubs_;
+    Stubs stubs_;
 };
 
 bool MixerWriter::plain(const Step& s) {
@@ -211,8 +221,7 @@ const std::uint8_t* MixerWriter::write() {
     } else {
         go_to(pc);
     }
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     return entry_;
 }
 
@@ -434,7 +443,11 @@ void MixerWriter::perform(const Step& s, std::int32_t wanted) {
     case Kind::Change: {
         const Alu op = s.b ? Alu::Or : Alu::And;
         const auto bits = static_cast<std::uint32_t>(s.b ? s.value : ~s.value);
-        s.a == kFlags ? e_.alu(op, kFlagBits, bits) : e_.alu(op, reg(s.a), bits);
+        if (s.a == kFlags) {
+            e_.alu(op, kFlagBits, bits);
+        } else {
+            e_.alu(op, reg(s.a), bits);
+        }
         break;
     }
     case Kind::Only: {
@@ -834,7 +847,7 @@ void MixerWriter::last(const Step& s, unsigned pc) {
 
 void MixerWriter::write_common(MixerTranslator& owner) {
     const MixerCore like;
-    const auto at = [&](const void* member) { return MixerWriter::at(like, member); };
+    const auto at = [&](const auto* member) { return MixerWriter::at(like, member); };
     Emitter e(owner.memory_.begin(), owner.memory_.end());
     owner.way_in_ = e.here();
     e.load64(kFirst, at(like.quick_.wide.data()));
@@ -901,7 +914,9 @@ bool MixerTranslator::run(MixerCore& core) {
         Place& place = places_[name];
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == kNever || place.seen++ < patience)
+            if (place.seen == kNever)
+                return done(false);
+            if (place.seen++ < patience)
                 return done(false);
             const std::uint8_t* const room = at_;
             code = translate(core, name);

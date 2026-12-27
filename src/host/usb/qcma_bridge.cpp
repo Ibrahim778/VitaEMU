@@ -43,17 +43,17 @@ constexpr std::uint16_t kOpenSession = 0x1002, kCloseSession = 0x1003, kOk = 0x2
 // The request's data-phase field says "none" whatever follows, so the operation decides:
 // these are the ones VitaMTP sends data with (standard MTP, then Sony's).
 bool sends_data(std::uint16_t code) {
-    constexpr std::array<std::uint16_t, 14> ops = {0x100C, 0x100D, 0x1016, 0x9804, 0x9515, 0x9516, 0x951C,
-                                                   0x9520, 0x9523, 0x9529, 0x952C, 0x9533, 0x9535, 0x953C};
-    return std::ranges::find(ops, code) != ops.end();
+    constexpr std::array<std::uint16_t, 14> kCodes = {0x100C, 0x100D, 0x1016, 0x9804, 0x9515, 0x9516, 0x951C,
+                                                      0x9520, 0x9523, 0x9529, 0x952C, 0x9533, 0x9535, 0x953C};
+    return std::ranges::find(kCodes, code) != kCodes.end();
 }
 
 // And these it waits for data from: it must get a data phase even when the data is empty.
 bool gets_data(std::uint16_t code) {
-    constexpr std::array<std::uint16_t, 20> ops = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514,
-                                                   0x951F, 0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534,
-                                                   0x9536, 0x9537, 0x953B, 0x1004, 0x1005, 0x1008};
-    return std::ranges::find(ops, code) != ops.end();
+    constexpr std::array<std::uint16_t, 20> kCodes = {0x1001, 0x1007, 0x1009, 0x101B, 0x9803, 0x9511, 0x9514,
+                                                      0x951F, 0x9524, 0x9528, 0x952B, 0x952E, 0x952F, 0x9534,
+                                                      0x9536, 0x9537, 0x953B, 0x1004, 0x1005, 0x1008};
+    return std::ranges::find(kCodes, code) != kCodes.end();
 }
 
 void add16(Bytes& out, std::uint16_t v) {
@@ -139,7 +139,7 @@ void QcmaBridge::close_all() {
     collecting_.reset();
     ready_.reset();
     waiting_ = false;
-    incoming_ = {};
+    incoming_.clear();
     incoming_at_ = 0;
     response_.clear();
 }
@@ -398,13 +398,14 @@ void QcmaBridge::issue() {
     ready_.reset();
     waiting_ = true;
     // The callback keeps the data alive for as long as the link may read it.
-    link_->transact(sent.message, sent.data.get(), [this, sent, generation = generation_](MtpLink::Result result) {
-        if (generation == generation_) {
-            answered(sent, std::move(result));
-        } else if (sent.message.code == kOpenSession && result.response.code == kOk) {
-            close_session_ = session_open_ = true;  // opened for a PC that has gone
-        }
-    });
+    link_->transact(sent.message, sent.data.get(),
+                    [this, sent = sent, generation = generation_](MtpLink::Result result) {
+                        if (generation == generation_) {
+                            answered(sent, std::move(result));
+                        } else if (sent.message.code == kOpenSession && result.response.code == kOk) {
+                            close_session_ = session_open_ = true;  // opened for a PC that has gone
+                        }
+                    });
 }
 
 void QcmaBridge::answered(const Command& command, MtpLink::Result result) {

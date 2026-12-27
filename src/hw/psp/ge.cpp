@@ -11,7 +11,9 @@
 
 namespace vitaemu {
 
-using namespace ge;
+namespace cmd = ge::cmd;
+using ge::kVideoRam;
+using ge::kVideoRamSize;
 
 namespace {
 
@@ -21,6 +23,13 @@ constexpr std::uint64_t kPerCommand = 1, kPerVertex = 10, kPixelsPerClock = 2;
 constexpr std::uint64_t kMostCommands = 1 << 22;
 
 constexpr std::uint32_t kSignal = 1, kEnd = 2, kFinish = 4;
+
+// How deep in CALLs the run register says the list is.
+constexpr unsigned call_depth(std::uint32_t run) {
+    if (run & 0x200)
+        return 2;
+    return run & 0x100 ? 1 : 0;
+}
 
 std::string hex(std::uint32_t value) {
     static const char digits[] = "0123456789ABCDEF";
@@ -115,19 +124,25 @@ std::uint32_t Ge::read(Addr offset, unsigned size) {
         return regs_[(offset - 0x800) / 4];
     // The matrices: 24-bit floats, the bones first.
     if (offset >= 0xC00 && offset < 0xE50) {
-        const unsigned n = (offset - 0xC00) / 4;
-        const float f = n < 96    ? bone_[n]
-                        : n < 108 ? world_[n - 96]
-                        : n < 120 ? view_[n - 108]
-                        : n < 136 ? proj_[n - 120]
-                                  : tgen_[n - 136];
-        return std::bit_cast<std::uint32_t>(f) >> 8;
+        const auto element = [&](unsigned n) {
+            if (n < 96)
+                return bone_[n];
+            if (n < 108)
+                return world_[n - 96];
+            if (n < 120)
+                return view_[n - 108];
+            if (n < 136)
+                return proj_[n - 120];
+            return tgen_[n - 136];
+        };
+        return std::bit_cast<std::uint32_t>(element((offset - 0xC00) / 4)) >> 8;
     }
     switch (offset) {
-    case 0x000: return 0;  // the reset is over at once
-    case 0x004: return 0;  // the interrupt handler reads it; what it says is not known
+    case 0x000:  // the reset is over at once
+    case 0x004:  // the interrupt handler reads it; what it says is not known
+        return 0;
     case 0x008: return kVideoRamSize >> 10;
-    case 0x100: return (running_ ? 1u : 0u) | (visible_ ? 2u : 0u) | (depth_ == 1 ? 0x100u : depth_ == 2 ? 0x200u : 0u);
+    case 0x100: return (running_ ? 1u : 0u) | (visible_ ? 2u : 0u) | depth_ << 8;  // depth_ is 0, 1 or 2
     case 0x108: return list_;
     case 0x10C: return stall_;
     case 0x110: return radr1_;
@@ -170,11 +185,11 @@ void Ge::write(Addr offset, unsigned size, std::uint32_t value) {
             running_ = false;
             raised_ = 0;
             visible_ = value & 2;
-            depth_ = value & 0x200 ? 2 : value & 0x100 ? 1 : 0;
+            depth_ = call_depth(value);
         } else if (!running_) {
             running_ = true;
             visible_ = value & 2;
-            depth_ = value & 0x200 ? 2 : value & 0x100 ? 1 : 0;
+            depth_ = call_depth(value);
             run_list();
         }
         break;

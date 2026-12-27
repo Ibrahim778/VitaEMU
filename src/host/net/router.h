@@ -27,6 +27,10 @@ public:
     explicit Router(std::function<void(const std::string& line)> log,
                     std::function<void(const std::string& line)> trace = {}, std::unique_ptr<Outside> outside = {});
     ~Router() override;
+    Router(const Router&) = delete;
+    Router& operator=(const Router&) = delete;
+    Router(Router&&) = delete;
+    Router& operator=(Router&&) = delete;
 
     void attached(Scheduler& scheduler, Turn turn) override;
     void detached() override;

@@ -215,8 +215,8 @@ void DebugSdio::fifo_write(ByteSpan data) {
     for (unsigned n = 0; n < channels_; n++) {
         if (channel_[n].in == In::Fifo && channel_[n].control == kData) {
             take(n, data.first(std::min(data.size(), channel_[n].left)));
+            return;
         }
-        return;
     }
     stop(0, "DMA into the FIFO, and no channel waits for data");
 }
@@ -229,7 +229,8 @@ std::optional<Bytes> DebugSdio::fifo_read(std::size_t size) {
             continue;
         const Bytes& message = c.queue.front();
         const std::size_t there = std::min(size, message.size() - c.sent);
-        Bytes data(message.begin() + c.sent, message.begin() + c.sent + there);
+        const ByteSpan piece = ByteSpan(message).subspan(c.sent, there);
+        Bytes data(piece.begin(), piece.end());
         data.resize(size);
         c.sent += there;
         if (c.sent == message.size()) {
@@ -276,7 +277,7 @@ void DebugSdio::next_piece(unsigned n) {
     Channel& c = channel_[n];
     const Bytes& message = c.queue.front();
     const std::size_t size = std::min<std::size_t>(message.size() - c.sent, kWindow);
-    std::copy(message.begin() + c.sent, message.begin() + c.sent + size, memory_.begin() + kToKit + kWindow * n);
+    std::ranges::copy(ByteSpan(message).subspan(c.sent, size), memory_.begin() + kToKit + kWindow * n);
     c.sent += size;
     set_status(n, c.status | kTheirData);
 }

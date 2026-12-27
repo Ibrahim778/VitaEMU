@@ -42,6 +42,10 @@ void start() {
             WSAStartup(MAKEWORD(2, 2), &data);
         }
         ~Winsock() { WSACleanup(); }
+        Winsock(const Winsock&) = delete;
+        Winsock& operator=(const Winsock&) = delete;
+        Winsock(Winsock&&) = delete;
+        Winsock& operator=(Winsock&&) = delete;
     };
     static Winsock once;
 }
@@ -91,6 +95,10 @@ Socket open_socket(int type, int protocol) {
 class SocketStream : public Outside::Stream {
 public:
     SocketStream() = default;  // lost from the start
+    SocketStream(const SocketStream&) = delete;
+    SocketStream& operator=(const SocketStream&) = delete;
+    SocketStream(SocketStream&&) = delete;
+    SocketStream& operator=(SocketStream&&) = delete;
     SocketStream(std::uint32_t to, std::uint16_t port) : s_(open_socket(SOCK_STREAM, IPPROTO_TCP)) {
         if (s_ == kNone)
             return;
@@ -244,6 +252,10 @@ public:
 #endif
     }
     ~SocketDatagrams() override { shut(s_); }
+    SocketDatagrams(const SocketDatagrams&) = delete;
+    SocketDatagrams& operator=(const SocketDatagrams&) = delete;
+    SocketDatagrams(SocketDatagrams&&) = delete;
+    SocketDatagrams& operator=(SocketDatagrams&&) = delete;
 
     bool send(std::uint32_t to, std::uint16_t port, ByteSpan data) override {
         const sockaddr_in at = address_of(to, port);
@@ -278,13 +290,13 @@ struct PcNetwork {
 
 #ifdef _WIN32
 bool read_pc(PcNetwork& out) {
-    constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
+    constexpr ULONG kFlags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_FRIENDLY_NAME;
     ULONG size = 16 * 1024;
     ULONG result = ERROR_BUFFER_OVERFLOW;
     std::vector<std::uint64_t> buffer;
     for (int tries = 0; tries < 3 && result == ERROR_BUFFER_OVERFLOW; tries++) {
         buffer.resize(size / 8 + 1);
-        result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()),
+        result = GetAdaptersAddresses(AF_INET, kFlags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()),
                                       &size);
     }
     if (result != NO_ERROR)

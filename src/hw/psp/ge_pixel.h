@@ -27,6 +27,12 @@ std::uint64_t exact_draw(const ge::State& s, std::uint8_t* video, const ge::Prim
 
 inline unsigned bytes_of(unsigned format) { return format == 3 ? 4 : 2; }
 
+// What dithering adds to the pixel at (x, y).
+inline std::int8_t dither_at(const ge::State& s, int x, int y) {
+    const int cell = (y & 3) * 4 + (x & 3);
+    return s.dither[static_cast<std::size_t>(cell)];
+}
+
 inline std::uint32_t texel(const ge::Image& image, int x, int y, bool clamp_u, bool clamp_v) {
     const int w = static_cast<int>(image.width);
     const int h = static_cast<int>(image.height);

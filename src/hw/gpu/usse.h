@@ -81,7 +81,7 @@ struct UsseInstruction {
         Gather,
         Scatter
     };
-    Operation operation;
+    Operation operation{};
     // Only where this predicate is true, or is not: 0-3, or -1 for everywhere.
     std::int8_t when = -1;
     bool unless = false;

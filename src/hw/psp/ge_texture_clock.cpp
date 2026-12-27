@@ -10,6 +10,15 @@ namespace {
 // and the 20,548 lines that this cache brings for them.
 constexpr unsigned kVideo = 29, kMain = 218, kReads = 8;
 
+// Bits of the set that the column gives, by the bits of a texel.
+constexpr unsigned column_bits(unsigned texel_bits) {
+    switch (texel_bits) {
+    case 32: return 3;
+    case 4: return 1;
+    default: return 2;
+    }
+}
+
 }  // namespace
 
 // Swizzled, a line is one piece of memory: only its first read waits for main memory. Nobody has published times of
@@ -24,7 +33,7 @@ GeTextureClock::Level GeTextureClock::level(unsigned format, bool swizzled, bool
 void GeTextureClock::read(const Level& level, unsigned number, unsigned x, unsigned y) {
     const unsigned column = x * level.bits / 128;
     const unsigned band = y / 8;
-    const unsigned across = level.bits == 32 ? 3 : level.bits == 4 ? 1 : 2;  // bits of the set that the column gives
+    const unsigned across = column_bits(level.bits);
     auto& set = sets_[(column & ((1u << across) - 1)) | (band << across & (kSets - 1))];
     const std::uint32_t line = 1u << 31 | number << 24 | band << 12 | column;
     if (set[0] == line)

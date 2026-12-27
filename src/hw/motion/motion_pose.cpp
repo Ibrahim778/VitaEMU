@@ -1,5 +1,6 @@
 #include "hw/motion/motion_pose.h"
 
+#include <algorithm>
 #include <numbers>
 #include <utility>
 
@@ -41,13 +42,15 @@ std::int64_t stopping_speed(std::int64_t distance) {
 
 std::int64_t towards(std::int64_t speed, std::int64_t distance) {
     const std::int64_t wanted = distance < 0 ? -stopping_speed(-distance) : stopping_speed(distance);
-    return wanted > speed + kGain ? speed + kGain : wanted < speed - kGain ? speed - kGain : wanted;
+    return std::clamp(wanted, speed - kGain, speed + kGain);
 }
 
 // Into half a turn either way.
 std::int64_t wrapped(std::int64_t angle) {
     angle %= kTurn;
-    return angle >= kTurn / 2 ? angle - kTurn : angle < -kTurn / 2 ? angle + kTurn : angle;
+    if (angle >= kTurn / 2)
+        return angle - kTurn;
+    return angle < -kTurn / 2 ? angle + kTurn : angle;
 }
 
 struct SinCos {
@@ -84,7 +87,10 @@ SinCos sin_cos(std::int64_t angle) {
     }
 }
 
-double per_second(std::int64_t speed) { return static_cast<double>(speed) / (kDegree / 16000); }
+double per_second(std::int64_t speed) {
+    constexpr std::int64_t kPerDegreeASecond = kDegree / 16000;  // a whole number
+    return static_cast<double>(speed) / static_cast<double>(kPerDegreeASecond);
+}
 }  // namespace
 
 void MotionPose::set(const Controls::Motion& target) {

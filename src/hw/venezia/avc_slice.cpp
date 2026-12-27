@@ -18,6 +18,13 @@ constexpr unsigned kPTypes = 5, kP8x8 = 3, kP8x8First = 4, kBTypes = 23, kBDirec
 constexpr std::uint8_t kZigzag[16] = {0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15};
 constexpr unsigned kPlaneAt[3] = {0, 4, 6};  // in the counts of an edge
 
+// How many mb_type values of a slice of this type come before the intra ones.
+unsigned inter_types(AvcSlice::Type type) {
+    if (type == AvcSlice::kI)
+        return 0;
+    return type == AvcSlice::kP ? kPTypes : kBTypes;
+}
+
 // A prefix code: the values are its codes' places in the list.
 struct Code {
     struct Entry {
@@ -181,7 +188,7 @@ AvcSlice::State AvcSlice::macroblock(Tables& tables) {
             skip_ = static_cast<int>(limited(bits_.ue(), 0xFFFF));
         if (setup_.type != kI && skip_ > 0) {
             std::uint8_t* info = take(tables[kMacroblocks], 16);
-            std::memset(info, 0, 16);
+            std::fill_n(info, 16, std::uint8_t{0});
             info[0] = 1;
             counted_all(0);
             skip_--;
@@ -200,8 +207,8 @@ AvcSlice::State AvcSlice::macroblock(Tables& tables) {
 
 void AvcSlice::layer(Tables& tables) {
     std::uint8_t* info = take(tables[kMacroblocks], 16);
-    std::memset(info, 0, 16);
-    const unsigned others = setup_.type == kI ? 0 : setup_.type == kP ? kPTypes : kBTypes;
+    std::fill_n(info, 16, std::uint8_t{0});
+    const unsigned others = inter_types(setup_.type);
     const unsigned type = limited(bits_.ue(), others + kIPcm);
     info[1] = static_cast<std::uint8_t>(type);
     const bool intra = type >= others;
@@ -255,11 +262,14 @@ void AvcSlice::motion(Tables& tables, unsigned type, const std::array<std::uint8
     std::array<std::uint8_t, 4> vectors = {};
     unsigned parts = 0;
     if (setup_.type == kP) {
-        parts = type == 0 ? 1 : type < kP8x8 ? 2 : 4;
+        if (type == 0) {
+            parts = 1;
+        } else {
+            parts = type < kP8x8 ? 2 : 4;
+        }
         for (unsigned i = 0; i < parts; i++) {
-            constexpr std::uint8_t kVectors[4] = {1, 2, 2, 4};
             lists[i] = 1;
-            vectors[i] = parts == 4 ? kVectors[quarters[i]] : 1;
+            vectors[i] = parts == 4 ? kSubVectors[quarters[i]] : 1;
         }
     } else if (type == kB8x8) {
         parts = 4;
@@ -361,7 +371,7 @@ unsigned AvcSlice::block(std::int16_t* out, int context, unsigned count, bool sc
     if (context < 0) {
         token = kChromaDcCoefficients.read(bits_);
     } else if (context < 8) {
-        token = kCoefficients[context < 2 ? 0 : context < 4 ? 1 : 2].read(bits_);
+        token = kCoefficients[std::min(context / 2, 2)].read(bits_);
     } else if (const std::uint32_t fixed = bits_.read(6); fixed == 3) {
         token = 0;
     } else {
@@ -382,7 +392,12 @@ unsigned AvcSlice::block(std::int16_t* out, int context, unsigned count, bool sc
         }
         const unsigned prefix = bits_.zeros(25);
         std::int32_t code = static_cast<std::int32_t>(std::min(prefix, 15u) << suffix);
-        const unsigned size = prefix >= 15 ? prefix - 3 : prefix == 14 && suffix == 0 ? 4 : suffix;
+        unsigned size = suffix;  // of level_suffix
+        if (prefix >= 15) {
+            size = prefix - 3;
+        } else if (prefix == 14 && suffix == 0) {
+            size = 4;
+        }
         code += static_cast<std::int32_t>(bits_.read(size));
         if (prefix >= 15 && suffix == 0)
             code += 15;
@@ -425,7 +440,11 @@ int AvcSlice::context(unsigned plane, unsigned x, unsigned y) const {
     const bool over = y > 0 || done_ >= setup_.width;
     const int a = left_[kPlaneAt[plane] + y];
     const int b = above_[column_][kPlaneAt[plane] + x];
-    return beside && over ? (a + b + 1) >> 1 : beside ? a : over ? b : 0;
+    if (beside && over)
+        return (a + b + 1) >> 1;
+    if (beside)
+        return a;
+    return over ? b : 0;
 }
 
 void AvcSlice::counted(unsigned plane, unsigned x, unsigned y, unsigned count) {
@@ -455,7 +474,7 @@ Bits coefficient_code(int context, unsigned total, unsigned ones) {
     if (context < 0)
         return of(kChromaDcCoefficients, token);
     if (context < 8)
-        return of(kCoefficients[context < 2 ? 0 : context < 4 ? 1 : 2], token);
+        return of(kCoefficients[std::min(context / 2, 2)], token);
     return {total ? token - 4 : 3, 6};
 }
 

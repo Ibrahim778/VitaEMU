@@ -28,6 +28,13 @@ int median(int a, int b, int c) { return std::max(std::min(a, b), std::min(std::
 
 enum class Side { None, Above, Left, Corner };  // which neighbour a half takes if it can
 
+// Of half `i`; `tall` halves stand side by side.
+Side side_of(bool tall, int i) {
+    if (tall)
+        return i ? Side::Corner : Side::Left;
+    return i ? Side::Left : Side::Above;
+}
+
 // The vector a partition at (x, y), `w` blocks wide, is predicted as (8.4.1.3).
 Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side) {
     const int a = at(x - 1, y);
@@ -35,9 +42,9 @@ Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side
     int corner = at(x + w, y - 1);
     if (c.ref[list][corner] == kNoPartition)
         corner = x == 0 && y > 0 ? at(6, y - 1) : at(x - 1, y - 1);
-    const int ra = c.ref[list][a];
-    const int rb = c.ref[list][b];
-    const int rc = c.ref[list][corner];
+    const std::int8_t ra = c.ref[list][a];
+    const std::int8_t rb = c.ref[list][b];
+    const std::int8_t rc = c.ref[list][corner];
     if (side == Side::Above && rb == ref)
         return get(c, list, b);
     if (side == Side::Left && ra == ref)
@@ -47,8 +54,11 @@ Vector predict(const Cache& c, int list, int x, int y, int w, int ref, Side side
     if (rb == kNoPartition && rc == kNoPartition && ra != kNoPartition)
         return get(c, list, a);
     const int same = (ra == ref) + (rb == ref) + (rc == ref);
-    if (same == 1)
-        return get(c, list, ra == ref ? a : rb == ref ? b : corner);
+    if (same == 1) {
+        if (ra == ref)
+            return get(c, list, a);
+        return get(c, list, rb == ref ? b : corner);
+    }
     const Vector va = get(c, list, a);
     const Vector vb = get(c, list, b);
     const Vector vc = get(c, list, corner);
@@ -64,8 +74,8 @@ void store(State& s) {
             info.mv[list][i][1] = s.cache.mv[list][cell][1];
         }
         for (int q = 0; q < 4; q++) {
-            const int ref = s.cache.ref[list][at(q % 2 * 2, q / 2 * 2)];
-            info.ref[list][q] = static_cast<std::int8_t>(ref < 0 ? kNoReference : ref);
+            const std::int8_t ref = s.cache.ref[list][at(q % 2 * 2, q / 2 * 2)];
+            info.ref[list][q] = ref < 0 ? kNoReference : ref;
             info.refid[list][q] = ref < 0 ? 0 : s.ref(list, ref).id;
         }
     }
@@ -129,7 +139,7 @@ struct Direct {
             const auto least = [](int a, int b) { return a >= 0 && b >= 0 ? std::min(a, b) : std::max(a, b); };
             ref[list] = least(c.ref[list][at(-1, 0)], least(c.ref[list][at(0, -1)], c.ref[list][corner]));
             if (ref[list] < 0)
-                ref[list] = kNoReference;
+                ref[list] = int{kNoReference};
         }
         if (ref[0] < 0 && ref[1] < 0) {
             ref[0] = ref[1] = 0;
@@ -176,7 +186,7 @@ struct Direct {
             }
             const int block = row * 4 + column;
             const int quarter_of = (block >> 3) * 2 + (block >> 1 & 1);
-            const int col_ref = from->index[quarter_of];
+            const std::int8_t col_ref = from->index[quarter_of];
             const Vector col_mv = {from->mv[block][0], from->mv[block][1]};
             if (s.set.direct_spatial) {
                 const bool still = !long_term && col_ref == 0 && std::abs(col_mv.x) <= 1 && std::abs(col_mv.y) <= 1;
@@ -215,11 +225,8 @@ void check_reference(const State& s, int list, int ref) {
 }  // namespace
 
 void prepare_direct(State& s) {
-    const Picture& current = *s.set.current;
     for (unsigned t = 0; t < (s.set.mbaff ? 3u : 1u); t++) {
-        const std::int32_t order = t == 1 || (s.set.field && !s.set.bottom) ? current.top_order
-                                   : t == 2 || s.set.field                  ? current.bottom_order
-                                                           : std::min(current.top_order, current.bottom_order);
+        const std::int32_t order = current_order(s.set, t);
         const Ref first = t ? field_of(s.refs[1][0], t - 1) : s.refs[1][0];
         for (unsigned i = 0; i < 32; i++) {
             s.direct_scale[t][i] = 256;
@@ -279,7 +286,7 @@ void predict_motion(State& s) {
                         set(c, list, x, y, w, h, kNoReference, {});
                         continue;
                     }
-                    const int ref = mb.ref[list][q];
+                    const std::int8_t ref = mb.ref[list][q];
                     check_reference(s, list, ref);
                     Vector mv = predict(c, list, x, y, w, ref, Side::None);
                     mv.x = static_cast<std::int16_t>(mv.x + mb.mvd[list][q * 4 + n][0]);
@@ -290,25 +297,26 @@ void predict_motion(State& s) {
         }
     } else {
         // One partition or two halves.
-        const int count = (b ? mb.type < 4 : mb.type == 0) ? 1 : 2;
+        const bool one_partition = b ? mb.type < 4 : mb.type == 0;
+        const int count = one_partition ? 1 : 2;
         const bool tall = b ? (mb.type & 1) : mb.type == 2;
         static constexpr std::uint8_t kHalves[9][2] = {{1, 1}, {2, 2}, {1, 2}, {2, 1}, {1, 3},
                                                        {2, 3}, {3, 1}, {3, 2}, {3, 3}};
         for (int i = 0; i < count; i++) {
-            const int lists = !b ? 1 : count == 1 ? mb.type : kHalves[mb.type / 2 - 2][i];
+            int lists = 1;  // of a P macroblock: list 0
+            if (b)
+                lists = count == 1 ? mb.type : kHalves[mb.type / 2 - 2][i];
             const int w = count == 2 && tall ? 2 : 4;
             const int h = count == 2 && !tall ? 2 : 4;
             const int x = tall && count == 2 ? i * 2 : 0;
             const int y = !tall && count == 2 ? i * 2 : 0;
-            const Side side = count == 1 ? Side::None
-                              : !tall    ? (i ? Side::Left : Side::Above)
-                                         : (i ? Side::Corner : Side::Left);
+            const Side side = count == 1 ? Side::None : side_of(tall, i);
             for (int list = 0; list < 2; list++) {
                 if (!(lists >> list & 1)) {
                     set(c, list, x, y, w, h, kNoReference, {});
                     continue;
                 }
-                const int ref = mb.ref[list][i];
+                const std::int8_t ref = mb.ref[list][i];
                 check_reference(s, list, ref);
                 Vector mv = predict(c, list, x, y, w, ref, side);
                 mv.x = static_cast<std::int16_t>(mv.x + mb.mvd[list][i * 4][0]);

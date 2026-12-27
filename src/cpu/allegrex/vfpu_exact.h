@@ -8,6 +8,7 @@
 // Used with --psp-exact (docs/hardware/psp.md, "Exactly").
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 namespace vitaemu::vfpu_exact {
@@ -19,8 +20,9 @@ std::uint32_t times(std::uint32_t a, std::uint32_t b);
 std::uint32_t over(std::uint32_t a, std::uint32_t b);
 std::uint32_t plus(std::uint32_t a, std::uint32_t b);  // nobody has measured this one: taken to be as the others
 
+using Four = std::array<std::uint32_t, 4>;
 // a[0] b[0] + ... + a[3] b[3]
-std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]);
+std::uint32_t dot(const Four& a, const Four& b);
 
 std::uint32_t reciprocal(std::uint32_t x);
 std::uint32_t root(std::uint32_t x);

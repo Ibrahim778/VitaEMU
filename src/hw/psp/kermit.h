@@ -44,8 +44,11 @@ public:
     // `edram` is the 2 MiB at the ARM's 0x1C000000; `memory` is what the banks and the LCD
     // DMA may point into.
     Kermit(Scheduler& scheduler, Diagnostics& diag, std::shared_ptr<Ram> edram, std::vector<PspBus::Memory> memory);
+    ~Kermit() override = default;
     Kermit(const Kermit&) = delete;
     Kermit& operator=(const Kermit&) = delete;
+    Kermit(Kermit&&) = delete;
+    Kermit& operator=(Kermit&&) = delete;
 
     // The core waits for results and memory and has its caches, the graphics engine waits for its textures, and copies
     // take as long as on a PSP: docs/hardware/psp.md, "Time".

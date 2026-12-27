@@ -22,8 +22,11 @@ public:
     static constexpr std::uint32_t kStack = 0x8BFFF000;
 
     PspBench();
+    ~PspBench() = default;
     PspBench(const PspBench&) = delete;
     PspBench& operator=(const PspBench&) = delete;
+    PspBench(PspBench&&) = delete;
+    PspBench& operator=(PspBench&&) = delete;
 
     // A 32-bit little-endian MIPS executable whose segments lie in main memory (by their
     // virtual addresses). Then the core starts at its entry, in kernel mode with all three

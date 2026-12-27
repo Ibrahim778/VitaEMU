@@ -77,21 +77,22 @@ struct Texture {
     Shares for_four, for_fewer;  // of a query for all four, and of one for fewer
     Share share(As as, bool partial) const {
         const Shares& of = partial ? for_fewer : for_four;
-        return as == As::Half || (as == As::Stored && raw_bits == 16) ? of.halves
-               : as == As::Stored && raw_bits == 8                    ? Share{}
-                                                                      : of.floats;
+        if (as == As::Half || (as == As::Stored && raw_bits == 16))
+            return of.halves;
+        return as == As::Stored && raw_bits == 8 ? Share{} : of.floats;
     }
     // How many registers so many values take
-    unsigned registers(As as, unsigned values) const {
-        const unsigned bits = as == As::Half ? 16 : as == As::Float ? 32 : raw_bits;
-        return (values * bits + 31) / 32;
-    }
+    unsigned registers(As as, unsigned values) const { return (values * bits_as(as) + 31) / 32; }
     // Sampled values as the registers that hold them. Gives how many.
     unsigned registers(As as, const Share& share, const float (*from)[64], std::uint32_t (*out)[64],
                        unsigned count) const;
 
     // Cube maps: the face that the direction points at, and the place in it
-    static void cube_place(float x, float y, float z, unsigned& face, float& u, float& v);
+    struct CubePlace {
+        unsigned face;
+        float u, v;
+    };
+    static CubePlace cube_place(float x, float y, float z);
     const Texture& face(unsigned n) const { return n ? sides[n - 1] : *this; }
     // The level where a program gives the ways to the next pixel and to the next line, in widths of a face
     float cube_level(const float (&d)[3], const float (&across)[3], const float (&down)[3]) const;
@@ -116,7 +117,10 @@ struct Texture {
     unsigned read(As as, const Share& share, const float* at_u, const float* at_v, const float* levels,
                   std::uint32_t (*out)[64], unsigned count) const;
     // The four pixels that would be mixed at a place, line by line, and how much of each. One channel
-    void four_pixels(float at_u, float at_v, float (&values)[4], float (&shares)[4]) const;
+    struct FourPixels {
+        std::array<float, 4> values, shares;
+    };
+    FourPixels four_pixels(float at_u, float at_v) const;
     std::uint32_t pixel(unsigned x, unsigned y) const { return pixels[std::size_t{y} * width + x]; }
     void pixel(unsigned x, unsigned y, unsigned n, float (*out)[64]) const {
         const std::size_t at = std::size_t{y} * width + x;
@@ -125,12 +129,18 @@ struct Texture {
     }
 
 private:
+    // How many bits one value has that is given so
+    unsigned bits_as(As as) const {
+        if (as == As::Half)
+            return 16;
+        return as == As::Float ? 32 : raw_bits;
+    }
     void sample_lanes(const float* at_u, const float* at_v, const float* levels, float (*out)[64],
                       unsigned count) const;
     // What is stored at a place, or mixed there, as `pixels` or as `floats` have it
     std::uint32_t bytes_at(float at_u, float at_v, bool smooth) const;
     // all_whole: 16-bit floats below the least one with all its bits are 0, wherever they come up.
-    void values_at(float at_u, float at_v, bool smooth, bool all_whole, float (&out)[4]) const;
+    std::array<float, 4> values_at(float at_u, float at_v, bool smooth, bool all_whole) const;
     bool mixes_levels() const { return mixes && kind != Kind::Words; }
     float shown_small() const { return mixes_levels() || alone ? 0.0f : -0.5f; }  // from this level on
     bool in_bytes() const { return rim.empty() ? floats.empty() : rim[0].floats.empty(); }
@@ -160,11 +170,12 @@ std::optional<PlainPixels> plain_pixels(const TextureWords& words);
 // them, the first one in the lowest byte.
 namespace texture_blocks {
 // The 16 values of a block of one channel (UBC3's alpha, UBC4, SBC4 and both halves of UBC5 and SBC5)
-void ramp(const std::uint8_t* from, bool is_signed, int (&out)[16]);
-void colours(unsigned kind, const std::uint8_t* from, std::uint32_t (&out)[16]);  // UBC1, 2 or 3
-// PVRT or PVRT II at 4 or 2 bits a pixel: the blocks line by line, the picture they make.
-void pvrt(bool second_kind, bool two_bits, const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across,
-          unsigned down, std::vector<std::uint32_t>& out);
+std::array<int, 16> ramp(const std::uint8_t* from, bool is_signed);
+std::array<std::uint32_t, 16> colours(unsigned kind, const std::uint8_t* from);  // UBC1, 2 or 3
+// The picture that blocks of PVRT or PVRT II at 4 or 2 bits a pixel make, given line by line
+std::vector<std::uint32_t> pvrt(bool second_kind, bool two_bits,
+                                const std::vector<std::array<std::uint32_t, 2>>& stored, unsigned across,
+                                unsigned down);
 }  // namespace texture_blocks
 
 // Textures that were taken apart before, for as long as the memory under them stays the same.
@@ -179,7 +190,7 @@ class TextureCache {
         std::size_t start = 0, size = 0;         // where in the first one it begins
         std::unique_ptr<std::uint8_t[]> copies;  // some of the pages, as they were
         template <typename Work>
-        bool all(Work&& work) const;  // work(done, bytes, length), until one says no
+        bool all(const Work& work) const;  // work(done, bytes, length), until one says no
         bool same(const std::vector<std::uint8_t>& as) const;
         void read(std::vector<std::uint8_t>& to) const;
     };

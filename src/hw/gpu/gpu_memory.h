@@ -33,7 +33,7 @@ public:
 private:
     Addr entry(Addr at) const;
     template <typename Piece>
-    void pieces(std::uint32_t at, std::size_t size, const char* what, Piece&& piece) const;
+    void pieces(std::uint32_t at, std::size_t size, const char* what, const Piece& piece) const;
 
     Bus& bus_;
     Addr directory_;

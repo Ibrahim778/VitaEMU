@@ -11,7 +11,7 @@ constexpr std::size_t kDhcpFixed = 240, kBootpMin = 300;
 
 Mac mac_at(ByteSpan data, std::size_t at) {
     Mac mac;
-    std::copy_n(data.begin() + at, mac.size(), mac.begin());
+    std::ranges::copy(data.subspan(at, mac.size()), mac.begin());
     return mac;
 }
 
@@ -76,7 +76,8 @@ void add_name(Bytes& out, const std::string& name) {
         if (length == 0 || length > 63 || wire > 255)
             break;
         out.push_back(static_cast<std::uint8_t>(length));
-        out.insert(out.end(), name.begin() + at, name.begin() + dot);
+        out.insert(out.end(), name.begin() + static_cast<std::ptrdiff_t>(at),
+                   name.begin() + static_cast<std::ptrdiff_t>(dot));
         at = dot + 1;
     }
     out.push_back(0);
@@ -212,7 +213,7 @@ Reassembly::Result Reassembly::add(const Ipv4& f, Picoseconds now, Bytes& header
         part.data.resize(end);
         part.have.resize((end + 7) / 8);
     }
-    std::ranges::copy(f.payload, part.data.begin() + f.offset);
+    std::ranges::copy(f.payload, part.data.begin() + static_cast<std::ptrdiff_t>(f.offset));
     for (std::size_t block = f.offset / 8; block < (end + 7) / 8; block++)
         part.have[block] = true;
     if (f.offset == 0)
@@ -390,7 +391,8 @@ bool read_dns(ByteSpan data, Dns& out) {
         at += 10;
         if (length > data.size() - at)
             return false;
-        record.data.assign(data.begin() + at, data.begin() + at + length);
+        const ByteSpan bytes = data.subspan(at, length);
+        record.data.assign(bytes.begin(), bytes.end());
         at += length;
         out.answers.push_back(std::move(record));
     }

@@ -58,7 +58,7 @@ void vfp(ArmStep& s, std::uint32_t c) {
     const unsigned n = wide ? bit(c, 7) << 4 | bits(c, 19, 16) : bits(c, 19, 16) << 1 | bit(c, 7);
     const unsigned m = wide ? bit(c, 5) << 4 | bits(c, 3, 0) : bits(c, 3, 0) << 1 | bit(c, 5);
     const auto f = [wide](unsigned x) { return wide ? doubles(x) : single(x & 31); };
-    const unsigned rn = bits(c, 19, 16);
+    const unsigned gpr_n = bits(c, 19, 16);
     const unsigned rt = bits(c, 15, 12);
 
     if ((c & 0x0E00'0000) == 0x0C00'0000) {
@@ -67,15 +67,15 @@ void vfp(ArmStep& s, std::uint32_t c) {
             if (bit(c, 20)) {
                 s.kind = K::FromFloat;
                 s.reads_f = both;
-                s.writes |= r(rt) | r(rn);
+                s.writes |= r(rt) | r(gpr_n);
             } else {
                 s.kind = K::ToFloat;
                 s.writes_f = both;
-                s.reads |= r(rt) | r(rn);
+                s.reads |= r(rt) | r(gpr_n);
             }
             return;
         }
-        s.reads |= r(rn);
+        s.reads |= r(gpr_n);
         const bool load = bit(c, 20);
         if (bit(c, 24) && !bit(c, 21)) {
             s.kind = load ? K::FloatLoad : K::FloatStore;
@@ -94,7 +94,7 @@ void vfp(ArmStep& s, std::uint32_t c) {
         }
         (load ? s.writes_f : s.late_f) |= all;
         if (bit(c, 21))
-            s.base |= r(rn);
+            s.base |= r(gpr_n);
         return;
     }
     if (bit(c, 4)) {  // between one register and another
@@ -109,9 +109,12 @@ void vfp(ArmStep& s, std::uint32_t c) {
             return;
         }
         s.kind = from ? K::FromFloat : K::ToFloat;
-        const std::uint64_t it = !wide                 ? single(n & 31)
-                                 : bit(c, 23) && !from ? doubles(n, bit(c, 21) ? 2 : 1)
-                                                       : doubles(n);
+        const auto moved = [&] {
+            if (!wide)
+                return single(n & 31);
+            return bit(c, 23) && !from ? doubles(n, bit(c, 21) ? 2 : 1) : doubles(n);
+        };
+        const std::uint64_t it = moved();
         if (from) {
             s.reads_f = it;
             s.writes |= r(rt);
@@ -144,7 +147,7 @@ void vfp(ArmStep& s, std::uint32_t c) {
     const std::uint64_t d_single = single(bits(c, 15, 12) << 1 | bit(c, 22));
     const std::uint64_t m_single = single(bits(c, 3, 0) << 1 | bit(c, 5));
     const K convert = wide ? K::DoubleConvert : K::FloatConvert;
-    switch (rn) {
+    switch (gpr_n) {
     case 0: return;  // vmov, vabs
     case 1:
         if (bit(c, 7))
@@ -172,7 +175,7 @@ void vfp(ArmStep& s, std::uint32_t c) {
         return;
     default:
         s.kind = convert;
-        if (rn >= 10)  // fixed point, in place
+        if (gpr_n >= 10)  // fixed point, in place
             s.reads_f = f(d);
         return;
     }
@@ -221,10 +224,8 @@ void vector(ArmStep& s, std::uint32_t c) {
             pick(K::VectorFloatAdd, K::VectorFloatAddQ);
         } else if (op == 15) {
             pick(K::VectorFloatMultiplyAdd, K::VectorFloatMultiplyAddQ);
-        } else if (op == 1 && b && u && size) {
-            s.late_f = s.writes_f;  // vbsl, vbit, vbif
-        } else if (op == 7 && b) {
-            s.late_f = s.writes_f;  // vaba
+        } else if ((op == 1 && b && u && size) || (op == 7 && b)) {
+            s.late_f = s.writes_f;  // vbsl, vbit, vbif; vaba
         }
         return;
     }
@@ -360,7 +361,11 @@ void vector_memory(ArmStep& s, std::uint32_t c) {
         if (!every && load)
             s.late_f = all;
     }
-    s.kind = load ? (apart > 2 ? K::VectorLoadApart : K::VectorLoad) : apart > 2 ? K::VectorStoreApart : K::VectorStore;
+    if (apart > 2) {
+        s.kind = load ? K::VectorLoadApart : K::VectorStoreApart;
+    } else {
+        s.kind = load ? K::VectorLoad : K::VectorStore;
+    }
     s.registers = static_cast<std::uint8_t>(count);
     s.reads |= r(rn);
     (load ? s.writes_f : s.late_f) |= all;
@@ -509,7 +514,7 @@ ArmStep arm(std::uint32_t c, std::uint32_t address) {
             s.writes = r(14);
         } else if ((c & 0xFFF0'0000) == 0xF570'0000) {
             s.kind = K::Barrier;
-        } else if ((c & 0xFC30'0000) == 0xF410'0000 || (c & 0xFC30'0000) == 0xF510'0000) {
+        } else if ((c & 0xFC30'0000) == 0xF410'0000) {
             s.kind = K::Preload;
             s.reads = r(rn);
         } else {

@@ -29,7 +29,7 @@
 
 namespace vitaemu {
 
-struct RunRequest {
+struct RunRequest {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
     std::uint64_t max_instructions = 2'000'000'000;
     std::optional<Picoseconds> time_limit;  // on the machine's clock
     std::vector<Channel> trace;             // channels to print as they happen

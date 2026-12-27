@@ -155,6 +155,7 @@ std::uint16_t BatteryChip::word(std::uint8_t number) const {
     case kChargeState: return static_cast<std::uint16_t>(b.percent);
     case kHealth: return static_cast<std::uint16_t>(kHealthMeasured << 8 | std::min(b.health, 100u));
     case kData: return kDataVersion;
+    default: break;
     }
     throw UnmappedOffset(kBattery, number);
 }

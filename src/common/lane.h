@@ -16,13 +16,15 @@ public:
     Lane() = default;
     Lane(const Lane&) = delete;
     Lane& operator=(const Lane&) = delete;
+    Lane(Lane&&) = delete;
+    Lane& operator=(Lane&&) = delete;
     ~Lane();  // does all that was posted
 
     void post(std::function<void()> job);
     void finish();  // returns when nothing is left to do
 
 private:
-    void work() noexcept;
+    void work();
 
     std::mutex mutex_;
     std::condition_variable more_, idle_;

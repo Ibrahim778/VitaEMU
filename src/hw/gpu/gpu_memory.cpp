@@ -40,7 +40,7 @@ std::optional<Addr> GpuMemory::physical(std::uint32_t at) const {
 }
 
 template <typename Piece>
-void GpuMemory::pieces(std::uint32_t at, std::size_t size, const char* what, Piece&& piece) const {
+void GpuMemory::pieces(std::uint32_t at, std::size_t size, const char* what, const Piece& piece) const {
     for (std::size_t done = 0; done < size;) {
         const std::uint32_t here = at + static_cast<std::uint32_t>(done);
         const std::size_t length = std::min<std::size_t>(size - done, 0x1000 - (here & 0xFFF));

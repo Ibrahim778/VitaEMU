@@ -29,6 +29,8 @@ public:
     ~FlushDenormals() { __builtin_arm_wsr64("fpcr", before_); }
     FlushDenormals(const FlushDenormals&) = delete;
     FlushDenormals& operator=(const FlushDenormals&) = delete;
+    FlushDenormals(FlushDenormals&&) = delete;
+    FlushDenormals& operator=(FlushDenormals&&) = delete;
 
 private:
     std::uint64_t before_;
@@ -37,6 +39,8 @@ private:
     ~FlushDenormals() { _mm_setcsr(before_); }
     FlushDenormals(const FlushDenormals&) = delete;
     FlushDenormals& operator=(const FlushDenormals&) = delete;
+    FlushDenormals(FlushDenormals&&) = delete;
+    FlushDenormals& operator=(FlushDenormals&&) = delete;
 
 private:
     unsigned before_;
@@ -117,7 +121,7 @@ struct DepthRow {
     bool stays;             // what passes does not leave its depth there
     // Of a pixel: worked out in full, then cut off
     float depth_at(unsigned n) const {
-        const double all = plane.start + plane.down * y + plane.across * (n + x);
+        const double all = plane.start + plane.down * y + plane.across * (static_cast<float>(n) + x);
         return static_cast<float>(std::bit_cast<double>(std::bit_cast<std::uint64_t>(all) & ~((1ull << 29) - 1)));
     }
 };
@@ -152,7 +156,7 @@ inline constexpr float kMostExp2 = 129.0f, kLeastExp2 = -152.0f;  // from here o
 
 #if VITAEMU_EIGHTS
 template <class Slow>
-VITAEMU_AVX2 VITAEMU_ALWAYS __m128i rarely(__m128i mask, __m128i usual, Slow&& slow) {
+VITAEMU_AVX2 VITAEMU_ALWAYS __m128i rarely(__m128i mask, __m128i usual, const Slow& slow) {
     if (!_mm_testz_si128(mask, mask)) [[unlikely]]
         return slow();
     return usual;

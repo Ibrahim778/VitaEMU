@@ -28,11 +28,9 @@ std::uint64_t with_word(std::uint64_t whole, bool high, std::uint32_t word) {
     return high ? (whole & 0xFFFFFFFF) | std::uint64_t{word} << 32 : (whole & ~std::uint64_t{0xFFFFFFFF}) | word;
 }
 
-}  // namespace
-
 // Megahertz of the clock a control word chooses; 0: there is none, and it does not tick. Nothing:
 // not modelled. Those are the displays' frames, lines and pixels and the audio clock, which no module asks for.
-static std::optional<std::uint32_t> clock_of(std::uint32_t control) {
+std::optional<std::uint32_t> clock_of(std::uint32_t control) {
     switch (control >> 20 & 0xF) {
     case 0: return 222;
     case 1: return 37;
@@ -52,6 +50,8 @@ static std::optional<std::uint32_t> clock_of(std::uint32_t control) {
     default: return 0;
     }
 }
+
+}  // namespace
 
 SocTimer::SocTimer(std::string name, Kind kind, Diagnostics& diag, Scheduler& scheduler,
                    std::function<Picoseconds()> now)

@@ -69,6 +69,8 @@ public:
     ~Sha256Stream();
     Sha256Stream(Sha256Stream&&) noexcept;
     Sha256Stream& operator=(Sha256Stream&&) noexcept;
+    Sha256Stream(const Sha256Stream&) = delete;
+    Sha256Stream& operator=(const Sha256Stream&) = delete;
     void update(ByteSpan data);
     Bytes finish();  // 32 bytes; the stream cannot be used afterwards
 
@@ -90,6 +92,8 @@ public:
     static Random from_seed(ByteSpan seed);  // reproducible: same seed, same output
     Random(Random&&) noexcept;
     Random& operator=(Random&&) noexcept;
+    Random(const Random&) = delete;
+    Random& operator=(const Random&) = delete;
     ~Random();
     void fill(std::span<std::uint8_t> out);
     Bytes bytes(std::size_t n);
@@ -129,7 +133,8 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus);
 struct EcCurve {
     Bytes p, a, b, n, g;
 };
-// scalar * point. Empty if the point is not on the curve or the scalar is not in [1, n).
+// scalar * point, as long as the point, or as the curve's numbers if those are longer. Empty if
+// the point is not on the curve or the scalar is not in [1, n).
 // Throws std::invalid_argument for numbers that are no curve.
 Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point);
 // ECDSA (FIPS 186-4) over `hash`; rs is r then s, each half.

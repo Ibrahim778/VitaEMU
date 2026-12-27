@@ -83,7 +83,7 @@ fs::file_time_type from_kit(std::uint64_t time) {
 
 std::string utf8(const fs::path& path) {
     const std::u8string s = path.u8string();
-    return std::string(s.begin(), s.end());
+    return {s.begin(), s.end()};
 }
 
 // Names that Windows does not take as they are written, or takes for a device.
@@ -404,7 +404,11 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
         if (File* file = numbered()) {
             file->stream.clear();
             file->stream.close();
-            result = file->failed ? file->failed : file->stream ? 0 : kInputOutput;
+            if (file->failed) {
+                result = file->failed;
+            } else {
+                result = file->stream ? 0 : kInputOutput;
+            }
             files_.erase(static_cast<int>(rd32(request, kFront)));
         }
         break;
@@ -459,7 +463,10 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
     }
     case kOpenFolder: {
         int number = 0;
-        if (named(24) && (result = open_folder(path, number)) == 0)
+        if (!named(24))
+            break;
+        result = open_folder(path, number);
+        if (result == 0)
             append32(body, static_cast<std::uint32_t>(number));
         break;
     }
@@ -516,7 +523,7 @@ std::vector<Bytes> KitFiles::answer(ByteSpan request) {
     case kRename: {
         if (!named(24) || !changes())
             break;
-        const fs::path& from = path;
+        const fs::path from = std::exchange(path, {});  // the next name goes there
         if (!named(at))
             break;
         if (from == folder_ || path == folder_) {

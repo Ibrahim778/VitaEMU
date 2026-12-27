@@ -8,7 +8,15 @@
 
 namespace vitaemu {
 
-using namespace ge;
+namespace cmd = ge::cmd;
+using ge::Clip;
+using ge::component;
+using ge::kCurveType;
+using ge::kMostVertices;
+using ge::Primitive;
+using ge::Screen;
+using ge::size_of;
+using ge::Source;
 
 struct Ge::Lights {
     struct One {
@@ -504,8 +512,10 @@ void Ge::assemble(const Format& f, const std::vector<Source>& source, const std:
     make_state(f.through);
     const bool flat = !on(cmd::shade);
     // Which way round a triangle must be to be seen: none in through mode or when clearing.
-    const bool culled = patched ? on(cmd::pce) : on(cmd::bce);
-    unsigned cull = culled && !f.through && !on(cmd::cmode) ? (arg(cmd::cull) & 1 ? 2 : 1) : 0;
+    const bool culled = (patched ? on(cmd::pce) : on(cmd::bce)) && !f.through && !on(cmd::cmode);
+    unsigned cull = 0;
+    if (culled)
+        cull = arg(cmd::cull) & 1 ? 2 : 1;
     if (cull && patched && on(cmd::pface))
         cull = 3 - cull;
 
@@ -676,10 +686,10 @@ void Ge::bounding_box(std::uint32_t a) {
         return;
     const Format f = vertex_format();
     const std::vector<Source> source = fetch_all(f, count);
-    const float left = static_cast<float>(arg(cmd::scissor1) & 0x3FF);
-    const float top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
-    const float right = static_cast<float>((arg(cmd::scissor2) & 0x3FF) + 1);
-    const float bottom = static_cast<float>((arg(cmd::scissor2) >> 10 & 0x3FF) + 1);
+    const auto left = static_cast<float>(arg(cmd::scissor1) & 0x3FF);
+    const auto top = static_cast<float>(arg(cmd::scissor1) >> 10 & 0x3FF);
+    const auto right = static_cast<float>((arg(cmd::scissor2) & 0x3FF) + 1);
+    const auto bottom = static_cast<float>((arg(cmd::scissor2) >> 10 & 0x3FF) + 1);
     unsigned all = 0x3F;
     for (const Source& s : source) {
         unsigned out = 0;
@@ -853,7 +863,7 @@ void Ge::patch(std::uint32_t a, bool spline) {
             }
         }
     }
-    assemble(f, grid, order, kind == 2 ? 0 : kind == 1 ? 1 : 3, true);
+    assemble(f, grid, order, kCurveType[kind], true);
 }
 
 }  // namespace vitaemu

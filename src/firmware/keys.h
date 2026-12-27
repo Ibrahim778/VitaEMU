@@ -22,7 +22,7 @@ struct KeyIv {
     bool operator==(const KeyIv&) const = default;
 };
 
-class KeyStore {
+class KeyStore {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
 public:
     // Loads every sceutils key file in the directory. Throws std::runtime_error if the
     // directory holds none. Entries the parser cannot read are skipped, one warning each.
@@ -47,9 +47,9 @@ public:
 
 private:
     struct Entry {
-        KeyType key_type;
-        SceType sce_type;
-        SelfType self_type;
+        KeyType key_type{};
+        SceType sce_type{};
+        SelfType self_type{};
         int keyrev = 0;
         std::uint64_t minver = 0, maxver = 0;
         KeyIv value;

@@ -12,7 +12,11 @@ namespace vitaemu {
 class K0rI2c {
 public:
     K0rI2c(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rI2c() = default;
     K0rI2c(const K0rI2c&) = delete;
+    K0rI2c& operator=(const K0rI2c&) = delete;
+    K0rI2c(K0rI2c&&) = delete;
+    K0rI2c& operator=(K0rI2c&&) = delete;
 
     // `address`: the byte that writes to it (even). The chip must outlive the bus. It
     // acknowledges its address and every byte: one it does not know stops the run.

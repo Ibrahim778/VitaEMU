@@ -14,6 +14,15 @@ namespace vitaemu {
 
 enum class Access { Read, Write, Execute };
 
+// As the report of a fault names it.
+constexpr const char* access_name(Access access) {
+    switch (access) {
+    case Access::Read: return "read";
+    case Access::Write: return "write";
+    default: return "fetch";
+    }
+}
+
 // An access nothing answers: an unmapped address, one that straddles two mappings, or
 // a device offset the device does not model.
 struct BusFault {
@@ -33,6 +42,8 @@ public:
     ~Ram();
     Ram(const Ram&) = delete;
     Ram& operator=(const Ram&) = delete;
+    Ram(Ram&&) = delete;
+    Ram& operator=(Ram&&) = delete;
     std::span<std::uint8_t> bytes() { return {data_, size_}; }
     ByteSpan bytes() const { return {data_, size_}; }
 

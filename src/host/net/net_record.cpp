@@ -54,7 +54,12 @@ public:
         };
     }
 
-    ~Recorder() override {
+    Recorder(const Recorder&) = delete;
+    Recorder& operator=(const Recorder&) = delete;
+    Recorder(Recorder&&) = delete;
+    Recorder& operator=(Recorder&&) = delete;
+
+    ~Recorder() override {  // NOLINT(bugprone-exception-escape): only for lack of memory, which may end the program
         detached();
         inside_->on_frame = nullptr;
         if (file_)
@@ -136,6 +141,15 @@ private:
     std::deque<bool> loose_;  // of the frames on their way to the console: not set by one of its own
 };
 
+const char* kind_name(std::uint8_t kind) {
+    switch (kind) {
+    case kFromConsole: return "a frame from the console";
+    case kToConsole: return "a frame to the console";
+    case kAttached: return "the cable going in";
+    default: return "the cable coming out";
+    }
+}
+
 struct Record {
     Picoseconds at;
     std::uint8_t kind;
@@ -172,7 +186,8 @@ std::vector<Record> read(const std::filesystem::path& file) {
         if ((kind == kAttached) == in_cable || ((kind == kAttached || kind == kDetached) && length))
             refuse("broken");
         in_cable = kind != kDetached;
-        out.push_back({moment, kind, set, Bytes(all.begin() + at, all.begin() + at + length)});
+        const auto from = all.begin() + static_cast<std::ptrdiff_t>(at);
+        out.push_back({moment, kind, set, Bytes(from, from + static_cast<std::ptrdiff_t>(length))});
         at += length;
     }
     return out;
@@ -185,6 +200,10 @@ public:
         : records_(std::move(records)), stop_(std::move(stop)), trace_(std::move(trace)) {}
 
     ~Replay() override { cancel(); }
+    Replay(const Replay&) = delete;
+    Replay& operator=(const Replay&) = delete;
+    Replay(Replay&&) = delete;
+    Replay& operator=(Replay&&) = delete;
 
     void attached(Scheduler& scheduler, Turn turn) override {
         detached();
@@ -261,11 +280,7 @@ private:
     // Which record, never what is in it.
     std::string describe(std::size_t n) const {
         const Record& r = records_[n];
-        const char* kind = r.kind == kFromConsole ? "a frame from the console"
-                           : r.kind == kToConsole ? "a frame to the console"
-                           : r.kind == kAttached  ? "the cable going in"
-                                                  : "the cable coming out";
-        std::string out = "record " + std::to_string(n + 1) + " (" + kind + " at " + moment(r.at);
+        std::string out = "record " + std::to_string(n + 1) + " (" + kind_name(r.kind) + " at " + moment(r.at);
         if (r.kind == kFromConsole || r.kind == kToConsole)
             out += ", " + std::to_string(r.data.size()) + " bytes";
         return out + ")";

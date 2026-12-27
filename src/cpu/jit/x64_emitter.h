@@ -146,7 +146,7 @@ public:
     void sign8(Reg to, Reg from) { rr(false, 0x0FBE, to, from, from >= rsp); }
     void sign16(Reg to, Reg from) { rr(false, 0x0FBF, to, from); }
     void sign32(Reg to, Reg from) { rr(true, 0x63, to, from); }  // to 64 bits
-    void swap(Reg a, Reg b) { rr(false, 0x87, a, b); }
+    void swap(Reg a, Reg b) { rr(false, 0x87, a, b); }  // NOLINT(bugprone-exception-escape): XCHG, which needs room
 
     // ---- arithmetic
     void alu(Alu op, Reg to, Reg from) { rr(false, 0x03 | static_cast<unsigned>(op) << 3, to, from); }
@@ -165,7 +165,11 @@ public:
     void alu(Alu op, Mem m, std::uint32_t v) {
         const bool small = static_cast<std::int32_t>(v) == static_cast<std::int8_t>(v);
         rm(0, false, {static_cast<std::uint8_t>(small ? 0x83 : 0x81)}, static_cast<Reg>(op), m, false, small ? 1 : 4);
-        small ? byte(static_cast<std::uint8_t>(v)) : word(v);
+        if (small) {
+            byte(static_cast<std::uint8_t>(v));
+        } else {
+            word(v);
+        }
     }
     // On the lowest 8 or 16 bits, for their flags; the rest of `to` is nobody's business.
     void alu8(Alu op, Reg to, Reg from) {
@@ -393,9 +397,23 @@ private:
         rex(wide, reg, index, base);
         opcode(op);
     }
+    // The numbers by which VEX names the first bytes of an opcode, and its prefix.
+    static unsigned vex_map(std::uint32_t op) {
+        if (op <= 0xFFFF)
+            return 1;
+        return (op >> 8 & 0xFF) == 0x38 ? 2 : 3;
+    }
+    static unsigned vex_prefix(std::uint8_t prefix) {
+        switch (prefix) {
+        case 0x66: return 1;
+        case 0xF3: return 2;
+        case 0xF2: return 3;
+        default: return 0;
+        }
+    }
     void vex(Wide i, unsigned reg, unsigned first, unsigned index, unsigned base, bool half) {
-        const unsigned map = i.op > 0xFFFF ? ((i.op >> 8 & 0xFF) == 0x38 ? 2 : 3) : 1;
-        const unsigned prefix = i.prefix == 0x66 ? 1 : i.prefix == 0xF3 ? 2 : i.prefix == 0xF2 ? 3 : 0;
+        const unsigned map = vex_map(i.op);
+        const unsigned prefix = vex_prefix(i.prefix);
         const unsigned rest = (~first & 15) << 3 | (half ? 0 : 4) | prefix;
         if (map == 1 && !i.w && index < 8 && base < 8) {
             byte(0xC5);
@@ -421,11 +439,15 @@ private:
             byte(b);
         operand(reg, m);
     }
+    // How a displacement is written: not at all, as a byte or as a word.
+    static unsigned displacement_mode(Mem m) {
+        if (m.disp == 0 && (m.base & 7) != rbp)
+            return 0;
+        return m.disp == static_cast<std::int8_t>(m.disp) ? 1 : 2;
+    }
     void operand(unsigned reg, Mem m) {
         const bool indexed = m.index != none || (m.base & 7) == rsp;
-        const unsigned mod = m.disp == 0 && (m.base & 7) != rbp           ? 0
-                             : m.disp == static_cast<std::int8_t>(m.disp) ? 1
-                                                                          : 2;
+        const unsigned mod = displacement_mode(m);
         byte(mod << 6 | (reg & 7) << 3 | (indexed ? 4 : m.base & 7));
         if (indexed)
             byte(static_cast<unsigned>(m.scale) << 6 | (m.index == none ? 4 : m.index & 7) << 3 | (m.base & 7));
@@ -438,7 +460,11 @@ private:
     void alu_number(bool wide, Alu op, Reg to, std::uint32_t v) {
         const bool small = static_cast<std::int32_t>(v) == static_cast<std::int8_t>(v);
         rr(wide, small ? 0x83 : 0x81, static_cast<Reg>(op), to);
-        small ? byte(static_cast<std::uint8_t>(v)) : word(v);
+        if (small) {
+            byte(static_cast<std::uint8_t>(v));
+        } else {
+            word(v);
+        }
     }
     void shift_by(bool wide, Shift op, Reg r, unsigned by) {
         if (by == 0)
@@ -449,7 +475,11 @@ private:
     std::uint8_t* distance(Label& l) {
         std::uint8_t* const n = at_;
         word(0);
-        l.at ? set_jump(n, l.at) : l.waiting.push_back(n);
+        if (l.at) {
+            set_jump(n, l.at);
+        } else {
+            l.waiting.push_back(n);
+        }
         return n;
     }
     std::uint8_t* distance(const std::uint8_t* to) {

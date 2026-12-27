@@ -27,6 +27,10 @@ public:
     UsbHostPorts(std::string name, Bus& memory, Diagnostics& diag, Scheduler& scheduler,
                  std::function<Picoseconds()> now);
     ~UsbHostPorts() override;
+    UsbHostPorts(const UsbHostPorts&) = delete;
+    UsbHostPorts& operator=(const UsbHostPorts&) = delete;
+    UsbHostPorts(UsbHostPorts&&) = delete;
+    UsbHostPorts& operator=(UsbHostPorts&&) = delete;
     // The one device at the port, or nullptr. It stays there over a reset of the unit, and
     // outlives it or is taken out first. The controller uses its on_change.
     void plug(UsbLink* device);

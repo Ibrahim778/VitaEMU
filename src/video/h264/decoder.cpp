@@ -49,13 +49,14 @@ void surroundings(State& s) {
         return;
     const auto take = [&](int list, int cell, const MbInfo* m, int block) {
         const int quarter = block / 8 * 2 + block % 4 / 2;
-        int ref = m ? m->ref[list][quarter] : kNoPartition;
+        int ref = m ? int{m->ref[list][quarter]} : kNoPartition;
         int x = m ? m->mv[list][block][0] : 0;
         int y = m ? m->mv[list][block][1] : 0;
         int dx = m ? m->mvd[list][block][0] : 0;
         int dy = m ? m->mvd[list][block][1] : 0;
         const bool field = m && (m->flags & kFieldMb);
-        c.refgt[list][cell] = ref > (field && !s.field_mb ? 1 : 0) && !(m->direct >> quarter & 1);
+        c.refgt[list][cell] =
+            static_cast<std::int8_t>(ref > (field && !s.field_mb ? 1 : 0) && !(m->direct >> quarter & 1));
         if (m && field != s.field_mb) {
             if (s.field_mb) {
                 y /= 2;  // toward zero
@@ -134,12 +135,12 @@ void keep(State& s) {
     for (int i = 0; i < 16; i++) {
         const int quarter = i / 8 * 2 + i % 4 / 2;
         const int list = info.ref[0][quarter] >= 0 ? 0 : 1;
-        out.mv[i][0] = intra ? 0 : info.mv[list][i][0];
-        out.mv[i][1] = intra ? 0 : info.mv[list][i][1];
+        out.mv[i][0] = intra ? std::int16_t{0} : info.mv[list][i][0];
+        out.mv[i][1] = intra ? std::int16_t{0} : info.mv[list][i][1];
     }
     for (int q = 0; q < 4; q++) {
         const int list = info.ref[0][q] >= 0 ? 0 : 1;
-        out.index[q] = intra ? -1 : info.ref[list][q];
+        out.index[q] = intra ? kNoReference : info.ref[list][q];
         out.reference[q] = intra ? 0 : info.refid[list][q];
     }
 }
@@ -147,7 +148,7 @@ void keep(State& s) {
 void pcm(State& s) {
     const std::uint8_t* from = s.mb.pcm;
     for (int plane = 0; plane < 3; plane++) {
-        const Plane& p = plane == 0 ? s.y : plane == 1 ? s.cb : s.cr;
+        const Plane& p = s.plane(plane);
         const int size = plane ? 8 : 16;
         for (int y = 0; y < size; y++, from += size) {
             std::memcpy(p.data + static_cast<std::ptrdiff_t>(s.mby * size + y) * p.stride + s.mbx * size, from,
@@ -180,7 +181,11 @@ void place(State& s, unsigned bottom, bool field) {
     const int y = static_cast<int>(py);
     s.bottom = bottom;
     s.field_mb = s.set.field || field;
-    s.parity = s.set.field ? s.set.bottom : field ? bottom : 0;
+    if (s.set.field) {
+        s.parity = s.set.bottom;
+    } else {
+        s.parity = field ? bottom : 0;
+    }
     s.mbx = px;
     s.index = (s.set.mbaff ? py * 2 + bottom : py) * s.width + px;
     s.mby = s.set.mbaff && !field ? py * 2 + bottom : py;
@@ -328,10 +333,8 @@ bool decode(State& s) {
     }
 
     if (info.flags & kIntra) {
-        for (auto& list : info.ref) {
-            for (int q = 0; q < 4; q++)
-                list[q] = kNoReference;
-        }
+        for (auto& list : info.ref)
+            std::ranges::fill(list, kNoReference);
     } else {
         predict_motion(s);
     }
@@ -364,6 +367,8 @@ Decoder& Decoder::operator=(const Decoder& other) {
     s_->cabac.rebase(s_->rbsp.data());
     return *this;
 }
+Decoder::Decoder(Decoder&&) noexcept = default;
+Decoder& Decoder::operator=(Decoder&&) noexcept = default;
 
 void Decoder::begin_picture() {
     s_->first_number = s_->number + 1;
@@ -416,18 +421,12 @@ void Decoder::begin_slice(const SliceSetup& setup, const SliceData& data) {
             Ref& r = s.refs[list][i];
             const Reference& ref = setup.list[list][i];
             r = {};
-            if (i >= setup.references[list] || !ref.picture ||
-                list >= (setup.type == SliceType::B   ? 2
-                         : setup.type == SliceType::P ? 1
-                                                      : 0))
+            if (i >= setup.references[list] || !ref.picture || list >= list_count(setup.type))
                 continue;
             const Picture& p = *ref.picture;
             const std::uint8_t structure = setup.field ? ref.structure : static_cast<std::uint8_t>(kFrame);
             require(structure == kTop || structure == kBottom || !setup.field, "a field's list names frames");
-            r = {&p, structure, p.id * 4 + structure,
-                 structure == kTop      ? p.top_order
-                 : structure == kBottom ? p.bottom_order
-                                        : std::min(p.top_order, p.bottom_order)};
+            r = {&p, structure, p.id * 4 + structure, order_of(p, structure)};
         }
     }
     prepare_scales(s);
@@ -494,14 +493,12 @@ void place_of(const State& s, unsigned address, unsigned& x, unsigned& y) {
 }
 
 // The planes of a picture as the slice sees it: of a field picture, its field.
-void views(const State& s, const Picture& p, Plane (&planes)[3]) {
+std::array<Plane, 3> views(const State& s, const Picture& p) {
     const bool field = s.set.field;
     const auto view = [&](std::uint8_t* data, int stride) {
         return Plane{data + (field && s.set.bottom ? stride : 0), field ? stride * 2 : stride};
     };
-    planes[0] = view(p.luma, p.stride);
-    planes[1] = view(p.cb, p.chroma_stride);
-    planes[2] = view(p.cr, p.chroma_stride);
+    return {view(p.luma, p.stride), view(p.cb, p.chroma_stride), view(p.cr, p.chroma_stride)};
 }
 
 }  // namespace
@@ -511,8 +508,7 @@ void Decoder::deblock() {
     if (s.set.disable_deblocking == 1)
         return;
     const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
-    Plane planes[3];
-    views(s, *s.set.current, planes);
+    const std::array<Plane, 3> planes = views(s, *s.set.current);
     for (unsigned a = s.first_address; a < s.first_address + s.good; a++) {
         unsigned x;
         unsigned y;
@@ -524,10 +520,8 @@ void Decoder::deblock() {
 void Decoder::deblock_into(Picture& out) {
     State& s = *s_;
     const SliceInfo slice{static_cast<std::uint8_t>(s.set.disable_deblocking), s.set.alpha_offset, s.set.beta_offset};
-    Plane from[3];
-    Plane to[3];
-    views(s, *s.set.current, from);
-    views(s, out, to);
+    const std::array<Plane, 3> from = views(s, *s.set.current);
+    const std::array<Plane, 3> to = views(s, out);
     for (; s.copied < s.good; s.copied++) {
         unsigned x;
         unsigned y;

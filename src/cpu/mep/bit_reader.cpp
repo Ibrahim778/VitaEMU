@@ -56,7 +56,9 @@ bool BitReader::execute(std::uint16_t code, std::uint32_t& rn, std::uint32_t rm)
 
 void BitReader::push(std::uint32_t& wanted, std::uint8_t byte) {
     const std::uint32_t before = reg_[kStatus] & kLast;
-    std::uint32_t now = byte ? kOther : before == kZero || before == kZeros ? kZeros : kZero;
+    std::uint32_t now = kOther;
+    if (!byte)
+        now = before == kZero || before == kZeros ? kZeros : kZero;
     if (before == kZeros && byte == 1 && (reg_[kControl] & kFindStarts))
         now = kStart;
     reg_[kStatus] = (reg_[kStatus] & ~kLast) | now;

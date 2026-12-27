@@ -53,7 +53,7 @@ void KitPort::hang_up(const std::string& why) {
 
 void KitPort::look() {
     if (pc_)
-        serve();
+        serve(*pc_);
     while (std::optional<NetStream> caller = listener_.accept()) {
         if (pc_)
             continue;  // one at a time: this one is closed again
@@ -63,12 +63,12 @@ void KitPort::look() {
     }
 }
 
-void KitPort::serve() {
+void KitPort::serve(NetStream& pc) {
     try {
         while (cp_->on_the_way() < kEnough) {
             if (const std::optional<Bytes> packet = deci4p::take_packet(in_)) {
                 cp_->from_pc(*packet);
-            } else if (!pc_->receive(in_, deci4p::kLargest)) {
+            } else if (!pc.receive(in_, deci4p::kLargest)) {
                 break;
             }
         }
@@ -78,13 +78,13 @@ void KitPort::serve() {
     }
     std::size_t sent = 0;
     while (sent < out_.size()) {
-        const std::size_t took = pc_->send(ByteSpan(out_).subspan(sent));
+        const std::size_t took = pc.send(ByteSpan(out_).subspan(sent));
         if (!took)
             break;
         sent += took;
     }
     out_.erase(out_.begin(), out_.begin() + static_cast<std::ptrdiff_t>(sent));
-    if (pc_->state() == NetStream::State::Closed && cp_->on_the_way() < kEnough) {
+    if (pc.state() == NetStream::State::Closed && cp_->on_the_way() < kEnough) {
         hang_up("the PC has gone");
         return;
     }

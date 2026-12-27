@@ -106,7 +106,7 @@ private:
     std::size_t name_of_library() const {
         static constexpr char kName[] = "SceMsifForDriver";
         const auto from = memory_.begin() + static_cast<std::ptrdiff_t>(start_);
-        const auto to = from + std::min(kMostModule, memory_.size() - start_);
+        const auto to = from + static_cast<std::ptrdiff_t>(std::min(kMostModule, memory_.size() - start_));
         const auto it = std::search(from, to, std::begin(kName), std::end(kName));
         return it == to ? 0 : static_cast<std::size_t>(it - memory_.begin());
     }

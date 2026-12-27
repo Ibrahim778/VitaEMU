@@ -16,6 +16,8 @@ public:
     NetStream() = default;  // closed
     NetStream(NetStream&& other) noexcept;
     NetStream& operator=(NetStream&& other) noexcept;
+    NetStream(const NetStream&) = delete;
+    NetStream& operator=(const NetStream&) = delete;
     ~NetStream() { close(); }
 
     // Starts a connection to 127.0.0.1. state() tells how it went.
@@ -43,6 +45,8 @@ public:
     NetListener() = default;
     NetListener(const NetListener&) = delete;
     NetListener& operator=(const NetListener&) = delete;
+    NetListener(NetListener&&) = delete;
+    NetListener& operator=(NetListener&&) = delete;
     ~NetListener() { close(); }
 
     // Listens on 127.0.0.1; port 0 lets the system choose. False if it cannot.

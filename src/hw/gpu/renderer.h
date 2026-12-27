@@ -36,6 +36,10 @@ public:
     // workers: how many host threads draw; 0 for as many as suit this PC. The picture is the same.
     explicit Renderer(Bus& bus, unsigned workers = 0);
     ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+    Renderer(Renderer&&) = delete;
+    Renderer& operator=(Renderer&&) = delete;
     void reset();
     // A page of geometry memory that the tiler needs: before which shape of which of the draws that its
     // target has so far, after how many of the clocks, for which core and which part of the picture.
@@ -159,13 +163,13 @@ private:
                     bool behind = false, unsigned samples = 1);
     // depth_step: the unit of a depth bias
     static void set_up(const Draw& draw, unsigned number, Picture& picture, Hand& hand);
-    void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
+    static void prepare(Job& job, Hand& hand);  // its triangles, from the vertices
     void draw_picture(Job& job, Hand& hand);
     void hand_over(std::unique_ptr<Job> job);
     void wait_for(std::uint64_t picture);
     void draw_jobs(bool quick);  // what the other threads do
     void number_looks(Job& job);
-    void draw_tile(const Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;
+    void draw_tile(Picture& picture, unsigned x, unsigned y, Tile& tile, KeptTiles* kept) const;
 
     Bus& bus_;
     std::map<std::array<std::uint32_t, 2>, Target> targets_;  // by the address space and what names it there

@@ -37,7 +37,7 @@ namespace eights {
 // for each of the eight that is not in it.
 VITAEMU_AVX2 VITAEMU_ALWAYS bool any(__m256i mask) { return !_mm256_testz_si256(mask, mask); }
 template <class Slow>
-VITAEMU_AVX2 VITAEMU_ALWAYS __m256i rarely(__m256i mask, __m256i usual, Slow&& slow) {
+VITAEMU_AVX2 VITAEMU_ALWAYS __m256i rarely(__m256i mask, __m256i usual, const Slow& slow) {
     if (any(mask)) [[unlikely]]
         return slow();
     return usual;

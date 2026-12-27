@@ -21,6 +21,13 @@ constexpr Shape kBSub[13] = {{0, 4, 1, 1}, {1, 1, 2, 2}, {2, 1, 2, 2}, {3, 1, 2,
 constexpr std::uint8_t kHalves[9][2] = {{1, 1}, {2, 2}, {1, 2}, {2, 1}, {1, 3}, {2, 3}, {3, 1}, {3, 2}, {3, 3}};
 constexpr unsigned kPIntra = 5, kBIntra = 23, kIPcm = 25;
 
+// How many mb_type values of a slice of this type come before the intra ones.
+unsigned inter_types(SliceType type) {
+    if (type == SliceType::I)
+        return 0;
+    return type == SliceType::P ? kPIntra : kBIntra;
+}
+
 unsigned limited(std::uint32_t value, unsigned most) {
     if (value > most)
         throw BrokenStream{};
@@ -39,12 +46,7 @@ void fill(T* cache, int x, int y, int w, int h, T value) {
 
 struct Cavlc {
     State& s;
-    unsigned mb_type() {
-        const unsigned most = s.set.type == SliceType::I   ? kIPcm
-                              : s.set.type == SliceType::P ? kPIntra + kIPcm
-                                                           : kBIntra + kIPcm;
-        return limited(s.bits.ue(), most);
-    }
+    unsigned mb_type() { return limited(s.bits.ue(), inter_types(s.set.type) + kIPcm); }
     unsigned sub_type() { return limited(s.bits.ue(), s.set.type == SliceType::P ? 3 : 12); }
     bool transform_flag() { return s.bits.read(1); }
     int intra_mode() { return s.bits.read(1) ? -1 : static_cast<int>(s.bits.read(3)); }
@@ -71,7 +73,9 @@ struct Cavlc {
         const unsigned b = s.cache.nz[plane][at(x, y - 1)];
         if (a != kNoBlock && b != kNoBlock)
             return static_cast<int>((a + b + 1) >> 1);
-        return a != kNoBlock ? static_cast<int>(a) : b != kNoBlock ? static_cast<int>(b) : 0;
+        if (a != kNoBlock)
+            return static_cast<int>(a);
+        return b != kNoBlock ? static_cast<int>(b) : 0;
     }
     void luma_dc(std::int16_t* out) {
         if (read_block(s.bits, out, scan4(), 0, 1, context(0, 0, 0), 16))
@@ -192,10 +196,10 @@ struct Arithmetic {
     int intra_mode() {
         if (bin(68))
             return -1;
-        int mode = bin(69);
+        unsigned mode = bin(69);
         mode |= bin(69) << 1;
         mode |= bin(69) << 2;
-        return mode;
+        return static_cast<int>(mode);
     }
     unsigned chroma_mode() {
         unsigned inc = 0;
@@ -218,7 +222,7 @@ struct Arithmetic {
         return value;
     }
     std::int16_t component(unsigned base, unsigned sum) {
-        unsigned context = base + (sum < 3 ? 0 : sum <= 32 ? 1 : 2);
+        unsigned context = base + (sum >= 3) + (sum > 32);
         int value = 0;
         while (value < 9 && bin(context)) {
             value++;
@@ -306,10 +310,12 @@ struct Arithmetic {
         unsigned found = 0;
         unsigned i = 0;
         for (; i < count - 1; i++) {
-            const unsigned inc = category == 5 ? kSig8[field][i] : category == 3 ? std::min(i, 2u) : i;
+            // Outside category 5 both contexts go up with the position, in chroma DC only to 2.
+            const unsigned position = category == 3 ? std::min(i, 2u) : i;
+            const unsigned inc = category == 5 ? kSig8[field][i] : position;
             if (bin(significant + inc)) {
                 places[found++] = static_cast<std::uint8_t>(i);
-                const unsigned end = category == 5 ? kLast8[i] : category == 3 ? std::min(i, 2u) : i;
+                const unsigned end = category == 5 ? kLast8[i] : position;
                 if (bin(last + end))
                     break;
             }
@@ -344,7 +350,9 @@ struct Arithmetic {
     }
     unsigned dc_inc(unsigned bit) const {
         const auto value = [bit](const MbInfo* m) -> unsigned {
-            return !m ? kNoBlock : (m->flags & kPcm) ? 1 : m->coded >> bit & 1;
+            if (!m)
+                return kNoBlock;
+            return (m->flags & kPcm) ? 1 : m->coded >> bit & 1;
         };
         return coded_inc(value(s.left), value(s.top));
     }
@@ -354,7 +362,9 @@ struct Arithmetic {
             s.mb.dc_coded |= 1u << 24;
     }
     unsigned block(unsigned plane, int x, int y, std::int16_t* out, unsigned first) {
-        const unsigned category = plane ? 4 : first ? 1 : 2;
+        unsigned category = 4;  // chroma AC
+        if (!plane)
+            category = first ? 1 : 2;  // luma: AC only, or all
         return residual(category, coded_inc(s.cache.nz[plane][at(x - 1, y)], s.cache.nz[plane][at(x, y - 1)]), out,
                         scan4(), first, 16 - first);
     }
@@ -397,12 +407,10 @@ void intra_modes(State& s, E& e, bool t8x8) {
         const int y = raster >> 2;
         const int predicted = predicted_mode(s.cache, at(x, y));
         const int rem = e.intra_mode();
-        const int mode = rem < 0 ? predicted : rem < predicted ? rem : rem + 1;
-        check_mode(mode, x || s.use_left[y / 2], y || s.use_top,
-                   x && y ? true
-                   : x    ? s.use_top
-                   : y    ? s.use_left[(y - 1) / 2]
-                          : s.use_top_left);
+        int mode = predicted;  // rem -1: as predicted
+        if (rem >= 0)
+            mode = rem < predicted ? rem : rem + 1;
+        check_mode(mode, x || s.use_left[y / 2], y || s.use_top, has_corner(s, x, y));
         mb.modes[raster] = static_cast<std::int8_t>(mode);
         fill(s.cache.modes, x, y, size, size, static_cast<std::int8_t>(mode));
     }
@@ -462,7 +470,7 @@ void motion_syntax(State& s, E& e, unsigned type, bool& no_small) {
     }
     const bool zero_refs = !b && type == 4;  // P_8x8ref0
     for (unsigned list = 0; list < 2; list++) {
-        const unsigned refs = s.ref_count(list);
+        const unsigned refs = s.ref_count(static_cast<int>(list));
         for (unsigned i = 0; i < count; i++) {
             const Part& p = parts[i];
             if (!(p.lists >> list & 1))
@@ -503,7 +511,7 @@ void residual(State& s, E& e) {
     Macroblock& mb = s.mb;
     const bool intra16 = mb.kind == Macroblock::kI16x16;
     if (intra16) {
-        std::memset(mb.luma_dc, 0, sizeof mb.luma_dc);
+        std::ranges::fill(mb.luma_dc, std::int16_t{0});
         e.luma_dc(mb.luma_dc);
     }
     for (unsigned q = 0; q < 4; q++) {
@@ -513,7 +521,7 @@ void residual(State& s, E& e) {
         if (!coded) {
             fill(s.cache.nz[0], x, y, 2, 2, std::uint8_t{0});
         } else if (mb.t8x8) {
-            std::memset(mb.luma + q * 64, 0, 128);
+            std::fill_n(mb.luma + q * 64, 64, std::int16_t{0});
             e.block8(x, y, mb.luma + q * 64);
         } else {
             for (unsigned i = q * 4; i < q * 4 + 4; i++) {
@@ -521,20 +529,21 @@ void residual(State& s, E& e) {
                 const int bx = raster & 3;
                 const int by = raster >> 2;
                 std::int16_t* out = mb.luma + i * 16;
-                std::memset(out, 0, 32);
+                std::fill_n(out, 16, std::int16_t{0});
                 s.cache.nz[0][at(bx, by)] = static_cast<std::uint8_t>(e.block(0, bx, by, out, intra16));
             }
         }
     }
     if (mb.cbp >> 4) {
-        std::memset(mb.chroma_dc, 0, sizeof mb.chroma_dc);
-        e.chroma_dc(0, mb.chroma_dc[0]);
-        e.chroma_dc(1, mb.chroma_dc[1]);
+        for (unsigned c = 0; c < 2; c++) {
+            std::ranges::fill(mb.chroma_dc[c], std::int16_t{0});
+            e.chroma_dc(c, mb.chroma_dc[c]);
+        }
     }
     const bool ac = mb.cbp >> 4 == 2;
-    if (ac)
-        std::memset(mb.chroma, 0, sizeof mb.chroma);
     for (unsigned c = 0; c < 2; c++) {
+        if (ac)
+            std::ranges::fill(mb.chroma[c], std::int16_t{0});
         for (int i = 0; i < 4; i++) {
             s.cache.nz[1 + c][at(i & 1, i >> 1)] =
                 ac ? static_cast<std::uint8_t>(e.block(1 + c, i & 1, i >> 1, mb.chroma[c] + i * 16, 1)) : 0;
@@ -547,7 +556,7 @@ void layer(State& s, E& e) {
     Macroblock& mb = s.mb;
     MbInfo& info = *s.mb_info;
     unsigned type = e.mb_type();
-    const unsigned others = s.set.type == SliceType::I ? 0 : s.set.type == SliceType::P ? kPIntra : kBIntra;
+    const unsigned others = inter_types(s.set.type);
     const bool intra = type >= others;
     mb.cbp = 0;
     mb.t8x8 = false;

@@ -155,8 +155,9 @@ std::uint32_t UsbHostPorts::ehci_read(Addr offset) const {
     case 0x50: return ehci_.configured;
     case 0x54: {
         // A high speed device pulls up D+ like a full speed one until the bus is reset, a slow one D-.
-        const bool idle = (ehci_.port & (kConnected | kEnabled | kPortReset)) == kConnected;
-        return ehci_.port | (!idle ? 0 : device_->speed() == UsbLink::Speed::Low ? kLineK : kLineJ);
+        if ((ehci_.port & (kConnected | kEnabled | kPortReset)) != kConnected)
+            return ehci_.port;
+        return ehci_.port | (device_->speed() == UsbLink::Speed::Low ? kLineK : kLineJ);
     }
     case 0x94: return ehci_.thresholds;  // Synopsys' packet buffer thresholds
     default: throw UnmappedOffset(name(), offset);

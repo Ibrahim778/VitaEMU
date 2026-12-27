@@ -83,8 +83,9 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
     const EXCEPTION_RECORD& e = *info->ExceptionRecord;
     if (e.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || e.NumberParameters < 2)
         return EXCEPTION_CONTINUE_SEARCH;
-    return wait_for(reinterpret_cast<const void*>(e.ExceptionInformation[1])) ? EXCEPTION_CONTINUE_EXECUTION
-                                                                              : EXCEPTION_CONTINUE_SEARCH;
+    const auto* at = reinterpret_cast<const void*>(  // NOLINT(performance-no-int-to-ptr): the system gives a number
+        e.ExceptionInformation[1]);
+    return wait_for(at) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 
 bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
@@ -95,7 +96,7 @@ bool allow(std::uint8_t* first, std::size_t bytes, bool open) {
 bool handle_faults() { return AddVectoredExceptionHandler(1, on_fault) != nullptr; }
 
 bool map_twice(std::size_t size, std::uint8_t*& outside, std::uint8_t*& inside) {
-    const HANDLE section =
+    HANDLE section =
         CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_COMMIT,
                            static_cast<DWORD>(std::uint64_t{size} >> 32), static_cast<DWORD>(size), nullptr);
     if (!section)
@@ -260,7 +261,8 @@ Ram::Ram(std::size_t size, Kind kind) : size_(size) {
         std::uint8_t* inside = nullptr;
         Gates& all = gates();
         const std::lock_guard lock(all.mutex);
-        if ((all.handled = all.handled || handle_faults()) && map_twice(size, outside, inside)) {
+        all.handled = all.handled || handle_faults();
+        if (all.handled && map_twice(size, outside, inside)) {
             data_ = outside;
             const auto count = [&](std::size_t page) { return (size + page - 1) / page; };
             all.all.push_back({outside, inside, size, std::vector<std::uint16_t>(count(ram_gate::kPage)),

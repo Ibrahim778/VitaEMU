@@ -29,7 +29,7 @@ void Lane::finish() {
     idle_.wait(lock, [this] { return jobs_.empty(); });
 }
 
-void Lane::work() noexcept {
+void Lane::work() {
     std::unique_lock lock(mutex_);
     for (;;) {
         more_.wait(lock, [this] { return over_ || !jobs_.empty(); });

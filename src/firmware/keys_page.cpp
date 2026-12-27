@@ -1,5 +1,6 @@
 #include "firmware/keys_page.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <vector>
@@ -40,11 +41,7 @@ std::string trim(std::string_view s) {
 bool is_hex_token(std::string_view token) {
     if (token.empty() || token.size() % 2 != 0)
         return false;
-    for (char c : token) {
-        if (!std::isxdigit(static_cast<unsigned char>(c)))
-            return false;
-    }
-    return true;
+    return std::ranges::all_of(token, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 }
 
 int nibble(char c) {
@@ -269,7 +266,9 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
         page.rom_slots_ = rom.size() % 32 == 0 ? rom.size() / 32 : 0;
         for (std::size_t i = 0; i < 256; i++) {
             add("slot 0x" + hex3(static_cast<std::uint32_t>(0x300 + i)), section, 32,
-                i < page.rom_slots_ ? Bytes(rom.begin() + i * 32, rom.begin() + (i + 1) * 32) : Bytes{});
+                i < page.rom_slots_ ? Bytes(rom.begin() + static_cast<std::ptrdiff_t>(i * 32),
+                                            rom.begin() + static_cast<std::ptrdiff_t>((i + 1) * 32))
+                                    : Bytes{});
         }
     }
     add("slot 0x605", "Static Keyslot 0x605 (OTP, ALL Types)", 32,
@@ -281,7 +280,9 @@ KeysPage KeysPage::parse(std::string_view wikitext) {
         page.rsa_keys_ = rsa.size() % 256 == 0 ? rsa.size() / 256 : 0;
         for (std::size_t i = 0; i < 16; i++) {
             add("loader RSA key " + std::to_string(i), section, 256,
-                i < page.rsa_keys_ ? Bytes(rsa.begin() + i * 256, rsa.begin() + (i + 1) * 256) : Bytes{});
+                i < page.rsa_keys_ ? Bytes(rsa.begin() + static_cast<std::ptrdiff_t>(i * 256),
+                                           rsa.begin() + static_cast<std::ptrdiff_t>((i + 1) * 256))
+                                   : Bytes{});
         }
     }
 

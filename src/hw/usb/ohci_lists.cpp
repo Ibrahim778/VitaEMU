@@ -216,7 +216,7 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
         moved = static_cast<std::uint32_t>(data.size());
         if (answer == UsbLink::Answer::Ack && (moved > largest || moved > left)) {
             condition = kDataOverrun;
-            moved = std::min(largest, left);
+            moved = std::min(left, largest);
         }
         if (answer == UsbLink::Answer::Ack && moved)
             end = copy(td, data.data(), moved, true);
@@ -261,7 +261,9 @@ void OhciLists::serve(Addr at, Ed& ed, UsbNode& root) {
 // A TD that is over goes from its ED to the head of the done queue. After an error the ED stands still.
 void OhciLists::retire(Addr at, Ed& ed, Addr td_at, const Td& td) {
     const bool failed = td[kControl] & kCondition;
-    const std::uint32_t carry = td[kControl] & kOwnToggle ? (td[kControl] & kToggle ? kCarry : 0) : ed[kHead] & kCarry;
+    std::uint32_t carry = ed[kHead] & kCarry;
+    if (td[kControl] & kOwnToggle)
+        carry = td[kControl] & kToggle ? kCarry : 0;
     ed[kHead] = (td[kNextTd] & kPointer) | carry | (failed ? kHalted : 0);
     store(at + 4 * kHead, ed[kHead]);
     store(td_at, td[kControl]);

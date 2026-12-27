@@ -15,7 +15,11 @@ namespace vitaemu {
 class K0rAdc {
 public:
     K0rAdc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler);
+    ~K0rAdc() = default;
     K0rAdc(const K0rAdc&) = delete;
+    K0rAdc& operator=(const K0rAdc&) = delete;
+    K0rAdc(K0rAdc&&) = delete;
+    K0rAdc& operator=(K0rAdc&&) = delete;
 
     // What is at a channel: ten bits. std::logic_error for a channel above 15 or a level
     // above 0x3FF. A channel nobody set has nothing connected, and converting it stops the run.

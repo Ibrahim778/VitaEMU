@@ -7,6 +7,7 @@
 #include <functional>
 #include <vector>
 
+#include "cpu/jit/stubs.h"
 #include "cpu/jit/x64_emitter.h"
 #include "cpu/mep/mep_translator.h"
 #include "cpu/mep/mep_vector.h"
@@ -68,7 +69,7 @@ private:
     }
 
     // ---- ways out
-    void later(std::function<void()> stub) { stubs_.push_back(std::move(stub)); }
+    void later(std::function<void()> stub) { stubs_.add(std::move(stub)); }
     // How things are before this instruction, for as long as nothing changed that it changes.
     struct Before {
         Changed kept;
@@ -138,8 +139,8 @@ private:
     std::uint32_t access_ = 1;  // of this block's instructions: the last that reached plain memory
     bool in_tail_ = false;
     Label body_;
-    std::deque<std::function<void()>> stubs_;  // some add others
-    std::deque<Label> labels_;                 // theirs
+    Stubs stubs_;
+    std::deque<Label> labels_;  // theirs
 
     struct Homes {
         std::array<x64::Reg, 16> in{};  // by the core's register, or none

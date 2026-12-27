@@ -25,6 +25,13 @@ constexpr unsigned kFirstWord = 0x10, kRateCode = 0x10, kSecondOff = 0x11, kVolu
                    kGain = 0x1A, kOut = 0x1C, kLast = 0x28;
 constexpr std::uint32_t k48000 = 1, kMasterUnity = 0x80000, kLastUnity = 0x7FFFFF;
 
+// A gain of one, in the units of the gain at this place.
+std::uint32_t unity_of(unsigned gain) {
+    if (gain == kMaster)
+        return kMasterUnity;
+    return gain == kLast ? kLastUnity : AudioMixer::kUnity;
+}
+
 std::int64_t scaled(std::int64_t sample, std::uint32_t gain, std::uint32_t one = AudioMixer::kUnity) {
     return sample * gain / one;
 }
@@ -154,7 +161,7 @@ void AudioMixer::parameters(unsigned first) {
     if (first >= kGain && (given_[kOut] && given_[kOut] != kUnity))
         stop("a limiter with a gain is not modelled");
     for (const unsigned gain : {kVolume, kVolume + 1, kGain, kGain + 1, kMaster, kLast}) {
-        if (given_[gain] > (gain == kMaster ? kMasterUnity : gain == kLast ? kLastUnity : kUnity))
+        if (given_[gain] > unity_of(gain))
             stop("a gain above one was not seen before");
     }
 }

@@ -8,7 +8,9 @@
 #include "cpu/mep/mep_writer.h"
 
 namespace vitaemu {
-using namespace x64;
+using x64::none, x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rbp, x64::rsi, x64::rdi, x64::r8, x64::r9, x64::r10,
+    x64::r11, x64::r12, x64::r13, x64::r14, x64::r15;
+using x64::Reg, x64::If, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::size_t kRoom = 32 << 20;
@@ -37,7 +39,7 @@ void MepTranslator::write_common(const MepCpu& like) {
         e.alu(Alu::Sub, rdx, at(&like.host_.window[n].base));
         e.alu(Alu::Cmp, rdx, at(&like.host_.window[n].size));
         e.jump(If::NotBelow, next);
-        e.alu64(Alu::Add, rdx, at(&like.host_.window[n].bytes));  // never carries
+        e.alu64(Alu::Add, rdx, at(static_cast<const void*>(&like.host_.window[n].bytes)));  // never carries
         e.ret();
         e.bind(next);
     }
@@ -276,9 +278,8 @@ bool MepWriter::gather() {
             if (!MepCpu::decode(bundle, i.step, i.part))
                 break;
             const bool two_words = (i.step.op >> 14) == 3;
-            const int n = i.part.slot == Ivc2::Slot::P0 && i.part.first ? -1
-                          : (i.step.op & 0xF00F) == 0xF007              ? -1
-                                                           : row(i.step.op, two_words ? i.step.ext : std::uint16_t{0});
+            const bool vector_only = (i.part.slot == Ivc2::Slot::P0 && i.part.first) || (i.step.op & 0xF00F) == 0xF007;
+            const int n = vector_only ? -1 : row(i.step.op, two_words ? i.step.ext : std::uint16_t{0});
             i.op = n < 0 ? MepOp::syncm : static_cast<MepOp>(n);
         } else {
             const std::uint16_t op = halfword(offset);
@@ -351,8 +352,7 @@ const std::uint8_t* MepWriter::write(std::uint8_t*& otherwise) {
         one(now_);
     }
 
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     e_.bind(too_short);
     e_.alu(Alu::Add, kLeft, count_);
     e_.store(at(&like_.pc_), pc_);

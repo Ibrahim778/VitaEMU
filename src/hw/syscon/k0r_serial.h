@@ -14,7 +14,11 @@ namespace vitaemu {
 class K0rSerial {
 public:
     K0rSerial(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rSerial() = default;
     K0rSerial(const K0rSerial&) = delete;
+    K0rSerial& operator=(const K0rSerial&) = delete;
+    K0rSerial(K0rSerial&&) = delete;
+    K0rSerial& operator=(K0rSerial&&) = delete;
 
     void enable(bool on);  // SS0 and ST0, which all channels share, are K0rHostLink's
     // The other end: takes the byte sent and gives the one received.

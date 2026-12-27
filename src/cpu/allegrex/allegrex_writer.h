@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "cpu/allegrex/allegrex_translator.h"
+#include "cpu/jit/stubs.h"
 #include "cpu/jit/x64_emitter.h"
 
 namespace vitaemu {
@@ -35,7 +36,7 @@ public:
         std::uint32_t odd_signs[4], last_signs[4];  // of elements 1 and 3, of 2 and 3
         std::uint64_t wide_signs[2];
     };
-    static const Numbers numbers;
+    static const Numbers kValues;
 
 private:
     using Label = x64::Emitter::Label;
@@ -75,7 +76,13 @@ private:
     std::uint32_t simm() const { return static_cast<std::uint32_t>(static_cast<std::int16_t>(op_)); }
     x64::Mem gpr(unsigned n) const { return at(&cpu_.gpr[n]); }
     x64::Mem fpr(unsigned n) const { return at(&cpu_.fpr[n]); }
-    void get(x64::Reg to, unsigned n) { n ? e_.load(to, gpr(n)) : e_.mov(to, 0u); }
+    void get(x64::Reg to, unsigned n) {
+        if (n) {
+            e_.load(to, gpr(n));
+        } else {
+            e_.mov(to, 0u);
+        }
+    }
     void put(unsigned n, x64::Reg from) {
         if (n)
             e_.store(gpr(n), from);
@@ -114,8 +121,8 @@ private:
     bool no_prefixes();  // false: there are some
     x64::Mem single(unsigned reg) const { return at(&cpu_.vfpu.v[reg]); }
     x64::Mem control(unsigned number) const { return at(&cpu_.vfpu.ctrl[number]); }
-    void collect(x64::Xmm to, const unsigned (&regs)[4], unsigned n);    // changes xmm4 and xmm5; the rest of `to` is 0
-    void scatter(const unsigned (&regs)[4], unsigned n, x64::Xmm from);  // changes xmm5
+    void collect(x64::Xmm to, const VfpuSingles& regs, unsigned n);    // changes xmm4 and xmm5; the rest of `to` is 0
+    void scatter(const VfpuSingles& regs, unsigned n, x64::Xmm from);  // changes xmm5
     void get_vector(x64::Xmm to, unsigned name, unsigned n);
     void put_vector(unsigned name, unsigned n, x64::Xmm from);
     void no_nan(x64::Xmm x, x64::Xmm spare);  // the one that a result can be
@@ -123,9 +130,9 @@ private:
     void sum(x64::Xmm to, std::initializer_list<Term> terms, unsigned s, unsigned t, unsigned n);
     void dot(unsigned to, unsigned s, unsigned t, unsigned n, bool homogeneous);
     void wide_matrix(unsigned name, unsigned n);  // its columns into xmm8 to xmm15, as doubles
-    void matrix_times(x64::Xmm to, const unsigned (&t)[4], unsigned given, unsigned n);  // changes xmm0 to xmm3
+    void matrix_times(x64::Xmm to, const VfpuSingles& t, unsigned given, unsigned n);  // changes xmm0 to xmm3
     void compare_vectors(unsigned s, unsigned t, unsigned n);
-    void store_constant(unsigned to, unsigned n, const std::uint32_t (&values)[4]);
+    void store_constant(unsigned to, unsigned n, const std::array<std::uint32_t, 4>& values);
     bool matrices(unsigned d, unsigned s, unsigned t, unsigned n);
     bool vector_moves();
     bool vector_memory();
@@ -133,7 +140,7 @@ private:
     // ---- odd cases and ways out
     void otherwise(x64::If c);  // this instruction is for the interpreter's function then
     void call_function(const Step& s, std::uint32_t after, bool delay_slot, bool known);
-    void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
+    void later(std::function<void()> f) { stubs_.add(std::move(f)); }
     void hand_over(unsigned done, std::uint32_t pc);
     void leave(Out why);
     void count(unsigned done) {
@@ -158,7 +165,7 @@ private:
     bool has_odd_ = false;
     const std::uint8_t* entry_ = nullptr;
     std::deque<Label> labels_;
-    std::deque<std::function<void()>> stubs_;
+    Stubs stubs_;
 };
 
 }  // namespace vitaemu

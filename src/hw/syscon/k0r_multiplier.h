@@ -12,7 +12,11 @@ namespace vitaemu {
 class K0rMultiplier {
 public:
     K0rMultiplier(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler);
+    ~K0rMultiplier() = default;
     K0rMultiplier(const K0rMultiplier&) = delete;
+    K0rMultiplier& operator=(const K0rMultiplier&) = delete;
+    K0rMultiplier(K0rMultiplier&&) = delete;
+    K0rMultiplier& operator=(K0rMultiplier&&) = delete;
 
     // A division takes 16 clocks from now on, and is not done at once.
     void take_time() { timed_ = true; }

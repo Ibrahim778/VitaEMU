@@ -9,7 +9,7 @@ namespace {
 constexpr unsigned kTile = 32, kPortion = 1024, kFew = 32;  // draws of fewer shapes are not counted for a portion
 constexpr double kPipes = 15;                               // instructions a clock that the four cores' sixteen reach
 
-double tiles(unsigned size) { return (size + kTile - 1) / kTile; }
+unsigned tiles(unsigned size) { return (size + kTile - 1) / kTile; }
 }  // namespace
 
 std::uint32_t vertices_fetched(std::span<const std::uint32_t> corners) {
@@ -73,7 +73,7 @@ void PictureTime::draw(const Draw& draw) {
 
 std::uint64_t PictureTime::clocks(const Picture& p) const {
     const double pixels = double{1} * p.width * p.height;
-    double all = 37'700 + 29 * tiles(p.width) * tiles(p.height) * p.samples + clocks_;
+    double all = 37'700 + 29.0 * tiles(p.width) * tiles(p.height) * p.samples + clocks_;
     if (opaque_ > 0)
         all += opaque_clocks_ * std::min(1.0, pixels / opaque_);
     if (any_)  // the background is seen where nothing opaque is; alone it costs nothing
@@ -83,8 +83,12 @@ std::uint64_t PictureTime::clocks(const Picture& p) const {
 }
 
 std::uint64_t transfer_clocks(std::uint64_t pixels, unsigned bytes, bool fills, bool halves) {
-    const double each = halves ? 0.5 : fills ? 0.0625 * bytes : 0.03 + 0.063 * bytes;
-    return 8'000 + static_cast<std::uint64_t>(static_cast<double>(pixels) * each);
+    const auto each = [&] {
+        if (halves)
+            return 0.5;
+        return fills ? 0.0625 * bytes : 0.03 + 0.063 * bytes;
+    };
+    return 8'000 + static_cast<std::uint64_t>(static_cast<double>(pixels) * each());
 }
 
 }  // namespace vitaemu

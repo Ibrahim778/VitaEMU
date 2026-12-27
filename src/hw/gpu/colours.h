@@ -37,9 +37,9 @@ public:
     // The pixel at (x, y) as memory has it, from its output registers.
     std::uint32_t pack(std::uint32_t low, std::uint32_t high, unsigned x, unsigned y) const;
 
-private:
     enum class Way : std::uint8_t { Fixed, Signed, Floats, Shared };  // what red, green and blue become
 
+private:
     std::uint32_t fixed(unsigned channel, std::uint32_t raw, unsigned x, unsigned y) const;
 
     Way way_ = Way::Fixed;

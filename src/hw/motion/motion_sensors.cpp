@@ -50,6 +50,7 @@ std::uint16_t MotionSensors::convert(unsigned adc_channel) {
         carry_[at] = 0;
         return static_cast<std::uint16_t>(wanted <= 0 ? 0 : kMost);
     }
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): std::lround differs just below a half, and runs repeat bit for bit
     const auto counts = static_cast<std::uint16_t>(wanted + 0.5);
     carry_[at] = wanted - counts;
     return counts;

@@ -100,6 +100,13 @@ std::string named(std::uint32_t at) { return (at & kPla ? "PLA " : "USB ") + hex
 
 std::size_t aligned(std::size_t size, std::size_t to) { return (size + to - 1) / to * to; }
 
+// The bits of a received frame's header that say whom it is for.
+std::uint32_t address_bits(ByteSpan frame) {
+    if (to_everyone(frame))
+        return 0x40000;                  // broadcast
+    return frame[0] & 1 ? 0x100000 : 0;  // multicast
+}
+
 }  // namespace
 
 struct Rtl8152::State {
@@ -146,9 +153,8 @@ struct Rtl8152::State {
 
     Chip fresh() const {
         Chip out;
-        const auto index = [](std::uint32_t at) { return static_cast<std::size_t>(find(at) - kRegisters); };
-        out.registers[index(kIdr0)] = rd32(mac, 0);
-        out.registers[index(kIdr4)] = rd16(mac, 4);
+        out.registers[index_of(kIdr0)] = rd32(mac, 0);
+        out.registers[index_of(kIdr4)] = rd16(mac, 4);
         return out;
     }
 
@@ -161,8 +167,9 @@ struct Rtl8152::State {
     static const Register* find(std::uint32_t at) {
         return std::ranges::find_if(kRegisters, [at](const Register& r) { return r.at == at; });
     }
-    std::uint32_t& reg(std::uint32_t at) { return chip.registers[static_cast<std::size_t>(find(at) - kRegisters)]; }
-    std::uint32_t reg(std::uint32_t at) const { return const_cast<State*>(this)->reg(at); }
+    static std::size_t index_of(std::uint32_t at) { return static_cast<std::size_t>(find(at) - kRegisters); }
+    std::uint32_t& reg(std::uint32_t at) { return chip.registers[index_of(at)]; }
+    std::uint32_t reg(std::uint32_t at) const { return chip.registers[index_of(at)]; }
 
     // ---- The PHY
 
@@ -292,13 +299,13 @@ struct Rtl8152::State {
             stop("one word at " + named(at) + " with byte enables " + hexed(enables));
             return;
         }
-        for (std::size_t i = 0; i < words; i++) {
-            write_word(at + static_cast<std::uint32_t>(4 * i),
-                       !i               ? first
-                       : i + 1 == words ? last
-                                        : 0xF,
-                       rd32(data, 4 * i));
-        }
+        const auto enables_of = [&](std::size_t i) -> unsigned {
+            if (!i)
+                return first;
+            return i + 1 == words ? last : 0xF;
+        };
+        for (std::size_t i = 0; i < words; i++)
+            write_word(at + static_cast<std::uint32_t>(4 * i), enables_of(i), rd32(data, 4 * i));
     }
 
     // ---- Received frames
@@ -341,10 +348,7 @@ struct Rtl8152::State {
             return;
         // Of the header's six words only the first is known: length, broadcast, multicast.
         Bytes block(kReceiveHeader + length);
-        wr32(block, 0,
-             static_cast<std::uint32_t>(length) | (to_everyone(frame) ? 0x40000
-                                                   : frame[0] & 1     ? 0x100000
-                                                                      : 0));
+        wr32(block, 0, static_cast<std::uint32_t>(length) | address_bits(frame));
         std::ranges::copy(frame, block.begin() + kReceiveHeader);
         wr32(block, kReceiveHeader + frame.size(), ~ethernet_crc(frame));
         const std::size_t room = aligned(block.size(), 8);

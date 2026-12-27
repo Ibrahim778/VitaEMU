@@ -517,7 +517,12 @@ Insn multiply_divide(std::uint16_t a, std::uint16_t b) {
     if (!(a & 0x80)) {
         if (op1 || op2 > 1 || ra == 13 || (op2 && ra == 15))
             return unknown();
-        i = make(op2 ? Op::Mls : ra == 15 ? Op::Mul : Op::Mla, rd, rn, rm);
+        const auto which = [&] {
+            if (op2)
+                return Op::Mls;
+            return ra == 15 ? Op::Mul : Op::Mla;
+        };
+        i = make(which(), rd, rn, rm);
         i.ra = static_cast<std::uint8_t>(ra);
     } else {
         if ((op1 != 1 && op1 != 3) || op2 != 15 || ra != 15)

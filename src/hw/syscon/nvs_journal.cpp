@@ -1,6 +1,7 @@
 #include "hw/syscon/nvs_journal.h"
 
 #include <algorithm>
+#include <span>
 #include <string>
 
 namespace vitaemu {
@@ -75,8 +76,10 @@ Bytes read_nvs_journal(ByteSpan journal) {
         for (std::size_t entry = 0; entry < kEntries; ++entry) {
             const std::size_t at = block * kBlock + kFirst + entry * kEntrySize;
             const std::size_t record = rd16(journal, at);
-            if (rd32(journal, at + kEntryMark) == kWritten && record < kNvsStoreSize / kNvsRecordSize)
-                std::copy_n(journal.begin() + at + kEntryData, kNvsRecordSize, store.begin() + record * kNvsRecordSize);
+            if (rd32(journal, at + kEntryMark) == kWritten && record < kNvsStoreSize / kNvsRecordSize) {
+                std::ranges::copy(journal.subspan(at + kEntryData, kNvsRecordSize),
+                                  std::span(store).subspan(record * kNvsRecordSize).begin());
+            }
         }
     }
     return store;

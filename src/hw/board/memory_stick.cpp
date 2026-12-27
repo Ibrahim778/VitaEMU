@@ -197,13 +197,13 @@ bool MemoryStick::take(unsigned packet, ByteSpan data) {
         return true;
     }
     case tpc::write_short_data:
-        if (data.size() != 32 || (auth_command_ != 0x48 && auth_command_ != 0x4A))
+        if (data.size() != 32 || !auth_ || (auth_command_ != 0x48 && auth_command_ != 0x4A))
             break;
         if (auth_command_ == 0x48) {
             auth_->begin(data);
             challenged_ = true;
         } else {
-            auth_->accept_proof(data);
+            CardAuth::accept_proof(data);
         }
         auth_command_ = 0;
         later(kDone, kThink);
@@ -251,31 +251,19 @@ void MemoryStick::run(unsigned command, std::uint32_t count, std::uint32_t addre
         later(kData, kAccess);
         return;
     }
-    case 0x25: {
-        later(kDone, kThink);
-        return;  // STOP
-    }
+    case 0x25:  // STOP
     // SET_POWER_CLASS, an extended command a mounted Vita card is sent: it takes the
     // performance mode the console picked from what the card advertised, and reports done.
     // It reads and writes nothing; the value is not checked here (docs/STANDINS.md).
-    case 0x16: {
-        later(kDone, kThink);
-        return;
-    }
+    case 0x16:
     // SLEEP: a mounted card is told to sleep when the console suspends. It reports done. The
     // model keeps answering afterward: it tracks no sleeping card (docs/STANDINS.md).
-    case 0x11: {
-        later(kDone, kThink);
-        return;
-    }
+    case 0x11:
     // FORMAT, an extended command a mounted card is sent (the console writes register 23 first). It
     // reports done, as for a STOP. The model neither erases nor re-lays the card: the console reads
     // the existing MBR and writes the fresh filesystem itself with ordinary sector writes. Quick and
     // full, and any progress, are not told apart (docs/STANDINS.md).
-    case 0x10: {
-        later(kDone, kThink);
-        return;
-    }
+    case 0x10: later(kDone, kThink); return;
     // What a Vita memory card proves itself with. These are not among a Memory Stick's commands.
     // The last is for its certificate, which a card may lack here.
     case 0x48:
@@ -315,7 +303,7 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
         return true;
     }
     case tpc::read_short_data: {
-        if (auth_command_ != 0x49 || out.size() != 64)
+        if (auth_command_ != 0x49 || out.size() != 64 || !auth_ || !rng_)
             break;
         if (!challenged_) {
             not_modelled("a memory card's answer without a challenge");
@@ -334,17 +322,18 @@ bool MemoryStick::give(unsigned packet, std::span<std::uint8_t> out) {
             break;
         if (!(interrupt_ & kData))
             return false;  // it has nothing to give
-        if (auth_command_ == 0x4B) {
-            const auto& cert = *auth_->certificate();
-            std::ranges::copy(cert, out.begin());
-            auth_command_ = 0;
-            later(kDone, kGap);
-            return true;
+        if (auth_command_ == 0x4B && auth_) {
+            if (const auto& certificate = auth_->certificate()) {  // without one, 0x4B is refused
+                std::ranges::copy(*certificate, out.begin());
+                auth_command_ = 0;
+                later(kDone, kGap);
+                return true;
+            }
         }
         if (writing_ || !left_)
             return false;  // the data that it waits for are others
         if (attribute_) {
-            std::copy_n(attributes_.begin() + at_ * kSectorSize, kSectorSize, out.begin());
+            std::ranges::copy(ByteSpan(attributes_).subspan(at_ * kSectorSize, kSectorSize), out.begin());
         } else {
             storage_->read(at_, 1, out);
         }

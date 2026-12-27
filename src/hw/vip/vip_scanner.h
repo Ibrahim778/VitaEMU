@@ -1,6 +1,7 @@
 // The VIP's start code scanner, registers 9000-9011 of its first core.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,7 +29,7 @@ private:
     std::uint32_t mask(std::uint32_t place) const { return static_cast<std::uint32_t>(window(place).size() - 1); }
     std::uint8_t& at(std::uint32_t place) { return window(place)[(place & mask(place)) ^ 7]; }
 
-    std::span<std::uint8_t> window_[2];
+    std::array<std::span<std::uint8_t>, 2> window_;
     std::function<void()> finished_;
 
     std::uint32_t enable_ = 0, mode_ = 0, read_ = 0, end_ = 0, write_ = 0;

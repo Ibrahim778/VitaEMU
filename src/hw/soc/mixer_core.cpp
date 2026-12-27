@@ -10,7 +10,11 @@
 #include "hw/soc/mixer_translator.h"
 
 namespace vitaemu {
-using namespace mixer;
+using mixer::kAWord, mixer::kATop, mixer::kPointer, mixer::kRing, mixer::kStep, mixer::kSecondStep;
+using mixer::kIsZero, mixer::kIsNegative, mixer::kIsLimited, mixer::kHasCommand, mixer::flag, mixer::kOutside;
+using mixer::kLoop, mixer::kLoopEnd, mixer::kMode, mixer::kClearedOnce, mixer::kCommand, mixer::kPort, mixer::kFlags;
+using mixer::kMemoryOperand, mixer::kInput, mixer::kOutput, mixer::kEnables, mixer::kJump, mixer::kTimes;
+using mixer::kX, mixer::kY, mixer::kP, mixer::kPLow, mixer::kPWord, mixer::kPTop, mixer::kA, mixer::kALow;
 
 namespace {
 using Wide = std::int64_t;
@@ -28,6 +32,28 @@ bool is_wide(unsigned half) { return half >= 0xE000 && half >> 8 != 0xE4 && half
 constexpr Wide kBehind = kOne - 1, kBelowTop = (Wide{1} << 48) - 1;
 std::int32_t low_of(Wide v) { return static_cast<std::int32_t>((v & kBehind) >> 1); }
 std::int32_t top_of(Wide v) { return static_cast<std::int32_t>(v >> 48); }
+
+VITAEMU_ALWAYS bool holds(unsigned condition, std::int32_t flags) {
+    const unsigned what = condition >> 3 & 15;
+    return what == 0 || (flags >> what & 1) == static_cast<std::int32_t>(condition >> 7);
+}
+
+// Back into a ring of the addresses 0 to `last`, from at most once around it.
+VITAEMU_ALWAYS std::int32_t wrapped(std::int32_t at, std::int32_t last) {
+    if (at > last)
+        return at - (last + 1);
+    return at < 0 ? at + (last + 1) : at;
+}
+
+// An operand of the ALU, by its number: a constant, the accumulator, or one of the two words.
+VITAEMU_ALWAYS Wide operand(unsigned number, Wide constant, Wide p, Wide x, Wide y) {
+    switch (number) {
+    case 0: return constant;
+    case 1: return p;
+    case 2: return x;
+    default: return y;
+    }
+}
 }  // namespace
 
 MixerCore::MixerCore() { reset(); }
@@ -99,8 +125,11 @@ std::int32_t MixerCore::value(unsigned n) const {
 }
 
 MixerCore::Place MixerCore::place_of(unsigned r) {
-    if (r >= kMemoryOperand && r < kInput)
-        return !(r & 7) ? Place::Unknown : r & 0x10 ? Place::AtYPointer : Place::AtXPointer;
+    if (r >= kMemoryOperand && r < kInput) {
+        if (!(r & 7))
+            return Place::Unknown;
+        return r & 0x10 ? Place::AtYPointer : Place::AtXPointer;
+    }
     switch (r) {
     case kX: return Place::X;
     case kY: return Place::Y;
@@ -125,7 +154,10 @@ MixerCore::Place MixerCore::place_of(unsigned r) {
     case kLoopEnd:
     case kMode:
     case kClearedOnce: return Place::Register;
-    default: return r < kPointer[0] ? Place::Register : r < kMemoryOperand ? Place::Pointers : Place::Unknown;
+    default:
+        if (r < kPointer[0])
+            return Place::Register;
+        return r < kMemoryOperand ? Place::Pointers : Place::Unknown;
     }
 }
 
@@ -160,10 +192,11 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
     } else if (h < 0x6000) {
         const unsigned x = h >> 4 & 7;
         const unsigned y = h & 15;
+        const unsigned y_pointer = y & 8 ? 3 : 2;
         s.what = byte(h >> 10);
         s.side = byte(h >> 7 & 7);
         s.x = byte(x ? s.side >> 1 << 3 | x : 0);
-        s.y = byte(y == 8 ? y : y ? (y & 8 ? 3 : 2) << 3 | (y & 7) : 0);
+        s.y = byte(y == 8 || !y ? y : y_pointer << 3 | (y & 7));
         constexpr std::uint32_t kKnown = 0b11'0111'1111'0001'1101'0111;  // of what the multiplier does
         const bool sides = s.side < 4 ? x || s.side < 2 : !x && (s.side != 4 || !s.what);
         if ((kKnown >> s.what & 1) && sides)
@@ -189,8 +222,13 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
         s.a = byte(low & ~7u);
         s.b = byte(low & 7);
         s.to = half(w);
-        if ((s.b < 4 || s.b == 6) && w < kMemory)
-            s.kind = h >> 8 == 0xEF ? Kind::Only : h >> 8 == 0xE0 ? Kind::Branch : Kind::BranchLate;
+        if ((s.b < 4 || s.b == 6) && w < kMemory) {
+            if (h >> 8 == 0xEF) {
+                s.kind = Kind::Only;
+            } else {
+                s.kind = h >> 8 == 0xE0 ? Kind::Branch : Kind::BranchLate;
+            }
+        }
     } else if (h >> 8 == 0xEC || h == 0xED00) {
         s.value = h == 0xED00 ? -1 : static_cast<std::int32_t>(low);
         s.to = half(w);
@@ -210,6 +248,7 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
         const unsigned r = h & 0x7F;
         const unsigned what = h >> 8 & 3;
         const bool other = h & 0x80;
+        const Place memory = other ? Place::AtY : Place::AtX;
         s.to = half(w & 0xFFF);
         s.value = static_cast<std::int32_t>(w);
         if (what == 1) {
@@ -217,10 +256,10 @@ MixerCore::Step MixerCore::taken_apart(const std::vector<std::uint16_t>& code, u
             s.b = other;
             s.kind = r == kEnables || r == kFlags ? Kind::Change : Kind::Unknown;
         } else if (what == 3) {
-            s.into = other ? Place::AtY : Place::AtX;
+            s.into = memory;
             moves(Kind::MoveWide, {}, r);
         } else if (what == 2 || !other) {
-            s.from = what == 0 ? Place::Constant : other ? Place::AtY : Place::AtX;
+            s.from = what == 0 ? Place::Constant : memory;
             moves(Kind::MoveWide, r, {});
         }
     } else if (h >> 8 >= 0xF4 && h >> 8 <= 0xF6) {
@@ -247,8 +286,13 @@ void MixerCore::take_apart() {
         if (steps_[at].kind == Kind::Repeat)
             steps_[steps_[at].to].ends = true;
     }
-    if (translated_ && MixerTranslator::possible())
-        translator_ ? translator_->forget() : void(translator_ = std::make_unique<MixerTranslator>());
+    if (translated_ && MixerTranslator::possible()) {
+        if (translator_) {
+            translator_->forget();
+        } else {
+            translator_ = std::make_unique<MixerTranslator>();
+        }
+    }
 }
 
 // One of the registers that say how pointers go on has a new value. A ring begins at a multiple of a power of two.
@@ -267,11 +311,6 @@ void MixerCore::pointer_changed(unsigned r) {
     }
 }
 
-VITAEMU_ALWAYS static bool holds(unsigned condition, std::int32_t flags) {
-    const unsigned what = condition >> 3 & 15;
-    return what == 0 || (flags >> what & 1) == static_cast<std::int32_t>(condition >> 7);
-}
-
 // Where a pointer points; then it goes on.
 VITAEMU_ALWAYS unsigned MixerCore::access(unsigned pointer_and_how) {
     const unsigned pointer = pointer_and_how >> 3;
@@ -283,7 +322,7 @@ VITAEMU_ALWAYS unsigned MixerCore::access(unsigned pointer_and_how) {
         const std::int32_t last = r_[kRing[pointer]];
         std::int32_t place = (at & around) + goes_[pointer][how];
         if (last != around)  // otherwise it goes round by itself
-            place += place > last ? -(last + 1) : place < 0 ? last + 1 : 0;
+            place = wrapped(place, last);
         p = (at & ~around & 0xFFF) | (place & around);
     }
     return static_cast<unsigned>(at);
@@ -312,13 +351,15 @@ std::int32_t MixerCore::command_word(bool first) {
 struct MixerCore::Walk {
     std::int32_t base, at, last, by;
     unsigned until_around(unsigned most) const {  // accesses
-        const std::int32_t n = by > 0 ? (last - at) / by + 1 : by < 0 ? at / -by + 1 : INT32_MAX;
+        std::int32_t n = INT32_MAX;               // it stays where it is
+        if (by > 0) {
+            n = (last - at) / by + 1;
+        } else if (by < 0) {
+            n = at / -by + 1;
+        }
         return std::min(most, static_cast<unsigned>(n));
     }
-    void go(unsigned n) {
-        at += static_cast<std::int32_t>(n) * by;
-        at += at > last ? -(last + 1) : at < 0 ? last + 1 : 0;
-    }
+    void go(unsigned n) { at = wrapped(at + static_cast<std::int32_t>(n) * by, last); }
 };
 
 // The same product, sum and two loads over and over.
@@ -427,8 +468,12 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
                 } else if (s.side) {
                     rx = cut(p);
                 }
-            } else if (s.side > 4) {
-                rx = s.side == 5 ? other : s.side == 6 ? cut(p) : r[6];
+            } else if (s.side == 5) {
+                rx = other;
+            } else if (s.side == 6) {
+                rx = cut(p);
+            } else if (s.side == 7) {
+                rx = r[6];
             }
             if (s.y)
                 ry = s.y == 8 ? r[5] : y[access(s.y)];
@@ -474,7 +519,7 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
                 sum = Wide{other} * by * 2;
                 break;
             }
-            goto follows;
+            break;
         }
         case Kind::SumOn:
             sum += Wide{rx} * ry * 2;
@@ -485,8 +530,8 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             const Wide wide_x = rx * kOne;
             const Wide wide_y = ry * kOne;
             const Wide p = first;
-            const Wide a = s.a == 0 ? kOne : s.a == 1 ? p : s.a == 2 ? wide_x : wide_y;
-            const Wide b = s.b == 0 ? 0 : s.b == 1 ? p : s.b == 2 ? wide_x : wide_y;
+            const Wide a = operand(s.a, kOne, p, wide_x, wide_y);
+            const Wide b = operand(s.b, 0, p, wide_x, wide_y);
             Wide v = 0;
             switch (s.what >> 1) {
             case 0x60 >> 1: v = a + b; break;
@@ -635,15 +680,19 @@ bool MixerCore::go_on(bool interrupt, unsigned most) {
             break;
         }
         }
-        if (late_to) {
+        // What was multiplied before is there now; what a multiplication has just made is not yet.
+        if (late_to && s.kind != Kind::Multiply) {
             (late_to == 1 ? first : second) = late;
             late_to = 0;
         }
-    follows:
-        if (slot && !--slot) {
+        const bool slot_over = slot == 1;  // what a late branch let go first is done
+        if (slot)
+            slot--;
+        if (slot_over) {
             pc = slot_to;
-        } else if (s.ends && block_left_ && at == block_end_ && --block_left_) {
-            pc = block_;
+        } else if (s.ends && block_left_ && at == block_end_) {
+            if (--block_left_)
+                pc = block_;
         }
         if (!--left) {
             stop("it does not come to an end");

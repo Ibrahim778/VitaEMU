@@ -7,13 +7,15 @@
 #include <functional>
 #include <utility>
 
+#include "cpu/jit/stubs.h"
 #include "cpu/jit/x64_emitter.h"
 
 namespace vitaemu {
-using namespace x64;
-using cm3::Insn;
-using cm3::Op;
-using namespace cm3;
+using cm3::kFlags, cm3::kFlagsOutsideIt, cm3::kLsl, cm3::kAsr, cm3::kRor, cm3::kRrx;
+using cm3::kImm, cm3::kIndex, cm3::kAdd, cm3::kWback, cm3::kSign, cm3::kNotInIt, cm3::kCarrySet, cm3::kCarryClear;
+using cm3::Op, cm3::Insn, cm3::is_wide, cm3::decode, cm3::divide;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rbp, x64::r8, x64::r9, x64::r10, x64::r12, x64::r13, x64::r15;
+using x64::Reg, x64::If, x64::opposite, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::size_t kRoom = 4 << 20;
@@ -23,6 +25,18 @@ constexpr unsigned kTaken = 2;  // cycles more for a change of the PC
 // What the PC's registers hold all the time. rbx is the processor's state.
 constexpr Reg kLeft = r15, kDone = rbp;  // cycles that are left; instructions since the way in
 constexpr Reg kRam = r12, kFlash = r13;  // where address 0 would be, if there were nothing but this memory
+constexpr Shift kShifts[] = {Shift::Shl, Shift::Shr, Shift::Sar, Shift::Ror};  // by cm3::kLsl and on
+
+// What a logical instruction combines its operands by.
+Alu logic_of(Op op) {
+    switch (op) {
+    case Op::Orr:
+    case Op::Orn: return Alu::Or;
+    case Op::Eor:
+    case Op::Teq: return Alu::Xor;
+    default: return Alu::And;
+    }
+}
 
 // The quotient, and above it the cycles.
 std::uint64_t divide_there(std::uint32_t a, std::uint32_t b, std::uint32_t with_sign) {
@@ -70,7 +84,13 @@ private:
         return {rbx,
                 static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&cpu_))};
     }
-    void get(Reg to, unsigned n) { n == 15 ? e_.keep(to, now_->pc + 4) : e_.load(to, at(&cpu_.r[n])); }
+    void get(Reg to, unsigned n) {
+        if (n == 15) {
+            e_.keep(to, now_->pc + 4);
+        } else {
+            e_.load(to, at(&cpu_.r[n]));
+        }
+    }
     void put(unsigned n, Reg from) {  // changes `from` for the stack pointer
         if (n == 13)
             e_.alu(Alu::And, from, ~3u);
@@ -83,7 +103,13 @@ private:
     }
     // Makes sure that all of it is in RAM, or in flash if that will do; r9 is where address 0 would be.
     void reach(unsigned size, bool writes);
-    void base_of(const Insn& i, Reg to) { i.rn == 15 ? e_.mov(to, (now_->pc + 4) & ~3u) : get(to, i.rn); }
+    void base_of(const Insn& i, Reg to) {
+        if (i.rn == 15) {
+            e_.mov(to, (now_->pc + 4) & ~3u);
+        } else {
+            get(to, i.rn);
+        }
+    }
 
     // ---- flags
     bool wanted(std::uint32_t flags) const { return now_->wanted & flags; }
@@ -102,7 +128,7 @@ private:
     If condition(unsigned cond);  // which condition of the PC's flags then says that it is true
 
     // ---- ways out
-    void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
+    void later(std::function<void()> f) { stubs_.add(std::move(f)); }
     void hand_over(If c);  // this instruction is for the interpreter
     void hand_over_now();
     void leave(Out why) {
@@ -147,7 +173,7 @@ private:
     bool went_ = false;  // it has its own ways out
     std::uint8_t* entry_ = nullptr;
     std::deque<Label> labels_;
-    std::deque<std::function<void()>> stubs_;
+    Stubs stubs_;
 };
 
 bool CortexM3Writer::goes_elsewhere(const Insn& i) {
@@ -250,7 +276,7 @@ void CortexM3Writer::attempt() {
         }
         if (!native()) {
             e_ = before;
-            stubs_.resize(stubs);
+            stubs_.shrink(stubs);
             if (n == 0) {
                 steps_.clear();
                 return;
@@ -282,8 +308,7 @@ void CortexM3Writer::attempt() {
         count(static_cast<unsigned>(steps_.size()), used_);
         go_to(steps_.back().next());
     }
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     e_.bind(too_short);
     e_.store(at(&cpu_.pc), first_);
     leave(Out::Short);
@@ -327,7 +352,7 @@ void CortexM3Writer::go_to(std::uint32_t pc) {
     std::uint8_t* const jump = e_.here() - 4;
     e_.store(at(&cpu_.pc), pc);
     e_.address(rcx, jump);
-    e_.address(rdx, &owner_.link_);
+    e_.address(rdx, static_cast<const void*>(&owner_.link_));
     e_.store64(Mem{rdx}, rcx);
     leave(Out::Linked);
 }
@@ -360,7 +385,15 @@ void CortexM3Writer::flag(std::uint32_t which, If c) {
     if (!wanted(which))
         return;
     e_.set(c, rdx);
-    e_.store8(at(which == kN ? &cpu_.n : which == kZ ? &cpu_.z : which == kC ? &cpu_.c : &cpu_.v), rdx);
+    const auto kept = [&]() -> const bool* {
+        switch (which) {
+        case kN: return &cpu_.n;
+        case kZ: return &cpu_.z;
+        case kC: return &cpu_.c;
+        default: return &cpu_.v;
+        }
+    };
+    e_.store8(at(kept()), rdx);
 }
 
 If CortexM3Writer::condition(unsigned cond) {
@@ -520,10 +553,12 @@ bool CortexM3Writer::native() {
         get(rax, i.rm);
         if (i.amount)
             e_.shift(Shift::Ror, rax, i.amount);
-        i.op == Op::Sxtb   ? e_.sign8(rax, rax)
-        : i.op == Op::Sxth ? e_.sign16(rax, rax)
-        : i.op == Op::Uxtb ? e_.zero8(rax, rax)
-                           : e_.zero16(rax, rax);
+        switch (i.op) {
+        case Op::Sxtb: e_.sign8(rax, rax); break;
+        case Op::Sxth: e_.sign16(rax, rax); break;
+        case Op::Uxtb: e_.zero8(rax, rax); break;
+        default: e_.zero16(rax, rax); break;
+        }
         put(i.rd, rax);
         return true;
     case Op::Load:
@@ -608,8 +643,7 @@ void CortexM3Writer::compute() {
                 flag(kC, If::Sign);
             }
         } else if (i.amount) {
-            static constexpr Shift kKinds[] = {Shift::Shl, Shift::Shr, Shift::Sar, Shift::Ror};
-            e_.shift(kKinds[i.type], rcx, i.amount);
+            e_.shift(kShifts[i.type], rcx, i.amount);
             if (carry)
                 flag(kC, If::Below);
         }
@@ -624,10 +658,21 @@ void CortexM3Writer::compute() {
         if (i.op == Op::Adc || i.op == Op::Sbc) {
             uses(kC);
             e_.load8(rdx, at(&cpu_.c));
-            i.op == Op::Adc ? e_.alu(Alu::Add, rdx, 0xFFFFFFFFu) : e_.alu(Alu::Cmp, rdx, 1u);
+            if (i.op == Op::Adc) {
+                e_.alu(Alu::Add, rdx, 0xFFFFFFFFu);
+            } else {
+                e_.alu(Alu::Cmp, rdx, 1u);
+            }
         }
         const bool subtracts = i.op != Op::Add && i.op != Op::Cmn && i.op != Op::Adc;
-        e_.alu(i.op == Op::Adc ? Alu::Adc : i.op == Op::Sbc ? Alu::Sbb : subtracts ? Alu::Sub : Alu::Add, rax, rcx);
+        const auto how = [&] {
+            if (i.op == Op::Adc)
+                return Alu::Adc;
+            if (i.op == Op::Sbc)
+                return Alu::Sbb;
+            return subtracts ? Alu::Sub : Alu::Add;
+        };
+        e_.alu(how(), rax, rcx);
         if (sets_flags_) {
             flag(kC, subtracts ? If::NotBelow : If::Below);
             flag(kV, If::Overflow);
@@ -641,10 +686,7 @@ void CortexM3Writer::compute() {
             e_.mov(rax, rcx);
         } else {
             get(rax, i.rn);
-            e_.alu(i.op == Op::Orr || i.op == Op::Orn   ? Alu::Or
-                   : i.op == Op::Eor || i.op == Op::Teq ? Alu::Xor
-                                                        : Alu::And,
-                   rax, rcx);
+            e_.alu(logic_of(i.op), rax, rcx);
         }
         sign_and_zero(rax);
     }
@@ -673,7 +715,7 @@ void CortexM3Writer::shift_by_register() {
         e_.move_if(If::Above, rcx, rdx);
         if (i.type != kLsl)
             e_.shift64(Shift::Shl, rax, 32);
-        e_.shift64_cl(i.type == kLsl ? Shift::Shl : i.type == kLsr ? Shift::Shr : Shift::Sar, rax);
+        e_.shift64_cl(kShifts[i.type], rax);
         e_.mov64(r8, rax);
         e_.shift64(Shift::Shr, r8, i.type == kLsl ? 32 : 31);
         e_.alu(Alu::And, r8, 1u);
@@ -722,7 +764,11 @@ void CortexM3Writer::load_or_store() {
     const Mem there{r9, 0, rax};
     if (stores) {
         get(rcx, i.rd);
-        i.type == 1 ? e_.store8(there, rcx) : i.type == 2 ? e_.store16(there, rcx) : e_.store(there, rcx);
+        switch (i.type) {
+        case 1: e_.store8(there, rcx); break;
+        case 2: e_.store16(there, rcx); break;
+        default: e_.store(there, rcx); break;
+        }
         if (i.flags & kWback)
             put(i.rn, r8);
         cycles_ = i.flags & kImm ? 1 : 2;
@@ -730,10 +776,18 @@ void CortexM3Writer::load_or_store() {
     }
     if (i.type == 4) {
         e_.load(rcx, there);
-    } else if (i.type == 2) {
-        i.flags& kSign ? e_.load16s(rcx, there) : e_.load16(rcx, there);
+    } else if (i.flags & kSign) {
+        if (i.type == 2) {
+            e_.load16s(rcx, there);
+        } else {
+            e_.load8s(rcx, there);
+        }
     } else {
-        i.flags& kSign ? e_.load8s(rcx, there) : e_.load8(rcx, there);
+        if (i.type == 2) {
+            e_.load16(rcx, there);
+        } else {
+            e_.load8(rcx, there);
+        }
     }
     cycles_ = 2;
     if (i.rd == 15)
@@ -836,7 +890,7 @@ void CortexM3Translator::write_common() {
     e.address(kRam, cpu_.ram.bytes.data() - cpu_.ram.base);
     e.address(kFlash, cpu_.flash.bytes.data() - cpu_.flash.base);
     e.mov(kDone, 0u);
-    e.address(rax, &go_);
+    e.address(rax, static_cast<const void*>(&go_));
     e.jump(Mem{rax});
     e.align(16);
     way_out_ = e.here();
@@ -869,8 +923,8 @@ void CortexM3Translator::flash_changed(std::uint32_t address, std::uint32_t size
     for (std::uint64_t page = (from - base) / kPage; from < to && page <= (to - 1 - base) / kPage; page++) {
         if (page_is_used_[page]) {
             forget_all();
+            return;
         }
-        return;
     }
 }
 
@@ -909,7 +963,9 @@ CortexM3Translator::Then CortexM3Translator::run(std::int64_t& left) {
         auto& place = places_.find(pc);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == vitaemu::Places<1>::kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<1>::kNever)
+                return done(Then::One);
+            if (place.seen++ < patience)
                 return done(Then::One);
             const std::uint64_t flushes = flushes_;
             code = translate(pc);

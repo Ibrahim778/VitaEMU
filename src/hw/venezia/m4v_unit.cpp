@@ -153,8 +153,11 @@ constexpr Scan kAlternateVertical = {0,  4,  6,  20, 22, 36, 38, 52, 1,  5,  7, 
 int dc_scaler(int quant, bool luma) {
     if (quant < 5)
         return 8;
-    if (luma)
-        return quant < 9 ? 2 * quant : quant < 25 ? quant + 8 : 2 * quant - 16;
+    if (luma) {
+        if (quant < 9)
+            return 2 * quant;
+        return quant < 25 ? quant + 8 : 2 * quant - 16;
+    }
     return quant < 25 ? (quant + 13) / 2 : quant - 6;
 }
 }  // namespace
@@ -184,8 +187,8 @@ bool M4vUnit::write(unsigned index, std::uint32_t value) {
         return true;
     case 2: packet(value); return true;
     case 3: return value == 0;
+    default: return false;
     }
-    return false;
 }
 
 // A video packet begins: nothing before it predicts anything.
@@ -283,7 +286,12 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
             quant_ = static_cast<unsigned>(std::clamp(static_cast<int>(quant_) + change, 1, 31));
         }
     }
-    const unsigned vectors = type == kInter || type == kInterQ ? 1 : type == kInter4v ? 4 : 0;
+    unsigned vectors = 0;
+    if (type == kInter || type == kInterQ) {
+        vectors = 1;
+    } else if (type == kInter4v) {
+        vectors = 4;
+    }
     for (unsigned i = 0; i < 2 * vectors; i++)
         out[1].put(motion_component());
     // The quantiser that picks the DC's code is the one before this macroblock's dquant.
@@ -346,7 +354,7 @@ void M4vUnit::macroblock(std::array<Cursor, kTables>& out) {
                 break;
             }
             const bool from_above = std::abs(a - b) < std::abs(b - c);
-            const int scaler = dc_scaler(quant_, n < 4);
+            const int scaler = dc_scaler(static_cast<int>(quant_), n < 4);
             const int value = block[0] + ((from_above ? c : a) + scaler / 2) / scaler;
             dc[n] = static_cast<std::int16_t>(std::clamp(std::clamp(value, -2048, 2047) * scaler, -2048, 2047));
             if (predicted)
@@ -399,7 +407,7 @@ bool M4vUnit::coefficients(std::array<std::int32_t, 64>& block, bool intra, unsi
         } else if (short_header_) {  // fixed length: last, run and a signed level
             last = bits_.read(1);
             run = bits_.read(6);
-            level = static_cast<std::int8_t>(bits_.read(8));
+            level = int{static_cast<std::int8_t>(bits_.read(8))};
             if (level == 0 || level == -128)
                 throw BrokenStream{};
         } else if (!bits_.read(1)) {  // the level past the run's largest

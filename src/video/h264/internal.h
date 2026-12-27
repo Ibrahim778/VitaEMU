@@ -1,6 +1,7 @@
 // What the parts of the decoder share.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -102,6 +103,27 @@ struct Ref {
     std::int32_t order = 0;  // of the field, or the smaller of the two
 };
 
+// Of one field of a frame, or of a frame: the smaller of its two.
+inline std::int32_t order_of(const Picture& p, unsigned structure) {
+    if (structure == kTop)
+        return p.top_order;
+    if (structure == kBottom)
+        return p.bottom_order;
+    return std::min(p.top_order, p.bottom_order);
+}
+
+// The order count that the weights and scales of table `t` (State::table) are made for: of the
+// top field (1), of the bottom field (2), or of the picture as it is coded (0).
+inline std::int32_t current_order(const SliceSetup& set, unsigned t) {
+    unsigned structure = kFrame;
+    if (t == 1 || (set.field && !set.bottom)) {
+        structure = kTop;
+    } else if (t == 2 || set.field) {
+        structure = kBottom;
+    }
+    return order_of(*set.current, structure);
+}
+
 // The field `parity` (1: bottom) of a frame in a list.
 inline Ref field_of(Ref r, unsigned parity) {
     if (!r.picture)
@@ -162,6 +184,12 @@ struct State {
     Macroblock mb{};
     Cache cache{};
     Plane y, cb, cr;  // of the current picture or field
+    // Plane 0 (luma), 1 (Cb) or 2 (Cr) of them.
+    const Plane& plane(int i) const {
+        if (i == 0)
+            return y;
+        return i == 1 ? cb : cr;
+    }
 
     Scales scales{};
     Ref refs[2][32];
@@ -218,9 +246,17 @@ bool cabac_skip_flag(State& s);
 bool cabac_field_flag(State& s);  // mb_field_decoding_flag
 // What an intra NxN block's mode is predicted as.
 inline int predicted_mode(const Cache& c, int i) {
-    const int a = c.modes[i - 1];
-    const int b = c.modes[i - 8];
-    return a < 0 || b < 0 ? 2 : a < b ? a : b;
+    const std::int8_t a = c.modes[i - 1];
+    const std::int8_t b = c.modes[i - 8];
+    return a < 0 || b < 0 ? 2 : std::min(a, b);
+}
+// Whether the sample above and to the left of the block at (x, y) of the macroblock is there.
+inline bool has_corner(const State& s, int x, int y) {
+    if (x && y)
+        return true;
+    if (x)
+        return s.use_top;
+    return y ? s.use_left[(y - 1) / 2] : s.use_top_left;
 }
 
 // motion.cpp: fills the cache's motion and gives the macroblock's, to mb_info.
@@ -246,6 +282,6 @@ void add_chroma_residual(State& s);  // both planes, over the prediction
 
 // deblock.cpp
 // planes: the Y, Cb and Cr to filter.
-void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice);
+void deblock_macroblock(State& s, const std::array<Plane, 3>& planes, unsigned x, unsigned y, const SliceInfo& slice);
 
 }  // namespace vitaemu::h264

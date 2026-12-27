@@ -34,7 +34,7 @@ std::size_t question_end(ByteSpan m) {
 }  // namespace
 
 struct RouterUdp::State {
-    struct Entry {
+    struct Entry {  // NOLINT(bugprone-exception-escape): MSVC's std::set allocates when moved
         std::unique_ptr<Outside::Datagrams> socket;
         std::set<std::uint32_t> peers;  // the addresses the console has sent to
         Picoseconds used = 0;
@@ -114,7 +114,7 @@ struct RouterUdp::State {
     }
 };
 
-RouterUdp::RouterUdp(RouterPart part, Outside& outside) : s_(new State{std::move(part), outside, {}, {}, {}, 0, {}}) {}
+RouterUdp::RouterUdp(RouterPart part, Outside& outside) : s_(std::make_unique<State>(std::move(part), outside)) {}
 RouterUdp::~RouterUdp() = default;
 
 void RouterUdp::packet(const Ipv4& ip, const Udp& datagram) {
@@ -182,7 +182,9 @@ void RouterUdp::question(std::uint32_t from, const Udp& datagram, const Dns& dns
         s.part.drop("a question for a name, with too many waiting");
         return;
     }
-    if (!s.names && !(s.names = s.outside.datagrams())) {
+    if (!s.names)
+        s.names = s.outside.datagrams();
+    if (!s.names) {
         s.part.drop("a question for a name, with no socket to be had");
         return;
     }
@@ -198,7 +200,11 @@ void RouterUdp::question(std::uint32_t from, const Udp& datagram, const Dns& dns
         s.part.drop("a question for a name that could not be sent");
         return;
     }
-    s.questions[id] = {server,      from, datagram.from, dns.id, Bytes(message.begin() + 12, message.begin() + end),
+    s.questions[id] = {server,
+                       from,
+                       datagram.from,
+                       dns.id,
+                       Bytes(message.begin() + 12, message.begin() + static_cast<std::ptrdiff_t>(end)),
                        s.part.now()};
 }
 

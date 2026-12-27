@@ -125,8 +125,11 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
             return endpoint_[n].packet_size;
         if (size == 4 && reg == kEndpointState)
             return status_of(endpoint_[n]);
-        if (size == 4 && reg == kDataSize)
-            return n ? 0 : static_cast<std::uint32_t>(from_host_.empty() ? to_host_.size() : from_host_.size());
+        if (size == 4 && reg == kDataSize) {
+            if (n)
+                return 0;
+            return static_cast<std::uint32_t>(from_host_.empty() ? to_host_.size() : from_host_.size());
+        }
         throw UnmappedOffset(name(), offset);
     }
     if (size != 4)
@@ -146,6 +149,7 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
             case kDmaPending: return d.pending;
             case kDmaDescriptor: return d.descriptor;
             case kDmaReceived: return d.received;
+            default: break;
             }
         }
         throw UnmappedOffset(name(), offset);
@@ -170,6 +174,7 @@ std::uint32_t Udc::read(Addr offset, unsigned size) {
     case kStatus: return status_ | mask_;
     case kEndpointStatus: return endpoint_status_;
     case kEndpointMask: return endpoint_mask_;
+    default: break;
     }
     throw UnmappedOffset(name(), offset);
 }
@@ -318,6 +323,7 @@ void Udc::write(Addr offset, unsigned size, std::uint32_t value) {
     }
     case kEndpointStatus: endpoint_status_ &= ~value; return;
     case kEndpointMask: endpoint_mask_ = value; return;
+    default: break;
     }
     throw UnmappedOffset(name(), offset);
 }
@@ -383,7 +389,7 @@ std::uint32_t Udc::fifo_read() {
     std::uint32_t value = from_host_[0];
     if (count == 2)
         value |= std::uint32_t{from_host_[1]} << 8;
-    from_host_.erase(from_host_.begin(), from_host_.begin() + count);
+    from_host_.erase(from_host_.begin(), from_host_.begin() + static_cast<std::ptrdiff_t>(count));
     if (from_host_.empty())
         changed();
     return value;
@@ -463,7 +469,11 @@ UsbLink::Answer Udc::setup(std::span<const std::uint8_t, 8> packet) {
         setup_[i] = static_cast<std::uint16_t>(packet[2 * i] | packet[2 * i + 1] << 8);
     const bool to_host = packet[0] & 0x80;
     data_left_ = setup_[3];
-    stage_ = !data_left_ ? Stage::StatusIn : to_host ? Stage::DataIn : Stage::DataOut;
+    if (!data_left_) {
+        stage_ = Stage::StatusIn;
+    } else {
+        stage_ = to_host ? Stage::DataIn : Stage::DataOut;
+    }
     setup_done_ = false;
     endpoint_[0].state = kReady;  // a SETUP ends a stall
     clear_fifo();

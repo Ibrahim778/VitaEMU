@@ -346,8 +346,9 @@ void PspSysreg::reset() {
 
 // Made up, like KIRK's key of this console: nobody has one that says so in its fuses.
 void PspSysreg::set_serial(ByteSpan console_seed) {
-    static constexpr char label[] = "PSP serial number";
-    const auto digest = hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(label), sizeof label));
+    static constexpr char kLabel[] = "PSP serial number";
+    const auto digest =
+        hmac_sha256(console_seed, ByteSpan(reinterpret_cast<const std::uint8_t*>(kLabel), sizeof kLabel));
     std::uint64_t serial = 0;
     for (unsigned i = 0; i < 8; i++)
         serial |= std::uint64_t{digest[i]} << (8 * i);

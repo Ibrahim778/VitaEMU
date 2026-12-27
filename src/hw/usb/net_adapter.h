@@ -29,7 +29,12 @@ public:
     // agreed at once. For a chip that a processor drives in the middle of its turn, `now` is that processor's time,
     // and `on_alarm_set` is told that something is due soon.
     void take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std::function<void()> on_alarm_set);
+    NetAdapter() = default;
     ~NetAdapter() override;
+    NetAdapter(const NetAdapter&) = delete;
+    NetAdapter& operator=(const NetAdapter&) = delete;
+    NetAdapter(NetAdapter&&) = delete;
+    NetAdapter& operator=(NetAdapter&&) = delete;
 
 protected:
     // IEEE 802.3, clause 28. `anew`: the chip falls silent so that the other end begins again too; else the other end

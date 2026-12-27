@@ -182,10 +182,12 @@ bool thresholds(const State& s, const SliceInfo& slice, const MbInfo& p, const M
     return edge.alpha && edge.beta;
 }
 
+using Strength = std::array<std::uint8_t, 4>;  // of a quarter of an edge each: 0, nothing is filtered, to 4
+
 // Sixteen luma or eight chroma lines of an edge between two macroblocks, four strengths along
 // it; `at_edge` is the first sample behind it.
 void edge_of(const State& s, const SliceInfo& slice, const MbInfo& p, const MbInfo& q, int plane,
-             const std::uint8_t (&strength)[4], std::uint8_t* at_edge, int step, int along) {
+             const Strength& strength, std::uint8_t* at_edge, int step, int along) {
     Edge edge{};
     int index;
     edge.strong = strength[0] == 4;
@@ -208,7 +210,7 @@ void edge_of(const State& s, const SliceInfo& slice, const MbInfo& p, const MbIn
 
 // The left edge between a field pair and a frame pair (8.7): each line has its own
 // macroblock on the left, and with it its strength and quantizer.
-void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3], unsigned x, unsigned y) {
+void mixed_left(const State& s, const SliceInfo& slice, const std::array<Plane, 3>& planes, unsigned x, unsigned y) {
     const MbInfo& q = s.mbs[y * s.width + x];
     const bool field = q.flags & kFieldMb;
     const int k = static_cast<int>(y & 1);
@@ -225,10 +227,12 @@ void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3]
             const int in = field ? row % size : row >> 1;
             const MbInfo& p = left[which * static_cast<int>(s.width)];
             const int luma = plane ? 2 : 1;
-            const std::uint8_t bs =
-                (p.flags | q.flags) & kIntra                                                              ? 4
-                : has_coefficients(q, (n * luma / 4) * 4) || has_coefficients(p, (in * luma / 4) * 4 + 3) ? 2
-                                                                                                          : 1;
+            std::uint8_t bs = 1;
+            if ((p.flags | q.flags) & kIntra) {
+                bs = 4;
+            } else if (has_coefficients(q, (n * luma / 4) * 4) || has_coefficients(p, (in * luma / 4) * 4 + 3)) {
+                bs = 2;
+            }
             Edge edge{};
             int index;
             edge.strong = bs == 4;
@@ -244,7 +248,7 @@ void mixed_left(const State& s, const SliceInfo& slice, const Plane (&planes)[3]
 }  // namespace
 
 // The macroblock at (x, y) of the frame's (field picture: the field's) grid.
-void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned y, const SliceInfo& slice) {
+void deblock_macroblock(State& s, const std::array<Plane, 3>& planes, unsigned x, unsigned y, const SliceInfo& slice) {
     const MbInfo& q = s.mbs[y * s.width + x];
     const bool mbaff = s.set.mbaff;
     const bool field = q.flags & kFieldMb;
@@ -290,29 +294,30 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
             return out.data + static_cast<std::ptrdiff_t>(pair_field ? y - k : y) * size * out.stride +
                    (pair_field ? k * out.stride : 0) + x * size;
         };
-        const auto strength_of = [&](const MbInfo& p, int e, std::uint8_t(&strength)[4]) {
+        const auto strength_of = [&](const MbInfo& p, int e) -> Strength {
             const bool outer = e == 0;
             if ((p.flags | q.flags) & kIntra) {
                 // Horizontal edges of fields are filtered with less.
                 const bool fields = field || (p.flags & kFieldMb);
                 const std::uint8_t v = outer && !(fields && direction == 1) ? 4 : 3;
-                std::memset(strength, v, 4);
-                return;
+                return {v, v, v, v};
             }
+            Strength strength{};
             for (int n = 0; n < 4; n++) {
                 const int block = direction == 0 ? n * 4 + e : e * 4 + n;
                 const int before = direction == 0 ? n * 4 + (e ? e - 1 : 3) : (e ? e - 1 : 3) * 4 + n;
-                strength[n] = has_coefficients(q, block) || has_coefficients(p, before) ? 2
-                              : (outer && mixed) || moves(p, before, q, block, field, field ? 2 : 4)
-                                  ? 1
-                                  : 0;  // quarters of a field's line
+                if (has_coefficients(q, block) || has_coefficients(p, before)) {
+                    strength[n] = 2;
+                } else {  // the last argument: quarters of a field's line
+                    strength[n] = (outer && mixed) || moves(p, before, q, block, field, field ? 2 : 4) ? 1 : 0;
+                }
             }
+            return strength;
         };
         if (two) {
             for (unsigned f = 0; f < 2; f++) {
                 const MbInfo& p = two[f * s.width];
-                std::uint8_t strength[4];
-                strength_of(p, 0, strength);
+                const Strength strength = strength_of(p, 0);
                 for (int plane = 0; plane < 3; plane++) {
                     const int size = plane ? 8 : 16;
                     const int stride = planes[plane].stride;
@@ -326,9 +331,8 @@ void deblock_macroblock(State& s, const Plane (&planes)[3], unsigned x, unsigned
             if ((e & 1) && (q.flags & kT8x8))
                 continue;
             const MbInfo& p = e ? q : *outside;
-            std::uint8_t strength[4];
-            strength_of(p, e, strength);
-            if (!(strength[0] | strength[1] | strength[2] | strength[3]))
+            const Strength strength = strength_of(p, e);
+            if (strength == Strength{})
                 continue;
             // The planes: Y, then Cb and Cr, whose edges are those of Y at 0 and 8.
             for (int plane = 0; plane < (e & 1 ? 1 : 3); plane++) {

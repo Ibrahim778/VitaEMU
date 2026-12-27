@@ -27,6 +27,8 @@ public:
     ~CameraPort() override;
     CameraPort(const CameraPort&) = delete;
     CameraPort& operator=(const CameraPort&) = delete;
+    CameraPort(CameraPort&&) = delete;
+    CameraPort& operator=(CameraPort&&) = delete;
 
     // The camera: how long a picture takes, nothing while it sends none; and what it sees,
     // nothing if it cannot send that.

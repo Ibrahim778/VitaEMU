@@ -39,6 +39,8 @@ public:
     ~ErnieBoard();
     ErnieBoard(const ErnieBoard&) = delete;
     ErnieBoard& operator=(const ErnieBoard&) = delete;
+    ErnieBoard(ErnieBoard&&) = delete;
+    ErnieBoard& operator=(ErnieBoard&&) = delete;
 
     // Asleep, with the SoC off and nothing held or plugged in: all that the chip holds, for a board
     // of the next run. NotAtRest while it is not so, or while something is under way: it may be

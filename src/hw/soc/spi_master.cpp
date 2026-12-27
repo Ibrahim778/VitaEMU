@@ -42,7 +42,7 @@ void SpiMaster::stop() {
         device_->end();
 }
 
-void SpiMaster::swap(std::uint32_t out) {
+void SpiMaster::transfer(std::uint32_t out) {
     // With nobody there the line stays where a pull-up holds it.
     const std::uint32_t mask = (1u << bits_) - 1;
     const std::uint32_t in = device_ ? device_->exchange(out & mask) & mask : mask;
@@ -58,14 +58,14 @@ void SpiMaster::send() {
         const std::uint32_t out = tx_.front();
         tx_.pop_front();
         if (!scheduler_) {
-            swap(out);
+            transfer(out);
             continue;
         }
         const Picoseconds clock = scheduler_->now();
         const Picoseconds ends = now_() + bits_ * 1'000'000'000'000 / (kSource >> (divider_ & 7));
         event_ = scheduler_->schedule(std::max(ends, clock) - clock, [this, out] {
             event_ = 0;
-            swap(out);
+            transfer(out);
             if (stopping_)
                 stop();
             send();

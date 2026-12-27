@@ -22,6 +22,8 @@ public:
     ~PrivateTimers() override { scheduler_.cancel(event_); }
     PrivateTimers(const PrivateTimers&) = delete;
     PrivateTimers& operator=(const PrivateTimers&) = delete;
+    PrivateTimers(PrivateTimers&&) = delete;
+    PrivateTimers& operator=(PrivateTimers&&) = delete;
 
     std::function<unsigned()> core;                           // who makes the access; core 0 if not set
     std::function<void(unsigned core, unsigned id)> on_zero;  // a core's request went up

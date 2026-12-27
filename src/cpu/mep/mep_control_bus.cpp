@@ -85,10 +85,7 @@ bool MepControlBus::write(std::uint32_t reg, std::uint32_t value) {
         timer_enable_ = value & 1;
         timer_prescale_ = 0;
         return true;
-    case 0x403:
-        if (value != 0)
-            return false;  // timer interrupt, watchdog and auto-reload are not modelled
-        return true;
+    case 0x403: return value == 0;                        // timer interrupt, watchdog and auto-reload are not modelled
     case 0x404: timer_status_ &= value & 1; return true;  // written with 0 to clear
     case 0x405: timer_divider_ = value & 7; return true;
     default: return false;

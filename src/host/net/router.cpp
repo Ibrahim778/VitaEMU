@@ -13,9 +13,15 @@
 
 namespace vitaemu {
 
-namespace {
+using net::add, net::add32, net::be32, net::Arp, net::Dhcp, net::Dns, net::Ethernet, net::Icmp, net::Ipv4, net::Mac,
+    net::Reassembly, net::RouterPart, net::RouterTcp, net::RouterUdp, net::Udp;
+using net::kBroadcastMac, net::kIcmp, net::kIgmp, net::kMtu, net::kRouterTick, net::kTcp, net::kTypeArp, net::kTypeIpv4,
+    net::kTypeIpv6, net::kTypeVlan, net::kUdp;
+using net::make_arp, net::make_dhcp, net::make_dns, net::make_ethernet, net::make_icmp, net::make_ipv4, net::make_udp,
+    net::read_arp, net::read_dhcp, net::read_dns, net::read_ethernet, net::read_icmp, net::read_ipv4, net::read_udp,
+    net::open_test_host;
 
-using namespace net;
+namespace {
 
 constexpr std::uint32_t kMask = 0xFFFFFF00, kNetwork = Router::kGateway & kMask, kSubnetBroadcast = kNetwork | 0xFF;
 constexpr std::uint32_t kEverybody = 0xFFFFFFFF;
@@ -34,6 +40,23 @@ std::string address(std::uint32_t a) {
     return text;
 }
 
+std::string protocol_name(std::uint8_t protocol) {
+    switch (protocol) {
+    case kUdp: return "UDP";
+    case kTcp: return "TCP";
+    case kIcmp: return "ICMP";
+    default: return "IP protocol " + std::to_string(protocol);
+    }
+}
+
+const char* refused_outside(std::uint8_t protocol) {
+    switch (protocol) {
+    case kUdp: return "UDP to outside the network";
+    case kIcmp: return "ICMP to outside the network";
+    default: return "an unknown IP protocol to outside the network";
+    }
+}
+
 // For the trace: what a frame is and between whom, nothing of what it says.
 std::string describe(ByteSpan frame) {
     Ethernet eth;
@@ -45,11 +68,7 @@ std::string describe(ByteSpan frame) {
             what = std::string(arp.operation == 1 ? "ARP request " : "ARP reply ") + address(arp.sender) + " > " +
                    address(arp.target);
         } else if (eth.type == kTypeIpv4 && read_ipv4(eth.payload, ip)) {
-            what = (ip.protocol == kUdp    ? std::string("UDP ")
-                    : ip.protocol == kTcp  ? std::string("TCP ")
-                    : ip.protocol == kIcmp ? std::string("ICMP ")
-                                           : "IP protocol " + std::to_string(ip.protocol) + " ") +
-                   address(ip.from) + " > " + address(ip.to);
+            what = protocol_name(ip.protocol) + " " + address(ip.from) + " > " + address(ip.to);
         } else {
             what += " of type " + std::to_string(eth.type);
         }
@@ -122,14 +141,14 @@ struct Router::State {
     // In as many fragments as the MTU asks for.
     void send_ip(const Mac& to_mac, std::uint8_t protocol, std::uint32_t from, std::uint32_t to, ByteSpan payload) {
         const Mac& from_mac = from == kTestHost ? kTestHostMac : kGatewayMac;
-        constexpr std::size_t piece = (kMtu - 20) & ~std::size_t{7};
+        constexpr std::size_t kPiece = (kMtu - 20) & ~std::size_t{7};
         Ipv4 ip;
         ip.protocol = protocol;
         ip.from = from;
         ip.to = to;
         ip.id = next_id++;
-        for (std::size_t at = 0; at < payload.size(); at += piece) {
-            const std::size_t size = std::min(piece, payload.size() - at);
+        for (std::size_t at = 0; at < payload.size(); at += kPiece) {
+            const std::size_t size = std::min(kPiece, payload.size() - at);
             ip.offset = at;
             ip.more = at + size < payload.size();
             deliver_later(make_ethernet(to_mac, from_mac, kTypeIpv4, make_ipv4(ip, payload.subspan(at, size))));
@@ -300,9 +319,7 @@ struct Router::State {
                 udp(ip);
                 return;
             }
-            drop(ip.protocol == kUdp    ? "UDP to outside the network"
-                 : ip.protocol == kIcmp ? "ICMP to outside the network"
-                                        : "an unknown IP protocol to outside the network");
+            drop(refused_outside(ip.protocol));
             return;
         }
         switch (ip.protocol) {

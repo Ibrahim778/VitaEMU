@@ -68,7 +68,7 @@ std::vector<TarEntry> read_tar(ByteSpan archive) {
         std::string name(text_of(header.first(100)));
         // Only POSIX keeps the start of a long name here; GNU has other things in its place.
         if (const std::string_view prefix = text_of(header.subspan(345, 155)); posix && !prefix.empty())
-            name = std::string(prefix) + "/" + name;
+            name = std::string(prefix).append("/").append(name);
         if (entry.directory && !name.empty() && name.back() == '/')
             name.pop_back();
         entry.path = checked_path(name);

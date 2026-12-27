@@ -70,7 +70,7 @@ std::uint32_t VipControl::timer() const {
 bool VipControl::read(std::uint32_t reg, std::uint32_t& value) {
     if (reg == kPending) {
         value = asking();
-    } else if (reg == kDmaStart) {
+    } else if (reg == kDmaStart || reg == kDisplayField) {
         value = 0;
     } else if (reg == kDmaTells) {
         value = dma_tells_;
@@ -80,8 +80,6 @@ bool VipControl::read(std::uint32_t reg, std::uint32_t& value) {
         value = timer();
     } else if (reg == kTimerTells) {
         value = due_.has_value();
-    } else if (reg == kDisplayField) {
-        value = 0;
     } else if (const auto it = kept_.find(reg); it != kept_.end()) {
         value = it->second;
     } else {

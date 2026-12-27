@@ -16,6 +16,10 @@ public:
     static constexpr unsigned kPorts = 4;
     UsbHub(Diagnostics& diag, Scheduler& scheduler) : diag_(diag), scheduler_(scheduler) {}
     ~UsbHub() override;
+    UsbHub(const UsbHub&) = delete;
+    UsbHub& operator=(const UsbHub&) = delete;
+    UsbHub(UsbHub&&) = delete;
+    UsbHub& operator=(UsbHub&&) = delete;
     // A device at port 1 to 4, or nullptr. It outlives the hub or is taken out first; the hub uses its on_change.
     void plug(unsigned number, UsbLink* device);
 

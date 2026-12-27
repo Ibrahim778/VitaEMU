@@ -19,6 +19,8 @@ public:
     ~GpuParts() { reset(); }
     GpuParts(const GpuParts&) = delete;
     GpuParts& operator=(const GpuParts&) = delete;
+    GpuParts(GpuParts&&) = delete;
+    GpuParts& operator=(GpuParts&&) = delete;
 
     void reset();  // nothing is done any more, and no end is told
     void set_clock(std::uint64_t hz);

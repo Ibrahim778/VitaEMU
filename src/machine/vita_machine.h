@@ -92,6 +92,9 @@ public:
     explicit VitaMachine(const MachineOptions& options = {});
     VitaMachine(const VitaMachine&) = delete;
     VitaMachine& operator=(const VitaMachine&) = delete;
+    VitaMachine(VitaMachine&&) = delete;
+    VitaMachine& operator=(VitaMachine&&) = delete;
+    ~VitaMachine() = default;
 
     CmepMachine cmep;     // everything that existed before, unchanged
     Scheduler scheduler;  // before the bus, whose devices have events in it
@@ -219,7 +222,7 @@ public:
     void attach_memory_card(std::shared_ptr<BlockDevice> storage, CardAuth card);
     // An ordinary SD card in that slot. Whenever the slot gets its supply the firmware's driver is
     // changed in memory so that it takes the card (card_check.h).
-    void attach_sd_card(std::shared_ptr<BlockDevice> storage);
+    void attach_sd_card(const std::shared_ptr<BlockDevice>& storage);
     // An SD card on a passive adapter in that slot: the controller has to manage with what comes over
     // the wires. With `driver` the firmware's own driver becomes one for such an adapter, in memory
     // (adapter_driver.h); otherwise the firmware stays as it is. std::invalid_argument for the wiring
@@ -350,6 +353,15 @@ private:
     static_assert(kMotion + 1 == Diagnostics::kProcessors);
     static_assert(std::tuple_size_v<decltype(Work::turns)> == kProcessors);
     static constexpr bool is_arm(unsigned processor) { return processor >= kArm0 && processor < kArmEnd; }
+    // The first of the processor's numbers in the diagnostics.
+    static constexpr unsigned diagnostics_number(unsigned processor) {
+        switch (processor) {
+        case kVenezia: return kVenezia0;
+        case kVip: return kVip0;
+        case kPsp: return kPsp0;
+        default: return processor;
+        }
+    }
     enum class ResetWrite { None, Release, Hold };
     struct Progress {
         std::string source;
@@ -528,6 +540,10 @@ private:
     struct Adapter {
         Adapter(VitaMachine& machine, UsbHostPorts& in, NetLink& to);
         ~Adapter();
+        Adapter(const Adapter&) = delete;
+        Adapter& operator=(const Adapter&) = delete;
+        Adapter(Adapter&&) = delete;
+        Adapter& operator=(Adapter&&) = delete;
         UsbHostPorts& port;
         NetLink& network;
         std::unique_ptr<NetAdapter> chip;

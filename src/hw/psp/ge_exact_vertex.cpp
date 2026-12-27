@@ -15,8 +15,32 @@
 
 namespace vitaemu {
 
-using namespace ge;
-using namespace ge_exact;
+namespace cmd = ge::cmd;
+using ge::Clip;
+using ge::component;
+using ge::kCurveType;
+using ge::kMostVertices;
+using ge::Primitive;
+using ge::Screen;
+using ge::size_of;
+using ge::Source;
+using ge_exact::add;
+using ge_exact::bits;
+using ge_exact::cut;
+using ge_exact::dot;
+using ge_exact::exponent;
+using ge_exact::exponent_register;
+using ge_exact::finite;
+using ge_exact::normalize;
+using ge_exact::power;
+using ge_exact::product;
+using ge_exact::reciprocal;
+using ge_exact::root;
+using ge_exact::scaled;
+using ge_exact::sum;
+using ge_exact::Term;
+using ge_exact::term;
+using ge_exact::times;
 
 namespace {
 
@@ -56,6 +80,9 @@ int fog_of(float z, float end, float slope) {
 }
 
 int whole(float v) { return static_cast<int>(v); }
+
+// 1, -1, or 0 (also for no number).
+int sign_of(float v) { return static_cast<int>(v > 0) - static_cast<int>(v < 0); }
 
 }  // namespace
 
@@ -462,6 +489,7 @@ bool behind(const Clip& c) { return c.f[Clip::z] < -c.f[Clip::w]; }  // of the n
 
 // Colours and fog between two vertices are taken in 256 steps.
 void mix_bytes(const Clip& a, const Clip& b, float t, Clip& out) {
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): std::lround differs just below a half
     const int part = static_cast<int>(std::clamp(t, 0.0f, 1.0f) * 256 + 0.5f);
     for (const int i : {Clip::r, Clip::g, Clip::b, Clip::a, Clip::sr, Clip::sg, Clip::sb, Clip::fog})
         out.f[i] = static_cast<float>((whole(a.f[i]) * (256 - part) + whole(b.f[i]) * part) >> 8);
@@ -545,7 +573,7 @@ void Ge::exact_triangle(const Clip (&v)[3], unsigned cull) {
         if (b_good)
             triangle(s[p], b, s[n], cull);
     } else {
-        const int i = !behind(v[0]) ? 0 : !behind(v[1]) ? 1 : 2;
+        const auto i = static_cast<int>(std::ranges::find_if_not(v, behind) - v);  // the one in front
         const int n = (i + 1) % 3;
         const int p = (i + 2) % 3;
         if (exact_project(near_plane(v[i], v[n]), a) && exact_project(near_plane(v[i], v[p]), b))
@@ -566,7 +594,9 @@ void Ge::exact_assemble(const Format& f, const std::vector<Source>& source, cons
     const bool flat = !on(cmd::shade);
     const bool clipped = on(cmd::cle);
     // In through mode too, only not when clearing.
-    unsigned cull = (patched ? on(cmd::pce) : on(cmd::bce)) && !on(cmd::cmode) ? (arg(cmd::cull) & 1 ? 2 : 1) : 0;
+    unsigned cull = 0;
+    if ((patched ? on(cmd::pce) : on(cmd::bce)) && !on(cmd::cmode))
+        cull = arg(cmd::cull) & 1 ? 2 : 1;
     if (cull && patched && !on(cmd::pface))  // a curve's triangles go round the other way
         cull = 3 - cull;
 
@@ -747,7 +777,7 @@ struct Mixed {
 };
 
 template <class T, class Get>
-Mixed<T> along(const Place& p, Get&& get) {
+Mixed<T> along(const Place& p, const Get& get) {
     const T c0 = get(0);
     const T c1 = get(1);
     const T c2 = get(2);
@@ -779,7 +809,11 @@ Place spline_place(unsigned patches, bool open_start, bool open_end, unsigned st
         patch--;
         k = 256;
     }
-    const auto knot = [&](int i) { return i < 3 && open_start ? 0 : i > all + 3 && open_end ? all : i - 3; };
+    const auto knot = [&](int i) {
+        if (i < 3 && open_start)
+            return 0;
+        return i > all + 3 && open_end ? all : i - 3;
+    };
     Place p;
     p.first = static_cast<unsigned>(patch);
     p.along = cut(static_cast<float>(patch) + static_cast<float>(k) / 256);
@@ -789,7 +823,8 @@ Place spline_place(unsigned patches, bool open_start, bool open_end, unsigned st
         const int span = knot(i + 4 - kKnots[n][1]) - knot(i);
         const int left = 256 * (patch - knot(i)) + k;
         const int right = 256 * span - left;
-        p.part[n] = !span ? 0 : left <= right ? left / span : 256 - right / span;
+        if (span)
+            p.part[n] = left <= right ? left / span : 256 - right / span;
     }
     return p;
 }
@@ -818,7 +853,7 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
             y[i] = sum(c[i], -above[i]);
         }
         const float z = sum({term(x[0], y[1]), term(-x[1], y[0])});
-        zero_normal_ = (z > 0 ? 1 : z < 0 ? -1 : 0) * (on(cmd::pface) ? -1 : 1);
+        zero_normal_ = sign_of(z) * (on(cmd::pface) ? -1 : 1);
     }
     if (across < 4 || down < 4)
         return;
@@ -827,7 +862,7 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
     const auto point = [&](const Place& u, const Place& v) {
         const auto at = [&](int x, int y) -> const Source& { return control[(v.first + y) * across + u.first + x]; };
         // The four columns, then the row of what they give.
-        const auto surface = [&]<class T>(T, auto&& get) {
+        const auto surface = [&]<class T>(T, const auto& get) {
             Mixed<T> column[4];
             for (int x = 0; x < 4; x++)
                 column[x] = along<T>(v, [&](int y) { return get(at(x, y)); });
@@ -887,7 +922,7 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
         }
         for (std::size_t j = 0; j + 1 < v.size(); j++) {
             for (std::size_t i = 0; i + 1 < wide; i++) {
-                const std::uint32_t left = static_cast<std::uint32_t>(from + j * wide + i);
+                const auto left = static_cast<std::uint32_t>(from + j * wide + i);
                 const std::uint32_t right = left + 1;
                 const std::uint32_t low_left = left + static_cast<std::uint32_t>(wide);
                 const std::uint32_t low_right = low_left + 1;
@@ -922,7 +957,7 @@ void Ge::exact_patch(std::uint32_t a, bool spline) {
             }
         }
     }
-    exact_assemble(f, grid, order, kind == 2 ? 0 : kind == 1 ? 1 : 3, true);
+    exact_assemble(f, grid, order, kCurveType[kind], true);
 }
 
 }  // namespace vitaemu

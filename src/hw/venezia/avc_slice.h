@@ -29,6 +29,7 @@ public:
         kTables
     };
     enum Type { kP, kB, kI };
+    static constexpr std::uint8_t kSubVectors[4] = {1, 2, 2, 4};  // of each sub_mb_type of P
     struct Setup {
         Type type = kI;
         std::array<unsigned, 2> references = {};  // of each list, less one, and 2 for more

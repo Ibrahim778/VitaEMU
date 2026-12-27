@@ -78,7 +78,8 @@ Bytes BlockDevice::read_bytes(std::uint64_t byte_offset, std::uint64_t size, con
              std::span(sectors).subspan(static_cast<std::size_t>(done * kSectorSize), n * kSectorSize));
     }
     const auto skip = static_cast<std::size_t>(byte_offset % kSectorSize);
-    return Bytes(sectors.begin() + skip, sectors.begin() + skip + static_cast<std::size_t>(size));
+    const auto from = sectors.begin() + static_cast<std::ptrdiff_t>(skip);
+    return {from, from + static_cast<std::ptrdiff_t>(size)};
 }
 
 void BlockDevice::write_bytes(std::uint64_t lba, ByteSpan data) {
@@ -105,11 +106,11 @@ void BlockDevice::write_bytes(std::uint64_t lba, ByteSpan data) {
 void MemoryBlockDevice::read(std::uint64_t lba, std::uint32_t count, std::span<std::uint8_t> out) {
     check_range(lba, count, out.size());
     for (std::uint32_t i = 0; i < count; i++) {
-        const auto it = data_.find(lba + i);
-        if (it == data_.end()) {
-            std::memset(out.data() + i * kSectorSize, 0, kSectorSize);
+        const auto sector = out.subspan(i * kSectorSize, kSectorSize);
+        if (const auto it = data_.find(lba + i); it != data_.end()) {
+            std::ranges::copy(it->second, sector.begin());
         } else {
-            std::memcpy(out.data() + i * kSectorSize, it->second.data(), kSectorSize);
+            std::ranges::fill(sector, std::uint8_t{0});
         }
     }
 }
@@ -210,7 +211,7 @@ Bytes OverlayBlockDevice::fingerprint_of(const std::filesystem::path& overlay_fi
     char header[kOverlayHeader] = {};
     if (!file.read(header, kOverlayHeader) || std::memcmp(header, kOverlayMagic, 8) != 0)
         throw FormatError(overlay_file.string() + " is not a VitaEMU overlay file");
-    return Bytes(header + 8, header + kOverlayHeader);
+    return {header + 8, header + kOverlayHeader};
 }
 
 OverlayBlockDevice::OverlayBlockDevice(std::shared_ptr<BlockDevice> base, const std::filesystem::path& overlay_file,

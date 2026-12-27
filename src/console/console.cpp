@@ -199,12 +199,12 @@ bool Console::plays_ps_tv() const {
 
 Bytes Console::ps_code() const {
     const Bytes leaf = *idstorage_.leaf(kPsCodeLeaf);
-    return Bytes(leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + 16);
+    return {leaf.begin() + kPsCodeOffset, leaf.begin() + kPsCodeOffset + 16};
 }
 
 Bytes Console::open_psid() const {
     const Bytes leaf = *idstorage_.leaf(kOpenPsIdLeaf);
-    return Bytes(leaf.begin() + kOpenPsIdOffset, leaf.begin() + kOpenPsIdOffset + 16);
+    return {leaf.begin() + kOpenPsIdOffset, leaf.begin() + kOpenPsIdOffset + 16};
 }
 
 void Console::save(const std::filesystem::path& dir) const {
@@ -304,7 +304,8 @@ Console Console::load(const std::filesystem::path& dir) {
     const Bytes keyring = read_part(dir, "keyring.bin", owned_slots().size() * kSlotSize);
     std::size_t at = 0;
     for (std::uint32_t id : owned_slots()) {
-        c.slots_[id].assign(keyring.begin() + at, keyring.begin() + at + kSlotSize);
+        const auto from = keyring.begin() + static_cast<std::ptrdiff_t>(at);
+        c.slots_[id].assign(from, from + kSlotSize);
         at += kSlotSize;
     }
     try {

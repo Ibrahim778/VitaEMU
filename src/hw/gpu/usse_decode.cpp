@@ -12,7 +12,8 @@ using Operation = UsseInstruction::Operation;
 using Bank = UsseOperand::Bank;
 using Swizzle = std::array<std::uint8_t, 4>;
 
-constexpr std::uint8_t X = 0, Y = 1, Z = 2, W = 3, One = 5;
+// Where a channel comes from: one of the four, or a number
+enum Channel : std::uint8_t { X = 0, Y = 1, Z = 2, W = 3, Zero = 4, One = 5, Two = 6, Half = 7, None = 255 };
 constexpr Swizzle kFour[16] = {{X, X, X, X}, {Y, Y, Y, Y}, {Z, Z, Z, Z}, {W, W, W, W},  {X, Y, Z, W}, {Y, Z, W, W},
                                {X, Y, Z, Z}, {X, X, Y, Z}, {X, Y, X, Y}, {X, Y, W, Z},  {Z, X, Y, W}, {Z, W, Z, W},
                                {Y, Z, X, Z}, {X, X, Y, Y}, {X, Z, W, W}, {X, Y, Z, One}};
@@ -20,7 +21,6 @@ constexpr Swizzle kThree[16] = {{X, X, X, W}, {Y, Y, Y, W}, {Z, Z, Z, W}, {W, W,
                                 {X, X, Y, W}, {X, Y, X, W}, {Y, Y, X, W}, {Y, Y, Z, W},  {Z, X, Y, W}, {X, Z, Y, W},
                                 {Y, Z, X, W}, {Z, Y, X, W}, {Z, Z, Y, W}, {X, Y, One, W}};
 // The second set of orders.
-constexpr std::uint8_t Zero = 4, Two = 6, Half = 7, None = 255;
 constexpr Swizzle kFourMore[16] = {{Y, Z, X, W}, {Z, W, X, Y}, {X, Z, W, Y}, {Y, Y, W, W}, {W, Y, Z, W}, {W, Z, W, Z},
                                    {X, Y, Z, X}, {Z, Z, W, W}, {X, W, Z, X}, {Y, Y, Y, X}, {Y, Y, Y, Z}, {X, Z, Y, W},
                                    {X, X, X, Y}, {Z, Y, X, W}, {Y, Y, Z, Z}, {Z, Z, Z, Y}};
@@ -99,10 +99,15 @@ struct Decoder {
         if (bank == Bank::Constant && !doubled &&
             (n == kPipeNumber || n == kSampleNumber || n == kCoreNumber || n == kSideNumber)) {
             o.bank = Bank::Secondary;
-            o.reg = static_cast<std::uint8_t>(n == kPipeNumber     ? UsseMachine::kPipe
-                                              : n == kSampleNumber ? UsseMachine::kSample
-                                              : n == kSideNumber   ? UsseMachine::kBack
-                                                                   : UsseMachine::kCore);
+            const auto behind = [&] {  // the uniforms
+                switch (n) {
+                case kPipeNumber: return UsseMachine::kPipe;
+                case kSampleNumber: return UsseMachine::kSample;
+                case kSideNumber: return UsseMachine::kBack;
+                default: return UsseMachine::kCore;
+                }
+            };
+            o.reg = static_cast<std::uint8_t>(behind());
             return o;
         }
         if (bank == Bank::Constant && !doubled && (n == kAcrossNumber || n == kDownNumber || n == kTileNumber)) {
@@ -121,8 +126,8 @@ struct Decoder {
         return o;
     }
     UsseOperand first_source(bool extended, bool bank, std::uint32_t n, bool doubled, bool long_number = false) const {
-        return reg(extended ? (bank ? Bank::Secondary : Bank::Output) : (bank ? Bank::Primary : Bank::Temporary), n,
-                   doubled, long_number);
+        static constexpr Bank kFirst[2][2] = {{Bank::Temporary, Bank::Primary}, {Bank::Output, Bank::Secondary}};
+        return reg(kFirst[extended][bank], n, doubled, long_number);
     }
     static constexpr Bank kBanks[4] = {Bank::Temporary, Bank::Output, Bank::Primary, Bank::Secondary};
     // One whose number is counted from an index register: two bits of the bank, and the others of the place
@@ -330,10 +335,14 @@ struct Decoder {
             i.target = target(false, h(1, 0), l(27, 21), !k.single, true);
             if (i.target.index && k.single)
                 unknown("its target");
-            i.mask = static_cast<std::uint8_t>(i.target.bank == Bank::Internal ? (four ? 15 : 7)
-                                               : k.single                      ? (halves ? 3 : 1)
-                                               : halves                        ? 15
-                                                                               : 3);
+            const auto written = [&] {
+                if (i.target.bank == Bank::Internal)
+                    return four ? 15 : 7;
+                if (k.single)
+                    return halves ? 3 : 1;
+                return halves ? 15 : 3;
+            };
+            i.mask = static_cast<std::uint8_t>(written());
         };
         set(a, first, first_writes);
         set(b, second, !first_writes);
@@ -410,7 +419,11 @@ struct Decoder {
         when(i, h(26, 24), 4);
         if (kind > 2 || type > 5 || (ten && kind) || (!kind && (h(22, 21) || h(7))) || (kind && h(21)))
             unknown();
-        i.operation = !kind ? Operation::Move : floats ? Operation::Choose : Operation::Select;
+        if (!kind) {
+            i.operation = Operation::Move;
+        } else {
+            i.operation = floats ? Operation::Choose : Operation::Select;
+        }
         i.by_byte = kind == 2;
         const std::uint32_t mask = l(27, 24);
         const auto whole_or_float = [&](UsseOperand o) {
@@ -464,7 +477,11 @@ struct Decoder {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
         } else if (unit == 0 && (operation == 2 || operation == 13 || operation == 14)) {
             i.from = h(15) ? UsseFormat::F32 : UsseFormat::F16;
-            i.alu = operation == 2 ? Alu::Sum : operation == 13 ? Alu::Product : Alu::Difference;
+            if (operation == 2) {
+                i.alu = Alu::Sum;
+            } else {
+                i.alu = operation == 13 ? Alu::Product : Alu::Difference;
+            }
         } else if (unit == 1 && operation >= 6) {
             static constexpr UsseFormat kTypes[10] = {
                 UsseFormat::S16, UsseFormat::S16, UsseFormat::S16, UsseFormat::U16, UsseFormat::U16,
@@ -496,10 +513,13 @@ struct Decoder {
             unknown("an option of it");
         const bool kept = l(20);
         const unsigned what = l(17, 14);  // 14: a difference
-        value.operation = what == 2 || what == 14 ? Operation::Add
-                          : what == 9             ? Operation::Min
-                          : what == 10            ? Operation::Max
-                                                  : Operation::Mul;
+        switch (what) {
+        case 2:
+        case 14: value.operation = Operation::Add; break;
+        case 9: value.operation = Operation::Min; break;
+        case 10: value.operation = Operation::Max; break;
+        default: value.operation = Operation::Mul;
+        }
         tested(i, kept);
         i.predicate = static_cast<std::uint8_t>(h(3, 2));
         const auto c = static_cast<std::uint8_t>(h(5, 4));
@@ -551,7 +571,11 @@ struct Decoder {
         i.source[1] = source(h(16), l(29, 28), l(6, 0), floats, true);
         // Of the second operand two registers are read: a third and a fourth 32-bit number are 0.
         const bool short_of = i.from == UsseFormat::F32 && i.source[1].bank != Bank::Internal;
-        i.source[1].swizzle = h(14) ? Swizzle{0, 0, 0, 0} : short_of ? Swizzle{0, 1, 4, 4} : Swizzle{0, 1, 2, 3};
+        if (h(14)) {
+            i.source[1].swizzle = {0, 0, 0, 0};
+        } else {
+            i.source[1].swizzle = short_of ? Swizzle{0, 1, 4, 4} : Swizzle{0, 1, 2, 3};
+        }
     }
 
     // a * b + c of 16 bits, twice. Bit 11 says that they have a sign, which nothing that is left shows.
@@ -732,10 +756,12 @@ struct Decoder {
 
     void bits(UsseInstruction& i) const {
         const unsigned group = high >> 27;
-        i.operation = group == 0x0A   ? (h(3) ? Operation::Or : Operation::And)
-                      : group == 0x0B ? Operation::Xor
-                      : group == 0x0C ? (h(3) ? Operation::RotateLeft : Operation::ShiftLeft)
-                                      : (h(3) ? Operation::ShiftRightSigned : Operation::ShiftRight);
+        switch (group) {
+        case 0x0A: i.operation = h(3) ? Operation::Or : Operation::And; break;
+        case 0x0B: i.operation = Operation::Xor; break;
+        case 0x0C: i.operation = h(3) ? Operation::RotateLeft : Operation::ShiftLeft; break;
+        default: i.operation = h(3) ? Operation::ShiftRightSigned : Operation::ShiftRight;
+        }
         only(0x7FFF'FFFF);
         when(i, h(26, 24), 4);
         if (group == 0x0B && h(3))
@@ -752,7 +778,11 @@ struct Decoder {
             const unsigned by = h(10, 6);
             if (halves && by)
                 unknown("a turned number of 16 bits");
-            v = by ? v << by | v >> (32 - by) : halves ? v << 16 | v : v;
+            if (by) {
+                v = v << by | v >> (32 - by);
+            } else if (halves) {
+                v = v << 16 | v;
+            }
             i.source[1].value = h(11) ? ~v : v;
         } else if (h(10, 4) || l(20, 14)) {
             unknown();
@@ -780,10 +810,15 @@ struct Decoder {
         const auto of_alpha = [&](const UsseInstruction::Factor& f) -> UsseInstruction::Factor {
             if (f.of == Of::Saturated && (i.mask & 8))
                 unknown("a saturated factor of the alpha");
-            const Of of = f.of == Of::FirstColour    ? Of::FirstAlpha
-                          : f.of == Of::SecondColour ? Of::SecondAlpha
-                          : f.of == Of::ThirdColour  ? Of::ThirdAlpha
-                                                     : f.of;
+            const auto in_alpha = [](Of colour) {
+                switch (colour) {
+                case Of::FirstColour: return Of::FirstAlpha;
+                case Of::SecondColour: return Of::SecondAlpha;
+                case Of::ThirdColour: return Of::ThirdAlpha;
+                default: return colour;
+                }
+            };
+            const Of of = in_alpha(f.of);
             return {of == Of::Saturated ? Of::Zero : of, f.inverted};
         };
         // Where colour and alpha share a factor and it is the saturated one, an alpha's is 1
@@ -882,7 +917,8 @@ struct Decoder {
         i.dimension = static_cast<std::uint8_t>(h(11, 10) + 1);
         i.partial = h(19);
         i.from = h(3) ? UsseFormat::F16 : UsseFormat::F32;
-        i.to = h(15, 14) == 0 ? UsseFormat::U8 : h(15, 14) == 2 ? UsseFormat::F16 : UsseFormat::F32;  // U8: as stored
+        static constexpr UsseFormat kGiven[4] = {UsseFormat::U8, UsseFormat::F32, UsseFormat::F16, UsseFormat::F32};
+        i.to = kGiven[h(15, 14)];  // U8: as stored
         i.target = reg(h(7) ? Bank::Primary : Bank::Temporary, l(27, 21), false);
         i.source[0] = first_source(h(18), h(2), l(20, 14), true, true);
         i.source[1] = source(h(17), l(31, 30), l(13, 7), true, true);
@@ -912,6 +948,14 @@ struct Steps {
     }
 };
 
+int last_register(Bank bank) {
+    switch (bank) {
+    case Bank::Internal: return 3;
+    case Bank::Constant: return 63;
+    default: return 127;
+    }
+}
+
 // by counts the operand's own registers: pairs of floats, or single whole numbers and constants.
 void move_on(const Decoder& d, UsseOperand& o, int by, unsigned each = 2) {
     if (o.bank == Bank::Immediate)
@@ -919,7 +963,7 @@ void move_on(const Decoder& d, UsseOperand& o, int by, unsigned each = 2) {
     // The internal registers are whole ones of four channels, and move one by one.
     const bool single = o.bank == Bank::Constant || o.bank == Bank::Internal;
     const int reg = o.reg + by * static_cast<int>(single ? 1 : each);
-    const int last = o.bank == Bank::Internal ? 3 : o.bank == Bank::Constant ? 63 : 127;
+    const int last = last_register(o.bank);
     if (reg < 0 || reg > last)
         d.unknown("a repeat that leaves its registers");
     o.reg = static_cast<std::uint8_t>(reg);
@@ -931,10 +975,12 @@ void check_constants(const Decoder& d, const UsseInstruction& i) {
     if (i.operation == Operation::Pack && i.from == UsseFormat::F32)
         return;
     const bool raw = i.operation >= Operation::And && i.operation <= Operation::ShiftRightSigned;
-    const unsigned used = i.operation == Operation::Dot || i.operation == Operation::CompareMask
-                              ? (1u << i.channels) - 1
-                          : i.single ? 1u
-                                     : i.mask;
+    const auto parts_used = [&]() -> unsigned {
+        if (i.operation == Operation::Dot || i.operation == Operation::CompareMask)
+            return (1u << i.channels) - 1;
+        return i.single ? 1u : i.mask;
+    };
+    const unsigned used = parts_used();
     for (const UsseOperand& s : i.source) {
         for (unsigned c = 0; c < 4; c++) {
             if (s.bank == Bank::Constant && i.from == UsseFormat::F32 && !raw && (used >> c & 1) &&
@@ -985,7 +1031,11 @@ void add(const Decoder& d, UsseProgram& out, std::array<UsseInstruction, 2> all,
                 after.push_back(helper);
             } else {
                 helper.operation = Operation::Gather;
-                helper.channels = of_registers(i) ? 1 : i.from == UsseFormat::F32 || i.to == UsseFormat::F32 ? 4 : 2;
+                if (of_registers(i)) {
+                    helper.channels = 1;
+                } else {
+                    helper.channels = i.from == UsseFormat::F32 || i.to == UsseFormat::F32 ? 4 : 2;
+                }
                 helper.source[0] = o;
                 helper.source[0].negate = helper.source[0].absolute = false;
                 helper.target = own;
@@ -1052,9 +1102,13 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
                 } else if (o->bank == Bank::Secondary && o->reg >= kUsseRegisters) {
                     if (o == &i.target || i.repeat > 1)
                         throw GpuUnknown("a shader that does more than read where it runs");
-                    (o->reg == UsseMachine::kSample ? out.asks_sample
-                     : o->reg == UsseMachine::kBack ? out.asks_side
-                                                    : out.asks_where) = true;
+                    if (o->reg == UsseMachine::kSample) {
+                        out.asks_sample = true;
+                    } else if (o->reg == UsseMachine::kBack) {
+                        out.asks_side = true;
+                    } else {
+                        out.asks_where = true;
+                    }
                 } else if (o->bank == Bank::Temporary && o->reg >= kUssePlace) {
                     if (o == &i.target || i.repeat > 1)
                         throw GpuUnknown("a shader that does more than read where a pixel is");
@@ -1128,7 +1182,8 @@ UsseProgram read_usse(GpuView& memory, const CodeBases& bases, std::uint32_t pro
             if ((d.high & ~0x600u) == 0xF930'0006 && d.low >> 16 == 0xF000) {  // kill
                 const std::uint32_t how = d.h(10, 9);                          // none, !p0, !p1, p0
                 i.operation = Operation::Kill;
-                i.when = static_cast<std::int8_t>(how == 0 ? -1 : how == 2 ? 1 : 0);
+                static constexpr std::int8_t kWhen[4] = {-1, 0, 1, 0};
+                i.when = kWhen[how];
                 i.unless = how == 1 || how == 2;
                 out.instructions.push_back(i);
                 continue;

@@ -51,8 +51,8 @@ struct KeyringSlot {
     bool verified = false;  // a check on the image depends on this value being right
 };
 
-struct LoadedLoader {
-    Bytes body;  // the loader's code
+struct LoadedLoader {  // NOLINT(bugprone-exception-escape): MSVC's std::map allocates when moved
+    Bytes body;        // the loader's code
     std::uint16_t key_revision = 0, signature_revision = 0;
     int slot208_set = -1;        // which published set of slots 0x208-0x20D matched
     int hmac_key_bytes = 0;      // how much of slot 0x20 keys the HMAC: 32 or 16

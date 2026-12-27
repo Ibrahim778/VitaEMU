@@ -1,5 +1,6 @@
 #include "common/held_file.h"
 
+#include <bit>
 #include <optional>
 #include <stdexcept>
 #include <thread>
@@ -19,8 +20,8 @@ namespace {
 // Nothing if another program holds it.
 std::optional<std::intptr_t> hold(const std::filesystem::path& path) {
 #ifdef _WIN32
-    const HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    auto* const h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE)
         return reinterpret_cast<std::intptr_t>(h);
     if (GetLastError() == ERROR_SHARING_VIOLATION)
@@ -57,7 +58,7 @@ HeldFile::HeldFile(const std::filesystem::path& path, std::chrono::milliseconds 
 
 HeldFile::~HeldFile() {
 #ifdef _WIN32
-    CloseHandle(reinterpret_cast<HANDLE>(handle_));
+    CloseHandle(std::bit_cast<HANDLE>(handle_));
 #else
     close(static_cast<int>(handle_));
 #endif

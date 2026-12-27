@@ -9,11 +9,13 @@
 #include <intrin.h>
 #endif
 
+#include "cpu/jit/stubs.h"
 #include "cpu/jit/x64_emitter.h"
 #include "cpu/rl78/k0r_table.h"
 
 namespace vitaemu {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rbp, x64::r12, x64::r13, x64::r14, x64::r15;
+using x64::Reg, x64::If, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::size_t kRoom = 8 << 20;
@@ -103,7 +105,7 @@ private:
     void add1(Mem m, bool less);
 
     // ---- ways out
-    void later(std::function<void()> f) { stubs_.push_back(std::move(f)); }
+    void later(std::function<void()> f) { stubs_.add(std::move(f)); }
     void hand_over(If c);  // this instruction is for the interpreter
     void hand_over_now(unsigned done, std::uint32_t used, std::uint32_t pc);
     void leave(Out why);
@@ -127,7 +129,7 @@ private:
     bool went_ = false;         // it has its own ways out
     std::uint8_t* entry_ = nullptr;
     std::deque<Label> labels_;
-    std::deque<std::function<void()>> stubs_;
+    Stubs stubs_;
 };
 
 bool K0rWriter::decode(std::uint32_t pc, Insn& i) const {
@@ -138,10 +140,9 @@ bool K0rWriter::decode(std::uint32_t pc, Insn& i) const {
     i.prefix = flash[pc] == 0x11;
     std::uint32_t p = pc + i.prefix;
     i.op = flash[p++];
-    if (i.op == 0x61 || i.op == 0x71 || i.op == 0x31) {
-        i.map = i.op == 0x61 ? K0rMap::After61 : i.op == 0x71 ? K0rMap::After71 : K0rMap::After31;
+    i.map = k0r_map_after(i.op);
+    if (i.map != K0rMap::First)
         i.op = flash[p++];
-    }
     i.row = k0r_decode(i.map, i.op);
     if (!i.row || !i.row->exec || (i.prefix && !i.row->es))
         return false;
@@ -242,7 +243,12 @@ const std::uint8_t* K0rWriter::attempt() {
             Insn& next = insns_[n + 1];
             const bool carry_only = i.op == 0xC8 || i.op == 0xD8;
             const bool zero_only = i.op == 0xE8 || i.op == 0xF8;
-            const std::uint32_t looks_at = carry_only ? kCy : zero_only ? kZ : kCy | kZ;
+            std::uint32_t looks_at = kCy | kZ;
+            if (carry_only) {
+                looks_at = kCy;
+            } else if (zero_only) {
+                looks_at = kZ;
+            }
             uses(looks_at);
             // SKC and SKZ and SKNH: if one of them is set.
             const bool if_set = i.op == 0xC8 || i.op == 0xE8 || i.op == 0xF3;
@@ -266,7 +272,7 @@ const std::uint8_t* K0rWriter::attempt() {
             const bool done = native(i) && !(i.may_be_skipped && bank_ != bank);
             if (!done) {
                 e_ = before;
-                stubs_.resize(stubs);
+                stubs_.shrink(stubs);
                 bank_ = bank;
                 clocks_ = i.row->clocks + i.prefix + i.wait;
                 if (!i.may_be_skipped && !last) {  // here it ends, before this one
@@ -299,8 +305,7 @@ const std::uint8_t* K0rWriter::attempt() {
             }
         }
     }
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     e_.bind(too_short);
     e_.store(at(&like_.pc_), name_ & 0xFFFFF);
     leave(Out::Short);
@@ -352,7 +357,7 @@ void K0rWriter::go_to(std::uint32_t pc, unsigned bank) {
     std::uint8_t* const jump = e_.here() - 4;
     e_.store(at(&like_.pc_), pc);
     e_.address(rax, jump);
-    e_.store64(at(&like_.host_.link), rax);
+    e_.store64(at(static_cast<const void*>(&like_.host_.link)), rax);
     leave(Out::Linked);
 }
 
@@ -423,12 +428,17 @@ void K0rWriter::carry_from(Reg r, unsigned bit) {
 
 void K0rWriter::carry(bool on) {
     now_->sets |= kCy;
-    on ? e_.alu(Alu::Or, kStatus, kCy) : e_.alu(Alu::And, kStatus, ~kCy);
+    if (on) {
+        e_.alu(Alu::Or, kStatus, kCy);
+    } else {
+        e_.alu(Alu::And, kStatus, ~kCy);
+    }
 }
 
 namespace {
 constexpr Alu kAlu[] = {Alu::Add, Alu::Adc, Alu::Sub, Alu::Sbb, Alu::Cmp, Alu::And, Alu::Or, Alu::Xor};
-}
+constexpr Alu kAlu16[] = {Alu::Add, Alu::Sub, Alu::Cmp};  // ADDW, SUBW, CMPW
+}  // namespace
 
 // The result is to be stored before flags(), which changes eax, by whoever calls this.
 void K0rWriter::arithmetic(unsigned which) {
@@ -441,7 +451,7 @@ void K0rWriter::arithmetic(unsigned which) {
 
 void K0rWriter::arithmetic16(unsigned which) {
     e_.load16(rax, pair(0));
-    e_.alu16(which == 0 ? Alu::Add : which == 1 ? Alu::Sub : Alu::Cmp, rax, rcx);
+    e_.alu16(kAlu16[which], rax, rcx);
     if (which != 2)
         e_.store16(pair(0), rax);
     flags(kZ | kCy, kAc);
@@ -467,13 +477,21 @@ K0rWriter::Spot K0rWriter::find(const Insn& i, At where) {
     const std::uint8_t* const o = i.operand;
     Spot s;
     if (where == At::Saddr || where == At::Sfr || (where == At::Addr16 && !i.prefix)) {
-        s.address = where == At::Sfr      ? 0xFFF00u + o[0]
-                    : where == At::Addr16 ? 0xF0000u + word(o)
-                                          : (o[0] < 0x20 ? 0xFFF00u : 0xFFE00u) + o[0];
-        s.kind = s.address >= kRam && s.address < kRamEnd                           ? Spot::Ram
-                 : s.address >= kMirror && s.address < kRam                         ? Spot::Mirror
-                 : (s.address >= kSpl && s.address <= kPmc && s.address != 0xFFFFB) ? Spot::Own
-                                                                                    : Spot::Chip;
+        if (where == At::Sfr) {
+            s.address = 0xFFF00u + o[0];
+        } else if (where == At::Addr16) {
+            s.address = 0xF0000u + word(o);
+        } else {
+            s.address = (o[0] < 0x20 ? 0xFFF00u : 0xFFE00u) + o[0];
+        }
+        const auto kind_of = [](std::uint32_t address) {
+            if (address >= kRam && address < kRamEnd)
+                return Spot::Ram;
+            if (address >= kMirror && address < kRam)
+                return Spot::Mirror;
+            return address >= kSpl && address <= kPmc && address != 0xFFFFB ? Spot::Own : Spot::Chip;
+        };
+        s.kind = kind_of(s.address);
         return s;
     }
     switch (where) {
@@ -540,7 +558,13 @@ bool K0rWriter::reaches(const Insn& i, At where, unsigned size, bool writes, Spo
 
 // Into ecx. Right after reaches(): it needs that comparison.
 bool K0rWriter::read(const Insn& i, const Spot& s, unsigned size) {
-    const auto from = [this, size](Mem m) { size == 2 ? e_.load16(rcx, m) : e_.load8(rcx, m); };
+    const auto from = [this, size](Mem m) {
+        if (size == 2) {
+            e_.load16(rcx, m);
+        } else {
+            e_.load8(rcx, m);
+        }
+    };
     const std::uint32_t more = i.row->flash_clocks > i.row->clocks ? i.row->flash_clocks - i.row->clocks : 0u;
     switch (s.kind) {
     case Spot::Ram: from(place(s)); return true;
@@ -603,7 +627,11 @@ bool K0rWriter::read(const Insn& i, const Spot& s, unsigned size) {
 
 bool K0rWriter::write(const Spot& s, unsigned size, Reg value) {
     if (s.kind != Spot::Own) {
-        size == 2 ? e_.store16(place(s), value) : e_.store8(place(s), value);
+        if (size == 2) {
+            e_.store16(place(s), value);
+        } else {
+            e_.store8(place(s), value);
+        }
         return true;
     }
     const auto own = [&](const std::uint8_t& member, std::uint32_t mask) {
@@ -1367,11 +1395,17 @@ bool K0rWriter::after_71(const Insn& i) {
         e_.alu(Alu::And, rcx, 1u);
         if ((what & 3) == 1)
             e_.alu(Alu::Or, rcx, ~kCy);
-        e_.alu((what & 3) == 1 ? Alu::And : (what & 3) == 2 ? Alu::Or : Alu::Xor, kStatus, rcx);
+        switch (what & 3) {
+        case 1: e_.alu(Alu::And, kStatus, rcx); break;
+        case 2: e_.alu(Alu::Or, kStatus, rcx); break;
+        default: e_.alu(Alu::Xor, kStatus, rcx); break;
+        }
         return true;
     }
     // A bit gets CY, 1 or 0. In the lower half 0 and 8 are the forms with !addr16.
-    const unsigned value = !upper && (what & 7) == 0 ? (what ? 3 : 2) : what & 3;  // 1: CY, 2: 1, 3: 0
+    unsigned value = what & 3;  // 1: CY, 2: 1, 3: 0
+    if (!upper && (what & 7) == 0)
+        value = what ? 3 : 2;
     const auto change = [&](Reg r) {
         if (value == 2) {
             e_.alu(Alu::Or, r, mask);
@@ -1394,7 +1428,14 @@ bool K0rWriter::after_71(const Insn& i) {
         return true;
     }
     Spot s;
-    if (!reaches(i, upper ? At::Hl : (what & 7) == 0 ? At::Addr16 : what & 8 ? At::Sfr : At::Saddr, 1, true, s))
+    const auto where = [&] {
+        if (upper)
+            return At::Hl;
+        if ((what & 7) == 0)
+            return At::Addr16;
+        return what & 8 ? At::Sfr : At::Saddr;
+    };
+    if (!reaches(i, where(), 1, true, s))
         return false;
     if (s.kind == Spot::Own) {
         // Of PSW all but the bank and the priority, above all EI and DI.
@@ -1438,20 +1479,33 @@ bool K0rWriter::after_31(const Insn& i) {
         static constexpr struct {
             std::uint8_t reg;
             bool wide, left, with_sign;
-        } kinds[] = {{2, false, true, false},  {3, false, true, false}, {1, false, true, false},
-                     {1, false, false, false}, {1, false, false, true}, {1, true, true, false},
-                     {0, true, true, false},   {0, true, false, false}, {0, true, false, true}};
-        const auto& k = kinds[what - 7];
+        } kKinds[] = {{2, false, true, false},  {3, false, true, false}, {1, false, true, false},
+                      {1, false, false, false}, {1, false, false, true}, {1, true, true, false},
+                      {0, true, true, false},   {0, true, false, false}, {0, true, false, true}};
+        const auto& k = kKinds[what - 7];
         const Mem m = k.wide ? pair(k.reg) : reg(k.reg);
         const unsigned size = k.wide ? 16 : 8;
-        k.wide        ? (k.with_sign ? e_.load16s(rax, m) : e_.load16(rax, m))
-        : k.with_sign ? e_.load8s(rax, m)
-                      : e_.load8(rax, m);
+        if (k.wide && k.with_sign) {
+            e_.load16s(rax, m);
+        } else if (k.wide) {
+            e_.load16(rax, m);
+        } else if (k.with_sign) {
+            e_.load8s(rax, m);
+        } else {
+            e_.load8(rax, m);
+        }
         e_.mov(rcx, rax);
         if (k.left)
             e_.shift(Shift::Shl, rcx, by);
-        e_.shift(k.left ? Shift::Shl : k.with_sign ? Shift::Sar : Shift::Shr, rax, by);
-        k.wide ? e_.store16(m, rax) : e_.store8(m, rax);
+        Shift way = k.with_sign ? Shift::Sar : Shift::Shr;
+        if (k.left)
+            way = Shift::Shl;
+        e_.shift(way, rax, by);
+        if (k.wide) {
+            e_.store16(m, rax);
+        } else {
+            e_.store8(m, rax);
+        }
         carry_from(rcx, k.left ? size : by - 1);
         return true;
     }
@@ -1469,12 +1523,10 @@ bool K0rWriter::after_31(const Insn& i) {
         }
     } else {
         Spot s;
-        if (!reaches(i,
-                     what & 1 ? At::Hl
-                     : upper  ? At::Sfr
-                              : At::Saddr,
-                     1, clears, s) ||
-            (clears && s.kind == Spot::Own))
+        At where = upper ? At::Sfr : At::Saddr;
+        if (what & 1)
+            where = At::Hl;
+        if (!reaches(i, where, 1, clears, s) || (clears && s.kind == Spot::Own))
             return false;
         if (!read(i, s, 1))
             return false;
@@ -1495,7 +1547,7 @@ bool K0rTranslator::possible() {
 #ifdef _MSC_VER
     static const bool there = [] {
         int r[4];
-        __cpuid(r, 0x80000001);
+        __cpuid(r, static_cast<int>(0x80000001));
         return r[2] & 1;  // LAHF in 64-bit code
     }();
     return there && CodeMemory::possible();
@@ -1524,7 +1576,7 @@ void K0rTranslator::write_common(const K0rCpu& cpu) {
     e.address(kFlash, cpu.flash_.data());
     e.load8(kStatus, at(&cpu.psw_));
     e.mov(kDone, 0u);
-    e.jump(at(&cpu.host_.go));
+    e.jump(at(static_cast<const void*>(&cpu.host_.go)));
     e.align(16);
     way_out_ = e.here();
     e.store8(at(&cpu.psw_), kStatus);
@@ -1564,8 +1616,8 @@ void K0rTranslator::look_at_flash() {
     for (std::uint32_t page = 0; page < page_is_used_.size(); page++) {
         if (page_is_used_[page] && std::memcmp(&flash_[page * kPage], &copy_[page * kPage], kPage) != 0) {
             forget_all();
+            return;
         }
-        return;
     }
 }
 
@@ -1604,7 +1656,9 @@ K0rTranslator::Then K0rTranslator::run(K0rCpu& cpu, std::int64_t& left) {
         auto& place = places_.find(name);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == vitaemu::Places<0>::kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<0>::kNever)
+                return done(Then::One);
+            if (place.seen++ < patience)
                 return done(Then::One);
             const std::uint64_t flushes = flushes_;
             code = translate(cpu, name);

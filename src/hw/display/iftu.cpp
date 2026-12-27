@@ -30,6 +30,15 @@ constexpr std::uint32_t kLargestStep = 0x40000, kSmallestStep = 0x4000;
 
 Addr bank_at(unsigned bank) { return 0x200 + 0x100 * bank; }
 
+// The lines that what is written to the start register takes.
+Lines lines_of(std::uint32_t start) {
+    switch (start) {
+    case kUpperField: return Lines::Upper;
+    case kLowerField: return Lines::Lower;
+    default: return Lines::All;
+    }
+}
+
 // For each sample of a row or a column that comes out: the two it is made of, and how much of the second.
 struct Places {
     std::vector<std::uint32_t> first, second;
@@ -446,7 +455,13 @@ bool IftuHead::glance(Glance& out) const {
         const Surface over = b.engine.target(b.bank);
         if (over.width != out.width || over.height != out.height || !b.engine.plain(bus_, b.bank, out.upper))
             return false;
-        out.alpha = !blend ? 255 : b.engine.at(kOwnAlpha) & 1 ? -1 : static_cast<int>(b.engine.at(kAlpha) & 0xFF);
+        if (!blend) {
+            out.alpha = 255;
+        } else if (b.engine.at(kOwnAlpha) & 1) {
+            out.alpha = -1;
+        } else {
+            out.alpha = static_cast<int>(b.engine.at(kAlpha) & 0xFF);
+        }
         out.added = way == kAdded;
     }
     return true;
@@ -505,8 +520,14 @@ bool IftuHead::picture(Picture& out) {
         const bool alone = !a_shows && (!blend || way == kAdded);  // B over nothing is B
         if (alone)
             std::swap(shown, above);
+        // How much of B shows over A at a pixel, out of 255.
+        const auto alpha_at = [&](std::size_t i) -> unsigned {
+            if (blend && !own)
+                return all;
+            return blend && !above.alpha.empty() ? above.alpha[i] : 255;
+        };
         for (std::size_t i = 0; !alone && i < shown.c[0].size(); i++) {
-            const unsigned alpha = !blend ? 255 : !own ? all : above.alpha.empty() ? 255 : above.alpha[i];
+            const unsigned alpha = alpha_at(i);
             for (unsigned k = 0; k < 3; k++)
                 shown.c[k][i] = static_cast<std::uint16_t>(over(above.c[k][i], shown.c[k][i], alpha));
         }
@@ -603,13 +624,15 @@ void IftuConverter::write(Addr offset, unsigned size, std::uint32_t value) {
             return;
         Planes pixels;
         // One field is every other line of the whole picture's: measured on a dev kit (docs/hardware/display.md).
-        const Lines lines = value == kUpperField ? Lines::Upper : value == kLowerField ? Lines::Lower : Lines::All;
+        const Lines lines = lines_of(value);
         // Without a scale nothing is written, and that is all: measured on a console.
         const bool nothing = !engine_.at(bank_at(0) + 0xC0) && !engine_.at(bank_at(0) + 0xC4);
-        const char* why = engine_.at(kField) || (lines == Lines::All && value != 1)
-                              ? "a mode for fields that is not known"
-                          : nothing || rearranged(lines) ? nullptr
-                                                         : engine_.convert(bus_, 0, pixels, vip_memory);
+        const char* why = nullptr;
+        if (engine_.at(kField) || (lines == Lines::All && value != 1)) {
+            why = "a mode for fields that is not known";
+        } else if (!nothing && !rearranged(lines)) {
+            why = engine_.convert(bus_, 0, pixels, vip_memory);
+        }
         if (!why && !pixels.c[0].empty()) {
             pixels.alpha.assign(pixels.c[0].size(), static_cast<std::uint16_t>(engine_.at(kAlpha) & 0xFF));
             if (!store_surface(bus_, engine_.target(0), pixels, engine_.colours(), lines))

@@ -18,6 +18,10 @@ class Workers {
 public:
     explicit Workers(unsigned count);  // 1: only the thread that calls run()
     ~Workers();
+    Workers(const Workers&) = delete;
+    Workers& operator=(const Workers&) = delete;
+    Workers(Workers&&) = delete;
+    Workers& operator=(Workers&&) = delete;
     unsigned count() const { return static_cast<unsigned>(threads_.size()) + 1; }
     // Calls job(worker, n) for every n below jobs and returns when all are done; throws what
     // the first of them that failed threw.

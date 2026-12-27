@@ -33,14 +33,12 @@ AllegrexUses vector_uses(std::uint32_t op, std::uint32_t match) {
     u.unit = Unit::Vector;
     u.computes = true;
     const auto vector = [](AllegrexSet& set, unsigned name, unsigned size) {
-        unsigned regs[4];
-        vfpu_vector(name, size, regs);
+        const VfpuSingles regs = vfpu_vector(name, size);
         for (unsigned i = 0; i < size; i++)
             set.add(kVector + regs[i]);
     };
     const auto matrix = [](AllegrexSet& set, unsigned name, unsigned size) {
-        unsigned regs[4][4];
-        vfpu_matrix(name, size, regs);
+        const auto regs = vfpu_matrix(name, size);
         for (unsigned j = 0; j < size; j++) {
             for (unsigned i = 0; i < size; i++)
                 set.add(kVector + regs[j][i]);
@@ -228,8 +226,7 @@ AllegrexUses allegrex_uses(std::uint32_t op) {
         u.before_load = static_cast<std::uint8_t>(before_load);
     };
     const auto quad = [&](AllegrexSet& set) {
-        unsigned regs[4];
-        vfpu_vector(rt | (op & 1) << 5, 4, regs);
+        const VfpuSingles regs = vfpu_vector(rt | (op & 1) << 5, 4);
         for (unsigned reg : regs)
             set.add(kVector + reg);
     };
@@ -544,7 +541,10 @@ unsigned AllegrexClock::obey(unsigned command, Fate fate) {
     case 0x1A:
     case 0x1B: return fate.went ? 19 : 6;
     case 0x1E:
-    case 0x1F: return !fate.came ? 8 : fate.went ? 60 + kWriteBack : 60;
+    case 0x1F:
+        if (!fate.came)
+            return 8;
+        return fate.went ? 60 + kWriteBack : 60;
     default: return 6;  // 0x19 does; the others, tags and locks, nobody has timed
     }
 }

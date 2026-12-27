@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -30,7 +29,8 @@ constexpr Picoseconds kSupplyToReset = 2'500'000'000;  // its reset goes on so l
 constexpr Picoseconds kWakes = 3'600'000, kWakesLowPower = 5'400'000;  // from STOP, by its regulator's mode
 
 // Of the loader's 12 KiB only its version, the board and the type can be read.
-struct LoaderArea : Device {
+class LoaderArea : public Device {
+public:
     explicit LoaderArea(ByteSpan flash) : flash_(flash) {}
     const char* name() const override { return "motion chip loader"; }
     std::uint32_t read(Addr offset, unsigned size) override {
@@ -44,11 +44,14 @@ struct LoaderArea : Device {
     void write(Addr offset, unsigned /*size*/, std::uint32_t /*value*/) override {
         throw UnmappedOffset(name(), offset);
     }
+
+private:
     ByteSpan flash_;
 };
 
 // The rest of the flash: the processor reads it directly, and a write programs it.
-struct FlashArray : Device {
+class FlashArray : public Device {
+public:
     FlashArray(ByteSpan flash, Stm32Flash& controller) : flash_(flash), controller_(controller) {}
     const char* name() const override { return "motion chip flash"; }
     std::uint32_t read(Addr offset, unsigned size) override {
@@ -62,6 +65,8 @@ struct FlashArray : Device {
     void write(Addr offset, unsigned size, std::uint32_t value) override {
         controller_.program(kProgram + offset, size, value);
     }
+
+private:
     ByteSpan flash_;
     Stm32Flash& controller_;
 };
@@ -295,7 +300,7 @@ struct MotionBoard::Chip {
     }
 
     void reset_block(Stm32Gate gate) {
-        const unsigned n = static_cast<unsigned>(gate);
+        const auto n = static_cast<unsigned>(gate);
         const unsigned port = n - static_cast<unsigned>(Stm32Gate::GpioA);
         if (port < gpio.size()) {
             gpio[port]->reset();
@@ -331,7 +336,7 @@ struct MotionBoard::Chip {
         pwr->reset();
         pins.reset_ports();
         afio->reset();
-        std::memset(ram->bytes().data(), 0, kRamSize);
+        std::ranges::fill(ram->bytes(), std::uint8_t{0});
         cpu.reset();
         lines = 0;
     }

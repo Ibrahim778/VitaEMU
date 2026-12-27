@@ -355,7 +355,11 @@ MtpPipe::Step MtpPipe::recover() {
         // [G] no response is waited for: the console's driver mostly sends none after a halt.
         // The code is the status it gave.
         MtpMessage response;
-        response.code = status_ == kOk ? (cut_short_ ? kCancelled : kGeneralError) : status_;
+        if (status_ != kOk) {
+            response.code = status_;
+        } else {
+            response.code = cut_short_ ? kCancelled : kGeneralError;
+        }
         response.transaction = command_.transaction;
         data_.clear();
         finish(std::move(response));

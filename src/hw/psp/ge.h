@@ -146,6 +146,8 @@ public:
     ~Ge() override;
     Ge(const Ge&) = delete;
     Ge& operator=(const Ge&) = delete;
+    Ge(Ge&&) = delete;
+    Ge& operator=(Ge&&) = delete;
 
     std::function<void(bool)> on_interrupt;  // the line's level changed
     std::function<void()> on_alarm_set;      // an access has made something due

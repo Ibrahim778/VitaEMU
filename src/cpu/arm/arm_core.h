@@ -82,6 +82,8 @@ public:
     ~ArmCore() override;
     ArmCore(const ArmCore&) = delete;
     ArmCore& operator=(const ArmCore&) = delete;
+    ArmCore(ArmCore&&) = delete;
+    ArmCore& operator=(ArmCore&&) = delete;
 
     // Gives the core direct access to RAM the bus also maps at `base`. Call for every
     // RAM mapping of the ARM bus before the first run. Everything not mapped this way

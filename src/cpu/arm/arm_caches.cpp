@@ -130,9 +130,16 @@ bool ArmCaches::in_shared(std::uint32_t line, bool write, bool fetch, bool& thre
     SharedLine* const set = &shared_[line % kSharedSets * kSharedWays];
     SharedLine* l = std::find_if(set, set + kSharedWays, [&](const SharedLine& s) { return s.line == line; });
     const bool there = l != set + kSharedWays;
-    (write ? shared_counts_.writes : fetch ? shared_counts_.fetches : shared_counts_.reads)++;
+    // Which of a counter's three the access goes to.
+    const auto of_its_kind = [&](std::uint64_t& writes, std::uint64_t& fetches,
+                                 std::uint64_t& reads) -> std::uint64_t& {
+        if (write)
+            return writes;
+        return fetch ? fetches : reads;
+    };
+    of_its_kind(shared_counts_.writes, shared_counts_.fetches, shared_counts_.reads)++;
     if (there) {
-        (write ? shared_counts_.write_hits : fetch ? shared_counts_.fetch_hits : shared_counts_.read_hits)++;
+        of_its_kind(shared_counts_.write_hits, shared_counts_.fetch_hits, shared_counts_.read_hits)++;
     } else {
         l = std::find_if(set, set + kSharedWays, [](const SharedLine& s) { return s.line == kNone; });
         if (l == set + kSharedWays) {
@@ -434,7 +441,12 @@ unsigned ArmCaches::translate(unsigned n, const Touch& t) {
         return kNearMiss;
     core.counts.table_walks++;
     core.random = turn(core.random);
-    set[set[0] == 0 ? 0 : set[1] == 0 ? 1 : core.random & 1] = key;
+    const auto way = [&]() -> unsigned {  // an empty one, or any
+        if (set[0] == 0)
+            return 0;
+        return set[1] == 0 ? 1 : core.random & 1;
+    };
+    set[way()] = key;
     return kNearMiss + kWalk;
 }
 

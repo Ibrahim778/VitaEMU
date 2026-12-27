@@ -177,9 +177,10 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             return same({false, to_half(kFixed[first - 4]) | to_half(kFixed[second - 4]) << 16}, f);
         if (first >= 4 || second >= 4 || first / 2 != second / 2 || o.bank == Bank::Internal)
             return false;
-        f.half = first % 2    ? (second % 2 ? UsseEights::kHighTwice : UsseEights::kTurned)
-                 : second % 2 ? UsseEights::kAsTheyAre
-                              : UsseEights::kLowTwice;
+        // by the halves that the first and the second one are
+        static constexpr UsseEights::Twos kHalves[2][2] = {{UsseEights::kLowTwice, UsseEights::kAsTheyAre},
+                                                           {UsseEights::kTurned, UsseEights::kHighTwice}};
+        f.half = kHalves[first % 2][second % 2];
         return word_of(o, first / 2, f);
     };
 
@@ -226,7 +227,12 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     const bool one = dot || (op.single && !packs);
     if (op.operation == Operation::Choose)
         return false;
-    const Operation operation = packs ? Operation::Move : op.moves_halves() ? Operation::Choose : op.operation;
+    const auto done_as = [&] {
+        if (packs)
+            return Operation::Move;
+        return op.moves_halves() ? Operation::Choose : op.operation;
+    };
+    const Operation operation = done_as();
     const Kernels kernels = kernels_of(operation, op.from == UsseFormat::F32);
     const unsigned sources = sources_of(operation);
     const bool to_bytes = packs && op.to == UsseFormat::U8 && op.target.bank != Bank::Internal;
@@ -258,8 +264,10 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
             for (unsigned n = 0; n < sources; n++) {
                 unsigned a = op.source[n].swizzle[2 * p];
                 unsigned b = op.source[n].swizzle[2 * p + 1];
-                if (written != 3)  // only one of them counts
-                    a = b = !written ? 4 : written == 1 ? a : b;
+                if (written != 3) {  // only one of them counts
+                    const unsigned counted = written == 1 ? a : b;
+                    a = b = written ? counted : 4;
+                }
                 if (!two_of(op.source[n], a, b, out.from[3 * out.computed + n]))
                     return false;
             }
@@ -280,8 +288,13 @@ bool UsseMachine::look_up(UsseProgram& program, std::size_t number, UsseEights& 
     out.kind = to_bytes ? UsseEights::Kind::Bytes : UsseEights::Kind::Each;
 
     std::uint8_t result_of[4] = {};
+    const auto computes = [&](unsigned c) {
+        if (dot)
+            return c < op.channels;
+        return one ? c == 0 : (op.mask >> c & 1) != 0;
+    };
     for (unsigned c = 0; c < 4; c++) {
-        if (dot ? c >= op.channels : one ? c != 0 : !(op.mask >> c & 1))
+        if (!computes(c))
             continue;
         for (unsigned n = 0; n < sources; n++) {
             const bool two = packs && op.two_sources();
@@ -330,7 +343,7 @@ namespace {
 bool all_of(const UsseEights& op, const To& to) { return op.of_bytes ? op.bits == ~0u : to.half == 0 || to.half == 3; }
 
 template <typename Work>
-void each_source(auto& op, Work&& work) {
+void each_source(auto& op, const Work& work) {
     for (unsigned k = 0; k < op.computed; k++) {
         for (unsigned n = 0; n < op.sources; n++)
             work(op.from[3 * k + n]);

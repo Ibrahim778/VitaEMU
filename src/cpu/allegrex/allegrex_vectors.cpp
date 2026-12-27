@@ -7,7 +7,9 @@
 #include "cpu/allegrex/allegrex_writer.h"
 
 namespace vitaemu {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx;
+using x64::Xmm, x64::If, x64::Mem, x64::Alu, x64::Shift;
+using x64::xmm0, x64::xmm1, x64::xmm2, x64::xmm3, x64::xmm4, x64::xmm5, x64::xmm6, x64::xmm7, x64::xmm8, x64::xmm9;
 
 namespace {
 // The PC's instructions, with the prefix each is used with.
@@ -117,14 +119,12 @@ constexpr std::uint32_t kOne = 0x3F800000, kSign = 0x80000000;
 Mem constant(const void* member) {
     return {AllegrexWriter::kNumbers,
             static_cast<std::int32_t>(static_cast<const char*>(member) -
-                                      reinterpret_cast<const char*>(&AllegrexWriter::numbers))};
+                                      reinterpret_cast<const char*>(&AllegrexWriter::kValues))};
 }
-#define NUMBER(name) constant(AllegrexWriter::numbers.name)
 Xmm wide_column(unsigned k, bool high) { return static_cast<Xmm>(8 + 2 * k + high); }
-}  // namespace
 
 // Whether a PSP's results are other ones than those written here. With exact_vectors the interpreter has them.
-static bool calculates(std::uint32_t kind) {
+bool calculates(std::uint32_t kind) {
     switch (kind) {
     case v_add:
     case v_sub:
@@ -153,8 +153,9 @@ static bool calculates(std::uint32_t kind) {
     default: return false;
     }
 }
+}  // namespace
 
-const AllegrexWriter::Numbers AllegrexWriter::numbers = {
+const AllegrexWriter::Numbers AllegrexWriter::kValues = {
     {kOne, kOne, kOne, kOne},
     {kOne | kSign, kOne | kSign, kOne | kSign, kOne | kSign},
     {kSign, kSign, kSign, kSign},
@@ -192,7 +193,7 @@ bool AllegrexWriter::no_prefixes() {
     return true;
 }
 
-void AllegrexWriter::collect(Xmm to, const unsigned (&regs)[4], unsigned n) {
+void AllegrexWriter::collect(Xmm to, const VfpuSingles& regs, unsigned n) {
     const auto two = [&](Xmm x, unsigned from) {
         if (regs[from + 1] == regs[from] + 1) {
             e_.load64(x, single(regs[from]));
@@ -220,7 +221,7 @@ void AllegrexWriter::collect(Xmm to, const unsigned (&regs)[4], unsigned n) {
         e_.vector(0, low_to_high, to, xmm4);
 }
 
-void AllegrexWriter::scatter(const unsigned (&regs)[4], unsigned n, Xmm from) {
+void AllegrexWriter::scatter(const VfpuSingles& regs, unsigned n, Xmm from) {
     if (n == 4 && regs[1] == regs[0] + 1 && regs[2] == regs[0] + 2 && regs[3] == regs[0] + 3) {
         e_.store128(single(regs[0]), from);
         return;
@@ -241,13 +242,11 @@ void AllegrexWriter::scatter(const unsigned (&regs)[4], unsigned n, Xmm from) {
 }
 
 void AllegrexWriter::get_vector(Xmm to, unsigned name, unsigned n) {
-    unsigned regs[4];
-    vfpu_vector(name, n, regs);
+    const VfpuSingles regs = vfpu_vector(name, n);
     collect(to, regs, n);
 }
 void AllegrexWriter::put_vector(unsigned name, unsigned n, Xmm from) {
-    unsigned regs[4];
-    vfpu_vector(name, n, regs);
+    const VfpuSingles regs = vfpu_vector(name, n);
     scatter(regs, n, from);
 }
 
@@ -255,7 +254,7 @@ void AllegrexWriter::no_nan(Xmm x, Xmm spare) {
     e_.vector(0, movaps, spare, x);
     e_.vector(0, cmpps, spare, x, kNan);
     e_.vector(0, orps, x, spare);
-    e_.vector(0, andps, spare, NUMBER(no_nan));
+    e_.vector(0, andps, spare, constant(kValues.no_nan));
     e_.vector(0, xorps, x, spare);
 }
 
@@ -265,9 +264,8 @@ void AllegrexWriter::broadcast(Xmm to, std::uint32_t value) {
     e_.vector(0, shufps, to, to, 0);
 }
 
-void AllegrexWriter::store_constant(unsigned to, unsigned n, const std::uint32_t (&values)[4]) {
-    unsigned regs[4];
-    vfpu_vector(to, n, regs);
+void AllegrexWriter::store_constant(unsigned to, unsigned n, const std::array<std::uint32_t, 4>& values) {
+    const VfpuSingles regs = vfpu_vector(to, n);
     for (unsigned i = 0; i < n; i++)
         e_.store(single(regs[i]), values[i]);
 }
@@ -275,10 +273,8 @@ void AllegrexWriter::store_constant(unsigned to, unsigned n, const std::uint32_t
 // ---- sums of products, in doubles and one after the other
 
 void AllegrexWriter::sum(Xmm to, std::initializer_list<Term> terms, unsigned s, unsigned t, unsigned n) {
-    unsigned a[4];
-    unsigned b[4];
-    vfpu_vector(s, n, a);
-    vfpu_vector(t, n, b);
+    const VfpuSingles a = vfpu_vector(s, n);
+    const VfpuSingles b = vfpu_vector(t, n);
     bool first = true;
     for (const Term& term : terms) {
         const Xmm x = first ? to : xmm1;
@@ -288,7 +284,7 @@ void AllegrexWriter::sum(Xmm to, std::initializer_list<Term> terms, unsigned s, 
         if (!first) {
             e_.vector(0xF2, term.minus ? sub_wide : add_wide, to, xmm1);
         } else if (term.minus) {
-            e_.vector(0, xorps, to, NUMBER(wide_signs));
+            e_.vector(0, xorps, to, constant(kValues.wide_signs));
         }
         first = false;
     }
@@ -297,10 +293,8 @@ void AllegrexWriter::sum(Xmm to, std::initializer_list<Term> terms, unsigned s, 
 }
 
 void AllegrexWriter::dot(unsigned to, unsigned s, unsigned t, unsigned n, bool homogeneous) {
-    unsigned a[4];
-    unsigned b[4];
-    vfpu_vector(s, n, a);
-    vfpu_vector(t, n, b);
+    const VfpuSingles a = vfpu_vector(s, n);
+    const VfpuSingles b = vfpu_vector(t, n);
     e_.vector(0, xorps, xmm0, xmm0);
     for (unsigned i = 0; i < n; i++) {
         e_.vector(0xF3, singles_to_doubles, xmm1, single(b[i]));
@@ -316,8 +310,7 @@ void AllegrexWriter::dot(unsigned to, unsigned s, unsigned t, unsigned n, bool h
 }
 
 void AllegrexWriter::wide_matrix(unsigned name, unsigned n) {
-    unsigned regs[4][4];
-    vfpu_matrix(name, n, regs);
+    const auto regs = vfpu_matrix(name, n);
     for (unsigned k = 0; k < n; k++) {
         collect(xmm0, regs[k], n);
         e_.vector(0, singles_to_doubles, wide_column(k, false), xmm0);
@@ -329,7 +322,7 @@ void AllegrexWriter::wide_matrix(unsigned name, unsigned n) {
 }
 
 // What of the vector is not given counts as 1.
-void AllegrexWriter::matrix_times(Xmm to, const unsigned (&t)[4], unsigned given, unsigned n) {
+void AllegrexWriter::matrix_times(Xmm to, const VfpuSingles& t, unsigned given, unsigned n) {
     e_.vector(0, xorps, xmm0, xmm0);
     e_.vector(0, xorps, xmm1, xmm1);
     for (unsigned k = 0; k < n; k++) {
@@ -360,15 +353,13 @@ void AllegrexWriter::matrix_times(Xmm to, const unsigned (&t)[4], unsigned given
 }
 
 bool AllegrexWriter::matrices(unsigned d, unsigned s, unsigned t, unsigned n) {
-    unsigned to[4][4];
-    unsigned from[4][4];
     if (n < 2)
         return false;
-    vfpu_matrix(d, n, to);
+    const auto to = vfpu_matrix(d, n);
     switch (kind_) {
-    case v_mmul:
+    case v_mmul: {
         wide_matrix(s, n);
-        vfpu_matrix(t, n, from);
+        const auto from = vfpu_matrix(t, n);
         for (unsigned j = 0; j < n; j++)
             matrix_times(static_cast<Xmm>(xmm4 + j), from[j], n, n);
         // scatter changes xmm5, so what is there goes first.
@@ -376,12 +367,13 @@ bool AllegrexWriter::matrices(unsigned d, unsigned s, unsigned t, unsigned n) {
         for (unsigned j = 0; j < n; j++)
             scatter(to[j], n, j == 1 ? xmm0 : static_cast<Xmm>(xmm4 + j));
         return true;
+    }
     case v_mscl:
         e_.vector(0xF3, movss, xmm3, single(t));
         e_.vector(0, shufps, xmm3, xmm3, 0);
         [[fallthrough]];
-    case v_mmov:
-        vfpu_matrix(s, n, from);
+    case v_mmov: {
+        const auto from = vfpu_matrix(s, n);
         for (unsigned j = 0; j < n; j++) {
             const Xmm x = static_cast<Xmm>(xmm6 + j);
             collect(x, from[j], n);
@@ -393,6 +385,7 @@ bool AllegrexWriter::matrices(unsigned d, unsigned s, unsigned t, unsigned n) {
         for (unsigned j = 0; j < n; j++)
             scatter(to[j], n, static_cast<Xmm>(xmm6 + j));
         return true;
+    }
     default:
         for (unsigned j = 0; j < n; j++) {
             for (unsigned i = 0; i < n; i++)
@@ -417,10 +410,10 @@ void AllegrexWriter::compare_vectors(unsigned s, unsigned t, unsigned n) {
         } else if (condition == 8 || condition == 12) {
             e_.vector(0, xorps, xmm1, xmm1);
         } else {
-            e_.vector(0, movaps, xmm1, NUMBER(infinities));
+            e_.vector(0, movaps, xmm1, constant(kValues.infinities));
         }
         if (condition >= 8 && (condition & 3) > 1)
-            e_.vector(0, andps, xmm0, NUMBER(magnitudes));
+            e_.vector(0, andps, xmm0, constant(kValues.magnitudes));
         Xmm result = xmm0;
         switch (condition) {
         case 1:
@@ -467,9 +460,8 @@ void AllegrexWriter::compare_vectors(unsigned s, unsigned t, unsigned n) {
 
 bool AllegrexWriter::vector_memory() {
     const bool quad = kind_ == v_lvq || kind_ == v_svq;
-    unsigned regs[4] = {(op_ >> 16 & 31) | (op_ & 3) << 5};
-    if (quad)
-        vfpu_vector((op_ >> 16 & 31) | (op_ & 1) << 5, 4, regs);
+    const unsigned low = op_ >> 16 & 31;
+    const VfpuSingles regs = quad ? vfpu_vector(low | (op_ & 1) << 5, 4) : VfpuSingles{low | (op_ & 3) << 5};
     address(simm() & ~3u);
     reach(quad ? 16 : 4);
     switch (kind_) {
@@ -518,7 +510,11 @@ bool AllegrexWriter::vector_moves() {
             put(rt(), rax);
         } else {
             get(rax, rt());
-            reg < 128 ? e_.store(there, rax) : to_control(reg - 128);
+            if (reg < 128) {
+                e_.store(there, rax);
+            } else {
+                to_control(reg - 128);
+            }
         }
         return true;
     }
@@ -565,6 +561,7 @@ bool AllegrexWriter::native_vector() {
     case v_nop:
     case v_sync:
     case v_flush: need_vfpu(); return true;
+    default: break;
     }
     need_vfpu();
     if (cpu_.exact_vectors_ && calculates(kind_))
@@ -601,8 +598,8 @@ bool AllegrexWriter::native_vector() {
         e_.vector(0, movaps, xmm2, xmm1);
         e_.vector(0, cmpps, xmm2, xmm0, kLess);  // the second is less
         e_.vector(0, cmpps, xmm0, xmm1, kLess);
-        e_.vector(0, andps, xmm2, NUMBER(ones));
-        e_.vector(0, andps, xmm0, NUMBER(minus_ones));
+        e_.vector(0, andps, xmm2, constant(kValues.ones));
+        e_.vector(0, andps, xmm0, constant(kValues.minus_ones));
         e_.vector(0, orps, xmm0, xmm2);
         put_vector(d, n, xmm0);
         return true;
@@ -633,14 +630,14 @@ bool AllegrexWriter::native_vector() {
         get_vector(xmm1, s, n);
         get_vector(xmm0, t, n);
         e_.vector(0, cmpps, xmm0, xmm1, kNotGreater);
-        e_.vector(0, andps, xmm0, NUMBER(ones));
+        e_.vector(0, andps, xmm0, constant(kValues.ones));
         put_vector(d, n, xmm0);
         return true;
     case v_slt:
         get_vector(xmm0, s, n);
         get_vector(xmm1, t, n);
         e_.vector(0, cmpps, xmm0, xmm1, kLess);
-        e_.vector(0, andps, xmm0, NUMBER(ones));
+        e_.vector(0, andps, xmm0, constant(kValues.ones));
         put_vector(d, n, xmm0);
         return true;
     case v_scmp:
@@ -681,7 +678,6 @@ bool AllegrexWriter::native_vector() {
     case v_crsp: {
         if (n < 3)
             return false;
-        unsigned regs[4];
         if (n == 3) {
             sum(xmm6, {{false, 1, 2}, {true, 2, 1}}, s, t, 3);
             sum(xmm7, {{false, 2, 0}, {true, 0, 2}}, s, t, 3);
@@ -692,7 +688,7 @@ bool AllegrexWriter::native_vector() {
             sum(xmm8, {{false, 0, 1}, {true, 1, 0}, {false, 2, 3}, {false, 3, 2}}, s, t, 4);
             sum(xmm9, {{true, 0, 0}, {true, 1, 1}, {true, 2, 2}, {false, 3, 3}}, s, t, 4);
         }
-        vfpu_vector(d, n, regs);
+        const VfpuSingles regs = vfpu_vector(d, n);
         for (unsigned i = 0; i < n; i++)
             e_.vector(0xF3, movss_store, static_cast<Xmm>(xmm6 + i), single(regs[i]));
         return true;
@@ -703,29 +699,29 @@ bool AllegrexWriter::native_vector() {
         get_vector(xmm0, s, n);
         put_vector(d, n, xmm0);
         return true;
-    case v_abs: return with_number(andps, NUMBER(magnitudes));
-    case v_neg: return with_number(xorps, NUMBER(signs));
+    case v_abs: return with_number(andps, constant(kValues.magnitudes));
+    case v_neg: return with_number(xorps, constant(kValues.signs));
     case v_sat0:
         get_vector(xmm1, s, n);
         e_.vector(0, movaps, xmm2, xmm1);
         e_.vector(0, xorps, xmm0, xmm0);
         e_.vector(0, cmpps, xmm2, xmm0, kNotGreater);
         e_.vector(0, andnps, xmm2, xmm1);
-        e_.vector(0, movaps, xmm0, NUMBER(ones));
+        e_.vector(0, movaps, xmm0, constant(kValues.ones));
         e_.vector(0, minps, xmm0, xmm2);  // the second when there is a NaN
         put_vector(d, n, xmm0);
         return true;
     case v_sat1:
         get_vector(xmm1, s, n);
-        e_.vector(0, movaps, xmm2, NUMBER(minus_ones));
+        e_.vector(0, movaps, xmm2, constant(kValues.minus_ones));
         e_.vector(0, maxps, xmm2, xmm1);
-        e_.vector(0, movaps, xmm0, NUMBER(ones));
+        e_.vector(0, movaps, xmm0, constant(kValues.ones));
         e_.vector(0, minps, xmm0, xmm2);
         put_vector(d, n, xmm0);
         return true;
-    case v_ocp: return number_with(subps, NUMBER(ones));
-    case v_rcp: return number_with(divps, NUMBER(ones));
-    case v_nrcp: return number_with(divps, NUMBER(minus_ones));
+    case v_ocp: return number_with(subps, constant(kValues.ones));
+    case v_rcp: return number_with(divps, constant(kValues.ones));
+    case v_nrcp: return number_with(divps, constant(kValues.minus_ones));
     case v_sqrt:
         get_vector(xmm1, s, n);
         e_.vector(0, sqrtps, xmm0, xmm1);
@@ -733,11 +729,9 @@ bool AllegrexWriter::native_vector() {
         put_vector(d, n, xmm0);
         return true;
     case v_rsq: {  // both steps in doubles
-        unsigned from[4];
-        unsigned to[4];
-        vfpu_vector(s, n, from);
-        vfpu_vector(d, n, to);
-        e_.vector(0, movaps, xmm3, NUMBER(ones));
+        const VfpuSingles from = vfpu_vector(s, n);
+        const VfpuSingles to = vfpu_vector(d, n);
+        e_.vector(0, movaps, xmm3, constant(kValues.ones));
         e_.vector(0xF3, singles_to_doubles, xmm3, xmm3);
         for (unsigned i = 0; i < n; i++) {
             const Xmm x = static_cast<Xmm>(xmm6 + i);
@@ -760,7 +754,7 @@ bool AllegrexWriter::native_vector() {
         get_vector(xmm2, s, n);
         e_.vector(0x66, pshufd, xmm0, xmm2, pairs ? 0b10'10'00'00 : 0b01'00'01'00);
         e_.vector(0x66, pshufd, xmm1, xmm2, pairs ? 0b11'11'01'01 : 0b11'10'11'10);
-        e_.vector(0, xorps, xmm1, pairs ? NUMBER(odd_signs) : NUMBER(last_signs));
+        e_.vector(0, xorps, xmm1, pairs ? constant(kValues.odd_signs) : constant(kValues.last_signs));
         e_.vector(0, addps, xmm0, xmm1);
         no_nan(xmm0, xmm1);
         put_vector(d, n, xmm0);
@@ -768,8 +762,7 @@ bool AllegrexWriter::native_vector() {
     }
     case v_fad:
     case v_avg: {
-        unsigned from[4];
-        vfpu_vector(s, n, from);
+        const VfpuSingles from = vfpu_vector(s, n);
         e_.vector(0, xorps, xmm0, xmm0);
         for (unsigned i = 0; i < n; i++) {
             e_.vector(0xF3, singles_to_doubles, xmm1, single(from[i]));
@@ -789,7 +782,7 @@ bool AllegrexWriter::native_vector() {
     case v_zero: return fill(d, n, 0);
     case v_one: return fill(d, n, kOne);
     case v_idt: {
-        std::uint32_t values[4] = {};
+        std::array<std::uint32_t, 4> values{};
         values[d & (n == 2 ? 1 : 3)] = kOne;
         store_constant(d, n, values);
         return true;
@@ -811,7 +804,7 @@ bool AllegrexWriter::native_vector() {
         }
         if (kind_ != v_i2f) {
             e_.vector(kind_ == v_f2in ? 0x66 : 0xF3, from_words, xmm0, xmm0);
-            e_.vector(0, movaps, xmm1, NUMBER(signs));
+            e_.vector(0, movaps, xmm1, constant(kValues.signs));
             e_.vector(0x66, same_words, xmm1, xmm0);
             e_.signs32(rax, xmm1);
             e_.test(rax, rax);
@@ -846,8 +839,7 @@ bool AllegrexWriter::native_vector() {
         const unsigned side = (op_ >> 23 & 3) + 1;
         if (n != side && n + 1 != side)
             return false;
-        unsigned regs[4];
-        vfpu_vector(t, n, regs);
+        const VfpuSingles regs = vfpu_vector(t, n);
         wide_matrix(s, side);
         matrix_times(xmm0, regs, n, side);
         put_vector(d, side, xmm0);

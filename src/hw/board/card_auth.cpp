@@ -89,7 +89,7 @@ CardAuth CardAuth::from_file(ByteSpan seed, ByteSpan file) {
     std::copy_n(file.begin(), id.media_id.size(), id.media_id.begin());
     std::copy_n(file.begin() + 16, id.media_parameters.size(), id.media_parameters.begin());
     id.capacity_exponent = file[23];
-    return CardAuth(seed, id, file.subspan(kIdentity));
+    return {seed, id, file.subspan(kIdentity)};
 }
 
 void CardAuth::begin(ByteSpan request) {
@@ -123,7 +123,6 @@ void CardAuth::accept_proof(ByteSpan proof) {
     if (proof.size() != 32)
         throw std::invalid_argument("command 0x4A takes 32 bytes");
     // The emulated card accepts the host's proof; there is nothing to verify on this side.
-    (void)proof;
 }
 
 }  // namespace vitaemu

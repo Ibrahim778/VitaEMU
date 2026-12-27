@@ -48,8 +48,8 @@ std::uint64_t hash_of(std::span<const std::uint32_t> words) {
         for (unsigned n = 0; n < 16; n++)
             sums[n] = kStart * (n + 1);
         at = sums_of(words, sums);
-        for (const std::uint64_t sum : sums)
-            all = step(step(all, sum), sum >> 32);
+        for (const std::uint64_t one : sums)
+            all = step(step(all, one), one >> 32);
     }
 #endif
     for (; at < words.size(); at++)

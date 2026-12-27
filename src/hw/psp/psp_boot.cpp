@@ -87,8 +87,8 @@ void PspBoot::set_word(std::uint32_t physical, std::uint32_t value) {
 
 // 1 from the PSP: its proof is in the SRAM. 2 back, then 3 from it, then 0.
 void PspBoot::look() {
-    constexpr std::uint32_t at = pspmap::main + kHandshakeAt;
-    const std::uint32_t now = word(at);
+    constexpr std::uint32_t kAt = pspmap::main + kHandshakeAt;
+    const std::uint32_t now = word(kAt);
     if (step_ == Step::Started && now == 1) {
         Device& sram = *kermit_->arm_sram();
         Device& access = *kermit_->arm_regbus();
@@ -105,10 +105,10 @@ void PspBoot::look() {
             if (n != 1 && n != 14)
                 kermit_->arm_lines()->write(0x80 + 4 * n, 4, ~0u);
         }
-        set_word(at, 2);
+        set_word(kAt, 2);
         step_ = Step::Answered;
     } else if (step_ == Step::Answered && now == 3) {
-        set_word(at, 0);
+        set_word(kAt, 0);
         step_ = Step::Through;
         return;
     }

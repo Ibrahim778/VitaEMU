@@ -12,8 +12,29 @@
 
 namespace vitaemu {
 
-using namespace ge;
-using namespace ge_draw;
+namespace cmd = ge::cmd;
+using ge::Image;
+using ge::kVideoRam;
+using ge::kVideoRamSize;
+using ge::Primitive;
+using ge::Screen;
+using ge::State;
+using ge_draw::both;
+using ge_draw::bytes_of;
+using ge_draw::compare;
+using ge_draw::dither_at;
+using ge_draw::empty;
+using ge_draw::exact_draw;
+using ge_draw::exact_reach;
+using ge_draw::logic;
+using ge_draw::mix;
+using ge_draw::pack_pixel;
+using ge_draw::read_raw;
+using ge_draw::Rect;
+using ge_draw::tell;
+using ge_draw::texel;
+using ge_draw::widen_pixel;
+using ge_draw::write_raw;
 
 namespace {
 
@@ -113,9 +134,19 @@ struct Fragment {
     int lod = 0;
 };
 
+// What one step up or down of the stencil is in the frame buffer's alpha.
+unsigned stencil_step(unsigned format) {
+    switch (format) {
+    case 3: return 1;
+    case 2: return 17;
+    case 1: return 255;
+    default: return 0;
+    }
+}
+
 // The stencil is what the frame buffer has as alpha.
 unsigned stencil_op(unsigned op, unsigned old, const State& s) {
-    const unsigned step = s.format == 3 ? 1 : s.format == 2 ? 17 : s.format == 1 ? 255 : 0;
+    const unsigned step = stencil_step(s.format);
     switch (op) {
     case 0: return old;
     case 1: return 0;
@@ -142,7 +173,10 @@ int factor(unsigned code, bool source, int i, const int* src, const int* dst, st
     }
 }
 
-int byte_of(float v) { return std::clamp(static_cast<int>(v + 0.5f), 0, 255); }
+int byte_of(float v) {
+    // NOLINTNEXTLINE(bugprone-incorrect-roundings): std::lround differs just below a half
+    return std::clamp(static_cast<int>(v + 0.5f), 0, 255);
+}
 
 void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f) {
     const unsigned z = static_cast<unsigned>(std::clamp(f.z, 0.0f, 65535.0f));
@@ -263,7 +297,7 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
             c[i] = std::clamp(out[i], 0, 255);
     }
     if (s.dithered) {
-        const int offset = s.dither[static_cast<std::size_t>((y & 3) * 4 + (x & 3))];
+        const std::int8_t offset = dither_at(s, x, y);
         for (int i = 0; i < 3; i++)
             c[i] = std::clamp(c[i] + offset, 0, 255);
     }
@@ -384,8 +418,8 @@ std::uint64_t draw_sprite(const State& s, std::uint8_t* video, const Primitive& 
     const Screen& b = p.v[1];
     Fragment f;
     flat(f, b);  // colour, depth and fog are the second corner's
-    const float wide = static_cast<float>(b.x - a.x);
-    const float high = static_cast<float>(b.y - a.y);
+    const auto wide = static_cast<float>(b.x - a.x);
+    const auto high = static_cast<float>(b.y - a.y);
     // Corners the other way than top left and bottom right turn the texture by a quarter.
     const bool turned = (a.x < b.x) != (a.y < b.y);
     if (wants_level(s)) {
@@ -630,7 +664,7 @@ std::uint32_t Ge::make_state(bool through) {
         s.level_mode = arg(cmd::tlevel) & 3;
         if (s.level_mode == 3 && !exact_)
             throw GeUnknown("texture level mode 3");
-        s.bias = static_cast<std::int8_t>(arg(cmd::tlevel) >> 16 & 0xFF);
+        s.bias = static_cast<std::int32_t>(arg(cmd::tlevel) << 8) >> 24;  // bits 16 to 23, signed
         s.slope = value(cmd::tslope);
         s.env = arg(cmd::tec);
         s.clock = texture_clock_.get();

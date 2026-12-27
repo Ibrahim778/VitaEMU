@@ -18,6 +18,8 @@ public:
     ~HeldFile();
     HeldFile(const HeldFile&) = delete;
     HeldFile& operator=(const HeldFile&) = delete;
+    HeldFile(HeldFile&&) = delete;
+    HeldFile& operator=(HeldFile&&) = delete;
 
 private:
     std::intptr_t handle_;

@@ -63,7 +63,7 @@ private:
 
     unsigned core_;
     Bus& bus_;
-    std::span<std::uint8_t> bank_[2];
+    std::array<std::span<std::uint8_t>, 2> bank_;
     std::array<Addr, 2> work_;
     void update();  // on_interrupt for what has changed
     std::uint32_t asking() const { return pending_ | (held_ & ~kept_.at(kEdges)); }

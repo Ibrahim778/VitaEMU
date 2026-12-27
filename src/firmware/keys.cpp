@@ -135,12 +135,12 @@ void KeyStore::load_sceutils_text(std::string_view text, std::vector<std::string
     }
 
     // SCE_KEYS.register(KeyType.X, SceType.Y, keyrev, 'key', 'iv'[, minver[, maxver[, SelfType.Z]]])
-    static constexpr std::string_view call = "SCE_KEYS.register(";
+    static constexpr std::string_view kCall = "SCE_KEYS.register(";
     std::size_t pos = 0;
     int index = 0;
-    while ((pos = text.find(call, pos)) != std::string_view::npos) {
+    while ((pos = text.find(kCall, pos)) != std::string_view::npos) {
         index++;
-        const std::size_t begin = pos + call.size();
+        const std::size_t begin = pos + kCall.size();
         const std::size_t close = text.find(')', begin);
         if (close == std::string_view::npos) {
             warn(warnings, "key entry " + std::to_string(index) + " skipped: no closing parenthesis");

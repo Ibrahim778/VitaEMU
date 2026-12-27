@@ -4,6 +4,7 @@
 //
 // In a Primitive of this way z, the colours and the fog are whole numbers from 0, and u, v and q are
 // what goes straight across the screen: already times the reciprocal of w.
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -13,8 +14,18 @@
 
 namespace vitaemu::ge_draw {
 
-using namespace ge;
-using namespace ge_exact;
+using ge::Image;
+using ge::Primitive;
+using ge::Screen;
+using ge::State;
+using ge_exact::cut;
+using ge_exact::depth_place;
+using ge_exact::exponent;
+using ge_exact::log16;
+using ge_exact::reciprocal;
+using ge_exact::Setup;
+using ge_exact::texture_coordinate;
+using ge_exact::times;
 
 namespace {
 
@@ -131,11 +142,15 @@ unsigned stencil_op(unsigned op, unsigned old, const State& s) {
     case 4:
         if (s.format == 3)
             return std::min(old + 1, 255u);
-        return s.format == 1 ? 255 : old < 0xF0 ? old + 0x10 : old;
+        if (s.format == 1)
+            return 255;
+        return old < 0xF0 ? old + 0x10 : old;
     case 5:
         if (s.format == 3)
             return old ? old - 1 : 0;
-        return s.format == 1 ? 0 : old >= 0x10 ? old - 0x10 : old;
+        if (s.format == 1)
+            return 0;
+        return old >= 0x10 ? old - 0x10 : old;
     default: return old;
     }
 }
@@ -234,7 +249,7 @@ void pixel(const State& s, std::uint8_t* video, int x, int y, const Fragment& f)
         }
         std::copy_n(out, 3, c);
     }
-    const int offset = s.dithered ? s.dither[static_cast<std::size_t>((y & 3) * 4 + (x & 3))] : 0;
+    const std::int8_t offset = s.dithered ? dither_at(s, x, y) : std::int8_t{0};
     for (int i = 0; i < 3; i++)
         c[i] = std::clamp(c[i] + offset, 0, 255);
     std::uint32_t color = packed();
@@ -312,7 +327,8 @@ public:
         Plane p;
         p.x = static_cast<std::uint64_t>(setup_.slope(nx));
         p.y = static_cast<std::uint64_t>(setup_.slope(ny));
-        const std::int64_t there = anchor_ == 0 ? a : anchor_ == 1 ? b : c;
+        const std::int64_t corners[3] = {a, b, c};
+        const std::int64_t there = corners[anchor_];
         p.base = (static_cast<std::uint64_t>(there) << 14) - p.x * static_cast<std::uint64_t>(at_[anchor_].x) -
                  p.y * static_cast<std::uint64_t>(at_[anchor_].y);
         return p;
@@ -324,7 +340,7 @@ public:
     bool from_bottom;  // the first row is the lowest
 
 private:
-    Point at_[3];
+    std::array<Point, 3> at_;
     std::int64_t dx1_, dy1_, dx2_, dy2_, size_;
     Setup setup_;
     int anchor_ = 0;
@@ -340,7 +356,11 @@ struct Fixed {
         const int up = most ? 14 - (static_cast<int>(most) - 127) : 0;
         for (int i = 0; i < N; i++) {
             const double d = std::ldexp(static_cast<double>(v[i]), up);
-            n[i] = std::fabs(d) < 32768 ? static_cast<int>(d) : v[i] < 0 ? -32767 : 32767;
+            if (std::fabs(d) < 32768) {
+                n[i] = static_cast<int>(d);
+            } else {
+                n[i] = v[i] < 0 ? -32767 : 32767;
+            }
         }
         one = std::ldexp(1.0f, -up);
     }

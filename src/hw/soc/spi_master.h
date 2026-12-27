@@ -43,7 +43,7 @@ public:
 
 private:
     void send();
-    void swap(std::uint32_t out);
+    void transfer(std::uint32_t out);  // one word each way
     void stop();
     void line();
     std::uint32_t status() const;

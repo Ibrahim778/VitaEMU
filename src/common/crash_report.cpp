@@ -1,6 +1,7 @@
 #include "common/crash_report.h"
 
 #ifdef _WIN32
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
@@ -28,6 +29,22 @@ const char* after_path(const char* name) {
     return last ? last + 1 : name;
 }
 
+const char* access_kind(ULONG_PTR kind) {
+    switch (kind) {
+    case 1: return "writing";
+    case 8: return "running";
+    default: return "reading";
+    }
+}
+
+const char* memory_state(DWORD state) {
+    switch (state) {
+    case MEM_COMMIT: return "in use";
+    case MEM_RESERVE: return "only reserved";
+    default: return "free";
+    }
+}
+
 LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
     static std::mutex one;  // another thread that dies meanwhile waits here until the program is gone
     one.lock();
@@ -45,11 +62,7 @@ std::string crash_report(void* exception) {
     std::string out;
     add(out, "the emulator itself failed: exception %08lx at %p", e.ExceptionCode, e.ExceptionAddress);
     if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2) {
-        add(out, ", %s %p",
-            e.ExceptionInformation[0] == 1   ? "writing"
-            : e.ExceptionInformation[0] == 8 ? "running"
-                                             : "reading",
-            reinterpret_cast<void*>(e.ExceptionInformation[1]));
+        add(out, ", %s %p", access_kind(e.ExceptionInformation[0]), std::bit_cast<void*>(e.ExceptionInformation[1]));
     }
     add(out, ", thread %lu. It was in:\n", GetCurrentThreadId());
     const auto registers = [&] {
@@ -58,8 +71,12 @@ std::string crash_report(void* exception) {
                                                        {"rsi", c.Rsi}, {"rdi", c.Rdi}, {"rbp", c.Rbp}, {"rsp", c.Rsp},
                                                        {"r8", c.R8},   {"r9", c.R9},   {"r10", c.R10}, {"r11", c.R11},
                                                        {"r12", c.R12}, {"r13", c.R13}, {"r14", c.R14}, {"r15", c.R15}};
-        for (std::size_t n = 0; n < std::size(all); n++)
-            add(out, "%s%s %016llx", n % 4 ? ", " : n ? "\n  " : "  ", all[n].first, all[n].second);
+        for (std::size_t n = 0; n < std::size(all); n++) {
+            const char* separator = ", ";  // four to a line
+            if (n % 4 == 0)
+                separator = n ? "\n  " : "  ";
+            add(out, "%s%s %016llx", separator, all[n].first, all[n].second);
+        }
         // An instruction that cannot fail like that means that the processor itself is at fault.
         unsigned char code[16];
         SIZE_T read = 0;
@@ -70,17 +87,14 @@ std::string crash_report(void* exception) {
         out += '\n';
         MEMORY_BASIC_INFORMATION there{};
         if (e.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && e.NumberParameters >= 2 &&
-            VirtualQuery(reinterpret_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there)) {
+            VirtualQuery(std::bit_cast<void*>(e.ExceptionInformation[1]), &there, sizeof there)) {
             add(out, "  the memory there: %s, protection %lx, %llx bytes from %p, reserved from %p\n",
-                there.State == MEM_COMMIT    ? "in use"
-                : there.State == MEM_RESERVE ? "only reserved"
-                                             : "free",
-                there.Protect, static_cast<unsigned long long>(there.RegionSize), there.BaseAddress,
-                there.AllocationBase);
+                memory_state(there.State), there.Protect, static_cast<unsigned long long>(there.RegionSize),
+                there.BaseAddress, there.AllocationBase);
         }
     };
 
-    const HANDLE process = GetCurrentProcess();
+    auto* const process = GetCurrentProcess();
     static const bool ready = [&] {
         SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS);
         char folder[MAX_PATH] = ".";  // where the program is, and so its names

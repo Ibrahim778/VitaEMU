@@ -54,7 +54,7 @@ Slb2Entry find_entry(ByteSpan image, std::string_view name) {
 Bytes slb2_read(ByteSpan image, std::string_view name) {
     const Slb2Entry entry = find_entry(image, name);
     const ByteSpan data = sub(image, entry.offset, entry.size);
-    return Bytes(data.begin(), data.end());
+    return {data.begin(), data.end()};
 }
 
 void slb2_replace(Bytes& image, std::string_view name, ByteSpan data) {

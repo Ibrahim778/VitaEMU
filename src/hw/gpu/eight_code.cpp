@@ -278,8 +278,8 @@ EightCode::Value EightCode::make(EightOp op, Value a, Value b, Value c, std::uin
     const Words* const kb = b == kNone ? nullptr : constant_of(b);
     const Words* const kc = c == kNone ? nullptr : constant_of(c);
     if (ka && (b == kNone || kb) && (c == kNone || kc)) {
-        static constexpr Words nothing{};
-        return constant(work_out(op, *ka, kb ? *kb : nothing, kc ? *kc : nothing, number));
+        static constexpr Words kNothing{};
+        return constant(work_out(op, *ka, kb ? *kb : kNothing, kc ? *kc : kNothing, number));
     }
     if (in_any_order(op) && (ka || (!kb && a > b)))  // a constant comes second
         std::swap(a, b);
@@ -342,9 +342,18 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
             return make(Op::Add32, a, constant(less));
         }
         return kNone;
-    case Op::And: return nothing ? same(0) : a == b || (kb && is_all(*kb, ~0u)) ? a : kNone;
-    case Op::Or: return nothing || a == b ? a : kb && is_all(*kb, ~0u) ? same(~0u) : kNone;
-    case Op::Xor: return nothing ? a : a == b ? same(0) : kNone;
+    case Op::And:
+        if (nothing)
+            return same(0);
+        return a == b || (kb && is_all(*kb, ~0u)) ? a : kNone;
+    case Op::Or:
+        if (nothing || a == b)
+            return a;
+        return kb && is_all(*kb, ~0u) ? same(~0u) : kNone;
+    case Op::Xor:
+        if (nothing)
+            return a;
+        return a == b ? same(0) : kNone;
     case Op::AndNot:
         if (ka) {
             Words other = *ka;
@@ -365,7 +374,10 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
     case Op::Left64:
     case Op::Right16: return number ? kNone : a;
     case Op::Blend32:
-    case Op::Blend16: return a == b || !(number & 0xFF) ? a : (number & 0xFF) == 0xFF ? b : kNone;
+    case Op::Blend16:
+        if (a == b || !(number & 0xFF))
+            return a;
+        return (number & 0xFF) == 0xFF ? b : kNone;
     case Op::ChooseBytes:
     case Op::ChooseWords: {
         if (a == b)
@@ -374,8 +386,9 @@ EightCode::Value EightCode::simpler(EightOp op, Value a, Value b, Value c, std::
             return kNone;
         std::uint32_t which = 0;
         for (unsigned n = 0; n < 8; n++) {
-            const std::uint32_t signs =
-                op == Op::ChooseWords ? (kc->w[n] >> 31 ? 0x8080'8080 : 0) : kc->w[n] & 0x8080'8080;
+            std::uint32_t signs = kc->w[n] & 0x8080'8080;
+            if (op == Op::ChooseWords)  // a word by its highest bit alone
+                signs = kc->w[n] >> 31 ? 0x8080'8080 : 0;
             if (signs && signs != 0x8080'8080)
                 return kNone;
             which |= signs ? 1u << n : 0;
@@ -454,7 +467,7 @@ private:
     };
 
     template <class Work>
-    static void each_operand(const Node& n, Work&& work) {
+    static void each_operand(const Node& n, const Work& work) {
         if (n.op == Op::Load)
             return;
         for (const Value v : {n.a, n.b, n.c}) {

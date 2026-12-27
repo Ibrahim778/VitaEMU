@@ -66,7 +66,7 @@ struct Connection {
         if (out.empty() || stream->state() != Outside::Stream::State::Open)
             return;
         const std::size_t taken = stream->send(out);
-        out.erase(out.begin(), out.begin() + std::min(taken, out.size()));
+        out.erase(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(std::min(taken, out.size())));
     }
 };
 
@@ -229,7 +229,7 @@ struct RouterTcp::State {
     void acknowledged(Connection& c, const Tcp& in) {
         if (const std::uint32_t count = in.ack - c.una) {
             const std::size_t bytes = std::min<std::size_t>(count, c.in.size());
-            c.in.erase(c.in.begin(), c.in.begin() + bytes);
+            c.in.erase(c.in.begin(), c.in.begin() + static_cast<std::ptrdiff_t>(bytes));
             c.fin_acked |= count > bytes;
             c.una = in.ack;
             if (later(c.una, c.next))
@@ -430,7 +430,7 @@ struct RouterTcp::State {
     }
 };
 
-RouterTcp::RouterTcp(RouterPart part, Open open) : s_(new State{std::move(part), std::move(open)}) {}
+RouterTcp::RouterTcp(RouterPart part, Open open) : s_(std::make_unique<State>(std::move(part), std::move(open))) {}
 RouterTcp::~RouterTcp() = default;
 void RouterTcp::packet(const Ipv4& ip) { s_->packet(ip); }
 void RouterTcp::tick() { s_->tick(); }

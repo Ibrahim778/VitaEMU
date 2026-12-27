@@ -63,7 +63,7 @@ public:
     std::size_t send(ByteSpan data) override {
         if (!done_) {
             const std::size_t room = kLongestRequest - request_.size();
-            request_.append(data.begin(), data.begin() + std::min(room, data.size()));
+            request_.append(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(std::min(room, data.size())));
             // The headers end with an empty line.
             if (request_.find("\r\n\r\n") != std::string::npos || request_.find("\n\n") != std::string::npos) {
                 reply(answer(request_));
@@ -76,7 +76,8 @@ public:
 
     std::size_t receive(Bytes& in, std::size_t max) override {
         const std::size_t size = std::min(max, response_.size() - given_);
-        in.insert(in.end(), response_.begin() + given_, response_.begin() + given_ + size);
+        const auto from = response_.begin() + static_cast<std::ptrdiff_t>(given_);
+        in.insert(in.end(), from, from + static_cast<std::ptrdiff_t>(size));
         given_ += size;
         return size;
     }

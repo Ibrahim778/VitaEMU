@@ -51,7 +51,7 @@ public:
     };
     // more(core, part) is called for each page that it needs.
     template <typename More>
-    void shape(const Shape& s, More&& more) {
+    void shape(const Shape& s, const More& more) {
         const unsigned core = core_of(0);
         shapes_++;
         // Gives the block its corners, and says how many it did not have yet

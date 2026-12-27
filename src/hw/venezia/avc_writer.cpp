@@ -35,7 +35,11 @@ void AvcWriter::load(std::span<std::uint8_t> room, std::uint8_t two_back, std::u
     at_ = 0;
     held_ = held_bits_ = 0;
     overflow_ = false;
-    zeros_ = one_back ? 0 : two_back ? 1 : 2;
+    if (one_back) {
+        zeros_ = 0;
+    } else {
+        zeros_ = two_back ? 1 : 2;
+    }
 }
 
 void AvcWriter::byte(std::uint8_t value) {
@@ -116,7 +120,7 @@ bool AvcWriter::macroblock(AvcSlice::Tables& tables) {
                     if (info[4 + i] > 3)
                         return false;
                     ue(info[4 + i]);
-                    vectors += info[4 + i] == 0 ? 1 : info[4 + i] == 3 ? 4 : 2;
+                    vectors += AvcSlice::kSubVectors[info[4 + i]];
                 }
             }
             for (unsigned i = 0; i < 2 * vectors; i++) {
@@ -317,7 +321,11 @@ int AvcWriter::context(unsigned plane, unsigned x, unsigned y) const {
     const bool over = y > 0 || done_ >= width_;
     const int a = left_[kPlaneAt[plane] + y];
     const int b = above_[column_][kPlaneAt[plane] + x];
-    return beside && over ? (a + b + 1) >> 1 : beside ? a : over ? b : 0;
+    if (beside && over)
+        return (a + b + 1) >> 1;
+    if (beside)
+        return a;
+    return over ? b : 0;
 }
 
 void AvcWriter::counted(unsigned plane, unsigned x, unsigned y, unsigned count) {

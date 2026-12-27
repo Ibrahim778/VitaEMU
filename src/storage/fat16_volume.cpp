@@ -149,7 +149,13 @@ Bytes entries_for(std::string_view name, const std::set<std::string>& taken, std
         const std::size_t first = (n - 1) * kCharacters;
         for (std::size_t i = 0; i < kCharacters; i++) {
             const std::size_t c = first + i;  // after the name a zero, then ones
-            wr16(e, kAt[i], c < name.size() ? static_cast<std::uint8_t>(name[c]) : c == name.size() ? 0 : 0xFFFF);
+            std::uint16_t unit = 0xFFFF;
+            if (c < name.size()) {
+                unit = static_cast<std::uint8_t>(name[c]);
+            } else if (c == name.size()) {
+                unit = 0;
+            }
+            wr16(e, kAt[i], unit);
         }
         out.insert(out.end(), e.begin(), e.end());
     }
@@ -161,16 +167,17 @@ Bytes entries_for(std::string_view name, const std::set<std::string>& taken, std
 std::set<std::string> short_names(const Bytes& entries) {
     std::set<std::string> names;
     for (std::size_t at = 0; at < entries.size() && entries[at] != 0; at += kEntry) {
-        if (entries[at] != kDeleted && entries[at + 11] != kLongName)
-            names.emplace(entries.begin() + at, entries.begin() + at + 11);
+        if (entries[at] != kDeleted && entries[at + 11] != kLongName) {
+            const auto name = entries.begin() + static_cast<std::ptrdiff_t>(at);
+            names.emplace(name, name + 11);
+        }
     }
     return names;
 }
 
 }  // namespace
 
-Fat16Volume::Fat16Volume(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors)
-    : dev_(dev), first_(first), data_(root_ + root_sectors_), root_(fat_at_ + fats_ * fat_sectors_) {
+Fat16Volume::Fat16Volume(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors) : dev_(dev), first_(first) {
     const Bytes boot = dev.read_bytes(std::uint64_t{first} * kSectorSize, kSectorSize, "the FAT16 volume");
     per_cluster_ = boot[0x0D];
     fat_at_ = rd16(boot, 0x0E);
@@ -178,9 +185,9 @@ Fat16Volume::Fat16Volume(BlockDevice& dev, std::uint32_t first, std::uint32_t se
     const std::uint32_t roots = rd16(boot, 0x11);
     fat_sectors_ = rd16(boot, 0x16);
     const std::uint32_t total = rd16(boot, 0x13) != 0 ? rd16(boot, 0x13) : rd32(boot, 0x20);
-
+    root_ = fat_at_ + fats_ * fat_sectors_;
     root_sectors_ = roots / kPerSector;
-
+    data_ = root_ + root_sectors_;
     if (rd16(boot, 0x1FE) != 0xAA55 || rd16(boot, 0x0B) != kSectorSize || per_cluster_ == 0 ||
         (per_cluster_ & (per_cluster_ - 1)) != 0 || fat_at_ == 0 || fats_ < 1 || fats_ > 2 || roots == 0 ||
         roots % kPerSector != 0 || fat_sectors_ == 0 || total <= data_)
@@ -256,7 +263,8 @@ void Fat16Volume::put_data(const std::vector<std::uint32_t>& clusters, ByteSpan 
     for (std::size_t i = 0; i < clusters.size(); i++) {
         const std::size_t at = std::min(i * size, data.size());
         const std::size_t n = std::min(size, data.size() - at);
-        std::fill(std::copy_n(data.begin() + at, n, buffer.begin()), buffer.end(), std::uint8_t{0});
+        std::fill(std::copy_n(data.begin() + static_cast<std::ptrdiff_t>(at), n, buffer.begin()), buffer.end(),
+                  std::uint8_t{0});
         put(sector_of(clusters[i]), buffer);
     }
 }
@@ -414,7 +422,7 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
         for (std::size_t i = 0; same && i < old.size(); i++) {
             const std::size_t n = std::min(cluster_bytes, data.size() - i * cluster_bytes);
             const Bytes now = dev_.read_bytes(std::uint64_t{first_ + sector_of(old[i])} * kSectorSize, n);
-            same = std::equal(now.begin(), now.end(), data.begin() + i * cluster_bytes);
+            same = std::equal(now.begin(), now.end(), data.begin() + static_cast<std::ptrdiff_t>(i * cluster_bytes));
         }
         set_stamp(parent.entries, at, when);
         if (same) {
@@ -456,7 +464,8 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
 
     std::size_t used = 0;
     const auto some = [&](std::size_t n) {
-        const std::vector<std::uint32_t> out(free.begin() + used, free.begin() + used + n);
+        const auto from = free.begin() + static_cast<std::ptrdiff_t>(used);
+        const std::vector<std::uint32_t> out(from, from + static_cast<std::ptrdiff_t>(n));
         used += n;
         return out;
     };
@@ -518,10 +527,11 @@ void Fat16Volume::add(std::string_view path, bool directory, ByteSpan data, unsi
     for (std::size_t i = 0; i < to; i += kEntry)
         past_end = past_end || parent.entries[i] == 0;
     if (past_end) {
-        std::fill(parent.entries.begin() + to,
-                  parent.entries.begin() + (to + kSectorSize - 1) / kSectorSize * kSectorSize, std::uint8_t{0});
+        const std::size_t end = (to + kSectorSize - 1) / kSectorSize * kSectorSize;
+        std::fill(parent.entries.begin() + static_cast<std::ptrdiff_t>(to),
+                  parent.entries.begin() + static_cast<std::ptrdiff_t>(end), std::uint8_t{0});
     }
-    std::ranges::copy(entry, parent.entries.begin() + from);
+    std::ranges::copy(entry, parent.entries.begin() + static_cast<std::ptrdiff_t>(from));
     put_entries(parent, from, entry.size());
 }
 

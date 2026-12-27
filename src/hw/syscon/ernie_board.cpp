@@ -118,8 +118,8 @@ ErnieConfig checked(ErnieConfig config) {
         throw FormatError("the syscon's flash has " + std::to_string(config.flash.size()) + " bytes, not 262144");
     const ByteSpan journal = sub(config.flash, kNvsJournalBase, kNvsJournalSize);
     if (!all_erased(journal))
-        (void)read_nvs_journal(journal);
-    (void)make_kept_ram(config.scratchpad);
+        static_cast<void>(read_nvs_journal(journal));
+    static_cast<void>(make_kept_ram(config.scratchpad));
     return config;
 }
 
@@ -405,8 +405,7 @@ struct ErnieBoard::Parts {
             cell->set_percent(next.battery.percent);
         }
         controls = next;
-        if (cell)
-            show_cell();
+        show_cell();
     }
 
     void use_cell(unsigned percent) {
@@ -415,14 +414,26 @@ struct ErnieBoard::Parts {
         next_second = scheduler.schedule(kGaugeSecond, [this] { battery_second(); });
     }
 
+    // Tells the battery's chip what the cell, if there is one, has to say.
     void show_cell() {
+        if (!cell)
+            return;
         cell->set_supply(controls.charger, controls.usb_cable);
         battery_chip.set_battery(cell->reading(), true);
         light_changed();
     }
 
+    // What the board draws from the cell, in mA.
+    unsigned load_ma() const {
+        if (power)
+            return kLoadOn;
+        return memory_kept ? kLoadAsleep : kLoadOff;
+    }
+
     void battery_second() {
-        cell->second(power ? kLoadOn : memory_kept ? kLoadAsleep : kLoadOff, battery_chip.limits());
+        if (!cell)  // the seconds are counted only while there is one
+            return;
+        cell->second(load_ma(), battery_chip.limits());
         show_cell();
         next_second = scheduler.schedule(kGaugeSecond, [this] { battery_second(); });
     }
@@ -539,8 +550,8 @@ ErnieBoard::ErnieBoard(ErnieConfig config, ByteSpan state, Diagnostics& diagnost
     parts_ = std::make_unique<Parts>(std::move(config), diagnostics);
     State from(state);
     parts_->state(from);
-    if (percent && parts_->cell) {
-        parts_->cell->set_percent(*percent);
+    if (std::optional<BatteryCell>& cell = parts_->cell; percent && cell) {
+        cell->set_percent(*percent);
         parts_->show_cell();
     } else if (percent) {
         parts_->use_cell(*percent);

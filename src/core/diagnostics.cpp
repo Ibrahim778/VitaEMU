@@ -45,11 +45,10 @@ std::vector<MmioRecord> Diagnostics::Recent::list() const {
 bool Diagnostics::masked(Addr addr, unsigned size) const {
     const std::uint64_t first = addr;
     const std::uint64_t end = first + (size ? size : 1);
-    for (const auto& [base, length] : masks_) {
-        if (first < std::uint64_t{base} + length && end > base)
-            return true;
-    }
-    return false;
+    return std::ranges::any_of(masks_, [&](const std::pair<Addr, Addr>& mask) {
+        const auto [base, length] = mask;
+        return first < std::uint64_t{base} + length && end > base;
+    });
 }
 
 std::string Diagnostics::format(const MmioRecord& r) {

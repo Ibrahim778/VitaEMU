@@ -24,6 +24,8 @@ public:
 
     MixerCore();
     ~MixerCore();
+    MixerCore(const MixerCore&) = delete;
+    MixerCore& operator=(const MixerCore&) = delete;
     MixerCore(MixerCore&&) noexcept;
     MixerCore& operator=(MixerCore&&) noexcept;
     void reset();

@@ -46,7 +46,7 @@ const Type kTypes[] = {
     {".jpeg", 2, 4, 17}, {".png", 2, 5, 18}, {".tif", 2, 8, 19}, {".tiff", 2, 8, 19},
     {".bmp", 2, 7, 20},  {".gif", 2, 6, 21}, {".mp4", 3, 1, 0},
 };
-const char* const kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
+constexpr std::string_view kFolders[] = {"Music", "Photos", "Videos"};  // the console's OHFI 1, 2, 3
 constexpr int kPhotos = 2;
 const std::uint32_t kFolderType[] = {0x01000005, 0x02000001, 0x04000001};  // an album, or a plain folder
 
@@ -60,10 +60,10 @@ std::string lower(std::string s) {
 
 std::string utf8(const fs::path& p) {
     const std::u8string s = p.u8string();
-    return std::string(s.begin(), s.end());
+    return {s.begin(), s.end()};
 }
 
-fs::path from_utf8(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+fs::path from_utf8(const std::string& s) { return {std::u8string(s.begin(), s.end())}; }
 
 const Type* type_of(const fs::path& path) {
     const std::string ext = lower(utf8(path.extension()));
@@ -99,7 +99,8 @@ std::string attribute(const char* name, std::uint64_t value) { return attribute(
 
 // "2012-01-31T10:20:30+00:00", or with `ptp` "20120131T102030Z".
 std::string date(std::int64_t seconds, bool ptp = false) {
-    using namespace std::chrono;
+    using std::chrono::days, std::chrono::floor, std::chrono::hh_mm_ss, std::chrono::sys_days, std::chrono::sys_seconds,
+        std::chrono::year_month_day;
     seconds = std::clamp<std::int64_t>(seconds, 0, 253402300799);  // the years 1970 to 9999
     const sys_seconds at{std::chrono::seconds(seconds)};
     const sys_days day = floor<days>(at);
@@ -131,13 +132,18 @@ void put64(Bytes& out, std::uint64_t v) {
     wr64(out, out.size() - 8, v);
 }
 
+// Empty for text that is no Unicode.
+std::u16string utf16(const std::string& s) {
+    try {
+        return from_utf8(s).u16string();
+    } catch (const std::system_error&) {
+        return {};
+    }
+}
+
 // An MTP string: the count of UTF-16 units with the NUL, then the units.
 void put_string(Bytes& out, const std::string& s) {
-    std::u16string wide;
-    try {
-        wide = from_utf8(s).u16string();
-    } catch (const std::system_error&) {
-    }
+    std::u16string wide = utf16(s);
     wide.resize(std::min<std::size_t>(wide.size(), 254));
     if (wide.empty()) {
         out.push_back(0);
@@ -309,6 +315,7 @@ MediaInfo media_info(const std::string& ext, ByteSpan head, std::uint64_t size) 
             mp3_info(head, size, info);
         }
     } catch (const FormatError&) {  // a short or wrong file: what was found stays
+        return info;
     }
     return info;
 }
@@ -381,6 +388,7 @@ void FolderHost::scan(const fs::path& dir, int category, int depth) {
         try {
             found.emplace_back(utf8(it->path().filename()), it->path());
         } catch (const std::system_error&) {  // a name that is no Unicode
+            continue;
         }
     }
     std::ranges::sort(found);
@@ -808,8 +816,8 @@ void FolderHost::search() {
         for (const Item& item : items_) {
             if (item.name == name && (category < 1 || category > 3 || item.category == static_cast<int>(category))) {
                 send_one(item.ohfi);
+                return;
             }
-            return;
         }
         report(kOk);
     });
@@ -970,38 +978,40 @@ void FolderHost::save_object(std::uint32_t destination, std::uint32_t handle, st
         refuse(kNoPermission, "only music, photos and videos are taken from the console");
         return;
     }
-    send(kGetObject, {handle}, [this, destination, size, name, category = type->category](const MtpLink::Result& r) {
-        if (r.data.size() != size) {
-            refuse(kGeneralError, name + " did not come whole");
-            return;
-        }
-        const Item* folder = find(destination);
-        if (folder && !(folder->folder && folder->category == category))
-            folder = nullptr;
-        const fs::path dir = folder ? folder->path : root_ / kFolders[category - 1];
-        const std::uint32_t parent = folder ? folder->ohfi : static_cast<std::uint32_t>(category);
-        std::error_code ec;
-        fs::create_directories(dir, ec);
-        const fs::path wanted = from_utf8(name);
-        fs::path path = dir / wanted;
-        for (int n = 2; fs::symlink_status(path, ec).type() != fs::file_type::not_found; n++) {
-            if (n > 999) {
-                refuse(kFailedOperation, "too many files named " + name);
-                return;
-            }
-            path = dir / from_utf8(utf8(wanted.stem()) + " (" + std::to_string(n) + ")" + utf8(wanted.extension()));
-        }
-        std::ofstream out(path, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(r.data.data()), static_cast<std::streamsize>(r.data.size()));
-        out.close();
-        if (!out) {
-            fs::remove(path, ec);  // a piece of it: the disk is full
-            refuse(kFailedOperation, "cannot write " + name);
-            return;
-        }
-        log_("USB folder: received " + utf8(path.filename()));
-        report(kOk, {add(path, home(parent), category, false)});
-    });
+    send(kGetObject, {handle},
+         [this, destination, size, name = name, category = type->category](const MtpLink::Result& r) {
+             if (r.data.size() != size) {
+                 refuse(kGeneralError, name + " did not come whole");
+                 return;
+             }
+             const Item* folder = find(destination);
+             if (folder && !(folder->folder && folder->category == category))
+                 folder = nullptr;
+             const fs::path dir = folder ? folder->path : root_ / kFolders[category - 1];
+             const std::uint32_t parent = folder ? folder->ohfi : static_cast<std::uint32_t>(category);
+             std::error_code ec;
+             fs::create_directories(dir, ec);
+             const fs::path wanted = from_utf8(name);
+             fs::path path = dir / wanted;
+             for (int n = 2; fs::symlink_status(path, ec).type() != fs::file_type::not_found; n++) {
+                 if (n > 999) {
+                     refuse(kFailedOperation, "too many files named " + name);
+                     return;
+                 }
+                 path =
+                     dir / from_utf8(utf8(wanted.stem()) + " (" + std::to_string(n) + ")" + utf8(wanted.extension()));
+             }
+             std::ofstream out(path, std::ios::binary);
+             out.write(reinterpret_cast<const char*>(r.data.data()), static_cast<std::streamsize>(r.data.size()));
+             out.close();
+             if (!out) {
+                 fs::remove(path, ec);  // a piece of it: the disk is full
+                 refuse(kFailedOperation, "cannot write " + name);
+                 return;
+             }
+             log_("USB folder: received " + utf8(path.filename()));
+             report(kOk, {add(path, home(parent), category, false)});
+         });
 }
 
 }  // namespace vitaemu

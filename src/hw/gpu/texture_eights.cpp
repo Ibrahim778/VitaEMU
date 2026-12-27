@@ -126,8 +126,8 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pix
 #ifdef __aarch64__
     // Between the bytes of four pixels and four others, rounded
     VITAEMU_ALWAYS uint8x16_t between(uint8x16_t a, uint8x16_t b, uint8x16_t shares_of_them) {
-        const uint8x16_t of_a = vtrn1q_u8(shares_of_them, shares_of_them),
-                         of_b = vtrn2q_u8(shares_of_them, shares_of_them);
+        const uint8x16_t of_a = vtrn1q_u8(shares_of_them, shares_of_them);
+        const uint8x16_t of_b = vtrn2q_u8(shares_of_them, shares_of_them);
         const uint16x8_t low = vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(of_a)), vget_low_u8(b), vget_low_u8(of_b));
         return vrshrn_high_n_u16(vrshrn_n_u16(low, 6), vmlal_high_u8(vmull_high_u8(a, of_a), b, of_b), 6);
     }
@@ -138,8 +138,9 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pix
         const __m256i a = gather(t.pixels, picks.at[0]);
         if (!smooth)
             return a;
-        const __m256i b = gather(t.pixels, picks.at[1]), d = gather(t.pixels, picks.at[2]),
-                      e = gather(t.pixels, picks.at[3]);
+        const __m256i b = gather(t.pixels, picks.at[1]);
+        const __m256i d = gather(t.pixels, picks.at[2]);
+        const __m256i e = gather(t.pixels, picks.at[3]);
 #ifdef __aarch64__
         const auto half = [&](auto part) {
             const auto of = [&](__m256i v) { return simde__m128i_to_neon_u8(part(v)); };
@@ -163,13 +164,17 @@ VITAEMU_AVX2 VITAEMU_ALWAYS __m256i gather(const std::vector<std::uint32_t>& pix
 #endif
     }
 
-    VITAEMU_AVX2 VITAEMU_ALWAYS void channels_of(const Texture& t, __m256i pixels, __m256(&out)[4]) {
+    struct Channels {
+        __m256 at[4];  // of eight pixels each
+    };
+
+    VITAEMU_AVX2 VITAEMU_ALWAYS Channels channels_of(const Texture& t, __m256i pixels) {
         const __m256 most =
             _mm256_loadu_ps((std::array{t.most[0], t.most[1], t.most[2], t.most[3], 1.0f, 1.0f, 1.0f, 1.0f}.data()));
-        out[0] = _mm256_div_ps(channel<0>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(0)));
-        out[1] = _mm256_div_ps(channel<1>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(1)));
-        out[2] = _mm256_div_ps(channel<2>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(2)));
-        out[3] = _mm256_div_ps(channel<3>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(3)));
+        return {{_mm256_div_ps(channel<0>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(0))),
+                 _mm256_div_ps(channel<1>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(1))),
+                 _mm256_div_ps(channel<2>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(2))),
+                 _mm256_div_ps(channel<3>(pixels), _mm256_permutevar8x32_ps(most, _mm256_set1_epi32(3)))}};
     }
 
     VITAEMU_AVX2 void sample_floats(const Texture& t, const Picks& picks, float(*out)[8]) {
@@ -213,10 +218,9 @@ VITAEMU_AVX2 void Texture::sample_eight(const float* at_u, const float* at_v, bo
     if (!floats.empty()) {
         sample_floats(*this, picks, out);
     } else {
-        __m256 values[4];
-        channels_of(*this, bytes_of(*this, picks, smooth), values);
+        const Channels values = channels_of(*this, bytes_of(*this, picks, smooth));
         for (unsigned c = 0; c < 4; c++)
-            _mm256_storeu_ps(out[c], values[c]);
+            _mm256_storeu_ps(out[c], values.at[c]);
     }
     _mm256_zeroupper();
 }
@@ -225,19 +229,20 @@ VITAEMU_AVX2 void Texture::read_eight(As as, const Share& share, const float* at
                                       std::uint32_t (*out)[64], unsigned lane) const {
     const Picks picks = picks_of(*this, at_u, at_v, smooth);
     const __m256i bytes = bytes_of(*this, picks, smooth);
-    __m256 of[4];
-    if (as != As::Stored)
-        channels_of(*this, bytes, of);
+    if (as == As::Stored) {
+        store(out[0] + lane, bytes);
+        _mm256_zeroupper();
+        return;
+    }
+    const Channels channels = channels_of(*this, bytes);
     if (as == As::Half) {
         for (unsigned c = 0; c < share.count; c += 2) {
-            store(out[c / 2] + lane,
-                  halves(of[share.of[c]], c + 1 < share.count ? of[share.of[c + 1]] : _mm256_setzero_ps()));
+            store(out[c / 2] + lane, halves(channels.at[share.of[c]],
+                                            c + 1 < share.count ? channels.at[share.of[c + 1]] : _mm256_setzero_ps()));
         }
-    } else if (as == As::Float) {
-        for (unsigned c = 0; c < share.count; c++)
-            store(out[c] + lane, _mm256_castps_si256(of[share.of[c]]));
     } else {
-        store(out[0] + lane, bytes);
+        for (unsigned c = 0; c < share.count; c++)
+            store(out[c] + lane, _mm256_castps_si256(channels.at[share.of[c]]));
     }
     _mm256_zeroupper();
 }

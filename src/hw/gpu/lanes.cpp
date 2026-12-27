@@ -478,7 +478,7 @@ VITAEMU_AVX2 void place_eights(std::uint32_t* to, const std::uint32_t* from, uns
 #endif
 
 float log2_of(float v) {
-    using namespace lanes;
+    using lanes::kInfinite, lanes::kLog2, lanes::kRootOfHalf;
     if (!(v >= 0.0f))
         return std::numeric_limits<float>::quiet_NaN();
     if (v == 0.0f)
@@ -488,7 +488,7 @@ float log2_of(float v) {
     const bool small = v < 0x1p-126f;
     const auto bits = std::bit_cast<std::uint32_t>(small ? v * 0x1p24f : v);
     const std::int32_t turns = static_cast<std::int32_t>(bits - kRootOfHalf) >> 23;
-    const float m = std::bit_cast<float>(bits - (static_cast<std::uint32_t>(turns) << 23));
+    const auto m = std::bit_cast<float>(bits - (static_cast<std::uint32_t>(turns) << 23));
     const float whole = static_cast<float>(turns) - (small ? 24.0f : 0.0f);
     const float s = (m - 1.0f) / (m + 1.0f);
     const float square = s * s;
@@ -499,7 +499,7 @@ float log2_of(float v) {
 }
 
 float exp2_of(float v) {
-    using namespace lanes;
+    using lanes::kExp2, lanes::kLeastExp2, lanes::kMostExp2;
     if (v != v)
         return v;
     const float held = std::max(kLeastExp2, std::min(kMostExp2, v));
@@ -510,7 +510,7 @@ float exp2_of(float v) {
         sum = sum * f + kExp2[n];
     sum = sum * f + 1.0f;
     // In two steps, for what is smaller than a normal number
-    const std::int32_t turns = static_cast<std::int32_t>(whole);
+    const auto turns = static_cast<std::int32_t>(whole);
     const std::int32_t first = turns >> 1;
     const auto power = [](std::int32_t n) { return std::bit_cast<float>(static_cast<std::uint32_t>(n + 127) << 23); };
     return sum * power(first) * power(turns - first);
@@ -687,6 +687,7 @@ void as_bytes(const float* const from[4], std::uint32_t* out, unsigned lanes) {
     for (unsigned c = 0; c < 4 && from[c]; c++) {
         for (unsigned n = 0; n < lanes; n++) {
             const float held = from[c][n] > 0.0f ? std::min(from[c][n], 1.0f) : 0.0f;  // not a number is 0
+            // NOLINTNEXTLINE(bugprone-incorrect-roundings): a half more in floats, then cut off, as bytes_eights does
             out[n] |= static_cast<std::uint32_t>(static_cast<std::int32_t>(held * 255.0f + 0.5f)) << (8 * c);
         }
     }

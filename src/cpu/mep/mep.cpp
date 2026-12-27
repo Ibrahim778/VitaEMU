@@ -37,8 +37,8 @@ void MepCpu::translated_with(MepCpu& other) {
 }
 
 void MepCpu::reset() {
-    std::memset(gpr, 0, sizeof gpr);
-    std::memset(ctrl, 0, sizeof ctrl);
+    std::ranges::fill(gpr, 0);
+    std::ranges::fill(ctrl, 0);
     // Stand-in: the state the first loader's ROM starts in is not known. Bit 4 set
     // selects the vectors at the uncached address; every program clears it early.
     ctrl[mepreg::cfg] = 0x10;
@@ -98,10 +98,9 @@ void MepCpu::fault(BusFault f) {
         return;
     faulted_ = true;
     f.addr = lane(f.addr, f.size);  // as the core named it
-    const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
     diag_.stop("unmapped access", pc_,
-               std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex(f.addr, 8) + " (" +
-                   bus_.region_name(f.addr) + ")");
+               std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " + hex(f.addr, 8) +
+                   " (" + bus_.region_name(f.addr) + ")");
 }
 
 void MepCpu::look_at(Bus::Window& window, Addr at) {
@@ -334,7 +333,7 @@ bool MepCpu::decode(std::uint64_t code, Step& step, VectorPart& part) {
     const std::uint32_t op = code & 0xFFFF;
     const std::uint32_t ext = code >> 16 & 0xFFFF;
     const std::uint32_t third = code >> 32 & 0xFFFF;
-    const std::uint32_t fourth = static_cast<std::uint32_t>(code >> 48);
+    const auto fourth = static_cast<std::uint32_t>(code >> 48);
     const std::uint32_t short_slot = ext << 4 | third >> 12;
     step = {};
     part = {};

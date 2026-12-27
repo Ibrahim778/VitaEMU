@@ -8,9 +8,13 @@
 #include <string>
 #include <utility>
 
+#include "cpu/jit/stubs.h"
+
 namespace vitaemu {
 
-using namespace x64;
+using x64::r8, x64::r9, x64::r10, x64::r11, x64::r12, x64::r13, x64::r14, x64::r15;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rsi, x64::rdi;
+using x64::Reg, x64::If, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::size_t kRoom = 4u << 20;
@@ -58,9 +62,10 @@ private:
         static const Task task{};
         return task;
     }
-    Mem of_owner(const void* member) const {
-        return {kOwner,
-                static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(&owner_))};
+    template <class Member>
+    Mem of_owner(const Member& member) const {
+        return {kOwner, static_cast<std::int32_t>(reinterpret_cast<const char*>(&member) -
+                                                  reinterpret_cast<const char*>(&owner_))};
     }
 
     // ---- what an instruction's fields say
@@ -71,9 +76,12 @@ private:
         return !(high_ & ~known) && !(low_ & ~known_low);
     }
     static Maybe bank_of(std::uint32_t bank, std::uint32_t n, int index = -1) {
-        if (bank == 1)
-            return {};  // an output register: there are none
-        return Operand{bank == 0 ? Operand::Temporary : bank == 2 ? Operand::Primary : Operand::Shared, n, index};
+        switch (bank) {
+        case 0: return Operand{Operand::Temporary, n, index};
+        case 1: return {};  // an output register: there are none
+        case 2: return Operand{Operand::Primary, n, index};
+        default: return Operand{Operand::Shared, n, index};
+        }
     }
     static Maybe source(bool extended, std::uint32_t bank, std::uint32_t n) {
         if (!extended)
@@ -95,8 +103,15 @@ private:
     Maybe third() const { return source(bit(16), l(29, 28), l(6, 0)); }
 
     // ---- registers. r11 is changed.
+    static Reg base_of(Operand::Kind kind) {
+        switch (kind) {
+        case Operand::Primary: return kPrimary;
+        case Operand::Shared: return kShared;
+        default: return rbx;
+        }
+    }
     Mem place(const Operand& o, int more = 0) {
-        const Reg base = o.kind == Operand::Primary ? kPrimary : o.kind == Operand::Shared ? kShared : rbx;
+        const Reg base = base_of(o.kind);
         const std::int32_t from = o.kind == Operand::Temporary ? of_task(&model().temporary).disp : 0;
         if (o.index < 0 && !more)
             return {base, from + static_cast<std::int32_t>(4 * (o.n & 127))};
@@ -135,10 +150,14 @@ private:
         }
         if (bit(19) ? bank != 0 : bank == 1)
             return false;
-        e_.store(place(bit(19)     ? Operand{Operand::Shared, n}
-                       : bank == 3 ? *bank_of(n >> 5 & 3, n & 31, 0)
-                                   : Operand{bank ? Operand::Primary : Operand::Temporary, n}),
-                 from);
+        const auto target = [&]() -> Operand {
+            if (bit(19))
+                return {Operand::Shared, n};
+            if (bank == 3)
+                return *bank_of(n >> 5 & 3, n & 31, 0);
+            return {bank ? Operand::Primary : Operand::Temporary, n};
+        };
+        e_.store(place(target()), from);
         return true;
     }
     bool can_put() const {
@@ -149,7 +168,7 @@ private:
 
     // ---- control
     Label& label() { return labels_.emplace_back(); }
-    void later(std::function<void()> what) { stubs_.push_back(std::move(what)); }
+    void later(std::function<void()> what) { stubs_.add(std::move(what)); }
     void count(unsigned done) {
         if (done)
             e_.alu(Alu::Sub, kLeft, done);
@@ -169,7 +188,7 @@ private:
         e_.jump_to(e_.here() + 5);
         std::uint8_t* const jump = e_.here() - 4;
         e_.address(rcx, jump);
-        e_.store64(of_owner(&owner_.link_), rcx);
+        e_.store64(of_owner(owner_.link_), rcx);
         leave(Out::Linked, 0, at);
     }
     void go_to_eax(unsigned done) {
@@ -244,7 +263,7 @@ private:
     bool finished_ = false;  // it always goes elsewhere
     bool changed_ = false;   // memory may be another one now: the next block looks
     std::deque<Label> labels_;
-    std::vector<std::function<void()>> stubs_;
+    Stubs stubs_;
 };
 
 const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator::Block& block) {
@@ -258,7 +277,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     e_.jump(If::Less, too_short);
     e_.address(rcx, &block.checked);
     e_.load64(rax, Mem{rcx});
-    e_.alu64(Alu::Cmp, rax, of_owner(&owner_.epoch_));
+    e_.alu64(Alu::Cmp, rax, of_owner(owner_.epoch_));
     e_.jump(If::NotEqual, look);
     e_.bind(good);
     for (const std::uint32_t here = block.address;
@@ -272,7 +291,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
         Label& skip = label();
         if (!one(skip)) {
             e_ = before;
-            stubs_.resize(stubs);
+            stubs_.shrink(stubs);
             finished_ = changed_ = false;
             break;
         }
@@ -284,8 +303,7 @@ const std::uint8_t* EventWriter::write(const std::uint8_t* code, EventTranslator
     std::memcpy(size, &done_, 4);
     if (!finished_)
         go_to(first_ + done_, done_);
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     e_.bind(look);
     e_.mov64(rcx, kOwner);
     e_.address(rdx, &block);
@@ -760,15 +778,15 @@ EventTranslator::EventTranslator(EventCore& core) : core_(core), memory_(kRoom) 
 
 void EventTranslator::write_common() {
     Emitter e(memory_.begin(), memory_.end());
-    const auto own = [&](const void* member) {
-        return Mem{kOwner,
-                   static_cast<std::int32_t>(static_cast<const char*>(member) - reinterpret_cast<const char*>(this))};
+    const auto own = [&](const auto& member) {
+        return Mem{kOwner, static_cast<std::int32_t>(reinterpret_cast<const char*>(&member) -
+                                                     reinterpret_cast<const char*>(this))};
     };
     way_in_ = e.here();
     e.address(kOwner, this);
-    e.load64(kPrimary, own(&primary_));
-    e.load64(kShared, own(&shared_));
-    e.jump(own(&go_));
+    e.load64(kPrimary, own(primary_));
+    e.load64(kShared, own(shared_));
+    e.jump(own(go_));
     e.align(16);
     indirect_ = e.here();  // eax: the name of where to go on
     places_.write_jump(e);
@@ -846,7 +864,9 @@ std::uint64_t EventTranslator::run(EventCore::Task& task, std::uint64_t most) {
         auto& place = places_.find(name);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == vitaemu::Places<0>::kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<0>::kNever)
+                break;
+            if (place.seen++ < patience)
                 break;
             try {
                 code = translate(name, task.base);
@@ -876,7 +896,7 @@ std::uint64_t EventTranslator::run(EventCore::Task& task, std::uint64_t most) {
         } else if (why == Out::Stale) {
             const std::uint32_t gone = bank | task.at;
             if (const std::uint8_t* const old = places_.find(gone).code)
-                stale_[gone] = const_cast<std::uint8_t*>(old);
+                stale_[gone] = memory_.writable(old);
             places_.drop(gone);
         } else if (why != Out::Next) {
             break;

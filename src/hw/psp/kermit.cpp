@@ -173,12 +173,12 @@ private:
 };
 
 // What the two bridges have to say of their own errors, which they never have here: a status and the words behind it.
-static bool regbus_error_word(Addr offset) {
-    return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3));
-}
-static bool grab_error_word(Addr offset) {
-    return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3));
-}
+namespace {
+
+bool regbus_error_word(Addr offset) { return offset == 0x108 || (offset >= 0x110 && offset < 0x120 && !(offset & 3)); }
+bool grab_error_word(Addr offset) { return offset == 0x08 || (offset >= 0x10 && offset < 0x30 && !(offset & 3)); }
+
+}  // namespace
 
 // Five words of access modes; [1] is the SRAM's. 0x10 has no other known use than a write.
 class Kermit::ArmRegbus : public Device {
@@ -473,7 +473,7 @@ std::uint64_t Kermit::at(Picoseconds when, std::function<void()> fn) {
         try {
             fn();
         } catch (const UnmappedOffset&) {
-            // A device refused outside an access; the diagnostics have the reason.
+            return;  // a device refused outside an access; the diagnostics have the reason
         }
     });
     if (in_slice_)

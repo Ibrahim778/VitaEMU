@@ -26,7 +26,9 @@ public:
     std::uint64_t schedule(Picoseconds delay, std::function<void()> fn);  // returns an id for cancel
     void cancel(std::uint64_t id);
     Picoseconds until_next_event() const {  // UINT64_MAX if there is none
-        return next_ == UINT64_MAX ? UINT64_MAX : next_ > now_ ? next_ - now_ : 0;
+        if (next_ == UINT64_MAX)
+            return UINT64_MAX;
+        return next_ > now_ ? next_ - now_ : 0;
     }
 
     // For core/state.h. begin_at and put_back are for a scheduler that nobody has used yet:

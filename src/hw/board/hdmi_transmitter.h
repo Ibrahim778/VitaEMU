@@ -33,6 +33,8 @@ public:
     ~HdmiTransmitter();
     HdmiTransmitter(const HdmiTransmitter&) = delete;
     HdmiTransmitter& operator=(const HdmiTransmitter&) = delete;
+    HdmiTransmitter(HdmiTransmitter&&) = delete;
+    HdmiTransmitter& operator=(HdmiTransmitter&&) = delete;
 
     void attach(I2c& bus);                   // which it outlives, or is not used after
     std::function<void(bool)> on_interrupt;  // it asks, or does no longer

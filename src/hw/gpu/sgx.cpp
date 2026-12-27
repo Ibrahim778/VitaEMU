@@ -216,7 +216,7 @@ void Sgx::finish() {
 }
 
 template <typename Work>
-void Sgx::attempt(Work&& work) {
+void Sgx::attempt(const Work& work) {
     try {
         work();
     } catch (const GpuUnknown& unknown) {

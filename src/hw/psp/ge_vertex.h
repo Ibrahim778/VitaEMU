@@ -20,6 +20,8 @@ struct Ge::Format {
 namespace ge {
 
 inline constexpr unsigned kMostVertices = 0x10000;
+// The primitive type that draws a curve's vertices as triangles, lines or points (PPM's three kinds).
+inline constexpr unsigned kCurveType[] = {3, 1, 0};
 
 // Integer parts of a vertex, as fractions of a whole.
 inline float component(const std::uint8_t* p, unsigned format, bool is_signed, bool raw) {

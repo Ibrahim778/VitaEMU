@@ -49,6 +49,10 @@ public:
     Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
          Random* random = nullptr);
     ~Dmac() override;
+    Dmac(const Dmac&) = delete;
+    Dmac& operator=(const Dmac&) = delete;
+    Dmac(Dmac&&) = delete;
+    Dmac& operator=(Dmac&&) = delete;
 
     // Copies and fills take the time that a dev kit's did, by the kinds of memory, and are done as it ends.
     bool takes_time = false;

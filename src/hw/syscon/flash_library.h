@@ -21,7 +21,11 @@ public:
     // registers of the flash and of the library's mailbox.
     FlashLibrary(std::span<std::uint8_t> flash, std::span<const std::uint8_t> ram, K0rRegisters& registers, K0rCpu& cpu,
                  Diagnostics& diagnostics);
+    ~FlashLibrary() = default;
     FlashLibrary(const FlashLibrary&) = delete;
+    FlashLibrary& operator=(const FlashLibrary&) = delete;
+    FlashLibrary(FlashLibrary&&) = delete;
+    FlashLibrary& operator=(FlashLibrary&&) = delete;
     // Erasing, writing and looking take the time that the maker's manual gives. `clock` is the processor's.
     void take_time(const Picoseconds& clock) { clock_ = &clock; }
     void state(State& s);

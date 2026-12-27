@@ -117,7 +117,7 @@ public:
     // have anything. half: only its lower 128 bits count. What `slow` works with has to follow from mask,
     // usual and what kind of thing it is, so that the same one is found again.
     template <class Slow>
-    Value rarely(Value mask, Value usual, bool half, Slow&& slow) {
+    Value rarely(Value mask, Value usual, bool half, const Slow& slow) {
         if (const Words* known = constant_of(mask))
             return nothing_in(*known, half) ? usual : slow();
         if (region_)  // it is slow already
@@ -149,7 +149,7 @@ public:
 private:
     friend class EightWriter;
     struct Node {
-        EightOp op;
+        EightOp op{};
         bool half = false;         // of Rarely
         std::uint16_t region = 0;  // 0, or the number of the Rarely that it is for
         Value a = kNone, b = kNone, c = kNone;

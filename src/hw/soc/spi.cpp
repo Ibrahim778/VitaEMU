@@ -64,6 +64,7 @@ void Spi::write(Addr offset, unsigned size, std::uint32_t value) {
     }
 }
 
+// NOLINTNEXTLINE(bugprone-exception-escape): an exchange of bytes over the wires, not a swap of two values
 std::uint8_t Spi::swap(std::uint8_t received) {
     std::uint8_t out = 0xFF;
     if (!tx_.empty()) {

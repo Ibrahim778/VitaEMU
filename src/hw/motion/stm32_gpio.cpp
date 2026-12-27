@@ -161,8 +161,8 @@ void Stm32Afio::store(Addr offset, std::uint32_t value) {
     for (unsigned i = 0; i < 4; ++i) {
         if ((value >> 4 * i & 0xF) >= Stm32Pins::kPorts) {
             stop("an EXTI line on a port that is not there");
+            return;
         }
-        return;
     }
     pins_.exticr_[offset / 4 - 2] = value;
     pins_.update();

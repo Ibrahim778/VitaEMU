@@ -22,7 +22,13 @@ constexpr Pins kAtRest{1 << SlotAdapter::kBusState, 0};
 constexpr std::uint16_t kStart = 1, kDone = 4, kSeen = 8, kMode = 0xF0;
 // How a program ended. The upper byte is what a console showed after a program of each mode.
 constexpr std::uint16_t kEnded = 0x4000, kHalted = 0x0040, kPacketFailed = 0x0020;
-constexpr std::uint16_t ended(std::uint16_t mode) { return mode == 0xE0 ? 0x5000 : mode == 0x60 ? 0x4200 : kEnded; }
+constexpr std::uint16_t ended(std::uint16_t mode) {
+    switch (mode) {
+    case 0xE0: return 0x5000;
+    case 0x60: return 0x4200;
+    default: return kEnded;
+    }
+}
 
 constexpr std::uint32_t kValid = 0x8000'0000, kMore = 0x4000'0000;  // of a DMA piece
 constexpr Picoseconds kSecond = 1'000'000'000'000;
@@ -129,7 +135,11 @@ void Msif::stick_works() {
 
 // The host part.
 
-unsigned Msif::width() const { return control_ & kEight ? 8 : control_ & kSerial ? 1 : 4; }
+unsigned Msif::width() const {
+    if (control_ & kEight)
+        return 8;
+    return control_ & kSerial ? 1 : 4;
+}
 
 // The packet's kind, its bytes and their checksum, and the pauses in which the bus turns round.
 Picoseconds Msif::on_the_bus(std::size_t size) const {
@@ -391,8 +401,8 @@ void Msif::run_program() {
     for (unsigned n = 0; instruction(); n++) {
         if (n == kPatience) {
             bad("a program that never waits and never ends");
+            return;
         }
-        return;
     }
 }
 

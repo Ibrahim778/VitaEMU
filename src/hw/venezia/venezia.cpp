@@ -164,7 +164,9 @@ public:
 
     std::uint32_t read(Addr offset, unsigned size) override {
         const Which w = which(offset, size);
-        return w.reg == kCallers ? w.set.callers : w.reg == kHeard ? w.set.heard : 0;
+        if (w.reg == kCallers)
+            return w.set.callers;
+        return w.reg == kHeard ? w.set.heard : 0;
     }
 
     void write(Addr offset, unsigned size, std::uint32_t value) override {
@@ -202,8 +204,8 @@ private:
     };
 
     Which which(Addr offset, unsigned size) {
-        const unsigned bank = static_cast<unsigned>(offset / kSecond);
-        const unsigned core = static_cast<unsigned>(offset % kSecond / 0x20);
+        const auto bank = static_cast<unsigned>(offset / kSecond);
+        const auto core = static_cast<unsigned>(offset % kSecond / 0x20);
         const Addr reg = offset & 0x1F;
         if (size != 4 || bank > 1 || core >= kCores || (reg != kCallers && reg != kHeard && reg != kCall))
             throw UnmappedOffset(name(), offset);

@@ -19,6 +19,10 @@ std::uint32_t field(std::uint32_t v, unsigned top, unsigned bottom) {
     return v >> bottom & ((2u << (top - bottom)) - 1);
 }
 
+// A shift by 32 or more leaves nothing
+std::uint32_t shifted_left(std::uint32_t v, std::uint32_t by) { return by > 31 ? 0 : v << by; }
+std::uint32_t shifted_right(std::uint32_t v, std::uint32_t by) { return by > 31 ? 0 : v >> by; }
+
 std::string hex(std::uint32_t v) {
     char text[16];
     std::snprintf(text, sizeof text, "0x%08x", static_cast<unsigned>(v));
@@ -123,10 +127,13 @@ std::uint64_t EventCore::run(std::uint64_t most) {
 
 std::uint32_t& EventCore::reg(Task& task, const Operand& o, int more) {
     const std::uint32_t n = (o.n + static_cast<std::uint32_t>(more)) & 127;
-    const Bank bank = !task.shares              ? o.bank
-                      : o.bank == Bank::Primary ? Bank::Shared
-                      : o.bank == Bank::Shared  ? Bank::Primary
-                                                : o.bank;
+    // For a task that fills what is shared, that and its own registers change places
+    const auto changed = [](Bank b) {
+        if (b == Bank::Primary)
+            return Bank::Shared;
+        return b == Bank::Shared ? Bank::Primary : b;
+    };
+    const Bank bank = task.shares ? changed(o.bank) : o.bank;
     switch (bank) {
     case Bank::Temporary: return task.temporary[n];
     case Bank::Primary: return task.primary[n];
@@ -141,8 +148,8 @@ std::uint32_t EventCore::value(Task& task, const Operand& o, int more) {
 
 bool EventCore::step(Task& task) {
     const std::uint64_t both = world_.instruction(task.base + 8 * task.at);
-    const std::uint32_t low = static_cast<std::uint32_t>(both);
-    const std::uint32_t high = static_cast<std::uint32_t>(both >> 32);
+    const auto low = static_cast<std::uint32_t>(both);
+    const auto high = static_cast<std::uint32_t>(both >> 32);
     const auto h = [&](unsigned top, unsigned bottom) { return field(high, top, bottom); };
     const auto l = [&](unsigned top, unsigned bottom) { return field(low, top, bottom); };
     const auto bit = [&](unsigned n) { return (high >> n & 1) != 0; };
@@ -188,11 +195,14 @@ bool EventCore::step(Task& task) {
         } else if (bit(19) ? bank != 0 : bank == 1) {
             fail("its target");
         } else {
-            reg(task,
-                bit(19)     ? Operand{Bank::Shared, n}
-                : bank == 3 ? indexed(n, 0)
-                            : Operand{bank ? Bank::Primary : Bank::Temporary, n},
-                more) = v;
+            const auto target = [&] {
+                if (bit(19))
+                    return Operand{Bank::Shared, n};
+                if (bank == 3)
+                    return indexed(n, 0);
+                return Operand{bank ? Bank::Primary : Bank::Temporary, n};
+            };
+            reg(task, target(), more) = v;
         }
     };
     // Whether a predicate lets it be done: written in three bits, or in two
@@ -234,11 +244,10 @@ bool EventCore::step(Task& task) {
         } else if (group == 0x0B && !bit(3)) {
             v = a ^ b;
         } else if (group == 0x0C) {
-            v = bit(3) ? std::rotl(a, static_cast<int>(b & 31)) : b > 31 ? 0 : a << b;
+            v = bit(3) ? std::rotl(a, static_cast<int>(b & 31)) : shifted_left(a, b);
         } else if (group == 0x0D) {
-            v = bit(3)   ? static_cast<std::uint32_t>(static_cast<std::int32_t>(a) >> std::min(b, 31u))
-                : b > 31 ? 0
-                         : a >> b;
+            v = bit(3) ? static_cast<std::uint32_t>(static_cast<std::int32_t>(a) >> std::min(b, 31u))
+                       : shifted_right(a, b);
         } else {
             fail();
         }
@@ -256,11 +265,13 @@ bool EventCore::step(Task& task) {
         std::uint32_t v;
         std::int64_t seen;  // what is looked at: a difference is exact
         if (unit == 3 && what <= 4) {
-            v = what == 0   ? a & b
-                : what == 1 ? a | b
-                : what == 2 ? a ^ b
-                : what == 3 ? (b > 31 ? 0 : a << b)
-                            : (b > 31 ? 0 : a >> b);
+            switch (what) {
+            case 0: v = a & b; break;
+            case 1: v = a | b; break;
+            case 2: v = a ^ b; break;
+            case 3: v = shifted_left(a, b); break;
+            default: v = shifted_right(a, b);
+            }
             seen = static_cast<std::int32_t>(v);
         } else if (unit == 1 &&
                    (what == 7 || what == 10)) {  // of 16 bits: each half by itself, and the lower one is looked at
@@ -526,9 +537,11 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
         const bool now = when == 7 || predicate;
         // A word of the first bank, or one of the events
         const auto first = [&]() -> std::uint32_t {
-            return !(code >> 23 & 1)       ? data[0][code >> 17 & 63]
-                   : (code >> 17 & 63) < 2 ? events[code >> 17 & 1]
-                                           : (fail(), 0);
+            if (!(code >> 23 & 1))
+                return data[0][code >> 17 & 63];
+            if ((code >> 17 & 63) >= 2)
+                fail();
+            return events[code >> 17 & 1];
         };
         switch (group) {
         case 0x00: {
@@ -536,9 +549,14 @@ EventStart read_event_program(EventCore::World& world, std::uint32_t at, unsigne
             const auto moved = [&](unsigned word) -> std::uint32_t {
                 const std::uint32_t which = code >> (10 - 2 * word) & 3;
                 const std::uint32_t number = which & 2 ? code >> 12 & 63 : code >> 18 & 63;
-                if (which & 2 && number >= 32)
-                    return number < 34 ? events[number - 32] : (fail(), 0);
-                return number < 32 ? data[which >> 1][2 * number + (which & 1)] : (fail(), 0);
+                if (which & 2 && number >= 32) {
+                    if (number >= 34)
+                        fail();
+                    return events[number - 32];
+                }
+                if (number >= 32)
+                    fail();
+                return data[which >> 1][2 * number + (which & 1)];
             };
             if (!now)
                 break;

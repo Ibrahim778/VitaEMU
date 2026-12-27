@@ -47,7 +47,7 @@ public:
     // no high speed, so it goes on at full speed until the next one. False: it cannot.
     virtual bool fall_back() { return false; }
     // For a hub, which passes packets on: the device with this address behind it, or nullptr.
-    virtual UsbNode* behind(unsigned address) { return static_cast<void>(address), nullptr; }
+    virtual UsbNode* behind(unsigned /*address*/) { return nullptr; }
 
     // Called when the pull-up changes, or when an endpoint that said Nak may answer
     // otherwise now. It comes from inside the device: the host only makes a note or

@@ -32,6 +32,19 @@ std::string hex32(std::uint32_t v) {
     return buf;
 }
 
+// The data lines that the host control register chooses.
+unsigned data_lines(std::uint32_t host_control) {
+    if (host_control & 0x20)
+        return 8;
+    return host_control & 0x02 ? 4 : 1;
+}
+
+unsigned answer_bits(EmmcCard::Kind kind) {
+    if (kind == EmmcCard::Kind::None)
+        return 0;
+    return kind == EmmcCard::Kind::R2 ? kLongBits : kCommandBits;
+}
+
 }  // namespace
 
 Sdif::Sdif(Bus& bus, Diagnostics& diag, const char* name) : bus_(bus), diag_(diag), name_(name) {}
@@ -44,7 +57,7 @@ void Sdif::take_time(Scheduler& scheduler, std::function<Picoseconds()> now, std
 
 // Each block on the data lines: its bits, a start and an end bit and 16 of a checksum.
 Picoseconds Sdif::on_the_bus(std::size_t size) const {
-    const unsigned width = host_control_ & 0x20 ? 8 : host_control_ & 0x02 ? 4 : 1;
+    const unsigned width = data_lines(host_control_);
     const std::size_t block = block_size_ & 0xFFF;
     const std::size_t blocks = block ? size / block : 0;
     return clocks(size * 8 / width + blocks * 18);
@@ -312,9 +325,7 @@ void Sdif::run_command(std::uint16_t command) {
         return;  // nobody answered
     }
 
-    const unsigned bits = reply.kind == EmmcCard::Kind::None ? 0
-                          : reply.kind == EmmcCard::Kind::R2 ? kLongBits
-                                                             : kCommandBits;
+    const unsigned bits = answer_bits(reply.kind);
     const Picoseconds answered = timed ? clocks(kCommandBits + (bits ? kUntilAnswer + bits : 0)) : 0;
     // The response registers. A long response arrives without its checksum byte, so it
     // sits eight bits down from where the card's register has it.

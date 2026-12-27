@@ -6,7 +6,9 @@
 #include "cpu/allegrex/allegrex_writer.h"
 
 namespace vitaemu {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::r8, x64::r9, x64::r10;
+using x64::Xmm, x64::If, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
+using x64::xmm0;
 
 namespace {
 constexpr std::size_t kRoom = 16 << 20;
@@ -189,8 +191,7 @@ AllegrexWriter::Made AllegrexWriter::write() {
         count(done_);
         go_to(steps_.back().pc + (open_ ? 8 : 4));
     }
-    for (auto& stub : stubs_)
-        stub();
+    stubs_.write();
     e_.bind(stale);
     e_.store(at(&cpu_.pc_), first_);
     leave(Out::Stale);
@@ -217,7 +218,7 @@ void AllegrexWriter::emit(const Step& s, std::uint32_t after, bool delay_slot, b
     if (!written) {
         e_ = before;
         known_ = known;
-        stubs_.resize(stubs);
+        stubs_.shrink(stubs);
         call_function(s, after, delay_slot, after_is_known);
         const std::uint32_t major = op_ >> 26;
         if (major == 0x11 || major == 0x31 || major == 0x39)
@@ -428,7 +429,7 @@ void AllegrexWriter::go_to(std::uint32_t pc) {
     std::uint8_t* const jump = e_.here() - 4;
     e_.store(at(&cpu_.pc_), pc);
     e_.address(rcx, jump);
-    e_.address(rdx, &owner_.link_);
+    e_.address(rdx, static_cast<const void*>(&owner_.link_));
     e_.store64(Mem{rdx}, rcx);
     leave(Out::Linked);
 }
@@ -591,7 +592,11 @@ void AllegrexWriter::compare_and_set(unsigned to, If c) {
 
 void AllegrexWriter::trap(bool with_number, If c) {
     get(rax, rs());
-    with_number ? e_.alu(Alu::Cmp, rax, simm()) : e_.alu(Alu::Cmp, rax, gpr(rt()));
+    if (with_number) {
+        e_.alu(Alu::Cmp, rax, simm());
+    } else {
+        e_.alu(Alu::Cmp, rax, gpr(rt()));
+    }
     otherwise(c);
 }
 
@@ -732,7 +737,13 @@ bool AllegrexWriter::native() {
         return true;
     case k_andi: with_number(Alu::And, op_ & 0xFFFF); return true;
     case k_xori: with_number(Alu::Xor, op_ & 0xFFFF); return true;
-    case k_ori: rs() ? with_number(Alu::Or, op_ & 0xFFFF) : put(rt(), op_ & 0xFFFF); return true;
+    case k_ori:
+        if (rs()) {
+            with_number(Alu::Or, op_ & 0xFFFF);
+        } else {
+            put(rt(), op_ & 0xFFFF);
+        }
+        return true;
     case k_lui: put(rt(), op_ << 16); return true;
     case k_ext: {
         const unsigned size = rd() + 1;
@@ -955,8 +966,10 @@ bool AllegrexWriter::fpu() {
         e_.vector(0, 0x0F2E, xmm0, fpr(rt()));  // ucomiss
         otherwise(If::Parity);
         const unsigned what = op_ >> 1 & 3;  // equal, less
-        if (what)
-            e_.set(what == 1 ? If::Equal : what == 2 ? If::Below : If::NotAbove, rdx);
+        if (what) {
+            static constexpr If kHolds[] = {If::Equal, If::Below, If::NotAbove};  // equal, less, either
+            e_.set(kHolds[what - 1], rdx);
+        }
         e_.load(rcx, at(&cpu_.fcr31));
         e_.alu(Alu::And, rcx, ~(kCauses | kCondition));
         if (what) {
@@ -967,6 +980,7 @@ bool AllegrexWriter::fpu() {
         e_.store(at(&cpu_.fcr31), rcx);
         break;
     }
+    default: break;
     }
     return true;
 }
@@ -986,8 +1000,8 @@ void AllegrexTranslator::write_common() {
     way_in_ = e.here();
     e.address(AllegrexWriter::kBytes, bytes_.data());
     e.address(AllegrexWriter::kChanges, changes_.data());
-    e.address(AllegrexWriter::kNumbers, &AllegrexWriter::numbers);
-    e.address(rax, &go_);
+    e.address(AllegrexWriter::kNumbers, &AllegrexWriter::kValues);
+    e.address(rax, static_cast<const void*>(&go_));
     e.jump(Mem{rax});
     e.align(16);
     way_out_ = memory_.leave();
@@ -1109,7 +1123,9 @@ bool AllegrexTranslator::run() {
         auto& place = places_.find(here);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == vitaemu::Places<2>::kNever || place.seen++ < patience)
+            if (place.seen == vitaemu::Places<2>::kNever)
+                return false;
+            if (place.seen++ < patience)
                 return false;
             const std::uint64_t flushes = flushes_;
             const Made made = translate(here, code);
@@ -1155,8 +1171,8 @@ bool AllegrexTranslator::run() {
         case Out::One: return false;
         case Out::Stale: {
             const std::uint32_t gone = name(cpu_.pc_);
-            if (auto* const old = const_cast<std::uint8_t*>(places_.find(gone).code))
-                stale_[gone] = old;
+            if (const std::uint8_t* const old = places_.find(gone).code)
+                stale_[gone] = memory_.writable(old);
             places_.drop(gone);
             if (!used)
                 return false;  // so that it goes on in any case

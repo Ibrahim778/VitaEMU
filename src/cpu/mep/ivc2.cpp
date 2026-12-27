@@ -1,5 +1,6 @@
 #include "cpu/mep/ivc2.h"
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <limits>
@@ -52,9 +53,7 @@ u64 widen(u64 q, u64 p, bool upper, F f) {
 }
 template <class T>
 constexpr s64 clamp_to(s64 v) {
-    return v > std::numeric_limits<T>::max()   ? s64{std::numeric_limits<T>::max()}
-           : v < std::numeric_limits<T>::min() ? s64{std::numeric_limits<T>::min()}
-                                               : v;
+    return std::clamp(v, s64{std::numeric_limits<T>::min()}, s64{std::numeric_limits<T>::max()});
 }
 // q's elements narrowed into the upper half, p's into the lower.
 template <class From, class To>
@@ -123,11 +122,20 @@ int holds(u64 q, u64 p, F f) {
 }
 template <class F>
 int compare_signed(unsigned type, u64 q, u64 p, F f) {
-    return type == 1 ? holds<s8>(q, p, f) : type == 3 ? holds<s16>(q, p, f) : type == 5 ? holds<s32>(q, p, f) : -1;
+    switch (type) {
+    case 1: return holds<s8>(q, p, f);
+    case 3: return holds<s16>(q, p, f);
+    case 5: return holds<s32>(q, p, f);
+    default: return -1;
+    }
 }
 template <class F>
 int compare_ordered(unsigned type, u64 q, u64 p, F f) {
-    return type == 0 ? holds<u8>(q, p, f) : type == 4 ? holds<u32>(q, p, f) : compare_signed(type, q, p, f);
+    switch (type) {
+    case 0: return holds<u8>(q, p, f);
+    case 4: return holds<u32>(q, p, f);
+    default: return compare_signed(type, q, p, f);
+    }
 }
 int compare(unsigned which, u64 q, u64 p) {
     const unsigned type = which & 7;
@@ -167,7 +175,13 @@ struct Work {
         set_acc(i, static_cast<s64>(v & 0xFFFFFFFF));
         set_acc(i + 1, static_cast<s64>(v >> 32));
     }
-    void put(int i, s64 v, bool accumulate) { accumulate ? add_acc(i, v) : set_acc(i, v); }
+    void put(int i, s64 v, bool accumulate) {
+        if (accumulate) {
+            add_acc(i, v);
+        } else {
+            set_acc(i, v);
+        }
+    }
 
     // One value for every element into the accumulators: type 0 and 1 eight bytes
     // (unsigned, signed), 2 and 3 four halfwords into the upper or the lower four.
@@ -229,11 +243,14 @@ u64 shift_by(unsigned kind, u64 q, u64 amounts, bool own) {  // kind: 0 right, 1
         const unsigned n = static_cast<unsigned>(own ? lane<T>(amounts, i) : static_cast<T>(amounts)) & (kBits<T> - 1);
         const T v = lane<T>(q, i);
         const u64 bits = static_cast<std::make_unsigned_t<T>>(v);
-        r |= place<T>(static_cast<s64>(
-                          kind == 0   ? bits >> n
-                          : kind == 1 ? static_cast<u64>(static_cast<s64>(static_cast<std::make_signed_t<T>>(v)) >> n)
-                                      : bits << n),
-                      i);
+        const auto moved = [&] {
+            if (kind == 0)
+                return bits >> n;
+            if (kind == 1)
+                return static_cast<u64>(static_cast<s64>(static_cast<std::make_signed_t<T>>(v)) >> n);
+            return bits << n;
+        };
+        r |= place<T>(static_cast<s64>(moved()), i);
     }
     return r;
 }
@@ -399,7 +416,7 @@ bool with_immediate(Work& w, unsigned which, u64 q, unsigned imm) {
         const bool with_sign = which & 1;
         const s64 top = bits ? static_cast<s64>((u64{1} << (with_sign ? bits - 1 : bits)) - 1) : 0;
         const s64 bottom = with_sign && bits ? -top - 1 : 0;
-        const auto clip = [top, bottom](s64 a, s64) { return a > top ? top : a < bottom ? bottom : a; };
+        const auto clip = [top, bottom](s64 a, s64) { return std::clamp(a, bottom, top); };
         w.result(which < 0x12 ? each<s32>(q, 0, clip) : static_cast<u64>(clip(static_cast<s64>(q), 0)));
         return true;
     }
@@ -444,12 +461,15 @@ bool from_accumulators(Work& w, unsigned q_number, unsigned p, u64 q) {
         if (p == 0x1B || p == 0x1F || (p < 0x1B ? w.o : q_number) != 0)
             return false;
         const unsigned amount = p < 0x1B ? static_cast<unsigned>(q) & 31 : w.o;
-        for (int i = 0; i < 8; i++) {
-            const u32 v = w.acc(i);
-            w.set_acc(i, (p & 3) == 0   ? s64{v >> amount}
-                         : (p & 3) == 1 ? static_cast<s64>(static_cast<s32>(v)) >> amount
-                                        : s64{v << amount});
-        }
+        const auto shifted = [&](u32 v) -> s64 {
+            switch (p & 3) {
+            case 0: return v >> amount;
+            case 1: return static_cast<s64>(static_cast<s32>(v)) >> amount;
+            default: return v << amount;
+            }
+        };
+        for (int i = 0; i < 8; i++)
+            w.set_acc(i, shifted(w.acc(i)));
         return true;
     }
     if (q_number != 0 || (p >= 0x10 && w.o != 0))
@@ -601,7 +621,7 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
     const unsigned qn = insn >> 10 & 31;
     const unsigned pn = insn >> 5 & 31;
     const unsigned o = insn & 31;
-    const s64 simm = static_cast<s8>(imm);
+    const s64 simm = s64{static_cast<s8>(imm)};
     const bool first = slot == Slot::P0 || slot == Slot::P0Short;
 
     // Moves between the core's registers and these. In a bundle they are in the long first
@@ -622,7 +642,13 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
                 out.gpr = static_cast<int>(m);
                 out.gpr_value = control[n];
             } else {
-                out.set_control(n, n == kCsar0 || n == kCsar1 ? gpr[m] & 7 : n == kCc ? gpr[m] & 0xFF : gpr[m]);
+                u32 kept = 0xFFFFFFFF;
+                if (n == kCsar0 || n == kCsar1) {
+                    kept = 7;
+                } else if (n == kCc) {
+                    kept = 0xFF;
+                }
+                out.set_control(n, gpr[m] & kept);
             }
             return true;
         }
@@ -728,7 +754,10 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
         const bool shuffle = n >= kShuffle0 && n < kShuffle0 + 4;
         known = !imm && (n == kCsar0 || n == kCc || n == kCsar1 || shuffle) && (pn & 16 ? o : qn) == 0;
         if (pn & 16) {
-            out.set_control(n, static_cast<u32>(q) & (shuffle ? 0xFFFFFFFF : n == kCc ? 0xFF : 7));
+            u32 kept = n == kCc ? 0xFF : 7;
+            if (shuffle)
+                kept = 0xFFFFFFFF;
+            out.set_control(n, static_cast<u32>(q) & kept);
         } else {
             w.result(control[n]);
         }
@@ -759,10 +788,15 @@ bool Ivc2::work_out(Slot slot, std::uint32_t insn, const std::uint32_t* gpr, Wri
             known = how < 2 && (how || !imm);
             w.result(how ? broadcast<u16>(value) : broadcast<u8>(value));
         } else {
-            w.result(how == 0   ? broadcast<u32>(value)
-                     : how == 1 ? broadcast<u32>(with_sign)
-                     : how == 2 ? value
-                                : with_sign);
+            const auto whole = [&]() -> u64 {
+                switch (how) {
+                case 0: return broadcast<u32>(value);
+                case 1: return broadcast<u32>(with_sign);
+                case 2: return value;
+                default: return with_sign;
+                }
+            };
+            w.result(whole());
         }
         break;
     }
@@ -834,7 +868,9 @@ bool Ivc2::from_core_form(std::uint32_t first, std::uint32_t second, Slot& slot,
         case 0x04:
             if (x || q || p == 1 || (p >= 8 && p < 16) || p >= 24)
                 return false;
-            return make(0, 0x19, 0, p == 0 ? 1 : p < 8 ? p : p - 8, o);
+            if (p == 0)
+                return make(0, 0x19, 0, 1, o);
+            return make(0, 0x19, 0, p < 8 ? p : p - 8, o);
         default: return false;
         }
     }

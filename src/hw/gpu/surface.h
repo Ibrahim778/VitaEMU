@@ -23,7 +23,11 @@ public:
                 unsigned width, unsigned height);
 
     bool written() const { return written_; }
-    unsigned registers() const { return packing_ ? packing_->registers() : bytes_ > 4 ? 2 : 1; }
+    unsigned registers() const {
+        if (packing_)
+            return packing_->registers();
+        return bytes_ > 4 ? 2 : 1;
+    }
     Channels channels() const { return packing_ ? packing_->channels() : channels_; }
 
     // One tile of output registers: kTile x kTile of the first word, then of the second. Or only a square of it.
@@ -47,7 +51,7 @@ public:
 
     // Every page it is drawn to, for the caller to put another view of it in its place.
     template <typename Work>
-    void for_pages(Work&& work) {
+    void for_pages(const Work& work) {
         for (std::uint8_t*& page : pages_)
             work(page);
     }
@@ -93,7 +97,7 @@ public:
 
     // Every page that it reads or writes, which work may replace by another place of the same.
     template <typename Work>
-    void for_pages(Work&& work) {
+    void for_pages(const Work& work) {
         for (Plane* plane : {&load_.depth, &load_.stencil, &store_.depth, &store_.stencil}) {
             for (std::uint8_t*& page : plane->pages)
                 work(page);

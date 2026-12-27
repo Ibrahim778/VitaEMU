@@ -118,7 +118,7 @@ double of_16(double v) {
 
 float one_over_w(float w) {
     const auto bits = std::bit_cast<std::uint32_t>(w);
-    const int exponent = bits >> 23 & 255;
+    const int exponent = static_cast<int>(bits >> 23 & 255);
     const std::uint32_t part = bits & 0x7F'FFFF;
     if (part == 0 || exponent == 0 || exponent > 252)
         return 1.0f / w;

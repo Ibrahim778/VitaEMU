@@ -43,6 +43,13 @@ struct Reference {
 enum class SliceType : std::uint8_t { P, B, I };
 enum class Weighting : std::uint8_t { Default, Explicit, Implicit };
 
+// How many reference lists a slice of this type uses.
+constexpr int list_count(SliceType type) {
+    if (type == SliceType::B)
+        return 2;
+    return type == SliceType::P ? 1 : 0;
+}
+
 struct Weight {
     std::int16_t weight = 1, offset = 0;
 };
@@ -103,6 +110,8 @@ public:
     ~Decoder();
     Decoder(const Decoder& /*other*/);
     Decoder& operator=(const Decoder& /*other*/);
+    Decoder(Decoder&& /*other*/) noexcept;
+    Decoder& operator=(Decoder&& /*other*/) noexcept;
 
     // Before the first slice of a picture (of each field): forgets what was decoded.
     void begin_picture();

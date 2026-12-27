@@ -20,6 +20,13 @@ constexpr int kWarming = 20;        // mA of charging for a tenth of a degree mo
 
 std::uint64_t capacity(const Battery& b) { return std::uint64_t{b.full_mah} * 3600; }
 
+// What comes in, in mA. The charger goes first; both at once do not add up.
+int supply_ma(const Battery& b, const ChargeLimits& limits) {
+    if (b.charger && limits.charger)
+        return static_cast<int>(limits.charger_ma);
+    return b.usb && limits.usb ? static_cast<int>(limits.usb_ma) : 0;
+}
+
 // `share` in tenths of a percent.
 int at_rest(int share) {
     for (std::size_t n = 1; n < std::size(kAtRest); n++) {
@@ -51,11 +58,7 @@ void BatteryCell::set_supply(bool charger, bool usb) {
 }
 
 void BatteryCell::second(unsigned load_ma, const ChargeLimits& limits) {
-    // The charger goes first; both at once do not add up.
-    const bool from_charger = reading_.charger && limits.charger;
-    const bool from_usb = reading_.usb && limits.usb;
-    const int supply = static_cast<int>(from_charger ? limits.charger_ma : from_usb ? limits.usb_ma : 0);
-    int current = supply - static_cast<int>(load_ma);
+    int current = supply_ma(reading_, limits) - static_cast<int>(load_ma);
     if (current > 0) {
         const int rest = at_rest(static_cast<int>(charge_ * 1000 / capacity(reading_)));
         current = std::min({current, static_cast<int>(limits.charge_ma), (kFullVoltage - rest) * 1000 / kResistance});

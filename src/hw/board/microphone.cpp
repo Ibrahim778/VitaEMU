@@ -29,9 +29,9 @@ Microphone::Microphone(ByteSpan wav) {
     for (std::size_t at = 12; at + 8 <= wav.size();) {
         const std::size_t begins = at + 8;
         const std::size_t size = number(wav, at + 4, 4);
-        const std::size_t left = wav.size() - begins;
+        const std::size_t rest = wav.size() - begins;
         if (says(wav, at, "fmt ")) {
-            if (size < 16 || size > left)
+            if (size < 16 || size > rest)
                 refuse("its format is cut off");
             const std::uint32_t kind = number(wav, begins, 2);
             const bool pcm = kind == 1 || (kind == 0xFFFE && size >= 26 && number(wav, begins + 24, 2) == 1);
@@ -45,7 +45,7 @@ Microphone::Microphone(ByteSpan wav) {
             if (!channels)
                 refuse("its sound comes before its format");
             // A file that was not finished has a size past its end.
-            samples_.resize(std::min(size, left) / (2 * channels));
+            samples_.resize(std::min(size, rest) / (2 * channels));
             for (std::size_t i = 0; i < samples_.size(); i++) {
                 std::int32_t sum = 0;
                 for (unsigned c = 0; c < channels; c++)
@@ -54,7 +54,7 @@ Microphone::Microphone(ByteSpan wav) {
             }
             return;
         }
-        if (size > left)
+        if (size > rest)
             break;
         at = begins + size + (size & 1);
     }

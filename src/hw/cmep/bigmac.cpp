@@ -32,6 +32,13 @@ std::string hex32(std::uint32_t v) {
     return text;
 }
 
+// The hash that the mode bits of a function word name.
+HashKind hash_kind(std::uint32_t mode) {
+    if (mode & 0x10)
+        return HashKind::Sha256;
+    return mode & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
+}
+
 }  // namespace
 
 Bigmac::Bigmac(Bus& bus, Keyring& keyring, Diagnostics& diag, Random& random, EventSink events)
@@ -58,7 +65,7 @@ std::uint32_t Bigmac::read(Addr offset, unsigned size) {
         case 0x10: return ch.tag.keyslot;
         case 0x14: return ch.tag.iv;
         case 0x18: return ch.tag.block;
-        case 0x1C: return 0;
+        case 0x1C:
         case 0x20: return 0;
         case 0x24: return ch.status;
         case 0x28: return ch.interrupt;
@@ -202,7 +209,8 @@ bool Bigmac::store(Chan& ch, const Tag& tag, Addr addr, ByteSpan data) {
 bool Bigmac::key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::size_t bytes, Bytes& key,
                      std::uint32_t& key_flags) {
     if (tag.func & kExternalKey) {
-        key.assign(ch.external_key.begin(), ch.external_key.begin() + bytes);
+        const ByteSpan external = ByteSpan(ch.external_key).first(bytes);
+        key.assign(external.begin(), external.end());
         key_flags = 0;
         return true;
     }
@@ -215,8 +223,8 @@ bool Bigmac::key_for(Chan& ch, const Tag& tag, std::uint32_t needed_flag, std::s
         return refuse(ch, tag, "the key slot is empty");
     if (!(key_flags & needed_flag))
         return refuse(ch, tag, "the key slot does not allow this operation");
-    const ByteSpan value = keyring_.value(tag.keyslot);
-    key.assign(value.begin(), value.begin() + bytes);
+    const ByteSpan value = keyring_.value(tag.keyslot).first(bytes);
+    key.assign(value.begin(), value.end());
     return true;
 }
 
@@ -278,7 +286,14 @@ bool Bigmac::run(Chan& ch, const Tag& tag) {
     if ((tag.func & kNotModelled) || fn > 4 ||
         (fn != 3 && (tag.func & kDes)))  // a hash does not look at the bit for DES
         return unknown(ch, tag);
-    const bool good = fn == 0 || fn == 4 ? plain(ch, tag) : fn == 3 ? hash(ch, tag) : cipher(ch, tag);
+    const bool good = [&] {
+        switch (fn) {
+        case 0:
+        case 4: return plain(ch, tag);
+        case 3: return hash(ch, tag);
+        default: return cipher(ch, tag);
+        }
+    }();
     if (good && (tag.func & kInterrupts))
         ch.interrupt |= kDone;
     return good;
@@ -399,7 +414,7 @@ bool Bigmac::hash(Chan& ch, const Tag& tag) {
         return cmac(ch, tag);
     if (mode == 0x18)
         return unknown(ch, tag);
-    const HashKind kind = mode & 0x10 ? HashKind::Sha256 : mode & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
+    const HashKind kind = hash_kind(mode);
     const bool keyed = mode & 0x20;
     const bool begins = !chunk || chunk == kChunkFirst;
     const bool goes_on = chunk == kChunkFirst || chunk == kChunkMiddle;
@@ -412,7 +427,11 @@ bool Bigmac::hash(Chan& ch, const Tag& tag) {
     if ((keyed && !key_for(ch, tag, keyflag::hmac, (tag.func & kExternalKey) ? 64 : 32, key, key_flags)) ||
         !fetch(ch, tag, tag.src, tag.length, data) || (!begins && !fetch(ch, tag, tag.iv, 40, kept)))
         return false;
-    HashState state = !begins ? hash_from(kept) : keyed ? hmac_begin(kind, key) : hash_begin(kind);
+    HashState state = [&] {
+        if (!begins)
+            return hash_from(kept);
+        return keyed ? hmac_begin(kind, key) : hash_begin(kind);
+    }();
     if (state.bytes % 64)
         return unknown(ch, tag, "a hash goes on from the middle of a block");
     if (goes_on) {

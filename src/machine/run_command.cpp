@@ -79,11 +79,12 @@ public:
         std::uint64_t arm_turns = 0;
         std::uint64_t arm_clocks = 0;
         std::array<double, 4> load{};
+        const auto millions = [](std::uint64_t n) { return static_cast<double>(n) / 1e6; };
         for (unsigned p = 1; p < 5; p++) {
             arm += work.instructions[p] - last_.instructions[p];
             arm_turns += work.turns[p] - last_.turns[p];
             arm_clocks += work.clocks[p] - last_.clocks[p];
-            load[p - 1] = (work.busy[p] - last_.busy[p]) / 1e10;
+            load[p - 1] = static_cast<double>(work.busy[p] - last_.busy[p]) / 1e10;
         }
         const std::uint64_t motion = vm.motion() ? vm.motion()->instructions() : 0;
         char text[400];
@@ -92,12 +93,12 @@ public:
                       "clocks each, cores %3.0f %3.0f %3.0f %3.0f %% busy, cmep %6.1f M in %5.2f M, venezia %6.1f M in "
                       "%5.2f M, vip %5.1f M, motion %5.1f M; all asleep %7.2f ms",
                       static_cast<unsigned long long>(time / 1'000'000'000'000),
-                      std::chrono::duration<double>(host - host_).count(), busy - busy_, arm / 1e6, arm_turns / 1e6,
-                      arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0, load[0], load[1], load[2],
-                      load[3], (work.instructions[0] - last_.instructions[0]) / 1e6,
-                      (work.turns[0] - last_.turns[0]) / 1e6, (work.instructions[5] - last_.instructions[5]) / 1e6,
-                      (work.turns[5] - last_.turns[5]) / 1e6, (work.instructions[6] - last_.instructions[6]) / 1e6,
-                      (motion - motion_) / 1e6, (work.slept - last_.slept) / 1e9);
+                      std::chrono::duration<double>(host - host_).count(), busy - busy_, millions(arm),
+                      millions(arm_turns), arm ? static_cast<double>(arm_clocks) / static_cast<double>(arm) : 0.0,
+                      load[0], load[1], load[2], load[3], millions(work.instructions[0] - last_.instructions[0]),
+                      millions(work.turns[0] - last_.turns[0]), millions(work.instructions[5] - last_.instructions[5]),
+                      millions(work.turns[5] - last_.turns[5]), millions(work.instructions[6] - last_.instructions[6]),
+                      millions(motion - motion_), static_cast<double>(work.slept - last_.slept) / 1e9);
         host_ = host;
         busy_ = busy;
         last_ = work;
@@ -128,6 +129,21 @@ std::string memory_hash(const VitaMachine& vm) {
 }  // namespace
 
 namespace {
+const char* headphones_text(Jack jack) {
+    switch (jack) {
+    case Jack::empty: return "headphones: they are out";
+    case Jack::headset: return "headphones: a headset is in";
+    default: return "headphones: they are in";
+    }
+}
+
+// What the run has for the memory card slot.
+const char* slot_name(const RunRequest& request) {
+    if (request.sd_adapter)
+        return "sd adapter";
+    return request.sd_card ? "sd card" : "memory stick";
+}
+
 // The names in a list with commas.
 std::vector<std::string> names_in(const std::string& list) {
     std::vector<std::string> out;
@@ -185,7 +201,8 @@ RunRequest::Interpreted parse_interpreted(const std::string& list) {
 
 namespace {
 std::string date_text(std::uint32_t seconds) {
-    using namespace std::chrono;
+    using std::chrono::days, std::chrono::floor, std::chrono::hh_mm_ss, std::chrono::sys_days, std::chrono::sys_seconds,
+        std::chrono::year_month_day;
     const sys_seconds time{std::chrono::seconds(seconds)};
     const auto day = floor<days>(time);
     const year_month_day date{day};
@@ -197,6 +214,9 @@ std::string date_text(std::uint32_t seconds) {
                   static_cast<int>(clock.seconds().count()));
     return text;
 }
+
+// What a monitor shows without a signal.
+void black_picture(Picture& out) { out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)}; }
 }  // namespace
 
 unsigned parse_progress_code(const std::string& text) {
@@ -298,13 +318,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     diag.set_sink([&](const std::string& line) { say("  " + line); });
     for (Channel channel : request.trace)
         diag.enable(channel, true);
-    const auto traced = [&](Channel c) {
-        for (Channel t : request.trace) {
-            if (t == c)
-                return true;
-        }
-        return false;
-    };
+    const auto traced = [&](Channel c) { return std::ranges::find(request.trace, c) != request.trace.end(); };
 
     std::unique_ptr<NetLink> network;
     if (request.network) {
@@ -330,6 +344,11 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     std::unique_ptr<VitaMachine> on;
     struct LetGo {
         CpNetwork* kit;
+        explicit LetGo(CpNetwork* network) : kit(network) {}
+        LetGo(const LetGo&) = delete;
+        LetGo& operator=(const LetGo&) = delete;
+        LetGo(LetGo&&) = delete;
+        LetGo& operator=(LetGo&&) = delete;
         ~LetGo() {
             if (kit)
                 kit->detached();
@@ -409,16 +428,10 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             say(next.charger ? "charger: it is in" : "charger: it is out");
         if (next.hdmi_cable != user.hdmi_cable)
             say(next.hdmi_cable ? "hdmi: the cable is in" : "hdmi: the cable is out");
-        if (next.jack != user.jack) {
-            say(next.jack == Jack::empty     ? "headphones: they are out"
-                : next.jack == Jack::headset ? "headphones: a headset is in"
-                                             : "headphones: they are in");
-        }
+        if (next.jack != user.jack)
+            say(headphones_text(next.jack));
         if (next.memory_stick != user.memory_stick) {
-            say(std::string(request.sd_adapter ? "sd adapter"
-                            : request.sd_card  ? "sd card"
-                                               : "memory stick") +
-                (next.memory_stick ? ": it is in" : ": it is out"));
+            say(std::string(slot_name(request)) + (next.memory_stick ? ": it is in" : ": it is out"));
         }
         if (next != user)
             on->set_controls(user = next);
@@ -432,9 +445,6 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     };
     const auto monitor_wanted = [&] {
         return request.hdmi && request.show_later && request.monitor_wanted && request.monitor_wanted();
-    };
-    static constexpr auto black = [](Picture& out) {
-        out = {1280, 720, std::vector<std::uint32_t>(1280 * 720, 0xFF00'0000)};
     };
     bool time_is_up = false;
     // The communication processor goes on while the console is off. It says the time when the
@@ -594,7 +604,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
             if (picture_wanted()) {
                 if (monitor_wanted()) {
                     if (on->hdmi_dark())  // otherwise it has its own beat
-                        request.show_later(black);
+                        request.show_later(black_picture);
                 } else if (Glance it; request.show_later && on->glance(it)) {
                     request.show_later([it = std::move(it)](Picture& out) { it.draw(out); });
                 } else if (on->picture(shown)) {
@@ -611,7 +621,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
                 if (draw(out))
                     return;
                 *unknown_there = true;
-                black(out);
+                black_picture(out);
             });
         };
         if (request.time_limit) {

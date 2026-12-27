@@ -84,7 +84,7 @@ unsigned read_block(StreamBits& bits, std::int16_t* out, const std::uint8_t* sca
     if (context < 0) {
         token = t.chroma_coefficients.read(bits);
     } else if (context < 8) {
-        token = t.coefficients[context < 2 ? 0 : context < 4 ? 1 : 2].read(bits);
+        token = t.coefficients[std::min(context / 2, 2)].read(bits);
     } else if (const std::uint32_t fixed = bits.read(6); fixed == 3) {
         token = 0;
     } else {
@@ -111,7 +111,12 @@ unsigned read_block(StreamBits& bits, std::int16_t* out, const std::uint8_t* sca
             throw BrokenStream{};
         bits.skip(prefix + 1);
         std::int32_t code = static_cast<std::int32_t>(std::min(prefix, 15u) << suffix);
-        const unsigned size = prefix >= 15 ? prefix - 3 : prefix == 14 && suffix == 0 ? 4 : suffix;
+        unsigned size = suffix;  // of level_suffix
+        if (prefix >= 15) {
+            size = prefix - 3;
+        } else if (prefix == 14 && suffix == 0) {
+            size = 4;
+        }
         if (size)
             code += static_cast<std::int32_t>(bits.read(size));
         if (prefix >= 15 && suffix == 0)

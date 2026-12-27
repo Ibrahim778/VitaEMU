@@ -22,6 +22,8 @@ public:
     ~GlobalTimer() override { scheduler_.cancel(event_); }
     GlobalTimer(const GlobalTimer&) = delete;
     GlobalTimer& operator=(const GlobalTimer&) = delete;
+    GlobalTimer(GlobalTimer&&) = delete;
+    GlobalTimer& operator=(GlobalTimer&&) = delete;
 
     std::function<unsigned()> core;               // who makes the access; core 0 if not set
     std::function<void(unsigned core)> on_match;  // a core's request went up

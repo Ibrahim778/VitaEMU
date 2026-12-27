@@ -22,6 +22,10 @@ class GpuUnits final : private EventCore::World {
 public:
     GpuUnits(Bus& bus, Scheduler& scheduler, GpuParts& parts, Renderer& renderer, std::function<Picoseconds()> now);
     ~GpuUnits() override { reset(); }
+    GpuUnits(const GpuUnits&) = delete;
+    GpuUnits& operator=(const GpuUnits&) = delete;
+    GpuUnits(GpuUnits&&) = delete;
+    GpuUnits& operator=(GpuUnits&&) = delete;
 
     void reset();
     void set_clock(std::uint64_t hz);

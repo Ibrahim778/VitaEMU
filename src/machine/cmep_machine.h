@@ -105,6 +105,9 @@ public:
     explicit CmepMachine(const MachineOptions& options = {});
     CmepMachine(const CmepMachine&) = delete;
     CmepMachine& operator=(const CmepMachine&) = delete;
+    CmepMachine(CmepMachine&&) = delete;
+    CmepMachine& operator=(CmepMachine&&) = delete;
+    ~CmepMachine() = default;
 
     Bus bus;
     const std::shared_ptr<Diagnostics> diagnostics;

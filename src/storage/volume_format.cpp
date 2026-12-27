@@ -141,7 +141,7 @@ void format_exfat(BlockDevice& dev, std::uint32_t first, std::uint32_t sectors, 
     Bytes data(std::size_t{used} * kClusterBytes);
     for (std::uint32_t i = 0; i < used; i++)
         data[i / 8] |= static_cast<std::uint8_t>(1u << (i % 8));
-    std::ranges::copy(upcase, data.begin() + std::size_t{bitmap_clusters} * kClusterBytes);
+    std::ranges::copy(upcase, data.begin() + static_cast<std::ptrdiff_t>(std::size_t{bitmap_clusters} * kClusterBytes));
     std::uint32_t upcase_sum = 0;
     for (std::uint8_t byte : upcase)
         upcase_sum = rotate_and_add(upcase_sum, byte);

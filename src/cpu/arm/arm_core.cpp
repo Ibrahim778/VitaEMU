@@ -55,10 +55,20 @@ void must(uc_err err, const char* what) {
 int reg_id(unsigned n) {
     if (n > 15)
         throw std::logic_error("ARM register number above 15");
-    return n < 13    ? UC_ARM_REG_R0 + static_cast<int>(n)
-           : n == 13 ? UC_ARM_REG_SP
-           : n == 14 ? UC_ARM_REG_LR
-                     : UC_ARM_REG_PC;
+    switch (n) {
+    case 13: return UC_ARM_REG_SP;
+    case 14: return UC_ARM_REG_LR;
+    case 15: return UC_ARM_REG_PC;
+    default: return UC_ARM_REG_R0 + static_cast<int>(n);
+    }
+}
+
+ArmCode written_as(uc_vita_code code) {
+    switch (code) {
+    case UC_VITA_CODE_ARM: return ArmCode::Arm;
+    case UC_VITA_CODE_THUMB_16: return ArmCode::Thumb16;
+    default: return ArmCode::Thumb32;
+    }
 }
 
 }  // namespace
@@ -91,19 +101,33 @@ struct ArmCore::Impl {
         ArmCost cost = nullptr, cost_in_code = nullptr;  // set_cost, and what is translated has it
         ArmCaches* caches = nullptr;
         bool watch = false, watch_in_code = false;  // set_watch
+        Shared() = default;
         ~Shared() {
             if (uc)
                 uc_close(uc);
         }
+        Shared(const Shared&) = delete;
+        Shared& operator=(const Shared&) = delete;
+        Shared(Shared&&) = delete;
+        Shared& operator=(Shared&&) = delete;
+        Impl& asked() const { return **std::ranges::find(all, selected); }  // the selected one, to change
     };
     // Unicorn calls back in the middle of a run: whoever was asked about meanwhile, it goes on with
     // the core that runs.
     struct Back {
         Shared& shared;
         explicit Back(void* user) : shared(*static_cast<Shared*>(user)) {}
-        ~Back() { shared.runs->get(); }
+        ~Back() {
+            try {
+                shared.runs->get();
+            } catch (...) {
+                std::terminate();  // it cannot be left to Unicorn's frames
+            }
+        }
         Back(const Back&) = delete;
         Back& operator=(const Back&) = delete;
+        Back(Back&&) = delete;
+        Back& operator=(Back&&) = delete;
         Impl& core() const { return *shared.runs; }
     };
 
@@ -165,8 +189,8 @@ struct ArmCore::Impl {
     // and to look at an exception_ptr are calls into the C++ library, and every run does both.
     std::optional<std::exception_ptr> thrown;
 
-    Impl(ArmCore* owner_, unsigned index_, Bus& bus_, Diagnostics& diag_, Impl* with, std::uint32_t code_memory)
-        : owner(owner_), index(index_), bus(bus_), diag(diag_) {
+    Impl(ArmCore* core, unsigned number, Bus& on, Diagnostics& diagnostics, Impl* with, std::uint32_t code_memory)
+        : owner(core), index(number), bus(on), diag(diagnostics) {
         preload.ask = [this](std::uint32_t asked, std::uint64_t at) {
             if (caches)
                 caches->preload(index, asked, at);
@@ -213,6 +237,10 @@ struct ArmCore::Impl {
         if (shared->runs == this)
             shared->runs = nullptr;
     }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
 
     void count_code(bool on) {
         if (on != to_count)
@@ -295,7 +323,7 @@ struct ArmCore::Impl {
     static std::uint32_t on_preload(uc_vita_preload what, std::uint32_t first, std::uint32_t second, std::uint32_t asid,
                                     void* user) {
         Shared& shared = *static_cast<Shared*>(user);
-        Impl& s = *const_cast<Impl*>(shared.selected);
+        Impl& s = shared.asked();
         if (s.dead && s.running)
             return 0;
         ArmPreload& p = s.preload;
@@ -345,7 +373,7 @@ struct ArmCore::Impl {
                                     void* user) {
         // Outside a run too, when the host reads a register: then of the core it asks.
         Shared& shared = *static_cast<Shared*>(user);
-        Impl& s = *const_cast<Impl*>(shared.selected);
+        Impl& s = shared.asked();
         if (s.dead && s.running)
             return 0;
         try {
@@ -481,9 +509,7 @@ struct ArmCore::Impl {
 
     static std::uint32_t on_cost(const uc_vita_instruction_t* it, void* user) {
         const ArmCost cost = static_cast<const Shared*>(user)->cost_in_code;
-        const ArmCode written = it->code == UC_VITA_CODE_ARM        ? ArmCode::Arm
-                                : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16
-                                                                    : ArmCode::Thumb32;
+        const ArmCode written = written_as(it->code);
         return cost ? cost({it->instruction, written, it->address, it->privileged != 0, it->page}) : kParts;
     }
 
@@ -493,11 +519,7 @@ struct ArmCore::Impl {
                       static_cast<int>(K::Indirect) == UC_VITA_WAY_INDIRECT &&
                       static_cast<int>(K::Barrier) == UC_VITA_WAY_BARRIER &&
                       static_cast<int>(K::Exception) == UC_VITA_WAY_EXCEPTION);
-        const ArmWay way = arm_way(it->instruction,
-                                   it->code == UC_VITA_CODE_ARM        ? ArmCode::Arm
-                                   : it->code == UC_VITA_CODE_THUMB_16 ? ArmCode::Thumb16
-                                                                       : ArmCode::Thumb32,
-                                   it->address);
+        const ArmWay way = arm_way(it->instruction, written_as(it->code), it->address);
         *target = way.to;
         return static_cast<std::uint32_t>(way.kind) | (way.link ? UC_VITA_WAY_LINK : 0) |
                (way.wide ? UC_VITA_WAY_WIDE : 0);
@@ -702,10 +724,9 @@ struct ArmCore::Impl {
     }
 
     void fault(const BusFault& f, std::uint32_t at) {
-        const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
         diag.stop("bus fault", at,
-                  "core " + std::to_string(index) + ": " + what + " of " + std::to_string(f.size) + " bytes at " +
-                      hex8(f.addr) + " (" + bus.region_name(f.addr) + ")");
+                  "core " + std::to_string(index) + ": " + access_name(f.access) + " of " + std::to_string(f.size) +
+                      " bytes at " + hex8(f.addr) + " (" + bus.region_name(f.addr) + ")");
     }
 
     // Before a device access: the instructions completed so far are counted, so the

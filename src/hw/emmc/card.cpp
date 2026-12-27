@@ -1,6 +1,8 @@
 #include "hw/emmc/card.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 namespace vitaemu {
@@ -180,11 +182,8 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         return false;
 
     // Everything else needs the card selected.
-    static constexpr unsigned known[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
-    bool modelled = false;
-    for (unsigned k : known)
-        modelled = modelled || k == index;
-    if (!modelled)
+    static constexpr unsigned kKnown[] = {6, 8, 12, 16, 17, 18, 23, 24, 25, 30};
+    if (std::ranges::find(kKnown, index) == std::end(kKnown))
         return stop(index, "this command is not modelled (argument " + hex32(argument) + ")");
     if (state_ != State::Transfer)
         return stop(index, "sent to a card that is not selected");
@@ -243,6 +242,7 @@ bool EmmcCard::command(unsigned index, std::uint32_t argument, Reply& reply) {
         r1();
         block_count_ = argument;
         return true;
+    default: break;
     }
     return stop(index, "this command is not modelled");
 }

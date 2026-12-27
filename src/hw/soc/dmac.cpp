@@ -30,6 +30,13 @@ constexpr std::uint32_t kCmac = 0x38;                                  // how, o
 constexpr std::uint32_t kFirst = 0x400, kMiddle = 0xC00, kLast = 0x800, kPiece = 0xC00;
 constexpr std::uint32_t kOnePlace = 0x10000000;  // of a hash's length: its result goes to one place
 
+// The hash that bits 3 and 4 of how name.
+HashKind hash_kind(std::uint32_t how) {
+    if (how & 0x10)
+        return HashKind::Sha256;
+    return how & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
+}
+
 }  // namespace
 
 Dmac::Dmac(unsigned number, Bus& bus, Diagnostics& diag, Scheduler& scheduler, std::function<Picoseconds()> now,
@@ -64,7 +71,9 @@ Picoseconds Dmac::time_of(std::uint32_t command, Addr from, Addr to, std::uint32
     static constexpr unsigned kCopy[3][3] = {{5657, 5295, 3827}, {2569, 999, 1413}, {1030, 1641, 923}};
     static constexpr Picoseconds kStart = 200'000;
     const auto kind = [](Addr at, bool coherent) {
-        return at >> 27 == 0x2000'0000 >> 27 ? video : coherent ? cached : memory;
+        if (at >> 27 == 0x2000'0000 >> 27)
+            return video;
+        return coherent ? cached : memory;
     };
     const auto target = kind(to, command & 0x0200'0000);
     return kStart + Picoseconds{length} *
@@ -286,7 +295,7 @@ bool Dmac::hash(const Channel& channel, const Tag& tag) {
     const std::uint32_t length = tag.length & kLength;
     const bool hmac = how & kHmac;
     const bool goes_on = piece == kFirst || piece == kMiddle;
-    const HashKind kind = how & 0x10 ? HashKind::Sha256 : how & 0x08 ? HashKind::Sha224 : HashKind::Sha1;
+    const HashKind kind = hash_kind(how);
     if (how == kCmac)
         return cmac(channel, tag);
     if ((how & 0x18) == 0x18)
@@ -515,7 +524,9 @@ std::uint32_t Dmac::read(Addr offset, unsigned size) {
         return settings_[(offset - common_) / 4];
     } else if (channels_.size() == 16 && offset >= 0x900 && offset < 0x940) {
         const unsigned gate = (offset - 0x900) / 8;
-        return offset & 4 ? gates_[gate] : gate < 4 ? asking() & gates_[gate] : 0;
+        if (offset & 4)
+            return gates_[gate];
+        return gate < 4 ? asking() & gates_[gate] : 0;
     }
     throw UnmappedOffset(name(), offset);
 }

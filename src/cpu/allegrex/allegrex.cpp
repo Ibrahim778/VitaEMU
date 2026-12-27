@@ -253,9 +253,8 @@ void Allegrex::reserved(std::uint32_t op) {
 }
 
 void Allegrex::fault(const BusFault& f) {
-    const char* what = f.access == Access::Read ? "read" : f.access == Access::Write ? "write" : "fetch";
-    stop("unmapped access", std::string(what) + " of " + std::to_string(f.size) + " bytes at " + hex8(f.addr) + " (" +
-                                bus_.region_name(f.addr) + ")");
+    stop("unmapped access", std::string(access_name(f.access)) + " of " + std::to_string(f.size) + " bytes at " +
+                                hex8(f.addr) + " (" + bus_.region_name(f.addr) + ")");
 }
 
 // ---------------------------------------------------------------- memory
@@ -488,9 +487,11 @@ bool Allegrex::service(std::uint64_t end, StopReason& reason) {
 
 unsigned Allegrex::clocks_of(std::uint32_t op) {
     using Went = AllegrexClock::Went;
-    const Went went = branch_                      ? (next_pc_ != cur_ + 8 ? Went::Away : Went::On)
-                      : pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot
-                                                   : Went::On;
+    const Went went = [&] {
+        if (branch_)
+            return next_pc_ != cur_ + 8 ? Went::Away : Went::On;
+        return pc_ == cur_ + 8 && !delay_ ? Went::OverTheSlot : Went::On;
+    }();
     return clock_->ran(op, gpr, went);
 }
 

@@ -18,6 +18,7 @@
 #include <mbedtls/hmac_drbg.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
+#include <mbedtls/platform_util.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
@@ -33,6 +34,8 @@ struct AesContext {
     ~AesContext() { mbedtls_aes_free(&ctx); }
     AesContext(const AesContext&) = delete;
     AesContext& operator=(const AesContext&) = delete;
+    AesContext(AesContext&&) = delete;
+    AesContext& operator=(AesContext&&) = delete;
 };
 
 void check_cbc_arguments(ByteSpan key, ByteSpan iv, ByteSpan data) {
@@ -168,7 +171,7 @@ Bytes des(ByteSpan key, ByteSpan data, ByteSpan iv, bool encrypt) {
     for (std::size_t at = 0; rc == 0 && iv.empty() && at < data.size(); at += 8)
         rc = mbedtls_des3_crypt_ecb(&ctx, data.data() + at, out.data() + at);
     mbedtls_des3_free(&ctx);
-    std::memset(keys, 0, sizeof keys);
+    mbedtls_platform_zeroize(keys, sizeof keys);
     if (rc != 0)
         throw std::runtime_error("DES failed");
     return out;
@@ -196,7 +199,7 @@ Bytes aes_xts128(ByteSpan data_key, ByteSpan tweak_key, ByteSpan tweak16, ByteSp
                           : mbedtls_aes_crypt_xts(&ctx, encrypt ? MBEDTLS_AES_ENCRYPT : MBEDTLS_AES_DECRYPT,
                                                   data.size(), tweak16.data(), data.data(), out.data());
     mbedtls_aes_xts_free(&ctx);
-    std::memset(key, 0, sizeof key);
+    mbedtls_platform_zeroize(key, sizeof key);
     if (rc != 0)
         throw std::runtime_error("XTS-AES failed");
     return out;
@@ -326,6 +329,10 @@ struct Sha256Stream::Impl {
             throw std::runtime_error("SHA-256 failed");
     }
     ~Impl() { mbedtls_sha256_free(&ctx); }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
 };
 
 Sha256Stream::Sha256Stream() : impl_(std::make_unique<Impl>()) {}
@@ -362,6 +369,10 @@ struct Random::Impl {
     mbedtls_hmac_drbg_context drbg{};
     Impl() { mbedtls_hmac_drbg_init(&drbg); }
     ~Impl() { mbedtls_hmac_drbg_free(&drbg); }
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
 };
 
 Random::Random(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -421,6 +432,8 @@ struct PkContext {
     ~PkContext() { mbedtls_pk_free(&pk); }
     PkContext(const PkContext&) = delete;
     PkContext& operator=(const PkContext&) = delete;
+    PkContext(PkContext&&) = delete;
+    PkContext& operator=(PkContext&&) = delete;
     mbedtls_rsa_context* rsa() const { return mbedtls_pk_rsa(pk); }
 };
 
@@ -430,6 +443,8 @@ struct RsaContext {
     ~RsaContext() { mbedtls_rsa_free(&rsa); }
     RsaContext(const RsaContext&) = delete;
     RsaContext& operator=(const RsaContext&) = delete;
+    RsaContext(RsaContext&&) = delete;
+    RsaContext& operator=(RsaContext&&) = delete;
 };
 
 void load_public(RsaContext& ctx, const RsaPublicKey& key) {
@@ -509,6 +524,8 @@ Bytes mod_exp(ByteSpan base, ByteSpan exponent, ByteSpan modulus) {
         ~Mpi() { mbedtls_mpi_free(&v); }
         Mpi(const Mpi&) = delete;
         Mpi& operator=(const Mpi&) = delete;
+        Mpi(Mpi&&) = delete;
+        Mpi& operator=(Mpi&&) = delete;
     };
     Mpi a;
     Mpi e;
@@ -543,6 +560,8 @@ struct Number {
     ~Number() { mbedtls_mpi_free(&v); }
     Number(const Number&) = delete;
     Number& operator=(const Number&) = delete;
+    Number(Number&&) = delete;
+    Number& operator=(Number&&) = delete;
 };
 
 struct Point {
@@ -551,6 +570,8 @@ struct Point {
     ~Point() { mbedtls_ecp_point_free(&v); }
     Point(const Point&) = delete;
     Point& operator=(const Point&) = delete;
+    Point(Point&&) = delete;
+    Point& operator=(Point&&) = delete;
 };
 
 struct Group {
@@ -560,6 +581,8 @@ struct Group {
     ~Group() { mbedtls_ecp_group_free(&v); }
     Group(const Group&) = delete;
     Group& operator=(const Group&) = delete;
+    Group(Group&&) = delete;
+    Group& operator=(Group&&) = delete;
 };
 
 // x||y with halves of any length into a point of the group; false if it is not on the curve.
@@ -636,10 +659,12 @@ Bytes ec_multiply(const EcCurve& curve, ByteSpan scalar, ByteSpan point) {
                                        encoded.size()) != 0 ||
         length != encoded.size())
         throw std::runtime_error("elliptic curve multiplication failed");
-    const std::size_t half = point.size() / 2;
-    Bytes xy(point.size());
-    for (unsigned i = 0; i < 2; i++)
-        std::copy_n(encoded.begin() + 1 + i * group.plen, group.plen, xy.begin() + i * half + half - group.plen);
+    const std::size_t half = std::max(point.size() / 2, group.plen);
+    Bytes xy(2 * half);
+    for (unsigned i = 0; i < 2; i++) {
+        std::copy_n(encoded.begin() + static_cast<std::ptrdiff_t>(1 + i * group.plen), group.plen,
+                    xy.begin() + static_cast<std::ptrdiff_t>(i * half + half - group.plen));
+    }
     return xy;
 }
 
@@ -715,16 +740,17 @@ Bytes zlib_inflate(ByteSpan data, std::size_t max_output) {
     // Ends the stream on every path out of this function, including exceptions.
     struct Inflater {
         mz_stream stream{};
-        bool open = false;
-        ~Inflater() {
-            if (open)
-                mz_inflateEnd(&stream);
+        Inflater() {
+            if (mz_inflateInit(&stream) != MZ_OK)
+                throw std::runtime_error("inflate setup failed");
         }
+        ~Inflater() { mz_inflateEnd(&stream); }
+        Inflater(const Inflater&) = delete;
+        Inflater& operator=(const Inflater&) = delete;
+        Inflater(Inflater&&) = delete;
+        Inflater& operator=(Inflater&&) = delete;
     } inflater;
     mz_stream& stream = inflater.stream;
-    if (mz_inflateInit(&stream) != MZ_OK)
-        throw std::runtime_error("inflate setup failed");
-    inflater.open = true;
     Bytes out;
     std::array<unsigned char, 1 << 16> chunk{};
     std::size_t consumed = 0;
@@ -741,7 +767,7 @@ Bytes zlib_inflate(ByteSpan data, std::size_t max_output) {
         consumed += feed - stream.avail_in;
         if (produced > max_output - out.size())
             throw FormatError("compressed data expands past the " + std::to_string(max_output) + "-byte limit");
-        out.insert(out.end(), chunk.begin(), chunk.begin() + produced);
+        out.insert(out.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(produced));
         if (status == MZ_STREAM_END)
             break;
         const bool stalled = produced == 0 && feed == stream.avail_in;

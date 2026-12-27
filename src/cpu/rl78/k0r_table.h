@@ -24,6 +24,16 @@ struct K0rInsn {
     std::uint16_t writes = 0, addresses = 0;  // what it finds an address with
 };
 
+// The map that a first byte of 61, 71 or 31 opens; First for every other byte.
+constexpr K0rMap k0r_map_after(std::uint8_t byte) {
+    switch (byte) {
+    case 0x61: return K0rMap::After61;
+    case 0x71: return K0rMap::After71;
+    case 0x31: return K0rMap::After31;
+    default: return K0rMap::First;
+    }
+}
+
 // nullptr: no such instruction. 11 (the ES: prefix), 21, 31, 61, 71 and FF are not rows.
 const K0rInsn* k0r_decode(K0rMap map, std::uint8_t opcode);
 

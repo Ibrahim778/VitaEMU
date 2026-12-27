@@ -19,7 +19,7 @@ bool is_nan(std::uint32_t x) { return magnitude(x) > kInfinity; }
 float operand(std::uint32_t x) { return std::bit_cast<float>(exponent(x) ? x : x & kSign); }
 
 template <typename F>
-std::uint32_t rounded_once(std::uint32_t a, std::uint32_t b, F&& f) {
+std::uint32_t rounded_once(std::uint32_t a, std::uint32_t b, const F& f) {
     const std::uint32_t sign = (a ^ b) & kSign;
     if (is_nan(a) || is_nan(b))
         return sign | kNan;
@@ -63,7 +63,14 @@ std::uint32_t single(std::uint64_t v, int point, bool negative) {
 // |x| in 1/2^23, cut. Below 256.
 std::uint32_t fixed(std::uint32_t x) {
     const unsigned e = exponent(x);
-    return e < 104 ? 0 : e < 127 ? significand(x) >> (127 - e) : significand(x) << (e - 127);
+    if (e < 104)
+        return 0;
+    return e < 127 ? significand(x) >> (127 - e) : significand(x) << (e - 127);
+}
+// How many of the bounds, which rise, are not above the number of a piece.
+template <std::size_t N>
+int bounds_passed(const std::uint32_t (&bounds)[N], std::uint32_t piece) {
+    return static_cast<int>(std::ranges::upper_bound(bounds, piece) - std::begin(bounds));
 }
 
 // The sine of a / 2^23 quarter turns, a up to 2^23, in 1/2^28. The table goes down from a quarter turn, and each
@@ -74,14 +81,8 @@ std::uint32_t sine_of(std::uint32_t a) {
     if (a == kHidden)
         return 1u << 28;
     const std::uint32_t place = kHidden - a;
-    const std::uint32_t piece = place >> 16;
-    const int less = piece < 86    ? 0
-                     : piece < 108 ? 1
-                     : piece < 118 ? 2
-                     : piece < 123 ? 3
-                     : piece < 126 ? 4
-                     : piece < 127 ? 5
-                                   : 6;
+    static constexpr std::uint32_t kFewer[] = {86, 108, 118, 123, 126, 127};  // pieces from which a bit fewer
+    const int less = bounds_passed(kFewer, place >> 16);
     const std::uint32_t v = static_cast<std::uint32_t>(table_at(k_sin, place)) & ~3u;
     return less < 5 ? v << (4 - less) : v >> (less - 4);
 }
@@ -114,12 +115,14 @@ std::uint32_t plus(std::uint32_t a, std::uint32_t b) {
         return kNan;
     const float z = operand(a) + operand(b);
     const auto bits = std::bit_cast<std::uint32_t>(z);
-    return std::isnan(z) ? kNan : exponent(bits) ? bits : bits & kSign;
+    if (std::isnan(z))
+        return kNan;
+    return exponent(bits) ? bits : bits & kSign;
 }
 
 // Products keep two bits more than a single has, the lowest set if anything was cut off. They are moved to the largest
 // one's exponent and cut again, added, and lose the two bits; only then the sum is rounded, to the nearest.
-std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
+std::uint32_t dot(const Four& a, const Four& b) {
     struct Term {
         std::uint32_t bits = 0;
         int exponent = 0;
@@ -166,7 +169,11 @@ std::uint32_t dot(const std::uint32_t (&a)[4], const std::uint32_t (&b)[4]) {
         m <<= -more;
     }
     const int e = largest - 127 + more;
-    return e >= 255 ? sign | kInfinity : e <= 0 ? sign : sign | static_cast<std::uint32_t>(e) << 23 | (m & 0x7FFFFF);
+    if (e >= 255)
+        return sign | kInfinity;
+    if (e <= 0)
+        return sign;
+    return sign | static_cast<std::uint32_t>(e) << 23 | (m & 0x7FFFFF);
 }
 
 // The three have a place in their table that is the number itself, and an exponent beside it. The lowest two bits of
@@ -220,7 +227,9 @@ std::uint32_t logarithm(std::uint32_t x) {
     if (x >= kInfinity)
         return x == kInfinity ? x : kNan;
     const int whole = static_cast<int>(exponent(x)) - 127;
-    const int fewer = whole < 0 ? 7 : whole < 2 ? 0 : std::bit_width(static_cast<unsigned>(whole)) - 1;
+    int fewer = 7;
+    if (whole >= 0)
+        fewer = whole < 2 ? 0 : std::bit_width(static_cast<unsigned>(whole)) - 1;
     const Piece& p = k_log2[x >> 16 & 127];
     const std::int32_t low = (1 << fewer) - 1;
     const std::int32_t bend = p.bend < 0 ? -(-p.bend & ~low) : p.bend & ~low;
@@ -257,14 +266,8 @@ std::uint32_t arcsine(std::uint32_t x) {
     std::uint32_t v = place ? 1u << 30 : 0;
     if (place && place != kHidden) {
         v = static_cast<std::uint32_t>(table_at(k_asin, place)) & (piece ? ~3u : ~1u);
-        const int e = piece < 2    ? 0
-                      : piece < 4  ? 1
-                      : piece < 7  ? 2
-                      : piece < 13 ? 3
-                      : piece < 25 ? 4
-                      : piece < 49 ? 5
-                      : piece < 91 ? 6
-                                   : 7;
+        static constexpr std::uint32_t kLarger[] = {2, 4, 7, 13, 25, 49, 91};  // pieces from which one more
+        const int e = bounds_passed(kLarger, piece);
         v = e ? v << (e - 1) : v >> 1;
     }
     return single(v, 30, (x & kSign) != 0);

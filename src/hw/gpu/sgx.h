@@ -48,7 +48,7 @@ private:
     void kick();
     void commands();
     template <typename Work>
-    void attempt(Work&& work);  // which may stop the machine
+    void attempt(const Work& work);  // which may stop the machine
     void command(std::uint32_t function, const std::array<std::uint32_t, 8>& words);
     void misc_info(std::uint32_t at);
     void tell_host();

@@ -24,6 +24,8 @@ public:
     ~Dsi() override;
     Dsi(const Dsi&) = delete;
     Dsi& operator=(const Dsi&) = delete;
+    Dsi(Dsi&&) = delete;
+    Dsi& operator=(Dsi&&) = delete;
 
     std::function<CountTime()> count_clock;  // in place of `clock`, asked at each start
     std::function<void(bool)> on_interrupt;

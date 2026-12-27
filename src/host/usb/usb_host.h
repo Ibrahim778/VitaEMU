@@ -26,6 +26,8 @@ public:
     ~UsbHost();
     UsbHost(const UsbHost&) = delete;
     UsbHost& operator=(const UsbHost&) = delete;
+    UsbHost(UsbHost&&) = delete;
+    UsbHost& operator=(UsbHost&&) = delete;
     // A packet takes the time of its bytes, and not 10 us whatever its size.
     void time_packets() { by_bytes_ = true; }
 

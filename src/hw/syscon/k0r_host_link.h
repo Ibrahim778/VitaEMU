@@ -18,7 +18,11 @@ public:
     // `ram` is the processor's, from K0rCpu::kRamBase, and must outlive this.
     K0rHostLink(std::span<std::uint8_t> ram, K0rRegisters& registers, K0rInterruptUnit& interrupts,
                 Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rHostLink() = default;
     K0rHostLink(const K0rHostLink&) = delete;
+    K0rHostLink& operator=(const K0rHostLink&) = delete;
+    K0rHostLink(K0rHostLink&&) = delete;
+    K0rHostLink& operator=(K0rHostLink&&) = delete;
 
     // The other end: takes the byte sent and gives the one received, at the end of the
     // byte. Without it a transfer stops the run.

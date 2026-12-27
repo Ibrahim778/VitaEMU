@@ -39,6 +39,7 @@ namespace recorded {
 namespace {
 using Op = EightOp;
 using Value = EightCode::Value;
+// NOLINTBEGIN(bugprone-reserved-identifier): the compiler's names, so that the kernels compile against both
 struct __m256i {
     Value v = EightCode::kNone;
 };
@@ -48,84 +49,91 @@ struct __m256 {
 struct __m128i {
     Value v = EightCode::kNone;
 };
+// NOLINTEND(bugprone-reserved-identifier)
 
 thread_local EightCode* code = nullptr;  // where it is noted
 Value make(Op op, Value a, Value b = EightCode::kNone, Value c = EightCode::kNone, std::uint32_t number = 0) {
     return code->make(op, a, b, c, number);
 }
 
-#define VITAEMU_TWO(name, type, op) \
-    type name(type a, type b) { return {make(Op::op, a.v, b.v)}; }
-VITAEMU_TWO(_mm256_add_epi32, __m256i, Add32)
-VITAEMU_TWO(_mm256_sub_epi32, __m256i, Sub32)
-VITAEMU_TWO(_mm256_and_si256, __m256i, And)
-VITAEMU_TWO(_mm256_or_si256, __m256i, Or)
-VITAEMU_TWO(_mm256_xor_si256, __m256i, Xor)
-VITAEMU_TWO(_mm256_andnot_si256, __m256i, AndNot)
-VITAEMU_TWO(_mm256_and_ps, __m256, And)
-VITAEMU_TWO(_mm256_or_ps, __m256, Or)
-VITAEMU_TWO(_mm256_xor_ps, __m256, Xor)
-VITAEMU_TWO(_mm256_andnot_ps, __m256, AndNot)
-VITAEMU_TWO(_mm256_cmpeq_epi32, __m256i, Equal32)
-VITAEMU_TWO(_mm256_cmpgt_epi32, __m256i, Greater32)
-VITAEMU_TWO(_mm256_min_epi32, __m256i, Min32)
-VITAEMU_TWO(_mm256_max_epi32, __m256i, Max32)
-VITAEMU_TWO(_mm256_mullo_epi32, __m256i, Multiply32)
-VITAEMU_TWO(_mm256_mul_epu32, __m256i, MultiplyWide)
-VITAEMU_TWO(_mm256_add_epi8, __m256i, Add8)
-VITAEMU_TWO(_mm256_sub_epi16, __m256i, Sub16)
-VITAEMU_TWO(_mm256_madd_epi16, __m256i, MultiplyAdd16)
-VITAEMU_TWO(_mm256_maddubs_epi16, __m256i, MultiplyAddBytes)
-VITAEMU_TWO(_mm256_min_epu8, __m256i, MinBytes)
-VITAEMU_TWO(_mm256_max_epu8, __m256i, MaxBytes)
-VITAEMU_TWO(_mm256_shuffle_epi8, __m256i, Shuffle8)
-VITAEMU_TWO(_mm256_srlv_epi32, __m256i, RightEach)
-VITAEMU_TWO(_mm256_sllv_epi32, __m256i, LeftEach)
-VITAEMU_TWO(_mm256_srav_epi32, __m256i, RightSignedEach)
-VITAEMU_TWO(_mm256_packus_epi32, __m256i, Pack32)
-VITAEMU_TWO(_mm256_packs_epi32, __m256i, Pack32Signed)
-VITAEMU_TWO(_mm256_packus_epi16, __m256i, Pack16)
-VITAEMU_TWO(_mm256_unpacklo_epi8, __m256i, LowBytes)
-VITAEMU_TWO(_mm256_unpackhi_epi8, __m256i, HighBytes)
-VITAEMU_TWO(_mm256_unpacklo_epi16, __m256i, LowHalves)
-VITAEMU_TWO(_mm256_unpackhi_epi16, __m256i, HighHalves)
-VITAEMU_TWO(_mm256_add_ps, __m256, AddFloats)
-VITAEMU_TWO(_mm256_sub_ps, __m256, SubFloats)
-VITAEMU_TWO(_mm256_mul_ps, __m256, MultiplyFloats)
-VITAEMU_TWO(_mm256_div_ps, __m256, DivideFloats)
-VITAEMU_TWO(_mm256_min_ps, __m256, MinFloats)
-VITAEMU_TWO(_mm256_max_ps, __m256, MaxFloats)
+// The operations of one kind each: of two values, of one, and of one with a number in the instruction.
+template <Op op, class To>
+To two(To a, To b) {
+    return {make(op, a.v, b.v)};
+}
+template <Op op, class To, class From>
+To one(From a) {
+    return {make(op, a.v)};
+}
+template <Op op, class To, class From>
+To with_number(From a, int number) {
+    return {make(op, a.v, EightCode::kNone, EightCode::kNone, static_cast<std::uint32_t>(number))};
+}
+
+constexpr auto _mm256_add_epi32 = two<Op::Add32, __m256i>;
+constexpr auto _mm256_sub_epi32 = two<Op::Sub32, __m256i>;
+constexpr auto _mm256_and_si256 = two<Op::And, __m256i>;
+constexpr auto _mm256_or_si256 = two<Op::Or, __m256i>;
+constexpr auto _mm256_xor_si256 = two<Op::Xor, __m256i>;
+constexpr auto _mm256_andnot_si256 = two<Op::AndNot, __m256i>;
+constexpr auto _mm256_and_ps = two<Op::And, __m256>;
+constexpr auto _mm256_or_ps = two<Op::Or, __m256>;
+constexpr auto _mm256_xor_ps = two<Op::Xor, __m256>;
+constexpr auto _mm256_andnot_ps = two<Op::AndNot, __m256>;
+constexpr auto _mm256_cmpeq_epi32 = two<Op::Equal32, __m256i>;
+constexpr auto _mm256_cmpgt_epi32 = two<Op::Greater32, __m256i>;
+constexpr auto _mm256_min_epi32 = two<Op::Min32, __m256i>;
+constexpr auto _mm256_max_epi32 = two<Op::Max32, __m256i>;
+constexpr auto _mm256_mullo_epi32 = two<Op::Multiply32, __m256i>;
+constexpr auto _mm256_mul_epu32 = two<Op::MultiplyWide, __m256i>;
+constexpr auto _mm256_add_epi8 = two<Op::Add8, __m256i>;
+constexpr auto _mm256_sub_epi16 = two<Op::Sub16, __m256i>;
+constexpr auto _mm256_madd_epi16 = two<Op::MultiplyAdd16, __m256i>;
+constexpr auto _mm256_maddubs_epi16 = two<Op::MultiplyAddBytes, __m256i>;
+constexpr auto _mm256_min_epu8 = two<Op::MinBytes, __m256i>;
+constexpr auto _mm256_max_epu8 = two<Op::MaxBytes, __m256i>;
+constexpr auto _mm256_shuffle_epi8 = two<Op::Shuffle8, __m256i>;
+constexpr auto _mm256_srlv_epi32 = two<Op::RightEach, __m256i>;
+constexpr auto _mm256_sllv_epi32 = two<Op::LeftEach, __m256i>;
+constexpr auto _mm256_srav_epi32 = two<Op::RightSignedEach, __m256i>;
+constexpr auto _mm256_packus_epi32 = two<Op::Pack32, __m256i>;
+constexpr auto _mm256_packs_epi32 = two<Op::Pack32Signed, __m256i>;
+constexpr auto _mm256_packus_epi16 = two<Op::Pack16, __m256i>;
+constexpr auto _mm256_unpacklo_epi8 = two<Op::LowBytes, __m256i>;
+constexpr auto _mm256_unpackhi_epi8 = two<Op::HighBytes, __m256i>;
+constexpr auto _mm256_unpacklo_epi16 = two<Op::LowHalves, __m256i>;
+constexpr auto _mm256_unpackhi_epi16 = two<Op::HighHalves, __m256i>;
+constexpr auto _mm256_add_ps = two<Op::AddFloats, __m256>;
+constexpr auto _mm256_sub_ps = two<Op::SubFloats, __m256>;
+constexpr auto _mm256_mul_ps = two<Op::MultiplyFloats, __m256>;
+constexpr auto _mm256_div_ps = two<Op::DivideFloats, __m256>;
+constexpr auto _mm256_min_ps = two<Op::MinFloats, __m256>;
+constexpr auto _mm256_max_ps = two<Op::MaxFloats, __m256>;
 // Of 128 bits, which are the lower ones of a value
-VITAEMU_TWO(_mm_and_si128, __m128i, And)
-VITAEMU_TWO(_mm_or_si128, __m128i, Or)
-VITAEMU_TWO(_mm_add_epi16, __m128i, Add16)
-VITAEMU_TWO(_mm_cmpeq_epi16, __m128i, Equal16)
-VITAEMU_TWO(_mm_packs_epi32, __m128i, Pack32Signed)
-#undef VITAEMU_TWO
-#define VITAEMU_ONE(name, type, from, op) \
-    type name(from a) { return {make(Op::op, a.v)}; }
-VITAEMU_ONE(_mm256_abs_epi32, __m256i, __m256i, Abs32)
-VITAEMU_ONE(_mm256_cvtepi32_ps, __m256, __m256i, ToFloats)
-VITAEMU_ONE(_mm256_cvtps_epi32, __m256i, __m256, ToWhole)
-VITAEMU_ONE(_mm256_cvttps_epi32, __m256i, __m256, CutToWhole)
-VITAEMU_ONE(_mm256_sqrt_ps, __m256, __m256, Root)
-VITAEMU_ONE(_mm256_cvtph_ps, __m256, __m128i, FromHalves)
-VITAEMU_ONE(_mm256_cvtepu16_epi32, __m256i, __m128i, Widen16)
-#undef VITAEMU_ONE
-#define VITAEMU_NUMBER(name, type, from, op)                                                                \
-    type name(from a, int number) {                                                                         \
-        return {make(Op::op, a.v, EightCode::kNone, EightCode::kNone, static_cast<std::uint32_t>(number))}; \
-    }
-VITAEMU_NUMBER(_mm256_srli_epi32, __m256i, __m256i, Right32)
-VITAEMU_NUMBER(_mm256_slli_epi32, __m256i, __m256i, Left32)
-VITAEMU_NUMBER(_mm256_srai_epi32, __m256i, __m256i, RightSigned32)
-VITAEMU_NUMBER(_mm256_srli_epi64, __m256i, __m256i, Right64)
-VITAEMU_NUMBER(_mm256_slli_epi64, __m256i, __m256i, Left64)
-VITAEMU_NUMBER(_mm_srli_epi16, __m128i, __m128i, Right16)
-VITAEMU_NUMBER(_mm256_permute4x64_epi64, __m256i, __m256i, Permute64)
-VITAEMU_NUMBER(_mm256_cvtps_ph, __m128i, __m256, ToHalves)
-VITAEMU_NUMBER(_mm256_extracti128_si256, __m128i, __m256i, Extract)
-#undef VITAEMU_NUMBER
+constexpr auto _mm_and_si128 = two<Op::And, __m128i>;
+constexpr auto _mm_or_si128 = two<Op::Or, __m128i>;
+constexpr auto _mm_add_epi16 = two<Op::Add16, __m128i>;
+constexpr auto _mm_cmpeq_epi16 = two<Op::Equal16, __m128i>;
+constexpr auto _mm_packs_epi32 = two<Op::Pack32Signed, __m128i>;
+
+constexpr auto _mm256_abs_epi32 = one<Op::Abs32, __m256i, __m256i>;
+constexpr auto _mm256_cvtepi32_ps = one<Op::ToFloats, __m256, __m256i>;
+constexpr auto _mm256_cvtps_epi32 = one<Op::ToWhole, __m256i, __m256>;
+constexpr auto _mm256_cvttps_epi32 = one<Op::CutToWhole, __m256i, __m256>;
+constexpr auto _mm256_sqrt_ps = one<Op::Root, __m256, __m256>;
+constexpr auto _mm256_cvtph_ps = one<Op::FromHalves, __m256, __m128i>;
+constexpr auto _mm256_cvtepu16_epi32 = one<Op::Widen16, __m256i, __m128i>;
+
+constexpr auto _mm256_srli_epi32 = with_number<Op::Right32, __m256i, __m256i>;
+constexpr auto _mm256_slli_epi32 = with_number<Op::Left32, __m256i, __m256i>;
+constexpr auto _mm256_srai_epi32 = with_number<Op::RightSigned32, __m256i, __m256i>;
+constexpr auto _mm256_srli_epi64 = with_number<Op::Right64, __m256i, __m256i>;
+constexpr auto _mm256_slli_epi64 = with_number<Op::Left64, __m256i, __m256i>;
+constexpr auto _mm_srli_epi16 = with_number<Op::Right16, __m128i, __m128i>;
+constexpr auto _mm256_permute4x64_epi64 = with_number<Op::Permute64, __m256i, __m256i>;
+constexpr auto _mm256_cvtps_ph = with_number<Op::ToHalves, __m128i, __m256>;
+constexpr auto _mm256_extracti128_si256 = with_number<Op::Extract, __m128i, __m256i>;
+
 __m256 _mm256_floor_ps(__m256 a) { return {make(Op::Round, a.v, EightCode::kNone, EightCode::kNone, 1)}; }
 __m256i _mm256_blend_epi32(__m256i a, __m256i b, int number) {
     return {make(Op::Blend32, a.v, b.v, EightCode::kNone, static_cast<std::uint32_t>(number))};
@@ -206,11 +214,11 @@ __m256i _mm256_sll_epi32(__m256i a, __m128i by) {
 }
 
 template <class Slow>
-__m256i rarely(__m256i mask, __m256i usual, Slow&& slow) {
+__m256i rarely(__m256i mask, __m256i usual, const Slow& slow) {
     return {code->rarely(mask.v, usual.v, false, [&] { return slow().v; })};
 }
 template <class Slow>
-__m128i rarely(__m128i mask, __m128i usual, Slow&& slow) {
+__m128i rarely(__m128i mask, __m128i usual, const Slow& slow) {
     return {code->rarely(mask.v, usual.v, true, [&] { return slow().v; })};
 }
 
@@ -265,7 +273,7 @@ void store(Machine machine, const UsseEights& op, const Value (&results)[4], con
 }
 // work<kOf>() for the operation, which is one of these
 template <Operation... kOf, class Work>
-void with_one_of(Operation of, Work&& work) {
+void with_one_of(Operation of, const Work& work) {
     const auto done = [&]<Operation kThis>() {
         if (of != kThis)
             return false;
@@ -275,15 +283,15 @@ void with_one_of(Operation of, Work&& work) {
     static_cast<void>((done.template operator()<kOf>() || ...));
 }
 template <class Work>
-void with_operation(Operation of, Work&& work) {
+void with_operation(Operation of, const Work& work) {
     with_one_of<Operation::Mad, Operation::Mul, Operation::Add, Operation::Fraction, Operation::Min, Operation::Max,
                 Operation::Move, Operation::Choose, Operation::Dot, Operation::Reciprocal, Operation::ReciprocalRoot,
-                Operation::Log2, Operation::Exp2>(of, std::forward<Work>(work));
+                Operation::Log2, Operation::Exp2>(of, work);
 }
 template <class Work>
-void with_bitwise(Operation of, Work&& work) {
+void with_bitwise(Operation of, const Work& work) {
     with_one_of<Operation::And, Operation::Or, Operation::Xor, Operation::ShiftLeft, Operation::RotateLeft,
-                Operation::ShiftRight, Operation::ShiftRightSigned>(of, std::forward<Work>(work));
+                Operation::ShiftRight, Operation::ShiftRightSigned>(of, work);
 }
 }  // namespace
 }  // namespace recorded

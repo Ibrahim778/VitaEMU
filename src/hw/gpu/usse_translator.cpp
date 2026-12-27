@@ -29,7 +29,7 @@ class Shelf {
 public:
     // write(emitter, memory) may throw OutOfRoom, and is called again then.
     template <class Write>
-    std::shared_ptr<const CodeMemory> add(Write&& write) {
+    std::shared_ptr<const CodeMemory> add(const Write& write) {
         const std::lock_guard lock(mutex_);
         for (const bool fresh : {false, true}) {
             if (fresh || !memory_) {
@@ -162,9 +162,9 @@ std::unique_ptr<EightCode> UsseWriter::note(const UsseTranslation::Piece& piece,
             const UsseInstruction& op = program_.instructions[n];
             Value active = all ? EightCode::kNone : code->load(place(machine.active_), true);
             if (op.when >= 0) {
-                const Value no = code->make(EightOp::Equal32,
-                                            code->load(place(machine.predicate_[static_cast<unsigned>(op.when)]), true),
-                                            code->same(0));
+                const Value no = code->make(
+                    EightOp::Equal32, code->load(place(machine.predicate_[static_cast<std::uint8_t>(op.when)]), true),
+                    code->same(0));
                 const Value where = op.unless ? no : code->make(EightOp::Xor, no, code->same(~0u));
                 active = all ? where : code->make(EightOp::And, active, where);
             }
@@ -227,6 +227,7 @@ std::unique_ptr<const UsseTranslation> UsseTranslator::translate(const UsseProgr
         try {
             return UsseWriter(program, most).write();
         } catch (const EightCode::TooMuch&) {
+            continue;  // once more, in shorter pieces
         } catch (const std::bad_alloc&) {
             break;
         }
@@ -236,7 +237,7 @@ std::unique_ptr<const UsseTranslation> UsseTranslator::translate(const UsseProgr
 UsseTranslator::Made UsseTranslator::made() { return shelf().made(); }
 #else
 bool UsseTranslator::possible() { return false; }
-std::unique_ptr<const UsseTranslation> UsseTranslator::translate(const UsseProgram&) { return nullptr; }
+std::unique_ptr<const UsseTranslation> UsseTranslator::translate(const UsseProgram& /*program*/) { return nullptr; }
 UsseTranslator::Made UsseTranslator::made() { return {}; }
 #endif
 

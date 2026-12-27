@@ -76,6 +76,17 @@ constexpr Range kKept[] = {
     {0x7310, 11}, {0x7400, 1}, {0x7410, 4}, {0x7415, 2}, {0x7500, 1},  {kWidth, 1},         {0x7521, 6}, {0x7528, 1},
     {0x7531, 6},  {0x7541, 6}, {0x7551, 6}, {0x7600, 1}, {0x7610, 10}, {0x7700, 1},         {0x7710, 3}};
 
+// By the two bits of the picture's parameters.
+constexpr h264::Weighting kWeighting[4] = {h264::Weighting::Default, h264::Weighting::Explicit,
+                                           h264::Weighting::Implicit, h264::Weighting::Implicit};
+
+// How many lists to make, by the firmware's type of a slice: 0 is P, 1 is B.
+unsigned lists_to_make(std::uint32_t type) {
+    if (type == 1)
+        return 2;
+    return type == 0 ? 1 : 0;
+}
+
 const std::bitset<VipUnits::kEnd - VipUnits::kFirst>& kept() {
     static const auto set = [] {
         std::bitset<VipUnits::kEnd - VipUnits::kFirst> s;
@@ -295,7 +306,7 @@ void VipUnits::make_lists() {
     const std::uint32_t top = reg(kListTop);
     const std::uint32_t bottom = reg(kListBottom);
     lists_ = {};
-    for (unsigned list = 0; list < (type == 1 ? 2u : type == 0 ? 1u : 0u); list++) {
+    for (unsigned list = 0; list < lists_to_make(type); list++) {
         std::array<Entry, 33> entries = {};
         const std::uint32_t from = type == 0 ? kListP : kListB + list * kListSize;
         const std::uint32_t count = std::min(reg(kLast + list) + 1, 32u);
@@ -482,10 +493,7 @@ bool VipUnits::begin_slice() {
     }
     s.direct_spatial = slice >> 12 & 1;
     s.references = {(slice >> 7 & 0x1F) + 1, (slice >> 2 & 0x1F) + 1};
-    const std::uint32_t weighting = parameters >> 12 & 3;
-    s.weighting = weighting == 0   ? h264::Weighting::Default
-                  : weighting == 1 ? h264::Weighting::Explicit
-                                   : h264::Weighting::Implicit;
+    s.weighting = kWeighting[parameters >> 12 & 3];
     s.luma_denom = reg(kLumaDenominator);
     s.chroma_denom = reg(kChromaDenominator);
     for (unsigned list = 0; list < 2; list++) {
@@ -516,10 +524,7 @@ bool VipUnits::begin_slice() {
     unfiltered_->picture.id = current_->picture.id;
     unfiltered_->picture.motion = current_->picture.motion;
     s.current = &unfiltered_->picture;
-    for (unsigned list = 0; list < (s.type == h264::SliceType::B   ? 2u
-                                    : s.type == h264::SliceType::P ? 1u
-                                                                   : 0u);
-         list++) {
+    for (int list = 0; list < h264::list_count(s.type); list++) {
         for (unsigned i = 0; i < s.references[list]; i++) {
             const Entry& e = lists_[list][i];
             Frame& f = reference(e);
@@ -530,9 +535,11 @@ bool VipUnits::begin_slice() {
                 (e.picture & kBottomEntry ? f.picture.bottom_order : f.picture.top_order) =
                     static_cast<std::int32_t>(e.order);
             }
-            s.list[list][i] = {&f.picture, static_cast<std::uint8_t>(!s.field                   ? h264::kFrame
-                                                                     : e.picture & kBottomEntry ? h264::kBottom
-                                                                                                : h264::kTop)};
+            std::uint8_t structure = h264::kFrame;
+            if (s.field) {
+                structure = e.picture & kBottomEntry ? h264::kBottom : h264::kTop;
+            }
+            s.list[list][i] = {&f.picture, structure};
         }
     }
 
@@ -629,9 +636,13 @@ void VipUnits::before_sending(std::uint32_t external, std::uint32_t local) {
     const std::uint32_t slot = reg(kSlot);
     const std::uint32_t samples = kSlots + slot * kSlotSize + kSamples;
     const std::uint32_t number = y * current_->width + x;
-    const auto* const view = std::ranges::find_if(kSent, [&](const View& v) {
-        return v.coding == (field() ? kFields : mbaff() ? kPairs : kFrames) && v.at == local;
-    });
+    const auto coding = [this] {
+        if (field())
+            return kFields;
+        return mbaff() ? kPairs : kFrames;
+    }();
+    const auto* const view =
+        std::ranges::find_if(kSent, [&](const View& v) { return v.coding == coding && v.at == local; });
     if (view == std::end(kSent)) {
         diag_.stop("vip", "a macroblock leaves by a view that is not known");
         return;

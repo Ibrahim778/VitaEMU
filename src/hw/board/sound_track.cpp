@@ -31,7 +31,7 @@ SoundFile::SoundFile(const std::filesystem::path& path) : file_(path, std::ios::
         throw std::runtime_error("cannot write " + path.string());
 }
 
-SoundFile::~SoundFile() {
+SoundFile::~SoundFile() {  // NOLINT(bugprone-exception-escape): a stream throws only if told to, this one is not
     file_.seekp(0);
     header();
 }

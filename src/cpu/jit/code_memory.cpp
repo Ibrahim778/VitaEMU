@@ -10,7 +10,9 @@
 
 namespace vitaemu {
 namespace {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx, x64::rbx, x64::rsp, x64::rbp, x64::rsi, x64::rdi, x64::r8, x64::r12, x64::r13,
+    x64::r14, x64::r15;
+using x64::Reg, x64::Xmm, x64::Mem, x64::Alu, x64::Emitter;
 constexpr Reg kSaved[] = {rbx, rbp, rsi, rdi, r12, r13, r14, r15};
 constexpr unsigned kVectors = 10;                    // xmm6 to xmm15
 constexpr unsigned kFrame = 32 + 16 * kVectors + 8;  // room for four arguments, the vectors, and to a multiple of 16

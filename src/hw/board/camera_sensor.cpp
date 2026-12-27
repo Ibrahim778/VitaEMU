@@ -46,6 +46,16 @@ Vec3 along(const Vec3& a, double by) { return {a.x * by, a.y * by, a.z * by}; }
 Vec3 plus(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 int luma(const std::array<int, 3>& c) { return 299 * c[0] + 587 * c[1] + 114 * c[2]; }  // BT.601 in thousandths
 
+// How many of the sensor's pixels one that is sent stands for, by an increment register.
+// 0: an increment that is not modelled.
+int pixels_each(unsigned increment) {
+    switch (increment) {
+    case 0x11: return 1;
+    case 0x31: return 2;
+    default: return 0;
+    }
+}
+
 // Two pixels beside each other, red, green and blue to 255.
 void put(CameraPicture& seen, bool narrow, const std::array<int, 3> (&two)[2]) {
     int cb = 0;
@@ -143,7 +153,7 @@ CameraPicture CameraSensor::test_card(std::uint64_t number, unsigned width, unsi
 // The window less the edges, made into the size that is sent. With an increment of 3 and 1
 // every second pixel is left out, and the edges count what is left.
 std::optional<CameraSensor::Window> CameraSensor::window(unsigned width, unsigned height) const {
-    const int every = registers_[kEveryAcross] == 0x11 ? 1 : registers_[kEveryAcross] == 0x31 ? 2 : 0;
+    const int every = pixels_each(registers_[kEveryAcross]);
     const int columns = static_cast<int>(word(kRight)) + 1 - static_cast<int>(word(kLeft)) -
                         2 * every * static_cast<int>(word(kAcross));
     const int rows =

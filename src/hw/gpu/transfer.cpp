@@ -72,15 +72,20 @@ unsigned resize(unsigned value, unsigned from, unsigned to) {
         wide = wide << from | value;
     return wide >> (have - to);
 }
+// One of the channels at a depth of bits: c, which starts at bit at of the pixel.
+unsigned channel_of(const Format& f, std::uint32_t raw, unsigned c, unsigned at, unsigned depth) {
+    if (f.widths[c] == 2)
+        return raw >> at;
+    if (f.widths[c])
+        return resize(raw >> at & ((1u << f.widths[c]) - 1), f.widths[c], depth);
+    return c == 3 && f.widths[2] ? (1u << depth) - 1 : 0;
+}
 // The channels of a pixel at a depth of bits. A colour that a format lacks is 0; alpha is full
 // where red, green and blue are there. Two bits of alpha beside ten of colour stay two.
 Channels decode(const Format& f, std::uint32_t raw, unsigned depth) {
     Channels out{};
     for (unsigned c = 0, at = 0; c < 4; at += f.widths[c++]) {
-        out[c] = f.widths[c] == 2        ? raw >> at
-                 : f.widths[c]           ? resize(raw >> at & ((1u << f.widths[c]) - 1), f.widths[c], depth)
-                 : c == 3 && f.widths[2] ? (1u << depth) - 1
-                                         : 0;
+        out[c] = channel_of(f, raw, c, at, depth);
     }
     return out;
 }
@@ -220,15 +225,20 @@ struct Key {
     bool pass;
 };
 
+// How many raw pixels of so many bytes the library allows
+constexpr unsigned most_raw(unsigned bytes) {
+    if (bytes == 8)
+        return 0x80000;
+    return bytes == 16 ? 0x40000 : 0x100000;
+}
+
 // Row by row, reading ahead: what is written may be read again if the two overlap.
 void copy(GpuView& memory, const Side& from, const Side& to, const Key* key) {
     if (from.f.kind != to.f.kind || (from.f.kind == Kind::Raw && from.code != to.code))
         refuse("between formats that do not go together");
     if ((from.layout == kSwizzled && to.layout != kLinear) || (to.layout == kSwizzled && from.layout != kLinear))
         refuse("between these two layouts");
-    if ((from.f.kind == Kind::Raw && from.w * from.h > (from.f.bytes == 8    ? 0x80000u
-                                                        : from.f.bytes == 16 ? 0x40000u
-                                                                             : 0x100000u)))
+    if (from.f.kind == Kind::Raw && from.w * from.h > most_raw(from.f.bytes))
         refuse("of more raw pixels than the library allows");
     const bool deep = from.code == kRgb2101010 && to.code == kRgb2101010;
     if (key && (from.layout != kLinear || to.layout != kLinear || from.f.kind == Kind::Raw ||

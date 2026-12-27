@@ -552,9 +552,14 @@ void VipBits::advance() {
         try {
             overrun_ = false;
             const std::uint32_t command = pending_;
-            const std::vector<std::uint32_t> words = command == kSps   ? parse_sps()
-                                                     : command == kPps ? parse_pps()
-                                                                       : parse_slice_header();
+            const auto parse = [&] {
+                if (command == kSps)
+                    return parse_sps();
+                if (command == kPps)
+                    return parse_pps();
+                return parse_slice_header();
+            };
+            const std::vector<std::uint32_t> words = parse();
             if (overrun_)
                 throw BrokenStream{};
             for (std::size_t i = 0; i < words.size(); i++) {

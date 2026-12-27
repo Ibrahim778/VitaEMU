@@ -7,7 +7,9 @@
 #endif
 
 namespace vitaemu {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx;
+using x64::Xmm, x64::If, x64::Alu, x64::Shift;
+using x64::xmm0;
 
 namespace {
 // The PC's instructions, all with the prefix 66.
@@ -85,6 +87,20 @@ enum : std::uint32_t {
 // Shifts by a number: the group, and which of it.
 constexpr std::uint8_t kWords = 0x71, kDoubles = 0x72, kQuads = 0x73;
 constexpr unsigned kRight = 2, kRightSigned = 4, kLeft = 6, kBytesRight = 3;
+
+// What widens a register for an operation of this type: bytes without or with a sign, or halfwords.
+constexpr std::uint32_t widening(unsigned type) {
+    if (type == 0)
+        return pmovzxbw;
+    return type == 1 ? pmovsxbw : pmovsxwd;
+}
+// The one of the three that a shift's kind takes: 0 right, 1 right signed, 2 left.
+template <class T>
+constexpr T by_kind(unsigned kind, T right, T right_signed, T left) {
+    if (kind == 0)
+        return right;
+    return kind == 1 ? right_signed : left;
+}
 }  // namespace
 
 bool VectorWriter::possible() {
@@ -258,10 +274,13 @@ bool VectorWriter::into_accumulators(unsigned which, unsigned qn, unsigned pn) {
         const unsigned type = which & 3;
         const unsigned kind = which >> 3;
         const bool bytes = type < 2;
-        const std::uint32_t widen = type == 0 ? pmovzxbw : type == 1 ? pmovsxbw : pmovsxwd;
+        const std::uint32_t widen = widening(type);
         const Xmm q = wide(widen, read(qn), false);
         const Xmm p = wide(widen, read(pn), false);
-        op(kind == 0 ? (bytes ? paddw : paddd) : bytes ? psubw : psubd, q, p);
+        std::uint32_t code = bytes ? psubw : psubd;
+        if (kind == 0)
+            code = bytes ? paddw : paddd;
+        op(code, q, p);
         if (kind == 2)
             op(bytes ? pabsw : pabsd, q, q);
         if (bytes) {
@@ -287,8 +306,9 @@ bool VectorWriter::into_accumulators(unsigned which, unsigned qn, unsigned pn) {
 
 bool VectorWriter::from_accumulators(unsigned qn, unsigned p, unsigned o) {
     if (p >= 0x18) {
-        const std::uint32_t code = (p & 3) == 0 ? psrld : (p & 3) == 1 ? psrad : pslld;
-        const unsigned number = (p & 3) == 0 ? kRight : (p & 3) == 1 ? kRightSigned : kLeft;
+        const unsigned kind = p & 3;  // 0 right, 1 right signed, 2 left
+        const std::uint32_t code = by_kind(kind, psrld, psrad, pslld);
+        const unsigned number = by_kind(kind, kRight, kRightSigned, kLeft);
         const Xmm low = acc(0u);
         const Xmm high = acc(1u);
         if (p < 0x1B) {
@@ -597,8 +617,15 @@ bool VectorWriter::compare(unsigned which, unsigned qn, unsigned pn) {
     }
     if (type != 1 && type != 3 && type != 5)
         return false;
-    const std::uint32_t equal = type == 1 ? pcmpeqb : type == 3 ? pcmpeqw : pcmpeqd;
-    const std::uint32_t above = type == 1 ? pcmpgtb : type == 3 ? pcmpgtw : pcmpgtd;
+    std::uint32_t equal = pcmpeqd;
+    std::uint32_t above = pcmpgtd;
+    if (type == 1) {
+        equal = pcmpeqb;
+        above = pcmpgtb;
+    } else if (type == 3) {
+        equal = pcmpeqw;
+        above = pcmpgtw;
+    }
     switch (kind) {
     case 0:
     case 1:
@@ -662,7 +689,7 @@ bool VectorWriter::one_operand(unsigned which, unsigned qn, unsigned o) {
 
 // Bytes, halfwords, words or the whole; kind: 0 right, 1 right signed, 2 left.
 bool VectorWriter::shift(unsigned kind, unsigned type, Xmm q, unsigned by, unsigned o) {
-    const unsigned how = kind == 0 ? kRight : kind == 1 ? kRightSigned : kLeft;
+    const unsigned how = by_kind(kind, kRight, kRightSigned, kLeft);
     const auto n = static_cast<std::uint8_t>(by);
     if (type == 0) {
         e_.vector_shift(kWords, kind == 2 ? kLeft : kRight, q, n);
@@ -677,7 +704,13 @@ bool VectorWriter::shift(unsigned kind, unsigned type, Xmm q, unsigned by, unsig
         e_.shift64(Shift::Sar, rax, by);
         e_.mov64(q, rax);
     } else {
-        e_.vector_shift(type == 1 ? kWords : type == 2 ? kDoubles : kQuads, how, q, n);
+        std::uint8_t elements = kQuads;
+        if (type == 1) {
+            elements = kWords;
+        } else if (type == 2) {
+            elements = kDoubles;
+        }
+        e_.vector_shift(elements, how, q, n);
     }
     result(o, q);
     return true;
@@ -694,14 +727,14 @@ bool VectorWriter::shift_by(unsigned kind, unsigned type, unsigned qn, unsigned 
         result(o, r);
         return true;
     }
-    static constexpr std::uint32_t codes[3][4] = {
+    static constexpr std::uint32_t kCodes[3][4] = {
         {psrlw, psrlw, psrld, psrlq}, {psraw, psraw, psrad, 0}, {psllw, psllw, pslld, psllq}};
     Xmm q = read(qn);
     const Xmm by = read(pn);
     op(pand, by, constant((8u << type) - 1));
     if (type == 0)
         q = wide(kind == 1 ? pmovsxbw : pmovzxbw, q, false);
-    op(codes[kind][type], q, by);
+    op(kCodes[kind][type], q, by);
     if (type == 0) {
         if (kind == 2)
             op(pand, q, every(0x00FF00FF));
@@ -855,7 +888,15 @@ bool VectorWriter::three_operands(unsigned which, unsigned qn, unsigned pn, unsi
     case 0x2D:
     case 0x2F:
         op(punpcklqdq, p, q);
-        op(which == 0x2C ? packuswb : which == 0x2D ? packsswb : packssdw, p, p);
+        {
+            std::uint32_t pack = packssdw;
+            if (which == 0x2C) {
+                pack = packuswb;
+            } else if (which == 0x2D) {
+                pack = packsswb;
+            }
+            op(pack, p, p);
+        }
         r = p;
         break;
     case 0x30: op(pmaxub, q, p); break;
@@ -1022,7 +1063,7 @@ bool VectorWriter::work_out(Ivc2::Slot slot, std::uint32_t insn) {
         if (o < 0x10)
             return scaled(o & 3, funnel_by(qn, pn, o & 8 ? Ivc2::kCsar1 : Ivc2::kCsar0), first_ ? 1 : simm, o & 4);
         const unsigned type = o & 3;
-        const std::uint32_t widen = type == 0 ? pmovzxbw : type == 1 ? pmovsxbw : pmovsxwd;
+        const std::uint32_t widen = widening(type);
         const Xmm q = wide(widen, read(qn), false);
         op(type < 2 ? paddw : paddd, q, wide(widen, read(pn), false));
         const Xmm by = every(static_cast<std::uint32_t>(std::int32_t{simm}));

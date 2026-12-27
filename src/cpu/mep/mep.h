@@ -275,7 +275,14 @@ inline std::uint32_t MepCpu::load(std::uint32_t addr, unsigned size) {
     if (!from) [[unlikely]]
         return load_slowly(at, size);
     std::uint32_t value = 0;
-    size == 4 ? std::memcpy(&value, from, 4) : size == 2 ? std::memcpy(&value, from, 2) : std::memcpy(&value, from, 1);
+    // Each with a length that is known here, so that it is a move and not a call.
+    if (size == 4) {
+        std::memcpy(&value, from, 4);
+    } else if (size == 2) {
+        std::memcpy(&value, from, 2);
+    } else {
+        std::memcpy(&value, from, 1);
+    }
     return value;
 }
 
@@ -291,7 +298,13 @@ inline void MepCpu::store(std::uint32_t addr, unsigned size, std::uint32_t value
         store_slowly(at, size, value);
         return;
     }
-    size == 4 ? std::memcpy(to, &value, 4) : size == 2 ? std::memcpy(to, &value, 2) : std::memcpy(to, &value, 1);
+    if (size == 4) {
+        std::memcpy(to, &value, 4);
+    } else if (size == 2) {
+        std::memcpy(to, &value, 2);
+    } else {
+        std::memcpy(to, &value, 1);
+    }
     if (reinterpret_cast<std::uintptr_t>(to) - reinterpret_cast<std::uintptr_t>(run_code_) < run_bytes_) [[unlikely]]
         elsewhere_ = true;
 }

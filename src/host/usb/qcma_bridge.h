@@ -25,6 +25,10 @@ public:
     QcmaBridge(Scheduler& scheduler, UsbLog log, Ports ports);
     QcmaBridge(Scheduler& scheduler, UsbLog log) : QcmaBridge(scheduler, std::move(log), Ports{}) {}
     ~QcmaBridge() override;
+    QcmaBridge(const QcmaBridge&) = delete;
+    QcmaBridge& operator=(const QcmaBridge&) = delete;
+    QcmaBridge(QcmaBridge&&) = delete;
+    QcmaBridge& operator=(QcmaBridge&&) = delete;
 
     void attached(MtpLink& link) override;
     void detached() override;

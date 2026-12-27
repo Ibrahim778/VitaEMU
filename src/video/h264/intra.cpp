@@ -11,7 +11,7 @@ constexpr int kRow = 32;
 
 void set_block(std::uint8_t* d, int w, int h, int value) {
     for (int y = 0; y < h; y++)
-        std::memset(d + y * kRow, value, static_cast<std::size_t>(w));
+        std::fill_n(d + y * kRow, w, static_cast<std::uint8_t>(value));
 }
 void copy_above(std::uint8_t* d, int size) {
     for (int y = 0; y < size; y++)
@@ -19,7 +19,7 @@ void copy_above(std::uint8_t* d, int size) {
 }
 void copy_left(std::uint8_t* d, int size) {
     for (int y = 0; y < size; y++)
-        std::memset(d + y * kRow, d[y * kRow - 1], static_cast<std::size_t>(size));
+        std::fill_n(d + y * kRow, size, d[y * kRow - 1]);
 }
 int sum_above(const std::uint8_t* d, int from, int count) {
     int sum = 0;
@@ -67,17 +67,25 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
             case 5: {
                 const int z = 2 * x - y;
                 const int i = x - (y >> 1);
-                v = z >= 0    ? (z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]))
-                    : z == -1 ? three(e[-1], e[0], e[1])
-                              : three(e[z], e[z + 1], e[z + 2]);
+                if (z >= 0) {
+                    v = z & 1 ? three(e[i - 1], e[i], e[i + 1]) : two(e[i], e[i + 1]);
+                } else if (z == -1) {
+                    v = three(e[-1], e[0], e[1]);
+                } else {
+                    v = three(e[z], e[z + 1], e[z + 2]);
+                }
                 break;
             }
             case 6: {
                 const int z = 2 * y - x;
                 const int i = y - (x >> 1);
-                v = z >= 0    ? (z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]))
-                    : z == -1 ? three(e[-1], e[0], e[1])
-                              : three(e[-z], e[-z - 1], e[-z - 2]);
+                if (z >= 0) {
+                    v = z & 1 ? three(e[-i + 1], e[-i], e[-i - 1]) : two(e[-i], e[-i - 1]);
+                } else if (z == -1) {
+                    v = three(e[-1], e[0], e[1]);
+                } else {
+                    v = three(e[-z], e[-z - 1], e[-z - 2]);
+                }
                 break;
             }
             case 7: {
@@ -88,10 +96,13 @@ void predict_block(std::uint8_t* d, int size, int mode, const std::uint8_t* e, b
             case 8: {
                 const int z = x + 2 * y;
                 const int i = y + (x >> 1);
-                v = z > 2 * size - 3    ? beside(size - 1)
-                    : z == 2 * size - 3 ? three(beside(size - 2), beside(size - 1), beside(size - 1))
-                    : z & 1             ? three(beside(i), beside(i + 1), beside(i + 2))
-                                        : two(beside(i), beside(i + 1));
+                if (z > 2 * size - 3) {
+                    v = beside(size - 1);
+                } else if (z == 2 * size - 3) {
+                    v = three(beside(size - 2), beside(size - 1), beside(size - 1));
+                } else {
+                    v = z & 1 ? three(beside(i), beside(i + 1), beside(i + 2)) : two(beside(i), beside(i + 1));
+                }
                 break;
             }
             default: break;
@@ -111,8 +122,11 @@ void gather(const std::uint8_t* d, int size, const Around& have, std::uint8_t* e
     for (int y = 0; y < size; y++)
         e[-y - 1] = have.left ? d[y * kRow - 1] : 128;
     e[0] = have.corner ? d[-kRow - 1] : 128;
-    for (int x = 0; x < 2 * size; x++)
-        e[x + 1] = !have.top ? 128 : x < size || have.top_right ? d[x - kRow] : d[size - 1 - kRow];
+    for (int x = 0; x < 2 * size; x++) {
+        // Without the samples above and to the right, the last one above stands for them.
+        const int from = x < size || have.top_right ? x : size - 1;
+        e[x + 1] = have.top ? d[from - kRow] : 128;
+    }
 }
 
 // 8.3.2.2.1: the samples around an 8x8 block are smoothed first.
@@ -129,10 +143,16 @@ void smooth(std::uint8_t* e, const Around& have) {
     for (int i = 2; i < 8; i++)
         out[-i] = three(p[-i + 1], p[-i], p[-i - 1]);
     out[-8] = three(p[-7], p[-8], p[-8]);
-    out[0] = have.top && have.left ? three(p[1], p[0], p[-1])
-             : have.top            ? three(p[0], p[0], p[1])
-             : have.left           ? three(p[0], p[0], p[-1])
-                                   : p[0];
+    // The corner: with what of its two sides is there.
+    if (have.top && have.left) {
+        out[0] = three(p[1], p[0], p[-1]);
+    } else if (have.top) {
+        out[0] = three(p[0], p[0], p[1]);
+    } else if (have.left) {
+        out[0] = three(p[0], p[0], p[-1]);
+    } else {
+        out[0] = p[0];
+    }
     std::memcpy(e - 8, r, 25);
 }
 
@@ -162,10 +182,14 @@ void predict16(std::uint8_t* d, int mode, bool left, bool top) {
     } else if (mode == 3) {
         plane(d, 16);
     } else {
-        const int value = left && top ? (sum_above(d, 0, 16) + sum_left(d, 0, 16) + 16) >> 5
-                          : left      ? (sum_left(d, 0, 16) + 8) >> 4
-                          : top       ? (sum_above(d, 0, 16) + 8) >> 4
-                                      : 128;
+        int value = 128;
+        if (left && top) {
+            value = (sum_above(d, 0, 16) + sum_left(d, 0, 16) + 16) >> 5;
+        } else if (left) {
+            value = (sum_left(d, 0, 16) + 8) >> 4;
+        } else if (top) {
+            value = (sum_above(d, 0, 16) + 8) >> 4;
+        }
         set_block(d, 16, 16, value);
     }
 }
@@ -184,16 +208,14 @@ void predict_chroma(std::uint8_t* d, int mode, const bool (&half)[2], bool top) 
             const bool left = half[q / 2];
             const int a = top ? sum_above(d, x, 4) : 0;
             const int l = left ? sum_left(d, y, 4) : 0;
-            const bool first = q == 1 ? top : q == 2 ? !left : false;  // one side alone, by preference
+            const bool first = (q == 1 && top) || (q == 2 && !left);  // one side alone, by preference
             int value = 128;
             if ((q == 0 || q == 3) && left && top) {
                 value = (a + l + 4) >> 3;
-            } else if (first && top) {
+            } else if (top && (first || !left)) {
                 value = (a + 2) >> 2;
             } else if (left) {
                 value = (l + 2) >> 2;
-            } else if (top) {
-                value = (a + 2) >> 2;
             }
             set_block(d + y * kRow + x, 4, 4, value);
         }
@@ -249,13 +271,20 @@ void luma(State& s, std::uint8_t* d) {
         Around have{};
         have.left = x || s.use_left[y / 2];
         have.top = y || s.use_top;
-        have.corner = x && y ? true : x ? s.use_top : y ? s.use_left[(y - 1) / 2] : s.use_top_left;
+        have.corner = has_corner(s, x, y);
         if (big) {
-            have.top_right = i == 0 ? s.use_top : i == 4 ? s.use_top_right : i == 8;
+            if (i == 0) {
+                have.top_right = s.use_top;
+            } else if (i == 4) {
+                have.top_right = s.use_top_right;
+            } else {
+                have.top_right = i == 8;
+            }
+        } else if (y == 0) {
+            have.top_right = x < 3 ? s.use_top : s.use_top_right;
         } else {
             // In the macroblock, a block above and to the right counts if it came first.
-            have.top_right = y == 0 ? (x < 3 ? s.use_top : s.use_top_right)
-                                    : x < 3 && kBlockAt[(y - 1) * 4 + x + 1] < i;  // kBlockAt is its own inverse
+            have.top_right = x < 3 && kBlockAt[(y - 1) * 4 + x + 1] < i;  // kBlockAt is its own inverse
         }
         std::uint8_t* b = d + y * 4 * kRow + x * 4;
         std::uint8_t edge[25 + 8];

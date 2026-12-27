@@ -104,6 +104,9 @@ std::int16_t scaled(int level, std::int32_t scale, int shift) {  // shift: left,
                                                 : (value + (std::int64_t{1} << (-shift - 1))) >> -shift);
 }
 
+// Which of the six values of normAdjust8x8 stands at (x, y), by y % 4 and x % 4 (8.5.9).
+constexpr std::uint8_t kClass8[4][4] = {{0, 3, 4, 3}, {3, 1, 5, 1}, {4, 5, 2, 5}, {3, 1, 5, 1}};
+
 }  // namespace
 
 void add_residual4(std::uint8_t* dst, int stride, const std::int16_t* levels, const std::int32_t* scale, int qp,
@@ -112,7 +115,7 @@ void add_residual4(std::uint8_t* dst, int stride, const std::int16_t* levels, co
     const int shift = qp / 6 - 4;
     bool ac = false;
     for (int i = 0; i < 16; i++) {
-        d[i] = levels && levels[i] ? scaled(levels[i], scale[i], shift) : 0;
+        d[i] = levels && levels[i] ? scaled(levels[i], scale[i], shift) : std::int16_t{0};
         ac |= i && d[i];
     }
     if (dc)
@@ -138,7 +141,7 @@ void add_residual8(std::uint8_t* dst, int stride, const std::int16_t* levels, co
     alignas(16) std::int16_t d[64];
     const int shift = qp / 6 - 6;
     for (int i = 0; i < 64; i++)
-        d[i] = levels[i] ? scaled(levels[i], scale[i], shift) : 0;
+        d[i] = levels[i] ? scaled(levels[i], scale[i], shift) : std::int16_t{0};
     __m128i v[8];
     for (int i = 0; i < 8; i++)
         v[i] = _mm_load_si128(reinterpret_cast<const __m128i*>(d + 8 * i));
@@ -198,13 +201,7 @@ void prepare_scales(State& s) {
             for (int i = 0; i < 64; i++) {
                 const int x = i % 8;
                 const int y = i / 8;
-                const int kind = x % 4 == 0 && y % 4 == 0                                   ? 0
-                                 : x % 2 && y % 2                                           ? 1
-                                 : x % 4 == 2 && y % 4 == 2                                 ? 2
-                                 : (x % 4 == 0 && y % 2) || (x % 2 && y % 4 == 0)           ? 3
-                                 : (x % 4 == 0 && y % 4 == 2) || (x % 4 == 2 && y % 4 == 0) ? 4
-                                                                                            : 5;
-                s.scales.eight[list][m][i] = s.set.scaling8[list][i] * kNormAdjust8[m][kind];
+                s.scales.eight[list][m][i] = s.set.scaling8[list][i] * kNormAdjust8[m][kClass8[y % 4][x % 4]];
             }
         }
     }

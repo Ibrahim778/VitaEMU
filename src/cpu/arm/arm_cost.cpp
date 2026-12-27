@@ -243,9 +243,11 @@ ArmHint arm_hint(const ArmInstruction& at) {
     case ArmKind::BranchIf: hint.branch = ArmBranch::If; return hint;
     case ArmKind::Call: hint.branch = ArmBranch::Call; return hint;
     case ArmKind::Jump:
-        hint.branch = first.writes & 1u << 14               ? ArmBranch::CallIndirect
-                      : first.reads & (1u << 13 | 1u << 14) ? ArmBranch::Return
-                                                            : ArmBranch::Indirect;
+        if (first.writes & 1u << 14) {
+            hint.branch = ArmBranch::CallIndirect;
+        } else {
+            hint.branch = first.reads & (1u << 13 | 1u << 14) ? ArmBranch::Return : ArmBranch::Indirect;
+        }
         return hint;
     default: break;
     }
@@ -259,8 +261,7 @@ ArmHint arm_hint(const ArmInstruction& at) {
     int count = 0;
     for (; (wanted | wanted_f) && count < kHidden && code.next(); count++) {
         const ArmStep& s = code.step;
-        const int at_ = work.begin(s).at;
-        waits = at_ - there;
+        waits = work.begin(s).at - there;
         if ((s.reads | s.late) & wanted || (s.reads_f | s.late_f) & wanted_f) {
             // Others get ahead of one that waits, but not if it is for where to load from or store to.
             hint.blocks = s.reads & wanted && kByKind[static_cast<std::size_t>(s.kind)].unit == Unit::Memory;

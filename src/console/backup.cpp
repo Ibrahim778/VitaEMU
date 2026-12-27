@@ -124,7 +124,8 @@ ConsoleBackup read_psp2etoi_backup(const std::filesystem::path& dir) {
 
     if (!(nvs[kTokenFlag] & 1)) {
         const auto take = [&](std::size_t at, std::size_t size) {
-            return Bytes(nvs.begin() + at, nvs.begin() + at + size);
+            const auto from = nvs.begin() + static_cast<std::ptrdiff_t>(at);
+            return Bytes(from, from + static_cast<std::ptrdiff_t>(size));
         };
         out.qa = ConsoleBackup::QaToken{take(kTokenAt, kTokenSize), take(kSignatureAt, kSignatureSize),
                                         take(kQaRecordSector * kSnvsSectorSize, kSnvsSectorSize)};

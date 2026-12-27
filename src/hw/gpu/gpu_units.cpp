@@ -342,6 +342,10 @@ void GpuUnits::run() {
         bool& on;
         explicit Inside(bool& flag) : on(flag) { on = true; }
         ~Inside() { on = false; }
+        Inside(const Inside&) = delete;
+        Inside& operator=(const Inside&) = delete;
+        Inside(Inside&&) = delete;
+        Inside& operator=(Inside&&) = delete;
     };
     while (works()) {
         const Picoseconds now = now_();

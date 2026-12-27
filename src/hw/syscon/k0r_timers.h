@@ -16,7 +16,11 @@ inline constexpr Picoseconds kK0rClock = 125'000;  // 8 MHz
 class K0rTimers {
 public:
     K0rTimers(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rTimers() = default;
     K0rTimers(const K0rTimers&) = delete;
+    K0rTimers& operator=(const K0rTimers&) = delete;
+    K0rTimers(K0rTimers&&) = delete;
+    K0rTimers& operator=(K0rTimers&&) = delete;
     void state(State& s);
 
 private:
@@ -50,7 +54,11 @@ private:
 class K0rRtc {
 public:
     K0rRtc(K0rRegisters& registers, K0rInterruptUnit& interrupts, Scheduler& scheduler, Diagnostics& diagnostics);
+    ~K0rRtc() = default;
     K0rRtc(const K0rRtc&) = delete;
+    K0rRtc& operator=(const K0rRtc&) = delete;
+    K0rRtc(K0rRtc&&) = delete;
+    K0rRtc& operator=(K0rRtc&&) = delete;
     void state(State& s);
 
 private:

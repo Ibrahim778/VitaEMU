@@ -5,7 +5,8 @@
 #include "cpu/mep/mep_writer.h"
 
 namespace vitaemu {
-using namespace x64;
+using x64::rax, x64::rcx, x64::rdx;
+using x64::Reg, x64::If, x64::Mem, x64::Alu, x64::Shift, x64::Emitter;
 
 namespace {
 constexpr std::uint32_t sext(std::uint32_t value, unsigned bits) {
@@ -31,7 +32,7 @@ bool MepWriter::natively(const Insn& i) {
     e_ = e;
     homes_ = homes;
     access_ = access;
-    stubs_.resize(stubs);
+    stubs_.shrink(stubs);
     vector_.forget();
     return false;
 }
@@ -96,7 +97,11 @@ void MepWriter::vector_move(std::uint32_t insn) {
     Mem half = vector_.reg((insn >> 7 & 1) << 4 | low);
     if (insn & 0x1000)
         half.disp += 4;
-    out_of ? e_.load(set(m), half) : e_.store(half, get(m));
+    if (out_of) {
+        e_.load(set(m), half);
+    } else {
+        e_.store(half, get(m));
+    }
 }
 
 void MepWriter::set_flag(If c, unsigned g) {
@@ -108,8 +113,16 @@ void MepWriter::set_flag(If c, unsigned g) {
 void MepWriter::product(bool with_sign, unsigned n, unsigned m) {
     const Reg a = get(n);
     const Reg b = get(m);
-    with_sign ? e_.sign32(rax, a) : e_.mov(rax, a);
-    with_sign ? e_.sign32(rdx, b) : e_.mov(rdx, b);
+    if (with_sign) {
+        e_.sign32(rax, a);
+    } else {
+        e_.mov(rax, a);
+    }
+    if (with_sign) {
+        e_.sign32(rdx, b);
+    } else {
+        e_.mov(rdx, b);
+    }
     e_.imul64(rax, rdx);
 }
 
@@ -318,7 +331,11 @@ bool MepWriter::core_insn(const Insn& i) {
     }
     case MepOp::ldc: {
         const unsigned c = control_number(op);
-        c == mepreg::pc ? e_.mov(set(n), i.pc + 2) : e_.load(set(n), ctrl(c));
+        if (c == mepreg::pc) {
+            e_.mov(set(n), i.pc + 2);
+        } else {
+            e_.load(set(n), ctrl(c));
+        }
         return true;
     }
     case MepOp::stc: {
@@ -484,7 +501,11 @@ bool MepWriter::core_insn(const Insn& i) {
 
 void MepWriter::reach(unsigned rm, std::int32_t disp, unsigned size, bool to_write) {
     const Reg base = get(rm);
-    disp ? e_.lea(rax, Mem{base, disp}) : e_.mov(rax, base);
+    if (disp) {
+        e_.lea(rax, Mem{base, disp});
+    } else {
+        e_.mov(rax, base);
+    }
     reach_eax(size, to_write);
 }
 
@@ -522,15 +543,29 @@ void MepWriter::load(Reg to, unsigned size, bool with_sign) {
     if (size == 4) {
         e_.load(to, from);
     } else if (size == 2) {
-        with_sign ? e_.load16s(to, from) : e_.load16(to, from);
+        if (with_sign) {
+            e_.load16s(to, from);
+        } else {
+            e_.load16(to, from);
+        }
     } else {
-        with_sign ? e_.load8s(to, from) : e_.load8(to, from);
+        if (with_sign) {
+            e_.load8s(to, from);
+        } else {
+            e_.load8(to, from);
+        }
     }
 }
 
 void MepWriter::store(unsigned size, Reg from) {
     const Mem to{rdx};
-    size == 4 ? e_.store(to, from) : size == 2 ? e_.store16(to, from) : e_.store8(to, from);
+    if (size == 4) {
+        e_.store(to, from);
+    } else if (size == 2) {
+        e_.store16(to, from);
+    } else {
+        e_.store8(to, from);
+    }
 }
 
 bool MepWriter::memory_insn(const Insn& i) {
@@ -583,7 +618,11 @@ bool MepWriter::memory_insn(const Insn& i) {
         const bool to_write = i.op == MepOp::sw_abs24;
         e_.mov(rax, ext << 8 | (op & 0xFC));
         reach_eax(4, to_write);
-        to_write ? store(4, get(n)) : load(set(n), 4, false);
+        if (to_write) {
+            store(4, get(n));
+        } else {
+            load(set(n), 4, false);
+        }
         return true;
     }
     case MepOp::bsetm:
@@ -592,9 +631,11 @@ bool MepWriter::memory_insn(const Insn& i) {
         const std::uint32_t bit = 1u << n3;
         reach(m, 0, 1, true);
         load(rax, 1, false);
-        i.op == MepOp::bsetm   ? e_.alu(Alu::Or, rax, bit)
-        : i.op == MepOp::bclrm ? e_.alu(Alu::And, rax, ~bit)
-                               : e_.alu(Alu::Xor, rax, bit);
+        switch (i.op) {
+        case MepOp::bsetm: e_.alu(Alu::Or, rax, bit); break;
+        case MepOp::bclrm: e_.alu(Alu::And, rax, ~bit); break;
+        default: e_.alu(Alu::Xor, rax, bit); break;
+        }
         store(1, rax);
         return true;
     }
@@ -614,7 +655,12 @@ bool MepWriter::memory_insn(const Insn& i) {
     case MepOp::casb3:
     case MepOp::cash3:
     case MepOp::casw3: {
-        const unsigned size = i.op == MepOp::casb3 ? 1 : i.op == MepOp::cash3 ? 2 : 4;
+        unsigned size = 4;
+        if (i.op == MepOp::casb3) {
+            size = 1;
+        } else if (i.op == MepOp::cash3) {
+            size = 2;
+        }
         const unsigned l = ext >> 8 & 15;
         reach(m, 0, size, true);
         const Reg expected = get(l);
@@ -653,7 +699,11 @@ bool MepWriter::vector_memory(const Insn& i) {
     const auto out = [&](std::int32_t disp, unsigned size) {
         reach(m, disp, size, true);
         e_.load64(rax, vreg(n));
-        size == 8 ? e_.store64(Mem{rdx}, rax) : store(size, rax);
+        if (size == 8) {
+            e_.store64(Mem{rdx}, rax);
+        } else {
+            store(size, rax);
+        }
     };
     const auto step = [&](std::uint32_t by) {
         if (by)
@@ -856,7 +906,11 @@ bool MepWriter::control_flow(const Insn& i) {
         const bool endless = i.op == MepOp::erepeat;
         e_.store(ctrl(mepreg::rpb), next);
         e_.store(ctrl(mepreg::rpe), end | (endless ? 1u : 0u));
-        endless ? e_.store(ctrl(mepreg::rpc), 1u) : e_.store(ctrl(mepreg::rpc), get(n));
+        if (endless) {
+            e_.store(ctrl(mepreg::rpc), 1u);
+        } else {
+            e_.store(ctrl(mepreg::rpc), get(n));
+        }
         return leave_for(next | mode());
     }
     default: return false;

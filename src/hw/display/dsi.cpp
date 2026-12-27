@@ -177,7 +177,7 @@ std::uint32_t Dsi::read(Addr offset, unsigned size) {
     if (size != 4)
         throw UnmappedOffset(name(), offset);
     switch (offset) {
-    case kControl: return 0;
+    case kControl:
     case kPending: return 0;  // what was queued has gone out
     case kPosition: {
         if (!running_)

@@ -26,7 +26,7 @@ Bytes take(ByteSpan body, const KnownImage& image, const char* name, std::uint32
             throw FormatError(std::string("constants table for ") + image.label + ": entry " + name +
                               " does not fit the image");
         }
-        return Bytes(body.begin() + e.offset, body.begin() + e.offset + e.size);
+        return {body.begin() + e.offset, body.begin() + e.offset + e.size};
     }
     throw FormatError(std::string("constants table for ") + image.label + ": no entry " + name);
 }
