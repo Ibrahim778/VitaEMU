@@ -307,8 +307,8 @@ target_link_libraries(vitaemu_hw PUBLIC vitaemu_core vitaemu_crypto vitaemu_stor
 
 # The motion sensor chip: its processor, its peripherals and the sensors.
 add_library(vitaemu_cortexm STATIC
-    src/cpu/cortexm/cortex_m3.cpp src/cpu/cortexm/cortex_m3_decode.cpp src/cpu/cortexm/cortex_m3_system.cpp)
-target_link_libraries(vitaemu_cortexm PUBLIC vitaemu_core)
+    src/cpu/cortexm/cortex_m3.cpp src/cpu/cortexm/cortex_m3_decode.cpp src/cpu/cortexm/cortex_m3_system.cpp src/cpu/cortexm/cortex_m3_translator.cpp)
+target_link_libraries(vitaemu_cortexm PUBLIC vitaemu_core PRIVATE vitaemu_jit)
 
 add_library(vitaemu_motion_sensors STATIC
     src/hw/motion/motion_pose.cpp src/hw/motion/motion_sensors.cpp src/hw/motion/ak8975.cpp
@@ -447,7 +447,7 @@ add_executable(vitaemu_tests tests/tests.cpp tests/tests_m2.cpp tests/tests_m3.c
     tests/tests_psp.cpp
     tests/tests_ge.cpp tests/tests_kirk.cpp
     tests/tests_psp_bench.cpp tests/tests_psp_kernel.cpp tests/tests_h264.cpp
-    tests/tests_cortexm.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
+    tests/tests_cortexm.cpp tests/tests_cortexm_runs.cpp tests/tests_motion_chip.cpp tests/tests_motion_sensors.cpp tests/tests_motion_update.cpp
     tests/tests_motion.cpp
     tests/tests_ehci.cpp tests/tests_ohci.cpp tests/tests_lan9500.cpp tests/tests_rtl8152.cpp tests/tests_router.cpp tests/tests_network.cpp
     tests/tests_router_udp.cpp tests/tests_router_tcp.cpp tests/tests_net_record.cpp
@@ -467,7 +467,8 @@ set(cortexm_tests
      cortexm_entry_and_return cortexm_interrupted_if_then cortexm_priorities_and_nesting
      cortexm_pending_together cortexm_lines_and_masks cortexm_primask_in_a_handler
      cortexm_bad_returns cortexm_systick cortexm_wait_for_interrupt cortexm_wait_for_event
-     cortexm_deep_sleep cortexm_system_control cortexm_unknown_registers cortexm_walk_images)
+     cortexm_deep_sleep cortexm_system_control cortexm_unknown_registers cortexm_walk_images
+     cortexm_translated_programs cortexm_translated_every_instruction cortexm_translated_whole_it_blocks cortexm_translated_flash_changes)
 
 # Its peripherals.
 set(motion_chip_tests

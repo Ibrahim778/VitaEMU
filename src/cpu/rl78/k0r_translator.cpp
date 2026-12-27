@@ -1326,7 +1326,7 @@ bool K0rTranslator::possible() {
 }
 
 K0rTranslator::K0rTranslator(const K0rCpu& cpu)
-    : memory_(kRoom), places_(kPlaces), flash_(cpu.flash_), copy_(cpu.flash_.begin(), cpu.flash_.end()), page_is_used_(cpu.flash_.size() / kPage) {
+    : memory_(kRoom), flash_(cpu.flash_), copy_(cpu.flash_.begin(), cpu.flash_.end()), page_is_used_(cpu.flash_.size() / kPage) {
     write_common(cpu);
 }
 
@@ -1350,22 +1350,7 @@ void K0rTranslator::write_common(const K0rCpu& cpu) {
     // eax: the name of a place to go on at.
     e.align(16);
     indirect_ = e.here();
-    static_assert(sizeof(Place) == 16);
-    Emitter::Label unknown;
-    e.mov(rcx, rax);
-    e.shift(Shift::Shr, rcx, 11);
-    e.alu(Alu::Xor, rcx, rax);
-    e.alu(Alu::And, rcx, kPlaces - 1);
-    e.shift(Shift::Shl, rcx, 4);
-    e.address(rdx, places_.data());
-    e.alu64(Alu::Add, rdx, rcx);
-    e.alu(Alu::Cmp, rax, Mem{rdx, 0});
-    e.jump(If::NotEqual, unknown);
-    e.load64(rdx, Mem{rdx, 8});
-    e.test64(rdx, rdx);
-    e.jump(If::Equal, unknown);
-    e.jump(rdx);
-    e.bind(unknown);
+    places_.write_jump(e);
     e.alu(Alu::And, rax, 0xFFFFFu);
     e.store(at(&cpu.pc_), rax);
     e.mov(rax, static_cast<std::uint32_t>(Out::Next));
@@ -1375,8 +1360,7 @@ void K0rTranslator::write_common(const K0rCpu& cpu) {
 }
 
 void K0rTranslator::forget_all() {
-    std::fill(places_.begin(), places_.end(), Place{});
-    codes_.clear();
+    places_.forget();
     std::fill(page_is_used_.begin(), page_is_used_.end(), false);
     at_ = start_;
     flushes_++;
@@ -1396,17 +1380,6 @@ void K0rTranslator::look_at_flash() {
             return forget_all();
 }
 
-K0rTranslator::Place& K0rTranslator::find(std::uint32_t name) {
-    Place& place = places_[index(name)];
-    if (place.name != name) {
-        const auto it = codes_.find(name);
-        place = {name, 0, nullptr};
-        if (it != codes_.end())
-            place.code = it->second, place.seen = it->second ? 0 : kNever;
-    }
-    return place;
-}
-
 const std::uint8_t* K0rTranslator::translate(const K0rCpu& cpu, std::uint32_t name) {
     for (int attempt = 0; attempt < 2; attempt++) {
         try {
@@ -1417,8 +1390,7 @@ const std::uint8_t* K0rTranslator::translate(const K0rCpu& cpu, std::uint32_t na
                 at_ = writer.end();
                 blocks_++;
             }
-            codes_[name] = code;
-            places_[index(name)] = {name, code ? 0 : kNever, code};
+            places_.set(name, code);
             return code;
         } catch (const Emitter::OutOfRoom&) {
             forget_all();
@@ -1439,10 +1411,10 @@ K0rTranslator::Then K0rTranslator::run(K0rCpu& cpu, std::int64_t& left) {
         if (cpu.pc_ >= K0rCpu::kFlashSize)
             return done(Then::One);
         const std::uint32_t name = cpu.pc_ | bank(cpu.psw_) << 20;
-        Place& place = find(name);
+        auto& place = places_.find(name);
         const std::uint8_t* code = place.code;
         if (!code) {
-            if (place.seen == kNever || place.seen++ < patience)
+            if (place.seen == places_.kNever || place.seen++ < patience)
                 return done(Then::One);
             const std::uint64_t flushes = flushes_;
             code = translate(cpu, name);

@@ -779,6 +779,7 @@ int main(int argc, char** argv) {
     register_ernie_tests(all);
     register_gpu_tests(all);
     register_cortexm_tests(all);
+    register_cortexm_run_tests(all);
     register_motion_chip_tests(all);
     register_motion_sensors_tests(all);
     register_motion_update_tests(all);

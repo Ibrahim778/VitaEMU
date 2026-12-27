@@ -13,6 +13,8 @@
 
 namespace vitaemu {
 
+class CortexM3Translator;
+
 class CortexM3 : public Cpu {
 public:
     struct Memory {
@@ -36,6 +38,11 @@ public:
     std::uint32_t xpsr() const;  // flags, ITSTATE and the exception being handled
     void end_run();  // a device wants the board to look: run returns after this instruction
 
+    // Whether the program is translated for the PC where that is possible, or interpreted.
+    static inline bool translated_by_default = true;
+    void translated(bool on);
+    CortexM3Translator* translator() const;  // nullptr: nothing has been translated
+
     // The program in flash changed: what was decoded of it is stale.
     void flash_changed(std::uint32_t address, std::uint32_t size);
     bool sleeping() const;         // in WFI or WFE, with nothing to wake it
@@ -48,6 +55,8 @@ public:
     std::uint64_t instructions() const;
 
 private:
+    friend class CortexM3Translator;
+    friend class CortexM3Writer;
     struct State;
     std::unique_ptr<State> s_;
 };

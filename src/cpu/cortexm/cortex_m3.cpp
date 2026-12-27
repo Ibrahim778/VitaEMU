@@ -8,6 +8,7 @@
 #include <string>
 
 #include "cpu/cortexm/cortex_m3_state.h"
+#include "cpu/cortexm/cortex_m3_translator.h"
 
 namespace vitaemu {
 
@@ -17,7 +18,7 @@ using namespace cm3;
 
 namespace {
 
-constexpr std::uint64_t kReportEvery = 4096;  // how often the diagnostics hear of progress
+constexpr std::uint64_t kWorthIt = 64;        // cycles; for fewer, going into translated code is not
 constexpr unsigned kRefill = 2;               // the pipeline after a change of the PC (1 to 3)
 
 constexpr std::uint32_t kSystem = 0xE000E000, kSystemSize = 0x1000;
@@ -85,6 +86,18 @@ bool condition(unsigned cond, bool n, bool z, bool c, bool v) {
 
 }  // namespace
 
+std::uint32_t cm3::divide(std::uint32_t a, std::uint32_t b, bool with_sign, unsigned& cycles) {
+    std::uint32_t result = 0;  // by zero: the trap for it is off and cannot be turned on
+    if (b && !with_sign)
+        result = a / b;
+    else if (b)
+        result = static_cast<std::uint32_t>(std::int64_t{static_cast<std::int32_t>(a)} / static_cast<std::int32_t>(b));
+    // 2 to 12, more for a longer quotient.
+    const std::uint32_t magnitude = with_sign && result >> 31 ? 0 - result : result;
+    cycles = 2 + static_cast<unsigned>(std::bit_width(magnitude)) * 10 / 32;
+    return result;
+}
+
 // ---------------------------------------------------------------- memory
 
 bool CortexM3::State::read(std::uint32_t address, unsigned size, std::uint32_t& value) {
@@ -129,6 +142,7 @@ bool CortexM3::State::read_slow(std::uint32_t address, unsigned size, std::uint3
     }
     diag.set_pc(pc);
     bus.set_pc(pc);
+    tell();
     BusFault fault;
     if (!bus.read(address, size, value, &fault)) {
         stop("unmapped access", "read of " + hex8(address) + ", size " + std::to_string(size));
@@ -161,6 +175,7 @@ bool CortexM3::State::write_slow(std::uint32_t address, unsigned size, std::uint
     }
     diag.set_pc(pc);
     bus.set_pc(pc);
+    tell();
     BusFault fault;
     if (!bus.write(address, size, value, &fault)) {
         stop("unmapped access", "write to " + hex8(address) + ", size " + std::to_string(size));
@@ -174,6 +189,13 @@ bool CortexM3::State::write_slow(std::uint32_t address, unsigned size, std::uint
 void CortexM3::State::stop(const char* kind, const std::string& detail) {
     diag.set_pc(pc);
     diag.stop(kind, detail);
+}
+
+// Before every access to a device, and at the end of a run: so it does not matter how long the pieces are.
+void CortexM3::State::tell() {
+    if (instructions != reported)
+        diag.note_instructions(instructions - reported);
+    reported = instructions;
 }
 
 void CortexM3::State::unknown() { stop("unknown instruction", "not an instruction this processor runs here"); }
@@ -350,17 +372,7 @@ void CortexM3::State::execute(const Insn& i) {
         return;
     case Op::Sdiv:
     case Op::Udiv: {
-        const std::uint32_t a = r[i.rn], b = r[i.rm];
-        std::uint32_t result = 0;  // by zero: the trap for it is off and cannot be turned on
-        if (b && i.op == Op::Udiv)
-            result = a / b;
-        else if (b)
-            result = static_cast<std::uint32_t>(std::int64_t{static_cast<std::int32_t>(a)} /
-                                                static_cast<std::int32_t>(b));
-        put(i.rd, result);
-        // 2 to 12, more for a longer quotient.
-        const std::uint32_t magnitude = i.op == Op::Sdiv && result >> 31 ? 0 - result : result;
-        cost = 2 + static_cast<unsigned>(std::bit_width(magnitude)) * 10 / 32;
+        put(i.rd, divide(r[i.rn], r[i.rm], i.op == Op::Sdiv, cost));
         return;
     }
     case Op::Sxtb: case Op::Sxth: case Op::Uxtb: case Op::Uxth: {
@@ -528,6 +540,17 @@ void CortexM3::State::execute(const Insn& i) {
 CortexM3::CortexM3(Memory flash, Memory ram, Bus& peripherals, Diagnostics& diagnostics)
     : s_(std::make_unique<State>(flash, ram, peripherals, diagnostics)) {}
 CortexM3::~CortexM3() = default;
+CortexM3::State::State(Memory flash_memory, Memory ram_memory, Bus& peripherals, Diagnostics& diagnostics)
+    : flash(flash_memory), ram(ram_memory), bus(peripherals), diag(diagnostics) {
+    reset();
+}
+CortexM3::State::~State() = default;
+
+void CortexM3::translated(bool on) {
+    s_->translate = on;
+    s_->translator.reset();
+}
+CortexM3Translator* CortexM3::translator() const { return s_->translator.get(); }
 
 void CortexM3::reset() { s_->reset(); }
 
@@ -550,6 +573,9 @@ RunResult CortexM3::run(std::uint64_t max_cycles) {
     std::uint64_t used = 0;
     s.exit = false;
     StopReason reason = StopReason::Budget;
+    if (s.translate && !s.translator && max_cycles >= kWorthIt && CortexM3Translator::possible())
+        s.translator = std::make_unique<CortexM3Translator>(s);
+    std::uint64_t by_hand_until = s.translator && max_cycles >= kWorthIt ? 0 : UINT64_MAX;
     for (;;) {
         if (s.diag.stopped()) {
             reason = StopReason::Fault;
@@ -571,15 +597,28 @@ RunResult CortexM3::run(std::uint64_t max_cycles) {
             reason = StopReason::Sleep;
             break;
         }
+        // Nothing but the counter and the end of the run can come before the next access to a device.
+        if (s.now >= by_hand_until && used < max_cycles && s.now < s.zero_at) {
+            const std::uint64_t least = std::min(max_cycles - used, s.zero_at - s.now);
+            auto left = static_cast<std::int64_t>(std::min<std::uint64_t>(least, INT64_MAX));
+            const std::int64_t given = left;
+            const CortexM3Translator::Then then = s.translator->run(left);
+            used += static_cast<std::uint64_t>(given - left);
+            s.now += static_cast<std::uint64_t>(given - left);
+            if (s.now >= s.zero_at)
+                s.tick_expire();
+            if (used >= max_cycles)
+                break;
+            if (left <= 0)
+                continue;
+            if (then == CortexM3Translator::Then::Rest)
+                by_hand_until = s.now + static_cast<std::uint64_t>(left);
+        }
         s.step();
         used += s.cost;
         s.now += s.cost;
         if (s.now >= s.zero_at)
             s.tick_expire();
-        if (s.instructions - s.reported >= kReportEvery) {
-            s.diag.note_instructions(s.instructions - s.reported);
-            s.reported = s.instructions;
-        }
         if (s.diag.stopped())
             continue;
         if (s.exit) {
@@ -593,10 +632,7 @@ RunResult CortexM3::run(std::uint64_t max_cycles) {
         if (used >= max_cycles)
             break;
     }
-    if (s.instructions != s.reported) {
-        s.diag.note_instructions(s.instructions - s.reported);
-        s.reported = s.instructions;
-    }
+    s.tell();
     return {used, reason};
 }
 
@@ -627,6 +663,8 @@ void CortexM3::end_run() { s_->exit = true; }
 
 void CortexM3::flash_changed(std::uint32_t address, std::uint32_t size) {
     State& s = *s_;
+    if (s.translator)
+        s.translator->flash_changed(address, size);
     if (s.cache.empty() || !size)
         return;
     const std::uint64_t base = s.flash.base, end = base + 2 * s.cache.size();

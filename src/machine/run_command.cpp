@@ -22,6 +22,7 @@
 #include "boot/install.h"
 #include "common/io.h"
 #include "common/png.h"
+#include "cpu/cortexm/cortex_m3.h"
 #include "cpu/mep/mep.h"
 #include "cpu/rl78/k0r.h"
 #include "crypto/crypto.h"
@@ -148,12 +149,13 @@ std::vector<Channel> parse_trace_channels(const std::string& list) {
 RunRequest::Interpreted parse_interpreted(const std::string& list) {
     RunRequest::Interpreted out;
     for (const std::string& name : names_in(list)) {
-        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers";
-        if (!(all || mep || syscon || mixers))
-            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers or all");
+        const bool all = name == "all", mep = name == "mep", syscon = name == "syscon", mixers = name == "mixers", motion = name == "motion";
+        if (!(all || mep || syscon || mixers || motion))
+            throw std::invalid_argument("unknown processor \"" + name + "\": use mep, syscon, mixers, motion or all");
         out.mep |= all || mep;
         out.syscon |= all || syscon;
         out.mixers |= all || mixers;
+        out.motion |= all || motion;
     }
     return out;
 }
@@ -219,6 +221,7 @@ int run_second_loader(BlockDevice& storage, const Console& console, const Machin
     MepCpu::translated_by_default = !request.interpreted.mep;
     K0rCpu::translated_by_default = !request.interpreted.syscon;
     MixerCore::translated_by_default = !request.interpreted.mixers;
+    CortexM3::translated_by_default = !request.interpreted.motion;
     if (request.arm_slice && *request.arm_slice == 0)
         throw std::invalid_argument("--arm-slice takes a number of instructions, at least 1");
     const auto say = [&](const std::string& line) {

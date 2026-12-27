@@ -11,7 +11,7 @@ The interpreter is the reference: whatever is translated has to do the same, to 
 | Toshiba MeP, eleven cores | the security processor; Venezia (sound, pictures, films); the VIP (H.264) | yes | `mep` |
 | 78K0R | the system controller | yes | `syscon` |
 | the mixers' processor | the audio mixers | yes | `mixers` |
-| Cortex-M3 | the motion sensor chip | not yet | |
+| Cortex-M3 | the motion sensor chip | yes | `motion` |
 | Allegrex | the PSP's processor | not yet | |
 | USSE | the GPU's shader cores, and its microkernel | not yet | |
 
@@ -110,3 +110,25 @@ waits is stopped after a million instructions, after the same one both ways.
 
 A second of sound with one input takes about 0.06 s of a thread of the PC, and 0.29 s interpreted. The console itself is no faster for it, because
 each mixer has a thread of its own.
+
+## How the motion chip's program is translated
+
+`src/cpu/cortexm/cortex_m3_translator.cpp`. Blocks, jumps and the table for returns are as for the others. What is different:
+
+**Where things are.** Registers and flags stay in memory, where the interpreter has them. Only the counts of clocks and instructions
+are in the PC's registers. A flag is not written if the block changes it again before anything can look at it.
+
+**IT blocks**, which make up to four instructions depend on a condition, are taken apart when they are translated, and never cut in two.
+
+**Runs** go on until the chip's timer (SysTick) runs out or the turn is over. Interrupts come from the chip's peripherals,
+and those are only reached through the interpreter, so none can arrive in the middle.
+
+**Memory.** RAM is read and written in place, flash is read in place.
+
+**The program** is in flash, which only an update of the chip writes. If a page changes that something was made from, all is thrown away.
+Code in RAM is interpreted.
+
+**Left to the interpreter** are accesses to the chip's peripherals and system registers, CPS, WFI, WFE and BKPT, returns from exceptions, and
+everything that would stop the run.
+
+The chip is slow (16 MHz), so little is won: 45 s of the console with the motion sensors in use took 40.7 s, and 42.5 s with this chip interpreted.

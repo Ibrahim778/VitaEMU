@@ -109,6 +109,7 @@ void register_k0r_tests(std::map<std::string, std::function<void()>>& tests);
 void register_k0r_run_tests(std::map<std::string, std::function<void()>>& tests);
 void register_ernie_tests(std::map<std::string, std::function<void()>>& tests);
 void register_cortexm_tests(std::map<std::string, std::function<void()>>& tests);
+void register_cortexm_run_tests(std::map<std::string, std::function<void()>>& tests);
 void register_motion_chip_tests(std::map<std::string, std::function<void()>>& tests);
 void register_motion_sensors_tests(std::map<std::string, std::function<void()>>& tests);
 void register_motion_update_tests(std::map<std::string, std::function<void()>>& tests);
